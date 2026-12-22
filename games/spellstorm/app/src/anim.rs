@@ -56,6 +56,8 @@ fn recoil_local(a: &Actor, yaw: f32) -> Vec3 {
 pub struct Dance {
     /// Beats so far, whole on a beat.
     pub beats: f32,
+    /// Seconds from one beat to the next.
+    pub period: f32,
     /// How much of the dance there is: eased in as music is heard, 0 without.
     pub amount: f32,
 }
@@ -69,7 +71,22 @@ impl Dance {
         let down = if on < 0.72 { 1.0 - smoothstep(0.0, 0.72, on) } else { smoothstep(0.72, 1.0, on) };
         (down * self.amount, (self.beats * PI + 0.5 * PI).sin() * self.amount)
     }
+
+    /// The beat for things that repeat by themselves (body::on_beat).
+    pub fn beat(&self) -> Option<(f32, f32)> {
+        (self.amount > 0.0 && self.period > 0.0).then_some((self.beats, self.period))
+    }
+
+    /// A walk, an angle whose sine is the step (a foot lands at each end of
+    /// it), `rate` radians a second: to the beat when there is one.
+    fn walk(&self, walk: f32, rate: f32, dt: f32) -> f32 {
+        let Some(beat) = self.beat() else { return (walk + dt * rate) % TAU };
+        (body::on_beat(walk / PI - 0.5, rate / PI, beat, dt) + 0.5).rem_euclid(2.0) * PI
+    }
 }
+
+/// The staff's lower end under its grip.
+pub const STAFF_FOOT: Vec3 = Vec3::new(0.0, -0.78, 0.0);
 
 /// The bits of a wizard's look that build up over frames.
 #[derive(Clone, Debug)]
@@ -85,6 +102,8 @@ pub struct WizardAnim {
     sword_rot: Vec3,
     body_scale: Vec3,
     body_yaw: f32,
+    /// How firmly the staff ticks the ground on the beat (0: it does not).
+    pub ticks: f32,
     /// Seconds of breathing: the idle sway's clock (Joep, 11 December:
     /// standing still the wizard looked like a statue).
     idle: f32,
@@ -92,7 +111,7 @@ pub struct WizardAnim {
 
 impl Default for WizardAnim {
     fn default() -> Self {
-        WizardAnim { walk: 0.0, stride: 0.0, travel: Vec3::ZERO, inertia: Vec3::ZERO, cloth: Vec3::ZERO, cast_follow: 0., turn: 0.0, sword_pos: Vec3::new(-0.36, 0.78, 0.24), sword_rot: Vec3::ZERO, body_scale: Vec3::ONE, body_yaw: 0.0, idle: 0.0 }
+        WizardAnim { walk: 0.0, stride: 0.0, travel: Vec3::ZERO, inertia: Vec3::ZERO, cloth: Vec3::ZERO, cast_follow: 0., turn: 0.0, sword_pos: Vec3::new(-0.36, 0.78, 0.24), sword_rot: Vec3::ZERO, body_scale: Vec3::ONE, body_yaw: 0.0, ticks: 0.0, idle: 0.0 }
     }
 }
 
@@ -106,7 +125,7 @@ impl WizardAnim {
         self.stride = lerp(self.stride, smoothstep(0.08, 2.45, speed), 1.0 - (-12.0 * dt).exp());
         // Each supporting leg moves back at the pace of travel. Slow steps
         // shorten before they quicken. Ease the final half-step into rest.
-        self.walk = (self.walk + dt * (3.4 * self.stride + 1.85 * speed)) % TAU;
+        self.walk = dance.walk(self.walk, 3.4 * self.stride + 1.85 * speed, dt);
         let step = self.walk.sin() * self.stride;
         let target_yaw = w.aim_dir.x.atan2(w.aim_dir.z);
         // The sim turns the body (it aims the staff); between ticks it is
@@ -204,7 +223,15 @@ impl WizardAnim {
             let free = upright * (1.0 - cast);
             let carry = (Vec3::new(0.062 * swing, 0.062 * swing + 0.075 * prepare, -0.18 * reach_step)
                 + 0.095 * hit + 0.06 * brake) * free;
-            let tilt = Vec3::new(-0.13 * reach_step, 0.0, -0.09 * swing) * free;
+            let mut tilt = Vec3::new(-0.13 * reach_step, 0.0, -0.09 * swing) * free;
+            // On the walk it ticks the ground on the beat (Joep): lifted and
+            // swung forward between beats, down upright on it. Standing it
+            // only hops along with the body.
+            let tick = self.stride * free;
+            let lifted = (dance.amount - dance.step().0).max(0.0) * tick;
+            let drift = drift + Vec3::Y * ((0.05 + 0.16 * self.stride) * down * free + 0.2 * lifted) + Vec3::Z * 0.1 * lifted;
+            tilt += Vec3::new(-0.38 * lifted, 0.0, 0.2 * side * tick);
+            self.ticks = tick * dance.amount;
             pose.insert(s, trs(Vec3::new(rest.x, rest.y, w.staff_z) + drift + carry, euler(Vec3::new(w.staff_rx, 0.0, roll) + lean + tilt), Vec3::ONE));
         }
         let k12 = 1.0 - (-12.0 * dt).exp();
@@ -296,6 +323,8 @@ pub struct EnemyAnim {
     stride: f32,
     flap: f32,
     walk: f32,
+    /// How much of the dance shows: less while it winds up a blow.
+    groove: f32,
     pub(crate) attack: crate::attacks::Beat,
     spin: f32,
     /// Seconds since it died.
@@ -427,6 +456,13 @@ impl EnemyAnim {
         }
     }
 
+    /// The dance as this monster does it now: (down, side), as [`Dance::step`].
+    pub fn moves(&self, dance: Dance, seed: u32) -> (f32, f32) {
+        let (down, side) = dance.step();
+        let side = side * ((self.groove - 0.45) / 0.55).clamp(0.0, 1.0);
+        (down * self.groove, if seed % 2 == 0 { side } else { -side })
+    }
+
     /// The model's transform under the monster's root (Enemy._animate).
     /// `rigged`: its clips move the body, so the whole-body bob, wind-up lean
     /// and toppling are left to them.
@@ -437,9 +473,12 @@ impl EnemyAnim {
         let active = a.alive && a.frozen <= 0.0 && a.stun <= 0.0;
         let speed = if active { a.vel.with_y(0.0).length().min(a.speed as f32 * 1.25) } else { 0.0 };
         self.stride = lerp(self.stride, smoothstep(0.1, 1.2, speed), 1.0 - (-11.0 * dt).exp());
-        self.walk = (self.walk + dt * (3.0 * self.stride + 2.6 * speed / base.max(0.1))) % TAU;
+        self.walk = dance.walk(self.walk, 3.0 * self.stride + 2.6 * speed / base.max(0.1), dt);
         if active {
-            self.flap = (self.flap + dt * 18.0) % TAU;
+            self.flap = match dance.beat() {
+                Some(beat) => body::on_beat(self.flap / TAU, 18.0 / TAU, beat, dt).rem_euclid(1.0) * TAU,
+                None => (self.flap + dt * 18.0) % TAU,
+            };
         }
         if !a.alive {
             *self.dead_t.get_or_insert(0.0) += dt;
@@ -454,7 +493,8 @@ impl EnemyAnim {
         let jitter = (seed % 97) as f32;
         if cfg.key == "sprite" {
             pos.y = ((time + (seed % 53) as f32) * 3.3).sin() * 0.15;
-            self.spin += dt * 6.0;
+            // Half a turn a beat, to the music.
+            self.spin += dt * dance.beat().map_or(6.0, |(_, period)| PI / period);
             rot.y = self.spin;
         } else if cfg.key == "wraith" || model == "wraith" {
             pos.y = 0.3 + (time * 1000.0 / 400.0).sin() * 0.1;
@@ -466,6 +506,10 @@ impl EnemyAnim {
             let tt = time + jitter;
             pos.y = 0.25 + (tt * 2.1).sin() * 0.15;
             rot.z = (tt * 1.3).sin() * 0.08;
+        }
+        // What hovers rises between beats and drops onto them.
+        if active && let hover @ 0.01.. = match model { "sprite" | "watcher" => 0.2, "wraith" => 0.18, "bat" => 0.14, _ => 0.0 } {
+            pos.y += hover * (dance.amount - 2.0 * dance.step().0);
         }
         // Only the drawn heading trails a turn. Settle before a locked
         // strike and before a corpse is handed to physics.
@@ -486,16 +530,16 @@ impl EnemyAnim {
             pos.y -= (0.05 * brace + 0.009 * check.length()) * base.min(1.8);
         }
         // To the music: a bounce and a rock from side to side, neighbours
-        // opposite. Never while it winds up: that is its warning.
-        if active && !e.under && phase.is_none() {
-            let (down, side) = dance.step();
-            let side = if seed % 2 == 0 { side } else { -side };
-            scale.y *= 1.0 - 0.11 * down;
-            scale.x *= 1.0 + 0.04 * down;
-            scale.z *= 1.0 + 0.04 * down;
-            rot.z += 0.12 * side;
-            rot.y += 0.16 * side;
-        }
+        // opposite. Winding up a blow it only keeps a small bounce, turned
+        // nowhere: where it aims is its warning.
+        let want = if !active || e.under { 0.0 } else if phase.is_some() { 0.45 } else { 1.0 };
+        self.groove = lerp(self.groove, want, 1.0 - (-10.0 * dt).exp());
+        let (down, side) = self.moves(dance, seed);
+        scale.y *= 1.0 + 0.05 * dance.amount * self.groove - 0.16 * down;
+        scale.x *= 1.0 + 0.06 * down;
+        scale.z *= 1.0 + 0.06 * down;
+        rot.z += 0.15 * side;
+        rot.y += 0.2 * side;
         if a.alive {
             let local = self.deflection;
             pos += local * 0.077;
@@ -699,9 +743,32 @@ mod tests {
     }
 
     #[test]
+    fn a_walking_staff_ticks_the_ground_on_the_beat() {
+        let kits = crate::kits::Kits::load(None).unwrap();
+        let kit = kits.kit("wizard").unwrap();
+        let staff = kit.tree.node("staff").unwrap();
+        let mut a = Actor::new(0, Vec3::ZERO, 100.0, 0.3, 5.0);
+        a.vel = Vec3::Z * 4.0;
+        let mut w = Wizard::default();
+        w.staff_z = 0.18;
+        w.aim_dir = Vec3::Z;
+        let mut anim = WizardAnim::default();
+        let (mut on, mut lift) = (vec![], 0.0f32);
+        for frame in 0..240 {
+            let beats = frame as f32 / 30.0;
+            let pose = anim.pose(kit, &a, &w, Dance { beats, period: 0.5, amount: 1.0 }, 1.0 / 60.0);
+            let foot = posed(kit, &pose, staff).transform_point3(STAFF_FOOT).y;
+            if frame > 120 && frame % 30 == 0 { on.push(foot); }
+            if frame > 120 { lift = lift.max(foot); }
+        }
+        assert!(on.iter().all(|y| y.abs() < 0.05), "on the ground on the beat: {on:?}");
+        assert!(lift > 0.2, "off it in between: {lift}");
+    }
+
+    #[test]
     fn a_dance_is_lowest_on_the_beat_and_nothing_without_music() {
         assert_eq!(Dance::default().step(), (0.0, 0.0));
-        let at = |beats| Dance { beats, amount: 1.0 }.step();
+        let at = |beats| Dance { beats, period: 0.5, amount: 1.0 }.step();
         assert!(at(4.0).0 > 0.99 && at(4.6).0 < 0.1);
         assert!(at(4.0).1 > 0.99 && at(5.0).1 < -0.99, "the weight changes hip every beat");
         // No jump where one beat ends and the next begins.

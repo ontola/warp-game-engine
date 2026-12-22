@@ -393,6 +393,18 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Something that repeats `rate` times a second (steps, wing beats), `count`
+/// of them done, `dt` seconds on: at the nearest rate that fits the beat
+/// (half as often as it up to four times as often), eased so that whole
+/// counts fall on it.
+pub fn on_beat(count: f32, rate: f32, (beats, period): (f32, f32), dt: f32) -> f32 {
+    if rate * period < 1e-3 { return count; }
+    let each = (rate * period).log2().round().clamp(-1.0, 2.0).exp2();
+    let next = count + each * dt / period;
+    let off = beats * each - next;
+    next + (off - off.round()) * (1.0 - (-6.0 * dt).exp())
+}
+
 fn toward(v: &mut f32, to: f32, rate: f32, dt: f32) {
     *v += (to - *v) * (rate * dt).min(1.0);
 }
@@ -401,6 +413,10 @@ fn toward(v: &mut f32, to: f32, rate: f32, dt: f32) {
 /// doing and how long its legs are.
 #[derive(Clone, Debug, Default)]
 pub struct Gait {
+    /// Music to walk to: beats so far (whole on a beat) and seconds between
+    /// them. Feet then land on the beat, or on every half or second one,
+    /// whichever is nearest to the body's own pace.
+    pub beat: Option<(f32, f32)>,
     phase: f32,
     idle_t: f32,
     moving: f32,
@@ -424,7 +440,11 @@ impl Gait {
         toward(&mut self.jog, smooth(1.4, 3.0, v), 5.0, dt);
         // Steps a second: a stroll to a run.
         let cadence = (0.8 + 0.6 * smooth(0.8, 4.0, v)) / size.sqrt();
-        self.phase = (self.phase + cadence * dt).fract();
+        self.phase = match self.beat {
+            // A foot lands at the start and halfway through the clips.
+            Some(beat) => on_beat(self.phase * 2.0, cadence * 2.0, beat, dt).rem_euclid(2.0) * 0.5,
+            None => (self.phase + cadence * dt).fract(),
+        };
         self.idle_t += dt;
         let len = |clip: usize| c.lengths[clip];
         let mut out = vec![
@@ -488,6 +508,24 @@ mod tests {
 
     fn set() -> ClipSet {
         ClipSet { idle: 0, walk: 1, jog: 2, hit: 3, death: 4, lengths: vec![1.0; 5] }
+    }
+
+    #[test]
+    fn feet_land_on_the_beat() {
+        for (bpm, speed) in [(85.0, 1.2), (129.0, 1.6), (129.0, 4.0), (170.0, 2.5)] {
+            let mut g = Gait::default();
+            let (mut now, period, dt) = (0.17, 60.0 / bpm, 1.0 / 60.0);
+            for _ in 0..240 {
+                now += dt;
+                g.beat = Some((now / period, period));
+                g.step(&set(), 0.92, &Doing { speed, wind: None, hit: false, dead: false, held: false }, dt);
+            }
+            // Steps so far against halves of a beat: every step on one of
+            // them, or (faster) on a quarter.
+            let k = on_beat(0.0, 2.0 * (0.8 + 0.6 * smooth(0.8, 4.0, speed)), (0.0, period), period).round().max(0.5);
+            let off = now / period * k - g.phase * 2.0;
+            assert!((off - off.round()).abs() < 0.02, "{bpm} bpm at {speed} m/s: {off}");
+        }
     }
 
     fn walk_phase_after(hip: f32) -> f32 {

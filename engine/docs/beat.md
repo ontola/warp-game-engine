@@ -25,8 +25,9 @@ is no beat.
 `Tracker` turns samples into a `Beat { bpm, at }`: onsets per frequency band,
 their autocorrelation for the tempo (70 to 180 BPM), then a fold of the last
 ten seconds at that tempo for the phase. It takes 5 to 7 seconds for most
-songs, holds on through fills, and lets go after 0.7 s of silence. Tempo can
-come out at half or double of what a person would tap.
+songs, holds on through fills and breaks of about 12 seconds, and lets go after
+0.7 s of silence. Tempo can come out at half or double of what a person would
+tap, but does not switch between them within a song.
 
 `Follower` gives a count of beats that only runs forward, easing corrections in.
 
@@ -40,14 +41,17 @@ come out at half or double of what a person would tap.
 - Offer an off switch and an offset in milliseconds, for a TV that is late.
 
 `WARP_BEAT=120` is a metronome instead of listening, `WARP_BEAT=off` hears
-nothing. `cargo run --release -p beat --example listen` prints what it hears;
+nothing (both only where the game listens; Spellstorm's `shot` has `--beat`).
+`cargo run --release -p beat --example listen` prints what it hears;
 with `-` it reads 48 kHz mono f32 samples from stdin.
 
 ## In Spellstorm
 
 `app/src/beat.rs` owns the listener and the settings *Move to the music*
 (dance and shoot, dance, off) and *Beat later or earlier*. `anim::Dance` bends
-knees and sways hips, for monsters too except while they wind up an attack.
+knees and sways hips. Monsters bounce and rock, a little while they wind up an
+attack; steps, wing flaps and hovering keep to the beat too (`body::on_beat`),
+and a walking wizard's staff ticks the ground on it.
 `sim/src/tempo.rs` puts staff bolts and sentry shots on the nearest straight
 part of a beat (four beats to an eighth of one). The first shot leaves at
 once, the next ones fall on the beat. Each shot's damage, ammo and enchantment

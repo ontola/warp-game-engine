@@ -147,6 +147,8 @@ pub struct View {
     built_wizards: usize,
     /// The music everyone moves to (beat.rs).
     pub dance: anim::Dance,
+    /// The beat the staffs last ticked on.
+    ticked: f32,
     wizard_anims: Vec<anim::WizardAnim>,
     enemy_anims: HashMap<hecs::Entity, anim::EnemyAnim>,
     /// The monsters' motion-captured clips, and each kit's rig.
@@ -230,6 +232,7 @@ impl View {
             wizard_pieces: HashMap::new(),
             built_wizards: 0,
             dance: Default::default(),
+            ticked: 0.0,
             wizard_anims: vec![],
             dolls: Default::default(),
             raised: Vec::new(),
@@ -611,6 +614,8 @@ impl View {
         self.wizard_anims.resize_with(w.wizards.len(), Default::default);
         // Where each staff's gem is as the staff moves: its light and orbs sit there.
         let mut gems = vec![None; w.wizards.len()];
+        let tick = self.dance.beats.floor() != self.ticked && dt > 0.0;
+        if tick { self.ticked = self.dance.beats.floor(); }
         let doll_alpha = self.dolls.step(dt);
         self.office_writing(w, dt);
         for (i, &id) in w.wizards.iter().enumerate() {
@@ -620,6 +625,11 @@ impl View {
             let Some(kit) = self.kits.kit("wizard") else { continue };
             let pose = self.wizard_anims[i].pose(kit, &a, &wz, self.dance, dt);
             let at = Mat4::from_translation(a.pos);
+            // The staff ticks the ground: a little dust where it lands.
+            if tick && a.alive && self.wizard_anims[i].ticks > 0.4 && let Some(s) = kit.tree.node("staff") {
+                let foot = (at * anim::posed(kit, &pose, s)).transform_point3(anim::STAFF_FOOT).with_y(a.pos.y + 0.04);
+                self.fx.puff(foot, [0.62, 0.56, 0.48, 0.7], 0.13);
+            }
             // A fallen wizard goes limp: a ragdoll thrown as it stood, with
             // its momentum and the killing blow (Joep).
             let mut fallen = self.dolls.dolls.get(i).is_some_and(Option::is_some);
@@ -751,10 +761,13 @@ impl View {
                     held: a.frozen > 0.0 || a.stun > 0.0,
                 };
                 ea.hurt_seen = a.hurt_t;
+                ea.body.beat = self.dance.beat();
                 let layers = ea.body.step(&clips.set, b.hip() * kit.base_scale, &doing, dt);
                 let mut pose = b.pose(lib, &layers);
                 ea.attack.skeleton(e.cfg().key, b, &mut pose);
                 crate::attacks::flinch(ea.deflection, b, &mut pose);
+                let (down, side) = ea.moves(self.dance, seed);
+                crate::attacks::nod(down, side, b, &mut pose);
                 (pose, b)
             });
             let creature = ea.pieces(e.cfg().key, seed);

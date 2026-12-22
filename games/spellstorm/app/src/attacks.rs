@@ -357,6 +357,25 @@ pub fn flinch(hit: Vec3, b: &Bound, pose: &mut [Mat4; BONES]) {
     }
 }
 
+/// To the music: head and shoulders nod onto the beat (`down` 0 to 1) and
+/// roll from side to side (`side` -1 to 1) over legs that keep walking.
+pub fn nod(down: f32, side: f32, b: &Bound, pose: &mut [Mat4; BONES]) {
+    if down == 0.0 && side == 0.0 {
+        return;
+    }
+    use Bone::*;
+    let hip = b.rest[Pelvis as usize].unwrap_or(Vec3::Y * b.hip());
+    let chest = around(pose[Pelvis as usize].transform_point3(hip), Quat::from_euler(glam::EulerRot::YXZ, 0.24 * side, 0.2 * down, 0.14 * side));
+    for bone in ALL_BONES {
+        if matches!(bone, Spine1 | Spine2 | Spine3 | Neck | Head | ClavicleL | ClavicleR | UpperArmL | LowerArmL | HandL | UpperArmR | LowerArmR | HandR) {
+            pose[bone as usize] = chest * pose[bone as usize];
+        }
+    }
+    if let Some(at) = b.rest[Head as usize] {
+        pose[Head as usize] = around(pose[Head as usize].transform_point3(at), Quat::from_rotation_x(0.4 * down)) * pose[Head as usize];
+    }
+}
+
 fn around(at: Vec3, r: Quat) -> Mat4 {
     Mat4::from_rotation_translation(r, at - r * at)
 }

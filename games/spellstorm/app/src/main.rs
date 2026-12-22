@@ -4,7 +4,7 @@
 //!   spellstorm play [--players 1] [--bots 0] [--seed 7] [--fullscreen]
 //!   spellstorm shot --out-dir DIR [--from T] [--every N] [--count C]   (a PNG sequence; SPELLSTORM_NO_HUD=1 hides the HUD)
 //!   spellstorm shot --out frame.png [--portrait | --bestiary] [--seed 7] [--bots 3] [--ticks 240] [--size 1920x1080] [--menu]
-//!                   [--fall-at T (a revive, with --humans 2)] [--cast fire,fire [--cast-at T]] [--bolts frost] [--lua CODE [--lua-at TICK]] [--beat BPM]
+//!                   [--fall-at T (a revive, with --humans 2)] [--cast fire,fire [--cast-at T]] [--bolts frost] [--lua CODE [--lua-at TICK]] [--beat BPM] [--walk]
 //!
 //! The sim is games/spellstorm/sim (hecs, the Godot game's rules); the look
 //! comes from the Godot game's own models and materials (assets/kits).
@@ -175,6 +175,7 @@ fn run() -> Result<(), String> {
             if let Some(d) = &out_dir {
                 std::fs::create_dir_all(d).map_err(|e| format!("{d}: {e}"))?;
             }
+            let walkers = if flag("--walk") { numf("--humans", 1.0) as usize } else { 0 };
             let mut seq_n = 0u32;
             let mut cameras = Vec::new();
             for t in 0..ticks * if until_swing { 20 } else { 1 } {
@@ -220,7 +221,13 @@ fn run() -> Result<(), String> {
                     let at = game.world.staff_tip(id) + dir * 0.1;
                     game.world.fire_bolt(spellstorm::spells::Bolt::new(id, bs, dir, at, Vec::new(), 1.0, true));
                 }
-                game.step(&[]);
+                // --walk: the first wizards stroll in a circle (a look at the gait).
+                if walkers > 0 {
+                    let k = t as f32 / 60.0;
+                    game.step(&vec![app::Controls { mv: [k.cos() * 0.8, k.sin() * 0.8], ..Default::default() }; walkers]);
+                } else {
+                    game.step(&[]);
+                }
                 if until_swing && t >= ticks && game.world.wizards.iter().any(|&id| { let s = game.world.wiz(id).swing_t; let at: f64 = std::env::var("SPELLSTORM_SWING").ok().and_then(|v| v.parse().ok()).unwrap_or(0.15); s > at - 0.017 && s <= at }) {
                     break;
                 }
