@@ -30,5 +30,27 @@ Rejected or corrected while looking:
 - Depth capped at 16 let a low sun through the back of the head; 64 does not.
 - Locs: jittering the patch middle per hair gave every hair its own line.
 
-Open: hair that swings can pass through a shoulder, bangs can open a gap, no
-real-GPU timing yet.
+Open: hair that swings can pass through a shoulder, bangs can open a gap.
+
+## Timing
+
+RTX, human-lab at native resolution, median of 150 frames, GPU ms for the
+whole frame (player hair in brackets), before this change and with it, still
+without the distance steps below:
+
+| view | 1440p | 2160p |
+| --- | --- | --- |
+| afro, face | 2.81 to 2.96 (0.44 to 0.27) | 5.72 to 5.74 (0.74 to 0.72) |
+| locs, face | 2.88 to 3.12 (0.65 to 0.65) | 5.85 to 5.83 (0.91 to 0.89) |
+| bob, face | 2.76 to 2.95 (0.46 to 0.67) | 5.57 to 5.79 (0.37 to 0.84) |
+| row of eight | 2.85 to 4.09 (0.61 to 1.77) | 5.56 to 6.89 (0.27 to 1.85) |
+
+The sun shadow is 0.08 to 0.13 ms of it. The small heads of the row cost more
+than one that fills the screen: every strand was drawn at any distance. Now a
+head draws a share of its strands by its height in pixels, each as much
+wider, and fewer points per strand: in that row a tenth of the vertices, with
+no difference to see.
+
+The strands used to lie in the order of the head's triangles, so a share of
+them (the sun shadow's quarter, a far head) covered one side of the head
+only. They are now stored scattered.

@@ -1052,7 +1052,25 @@ pub(super) fn strands(body: &[BodyVertex], indices: &[u32], eyes: Vec3, skull: f
             }
         }
     }
-    (out, cords)
+    (scattered(&out), scattered(&cords))
+}
+
+/// The strands in an order in which every first so many lie all over the
+/// head: what a far head draws, and what casts into a sun map
+/// (player_strands.wgsl `choose`).
+fn scattered<T: Copy>(points: &[T]) -> Vec<T> {
+    let n = points.len() / POINTS;
+    let shares = |mut a: usize, mut b: usize| {
+        while b > 0 {
+            (a, b) = (b, a % b);
+        }
+        a > 1
+    };
+    let mut step = (n as f64 * 0.618_034) as usize;
+    while n > 1 && shares(step.max(1), n) {
+        step += 1;
+    }
+    (0..n).flat_map(|i| &points[i * step.max(1) % n * POINTS..][..POINTS]).copied().collect()
 }
 
 #[cfg(test)]
@@ -1202,6 +1220,21 @@ mod tests {
             at_hem += usize::from(tip.y < cut.hem + 0.04);
         }
         assert!(at_hem > hair.len() / POINTS / 2, "{at_hem} strands reach the hem");
+    }
+
+    #[test]
+    fn any_share_of_the_strands_covers_the_whole_head() {
+        let (body, indices, eyes) = person(7);
+        let (hair, _) = strands(&body, &indices, eyes, 1., Cut::styled(5, Style::Crop));
+        let n = hair.len() / POINTS;
+        let mean = |to: usize| (0..to).map(|i| metres(&hair[i * POINTS..], eyes, 0)).sum::<Vec3>() / to as f32;
+        let spread = |to: usize| (0..to).map(|i| metres(&hair[i * POINTS..], eyes, 0).distance_squared(mean(to))).sum::<f32>() / to as f32;
+        for share in [4, 16] {
+            let apart = mean(n / share).distance(mean(n));
+            assert!(apart < 0.004, "the first {}th lies {apart} m aside", share);
+            let ratio = spread(n / share) / spread(n);
+            assert!((0.9..1.1).contains(&ratio), "the first {share}th spreads {ratio} of the whole");
+        }
     }
 
     #[test]
