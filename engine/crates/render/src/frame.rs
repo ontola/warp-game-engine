@@ -1732,6 +1732,10 @@ pub struct Renderer {
     /// The full split's group 3 for a probe face (surface, terms, light),
     /// when captures run the split ([`Self::unlit_split`]).
     probe_split: std::sync::OnceLock<[wgpu::BindGroup; 3]>,
+    /// The fog of a reflection probe's capture, made for the first capture
+    /// with fog; its layout and that of its group 3.
+    probe_fog: std::sync::OnceLock<wgpu::ComputePipeline>,
+    probe_fog_layout: (wgpu::PipelineLayout, wgpu::BindGroupLayout),
     rsm: std::sync::Mutex<crate::rsm::Targets>,
     bounce_voxels: Option<(usize, crate::rsm::VoxelBounds)>,
     scene_voxels: std::sync::Mutex<Option<crate::rsm::SceneVoxels>>,
@@ -2075,6 +2079,11 @@ fn terrain_coarse_out_bindings() -> Vec<(u32, wgpu::BindingType)> {
 /// only the fog writes.
 fn fog_out_bindings() -> Vec<(u32, wgpu::BindingType)> { vec![storage_3d_out(28)] }
 
+/// Group 3 of `shade_probe_fog` (shade.wgsl): the lit face it goes over.
+fn probe_fog_bindings() -> Vec<(u32, wgpu::BindingType)> {
+    vec![(41, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false })]
+}
+
 /// Group 3 of `sun_bounce_inject` and `sun_bounce_gather` (sun_bounce.wgsl).
 fn sun_bounce_bindings() -> Vec<(u32, wgpu::BindingType)> { vec![(35, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }), storage_3d_out(36)] }
 /// The grid's cells and its bytes (sun_bounce.wgsl: 1 m and 2 m cells, two words each).
@@ -2101,6 +2110,7 @@ fn shade_compute_layouts() -> Vec<(&'static str, Vec<Vec<(u32, wgpu::BindingType
         ("shade, classify, rsm, voxels", vec![scene_layout_bindings(), shade_layout_bindings()]),
         ("terrain coarse", vec![scene_layout_bindings(), shade_layout_bindings(), vec![], terrain_coarse_out_bindings()]),
         ("fog inject", vec![scene_layout_bindings(), shade_layout_bindings(), vec![], fog_out_bindings()]),
+        ("probe fog", vec![scene_layout_bindings(), shade_layout_bindings(), vec![], probe_fog_bindings()]),
         ("sun bounce", vec![scene_layout_bindings(), shade_layout_bindings(), vec![], sun_bounce_bindings()]),
         ("bake sky visibility", vec![vec![], sky_in, vec![], sky_out]),
     ]
@@ -2744,6 +2754,22 @@ impl Renderer {
             pass.set_pipeline(self.shade_pipeline(gpu));
             pass.dispatch_workgroups(groups, groups, 1);
             drop(pass);
+        }
+        // The compact shade has no froxel fog, in a capture either.
+        if gi.fog[0] > 0.0 && self.shade_entry == "shade" {
+            let pipe = self.probe_fog.get_or_init(|| {
+                let free = self.shade_game_free.text.as_deref().filter(|_| self.shade_game_free.wants("shade_probe_fog"));
+                let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(if free.is_some() { "shade game-free" } else { "shade" }),
+                    source: wgpu::ShaderSource::Wgsl(free.unwrap_or(&self.shade_text).into()) });
+                shade_kernel(&gpu.device, gpu.pipeline_cache(), &self.probe_fog_layout.0, &module, &self.shade_game_free, "probe fog", "shade_probe_fog", &self.shade_constants)
+            });
+            let radiance = bind(gpu, &self.probe_fog_layout.1, &[(41, wgpu::BindingResource::TextureView(self.probes.copy_radiance(gpu, enc)))]);
+            let t = self.query.as_ref().map(|(qs, _, _)| { names.push("probe fog"); (qs, timestamp_pair(ts)) });
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("probe fog"),
+                timestamp_writes: t.map(|(qs, i)| wgpu::ComputePassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }) });
+            for (k, b) in binds.iter().copied().chain([&radiance]).enumerate() { pass.set_bind_group(k as u32, b, &[]); }
+            pass.set_pipeline(pipe);
+            pass.dispatch_workgroups(groups, groups, 1);
         }
         self.probes.copy_face(enc, job.probe, face);
         }
@@ -3634,6 +3660,8 @@ impl Renderer {
         // Froxel fog injection: shade's groups and its own group 3 (the cells).
         let fog_out_layout = layout(gpu, "fog inject out", &fog_out_bindings());
         let fog_inject_pl = pl(&[lighting_scene_layout, &shade_layout, &clustered.layout, &fog_out_layout]);
+        let probe_fog_in = layout(gpu, "probe fog in", &probe_fog_bindings());
+        let probe_fog_layout = (pl(&[lighting_scene_layout, &shade_layout, &clustered.layout, &probe_fog_in]), probe_fog_in);
         let fog_inject = (vb && !simple_lighting).then(|| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label:Some("fog_inject"),layout:Some(&fog_inject_pl),module:shade_mod_for("fog_inject"),entry_point:Some("fog_inject"),
             compilation_options:wgpu::PipelineCompilationOptions {constants:&game_free.constants("fog_inject", &shade_constants),..Default::default()},cache: gpu.pipeline_cache(),
@@ -3879,7 +3907,7 @@ impl Renderer {
             raster_cached_sun,sun_clipmap:sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none(),clipmap_policy:std::sync::Mutex::new(None),clipmap_log:Default::default(),clipmap_bases:std::sync::Mutex::new(Vec::new()),clipmap_extents:std::sync::Mutex::new(Vec::new()),shadow_damage:std::sync::Mutex::new(shadow_damage),legacy_shadow_wind,
             raster_far_sun_depth,
             raster_rsm,
-            probes: crate::reflection_probes::Probes::new(gpu, vb), probe_view: std::sync::OnceLock::new(), probe_split: std::sync::OnceLock::new(),
+            probes: crate::reflection_probes::Probes::new(gpu, vb), probe_view: std::sync::OnceLock::new(), probe_split: std::sync::OnceLock::new(), probe_fog: std::sync::OnceLock::new(), probe_fog_layout,
             fog_inject, split_shade, split_full_shade, froxels: VbOnly(vb.then(|| std::sync::Mutex::new(crate::froxel_fog::FroxelVolumes::new(gpu)))),
             rsm_gather, rsm: std::sync::Mutex::new(crate::rsm::Targets::new(gpu)), bounce_voxels: scene.bounce_voxels, scene_voxels: Default::default(), voxels_uploaded: Default::default(),
             sun_scene_bounds,
@@ -5067,6 +5095,7 @@ impl Renderer {
             // Made again from the new text when next asked for.
             *self.shade_unlit.lock().unwrap() = None;
             self.shade_diagnostic = std::sync::OnceLock::new();
+            self.probe_fog = std::sync::OnceLock::new();
         }
         if let Some(reload) = transparency { self.transparency.as_mut().unwrap().commit_reload(reload); }
         if let Some(reload) = grass { self.grass.as_mut().unwrap().commit_reload(reload); }
@@ -9500,6 +9529,57 @@ mod split_unlit_tests {
             }
         }
         clear();
+    }
+
+    /// A reflection probe's capture with fog: `shade_probe_fog` over the lit
+    /// face gives the picture the light kernel gave when it marched the fog
+    /// itself, and is made for the first such capture only.
+    #[test]
+    #[ignore = "exclusive GPU test: sets KERN_SHADER_DIR"]
+    fn probe_fog_is_a_pass_of_its_own() {
+        let gpu = Gpu::new().unwrap();
+        clear();
+        let mut scene = scene(false);
+        let mirror = scene.add_material(Material { tint: [0.9; 3], layer: -1, roughness: 0.05, flags: 0, scale: 1.0, metal: 1.0 });
+        let cube = scene.add_mesh(&crate::primitives::cube(mirror).mesh());
+        scene.add_instance(cube, Affine3A::from_scale_rotation_translation(Vec3::new(2.0, 2.0, 0.2), Quat::from_rotation_y(0.4), Vec3::new(0.0, 1.0, -2.0)));
+        let fog = |density: f32| { let mut l = light(); l.froxel_fog = Some(crate::froxel_fog::FroxelFog { density, ..Default::default() }); l };
+        // Close to the mirror, so the fog in front of it is thin.
+        let views = [ViewRect { cam: Camera { pos: Vec3::new(0.3, 1.2, -0.8), target: Vec3::new(0.0, 1.0, -2.0), fov_y: 1.0, near: 0.05 }, x: 0, y: 0, w: 96, h: 64 }];
+        let draw = |light: &Lighting| {
+            let r = Renderer::new(&gpu, &scene, light);
+            r.set_reflection_probes(&[crate::reflection_probes::ProbeBox { capture: Vec3::new(1.5, 1.0, 1.0), min: Vec3::splat(-6.0), max: Vec3::splat(6.0) }]).unwrap();
+            for _ in 0..4 { r.try_render_views(&gpu, &views, light, 96, 64, &[]).unwrap(); }
+            r.reset_capture_sampling();
+            (r.try_render_views(&gpu, &views, light, 96, 64, &[]).unwrap().0, r.probe_fog.get().is_some())
+        };
+        let (_, made) = draw(&light());
+        assert!(!made, "no fog, no kernel for it");
+        let (own, made) = draw(&fog(0.4));
+        assert!(made);
+        // The light kernel with the march in it, and nothing left to the pass.
+        let whole = include_str!("shaders/shade.wgsl").replace("\r\n", "\n");
+        let edit = |source: String, from: &str, to: &str| { assert_eq!(source.matches(from).count(), 1, "{from}"); source.replace(from, to) };
+        let march = "fog_capture(view.cam.xyz, view.cam.xyz + dir * min(dist, gi.fog.z), px)";
+        let whole = edit(whole, &format!("let fw = {march};"), "let fw = vec4<f32>(0.0, 0.0, 0.0, 1.0);");
+        let whole = edit(whole, "    if fog_on() && gi.fog.w <= 2.5 {\n        // View depth from",
+            &format!("    if fog_on() && gi.fog.w > 2.5 {{ let fw = {march}; rad = rad * fw.a + fw.rgb; }}\n    if fog_on() && gi.fog.w <= 2.5 {{\n        // View depth from"));
+        let none = edit(whole.clone(), &format!("let fw = {march}; rad"), "let fw = vec4<f32>(0.0, 0.0, 0.0, 1.0); rad");
+        let dir = std::env::temp_dir().join(format!("warp-probe-fog-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut with = |source: &str| {
+            std::fs::write(dir.join("shade.wgsl"), source).unwrap();
+            set(&[("KERN_SHADER_DIR", dir.to_str())]);
+            let picture = draw(&fog(0.4)).0;
+            clear();
+            picture
+        };
+        let (whole, none) = (with(&whole), with(&none));
+        std::fs::remove_dir_all(&dir).unwrap();
+        let off = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        println!("own pass {} of 255 off, without any fog {}", off(&own, &whole), off(&none, &whole));
+        assert!(off(&own, &whole) <= 1, "{} of 255", off(&own, &whole));
+        assert!(off(&none, &whole) > 8, "the mirror shows the fog");
     }
 
     /// `reload_shaders` remakes the split kernels: a shader edit reaches

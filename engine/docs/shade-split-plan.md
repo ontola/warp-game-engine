@@ -200,3 +200,29 @@ frames each, median [range] in ms:
 
 The whole frame is the same within the spread, so the native default stays
 off. The same frame looks the same: mean difference 0.03 of 255.
+
+## Status 23 December 2026: a smaller light kernel
+
+`shade_full_light_terms` was the longest kernel left (about 11 s in Chromium on
+an RTX 5070 Ti). `engine/tools/kernel-compile-time.cjs` times a kernel in a
+browser with parts of it emptied. What it found, and what changed:
+
+- `fog_capture`, the fog march of a reflection probe's capture, was in the
+  light kernel of every game though no normal frame runs it. It is a kernel of
+  its own now (`shade_probe_fog`, over the lit face), made for the first
+  capture with fog.
+- `receiver_sky` was in the terms kernel too (for leaves). The terms kernel
+  makes it for all pixels (`sky_seen`). No more memory: the terms' two words
+  hold six shares of 10 or 11 bits, stored as square roots (`pack_shares`).
+
+Compile time, Chromium with SwiftShader, each kernel alone:
+
+| Kernel | Before | Now |
+| --- | --- | --- |
+| light after terms | 7.8 to 8.1 s | 4.1 to 4.3 s |
+| terms | 2.5 to 3.0 s | 3.6 s |
+
+Pictures, lavapipe: a foggy room with a mirror at most 1 of 255 off
+(`probe_fog_is_a_pass_of_its_own`), the Swiss flight and terrain with a car at
+most 2 of 255 off against one kernel. Next in size: the sun march of
+`apply_distance_fog` (about 1.3 s of the light kernel).

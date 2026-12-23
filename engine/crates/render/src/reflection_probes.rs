@@ -213,6 +213,7 @@ pub(crate) struct Probes {
     /// Per face: which face and layer the mips and prefilter write.
     params: [wgpu::Buffer; 6],
     capture: std::sync::OnceLock<Capture>,
+    radiance_copy: std::sync::OnceLock<(wgpu::Texture, wgpu::TextureView)>,
 }
 
 /// The cubemap to draw this frame.
@@ -248,7 +249,7 @@ impl Probes {
         let params = std::array::from_fn(|_| gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("reflection probe face"), size: 16,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }));
         Self { schedule: Default::default(), view: cube_view(&filtered), raw_view: cube_view(&raw), raw, filtered,
-            pipelines: crate::frame::VbOnly(pipelines), layout, sampler, params, capture: std::sync::OnceLock::new() }
+            pipelines: crate::frame::VbOnly(pipelines), layout, sampler, params, capture: std::sync::OnceLock::new(), radiance_copy: std::sync::OnceLock::new() }
     }
 
     pub fn set(&self, boxes: &[ProbeBox]) -> Result<(), String> {
@@ -300,6 +301,21 @@ impl Probes {
                 hdr_view: hdr.create_view(&Default::default()), hdr, scratch, indirect }
         });
         (&c.vis, &c.depth, &c.hdr_view, &c.scratch, &c.indirect)
+    }
+
+    /// A copy of the radiance target, for a pass that reads what is there and
+    /// writes over it (shade.wgsl shade_probe_fog).
+    pub fn copy_radiance(&self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder) -> &wgpu::TextureView {
+        let c = self.capture.get().expect("probe targets");
+        let (copy, view) = self.radiance_copy.get_or_init(|| {
+            let t = gpu.device.create_texture(&wgpu::TextureDescriptor { label: Some("reflection probe radiance without fog"), size: c.hdr.size(),
+                mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: c.hdr.format(),
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[] });
+            let v = t.create_view(&Default::default());
+            (t, v)
+        });
+        enc.copy_texture_to_texture(c.hdr.as_image_copy(), copy.as_image_copy(), c.hdr.size());
+        view
     }
 
     /// After shade drew a face of `probe` into the radiance target: copy it

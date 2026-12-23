@@ -3714,7 +3714,8 @@ fn shade(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) li
     let s = full_material(g);
     if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(s.base,vec3<f32>(65504.0)),1.0)); return; }
     let q = light_point(g, s);
-    full_light(g, s, q, sun_shadows(g, s, q), contact_terms(g, s, q, leaf_sky_vis(g, q)));
+    let sky = sky_seen(g, q);
+    full_light(g, s, q, sun_shadows(g, s, q), contact_terms(g, s, q, sky.x), sky);
     if SHADE_DIAGNOSTICS { shade_diagnostics(g, s, q); }
 }
 
@@ -3793,14 +3794,28 @@ fn load_full_surface(g: FullPixel) -> FullSurface {
     return s;
 }
 
+// Three shares (0 to 1) in a word, 11, 10 and 11 bits, as their square root:
+// 0 and 1 stay exact and a dark corner keeps its steps small.
+fn pack_shares(v: vec3<f32>) -> u32 {
+    let q = vec3<u32>(sqrt(clamp(v, vec3<f32>(0.0), vec3<f32>(1.0))) * vec3<f32>(2047.0, 1023.0, 2047.0) + 0.5);
+    return q.x | (q.y << 11u) | (q.z << 21u);
+}
+fn unpack_shares(w: u32) -> vec3<f32> {
+    let v = vec3<f32>(vec3<u32>(w & 2047u, (w >> 11u) & 1023u, w >> 21u)) / vec3<f32>(2047.0, 1023.0, 2047.0);
+    return v * v;
+}
+
 @compute @workgroup_size(8, 8)
 fn shade_full_terms(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
     let g = surface_pixel(wid, lid, ALL_PIXELS);
     if !g.ok || SHADE_PROBE == 3u { return; }
     let s = load_full_surface(g);
     let q = light_point(g, s);
-    split_terms_out[u32(g.px.y) * u32(g.size.x) + u32(g.px.x)] = vec2<u32>(pack2x16float(sun_shadows(g, s, q)),
-        pack2x16float(contact_terms(g, s, q, leaf_sky_vis(g, q))));
+    let sky = sky_seen(g, q);
+    let sun_vis = sun_shadows(g, s, q);
+    let contact = contact_terms(g, s, q, sky.x);
+    split_terms_out[u32(g.px.y) * u32(g.size.x) + u32(g.px.x)] =
+        vec2<u32>(pack_shares(vec3<f32>(sun_vis, sky.x)), pack_shares(vec3<f32>(contact, sky.y)));
 }
 
 @compute @workgroup_size(8, 8)
@@ -3810,7 +3825,9 @@ fn shade_full_light_terms(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_
     if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(g.m.tint,vec3<f32>(65504.0)),1.0)); return; }
     let terms = split_terms_in[u32(g.px.y) * u32(g.size.x) + u32(g.px.x)];
     let s = load_full_surface(g);
-    full_light(g, s, light_point(g, s), unpack2x16float(terms.x), unpack2x16float(terms.y));
+    let a = unpack_shares(terms.x);
+    let b = unpack_shares(terms.y);
+    full_light(g, s, light_point(g, s), a.xy, b.xy, vec2<f32>(a.z, b.z));
 }
 
 @compute @workgroup_size(8, 8)
@@ -3820,7 +3837,8 @@ fn shade_full_light(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invoca
     if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(g.m.tint,vec3<f32>(65504.0)),1.0)); return; }
     let s = load_full_surface(g);
     let q = light_point(g, s);
-    full_light(g, s, q, sun_shadows(g, s, q), contact_terms(g, s, q, leaf_sky_vis(g, q)));
+    let sky = sky_seen(g, q);
+    full_light(g, s, q, sun_shadows(g, s, q), contact_terms(g, s, q, sky.x), sky);
 }
 
 // The six local vertices of live_blades::ovate_leaves have a fixed
@@ -3894,6 +3912,33 @@ fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
         return out;
     }
     return pixel_point(px, size, ndc, dir, depth, id);
+}
+
+// The fog of a reflection probe's capture, over the lit face (a copy of it in
+// `probe_radiance`): marched along the capture ray, to the grid's reach. A
+// kernel of its own, made for the first capture with fog: in the light
+// kernel every game waited for it, a third of that kernel's compile time in
+// Chromium (engine/docs/shade-split-plan.md).
+@group(3) @binding(41) var probe_radiance: texture_2d<f32>;
+@compute @workgroup_size(8, 8)
+fn shade_probe_fog(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let size = vec2<u32>(view.size.xy);
+    if any(gid.xy >= size) { return; }
+    let px = vec2<i32>(gid.xy);
+    // Only what `full_light` lit: no sky, no voxel trees.
+    let depth = textureLoad(depth_tex, px, 0);
+    if depth <= 0.0 { return; }
+    if SKIP_HIDDEN_MEADOW && hidden_by_meadow(gid.xy, size) { return; }
+    if VOXEL_OCCLUSION && textureLoad(voxel_depth, px, 0) > depth { return; }
+    if VOXEL_SURFACE && (textureLoad(vis_tex, px, 0).r & 0x80000000u) != 0u { return; }
+    let ndc = vec2<f32>((f32(gid.x) + 0.5) / view.size.x * 2.0 - 1.0, 1.0 - (f32(gid.y) + 0.5) / view.size.y * 2.0);
+    let far = view.inv_view_proj * vec4<f32>(ndc, 1e-4, 1.0);
+    let dir = normalize(far.xyz / far.w - view.cam.xyz);
+    let ahead = view.inv_view_proj * vec4<f32>(0.0, 0.0, 1e-4, 1.0);
+    let dist = view.params.y / (depth * max(dot(dir, normalize(ahead.xyz / ahead.w - view.cam.xyz)), 1e-3));
+    let fw = fog_capture(view.cam.xyz, view.cam.xyz + dir * min(dist, gi.fog.z), px);
+    let lit = textureLoad(probe_radiance, px, 0);
+    textureStore(out_hdr, px, vec4<f32>(min(lit.rgb * fw.a + fw.rgb, vec3<f32>(65504.0)), lit.a));
 }
 
 // Which pixels a kernel of the split takes (`surface_pixel`).
@@ -4659,19 +4704,23 @@ fn contact_terms(g: FullPixel, s: FullSurface, q: LightPoint, sky_vis: f32) -> v
     if q.procedural_leaf { ssao = mix(1.0, ssao, max(sky_vis, broad_leaf(g.m))); }
     return contact_visibility(p + visibility_n * 0.025, visibility_n, refl, g.vis.x) * vec2<f32>(ssao, mix(1.0, ssao, 0.65));
 }
-fn leaf_sky_vis(g: FullPixel, q: LightPoint) -> f32 {
-    if !q.procedural_leaf { return 1.0; }
-    return receiver_sky(g.p, g.n, select(0.0, 1.0, q.voxel_leaf));
+// The share of the sky the surface sees, and what a leaf's back sees (else
+// the same).
+fn sky_seen(g: FullPixel, q: LightPoint) -> vec2<f32> {
+    let crown = select(0.0, 1.0, q.voxel_leaf);
+    let front = receiver_sky(g.p, g.n, crown);
+    if !q.procedural_leaf { return vec2<f32>(front); }
+    return vec2<f32>(front, receiver_sky(g.p, -g.n, crown));
 }
 
 // The parts of the light `full_light` made last, for `shade_diagnostics`.
 struct LitParts { sky_vis: f32, reflection_vis: f32, shadow: f32, contact: f32, direct: vec3<f32>, indirect: vec3<f32>, specular: vec3<f32>, base: vec3<f32>, alpha: f32 };
 var<private> lit_parts: LitParts;
 
-// Light the surface `s` at the point `g`, with its `sun_shadows` and
-// `contact_terms`, and write the pixel. Those come from outside, so the
+// Light the surface `s` at the point `g`, with its `sun_shadows`,
+// `contact_terms` and `sky_seen`, and write the pixel. Those come from outside, so the
 // light kernel after a terms pass holds none of their code.
-fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, contact: vec2<f32>) {
+fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, contact: vec2<f32>, sky: vec2<f32>) {
     let px = g.px; let size = g.size; let dir = g.dir; let vis = g.vis;
     let inst = g.inst; let m = g.m; let p = g.p; let uv = g.uv; let geo_n = g.geo_n;
     let dist = g.dist; let duv_x = g.duv_x; let duv_y = g.duv_y;
@@ -4720,7 +4769,7 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
     // Use the continuous surface hemisphere, unaffected by texture grain.
     // The triangle normal is only for intersection and texture derivatives.
     let visibility_n = surface_n;
-    let sky_vis = receiver_sky(p, visibility_n, select(0.0, 1.0, voxel_leaf));
+    let sky_vis = sky.x;
     if SHADE_PROBE == 6u { textureStore(out_hdr,px,vec4<f32>(min(base*(0.2+sun*shadow)*sky_vis,vec3<f32>(65504.0)),1.0)); return; }
     var meadow_edge=vec2<f32>(1.0);
     if FEATURE_MEADOW && (m.flags&6u)!=0u {meadow_edge=meadow_edge_visibility(p,surface_n,l);}
@@ -4729,8 +4778,7 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
     let sun_e = light.sun_color.rgb * light.sun_dir.w * shadow * meadow_edge.y * field_sun;
     let refl = reflect(dir, n);
     if SHADE_PROBE == 7u { textureStore(out_hdr,px,vec4<f32>(min(base*(0.2+sun*shadow)*sky_vis*contact.x,vec3<f32>(65504.0)),1.0)); return; }
-    var leaf_back_sky = sky_vis;
-    if procedural_leaf { leaf_back_sky = receiver_sky(p, -visibility_n, select(0.0, 1.0, voxel_leaf)); }
+    let leaf_back_sky = sky.y;
     var bounce = surface_bounce(0.5 * (sky_vis + leaf_back_sky), shadow);
     // Sunlit spots nearby. A leaf takes them on each side by itself.
     let spots = sun_bounce(p, visibility_n);
@@ -4934,15 +4982,10 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
     rad = rad * (1.0 - glow.a) + glow.rgb;
     rad = apply_distance_fog(rad, dist, dir);
     // Froxel fog: the surface seen through the medium, plus what it scatters.
-    if fog_on() {
-        var fw: vec4<f32>;
-        if gi.fog.w > 2.5 {
-            // A probe capture: marched along the capture ray, to the grid's reach.
-            fw = fog_capture(view.cam.xyz, view.cam.xyz + dir * min(dist, gi.fog.z), px);
-        } else {
-            // View depth from the depth buffer (reversed infinite Z: near / depth).
-            fw = froxel_fog(px, size, view.params.y / max(textureLoad(depth_tex, px, 0), 1e-9));
-        }
+    // A probe's capture (fog.w 3) has no grid: `shade_probe_fog` after this.
+    if fog_on() && gi.fog.w <= 2.5 {
+        // View depth from the depth buffer (reversed infinite Z: near / depth).
+        let fw = froxel_fog(px, size, view.params.y / max(textureLoad(depth_tex, px, 0), 1e-9));
         rad = rad * fw.a + fw.rgb;
     }
     // fp16 target: a blast light next to a wall must saturate, not become inf.

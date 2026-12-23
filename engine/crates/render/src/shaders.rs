@@ -817,7 +817,7 @@ mod game_free {
     fn shade_kernels_reach_these_hooks() {
         let t = table(&Snapshot::read(None).unwrap().shade_game_free());
         for (entry, hooks) in [
-            ("classify", NONE), ("bake_sky_visibility", NONE), ("fog_inject", NONE), ("terrain_coarse", NONE),
+            ("classify", NONE), ("bake_sky_visibility", NONE), ("fog_inject", NONE), ("shade_probe_fog", NONE), ("terrain_coarse", NONE),
             ("rsm_gather", NONE), ("rsm_filter1", NONE), ("rsm_filter2", NONE), ("rsm_filter4", NONE),
             ("shade_compact_ambient", NONE),
             ("shade_compact_light", GLOW_LIGHT), ("shade_compact_lamps", GLOW_LIGHT),
@@ -1085,7 +1085,7 @@ mod game_free {
         let module = naga::front::wgsl::parse_str(&source).unwrap();
         let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
             .validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
-        for entry in ["classify", "bake_sky_visibility", "fog_inject", "terrain_coarse", "rsm_gather", "rsm_filter1", "rsm_filter2", "rsm_filter4",
+        for entry in ["classify", "bake_sky_visibility", "fog_inject", "shade_probe_fog", "terrain_coarse", "rsm_gather", "rsm_filter1", "rsm_filter2", "rsm_filter4",
             "shade_compact_ambient", "shade_compact_light", "shade_compact_lamps", "shade_voxels",
             "shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
             for light_tiles in [0.0, 1.0] {
