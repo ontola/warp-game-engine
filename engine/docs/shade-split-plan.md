@@ -137,7 +137,7 @@ first 100 frames (`KERN_PIPELINE_LOG` shows when the pipelines are in).
 
 ## Status 22 December 2026: terrain and cars
 
-`KERN_SPLIT_CLASSES` (on in a browser, off natively until a GPU A/B) splits
+`KERN_SPLIT_CLASSES` (on in a browser, off natively: no clear gain) splits
 scenes with cars, terrain, grass, tracks, a meadow or voxel trees (those in
 their own pass). Kernels: `shade_full_surface` (everything but terrain),
 `shade_full_terrain_surface`, `shade_full_terms`, `shade_full_light_terms`.
@@ -190,7 +190,13 @@ Play to ready:
 Only Sideways is outside the noise. No GPU or console errors. The first run of
 each game was slower on both. Longest kernel left: `shade_full_light_terms`.
 
-Sideways' GPU time, native, 2560x1440, seed 1, one clean run: 10.33 ms with
-the split, of which its four shade passes take 2.54 ms. The one-kernel side of
-that comparison is not measured (another game was running), so the native
-default stays off.
+Sideways' GPU time, native, 2560x1440, b5402fcd, 3 alternating runs of 300
+frames each, median [range] in ms:
+
+| | One kernel per class | Split |
+| --- | --- | --- |
+| Whole frame | 13.90 [13.73-13.94] | 13.63 [13.54-14.24] |
+| Shade passes together | 3.50 | 3.28 |
+
+The whole frame is the same within the spread, so the native default stays
+off. The same frame looks the same: mean difference 0.03 of 255.
