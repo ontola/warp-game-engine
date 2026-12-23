@@ -1404,8 +1404,19 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
 
     // Loose stone fills the gap where the grass roots end at 0.3
     // exposure. Use the same chips to break up the edge of the face.
-    let pasture = smoothstep(0.76, 0.97, f.up) * (1.0 - f.snow);
-    let rim = pasture * smoothstep(0.12, 0.32, f.rock) * (1.0 - smoothstep(0.36, 0.60, f.rock));
+    // On coarse slopes an isolated exposed vertex can paint a bright
+    // diamond across several triangles. Break up those outcrops in
+    // metres, leaving the actual planting and shading normals intact.
+    let weather = smoothstep(0.50, 1.65, fw) * smoothstep(0.57, 0.85, up) * (1.0 - f.snow);
+    var stone = f.rock;
+    if weather > 0.0 && stone > 0.0 {
+        let seam = fs_noised((p.xz + p.y * vec2<f32>(0.31, -0.17)) / 13.0, u32(s.metal + 0.5) + 115u);
+        let gaps = seam.x * (1.0 - smoothstep(2.5, 6.5, fw));
+        let exposure = clamp(0.59 + 1.65 * gaps + (broad - 0.5), 0.05, 1.6);
+        stone = min(1.0, stone * mix(1.0, exposure, weather));
+    }
+    let pasture = max(smoothstep(0.76, 0.97, f.up) * (1.0 - f.snow), weather);
+    let rim = pasture * smoothstep(0.12, 0.32, stone) * (1.0 - smoothstep(0.36, 0.60, stone));
     let m_scree = max(0.78 * rim, smoothstep(0.2, 0.7, f.scree + (mottle - 0.5) * 0.4));
     var chips = 0.0;
     // Mountain stone is grey limestone and gneiss: the textures are warm, so
@@ -1421,9 +1432,7 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     // Bedrock: triplanar, mossy where it faces up.
     let relief_line = max(g.reserved.z, 1000.0);
     let high = smoothstep(relief_line - 630.0, relief_line - 225.0, p.y);
-    // A broad boundary survives after the metre-scale gravel filters out.
-    let edge = (broad - 0.5) * pasture * smoothstep(0.65, 2.4, fw);
-    let m_rock = smoothstep(0.25, 0.75 - 0.23 * pasture, f.rock + chips + (mottle - 0.5) * 0.35 + edge * 0.85);
+    let m_rock = smoothstep(0.25, 0.75 - 0.23 * pasture + 0.22 * weather, stone + chips + (mottle - 0.5) * 0.35);
     if m_rock > 0.0 {
         var tw = abs(n);
         tw = tw * tw * tw * tw;
@@ -1462,7 +1471,7 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
             cleft += beds.w;
         }
         // Pasture outcrops collect soil and lichen near the buried edge.
-        let foot = pasture * (1.0 - smoothstep(0.42, 0.94, f.rock));
+        let foot = pasture * (1.0 - smoothstep(0.42, 0.94, stone));
         // Use the mineral pattern already present in the scanned stone.
         let mineral = clamp(0.5 + 2.8 * (0.16 - stone_luma), 0.0, 1.0);
         let patina = smoothstep(0.40, 0.75, mineral + 0.35 * (mottle - 0.5) + 0.20 * (foot + cleft));
