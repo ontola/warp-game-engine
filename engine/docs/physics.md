@@ -64,7 +64,9 @@ step. Spawning or relocating a car restarts its swept path at the destination.
 The road telemetry includes signed engine torque divided by peak torque
 (`load`), summed sliding speed at the contacting wheels in m/s (`slip`),
 the fraction of tyres touching ground (`contact`), and the shares of
-contacting wheels on loose or soft surfaces (`loose`, `soft`). For each front-left, front-right, rear-left and rear-right wheel, its
+contacting wheels on loose or soft surfaces (`loose`, `soft`). The share on
+mud or water (`wet`) overlaps those categories and excludes weather.
+For each front-left, front-right, rear-left and rear-right wheel, its
 vector contains local centre height, steering angle and spin angle in radians.
 
 ### Tyres, surfaces and calibration

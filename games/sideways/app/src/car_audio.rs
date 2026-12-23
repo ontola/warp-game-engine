@@ -3,7 +3,7 @@ use audio::engine::Controls;
 use audio::tyres::TyreControls;
 use audio::Sounds;
 use sideways::car::Car;
-use sideways::physics::Physics;
+use sideways::race::WEATHERS;
 
 const BUILT_IN_SOUNDS: &str = include_str!("../../data/sounds.luau");
 
@@ -40,8 +40,9 @@ pub fn load_sounds(path: Option<&str>) -> Result<Sounds, String> {
 }
 
 /// What the engine and tyres are doing, for the synth.
-pub fn controls(car: &Car, _phys: &Physics) -> (Controls, TyreControls) {
+pub fn controls(car: &Car, weather: &str) -> (Controls, TyreControls) {
     let road = car.road_telemetry();
+    let rain = WEATHERS.iter().find(|w| w.0 == weather).map_or(0.0, |w| w.1 as f32);
     let engine = Controls {
         rpm: car.rpm() as f32,
         throttle: car.throttle as f32,
@@ -56,7 +57,7 @@ pub fn controls(car: &Car, _phys: &Physics) -> (Controls, TyreControls) {
         contact: road.contact,
         loose: road.loose,
         soft: road.soft,
-        ..Default::default()
+        wet: road.wet + (1.0 - road.wet) * rain,
     };
     (engine, t)
 }

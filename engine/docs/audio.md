@@ -70,8 +70,7 @@ solver supplies engine speed and torque independently of exhaust backpressure.
   Euler equations in each header and the pipe; costly).
 - `es` is a port of engine-sim's synthesizer and filters (MIT), including
   convolution with a recorded exhaust impulse response.
-- `tyres` makes rolling roar, gravel crunch and stones from grains, not
-  steady noise.
+- `tyres` combines rolling roar, rubber squeal, gravel crunch and spray.
 - `Sounds` holds caller-supplied engine presets (TOML, with a `base`
   table merged under each model). Games own their presets; Sideways keeps
   them in its `data/`.
@@ -81,6 +80,26 @@ solver supplies engine speed and torque independently of exhaust backpressure.
 
 Try it offline: `cargo run --release -p cli -- sound out.wav --car ID`.
 `audio::analysis` writes WAVs and spectra for tests.
+
+### Tyre sound
+
+Sideways uses the same `TyreVoice` in the desktop stream, the browser mixer
+and offline race renders. Warp Theft Auto drives it through the Luau
+`tyres(speed, slip, contact, loose, soft, wet)` unit. Pass road speed in m/s
+and the [wheel telemetry](physics.md) from `vehicles.get`. Slip sums the
+longitudinal and lateral sliding speeds of the wheels on the ground.
+Contact fades the voice when the wheels lift.
+
+On asphalt, two slightly different rubber pitches rise with speed and slip.
+Irregular tread vibration roughens the sound. Loose ground shifts the rub
+lower and breaks it up with short bursts of crushed gravel. Grass and water
+suppress the squeal. Mud and water raise `wet`, damping the rubber and adding
+spray. Sideways applies the stage weather to the remaining dry fraction.
+
+Run `cargo run --release --locked -p audio --example tyre_probe` to compare
+levels and frequency bands at 20 m/s without opening an audio device.
+Append `-- tyres.wav` to save the same sequence of rolling, breaking
+traction and regaining grip as a mono WAV.
 
 ## Effects: `audio::sfx`
 

@@ -33,6 +33,18 @@ individual poses on the presentation clock, then chooses visible people
 and geometry detail for each view. The crowd's pose slots precede the
 car range so updating the cars leaves them intact.
 
+The roadside profile calls `Renderer::preload_crowd_detail(gpu, 56)`
+after uploading the crowd. The face and clothing mesh is ready on the
+first frame. Height is measured in each view's internal pixels. At 50%
+render scale a person more than 112 output pixels tall gets that mesh.
+Other crowds retain the 170-pixel default and can stream detail on demand.
+
+Opaque people draw before the grass layers take their copy of scene
+depth. Foreground blades cover legs while grass behind people stays
+hidden. Water tests against the vegetation depth after compositing.
+The early meadow visibility optimization defers to the regular visibility
+pass in scenes with a crowd.
+
 For a matched native capture without spectators, set `SIDEWAYS_CROWDS=0`
 before launching Sideways. Play captures and shot metadata record the
 active count under `crowds`.

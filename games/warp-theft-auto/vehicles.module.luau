@@ -77,7 +77,7 @@ function models.car(pos, yaw, index, paint, modelId)
 		wheels[i] = world.spawn(wheelModel, {pos=offset, solid=false, tag="wheel"}, body)
 	end
 	return {kind="car", index=index, modelId=id, bodyStyle=style, wheelFinish=wheelFinish, paint=color, contactProfile=if coachwork[style] then style else models.contactProfile, pos=pos, yaw=yaw, speed=0, body=body, wheels=wheels,
-		model=model, damage=damage.new(), native=vehicles.spawn(pos,yaw,modelId), assists=true, rpm=950, gear=1, load=0, slip=0, contact=0, loose=0, soft=0, throttle=0}
+		model=model, damage=damage.new(), native=vehicles.spawn(pos,yaw,modelId), assists=true, rpm=950, gear=1, load=0, slip=0, contact=0, loose=0, soft=0, wet=0, throttle=0}
 end
 
 local function localPoint(car,point)
@@ -454,7 +454,7 @@ function models.sync(car)
 	car.pos, car.yaw, car.active = p.pos - v(0,.33,0), p.rot.y, not p.parked
 	car.speed, car.gear, car.rpm, car.cut = p.speed, p.gear, p.rpm, p.cut
 	car.slip, car.torque, car.load = p.slip, p.torque, p.load
-	car.contact, car.loose, car.soft = p.contact, p.loose, p.soft
+	car.contact, car.loose, car.soft, car.wet = p.contact, p.loose, p.soft, p.wet or 0
 	world.set(car.body, {pos=p.pos, rot=p.rot})
 	for j, wheel in car.wheels do
 		local w = p.wheels[j]

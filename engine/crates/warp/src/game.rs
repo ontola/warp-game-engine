@@ -1922,6 +1922,10 @@ impl Game for LuaGame {
             .collect();
         c.world.choose_levels(&level_views);
         c.world.flush_at(frame.gpu, r, frame.alpha)?;
+        if c.world.scene.meadow.is_some() {
+            let contacts = c.world.vehicle_footprints(&level_views, frame.alpha);
+            r.set_meadow_pressure(gpu, c.render_time(frame.alpha), &contacts)?;
+        }
         let sway = !c.world.scene.tree_wind_meshes.is_empty() && !r.low_tier();
         if sway || c.world.scene.meadow.is_some() {
             // Share the meadow gust and interpolated clock across all seats.

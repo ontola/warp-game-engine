@@ -22,6 +22,12 @@ mod spatial_filter;
 mod capture;
 #[path = "meadow_contact.rs"]
 mod contact;
+#[path = "meadow_pressure.rs"]
+mod pressure;
+pub use pressure::Footprint;
+#[path = "meadow_tufts.rs"]
+mod tufts;
+pub use tufts::TuftPressure;
 pub use contact::Stats as MeadowEdgeShadowStats;
 pub use capture::{MeadowAggregateRaw, MeadowRawLayer};
 #[cfg(test)]
@@ -338,6 +344,7 @@ pub struct MeadowRenderer {
     pool_bytes: u64,
     ground: wgpu::Buffer,
     recipe: wgpu::Buffer,
+    pressure: Mutex<pressure::Pressure>,
     edge_shadow: Option<contact::Renderer>,
     generate: wgpu::ComputePipeline,
     generate_layout: wgpu::BindGroupLayout,
@@ -643,6 +650,9 @@ impl MeadowRenderer {
         } else {
             None
         };
+        // A bounded tail shares the existing recipe binding across placement,
+        // ordinary raster and visibility resolve. Mesh/atlas addresses stay fixed.
+        packed.resize(packed.len() + pressure::WORDS, [0.0; 4]);
         let aggregate_dimension =
             ((180.0 / crate::meadow_data::ROOT_CELL).ceil() as u32 + 3) * 2 + 1;
         let aggregate_capacity = aggregate_dimension * aggregate_dimension;
@@ -673,7 +683,7 @@ impl MeadowRenderer {
             gpu,
             "meadow shared recipes",
             bytemuck::cast_slice(&packed),
-            wgpu::BufferUsages::STORAGE,
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         );
         let indices = indexed.then(|| IndexBuffers {
             depth: std::array::from_fn(|lod| {
@@ -842,7 +852,10 @@ impl MeadowRenderer {
             ],
             wgpu::ShaderStages::VERTEX_FRAGMENT,
         );
-        let skip_hidden_shade=scene.style.finish.is_none() && crate::switches::MEADOW_SKIP_HIDDEN_SHADE.on();
+        // Early grass visibility runs before opaque people have written their
+        // depth. In crowd scenes use the same visibility pass after shading.
+        let skip_hidden_shade=scene.style.finish.is_none() && scene.crowd.is_none()
+            && crate::switches::MEADOW_SKIP_HIDDEN_SHADE.on();
         if skip_hidden_shade && !crate::switches::MEADOW_VISIBILITY.on() {
             return Err("KERN_MEADOW_SKIP_HIDDEN_SHADE requires KERN_MEADOW_VISIBILITY=1".into());
         }
@@ -1048,7 +1061,14 @@ impl MeadowRenderer {
                 gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label:Some("meadow representation merge"),layout:Some(&ml),
                     vertex:wgpu::VertexState {module:&ms,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[]},
-                    primitive:Default::default(),depth_stencil:None,multisample:Default::default(),
+                    primitive:Default::default(),
+                    depth_stencil:Some(wgpu::DepthStencilState {
+                        format:wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled:Some(true),
+                        depth_compare:Some(wgpu::CompareFunction::Always),
+                        stencil:Default::default(), bias:Default::default(),
+                    }),
+                    multisample:Default::default(),
                     fragment:Some(wgpu::FragmentState {module:&ms,entry_point:Some(if motion==0 {"fs"} else {"motion_fs"}),compilation_options:wgpu::PipelineCompilationOptions {constants:&constants,..Default::default()},targets:&targets}),
                     multiview_mask:None,cache:gpu.pipeline_cache(),
                 })
@@ -1142,6 +1162,7 @@ impl MeadowRenderer {
             pool_bytes,
             ground,
             recipe,
+            pressure: Mutex::default(),
             edge_shadow,
             generate,
             generate_layout,
@@ -1183,6 +1204,17 @@ impl MeadowRenderer {
         // A replacement ground grid can admit roots beyond the authored field.
         self.footprints.clear();
         if let Some(groups) = &self.groups { groups.invalidate(); }
+        Ok(())
+    }
+
+    fn pressure_base(&self) -> u64 {
+        self.recipe.size() / 16 - pressure::WORDS as u64
+    }
+
+    pub(crate) fn set_pressure(&self, gpu: &Gpu, seconds: f64, footprints: &[Footprint]) -> Result<(), String> {
+        let mut pressure = self.pressure.lock().unwrap();
+        pressure.update(seconds, footprints)?;
+        gpu.queue.write_buffer(&self.recipe, self.pressure_base() * 16, bytemuck::cast_slice(&pressure.upload));
         Ok(())
     }
 
@@ -1258,6 +1290,7 @@ impl MeadowRenderer {
         c.previous = c.current;
         c.valid = true;
         self.cameras.lock().unwrap().finish();
+        self.pressure.lock().unwrap().finish_frame();
     }
     pub(crate) fn invalidate_history(&self) {
         self.clock.lock().unwrap().valid = false;
@@ -1574,6 +1607,16 @@ impl MeadowRenderer {
         };
         capture::read(gpu, inputs)
     }
+    /// Full-size reversed-Z depth for subsequent blended surfaces only.
+    /// A spatial MSAA colour resolve discards its per-sample depth.
+    pub(crate) fn blend_depth(&self, index: usize) -> Option<wgpu::TextureView> {
+        let views = self.views.lock().unwrap();
+        let v = views.get(index)?.as_ref()?;
+        let source = v.targets.as_ref()?;
+        if !source.capture_ready || source.multisample.is_some() { return None; }
+        Some(v.resolved.as_ref().unwrap_or(source).depth_view.clone())
+    }
+
     pub fn motion_layer(&self, index: usize) -> Option<(wgpu::TextureView, wgpu::TextureView)> {
         let views = self.views.lock().unwrap();
         let v = views.get(index)?.as_ref()?;
@@ -1682,6 +1725,15 @@ impl MeadowRenderer {
         let mut settings = self.frame_settings(options)?;
         settings.previous_camera = self.cameras.lock().unwrap().previous(index);
         settings.previous_camera[3] *= settings.previous[3];
+        {
+            let pressure = self.pressure.lock().unwrap();
+            if pressure.upload.len() > 1 {
+                settings.dispatch[0] = self.pressure_base() as i32;
+                if (motion || self.skip_hidden_shade) && settings.previous[3] > 0.5 {
+                    settings.dispatch[1] = pressure.previous_offset;
+                }
+            }
+        }
         let prepared = if self.skip_hidden_shade && !prepare_only {
             consume_prepared_visibility(&mut v.prepared_visibility,size,&settings)?;
             true
@@ -2209,7 +2261,11 @@ impl MeadowRenderer {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("meadow representation merge"),
                 color_attachments: &attachments,
-                depth_stencil_attachment: None,
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &resolved.depth_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
                 timestamp_writes: times[4].map(|(query_set, i)| wgpu::RenderPassTimestampWrites {
                     query_set,
                     beginning_of_pass_write_index: Some(i),

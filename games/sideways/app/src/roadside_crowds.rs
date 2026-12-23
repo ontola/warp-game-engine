@@ -14,6 +14,9 @@ use std::sync::{Arc, Mutex};
 
 const ACTOR_BUDGET: usize = 256;
 const ROAD_CLEARANCE: f32 = 4.0;
+// Adaptive 50% rendering puts a 150 px roadside spectator at 75 px. Keep
+// the face visible through the approach, including the first grid view.
+const DETAIL_ABOVE_PX: u16 = 56;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Spectator {
@@ -251,6 +254,8 @@ impl Audience {
             let mut crowd = pool.crowd.lock().unwrap_or_else(|e| e.into_inner());
             pool.seat_crowd(scene, &mut crowd);
             crowd.flush(gpu, renderer, 0.)?;
+            drop(crowd); // The renderer owns the shared detail page.
+            renderer.preload_crowd_detail(gpu, DETAIL_ABOVE_PX)?;
         }
         Ok(())
     }
@@ -299,6 +304,7 @@ fn excitement(seats: &[Seat], cars: impl IntoIterator<Item = Vec3>) -> f32 {
 pub(crate) fn metadata(scene: &Scene) -> serde_json::Value {
     scene.crowd.map(|pool|serde_json::json!({"enabled":true,"quality":"warp_humans",
         "actors":pool.capacity,"actor_capacity":ACTOR_BUDGET,"scope":"one shared world pool, per-view culling",
+        "detail_above_render_px":DETAIL_ABOVE_PX,
         "placement":"supported terrain triangles, road/water/obstacle rejection","collidable":false
     })).unwrap_or(serde_json::json!({"enabled":false}))
 }

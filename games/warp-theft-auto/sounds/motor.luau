@@ -34,7 +34,7 @@ local function motor(settings, idleRpm, exhaustTrimDb)
     local load = param("load", 0)
     local exhaust = engine(settings, rpm, param("throttle", 0), load, param("cut", 0), param("gear", 1), speed)
     if exhaustTrimDb then exhaust = exhaust * db(exhaustTrimDb) end
-    local road = tyres(speed, param("slip", 0), param("contact", 0), param("loose", 0), param("soft", 0), 0)
+    local road = tyres(speed, param("slip", 0), param("contact", 0), param("loose", 0), param("soft", 0), param("wet", 0))
     return (exhaust + road * 0.28) * adsr(0.05, 0.1, 1, 0.12)
 end
 

@@ -124,6 +124,8 @@ pub struct RoadTelemetry {
     pub contact: f32,
     pub loose: f32,
     pub soft: f32,
+    /// Fraction of touching wheels on mud or water, before any weather.
+    pub wet: f32,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -295,10 +297,12 @@ impl Car {
                 Surface::Grass | Surface::Water => t.soft += 1.0,
                 _ => t.loose += 1.0,
             }
+            if matches!(w.surface, Surface::Mud | Surface::Water) { t.wet += 1.0; }
         }
         if on > 0.0 {
             t.loose /= on;
             t.soft /= on;
+            t.wet /= on;
         }
         t.contact = on / self.wheels.len().max(1) as f32;
         t
@@ -920,10 +924,10 @@ mod tests {
             w.omega = 12.;
             w.vx = 9.;
             w.vy = -2.;
-            w.surface = if i == 0 { Surface::Grass } else { Surface::Gravel };
+            w.surface = if i == 0 { Surface::Grass } else { Surface::Mud };
         }
         assert_eq!(car.road_telemetry(), RoadTelemetry {
-            load: -0.25, slip: 10., contact: 0.5, loose: 0.5, soft: 0.5,
+            load: -0.25, slip: 10., contact: 0.5, loose: 0.5, soft: 0.5, wet: 0.5,
         });
     }
 

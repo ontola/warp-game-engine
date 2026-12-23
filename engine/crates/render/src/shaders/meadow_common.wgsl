@@ -7,7 +7,7 @@ struct MeadowSettings {
     range:vec4<f32>, // fade end, strength, angle multiplier, current phase
     previous:vec4<f32>, // previous rendered phase, wind direction XZ, valid
     lods:array<vec4<u32>,3>, // first, count, error bits, [0].w selects 3D fade
-    dispatch:vec4<i32>, // reserved origin, root grid width, root capacity
+    dispatch:vec4<i32>, // source pressure base/history offset (page origin for aggregate), grid width, capacity
     distances:vec4<f32>, // first/second source-LOD distance, reserved
     support:vec4<f32>, // fixed basal radius, root-relative blade radius, reserved
     edits:vec4<f32>, // live linear RGB multiplier, retained world-cell fraction
@@ -71,6 +71,11 @@ fn meadow_unpack_tint(packed:u32)->vec3<f32> {
 // terrain triangle. No per-vertex heightfield samples or extra plant uploads.
 fn meadow_ground_shear(offset:vec3<f32>,slope:vec2<f32>)->vec3<f32> {
     return offset+vec3<f32>(0.0,dot(slope,offset.xz),0.0);
+}
+// Compare the contact with the local ground plane under it. A steep slope
+// alone must not lift a bumper out of contact at one end of the body.
+fn meadow_pressure_height(delta:vec3<f32>,slope:vec2<f32>)->f32 {
+    return 1.0-smoothstep(0.40,0.85,abs(delta.y-dot(slope,delta.xz)));
 }
 fn meadow_ground_normal(n:vec3<f32>,slope:vec2<f32>)->vec3<f32> {
     return meadow_safe_normal(vec3<f32>(n.x-slope.x*n.y,n.y,n.z-slope.y*n.y));

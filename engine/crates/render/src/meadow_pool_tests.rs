@@ -102,6 +102,109 @@ fn item<'a>(source: &'a str, marker: &str) -> &'a str {
     panic!("unterminated WGSL item {marker}");
 }
 
+// Exercise the real GPU selection and source fold with the renderer's actual
+// packed history. The probes include a 1.6 m blade on a steep bank.
+fn pressure_source() -> String {
+    [
+        include_str!("shaders/meadow_field.wgsl"),
+        include_str!("shaders/meadow_common.wgsl"),
+        r#"
+@group(0) @binding(0) var<uniform> meadow:MeadowSettings;
+@group(0) @binding(1) var<storage,read> meadow_recipe:array<vec4<f32>>;
+@group(0) @binding(2) var<storage,read_write> probes:array<vec4<f32>>;
+"#,
+        item(include_str!("shaders/meadow_generate.wgsl"), "fn meadow_pressure_sample("),
+        item(include_str!("shaders/meadow_render.wgsl"), "fn meadow_press_blade("),
+        r#"
+@compute @workgroup_size(1)
+fn verify(@builtin(global_invocation_id) id:vec3<u32>) {
+    let i=id.x;
+    let sites=array<vec3<f32>,9>(
+        vec3<f32>(-0.6,0.0,0.0),vec3<f32>(0.6,0.0,0.0),
+        vec3<f32>(8.0,0.90,1.8),vec3<f32>(16.0,0.0,0.0),
+        vec3<f32>(24.0,0.0,0.0),vec3<f32>(24.0,0.0,0.0),
+        vec3<f32>(24.0,0.0,-5.0),vec3<f32>(24.0,0.0,-5.0),
+        vec3<f32>(100.0,0.0,0.0));
+    let pivot=sites[i];
+    let root=vec4<f32>(pivot,1.6);
+    let yaw=vec4<f32>(1.0,0.0,0.0,select(0.0,0.5,i==2u));
+    let history=select(0u,u32(meadow.dispatch.y),i==5u || i==7u);
+    let stamp=meadow_pressure_sample(root,yaw.zw,u32(meadow.dispatch.x),history);
+    let p=meadow_press_blade(pivot+vec3<f32>(0.0,1.6,0.0),pivot,yaw,root,stamp);
+    let base=meadow_press_blade(pivot,pivot,yaw,root,stamp);
+    probes[i]=vec4<f32>(meadow_ground_shear(p.xyz-pivot,-yaw.zw),distance(base.xyz,pivot));
+}
+"#,
+    ].join("\n")
+}
+
+#[test]
+fn meadow_pressure_compute_fixture_validates() {
+    let source = pressure_source();
+    let module = naga::front::wgsl::parse_str(&source)
+        .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all())
+        .validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+}
+
+#[test]
+#[ignore = "serial GPU fixture; requires an idle adapter"]
+fn meadow_pressure_gpu_keeps_roots_folds_blades_and_reprojects_tracks() {
+    use super::{Footprint, pressure::Pressure};
+    use glam::{Vec2, Vec3};
+    use wgpu::BufferUsages as Usage;
+    let mut pressure = Pressure::default();
+    let mut bodies = [0, 1, 2, 3].map(|id| Footprint {
+        id, center: Vec3::new(id as f32 * 8.0, if id == 2 { 2.0 } else { 0.0 }, 0.0),
+        forward: Vec2::NEG_Y, half_extent: Vec2::new(1.0, 2.0),
+    });
+    pressure.update(0.0, &bodies).unwrap();
+    pressure.finish_frame();
+    bodies[3].center.z = -5.0;
+    for t in [0.1, 0.3, 0.5, 0.7] { pressure.update(t, &bodies).unwrap(); }
+    let mut settings = Settings::zeroed();
+    settings.support = [0.25, 1.0, 0.0, 0.0];
+    settings.dispatch = [21, pressure.previous_offset, 0, 0];
+    let mut recipe = vec![[0.0f32; 4]; 21];
+    recipe.extend_from_slice(&pressure.upload);
+    let gpu = crate::Gpu::new().expect("headless GPU");
+    let shader = super::shader(&gpu, "meadow pressure oracle", pressure_source());
+    let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("meadow pressure probes"), layout: None, module: &shader,
+        entry_point: Some("verify"), compilation_options: Default::default(), cache: None,
+    });
+    let uniform = super::buffer(&gpu, "pressure settings", bytemuck::bytes_of(&settings), Usage::UNIFORM);
+    let input = super::buffer(&gpu, "pressure samples", bytemuck::cast_slice(&recipe), Usage::STORAGE);
+    let output = super::buffer(&gpu, "probe output", &[0u8; 9 * 16], Usage::STORAGE | Usage::COPY_SRC);
+    let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("pressure"), layout: &pipeline.get_bind_group_layout(0),
+        entries: &[(0, &uniform), (1, &input), (2, &output)]
+            .map(|(binding, b)| wgpu::BindGroupEntry { binding, resource: b.as_entire_binding() }),
+    });
+    let read = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("probe readback"), size: output.size(),
+        usage: Usage::COPY_DST | Usage::MAP_READ, mapped_at_creation: false,
+    });
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&Default::default());
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups(9, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&output, 0, &read, 0, output.size());
+    gpu.queue.submit([encoder.finish()]);
+    read.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map pressure readback"));
+    gpu.wait();
+    let bytes = read.slice(..).get_mapped_range().unwrap();
+    let probes: &[[f32; 4]] = bytemuck::cast_slice(&bytes);
+    assert!(probes.iter().all(|p| p[3] < 1e-5), "detached roots: {probes:?}");
+    assert!(probes[0][0] < -0.5 && probes[1][0] > 0.5, "blades must part: {probes:?}");
+    for i in [0, 1, 2, 5, 6] { assert!(probes[i][1].abs() < 0.041, "under body: {probes:?}"); }
+    for i in [3, 7, 8] { assert!((probes[i][1] - 1.6).abs() < 1e-5, "unaffected: {probes:?}"); }
+    assert!((0.2..1.5).contains(&probes[4][1]), "trail should be recovering: {probes:?}");
+}
+
 fn sentinel_source() -> String {
     let generate = include_str!("shaders/meadow_generate.wgsl");
     let render = include_str!("shaders/meadow_render.wgsl");
@@ -330,7 +433,9 @@ fn compact_pool_gpu_serialization_preserves_legacy_and_drawlists() {
             for owner in owners {
                 expected[footer + draw * 3] = owner;
                 expected[footer + draw * 3 + 1] = ((owner * 100) as f32).to_bits();
-                expected[footer + draw * 3 + 2] = owner * 100 + 10;
+                // High bits address pressure samples. Visibility decodes
+                // only the two-bit variant from the unmodified pool word.
+                expected[footer + draw * 3 + 2] = (owner * 100 + 10) & 3;
                 draw += 1;
             }
         }

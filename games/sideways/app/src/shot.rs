@@ -61,6 +61,7 @@ fn paint(i: usize, humans: usize) -> Vec3 {
 /// Everything a frame needs: the scene, light and camera at a moment of a race.
 pub struct Setup {
     pub wind: render::wind::WindState,
+    meadow_history: Vec<(f64, Vec<render::meadow::Footprint>)>,
     pub audience: crate::roadside_crowds::Audience,
     pub headlights: Vec<render::headlights::SpotLight>,
     pub local_lights: Vec<render::headlights::LocalLight>,
@@ -85,6 +86,9 @@ pub struct Setup {
 impl Setup {
     /// Upload the shared crowd and place the mixed forest's full trees.
     pub fn place_world(&mut self, renderer: &Renderer, gpu: &render::Gpu) -> Result<(), String> {
+        for (seconds, footprints) in &self.meadow_history {
+            renderer.set_meadow_pressure(gpu, *seconds, footprints)?;
+        }
         self.audience.prepare(&self.scene, gpu, renderer)?;
         self.audience.animate(gpu, renderer, self.light.time, self.lighting_focus.iter().copied())?;
         let cameras: Vec<Vec3> = self.cams.iter().map(|c| c.pos).collect();
@@ -115,10 +119,17 @@ pub fn prepare(a: &ShotArgs) -> Result<Setup, String> {
     let mut exhaust=crate::exhaust_fx::ExhaustFx::new(a.seed);exhaust.step(&race);
     let mut wheel_effects=crate::wheel_effects::WheelEffects::new(a.seed);wheel_effects.step(&race);
     let mut timings = kern::Timings::default();
-    for _ in 1..a.frames {
+    let mut meadow_history = Vec::new();
+    for tick in 1..a.frames {
         race.step(&mut timings);
         exhaust.step(&race);
         wheel_effects.step(&race);
+        // Recreate the approach to a still shot at 30 Hz. A lineup replaces
+        // these race positions with static copies of the first model.
+        if a.ground_cover && a.lineup == 0 && a.frames - tick <= 150 && tick % 4 == 0 {
+            meadow_history.push((race.frame as f64 / 120.0,
+                visuals::meadow_footprints(&race, &crate::play::poses(&race), false)));
+        }
     }
     log.push(format!("sim to tick {}: {:.0} ms", a.frames, t.ms()));
     let mut poses: Vec<CarPose> = race
@@ -170,6 +181,9 @@ pub fn prepare(a: &ShotArgs) -> Result<Setup, String> {
     let t = Stopwatch::start();
     let camera_positions: Vec<_> = cams.iter().take(a.views).map(|c| c.pos).collect();
     let mut built = visuals::build(&race.stage, &poses, &camera_positions, a.ground_cover, &looks)?;
+    if built.scene.meadow.is_some() {
+        meadow_history.push((race.frame as f64 / 120.0, visuals::meadow_footprints(&race, &poses, a.lineup > 0)));
+    }
     log.extend(built.log.iter().map(|l| format!("  {l}")));
     log.push(format!("scene: {:.0} ms", t.ms()));
     let mut light = Lighting::default();
@@ -256,7 +270,7 @@ pub fn prepare(a: &ShotArgs) -> Result<Setup, String> {
     metadata["wheel_effects_disabled_for_lineup"]=(a.lineup>0).into();
     if a.lineup>0 {wheel_effects=crate::wheel_effects::WheelEffects::new(a.seed);}
     metadata["procedural_grass"]=built.procedural_grass.clone().unwrap_or(serde_json::Value::Null);
-    Ok(Setup { wind: a.nature.wind(race.frame as f64 / 120.0), headlights, local_lights, lighting_focus, rear_lamps, exhaust:if a.lineup>0{vec![]}else{exhaust.sprites()}, wheel_effects, scene: built.scene, audience: built.audience, mesh_names: built.mesh_names, light, cams, log, metadata, looks, car_slots: built.car_slots, tree_pool: built.tree_pool })
+    Ok(Setup { meadow_history, wind: a.nature.wind(race.frame as f64 / 120.0), headlights, local_lights, lighting_focus, rear_lamps, exhaust:if a.lineup>0{vec![]}else{exhaust.sprites()}, wheel_effects, scene: built.scene, audience: built.audience, mesh_names: built.mesh_names, light, cams, log, metadata, looks, car_slots: built.car_slots, tree_pool: built.tree_pool })
 }
 
 /// `n` copies of `car` nose to tail along the road, 5.5 m apart, at its

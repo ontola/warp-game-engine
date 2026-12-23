@@ -131,6 +131,42 @@ time. Projected trees block ground reflections independently of the
 tuft detail. The coarse terrain buffer stores this coverage in five low
 bits of the second packed normal component, leaving 11 bits for that axis.
 
+### Vehicle tracks in the GPU meadow
+
+Moving bodies can press the GPU meadow by calling
+`Renderer::set_meadow_pressure` once per frame with simulation seconds and
+`render::meadow::Footprint` values. Each footprint has a stable body ID,
+ground centre, forward direction in XZ, half width and half length.
+Supply stationary bodies too. The renderer keeps up to 48 samples per
+body within a shared 512-sample budget. Pressure eases off over 1.25 s
+behind a moving body.
+
+The GPU checks the local ground plane, selects the strongest nearby sample
+per tuft and folds individual blades sideways about their roots. All split
+views share one trail history. Depth, colour and motion use the same source
+vertices, including with adaptive density. Distant aggregate cards and
+terrain shading retain their authored shape.
+
+The browser version of Sideways uses `render::meadow::TuftPressure` for
+its alpha-tested grass cards. It records the same contacts and recovery
+schedule, finds nearby roots in 6 m cells and uploads just the affected
+instance ranges. The roots, wind and shadow flags stay fixed. A tuft's
+original transform and bounding sphere return when the trail expires.
+
+The road solver's `CarSpec::ground_footprint` places the chassis at
+tyre height with its actual width and length. Sideways supplies every
+driver. Games using the Luau vehicle fleet, including Warp Theft Auto,
+share twelve nearby vehicle slots equally between the active cameras.
+Vehicles within 64 m qualify, including parked cars. Body IDs keep
+the trails stable when a different car becomes the nearest.
+
+Opaque crowds contribute depth before grass. For later transparent
+surfaces the single-sample meadow supplies its private depth. When
+merging near and far grass, at least half the pixel must be covered
+before the dominant layer occludes water. Temporal effects still
+receive the opaque depth. The spatial MSAA path discards per-sample
+depth and keeps using opaque scene depth for transparent surfaces.
+
 ### Flying through the arboretum
 
 Build the inspection set from the repository root, then fly with the

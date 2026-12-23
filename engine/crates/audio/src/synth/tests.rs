@@ -261,6 +261,20 @@ fn the_godot_master_compresses_hot_mixes() {
 
 #[cfg(feature = "luau")]
 #[test]
+fn tyres_unit_responds_to_contact_patch_slip_and_wetness() {
+    let src = "loop() return tyres(20, param('slip', 0), 1, 0, 0, param('wet', 0))";
+    let p = lua::load("road", src).unwrap().remove(0);
+    let level = |slip, wet| {
+        let out = p.voice(&[("slip", slip), ("wet", wet)], 7, SR).render_all(0.5);
+        rms(&out[12_000..])
+    };
+    let sliding = level(24., 0.);
+    assert!(sliding > 2.0 * level(1., 0.));
+    assert!(sliding > 1.5 * level(24., 1.));
+}
+
+#[cfg(feature = "luau")]
+#[test]
 fn engines_and_tyres_play_as_units() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../games/sideways/data/sounds.luau");
     let sounds = crate::Sounds::load(path).unwrap();

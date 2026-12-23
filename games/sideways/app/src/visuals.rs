@@ -389,6 +389,16 @@ pub struct CarPose {
     pub wheels: Vec<crate::car_model::Wheel>,
 }
 
+/// Match the rendered bodies, including AI rivals and static model lineups.
+/// A split-screen view can see other cars beyond its own camera target.
+pub fn meadow_footprints(race: &sideways::race::Race, poses: &[CarPose], lineup: bool) -> Vec<render::meadow::Footprint> {
+    poses.iter().enumerate().map(|(i, pose)| {
+        let spec = &race.players[if lineup { 0 } else { i }].car.spec;
+        let (center, forward, half_extent) = spec.ground_footprint(pose.pos, pose.rot);
+        render::meadow::Footprint { id: i as u32, center, forward, half_extent }
+    }).collect()
+}
+
 pub fn build(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: bool, looks: &crate::car_look::Looks) -> Result<Built, String> {
     build_inner(stage, cars, cameras, ground_cover, false, looks)
 }

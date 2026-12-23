@@ -1471,6 +1471,10 @@ impl App {
         }
         g.renderer.set_wind(&g.gpu,&self.ambient_clock.wind(self.args.nature))?;
         g.renderer.set_animation_time(self.ambient_clock.seconds)?;
+        if self.built.scene.meadow.is_some() {
+            g.renderer.set_meadow_pressure(&g.gpu, self.race.frame as f64 / 120.0,
+                &visuals::meadow_footprints(&self.race, &poses, false))?;
+        }
         self.built.audience.animate(&g.gpu, &g.renderer, render_light.time, poses.iter().map(|p| p.pos))?;
         let headlight_indices:Vec<_>=if self.view_order.is_empty(){(0..views.len()).collect()}else{self.view_order.iter().copied().take(views.len()).collect()};
         let headlights=if self.debug.options.headlights_enabled {crate::car_headlights::from_poses(&poses,&headlight_indices,&render_light)}else{vec![]};
@@ -2112,6 +2116,32 @@ mod local_light_tests {
         let empty=local_lights_metadata(&[],0);
         assert_eq!(empty["enabled"],false);assert_eq!(empty["vehicle_count"],0);assert_eq!(empty["exhaust_count"],0);
         assert_eq!(empty["lights"].as_array().unwrap().len(),0);
+    }
+}
+
+#[cfg(test)]
+mod meadow_pressure_tests {
+    use super::*;
+    use crate::visuals::meadow_footprints;
+
+    #[test]
+    fn meadow_pressure_includes_rivals_and_uses_each_rendered_pose() {
+        use sideways::{race::{Race, Settings}, spec::Cars};
+        let race = Race::new(1, Settings { stage_km: 0.2, bots: 1, rivals: 1, ..Settings::default() }, Cars::load(None).unwrap());
+        let mut poses = crate::play::poses(&race);
+        let footprints = meadow_footprints(&race, &poses, false);
+        assert_eq!(footprints.len(), 2);
+        assert!(race.players[1].rival);
+        for (pose, contact) in poses.iter().zip(&footprints) {
+            assert!(pose.pos.distance(contact.center) < 1.0);
+            assert!(contact.forward.is_normalized());
+            assert!(contact.half_extent.x > 0.7 && contact.half_extent.y > 1.5);
+        }
+        poses[1].pos = poses[0].pos + Vec3::X * 5.0;
+        poses[1].rot = poses[0].rot;
+        let lineup = meadow_footprints(&race, &poses, true);
+        assert_eq!(lineup[0].half_extent, lineup[1].half_extent);
+        assert!((lineup[1].center - lineup[0].center - Vec3::X * 5.0).length() < 0.001);
     }
 }
 

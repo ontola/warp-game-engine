@@ -89,6 +89,12 @@ Auto's `grass.set` draws) by default since 5 December 2026.
 `SIDEWAYS_PROCEDURAL_GRASS=legacy` builds the old photographed ground cover
 for comparison; `field` names the default explicitly.
 
+Every car, including AI rivals, presses the GPU meadow down under its
+chassis and parts the blades at the sides. The grass springs back over
+1.25 seconds of simulation time. A stopped car keeps its footprint and
+pausing freezes recovery. All split-screen views share the same trails.
+In the browser, nearby grass tufts bend and recover on the same schedule.
+
 The GPU meadow defaults to `SIDEWAYS_MEADOW_PROFILE=windswept`: curved blades,
 yellow-green tips and travelling noise wind. Six segments smoothly morph into
 one triangle over growth-scaled 3â€“6 m; the cooked three-segment cut is unused.

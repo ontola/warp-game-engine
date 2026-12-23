@@ -9,6 +9,7 @@
 //! during `init`, a short stall later.
 mod blast;
 mod debris;
+mod vehicle_grass;
 mod dents;
 mod separate;
 pub use separate::Walker;

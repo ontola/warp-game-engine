@@ -47,7 +47,9 @@ a bonus. After the hearing, the player takes a seat in Port Donuts. The
 
 [Adult DNA](warp-humans.md#adult-dna) drives crowd instances and fitted actors. Games can set height, weight, muscle, shape, frame, fat distribution, androgen-related traits, facial angularity and age or leave them seeded.
 
-[Sideways roadside spectators](roadside-crowds.md) use Warp Humans by default on desktop and web. Groups at the gates and along the course share a pool of up to 256 people across all views. They cheer as cars approach.
+[Sideways roadside spectators](roadside-crowds.md) use Warp Humans by default on desktop and web. Groups at the gates and along the course share a pool of up to 256 people across all views. They cheer as cars approach. Roadside crowds preload the face mesh and use it above 56 internal pixels per person. Grass can hide people and water behind it.
+
+[Tyre sound](audio.md#tyre-sound) in Sideways and Warp Theft Auto uses the shared contact and slip telemetry. The pitch changes with speed and traction. Loose surfaces add distinct impacts and wet surfaces damp the rubber squeal.
 
 Distant and medium stadium spectators have a narrower chest and continuous trouser legs that bend around a shared knee. The `human_lod` example captures both body transitions from the front and side.
 
@@ -198,6 +200,10 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
 Owned by the foliage work; its working checklist is
 [vegetation-architecture.md](vegetation-architecture.md).
 
+- **[Vehicle tracks in the GPU meadow](vegetation-architecture.md#vehicle-tracks-in-the-gpu-meadow).**
+  Cars in desktop and browser Sideways and nearby Luau vehicles press the grass down
+  under the chassis and part the blades at the edges. Trails recover over
+  1.25 seconds of simulation time. All split views share the same tracks.
 - **Baked woodland.** Sideways defaults to `cards`. It shares six forms each of Jeffrey pine, Norway spruce, silver birch and English oak with Space Racer and Donut Patrol. In the full Luau renderer and Sideways, Warp Vegetation derives main and side branch joints from the baked wood. Baked trees and the live GPU forest use two frequencies per branch, set by reach, stiffness, joint phase and planting position. Standard leaves and needles flutter around individual bases at 2.6 to 4.3 Hz. The Luau phone preset and forward rendering keep the rest pose. Both source levels use open foliage and procedural bark. Low and medium graphics add [fitted strips](vegetation-architecture.md#distant-tree-strips) for distant baked trees in textured renderers. The two side views follow the crown profile and share an atlas and a 24-triangle budget with a fitted overhead crown. Masks thin out at grazing angles in camera and shadow passes. A [shared tree shadow map](rendering.md#sun-shadows) keeps distant shadows in the full renderer when no stage or live forest map is configured. See the [shared baker](vegetation-architecture.md#baking-species-for-a-fixed-forest) and [Sideways forest modes](../../games/sideways/README.md#tree-species).
 - **Native vegetation without TAA.** The arboretum enables
   `Scene::spatial_vegetation_aa` for full-footprint foliage masks and

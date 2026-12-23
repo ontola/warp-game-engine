@@ -77,13 +77,17 @@ pub struct Built {
     pub scene: Scene,
     pub audience: crate::roadside_crowds::Audience,
     cars: Vec<(usize, car_model::CarMeshes)>,
+    grass: render::meadow::TuftPressure,
+    grass_time: f64,
 }
 
 impl Built {
     /// Car instances are contiguous and their world matrices come from interpolated physics.
     pub fn update_cars(
         &mut self,
+        race: &Race,
         poses: &[CarPose],
+        seconds: f64,
         renderer: &Renderer,
         gpu: &Gpu,
     ) -> Result<(), String> {
@@ -101,8 +105,22 @@ impl Built {
         if let Some((first, _)) = self.cars.first() {
             renderer.update_instances(gpu, *first, &self.scene.instances[*first..])?;
         }
+        // Pausing selects the end of the current physics tick. Resuming at
+        // a smaller interpolation fraction must not rewind the whole trail.
+        self.grass_time = self.grass_time.max(seconds);
+        let contacts = meadow_footprints(race, poses);
+        for range in self.grass.update(&mut self.scene, self.grass_time, &contacts)? {
+            renderer.update_instances(gpu, range.start, &self.scene.instances[range.clone()])?;
+        }
         Ok(())
     }
+}
+
+pub(crate) fn meadow_footprints(race: &Race, poses: &[CarPose]) -> Vec<render::meadow::Footprint> {
+    race.players.iter().zip(poses).enumerate().map(|(i, (p, pose))| {
+        let (center, forward, half_extent) = p.car.spec.ground_footprint(pose.pos, pose.rot);
+        render::meadow::Footprint { id: i as u32, center, forward, half_extent }
+    }).collect()
 }
 
 fn surface(scene: &mut Scene, tint: [f32; 3], layer: i32, flags: u32, scale: f32) -> u32 {
@@ -364,6 +382,7 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
         scale: 1.0,
     });
     let clump = scene.add_mesh(&grass_clump::mesh(grass));
+    let first_tuft = scene.instances.len();
     // Native tuft footprints are sampled in course order. Bound the total GPU
     // instance list regardless of stage size, with the same distribution for every seat.
     let count: usize = scenery.terrain.iter().map(|chunk| chunk.grass.len()).sum();
@@ -384,6 +403,7 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
         scene.mark_no_shadow();
         scene.instances.last_mut().unwrap().flags |= render::scene::WIND_GRASS;
     }
+    let grass = render::meadow::TuftPressure::new(&scene, first_tuft..scene.instances.len());
     // Preserve the HDR radiance while bounding the resident CPU and GPU sky
     // at 512x256. The original 2048x1024 RGBA32F panorama alone is 32 MiB.
     step(pause).await;
@@ -437,7 +457,7 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
         audience.seats().len(),
         scene.stats()
     ));
-    Ok(Built { scene, audience, cars })
+    Ok(Built { scene, audience, cars, grass, grass_time: 0.0 })
 }
 
 /// The lighter browser scene (fewer grass tufts): on a phone and on a
@@ -456,5 +476,58 @@ pub fn light() -> bool {
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     {
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use render::meadow::{Footprint, TuftPressure};
+
+    #[test]
+    fn meadow_pressure_updates_sparse_cards_preserves_bounds_and_restores_wind() {
+        let mut scene = Scene::default();
+        let mesh = grass_clump::mesh(0);
+        let id = scene.add_mesh(&mesh);
+        scene.add_classified_instance(id, Affine3A::IDENTITY, GeometryCategory::Trees);
+        scene.mark_foliage();
+        for n in 1..=12_000 {
+            let x = match n { 1 => -0.6, 12_000 => 0.6, _ => 40.0 };
+            let xf = Affine3A::from_translation(Vec3::new(x, 0.0, 0.0));
+            scene.add_classified_instance(id, xf, GeometryCategory::Grass);
+            scene.mark_no_shadow();
+            scene.instances[n].flags |= render::scene::WIND_GRASS;
+        }
+        scene.add_classified_instance(id, Affine3A::IDENTITY, GeometryCategory::Cars);
+        let mut field = TuftPressure::new(&scene, 1..12_001);
+        let original = scene.instances.clone();
+        let mut car = Footprint { id: 2, center: Vec3::ZERO, forward: glam::Vec2::NEG_Y,
+            half_extent: glam::Vec2::new(0.9, 2.0) };
+        let changed = field.update(&mut scene, 0.0, &[car]).unwrap();
+        assert_eq!(changed, &[1..2, 12_000..12_001]);
+        assert!(scene.instances[1].rows[0][1] < -0.3);
+        assert!(scene.instances[12_000].rows[0][1] > 0.3);
+        for n in [1, 12_000] {
+            let i = scene.instances[n];
+            assert_eq!(i.flags, original[n].flags);
+            assert_eq!(i.cluster_count, original[n].cluster_count);
+            for v in &mesh.vertices {
+                let p = Vec3::from(v.pos).extend(1.0);
+                let world = Vec3::from_array(i.rows.map(|row| glam::Vec4::from(row).dot(p)));
+                assert!(world.y <= 0.06);
+                assert!(world.distance(Vec3::from_slice(&i.sphere)) <= i.sphere[3] + 1e-5);
+            }
+        }
+        assert!(field.update(&mut scene, 0.0, &[car]).unwrap().is_empty());
+        car.center.z = -6.0;
+        for t in [0.1, 0.3, 0.5, 0.7] { field.update(&mut scene, t, &[car]).unwrap(); }
+        assert!((0.2..0.9).contains(&scene.instances[1].rows[1][1]));
+        car.center = Vec3::Y * 2.0;
+        field.update(&mut scene, 1.6, &[car]).unwrap();
+        for (now, before) in scene.instances.iter().zip(&original) {
+            assert_eq!(now.rows, before.rows);
+            assert_eq!(now.sphere, before.sphere);
+            assert_eq!(now.flags, before.flags);
+        }
     }
 }
