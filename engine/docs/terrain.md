@@ -129,8 +129,9 @@ and broader beds take over on high or steep walls as the fine pattern
 fades. The two sets filter out at footprints of 6 and 30 m respectively.
 They leave the patch vertices in place. On coarser ground, the final
 slope also guides lichen and gravel around outcrops. A 13 m pattern
-interrupts exposed stone across triangle edges and fades with pixel
-width. The surface colours do not affect the sites where trees grow.
+interrupts both exposed stone and surrounding gravel across triangle
+edges. It fades with pixel width. The surface colours do not affect
+the sites where trees grow.
 
 ## Distant slopes
 
