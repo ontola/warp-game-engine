@@ -390,6 +390,12 @@ impl Character {
         StreetMaterials { start, tags }
     }
 
+    /// How far this person's chin lies from where the skeleton has it
+    /// (metres), for a hand that rests on it.
+    pub fn warp_human_chin(person: &Instance) -> Vec3 {
+        warp_skin::own_chin(shape_seed(person)) * person.body_scale()
+    }
+
     /// Rest joints for `warp_human_person`, without fitting a mesh.
     /// The combat-specific `warp_human_player` keeps its authored lower rig.
     pub fn warp_human_joints(&self, person: &Instance) -> Result<Vec<(String, Mat4)>, String> {
@@ -545,7 +551,7 @@ impl Character {
         let skin_color = skin.map(Vec3::from).unwrap_or_else(|| person.skin_color());
         let (hair, brows) = person.hair_and_brows(skin_color);
         // What the seed makes of this person's skin and hair, at their age.
-        let seed = (person.face_phase() * 16777216.) as u32;
+        let seed = shape_seed(person);
         let fair = skin_color.dot(Vec3::new(0.3, 0.6, 0.1));
         let mut traits = warp_skin::Traits::new(seed, fair);
         traits.makeup = style.is_some_and(|s| s.makeup);
@@ -998,6 +1004,10 @@ const CHEEKS: [Vec3; 3] = [
     Vec3::new(0.894, 0.741, 0.639),
     Vec3::new(0.353, 0.224, 0.149),
 ];
+
+fn shape_seed(person: &Instance) -> u32 {
+    (person.face_phase() * 16777216.) as u32
+}
 
 /// The sRGB tint that turns `under` into `color`. Light multiplies linear
 /// values: the plain ratio of two sRGB colours made a light person on the

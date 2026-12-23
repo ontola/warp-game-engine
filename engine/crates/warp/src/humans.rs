@@ -244,6 +244,8 @@ struct Skeleton {
     arms: body::reach::TwoHandHold,
     /// Extra outward angle for relaxed arms, shared by this body's poses.
     arm_clearance: f32,
+    /// Where this person's own chin lies from the rig's (metres).
+    chin: Vec3,
 }
 
 impl Skeleton {
@@ -277,7 +279,7 @@ impl Skeleton {
         }
         let to_rest: [Mat4; BONES] = std::array::from_fn(|b| Mat4::from_translation(rest[b]) * Mat4::from_quat(turn[b]) * Mat4::from_translation(-bind[b]));
         let spots: Vec<(Bone, [f32; 3])> = JOINTS.iter().map(|(bone, _)| (*bone, rest[*bone as usize].to_array())).collect();
-        Skeleton { bind, to_rest, bound: Bound::from_joints(&spots), arms, arm_clearance: 0. }
+        Skeleton { bind, to_rest, bound: Bound::from_joints(&spots), arms, arm_clearance: 0., chin: Vec3::ZERO }
     }
 
     fn rest(&self, b: Bone) -> Vec3 { self.bind[b as usize] }
@@ -810,6 +812,7 @@ impl Pool {
         let all = self.skeletons.get_or_init(|| (0..self.cfg.variety.max(1)).filter_map(|k| {
             let person = self.person(name, k);
             let mut skeleton = rig.skeleton_of(&person).ok()?;
+            skeleton.chin = Character::warp_human_chin(&person);
             if let Some(profile) = self.anatomy(name, k) {
                 let (soft, muscle) = profile.composition(&person);
                 let [waist, hips, ..] = profile.contour();
@@ -1653,7 +1656,7 @@ fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut 
                 -0.128 + 0.006 * a.stroke,
                 0.102 + 0.004 * a.stroke + 0.001 * a.stroke.min(0.),
             );
-            let at = head.transform_point3(body.rest(Head) + h * jaw);
+            let at = head.transform_point3(body.rest(Head) + h * jaw + body.chin);
             let arc = (PI * a.chin).sin();
             target = target.lerp(at, a.chin) + Vec3::new(-0.016, 0.012, 0.095) * arc;
             let along = Vec3::new(0.40, 0.92, 0.).normalize();

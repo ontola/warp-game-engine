@@ -500,6 +500,12 @@ fn own_shape(q: Vec3, seed: u32) -> Vec3 {
     d
 }
 
+/// How far `own_shape` moves the chin where a right hand rests on it, in the
+/// body's units.
+pub(super) fn own_chin(seed: u32) -> Vec3 {
+    own_shape(Vec3::new(-0.012, -0.110, 0.012), seed) / METRES
+}
+
 /// Give a fitted body's head its own shape, move it to its age (0
 /// young adult to 1 old, as `Traits::age`) and turn its normals with the surface.
 pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: f32, seed: u32) {

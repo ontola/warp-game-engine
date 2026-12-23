@@ -264,7 +264,9 @@ impl Cut {
                 Self { top, taper: 0.6 * top, band: 0.5, fade: 1., lift: 0.9, mess: 1., wave: 0., ..short }
             }
             // Parted in the middle and cut round at the ears.
-            Style::Curtains => Self { hem: -0.025 - 0.035 * roll(2), part: 0.012 * side * roll(5), ..long },
+            // Cut in layers: at one length, so it ends higher the nearer the
+            // parting it grows, and short round the ears.
+            Style::Curtains => Self { top: 0.135 + 0.035 * roll(2), taper: 0.06, hem: -0.035 - 0.035 * roll(2), part: 0.012 * side * roll(5), ..long },
             Style::Bob => Self { hem: -0.075 - 0.03 * roll(2), part: parted, bangs: f32::from(roll(16) < 0.25), fringe: 0.010 + 0.012 * roll(11), ..long },
             Style::Shoulder => Self { hem: -0.17 - 0.06 * roll(2), part: parted, bangs: f32::from(roll(16) < 0.25), fringe: 0.010 + 0.012 * roll(11), ..long },
             Style::Long => Self { hem: -0.26 - 0.04 * roll(2), part: parted, bangs: f32::from(roll(16) < 0.2), fringe: 0.010 + 0.012 * roll(11), ..long },
@@ -585,11 +587,12 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
     };
     // Straight hair hangs in locks: its hairs draw together towards their
     // ends, some locks more than others.
-    let pinch = {
+    let (pinch, off_lock, of_lock) = {
         let cell = (root / LOCK + astray * 1.2).floor();
         let key = hash3([cell.x as i32, cell.y as i32, cell.z as i32], cut.seed ^ 0xd7);
         let to = (cell + Vec3::splat(0.5) - astray * 1.2) * LOCK - root;
-        (to - normal * to.dot(normal)) * (0.25 + 0.6 * unit(key)) * (1. - cut.coil)
+        let to = to - normal * to.dot(normal);
+        (to * (0.25 + 0.6 * unit(key)) * (1. - cut.coil), (to.length() / (0.6 * LOCK)).min(1.), unit(hash(key ^ 0x3b)))
     };
     // And every hair strays a little from its lock, one in twenty a lot.
     let astray_by = (if roll(31) < 0.05 { 0.16 } else { 0.03 }) * (0.4 + 0.6 * roll(32)) * (1. - cut.coil);
@@ -664,10 +667,15 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
     let phase = std::f32::consts::TAU * lock(17);
     let swing = |s: f32| cut.wave * (cut.pitch * s + phase).sin() * (s / 0.04).clamp(0., 1.);
     // Where this strand is cut: the hem, a little ragged, and thinned so
-    // the ends are not one edge. Hair that grows below the hem (the nape
-    // under a bob) is kept short instead.
-    let hem = (cut.hem + 0.012 * (lock(37) - 0.5) + 0.03 * roll(7).powi(3)).min(root.y - 0.015 - 0.01 * roll(9));
-    let fringe = cut.fringe + 0.006 * (lock(19) - 0.5) + 0.004 * roll(11);
+    // the ends are not one edge. A lock ends in a point: its middle hangs
+    // lowest, its outer hairs stop sooner, and no two locks are as long. A
+    // bob is cut straighter. Hair that grows below the hem (the nape under a
+    // bob) is kept short instead.
+    let layered = if cut.hem < -0.07 && cut.hem > -0.11 { 0.55 } else { 1. };
+    let broad = 0.5 + 0.5 * noise(root, 0.035, cut.seed ^ 0x6d);
+    let ragged = 0.018 * (of_lock - 0.35) + 0.024 * (broad - 0.4) + 0.016 * off_lock * off_lock + (0.04 - 0.28 * cut.hem.clamp(-0.4, 0.)) * roll(7).powf(2.5);
+    let hem = (cut.hem + layered * ragged).min(root.y - 0.015 - 0.01 * roll(9));
+    let fringe = cut.fringe + 0.010 * (of_lock - 0.35) + 0.010 * (broad - 0.4) + 0.006 * off_lock * off_lock + 0.026 * roll(11).powf(2.5);
     let face = (-0.018 - 0.014 * roll(5), 0.058 + 0.008 * lock(41));
     // The strand is laid in steps much shorter than its segments.
     let pace = (length / 18.).clamp(0.0008, 0.005 - 0.004 * cut.coil);
@@ -716,6 +724,11 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
         let press = carried * sag * smooth(0.03, 0.10, along) * smooth(0.002, 0.012, skull.above(p)) * 0.5;
         dir = (dir - out * (dir.dot(out).max(0.) * settle + press * step / 0.012) + Vec3::NEG_Y * sag * (1. - carried) * step / 0.012 * 0.25).normalize();
         dir = (dir + flat(kink, dir) * kink.length() * step * smooth(0.004, 0.02, along)).normalize();
+        // Towards its end long hair falls in to the neck.
+        if cut.hem > UNCUT && cut.coil < 0.5 && p.y < 0. {
+            let inward = Vec3::new(-out.x, 0., -out.z).normalize_or_zero();
+            dir = (dir + inward * 0.10 * smooth(hem + 0.06, hem, p.y) * step / 0.005).normalize();
+        }
         side = flat(side, dir);
         let next = p + dir * step + across * (swing(along + step) - swing(along));
         along += step;
