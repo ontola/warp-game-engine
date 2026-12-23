@@ -131,6 +131,42 @@ time. Projected trees block ground reflections independently of the
 tuft detail. The coarse terrain buffer stores this coverage in five low
 bits of the second packed normal component, leaving 11 bits for that axis.
 
+### Vehicle tracks in the GPU meadow
+
+Moving bodies can press the GPU meadow by calling
+`Renderer::set_meadow_pressure` once per frame with simulation seconds and
+`render::meadow::Footprint` values. Each footprint has a stable body ID,
+ground centre, forward direction in XZ, half width and half length.
+Supply stationary bodies too. The renderer keeps up to 48 samples per
+body within a shared 512-sample budget. Pressure eases off over 1.25 s
+behind a moving body.
+
+The GPU checks the local ground plane, selects the strongest nearby sample
+per tuft and folds individual blades sideways about their roots. All split
+views share one trail history. Depth, colour and motion use the same source
+vertices, including with adaptive density. Distant aggregate cards and
+terrain shading retain their authored shape.
+
+The browser version of Sideways uses `render::meadow::TuftPressure` for
+its alpha-tested grass cards. It records the same contacts and recovery
+schedule, finds nearby roots in 6 m cells and uploads just the affected
+instance ranges. The roots, wind and shadow flags stay fixed. A tuft's
+original transform and bounding sphere return when the trail expires.
+
+The road solver's `CarSpec::ground_footprint` places the chassis at
+tyre height with its actual width and length. Sideways supplies every
+driver. Games using the Luau vehicle fleet, including Warp Theft Auto,
+share twelve nearby vehicle slots equally between the active cameras.
+Vehicles within 64 m qualify, including parked cars. Body IDs keep
+the trails stable when a different car becomes the nearest.
+
+Opaque crowds contribute depth before grass. For later transparent
+surfaces the single-sample meadow supplies its private depth. When
+merging near and far grass, at least half the pixel must be covered
+before the dominant layer occludes water. Temporal effects still
+receive the opaque depth. The spatial MSAA path discards per-sample
+depth and keeps using opaque scene depth for transparent surfaces.
+
 ### Flying through the arboretum
 
 Build the inspection set from the repository root, then fly with the
@@ -211,6 +247,10 @@ with TAA off. Feedback goes under the demo folder's `build/screenshots/`.
   and the fixed 5.5 m grove grid. Each height also stores the seven-bit
   density roll for the live slider. Both the eye and the sun use these
   roots, including where the ground behind a tree is bare rock or water.
+  The arboretum applies `placement::check_tree_footing` to the grove,
+  the natural population and the adjustable grid. For each candidate
+  that passes the density roll it samples ground 6 m to either side
+  along both axes. A gradient above 1.2 excludes a tree on a cliff.
   During the paired handover the sun projection uses the filtered mask
   coverage with a 1 m minimum footprint before the atlas tile limit.
   The eye projection keeps its sharper crown outline.
@@ -221,8 +261,13 @@ with TAA off. Feedback goes under the demo folder's `build/screenshots/`.
   Height differences in wider groups shift the ray hit for finer detail,
   so the crowns move relative to one another as the camera travels.
   Group height redistributes the stand's cover and the slope changes
-  its lighting. Each scale fades between four and two pixels. Past
-  the last one the stand returns to its mean colour and cover.
+  its lighting. Each scale fades between four and two pixels.
+  Four nearby centres on a jittered 16 m grid supply tapered crown
+  shapes while the pixel still resolves their projected width and
+  height. The profile integral is subtracted before varying the cover.
+  At grazing incidence the sun projection blends toward the filtered
+  stand to limit long streaks. Once all scales fade, the stand returns
+  to its mean colour and cover.
   A projected tree still needs terrain behind it.
   Terrain without a linked atlas retains analytical coverage.
   During a turn, streamed crowns within three bounding radii of the
@@ -248,7 +293,8 @@ with TAA off. Feedback goes under the demo folder's `build/screenshots/`.
   After coarse reconstruction the terrain shader resolves meadow
   relief per pixel. The live blade fade controls how much of the
   clump lighting takes over. At grazing angles four overlapping tufts
-  on a 2.4 m grid supply irregular, narrow strokes across the view.
+  on a 0.62 m grid supply irregular, narrow strokes across the view.
+  The tuft diameter stays below the length of one 32-bit pattern.
   Their centres stay fixed on the ground. The four contributions are
   weighted to keep stroke contrast even across the grid. The terrain shader filters
   by pixel width across the view and along each stroke's gradient.

@@ -53,13 +53,38 @@ fn meadow_windswept_source_pose(address:u32,anchor:vec4<f32>,root:vec4<f32>,yaw:
     let h=meadow_blade_coordinate(normal.w,anchor.w,meadow_rest_lean(anchor.xyz));
     return meadow_deform_blade_with_wind(point.xyz,normal.xyz,normal.xyz,anchor,root,yaw,sc,meadow,h,wind);
 }
+// Fold the wind-deformed blade in the terrain's tangent frame. The root
+// remains attached, the width survives flattening, and the transformed
+// length stays within the conservative placement/road-clearance sphere.
+fn meadow_press_blade(world:vec3<f32>,pivot:vec3<f32>,yaw:vec4<f32>,root:vec4<f32>,stamp:u32)->vec4<f32> {
+    if stamp==0u {return vec4<f32>(world,0.0);}
+    let address=u32(meadow.dispatch.x)+stamp;
+    let center=meadow_recipe[address];
+    let pose=meadow_recipe[address+1u];
+    let right=vec2<f32>(-pose.y,pose.x);
+    let delta=pivot.xz-center.xz;
+    let local=vec2<f32>(dot(delta,right),dot(delta,pose.xy));
+    let edge=abs(local)-pose.zw;
+    let fringe=clamp(meadow.support.y*root.w,0.5,1.3);
+    let vertical=meadow_pressure_height(root.xyz-center.xyz,yaw.zw);
+    let pressure=center.w*vertical*(1.0-smoothstep(0.06,fringe,max(edge.x,edge.y)));
+    let across=clamp(local.x/pose.z,-1.0,1.0);
+    let along=0.72-1.6*smoothstep(0.55,1.05,-local.y/pose.w);
+    let push=right*(1.4*across)+pose.xy*along;
+    let direction=push*inverseSqrt(max(0.01,dot(push,push)));
+    let raw=meadow_ground_shear(world-pivot,-yaw.zw);
+    let laid=raw.xz*0.42+direction*(max(0.0,raw.y)*0.90);
+    let folded=vec3<f32>(laid.x,clamp(raw.y*0.06,0.0,0.04),laid.y);
+    return vec4<f32>(mix(world,pivot+meadow_ground_shear(folded,yaw.zw),pressure),pressure);
+}
 // One implementation serves ordinary raster vertices and reconstruction of
 // an actually visible primitive. Recipe indices, habitat and wind stay exact.
 fn meadow_source_vertex(vertex:u32,owner:u32,lod:u32,capacity:u32)->MeadowVertex {
     var out:MeadowVertex;out.position=vec4<f32>(2.0,2.0,2.0,1.0);
     if lod>=3u || owner>=capacity || arrayLength(&meadow_pool)<meadow_pool_words(capacity,meadow.wind_history.w) {return out;}
     let offset=owner*meadow_plant_words(meadow.wind_history.w);let root=meadow_read4(offset);let yaw=meadow_read4(offset+4u);
-    let variant=meadow_pool[offset+10u];if variant>=3u {return out;}
+    let owner_info=meadow_pool[offset+10u];
+    let variant=owner_info&3u;if variant>=3u {return out;}
     let mesh=bitcast<vec4<u32>>(meadow_recipe[variant*3u+lod]);
     if vertex>=mesh.y {return out;}
     let address=MEADOW_RECIPE_VERTICES+(mesh.x+vertex)*4u;
@@ -97,6 +122,14 @@ fn meadow_source_vertex(vertex:u32,owner:u32,lod:u32,capacity:u32)->MeadowVertex
                 meadow_coarse_weights(vertex,stride,normal.w),vec2<f32>(current,previous));
             out.world=morphed.world;out.previous_world=morphed.previous_world;out.normal=morphed.normal;
         }
+    }
+    if owner_info>3u {
+        let pivot=root.xyz+meadow_ground_shear(pivot_world,yaw.zw);
+        let pressed=meadow_press_blade(out.world,pivot,yaw,root,(owner_info>>2u)&32767u);
+        out.world=pressed.xyz;
+        out.previous_world=meadow_press_blade(out.previous_world,pivot,yaw,root,owner_info>>17u).xyz;
+        let flat_normal=meadow_ground_normal(vec3<f32>(0.0,1.0,0.0),yaw.zw);
+        out.normal=meadow_safe_normal(mix(out.normal,flat_normal,pressed.w));
     }
     let pigment=meadow_unpack_tint(meadow_pool[offset+11u]);
     // A small, continuous blade pigment gradient survives source LOD cuts.

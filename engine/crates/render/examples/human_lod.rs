@@ -171,6 +171,30 @@ fn main() -> Result<(), String> {
         let s = single.draw(&gpu, &view, 0., &col, &depth)?;
         assert_eq!((s.counts, s.hair_heads), (counts, heads), "height {body}");
     }
+    // At half resolution a 150–260 px spectator uses just 75–130 render
+    // pixels. Preloaded crowds must show faces on the first frame without
+    // promoting distant bodies or changing the independent strand budget.
+    let mut close = ReviewRenderer::new(
+        &gpu,
+        &[person(53, 540., 0., 0.).with_hair(HairStyle::Afro)],
+        Far::Impostor,
+    )?;
+    close.preload_detail(&gpu, 56);
+    assert!(close.detail_ready && close.appearance_bytes > 4);
+    for (body, counts) in [
+        (75., [0, 0, 1]),
+        (130., [0, 0, 1]),
+        (55., [0, 1, 0]),
+        (57., [0, 0, 1]),
+        (31., [1, 0, 0]),
+    ] {
+        let view = Camera {
+            fov_y: 2. * (0.5 * focal / body).atan(),
+            ..cam
+        };
+        let s = close.draw(&gpu, &view, 0., &col, &depth)?;
+        assert_eq!((s.counts, s.hair_heads), (counts, [0, 0]), "height {body}");
+    }
     let classic = renderer_for(&[person(1, 540., 0., 0.).street_body(0)])?;
     for (pixels, expected) in [(69., [0, 0]), (71., [1, 0]), (117., [1, 0])] {
         let view = Camera {

@@ -109,7 +109,7 @@ impl Sound {
             .players
             .iter()
             .map(|p| {
-                let (engine, tyres) = crate::sound::controls(&p.car, &race.phys);
+                let (engine, tyres) = crate::sound::controls(&p.car, race.weather);
                 let t = p.car.pose(&race.phys).translation;
                 let v = p.car.linvel(&race.phys);
                 let pos = Vec3::new(t.x, t.y, t.z);

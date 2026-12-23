@@ -254,6 +254,42 @@ fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
     result.valid=true;return result;
 }
 
+// Find one dominant contact per tuft, then evaluate its exact edge at each
+// blade anchor in meadow_source_vertex. Most roots miss the swept bounds.
+fn meadow_pressure_sample(root:vec4<f32>,slope:vec2<f32>,base:u32,history:u32)->u32 {
+    let reach=meadow.support.x+clamp(meadow.support.y*root.w,0.5,1.3);
+    let count=u32(meadow_recipe[base+history].x);
+    if count==0u {return 0u;}
+    let field_bounds=meadow_recipe[base+history+1u];
+    if any(root.xz<field_bounds.xy-vec2<f32>(reach)) || any(root.xz>field_bounds.zw+vec2<f32>(reach)) {return 0u;}
+    var cursor=history+2u;
+    var best=0.0;
+    var selected=0u;
+    for (var body=0u;body<count;body++) {
+        let bounds=meadow_recipe[base+cursor];
+        let samples=u32(meadow_recipe[base+cursor+1u].x);
+        cursor+=2u;
+        if all(root.xz>=bounds.xy-vec2<f32>(reach)) && all(root.xz<=bounds.zw+vec2<f32>(reach)) {
+            for (var i=0u;i<samples;i++) {
+                let stamp=cursor+2u*i;
+                let center=meadow_recipe[base+stamp];
+                if center.w<=best {break;} // newest first, monotonically recovering
+                let pose=meadow_recipe[base+stamp+1u];
+                let delta=root.xyz-center.xyz;
+                let local=vec2<f32>(dot(delta.xz,vec2<f32>(-pose.y,pose.x)),dot(delta.xz,pose.xy));
+                let edge=abs(local)-pose.zw;
+                // Skip footprints on a bridge, on a jump or on a different level.
+                let vertical=meadow_pressure_height(delta,slope);
+                let weight=center.w*vertical*(1.0-smoothstep(0.0,reach,max(edge.x,edge.y)));
+                if weight>best {selected=stamp;best=weight;}
+            }
+        }
+        if best>=1.0 {break;}
+        cursor+=2u*samples;
+    }
+    return selected;
+}
+
 fn meadow_store_candidate(candidate:MeadowCandidate,slot:u32,capacity:u32) {
     if !candidate.valid {return;}
     let lod=candidate.lod;
@@ -273,7 +309,18 @@ fn generate_meadow(@builtin(global_invocation_id) id:vec3<u32>) {
     let slot=id.y*dimension+id.x;
     if slot>=capacity || arrayLength(&meadow_pool)<meadow_pool_words(capacity,meadow.wind_history.w) || arrayLength(&meadow_recipe)<21u {return;}
     let base=vec2<i32>(floor(view.cam.xz/meadow.field.w))-vec2<i32>(i32(dimension/2u));
-    meadow_store_candidate(meadow_generate_cell(base+vec2<i32>(id.xy),false),slot,capacity);
+    var candidate=meadow_generate_cell(base+vec2<i32>(id.xy),false);
+    // Two-bit variant + two 15-bit offsets. Keep compact and classic pools
+    // the same size, and leave the separate aggregate/page ABI untouched.
+    if candidate.valid && meadow.dispatch.x>0 && meadow.support.z<1.5 {
+        let address=u32(meadow.dispatch.x);
+        let plant=candidate.plant;
+        let current=meadow_pressure_sample(plant.root_scale,plant.yaw.zw,address,0u);
+        var prior=current;
+        if meadow.dispatch.y>0 {prior=meadow_pressure_sample(plant.root_scale,plant.yaw.zw,address,u32(meadow.dispatch.y));}
+        candidate.plant.road_variant_tint.z=plant.road_variant_tint.z|(current<<2u)|(prior<<17u);
+    }
+    meadow_store_candidate(candidate,slot,capacity);
 }
 @compute @workgroup_size(8,8)
 fn generate_meadow_page(@builtin(global_invocation_id) id:vec3<u32>) {

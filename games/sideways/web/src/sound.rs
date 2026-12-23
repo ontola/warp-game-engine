@@ -104,7 +104,7 @@ impl Sound {
         feed.paused = paused;
         feed.cars.clear();
         for p in &race.players {
-            let (engine, tyres) = crate::car_audio::controls(&p.car, &race.phys);
+            let (engine, tyres) = crate::car_audio::controls(&p.car, race.weather);
             let pos = Vec3::from_array(p.car.pose(&race.phys).translation.to_array());
             let velocity = Vec3::from_array(p.car.linvel(&race.phys).to_array());
             let mut nearest = Placement {

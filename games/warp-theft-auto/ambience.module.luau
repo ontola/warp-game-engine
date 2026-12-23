@@ -41,6 +41,7 @@ function ambience.tick(fleet)
 				sound.set_param(car.voice, "contact", car.contact)
 				sound.set_param(car.voice, "loose", car.loose)
 				sound.set_param(car.voice, "soft", car.soft)
+				sound.set_param(car.voice, "wet", car.wet)
 			else
 				-- Local split screen shares its speakers. The occupied optic is the ear inside this rotor.
 				local gunner = fleet.players[car.gunner]

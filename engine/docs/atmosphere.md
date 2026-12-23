@@ -47,9 +47,12 @@ on; `None` (the default) adds no pass and changes nothing.
   resolution up to the scene depth with 64 samples, sun light through the
   cloud in 6 doubling steps, a two-lobe phase, four octaves of approximate
   multiple scattering (Wrenninge), sky light from above and ground bounce
-  from below. Its shape is Perlin-Worley and Worley noise in two tiling 3D
-  textures generated on the GPU once; a 2D weather field
-  (`shaders/cloud_weather.wgsl`) decides where clouds stand. The result
+  from below. Two tiling 3D textures store Perlin-Worley and Worley noise
+  generated on the GPU once. A 2D weather field
+  (`shaders/cloud_weather.wgsl`) decides where clouds stand. Inside a
+  weather cell, the shape texture varies the height of individual
+  billows above a common cloud base. The eye and sun marches share the
+  same profile and the view march erodes the edges further. The result
   accumulates over frames in its own half-resolution history (reprojected
   at the cloud's depth, clamped to the current neighbourhood), and is
   composited behind its own aerial perspective. Clouds drift with

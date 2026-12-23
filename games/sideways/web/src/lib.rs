@@ -523,7 +523,7 @@ impl Game for RallyGame {
             strength: 0.3,
             ..Default::default()
         })?;
-        built.update_cars(&poses, renderer, gpu)?;
+        built.update_cars(&d.race, &poses, seconds, renderer, gpu)?;
         renderer.set_exhaust(gpu, &d.exhaust.sprites())?;
         d.wheels.upload(gpu, renderer, f64::from(alpha))?;
         let rects: Vec<_> = frame
@@ -632,6 +632,20 @@ pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Gam
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn meadow_pressure_uses_interpolated_bodies_including_the_solo_rival() {
+        let d = Driving::new(1, 73).unwrap();
+        let mut poses = d.current.clone();
+        poses[1].pos += Vec3::X * 0.75;
+        poses[1] = blend(&d.previous[1], &poses[1], 0.5);
+        let contacts = scene::meadow_footprints(&d.race, &poses);
+        assert_eq!(contacts.len(), 2);
+        assert!(d.race.players[1].rival);
+        let rival = &d.race.players[1].car.spec;
+        let (center, _, _) = rival.ground_footprint(d.current[1].pos, d.current[1].rot);
+        assert!((contacts[1].center.x - center.x - 0.375).abs() < 0.001);
+    }
 
     #[test]
     fn shell_input_matches_native_race_on_both_seats() {

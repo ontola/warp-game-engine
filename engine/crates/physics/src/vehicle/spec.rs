@@ -133,6 +133,29 @@ impl CarSpec {
         Ok(())
     }
 
+    /// Project the chassis boxes onto the axle plane. The world centre is
+    /// at tyre height, with a forward direction in XZ and half width/length
+    /// in metres. Callers supply the interpolated pose used for drawing.
+    pub fn ground_footprint(&self, pos: glam::Vec3, rotation: glam::Quat)
+        -> (glam::Vec3, glam::Vec2, glam::Vec2)
+    {
+        use glam::{Vec2, Vec3, Vec3Swizzles};
+        // Include both axles and the outer tyre shoulders on narrow bodies.
+        let mut hi = Vec2::new(self.track.max(self.track_rear()) as f32 * 0.5 + 0.10,
+            self.wheelbase as f32 * 0.5 + self.wheel_radius as f32);
+        let mut lo = -hi;
+        for &[width, _, length, x, _, z] in &self.boxes {
+            let center = Vec2::new(x as f32, z as f32);
+            let half = Vec2::new(width as f32, length as f32) * 0.5;
+            lo = lo.min(center - half);
+            hi = hi.max(center + half);
+        }
+        let mid = (lo + hi) * 0.5;
+        let center = pos + rotation * Vec3::new(mid.x, -self.wheel_radius as f32, mid.y);
+        let forward = (rotation * Vec3::NEG_Z).xz().normalize_or(Vec2::NEG_Y);
+        (center, forward, (hi - lo) * 0.5)
+    }
+
     pub fn max_steer(&self) -> f64 {
         self.max_steer_deg * (std::f64::consts::PI / 180.0)
     }

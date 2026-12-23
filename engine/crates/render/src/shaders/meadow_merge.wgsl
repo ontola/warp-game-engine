@@ -15,7 +15,7 @@ struct MergeView {view_proj:mat4x4<f32>,inv_view_proj:mat4x4<f32>,cam:vec4<f32>,
 @vertex fn vs(@builtin(vertex_index)i:u32)->@builtin(position)vec4<f32>{
     let p=array<vec2<f32>,3>(vec2<f32>(-1.0,-1.0),vec2<f32>(3.0,-1.0),vec2<f32>(-1.0,3.0));return vec4<f32>(p[i],0.0,1.0);
 }
-struct MergeResult {color:vec4<f32>,reprojection:vec4<f32>};
+struct MergeResult {color:vec4<f32>,reprojection:vec4<f32>,depth:f32};
 struct HalfAggregate {color:vec4<f32>,reprojection:vec4<f32>,depth:f32};
 fn half_aggregate(pixel:vec2<i32>,ndc:vec2<f32>)->HalfAggregate {
     var out:HalfAggregate;
@@ -87,7 +87,9 @@ fn merge_half_layers(pixel:vec2<i32>)->MergeResult {
     }
     let w=smoothstep(transition.x,transition.y,horizontal);
     out.color=mix(a,b,w);
-    out.reprojection=select(textureLoad(source_motion,pixel,0),layer.reprojection,b.a*w>a.a*(1.0-w));
+    let choose_b=b.a*w>a.a*(1.0-w);
+    out.depth=select(ad,bd,choose_b);
+    out.reprojection=select(textureLoad(source_motion,pixel,0),layer.reprojection,choose_b);
     if out.color.a<=0.0 {out.reprojection=vec4<f32>(0.0);}
     return out;
 }
@@ -110,12 +112,24 @@ fn merge_layers(pixel:vec2<i32>)->MergeResult {
     out.color=mix(a,b,w);
     // Dominant weighted coverage, with an explicit empty-layer fallback.
     let choose_b=b.a*w>a.a*(1.0-w);
+    out.depth=select(ad,bd,choose_b);
     out.reprojection=select(textureLoad(source_motion,pixel,0),textureLoad(aggregate_motion,pixel,0),choose_b);
     if out.color.a<=0.0 {out.reprojection=vec4<f32>(0.0);}
     return out;
 }
-@fragment fn fs(@builtin(position)p:vec4<f32>)->@location(0)vec4<f32>{return merge_layers(vec2<i32>(p.xy)).color;}
-struct MergeMotion {@location(0)color:vec4<f32>,@location(1)reprojection:vec4<f32>};
+// Water and other blended surfaces test against the dominant visible layer.
+// Empty pixels and fading tips must retain the original scene occluder.
+fn blend_depth(pixel:vec2<i32>, merged:MergeResult)->f32 {
+    let opaque=textureLoad(opaque_depth,pixel,0);
+    return select(opaque,max(opaque,merged.depth),merged.color.a>=0.5);
+}
+struct MergeColor {@location(0)color:vec4<f32>,@builtin(frag_depth)depth:f32};
+@fragment fn fs(@builtin(position)p:vec4<f32>)->MergeColor {
+    let pixel=vec2<i32>(p.xy);let merged=merge_layers(pixel);
+    return MergeColor(merged.color,blend_depth(pixel,merged));
+}
+struct MergeMotion {@location(0)color:vec4<f32>,@location(1)reprojection:vec4<f32>,@builtin(frag_depth)depth:f32};
 @fragment fn motion_fs(@builtin(position)p:vec4<f32>)->MergeMotion {
-    let merged=merge_layers(vec2<i32>(p.xy));var out:MergeMotion;out.color=merged.color;out.reprojection=merged.reprojection;return out;
+    let pixel=vec2<i32>(p.xy);let merged=merge_layers(pixel);
+    return MergeMotion(merged.color,merged.reprojection,blend_depth(pixel,merged));
 }

@@ -510,7 +510,7 @@ impl GrassRenderer {
         composite_times: Option<wgpu::RenderPassTimestampWrites<'_>>,
         motion: bool,
         reference: f32,
-    ) {
+    ) -> wgpu::TextureView {
         let mut targets = self.targets.lock().unwrap();
         if !targets[view].as_ref().is_some_and(|t| t.size == size) {
             targets[view] = Some(self.targets(gpu, size));
@@ -680,6 +680,7 @@ impl GrassRenderer {
             pass.set_bind_group(0, far_composite.as_ref().unwrap_or(&target.composite), &[]);
             pass.draw(0..3, 0..1);
         }
+        target.depth_view.clone()
     }
 }
 

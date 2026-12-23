@@ -94,11 +94,13 @@ mod tests {
             wheel.vx = -7.25;
             wheel.vy = -0.5;
         }
-        let (engine, tyres) = controls(&car, &phys);
+        let (engine, tyres) = controls(&car, "clear");
         assert_eq!((engine.gear, engine.speed, engine.throttle), (-1, -7.25, 0.375));
         assert_eq!(tyres.speed, 7.25);
         assert_eq!((tyres.contact, tyres.slip), (0.75, 5.25));
-        assert_eq!((tyres.loose, tyres.soft, tyres.wet), (1./3., 1./3., 0.));
+        assert_eq!((tyres.loose, tyres.soft, tyres.wet), (1./3., 1./3., 1./3.));
+        assert!((controls(&car, "overcast").1.wet - 0.5).abs() < 1e-6);
+        assert_eq!(controls(&car, "wet").1.wet, 1.);
     }
 }
 
@@ -173,7 +175,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
             prev_ear = Some(ear);
             let right = heading.cross(Vec3::Y);
             for (i, p) in race.players.iter().enumerate() {
-                let (c, t) = controls(&p.car, &race.phys);
+                let (c, t) = controls(&p.car, race.weather);
                 let cp = p.car.pose(&race.phys).translation;
                 let v = p.car.linvel(&race.phys);
                 let rel = Vec3::new(cp.x, cp.y, cp.z) - ear;

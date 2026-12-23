@@ -261,7 +261,8 @@ fn split_full_shade_mode() -> u32 {
 /// tracks, a meadow or cars, the terrain's surface in a kernel of its own.
 /// Default on in a browser, where load time is the point (Sideways waited
 /// 19 of its 25 s for one kernel that holds everything, RTX 5070 Ti,
-/// 22 December 2026); off natively until a GPU A/B.
+/// 22 December 2026); off natively, where the GPU time is the same
+/// (Sideways 13.6 against 13.9 ms at 1440p, shade-split-plan.md).
 fn split_classes() -> bool {
     let sw = &crate::switches::SPLIT_CLASSES;
     if sw.on() { true } else if sw.off() { false } else { cfg!(target_arch = "wasm32") }
@@ -5538,13 +5539,24 @@ impl Renderer {
         match &self.voxel_forest {Some(forest)=>forest.motion_layers_rgba32(gpu),None=>Ok(Vec::new())}
     }
 
-    /// Explicit blocking diagnostic for the per-view GPU placement/LOD lists.
-    /// Normal gameplay and asynchronous GPU profiling never read these back.
+    /// Press the source meadow under oriented ground contacts. Supply up to
+    /// 512 bodies with stable IDs once per displayed frame, including resting
+    /// bodies. Simulation seconds drive trail recovery across all views.
+    /// Scenes without a GPU meadow accept this call without doing work.
+    pub fn set_meadow_pressure(&self, gpu: &Gpu, seconds: f64, footprints: &[crate::meadow::Footprint]) -> Result<(), String> {
+        match &self.meadow {
+            Some(meadow) => meadow.set_pressure(gpu, seconds, footprints),
+            None => Ok(()),
+        }
+    }
+
     /// Stream ground samples without replacing the renderer or meadow geometry.
     pub fn update_meadow_ground(&mut self, gpu: &Gpu, origin: [f32; 2], samples: &[[f32; 4]]) -> Result<(), String> {
         self.meadow.as_mut().ok_or("scene has no meadow")?.update_ground(gpu, origin, samples)
     }
 
+    /// Explicit blocking diagnostic for the per-view GPU placement/LOD lists.
+    /// Normal gameplay and asynchronous GPU profiling never read these back.
     pub fn meadow_diagnostics(&self,gpu:&Gpu)->Result<Vec<crate::meadow::MeadowStats>,String> {
         if !self.debug_options().draws_meadow() { return Ok(Vec::new()); }
         match &self.meadow {Some(meadow)=>meadow.diagnostics(gpu),None=>Ok(Vec::new())}
@@ -5650,6 +5662,17 @@ impl Renderer {
         }
         *humans = Some(crate::humans::ReviewRenderer::for_match(gpu, actors, &self.instance_buffer, first)
             .map(|mut r| { r.ambient_lux = ambient_lux; r })?);
+        Ok(())
+    }
+
+    /// Preload the shared human mesh and atlas for a small crowd seen up
+    /// close. Call on the scene worker after the first `Crowd::flush`. The
+    /// cutoff is projected body height in render pixels (minimum 32).
+    /// Crowds that skip this stream detail on demand above 170 pixels.
+    pub fn preload_crowd_detail(&self, gpu: &Gpu, above_px: u16) -> Result<(), String> {
+        let mut humans = self.humans.lock().unwrap();
+        let crowd = humans.as_mut().ok_or("no human crowd uploaded")?;
+        crowd.preload_detail(gpu, above_px);
         Ok(())
     }
 
@@ -7549,6 +7572,54 @@ impl Renderer {
                             motion: crate::sssr::Motion { visibility: &vis_v, visible: &main.visible, instances: &self.instance_buffer, wind: self.wind.buffer(),
                                 previous: up.motion.as_ref().filter(|m| m.snapshot_valid() && !layout_changed).map(|m| (m.previous_instances(), m.previous_wind())) } }, time);
                     }
+                    // People test against the shaded scene and write its opaque depth.
+                    // Vegetation seeds private depth from that image, so nearer blades
+                    // can cover their legs without letting distant grass through them.
+                    if let Some(humans) = self.humans.lock().unwrap().as_mut() {
+                        let time = self.query.as_ref()
+                            .filter(|_| gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS))
+                            .map(|(qs, _, _)| { names.push("warp humans"); (qs, timestamp_pair(&mut ts)) });
+                        if let Some((qs, i)) = time { enc.write_timestamp(qs, i); }
+                        let crowd = self.crowd.as_ref().expect("human crowd");
+                        let lamps = &[
+                            (5, wgpu::BindingResource::TextureView(&shadow_v)),
+                            (6, wgpu::BindingResource::Sampler(&self.shadow_samp)),
+                            (17, self.headlights.uniform.as_entire_binding()),
+                            (18, wgpu::BindingResource::TextureView(&self.headlights.sampled)),
+                            (19, crowd.pose_uniform().as_entire_binding()),
+                            (20, crowd.reaction_state().as_entire_binding()),
+                            (21, crowd.seat_buffer().as_entire_binding()),
+                            (22, self.far_sun.uniform.as_entire_binding()),
+                            (23, wgpu::BindingResource::TextureView(&self.far_sun.view)),
+                        ];
+                        let atmosphere = &[
+                            (0, main.uniform.as_entire_binding()),
+                            (2, light_buf.as_entire_binding()),
+                            (5, wgpu::BindingResource::TextureView(&shadow_v)),
+                            (6, wgpu::BindingResource::Sampler(&self.shadow_samp)),
+                            (7, wgpu::BindingResource::TextureView(&self.sky_view)),
+                        ];
+                        humans.draw_match(gpu, &mut enc, cam, vp, view_m, px_scale, light, &view_light.shadow_view_proj,
+                            lamps, atmosphere, &hdr_v, &depth_v, None);
+                        if let Some((qs, i)) = time { enc.write_timestamp(qs, i + 1); }
+                        if vi == 0 {
+                            if let Some(screens) = &self.live_screens {
+                                let mut screens = screens.lock().unwrap();
+                                if let Some(shot) = screens.cutaway.pending().filter(|s| s.seats.is_some()) {
+                                    let timer = self.query.as_ref()
+                                        .filter(|_|gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS))
+                                        .map(|(qs,_,_)| { names.push("TV audience"); (qs,timestamp_pair(&mut ts)) });
+                                    if let Some((qs,i)) = timer { enc.write_timestamp(qs,i); }
+                                    let (cv,dv) = screens.begin_cutaway(gpu, &mut enc);
+                                    let (vp,view) = shot.matrices();
+                                    let focal = 0.5 * shot.size[1] as f32 / (0.5 * shot.camera.fov_y).tan();
+                                    humans.draw_match(gpu,&mut enc,&shot.camera,vp,view,focal,light,&view_light.shadow_view_proj,
+                                        lamps,atmosphere,cv,dv,shot.seats.as_ref());
+                                    if let Some((qs,i)) = timer { enc.write_timestamp(qs,i+1); }
+                                }
+                            }
+                        }
+                    }
                     let far_grass = self.far_grass.as_ref().filter(|_|geometry_diagnostic.grass_enabled()).map(|grass| {
                         let time = self.query.as_ref().map(|(qs,_,_)| {
                             let i=timestamp_pair(&mut ts); names.push("far grass volume"); (qs,i)
@@ -7568,6 +7639,7 @@ impl Renderer {
                                 previous_instances:motion.previous_instances(),snapshot_valid:motion.snapshot_valid()}),voxel_times.unwrap(),
                             crate::voxel_forest::Stage::Rest, self.voxel_surface.then_some((&vis_v, &depth_v)))?;
                     }
+                    let mut vegetation_depth = None;
                     if let Some(grass) = self.grass.as_ref().filter(|_|geometry_diagnostic.grass_enabled()) {
                         let transition_times = self.query.as_ref().map(|(qs, _, _)| {
                             let i = timestamp_pair(&mut ts);
@@ -7579,7 +7651,7 @@ impl Renderer {
                             names.push("grass composite");
                             wgpu::RenderPassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }
                         });
-                        grass.render(gpu, &mut enc, vi, (w, h), &self.scene_bind, &[
+                        vegetation_depth = Some(grass.render(gpu, &mut enc, vi, (w, h), &self.scene_bind, &[
                             (0, main.uniform.as_entire_binding()), (2, light_buf.as_entire_binding()),
                             (5, wgpu::BindingResource::TextureView(&shadow_v)),
                             (6, wgpu::BindingResource::Sampler(&self.shadow_samp)),
@@ -7589,7 +7661,7 @@ impl Renderer {
                             (13, wgpu::BindingResource::TextureView(&density_view)),
                             (14, wgpu::BindingResource::Sampler(&self.density_sampler)),
                             (15, wgpu::BindingResource::TextureView(&near_view)),
-                        ], &hdr_v, &depth, far_grass.as_ref(), transition_times, composite_times, motion_on, light.grass_reference);
+                        ], &hdr_v, &depth, far_grass.as_ref(), transition_times, composite_times, motion_on, light.grass_reference));
                     }
                     if let Some(brick) = &self.meadow_brick_fixture {
                         if vi == 0 {
@@ -7636,51 +7708,7 @@ impl Renderer {
                             });
                         }
                         meadow.render(gpu, &mut enc, vi, (w,h), &self.scene_bind, &meadow_bindings, &hdr_v, &depth, times, dlss_on, debug_options)?;
-                    }
-                    if let Some(humans) = self.humans.lock().unwrap().as_mut() {
-                        let time = self.query.as_ref()
-                            .filter(|_| gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS))
-                            .map(|(qs, _, _)| { names.push("warp humans"); (qs, timestamp_pair(&mut ts)) });
-                        if let Some((qs, i)) = time { enc.write_timestamp(qs, i); }
-                        let crowd = self.crowd.as_ref().expect("human crowd");
-                        let lamps = &[
-                            (5, wgpu::BindingResource::TextureView(&shadow_v)),
-                            (6, wgpu::BindingResource::Sampler(&self.shadow_samp)),
-                            (17, self.headlights.uniform.as_entire_binding()),
-                            (18, wgpu::BindingResource::TextureView(&self.headlights.sampled)),
-                            (19, crowd.pose_uniform().as_entire_binding()),
-                            (20, crowd.reaction_state().as_entire_binding()),
-                            (21, crowd.seat_buffer().as_entire_binding()),
-                            (22, self.far_sun.uniform.as_entire_binding()),
-                            (23, wgpu::BindingResource::TextureView(&self.far_sun.view)),
-                        ];
-                        let atmosphere = &[
-                            (0, main.uniform.as_entire_binding()),
-                            (2, light_buf.as_entire_binding()),
-                            (5, wgpu::BindingResource::TextureView(&shadow_v)),
-                            (6, wgpu::BindingResource::Sampler(&self.shadow_samp)),
-                            (7, wgpu::BindingResource::TextureView(&self.sky_view)),
-                        ];
-                        humans.draw_match(gpu, &mut enc, cam, vp, view_m, px_scale, light, &view_light.shadow_view_proj,
-                            lamps, atmosphere, &hdr_v, &depth_v, None);
-                        if let Some((qs, i)) = time { enc.write_timestamp(qs, i + 1); }
-                        if vi == 0 {
-                            if let Some(screens) = &self.live_screens {
-                                let mut screens = screens.lock().unwrap();
-                                if let Some(shot) = screens.cutaway.pending().filter(|s| s.seats.is_some()) {
-                                    let timer = self.query.as_ref()
-                                        .filter(|_|gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS))
-                                        .map(|(qs,_,_)| { names.push("TV audience"); (qs,timestamp_pair(&mut ts)) });
-                                    if let Some((qs,i)) = timer { enc.write_timestamp(qs,i); }
-                                    let (cv,dv) = screens.begin_cutaway(gpu, &mut enc);
-                                    let (vp,view) = shot.matrices();
-                                    let focal = 0.5 * shot.size[1] as f32 / (0.5 * shot.camera.fov_y).tan();
-                                    humans.draw_match(gpu,&mut enc,&shot.camera,vp,view,focal,light,&view_light.shadow_view_proj,
-                                        lamps,atmosphere,cv,dv,shot.seats.as_ref());
-                                    if let Some((qs,i)) = timer { enc.write_timestamp(qs,i+1); }
-                                }
-                            }
-                        }
+                        vegetation_depth = meadow.blend_depth(vi).or(vegetation_depth);
                     }
                     if vi == 0 && let Some(screens) = &self.live_screens {
                         let mut screens = screens.lock().unwrap();
@@ -7732,7 +7760,7 @@ impl Renderer {
                             (27, wgpu::BindingResource::TextureView(&self.probes.view)),
                             // The froxel fog (froxel_fog.wgsl), read at each pane's depth.
                             (30, wgpu::BindingResource::TextureView(fog_shade[1])),
-                        ], &hdr_v, &depth_v,
+                        ], &hdr_v, &depth_v, vegetation_depth.as_ref(),
                             t.map(|(qs, i)| wgpu::RenderPassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }), motion_on,geometry_diagnostic.excluded_mask);
                     }
                     far_motion_layer = far_grass;

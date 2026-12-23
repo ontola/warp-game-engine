@@ -618,6 +618,7 @@ impl Transparency {
         bindings: &[(u32, wgpu::BindingResource<'_>)],
         hdr: &wgpu::TextureView,
         depth: &wgpu::TextureView,
+        vegetation_depth: Option<&wgpu::TextureView>,
         timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
         motion: bool,
         excluded_categories: u32,
@@ -766,7 +767,10 @@ impl Transparency {
                 label: Some("transparency"),
                 color_attachments: &attachments,
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: depth,
+                    // The foliage pass has already composited into HDR. Test
+                    // blends against its nearer surfaces, retaining the original
+                    // scene depth for refraction sampling and temporal effects.
+                    view: vegetation_depth.unwrap_or(depth),
                     // Read-only while refraction also samples it (no glass writes depth).
                     depth_ops: self.refraction.is_none().then_some(wgpu::Operations {
                         load: wgpu::LoadOp::Load,

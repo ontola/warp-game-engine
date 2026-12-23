@@ -91,7 +91,18 @@ fn captured_controls(capture:&Value)->Result<CapturedControls,String> {
             }
         }
     }
+    // F12 records the menu values before the adaptive quality floor. Match
+    // the actual coverage at the captured internal resolution for occlusion.
     options.validate()?;
+    if let Some(q)=capture["render"].get("adaptive_quality").filter(|v| !v.is_null())
+        && let Some(floor)=debug.and_then(|d| d.get("grass_floor"))
+    {
+        let floor=number(floor)?.clamp(0.0,1.0);
+        let scale=|v:&Value|number(v).map(|s|s.clamp(floor,1.0));
+        options.meadow_density*=scale(&q["grass_count"])?;
+        options.meadow_distance_scale=(options.meadow_distance_scale*scale(&q["grass_distance"])?)
+            .max(render::debug_settings::MEADOW_DISTANCE_SCALE_MIN);
+    }
     let trees=field("tree_applied").map(|t| {
         let settings=tree_tuning::Settings {size_scale:number(&t["size_scale"])?,density:number(&t["density"])?,
             color_multiplier:rgb(&t["color_multiplier"])?};
@@ -910,6 +921,16 @@ mod replay_tests {
         assert_eq!(replay_options(c.options,false),c.options);
         assert_eq!(options_metadata(off)["grass_lod_pixels"],4.0);
     }
+    #[test]
+    fn replay_applies_the_captured_grass_floor_at_low_render_scale() {
+        let mut capture=control_capture();
+        capture["render"]["engine_debug"]["grass_floor"]=json!(0.5);
+        capture["render"]["adaptive_quality"]=json!({"grass_count":0.0,"grass_distance":0.1});
+        let options=captured_controls(&capture).unwrap().options;
+        assert_eq!(options.meadow_density,0.275);
+        assert_eq!(options.meadow_distance_scale,0.375);
+    }
+
     #[test]
     fn missing_historical_controls_remain_authored_and_do_not_invent_bloom_or_saved_presets() {
         let mut capture=control_capture();

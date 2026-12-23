@@ -404,6 +404,12 @@ fn appearance(
 }
 
 const VISIBLE_SEAT_BYTES: u64 = 48;
+const DEFAULT_DETAIL_PX: f32 = 170.;
+// The detail threshold follows the shadow matrix in Camera. WGSL rounds
+// the uniform size up to a whole vec4.
+const DETAIL_WORD: usize = 56;
+const CAMERA_WORDS: usize = DETAIL_WORD + 4;
+const CAMERA_BYTES: u64 = CAMERA_WORDS as u64 * 4;
 // Four indexed body draws and two hair strips. The extra strip command
 // uses first_vertex to select the high-detail end of the shared head list.
 const DRAW_WORDS: usize = 29;
@@ -475,6 +481,7 @@ pub struct ReviewRenderer {
     pub neutral_pose: bool,
     /// Excitement and alarm for the animated review, both normalized.
     pub mood: [f32; 2],
+    detail_px: f32,
     pub detail_ready: bool,
     pub resident_buffer_bytes: u64,
 }
@@ -550,7 +557,7 @@ impl ReviewRenderer {
                 mapped_at_creation: false,
             })
         };
-        let camera = buffer(224, U::UNIFORM | U::COPY_DST);
+        let camera = buffer(CAMERA_BYTES, U::UNIFORM | U::COPY_DST);
         let actors = gpu
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -728,9 +735,33 @@ impl ReviewRenderer {
             appearance_bytes: 4,
             neutral_pose: false,
             mood: [0.45, 0.],
+            detail_px: DEFAULT_DETAIL_PX,
             detail_ready: false,
             resident_buffer_bytes,
         })
+    }
+
+    fn decode_detail(far: Far) -> (geometry::Mesh, image::RgbaImage) {
+        let mesh = geometry::person(4, far, true);
+        let image = image::load_from_memory(APPEARANCE_ATLAS)
+            .expect("cooked human atlas")
+            .into_rgba8();
+        (mesh, image)
+    }
+
+    /// Load the anatomical mesh and atlas before the first view. Use during
+    /// scene preparation for small crowds that start close to the camera.
+    /// The cutoff is projected body height in render pixels, above the far
+    /// impostor range. Hair keeps its own projected head-size thresholds.
+    pub fn preload_detail(&mut self, gpu: &Gpu, above_px: u16) {
+        self.detail_px = f32::from(above_px.max(32));
+        if !self.detail_ready {
+            let (mesh, image) = match self.pending.take() {
+                Some(rx) => rx.recv().expect("human detail worker"),
+                None => Self::decode_detail(self.far),
+            };
+            self.install_detail(gpu, mesh, image);
+        }
     }
 
     /// Decode the shared CPU page while intermediate detail is visible.
@@ -742,12 +773,7 @@ impl ReviewRenderer {
         self.pending = Some(rx);
         let far = self.far;
         let prepare = move || {
-            let mesh = geometry::person(4, far, true);
-            let image =
-                image::load_from_memory(APPEARANCE_ATLAS)
-                    .expect("cooked human atlas")
-                    .into_rgba8();
-            let _ = tx.send((mesh, image));
+            let _ = tx.send(Self::decode_detail(far));
         };
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(prepare);
@@ -765,6 +791,10 @@ impl ReviewRenderer {
             return;
         };
         self.pending = None;
+        self.install_detail(gpu, mesh, image);
+    }
+
+    fn install_detail(&mut self, gpu: &Gpu, mesh: geometry::Mesh, image: image::RgbaImage) {
         let head = Geometry::upload(gpu, mesh);
         self.resident_buffer_bytes =
             self.resident_buffer_bytes - self.meshes[3].bytes() + head.bytes();
@@ -801,12 +831,12 @@ impl ReviewRenderer {
             if nearest < (2.2 * focal / 32. + 8.).powi(2) {
                 self.prepare_detail();
             }
-            if nearest < (2.2 * focal / 170. + 8.).powi(2) {
+            if nearest < (2.2 * focal / self.detail_px + 8.).powi(2) {
                 self.load_detail(gpu);
             }
         }
-        let mut words = [0u32; 56 + DRAW_WORDS];
-        let u: &mut [f32] = bytemuck::cast_slice_mut(&mut words[..56]);
+        let mut words = [0u32; CAMERA_WORDS + DRAW_WORDS];
+        let u: &mut [f32] = bytemuck::cast_slice_mut(&mut words[..CAMERA_WORDS]);
         u[..16].copy_from_slice(&vp.to_cols_array());
         let axes = view.transpose();
         u[16..20].copy_from_slice(&axes.x_axis.to_array());
@@ -827,13 +857,14 @@ impl ReviewRenderer {
             u[23] = seats.end as f32;
             u[35] = seats.start as f32;
         }
-        u[40..56].copy_from_slice(bytemuck::cast_slice(shadow_vp));
+        u[40..DETAIL_WORD].copy_from_slice(bytemuck::cast_slice(shadow_vp));
+        u[DETAIL_WORD] = self.detail_px;
         u[32..35].copy_from_slice(&light.sun_color.to_array());
         u[36..40].copy_from_slice(&[light.time, focal, self.far as u32 as f32, self.count as f32]);
         for (mesh, bin) in self.meshes.iter().zip([0, 1, 2, 4]) {
-            words[56 + 5 * bin] = mesh.count;
+            words[CAMERA_WORDS + 5 * bin] = mesh.count;
         }
-        hair_commands(&mut words[56..], self.detail_ready && broadcast.is_none());
+        hair_commands(&mut words[CAMERA_WORDS..], self.detail_ready && broadcast.is_none());
         let upload = gpu
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -841,8 +872,8 @@ impl ReviewRenderer {
                 contents: bytemuck::cast_slice(&words),
                 usage: wgpu::BufferUsages::COPY_SRC,
             });
-        enc.copy_buffer_to_buffer(&upload, 0, &self.camera, 0, 224);
-        enc.copy_buffer_to_buffer(&upload, 224, &self.args, 0, DRAW_BYTES);
+        enc.copy_buffer_to_buffer(&upload, 0, &self.camera, 0, CAMERA_BYTES);
+        enc.copy_buffer_to_buffer(&upload, CAMERA_BYTES, &self.args, 0, DRAW_BYTES);
         let lamps = self.light_groups.get(gpu, self.light_layout.as_ref().unwrap(), "human scene lights", lights);
         let fog = self.fog_groups.get(gpu, self.fog_layout.as_ref().unwrap(), "human scene fog", atmosphere);
         let hair_fog=self.strand_fog_groups.get(gpu,self.strand_fog_layout.as_ref().unwrap(),"crowd strand atmosphere",atmosphere);
@@ -941,13 +972,14 @@ impl ReviewRenderer {
         let up = right.cross(look);
         let vp = Mat4::perspective_rh(cam.fov_y, w as f32 / h as f32, cam.near, 2000.)
             * Mat4::look_at_rh(cam.pos, cam.target, Vec3::Y);
-        let mut u = [0f32; 40];
+        let mut u = [0f32; CAMERA_WORDS];
         u[..16].copy_from_slice(&vp.to_cols_array());
         u[16..19].copy_from_slice(&right.to_array());
         u[20..23].copy_from_slice(&up.to_array());
         u[25] = f32::from(self.neutral_pose);
         u[26..28].copy_from_slice(&self.mood.map(|v| v.clamp(0., 1.)));
-        u[36..].copy_from_slice(&[
+        u[DETAIL_WORD] = self.detail_px;
+        u[36..40].copy_from_slice(&[
             time,
             h as f32 / (2. * (cam.fov_y * 0.5).tan()),
             self.far as u32 as f32,
@@ -1022,6 +1054,11 @@ mod tests {
         let seat = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("SeatLight")).unwrap().1;
         let naga::TypeInner::Struct { span, .. } = seat.inner else { panic!("expected visible spectator record"); };
         assert_eq!(u64::from(span), VISIBLE_SEAT_BYTES);
+        let camera = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("Camera")).unwrap().1;
+        let naga::TypeInner::Struct { members, span } = &camera.inner else { panic!("expected human camera"); };
+        assert_eq!(u64::from(*span), CAMERA_BYTES);
+        let detail = members.iter().find(|m| m.name.as_deref() == Some("detail_px")).unwrap();
+        assert_eq!(detail.offset as usize, DETAIL_WORD * 4);
         for (name, expected) in [("fs_match", true), ("fs_review", false)] {
             let i = module.entry_points.iter().position(|e| e.name == name).unwrap();
             let stage = info.get_entry_point(i);

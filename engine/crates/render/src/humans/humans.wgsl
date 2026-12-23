@@ -12,6 +12,7 @@ struct Camera {
     sun: vec4<f32>, sun_color: vec4<f32>,
     settings: vec4<f32>, // time, focal length in pixels, far mode, actor count
     shadow_vp:mat4x4<f32>,
+    detail_px: f32, // projected body height above which the anatomical mesh is visible
 }
 // Four packed pairs of joint angles follow the light sample, shared by all
 // vertices of this spectator. Angles stay continuous when LOD changes.
@@ -163,7 +164,7 @@ fn reserve_slot(a:Actor)->u32 {
         let pixels=h*camera.settings.y/max(p.w,0.01);
         bin=1u;
         if pixels>32. {bin=2u;}
-        if pixels>170. {bin=4u;}
+        if pixels>camera.detail_px {bin=4u;}
     }
     let slot=atomicAdd(&draws[bin*5u+1u],1u);
     return bin*u32(camera.settings.w)+slot;

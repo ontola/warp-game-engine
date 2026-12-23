@@ -751,7 +751,7 @@ impl Stand {
         };
         let mut planted = placement::tree_rule(1.);
         planted.cell = GROVE_CELL;
-        let mut natural = placement::tree_rule(1.);
+        let mut natural = placement::check_tree_footing(placement::tree_rule(1.));
         natural.id = placement::TREE | (1 << 8);
         planted.avoid.push((natural.id, 3.5));
         planted.density = Box::new(|s| {
@@ -765,7 +765,7 @@ impl Stand {
             (0.62 + 0.38 * s.field("forest"))
                 * forest_field::handover(Vec2::new(p.x, p.z).length(), 800., DEFAULT_RANGE)
         });
-        let mut grove = placement::place(&[natural, planted], &land, Vec2::ZERO, DEFAULT_RANGE);
+        let mut grove = placement::place(&[natural, placement::check_tree_footing(planted)], &land, Vec2::ZERO, DEFAULT_RANGE);
         grove.retain(|t| t.rule == placement::TREE);
         for t in &mut grove {
             t.variant = (site_hash(t.id) >> 8) % 100;
@@ -781,7 +781,7 @@ impl Stand {
             style: &style,
             constraints: None,
         };
-        let mut rule = placement::tree_rule(1.);
+        let mut rule = placement::check_tree_footing(placement::tree_rule(1.));
         let shape = rule.shape;
         rule.shape = Box::new(move |s| {
             // Cache the density threshold of this exact tree. The F12 slider

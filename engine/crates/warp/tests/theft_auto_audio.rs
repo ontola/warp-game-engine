@@ -106,6 +106,28 @@ fn street_engines_keep_distinct_tones_at_the_same_rpm_and_load() {
 }
 
 #[test]
+fn street_tyres_follow_slip_and_wet_contact_on_all_three_motors() {
+    let family = synth::lua::load("motor", MOTOR).unwrap();
+    for name in ["motor", "motor_sport", "motor_wagon"] {
+        let patch = family.iter().find(|p| p.name == name).unwrap().compile().unwrap();
+        let render = |slip, contact, wet| {
+            let params = [("speed", 20.), ("rpm", 3000.), ("slip", slip), ("contact", contact), ("wet", wet)];
+            patch.voice(&params, 41, RATE as f32).render_all(0.5)
+        };
+        // Same engine and seed. Subtract the airborne pass to hear only rubber.
+        let airborne = render(24., 0., 0.);
+        let tyres = |slip, wet| {
+            let mut samples = render(slip, 1., wet);
+            for (s, engine) in samples.iter_mut().zip(&airborne) { *s -= engine; }
+            analysis::rms(&samples[RATE / 4..])
+        };
+        let drift = tyres(24., 0.);
+        assert!(drift > 2.0 * tyres(1., 0.), "{name} missing skid");
+        assert!(drift > 1.5 * tyres(24., 1.), "{name} missing wet damping");
+    }
+}
+
+#[test]
 fn street_muffler_preserves_engine_body_and_attenuates_hiss() {
     for (rpm, throttle, load) in [(900.0, 0.0, 0.08), (4200.0, 0.9, 0.8), (3200.0, 0.0, -0.4)] {
         let (raw_body, raw_hiss) = exhaust_bands(RAW, rpm, throttle, load);

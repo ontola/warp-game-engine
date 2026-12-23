@@ -261,6 +261,22 @@ impl Fleet {
 
     pub fn count(&self) -> usize { self.cars.len() }
 
+    /// Presentation geometry for all vehicles, including parked cars and
+    /// wheels without enough slip to emit debris. Never steps the solver.
+    pub fn ground_footprints(&self, alpha: f32)
+        -> impl Iterator<Item = (u32, Vec3, glam::Vec2, glam::Vec2)> + '_
+    {
+        let alpha = alpha.clamp(0., 1.);
+        self.cars.iter().map(move |(&id, entry)| {
+            let prev = entry.previous;
+            let curr = entry.car.pose(&self.world);
+            let pos = crate::from(prev.translation).lerp(crate::from(curr.translation), alpha);
+            let rot = crate::from_q(prev.rotation).slerp(crate::from_q(curr.rotation), alpha);
+            let (center, forward, half_extent) = entry.car.spec.ground_footprint(pos, rot);
+            (id, center, forward, half_extent)
+        })
+    }
+
     /// Release this chassis and all of its Rapier colliders. Surviving
     /// drivers keep their original handles, and retired IDs stay retired.
     pub fn remove(&mut self, id: u32) -> bool {
@@ -596,6 +612,22 @@ impl Fleet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn footprint_tracks_a_parked_car_and_its_offset_bumpers() {
+        let mut fleet = Fleet::new(std::iter::empty());
+        let mut spec = CarSpec::compact();
+        spec.boxes = vec![[2., 0.5, 5., 0., 0.3, -0.5]];
+        let feet = Vec3::new(4., 7., 8.);
+        let id = fleet.spawn(spec, feet, std::f32::consts::FRAC_PI_2);
+        let (owner, center, forward, half) = fleet.ground_footprints(0.5).next().unwrap();
+        assert_eq!(owner, id);
+        assert!(center.abs_diff_eq(feet - 0.5 * Vec3::X, 1e-5));
+        assert!(forward.abs_diff_eq(glam::Vec2::NEG_X, 1e-5));
+        assert!(half.abs_diff_eq(glam::Vec2::new(1., 2.5), 1e-5));
+        assert!(fleet.remove(id));
+        assert_eq!(fleet.ground_footprints(1.).count(), 0);
+    }
 
     #[test]
     fn a_named_contact_skin_is_shared_slopes_between_sections_and_updates_atomically() {
