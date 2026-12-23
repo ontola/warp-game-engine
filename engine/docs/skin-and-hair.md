@@ -11,9 +11,15 @@ code (`FEATURE_SKIN_HAIR`, [shade_features.rs](../crates/render/src/shade_featur
 
 **Skin** (`SKIN`) approximates light scattering under the skin:
 
-- Diffuse light wraps past the terminator further in red than in green and
-  blue (a cheap stand-in for pre-integrated skin), so the light-to-shadow
-  edge turns warm instead of grey.
+- Diffuse light is a cosine per channel, averaged over the angle the skin
+  bends within the distance light travels under it (3.7, 1.4 and 0.7 mm for
+  red, green and blue). A cheek hardly blurs, the wing of a nose does, and the
+  light-to-shadow edge turns warm without tinting the lit side.
+- Sky and bounced light is held back by the person's own map of how open each
+  point of the face lies (blue of the normal map), tinted by the skin's colour:
+  light in a fold has met skin before.
+- Skin that faces the sun is never behind thin skin: what lies millimetres
+  before it is cloth or hair, and lets no red through.
 - Sun shadow edges let red through first (the penumbra is widened per
   channel).
 - Where the sun map's texels at the point are finer than 4 mm (fading out
@@ -39,7 +45,8 @@ code (`FEATURE_SKIN_HAIR`, [shade_features.rs](../crates/render/src/shade_featur
   same sixteen taps), plus one and a half shadow texels because that depth
   is only accurate to about a texel. Transmission falls off with the same
   diffusion lengths. Where the shadow map's texels are centimetres wide,
-  as in a wide stage scene, ears hardly glow.
+  as in a wide stage scene, ears hardly glow. Only skin that bends sharply
+  counts as thin, so a neck under a collar does not glow.
 - Specular is two GGX lobes (roughness 0.42 and 0.91 around a base of 0.7,
   30 % on the sharp one) with a skin F0 of 0.028.
 
@@ -76,4 +83,4 @@ Warp Human players use the fitted skin and face materials. Use `growing-guns hum
 
 - Hair shading for beards and longer hairstyles.
 - Screen-space diffusion for skin (light spreading sideways across pores);
-  only the wrap and transmission approximations exist.
+  only the diffuse blur and transmission approximations exist.

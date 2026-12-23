@@ -428,6 +428,10 @@ At upload, the CPU bakes the detailed albedo and normal maps in 64-row strips, w
 
 The painted face tile they share supplies the fall of colour over the head, the lips and the lids. Over it the seed adds the skin's relief as a normal map (millimetre polygons bounded by fine furrows, pores where they meet, lip creases, forehead lines and crow's feet with age) and its colour (dark pores and furrows, redness on cheeks, nose, chin and ears and in patches, darker skin under the eyes, mottled pigment, freckles, moles, a few spots and pale scars). Pores have to be dark in the colour too: on skin that faces the sun a slope hardly changes the light, so relief alone looks smooth there. A third map says how oily the skin is: most on the nose and forehead, little in pores and furrows; oily skin has a narrower and stronger highlight. The relief is a function of the point on the head, so it crosses UV seams and keeps its size where the unwrap stretches. The same texture holds the person's eyes in a free corner: an iris with fibres, a collarette and a dark rim in a colour drawn from the seed (lighter colours only with fair skin), and a white that warms towards the corners. The crowd keeps the shared tiles.
 
+Of the painted tile only a third of the shading and the lips remain; the rest is the person's own skin colour. `warp_light::openness` measures for every vertex of the head how much of the sky it sees (160 directions), and the bake adds the depth of folds to that and stores it in the blue of the normal map, so eye sockets, nostrils and the line of the mouth lie in soft shade. (A browser bakes too small a map for it.)
+
+The seed also shapes the head. Unless a game asks for a face, it draws the traits of `portrait::sculpt` (jaw, cheeks, nose, lips and so on), and `warp_skin::own_shape` moves the nose, brow, cheeks and chin a few millimetres and makes left and right differ. Lips that part at rest because of it are brought together (`Mouth::close`).
+
 Up close a fitted person's eyeballs are round (`round_eyes`): the body's own have some thirty vertices in view and uneven normals, which gave the iris corners. They lie as far out as the body's own surface, so the lids still fit, and undo the width the skeleton gives the head, which would make the iris an oval. The iris is about 12.5 mm wide. `eye_surface` in `shade.wgsl` draws what the texture is too coarse for: the iris lies as a disc behind the dome of the cornea and shifts with the view, with fibres and a pupil as sharp as the picture; the cornea mirrors the sky and the sun, the white has fine vessels, and the lids shade the eye by their distance in the depth picture. The lid edges against the eye are pink, the lower one wet; the underside of the upper lid mirrors little, since it faces the eye.
 
 The maps are too coarse for a close-up: the colour has about three texels to the millimetre and the relief half that, and a pore is a third of a millimetre. Where a pixel covers less than 0.42 mm of skin, `skin_detail` in shade.wgsl adds fine lines and pores, computed from the texture coordinate: slope, shade and less oil in the hollows. Pores are deepest where the skin is oily; lips and the scalp under hair have none.
@@ -555,8 +559,8 @@ of those faces 40% are shaven, the others wear stubble, a full beard, a goatee
 or a moustache. It grows in one set of regions over the reference head (upper
 lip, chin, cheeks under a line from the sideburn to the mouth, down to under
 the jaw), minus what the painted face shows as lips. A shaven jaw keeps a faint
-shade of it and stubble is single hairs, both painted into the face texture. A
-grown beard is up to 8,000 strands of the hair renderer over that paint,
+shade of it, painted into the face texture. Stubble and a grown beard are up to
+8,000 strands of the hair renderer over that paint (stubble of 1 to 2 mm),
 combed out from the middle on the lip and down the face elsewhere, wiry, and
 grey before the head is. Each strand carries how far its root goes with the
 jaw (`jaw_weight`, 8 bits) and its own width (8 bits), so a beard moves with

@@ -59,7 +59,7 @@ impl StreetMaterials {
                 3 => Vec3::from(person.shoe_color()),
                 17 => Vec3::from(person.shoe_color()) * 0.48,
                 4 => skin,
-                11 => skin / CHEEKS[person.face_tile()],
+                11 => over(skin, CHEEKS[person.face_tile()]),
                 13 => brows,
                 20..=22 => hair,
                 _ => continue,
@@ -576,8 +576,13 @@ impl Character {
         let brows = brows.lerp(Vec3::splat(0.62), 0.6 * cut.grey * cut.grey);
         let anatomy = style.and_then(|s| s.anatomy);
         let composition = anatomy.map_or((0., 0.), |p| p.composition(person));
-        let face_traits = anatomy.map_or([0.; 9], |p| p.face());
         let caricature = style.map_or(0, |s| s.caricature);
+        // Without a face asked for, the seed draws one: four blended heads
+        // alone all look like family.
+        let face_traits = anatomy.map_or_else(|| {
+            let roll = |k: u32| warp_skin::unit(warp_skin::hash(seed ^ k.wrapping_mul(0x9e37_79b9)));
+            std::array::from_fn(|i| if caricature == 0 { 1.7 * roll(700 + i as u32) - 0.85 } else { 0. })
+        }, |p| p.face());
         let (mut body, mut indices) = person.fitted_mesh_with_anatomy(gripping, anatomy);
         portrait::sculpt(&mut body, face_traits, composition.0, caricature);
         if let Some(p) = anatomy {
@@ -586,7 +591,7 @@ impl Character {
         // The face comes down with the years.
         if close_face {
             let eyes = eye_midpoint(&body);
-            warp_skin::settle(&mut body, &indices, eyes, traits.age);
+            warp_skin::settle(&mut body, &indices, eyes, traits.age, seed);
         }
         // A comic or made-up face has a beard only when asked for.
         let wanted = style.and_then(|s| {
@@ -595,11 +600,15 @@ impl Character {
         let mut whiskers = warp_beard::Whiskers::new(
             seed, person.androgen(), traits.years(), &cut, &body, eye_midpoint(&body), wanted,
         );
-        whiskers.color = (hair.lerp(Vec3::splat(0.62), whiskers.grey) * 0.62 * CHEEKS[person.face_tile()]
-            / skin_color.max(Vec3::splat(0.05))).min(Vec3::ONE);
+        let face_tint = over(skin_color, CHEEKS[person.face_tile()]);
+        whiskers.color = over(hair.lerp(Vec3::splat(0.62), whiskers.grey) * 0.62, face_tint).min(Vec3::ONE);
         let brow_hairs = warp_skin::Brows::of(&body, eye_midpoint(&body),
-            (brows * 0.8 * CHEEKS[person.face_tile()] / skin_color.max(Vec3::splat(0.05))).min(Vec3::ONE));
-        let mouth = if close_face { mouth::Mouth::of(&body, &indices, caricature) } else { None };
+            over(brows * 0.8, face_tint).min(Vec3::ONE));
+        let mut mouth = if close_face { mouth::Mouth::of(&body, &indices, caricature) } else { None };
+        if let Some(parted) = mouth.take_if(|_| caricature == 0) {
+            parted.close(&mut body);
+            mouth = mouth::Mouth::of(&body, &indices, caricature);
+        }
         if let Some(mouth) = &mouth {
             mouth.clear(&body, &mut indices);
         }
@@ -855,8 +864,7 @@ impl Character {
             let (body, indices) = (&body[..base_len.0], &indices[..base_len.1]);
             let tile = person.face_tile();
             let eyes = eye_midpoint(body);
-            let under_hair = (hair.lerp(Vec3::splat(0.6), cut.grey) * 0.7 * CHEEKS[tile]
-                / skin_color.max(Vec3::splat(0.05))).min(Vec3::ONE);
+            let under_hair = over(hair.lerp(Vec3::splat(0.6), cut.grey) * 0.7, face_tint).min(Vec3::ONE);
             let shade = 0.6 * (1. - hair.lerp(Vec3::splat(0.6), cut.grey).max_element()).powi(2);
             let bake = move |body: &[BodyVertex], indices: &[u32], size| warp_skin::face(
                 body, indices, eyes, &shared_tiles()[tile], CHEEKS[tile], traits,
@@ -883,7 +891,7 @@ impl Character {
                     contour::fit(&mut body, p.contour(), composition);
                 }
                 let rest_eyes = eye_midpoint(&body);
-                warp_skin::settle(&mut body, &indices, rest_eyes, traits.age);
+                warp_skin::settle(&mut body, &indices, rest_eyes, traits.age, seed);
                 let size = render::frame::TEXTURE_SIZE;
                 let maps = bake(&body, &indices, size as usize);
                 (maps.albedo, maps.normal)
@@ -991,6 +999,18 @@ const CHEEKS: [Vec3; 3] = [
     Vec3::new(0.353, 0.224, 0.149),
 ];
 
+/// The sRGB tint that turns `under` into `color`. Light multiplies linear
+/// values: the plain ratio of two sRGB colours made a light person on the
+/// dark painting chalk white and blue.
+fn over(color: Vec3, under: Vec3) -> Vec3 {
+    let linear = |c: Vec3| c.to_array().map(srgb_to_linear);
+    let (color, under) = (linear(color), linear(under.max(Vec3::splat(0.02))));
+    Vec3::from(std::array::from_fn(|i| {
+        let c = color[i] / under[i];
+        if c <= 0.003_130_8 { c * 12.92 } else { 1.055 * c.powf(1. / 2.4) - 0.055 }
+    }))
+}
+
 /// The point between a body's eyes, in its normalized units.
 pub(super) fn eye_midpoint(body: &[BodyVertex]) -> Vec3 {
     let mut lo = Vec3::splat(f32::INFINITY);
@@ -1092,7 +1112,7 @@ fn surface(person: &Instance, tag: u32, skin: Vec3, hair: Vec3, brows: Vec3) -> 
         3 => (Vec3::from(person.shoe_color()), None),
         17 => (Vec3::from(person.shoe_color()) * 0.48, None),
         4 => (skin, None),
-        11 => (skin / cheek, Some(face)),
+        11 => (over(skin, cheek), Some(face)),
         13 => (brows, Some(7)),
         20..=22 => (hair, Some((tag - 20 + 3) as usize)),
         _ => (Vec3::ONE, None),

@@ -166,6 +166,24 @@ impl Mouth {
         Some(Self { eyes, upper, lower, below, chin_drop, arc })
     }
 
+    /// Bring parted lips together at rest: a head whose lips were sculpted
+    /// or have aged showed a white line of teeth. Both lips give half,
+    /// easing out over a centimetre.
+    pub fn close(&self, body: &mut [BodyVertex]) {
+        for v in body.iter_mut().filter(|v| v.material == warp_skin::FACE) {
+            let p = (v.position - self.eyes) * warp_skin::METRES;
+            let Some(&low) = self.below.get(&key(v.position)) else { continue };
+            if p.x <= self.lower[0].1.x || p.x >= self.lower[self.lower.len() - 1].1.x {
+                continue;
+            }
+            let (upper, lower) = (across(&self.upper, p.x), across(&self.lower, p.x));
+            let gap = (upper.y - lower.y).max(0.);
+            let own = if low { lower } else { upper };
+            let ease = 1. - ramp(0.001, 0.011, p.distance(own));
+            v.position.y += if low { 0.5 } else { -0.5 } * gap * ease / warp_skin::METRES;
+        }
+    }
+
     /// Take out the plain pocket the hm08 head has behind its lips, in the
     /// colour of the skin and still when the jaw drops.
     pub fn clear(&self, body: &[BodyVertex], indices: &mut Vec<u32>) {
