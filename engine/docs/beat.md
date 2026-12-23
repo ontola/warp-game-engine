@@ -57,3 +57,13 @@ part of a beat (four beats to an eighth of one). The first shot leaves at
 once, the next ones fall on the beat. Each shot's damage, ammo and enchantment
 use follow the time it waited, so damage a second and damage an element stay
 the same (`sim/tests/tempo.rs`). `spellstorm shot --beat 120` renders it.
+
+## In the Game Room
+
+`lobbies/game-room/src/beat.rs` listens while the room is on screen, not while
+a game is. `Groove::step` moves the sprites (five moves, eight beats each,
+every fourth time the whole room does the same one), `RoomBuild::pose` swings
+and pulses the lamps, and `beat::spots` lays the disco ball's spots of light on
+the walls and floor as additive quads, so they cost no lights. No beat: no
+spots, and the room as it was. `game-room live-shot --beat 120 --at-beat 28`
+renders it.

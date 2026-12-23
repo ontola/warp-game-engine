@@ -81,6 +81,8 @@ struct Actor {
     depth: f32,
     order: usize,
     prev: [f64; 2],
+    /// How much of the dance it does: all of it standing still, else a bit.
+    dance: f32,
 }
 
 /// A party player as the lobby shows it.
@@ -155,6 +157,8 @@ pub struct Lobby {
     /// The room's sound effects (opened with the first drawn frame).
     pub(crate) sound: Option<crate::sound::RoomSound>,
     sound_tried: bool,
+    /// Hears the beat of what plays (beat.rs).
+    pub music: crate::beat::Music,
     pub(crate) props: Props,
     board: crate::board::Board,
     events: Vec<world::Event>,
@@ -335,7 +339,7 @@ impl Lobby {
         let mut lobby = Self {
             build, stage, actors_view: actors_view.expect("actor meshes"), world: World::new(7), host: Host::new(&lobby_id), client, profiles: vec![], actors: HashMap::new(),
             next_order: 0, sheets_dirty: true, screen: None, show: Show::default(), prompts: HashMap::new(), prompt_active: HashMap::new(), nudges: Default::default(), started_once: false, prompt_glow: HashMap::new(),
-            mood: Mood::default(), animated, time: 0.0, load_error: None, since_paint: 0.0, screens_dirty: true, local: vec![], bots: HashMap::new(), rng: Pcg::new(42), uploaded: false, sound: None, sound_tried: false,
+            mood: Mood::default(), animated, time: 0.0, load_error: None, since_paint: 0.0, screens_dirty: true, local: vec![], bots: HashMap::new(), rng: Pcg::new(42), uploaded: false, sound: None, sound_tried: false, music: Default::default(),
             props: props.expect("props"), board: board.expect("board"), events: vec![], controllers: HashMap::new(), held: HashMap::new(), input_blocked: HashSet::new(), menus: HashMap::new(),
             pending_leaves: HashMap::new(),
             bench: vec![], phones: vec![], lost_since: HashMap::new(), toasts: vec![], unjoined: HashMap::new(), table: Default::default(), jukebox_gone: false, visit_shown: false, holds: HashMap::new(), crossfade: Default::default(), station_cooldown: HashMap::new(),
@@ -448,7 +452,7 @@ impl Lobby {
             if !self.actors.contains_key(id) {
                 let Some(slot) = self.actors_view.slots.add(&mut self.stage.scene, self.actors_view.meshes[0][0][0], Affine3A::IDENTITY) else { continue };
                 let body = self.actors_view.bodies.add(&mut self.stage.scene, self.actors_view.body, Affine3A::IDENTITY).expect("as many bodies as sprites");
-                self.actors.insert(id.clone(), Actor { slot, body, key: String::new(), color: profile.color.clone(), depth: 0.0, order: self.next_order, prev: [p.x, p.y] });
+                self.actors.insert(id.clone(), Actor { slot, body, key: String::new(), color: profile.color.clone(), depth: 0.0, order: self.next_order, prev: [p.x, p.y], dance: 0.0 });
                 self.next_order += 1;
             }
             let carrier_depth = p.carried_by.as_ref().and_then(|c| self.actors.get(c)).map(|c| c.depth);
@@ -461,13 +465,23 @@ impl Lobby {
             let depth = actor.depth + (actor.order % 8) as f32 * 0.03;
             let x = actor.prev[0] + (p.x - actor.prev[0]) * alpha as f64;
             let y = actor.prev[1] + (p.y - actor.prev[1]) * alpha as f64;
-            let frame = character::frame_index(&frame_name(&p, self.time));
-            let mut squash = 1.0;
+            let mut frame = frame_name(&p, self.time);
+            // To the beat, unless they are busy, asleep or in the air.
+            let still = p.vx.abs() <= 0.4;
+            let dances = p.grounded && !p.sleeping && p.stun <= 0.0 && p.carried_by.is_none();
+            let want = if !dances { 0.0 } else if still { 1.0 } else { 0.4 };
+            actor.dance += (want - actor.dance) * (1.0 - (-delta * 8.0).exp());
+            let free = frame.starts_with("idle");
+            let dance = if dances { self.mood.groove.step(actor.order, free, actor.dance) } else { Default::default() };
+            if let Some(f) = dance.frame.filter(|_| free) { frame = f.into(); }
+            let frame = character::frame_index(&frame);
+            let flip = (p.facing < 0.0) != dance.flip;
+            let mut squash = dance.squash;
             if p.land > 0.0 { squash = 0.86; } else if !p.grounded && p.vy > 4.0 { squash = 1.08; }
             let mut scale = Vec3::new(1.0 / f32::sqrt(squash), squash, 1.0);
             if p.spawn > 0.0 { scale *= 1.0 - p.spawn as f32 * 0.8; }
-            let mut rot = if p.stun > 0.0 { (self.time * 30.0).sin() * 0.15 } else { 0.0 };
-            let mut offset = Vec3::ZERO;
+            let mut rot = if p.stun > 0.0 { (self.time * 30.0).sin() * 0.15 } else { dance.tilt };
+            let mut offset = Vec3::new(dance.x, dance.y, 0.0);
             let (mut body_rot, mut body_scale, mut body_pos) = (0.0, Vec3::new(scale.x, scale.y, 1.0), Vec3::new(0.0, 0.85 * scale.y, -0.42));
             if p.sleeping {
                 // The curled pose on its side, cheek on the surface, breathing.
@@ -479,10 +493,10 @@ impl Lobby {
                 (body_rot, body_scale, body_pos) = (PI * 0.5, Vec3::new(0.65, 0.9, 1.0), Vec3::new(0.0, 0.3, -0.42));
             }
             let xf = Affine3A::from_scale_rotation_translation(scale, Quat::from_rotation_z(rot), Vec3::new(x as f32, y as f32, depth) + offset);
-            let mesh = self.actors_view.meshes[actor.slot.0][frame][(p.facing < 0.0) as usize];
+            let mesh = self.actors_view.meshes[actor.slot.0][frame][flip as usize];
             self.actors_view.slots.set(&mut self.stage.scene, actor.slot, mesh, xf);
             let node = Vec3::new(x as f32, y as f32, depth);
-            let body = Affine3A::from_scale_rotation_translation(body_scale * 0.36, Quat::from_rotation_z(body_rot), node + body_pos);
+            let body = Affine3A::from_scale_rotation_translation(body_scale * 0.36, Quat::from_rotation_z(body_rot), node + body_pos + Vec3::new(dance.x, dance.y, 0.0));
             self.actors_view.bodies.set(&mut self.stage.scene, actor.body, self.actors_view.body, body);
             // A soft personal glow so every player pops out of the haze.
             let c = linear(&serde_json::json!(crate::godot::Color::from_string(&actor.color, crate::godot::Color::hex("7c5cff")).array()));
@@ -899,6 +913,9 @@ impl Game for Lobby {
             self.since_paint = 1.0;
         }
         self.update(delta);
+        self.music.listen(self.display_active != Some(false));
+        self.music.frame(delta);
+        self.mood.groove = self.music.groove;
         let glows = self.place_actors(frame.alpha, delta);
         if !self.sound_tried {
             self.sound_tried = true;
@@ -914,6 +931,7 @@ impl Game for Lobby {
         let depths: HashMap<String, f32> = self.actors.keys().map(|id| (id.clone(), self.actor_depth(id))).collect();
         let actor_depth = |id: &str| depths.get(id).copied().unwrap_or(0.0);
         let (mut lights, shots) = self.props.update(&self.world, &mut self.stage.room, &mut self.stage.scene, frame.alpha, delta, self.time, light, &actor_depth);
+        self.props.disco(&self.stage.room, &mut self.stage.scene, &self.mood.groove, self.build.disco_yaw);
         let pending = self.host.pending_profiles();
         let shelf: Vec<(String, String)> = self.show.shelf.iter().map(|g| (g.title.clone(), g.color.clone())).collect();
         self.board.update(&mut self.stage.room, &mut self.stage.scene, &pending, &shelf, self.host.shelf_offset, light);
