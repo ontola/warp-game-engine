@@ -74,7 +74,9 @@ fn grown_fibre(vid:u32,first:u32,width:f32,share:f32)->Grown {
         // The tip of a lash comes down further than its root: it turns.
         ride=vec3f(unpack4x8snorm(grown[base].w).z,unpack4x8snorm(grown[base+1u].w).z,unpack4x8snorm(grown[base+2u].w).z)*(1.+.6*t);
     }
-    return Grown(Fibre(p,normal,cross(tangent,normal),tangent,tint,side,radius,1.),t,within,hash,free,part,ride);
+    // A lash is as thin as a hair of a brow and tapers all the way.
+    let thin=select(1.,.8*(1.-.45*t),part==2u);
+    return Grown(Fibre(p,normal,cross(tangent,normal),tangent,tint,side,radius*thin,1.),t,within,hash,free,part,ride);
 }
 // Where the head has a point of grown hair, before the body's own place: a
 // beard goes with the jaw, brows and lashes with the bones before it
