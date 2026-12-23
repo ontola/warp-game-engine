@@ -80,7 +80,7 @@ impl Whiskers {
         let growth = if wanted.is_some_and(|b| b != Beard::None) { growth.max(0.85) } else { growth };
         let length = match kind {
             Beard::None => 0.,
-            Beard::Stubble => 0.0012,
+            Beard::Stubble => 0.0009 + 0.0011 * roll(52),
             Beard::Moustache => 0.009 + 0.004 * roll(52),
             Beard::Goatee => 0.007 + 0.010 * roll(52),
             Beard::Full => 0.006 + 0.018 * roll(52).powi(2),
@@ -145,8 +145,18 @@ impl Whiskers {
         kept * (1. - smooth(0.04, 0.35, lips))
     }
 
-    /// Pigment of cut hairs in the skin at `p`, 0 to 1: single hairs in
-    /// stubble, a shade under shaven skin, dense under a beard.
+    /// Whether it covers the skin.
+    pub fn grown(&self) -> bool {
+        !matches!(self.kind, Beard::None | Beard::Stubble)
+    }
+
+    /// The most the painted hairs may lighten the skin: stubble not at all.
+    pub fn over_skin(&self) -> f32 {
+        if self.grown() { f32::INFINITY } else { 0.7 }
+    }
+
+    /// Pigment of cut hairs in the skin at `p`, 0 to 1: a shade
+    /// between stubble and under shaven skin, dense under a beard.
     pub fn painted(&self, p: Vec3, lips: f32) -> f32 {
         let whole = self.regions(p)[2] * (1. - smooth(0.04, 0.35, lips));
         let worn = self.worn(p, lips);
@@ -158,7 +168,8 @@ impl Whiskers {
         let shaven = 0.16 * self.growth * whole * (0.7 + 0.6 * hairs);
         let grown = match self.kind {
             Beard::None => 0.,
-            Beard::Stubble => self.growth * worn * (0.16 + 0.55 * hairs),
+            // The hairs themselves are strands.
+            Beard::Stubble => self.growth * worn * (0.20 + 0.12 * hairs),
             _ => 0.75 * worn,
         };
         shaven.max(grown).min(1.)
@@ -167,7 +178,7 @@ impl Whiskers {
     /// Strands of the beard, POINTS each, as `warp_hair::strands` returns
     /// them. `lips`: how much of the skin at a texture coordinate is lip.
     pub fn strands(&self, body: &[BodyVertex], indices: &[u32], eyes: Vec3, skull: f32, lips: impl Fn([f32; 2]) -> f32) -> Vec<[f32; 4]> {
-        if matches!(self.kind, Beard::None | Beard::Stubble) {
+        if self.kind == Beard::None {
             return Vec::new();
         }
         let metres = |p: Vec3| (p - eyes) * METRES;

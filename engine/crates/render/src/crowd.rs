@@ -132,6 +132,15 @@ impl Crowd {
         self.seats_dirty = true;
     }
 
+    /// Dress a supporter in team colours (sRGB). Set after `set_humans`,
+    /// before the first flush, so the identities upload once for the crowd.
+    pub fn set_human_shirt(&mut self, index: usize, rgb: [f32; 3]) {
+        if let Some(person) = self.human_identities.as_mut().and_then(|people| people.get_mut(index)) {
+            *person = person.with_shirt(rgb);
+            self.seats_dirty = true;
+        }
+    }
+
     /// After set_humans and set_helmet, replace one helmet with a combined
     /// helmet and overhead placard. Radius is measured from the head in body heights.
     pub fn set_helmet_with_sign(&mut self, scene: &Scene, index: usize, mesh: usize, radius: f32) {

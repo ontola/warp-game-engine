@@ -141,10 +141,12 @@ struct Texel {
     /// How far the point travels when the eye closes, metres: most at the
     /// rim of the upper lid.
     lid: f32,
+    /// How much of its surroundings it sees (`warp_light`).
+    open: f32,
 }
 
 /// Rasterize a band in global UV coordinates, retaining triangle order at overlaps.
-fn unwrap_rows(body: &[BodyVertex], indices: &[u32], eyes: Vec3, size: usize, first: usize, texels: &mut [Option<Texel>]) {
+fn unwrap_rows(body: &[BodyVertex], indices: &[u32], eyes: Vec3, size: usize, first: usize, open: &[f32], texels: &mut [Option<Texel>]) {
     texels.fill(None);
     let end = first + texels.len() / size;
     let s = size as f32;
@@ -183,7 +185,9 @@ fn unwrap_rows(body: &[BodyVertex], indices: &[u32], eyes: Vec3, size: usize, fi
                 let p = v[0].position * w0 + v[1].position * w1 + v[2].position * w2;
                 let n = v[0].normal * w0 + v[1].normal * w1 + v[2].normal * w2;
                 let lid = v[0].lid_closure.length() * w0 + v[1].lid_closure.length() * w1 + v[2].lid_closure.length() * w2;
-                *slot = Some(Texel { p: (p - eyes) * METRES, n: n.normalize_or(Vec3::Z), lid: lid * METRES });
+                let seen = [0, 1, 2].map(|k| open.get(tri[k] as usize).copied().unwrap_or(1.));
+                let open = (seen[0] * w0 + seen[1] * w1 + seen[2] * w2).clamp(0., 1.);
+                *slot = Some(Texel { p: (p - eyes) * METRES, n: n.normalize_or(Vec3::Z), lid: lid * METRES, open });
             }
         }
     }
@@ -208,15 +212,16 @@ fn lid_travel(body: &[BodyVertex], indices: &[u32], eyes: Vec3, size: usize, scr
     let mut longest = 1e-6f32;
     for y in (first..end).step_by(rows) {
         let band = &mut scratch[..rows.min(end - y) * size];
-        unwrap_rows(body, indices, eyes, size, y, band);
+        unwrap_rows(body, indices, eyes, size, y, &[], band);
         longest = band.iter().flatten().map(|t| t.lid).fold(longest, f32::max);
     }
     longest
 }
 
 /// Relief in metres (negative into the skin), what the albedo is multiplied
-/// by and how much the skin shines (0 to 1), at one point of the face.
-fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32) {
+/// by, how much the skin shines and how shut in it lies in its own folds
+/// (0 to 1), at one point of the face.
+fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32, f32) {
     let p = t.p;
     let q = build.reference(p);
     let seed = traits.seed;
@@ -248,6 +253,23 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32) 
         + 0.5 * noise(Vec3::new(p.x * 22., p.y, p.z), 0.004, 59);
     height -= 0.000_16 * smooth(0.05, 0.75, crease.abs()) * lips;
 
+    // The folds every adult face has, where muscles pull on the skin: the
+    // crease of the upper lid, beside the nose and round its wings, the
+    // groove above the lip and the hollow above the chin.
+    let own = |k: u32| 0.6 + 0.8 * unit(hash(seed ^ k));
+    let fold_at = Vec2::new(q.x.abs(), q.y);
+    let groove = |line: &[Vec2], width: f32| {
+        let near = line.windows(2).map(|w| segment(fold_at, w[0], w[1])).fold(f32::MAX, f32::min);
+        smooth(width, 0., near)
+    };
+    let lid = groove(&[Vec2::new(0.018, 0.004), Vec2::new(0.023, 0.0088), Vec2::new(0.031, 0.0108), Vec2::new(0.039, 0.0092), Vec2::new(0.047, 0.004)], 0.0019) * own(0x301);
+    let smile = groove(&[Vec2::new(0.0195, -0.036), Vec2::new(0.027, -0.054), Vec2::new(0.034, -0.076)], 0.0075) * own(0x302);
+    let wing = groove(&[Vec2::new(0.0165, -0.030), Vec2::new(0.0205, -0.037), Vec2::new(0.0195, -0.045)], 0.0024);
+    let above_lip = groove(&[Vec2::new(0., -0.052), Vec2::new(0., -0.064)], 0.0042) * own(0x303);
+    let above_chin = groove(&[Vec2::new(0., -0.0945), Vec2::new(0.011, -0.0935), Vec2::new(0.017, -0.090)], 0.0065) * own(0x304);
+    let form = (0.8 * lid + 0.35 * smile + 0.7 * wing + 0.35 * above_lip + 0.45 * above_chin).min(1.) * front * skin;
+    height -= (0.000_55 * lid + 0.000_75 * smile + 0.000_60 * wing + 0.000_55 * above_lip + 0.000_80 * above_chin) * front * skin;
+
     // Expression lines that age leaves: across the forehead, fanning from
     // the outer eye corners.
     // A face is lined by fifty; after that the lines only get deeper.
@@ -274,19 +296,37 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32) 
     let mut fold = 0.;
     if lined > 0. {
         // No fold is a ruled line.
-        let at = Vec2::new(q.x.abs() + 0.0018 * noise(Vec3::new(0., p.y, p.x.signum()), 0.011, seed ^ 0xf1), q.y);
-        let groove = |line: &[Vec2], width: f32| {
-            let near = line.windows(2).map(|w| segment(at, w[0], w[1])).fold(f32::MAX, f32::min);
-            1. - smooth(0., width, near)
+        let side = u32::from(q.x > 0.);
+        let wander = |k: u32| 0.0020 * noise(p, 0.012, seed ^ k) + 0.0007 * noise(p, 0.004, seed ^ k);
+        let at = Vec2::new(q.x.abs() + wander(0xf1), q.y + wander(0xf2));
+        // It bends through its three points, runs out at both ends, is
+        // deeper in some places, and is another one on the other side.
+        let mut next = 0;
+        let mut groove = |[a, b, c]: [Vec2; 3], width: f32| {
+            next += 1;
+            let own = |k: u32| unit(hash(seed ^ (next * 0x9e5 + side * 0x71 + k)));
+            let at = at - 0.0022 * Vec2::new(own(1) - 0.5, own(2) - 0.5);
+            if at.cmplt(a.min(b).min(c) - 0.008).any() || at.cmpgt(a.max(b).max(c) + 0.008).any() {
+                return 0.;
+            }
+            let bend = 2. * b - 0.5 * (a + c);
+            let point = |t: f32| a * (1. - t) * (1. - t) + bend * 2. * t * (1. - t) + c * t * t;
+            let (near, t) = (0..12).map(|k| {
+                let (s, e) = (point(k as f32 / 12.), point((k + 1) as f32 / 12.));
+                (segment(at, s, e), (k as f32 + 0.5) / 12.)
+            }).fold((f32::MAX, 0.), |best, d| if d.0 < best.0 { d } else { best });
+            let ends = smooth(0., 0.30, t) * smooth(1., 0.62, t);
+            let uneven = 0.75 + 0.45 * noise(p, 0.007, seed ^ 0xf4);
+            (1. - smooth(0., width * (0.6 + 0.4 * ends), near)) * ends * uneven * (0.65 + 0.6 * own(3))
         };
         // From the wing of the nose round the mouth, and down from its
         // corners; under the eye; between the brows.
-        let nasolabial = groove(&[Vec2::new(0.018, -0.037), Vec2::new(0.029, -0.060), Vec2::new(0.035, -0.084)], 0.0045);
-        let marionette = groove(&[Vec2::new(0.031, -0.084), Vec2::new(0.034, -0.108)], 0.004);
-        let trough = groove(&[Vec2::new(0.013, -0.015), Vec2::new(0.027, -0.025), Vec2::new(0.046, -0.021)], 0.0035);
-        let frown = groove(&[Vec2::new(0.006, 0.010), Vec2::new(0.008, 0.028)], 0.0022) * unit(hash(seed ^ 0xf0)).max(0.3);
+        let nasolabial = groove([Vec2::new(0.017, -0.032), Vec2::new(0.029, -0.060), Vec2::new(0.036, -0.090)], 0.0045);
+        let marionette = groove([Vec2::new(0.030, -0.080), Vec2::new(0.034, -0.095), Vec2::new(0.034, -0.112)], 0.004);
+        let trough = groove([Vec2::new(0.011, -0.010), Vec2::new(0.026, -0.024), Vec2::new(0.049, -0.018)], 0.0035);
+        let frown = groove([Vec2::new(0.0065, 0.006), Vec2::new(0.0060, 0.018), Vec2::new(0.0095, 0.032)], 0.0024) * unit(hash(seed ^ 0xf0)).max(0.3);
         // Late in life the bag under the eye has a lower edge of its own.
-        let bag = groove(&[Vec2::new(0.013, -0.022), Vec2::new(0.028, -0.034), Vec2::new(0.047, -0.028)], 0.003) * late;
+        let bag = groove([Vec2::new(0.012, -0.018), Vec2::new(0.028, -0.034), Vec2::new(0.050, -0.024)], 0.003) * late;
         fold = (nasolabial + 0.4 * marionette + 0.55 * trough + 0.5 * frown + 0.5 * bag).min(1.) * front * skin;
         height -= 0.000_55 * deep * fold;
         // And fine lines run down into the upper lip.
@@ -294,7 +334,9 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32) 
         let down = 1. - smooth(0., 0.4, (((p.x + 0.0012 * noise(Vec3::new(0., p.y, 0.), 0.006, seed ^ 0xf3)) / 0.0032).fract().abs() - 0.5).abs() * 2.);
         height -= 0.000_20 * late * above * down * skin;
         // Slack skin creases finely across the pull of its weight.
-        let slack = noise(Vec3::new(p.x * 0.45, p.y * 1.6, p.z * 0.45), 0.0022, 97);
+        // Neither do those run straight.
+        let sagging = p.y + 0.0030 * noise(p, 0.011, seed ^ 0xf5) + 0.0010 * noise(p, 0.004, seed ^ 0xf6);
+        let slack = noise(Vec3::new(p.x * 0.6, sagging * 1.4, p.z * 0.6), 0.0022, 97);
         let crepe = (1. - smooth(0., 0.45, slack.abs())) * (cheeks + 0.8 * eye + 0.5 * (1. - front)).min(1.);
         height -= 0.000_13 * lined * (1. + 0.6 * late) * crepe * skin;
         fold = (fold + 0.4 * crepe * lined).min(1.);
@@ -384,7 +426,7 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32) 
     // it lies on the ridges and not in the pores.
     let oily = 0.42 + 0.40 * nose.max(0.75 * forehead * smooth(0.055, 0.02, p.x.abs())).max(0.45 * cheeks) + 0.10 * patch;
     let shine = (oily * (1. - 0.75 * pore - 0.35 * furrow)).clamp(0.05, 1.);
-    (height, tint, shine + (1. - shine) * lips)
+    (height, tint, shine + (1. - shine) * lips, (0.45 * form + 0.35 * deep.min(1.8) * fold).min(0.8))
 }
 
 /// Distance from `p` to the segment from `a` to `b`.
@@ -449,14 +491,46 @@ fn sag(q: Vec3, old: f32) -> Vec3 {
     Vec3::new(d.x * side, d.y, d.z) * old
 }
 
-/// Move a fitted body's head to its age (0 young adult to 1 old, as
-/// `Traits::age`) and turn its normals with the surface.
-pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: f32) {
+/// Where this face differs from the blended heads, in metres at `q` of the
+/// reference head. No face is the same left and right: the nose stands a little to one side, the jaw and the
+/// mouth off the middle, one brow higher and one cheek fuller.
+fn own_shape(q: Vec3, seed: u32) -> Vec3 {
+    let lump = |centre: Vec3, reach: f32| (-(q.distance_squared(centre)) / (reach * reach)).exp();
+    let amount = |k: u32| unit(hash(seed ^ k)) + unit(hash(seed ^ k ^ 0x55)) - 1.;
+    let mut d = Vec3::ZERO;
+    d.x += 0.0030 * amount(0x401) * lump(Vec3::new(0., -0.036, 0.034), 0.022);
+    d.x += 0.0034 * amount(0x402) * lump(Vec3::new(0., -0.108, 0.010), 0.036);
+    d.x += 0.0020 * amount(0x403) * lump(Vec3::new(0., -0.076, 0.020), 0.030);
+    let brow = 0.0030 * amount(0x404);
+    let mouth = 0.0024 * amount(0x405);
+    let full = 0.0034 * amount(0x406);
+    // And what is this person's own: how far the nose stands out, where its
+    // tip lies, a hump or a dip on its bridge, the brow, the cheeks, the chin.
+    d += Vec3::new(0., 0.0045 * amount(0x411), 0.0050 * amount(0x412)) * lump(Vec3::new(0., -0.037, 0.036), 0.017);
+    d.z += 0.0034 * amount(0x413) * lump(Vec3::new(0., -0.013, 0.024), 0.012);
+    d += Vec3::new(0., 0.0070 * amount(0x414), 0.0060 * amount(0x415)) * lump(Vec3::new(0., -0.112, 0.010), 0.026);
+    let (ridge, hollow) = (0.0034 * amount(0x416), 0.0045 * amount(0x417));
+    for side in [-1f32, 1.] {
+        d.y += side * brow * lump(Vec3::new(side * 0.034, 0.022, 0.016), 0.013);
+        d.y += side * mouth * lump(Vec3::new(side * 0.025, -0.077, 0.014), 0.016);
+        d.z += ridge * lump(Vec3::new(side * 0.026, 0.019, 0.018), 0.015);
+        d += Vec3::new(side * 0.8, 0., 0.5) * hollow * lump(Vec3::new(side * 0.050, -0.062, 0.000), 0.024);
+        d += Vec3::new(side * 0.8, 0., 0.6) * side * full * lump(Vec3::new(side * 0.046, -0.050, 0.004), 0.028);
+    }
+    d
+}
+
+/// How far `own_shape` moves the chin where a right hand rests on it, in the
+/// body's units.
+pub(super) fn own_chin(seed: u32) -> Vec3 {
+    own_shape(Vec3::new(-0.012, -0.110, 0.012), seed) / METRES
+}
+
+/// Give a fitted body's head its own shape, move it to its age (0
+/// young adult to 1 old, as `Traits::age`) and turn its normals with the surface.
+pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: f32, seed: u32) {
     // A little by fifty, most of it after.
     let old = 0.4 * smooth(0.25, 0.55, age) + 1.8 * smooth(0.55, 1.0, age).powf(1.3);
-    if old <= 0. {
-        return;
-    }
     let build = Build::of(body, eyes);
     // The eyes stay; everything else near the head moves with the skin.
     let moved: Vec<Vec3> = body
@@ -466,7 +540,7 @@ pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: 
             if v.material == 6 || p.y < -0.26 {
                 return v.position;
             }
-            v.position + sag(build.reference(p), old) * Vec3::new(build.wide, build.long, build.long) / METRES
+            v.position + (sag(build.reference(p), old) + own_shape(build.reference(p), seed)) * Vec3::new(build.wide, build.long, build.long) / METRES
         })
         .collect();
     // Smooth normals of the surface before and after, shared by vertices
@@ -494,13 +568,19 @@ pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: 
     }
 }
 
-/// How much of a texel of the painted face is lip, from its colour against
-/// the cheek's: lips are redder (less green and blue for their red).
-pub(super) fn lip(color: [u8; 4], cheek: Vec3) -> f32 {
-    let c = Vec3::new(color[0] as f32, color[1] as f32, color[2] as f32) / 255.;
-    let ratio = (c.y + c.z) / (2. * c.x).max(1e-3);
-    let cheek_ratio = (cheek.y + cheek.z) / (2. * cheek.x);
-    smooth(0.86, 0.72, ratio / cheek_ratio)
+/// How much of the face at a texture coordinate is lip. The painted faces
+/// share one unwrap; the second has the cleanest lips, told by their colour:
+/// redder than its cheek (less green and blue for their red). The dark
+/// painting has none that can be told so.
+pub(super) fn lip(u: f32, v: f32) -> f32 {
+    // The nostrils are as red.
+    let mouth = smooth(0.675, 0.690, u) * smooth(0.075, 0.060, (v - 0.517).abs()) * smooth(0.83, 0.81, u);
+    if mouth <= 0. {
+        return 0.;
+    }
+    let [r, g, b, _] = bilinear(&super::warp_human::tile(1), u, v);
+    let ratio = (g + b) / (2. * r).max(1e-3);
+    mouth * smooth(0.86, 0.72, ratio / 0.772)
 }
 
 pub(super) fn bilinear(image: &RgbaImage, u: f32, v: f32) -> [f32; 4] {
@@ -695,7 +775,9 @@ impl FacePaint<'_> {
         let capacity = (strip_rows + 2).min(size) * size;
         let mut points = vec![None; capacity];
         let lid_travel = lid_travel(body, indices, eyes, size, &mut points);
-        let mut heights = vec![[0f32; 2]; capacity];
+        // Too small to show a crease: the preview goes without.
+        let open = if size > 128 { super::warp_light::openness(body, indices, eyes) } else { Vec::new() };
+        let mut heights = vec![[0f32; 3]; capacity];
         let mut albedo = RgbaImage::new(size as u32, size as u32);
         let mut normal = RgbaImage::from_pixel(size as u32, size as u32, image::Rgba([128, 128, 255, 255]));
         let workers = render::par::workers();
@@ -705,7 +787,7 @@ impl FacePaint<'_> {
             let end = (stop + 1).min(size);
             let len = (end - first) * size;
             let texels = &mut points[..len];
-            unwrap_rows(body, indices, eyes, size, first, texels);
+            unwrap_rows(body, indices, eyes, size, first, &open, texels);
             let colors = &mut albedo.as_mut()[first * size * 4..end * size * 4];
             let per_worker = (end - first).div_ceil(workers) * size;
             render::par::scope(|scope| {
@@ -717,9 +799,9 @@ impl FacePaint<'_> {
                     scope.spawn(move || {
                         for (i, ((texel, h), rgba)) in texels.iter().zip(heights).zip(colors.chunks_exact_mut(4)).enumerate() {
                             let at = k * per_worker + i;
-                            let (color, height, shine) = self.sample(at % size, first + at / size, size, texel.as_ref(), lid_travel);
+                            let (color, height, shine, cavity) = self.sample(at % size, first + at / size, size, texel.as_ref(), lid_travel);
                             rgba.copy_from_slice(&color);
-                            *h = [height, shine];
+                            *h = [height, shine, cavity];
                         }
                     });
                 }
@@ -735,10 +817,11 @@ impl FacePaint<'_> {
         Maps { albedo, normal }
     }
 
-    fn sample(&self, x: usize, y: usize, size: usize, texel: Option<&Texel>, lid_travel: f32) -> ([u8; 4], f32, f32) {
+    fn sample(&self, x: usize, y: usize, size: usize, texel: Option<&Texel>, lid_travel: f32) -> ([u8; 4], f32, f32, f32) {
         let Self { base, cheek, traits, under_hair, shade, cut, brows, whiskers, build } = *self;
         let mut height = 0.;
         let mut shine = 1.;
+        let mut cavity = 0.;
         let (u, v) = ((x as f32 + 0.5) / size as f32, (y as f32 + 0.5) / size as f32);
         // Extend neutral skin into the gutter as well as over the neck.
         // The body UVs have no facial pigment or painted material mask.
@@ -748,14 +831,26 @@ impl FacePaint<'_> {
             bilinear(base, u, v)
         };
         let mut color = Vec3::new(painted[0], painted[1], painted[2]);
+        // The painting holds shadows and make-up of its own (dark, orange
+        // lids) and is brought to the person's skin from its cheek, which on
+        // a light person with a dark painting turned them into stains. Keep
+        // a third of it, and give the lips their own red: the skin below and the light do
+        // that work.
+        let lips = lip(u, v);
+        let own = cheek * 255.;
+        color = (own * (color.max(Vec3::ONE) / own).powf(0.35)).lerp(own * Vec3::new(0.86, 0.72, 0.73).lerp(Vec3::new(0.93, 0.70, 0.69), traits.fair), lips);
         if let Some(t) = texel {
+            // The painting calls the nose, the lips and the skin between
+            // them no skin at all, and they shone like plastic. Here all is
+            // skin, and the oil map says what shines.
+            painted[3] = 128.;
             // Ease the painted falloff under the jaw to the neck's base
             // tone. Relief, pores and mottling use the same 3D point on
             // both sides of the split.
             let throat = smooth(-0.066, -0.097, t.p.y) * smooth(0.014, -0.006, t.p.z);
             color = color.lerp(cheek * 255., throat);
-            let lips = lip(painted.map(|c| c as u8), cheek);
-            let (relief, tint, oil) = skin(t, lips, traits, build);
+            let (relief, tint, oil, hollow) = skin(t, lips, traits, build);
+            cavity = hollow;
             height = relief;
             shine = oil;
             color *= tint;
@@ -777,8 +872,12 @@ impl FacePaint<'_> {
             color = color.lerp(brows.color * 255., brows.painted(t.p));
             // Cut hairs of a beard, or the shade of a shaven one.
             let beard = whiskers.painted(t.p, lips);
-            color = color.lerp(whiskers.color * 255., beard);
-            painted[3] *= 1. - 0.6 * beard;
+            // What shows through the skin darkens it, also when it is grey.
+            color = color.lerp((whiskers.color * 255.).min(color * whiskers.over_skin()), beard);
+            // Stubble leaves the skin in view, and that shines as skin, less
+            // so where the stubs break up its surface.
+            shine *= 1. - (2.2 * beard).min(0.65);
+            painted[3] *= 1. - 0.6 * beard * f32::from(whiskers.grown());
             // The lower lid's edge against the eye is wet and pink.
             let at = t.p * 1000.;
             let wet = smooth(0.45, 0.70, t.n.y) * smooth(-13., -10., at.y) * smooth(3., 0., at.y) * smooth(18., 21., at.x.abs())
@@ -805,7 +904,7 @@ impl FacePaint<'_> {
             color = color.lerp(Vec3::new(14., 10., 9.), 0.6 * rim * lashes);
         }
         let [r, g, b] = color.to_array().map(|c| c.clamp(0., 255.) as u8);
-        ([r, g, b, painted[3] as u8], height, shine)
+        ([r, g, b, painted[3] as u8], height, shine, cavity)
     }
 }
 
@@ -817,7 +916,7 @@ fn lid_underside(t: &Texel, lid_travel: f32) -> f32 {
 
 /// Tangent-space normal from relief along u and the image rows, using the
 /// true distance between neighbouring texels on the face.
-fn surface_normal(texels: &[Option<Texel>], height: &[[f32; 2]], i: usize, size: usize, cut: &super::warp_hair::Cut, lid_travel: f32) -> image::Rgba<u8> {
+fn surface_normal(texels: &[Option<Texel>], height: &[[f32; 3]], i: usize, size: usize, cut: &super::warp_hair::Cut, lid_travel: f32) -> image::Rgba<u8> {
     let at = |i: usize| texels[i].as_ref().map(|t| (t.p, height[i][0]));
     let slope = |a: Option<(Vec3, f32)>, b: Option<(Vec3, f32)>| match (a, b) {
         (Some((pa, ha)), Some((pb, hb))) => {
@@ -832,7 +931,9 @@ fn surface_normal(texels: &[Option<Texel>], height: &[[f32; 2]], i: usize, size:
     let dv = slope(at(i - size), at(i + size));
     // t = dP/du, b = -dP/dv (shade.wgsl `perturb`).
     let n = Vec3::new(-du, dv, 1.).normalize();
-    let [r, g, b] = n.to_array().map(|c| ((c * 0.5 + 0.5) * 255.).round() as u8);
+    let [r, g, _] = n.to_array().map(|c| ((c * 0.5 + 0.5) * 255.).round() as u8);
+    // The shader rebuilds z. Blue says how much of the sky the point sees.
+    let b = texels[i].as_ref().map_or(255., |t| (t.open * (1. - height[i][2]) * 255.).round()) as u8;
     // Alpha (the shader's `gloss`): the upper half is how oily the
     // skin is. 0 where hair stands over it: that scalp is in
     // the hair's shade and reflects neither sun nor sky. At the
@@ -850,7 +951,7 @@ mod tests {
 
     fn unwrap(body: &[BodyVertex], indices: &[u32], eyes: Vec3, size: usize) -> Vec<Option<Texel>> {
         let mut texels = vec![None; size * size];
-        unwrap_rows(body, indices, eyes, size, 0, &mut texels);
+        unwrap_rows(body, indices, eyes, size, 0, &[], &mut texels);
         texels
     }
 

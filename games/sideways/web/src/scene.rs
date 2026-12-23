@@ -13,6 +13,12 @@ use std::{collections::HashMap, path::PathBuf};
 mod car_model;
 #[path = "../../app/src/grass_clump.rs"]
 mod grass_clump;
+#[path = "../../app/src/roadside_model.rs"]
+mod roadside_model;
+#[path = "../../app/src/landmarks.rs"]
+mod landmarks;
+#[path = "../../app/src/rally_furniture.rs"]
+mod rally_furniture;
 #[path = "../../app/src/stage_mesh.rs"]
 mod stage_mesh;
 #[path = "../../app/src/tree_assets.rs"]
@@ -69,6 +75,7 @@ impl SceneAssets {
 
 pub struct Built {
     pub scene: Scene,
+    pub audience: crate::roadside_crowds::Audience,
     cars: Vec<(usize, car_model::CarMeshes)>,
 }
 
@@ -269,6 +276,12 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
         scale: 1.0,
         metal: 0.7,
     });
+    let mut names = Vec::new();
+    let ground = crate::roadside_crowds::Ground::new(&scenery.terrain, &scenery.trees, &scenery.rocks);
+    rally_furniture::append(&mut scene, stage, &ground, &mut names);
+    landmarks::append(&mut scene, stage, &mut names);
+    let audience = crate::roadside_crowds::Audience::new(&mut scene, stage, &ground);
+    drop(ground);
     for line in builder::barrier_lines(stage) {
         let points = line
             .points
@@ -293,7 +306,6 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
     step(pause).await;
     // The Warp Vegetation card trees and tree count of the native game
     // (card_trees.rs): never closed crowns, open shadows at every distance.
-    let mut names = Vec::new();
     let (cards, _) = crate::card_trees::add_card_sources(
         &mut scene,
         stage.vegetation.pine_tint(),
@@ -417,14 +429,15 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
     }
     #[cfg(target_arch = "wasm32")]
     app::web::log(&format!(
-        "Sideways stage: {} card trees, {} grass tufts, {} terrain chunks, {} cars. {}",
+        "Sideways stage: {} card trees, {} grass tufts, {} terrain chunks, {} cars, {} Warp Humans. {}",
         planted,
         count.div_ceil(stride),
         scenery.terrain.len(),
         cars.len(),
+        audience.seats().len(),
         scene.stats()
     ));
-    Ok(Built { scene, cars })
+    Ok(Built { scene, audience, cars })
 }
 
 /// The lighter browser scene (fewer grass tufts): on a phone and on a

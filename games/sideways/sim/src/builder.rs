@@ -3,6 +3,7 @@
 //! placements. The renderer and the physics both read from this.
 
 use crate::stage::{self, GRID, Stage, STEP};
+use crate::surfaces::Surface;
 use gdcompat::math::{V2, V3, signf, v2, v3};
 use gdcompat::{Noise, Pcg, Var, hash};
 use std::f64::consts::TAU;
@@ -109,6 +110,7 @@ pub fn terrain_chunk(s: &Stage, c: (i32, i32)) -> Chunk {
     let m = n + 2;
     let mut hs = vec![0.0f32; m * m];
     let mut road_d = vec![0.0f32; m * m];
+    let mut pasture = vec![false; m * m];
     for j in 0..m {
         for i in 0..m {
             let x = x0 + (i as f64 - 1.0) * GRID;
@@ -119,6 +121,7 @@ pub fn terrain_chunk(s: &Stage, c: (i32, i32)) -> Chunk {
             // road shoulders, vegetation roots and colliders agree.
             let near = s.nearest_index(x, z);
             let near_d = if near >= 0 {
+                pasture[j * m + i] = s.road_surfaces[near as usize] == Surface::Asphalt as u8;
                 let p = s.points[near as usize];
                 v2((p.x as f64 - x) as f32, (p.z as f64 - z) as f32).length_squared() as f64
             } else { f64::INFINITY };
@@ -183,8 +186,12 @@ pub fn terrain_chunk(s: &Stage, c: (i32, i32)) -> Chunk {
                     let yaw = (rng.randf() as f64 * TAU) as f32;
                     let sy = sc * rng.randf_range_f32(0.9, 1.15);
                     let phenotype = s.vegetation.tree(s.noise_seed as u64, tx as f32, tz as f32);
-                    trees.push(Spot { pos: v3(tx as f32, (foot - 0.25) as f32, tz as f32).into(), yaw,
-                        scale: sc * phenotype.scale[0], scale_y: sy * phenotype.scale[1] });
+                    // Leave open fields around the farm road, with an uneven
+                    // treeline. Keep the candidate's draws for the next root.
+                    if !pasture[k] || edge > 42.0 + 17.0 * thin {
+                        trees.push(Spot { pos: v3(tx as f32, (foot - 0.25) as f32, tz as f32).into(), yaw,
+                            scale: sc * phenotype.scale[0], scale_y: sy * phenotype.scale[1] });
+                    }
                 } else if clear > 4.0 && !steep && rng.randf() < 0.004 {
                     let sy = s.height(tx, tz);
                     let ss = rng.randf_range_f32(0.8, 1.3);
@@ -214,6 +221,34 @@ pub fn terrain_chunk(s: &Stage, c: (i32, i32)) -> Chunk {
             heights[j * n + i] = hs[(j + 1) * m + i + 1];
             rd[j * n + i] = road_d[(j + 1) * m + i + 1];
         }
+    }
+    // Both renderers and the trunk colliders read the same clearings.
+    if let Some([start, finish]) = s.gate_markers {
+        // Clear just the verges on the two timing straights. Use the actual
+        // scattered positions after all RNG draws and keep the grass.
+        for (at, before, after) in [(start, 16.0, 29.0), (finish, 29.0, 8.0)] {
+            let p = s.point_at(at);
+            let x = p.x as f64 - x0;
+            let z = p.z as f64 - z0;
+            if !(-36.0..stage::CHUNK+36.0).contains(&x) || !(-36.0..stage::CHUNK+36.0).contains(&z) { continue; }
+            let d = s.dir_at(at);
+            let width = s.width_at(at) as f32 + 8.0;
+            let outside = |spot: &Spot| {
+                let (dx, dz) = (spot.pos.0 - p.x, spot.pos.2 - p.z);
+                !(-before..=after).contains(&(dx*d.x + dz*d.z)) || (dz*d.x - dx*d.z).abs() > width
+            };
+            trees.retain(outside);
+            rocks.retain(outside);
+            stumps.retain(outside);
+        }
+    }
+    for item in &s.landmarks {
+        let x = item.base.x as f64 - x0;
+        let z = item.base.z as f64 - z0;
+        if !(-12.0..stage::CHUNK+12.0).contains(&x) || !(-12.0..stage::CHUNK+12.0).contains(&z) { continue; }
+        trees.retain(|p| !item.occupies(p.pos.0, p.pos.2, 3.5));
+        rocks.retain(|p| !item.occupies(p.pos.0, p.pos.2, 1.8));
+        stumps.retain(|p| !item.occupies(p.pos.0, p.pos.2, 0.9));
     }
     Chunk { cell: c, x0, z0, heights, road_d: rd, trees, rocks, grass, ferns, stumps }
 }
@@ -251,6 +286,10 @@ pub fn road(s: &Stage) -> Road {
         let w = s.widths[i] as f64;
         let wander = wob.get_1d((i as f64 * STEP) as f32) as f64 * 0.08;
         let wear = 0.6 + 0.4 * wob.get_1d((i as f64 * STEP * 0.3 + 100.0) as f32) as f64;
+        // The sealed lane has a crown, but no gravel ridges. Ramp their
+        // height over several rows at a join, including the collision mesh.
+        let rows = &s.road_surfaces[i.saturating_sub(3)..(i+4).min(n)];
+        let relief = rows.iter().filter(|&&id| id != Surface::Asphalt as u8).count() as f64 / rows.len() as f64;
         for &a in ACROSS.iter() {
             let mut off = a * w;
             if a.abs() > 1.1 {
@@ -261,7 +300,7 @@ pub fn road(s: &Stage) -> Road {
             let rut = (-(((a + wander).abs() - 0.25) / 0.085).powi(2)).exp() * wear;
             let ridge = (-((a + wander) / 0.07).powi(2)).exp() * wear;
             let windrow = (-((a.abs() - 0.8) / 0.08).powi(2)).exp();
-            y += -0.045 * rut + 0.025 * ridge + 0.04 * windrow;
+            y += (-0.045 * rut + 0.025 * ridge + 0.04 * windrow) * relief;
             if a.abs() > 1.1 {
                 // Join the actual 2 m terrain triangles, not the analytic
                 // height function between their samples. A tiny overlap
@@ -320,7 +359,7 @@ pub fn road(s: &Stage) -> Road {
 const SHOULDER_OVERLAP: f32 = 0.003;
 
 /// Interpolate the same diagonal and f32 samples as Chunk::triangles().
-fn terrain_triangle_height(x: f32, z: f32, sample: &mut impl FnMut(i32, i32) -> f32) -> f32 {
+pub fn terrain_triangle_height(x: f32, z: f32, sample: &mut impl FnMut(i32, i32) -> f32) -> f32 {
     let gx = x as f64 / GRID;
     let gz = z as f64 / GRID;
     let (i, j) = (gx.floor() as i32, gz.floor() as i32);
@@ -409,8 +448,7 @@ pub fn barriers(s: &Stage) -> Vec<Block> {
     out
 }
 
-/// The visible barriers: per ledge, the line along the drop and whether it
-/// is an Armco rail (else a dry-stone wall), as stage_builder.gd draws them.
+/// Visible barriers along ledges and bridges, following the collision lines.
 pub struct BarrierLine {
     pub points: Vec<V3>,
     pub rail: bool,
@@ -439,6 +477,16 @@ pub fn barrier_lines(s: &Stage) -> Vec<BarrierLine> {
         out.push(BarrierLine { points, rail: hash(&Var::Int(i as i64)) % 2 == 0 });
         i = j + 1;
     }
+    for river in s.rivers.iter().filter(|r| !r.ford) {
+        let span = ((river.half + 6.0) / STEP).ceil() as usize;
+        for side in [-1.0, 1.0] {
+            let points = (river.cross-span..=river.cross+span).map(|k| {
+                let right = v3(-s.dirs[k].z, 0.0, s.dirs[k].x);
+                s.points[k] + right * (side * (s.widths[k] + 0.6))
+            }).collect();
+            out.push(BarrierLine { points, rail: true });
+        }
+    }
     out
 }
 
@@ -460,7 +508,7 @@ mod road_seam_tests {
         // F12 sideways-1792818090962-266592-4: seed 1, round 3, 3 km.
         let mut rng = Pcg::new(1);
         rng.skip(1806);
-        let s = Stage::generate(&mut rng, 3000.0 + stage::RUNOUT);
+        let s = Stage::generate_recorded(&mut rng, 3000.0 + stage::RUNOUT);
         assert_eq!((s.noise_seed, s.detail_seed), (-1661450362, -518345863));
         s
     }

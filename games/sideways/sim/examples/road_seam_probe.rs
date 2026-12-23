@@ -31,7 +31,7 @@ fn main() {
         rng.next_u32();
     }
     let (skip, mut rng) = found.expect("recorded seed pair");
-    let s = Stage::generate(&mut rng, 3000.0 + RUNOUT);
+    let s = Stage::generate_recorded(&mut rng, 3000.0 + RUNOUT);
     let r = builder::road(&s);
     let near = s.nearest_index(192.576828, -1490.746338) as usize;
     println!(

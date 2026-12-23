@@ -24,6 +24,8 @@ mod exhaust_fx;
 mod hud;
 #[path = "../../app/src/plant_species.rs"]
 mod plant_species;
+#[path = "../../app/src/roadside_crowds.rs"]
+mod roadside_crowds;
 mod scene;
 mod sound;
 #[path = "../../app/src/wheel_effects.rs"]
@@ -464,6 +466,7 @@ impl Game for RallyGame {
             "finished":p.finished,"penalty":p.penalty
         })).collect();
         Some(json!({"game":"sideways","tick":race.frame,"phase":race.phase,"clock":race.clock,"round":race.round,
+            "crowds":self.built.as_ref().map(|(_, b)| roadside_crowds::metadata(&b.scene)),
             "seats":self.d().humans.len(),"finish":race.stage.finish,"paused":self.menu.is_some(),"cars":cars}).to_string())
     }
     fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> {
@@ -505,11 +508,16 @@ impl Game for RallyGame {
             .built
             .as_mut()
             .expect("the current stage has been built");
-        if stage_changed || frame.renderer().is_none() {
+        let upload = stage_changed || frame.renderer().is_none();
+        if upload {
             frame.set_scene(&built.scene, &light);
         }
         let gpu = frame.gpu;
         let renderer = frame.renderer_mut().expect("uploaded scene has a renderer");
+        if upload {
+            built.audience.prepare(&built.scene, gpu, renderer)?;
+        }
+        built.audience.animate(gpu, renderer, light.time, poses.iter().map(|p| p.pos))?;
         renderer.set_wind(gpu, &render::wind::WindState {
             time_seconds: seconds,
             strength: 0.3,

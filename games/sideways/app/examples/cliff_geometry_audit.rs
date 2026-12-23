@@ -521,7 +521,7 @@ fn hit(origin:Vec3,dir:Vec3,tri:[Vertex;3])->Option<(f32,Vec3,Vec3)> {
 fn main(){
     assert!(include_str!("../src/visuals.rs").replace("\r\n","\n").contains(SNAPSHOT_TEXT),"regenerate audit from current production source");
     let adaptive_cliff=std::env::var("SIDEWAYS_ADAPTIVE_CLIFF").as_deref()==Ok("1");
-    let mut rng=gdcompat::Pcg::new(1);rng.next_u32();let stage=Stage::generate(&mut rng,3000.0+RUNOUT);
+    let mut rng=gdcompat::Pcg::new(1);rng.next_u32();let stage=Stage::generate_recorded(&mut rng,3000.0+RUNOUT);
     assert_eq!((stage.noise_seed,stage.detail_seed),(683407368,2033395789));
     let cam=Vec3::new(-95.5089569,6.1492615,-328.5393982);let target=Vec3::new(-87.8702164,0.4992616,-322.0857544);
     let fov=75f32.to_radians();let pixels=1080.0/(2.0*(fov*0.5).tan());

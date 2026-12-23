@@ -8,6 +8,10 @@ use gdcompat::math::{V2, V3, lerp, signf, smoothstep, v2, v3};
 use gdcompat::{Noise, Pcg};
 use std::collections::HashMap;
 
+mod route;
+
+/// F12 captures identify the layout separately from terrain noise seeds.
+pub const LAYOUT_VERSION: u64 = 2;
 pub const STEP: f64 = 2.0;
 pub const CELL: f64 = 32.0;
 pub const REACH: f64 = 70.0;
@@ -84,9 +88,13 @@ pub struct Stage {
     pub dirs: Vec<V3>,
     pub widths: Vec<f32>,
     pub road_surfaces: Vec<u8>,
+    pub landmarks: Vec<crate::countryside::Landmark>,
     pub curvature: Vec<f32>,
     pub length: f64,
     pub finish: f64,
+    /// Along-road positions of the two pairs of race pylons. The grid
+    /// starts behind the first pair. Recorded terrain fixtures omit both.
+    pub gate_markers: Option<[f64; 2]>,
     pub ledges: Vec<f32>,
     pub ledge_wall: Vec<f32>,
     pub ledge_drop: Vec<f32>,
@@ -110,18 +118,30 @@ impl Stage {
     /// A stage on `land` (None: Sideways' own noise). The rng stream is
     /// the same either way.
     pub fn generate_on(rng: &mut Pcg, target_length: f64, land: Option<Land>) -> Stage {
+        let mut s = Self::seeded(rng, land);
+        let finish_crest = s.rally_route(rng, target_length);
+        s.gate_markers = (s.finish > 80.0).then_some([15.0, s.finish]);
+        s.index();
+        s.pace_notes(finish_crest);
+        s.make_road_surfaces();
+        s
+    }
+
+    fn seeded(rng: &mut Pcg, land: Option<Land>) -> Stage {
         // FastNoiseLite stores the seed as a 32-bit int.
         let noise_seed = rng.next_u32() as i32;
         let detail_seed = rng.next_u32() as i32;
-        let mut s = Stage {
+        Stage {
             vegetation: Default::default(),
             points: vec![],
             dirs: vec![],
             widths: vec![],
             road_surfaces: vec![],
+            landmarks: vec![],
             curvature: vec![],
             length: 0.0,
             finish: 0.0,
+            gate_markers: None,
             ledges: vec![],
             ledge_wall: vec![],
             ledge_drop: vec![],
@@ -135,23 +155,25 @@ impl Stage {
             hash: HashMap::new(),
             locate_candidates: HashMap::new(),
             river_candidates: HashMap::new(),
-        };
-        s.layout(rng, target_length);
-        s.profile(rng);
-        s.make_ledges(rng);
-        s.make_rivers(rng);
+        }
+    }
+
+    /// Reconstruct the original, all-gravel F12 geometry for the terrain
+    /// regression fixtures and capture audits. New races use generate_on.
+    pub fn generate_recorded(rng: &mut Pcg, target_length: f64) -> Stage {
+        let mut s = Self::seeded(rng, None);
+        s.recorded_layout(rng, target_length);
+        s.recorded_profile(rng);
+        s.recorded_ledges(rng);
+        s.make_rivers(rng, &[]);
         s.index();
-        s.pace_notes();
-        s.make_road_surfaces();
+        s.pace_notes(None);
+        s.road_surfaces = vec![Surface::Gravel as u8; s.points.len()];
         s
     }
 
     fn make_road_surfaces(&mut self) {
-        // One continuous gravel road. Arbitrary asphalt/dirt/mud bands did
-        // not correspond to the landscape or a change of road. Future types
-        // belong to authored junctions (including width) or wet low ground.
-        // The same rows feed rendering, tyre grip and AI look-ahead.
-        self.road_surfaces = vec![Surface::Gravel as u8; self.points.len()];
+        crate::countryside::build(self);
     }
 
     pub fn road_surface_at(&self, along: f64) -> Surface {
@@ -162,7 +184,7 @@ impl Stage {
         Surface::from_u8(self.road_surfaces[i as usize])
     }
 
-    fn layout(&mut self, rng: &mut Pcg, target_length: f64) {
+    fn recorded_layout(&mut self, rng: &mut Pcg, target_length: f64) {
         self.points = vec![V3::ZERO];
         let mut remaining = ((target_length / STEP).ceil() as i64).max(0);
         let mut p = V2::default();
@@ -207,7 +229,7 @@ impl Stage {
         }
     }
 
-    fn profile(&mut self, rng: &mut Pcg) {
+    fn base_profile(&mut self) -> Vec<f32> {
         let n = self.points.len();
         let raw: Vec<f32> = self.points.iter().map(|p| self.ground(p.x as f64, p.z as f64) as f32).collect();
         let mut smooth = raw;
@@ -247,6 +269,18 @@ impl Stage {
                 (turn / (STEP * (hi - lo) as f64)) as f32
             })
             .collect();
+        self.length = (n - 1) as f64 * STEP;
+        self.finish = self.length - RUNOUT;
+        self.widths = vec![0.0; n];
+        self.ledges = vec![0.0; n];
+        self.ledge_wall = vec![0.0; n];
+        self.ledge_drop = vec![0.0; n];
+        smooth
+    }
+
+    fn recorded_profile(&mut self, rng: &mut Pcg) {
+        let mut smooth = self.base_profile();
+        let n = self.points.len();
         let mut i = 40usize;
         while n > 40 && i < n - 40 {
             let straight = (i - 15..i + 15).all(|j| (self.curvature[j] as f64).abs() <= 1.0 / 400.0);
@@ -262,20 +296,14 @@ impl Stage {
                 i += 5;
             }
         }
-        self.widths = vec![0.0; n];
         for j in 0..n {
             self.points[j].y = smooth[j];
             self.widths[j] = (3.4 + 0.5 * self.detail.get_1d((j as f64 * 0.7) as f32) as f64) as f32;
         }
-        self.length = (n - 1) as f64 * STEP;
-        self.finish = self.length - RUNOUT;
     }
 
-    fn make_ledges(&mut self, rng: &mut Pcg) {
+    fn recorded_ledges(&mut self, rng: &mut Pcg) {
         let n = self.points.len();
-        self.ledges = vec![0.0; n];
-        self.ledge_wall = vec![0.0; n];
-        self.ledge_drop = vec![0.0; n];
         let mut i = 90usize;
         while n > 80 && i < n - 80 {
             if rng.randf_global() as f64 > 0.007 {
@@ -284,25 +312,29 @@ impl Stage {
             }
             let len = rng.randi_range(60, 150) as usize;
             let end = (i + len).min(n - 60);
-            let mid = (i + end) / 2;
-            let right = v3(-self.dirs[mid].z, 0.0, self.dirs[mid].x);
-            let p = self.points[mid];
-            let (px, pz, rx, rz) = (p.x as f64, p.z as f64, right.x as f64, right.z as f64);
-            let rise = self.ground(px + rx * 40.0, pz + rz * 40.0) - self.ground(px - rx * 40.0, pz - rz * 40.0);
-            let side = if rise >= 0.0 { 1.0 } else { -1.0 };
-            let wall = rng.randf_range(9.0, 22.0);
-            let drop = rng.randf_range(14.0, 34.0);
-            for j in i..=end {
-                let ease = smoothstep(0.0, 15.0, (j - i) as f64).min(smoothstep(0.0, 15.0, (end - j) as f64));
-                self.ledges[j] = (side * ease) as f32;
-                self.ledge_wall[j] = wall as f32;
-                self.ledge_drop[j] = drop as f32;
-            }
+            self.add_ledge(rng, i, end);
             i = end + 100;
         }
     }
 
-    fn make_rivers(&mut self, rng: &mut Pcg) {
+    fn add_ledge(&mut self, rng: &mut Pcg, i: usize, end: usize) {
+        let mid = (i + end) / 2;
+        let right = v3(-self.dirs[mid].z, 0.0, self.dirs[mid].x);
+        let p = self.points[mid];
+        let (px, pz, rx, rz) = (p.x as f64, p.z as f64, right.x as f64, right.z as f64);
+        let rise = self.ground(px + rx * 40.0, pz + rz * 40.0) - self.ground(px - rx * 40.0, pz - rz * 40.0);
+        let side = if rise >= 0.0 { 1.0 } else { -1.0 };
+        let wall = rng.randf_range(9.0, 22.0);
+        let drop = rng.randf_range(14.0, 34.0);
+        for j in i..=end {
+            let ease = smoothstep(0.0, 15.0, (j - i) as f64).min(smoothstep(0.0, 15.0, (end - j) as f64));
+            self.ledges[j] = (side * ease) as f32;
+            self.ledge_wall[j] = wall as f32;
+            self.ledge_drop[j] = drop as f32;
+        }
+    }
+
+    fn make_rivers(&mut self, rng: &mut Pcg, crossings: &[usize]) {
         self.rivers.clear();
         let n = self.points.len();
         if n < 300 {
@@ -312,8 +344,8 @@ impl Stage {
         let count = if self.length < 2500.0 { 1 } else { 2 };
         let mut tries = 0;
         while self.rivers.len() < count && tries < 40 {
+            let c = crossings.get(tries).copied().unwrap_or_else(|| rng.randi_range(150, n as i32 - 150) as usize);
             tries += 1;
-            let c = rng.randi_range(150, n as i32 - 150) as usize;
             let mut clear = true;
             for j in c - 40..c + 40 {
                 if self.ledges[j] != 0.0 || ((j as i64 - c as i64).abs() < 20 && (self.curvature[j] as f64).abs() > 1.0 / 90.0) {
@@ -729,7 +761,7 @@ impl Stage {
         runs
     }
 
-    fn pace_notes(&mut self) {
+    fn pace_notes(&mut self, finish_crest: Option<usize>) {
         self.notes.clear();
         let n = self.curvature.len();
         let mut i = 0;
@@ -763,21 +795,24 @@ impl Stage {
                 i += 1;
             }
         }
-        let np = self.points.len();
-        let mut j = 10;
-        while np >= 20 && j < np - 10 {
+        // A climb in the underlying terrain can mask the lip in the
+        // grade samples. Always call the authored jump at its actual peak.
+        if let Some(row) = finish_crest {
+            let at = row as f64 * STEP;
+            self.notes.push(Note { at, kind: "crest", grade: 0, end: at });
+        }
+        // Don't obscure a corner with an overlapping crest.
+        for j in (10..self.points.len().saturating_sub(10)).step_by(4) {
             let before = self.points[j].y as f64 - self.points[j - 6].y as f64;
             let after = self.points[j + 6].y as f64 - self.points[j].y as f64;
             if before - after > 0.9 {
-                let far = self.notes.last().map(|n| (n.at - j as f64 * STEP).abs() > 40.0).unwrap_or(true);
+                let at = j as f64 * STEP;
+                let far = at < self.finish && self.notes.iter().all(|n| at < n.at - 32.0 || at > n.end + 32.0);
                 if far {
                     self.notes.push(Note { at: j as f64 * STEP, kind: "crest", grade: 0, end: j as f64 * STEP });
                 }
             }
-            j += 4;
         }
-        // Godot's sort_custom is not stable; ties do not occur in practice
-        // because corners and crests are 40 m apart.
         self.notes.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap());
     }
 }
@@ -837,16 +872,18 @@ mod road_surface_tests {
     use super::*;
 
     #[test]
-    fn generated_road_has_one_surface_for_rendering_ai_and_wheel_queries() {
+    fn rendering_ai_and_wheels_share_every_surface_transition() {
         for (seed, length) in [(1, 8000.0), (73, 3000.0), (9021, 800.0)] {
             let stage = Stage::generate(&mut Pcg::new(seed), length + RUNOUT);
             assert_eq!(stage.road_surfaces.len(), stage.points.len());
             for (index, point) in stage.points.iter().enumerate() {
-                assert_eq!(stage.road_surfaces[index], Surface::Gravel as u8,
-                    "render row changed surface at seed {seed}, row {index}");
-                assert_eq!(stage.road_surface_at(index as f64 * STEP), Surface::Gravel);
-                assert_eq!(stage.surface_near(*point, index as i64).0, Surface::Gravel,
+                let expected = Surface::from_u8(stage.road_surfaces[index]);
+                assert_eq!(stage.road_surface_at(index as f64 * STEP), expected);
+                assert_eq!(stage.surface_near(*point, index as i64).0, expected,
                     "wheel query disagrees at seed {seed}, row {index}");
+            }
+            for kind in [Surface::Gravel, Surface::Asphalt, Surface::Dirt] {
+                assert!(stage.road_surfaces[..(length / STEP) as usize].contains(&(kind as u8)));
             }
         }
     }
@@ -858,7 +895,7 @@ pub(crate) fn reported_round_two_stage() -> Stage {
     // one human seat, no rivals. Replay only generation, not the race.
     let mut rng=Pcg::new(1);
     rng.skip(835);
-    let stage=Stage::generate(&mut rng,3000.0+RUNOUT);
+    let stage=Stage::generate_recorded(&mut rng,3000.0+RUNOUT);
     assert_eq!((stage.noise_seed,stage.detail_seed),(370671355,-305494282));
     stage
 }
@@ -929,7 +966,7 @@ mod cut_bank_tests {
 
     fn reported_stage() -> Stage {
         let mut rng=Pcg::new(1);rng.next_u32();
-        let stage=Stage::generate(&mut rng,3000.0+RUNOUT);
+        let stage=Stage::generate_recorded(&mut rng,3000.0+RUNOUT);
         assert_eq!((stage.noise_seed,stage.detail_seed),(683407368,2033395789));
         stage
     }

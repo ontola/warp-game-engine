@@ -1971,6 +1971,8 @@ var<private> sun_receiver_error: f32;
 var<private> skin_facet_slack: f32;
 // Half of what that triangle spans along the sun, metres.
 var<private> skin_facet_reach: f32;
+// How sharply the skin bends there, in radians to the metre.
+var<private> skin_bend: f32;
 fn shadow_cross2(a:vec2<f32>,b:vec2<f32>)->f32 { return a.x*b.y-a.y*b.x; }
 fn shadow_triangle_contains(q:vec2<f32>,a:vec2<f32>,b:vec2<f32>,c:vec2<f32>,orientation:f32)->bool {
     return shadow_cross2(b-a,q-a)*orientation>=0.0
@@ -2488,11 +2490,11 @@ fn nrm(l: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec2<f32> {
     return textureSampleGrad(normal_tex, samp, uv, l, gx * k, gy * k).xy * 2.0 - 1.0;
 }
 
-// The same with the map's alpha in z.
-fn nrm_a(l: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec3<f32> {
+// The same with the map's alpha in z and its blue in w.
+fn nrm_a(l: i32, uv: vec2<f32>, gx: vec2<f32>, gy: vec2<f32>) -> vec4<f32> {
     let k = normal_grad(l, gx, gy);
     let t = textureSampleGrad(normal_tex, samp, uv, l, gx * k, gy * k);
-    return vec3<f32>(t.xy * 2.0 - 1.0, t.a);
+    return vec4<f32>(t.xy * 2.0 - 1.0, t.a, t.b);
 }
 
 // Occlusion, roughness and metalness factors of layer l's material map
@@ -3035,7 +3037,8 @@ const SKIN_ROUGHNESS: f32 = 0.7;
 const HAIR_ROUGHNESS: f32 = 0.6;
 // How far the diffuse term wraps past the terminator per channel: red light
 // travels furthest under skin (pre-integrated skin, approximated).
-const SKIN_WRAP: vec3<f32> = vec3<f32>(0.42, 0.16, 0.09);
+// How far light travels sideways in skin, metres.
+const SKIN_REACH: vec3<f32> = vec3<f32>(0.0037, 0.0014, 0.0007);
 // How far light diffuses through skin per channel, metres (Jensen et al.
 // 2001, skin1: 3.67, 1.37, 0.68 mm), for light passing through thin parts:
 // an ear glows, a cheek two centimetres behind the nose's shadow does not.
@@ -3326,9 +3329,16 @@ fn skin_hair_direct(albedo: vec3<f32>, n: vec3<f32>, surface_n: vec3<f32>, geo_n
     let ndl = dot(n, l);
     var out = vec3<f32>(0.0);
     if skin > 0.0 {
-        // Diffuse: per-channel wrap, and a penumbra that lets red through
+        // Diffuse: a cosine per channel, and a penumbra that lets red through
         // first (the shadow's own edge scatters under the skin too).
-        let wrapped = clamp((vec3<f32>(ndl) + SKIN_WRAP) / (1.0 + SKIN_WRAP), vec3<f32>(0.0), vec3<f32>(1.0));
+        // Light spreads a few millimetres under the skin, red furthest. Over
+        // a cheek that is a few degrees, over the wing of a nose twenty: the
+        // cosine is averaged over what the skin bends in that distance. Red
+        // also sees less of the relief than blue.
+        let width = SKIN_REACH * skin_bend + 0.02;
+        let facing = mix(vec3<f32>(ndl), vec3<f32>(dot(surface_n, l)), vec3<f32>(0.7, 0.35, 0.15));
+        let edge = clamp(facing + width, vec3<f32>(0.0), 2.0 * width);
+        let lambert = select(edge * edge / (4.0 * width), facing, facing > width);
         var soft = pow(vec3<f32>(clamp(shadow, 0.0, 1.0)), vec3<f32>(0.5, 0.85, 1.0));
         // Where the sun map is fine enough to measure skin, the sun's
         // visibility is how much skin lies in its way: none on the lit
@@ -3338,13 +3348,20 @@ fn skin_hair_direct(albedo: vec3<f32>, n: vec3<f32>, surface_n: vec3<f32>, geo_n
         // steps along a cheek. `far_shadow`: what lies beyond the fine map.
         let front = sun_through_skin(p, geo_n * select(-1.0, 1.0, dot(geo_n, surface_n) >= 0.0), skin_facet_reach, -0.25, skin_facet_slack);
         let fine = 1.0 - smoothstep(0.004, 0.010, front.w);
-        soft = mix(soft, front.rgb * far_shadow, fine);
+        // Skin that faces the sun has no thin skin before it: millimetres
+        // there are a collar or hair, which let no red through. Only the
+        // shadow's edge stays a little warm.
+        let covered = pow(vec3<f32>(clamp(front.b, 0.0, 1.0)), vec3<f32>(0.7, 0.92, 1.0));
+        let through = mix(front.rgb, covered, smoothstep(0.05, 0.25, dot(surface_n, l)));
+        soft = mix(soft, through * far_shadow, fine);
         let lit = dot(soft, vec3<f32>(0.2126, 0.7152, 0.0722));
-        var rad = albedo / PI * sun_open * soft * wrapped * wrapped;
+        var rad = albedo / PI * sun_open * soft * lambert;
         // Transmission: light entering the sunlit side of thin parts (ears,
         // nostrils, fingers) leaves through the far side, reddened by the
         // path through the skin. Thickness from the sun shadow map.
-        let back = clamp(-dot(surface_n, l), 0.0, 1.0);
+        // That map also holds the cloth over a neck, which then passed for
+        // thin skin and glowed red. What is thin bends sharply; a neck does not.
+        let back = clamp(-dot(surface_n, l), 0.0, 1.0) * smoothstep(35.0, 80.0, skin_bend);
         if back > 0.0 {
             rad += albedo / PI * sun_open * sun_through_skin(p, vec3<f32>(0.0), 0.0, 1.5, 0.0).rgb * back * 0.6;
         }
@@ -3970,15 +3987,22 @@ fn pixel_point(px: vec2<i32>, size: vec2<u32>, ndc: vec2<f32>, dir: vec3<f32>, d
     if SHADE_PROBE == 12u { m.layer = -1; m.flags = (m.flags & 0xc0000009u) | 1024u; }
     skin_facet_slack = 0.0;
     skin_facet_reach = 0.0;
+    skin_bend = 0.0;
     if FEATURE_SKIN_HAIR && !GAME_PIXELS && (m.flags & 0x40000000u) != 0u {
         let outward = geo_n * select(-1.0, 1.0, dot(geo_n, n) >= 0.0);
         let facing = dot(outward, light.sun_dir.xyz);
         var turn = 0.0;
+        var bend = vec3<f32>(0.0);
+        var corner: array<vec3<f32>, 3>;
         for (var k = 0u; k < 3u; k++) {
             let v = vi[k];
             let nk = normalize(xform_dir(inst, vec3<f32>(vertex_f32(v + 3u), vertex_f32(v + 4u), vertex_f32(v + 5u)), cl.pad));
             turn = max(turn, abs(dot(nk, light.sun_dir.xyz) - facing));
+            corner[k] = nk;
         }
+        bend = vec3<f32>(distance(corner[0], corner[1]) / max(length(p1 - p0), 1e-6), distance(corner[1], corner[2]) / max(length(p2 - p1), 1e-6),
+            distance(corner[2], corner[0]) / max(length(p0 - p2), 1e-6));
+        skin_bend = min((bend.x + bend.y + bend.z) / 3.0, 150.0);
         let sun_side = vec3<f32>(dot(p0, light.sun_dir.xyz), dot(p1, light.sun_dir.xyz), dot(p2, light.sun_dir.xyz));
         skin_facet_reach = 0.5 * (max(sun_side.x, max(sun_side.y, sun_side.z)) - min(sun_side.x, min(sun_side.y, sun_side.z)));
         skin_facet_slack = max(length(p1 - p0), max(length(p2 - p1), length(p0 - p2))) * turn * SKIN_FACET;
@@ -4111,10 +4135,22 @@ fn object_material(g: FullPixel) -> FullSurface {
         c = mix(c, mud, worn * 0.85);
         c *= mix(1.0, 0.62, road_wet);
         var earth_col = mix(g2 * vec3<f32>(0.55, 0.40, 0.26), lo * vec3<f32>(0.65, 0.50, 0.35), 0.4);
-        earth_col *= (0.9 + 0.2 * smear) * mix(1.0, 0.65, road_wet);
+        // Compacted tyres expose darker earth. At wet crossings the ruts
+        // hold water even in clear weather.
+        earth_col *= (0.82 + 0.36 * smear) * mix(1.0, 0.65, road_wet);
+        earth_col *= (1.0 - 0.32 * worn) * (1.0 - muddy * (0.34 + 0.24 * worn));
         c = mix(c, earth_col, max(earth, muddy * 0.8));
         var asphalt_col = vec3<f32>(0.065, 0.068, 0.070) * (0.65 + 0.7 * dot(gr, vec3<f32>(0.333333)));
         asphalt_col *= mix(1.0, 0.88, worn) * mix(1.0, 0.7, light.fog.w);
+        if asphalt > 0.0 {
+            // Weathered edge lines follow the actual lane width. Integrate
+            // coverage across a pixel to keep thin paint stable in split view.
+            let px = max(abs(duv_x.x) + abs(duv_y.x), 0.003);
+            let dx = a - 0.77;
+            let line = clamp((min(dx + px * 0.5, 0.015) - max(dx - px * 0.5, -0.015)) / px, 0.0, 1.0);
+            let paint = vec3<f32>(0.36, 0.35, 0.31) * (0.76 + 0.24 * smear) * (1.0 - light.fog.w * 0.35);
+            asphalt_col = mix(asphalt_col, paint, line * smoothstep(0.13, 0.44, smear));
+        }
         c = mix(c, asphalt_col, asphalt);
         base = c * m.tint;
         // Gravel relief, fading with distance; mud and asphalt are smoother.
@@ -4168,6 +4204,8 @@ fn object_material(g: FullPixel) -> FullSurface {
             var slope = relief.xy;
             if FEATURE_SKIN_HAIR && (mat_flags & 0x40000000u) != 0u {
                 gloss = relief.z;
+                // A face's own map also says how much of the sky it sees.
+                if gloss < 0.998 { orm.x *= relief.w; }
                 // Open skin of a face with its own map; its lips have creases instead.
                 let bare = smoothstep(0.35, 0.5, gloss) * (1.0 - smoothstep(0.970, 0.985, gloss));
                 let close = bare * (1.0 - smoothstep(0.16, 0.42, max(length(duv_x), length(duv_y)) * SKIN_MM));
@@ -4800,6 +4838,13 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
         // The live first bounce of clustered lights (rsm.wgsl), irradiance.
         if FEATURE_CLUSTERED_LIGHTS { ambient += rsm_irradiance(px, p) * ao; }
         indirect=diffuse*ambient;
+        // What a hollow of the skin does not get from the sky it gets in part
+        // from its own walls, reddened by them (Jimenez et al. 2016).
+        if FEATURE_SKIN_HAIR && skin > 0.0 {
+            let rho=clamp(base,vec3<f32>(0.0),vec3<f32>(0.95));
+            let lit=((ao*(2.0404*rho-0.3324)-(4.7951*rho-0.6417))*ao+2.7552*rho+0.6903);
+            indirect*=mix(vec3<f32>(1.0),max(vec3<f32>(1.0),lit),skin);
+        }
         specular=env*env_brdf(f0,rough,ndv)*ao*gloss;
         // Stochastic reflections: the resolve adds weight * reflection (the
         // environment where rays miss), so shade leaves the term out.

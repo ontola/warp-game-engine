@@ -105,7 +105,7 @@ Vehicles and effects:
 - [Baked explosion smoke](baked-explosion-smoke.md)
 - [Adaptive explosion smoke](adaptive-explosion-smoke.md)
 - [GPU particles](gpu-particles.md)
-- [Roadside crowds prototype](roadside-crowds.md)
+- [Sideways roadside spectators](roadside-crowds.md)
 
 Materials:
 

@@ -42,8 +42,8 @@ fn terrain_clear(stage:&sideways::stage::Stage,p:Vec3,dir:Vec3,far:f32)->bool{
 }
 fn main(){
     let mut rng=gdcompat::Pcg::new(1);
-    for _ in 1..4{rng.next_u32();sideways::stage::Stage::generate(&mut rng,3000.+sideways::stage::RUNOUT);rng.skip(sideways::race::WHEEL_FX_PARTICLES);rng.randf_global();}
-    rng.next_u32();let stage=sideways::stage::Stage::generate(&mut rng,3000.+sideways::stage::RUNOUT);
+    for _ in 1..4{rng.next_u32();sideways::stage::Stage::generate_recorded(&mut rng,3000.+sideways::stage::RUNOUT);rng.skip(sideways::race::WHEEL_FX_PARTICLES);rng.randf_global();}
+    rng.next_u32();let stage=sideways::stage::Stage::generate_recorded(&mut rng,3000.+sideways::stage::RUNOUT);
     assert_eq!((stage.noise_seed,stage.detail_seed),(1049722424,-85257117));
     let cam=Vec3::new(-109.74996185302734,13.654882431030273,-1557.899658203125);
     let target=Vec3::new(-113.76341247558594,12.504881858825684,-1558.6282958984375);

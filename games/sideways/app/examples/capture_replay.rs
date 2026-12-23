@@ -21,6 +21,7 @@
 #[path="../src/voxel_tree_patch.rs"] mod voxel_tree_patch;
 #[path="../src/visuals.rs"] mod visuals;
 
+#[path="support/captured_route.rs"] mod captured_route;
 use glam::{DVec3, Mat4, Vec2, Vec3};
 use render::atmosphere::{Atmosphere, AtmosphereCache, BakeQuality, BakedSky, SolarState};
 use render::debug_settings::DebugRenderOptions;
@@ -519,10 +520,11 @@ fn context(capture:&Value,view_index:usize)->Result<(sideways::stage::Stage,Came
     let humans=capture["state"]["view_rects"].as_array().ok_or("missing views")?.len();
     let effective_rivals=if rivals==1 && humans>=2 {0}else{rivals};
     if players!=humans+effective_rivals || humans==0 || humans>4 {return Err("unsupported capture roster".into());}
+    let generate = captured_route::generator(capture)?;
     let mut rng=gdcompat::Pcg::new(seed);
     for _ in 1..round {
         rng.next_u32();
-        sideways::stage::Stage::generate(&mut rng,km*1000.0+sideways::stage::RUNOUT);
+        generate(&mut rng,km*1000.0+sideways::stage::RUNOUT);
         for player in 0..players {
             rng.skip(sideways::race::WHEEL_FX_PARTICLES);
             if player>=humans {rng.randf_range(0.86,0.97);}
@@ -530,7 +532,7 @@ fn context(capture:&Value,view_index:usize)->Result<(sideways::stage::Stage,Came
         }
     }
     rng.next_u32();
-    let mut stage=sideways::stage::Stage::generate(&mut rng,km*1000.0+sideways::stage::RUNOUT);
+    let mut stage=generate(&mut rng,km*1000.0+sideways::stage::RUNOUT);
     if capture["stage_noise_seed"].as_i64()!=Some(stage.noise_seed as i64)
         || capture["stage_detail_seed"].as_i64()!=Some(stage.detail_seed as i64) {
         return Err("capture stage differs from reconstructed history; replay refuses a different map".into());
@@ -649,6 +651,15 @@ fn run(capture_path:&Path,out:&Path,cpu_only:bool,lit_only:bool,overrides:&[Stri
             .map(|points| points.iter().map(vector).collect::<Result<Vec<_>, _>>()).transpose()?
     } else { None };
     renderer.set_lighting_focus(captured_focus.as_deref().unwrap_or(&[focus]))?;
+    // Older captures predate Warp Humans. The crowd clock can differ from
+    // a frozen wind override and reacts to all cars across the shared world.
+    let crowd = &capture["state"]["crowds"];
+    if crowd["quality"] == "warp_humans" {
+        light.time = crowd["time_seconds"].as_f64().unwrap_or(wind.time_seconds) as f32;
+        let cars = players.iter().map(|p| vector(&p["position"])).collect::<Result<Vec<_>, _>>()?;
+        built.audience.prepare(&built.scene, &gpu, &renderer)?;
+        built.audience.animate(&gpu, &renderer, light.time, cars)?;
+    }
     // Diagnostic raster-shadow placement only. The shared canopy/lighting
     // focus still follows the captured player; this stays fixed on approach.
     if let Some(point)=sun_focus {renderer.set_sun_shadow_focus(&[point])?;}

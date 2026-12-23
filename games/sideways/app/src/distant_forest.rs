@@ -534,7 +534,7 @@ mod tests{
     fn captured_stage_rolling_mountains_preserve_peaks_and_improve_eligible_slopes() {
         let started=Instant::now();
         let mut rng=gdcompat::Pcg::new(1);rng.next_u32();
-        let stage=Stage::generate(&mut rng,3000.0+sideways::stage::RUNOUT);
+        let stage=Stage::generate_recorded(&mut rng,3000.0+sideways::stage::RUNOUT);
         assert_eq!((stage.noise_seed,stage.detail_seed),(683407368,2033395789));
         let cells=sideways::builder::chunk_cells(&stage);
         let chunks:Vec<Chunk>=std::thread::scope(|s| {
