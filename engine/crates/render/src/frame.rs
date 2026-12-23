@@ -261,7 +261,8 @@ fn split_full_shade_mode() -> u32 {
 /// tracks, a meadow or cars, the terrain's surface in a kernel of its own.
 /// Default on in a browser, where load time is the point (Sideways waited
 /// 19 of its 25 s for one kernel that holds everything, RTX 5070 Ti,
-/// 22 December 2026); off natively until a GPU A/B.
+/// 22 December 2026); off natively, where the GPU time is the same
+/// (Sideways 13.6 against 13.9 ms at 1440p, shade-split-plan.md).
 fn split_classes() -> bool {
     let sw = &crate::switches::SPLIT_CLASSES;
     if sw.on() { true } else if sw.off() { false } else { cfg!(target_arch = "wasm32") }

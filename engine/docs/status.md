@@ -284,7 +284,7 @@ Owned by the foliage work; its working checklist is
   median 20.2 to 18.1 ms, p95 32.4 to 24.8 ms. The browser splits
   too (`?split_shade=0` turns it off), also in scenes with cars, terrain,
   grass, tracks or meadow (`KERN_SPLIT_CLASSES`); natively those still use
-  one kernel until a GPU A/B. With
+  one kernel (same GPU time). With
   `KERN_SPLIT_UNLIT` (default)
   frames without local lights run the split too and the unsplit `shade`
   is made only on demand.
