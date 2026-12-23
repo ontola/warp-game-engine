@@ -134,3 +134,63 @@ dropped the split. The split without the light loop is not measured there
 yet, and neither is an M5 Pro. To compare: `KERN_SPLIT_UNLIT=0` against the
 default in a scene without lamps, twice in alternating order, without the
 first 100 frames (`KERN_PIPELINE_LOG` shows when the pipelines are in).
+
+## Status 22 December 2026: terrain and cars
+
+`KERN_SPLIT_CLASSES` (on in a browser, off natively until a GPU A/B) splits
+scenes with cars, terrain, grass, tracks, a meadow or voxel trees (those in
+their own pass). Kernels: `shade_full_surface` (everything but terrain),
+`shade_full_terrain_surface`, `shade_full_terms`, `shade_full_light_terms`.
+There is no `SHADE_SPLIT` any more: each entry point calls only its own
+stage. `full_light` gets the sun shadow and contact terms from outside
+(`sun_shadows`, `contact_terms`), and `Lighting::debug` is a function of its
+own (`shade_diagnostics`).
+
+Expressions each kernel can reach (naga, what a browser has to compile):
+
+| Kernel | Before | Now |
+| --- | --- | --- |
+| `shade` (one kernel) | | 34211 |
+| surface | 21769 | 9025 |
+| terrain surface | | 11274 |
+| terms | | 8347 |
+| light after terms | | 16916 |
+
+No more memory: a car part has no albedo alpha and no emission of its own,
+terrain no albedo alpha and no coat, so their extra values go in those words
+(`store_full_surface`). A car part with the game's own surface would need
+both; a scene with one keeps the one-kernel shade.
+
+Pictures, lavapipe: neon-siege, dead-miles, hill-town, spellstorm and
+growing-guns identical; painted-meadow, warp-theft-auto and spaceracer differ
+as much as two runs of the same build.
+Sideways (960x540, 16 frames) split against one kernel: mean difference
+0.05 of 255, 120 of 518400 pixels more than 2 off, 12 more than 8 off (glints on
+car edges), from the rounding of the stored surface.
+
+The Swiss flight (terrain_fly, seed 115, 640x360): at most 2 of 255 off. Its
+ground glowed like lava at first: terrain patches set instance bit 128
+(PROCEDURAL), which is MOLTEN_DEBRIS on anything else, and the light kernel now
+serves both. A pixel that reaches a shared kernel needs `terrain_pixel` where
+a flag means something else on terrain.
+
+Loading, RTX 5070 Ti, Chromium, cold, main 7d14dfa2 against b5402fcd (before
+the merge with the tree crowns), 3 runs each, median [range] in seconds from
+Play to ready:
+
+| Game | Main | Split |
+| --- | --- | --- |
+| Sideways | 21.4 [21.0-32.4] | 9.9 [9.8-15.3] |
+| Growing Guns | 27.5 [15.0-28.6] | 15.2 [14.0-23.9] |
+| Spellstorm | 21.1 [15.8-26.9] | 15.9 [14.9-27.1] |
+| Space Racer | 5.0 [3.7-5.6] | 3.8 [3.5-4.9] |
+| Warp Theft Auto | 27.6 [24.0-36.5] | 27.0 [25.0-44.5] |
+| Neon Siege | 1.2 [1.1-1.3] | 1.5 [1.3-1.8] |
+
+Only Sideways is outside the noise. No GPU or console errors. The first run of
+each game was slower on both. Longest kernel left: `shade_full_light_terms`.
+
+Sideways' GPU time, native, 2560x1440, seed 1, one clean run: 10.33 ms with
+the split, of which its four shade passes take 2.54 ms. The one-kernel side of
+that comparison is not measured (another game was running), so the native
+default stays off.
