@@ -560,7 +560,7 @@ or a moustache. It grows in one set of regions over the reference head (upper
 lip, chin, cheeks under a line from the sideburn to the mouth, down to under
 the jaw), minus what the painted face shows as lips. A shaven jaw keeps a faint
 shade of it, painted into the face texture. Stubble and a grown beard are up to
-8,000 strands of the hair renderer over that paint (stubble of 1 to 2 mm),
+14,000 strands of the hair renderer over that paint (stubble of 1 to 2 mm),
 combed out from the middle on the lip and down the face elsewhere, wiry, and
 grey before the head is. Each strand carries how far its root goes with the
 jaw (`jaw_weight`, 8 bits) and its own width (8 bits), so a beard moves with

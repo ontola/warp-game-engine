@@ -1,6 +1,6 @@
 const PI:f32=3.14159265;
-// A full head of hair (16384), a beard (8000), brows and lashes (3280).
-const STRAND_LIMIT:u32=27904u;
+// A full head of hair (16384), a beard (14000), brows and lashes (3280).
+const STRAND_LIMIT:u32=33904u;
 // A grown strand is a curve through its ten points, two segments to each
 // span: 19 pairs of edges and the two that join the strips.
 const GROWN_VERTICES:u32=40u;

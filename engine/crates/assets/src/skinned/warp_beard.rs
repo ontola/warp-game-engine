@@ -55,7 +55,7 @@ fn mouth(body: &[BodyVertex], eyes: Vec3, build: Build) -> (f32, f32) {
 }
 
 /// The most strands on one face.
-const STRANDS: usize = 8000;
+const STRANDS: usize = 14000;
 
 impl Whiskers {
     /// `androgen`: 0 to 1, as the person's build and face have it.
@@ -113,17 +113,17 @@ impl Whiskers {
         let front = smooth(-0.020, 0.000, q.z);
         // Inside the folds from the nose to the corners of the mouth.
         let fold = 0.021 + 0.32 * (-0.045 - q.y).max(0.) + ragged;
-        let moustache = smooth(0.003, -0.004, a - fold) * smooth(-0.049, -0.057, q.y + ragged * 0.5)
+        let moustache = smooth(0.005, -0.006, a - fold) * smooth(-0.049, -0.057, q.y + ragged * 0.5)
             * smooth(-0.090, -0.082, q.y) * front;
         // Below the mouth: the tuft under the lip and the chin, thin
         // between it and the corners.
         let hollow = smooth(0.004, 0.009, a) * smooth(0.024, 0.015, a) * smooth(-0.099, -0.092, q.y);
-        let chin = smooth(0.004, -0.004, a - 0.031 - ragged) * smooth(-0.076, -0.084, q.y) * (1. - 0.45 * hollow)
+        let chin = smooth(0.005, -0.007, a - 0.031 - ragged) * smooth(-0.076, -0.084, q.y) * (1. - 0.45 * hollow)
             * smooth(-0.022, 0.004, q.z);
         // The cheeks: under a line from the sideburn down to the mouth.
         let along = smooth(-0.058, 0.014, q.z);
         let line = 0.004 - 0.074 * along - 0.012 * (along * std::f32::consts::PI).sin();
-        let cheek = smooth(0.004, -0.008, q.y - line + ragged * 1.5) * smooth(0.012, 0.022, a);
+        let cheek = smooth(0.009, -0.012, q.y - line + ragged * 1.5) * smooth(0.012, 0.022, a);
         let before_ear = smooth(-0.070, -0.060, q.z + ragged);
         // The neck is bare from under the jaw down.
         let throat = -0.128 + 0.050 * smooth(-0.005, -0.060, q.z);
@@ -138,7 +138,12 @@ impl Whiskers {
         let [moustache, chin, whole] = self.regions(p);
         let kept = match self.kind {
             Beard::None => 0.,
-            Beard::Moustache => moustache * smooth(-0.080, -0.074, self.reference(p).y),
+            // It ends above the lower lip, and a little lower beside the mouth.
+            Beard::Moustache => {
+                let q = self.reference(p);
+                let low = 0.005 * smooth(0.019, 0.025, q.x.abs());
+                moustache * smooth(-0.075 - low, -0.070 - low, q.y)
+            }
             Beard::Goatee => moustache.max(chin),
             Beard::Stubble | Beard::Full => whole,
         };
@@ -170,7 +175,8 @@ impl Whiskers {
             Beard::None => 0.,
             // The hairs themselves are strands.
             Beard::Stubble => self.growth * worn * (0.20 + 0.12 * hairs),
-            _ => 0.75 * worn,
+            // Skin between the roots, which the hairs over it darken.
+            _ => 0.62 * worn.powf(1.4) * (0.55 + 0.45 * hairs),
         };
         shaven.max(grown).min(1.)
     }
@@ -182,24 +188,29 @@ impl Whiskers {
             return Vec::new();
         }
         let metres = |p: Vec3| (p - eyes) * METRES;
-        let triangles: Vec<([&BodyVertex; 3], f32)> = indices
+        let triangles: Vec<([&BodyVertex; 3], f32, f32)> = indices
             .chunks_exact(3)
             .map(|t| [0, 1, 2].map(|k| &body[t[k] as usize]))
             .filter(|t| t[0].material == FACE && metres(t[0].position).y < 0.02)
             .filter_map(|t| {
                 let p = t.map(|v| metres(v.position));
                 // The mesh is far finer than the edges of a beard.
-                let most = p.iter().map(|&p| self.worn(p, 0.)).fold(0f32, f32::max);
-                (most > 0.).then(|| (t, 0.5 * (p[1] - p[0]).cross(p[2] - p[0]).length()))
+                let worn = p.map(|p| self.worn(p, 0.));
+                let most = worn.into_iter().fold(0f32, f32::max);
+                (most > 0.).then(|| {
+                    let area = 0.5 * (p[1] - p[0]).cross(p[2] - p[0]).length();
+                    (t, area, area * worn.iter().sum::<f32>() / 3.)
+                })
             })
             .collect();
-        // 80 to the square centimetre, thinner in who has little.
-        let per_area = 800_000. * (0.45 + 0.55 * self.growth);
-        let area: f32 = triangles.iter().map(|t| t.1).sum();
+        // So many to the square metre where it is thickest, fewer in who has
+        // little. What is grown out has to hide the skin.
+        let per_area = if self.grown() { 2_000_000. } else { 900_000. } * (0.45 + 0.55 * self.growth);
+        let area: f32 = triangles.iter().map(|t| t.2).sum();
         let per_area = per_area.min(STRANDS as f32 / area.max(1e-6));
         let mut out = Vec::new();
         let (mut owed, mut id) = (0., self.seed ^ 0xbea2);
-        for (t, area) in &triangles {
+        for (t, area, _) in &triangles {
             owed += area * per_area;
             while owed >= 1. {
                 owed -= 1.;
@@ -234,25 +245,33 @@ impl Whiskers {
         let side = q.x.signum();
         // On the lip it is combed from the middle outwards; on the cheeks
         // and the chin it falls down the face, forward along the jaw.
-        let lip = smooth(-0.086, -0.080, q.y) * smooth(0.036, 0.030, q.x.abs()) * smooth(-0.044, -0.050, q.y);
+        // (Hair under the lower lip hangs from it; beside the mouth the
+        // moustache comes down further.)
+        let low = 0.010 * smooth(0.017, 0.024, q.x.abs());
+        let lip = smooth(-0.0765 - low, -0.0710 - low, q.y) * smooth(0.036, 0.030, q.x.abs()) * smooth(-0.044, -0.050, q.y);
         let fall = Vec3::new(-0.10 * side, -1., 0.35 * smooth(0.01, -0.04, q.z));
         let comb = fall.lerp(Vec3::new(side * (0.35 + 1.1 * smooth(0., 0.012, q.x.abs())), -0.80, 0.), lip);
         let astray = Vec3::new(roll(11) - 0.5, roll(12) - 0.5, roll(13) - 0.5);
         let lock = Vec3::new(noise(root, 0.008, self.seed ^ 0xb1), noise(root, 0.008, self.seed ^ 0xb2), 0.);
-        let comb = comb + 0.7 * astray + 0.35 * lock;
+        // Hairs next to each other hang together in tufts; one in ten goes its
+        // own way.
+        let tuft = Vec3::new(noise(root, 0.0035, self.seed ^ 0xb3), 0.5 * noise(root, 0.0035, self.seed ^ 0xb4), 0.);
+        let loose = if roll(18) < 0.1 { 1.1 } else { 0.42 };
+        let comb = comb + loose * astray + 0.35 * lock + 0.45 * tuft;
         let lie = (comb - normal * comb.dot(normal)).normalize_or(Vec3::NEG_Y);
         // Short at its edges, longest on the chin.
         let chin = smooth(-0.095, -0.115, q.y) * smooth(0.035, 0.015, q.x.abs());
-        let length = self.length * (1. - 0.3 * self.coil) * (0.35 + 0.65 * thick) * (0.70 + 0.45 * roll(14))
+        let length = self.length * (1. - 0.3 * self.coil) * (0.30 + 0.70 * thick) * if self.grown() { 0.50 + 0.60 * roll(14).sqrt() } else { 0.35 + 0.85 * roll(14) }
             * if self.kind == Beard::Full { 0.75 + 0.6 * chin * (1. - lip) } else { 1. };
         let step = length / (POINTS - 1) as f32;
-        let lift = 0.40 + 0.25 * roll(15);
+        let lift = if self.grown() { 0.24 + 0.24 * roll(15) } else { 0.35 + 0.3 * roll(15) };
         let mut dir = (normal * lift + lie * (1. - lift)).normalize();
         // Beard hair is wiry: each bends its own way, coiled hair curls up.
         let bend = astray.cross(dir).normalize_or(Vec3::X) * (40. + 110. * roll(16) + 420. * self.coil);
         let mut p = root - normal * 0.0004;
-        // Cut clear of the mouth.
-        let floor = (self.mouth.1 - MOUTH.1 - 0.0725 - 0.006 * smooth(0.012, 0.026, q.x.abs()) - 0.0015 * roll(17)) * self.build.long;
+        // Cut clear of the mouth; beside it a beard goes on down.
+        let beside = if self.kind == Beard::Moustache { 0.006 } else { 0.024 };
+        let floor = (self.mouth.1 - MOUTH.1 - 0.0725 - beside * smooth(0.012, 0.026, q.x.abs()) - 0.0015 * roll(17)) * self.build.long;
         let mut points = [p; POINTS];
         for k in 1..POINTS {
             let next = p + dir * step;
