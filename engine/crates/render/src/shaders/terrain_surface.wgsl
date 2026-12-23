@@ -1350,6 +1350,25 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     let broad = field_fbm(wuv / 37.0 + 4.0, footprint / 37.0);
     let mottle = field_fbm(wuv / 4.3 + 11.0, footprint / 4.3);
 
+    let fw = max(0.35 * footprint, sqrt(length(s.dx) * length(s.dy)));
+    // On coarse slopes an isolated exposed vertex can paint a bright
+    // diamond across several triangles. Let the same pockets of
+    // soil break up the rock, its gravel apron and the grass and
+    // litter between them. Keep the planting site for the crowns.
+    let site = f;
+    let relief_line = max(g.reserved.z, 1000.0);
+    let high = smoothstep(relief_line - 630.0, relief_line - 225.0, p.y);
+    let pixel = distance(p, view.cam.xyz) / max(view.cam.w, 1.0);
+    let weather = smoothstep(0.21, 0.81, pixel) * smoothstep(0.48, 0.81, up) * (1.0 - f.snow);
+    if weather > 0.0 && (f.rock > 0.0 || f.scree > 0.0) {
+        let seam = fs_noised((p.xz + p.y * vec2<f32>(0.31, -0.17)) / 13.0, u32(s.metal + 0.5) + 115u);
+        let gaps = seam.x * (1.0 - smoothstep(2.5, 6.5, fw));
+        let exposure = clamp(mix(0.46, 0.76, high) + 1.85 * gaps + (broad - 0.5), 0.05, 1.6);
+        let bare = mix(1.0, exposure, weather);
+        f.rock = min(1.0, f.rock * bare);
+        f.scree = min(1.0, f.scree * bare);
+    }
+
     // Ground cover on gentle soil: grass, with moss and heather on moor.
     // The grass texture is dry; tint it to wet upland pasture, lusher in
     // hollows and near water, paler on dry patches.
@@ -1397,34 +1416,15 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     let proxy = grass_proxy(canopy, s, f, meadow_w, footprint);
     // Keep broad patches of darker and lighter pasture once the blade
     // colours average out. Both noise fields filter to a mean of 0.5.
-    let fw = max(0.35 * footprint, sqrt(length(s.dx) * length(s.dy)));
     let patches = 0.60 * (broad - 0.5) + 0.36 * (mottle - 0.5);
     c = proxy.albedo * (1.0 + proxy.cover * smoothstep(0.25, 1.5, fw) * patches);
     nn = proxy.normal;
 
-    // On coarse slopes an isolated exposed vertex can paint a bright
-    // diamond across several triangles. Let the same pockets of
-    // soil break up the rock and its gravel apron. Use projected
-    // distance for this blend so grazing pixels do not change it.
-    let relief_line = max(g.reserved.z, 1000.0);
-    let high = smoothstep(relief_line - 630.0, relief_line - 225.0, p.y);
-    let pixel = distance(p, view.cam.xyz) / max(view.cam.w, 1.0);
-    let weather = smoothstep(0.21, 0.81, pixel) * smoothstep(0.48, 0.81, up) * (1.0 - f.snow);
-    var stone = f.rock;
-    var gravel_share = f.scree;
-    if weather > 0.0 && (stone > 0.0 || gravel_share > 0.0) {
-        let seam = fs_noised((p.xz + p.y * vec2<f32>(0.31, -0.17)) / 13.0, u32(s.metal + 0.5) + 115u);
-        let gaps = seam.x * (1.0 - smoothstep(2.5, 6.5, fw));
-        let exposure = clamp(mix(0.46, 0.76, high) + 1.85 * gaps + (broad - 0.5), 0.05, 1.6);
-        let bare = mix(1.0, exposure, weather);
-        stone = min(1.0, stone * bare);
-        gravel_share *= bare;
-    }
     // Loose stone fills the gap where the grass roots end at 0.3
     // exposure. Use the same chips to break up the edge of the face.
     let pasture = max(smoothstep(0.76, 0.97, f.up) * (1.0 - f.snow), weather);
-    let rim = pasture * smoothstep(0.12, 0.32, stone) * (1.0 - smoothstep(0.36, 0.60, stone));
-    let m_scree = max(mix(0.78, 0.24, weather) * rim, smoothstep(0.2, 0.7, gravel_share + (mottle - 0.5) * 0.4));
+    let rim = pasture * smoothstep(0.12, 0.32, f.rock) * (1.0 - smoothstep(0.36, 0.60, f.rock));
+    let m_scree = max(mix(0.78, 0.24, weather) * rim, smoothstep(0.2, 0.7, f.scree + (mottle - 0.5) * 0.4));
     var chips = 0.0;
     // Mountain stone is grey limestone and gneiss: the textures are warm, so
     // most of their colour goes.
@@ -1437,7 +1437,7 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     }
 
     // Bedrock: triplanar, mossy where it faces up.
-    let m_rock = smoothstep(0.25, 0.75 - 0.23 * pasture + 0.22 * weather, stone + chips + (mottle - 0.5) * 0.35);
+    let m_rock = smoothstep(0.25, 0.75 - 0.23 * pasture + 0.22 * weather, f.rock + chips + (mottle - 0.5) * 0.35);
     if m_rock > 0.0 {
         var tw = abs(n);
         tw = tw * tw * tw * tw;
@@ -1476,7 +1476,7 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
             cleft += beds.w;
         }
         // Pasture outcrops collect soil and lichen near the buried edge.
-        let foot = pasture * (1.0 - smoothstep(0.42, 0.94, stone));
+        let foot = pasture * (1.0 - smoothstep(0.42, 0.94, f.rock));
         // Use the mineral pattern already present in the scanned stone.
         let mineral = clamp(0.5 + 2.8 * (0.16 - stone_luma), 0.0, 1.0);
         let patina = smoothstep(0.40, 0.75, mineral + 0.35 * (mottle - 0.5) + 0.20 * (foot + cleft));
@@ -1639,7 +1639,7 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     }
     // Apply the projected canopy last. Water behind a tree must not
     // replace its colour or reflect the sky through the silhouette.
-    let forest = far_forest(c, nn, n, s, f, sqrt(length(s.dx) * length(s.dy)), g.reserved.z, stands);
+    let forest = far_forest(c, nn, n, s, site, sqrt(length(s.dx) * length(s.dy)), g.reserved.z, stands);
     c = forest.albedo;
     nn = forest.normal;
     rough = mix(rough, 0.95, forest.cover);
