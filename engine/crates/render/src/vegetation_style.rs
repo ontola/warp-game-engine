@@ -49,7 +49,8 @@ impl Default for GroundStyle {
             gravel: [0.95, 0.97, 1.0, 0.5],
             rock: [1.0, 1.04, 1.1, 0.35],
             snow: [0.84, 0.87, 0.92, 0.0],
-            reserved: [0.0; 4],
+            // z: the default snow line, as terrain_surface.wgsl has it.
+            reserved: [0.0, 0.0, 1500.0, 0.0],
         }
     }
 }
