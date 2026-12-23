@@ -3587,8 +3587,10 @@ impl Renderer {
                 light: make("shade", "shade_compact_light", &read_layout, &shade_constants), write_layout, read_layout, ambient }
         });
         // A car part with the game's own surface has more to store than fits
-        // (shade.wgsl store_full_surface); no scene has one.
-        let car_surface = scene.materials.iter().any(|m| m.flags & crate::scene::SURFACE != 0 && crate::scene::car_tag(m.flags) != 0);
+        // (shade.wgsl store_full_surface); no scene has one. The table also
+        // holds settings of terrain and forest, whose bits are no real tag.
+        let car_surface = scene.materials.iter().any(|m| m.flags & crate::scene::SURFACE != 0
+            && (1..=scene.car_materials.len()).contains(&(crate::scene::car_tag(m.flags) as usize)));
         let plain = !voxel_surface && !shade_features.cars && !shade_features.terrain && !shade_features.grass && !shade_features.tracks && !shade_features.meadow;
         let split_full_shade = (vb && !compact_shade && !simple_lighting && !sky_tiles
             && (plain || split_classes() && !car_surface && (!voxel_surface || voxel_pass_on))
@@ -9435,7 +9437,11 @@ mod split_unlit_tests {
         for (material, x) in [(ground, -1.4), (paint, 1.4)] {
             let cube = scene.add_mesh(&crate::primitives::cube(material).mesh());
             scene.add_instance(cube, Affine3A::from_translation(Vec3::new(x, 0.5, 0.0)));
+            // As streamed terrain patches: this bit is MOLTEN_DEBRIS on
+            // anything else, in scenes with rock or lava.
+            if material == ground { scene.instances.last_mut().unwrap().flags |= crate::procedural_terrain::PROCEDURAL; }
         }
+        scene.add_material(Material { tint: [0.5; 3], layer: -1, roughness: 0.9, flags: crate::scene::ROCK, scale: 1.0, metal: 0.0 });
         // A needle card and a broad leaf (THIN_FOLIAGE's metal word).
         for (breadth, x) in [(0.0, -0.4), (1.0, 0.6)] {
             let leaf = scene.add_material(Material { tint: [0.1, 0.3, 0.05], layer: -1, roughness: 0.5, flags: crate::scene::THIN_FOLIAGE | 8, scale: 1.0, metal: breadth });

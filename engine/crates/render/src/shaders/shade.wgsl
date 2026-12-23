@@ -4848,7 +4848,9 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
     // LAVA: molten emission plus sunlight reflected by the cooler surface.
     // MOLTEN_DEBRIS shares bit 7 with part_wind's history epoch, which wind
     // driven tree parts (PART_WIND, 32) toggle: only without that flag.
-    if FEATURE_PROCEDURAL && (inst.flags & (128u | 32u)) == 128u {
+    // PROCEDURAL terrain patches share it too, and the split's light kernel
+    // lights terrain.
+    if FEATURE_PROCEDURAL && !terrain_pixel && (inst.flags & (128u | 32u)) == 128u {
         rad = proc_lava(p * 1200.0, light.anim.x * 6.0, max(length(fp.dx),length(fp.dy)) * 1200.0)
             * vec3<f32>(1.0,0.20,0.02) * 5000.0 * emit;
     }
