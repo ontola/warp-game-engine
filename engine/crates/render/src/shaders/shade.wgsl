@@ -3476,12 +3476,10 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
     let b0 = 1.0 - b1 - b2;
     let p = p0 * b0 + p1 * b1 + p2 * b2;
     var n = vec3<f32>(0.0);
-    var uv = vec2<f32>(0.0);
     let w = array<f32, 3>(b0, b1, b2);
     for (var k = 0u; k < 3u; k++) {
         let v = vi[k];
         n += vec3<f32>(vertex_f32(v + 3u), vertex_f32(v + 4u), vertex_f32(v + 5u)) * w[k];
-        uv += vec2<f32>(vertex_f32(v + 6u), vertex_f32(v + 7u)) * w[k];
     }
     n = normalize(triangle_wind_normal(gust, xform_dir(inst, n, cl.pad)));
     let geo_n = normalize(cross(e1, e2));
@@ -3507,19 +3505,14 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
     if gi.vol_dims.w != 0u && (gi.vol_dims.w & 4u) == 0u && sun_coverage_fade(light.shadow_view_proj, p, 0.45) > 0.0 {
         sun_transmittance = transmittance(p + n * sign(dot(n, l) + 1e-4) * 0.2, l, 50.0);
     }
-    if (m.flags & 32768u) == 0u {
+    // The projected forest is evaluated at full resolution. Keep its sun
+    // sample but skip walking the crown strips a second time here.
+    if (m.flags & 32768u) == 0u || far_forest_full_res(p, m.scale) {
         var out = invalid;
         out.z = rep;
         out.w = pack2x16float(vec2<f32>(1.0, sun_transmittance));
         textureStore(terrain_coarse_out, cx, out);
         return;
-    }
-    // As `shade`: the material's own layer relief first (TERRAIN|SURFACE
-    // takes its generic textured branch).
-    if m.layer >= 0 {
-        var frame = uv_frame(e1, e2, vi);
-        if dot(geo_n, n) < 0.0 { frame[0] = -frame[0]; frame[1] = -frame[1]; }
-        n = perturb(n, nrm(m.layer, uv, uv_at(fp.dx, e1, e2, vi), uv_at(fp.dy, e1, e2, vi)), frame[0], frame[1]);
     }
     var local = vec3<f32>(0.0);
     for (var k = 0u; k < 3u; k++) { local += pos_of(vi[k]) * w[k]; }
@@ -4161,7 +4154,9 @@ fn full_material(g: FullPixel) -> FullSurface {
         // uninitialized higher-resolution levels or the unrelated normal map.
         let footprint = max(length(duv_x), length(duv_y)) * f32(textureDimensions(albedo).x);
         base = textureSampleLevel(albedo, samp, uv, mat_layer, max(2.0, log2(max(footprint, 1.0)))).rgb * m.tint;
-    } else if mat_layer >= 0 && (mat_flags & 2048u) == 0u {
+    } else if mat_layer >= 0 && (mat_flags & 2048u) == 0u && (mat_flags & (2u | 32768u)) != (2u | 32768u) {
+        // TERRAIN|SURFACE stores packed attributes in UV. Sampling them
+        // as a texture would perturb the normal before field_surface.
         // PIXEL_ART samples the top mip: hard source pixels, no blur.
         let sharp = select(1.0, 0.0, (mat_flags & 8192u) != 0u);
         let texel = tex_w(mat_layer, uv, duv_x * sharp, duv_y * sharp);
@@ -4257,7 +4252,7 @@ fn full_material(g: FullPixel) -> FullSurface {
         var so: SurfaceOut;
         if SHADE_CLASS != 2u && (mat_flags & 2u) != 0u {
             var coarse: CoarseSurface;
-            if TERRAIN_COARSE && max(length(fp.dx), length(fp.dy)) > COARSE_FOOTPRINT_M && !far_forest_full_res(si) { coarse = coarse_surface(px, depth); }
+            if TERRAIN_COARSE && max(length(fp.dx), length(fp.dy)) > COARSE_FOOTPRINT_M && !far_forest_full_res(p, m.scale) { coarse = coarse_surface(px, depth); }
             if coarse.ok { so = coarse.so; field_sun = coarse.sun; field_grass = coarse.grass; } else { so = field_surface(si, mat_layer); }
             if field_grass > 0.0 {
                 // A tuft has many blade orientations. Suppress the continuous

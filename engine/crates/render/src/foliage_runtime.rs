@@ -78,11 +78,27 @@ pub struct Spec {
     pub source_budget:crate::foliage_pages::source::Budget,
     pub nodes:Vec<Node>,
     /// Per node: source clusters the cull visits per error bin (source_work_table).
+    /// Voxel roots have no source work. Words 9 and 10 hold their optional fade.
     pub source_tables:Vec<crate::foliage_pages::source::PackedSourceTable>,
     pub roots:Vec<Instance>,branches:Vec<Branch>,representations:Vec<[u32;4]>,
     proxies:Vec<GpuTree>,templates:Vec<RootTemplate>,population:crate::foliage_population::Population,pub first_owner:u32,pub slots:u32,pub error:f32,pub raster_budget:u32,pub source_cluster_budget:u32,
 }
 impl Spec {
+    /// Fade one plant variant and its shadow over horizontal distances in metres.
+    /// Set before upload, then call [`Runtime::set_variant_fade_centre`] each frame.
+    pub fn set_variant_fade(&mut self, variant: usize, start: f32, end: f32) -> Result<(), String> {
+        let node = self.templates.get(variant).ok_or("unknown forest variant")?.node as usize;
+        if !(start >= 0. && end > start && end.is_finite()) {
+            return Err("invalid plant fade distances".into());
+        }
+        if self.nodes[node].links[3] & 4 != 0 {
+            return Err("plant fade requires a voxel root".into());
+        }
+        // The selector uses word 8 for source hysteresis, even on voxel nodes.
+        self.source_tables[node][9..11].copy_from_slice(&[start.to_bits(), end.to_bits()]);
+        Ok(())
+    }
+
     pub(crate) fn source_page_instances(&self)->Vec<Option<GpuInstance>> {
         self.representations.iter().map(|r|(r[1]==0).then(||self.branches[r[0]as usize].source)).collect()
     }
@@ -497,6 +513,9 @@ pub struct PopulationStats {pub active:usize,pub capacity:usize,pub changed:usiz
 pub struct PopulationSeed {base:std::sync::Arc<crate::foliage_population::Population>,templates:std::sync::Arc<Vec<RootTemplate>>,owners:std::sync::Arc<Vec<u32>>}
 pub struct PreparedPopulation {base:std::sync::Arc<crate::foliage_population::Population>,update:crate::foliage_population::Update,changes:Vec<RootChange>,prepare_cpu_ms:f64}
 impl PopulationSeed {
+    /// Number of world roots that can be streamed without rebuilding.
+    pub fn capacity(&self) -> usize { self.base.slots.len() }
+
     pub fn prepare(self,roots:&[crate::foliage_population::WorldRoot])->Result<PreparedPopulation,String> {
         let started=web_time::Instant::now();
         if roots.iter().any(|r|r.placement.variant>=self.templates.len()){return Err("unknown forest species".into());}
@@ -658,6 +677,16 @@ impl Runtime {
             Some(b) if b.start >= 0. && b.end > b.start && b.end.is_finite()
                 && b.centre.iter().all(|v| v.is_finite()) => [b.centre[0], b.centre[1], b.start, b.end],
             _ => [0.; 4],
+        };
+    }
+    /// Use the camera's XZ and the bands configured by [`Spec::set_variant_fade`].
+    /// Other variants stay fully visible. This replaces any global handover.
+    pub fn set_variant_fade_centre(&self, centre: [f32; 2]) {
+        // A negative start selects per-variant distances in foliage_refine.
+        *self.handover.lock().unwrap() = if centre.iter().all(|v| v.is_finite()) {
+            [centre[0], centre[1], -1., -1.]
+        } else {
+            [0.; 4]
         };
     }
     pub fn population_seed(&self)->PopulationSeed {
@@ -1162,7 +1191,13 @@ impl Runtime {
         let mut scene=Scene::default();
         plant_species_population(&mut scene,&[Species {plant:&plant,category:Trees,deformation:Deformation::Rigid},Species {plant:&plant,category:Grass,deformation:Deformation::Rigid}],&world,4,8,Default::default()).unwrap();
         assert_eq!(scene.meshes.len(),reference.meshes.len(),"categories must not duplicate mesh assets");
-        let spec=scene.gpu_forest.as_ref().unwrap();assert_eq!(spec.roots.len(),4);assert_eq!(spec.slots,8);
+        let spec=scene.gpu_forest.as_mut().unwrap();assert_eq!(spec.roots.len(),4);assert_eq!(spec.slots,8);
+        let mut expected = spec.source_tables.clone();
+        assert!(spec.set_variant_fade(2, 10., 20.).is_err());
+        assert!(spec.set_variant_fade(1, 20., 10.).is_err());
+        spec.set_variant_fade(1, 10., 20.).unwrap();
+        expected[spec.templates[1].node as usize][9..11].copy_from_slice(&[10f32.to_bits(), 20f32.to_bits()]);
+        assert_eq!(spec.source_tables, expected, "only the requested species root may change");
         for (species,category) in [Trees,Grass].into_iter().enumerate() {
             let t=spec.templates[species];assert_eq!(t.source.category(),category);
             for branch in spec.branches.iter().skip(t.branch as usize).take(3) {
@@ -1240,7 +1275,9 @@ impl Runtime {
         let mut cooked=crate::vegetation_asset::CookedPlant::cook_aggregate(&source,config).unwrap();cooked.cook_proxy(&source,config,3).unwrap();
         let mut scene=Scene::default();plant(&mut scene,&[cooked],&[RootPlacement {up:Vec3::Y,pos:Vec3::ZERO,yaw:0.,scale:1.,variant:0}],8,
             crate::aggregate_lod::Policy {allow_sampled_optics:true,max_color_error:1.,max_coverage_error:1.,max_error_pixels:10000.,..Default::default()}).unwrap();
-        let spec=scene.gpu_forest.as_ref().unwrap();let gpu=Gpu::new().unwrap();
+        let spec=scene.gpu_forest.as_mut().unwrap();
+        spec.set_variant_fade(0, 100., 200.).unwrap();
+        let gpu=Gpu::new().unwrap();
         let upload=|bytes:&[u8]|gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {label:None,contents:bytes,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::COPY_SRC});
         let read=|buffer:&wgpu::Buffer| {
             let out=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:None,size:buffer.size(),usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
@@ -1287,10 +1324,17 @@ impl Runtime {
         ];
         runtime.selector.refiner.set_error_cut(true);
         let mut seed = None;
-        for centre in [Some(0.), Some(15.), Some(18.), Some(20.), Some(16.), None] {
-            runtime.set_handover(centre.map(|x| crate::procedural_terrain::ForestBand {
-                centre: [x, 0.], start: 10., end: 20., density: 1.,
-            }));
+        // The global band takes precedence even for a configured root. Drive
+        // the same coverage on the Z axis with the variant's 10x longer band.
+        for (variant, centre) in [false, true].into_iter().flat_map(|variant|
+            [Some(0.), Some(15.), Some(18.), Some(20.), Some(16.), None].map(|x| (variant, x))) {
+            if let (true, Some(z)) = (variant, centre) {
+                runtime.set_variant_fade_centre([0., 10. * z]);
+            } else {
+                runtime.set_handover(centre.map(|x| crate::procedural_terrain::ForestBand {
+                    centre: [x, 0.], start: 10., end: 20., density: 1.,
+                }));
+            }
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             runtime.encode_timed(&gpu, &mut enc, &consumers, spec.first_owner, None).unwrap();
             gpu.queue.submit([enc.finish()]);

@@ -53,6 +53,32 @@ and age. Both detail levels draw their wood and foliage from the same plant.
   Luau phone preset and forward renderer keep the rest pose. Space
   Racer keeps its giant trees and attached platforms fixed.
 
+### Moving through a procedural forest
+
+Terrain Fly starts streaming at the requested viewpoint, including
+`--at`. In an ordinary flight the interpolated camera drives the GPU
+coverage for each tree and the complementary terrain projection.
+The same per-root fade applies to branch detail and shadow casters.
+The worker loads extra roots beyond the visible radius so a change of
+streaming centre can keep the visible set. Those extra roots bypass
+refinement until the camera approaches. If a flight from bare high
+ground reaches a valley with more roots than the available slots,
+Terrain Fly rebuilds the scene in the background with a larger pool.
+
+With the default 2,500 m tree radius the last 190 m allow for 150 m of
+movement and 40 m while the worker runs. Trees fade over the outer 15%
+of the remaining range. Shrubs fade from 225 to 300 m. With `--grass`
+the worker moves more often and the guard shrinks to 55 m. Small test
+discs retain at least 85% of their radius and load the guard beyond it.
+Pinned layouts and the single-species inspection modes keep their own
+placement cuts. The arboretum has its own measured projections.
+
+The analytic forest tapers upright crowns toward their tips on oblique
+views. Width and height follow the placement hashes independently of
+colour. For `--grown` the distant canopy averages tree proxies with
+the species shares, excluding understory plants. Joined banana leaf
+strips use different widths along the blade at the same triangle count.
+
 ### Flying through the arboretum
 
 Build the inspection set from the repository root, then fly with the

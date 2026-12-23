@@ -183,11 +183,20 @@ fn add_used(cost:vec4<u32>) {
   let old=atomicAdd(&counters[STATE_BASE+k],cost[k]);if old>NONE-cost[k] {atomicOr(&counters[STATE_BASE+15],1u);}
  }
 }
+// A negative start opts into per-variant bands. Only voxel roots have
+// free source-table words 9 and 10. Unconfigured bands are both zero.
+fn fade_band(root:Tree)->vec4<f32> {
+ let band=view.handover;
+ if band.z>=0.0 {return band;}
+ if (node_links(root.info.x).w&4u)!=0u {return vec4<f32>(0.0);}
+ let distances=bitcast<vec2<f32>>(node_links(root.info.x+catalog_nodes()).yz);
+ return vec4<f32>(band.xy,distances);
+}
 // A single terrain share per root applies to the camera and sun, down to
 // individual branch groups. Store it in the spare low byte below role bits.
 // Invisible guard roots stay in the population but cost no refinement work.
 fn terrain_share(root:Tree)->u32 {
- let band=view.handover;
+ let band=fade_band(root);
  if band.w<=band.z {return 0u;}
  let d=distance(vec2<f32>(root.x.w,root.z.w),band.xy);
  return u32(round(255.0*smoothstep(band.z,band.w,d)));
@@ -1059,7 +1068,7 @@ fn fast_family_finish(f:Family,shared_at:u32,shared_count:u32)->vec4<u32> {
  if source_leaves && fading(task.x) {return task;}
  if (task.z&256u)!=0u && source_leaves && task.y!=NONE && (n.links.w&1u)==0u {
   var step=source_step(t,n);
-  let band=view.handover;
+  let band=fade_band(t);
   if band.w>band.z && band.z>0.0 {
    let d=distance(vec2<f32>(t.x.w,t.z.w),band.xy);
    step*=1.0-smoothstep(0.85*band.z,band.z,d);

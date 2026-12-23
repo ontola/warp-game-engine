@@ -163,7 +163,9 @@ fn style_block(scene: &mut Scene, material: u32) -> usize {
     let first = scene.materials.len();
     assert!(first < 1 << 24, "terrain style material index out of range");
     let forest: [Material; 2] = bytemuck::cast(forest_field::ForestStyle::default());
-    let ground: [Material; 4] = bytemuck::cast(vegetation_style::GroundStyle::default());
+    let mut ground = vegetation_style::GroundStyle::default();
+    ground.reserved[2] = scene.procedural_terrain.as_ref().map(|spec| spec.style).unwrap_or_default().snow_line;
+    let ground: [Material; 4] = bytemuck::cast(ground);
     scene.materials.extend(forest);
     scene.materials.push(Material { tint: [0.0; 3], layer: -1, roughness: 1.0, flags: 0, scale: 1.0, metal: 0.0 });
     scene.materials.extend(ground);
@@ -179,12 +181,14 @@ pub fn vegetation_style(scene: &mut Scene, material: u32, style: &vegetation_sty
     let first = style_block(scene, material);
     let forest: [Material; 2] = bytemuck::cast(style.forest);
     let ground: [Material; 4] = bytemuck::cast(style.ground);
-    // The region palette pointer (region_ground) lives in the ground's
-    // reserved word; a new palette keeps it.
+    // Keep the region pointer and the terrain's snow line when changing
+    // the palette, including seasonal snow cover.
     let regions = scene.materials[first + 6].roughness;
+    let snow_line = scene.materials[first + 6].scale;
     scene.materials[first..first + 2].copy_from_slice(&forest);
     scene.materials[first + 3..first + 7].copy_from_slice(&ground);
     scene.materials[first + 6].roughness = regions;
+    scene.materials[first + 6].scale = snow_line;
 }
 
 /// Ground colours per region (crate::regions): region kind k is drawn in
@@ -196,7 +200,12 @@ pub fn vegetation_style(scene: &mut Scene, material: u32, style: &vegetation_sty
 /// GroundStyle's reserved.x points at it (first + 1, 0 for none).
 pub fn region_ground(scene: &mut Scene, material: u32, regions: &crate::regions::Regions, grounds: &[vegetation_style::GroundStyle]) {
     let first = style_block(scene, material);
-    let words = regions.surface_words(bytemuck::cast_slice(grounds), 32);
+    // Blend the forest's altitude limit with the same weights as the land.
+    let mut grounds = grounds.to_vec();
+    for (ground, style) in grounds.iter_mut().zip(&regions.styles) {
+        ground.reserved[2] = style.snow_line;
+    }
+    let words = regions.surface_words(bytemuck::cast_slice(&grounds), 32);
     let at = scene.materials.len();
     assert!(at + words.len() / 8 < 1 << 24, "region ground material index out of range");
     for chunk in words.chunks(8) {
@@ -270,14 +279,26 @@ pub fn far_forest(scene: &mut Scene, material: u32, start_m: f32, density: f32, 
         layer: -1, roughness: 0.0, flags: 0, scale: start_m.max(0.0), metal: 0.0 };
 }
 
-/// The far forest's `terrain_field::Style::forest_slopes` and
-/// `forest_cover` (after far_forest or far_forest_handover), so the painted
+/// The far forest's `terrain_field::Style::forest_slopes`, `forest_cover`
+/// and `snow_line` (after far_forest or far_forest_handover), so the painted
 /// forest and the ground's colour keep to the same sites as the placed
 /// trees. (The params' layer, two snorm16; its unset -1 reads as 0, 0.)
 pub fn far_forest_site(scene: &mut Scene, material: u32, style: &terrain_field::Style) {
     let first = style_block(scene, material);
     let word = |x: f32| u32::from((x.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16);
     scene.materials[first + 2].layer = (word(style.forest_slopes) | word(style.forest_cover) << 16) as i32;
+    scene.materials[first + 6].scale = style.snow_line;
+}
+
+/// Pair a statistical forest with voxel roots using camera-relative variant
+/// fades. The loaded population needs a guard beyond the visible band.
+/// Call after far_forest_handover, without an atlas or planted-cell map.
+pub fn pair_camera_forest(scene: &mut Scene, material: u32, grown: bool) {
+    let first = style_block(scene, material);
+    let params = &mut scene.materials[first + 2];
+    // Paired, without a fixed centre. The unused X selects the scale rule.
+    params.flags = 2;
+    params.tint[2] = if grown { 1. } else { 0. };
 }
 
 /// far_forest for trees placed around `centre` (x, z) and handed over in the
@@ -426,8 +447,10 @@ pub fn reserve(scene: &mut Scene, capacity: u32, material: u32, seed: u32, style
     // (terrain is never metal) for detail finer than the mesh.
     scene.materials[material as usize].metal = seed as f32;
     // Ditches are drawn into the pixels too (terrain_surface.wgsl field_ditch).
-    if style.ditches > 0.0 {
+    // A style block created before reserve also needs the terrain's snow line.
+    if style.ditches > 0.0 || scene.materials[material as usize].scale < 0.0 {
         let first = style_block(scene, material);
+        scene.materials[first + 6].scale = style.snow_line;
         scene.materials[first + 7].tint[0] = style.ditches;
     }
     let first_vertex = scene.vertices.len() as u32;
@@ -1352,6 +1375,34 @@ impl TerrainRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forest_snow_line_follows_terrain_across_regions_and_palette_changes() {
+        let mut scene = Scene::default();
+        let ground = scene.add_material(Material { layer: -1, ..Material::zeroed() });
+        let high = terrain_field::Style::swiss();
+        let low = terrain_field::Style { snow_line: 600., ..high };
+        let first = style_block(&mut scene, ground);
+        reserve(&mut scene, 1, ground, 3, high);
+        assert_eq!(scene.materials[first + 6].scale, high.snow_line);
+        far_forest_site(&mut scene, ground, &low);
+        let regions = crate::regions::Regions::split([low, high], glam::Vec2::ZERO, 512., glam::Vec2::X, 320., 0., 3);
+        region_ground(&mut scene, ground, &regions, &[Default::default(); 2]);
+        let mut palette = vegetation_style::VegetationStyle::default();
+        palette.ground.snow[3] = 1.;
+        vegetation_style(&mut scene, ground, &palette);
+        let params = scene.materials[first + 6];
+        assert_eq!(params.scale, low.snow_line);
+        // The encoded pointer is one-based. Skipping the grid header
+        // puts us at the first palette, four materials per region.
+        let palettes = params.roughness as usize;
+        for x in [-256., -38., 0., 67., 256.] {
+            let snow_line: f32 = regions.mix(x, 0.).into_iter().map(|(kind, weight)| {
+                scene.materials[palettes + 4 * kind as usize + 3].scale * weight
+            }).sum();
+            assert!((snow_line - regions.style_at(x, 0.).snow_line).abs() < 0.001);
+        }
+    }
 
     #[test]
     fn projected_sites_track_negative_cells_and_clear_on_stream_swap() {

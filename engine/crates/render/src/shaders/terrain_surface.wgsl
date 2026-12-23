@@ -239,32 +239,33 @@ fn field_detail_relief(pos: vec3<f32>, seed: u32, fw: f32, f: FieldAttr, road: f
 // from `centre` (where the trees were placed) when `centred`, else the camera.
 // slopes, cover: terrain_field Style::forest_slopes and forest_cover
 // (forest_field ff_site).
-struct FarForest { style: ForestStyle, start: f32, density: f32, end: f32, centre: vec2<f32>, centred: bool, paired: bool, sites: u32, slopes: f32, cover: f32 };
+struct FarForest { style: ForestStyle, start: f32, density: f32, end: f32, centre: vec2<f32>, grown: bool, paired: bool, sites: u32, slopes: f32, cover: f32 };
 fn far_forest_params(at: u32) -> FarForest {
     let a = material(at); let b = material(at + 1u); let c = material(at + 2u);
     let fs = ForestStyle(vec4<f32>(a.tint, bitcast<f32>(a.layer)), vec4<f32>(a.roughness, bitcast<f32>(a.flags), a.scale, a.metal),
         vec4<f32>(b.tint, bitcast<f32>(b.layer)), vec4<f32>(b.roughness, bitcast<f32>(b.flags), b.scale, b.metal));
     let site = select(unpack2x16snorm(bitcast<u32>(c.layer)), vec2<f32>(0.0), c.layer == -1);
-    return FarForest(fs, c.tint.x, c.tint.y, c.scale, vec2<f32>(c.tint.z, c.roughness), (c.flags & 1u) != 0u, (c.flags & 2u) != 0u, c.flags >> 2u, site.x, site.y);
+    let centre = select(view.cam.xz, vec2<f32>(c.tint.z, c.roughness), (c.flags & 1u) != 0u);
+    let grown = (c.flags & 3u) == 2u && c.tint.z > 0.0;
+    return FarForest(fs, c.tint.x, c.tint.y, c.scale, centre, grown, (c.flags & 2u) != 0u, c.flags >> 2u, site.x, site.y);
 }
 // Whether this ground lies past the drawn trees where the painted ones
 // stand: those are shaded per pixel, not by the 2x2 coarse material
 // (shade.wgsl), which smeared each tree over 3-6 pixels.
-fn far_forest_full_res(s: SurfaceIn) -> bool {
-    if s.scale >= 0.0 { return false; }
-    let params = far_forest_params(u32(-s.scale - 0.5));
+fn far_forest_full_res(p: vec3<f32>, scale: f32) -> bool {
+    if scale >= 0.0 { return false; }
+    let params = far_forest_params(u32(-scale - 0.5));
     if params.density <= 0.0 { return false; }
-    let origin = select(view.cam.xz, params.centre, params.centred);
-    return distance(s.p.xz, origin) > params.start;
+    return distance(p.xz, params.centre) > params.start;
 }
 // Stand field and ground response. Sparse stands and ground where no
 // tree can take root should not acquire a hard band of dark forest litter.
-fn forest_ground(s: SurfaceIn, f: FieldAttr, footprint: f32) -> vec2<f32> {
+fn forest_ground(s: SurfaceIn, f: FieldAttr, footprint: f32, snow_line: f32) -> vec2<f32> {
     if s.scale >= 0.0 { return vec2<f32>(-2.0, 0.0); }
     let params = far_forest_params(u32(-s.scale - 0.5));
     if params.density <= 0.0 { return vec2<f32>(-2.0, 0.0); }
     let stand = ff_stand(s.p.x, s.p.z, u32(s.metal + 0.5), ff_site(f.up, f.wet, params.slopes, params.cover), footprint);
-    return vec2<f32>(stand, min(params.density * 1.25, 1.0) * ff_grows_soft(f, footprint));
+    return vec2<f32>(stand, min(params.density * 1.25, 1.0) * ff_grows_soft(f, footprint, s.p.y, snow_line));
 }
 // How far the ground's lushness follows the stands (1: only them).
 const FOREST_GROUND_LUSH: f32 = 0.7;
@@ -273,22 +274,31 @@ override FOREST_FLOOR_DARK: f32 = 0.85;
 
 // forest_field ff_grows from the vertex attributes, with a pixel of slack so
 // stand edges stay crisp without aliasing: no trees on rock, scree, water,
-// snow or steep ground.
-fn ff_grows_soft(f: FieldAttr, footprint: f32) -> f32 {
+// snow or steep ground. Taper over half to one planting cell below the
+// same altitude limit as ff_grows, even when no snow is visible.
+fn ff_grows_soft(f: FieldAttr, footprint: f32, altitude: f32, snow_line: f32) -> f32 {
     let e = clamp(footprint * 0.02, 0.005, 0.05);
+    let below = smoothstep(0.0, clamp(footprint, 0.5 * FF_CELL, FF_CELL), snow_line - 250.0 - altitude);
     return (1.0 - smoothstep(0.3 - e, 0.3 + e, f.rock)) * (1.0 - smoothstep(0.3 - e, 0.3 + e, f.scree))
         * (1.0 - smoothstep(0.01 - e * 0.2, 0.01 + e * 0.2, f.water)) * (1.0 - smoothstep(0.05 - e * 0.5, 0.05 + e * 0.5, f.snow))
-        * smoothstep(0.82 - e, 0.82 + e, f.up);
+        * smoothstep(0.82 - e, 0.82 + e, f.up) * below;
 }
+// A field edge only occupies a fraction of a stand. Its trees are
+// projected individually below. Never stamp the narrow hedge mask on
+// every pixel of the projected shadow or the gaps between crowns.
+fn stand_density(p: vec2<f32>, seed: u32, site: f32, footprint: f32) -> f32 {
+    let stand = ff_stand(p.x, p.y, seed, site, footprint);
+    return clamp((stand + 0.05) * 5.0, 0.05, 1.0);
+}
+
 // Analytical shadow where the mesh still draws beyond sharp sun maps.
 // Beyond the handover band the painted canopy shades its own gaps.
 fn far_tree_cast(s: SurfaceIn) -> f32 {
     if s.scale >= 0.0 { return -1.0; }
     let params = far_forest_params(u32(-s.scale - 0.5));
     if params.density <= 0.0 { return -1.0; }
-    let origin = select(view.cam.xz, params.centre, params.centred);
     // Past the drawn trees the painted ones shade their own ground.
-    let drawn = 1.0 - smoothstep(params.start, params.end, distance(s.p.xz, origin));
+    let drawn = 1.0 - smoothstep(params.start, params.end, distance(s.p.xz, params.centre));
     // Beyond the paired stand only the terrain supplies tree shadows.
     if drawn <= 0.0 { return select(-1.0, 0.0, params.paired); }
     let sun = light.sun_dir.xyz;
@@ -299,10 +309,10 @@ fn far_tree_cast(s: SurfaceIn) -> f32 {
     let footprint = sqrt(length(s.dx) * length(s.dy));
     // Only where trees can stand: the drawn trees follow forest_field's
     // site rules, so bare rock and steep slopes get no statistical shadows.
-    let grows = ff_grows_soft(f, footprint);
+    let grows = ff_grows_soft(f, footprint, s.p.y, field_ground(s).reserved.z);
     if grows <= 0.0 { return 0.0; }
-    let crowd = ff_share(s.p.x, s.p.z, seed, site, footprint) * params.density;
-    let sun_strip = far_strip(s, sun, crowd, seed, params, FAR_CROWN_SIZE * FAR_SHADOW_SIZE, FAR_SHADOW_OPACITY, -1.0, 0.0);
+    let crowd = stand_density(s.p.xz, seed, site, footprint) * params.density;
+    let sun_strip = far_strip(s, sun, crowd, site, seed, params, FAR_CROWN_SIZE * FAR_SHADOW_SIZE, FAR_SHADOW_OPACITY, -1.0, 0.0);
     return sun_strip.cover * grows * drawn;
 }
 struct ForestSurface { albedo: vec3<f32>, normal: vec3<f32>, cover: f32 }
@@ -324,19 +334,18 @@ fn planted_cell(at: u32, cell: vec2<i32>) -> bool {
     return (word & (1u << (bit % 24u))) != 0u;
 }
 
-fn far_forest(ground: vec3<f32>, nn: vec3<f32>, n: vec3<f32>, s: SurfaceIn, f: FieldAttr, footprint: f32) -> ForestSurface {
+fn far_forest(ground: vec3<f32>, nn: vec3<f32>, n: vec3<f32>, s: SurfaceIn, f: FieldAttr, footprint: f32, snow_line: f32) -> ForestSurface {
     if s.scale >= 0.0 { return ForestSurface(ground, nn, 0.0); }
     let params = far_forest_params(u32(-s.scale - 0.5));
     if params.density <= 0.0 { return ForestSurface(ground, nn, 0.0); }
     // Horizontal: the trees stand in a disc around where they were placed
     // (or the camera) at any height. In the band the layer takes exactly the
     // share of trees no longer drawn (forest_field::handover).
-    let origin = select(view.cam.xz, params.centre, params.centred);
-    let fade = smoothstep(params.start, params.end, distance(s.p.xz, origin));
+    let fade = smoothstep(params.start, params.end, distance(s.p.xz, params.centre));
     if fade <= 0.0 { return ForestSurface(ground, nn, 0.0); }
     // forest_field ff_grows from the vertex attributes, with a pixel of
     // slack so stand edges stay crisp without aliasing.
-    let grows = ff_grows_soft(f, footprint);
+    let grows = ff_grows_soft(f, footprint, s.p.y, snow_line);
     let exact = site_weight(params, s.p.xz);
     if grows <= 0.0 && exact <= 0.0 { return ForestSurface(ground, nn, 0.0); }
     let seed = u32(s.metal + 0.5);
@@ -346,7 +355,7 @@ fn far_forest(ground: vec3<f32>, nn: vec3<f32>, n: vec3<f32>, s: SurfaceIn, f: F
     let eye = normalize(view.cam.xyz - s.p);
     // Ground between crowns: the forest floor's shade where the stand is
     // dense, as forest_canopy's gaps. (One stand lookup for the crowns too.)
-    let crowd = ff_share(s.p.x, s.p.z, seed, site, footprint) * params.density;
+    let crowd = stand_density(s.p.xz, seed, site, footprint) * params.density;
     // Match voxel_splat_raster::kept at each projected root. The
     // terrain hit can be many metres behind a crown on a grazing ray.
     var rank = -1.0;
@@ -355,7 +364,7 @@ fn far_forest(ground: vec3<f32>, nn: vec3<f32>, n: vec3<f32>, s: SurfaceIn, f: F
         let px = floor((clip.xy / clip.w * vec2<f32>(0.5, -0.5) + 0.5) * view.size.xy);
         rank = fract(52.9829189 * fract(dot(px, vec2<f32>(0.06711056, 0.00583715))));
     }
-    let crowns = far_strip(s, eye, crowd, seed, params, FAR_CROWN_SIZE, FAR_CROWN_OPACITY, rank, exact);
+    let crowns = far_strip(s, eye, crowd, site, seed, params, FAR_CROWN_SIZE, FAR_CROWN_OPACITY, rank, exact);
     let cover = crowns.cover * mix(grows, 1.0, exact) * select(fade, 1.0, params.paired);
     let needles = mix(params.style.needles.rgb, params.style.far.rgb, ff_patch(s.p.x, s.p.z, seed, params.style.crown.w));
     var colour = needles * (0.9 + 0.1 * max(sun.y, 0.0)) * crowns.tint;
@@ -371,7 +380,7 @@ fn far_forest(ground: vec3<f32>, nn: vec3<f32>, n: vec3<f32>, s: SurfaceIn, f: F
     let gap = floor * (1.0 - FAR_GAP_SHADE * closure);
     // The projected sun silhouettes shade the gaps. A crown front also
     // receives less sky and sun in a dense stand than in a clearing.
-    let sun_strip = far_strip(s, sun, crowd, seed, params, FAR_CROWN_SIZE * FAR_SHADOW_SIZE, FAR_SHADOW_OPACITY, -1.0, 0.0);
+    let sun_strip = far_strip(s, sun, crowd, site, seed, params, FAR_CROWN_SIZE * FAR_SHADOW_SIZE, FAR_SHADOW_OPACITY, -1.0, 0.0);
     // Eye overlap hides ground, but does not extinguish incident light.
     // Approximate the sky by the overhead cover and use the sun projection
     // for direct light. The visible crown is halfway through the stand's
@@ -475,7 +484,7 @@ fn far_mask(layer: i32, tile: vec3<f32>, uv: vec2<f32>, footprint: vec2<f32>) ->
 // the relevant grazing angle is relative to that plane, even when the
 // camera is below the tree. The smooth terrain normal keeps the crown
 // continuous across the edges of coarse triangles.
-fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, seed: u32, params: FarForest, size: f32, opacity: f32, rank: f32, exact: f32) -> FarCover {
+fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, site: f32, seed: u32, params: FarForest, size: f32, opacity: f32, rank: f32, exact: f32) -> FarCover {
     let fs = params.style;
     let horizontal = length(ray.xz);
     let dir = select(vec2<f32>(1.0, 0.0), ray.xz / max(horizontal, 1e-5), horizontal > 1e-5);
@@ -488,11 +497,19 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, seed: u32, params: FarFor
     if r <= 0.0 || (crowd <= 0.0 && exact <= 0.0) { return FarCover(0.0, vec3<f32>(1.0), 0.0, 1.0); }
     let centre = 0.65 * height;
     let span = length(vec2<f32>(r, 0.35 * height));
+    // A round top view becomes a tapered profile on a grazing ray. The
+    // odd term in t redistributes width without changing the mean area.
+    let taper = smoothstep(0.35, 1.65, 0.35 * height / r)
+        * mix(0.24, 0.68, smoothstep(4.0, 8.0, fs.far.w / fs.crown.x));
     // Scale permeability by the measured top-down cover. Limit how much
     // extra foliage a long line of sight can accumulate in an open crown.
     let area = 3.14159265 * r * span / (FF_CELL * FF_CELL);
-    let optical = fs.crown.y * size * size * min(span / r, FAR_VIEW_AREA_MAX);
-    let alpha = clamp(opacity * optical / area, 0.0, 1.0);
+    // Narrow, tall crowns expose more foliage from the side. Apply the
+    // shadow's permeability after clamping so an overfull silhouette
+    // cannot turn the shadow of an open spruce completely opaque.
+    let max_area = FAR_VIEW_AREA_MAX * (1.0 + smoothstep(5.0, 9.0, fs.far.w / fs.crown.x));
+    let optical = fs.crown.y * size * size * min(span / r, max_area);
+    let alpha = min(1.0, opacity * min(1.0, optical / area));
     // Keep the unresolved mean continuous, also for the sun projection.
     var mean = 1.0 - exp(-crowd * area * alpha);
     if rank >= 0.0 {
@@ -554,14 +571,7 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, seed: u32, params: FarFor
             let ci = select(rr, c, major_x);
             let cj = select(c, rr, major_x);
             var presence = 1.0;
-            var chance = crowd;
-            if exact > 0.0 {
-                let planted = planted_cell(params.sites, vec2<i32>(ci, cj));
-                let estimated = ff_hash(ci, cj, 3u, seed) < crowd;
-                presence = mix(select(0.0, 1.0, estimated), select(0.0, 1.0, planted), exact);
-                if presence <= 0.0 { continue; }
-                chance = 1.0;
-            }
+            let chance = select(params.density, 1.0, exact > 0.0);
             let sp = ff_spot(ci, cj, seed, chance, fs.needles.w);
             if sp.w < 0.0 { continue; }
             if rank >= 0.0 {
@@ -609,15 +619,30 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, seed: u32, params: FarFor
                 if top.layer != -1 { pigment = field_albedo(top.layer) * inv_mean; }
                 lit = pigment * (1.0 + (1.0 - FAR_CROWN_BASE) * t) * (0.78 + 0.30 * mask);
             } else {
-                let scale = 0.85 + 0.3 * fract(sp.w * 13.7);
+                // Use the placement's scale, independent of leaf tint.
+                let scale = select(sp.z * (0.9 + 0.25 * ff_hash(ci, cj, 5u, seed)), 1.0 + 0.48 * (sp.z - 1.0), params.grown);
                 let t = (depth - centre * scale) / (span * scale);
                 if t * t >= 1.0 + blur { continue; }
-                let x = lateral / (r * sp.z * (1.0 - 0.22 * t));
-                a = alpha * (1.0 - smoothstep(1.0 - blur, 1.0 + blur, x * x + t * t - 0.78 * clumps));
+                let x = lateral / (r * scale * (1.0 - taper * t));
+                let rim = x * x + t * t - 0.85 * clumps;
+                let gaps = 1.0 - 0.33 * max(0.0, 0.5 * rim - clumps);
+                a = alpha * gaps * (1.0 - smoothstep(1.0 - blur, 1.0 + blur, rim));
                 lit = vec3<f32>((1.0 + (1.0 - FAR_CROWN_BASE) * clamp(t, -1.0, 1.0)) * sp.w * (1.0 + 0.65 * clumps));
             }
-            a *= presence;
             if a <= 0.0 { continue; }
+            // A grazing ray may meet the trunk several field widths from
+            // the ground pixel. Evaluate the placement roll at that trunk
+            // only after it passes the projected silhouette test.
+            if exact < 1.0 && ff_hash(ci, cj, 3u, seed) >= params.density * 0.04 {
+                let share = ff_share(sp.x, sp.y, seed, site, 0.0);
+                presence = select(0.0, 1.0, ff_hash(ci, cj, 3u, seed) < params.density * share);
+            }
+            if exact > 0.0 {
+                let planted = planted_cell(params.sites, vec2<i32>(ci, cj));
+                presence = mix(presence, select(0.0, 1.0, planted), exact);
+            }
+            if presence <= 0.0 { continue; }
+            a *= presence;
             open *= 1.0 - a;
             let front = a * exp(4.0 * (depth - reach) / span);
             tint += front * lit;
@@ -1011,6 +1036,22 @@ fn stone_bedding(p: vec3<f32>, n: vec3<f32>, seed: u32, footprint: f32) -> vec4<
     return vec4<f32>(tangent * (0.32 * bevel / width), gap);
 }
 
+// A dipping bed cut by a second set of joints. Both projections use
+// elevation so even a vertical wall has relief. Fade the two scales with
+// the pixel footprint before a crack becomes narrower than a pixel.
+fn cliff_relief(p: vec3<f32>, n: vec3<f32>, seed: u32, fw: f32) -> vec4<f32> {
+    let u = vec3<f32>(0.62, 0.0, 0.78);
+    let v = vec3<f32>(-0.78, 0.0, 0.62);
+    let dip = vec3<f32>(0.14, 1.0, -0.19);
+    let bed = fs_noised(vec2<f32>(dot(p, u) / 58.0, dot(p, dip) / 17.0), seed + 111u);
+    let joint = fs_noised(vec2<f32>(dot(p, v) / 17.0, dot(p, dip) / 32.0), seed + 112u);
+    let slope = (0.29 * bed.y * u + bed.z * dip) * clamp(6.0 * bed.x, -1.0, 1.0)
+        + (joint.y * v + 0.53 * joint.z * dip) * clamp(6.0 * joint.x, -1.0, 1.0);
+    let gap = 1.0 - smoothstep(0.0, 0.16, min(abs(bed.x), abs(joint.x)));
+    let strength = 1.0 - smoothstep(1.0, 6.0, fw);
+    return vec4<f32>(0.31 * (slope - n * dot(n, slope)), 0.95 * gap - 0.32) * strength;
+}
+
 fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     let f = field_attr(s);
     let g = field_ground(s);
@@ -1029,7 +1070,7 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     var lush = clamp(0.5 + (broad - 0.5) * 1.2 + 0.4 * f.wet, 0.0, 1.0);
     // Where a forest grows the ground is green, and it dries out away from
     // the stands: the trees and the ground's colour read one field.
-    let woods = forest_ground(s, f, footprint);
+    let woods = forest_ground(s, f, footprint, g.reserved.z);
     let stands = woods.x;
     lush = mix(lush, smoothstep(-0.45, 0.15, stands), FOREST_GROUND_LUSH * woods.y);
     // Darker than a lawn: seen from afar a meadow is mostly blade shadow,
@@ -1115,6 +1156,12 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
             let bank = clamp(slab.x * 9.0, -1.0, 1.0);
             relief = (grad - n * dot(grad, n)) * (0.50 * bank * blocks);
             cleft = (1.0 - smoothstep(0.0, 0.18, abs(slab.x))) * blocks;
+        }
+        let cliff = 1.0 - smoothstep(0.58, 0.90, f.up);
+        if cliff > 0.0 && fw < 6.0 {
+            let ledges = cliff_relief(p, n, u32(s.metal + 0.5), fw) * cliff;
+            relief += ledges.xyz;
+            cleft += ledges.w;
         }
         // Pasture outcrops collect soil and lichen near the buried edge.
         let foot = pasture * (1.0 - smoothstep(0.42, 0.94, f.rock));
@@ -1207,9 +1254,11 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     // Roughness finer than the mesh, from the terrain function itself (the
     // material's metal carries the seed: terrain is never metal).
     let detail = field_detail_relief(p, u32(s.metal + 0.5), fw, f, road_cover);
-    nn = normalize(nn + vec3<f32>(-detail.x, 0.0, -detail.y));
+    // Suppress streaking from a top-down height field on vertical faces.
+    let planar = smoothstep(0.12, 0.68, f.up);
+    nn = normalize(nn + vec3<f32>(-detail.x, 0.0, -detail.y) * planar);
     // Sheltered hollows stay darker even on the side away from the sun.
-    c *= 1.0 + detail.z;
+    c *= 1.0 + detail.z * planar;
 
     // Damp ground darkens near water.
     c *= 1.0 - g.soil.w * f.wet * (1.0 - m_rock * 0.5);
@@ -1276,7 +1325,7 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     }
     // Apply the projected canopy last. Water behind a tree must not
     // replace its colour or reflect the sky through the silhouette.
-    let forest = far_forest(c, nn, n, s, f, sqrt(length(s.dx) * length(s.dy)));
+    let forest = far_forest(c, nn, n, s, f, sqrt(length(s.dx) * length(s.dy)), g.reserved.z);
     c = forest.albedo;
     nn = forest.normal;
     rough = mix(rough, 0.95, forest.cover);

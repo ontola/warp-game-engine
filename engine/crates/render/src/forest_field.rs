@@ -55,8 +55,15 @@ impl ForestStyle {
     /// near trees' cover and colour instead of a generic closed canopy
     /// (Joep, 8 November: far grown pines were flat green patches).
     pub fn measured(self, proxies: &[&crate::foliage_voxel::VoxelAsset]) -> Self {
-        let (mut area, mut height, mut albedo, mut weight, mut n) = (0.0f64, 0.0f64, [0.0f64; 3], 0.0f64, 0usize);
-        for asset in proxies {
+        self.measured_weighted(proxies.iter().map(|&asset| (asset, 1.)))
+    }
+
+    /// Measure a mixture using the same relative abundances as placement.
+    pub fn measured_weighted<'a>(self, proxies: impl Iterator<Item = (&'a crate::foliage_voxel::VoxelAsset, f32)>) -> Self {
+        let (mut area, mut height, mut albedo, mut weight, mut total) = (0.0f64, 0.0f64, [0.0f64; 3], 0.0f64, 0.0f64);
+        for (asset, share) in proxies {
+            if !share.is_finite() || share <= 0. { continue; }
+            let share = f64::from(share);
             let Some(level) = asset.levels.first() else { continue };
             let c = f64::from(level.cell_size);
             let mut columns: std::collections::HashMap<(u32, u32), f64> = std::collections::HashMap::new();
@@ -64,16 +71,16 @@ impl ForestStyle {
                 // Optical depth straight down through the cell (axis_image).
                 let tau = f64::from(v.directional_area[1]) / (c * c);
                 *columns.entry((v.coord[0], v.coord[2])).or_insert(0.0) += tau;
-                let w = 1.0 - (-tau).exp();
+                let w = share * (1.0 - (-tau).exp());
                 for k in 0..3 { albedo[k] += w * f64::from(v.albedo[k]); }
                 weight += w;
             }
-            area += columns.values().map(|&tau| (1.0 - (-tau).exp()) * c * c).sum::<f64>();
-            height += f64::from(asset.source_bounds[1][1] - asset.source_bounds[0][1]);
-            n += 1;
+            area += share * columns.values().map(|&tau| (1.0 - (-tau).exp()) * c * c).sum::<f64>();
+            height += share * f64::from(asset.source_bounds[1][1] - asset.source_bounds[0][1]);
+            total += share;
         }
-        if n == 0 || weight <= 0.0 { return self; }
-        let (area, height) = (area / n as f64, height / n as f64);
+        if total == 0. || weight <= 0.0 { return self; }
+        let (area, height) = (area / total, height / total);
         let a = albedo.map(|x| (x / weight) as f32);
         let mut style = self;
         style.needles = [a[0], a[1], a[2], self.needles[3]];
@@ -405,6 +412,11 @@ mod tests {
         assert!(m.needles[..3].iter().all(|&c| c > 0.0 && c < 1.0), "{:?}", m.needles);
         assert_eq!(m.needles[3], base.needles[3]);
         assert_eq!(base.measured(&[]), base);
+        let mut taller = proxy.clone();
+        taller.source_bounds[1][1] += 8.;
+        let blend = base.measured_weighted([(proxy, 3.), (&taller, 1.)].into_iter());
+        assert!((blend.far[3] - tall - 2.).abs() < 1e-3);
+        assert_eq!(blend.crown, m.crown);
     }
 
     #[test]
