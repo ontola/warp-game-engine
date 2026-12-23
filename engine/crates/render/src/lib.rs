@@ -203,6 +203,16 @@ pub use shaders::{checked as validated, clear_game_hooks, set_game_surface, set_
 /// A test frame: a compute shader fills an RGBA8 image with a gradient.
 /// Proves the device, compute, readback and PNG path end to end.
 pub fn test_frame(gpu: &Gpu, w: u32, h: u32) -> Vec<u8> {
+    test_frame_with(gpu, w, h, "main", "
+        @group(0) @binding(0) var out: texture_storage_2d<rgba8unorm, write>;
+        @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+            let s = vec2<f32>(textureDimensions(out));
+            let uv = vec2<f32>(id.xy) / s;
+            textureStore(out, id.xy, vec4<f32>(uv.x, uv.y, 0.5, 1.0));
+        }")
+}
+
+fn test_frame_with(gpu: &Gpu, w: u32, h: u32, entry: &str, source: &str) -> Vec<u8> {
     let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("test"),
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -215,21 +225,13 @@ pub fn test_frame(gpu: &Gpu, w: u32, h: u32) -> Vec<u8> {
     });
     let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("test"),
-        source: wgpu::ShaderSource::Wgsl(
-            "@group(0) @binding(0) var out: texture_storage_2d<rgba8unorm, write>;
-             @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-                 let s = vec2<f32>(textureDimensions(out));
-                 let uv = vec2<f32>(id.xy) / s;
-                 textureStore(out, id.xy, vec4<f32>(uv.x, uv.y, 0.5, 1.0));
-             }"
-            .into(),
-        ),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     let pipe = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("test"),
         layout: None,
         module: &module,
-        entry_point: Some("main"),
+        entry_point: Some(entry),
         compilation_options: Default::default(),
         cache: gpu.pipeline_cache(),
     });
@@ -254,6 +256,53 @@ pub fn test_frame(gpu: &Gpu, w: u32, h: u32) -> Vec<u8> {
 /// catches a shader mistake in a second instead of at run time.
 #[cfg(test)]
 mod shader_tests {
+    #[test]
+    #[ignore = "exclusive GPU fixture"]
+    fn gpu_native_forest_resolve_preserves_edges_and_suppresses_speckles() {
+        let gpu = crate::Gpu::new().unwrap();
+        // Keep both production entry points and tile loading. Supply linear
+        // test colours and visibility directly, before display encoding.
+        let src = include_str!("shaders/tonemap.wgsl");
+        let tile = &src[src.find("var<workgroup> tile:").unwrap()..src.find("fn forest_at(").unwrap()];
+        let filter = &src[src.find("fn resolve_forest(").unwrap()..];
+        let run = |weight: f32, sharpen: f32| {
+            let shader = format!(r#"
+                @group(0) @binding(0) var hdr: texture_storage_2d<rgba8unorm, write>;
+                struct Tone {{ hdr: vec4<f32>, sharpen: f32, offset: vec2<u32> }}
+                const tone = Tone(vec4<f32>(0.0, 0.0, {weight:?}, 0.0), {sharpen:?}, vec2<u32>(0));
+                var<workgroup> sun_visibility: f32;
+                fn solar_visibility() -> f32 {{ return 0.0; }}
+                fn forest_at(p: vec2<i32>) -> bool {{ return p.x < 20; }}
+                fn display(q: vec2<i32>) -> vec3<f32> {{
+                    let p = clamp(q, vec2<i32>(0), vec2<i32>(textureDimensions(hdr)) - 1);
+                    let white = p.x == 3 || (p.x >= 8 && p.x < 12) || all(p == vec2<i32>(16, 4)) || p.x >= 24;
+                    return vec3<f32>(select(0.0, 1.0, white));
+                }}
+                fn store(p: vec2<i32>, c: vec3<f32>) {{ textureStore(hdr, p, vec4<f32>(c, 1)); }}
+                {tile}
+                {filter}
+            "#);
+            let tiled = super::test_frame_with(&gpu, 31, 9, "main", &shader);
+            let direct = super::test_frame_with(&gpu, 31, 9, "main_direct", &shader);
+            assert!(tiled.iter().zip(&direct).all(|(a, b)| a.abs_diff(*b) <= 1));
+            tiled
+        };
+        let pixel = |image: &[u8], x: usize| image[4 * (4 * 31 + x)];
+        let plain = run(0., 0.);
+        let filtered = run(0.125, 0.);
+        // A 3x3 binomial leaves an isolated white pixel at 16/255.
+        assert_eq!(pixel(&plain, 16), 255);
+        assert!((1..=12).contains(&pixel(&filtered, 16)));
+        // A one-pixel vertical twig has zero horizontal gradient at
+        // its centre. It should retain the narrow kernel's contrast.
+        assert!(pixel(&filtered, 3) >= 55);
+        // The broad kernel alone leaves only 64 levels across this tile seam.
+        assert!(pixel(&filtered, 8).saturating_sub(pixel(&filtered, 7)) > 80);
+        assert_eq!((pixel(&filtered, 23), pixel(&filtered, 24)), (0, 255));
+        // The one-pixel sharpening rim also uses the padded tile stride.
+        assert_eq!(run(0., 0.2), plain);
+    }
+
     #[test]
     fn shaders_validate() {
         let raster=crate::grass::raster_source();

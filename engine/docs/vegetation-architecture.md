@@ -245,16 +245,18 @@ Fly surface texture families in its `textures/` folder.
   colour and depth targets are allocated only for active multisampled
   views and released on the next single-sample draw.
 - In the automatic forest with voxel surfaces, the native path also
-  checks the main visibility buffer during tone mapping. Each pair of
-  neighbouring pixels exchanges display colour in square-root space if
-  either pixel belongs to a voxel splat or a live plant's virtual mesh.
-  Direct neighbours exchange one eighth and diagonals one sixteenth.
-  This leaves a quarter of the centre pixel inside a crown and smooths
-  one-pixel changes as leaves move across the pixel grid. The weights
-  are symmetric so gaps between leaves do not bias the crown towards
-  the sky. The filter stays within the view and leaves pixels with no
-  forest hit in their 3×3 neighbourhood unchanged. It uses only the
-  current frame and turns off with TAA or upscaling.
+  checks the main visibility buffer during tone mapping. Pixels share
+  display colour in square-root space when either belongs to a voxel
+  splat or a live plant's virtual mesh. This includes the sky side of
+  gaps between moving leaves. The filter measures how much of the local
+  brightness variation follows an edge or a thin line. A 3×3 kernel
+  preserves silhouettes and twigs. A broader 5×5 kernel suppresses
+  isolated bright and dark points within the crown. The weights blend
+  continuously between the two. A workgroup shares an 8×8 tile with a
+  two-pixel border. The filter stays inside each view and leaves pixels
+  with no vegetation in their 5×5 neighbourhood unchanged. It uses one
+  visibility sample per pixel, no frame history and no additional pass.
+  TAA and upscaling bypass it.
 - In the arboretum, shrubs and flower patches stay at full size
   through the entire live grass range. Each planting site has a
   stable taper based on horizontal distance. Shrubs start tapering
