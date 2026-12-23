@@ -171,9 +171,6 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
 }
 
-// The sharpened pass needs display() of each pixel's four neighbours: the
-// workgroup computes its 8x8 tile plus a one-pixel border once into shared
-// memory (100 evaluations instead of 320), then sharpens from there.
 // Quantize in display space with one code-value of stable, zero-mean
 // dither. This smooths near-black steps without lifting the black level.
 fn encode_ldr(linear: vec3<f32>, pixel: vec2<i32>) -> vec3<f32> {
@@ -200,9 +197,9 @@ fn store(pixel: vec2<i32>, linear: vec3<f32>) {
 
 // The fourth lane fits in the existing vec3 padding. Cache the forest
 // flag with the display colour so each tile entry looks up its owner once.
-var<workgroup> tile: array<vec4<f32>, 100>;
+var<workgroup> tile: array<vec4<f32>, 144>;
 
-fn tile_pixel(l: vec2<i32>) -> vec4<f32> { return tile[u32(l.y * 10 + l.x)]; }
+fn tile_pixel(l: vec2<i32>) -> vec4<f32> { return tile[u32(l.y * 12 + l.x)]; }
 fn tile_at(l: vec2<i32>) -> vec3<f32> { return tile_pixel(l).rgb; }
 
 fn forest_at(p: vec2<i32>) -> bool {
@@ -215,29 +212,56 @@ fn forest_at(p: vec2<i32>) -> bool {
     return (visible[id >> 7u].x & 0x80000000u) != 0u;
 }
 
-// Stochastic crown coverage leaves alternating sky and leaf pixels.
-// Exchange equal amounts of perceptual colour across each pair touching
-// a tree. Filtering just the hits would bias crowns towards the sky.
-// The four weights sum to at most half. No history or extra render pass.
+// Light through moving leaves can switch between sky and leaf inside
+// one pixel. Average in square-root space. Exchange colour only across
+// pairs touching vegetation, including the sky side of each gap.
 fn resolve_forest(p: vec2<i32>, l: vec2<i32>, c: vec3<f32>, tiled: bool) -> vec3<f32> {
-    let offsets = array<vec2<i32>, 4>(vec2<i32>(-1,0), vec2<i32>(1,0), vec2<i32>(0,-1), vec2<i32>(0,1));
     var hit: bool;
     if tiled { hit = tile_pixel(l).w > 0.0; } else { hit = forest_at(p); }
     let center = sqrt(c);
-    var filtered = center;
+    var narrow = center;
+    var broad = center;
+    var moments = vec2<f32>(0.0);
+    var slope = vec2<f32>(0.0);
+    var across = vec4<f32>(0.0);
     var active_pair = false;
-    for (var i = 0u; i < 4u; i++) {
-        let d = offsets[i];
-        var neighbour: bool;
-        if tiled { neighbour = tile_pixel(l + d).w > 0.0; } else { neighbour = forest_at(p + d); }
-        if hit || neighbour {
-            var other: vec3<f32>;
-            if tiled { other = tile_at(l + d); } else { other = display(p + d); }
-            filtered += tone.hdr.z * (sqrt(other) - center);
+    for (var i = 0u; i < 25u; i++) {
+        let d = vec2<i32>(i32(i % 5u) - 2, i32(i / 5u) - 2);
+        var value: vec4<f32>;
+        if tiled { value = tile_pixel(l + d); }
+        else { value = vec4<f32>(display(p + d), select(0.0, 1.0, forest_at(p + d))); }
+        let a = abs(d);
+        let delta = sqrt(value.rgb) - center;
+        // Separable [1 2 2 2 1] / 8. Record the local gradient, plus
+        // squared differences along four possible twig directions.
+        let w = f32((2 - a.x / 2) * (2 - a.y / 2)) / 64.0;
+        let y = dot(delta, vec3<f32>(0.25, 0.625, 0.125));
+        moments += w * vec2<f32>(y, y*y);
+        slope += w * y * vec2<f32>(d);
+        let axis = vec4<bool>(d.x == 0, d.y == 0, d.x == d.y, d.x == -d.y);
+        across += select(vec4<f32>(0.0), vec4<f32>(y*y), axis);
+        if hit || value.w > 0.0 {
+            // Separable [1 2 1] / 4 across silhouettes and thin lines.
+            let tight = f32((2 - a.x) * (2 - a.y)) * (0.5 * tone.hdr.z);
+            narrow += tight * delta;
+            broad += w * delta;
             active_pair = true;
         }
     }
-    return select(c, filtered * filtered, active_pair);
+    // Fraction of local variance explained by a slope. Each coordinate
+    // has a weighted second moment of 1.5 under the broad kernel.
+    let variance = max(0.00001, moments.y - moments.x * moments.x);
+    let edge = dot(slope, slope) / (1.5 * variance);
+    // A one-pixel twig has almost no gradient at its centre. Protect it
+    // only when the centre differs from its surroundings and the four
+    // pixels along one line closely match it. A lone glint fails this.
+    let nearest = 0.25 * min(min(across.x, across.y), min(across.z, across.w));
+    let power = max(0.00001, moments.y);
+    let line = smoothstep(0.48, 0.73, moments.x * moments.x / power)
+             * (1.0 - smoothstep(0.04, 0.25, nearest / power));
+    let detail = max(smoothstep(0.10, 0.45, edge), line);
+    let result = mix(broad, narrow, detail);
+    return select(c, result * result, active_pair);
 }
 
 @compute @workgroup_size(8, 8)
@@ -251,13 +275,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(local_invocation
         if inside { store(p + vec2<i32>(tone.offset), display(p)); }
         return;
     }
-    // Uniform branch: every invocation reaches both barriers.
-    let origin = vec2<i32>(wg.xy) * 8 - 1;
-    for (var k = li; k < 100u; k += 64u) {
-        let q = origin + vec2<i32>(i32(k % 10u), i32(k / 10u));
+    // An 8x8 group shares a one-pixel rim for sharpening or two for
+    // vegetation. Both paths use the same stride into workgroup memory.
+    let rim = select(1, 2, tone.hdr.z > 0.0);
+    let side = u32(8 + 2 * rim);
+    let origin = vec2<i32>(wg.xy) * 8 - rim;
+    for (var k = li; k < side*side; k += 64u) {
+        let q = origin + vec2<i32>(i32(k % side), i32(k / side));
         var forest = 0.0;
         if tone.hdr.z > 0.0 { forest = select(0.0, 1.0, forest_at(q)); }
-        tile[k] = vec4<f32>(display(q), forest);
+        tile[(k / side) * 12u + k % side] = vec4<f32>(display(q), forest);
     }
     workgroupBarrier();
     if !inside { return; }

@@ -41,10 +41,17 @@ Check parity after any change, one style at a time (the full suite reports
 false mismatches):
 
 ```sh
-cargo run --release -p render --example procedural_terrain -- --dump --only NAME
+cargo run --locked -p render --example procedural_terrain -- --out build/parity --dump --only NAME
 ```
 
+The dump uses each patch's input origin and spacing. Exposed ledges
+can move the output vertices horizontally, including the corners.
+
 A `terrain_field::Style` sets the shape (lowland, alpine, polder and so on).
+High mountain ridges retain part of the 32, 64 and 128 m folds after
+erosion. Their contribution grows from 550 to 100 m below the snow
+line and fades with the mesh cut and towards valley and stream floors.
+The same folds affect collision, placement, shadows and the visible mesh.
 `render::biome` wraps a style with a vegetation palette and growth amounts
 as data, and `biome::Environment` adds the season and hour (palette shift,
 seasonal snow, sun position).
@@ -107,6 +114,12 @@ lichen. Loose chips and darker stone meet the soil where grass thins out.
 Across those faces a tilted 4.8 m pattern bends the normals and darkens
 the cracks, so the blocks still catch light once fine seams filter out.
 
+On cliffs, two sets of inclined strata sample world height as well as
+horizontal position. The material uses the noise gradients for the light
+and shallow recesses for the colour. This preserves detail on steep faces
+where several metres of height project onto almost the same map point.
+It fades out below pixel scale and leaves the patch vertices in place.
+
 ## Distant slopes
 
 The terrain material fills the gap between what a patch can represent
@@ -158,18 +171,28 @@ same function on both sides (`wc_*` in WGSL):
 
 - **Forest.** `render::forest_field` (with `shaders/forest_field.wgsl`, also
   line for line identical; `gpu_matches_cpu` tests them) says where trees
-  grow and what a distant forest looks like, so the far forest drawn into
-  the terrain stands exactly where the near trees are. Sample the terrain at
+  grow and what a distant forest looks like. The projected crown and
+  its shadow both test the stand and hedgerow at the candidate trunk.
+  Single-biome recipe forests use the [planted elevation](vegetation-architecture.md#moving-through-a-procedural-forest)
+  of each candidate. The analytic fallback estimates slope and moisture
+  at the ground pixel.
+  Narrow rows therefore resolve into trees and gaps. Unresolved trees
+  contribute average cover. The regional snow line limits the forest
+  to 250 m below the snow, with a filtered edge. Sample the terrain at
   a cut above 0: `x / 0` in the terrain fade is not portable WGSL.
-- **Grass streaming.** Terrain Fly caches each sampled meadow cell, including
-  bare cells, for the current scene. Moving the field rechecks the gradual
-  handover to the ground proxy and samples newly encountered cells. Cells
-  outside the new bounding box are dropped. A seed, biome, or world rebuild
-  starts a fresh cache.
+- **Grass streaming.** With `--grass`, ordinary Terrain Fly scenes cache
+  1.5 m cells within 97 m, including bare cells. The worker samples cells
+  entering the disc and drops those outside the new bounding box. Shared
+  cells keep their placement. A seed, biome or world rebuild starts a fresh
+  cache. The GPU fades blades into the [shaded turf](vegetation-architecture.md#moving-through-a-procedural-forest)
+  over 12–42 m from the eye, including altitude.
 - **Rule placement.** `render::placement` places objects (trees, boulders,
   trunks, flower patches, buildings) from rules on jittered grids. Each
   object has a stable `id` from its grid cell and seed, the same on every
-  machine and for any area asked.
+  machine and for any area asked. Terrain Fly places all regional
+  trees first, including edited positions and a margin at the disc edge.
+  `placement::place_after` can then check shrub exclusion against the
+  whole set of trunks. Pinned plants take precedence.
 - **Overrides.** `render::overrides` keys artist edits (remove, replace
   with a pinned object, add) on those ids, saved as plain text. CPU only
   for now.
@@ -187,6 +210,6 @@ same function on both sides (`wc_*` in WGSL):
 ## Not built yet
 
 GPU placement (with a GPU id table for overrides) is the next step of the
-constrained-generation roadmap. The far painted forest and its colour are
-still global: they ignore regions, zones and overrides. Sideways and
+constrained-generation roadmap. The far forest uses a shared palette and
+density across regions. It still ignores zones and overrides. Sideways and
 SpaceRacer do not use regions yet. See [status](status.md) for the latest.

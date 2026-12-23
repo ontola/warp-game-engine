@@ -246,11 +246,21 @@ fn tuft(id: u64, variant: u64, b: &Look) -> PartGeometry {
             if strip {
                 // Across from 2: side by side veins, no midrib of its own.
                 uvs = [[2.0, 0.0], [3.0, 0.0], [3.0, 1.0], [2.0, 1.0]];
-                // Feet along the shoot, the outer edge parallel to them:
-                // the next strip starts where this one ends.
+                // Joined brushes form one paddle. Its three templates are
+                // the base, middle and tip. Vary width at both corners so
+                // the rim follows a curve across neighbouring strips.
                 let foot = dir * (0.5 * joined * len / pairs);
                 let thin = face * 0.002;
-                corners = [root - foot - thin, root + foot + thin, tip + foot * 0.94 - thin, tip - foot * 0.94 + thin];
+                let rim = |sign: f32| {
+                    let f = 1.0 - t + 0.5 * sign / pairs;
+                    let width = match variant {
+                        0 => 0.16 + 0.78 * (f * (2.0 - f)),
+                        2 => 0.94 - 0.89 * f * f,
+                        _ => 0.94 + 0.06 * (4.0 * f * (1.0 - f)),
+                    };
+                    root + foot * (0.95 * sign) + reach * width - Vec3::Z * (0.05 * width * width)
+                };
+                corners = [root - foot - thin, root + foot + thin, rim(1.) - thin, rim(-1.) + thin];
                 // The blade arches from the rib and hangs at its edge, all
                 // strips alike, so the shading runs on across them.
                 let upper = if face.z < 0.0 { -face } else { face };
@@ -290,7 +300,9 @@ impl Parts {
         const TUFT: u64 = 0x5047_5446_0000_0000;
         // The brush's shape is part of its identity (and so of every cook key).
         // 2: needle base uvs carry the widening direction.
-        let mut h = TUFT ^ 2;
+        // Joined paddles have their own edge profiles and assembly. Change
+        // only their cook keys so large conifer catalogues stay usable.
+        let mut h = TUFT ^ if look.joined > 0.0 { 3 } else { 2 };
         for x in [u64::from(look.brush_needles), u64::from(look.needle_length.to_bits()), u64::from(look.brush_spread.to_bits()), u64::from(look.brush_reach.to_bits()), u64::from(look.needle_width.to_bits()), u64::from(look.brush_round.to_bits()), u64::from(look.tip_spread.to_bits()), u64::from(look.twigs), u64::from(look.ball.to_bits()), u64::from(look.flat.to_bits()), u64::from(look.leaf.to_bits()), u64::from(look.pinnate.to_bits()), u64::from(look.joined.to_bits())] {
             h = (h ^ x).wrapping_mul(0x100_0000_01b3).rotate_left(17);
         }
@@ -852,6 +864,12 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
         (room / (wanted[b] as f32 * keep).max(1.0)).min(1.0)
     }).collect();
     let mut placed = 0;
+    let paddle = look.joined > 0. && look.pinnate > 0. && parts.tufts.len() == 3;
+    let mut bladed = Vec::new();
+    if paddle {
+        bladed.resize(n, false);
+        for tuft in &plant.tufts { bladed[tuft.segment as usize] = true; }
+    }
     for (i, t) in plant.tufts.iter().enumerate() {
         let b = bone_of(t.segment);
         let kept = keep * branch_keep[b as usize];
@@ -872,8 +890,20 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
             Quat::from_mat3(&glam::Mat3::from_cols(x, t.axis.normalize(), x.cross(t.axis).normalize()))
         } else { along(Vec3::ZERO, t.axis) * twist };
         let turn = if look.flat > 0.0 { (along(Vec3::ZERO, t.axis) * twist).slerp(level, look.flat.clamp(0.0, 1.0)) } else { along(Vec3::ZERO, t.axis) * twist };
-        let world = Mat4::from_scale_rotation_translation(Vec3::splat(size), turn, t.at);
-        let part = 13 + (unit(seed, i as u64, 11) * parts.tufts.len() as f32) as u32 % parts.tufts.len().max(1) as u32;
+        let (scale, variant) = if paddle {
+            let j = t.segment as usize;
+            let segment = &plant.segments[j];
+            let base = segment.parent.is_none_or(|p| !bladed[p as usize] || plant.segments[p as usize].order != segment.order);
+            let shape = if foliage[j] == 1 { 2 } else if base { 0 } else { 1 };
+            // Each piece spans just its own section of the rib. Older
+            // blades can narrow without opening gaps across their length.
+            let y = segment.from.distance(segment.to) / look.brush_reach.clamp(0.01, 1.0);
+            (Vec3::new(size, y.max(0.01), size), shape)
+        } else {
+            (Vec3::splat(size), (unit(seed, i as u64, 11) * parts.tufts.len() as f32) as u32 % parts.tufts.len().max(1) as u32)
+        };
+        let world = Mat4::from_scale_rotation_translation(scale, turn, t.at);
+        let part = 13 + variant;
         instances.push(PartInstance { id: seed ^ (0x5446 << 40) ^ i as u64, part, branch: b, rest: affine(inverse[b as usize] * world), material: 1 });
         placed += 1;
     }
@@ -903,6 +933,18 @@ pub fn assemble(plant: &Plant, parts: &Parts, look: Look, seed: u64, limits: Lim
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn paddle_is_broad_at_the_middle_and_tapers_at_both_ends() {
+        let parts = Parts::for_look(&Look::banana());
+        let rim = |shape: usize, vertex: usize| parts.tufts[shape].vertices[vertex].pos[0].abs();
+        for side in [0, 4] {
+            // First pair sits at the tip of a piece, last at its foot.
+            assert!(rim(0, 11 + side) < 0.3 * rim(0, 2 + side));
+            assert!(rim(2, 2 + side) < 0.1 * rim(2, 11 + side));
+            assert!(rim(1, 2 + side) > 0.3 && rim(1, 11 + side) > 0.3);
+        }
+    }
+
     #[test]
     fn joined_leaflets_make_one_blade() {
         // Down one side, each strip's foot starts where the next one ends,

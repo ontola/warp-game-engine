@@ -445,6 +445,7 @@ const STREAM_STEP: f32 = 32.;
 // for the background job. At the outer edge the strips are already gone.
 const STREAM_MARGIN: f32 = 2. * STREAM_STEP;
 const POPULATION_RADIUS: f32 = MAX_RANGE + STREAM_MARGIN;
+const GROVE_CELL: f32 = 5.5;
 const SLOPES: f32 = 0.;
 const HANDOVER: f32 = 0.62;
 pub(super) fn band(centre: Vec2) -> procedural_terrain::ForestBand {
@@ -675,10 +676,7 @@ impl Stand {
         procedural_terrain::forest_projections_with_albedo(scene, ground, crowns.as_slice().try_into()
             .map_err(|_| "Expected six forms of each of four woodland species")?);
         let trees = TreeSlots::new(scene, capacity);
-        let mut strip_handover = procedural_terrain::StripHandover::new(scene, ground);
-        if !low {
-            strip_handover.reserve_sites(scene, POPULATION_RADIUS, STREAM_MARGIN);
-        }
+        let strip_handover = procedural_terrain::StripHandover::new(scene, ground);
         Ok(Self {
             low,
             forest_styles,
@@ -705,6 +703,14 @@ impl Stand {
             state: None,
             pending: None,
         })
+    }
+
+    pub(super) fn reserve_projections(&mut self, scene: &mut Scene) -> Option<procedural_terrain::RecipeSites> {
+        if self.low { return None; }
+        let style = terrain_field::Style { forest_slopes: SLOPES, ..self.env.biome.terrain };
+        Some(self.strip_handover.reserve_root_grids(
+            scene, self.centre, self.seed, style, GROVE_CELL, DEFAULT_RANGE, &self.grove,
+        ))
     }
 
     // Sample the next disc off the frame thread. While in flight the
@@ -744,7 +750,7 @@ impl Stand {
             constraints: None,
         };
         let mut planted = placement::tree_rule(1.);
-        planted.cell = 5.5;
+        planted.cell = GROVE_CELL;
         let mut natural = placement::tree_rule(1.);
         natural.id = placement::TREE | (1 << 8);
         planted.avoid.push((natural.id, 3.5));
@@ -837,10 +843,8 @@ impl Stand {
         );
         if state.live_gpu(self.low) {
             self.strip_handover.pair_voxels(scene);
-            self.strip_handover.update_sites(scene, self.centre,
-                self.sites.iter().filter(|t| t.variant < state.density).map(|t| t.pos));
         }
-        procedural_terrain::far_forest_site(scene, self.ground, &render::terrain_field::Style { forest_slopes: SLOPES, ..Default::default() });
+        procedural_terrain::far_forest_site(scene, self.ground, &terrain_field::Style { forest_slopes: SLOPES, ..self.env.biome.terrain });
     }
 
     fn bind(&mut self, scene: &mut Scene, state: Selection) -> Result<(), String> {

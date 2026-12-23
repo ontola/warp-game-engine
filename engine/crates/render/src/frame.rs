@@ -2846,6 +2846,9 @@ impl Renderer {
         // Continuous alpha must average coverage naturally. Applying foliage's
         // threshold-preserving mip scale to glass/decals changes their opacity.
         let mut cutout_layers = vec![true; scene.textures.len()];
+        for &layer in &scene.continuous_alpha_layers {
+            if let Some(cutout) = cutout_layers.get_mut(layer as usize) { *cutout = false; }
+        }
         for &material in scene.blended_materials.keys() {
             let layer = scene.materials[material as usize].layer;
             if layer >= 0 { cutout_layers[layer as usize] = false; }

@@ -34,7 +34,8 @@ pub struct GroundStyle {
     /// x: where the region colours are (procedural_terrain::region_ground
     /// writes it), 0 for none; y: how much of the ground inside forest
     /// stands lies under fallen leaves, drawn with the moor layer and tint
-    /// (a rainforest's floor); zw unused.
+    /// (a rainforest's floor). The terrain sets z to the local snow line
+    /// in metres for the forest limit. The w component is unused.
     pub reserved: [f32; 4],
 }
 

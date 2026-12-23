@@ -269,6 +269,13 @@ pub fn instance_id(rule: u32, i: i32, j: i32) -> u64 {
 /// Every object of `rules` within `radius` of `centre` (x, z), rules in
 /// order (later ones avoid earlier ones), each rule row by row.
 pub fn place(rules: &[Rule], world: &dyn World, centre: Vec2, radius: f32) -> Vec<Instance> {
+    place_after(rules, world, centre, radius, &[])
+}
+
+/// Place another layer, respecting the rules' avoidance distances to `earlier`
+/// as well as to objects of this pass. Supply earlier objects through the
+/// edge of the disc plus the avoidance distance. Only new objects are returned.
+pub fn place_after(rules: &[Rule], world: &dyn World, centre: Vec2, radius: f32, earlier: &[Instance]) -> Vec<Instance> {
     // An earlier rule is placed a little wider, so an object near the edge
     // still sees what it avoids just outside the disc.
     let margin: Vec<f32> = rules.iter().map(|r| rules.iter().flat_map(|later| &later.avoid)
@@ -276,12 +283,14 @@ pub fn place(rules: &[Rule], world: &dyn World, centre: Vec2, radius: f32) -> Ve
     let mut placed: Vec<Instance> = Vec::new();
     for (rule, margin) in rules.iter().zip(margin) {
         let reach = rule.avoid.iter().map(|(_, d)| *d).fold(0.0, f32::max);
-        let grid = Grid::new(&placed, &rule.avoid, reach);
-        let seed = world.seed() ^ rule.salt;
         let r = radius + margin;
+        // A short-range layer may follow kilometres of forest. Only index
+        // earlier objects close enough to block one of its spots.
+        let nearby = earlier.iter().filter(|o| Vec2::new(o.pos.x, o.pos.z).distance_squared(centre) <= (r + reach).powi(2));
+        let grid = Grid::new(nearby.chain(&placed), &rule.avoid, reach);
+        let seed = world.seed() ^ rule.salt;
         let (i0, i1) = (((centre.x - r) / rule.cell).floor() as i32, ((centre.x + r) / rule.cell).ceil() as i32);
         let (j0, j1) = (((centre.y - r) / rule.cell).floor() as i32, ((centre.y + r) / rule.cell).ceil() as i32);
-        let mut mine = Vec::new();
         for j in j0..j1 {
             for i in i0..i1 {
                 let cell = Cell { i, j, seed };
@@ -293,33 +302,34 @@ pub fn place(rules: &[Rule], world: &dyn World, centre: Vec2, radius: f32) -> Ve
                 if roll >= (rule.density)(&spot) { continue; }
                 if grid.blocks(Vec2::new(x, z)) { continue; }
                 let shape = (rule.shape)(&spot);
-                mine.push(Instance { rule: rule.id, id: instance_id(rule.id, i, j), pos: Vec3::new(x, spot.ground.pos.y + shape.lift, z),
+                placed.push(Instance { rule: rule.id, id: instance_id(rule.id, i, j), pos: Vec3::new(x, spot.ground.pos.y + shape.lift, z),
                     yaw: shape.yaw, scale: shape.scale, variant: shape.variant });
             }
         }
-        placed.extend(mine);
     }
     placed.retain(|o| Vec2::new(o.pos.x - centre.x, o.pos.z - centre.y).length() <= radius);
     placed
 }
 
 /// Earlier objects a rule avoids, bucketed by its largest avoid distance.
-struct Grid<'a> { size: f32, cells: HashMap<(i32, i32), Vec<(Vec2, f32)>>, _p: std::marker::PhantomData<&'a ()> }
+struct Grid { size: f32, cells: HashMap<(i32, i32), Vec<(Vec2, f32)>> }
 
-impl Grid<'_> {
-    fn new(placed: &[Instance], avoid: &[(u32, f32)], reach: f32) -> Self {
+impl Grid {
+    fn new<'a>(placed: impl Iterator<Item = &'a Instance>, avoid: &[(u32, f32)], reach: f32) -> Self {
         let size = reach.max(1.0);
         let mut cells: HashMap<(i32, i32), Vec<(Vec2, f32)>> = HashMap::new();
+        if avoid.is_empty() { return Self { size, cells }; }
         for o in placed {
             if let Some(&(_, d)) = avoid.iter().find(|(id, _)| *id == o.rule) {
                 let p = Vec2::new(o.pos.x, o.pos.z);
                 cells.entry(((p.x / size).floor() as i32, (p.y / size).floor() as i32)).or_default().push((p, d));
             }
         }
-        Self { size, cells, _p: std::marker::PhantomData }
+        Self { size, cells }
     }
 
     fn blocks(&self, p: Vec2) -> bool {
+        if self.cells.is_empty() { return false; }
         let (ci, cj) = ((p.x / self.size).floor() as i32, (p.y / self.size).floor() as i32);
         (-1..=1).any(|dj| (-1..=1).any(|di| self.cells.get(&(ci + di, cj + dj))
             .is_some_and(|v| v.iter().any(|(q, d)| q.distance(p) < *d))))
@@ -435,6 +445,33 @@ mod tests {
                     assert_eq!((t.pos, t.yaw, t.scale, t.variant), (p.pos, p.yaw, p.scale, p.variant));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn separate_shrub_pass_matches_joint_placement_across_regions() {
+        use crate::biome::{Biome, Lands, SHRUB};
+        let jungle = Biome::named("jungle").unwrap();
+        let other = Biome::named("temperate").unwrap();
+        let lands = Lands { biomes: vec![jungle, other] };
+        let regions = crate::regions::Regions::split([jungle.terrain, other.terrain], Vec2::ZERO, 512., Vec2::X, 400., 0., 1);
+        let constraints = world_constraints::Constraints { regions: Some(regions), ..Default::default() }.bake(1, &jungle.terrain);
+        let land = TerrainWorld { seed: 1, style: &jungle.terrain, constraints: Some(&constraints) };
+        for mut rules in [lands.rules(), lands.grown_rules()] {
+            rules.sort_by_key(|r| base_rule(r.id) != TREE);
+            let (trees, shrubs) = rules.split_at(rules.partition_point(|r| base_rule(r.id) == TREE));
+            let trunks = place(trees, &land, Vec2::ZERO, 170.);
+            let centre = Vec2::new(24., -10.);
+            let small = place_after(shrubs, &land, centre, 100., &trunks);
+            let together = place(&rules, &land, centre, 100.);
+            assert_eq!(small, together.into_iter().filter(|p| base_rule(p.rule) == SHRUB).collect::<Vec<_>>());
+            let large = place_after(shrubs, &land, Vec2::ZERO, 150., &trunks);
+            assert_eq!(small, large.into_iter().filter(|p| Vec2::new(p.pos.x, p.pos.z).distance(centre) <= 100.).collect::<Vec<_>>());
+            let distance = |a: &Instance, b: &Instance| Vec2::new(a.pos.x - b.pos.x, a.pos.z - b.pos.z).length();
+            assert!(!small.is_empty());
+            assert!(small.iter().all(|s| trunks.iter().all(|t| distance(s, t) >= 1.5)));
+            let unchecked = place(shrubs, &land, centre, 100.);
+            assert!(unchecked.iter().any(|s| trunks.iter().any(|t| rule_kind(t.rule) != rule_kind(s.rule) && distance(s, t) < 1.5)));
         }
     }
 

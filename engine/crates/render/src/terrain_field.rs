@@ -276,6 +276,7 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     let amp = 100.0 * st.hills + 640.0 * mountains - 340.0 * alpine + 1100.0 * alpine * pt * pt * (3.0 - 2.0 * pt);
     let damp = drs * (alpine * 1100.0 * 6.0 * pt * (1.0 - pt) / 0.7);
     let mut h = 0.0f32;
+    let mut crest = 0.0f32;
     let mut low = 0.0f32;
     let mut low1 = 0.0f32;
     let mut low_slope = Vec2::ZERO;
@@ -293,6 +294,9 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
         slope += Vec2::new(m[0] * n.y + m[2] * n.z, m[1] * n.y + m[3] * n.z) * (b * e * w);
         let k = if (1..=4).contains(&i) { 0.8 * mountains } else { 0.0 };
         h += b * (n.x + k * (0.4 - n.x.abs() - n.x)) * e * w;
+        // Keep some of the 32-128 m folds above the eroded shoulders.
+        // Centre their height so a coarser cut does not lower every peak.
+        if i >= 4 { crest += b * (0.18 - n.x.abs()) * w; }
         if i <= 2 { low += b * n.x * e * w; }
         if i <= 1 { low1 += b * n.x * e * w; }
         if i == 1 {
@@ -438,6 +442,7 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     let boulder_density = (0.02 + 0.45 * tor_foot + 0.2 * crag + 0.3 * smooth(5.0, 1.0, stream) + 0.25 * smooth(ch_w + 3.0, ch_w, ch)).clamp(0.0, 0.6);
     let (bh, bc) = boulders(x, z, (boulder_density * st.boulders).min(0.8), cut, seed);
     y += bh;
+    y += crest * 640.0 * mountains * smooth(st.snow_line - 550.0, st.snow_line - 100.0, y) * open;
 
     let rough = 0.15 + 0.85 * rock;
     // The smooth ground, before its fine relief: still water stands level on it.

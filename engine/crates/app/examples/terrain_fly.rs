@@ -92,8 +92,10 @@ const TREES_RECENTRE: f32 = 150.0;
 const SHADOW_SIZE: f32 = 20000.0;
 const SHADOW_CELL: f32 = 20.0;
 const SHADOW_RECENTRE: f32 = 4000.0;
-/// Loaded grass-cell domain, not source LOD distance. GPU chooses all cuts.
-const GRASS_RADIUS: f32 = 240.0;
+/// The GPU measures blade visibility from the eye. Keep the stream boundary
+/// outside the last visible cell even while the next population is cooking.
+const GRASS_FADE: [f32; 2] = [12., 42.];
+const GRASS_RADIUS: f32 = GRASS_FADE[1] + GRASS_RECENTRE + 40.;
 /// Grass cells tile their 1.5 m step exactly. At 1.15 (against bare seams
 /// of the old 3x3 lattice) the overlap doubled the blades along every seam:
 /// lines from the air. Jittered patches (cook_meadow_cells) cover the seams.
@@ -109,6 +111,12 @@ struct ForestArea {
     stand: Option<arboretum::Stand>,
     centre: Vec3,
     grass: GrassCells,
+    sites: Option<procedural_terrain::RecipeSites>,
+}
+
+enum ForestUpdate {
+    Replace(Vec3, GrassCells, Result<render::foliage_runtime::PreparedPopulation, String>),
+    Grow,
 }
 
 type Built = Result<(Scene, Lighting, procedural_terrain::TerrainSpec, ForestArea), String>;
@@ -180,7 +188,9 @@ struct Fly {
     world_at: Option<Vec3>,
     forest_at:Option<Vec3>,
     grass_cells:GrassCells,
-    forest_building:Option<Receiver<(ForestArea,Result<render::foliage_runtime::PreparedPopulation,String>)>>,
+    forest_building: Option<Receiver<ForestUpdate>>,
+    sites: Option<procedural_terrain::RecipeSites>,
+    sites_building: Option<Receiver<procedural_terrain::RecipeSites>>,
     forest_material:Option<(usize,Material)>,
     sun_building:Option<Receiver<(Vec3,render::scene::Heightfield,Vec<f32>)>>,
     /// Terrain LOD from the debug menu, kept across rebuilds.
@@ -213,6 +223,7 @@ struct Fly {
 impl Fly {
     fn new(seed: u32, style: usize, world: World) -> Result<Self, String> {
         let mut fly = Fly { inspector: None, seed, style, pos: Vec3::ZERO, prev: Vec3::ZERO, yaw: 0.6, pitch: -0.15, turn: (0.0, 0.0), speed: 40.0, last_action: "Ready".into(), hug: None, wheel: 0.0,
+            sites: None, sites_building: None,
             building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
             track: std::env::args().any(|a| a == "--track"), regions: None, town: std::env::args().any(|a| a == "--town"), constraints: None,
             upscale: Default::default() };
@@ -247,6 +258,15 @@ impl Fly {
             if let Some(p) = f("pitch_deg") { fly.pitch = p.to_radians(); }
             if let Some(s) = f("speed") { fly.tree_speed(s); }
             if let Some(t) = &mut fly.inspector { t.restore(st); fly.tree_controls(); }
+        }
+        // Start the first streaming disc at the requested viewpoint so
+        // distant --at shots never open on the origin's plant population.
+        if let Some(at) = std::env::args().skip_while(|a| a != "--at").nth(1) {
+            let at = at.split(',').map(|n| n.parse::<f32>().map_err(|_| "--at X,Z,ABOVE,YAW,PITCH")).collect::<Result<Vec<_>, _>>()?;
+            let &[x, z, above, yaw, pitch] = at.as_slice() else { return Err("--at X,Z,ABOVE,YAW,PITCH".into()); };
+            fly.pos = Vec3::new(x, fly.ground(x, z) + above, z);
+            fly.prev = fly.pos;
+            (fly.yaw, fly.pitch) = (yaw, pitch);
         }
         fly.rebuild()?;
         Ok(fly)
@@ -511,6 +531,8 @@ impl Game for Fly {
             self.building = None;
             let (prebuilt, scene, light, pool, area) = built??;
             let world_at = Some(area.centre);
+            self.sites = area.sites;
+            self.sites_building = None;
             self.grass_cells = area.grass;
             self.forest_at=world_at;self.forest_building=None;self.sun_building=None;
             self.forest_material=scene.materials.iter().find(|m|m.flags&TERRAIN!=0 && m.scale<0.)
@@ -536,19 +558,50 @@ impl Game for Fly {
             if std::mem::take(&mut self.stale) { self.rebuild()?; }
         }
         if self.building.is_none() && self.world_stale() { self.rebuild()?; }
+        // The distant forest spans 8 km. Move its grid independently of the
+        // small grass disc so terrain sampling never delays a near-tree swap.
+        if self.building.is_none() {
+            if let Some(sites) = self.sites_building.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                let renderer = frame.renderer().ok_or("forest sites have no renderer")?;
+                renderer.update_aux_words(frame.gpu, sites.offset(), sites.words())?;
+                self.sites = Some(sites);
+                self.sites_building = None;
+            }
+            let centre = Vec2::new(self.pos.x, self.pos.z);
+            if let Some(mut sites) = self.sites.take_if(|s| s.centre().distance(centre) > 512.) {
+                let (tx, rx) = channel();
+                background(move || {
+                    sites.recenter(centre);
+                    let _ = tx.send(sites);
+                });
+                self.sites_building = Some(rx);
+            }
+        }
         if self.building.is_none() && (self.built_world.trees || self.built_world.grass) {
-            if let Some((area,roots))=self.forest_building.as_ref().and_then(|rx|rx.try_recv().ok()) {
-                if let Some(renderer)=frame.renderer() {
-                    let started=web_time::Instant::now();
-                    let stats=renderer.commit_gpu_forest_roots(frame.gpu,roots?)?;
-                    let centre = area.centre;
-                    self.grass_cells = area.grass;
-                    if let Some((index,mut material))=self.forest_material {material.tint[2]=centre.x;material.roughness=centre.z;renderer.update_materials(frame.gpu,index,&[material])?;self.forest_material=Some((index,material));}
-                    eprintln!("forest stream: {} enqueue_cpu_ms={:.2}",serde_json::to_string(&stats).unwrap(),started.elapsed().as_secs_f64()*1000.);
-                    self.forest_at=Some(centre);self.forest_building=None;
+            if let Some(update)=self.forest_building.as_ref().and_then(|rx|rx.try_recv().ok()) {
+                match update {
+                    // A treeless starting point can have a much smaller
+                    // pool than the valley below. Keep drawing during the
+                    // rebuild and reserve for the new population there.
+                    ForestUpdate::Grow => self.rebuild()?,
+                    ForestUpdate::Replace(centre, grass, roots) => {
+                        let renderer = frame.renderer().ok_or("forest streaming has no renderer")?;
+                        let started = web_time::Instant::now();
+                        let stats = renderer.commit_gpu_forest_roots(frame.gpu, roots?)?;
+                        self.grass_cells = grass;
+                        if let Some((index, mut material)) = self.forest_material && material.flags & 1 != 0 {
+                            material.tint[2] = centre.x;
+                            material.roughness = centre.z;
+                            renderer.update_materials(frame.gpu, index, &[material])?;
+                            self.forest_material = Some((index, material));
+                        }
+                        eprintln!("forest stream: {} enqueue_cpu_ms={:.2}", serde_json::to_string(&stats).unwrap(), started.elapsed().as_secs_f64()*1000.);
+                        self.forest_at = Some(centre);
+                        self.forest_building = None;
+                    }
                 }
             }
-            if self.forest_building.is_none() && self.forest_at.is_none_or(|p|(p-self.pos).with_y(0.).length()>if self.built_world.grass {GRASS_RECENTRE} else {TREES_RECENTRE}) {
+            if self.building.is_none() && self.forest_building.is_none() && self.forest_at.is_none_or(|p|(p-self.pos).with_y(0.).length()>self.built_world.recentre()) {
                 let Some(renderer)=frame.renderer() else {return Err("forest streaming has no renderer".into());};
                 let preparation=renderer.gpu_forest_population_seed()?;
                 let (tx,rx)=channel();let (seed,style,centre)=(self.seed,self.style(),self.pos);
@@ -556,7 +609,12 @@ impl Game for Fly {
                 let mut grass = std::mem::take(&mut self.grass_cells);
                 background(move || {
                     let roots = forest(seed, &style, &lands, centre, world, track.as_ref(), &mut grass);
-                    let _ = tx.send((ForestArea { centre, grass, stand: None }, preparation.prepare(&roots)));
+                    let update = if roots.len() > preparation.capacity() {
+                        ForestUpdate::Grow
+                    } else {
+                        ForestUpdate::Replace(centre, grass, preparation.prepare(&roots))
+                    };
+                    let _ = tx.send(update);
                 });
                 self.forest_building=Some(rx);
             }
@@ -581,6 +639,10 @@ impl Game for Fly {
         // ground, in steps of sqrt(2) (each step resizes the map), at most out
         // to the trees: from 600 m up its edge read as a ring in the forest.
         if let Some(renderer)=frame.renderer() {
+            if self.inspector.is_none() && (self.built_world.trees || self.built_world.grass)
+                && let Some(runtime) = renderer.gpu_forest_runtime() {
+                runtime.set_variant_fade_camera(pos.to_array());
+            }
             // A rebuilt renderer starts native: apply the mode to each one.
             if let Err(e)=renderer.set_upscale(frame.gpu,self.upscale) {
                 self.last_action=format!("upscaling {} unavailable: {e}",self.upscale.as_str());
@@ -785,11 +847,16 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     let palette = match (world.trees && (pine_forest().is_some() || pine_ages() || grown())).then(|| cooked_flora(lands)) {
         Some(Ok(plants)) if std::env::var("KERN_FAR_FOREST_MEASURED").map_or(true, |v| v != "0") => {
             // The canopy only: a flora's understory is not seen from afar.
-            let canopy: Vec<bool> = lands.biomes.iter().filter_map(|b| b.flora.grown)
-                .flat_map(|g| [vec![true; g.trees.len()], vec![false; g.shrubs.len()]].concat()).collect();
-            let proxies: Vec<_> = plants.iter().enumerate().filter(|(i, _)| !grown() || canopy[*i]).filter_map(|(_, p)| p.proxy()).collect();
-            measured = VegetationStyle { forest: palette.forest.measured(&proxies), ..*palette };
-            eprintln!("far forest from grown pines: {:?}", measured.forest);
+            let forest = if grown() && !pine_ages() && pine_forest().is_none() {
+                let shares = lands.biomes.iter().filter_map(|b| b.flora.grown).flat_map(|g|
+                    g.trees.iter().map(|p| p.share).chain(std::iter::repeat_n(0., g.shrubs.len()))
+                );
+                palette.forest.measured_weighted(plants.iter().zip(shares).filter_map(|(p, share)| Some((p.proxy()?, share))))
+            } else {
+                palette.forest.measured_weighted(plants.iter().filter_map(|p| Some((p.proxy()?, 1.))))
+            };
+            measured = VegetationStyle { forest, ..*palette };
+            eprintln!("far forest from measured canopy: {:?}", measured.forest);
             &measured
         }
         _ => palette,
@@ -807,6 +874,7 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     scene.add_texture(&root.join("mossy_rock_albedo.jpg"))?;
     let material = scene.add_material(Material { tint: [1.0; 3], layer: t0, roughness: 0.9, flags: TERRAIN | SURFACE, scale: 4.0, metal: 0.0 });
     if world.trees || world.grass {
+        scene.spatial_vegetation_aa = true;
         let roots = forest(seed, &style, lands, centre, world, track.as_ref(), &mut grass);
         recipe_spruces(&mut scene, lands, palette.meadow_dry_season, world, &roots, world.branch_slots)?;
     }
@@ -818,24 +886,14 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
         let grounds: Vec<_> = lands.biomes.iter().map(|b| render::biome::Environment { biome: *b, ..*env }.vegetation().ground).collect();
         layers.regions = Some((regions, grounds));
     }
-    // Drawn trees hand over to the painted forest in the outer 15 % of their
-    // radius, tree by tree (forest_field::handover_keep), so the forest share
-    // holds across the ring.
+    // Both sides use the outer 15% for the camera-relative coverage change.
     if world.trees {
-        let (start, end) = handover_band(world);
+        let (start, end) = if camera_forest() { world.tree_band() } else { handover_band(world) };
         layers.forest = Some(procedural_terrain::ForestBand {
             centre: [centre.x, centre.z], start, end, density: world.tree_density,
         });
     }
-    // Past the grass disc the ground takes the blades' mean colour (measured
-    // against the bare ground at the disc edge; KERN_GRASS_PROXY=r,g,b to tune).
-    if world.grass {
-        let tint=std::env::var("KERN_GRASS_PROXY").ok().and_then(|v|{
-            let p:Vec<f32>=v.split(',').filter_map(|x|x.trim().parse().ok()).collect();
-            (p.len()==3).then(||[p[0],p[1],p[2]])}).unwrap_or([0.6,0.85,0.5]);
-        layers.grass = Some(procedural_terrain::GrassProxy { radius: GRASS_RADIUS, tint });
-    }
-    let stand = if world.arboretum {
+    let mut stand = if world.arboretum {
         layers.forest = Some(arboretum::band(Vec2::new(centre.x, centre.z)));
         Some(arboretum::Stand::load(&mut scene, seed, *env, material, Vec2::new(centre.x, centre.z), world.branch_slots)?)
     } else { None };
@@ -854,6 +912,28 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
         forest.page_budget.upload_bytes = 24 << 20;
     }
     let mut pool = layers.build(&mut scene, POOL, material, seed, style);
+    if world.grass {
+        let tint = std::env::var("KERN_GRASS_PROXY").ok().and_then(|v| {
+            v.split(',').map(|x| x.trim().parse::<f32>()).collect::<Result<Vec<_>, _>>().ok()?.try_into().ok()
+        }).unwrap_or([1.; 3]);
+        procedural_terrain::grass_cell_proxy(&mut scene, material, GRASS_FADE, style.grass, palette.meadow_dry_season, tint);
+    }
+    let mut sites = stand.as_mut().and_then(|s| s.reserve_projections(&mut scene));
+    if world.trees && !world.arboretum && camera_forest() {
+        procedural_terrain::pair_camera_forest(&mut scene, material, grown());
+        // A single recipe flora has a known variant order and one set of
+        // weights. Region mixtures and ditch rows use their own placement.
+        if let [biome] = lands.biomes.as_slice() && !grown() && !biome.flora.tree_rows {
+            let plants = cooked_flora(lands)?;
+            let canopy = biome.flora.trees.iter().filter(|(_, w)| *w > 0.)
+                .zip(plants).map(|((_, w), plant)| Some((plant.proxy()?, *w)))
+                .collect::<Option<Vec<_>>>();
+            if let Some(trees) = canopy {
+                sites = procedural_terrain::recipe_forest_sites(&mut scene, material, &trees,
+                    biome.flora.tree_scale, Vec2::new(centre.x, centre.z), track.clone());
+            }
+        }
+    }
     // The --track road: the land bends to it, and its pixels draw gravel.
     if let Some(w) = track.clone() {
         if !std::env::args().any(|a| a == "--no-buildings") { buildings(&mut scene, &w, seed, &style); }
@@ -898,7 +978,6 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     // the open-sky exposure the understory was near black, and followed in
     // full its deep shade looked like an overcast field.
     if world.trees && style.forest_cover > 0.5 {
-        scene.spatial_vegetation_aa = true;
         light.auto_exposure = Some(render::auto_exposure::AutoExposure { adaptation: 0.85, ..Default::default() });
         // Warm shafts at low sun, cooler scattered light in the understory.
         let low_sun = (1.0 - light.sun_dir.y).clamp(0.0, 1.0);
@@ -912,7 +991,7 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     for kv in std::env::args().collect::<Vec<_>>().windows(2).filter(|w| w[0] == "--light").flat_map(|w| w[1].split(',').map(String::from).collect::<Vec<_>>()) {
         if let Err(e) = light.set(&kv) { eprintln!("--light {kv}: {e}"); }
     }
-    Ok((scene, light, pool, ForestArea { centre, grass, stand }))
+    Ok((scene, light, pool, ForestArea { centre, grass, stand, sites }))
 }
 
 /// The renderer for `scene`, built on the scene thread: the swap then
@@ -1059,8 +1138,25 @@ fn recipe_spruces(scene:&mut Scene,lands:&render::biome::Lands,season:f32,world:
     // Reserve the complete grass domain even when the initial location is
     // bare. Entering a meadow must not overflow an initially tiny population.
     let grass_capacity=if world.grass {((2.*GRASS_RADIUS/recipe_forest::MEADOW_CELL_SIZE).ceil()as usize+3).pow(2)} else {0};
-    let capacity=(roots.len()*2).max(grass_capacity).max(16384);
+    // Keep spare space for streaming, but don't duplicate a whole dense
+    // biome. Each parked root also spends one of the 19-bit owner IDs
+    // shared with the species templates and all resident branches.
+    let spare = roots.len().min(1 << 16);
+    let capacity=(roots.len()+spare).max(grass_capacity).max(16384);
     render::foliage_runtime::plant_species_population(scene,&species,roots,capacity,branch_slots,policy)?;
+    if world.grass {
+        let forest = scene.gpu_forest.as_mut().unwrap();
+        for variant in species.len() - grass.len()..species.len() {
+            forest.set_ground_cover_fade(variant, GRASS_FADE[0], GRASS_FADE[1])?;
+        }
+    }
+    if world.trees && camera_forest() {
+        let forest = scene.gpu_forest.as_mut().unwrap();
+        for (variant, shrub) in shrub_variants(lands, grown()).into_iter().enumerate() {
+            let (start, end) = if shrub { world.shrub_band() } else { world.tree_band() };
+            if end > 0. { forest.set_variant_fade(variant, start, end)?; }
+        }
+    }
     // Budget override for reproducible pressure tests; the same cache path is
     // used at every size, including normal gameplay.
     let args=std::env::args().collect::<Vec<_>>();
@@ -1091,12 +1187,79 @@ fn recipe_spruces(scene:&mut Scene,lands:&render::biome::Lands,season:f32,world:
     println!("GPU vegetation: {} world roots, {capacity} reserved roots, {branch_slots} shared branch slots",roots.len());Ok(())
 }
 
+// Pinned trees stand regardless of distance within the placement disc.
+// Keep the authored and single-species inspection modes on their own cut.
+fn camera_forest() -> bool {
+    OVERRIDES.get().is_none_or(|o| o.is_empty()) && !pine_ages() && pine_forest().is_none()
+        && !std::env::args().any(|a| a == "--pine-solo")
+}
+
+// Grown variants concatenate each region's two layers. Recipes are
+// deduplicated by name, so a species used in both keeps the tree range.
+fn shrub_variants(lands: &render::biome::Lands, grown: bool) -> Vec<bool> {
+    if grown {
+        lands.biomes.iter().filter_map(|b| b.flora.grown).flat_map(|g|
+            std::iter::repeat_n(false, g.trees.len()).chain(std::iter::repeat_n(true, g.shrubs.len()))
+        ).collect()
+    } else {
+        lands.species().into_iter().map(|(name, _)| !lands.biomes.iter().any(|b|
+            b.flora.trees.iter().any(|&(n, share)| n == name && share > 0.)
+        )).collect()
+    }
+}
+
+impl World {
+    fn recentre(self) -> f32 { if self.grass { GRASS_RECENTRE } else { TREES_RECENTRE } }
+    // Let the worker finish after crossing the streaming threshold. Spend
+    // the outer part of large discs on this guard to bound root residency.
+    fn guard(self) -> f32 { self.recentre() + 40. }
+    fn tree_band(self) -> (f32, f32) {
+        let end = (self.tree_radius - self.guard()).max(self.tree_radius * 0.85);
+        (0.85 * end, end)
+    }
+    fn shrub_band(self) -> (f32, f32) {
+        let end = self.tree_band().1.min((SHRUB_RADIUS - self.guard()).max(0.75 * SHRUB_RADIUS));
+        (0.75 * end, end)
+    }
+}
+
+/// Place all regions' trees first so shrubs can keep clear of every trunk.
+/// A short tree range still needs the neighbouring trunks just outside it.
+fn woody_roots(trees: &[render::placement::Rule], shrubs: &[render::placement::Rule],
+    land: &dyn render::placement::World, centre: Vec2, world: World, edits: Option<&render::overrides::Overrides>,
+) -> Vec<WorldRoot> {
+    use render::placement::{self, Instance, Rule};
+    // Guard roots are culled before GPU refinement.
+    let moving = edits.is_none() && camera_forest();
+    let (start, end) = if moving { world.tree_band() } else { handover_band(world) };
+    let guard = if moving { world.guard() } else { 0. };
+    let radius = if moving { world.shrub_band().1 + guard } else { world.tree_radius.min(SHRUB_RADIUS) };
+    let margin = shrubs.iter().flat_map(|r| &r.avoid).map(|&(_, d)| d).fold(0., f32::max);
+    let reach = (end + guard).max(radius + margin);
+    let edited = |placed: Vec<Instance>, rules: &[Rule], radius| match edits {
+        Some(o) => o.apply(placed, rules, land, centre, radius),
+        None => placed,
+    };
+    // Moved or added trees block at their actual position. A tree handed
+    // over to the terrain still stands there. Pinned shrubs win over rules.
+    let trunks = edited(placement::place(trees, land, centre, reach), trees, reach);
+    let plants = edited(placement::place_after(shrubs, land, centre, radius, &trunks), shrubs, radius);
+    trunks.into_iter().filter(|t| {
+        if moving { return Vec2::new(t.pos.x, t.pos.z).distance_squared(centre) <= (end + guard).powi(2); }
+        if edits.is_some_and(|o| o.edits.contains_key(&t.id)) {
+            return Vec2::new(t.pos.x, t.pos.z).distance(centre) <= world.tree_radius;
+        }
+        render::forest_field::handover_keep(t.pos, centre, start, end)
+    }).chain(plants).map(|t| WorldRoot { id: t.id, placement: RootPlacement {
+        up: Vec3::Y, pos: t.pos, yaw: t.yaw, scale: t.scale.y, variant: t.variant as usize,
+    }}).collect()
+}
+
 /// Trees within `world.tree_radius` of `centre`, from the engine's forest
 /// field (the distant terrain draws the same forest). Position, yaw, scale
 /// and variant.
 fn forest(seed: u32, style: &Style, lands: &render::biome::Lands, centre: Vec3, world: World, track: Option<&Arc<Constraints>>, grass: &mut GrassCells) -> Vec<WorldRoot> {
     use render::placement::{self, TerrainWorld};
-    let (start, end) = handover_band(world);
     let c = Vec2::new(centre.x, centre.z);
     // Bent to the --track road; the rules keep off it (placement::off_road).
     let land = TerrainWorld { seed, style, constraints: track.map(Arc::as_ref) };
@@ -1123,16 +1286,12 @@ fn forest(seed: u32, style: &Style, lands: &render::biome::Lands, centre: Vec3, 
         else {eprintln!("overrides: wrote {} edits to {path}",edits.edits.len());}
         let _=OVERRIDES.set(edits);
     }
-    let edits=OVERRIDES.get().filter(|o|!o.is_empty());
-    let edited=|placed:Vec<placement::Instance>,rules:&[placement::Rule],radius:f32|match edits {Some(o)=>o.apply(placed,rules,&land,c,radius),None=>placed};
-    let woody=if world.trees {edited(placement::place(&trees, &land, c, world.tree_radius),&trees,world.tree_radius).into_iter()
-        .filter(|t| edits.is_some_and(|o|o.edits.contains_key(&t.id)) || render::forest_field::handover_keep(t.pos, c, start, end))
-        // A grown forest (--pine-forest, --spruce-forest) makes every root a
-        // full tree, so no shrubs: as trees they stood only within
-        // SHRUB_RADIUS of the forest centre, and each recentre popped whole
-        // trees in and out at 250-550 m (Joep's playtest, 9 November).
-        .chain(if pine_forest().is_some() {Vec::new()} else {edited(placement::place(&shrubs, &land, c, world.tree_radius.min(SHRUB_RADIUS)),&shrubs,world.tree_radius.min(SHRUB_RADIUS))})
-        .map(|t|WorldRoot {id:t.id,placement:RootPlacement {up:Vec3::Y,pos:t.pos,yaw:t.yaw,scale:t.scale.y,variant:t.variant as usize}}).collect()} else {Vec::new()};
+    let woody = if world.trees {
+        // The single-species modes turn every root into a full tree. Keep
+        // shrubs out so whole trees never pop in and out at SHRUB_RADIUS.
+        let edits = OVERRIDES.get().filter(|o| !o.is_empty());
+        woody_roots(&trees, if pine_forest().is_some() { &[] } else { &shrubs }, &land, c, world, edits)
+    } else { Vec::new() };
     // One pine per age in a row 30 m north of the start, spaced by size.
     let woody:Vec<WorldRoot>=if world.trees && pine_ages() {
         // Anchored where the first build put it: the forest centre follows the
@@ -1180,7 +1339,7 @@ static OVERRIDES: std::sync::OnceLock<render::overrides::Overrides> = std::sync:
 /// their coarsest level (scale pegged, long streaks on slopes).
 const SHADOW_REACH_MAX: f32 = 1500.0;
 
-/// Shrubs are placed this far around the camera (metres).
+/// Nominal shrub radius, including the usual streaming margin (metres).
 const SHRUB_RADIUS: f32 = 400.0;
 
 /// Where drawn trees hand over to the painted forest (metres from the centre).
@@ -1211,10 +1370,9 @@ impl GrassCells {
                 let x = (i as f32 + 0.5) * cell + shift;
                 let d = Vec2::new(x, z).distance(centre);
                 if d > radius { continue; }
-                // The ground proxy takes over across the outer 30%. This test
-                // depends on the new centre even when the placement is cached.
+                // All overlapping cells survive a stream swap. Only the GPU
+                // changes coverage, continuously from the current camera.
                 let key = Cell::new(i, j, seed);
-                if key.hash(81) < ((d - 0.7 * radius) / (0.3 * radius)).clamp(0., 1.) { continue; }
                 let root = placements.entry((i, j)).or_insert_with(|| {
                     let ground = land.ground(x, z);
                     let sparse = 0.5 + 0.8 * terrain_field::noised(Vec2::new(x, z) / 40., seed.wrapping_add(31)).x > grass(x, z);
@@ -1363,13 +1521,6 @@ fn main() -> Result<(), String> {
         branch_slots: arg("--branch-slots").map(|n|n.parse().map_err(|_|"--branch-slots N")).transpose()?.unwrap_or(if low {512}else{World::default().branch_slots}), ..World::default() };
     let mut game = Fly::new(seed, style, world)?;
     game.upscale = arg("--upscale").unwrap_or_else(|| "native".into()).parse()?;
-    if let Some(at) = arg("--at") {
-        let at = at.split(',').map(|n| n.parse::<f32>().map_err(|_| "--at X,Z,ABOVE,YAW,PITCH")).collect::<Result<Vec<_>, _>>()?;
-        let &[x, z, above, yaw, pitch] = at.as_slice() else { return Err("--at X,Z,ABOVE,YAW,PITCH".into()); };
-        game.pos = Vec3::new(x, game.ground(x, z) + above, z);
-        game.prev = game.pos;
-        (game.yaw, game.pitch) = (yaw, pitch);
-    }
     // Explicit speed overrides captured camera state in interactive runs too.
     if let Some(speed) = arg("--speed") {
         let speed = speed.parse::<f32>().map_err(|_| "--speed needs metres per second")?;
@@ -1663,6 +1814,49 @@ mod vegetation_tests {
         fn clearance(&self,x:f32,_z:f32)->f32 {if (2.0..4.0).contains(&x) {0.} else {100.}}
     }
     #[test]
+    fn camera_bands_stay_inside_both_populations_during_a_stream_swap() {
+        use render::biome::{Biome, Lands};
+        let lands = Lands { biomes: vec![Biome::named("swiss").unwrap(), Biome::named("jungle").unwrap()] };
+        let shrubs = shrub_variants(&lands, true);
+        assert_eq!(shrubs.len(), lands.grown().len());
+        assert_eq!(shrubs.iter().filter(|&&s| s).count(), 8);
+        assert!(shrubs.ends_with(&[true; 8]));
+        for ((name, _), shrub) in lands.species().into_iter().zip(shrub_variants(&lands, false)) {
+            assert_eq!(shrub, matches!(name, "shrub" | "juniper"));
+        }
+        for grass in [false, true] {
+            let world = World { grass, ..World::default() };
+            assert!(world.tree_band().1 + world.guard() <= world.tree_radius);
+            assert!(world.shrub_band().1 + world.guard() <= 490.);
+            if grass { assert!(GRASS_FADE[1] + world.guard() <= GRASS_RADIUS); }
+        }
+    }
+
+    #[test]
+    fn shrubs_respect_edited_trunks_across_the_stream_edge_and_keep_pins() {
+        use render::{biome::Biome, overrides::{Overrides, Pinned}, placement};
+        let jungle = Biome::named("jungle").unwrap();
+        let land = placement::TerrainWorld { seed: 1, style: &jungle.terrain, constraints: None };
+        let (trees, shrubs): (Vec<_>, Vec<_>) = jungle.grown_rules().into_iter().partition(|r| r.id == placement::TREE);
+        let world = World { tree_radius: 60., ..World::default() };
+        let roots = |c, edits: &Overrides| woody_roots(&trees, &shrubs, &land, c, world, Some(edits));
+        let mut edits = Overrides::default();
+        let free = roots(Vec2::ZERO, &edits);
+        let shrub = free.iter().find(|r| r.id >> 48 == u64::from(render::biome::SHRUB)).unwrap();
+        let p = shrub.placement;
+        let edge = Vec2::new(p.pos.x - 59.5, p.pos.z);
+        let present = |c, edits: &Overrides, id| roots(c, edits).iter().any(|r| r.id == id);
+        assert!(present(edge, &edits, shrub.id));
+        let pin = Pinned { rule: placement::TREE, x: p.pos.x + 1., z: p.pos.z, lift: 0., yaw: 0., scale: Vec3::ONE, variant: 0 };
+        let trunk = edits.add(pin);
+        assert!(!present(edge, &edits, trunk));
+        assert!(!present(edge, &edits, shrub.id));
+        assert!(!present(edge + Vec2::X * 5., &edits, shrub.id));
+        edits.replace(shrub.id, Pinned { rule: render::biome::SHRUB, x: p.pos.x, variant: p.variant as u32, ..pin });
+        assert!(present(edge, &edits, shrub.id));
+    }
+
+    #[test]
     fn grass_cells_follow_terrain_changes() {
         let mut cache = GrassCells::default();
         let road = Arc::new(Constraints::default());
@@ -1720,7 +1914,10 @@ mod vegetation_tests {
             assert!((p.pos.y-(0.2*p.pos.x-0.1*p.pos.z-0.015)).abs()<1e-5);
             assert!(p.up.abs_diff_eq(Vec3::new(-0.2,1.,0.1).normalize(),1e-5));
             assert!(!(2.0..4.0).contains(&p.pos.x));assert!((7..7+GRASS_VARIANT_SEEDS.len()).contains(&p.variant));
-            if let Some(next)=b.iter().find(|r|r.id==root.id) {assert_eq!(root,next);overlap+=1;}
+            let next = b.iter().find(|r| r.id == root.id);
+            let inside = Vec2::new(p.pos.x, p.pos.z).distance(Vec2::new(4., 0.)) <= 12.;
+            assert_eq!(next.is_some(), inside, "no thinning in the overlap");
+            if let Some(next) = next { assert_eq!(root,next); overlap+=1; }
         }
         assert!(overlap>a.len()/3);
     }

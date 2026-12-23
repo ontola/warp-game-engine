@@ -19,6 +19,13 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Arboretum handover in F4 captures, 23 December](2026-12-23-arboretum-edge.md)
+- [Filtering gaps in moving crowns, 23 December](2026-12-23-tree-coverage.md)
+- [Moving trees without TAA, 23 December](2026-12-23-tree-motion.md)
+- [Tree silhouettes across rocky slopes, 23 December](2026-12-23-terrain-lod.md)
+- [Grass and trunk feedback, 23 December](2026-12-23-terrain-grass.md)
+- [Distant canopy shape and moving shadows, 23 December](2026-12-23-terrain-crowns.md)
+- [Terrain relief and forest transitions in flight, 23 December](2026-12-23-terrain-ecotone.md)
 - [Lighting without TAA in rooms and the jungle, 22 December](2026-12-22-lighting-spatial.md)
 - [Native vegetation without TAA, 22 December](2026-12-22-vegetation-spatial-aa.md)
 - [A dark forest floor, 22 December](2026-12-22-dark-forest-floor.md)

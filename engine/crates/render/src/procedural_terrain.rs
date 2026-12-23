@@ -163,7 +163,9 @@ fn style_block(scene: &mut Scene, material: u32) -> usize {
     let first = scene.materials.len();
     assert!(first < 1 << 24, "terrain style material index out of range");
     let forest: [Material; 2] = bytemuck::cast(forest_field::ForestStyle::default());
-    let ground: [Material; 4] = bytemuck::cast(vegetation_style::GroundStyle::default());
+    let mut ground = vegetation_style::GroundStyle::default();
+    ground.reserved[2] = scene.procedural_terrain.as_ref().map(|spec| spec.style).unwrap_or_default().snow_line;
+    let ground: [Material; 4] = bytemuck::cast(ground);
     scene.materials.extend(forest);
     scene.materials.push(Material { tint: [0.0; 3], layer: -1, roughness: 1.0, flags: 0, scale: 1.0, metal: 0.0 });
     scene.materials.extend(ground);
@@ -179,12 +181,14 @@ pub fn vegetation_style(scene: &mut Scene, material: u32, style: &vegetation_sty
     let first = style_block(scene, material);
     let forest: [Material; 2] = bytemuck::cast(style.forest);
     let ground: [Material; 4] = bytemuck::cast(style.ground);
-    // The region palette pointer (region_ground) lives in the ground's
-    // reserved word; a new palette keeps it.
+    // Keep the region pointer and the terrain's snow line when changing
+    // the palette, including seasonal snow cover.
     let regions = scene.materials[first + 6].roughness;
+    let snow_line = scene.materials[first + 6].scale;
     scene.materials[first..first + 2].copy_from_slice(&forest);
     scene.materials[first + 3..first + 7].copy_from_slice(&ground);
     scene.materials[first + 6].roughness = regions;
+    scene.materials[first + 6].scale = snow_line;
 }
 
 /// Ground colours per region (crate::regions): region kind k is drawn in
@@ -196,7 +200,12 @@ pub fn vegetation_style(scene: &mut Scene, material: u32, style: &vegetation_sty
 /// GroundStyle's reserved.x points at it (first + 1, 0 for none).
 pub fn region_ground(scene: &mut Scene, material: u32, regions: &crate::regions::Regions, grounds: &[vegetation_style::GroundStyle]) {
     let first = style_block(scene, material);
-    let words = regions.surface_words(bytemuck::cast_slice(grounds), 32);
+    // Blend the forest's altitude limit with the same weights as the land.
+    let mut grounds = grounds.to_vec();
+    for (ground, style) in grounds.iter_mut().zip(&regions.styles) {
+        ground.reserved[2] = style.snow_line;
+    }
+    let words = regions.surface_words(bytemuck::cast_slice(&grounds), 32);
     let at = scene.materials.len();
     assert!(at + words.len() / 8 < 1 << 24, "region ground material index out of range");
     for chunk in words.chunks(8) {
@@ -237,6 +246,20 @@ fn meadow_blade_colour(dry: f32, edits: [f32; 3]) -> i32 {
     pack_field_albedo(crate::meadow_windswept::mean_albedo(dry) * Vec3::from_array(edits))
 }
 
+/// Terrain beneath recipe grass. A negative threshold distinguishes the
+/// 1.5 m cells from streamed windswept blades and the simple soil tint.
+pub fn grass_cell_proxy(scene: &mut Scene, material: u32, fade: [f32; 2], cover: f32,
+    dry: f32, tint: [f32; 3]) {
+    let at = style_block(scene, material) + 7;
+    let m = &mut scene.materials[at];
+    m.layer = pack_field_albedo(crate::foliage_assembly::grass_pigment(dry) * Vec3::from_array(tint));
+    m.tint[1] = if cover > 0. { fade[1] } else { 0. };
+    m.tint[2] = -cover.clamp(0., 1.);
+    m.roughness = fade[0];
+    m.scale = 1.;
+    m.metal = 1.;
+}
+
 /// Match a streamed meadow's fade, patch coverage and live quality settings.
 /// Returns the changed material index for a partial GPU upload. Shares the
 /// grass proxy slot with the simpler tint used by static grass cells.
@@ -270,14 +293,28 @@ pub fn far_forest(scene: &mut Scene, material: u32, start_m: f32, density: f32, 
         layer: -1, roughness: 0.0, flags: 0, scale: start_m.max(0.0), metal: 0.0 };
 }
 
-/// The far forest's `terrain_field::Style::forest_slopes` and
-/// `forest_cover` (after far_forest or far_forest_handover), so the painted
+/// The far forest's `terrain_field::Style::forest_slopes`, `forest_cover`
+/// and `snow_line` (after far_forest or far_forest_handover), so the painted
 /// forest and the ground's colour keep to the same sites as the placed
 /// trees. (The params' layer, two snorm16; its unset -1 reads as 0, 0.)
 pub fn far_forest_site(scene: &mut Scene, material: u32, style: &terrain_field::Style) {
     let first = style_block(scene, material);
     let word = |x: f32| u32::from((x.clamp(-1.0, 1.0) * 32767.0).round() as i16 as u16);
     scene.materials[first + 2].layer = (word(style.forest_slopes) | word(style.forest_cover) << 16) as i32;
+    scene.materials[first + 6].scale = style.snow_line;
+}
+
+/// Pair a statistical forest with voxel roots using camera-relative variant
+/// fades. The loaded population needs a guard beyond the visible band.
+/// Call after far_forest_handover. The unused centre Z can then point
+/// to the species table built by [recipe_forest_projections].
+pub fn pair_camera_forest(scene: &mut Scene, material: u32, grown: bool) {
+    let first = style_block(scene, material);
+    let params = &mut scene.materials[first + 2];
+    // Paired, without a fixed centre. The unused X selects the scale rule.
+    params.flags = 2;
+    params.tint[2] = if grown { 1. } else { 0. };
+    params.roughness = 0.;
 }
 
 /// far_forest for trees placed around `centre` (x, z) and handed over in the
@@ -313,6 +350,10 @@ pub fn forest_projections_with_albedo(
         scene.materials.resize(scene.materials.len() + 2 * forms.len(), Material::zeroed());
     }
     let start = scene.materials[params].flags as usize;
+    write_projections(scene, start, forms);
+}
+
+fn write_projections(scene: &mut Scene, start: usize, forms: &[(crate::tree_impostor::CrownProjection, Option<Vec3>)]) {
     for (i, (p, albedo)) in forms.iter().enumerate() {
         scene.materials[start + i * 2] = Material {
             tint: p.side, layer: p.layer, roughness: p.size.x, scale: p.size.y, metal: p.size.z, flags: 0,
@@ -324,6 +365,88 @@ pub fn forest_projections_with_albedo(
     }
 }
 
+// Match biome::layered's normalized choice on channel 7. Pad the last
+// threshold to one so roundoff never selects a missing species.
+fn species_thresholds(weights: &[f32]) -> Option<[f32; 3]> {
+    let total: f32 = weights.iter().sum();
+    if !(1..=4).contains(&weights.len()) || !total.is_finite() || weights.iter().any(|&w| w <= 0.) {
+        return None;
+    }
+    let mut cuts = [1.; 3];
+    let mut sum = 0.;
+    for (i, &weight) in weights[..weights.len() - 1].iter().enumerate() {
+        sum += weight / total;
+        cuts[i] = sum;
+    }
+    Some(cuts)
+}
+
+pub use forest_field::projection::RecipeSites;
+
+/// Project the same canopy species that the GPU forest draws. The pairs
+/// are whole-plant proxies and their placement weights, in variant order.
+/// Missing masks leave the analytic canopy intact. Call once after reserve
+/// and pair_camera_forest. This appends 4 MiB to Scene::aux around centre.
+pub fn recipe_forest_projections(
+    scene: &mut Scene, ground: u32, trees: &[(&crate::foliage_voxel::VoxelAsset, f32)], scale: f32,
+    centre: glam::Vec2,
+) -> bool {
+    let constraints = scene.procedural_terrain.as_ref().and_then(|spec| spec.constraints.clone());
+    recipe_forest_sites(scene, ground, trees, scale, centre, constraints).is_some()
+}
+
+/// Like recipe_forest_projections, with a movable window of planted root
+/// elevations. Pass the same constraints as the near population.
+pub fn recipe_forest_sites(
+    scene: &mut Scene, ground: u32, trees: &[(&crate::foliage_voxel::VoxelAsset, f32)], scale: f32,
+    centre: glam::Vec2, constraints: Option<Arc<world_constraints::World>>,
+) -> Option<RecipeSites> {
+    let first = style_block(scene, ground);
+    let params = scene.materials[first + 2];
+    if params.flags != 2 || params.tint[2] != 0. || params.roughness != 0. || params.tint[1] <= 0.
+        || !scale.is_finite() || scale <= 0. { return None; }
+    let (plants, weights): (Vec<_>, Vec<_>) = trees.iter().copied().unzip();
+    let cuts = species_thresholds(&weights)?;
+    let masks = forest_field::projection::bake(scene, &plants)?;
+    let mut radius = 0.0_f32;
+    let mut height = 0.0_f32;
+    let mut mean = Vec3::ZERO;
+    let mut area = 0.;
+    let mut mean_height = 0.;
+    let total: f32 = weights.iter().sum();
+    let forms: Vec<_> = masks.into_iter().zip(trees).map(|(mut p, &(asset, weight))| {
+        p.centre *= scale;
+        p.size *= scale;
+        let edge = p.centre.abs() + 0.5 * p.size;
+        radius = radius.max(edge.x.max(edge.z));
+        height = height.max(edge.y);
+        let measured = forest_field::ForestStyle::default().measured(&[asset]);
+        let [r, g, b, _] = measured.needles;
+        let colour = Vec3::new(r, g, b);
+        let share = weight / total;
+        area += share * measured.crown[1] * scale * scale;
+        mean_height += share * measured.far[3] * scale;
+        mean += share * colour;
+        (p, Some(colour))
+    }).collect();
+    // Keep the landscape's palette. Apply the relative species colours
+    // about that mean and use the measured dimensions for subpixel crowns.
+    let mut style: forest_field::ForestStyle = bytemuck::cast([scene.materials[first], scene.materials[first + 1]]);
+    style.far[3] = mean_height;
+    style.crown[0] = (area / std::f32::consts::PI).sqrt() * forest_field::CELL;
+    style.crown[1] = area;
+    let forest: [Material; 2] = bytemuck::cast(style);
+    scene.materials[first..first + 2].copy_from_slice(&forest);
+    let table = scene.materials.len();
+    scene.materials[first + 2].roughness = table as f32;
+    let seed = scene.materials[ground as usize].metal as u32;
+    let sites = RecipeSites::reserve(scene, centre, seed, params.tint[1], constraints);
+    scene.materials.push(Material { tint: cuts, scale: height, roughness: radius, layer: pack_field_albedo(mean), flags: sites.offset() as u32, ..Material::zeroed() });
+    scene.materials.resize(table + 1 + forms.len() * 2, Material::zeroed());
+    write_projections(scene, table + 1, &forms);
+    Some(sites)
+}
+
 /// Link this stand's strip atlases to the same handover as the terrain.
 /// Collect before dropping the texture names. Other trees and rectangular
 /// control impostors retain their normal coverage.
@@ -331,6 +454,7 @@ pub struct StripHandover {
     strips: Vec<usize>,
     params: usize,
     sites: Option<(usize, i32, f32)>,
+    root_grids: Option<u32>,
 }
 
 impl StripHandover {
@@ -343,14 +467,40 @@ impl StripHandover {
             scene.materials[i].scale == crate::tree_impostor::STRIP_SCALE
                 && crate::tree_impostor::is_material(scene, i as u32)
         }).collect();
-        Self { strips, params, sites: None }
+        Self { strips, params, sites: None, root_grids: None }
+    }
+
+    /// Project the strip atlas from planted elevations. The natural grid
+    /// follows the camera through RecipeSites::recenter. The supplementary
+    /// grove remains at world zero. Both grids select trees by the same
+    /// integer density threshold as the near population.
+    pub fn reserve_root_grids(
+        &mut self, scene: &mut Scene, centre: glam::Vec2, seed: u32,
+        style: terrain_field::Style, grove_cell: f32, grove_radius: f32,
+        grove: &[crate::placement::Instance],
+    ) -> RecipeSites {
+        assert!(self.sites.is_none() && self.root_grids.is_none());
+        let sites = RecipeSites::adjustable(scene, centre, seed, style);
+        let grove_at = scene.aux.len();
+        let fixed = forest_field::projection::grove_window(grove_cell, grove_radius, grove);
+        scene.aux.extend_from_slice(&fixed);
+        self.root_grids = Some(scene.materials.len() as u32);
+        scene.materials.push(Material {
+            flags: sites.offset() as u32 + 1,
+            // Keep auxiliary pointers distinct from texture layers.
+            layer: !(grove_at as i32),
+            metal: grove_cell,
+            tint: [grove_radius, 0., 0.],
+            ..Material::zeroed()
+        });
+        sites
     }
 
     /// Reserve before upload. One bit per natural forest cell, stored as
     /// three exact 24-bit integers per data material (44 KiB for 1.26 km).
     /// The margin keeps a moving camera inside the completed disc.
     pub fn reserve_sites(&mut self, scene: &mut Scene, radius: f32, margin: f32) {
-        assert!(self.sites.is_none() && radius > margin && margin >= 0.);
+        assert!(self.sites.is_none() && self.root_grids.is_none() && radius > margin && margin >= 0.);
         let at = scene.materials.len();
         let side = 2 * (radius / forest_field::CELL).ceil() as i32 + 1;
         let words = (side as usize).pow(2).div_ceil(72);
@@ -387,6 +537,20 @@ impl StripHandover {
     /// coverage decision per camera pixel with the projected stand.
     pub fn pair_voxels(&self, scene: &mut Scene) {
         scene.materials[self.params].flags |= 2;
+        if let Some(at) = self.root_grids {
+            let atlas = scene.materials[self.params + 5].flags as usize;
+            assert_ne!(atlas, 0);
+            let mut extent = Vec3::ZERO;
+            for form in scene.materials[atlas..atlas + 48].chunks_exact(2) {
+                let [a, b] = [form[0], form[1]];
+                let size = Vec3::new(a.roughness, a.scale, a.metal);
+                let centre = Vec3::new(b.roughness, b.scale, b.metal);
+                extent = extent.max(centre.abs() + 0.5 * size);
+            }
+            scene.materials[at as usize].scale = extent.y;
+            scene.materials[at as usize].roughness = extent.x.max(extent.z);
+            scene.materials[self.params].flags |= at << 2;
+        }
     }
 
     /// Move only the fade, leaving the streamed population in place.
@@ -426,8 +590,10 @@ pub fn reserve(scene: &mut Scene, capacity: u32, material: u32, seed: u32, style
     // (terrain is never metal) for detail finer than the mesh.
     scene.materials[material as usize].metal = seed as f32;
     // Ditches are drawn into the pixels too (terrain_surface.wgsl field_ditch).
-    if style.ditches > 0.0 {
+    // A style block created before reserve also needs the terrain's snow line.
+    if style.ditches > 0.0 || scene.materials[material as usize].scale < 0.0 {
         let first = style_block(scene, material);
+        scene.materials[first + 6].scale = style.snow_line;
         scene.materials[first + 7].tint[0] = style.ditches;
     }
     let first_vertex = scene.vertices.len() as u32;
@@ -962,6 +1128,15 @@ impl ProceduralTerrain {
         inst
     }
 
+    /// Input grids for comparing built slots with the CPU field. Ledges
+    /// displace the output vertices horizontally, including patch corners.
+    pub fn debug_grids(&self) -> impl Iterator<Item = (u32, [f32; 2], f32)> + '_ {
+        self.slots.iter().map(|(&key, &slot)| {
+            let job = self.job(key, slot);
+            (slot, job.origin, job.spacing)
+        })
+    }
+
     fn job(&self, (n, m): (Node, u32), slot: u32) -> Job {
         let size = self.size(n.level);
         Job { origin: [n.ix as f32 * size, n.iz as f32 * size], spacing: self.cell(n.level), mask: m, slot, morph: 0, morph_t: 1.0, _pad: 0 }
@@ -1354,6 +1529,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn projected_species_match_tree_rules_including_nonuniform_weights() {
+        use crate::placement::{Cell, Spot, TerrainWorld, World};
+        for name in ["swiss", "temperate", "alpine", "lowland", "tundra"] {
+            let biome = crate::biome::Biome::named(name).unwrap();
+            let world = TerrainWorld { seed: 115, style: &biome.terrain, constraints: None };
+            let ground = world.ground(0., 0.);
+            let trees = biome.rules().remove(0);
+            let weights: Vec<_> = biome.flora.trees.iter().map(|&(_, w)| w).filter(|&w| w > 0.).collect();
+            let cuts = species_thresholds(&weights).unwrap();
+            for i in -512..512 {
+                let cell = Cell::new(i, -i / 7, world.seed);
+                let shape = (trees.shape)(&Spot { cell, ground, world: &world });
+                let variant = cuts.iter().filter(|&&cut| cell.hash(7) >= cut).count();
+                assert_eq!(variant as u32, shape.variant, "{name} at {i}");
+                let scale = (0.75 + 0.5 * cell.hash(4)) * (0.9 + 0.25 * cell.hash(5));
+                assert!((scale * biome.flora.tree_scale - shape.scale.y).abs() < 1e-6);
+                assert_eq!(shape.lift, -0.2);
+            }
+        }
+        assert_eq!(species_thresholds(&[2.]), Some([1.; 3]));
+        for weights in [&[][..], &[0.], &[-1.], &[f32::NAN], &[1.; 5]] {
+            assert!(species_thresholds(weights).is_none());
+        }
+    }
+
+    #[test]
+    fn forest_snow_line_follows_terrain_across_regions_and_palette_changes() {
+        let mut scene = Scene::default();
+        let ground = scene.add_material(Material { layer: -1, ..Material::zeroed() });
+        let high = terrain_field::Style::swiss();
+        let low = terrain_field::Style { snow_line: 600., ..high };
+        let first = style_block(&mut scene, ground);
+        reserve(&mut scene, 1, ground, 3, high);
+        assert_eq!(scene.materials[first + 6].scale, high.snow_line);
+        far_forest_site(&mut scene, ground, &low);
+        let regions = crate::regions::Regions::split([low, high], glam::Vec2::ZERO, 512., glam::Vec2::X, 320., 0., 3);
+        region_ground(&mut scene, ground, &regions, &[Default::default(); 2]);
+        let mut palette = vegetation_style::VegetationStyle::default();
+        palette.ground.snow[3] = 1.;
+        vegetation_style(&mut scene, ground, &palette);
+        let params = scene.materials[first + 6];
+        assert_eq!(params.scale, low.snow_line);
+        // The encoded pointer is one-based. Skipping the grid header
+        // puts us at the first palette, four materials per region.
+        let palettes = params.roughness as usize;
+        for x in [-256., -38., 0., 67., 256.] {
+            let snow_line: f32 = regions.mix(x, 0.).into_iter().map(|(kind, weight)| {
+                scene.materials[palettes + 4 * kind as usize + 3].scale * weight
+            }).sum();
+            assert!((snow_line - regions.style_at(x, 0.).snow_line).abs() < 0.001);
+        }
+    }
+
+    #[test]
     fn projected_sites_track_negative_cells_and_clear_on_stream_swap() {
         let mut scene = Scene::default();
         let ground = scene.add_material(Material { layer: -1, ..Material::zeroed() });
@@ -1445,6 +1674,16 @@ mod tests {
         assert_eq!(scene.materials[at].flags, 337);
         assert_eq!(scene.materials[at].tint, [0.4, 0., 0.]);
         assert_eq!(meadow_proxy(&mut scene, material, fade, 0., Default::default()), None);
+
+        grass_cell_proxy(&mut scene, material, [12., 42.], 0.7, 0.4, [1.; 3]);
+        let data = scene.materials[at];
+        assert_eq!(data.flags, 337);
+        assert_eq!(data.tint, [0.4, 42., -0.7]);
+        assert_eq!(data.roughness, 12.);
+        let pigment = crate::foliage_assembly::grass_pigment(0.4);
+        assert!(Vec3::from_array(unpack(data.layer)).abs_diff_eq(pigment, 1. / 4096.));
+        grass_cell_proxy(&mut scene, material, [12., 42.], 0., 0.4, [1.; 3]);
+        assert_eq!(scene.materials[at].tint[1], 0.);
     }
 
     fn terrain() -> ProceduralTerrain {

@@ -53,6 +53,84 @@ and age. Both detail levels draw their wood and foliage from the same plant.
   Luau phone preset and forward renderer keep the rest pose. Space
   Racer keeps its giant trees and attached platforms fixed.
 
+### Moving through a procedural forest
+
+Terrain Fly starts streaming at the requested viewpoint, including
+`--at`. In an ordinary flight the interpolated camera drives the GPU
+coverage for each tree and the complementary terrain projection.
+The same per-root fade applies to branch detail and shadow casters.
+The worker loads extra roots beyond the visible radius so a change of
+streaming centre can keep the visible set. Those extra roots bypass
+refinement until the camera approaches. If a flight from bare high
+ground reaches a valley with more roots than the available slots,
+Terrain Fly rebuilds the scene in the background with a larger pool.
+
+With the default 2,500 m tree radius the last 190 m allow for 150 m of
+movement and 40 m while the worker runs. Trees fade over the outer 15%
+of the remaining range. Shrubs fade from 225 to 300 m. With `--grass`
+the worker moves more often and the guard shrinks to 55 m. Small test
+discs retain at least 85% of their radius and load the guard beyond it.
+Pinned layouts and the single-species inspection modes keep their own
+placement cuts. The arboretum has its own measured projections.
+
+Ordinary single-biome flights project each tree species onto the distant
+terrain. At scene creation Warp integrates the optical depth of the
+whole-plant voxels from the side and above. Up to four species share a
+256 × 256 texture. Each view is 64 × 64 with a gutter. The mip chain
+averages opacity so gaps survive filtering. The placement roll, scale and
+root depth match the detailed trees. Species tints vary around the biome
+palette. As individual trees become too small to resolve, their average
+cover and height follow the species mixture.
+
+The view and the sun project the silhouettes from each planted root.
+The terrain normal bounds the search for nearby trunks. A rock behind
+a tree can show the whole crown, and a bare slope can receive its shadow.
+Shadow coverage changes at the distance of each trunk. The terrain reuses
+the same sun projection where the detailed shadow maps run out.
+
+A 4 MiB table in `Scene::aux` holds a root elevation or an empty marker
+per 8 m cell across an 8,192 m square. Row and column masks add 256 KiB
+and let either projection skip empty cells. Terrain Fly uses the same growth
+rules, terrain and road clearance as the detailed population. After 512 m
+of travel a worker copies the overlap and samples only the new strips.
+The renderer uploads the origin and elevations together. Individual crowns
+blend into average stand cover between 2,800 and 3,350 m, or sooner if
+the pixel footprint grows too large. No temporal history is required.
+
+Recipe trunks have a fluted base around their collision cylinder and
+share vertex normals around the sides. Stems and limbs with a radius
+of at least 3 cm use the procedural bark material in rest space. This
+keeps the plates attached in wind and applies the stem receiver bias.
+Thin wood keeps its plain species colour.
+
+Mixed regions, ditch rows and missing proxies retain the analytic forest,
+which tapers upright crowns toward their tips on oblique views. For
+`--grown` the distant canopy averages tree proxies with the species
+shares, excluding understory plants. Joined banana leaf strips use
+different widths along the blade at the same triangle count.
+
+Ordinary `--grass` flights use the same GPU population for the 1.5 m
+meadow cells. Each contains nine jittered patches of 180 blades. The
+cell has full coverage within 12 m and fades out by 42 m in three
+dimensions. The streaming worker retains another 55 m of
+cells. Voxel roots store the two distances in words 9 and 10 of their
+unused source work table. Word 11 selects terrain-shaded ground cover.
+The per-variant camera uniform carries the eye height in its fourth
+component. Trees and shrubs still measure horizontal distance.
+
+The ground material shares the recipe's seasonal blade pigment and the
+40 m placement noise. A negative cover in terrain data material 7 selects
+the cell field. The positive range belongs to the arboretum meadow.
+Blades receive shadows from the scene. The terrain estimates tuft
+occlusion along the current sun direction, including in the gaps
+between nearby blades, so the cells need no voxel shadow pass.
+
+Looking toward the sun at shallow angles, the turf approximates light
+transmitted through the blades using their seasonal pigment a second
+time. Projected trees block ground reflections independently of the
+tuft detail. The coarse terrain buffer stores this coverage in five low
+bits of the second packed normal component, leaving 11 bits for that axis.
+
 ### Flying through the arboretum
 
 Build the inspection set from the repository root, then fly with the
@@ -72,6 +150,16 @@ and panel values. Pass `--from path/to/capture.json` to restore them.
 An executable named `arboretum` starts this mode directly. For a standalone
 bundle put the set in an adjacent `arboretum/` directory and the six Terrain
 Fly surface texture families in its `textures/` folder.
+
+On Windows, copy `engine/tools/arboretum-windows.py` and a starting F4
+capture named `pine.json` into a stable demo folder. Point the desktop
+shortcut at Python with the script's full path and `--repo C:\dev\warp-gg`.
+The launcher fetches origin/main on every start. Code changes trigger a
+dev build and a fresh bake in a temporary worktree. The launcher checks
+the world before replacing `current/` and reports update failures in the
+console. It leaves local branches and running games alone. Use `--prepare`
+to update without opening a window. The shortcut uses native resolution
+with TAA off. Feedback goes under the demo folder's `build/screenshots/`.
 
 - The baker grows two individuals per species at three ages, keeping the
   same seed, exposure and gap for each age series. The native `.cook` files
@@ -119,15 +207,22 @@ Fly surface texture families in its `textures/` folder.
   and the sun. The site hash and size agree with planted trees. Each
   resolved mask uses the linear pigment of that form's cooked voxel
   model when available. Subpixel stands approach the stand mean.
-  The automatic GPU cut stores one bit per natural planting cell in
-  the material table. The map updates with the placement disc and on
-  panel changes. It lets a crown hide a bare slope or reflective water
-  behind it. The projection blends back to the statistical stand
-  between 85% and 100% of the disc's usable radius, before the streaming
-  margin. Terrain without a linked atlas retains analytical coverage.
+  The desktop GPU cut uses planted elevations on the moving 8 m grid
+  and the fixed 5.5 m grove grid. Each height also stores the seven-bit
+  density roll for the live slider. Both the eye and the sun use these
+  roots, including where the ground behind a tree is bare rock or water.
+  At 2800–3350 m the projection blends into the statistical stand before
+  the 8192 m grid moves. A projected tree still needs terrain behind it.
+  Terrain without a linked atlas retains analytical coverage.
+  During a turn, streamed crowns within three bounding radii of the
+  camera compete for early refinement alongside retained branches,
+  even on the first frame in view. The slot and splat caps still apply.
 - The GPU meadow uses a separate world-aligned height grid. On
   procedural terrain the windswept blades, their contact and the turf
-  fade together between 22 and 36 m from the camera, including height.
+  fade together between 12 and 36 m from the camera, including height.
+  In that interval, the blades approach their mean pigment as their
+  opacity drops. This keeps the light tips from forming a bright band
+  at grazing angles, including when TAA is active.
   The terrain uses the mean colour of a tapered blade from the same
   palette, including dry season and live RGB edits. The data material
   at offset 7 packs the three linear channels into its negative layer
@@ -151,8 +246,9 @@ Fly surface texture families in its `textures/` folder.
   control and leaves sky light intact. Each scale fades with the pixel
   footprint. Paths, rock, snow, water and projected tree crowns mask
   the grass response.
-- The arboretum sets `Scene::spatial_vegetation_aa`. With temporal
-  reconstruction off, the camera samples foliage cutouts using the full
+- The arboretum and `terrain_fly` scenes with trees or grass set
+  `Scene::spatial_vegetation_aa`. With temporal reconstruction off,
+  the camera samples foliage cutouts using the full
   pixel footprint. Pixel art and shadow passes keep their own mask filters.
   On the direct windswept meadow path, four coverage samples per pixel
   share a depth test against the opaque scene. The hardware resolve
@@ -166,13 +262,18 @@ Fly surface texture families in its `textures/` folder.
   colour and depth targets are allocated only for active multisampled
   views and released on the next single-sample draw.
 - In the automatic forest with voxel surfaces, the native path also
-  checks the main visibility buffer during tone mapping. A pixel with a
-  voxel splat or a live plant's virtual mesh exchanges one eighth of its
-  display colour with each of its four direct neighbours in square-root
-  space. The weight applies in both directions so sky gaps cannot brighten
-  the crowns. The stencil stops at the view boundary. Pixels with no
-  forest hit in the cross keep their own colour. This uses the current
-  frame only and turns off with TAA or upscaling.
+  checks the main visibility buffer during tone mapping. Pixels share
+  display colour in square-root space when either belongs to a voxel
+  splat or a live plant's virtual mesh. This includes the sky side of
+  gaps between moving leaves. The filter measures how much of the local
+  brightness variation follows an edge or a thin line. A 3×3 kernel
+  preserves silhouettes and twigs. A broader 5×5 kernel suppresses
+  isolated bright and dark points within the crown. The weights blend
+  continuously between the two. A workgroup shares an 8×8 tile with a
+  two-pixel border. The filter stays inside each view and leaves pixels
+  with no vegetation in their 5×5 neighbourhood unchanged. It uses one
+  visibility sample per pixel, no frame history and no additional pass.
+  TAA and upscaling bypass it.
 - In the arboretum, shrubs and flower patches stay at full size
   through the entire live grass range. Each planting site has a
   stable taper based on horizontal distance. Shrubs start tapering

@@ -3394,15 +3394,17 @@ fn oct_decode(e: vec2<f32>) -> vec3<f32> {
     return normalize(n);
 }
 
-// The normal's two low bits hold which pixel of the quad it was taken at.
+// The low two bits of normal X hold the quad sample index. Low bits
+// of Y store crown coverage, leaving 11 bits for the direction.
 fn coarse_pack(so: SurfaceOut, sun: f32, sun_transmittance: f32, rep: u32) -> vec4<u32> {
     // The upper half of y holds UNORM10 roughness and UNORM5 grass
     // coverage. Bit 31 stays reserved for an invalid terrain sample.
     let rough = u32(clamp(so.rough, 0.0, 1.0) * 1023.0 + 0.5);
     let grass = u32(clamp(field_grass, 0.0, 1.0) * 31.0 + 0.5);
+    let crown = u32(clamp(field_crown, 0.0, 1.0) * 31.0 + 0.5);
     let blue = pack2x16float(vec2<f32>(so.albedo.b, 0.0));
     return vec4<u32>(pack2x16float(so.albedo.rg), blue | (rough << 16u) | (grass << 26u),
-        (pack2x16snorm(oct_encode(so.normal)) & ~3u) | rep, pack2x16float(vec2<f32>(sun, sun_transmittance)));
+        (pack2x16snorm(oct_encode(so.normal)) & ~0x001f0003u) | (crown << 16u) | rep, pack2x16float(vec2<f32>(sun, sun_transmittance)));
 }
 
 fn coarse_rep(c: vec2<i32>, t: vec4<u32>) -> vec2<i32> {
@@ -3481,12 +3483,10 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
     let b0 = 1.0 - b1 - b2;
     let p = p0 * b0 + p1 * b1 + p2 * b2;
     var n = vec3<f32>(0.0);
-    var uv = vec2<f32>(0.0);
     let w = array<f32, 3>(b0, b1, b2);
     for (var k = 0u; k < 3u; k++) {
         let v = vi[k];
         n += vec3<f32>(vertex_f32(v + 3u), vertex_f32(v + 4u), vertex_f32(v + 5u)) * w[k];
-        uv += vec2<f32>(vertex_f32(v + 6u), vertex_f32(v + 7u)) * w[k];
     }
     n = normalize(triangle_wind_normal(gust, xform_dir(inst, n, cl.pad)));
     let geo_n = normalize(cross(e1, e2));
@@ -3512,19 +3512,14 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
     if gi.vol_dims.w != 0u && (gi.vol_dims.w & 4u) == 0u && sun_coverage_fade(light.shadow_view_proj, p, 0.45) > 0.0 {
         sun_transmittance = transmittance(p + n * sign(dot(n, l) + 1e-4) * 0.2, l, 50.0);
     }
-    if (m.flags & 32768u) == 0u {
+    // The projected forest is evaluated at full resolution. Keep its sun
+    // sample but skip walking the crown strips a second time here.
+    if (m.flags & 32768u) == 0u || far_forest_full_res(p, m.scale) {
         var out = invalid;
         out.z = rep;
         out.w = pack2x16float(vec2<f32>(1.0, sun_transmittance));
         textureStore(terrain_coarse_out, cx, out);
         return;
-    }
-    // As `shade`: the material's own layer relief first (TERRAIN|SURFACE
-    // takes its generic textured branch).
-    if m.layer >= 0 {
-        var frame = uv_frame(e1, e2, vi);
-        if dot(geo_n, n) < 0.0 { frame[0] = -frame[0]; frame[1] = -frame[1]; }
-        n = perturb(n, nrm(m.layer, uv, uv_at(fp.dx, e1, e2, vi), uv_at(fp.dy, e1, e2, vi)), frame[0], frame[1]);
     }
     var local = vec3<f32>(0.0);
     for (var k = 0u; k < 3u; k++) { local += pos_of(vi[k]) * w[k]; }
@@ -3534,11 +3529,12 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
         corner[0], corner[1], corner[2], fp.dx, fp.dy, m.tint, m.roughness, m.metal, m.scale, light.anim.x);
     field_sun = 1.0;
     field_grass = 0.0;
+    field_crown = 0.0;
     let so = field_surface(si, m.layer);
     textureStore(terrain_coarse_out, cx, coarse_pack(so, field_sun, sun_transmittance, rep));
 }
 
-struct CoarseSurface { ok: bool, so: SurfaceOut, sun: f32, grass: f32 };
+struct CoarseSurface { ok: bool, so: SurfaceOut, sun: f32, grass: f32, crown: f32 };
 // The coarse material at full-resolution pixel `px` (depth `depth`): the
 // four nearest quad centres, bilinear, if all are terrain on the same
 // surface (depth within 2 %); else not ok and the pixel evaluates its own.
@@ -3565,7 +3561,8 @@ fn coarse_surface(px: vec2<i32>, depth: f32) -> CoarseSurface {
         albedo += vec3<f32>(unpack2x16float(t.x), ab.x) * wgt;
         rough += f32((t.y >> 16u) & 1023u) * (wgt / 1023.0);
         out.grass += f32(t.y >> 26u) * (wgt / 31.0);
-        normal += oct_decode(unpack2x16snorm(t.z)) * wgt;
+        out.crown += f32((t.z >> 16u) & 31u) * (wgt / 31.0);
+        normal += oct_decode(unpack2x16snorm((t.z & ~0x001f0000u) | 0x00100000u)) * wgt;
         sun += suns.x * wgt;
     }
     out.ok = true;
@@ -3741,7 +3738,9 @@ fn store_full_surface(g: FullPixel, s: FullSurface) {
         blue = (blue & 0xffffu) | (pack4x8unorm(vec4<f32>(0.0, 0.0, s.coat, s.coat_rough)) & 0xffff0000u);
         more = vec2<u32>(pack2x16snorm(oct_encode(s.coat_n)), pack_rgb9e5(s.glint));
     } else if FEATURE_TERRAIN && (g.m.flags & 2u) != 0u {
-        blue = (blue & 0xffffu) | (pack4x8unorm(vec4<f32>(0.0, 0.0, field_grass, s.meadow_ground_sky)) & 0xffff0000u);
+        // Only SURFACE terrain has crowns, only the other kind has the meadow sky term.
+        let cover = select(s.meadow_ground_sky, field_crown, (g.m.flags & 32768u) != 0u);
+        blue = (blue & 0xffffu) | (pack4x8unorm(vec4<f32>(0.0, 0.0, field_grass, cover)) & 0xffff0000u);
         more = vec2<u32>(pack_rgb9e5(e), pack2x16float(vec2<f32>(field_sun, far_tree_shadow)));
     }
     textureStore(surface_out, g.px, vec4<u32>(pack2x16float(s.base.rg), blue,
@@ -3770,7 +3769,8 @@ fn load_full_surface(g: FullPixel) -> FullSurface {
         s.tex_alpha = 1.0;
         s.coat = select(0.0, 1.0, (g.m.flags & 32u) != 0u);
         s.emit = unpack_rgb9e5(more.x);
-        field_grass = extra.x; s.meadow_ground_sky = extra.y;
+        field_grass = extra.x;
+        if (g.m.flags & 32768u) != 0u { field_crown = extra.y; } else { s.meadow_ground_sky = extra.y; }
         field_sun = e.x; far_tree_shadow = e.y;
     }
     return s;
@@ -4016,6 +4016,8 @@ fn pixel_point(px: vec2<i32>, size: vec2<u32>, ndc: vec2<f32>, dir: vec3<f32>, d
     if SHADE_PROBE == 2u { textureStore(out_hdr,px,vec4<f32>(n*0.5+0.5,1.0)); return out; }
     field_sun = 1.0;
     field_grass = 0.0;
+    field_crown = 0.0;
+    far_tree_shadow = -1.0;
     out.ok = true;
     out.px = px; out.size = size; out.dir = dir; out.depth = depth;
     out.vis = vis; out.cl_material = cl.material; out.inst = inst; out.m = m; out.gust = gust;
@@ -4377,16 +4379,22 @@ fn terrain_material(g: FullPixel) -> FullSurface {
         let si = surface_in_at(g, n, rough_m, metal);
         var so: SurfaceOut;
         var coarse: CoarseSurface;
-        if TERRAIN_COARSE && max(length(fp.dx), length(fp.dy)) > COARSE_FOOTPRINT_M && !far_forest_full_res(si) { coarse = coarse_surface(px, depth); }
-        if coarse.ok { so = coarse.so; field_sun = coarse.sun; field_grass = coarse.grass; } else { so = field_surface(si, mat_layer); }
+        if TERRAIN_COARSE && max(length(fp.dx), length(fp.dy)) > COARSE_FOOTPRINT_M && !far_forest_full_res(p, g.m.scale) { coarse = coarse_surface(px, depth); }
+        if coarse.ok {
+            so = coarse.so;
+            field_sun = coarse.sun;
+            field_grass = coarse.grass;
+            field_crown = coarse.crown;
+        } else { so = field_surface(si, mat_layer); }
         if field_grass > 0.0 {
             // A tuft has many blade orientations. Suppress the continuous
             // sky reflection and retain fine, world-locked grain across
             // coarse quad boundaries while individual tufts resolve.
-            // At a grazing angle the visible blade sides reflect more
-            // sky. Leave the coherent sun highlight suppressed.
+            // Recipe ribbons transmit light at grazing angles. Keep
+            // coherent reflection low on both the sky and sun paths.
             let side = 1.0 - clamp(abs(dot(si.dir, si.n)), 0.0, 1.0);
-            gloss = 1.0 - (0.82 - 0.32 * side * side) * field_grass;
+            let recipe = material(u32(-si.scale - 0.5) + 7u).tint.z < 0.0;
+            gloss = 1.0 - select(0.82 - 0.32 * side * side, 0.86 + 0.09 * side * side, recipe) * field_grass;
             let fw = max(0.35 * max(length(fp.dx), length(fp.dy)), sqrt(length(fp.dx) * length(fp.dy)));
             if fw < 1.25 {
                 let relief = meadow_relief(si, field_grass, fw);
@@ -4394,7 +4402,8 @@ fn terrain_material(g: FullPixel) -> FullSurface {
                 field_sun *= relief.y;
             }
         }
-        if FAR_TREE_SHADOWS && near_sharp_cover(p) < 1.0 { far_tree_shadow = far_tree_cast(si); }
+        gloss = max(0.0, gloss - 0.96 * field_crown);
+        if FAR_TREE_SHADOWS && far_tree_shadow < 0.0 && near_sharp_cover(p) < 1.0 { far_tree_shadow = far_tree_cast(si); }
         base = so.albedo;
         n = so.normal;
         rough_m = so.rough;
@@ -4769,7 +4778,8 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
             let traced = traced_reflection(p, visibility_n, refl, rough, px, size, dist);
             env = mix(env, traced.rgb, traced.a);
         }
-        direct=diffuse*sun_e*sun+sun_e*back/PI+sun_e*ggx(n,v,l,rough,f0)*(1.0-0.82*field_grass);
+        let sheen = min(select(1.0, gloss, field_grass > 0.0), max(0.0, 1.0 - 0.82 * field_grass - 0.98 * field_crown));
+        direct=diffuse*sun_e*sun+sun_e*back/PI+sun_e*ggx(n,v,l,rough,f0)*sheen;
         if SHADE_PROBE == 10u { textureStore(out_hdr,px,vec4<f32>(min(diffuse*ambient+env+direct,vec3<f32>(65504.0)),1.0)); return; }
         if FEATURE_SKIN_HAIR && skin + hair > 0.0 {
             // Unshadowed sun: skin bleeds red into the shadow's edge and

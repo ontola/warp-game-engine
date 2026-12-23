@@ -10,7 +10,9 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 const SIDE: u32 = 128;
 const HALF: f32 = SIDE as f32 * 0.5;
-const FADE: [f32; 2] = [22., 36.];
+// Give the terrain time to take over even at shallow viewing angles.
+// The same interval drives blade colour, contact and the ground material.
+const FADE: [f32; 2] = [12., 36.];
 const STEP: f32 = 13.;
 
 struct Ground {

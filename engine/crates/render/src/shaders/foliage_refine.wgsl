@@ -68,6 +68,7 @@ struct Parked { task:vec4<u32>, proposal:Proposal };
 @group(0) @binding(16) var<storage,read> seed_visibility:array<u32>;
 const NONE:u32=0xffffffffu;
 const CAMERA_DETAILED:u32=1024u;
+const CAMERA_FOREGROUND:u32=2048u;
 // Error-driven cut (fast_*): multiplier on the pixel targets, 1 = exact target.
 // The budgeted admission kernels never change it.
 var<private> cut_scale:f32=1.0;
@@ -183,14 +184,25 @@ fn add_used(cost:vec4<u32>) {
   let old=atomicAdd(&counters[STATE_BASE+k],cost[k]);if old>NONE-cost[k] {atomicOr(&counters[STATE_BASE+15],1u);}
  }
 }
+// A negative start opts into per-variant bands. Only voxel roots have
+// free source-table words 9–11. Unconfigured bands are zero.
+struct FadeBand { d:f32, start:f32, end:f32, ground:bool };
+fn fade_band(root:Tree)->FadeBand {
+ let band=view.handover;
+ let delta=vec2<f32>(root.x.w,root.z.w)-band.xy;
+ if band.z>=0.0 {return FadeBand(length(delta),band.z,band.w,false);}
+ if (node_links(root.info.x).w&4u)!=0u {return FadeBand(0.0,0.0,0.0,false);}
+ let data=node_links(root.info.x+catalog_nodes());
+ let ground=data.w==1u;
+ let dy=select(0.0,root.y.w-band.w,ground);
+ return FadeBand(length(vec3<f32>(delta,dy)),bitcast<f32>(data.y),bitcast<f32>(data.z),ground);
+}
 // A single terrain share per root applies to the camera and sun, down to
 // individual branch groups. Store it in the spare low byte below role bits.
 // Invisible guard roots stay in the population but cost no refinement work.
-fn terrain_share(root:Tree)->u32 {
- let band=view.handover;
- if band.w<=band.z {return 0u;}
- let d=distance(vec2<f32>(root.x.w,root.z.w),band.xy);
- return u32(round(255.0*smoothstep(band.z,band.w,d)));
+fn terrain_share(band:FadeBand)->u32 {
+ if band.end<=band.start {return 0u;}
+ return u32(round(255.0*smoothstep(band.start,band.end,band.d)));
 }
 fn fading(tree:u32)->bool {return (demand[tree].bucket&255u)!=0u;}
 
@@ -201,10 +213,21 @@ var<workgroup> seed_scan:array<vec4<u32>,256>;
  let tree=id.x;var value=vec4<u32>(0u);
  if tree<view.counts.x {
   let root=tree_at(tree);var consumers=0u;
-  var fade=0u;
+  var fade=0u;var priority=0u;
   if root.info.w==0u {
-   fade=terrain_share(root);
-   if fade<255u {consumers=mask(sphere(root,node_at(root.info.x)),768u);}
+   let band=fade_band(root);
+   fade=terrain_share(band);
+   // Ground cover receives sun shadows. Its terrain material supplies
+   // local occlusion in place of opaque blade-sized voxel casters.
+   if fade<255u {
+    let bounds=sphere(root,node_at(root.info.x));
+    consumers=mask(bounds,select(768u,256u,band.ground));
+    // A streamed crown within a few radii can fill the view on the
+    // first frame of a turn, before it has any refinement history.
+    if !band.ground && band.end>band.start && band.d<3.0*bounds.w {
+     priority=CAMERA_FOREGROUND;
+    }
+   }
   }
   if view.counts.w!=0u && seed_visibility[tree]==0u {consumers&=~256u;}
   // Each half remembers how deep its own reservations reached. Keep
@@ -213,7 +236,7 @@ var<workgroup> seed_scan:array<vec4<u32>,256>;
   let previous=atomicExchange(&demand[tree].count,0u);
   let camera_rounds=min(atomicExchange(&demand[tree].failed,0u),255u);
   let shadow_rounds=min(atomicLoad(&demand[tree+view.counts.x].failed),255u);
-  demand[tree].bucket=fade|consumers|(camera_rounds<<16u)|select(0u,CAMERA_DETAILED,previous>1u);
+  demand[tree].bucket=fade|consumers|priority|(camera_rounds<<16u)|select(0u,CAMERA_DETAILED,previous>1u);
   demand[tree].prefix=0u;
   demand[tree+view.counts.x].bucket=(consumers&512u)|(shadow_rounds<<16u);demand[tree+view.counts.x].prefix=0u;
   // The tail of demand is private to the cut. For each group of 32
@@ -895,7 +918,10 @@ const FAMILY_SHARED:u32=2048u;
 // last frame first use of those slots, just as shadows retain their splat
 // budget. Visibility, error, residency and the hard caps still apply.
 fn fast_late(task:vec4<u32>,round:u32)->bool {
- if task.z==256u {return round>=2u && (demand[task.x].bucket>>16u)<=round;}
+ if task.z==256u {
+  let state=demand[task.x].bucket;
+  return round>=2u && (state&CAMERA_FOREGROUND)==0u && (state>>16u)<=round;
+ }
  return (demand[task.x+view.counts.x].bucket>>16u)<=round;
 }
 // The phase is the entry point, not a state word: a one-thread dispatch
@@ -1059,10 +1085,9 @@ fn fast_family_finish(f:Family,shared_at:u32,shared_count:u32)->vec4<u32> {
  if source_leaves && fading(task.x) {return task;}
  if (task.z&256u)!=0u && source_leaves && task.y!=NONE && (n.links.w&1u)==0u {
   var step=source_step(t,n);
-  let band=view.handover;
-  if band.w>band.z && band.z>0.0 {
-   let d=distance(vec2<f32>(t.x.w,t.z.w),band.xy);
-   step*=1.0-smoothstep(0.85*band.z,band.z,d);
+  let band=fade_band(t);
+  if band.end>band.start && band.start>0.0 {
+   step*=1.0-smoothstep(0.85*band.start,band.start,band.d);
   }
   var retained=false;
   if (n.links.w>>8u)==0u {
@@ -1071,7 +1096,7 @@ fn fast_family_finish(f:Family,shared_at:u32,shared_count:u32)->vec4<u32> {
     // At a common crown priority many groups have the exact same error.
     // Spread only the optional source step of a streamed tree. The split
     // number is stable across pool swaps, views and page relocation.
-    if SOURCE_PER_TREE && band.w>band.z {
+    if SOURCE_PER_TREE && band.end>band.start {
      let phase=f32((id*0x9e3779b9u)>>16u)/65536.0;
      step*=mix(0.84,1.14,phase);
     }

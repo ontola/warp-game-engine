@@ -164,7 +164,8 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
 ## Terrain and world generation
 
 - Procedural terrain from one height function with CPU and WGSL copies,
-  GPU patches by projected error ([terrain](terrain.md)).
+  GPU patches by projected error ([terrain](terrain.md)). High mountain
+  crests retain folded relief at wavelengths of 32 to 128 m.
 - [Exposed stone](terrain.md#exposed-stone) follows outcrop joints.
   Near rock shelves keep a stable crest and carry fine relief in shading.
   Loose boulders limit their exposed area as the mesh gets coarser.
@@ -198,17 +199,29 @@ Owned by the foliage work; its working checklist is
 - **Native vegetation without TAA.** The arboretum enables
   `Scene::spatial_vegetation_aa` for full-footprint foliage masks and
   four-sample coverage of windswept grass when temporal reconstruction
-  is off. Automatic forests also filter neighbouring pixels around visible
-  branches and voxels. Other scenes opt in. Fine detail can still shimmer.
-  See [measurements and cost](log/2026-12-22-vegetation-spatial-aa.md).
-- **Opt-in tree inspection.** [Terrain Fly's arboretum](vegetation-architecture.md#flying-through-the-arboretum) has F12 controls for four species, three ages, season, wind, detail and ground vegetation. The normal profile uses articulated mesh branches and voxel levels baked from the same trees. Low uses cards and strips. Streamed mesh trees retain their motion history. The desktop GPU cut and **Stroken** fade into the terrain every frame. Distant crowns use the trees' own side and overhead masks. The desktop GPU cut projects the streamed planting cells over the terrain and water. The sun pass preserves narrow trunk shadows. Close oak and birch leaves use curved two-sided blades. Leaf meshes and voxels share a directional sky response. The far forest uses the sun direction and overhead cover for lighting. Under slot pressure, previously visible branches get priority up to their last refinement depth. The GPU forest can preload fitting catalogs. Dense camera cuts retain fine voxels under mesh budget pressure and use narrow strips for resolved stems. Directional voxel footprints follow resolved twigs and leaves. Small joint rotations fade with projected travel independently of the geometry cut. Nearby branches retain mesh detail through small fluctuations in the error threshold. Streamed crowns resolve in groups. Leaf meshes and voxels share local sky sampling and bounded near shadow offsets. The automatic forest pairs distant crown projections and camera voxels per pixel. The meadow and its ground colour share a blade palette and fade by distance including camera height. Past the blades, the terrain material shades clumps and the shadows they cast on one another. Shrubs and flowers stay full size through the grass range and taper farther out at distances that vary by plant. High winds bend trunks more strongly in the shared renderer.
+  is off. Automatic forests in `terrain_fly` suppress isolated speckles
+  around visible branches and voxels while preserving narrow silhouettes,
+  even with grass disabled. Other scenes opt in. Fine leaves can look
+  softer and some shimmer remains in motion.
+  See [native vegetation costs](log/2026-12-22-vegetation-spatial-aa.md),
+  [tree motion](log/2026-12-23-tree-motion.md) and
+  [filtering gaps in moving crowns](log/2026-12-23-tree-coverage.md).
+- **Opt-in tree inspection.** [Terrain Fly's arboretum](vegetation-architecture.md#flying-through-the-arboretum) has F12 controls for four species, three ages, season, wind, detail and ground vegetation. The normal profile uses articulated mesh branches and voxel levels baked from the same trees. Low uses cards and strips. Streamed mesh trees retain their motion history. The desktop GPU cut and **Stroken** fade into the terrain every frame. Distant crowns use the trees' own side and overhead masks. Eye and sun projections use the planted elevations of both the streamed forest and the fixed grove. The sun pass preserves narrow trunk shadows. Close oak and birch leaves use curved two-sided blades. Leaf meshes and voxels share a directional sky response. The far forest uses the sun direction and overhead cover for lighting. Under slot pressure, retained branches and large streamed crowns entering view share priority. The GPU forest can preload fitting catalogs. Dense camera cuts retain fine voxels under mesh budget pressure and use narrow strips for resolved stems. Directional voxel footprints follow resolved twigs and leaves. Small joint rotations fade with projected travel independently of the geometry cut. Nearby branches retain mesh detail through small fluctuations in the error threshold. Streamed crowns resolve in groups. Leaf meshes and voxels share local sky sampling and bounded near shadow offsets. The automatic forest pairs distant crown projections and camera voxels per pixel. The meadow approaches the ground's blade pigment as it fades from 12 to 36 m, including camera height. Past the blades, the terrain material shades clumps and the shadows they cast on one another. Shrubs and flowers stay full size through the grass range and taper farther out at distances that vary by plant. High winds bend trunks more strongly in the shared renderer.
 - **Default in `terrain_fly`:** one GPU route for trees and terrain grass:
   shared assemblies, a Nanite-style error-driven GPU cut (each root refines
   until its error is under the pixel target; when slots or splats run out the
   GPU loosens the camera and shadow targets separately), bounded source and
   voxel paging (256 MiB voxel cache, fitted to the device binding limit,
   pages streamed most urgent first), shared poses and a shadow tile cache.
-  32768 branch slots. Sub-pixel camera splats are thinned by area (kept with
+  65536 branch slots by default. Ordinary flights use camera-relative
+  tree and shrub fades with extra roots loaded around the visible area.
+  The terrain projects the distant trees and their shadows from the
+  same spots and respects the regional snow line. Ordinary single-biome
+  recipe forests use species silhouettes and a moving grid of root heights for
+  [distant trees and their shadows](vegetation-architecture.md#moving-through-a-procedural-forest).
+  Grass cells fade with eye distance into terrain with matching pigment
+  and directional tuft shading. Recipe trunks use smooth normals and
+  procedural bark. Sub-pixel camera splats are thinned by area (kept with
   probability = disc area, drawn larger), and splat booking is calibrated
   against the splats the raster stored last frame. No CPU near-tree pool.
   `KERN_FOLIAGE_CUT=budget` restores the old budgeted admission.

@@ -212,12 +212,14 @@ pub fn cook_meadow_variants(variants:&[(u64,f32)],cache:Option<&Path>)->Result<V
 pub const MEADOW_CELL_SIZE: f32 = 1.5;
 pub fn cook_meadow_cells(variants:&[(u64,f32)],cache:Option<&Path>)->Result<Vec<Cooked>,String> {
     use crate::foliage_assembly::{self,Parameters,Limits,MeadowBladeBudget};
+    // Keep the same total ribbon width but spread it across finer blades.
+    let budget = MeadowBladeBudget::Blades180;
     let config=Config {reference_cell_size:0.04,triangle_refinements:true,..Config::default()};
     variants.iter().map(|&(seed,season)| {
         let started=web_time::Instant::now();
         let mut parameters=Parameters::meadow_patch(seed);parameters.season=season;
         let cook=|| {
-            let source=foliage_assembly::generate_meadow_patch_budget(parameters,MeadowBladeBudget::Blades120,Limits::meadow_patch())?;
+            let source=foliage_assembly::generate_meadow_patch_budget(parameters,budget,Limits::meadow_patch())?;
             // Patches sit jittered within their third of the cell, each at
             // its own turn: on the bare 0.5 m lattice the patches' feathered
             // edges lined up into stripes across the whole field from above
@@ -232,12 +234,12 @@ pub fn cook_meadow_cells(variants:&[(u64,f32)],cache:Option<&Path>)->Result<Vec<
             let members=(0..9).map(|i|crate::vegetation_cell::Placement {id:i+1,
                 rest:Mat4::from_rotation_translation(glam::Quat::from_rotation_y(unit(i,1)*std::f32::consts::TAU),
                     Vec3::new((i%3)as f32*0.5-0.5+(unit(i,2)-0.5)*0.5,0.,(i/3)as f32*0.5-0.5+(unit(i,3)-0.5)*0.5))}).collect::<Vec<_>>();
-            let cell=crate::vegetation_cell::compose(seed,&source,&members,Limits {max_branches:64,max_instances:1080,..Limits::default()})?;
+            let cell=crate::vegetation_cell::compose(seed,&source,&members,Limits {max_branches:64,max_instances:members.len()*budget.blades(),..Limits::default()})?;
             let mut plant=CookedPlant::cook_aggregate(&cell,config)?;
             plant.cook_proxy(&cell,config,7)?;Ok(plant)
         };
         let (plant,loaded)=match cache {
-            Some(path)=>CookedPlant::cached(path,&format!("meadow cell 3x3 stratified {parameters:?} {config:?} levels7"),cook)?,
+            Some(path)=>CookedPlant::cached(path,&format!("meadow cell 3x3 stratified {parameters:?} {budget:?} {config:?} levels7"),cook)?,
             None=>(cook()?,false),
         };
         Ok(Cooked {plant,loaded,millis:started.elapsed().as_secs_f64()*1000.})
