@@ -294,6 +294,35 @@ fn crown_growth(eye: Vec3, fs: &ForestStyle) -> f32 {
     (1.0 + 0.8 * fs.far[3] * cot / (std::f32::consts::PI * fs.crown[0])).sqrt().min(7.0 / fs.crown[0])
 }
 
+// Height relative to the mean crown layer and its two slope components.
+// Each band fades independently. A group can still occupy several pixels
+// after its individual crowns have disappeared.
+fn canopy_relief(p: Vec2, ray_xz_per_metre: Vec2, footprint: f32, seed: u32) -> Vec3 {
+    let mut relief = Vec3::ZERO;
+    for (width, height, offset, channel) in [
+        (48.0, 3.5, Vec2::new(1.7, 3.2), 85),
+        (23.0, 4.5, Vec2::new(4.4, 0.7), 83),
+        (9.0, 2.5, Vec2::new(0.3, 5.8), 84),
+    ] {
+        let weight = band(width, footprint);
+        if weight <= 0.0 { break; }
+        // Refine the ray hit at the height of the wider groups. The ray
+        // travels at most 4 m horizontally per metre up, so parallax
+        // stays within 30% of the band even when looking along a slope.
+        let rise = relief.x.clamp(-0.075 * width, 0.075 * width);
+        let at = p + ray_xz_per_metre * rise;
+        let n = terrain_field::noised(at / width + offset, seed.wrapping_add(channel));
+        relief += Vec3::new(n.x, n.y / width, n.z / width) * (height * weight);
+    }
+    relief
+}
+
+// Bias the local coverage towards the taller groups. A symmetric height
+// distribution preserves the stand mean and the endpoints stay fixed.
+fn group_cover(mean: f32, height: f32) -> f32 {
+    mean + mean * (1.0 - mean) * (0.85 * height).clamp(-1.0, 1.0)
+}
+
 /// The canopy at (x, z) for a pixel `footprint` metres across, lit from
 /// `sun` and seen from `eye` (units, towards each), on ground of `site`
 /// (`site()`, or `NO_FOREST`). Up close the crowns of the 3x3 nearest spots
@@ -307,20 +336,17 @@ pub fn canopy(x: f32, z: f32, footprint: f32, sun: Vec3, eye: Vec3, seed: u32, d
     let crowd = share(x, z, seed, site, footprint) * density;
     let grow = crown_growth(eye, fs);
     // Crowns overlap at random: the share of ground they hide.
-    let mean_cover = 1.0 - (-crowd * fs.crown[1] * grow * grow).exp();
+    let p = Vec2::new(x, z);
+    let relief = canopy_relief(p, Vec2::new(eye.x, eye.z) / eye.y.max(0.25), footprint, seed);
+    let mean_cover = group_cover(1.0 - (-crowd * fs.crown[1] * grow * grow).exp(), relief.x);
     // Gaps sit in their neighbours' shade only where the stand is dense.
     let gap = 1.0 - (1.0 - fs.floor[3]) * (crowd * 1.25).min(1.0);
     // The same light as the crowns and gaps it stands for (albedo x occlusion).
     let albedo = floor.lerp(needles, mean_cover);
     let light = needles.y * CROWN_OCCLUSION * mean_cover + floor.y * gap * (1.0 - mean_cover);
-    // Clumps of crowns and the gaps between them, a few metres high.
-    let p = Vec2::new(x, z);
-    let (wa, wb) = (band(23.0, footprint), band(9.0, footprint));
-    let a = if wa > 0.0 { terrain_field::noised(p / 23.0 + Vec2::new(4.4, 0.7), seed.wrapping_add(83)) * wa } else { Vec3::ZERO };
-    let b = if wb > 0.0 { terrain_field::noised(p / 9.0 + Vec2::new(0.3, 5.8), seed.wrapping_add(84)) * wb } else { Vec3::ZERO };
     let rise = crowd.min(1.0);
-    let slope = (Vec2::new(a.y, a.z) * (3.0 / 23.0) + Vec2::new(b.y, b.z) * (1.5 / 9.0)) * rise;
-    let clump = (1.0 + 0.6 * (a.x + 0.5 * b.x) * rise).max(0.2);
+    let slope = Vec2::new(relief.y, relief.z) * rise;
+    let clump = 1.0 + (0.18 * relief.x).clamp(-0.5, 0.5) * rise;
     let mean = Canopy { albedo, normal: Vec3::new(-slope.x, 1.0, -slope.y).normalize(), occlusion: light / albedo.y * clump, cover: mean_cover };
     // Average once a pixel spans a good part of a crown, before it aliases.
     let far = ((footprint - CELL * 0.08) / (CELL * 0.25)).clamp(0.0, 1.0);
@@ -482,6 +508,45 @@ mod tests {
         eprintln!("CANOPY near cover {cover:.3} light {light:.4} | far cover {far_cover:.3} light {far_light:.4}");
         assert!((cover - far_cover).abs() < 0.015, "cover near {cover} far {far_cover}");
         assert!((light / far_light - 1.0).abs() < 0.15, "light near {light} far {far_light}");
+    }
+
+    #[test]
+    fn distant_groups_keep_relief_until_subpixel_without_changing_mean_cover() {
+        // A 1440p view across the Swiss 115 valley has ~6 m footprints
+        // on the far slope. At 14 m only the largest groups remain.
+        for footprint in [6.0, 14.0, 24.0] {
+            let mut coverage = 0.0;
+            let mut contrast = 0.0;
+            let mut tilt = 0.0;
+            let mut parallax = 0.0;
+            let count = 128 * 128;
+            for k in 0..count {
+                let p = Vec2::new(4100.0 + (k % 128) as f32 * 7.3, 2100.0 + (k / 128) as f32 * 7.1);
+                let r = canopy_relief(p, Vec2::X * 3.0, footprint, 115);
+                let overhead = canopy_relief(p, Vec2::ZERO, footprint, 115);
+                parallax += (r.x - overhead.x).abs();
+                assert_eq!(group_cover(0.0, r.x), 0.0);
+                assert_eq!(group_cover(1.0, r.x), 1.0);
+                let c = group_cover(0.4, r.x);
+                assert!((0.0..=1.0).contains(&c));
+                coverage += c;
+                contrast += (c - 0.4).abs();
+                tilt += r.y.abs() + r.z.abs();
+            }
+            assert!((coverage / count as f32 - 0.4).abs() < 0.01);
+            // Only detail riding on a wider group shifts at this point.
+            if footprint == 6.0 {
+                assert!(parallax / count as f32 > 0.02);
+            } else {
+                assert_eq!(parallax, 0.0);
+            }
+            if footprint < 24.0 {
+                assert!(contrast / count as f32 > 0.04);
+                assert!(tilt / count as f32 > 0.02);
+            } else {
+                assert_eq!((contrast, tilt), (0.0, 0.0));
+            }
+        }
     }
 
     #[repr(C)]

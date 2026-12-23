@@ -183,8 +183,11 @@ same function on both sides (`wc_*` in WGSL):
   Single-biome recipe forests use the [planted elevation](vegetation-architecture.md#moving-through-a-procedural-forest)
   of each candidate. The analytic fallback estimates slope and moisture
   at the ground pixel.
-  Narrow rows therefore resolve into trees and gaps. Unresolved trees
-  contribute average cover. The regional snow line limits the forest
+  Narrow rows therefore resolve into trees and gaps. In the desktop
+  arboretum the eye and sun project [groups of crowns](vegetation-architecture.md#moving-through-a-procedural-forest)
+  after individual trees become too small to resolve. Group relief
+  fades to average cover as the pixel footprint grows.
+  The regional snow line limits the forest
   to 250 m below the snow, with a filtered edge. Sample the terrain at
   a cut above 0: `x / 0` in the terrain fade is not portable WGSL.
 - **Grass streaming.** With `--grass`, ordinary Terrain Fly scenes cache

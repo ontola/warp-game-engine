@@ -214,8 +214,16 @@ with TAA off. Feedback goes under the demo folder's `build/screenshots/`.
   During the paired handover the sun projection uses the filtered mask
   coverage with a 1 m minimum footprint before the atlas tile limit.
   The eye projection keeps its sharper crown outline.
-  At 2800–3350 m the projection blends into the statistical stand before
-  the 8192 m grid moves. A projected tree still needs terrain behind it.
+  At 2800–3350 m the projection blends into groups of crowns before
+  the 8192 m grid moves. A grazing view can start this blend sooner.
+  The eye and sun sample the same 48, 23 and 9 m groups in world space.
+  Each ray starts at 65% of the measured tree height over the local slope.
+  Height differences in wider groups shift the ray hit for finer detail,
+  so the crowns move relative to one another as the camera travels.
+  Group height redistributes the stand's cover and the slope changes
+  its lighting. Each scale fades between four and two pixels. Past
+  the last one the stand returns to its mean colour and cover.
+  A projected tree still needs terrain behind it.
   Terrain without a linked atlas retains analytical coverage.
   During a turn, streamed crowns within three bounding radii of the
   camera compete for early refinement alongside retained branches,

@@ -220,6 +220,9 @@ Owned by the foliage work; its working checklist is
   same spots and respects the regional snow line. Ordinary single-biome
   recipe forests use species silhouettes and a moving grid of root heights for
   [distant trees and their shadows](vegetation-architecture.md#moving-through-a-procedural-forest).
+  The desktop arboretum retains group relief, parallax and shadows after
+  individual crowns fade. Distant crowns still need a terrain surface
+  behind them and cannot change the skyline.
   Grass cells fade with eye distance into terrain with matching pigment
   and directional tuft shading. Recipe trunks use smooth normals and
   procedural bark. Sub-pixel camera splats are thinned by area (kept with

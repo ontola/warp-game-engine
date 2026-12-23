@@ -433,7 +433,7 @@ fn far_forest(ground: vec3<f32>, nn: vec3<f32>, n: vec3<f32>, s: SurfaceIn, f: F
         let rest = max(0.0, visibility * sun_strip.cover - sun_cover);
         far_tree_shadow = lit_g * rest / max(transmitted, 1e-4);
     }
-    let up = normalize(n + vec3<f32>(0.0, 1.0, 0.0));
+    let up = normalize(n + vec3<f32>(-crowns.slope.x, 1.0, -crowns.slope.y));
     return ForestSurface(c, normalize(mix(nn, up, cover)), cover);
 }
 
@@ -483,6 +483,7 @@ struct FarCover {
     mean: f32,
     averaged: f32,
     painted: f32,
+    slope: vec2<f32>,
 };
 
 // Match the high half of placement::instance_id(TREE, i, j) times
@@ -536,7 +537,9 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, site: f32, seed: u32, par
     // An ellipsoid spanning 30..100% of the tree height estimates the
     // footprint for filtering and supplies the fallback without an atlas.
     let r = fs.crown.x * size;
-    if r <= 0.0 || (!roots && (incidence <= 0.0 || (crowd <= 0.0 && exact <= 0.0))) { return FarCover(0.0, vec3<f32>(1.0), 0.0, 1.0, 0.0); }
+    if r <= 0.0 || (!roots && (incidence <= 0.0 || (crowd <= 0.0 && exact <= 0.0))) {
+        return FarCover(0.0, vec3<f32>(1.0), 0.0, 1.0, 0.0, vec2<f32>(0.0));
+    }
     let centre = 0.65 * height;
     let span = length(vec2<f32>(r * stretch, 0.35 * height));
     // A round top view becomes a tapered profile on a grazing ray. The
@@ -569,7 +572,25 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, site: f32, seed: u32, par
         // coverage before the viewer or light ray can reach its edge.
         far = max(far, smoothstep(2800.0, 3350.0, distance(s.p.xz, params.centre)));
     }
-    if far >= 1.0 { return FarCover(mean, vec3<f32>(1.0), mean, 1.0, 0.0); }
+    // Sample the same crown layer along the view and light rays. Project
+    // to the middle of the foliage above this slope so crowns shift over
+    // the ground as the eye moves and the shadow stays with the stand.
+    // Only the unresolved fraction uses this layer. Keep the planting
+    // masks and their per-root handover intact while they are visible.
+    var group_tint = vec3<f32>(1.0);
+    var group_slope = vec2<f32>(0.0);
+    if params.grids != 0u && far > 0.0 && mean > 0.0 {
+        let dx = length(s.dx);
+        let dy = length(s.dy);
+        let footprint = max(sqrt(dx * dy), 0.4 * max(dx, dy));
+        let relief = ff_canopy_relief(s.p.xz + dir * centre, dir * cot, footprint, seed);
+        // The sun term also reads the mean directly for crown lighting.
+        // Introduce local gaps continuously even on that path.
+        mean = mix(mean, ff_group_cover(mean, relief.x), far);
+        group_tint = vec3<f32>(1.0 + clamp(0.18 * relief.x, -0.5, 0.5));
+        group_slope = relief.yz * 2.0;
+    }
+    if far >= 1.0 { return FarCover(mean, group_tint, mean, 1.0, 0.0, group_slope); }
     let blur = clamp(0.25 + 2.0 * FAR_CROWN_FILTER * pixel, 0.2, 0.7);
     // Break up smooth crown rims with the same clumps in the view and
     // shadow projections. The perturbation is centred on zero and fades
@@ -800,10 +821,9 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, site: f32, seed: u32, par
     }
     let cover = mix(1.0 - open, mean, far);
     let tone = tint / max(weight, 1e-8);
-    let resolved = (1.0 - open) * (1.0 - far);
-    let neutral = vec3<f32>(1.0);
-    return FarCover(cover, neutral + (tone - neutral) * resolved / max(cover, 1e-5),
-        mean, far, (1.0 - painted_open) * (1.0 - far));
+    let resolved = (1.0 - open) * (1.0 - far) / max(cover, 1e-5);
+    return FarCover(cover, mix(group_tint, tone, resolved), mean, far,
+        (1.0 - painted_open) * (1.0 - far), group_slope * (1.0 - resolved));
 }
 
 // The ground's palette (vegetation_style.rs GroundStyle): tint rgb, and per
