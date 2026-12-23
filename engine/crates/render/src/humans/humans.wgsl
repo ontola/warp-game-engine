@@ -13,6 +13,7 @@ struct Camera {
     settings: vec4<f32>, // time, focal length in pixels, far mode, actor count
     shadow_vp:mat4x4<f32>,
     detail_px: f32, // projected body height above which the anatomical mesh is visible
+    physical_poses: f32,
 }
 // Four packed pairs of joint angles follow the light sample, shared by all
 // vertices of this spectator. Angles stay continuous when LOD changes.
@@ -139,6 +140,33 @@ fn spectator_legs(a:Actor,time:f32,joints:vec4<u32>,travel:f32,speed:f32,crouch:
 struct Actor { pos_yaw:vec4<f32>, size_phase:vec4<f32>, color:vec4<f32>, identity:vec4<f32> }
 @group(0) @binding(0) var<uniform> camera: Camera;
 @group(0) @binding(1) var<storage,read> actors:array<Actor>;
+// PhysicalPose shares the identity binding. A seat keeps its original
+// appearance and cheer phase while the eleven segment deltas move its skin.
+fn physical_base(i:u32)->u32 {return u32(camera.settings.w)+12u*i;}
+fn segment_delta(base:u32,part:u32)->mat4x4f {
+    let m=actors[base+1u+part];
+    return mat4x4f(m.pos_yaw,m.size_phase,m.color,m.identity);
+}
+fn blended_delta(base:u32,i:u32,j:u32,t:f32)->mat4x4f {
+    if t<=0. {return segment_delta(base,i);}
+    if t>=1. {return segment_delta(base,j);}
+    return segment_delta(base,i)*(1.-t)+segment_delta(base,j)*t;
+}
+fn physical_skin(base:u32,rest:vec3f,limb:f32,forearm:f32,leg:f32,shin:f32,head:f32)->mat4x4f {
+    let side=select(2u,0u,rest.x>0.);
+    if limb>0. {
+        let arm=blended_delta(base,3u+side,4u+side,forearm);
+        if limb>=1. {return arm;}
+        return arm*limb+segment_delta(base,1u)*(1.-limb);
+    }
+    if leg>0. {
+        let lower=blended_delta(base,7u+side,8u+side,shin);
+        if leg>=1. {return lower;}
+        return lower*leg+segment_delta(base,0u)*(1.-leg);
+    }
+    if head>0. {return blended_delta(base,1u,2u,head);}
+    return blended_delta(base,0u,1u,smoothstep(.48,.63,rest.y));
+}
 @group(0) @binding(2) var<storage,read_write> visible:array<SeatLight>;
 @group(0) @binding(3) var<storage,read_write> draws:array<atomic<u32>>;
 
@@ -230,7 +258,20 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
     let seat_id=gid.x+u32(camera.sun_color.w);
     if camera.game.x==2. && seat_id>=u32(camera.up.w) {return;}
     if seat_id>=u32(camera.settings.w) {return;}
-    let a=actor(seat_id);
+    var a=actor(seat_id);
+    var clock=crowd_mood.x;
+    var excitement=crowd_mood.y;
+    var fallen=false;
+    if camera.physical_poses>0. {
+        let contact_pose=actors[physical_base(seat_id)];
+        fallen=contact_pose.pos_yaw.w>0.;
+        if fallen {
+            // Cull and light at the moving body, independently of its seat.
+            a.pos_yaw=vec4f(contact_pose.pos_yaw.xyz-vec3f(0.,.5*a.size_phase.y,0.),a.pos_yaw.w);
+            clock=contact_pose.size_phase.w;
+            excitement=contact_pose.color.x;
+        }
+    }
     let slot=reserve_slot(a);
     if slot==0xffffffffu {return;}
     // Match the collision pose's height reduction by bending the legs.
@@ -265,14 +306,14 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
     energy=min(energy,vec3<f32>(65504.));
     let escape=escapes[seat_id];
     let offset=displacement(escape,crowd_mood.x);
-    let speed=abs(displacement(escape,crowd_mood.x+1./120.)-offset)*120.;
+    let speed=select(abs(displacement(escape,crowd_mood.x+1./120.)-offset)*120.,0.,fallen);
     let right=vec2<f32>(cos(a.pos_yaw.w),-sin(a.pos_yaw.w));
     let travel=dot(a.pos_yaw.xz-actors[seat_id].pos_yaw.xz,right)/a.size_phase.x;
     let alarm=gesture_fear(crowd_mood.z,offset);
-    let mood=reaction(a,crowd_mood.y,alarm);
-    var joints=spectator_joints(a,crowd_mood.x,crowd_mood.y,alarm,mood);
+    let mood=reaction(a,excitement,alarm);
+    var joints=spectator_joints(a,clock,excitement,alarm,mood);
     let stride=min(abs(displacement(escape,crowd_mood.x+0.016)-offset)*24.,1.);
-    let jump=cheer_jump(crowd_seats[seat_id].params,crowd_mood.x,crowd_mood.yz,stride);
+    let jump=cheer_jump(crowd_seats[seat_id].params,clock,vec2f(excitement,crowd_mood.z),stride);
     joints.x=pack2x16float(max(vec2f(-2.85),unpack2x16float(joints.x)+jump.arm_swing));
     let step_weight=smoothstep(0.12,0.75,speed);
     if step_weight>0. {
@@ -286,7 +327,7 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
         joints.y=pack2x16float(vec2f(-0.25));
         joints.z=0u;
     }
-    let legs=spectator_legs(a,crowd_mood.x,joints,travel,speed,crouch+jump.compression,jump.tuck);
+    let legs=spectator_legs(a,clock,joints,travel,speed,crouch+jump.compression,jump.tuck);
     store_seat(slot,SeatLight(reacting_seat(seat_id,mood),pack2x16float(energy.rg),pack2x16float(vec2<f32>(energy.b,blast_turn_at(escape,crowd_mood.x))),
         pack4x8snorm(vec4<f32>(direction,sun)),joints,legs),a);
 }
@@ -678,18 +719,38 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     let scale=select(a.size_phase.xyz,vec3<f32>(a.size_phase.x,a.size_phase.y,a.size_phase.x),bin!=0u);
     let yaw=a.pos_yaw.w; let rot=mat3x3<f32>(vec3<f32>(cos(yaw),0,-sin(yaw)),vec3<f32>(0,1,0),vec3<f32>(sin(yaw),0,cos(yaw)));
     var world=a.pos_yaw.xyz+rot*(scale*p); var disc=vec2<f32>(0.);
+    var splat=vec3f(0.);
     if bin==1u && camera.settings.z==2. {
         // A camera-facing elliptical splat for each articulated part.
         let d=(rest-center)*scale;
-        world=a.pos_yaw.xyz+rot*(scale*anchor)+camera.right.xyz*d.x+camera.up.xyz*d.y;
+        world=a.pos_yaw.xyz+rot*(scale*anchor);
+        splat=camera.right.xyz*d.x+camera.up.xyz*d.y;
         disc=sign(rest.xy-center.xy);
         // Keep the full width of the connected knee and soften the chest corners.
         if mat==2u && center.x!=0. {disc=vec2f(0.);}
         if mat==1u && arm==0. {disc.y*=.67;}
     }
+    var world_n=rot*(n/scale);
+    axis_world=rot*axis_world;
+    if camera.physical_poses>0. {
+        let base=physical_base(seat.index&0xffffffu);
+        let contact_pose=actors[base];
+        if contact_pose.pos_yaw.w>0. {
+            let limb=select(f32(arm!=0.),bones.x,anatomical);
+            let forearm=select(f32(center.y<.65),bones.y,anatomical);
+            let leg=select(f32(mat==3u || (mat==2u && center.x!=0.)),bones.z,anatomical);
+            let shin=select(1.-smoothstep(.235,.303,rest.y),bones.w,anatomical);
+            let head=select(smoothstep(.81,.87,rest.y),face3.w,anatomical);
+            let skin=physical_skin(base,rest,limb,forearm,leg,shin,head);
+            world=(skin*vec4f(world-a.pos_yaw.xyz+contact_pose.size_phase.xyz,1.)).xyz;
+            world_n=(skin*vec4f(world_n,0.)).xyz;
+            axis_world=(skin*vec4f(axis_world,0.)).xyz;
+        }
+    }
+    world+=splat;
     o.lamps=vec3<f32>(unpack2x16float(seat.rg),unpack2x16float(seat.blue_turn).x);
     o.direction_sun=unpack4x8snorm(seat.direction_sun);
-    o.world=world; o.uv=center.xy; o.pos=camera.vp*vec4<f32>(world,1); o.n=rot*(n/scale); o.local=rest;
+    o.world=world; o.uv=center.xy; o.pos=camera.vp*vec4<f32>(world,1); o.n=world_n; o.local=rest;
     if mat==6u {
         // Keep attention on the action during a cheer. Look towards the
         // direction of the startled head turn when alarmed.
@@ -701,7 +762,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     if mat==2u || mat==14u {dye=a.color.y;}
     if mat==3u {dye=f32(shoe&0xffffffu);}
     o.color=unpack4x8unorm(u32(dye)).rgb;
-    if mat==7u || mat>=20u {o.color=rot*axis_world;}
+    if mat==7u || mat>=20u {o.color=axis_world;}
     if mat==12u {disc.x=pivot.w;}
     o.appearance=appearance|(fabric<<24u); o.mat=select(mat,1u,!anatomical && arm!=0. && mat==4u && outfit!=1u && rest.y>0.558); o.identity=a.identity; o.disc=disc; return o;
 }

@@ -32,6 +32,7 @@ mod render_baseline;
 mod procedural_rocks;
 mod procedural_sky;
 mod roadside_crowds;
+mod roadside_hits;
 mod splitscreen_club;
 mod shot;
 mod visuals;

@@ -39,6 +39,31 @@ pub struct Instance {
     identity: [f32; 4],
 }
 
+/// A standing pose frozen at contact and moved by eleven world-space
+/// segment deltas. Order: pelvis, torso, head, upper/lower arm (+X then -X),
+/// thigh/shin (+X then -X). The default restores normal seat animation.
+#[derive(Clone, Copy, Default, Pod, Zeroable)]
+#[repr(C)]
+pub struct PhysicalPose {
+    center_active: [f32; 4],
+    origin_time: [f32; 4],
+    mood: [f32; 4],
+    padding: [f32; 4],
+    deltas: [[f32; 16]; 11],
+}
+
+impl PhysicalPose {
+    pub fn new(center: Vec3, origin: Vec3, time: f32, excitement: f32, deltas: [Mat4; 11]) -> Self {
+        Self {
+            center_active: center.extend(1.).into(),
+            origin_time: origin.extend(time).into(),
+            mood: [excitement, 0., 0., 0.],
+            padding: [0.; 4],
+            deltas: deltas.map(|m| m.to_cols_array()),
+        }
+    }
+}
+
 fn sample(seed: u64, channel: u64) -> f32 {
     let mut v = seed.wrapping_add(channel.wrapping_mul(0x9e3779b97f4a7c15));
     v = (v ^ (v >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
@@ -448,6 +473,28 @@ fn checked_count(gpu: &Gpu, actors: &[Instance]) -> Result<u32, String> {
     Ok(count)
 }
 
+// Keep the same WebGPU binding budget. For crowds that opt in, append one
+// header and eleven matrices per seat to the existing 64-byte actor table.
+fn actor_table(gpu: &Gpu, actors: &[Instance], physical: bool) -> Result<wgpu::Buffer, String> {
+    let data = bytemuck::cast_slice(actors);
+    if !physical {
+        return Ok(gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("crowd identities"), contents: data, usage: wgpu::BufferUsages::STORAGE,
+        }));
+    }
+    let size = (data.len() + actors.len() * std::mem::size_of::<PhysicalPose>()) as u64;
+    if size > u64::from(gpu.limits.max_storage_buffer_binding_size) {
+        return Err("physical crowd exceeds storage buffer size".into());
+    }
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("crowd identities and physical poses"), size,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    gpu.queue.write_buffer(&buffer, 0, data);
+    Ok(buffer)
+}
+
 pub struct ReviewRenderer {
     compute: wgpu::ComputePipeline,
     render: wgpu::RenderPipeline,
@@ -469,6 +516,8 @@ pub struct ReviewRenderer {
     read: wgpu::Buffer,
     timer: Option<(wgpu::QuerySet, wgpu::Buffer)>,
     meshes: Vec<Geometry>,
+    identities: wgpu::Buffer,
+    poses_active: bool,
     count: u32,
     far: Far,
     /// Overrides the sky lux the people take as ambient (`for_match`).
@@ -493,7 +542,7 @@ pub struct ViewSample {
 }
 impl ReviewRenderer {
     pub fn new(gpu: &Gpu, actors: &[Instance], far: Far) -> Result<Self, String> {
-        Self::create(gpu, actors, far, None)
+        Self::create(gpu, actors, far, None, false)
     }
 
     pub(crate) fn for_match(
@@ -501,15 +550,30 @@ impl ReviewRenderer {
         actors: &[Instance],
         poses: &wgpu::Buffer,
         first: u32,
+        physical: bool,
     ) -> Result<Self, String> {
-        Self::create(gpu, actors, Far::Impostor, Some((poses, first)))
+        Self::create(gpu, actors, Far::Impostor, Some((poses, first)), physical)
+    }
+
+    pub(crate) fn update_poses(&mut self, gpu: &Gpu, poses: &[(usize, PhysicalPose)]) -> Result<(), String> {
+        if !self.identities.usage().contains(wgpu::BufferUsages::COPY_DST)
+            || poses.iter().any(|(i, _)| *i >= self.count as usize) {
+            return Err("no physical pose slot for spectator".into());
+        }
+        let start = u64::from(self.count) * std::mem::size_of::<Instance>() as u64;
+        for &(i, ref pose) in poses {
+            let offset = start + (i * std::mem::size_of::<PhysicalPose>()) as u64;
+            gpu.queue.write_buffer(&self.identities, offset, bytemuck::bytes_of(pose));
+        }
+        self.poses_active = true;
+        Ok(())
     }
 
     /// New seats for a match renderer that exists: only the identities,
     /// the visible-seat list and their bind groups are made anew. Shader,
     /// pipelines, meshes and the loaded detail stay, so a new round costs no
     /// shader compile or mesh build on the draw thread.
-    pub(crate) fn reseat(&mut self, gpu: &Gpu, actors: &[Instance], poses: &wgpu::Buffer, first: u32) -> Result<(), String> {
+    pub(crate) fn reseat(&mut self, gpu: &Gpu, actors: &[Instance], poses: &wgpu::Buffer, first: u32, physical: bool) -> Result<(), String> {
         if self.first_pose != Some(first) { return Err("reseat only moves the seats of the same crowd".into()); }
         let count = checked_count(gpu, actors)?;
         use wgpu::BufferUsages as U;
@@ -517,9 +581,7 @@ impl ReviewRenderer {
         let ids = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("human review"), size: u64::from(count) * 5 * VISIBLE_SEAT_BYTES, usage: U::STORAGE, mapped_at_creation: false,
         });
-        let identities = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("crowd identities"), contents: bytemuck::cast_slice(actors), usage: U::STORAGE,
-        });
+        let identities = actor_table(gpu, actors, physical)?;
         fn entry(binding: u32, b: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding, resource: b.as_entire_binding() } }
         self.selection = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None, layout: &self.compute.get_bind_group_layout(0),
@@ -533,8 +595,10 @@ impl ReviewRenderer {
             label: Some("crowd strand sources"), layout: &self.strands.get_bind_group_layout(0),
             entries: &[entry(0, &self.camera), entry(1, &identities), entry(4, &ids), entry(5, poses), entry(8, &self.guides)],
         });
-        let before = u64::from(self.count) * (5 * VISIBLE_SEAT_BYTES + std::mem::size_of::<Instance>() as u64);
+        let before = u64::from(self.count) * 5 * VISIBLE_SEAT_BYTES + self.identities.size();
         self.resident_buffer_bytes = old - before + ids.size() + identities.size();
+        self.identities = identities;
+        self.poses_active = false;
         self.count = count;
         self.seat_bounds = seat_rows(actors);
         Ok(())
@@ -545,6 +609,7 @@ impl ReviewRenderer {
         actors: &[Instance],
         far: Far,
         game: Option<(&wgpu::Buffer, u32)>,
+        physical: bool,
     ) -> Result<Self, String> {
         let seat_bounds = if game.is_some() { seat_rows(actors) } else { Vec::new() };
         let count = checked_count(gpu, actors)?;
@@ -558,13 +623,7 @@ impl ReviewRenderer {
             })
         };
         let camera = buffer(CAMERA_BYTES, U::UNIFORM | U::COPY_DST);
-        let actors = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("crowd identities"),
-                contents: bytemuck::cast_slice(actors),
-                usage: U::STORAGE,
-            });
+        let actors = actor_table(gpu, actors, physical)?;
         let dummy = game.is_none().then(|| buffer(80, U::STORAGE));
         let poses = game.map(|(b, _)| b).or(dummy.as_ref()).unwrap();
         let ids = buffer(u64::from(count) * 5 * VISIBLE_SEAT_BYTES, U::STORAGE);
@@ -726,6 +785,8 @@ impl ReviewRenderer {
             read,
             timer,
             meshes,
+            identities: actors,
+            poses_active: false,
             count,
             far,
             ambient_lux: None,
@@ -859,6 +920,7 @@ impl ReviewRenderer {
         }
         u[40..DETAIL_WORD].copy_from_slice(bytemuck::cast_slice(shadow_vp));
         u[DETAIL_WORD] = self.detail_px;
+        u[DETAIL_WORD+1] = f32::from(self.poses_active);
         u[32..35].copy_from_slice(&light.sun_color.to_array());
         u[36..40].copy_from_slice(&[light.time, focal, self.far as u32 as f32, self.count as f32]);
         for (mesh, bin) in self.meshes.iter().zip([0, 1, 2, 4]) {
@@ -1042,6 +1104,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn physical_pose_matches_the_actor_table_stride_and_column_order() {
+        let pose = PhysicalPose::new(Vec3::Y, Vec3::Z, 12., 0.6,
+            std::array::from_fn(|i| Mat4::from_translation(Vec3::X * i as f32)));
+        let rows: &[Instance] = bytemuck::cast_slice(std::slice::from_ref(&pose));
+        assert_eq!(rows.len(), 12);
+        assert_eq!(rows[0].pos_yaw, [0., 1., 0., 1.]);
+        assert_eq!(rows[0].size_phase, [0., 0., 1., 12.]);
+        assert_eq!(rows[0].color[0], 0.6);
+        assert_eq!(rows[11].identity, [10., 0., 0., 1.]);
+        assert_eq!(PhysicalPose::default().center_active[3], 0.);
+    }
+
+    #[test]
     fn match_fragments_receive_scene_fog_on_every_detail_level() {
         let module = naga::front::wgsl::parse_str(HUMAN_SHADER)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(HUMAN_SHADER)));
@@ -1059,6 +1134,8 @@ mod tests {
         assert_eq!(u64::from(*span), CAMERA_BYTES);
         let detail = members.iter().find(|m| m.name.as_deref() == Some("detail_px")).unwrap();
         assert_eq!(detail.offset as usize, DETAIL_WORD * 4);
+        let physical = members.iter().find(|m| m.name.as_deref() == Some("physical_poses")).unwrap();
+        assert_eq!(physical.offset as usize, (DETAIL_WORD + 1) * 4);
         for (name, expected) in [("fs_match", true), ("fs_review", false)] {
             let i = module.entry_points.iter().position(|e| e.name == name).unwrap();
             let stage = info.get_entry_point(i);

@@ -93,6 +93,10 @@ and the measurements and dead ends are in the [development log](log/README.md).
   skip the visibility buffer and draw afterwards in a small forward pass
   (`transparency.rs`, `shaders/transparency.wgsl`), sorted back to front per
   view, lit with the same sun, sky and shadow code as opaque pixels.
+  `Scene::set_material_water` uses an untextured tint and two per-vertex
+  values. UV.x is signed depth above the bed in metres. UV.y is coverage
+  from zero at an open bank or endpoint to one inside. Short waves change
+  the reflection over time. The bed stays visible through shallow water.
   `Scene::set_material_refraction` adds a `Refraction` (index of
   refraction and thickness: `Refraction::WINDOW` for a 4 mm pane,
   `Refraction::SOLID` for a solid reaching the background). With refraction

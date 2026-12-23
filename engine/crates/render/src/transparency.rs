@@ -34,6 +34,7 @@ struct Triangle {
 const DOUBLE_SIDED: u32 = 1;
 const ADDITIVE: u32 = 2;
 const REFRACTS: u32 = 4;
+const WATER: u32 = 8;
 
 /// Index of refraction and thickness in 16 bits each (see transparency.wgsl).
 fn pack_optics(refraction: crate::scene::Refraction) -> u32 {
@@ -278,6 +279,7 @@ fn mesh_triangles(scene: &Scene, start: u32, count: u32) -> MeshTriangles {
                 alpha: blend.alpha,
                 flags: u32::from(blend.double_sided) * DOUBLE_SIDED
                     | u32::from(blend.additive) * ADDITIVE
+                    | u32::from(blend.water) * WATER
                     | u32::from(refraction.is_some()) * REFRACTS,
                 optics: refraction.map_or(0, pack_optics),
             });

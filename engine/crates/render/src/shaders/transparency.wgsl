@@ -6,7 +6,7 @@ struct BlendTriangle {
     owner: u32,
     material: u32,
     alpha: f32,
-    // Bit 0 double sided, 1 additive, 2 refracts.
+    // Bit 0 double sided, 1 additive, 2 refracts, 3 water.
     flags: u32,
     // Refraction: low 16 bits (ior - 1) / 2, high 16 bits thickness in 0.1 mm
     // (65535: a solid that reaches the background).
@@ -15,6 +15,7 @@ struct BlendTriangle {
 const BLEND_DOUBLE_SIDED: u32 = 1u;
 const BLEND_ADDITIVE: u32 = 2u;
 const BLEND_REFRACTS: u32 = 4u;
+const BLEND_WATER: u32 = 8u;
 @group(2) @binding(0) var<storage, read> blend_triangles: array<BlendTriangle>;
 @group(2) @binding(1) var<storage, read> blend_order: array<u32>;
 
@@ -67,7 +68,14 @@ fn transparent_color(in: BlendVertex, front: bool) -> vec4<f32> {
     if REFRACTION_ENABLED && in.phase != 3u && !refraction_phase_keeps(in.phase, in.position.xy, in.position.z) { discard; }
     var sample = vec4<f32>(1.0);
     if m.layer >= 0 { let k = albedo_grad(m.layer, dx, dy); sample = textureSampleGrad(albedo, samp, in.uv, m.layer, dx * k, dy * k); }
-    let alpha = clamp(sample.a * tri.alpha, 0.0, 1.0);
+    let water = (tri.flags & BLEND_WATER) != 0u;
+    var alpha = clamp(sample.a * tri.alpha, 0.0, 1.0);
+    if water {
+        // Let the bed show in the shallows, and taper open mesh boundaries
+        // independently of the depth test against the actual shore.
+        alpha *= smoothstep(0.0, 0.95, in.uv.y) * smoothstep(-0.02, 0.085, in.uv.x)
+            * (0.50 + 0.50 * smoothstep(0.02, 0.85, in.uv.x));
+    }
     let optical = (tri.flags & BLEND_REFRACTS) != 0u;
     if alpha <= 0.0 && (!optical || sample.a <= 0.0) { discard; }
     if (m.flags & 1024u) != 0u {
@@ -91,6 +99,15 @@ fn transparent_color(in: BlendVertex, front: bool) -> vec4<f32> {
     let p = in.world;
     let v = normalize(view.cam.xyz - p);
     var n = safe_normalize(in.normal);
+    if water {
+        let t = light.anim.x;
+        let wave = dot(p.xz, vec2<f32>(3.1, 7.6)) - 2.8 * t;
+        let cross_wave = dot(p.xz, vec2<f32>(-9.2, 4.7)) - 1.7 * t;
+        let swell = sin(dot(p.xz, vec2<f32>(1.6, 2.3)) + t);
+        let slope = vec2<f32>(0.016, 0.039) * cos(wave + 1.1 * swell)
+            + vec2<f32>(-0.027, 0.014) * cos(cross_wave - 1.6 * swell);
+        n = safe_normalize(n + vec3<f32>(slope.x, 0.0, slope.y) * smoothstep(0.0, 0.14, in.uv.x));
+    }
     if (tri.flags & BLEND_DOUBLE_SIDED) != 0u && dot(n, v) < 0.0 { n = -n; }
     // The interpolated authored normal keeps GI/bias continuous across a
     // smooth pane's triangles, matching the opaque base-normal policy.

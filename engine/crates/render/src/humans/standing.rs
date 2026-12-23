@@ -8,6 +8,9 @@ use glam::{Affine3A, Quat, Vec3};
 pub struct StandingPose {
     /// Right and left wrists relative to the feet of a unit-height, +Z facing Human.
     pub wrists: [Affine3A; 2],
+    pub shoulders: [Vec3; 2],
+    pub elbows: [Vec3; 2],
+    pub ankles: [Vec3; 2],
     pub lift: f32,
     pub chest: Quat,
     pub glance: Quat,
@@ -68,6 +71,17 @@ impl Instance {
         fear: f32,
         humans: bool,
     ) -> StandingPose {
+        self.sample_pose(seat, time, excitement, fear, humans, false)
+    }
+
+    /// Joint landmarks for the instant a spectator leaves the cheering
+    /// animation. Include the individual enthusiasm, stance and elbow
+    /// rotation used by the anatomical shader.
+    pub fn contact_pose(&self, seat: &Seat, time: f32, excitement: f32) -> StandingPose {
+        self.sample_pose(seat, time, excitement, 0., true, true)
+    }
+
+    fn sample_pose(&self, seat: &Seat, time: f32, excitement: f32, fear: f32, humans: bool, contact: bool) -> StandingPose {
         let t = time * (1.4 + seat.tempo * 2.2) + seat.phase * 6.2832;
         let up = t
             .sin()
@@ -79,9 +93,16 @@ impl Instance {
         let seed = self.size_phase[2];
         let tempo = self.size_phase[3];
         let beat = time * (2. + 1.4 * tempo) + 6.2832 * seed;
-        let cheer = smooth(-0.18, 0.65, (beat * 0.29 + 4. * seed).sin())
-            * (0.18 + 0.82 * excitement)
-            * (1. - fear);
+        let bout = smooth(-0.18, 0.65, (beat * 0.29 + 4. * seed).sin());
+        let identity = self.identity[0];
+        let reserve = (37. * identity).fract();
+        let joy = smooth(0.12 + 0.35 * reserve, 0.86 + 0.13 * reserve, excitement)
+            * (0.67 + 0.33 * (17. * identity).fract());
+        let cheer = if contact {
+            (bout * excitement).max(0.78 * joy) * (0.45 + 0.55 * (19. * identity).fract())
+        } else {
+            bout * (0.18 + 0.82 * excitement) * (1. - fear)
+        };
         let alarm = smooth(0.08 + 0.12 * seed, 0.57 + 0.16 * seed, fear);
         let shift = (beat * 0.23 + 5. * seed).sin();
         let breath = (beat * 0.54).sin();
@@ -91,6 +112,12 @@ impl Instance {
         let mut glance = 0.30 * (beat * 0.31 + seed * 12.).sin() + 0.08 * (beat * 0.64).sin();
         let mut nod = 0.035 * breath + 0.10 * cheer * (beat - 0.45).sin() + 0.16 * fear;
         let mut reach = [0.; 2];
+        if contact {
+            lean += ((23. * identity).fract() - 0.5) * (0.052 + 0.053 * joy);
+            twist += 0.045 * joy * beat.sin();
+            glance *= 1. - 0.7 * joy;
+            nod -= 0.09 * joy;
+        }
         if alarm > 0. {
             let clock = time * (1.55 + 0.75 * tempo) + seed * 19.;
             let salt = (seed * 16777216.) as u32;
@@ -110,6 +137,8 @@ impl Instance {
         let chest = Quat::from_rotation_z(lean) * Quat::from_rotation_y(-twist);
         let glance = Quat::from_rotation_y(-glance) * Quat::from_rotation_x(nod);
         let mut raised = 0.0_f32;
+        let mut shoulders = [Vec3::ZERO; 2];
+        let mut elbows = [Vec3::ZERO; 2];
         let mut wrists = [false, true].map(|left| {
             let side = if left { 1. } else { -1. };
             let leads = left == (seed >= 0.5);
@@ -145,12 +174,20 @@ impl Instance {
             let lower = Quat::from_rotation_x(elbow + 0.44 * tuck);
             let upper = Quat::from_rotation_x(shoulder + 0.27 * tuck)
                 * Quat::from_rotation_z(-(0.61 - 0.05 * tuck) * side);
-            let p = shoulder_at + upper * (elbow_at + lower * (wrist_at - elbow_at) - shoulder_at)
-                - Vec3::Y * (0.012 * tuck);
+            let swing = Quat::from_rotation_x(shoulder + 0.27 * tuck);
+            let inward = side * (1. - tuck) * (0.36 + 0.26 * smooth(0.3, 1.35, -elbow));
+            let wrist_rotation = if contact {
+                swing * Quat::from_rotation_y(-inward) * swing.inverse() * upper * lower
+            } else { upper * lower };
+            let drop = Vec3::Y * (if contact { 0.018 } else { 0.012 } * tuck);
+            let hinge = shoulder_at + upper * (elbow_at - shoulder_at) - drop;
+            let p = hinge + wrist_rotation * (wrist_at - elbow_at);
             let collar = Vec3::new(side * 0.025, 0.79, 0.);
             let raise = Quat::from_rotation_z(side * 0.14 * smooth(0.4, 2., -shoulder));
+            shoulders[usize::from(left)] = collar + raise * (shoulder_at - drop - collar);
+            elbows[usize::from(left)] = collar + raise * (hinge - collar);
             Affine3A::from_rotation_translation(
-                raise * upper * lower,
+                raise * wrist_rotation,
                 collar + raise * (p - collar),
             )
         });
@@ -166,6 +203,9 @@ impl Instance {
         }
         StandingPose {
             wrists,
+            shoulders: shoulders.map(|p| torso.transform_point3(p)),
+            elbows: elbows.map(|p| torso.transform_point3(p)),
+            ankles: [-1., 1.].map(|s| Vec3::new(s * 0.055, 0.046 + jump.tuck, -s * (seed - 0.5) * 0.065)),
             lift,
             chest,
             glance,

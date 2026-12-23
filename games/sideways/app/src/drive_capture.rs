@@ -186,6 +186,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         &cams.iter().take(views).map(|c| c.pos).collect::<Vec<_>>(),
         &looks,
     )?;
+    let mut traffic = crate::roadside_hits::Traffic::new(&race);
     let mut trees = tape.runs[0].trees;
     let baseline =
         tree_tuning::Baseline::prepare_optional_stage(&mut built.scene, &mut race.phys, trees)?;
@@ -219,6 +220,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 race.clock = race.clock.max(0.0);
             }
             race.step_with_inputs(&mut timings, &run.controls);
+            if gpu.is_some() {
+                traffic.advance(&race, &mut built.posts, &mut built.audience);
+            }
             if tape.end - race.frame >= WINDOW {
                 continue;
             }
@@ -248,7 +252,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 if upload {
                     built.audience.prepare(&built.scene, gpu, renderer)?;
                 }
+                built.posts.draw(&mut built.scene, gpu, renderer, 1.)?;
                 built.audience.animate(gpu, renderer, light.time, poses.iter().map(|p| p.pos))?;
+                if built.scene.meadow.is_some() {
+                    renderer.set_meadow_pressure(gpu, race.frame as f64 / 120.,
+                        &visuals::meadow_footprints(&race, &poses, false))?;
+                }
                 if let Some(range) = dirty {
                     renderer.update_instances(gpu, range.start, &built.scene.instances[range])?;
                 }

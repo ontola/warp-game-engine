@@ -91,10 +91,13 @@ longitudinal and lateral sliding speeds of the wheels on the ground.
 Contact fades the voice when the wheels lift.
 
 On asphalt, two slightly different rubber pitches rise with speed and slip.
-Irregular tread vibration roughens the sound. Loose ground shifts the rub
-lower and breaks it up with short bursts of crushed gravel. Grass and water
-suppress the squeal. Mud and water raise `wet`, damping the rubber and adding
-spray. Sideways applies the stage weather to the remaining dry fraction.
+Irregular tread vibration roughens the sound. On loose ground, clusters
+of gravel compress under the tread over a few milliseconds. The same
+gradual rise in pressure shapes the crunch and the lower rubber tone.
+Larger stones add a slower rumble. Both textures soften at walking speed.
+Grass and water suppress the squeal. Mud and water raise `wet`, damping the
+rubber and adding spray. Sideways applies the stage weather to the remaining
+dry fraction.
 
 Run `cargo run --release --locked -p audio --example tyre_probe` to compare
 levels and frequency bands at 20 m/s without opening an audio device.

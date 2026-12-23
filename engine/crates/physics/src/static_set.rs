@@ -1,6 +1,39 @@
 //! Incremental static colliders for levels with stable piece indices.
 use crate::{Physics, Static};
 use kern::collide::YawBox;
+use glam::Vec3;
+use rapier3d::prelude::{ColliderBuilder, ColliderHandle, PhysicsWorld};
+
+/// Nearby parts of an immutable level in a secondary physics world. Keep
+/// this with that world and discard both together. Large terrain meshes
+/// share the original triangles and acceleration structures.
+#[derive(Default)]
+pub struct StaticMirror {
+    copied: std::collections::HashSet<ColliderHandle>,
+    centers: Vec<Vec3>,
+}
+
+impl StaticMirror {
+    pub fn cover(&mut self, physics: &mut Physics, source: &PhysicsWorld, center: Vec3) {
+        const REACH: f32 = 16.;
+        if self.centers.iter().any(|p| p.distance_squared(center) < REACH * REACH) {
+            return;
+        }
+        self.centers.push(center);
+        for (id, collider) in source.colliders.iter() {
+            if collider.parent().is_some() || !collider.is_enabled() || collider.is_sensor()
+                || self.copied.contains(&id) { continue; }
+            let aabb = collider.compute_aabb();
+            let nearest = center.clamp(crate::from(aabb.mins), crate::from(aabb.maxs));
+            if center.distance_squared(nearest) > (REACH + 5.).powi(2) { continue; }
+            self.copied.insert(id);
+            // The source's collision groups belong to its own world.
+            let copy = ColliderBuilder::new(collider.shared_shape().clone())
+                .position(*collider.position()).friction(collider.friction()).build();
+            physics.world.colliders.insert(copy);
+        }
+    }
+}
 
 /// Owns a collection of static collider handles in one `Physics` world.
 /// Slot indices are keys: keep holes for destroyed pieces. An exact unchanged
@@ -56,7 +89,21 @@ impl StaticSet {
 mod tests {
     use super::*;
     use crate::{BodyDesc, Shape};
-    use glam::Vec3;
+    #[test]
+    fn nearby_statics_are_shared_once_and_moving_bodies_are_excluded() {
+        let mut source = Physics::new(Vec3::NEG_Y, 120.);
+        source.add_static(&block(0.));
+        source.add_static(&block(50.));
+        source.add_kinematic_box(&block(3.));
+        let mut target = Physics::new(Vec3::NEG_Y, 120.);
+        let mut mirror = StaticMirror::default();
+        mirror.cover(&mut target, &source.world, Vec3::ZERO);
+        mirror.cover(&mut target, &source.world, Vec3::X * 17.);
+        assert_eq!(target.world.colliders.len(), 1);
+        mirror.cover(&mut target, &source.world, Vec3::X * 50.);
+        assert_eq!(target.world.colliders.len(), 2);
+        assert_eq!(source.world.colliders.len(), 3);
+    }
 
     fn block(x: f32) -> YawBox { YawBox::new(Vec3::new(x, 0.0, 0.0), Vec3::splat(2.0), 0.0) }
 

@@ -78,8 +78,10 @@ pub struct TyreVoice {
     noise: Noise,
     roar: Biquad,
     crunch: Biquad,
-    crunch_lp: Biquad,
+    gravel_lp: Biquad,
     stones: Biquad,
+    crush: OnePole,
+    rumble: OnePole,
     rubber: Rubber,
     splash: Biquad,
     body: OnePole,
@@ -95,10 +97,11 @@ impl TyreVoice {
             c: TyreControls::default(),
             noise: Noise::new(seed ^ 0x5157),
             roar: Biquad::new(Kind::LowPass, 300.0, 0.7, sr),
-            crunch: Biquad::new(Kind::BandPass, 750.0, 0.9, sr),
-            // Grains start with a click; keep it a crunch, not a hiss.
-            crunch_lp: Biquad::new(Kind::LowPass, 1300.0, 0.7, sr),
-            stones: Biquad::new(Kind::BandPass, 1800.0, 1.2, sr),
+            crunch: Biquad::new(Kind::BandPass, 560.0, 1.0, sr),
+            gravel_lp: Biquad::new(Kind::LowPass, 930.0, 0.7, sr),
+            stones: Biquad::new(Kind::BandPass, 235.0, 1.3, sr),
+            crush: OnePole::new(74.0, sr),
+            rumble: OnePole::new(32.0, sr),
             rubber: Rubber::new(sr),
             splash: Biquad::new(Kind::BandPass, 750.0, 1.2, sr),
             body: OnePole::new(120.0, sr),
@@ -138,27 +141,30 @@ impl TyreVoice {
             // at speed, but let a wheelspin start speak even at low speed.
             let onset = 1.6 + 0.10 * c.speed.min(40.0);
             let slide = smoothstep(onset, onset + 12.0, c.slip);
-            // Keep individual grains audible even at full lock. A dense
-            // stream of overlapping clicks sounds like constant static.
+            // Tread compresses little clusters of gravel over a few ms.
+            // Smooth the pressure *before* it modulates either the crunch
+            // or the pitched rubber, so neither can jump on a new grain.
             let grit = c.loose * (1.0 - 0.75 * c.wet);
             let grains = grit * (c.speed * 5.0 + slide * 95.0).min(245.0);
             if self.noise.unit() < grains * dt {
-                self.grain = 0.4 + 0.6 * self.noise.unit();
+                self.grain = (self.grain + 0.3 + 0.5 * self.noise.unit()).min(1.0);
             }
-            self.grain *= (-dt / 0.004).exp();
-            let g = self.crunch.run(w * self.grain);
-            y += self.crunch_lp.run(g) * (0.85 + 0.34 * slide);
-            // Now and then a stone flicked into the arch.
+            self.grain *= (-dt / 0.006).exp();
+            let grain = self.crush.run(self.grain);
+            let crunch = self.crunch.run(w) * grain;
+            // Larger stones roll under the tyre with a slower, lower thud.
             let rate = grit * (c.speed * 0.65 + slide * 10.0);
             if self.noise.unit() < rate * dt {
-                self.stone = 0.6 + self.noise.unit();
+                self.stone = 0.45 + 0.55 * self.noise.unit();
             }
-            y += self.stones.run(self.noise.white() * self.stone) * 0.34;
-            self.stone *= (-dt / 0.003).exp();
+            self.stone *= (-dt / 0.022).exp();
+            let rumble = self.stones.run(self.noise.white()) * self.rumble.run(self.stone);
+            let motion = smoothstep(0.0, 12.0, c.speed).max(slide);
+            y += self.gravel_lp.run(crunch + 0.85 * rumble) * (0.18 + 0.82 * motion);
             let rubber = slide * (1.0 - c.soft) * (1.0 - 0.65 * c.wet);
             if rubber > 0.0 {
                 let speed_gain = 0.48 + 0.52 * smoothstep(0.0, 18.0, c.speed);
-                y += self.rubber.sample(c, self.grain, &mut self.noise, dt) * rubber * speed_gain;
+                y += self.rubber.sample(c, grain, &mut self.noise, dt) * rubber * speed_gain;
             }
             // Grass swish, water splash.
             y += self.splash.run(w) * (c.soft * 0.34 + c.wet * 0.22) * (v + 0.36 * slide);
@@ -214,6 +220,25 @@ mod tests {
             assert!(fraction(&asphalt, sr, 3000.0, sr) < 0.01, "broadband hiss at {sr}");
             assert!(rms(&wet) < rms(&asphalt) * 0.7);
             assert!(asphalt.iter().chain(&gravel).all(|s| s.abs() < 0.4));
+        }
+    }
+
+    #[test]
+    fn gravel_crunch_has_soft_attacks_while_rolling_and_sliding() {
+        // A single hard jump at the start of a grain can be audible even
+        // when the whole clip has very little treble. Check the steepest
+        // sample step at a common time scale as well as sustained power.
+        for sr in [44_100.0, 48_000.0, 96_000.0] {
+            let gravel = TyreControls { speed: 12.0, slip: 0.3, contact: 1.0, loose: 1.0, ..Default::default() };
+            let rolling = render(gravel, sr);
+            let sliding = render(TyreControls { speed: 20.0, slip: 24.0, ..gravel }, sr);
+            let steepest = |x: &[f32]| {
+                x.windows(2).map(|p| (p[1] - p[0]).abs()).fold(0., f32::max) * sr / 48_000.
+            };
+            assert!(steepest(&rolling) < 0.009, "sharp gravel tick at {sr}");
+            assert!(steepest(&sliding) < 0.032, "discontinuous rubber pressure at {sr}");
+            assert!(fraction(&rolling, sr, 1800., sr) < 0.015, "gravel hiss at {sr}");
+            assert!(fraction(&rolling, sr, 300., 1000.) > 0.30, "missing gravel crunch at {sr}");
         }
     }
 

@@ -409,6 +409,7 @@ struct App {
     sound: Option<crate::audio_out::Sound>, sound_failed: bool,
     exhaust: crate::exhaust_fx::ExhaustFx,
     wheel_effects: crate::wheel_effects::WheelEffects,
+    traffic: crate::roadside_hits::Traffic,
     /// Car material data and shading shaders, reloaded when edited.
     live_edit: crate::car_look::LiveEdit,
     loading: Option<stage_loading::Loading>,
@@ -537,6 +538,8 @@ impl App {
         snapshot["stage_layout"] = sideways::stage::LAYOUT_VERSION.into();
         snapshot["crowds"]=crate::roadside_crowds::metadata(&self.built.scene);
         snapshot["crowds"]["time_seconds"] = self.ambient_clock.seconds.into();
+        snapshot["crowds"]["struck"] = self.built.audience.hit_count().into();
+        snapshot["struck_markers"] = self.built.posts.hit_count().into();
         snapshot["exhaust"]=self.exhaust.metadata();
         snapshot["wheel_effects"]=self.wheel_effects.metadata();
         snapshot["procedural_grass"]=self.built.procedural_grass.clone().unwrap_or(serde_json::Value::Null);
@@ -603,6 +606,7 @@ impl App {
         let ordered:Vec<_>=self.view_order.iter().filter_map(|i|cams.get(*i)).take(self.args.views).collect();
         let positions:Vec<_>=if ordered.is_empty(){cams.iter().take(self.args.views).map(|c|c.pos).collect()}else{ordered.iter().map(|c|c.pos).collect()};
         self.built = visuals::build_live(&self.race.stage, &poses, &positions, self.live_edit.looks())?;
+        self.traffic = crate::roadside_hits::Traffic::new(&self.race);
         self.built_for = stage_key(&self.race);
         self.built.scene.texture_streaming = self.args.capture.is_none() && self.args.smoke_frames == 0;
         let tree_settings=self.debug.applied_tree_settings();
@@ -939,7 +943,7 @@ impl App {
             } else {match result {
                 Ok(loaded)=>{
                     let installing=Instant::now();
-                    self.race=loaded.race;self.built=loaded.built;self.built_for=stage_key(&self.race);self.light=loaded.light;self.sky_metadata=loaded.sky;
+                    self.race=loaded.race;self.built=loaded.built;self.traffic=crate::roadside_hits::Traffic::new(&self.race);self.built_for=stage_key(&self.race);self.light=loaded.light;self.sky_metadata=loaded.sky;
                     let tree_report=crate::tree_tuning::Baseline::stage_metadata(loaded.tree_baseline.as_ref(),loaded.tree_settings);
                     self.tree_baseline=loaded.tree_baseline;
                     self.debug.tree_committed(loaded.tree_settings,tree_report);
@@ -1352,7 +1356,12 @@ impl App {
         if let Some(scenario)=&self.scenario {
             let frame=scenario.config.frame(self.rendered).ok_or("scenario exhausted before rendering")?;
             let (race,exhaust,wheels)=(&mut self.race,&mut self.exhaust,&mut self.wheel_effects);
-            simulated_ticks=scenario::advance_to(race,frame.target_tick,|race|{exhaust.step(race);wheels.step(race);})?;
+            let (traffic, built) = (&mut self.traffic, &mut self.built);
+            simulated_ticks=scenario::advance_to(race,frame.target_tick,|race|{
+                exhaust.step(race);
+                wheels.step(race);
+                traffic.advance(race, &mut built.posts, &mut built.audience);
+            })?;
             self.accumulator=0.0;
         } else if !self.paused && running && (self.focused || autoplay || self.args.smoke_frames > 0 || self.host.is_some()) {
             self.accumulator += if self.args.smoke_frames > 0 && self.host.is_none() { 8.0 / 120.0 } else { dt };
@@ -1368,6 +1377,7 @@ impl App {
                 self.race.step_with_inputs(&mut Timings::default(), &controls);
                 self.exhaust.step(&self.race);
                 self.wheel_effects.step(&self.race);
+                self.traffic.advance(&self.race, &mut self.built.posts, &mut self.built.audience);
                 simulated_ticks+=1;
                 self.input_edges=[(0,false);4];
                 for c in controls.iter_mut().flatten() { c.shift = 0; c.recover = false; }
@@ -1475,7 +1485,9 @@ impl App {
             g.renderer.set_meadow_pressure(&g.gpu, self.race.frame as f64 / 120.0,
                 &visuals::meadow_footprints(&self.race, &poses, false))?;
         }
-        self.built.audience.animate(&g.gpu, &g.renderer, render_light.time, poses.iter().map(|p| p.pos))?;
+        let wheel_alpha = if self.scenario.is_some() || self.paused || !running { 1.0 } else { self.accumulator * 120.0 };
+        self.built.posts.draw(&mut self.built.scene, &g.gpu, &g.renderer, wheel_alpha as f32)?;
+        self.built.audience.animate_at(&g.gpu, &g.renderer, render_light.time, poses.iter().map(|p| p.pos), wheel_alpha as f32)?;
         let headlight_indices:Vec<_>=if self.view_order.is_empty(){(0..views.len()).collect()}else{self.view_order.iter().copied().take(views.len()).collect()};
         let headlights=if self.debug.options.headlights_enabled {crate::car_headlights::from_poses(&poses,&headlight_indices,&render_light)}else{vec![]};
         g.renderer.set_headlights(&headlights)?;
@@ -1491,7 +1503,6 @@ impl App {
         // feature cannot reuse the previous frame's illumination.
         g.renderer.set_local_lights(&local_lights)?;
         g.renderer.set_exhaust(&g.gpu,&self.exhaust.sprites())?;
-        let wheel_alpha = if self.scenario.is_some() || self.paused || !running { 1.0 } else { self.accumulator * 120.0 };
         self.wheel_effects.upload(&g.gpu,&mut g.renderer,wheel_alpha)?;
         g.renderer.set_lighting_focus(&headlight_indices.iter().filter_map(|i|poses.get(*i).map(|p|p.pos)).collect::<Vec<_>>())?;
         if let Some(scenario)=&self.scenario {
@@ -2088,7 +2099,8 @@ pub fn run(raw:&[String])->i32{
     let start_paused=a.start_paused;
     let built_for=stage_key(&race);
     let input = Input::new(a.shared_keyboard && host.is_none());
-    let mut app=App{built_for,debug,hidden_editor:None,stats:app::stats::Stats::from_env(),hidden_stats:None,dev_bar:Default::default(),stats_frame_at:None,shift_down:false,alt_down:false,upscale_error:None,gpu_profile,frame_profile,scenario,startup_timing,requested_output_size:[a.size.0,a.size.1],args:a,race,built,light,exhaust,wheel_effects,sky_metadata,sky_controls,pause_menu:Default::default(),input,window:None,graphics:None,startup:None,last_startup:serde_json::Value::Null,focused:true,paused:start_paused,last_frame:now,started:now,last_title:now,last_trace:now,accumulator:0.0,ambient_clock,rendered:0,presented:0,initial_positions:poses.iter().map(|p|p.pos.to_array()).collect(),controls:vec![],yaw:[0.0;4],far:[false;4],orbit_active:[false;4],camera_rest,error:None,exit_reason:String::new(),host,seats,view_order,pending_settings:settings.clone(),active_settings:settings,input_edges:[(0,false);4],look:[[0.0;2];4],finished_round:0,resume_fullscreen,manners:Default::default(),hud_stats:serde_json::Value::Null,hud_samples:vec![],recorder:Default::default(),point_picker:None,feedback_writer:None,feedback_requested_at:None,cursor:None,screenshot_pending:false,screenshot_toast:None,live_edit:crate::car_look::LiveEdit::new(looks),sound:None,sound_failed:false,loading:None,tree_baseline,tree_loading:None,tree_loading_settings:tree_settings,last_tree_load:serde_json::Value::Null,last_stage_load:serde_json::Value::Null,loading_error:None,cached_picture:None,outputs:[None,None],deferred_host:vec![],ready_due:None,warm_frames:0,smoke_stage_requested:false,quality:None};
+    let traffic=crate::roadside_hits::Traffic::new(&race);
+    let mut app=App{traffic,built_for,debug,hidden_editor:None,stats:app::stats::Stats::from_env(),hidden_stats:None,dev_bar:Default::default(),stats_frame_at:None,shift_down:false,alt_down:false,upscale_error:None,gpu_profile,frame_profile,scenario,startup_timing,requested_output_size:[a.size.0,a.size.1],args:a,race,built,light,exhaust,wheel_effects,sky_metadata,sky_controls,pause_menu:Default::default(),input,window:None,graphics:None,startup:None,last_startup:serde_json::Value::Null,focused:true,paused:start_paused,last_frame:now,started:now,last_title:now,last_trace:now,accumulator:0.0,ambient_clock,rendered:0,presented:0,initial_positions:poses.iter().map(|p|p.pos.to_array()).collect(),controls:vec![],yaw:[0.0;4],far:[false;4],orbit_active:[false;4],camera_rest,error:None,exit_reason:String::new(),host,seats,view_order,pending_settings:settings.clone(),active_settings:settings,input_edges:[(0,false);4],look:[[0.0;2];4],finished_round:0,resume_fullscreen,manners:Default::default(),hud_stats:serde_json::Value::Null,hud_samples:vec![],recorder:Default::default(),point_picker:None,feedback_writer:None,feedback_requested_at:None,cursor:None,screenshot_pending:false,screenshot_toast:None,live_edit:crate::car_look::LiveEdit::new(looks),sound:None,sound_failed:false,loading:None,tree_baseline,tree_loading:None,tree_loading_settings:tree_settings,last_tree_load:serde_json::Value::Null,last_stage_load:serde_json::Value::Null,loading_error:None,cached_picture:None,outputs:[None,None],deferred_host:vec![],ready_due:None,warm_frames:0,smoke_stage_requested:false,quality:None};
     app.startup_timing.mark("host_input_application_setup");
     let events=match EventLoop::new(){Ok(e)=>e,Err(e)=>{eprintln!("play event loop: {e}");return 1;}};
     app.startup_timing.mark("event_loop_creation");

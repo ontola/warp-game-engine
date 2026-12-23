@@ -125,6 +125,8 @@ pub struct GpuCarMaterial {
 pub struct BlendMaterial {
     pub alpha: f32,
     pub double_sided: bool,
+    /// Water vertices provide signed depth in metres and bank coverage in UV.
+    pub water: bool,
     /// Add source radiance without attenuating the destination.
     pub additive: bool,
     /// Sort by the instance origin instead of per triangle (like Godot):
@@ -1023,7 +1025,16 @@ impl Scene {
     pub fn set_material_blend(&mut self, material: u32, alpha: f32, double_sided: bool) {
         self.materials[material as usize].flags |= BLEND | NO_AMBIENT_OCCLUSION;
         let refraction = self.blended_materials.get(&material).and_then(|blend| blend.refraction);
-        self.blended_materials.insert(material, BlendMaterial { alpha: alpha.clamp(0.0, 1.0), double_sided, additive: false, object_sort: false, refraction });
+        self.blended_materials.insert(material, BlendMaterial { alpha: alpha.clamp(0.0, 1.0), double_sided, water: false, additive: false, object_sort: false, refraction });
+    }
+
+    /// A rippled water surface with an untextured tint. Supply depth above
+    /// the bed in UV.x and coverage (0 at open edges, 1 inside) in UV.y.
+    pub fn set_material_water(&mut self, material: u32, alpha: f32) {
+        self.set_material_blend(material, alpha, true);
+        let blend = self.blended_materials.get_mut(&material).unwrap();
+        blend.water = true;
+        blend.refraction = None;
     }
 
     /// Refract the opaque scene behind this blended material (see

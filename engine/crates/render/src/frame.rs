@@ -5680,16 +5680,16 @@ impl Renderer {
         if let Some(screens) = &self.live_screens { screens.lock().unwrap().cutaway.shot = shot; }
     }
 
-    pub(crate) fn set_crowd_humans(&self, gpu: &Gpu, actors: Option<&[crate::humans::Instance]>, first: u32, ambient_lux: Option<f32>) -> Result<(), String> {
+    pub(crate) fn set_crowd_humans(&self, gpu: &Gpu, actors: Option<&[crate::humans::Instance]>, first: u32, ambient_lux: Option<f32>, physical: bool) -> Result<(), String> {
         let mut humans = self.humans.lock().unwrap();
         let Some(actors) = actors.filter(|a| !a.is_empty()) else { *humans = None; return Ok(()) };
         // A new round reseats the crowd: keep the compiled pipelines, meshes
         // and detail (making them anew stalled the frame 20-300 ms).
-        if let Some(r) = humans.as_mut() && r.reseat(gpu, actors, &self.instance_buffer, first).is_ok() {
+        if let Some(r) = humans.as_mut() && r.reseat(gpu, actors, &self.instance_buffer, first, physical).is_ok() {
             r.ambient_lux = ambient_lux;
             return Ok(());
         }
-        *humans = Some(crate::humans::ReviewRenderer::for_match(gpu, actors, &self.instance_buffer, first)
+        *humans = Some(crate::humans::ReviewRenderer::for_match(gpu, actors, &self.instance_buffer, first, physical)
             .map(|mut r| { r.ambient_lux = ambient_lux; r })?);
         Ok(())
     }
@@ -5703,6 +5703,14 @@ impl Renderer {
         let crowd = humans.as_mut().ok_or("no human crowd uploaded")?;
         crowd.preload_detail(gpu, above_px);
         Ok(())
+    }
+
+    /// Replace the specified seats' poses once for every view. A default
+    /// pose returns a seat to normal animation. Reseating clears all poses.
+    pub fn update_crowd_poses(&self, gpu: &Gpu, poses: &[(usize, crate::humans::PhysicalPose)]) -> Result<(), String> {
+        if poses.is_empty() { return Ok(()); }
+        let mut humans = self.humans.lock().unwrap();
+        humans.as_mut().ok_or("no human crowd uploaded")?.update_poses(gpu, poses)
     }
 
     /// The crowd's mood, flee ring and kills (`crowd::Crowd::flush`).

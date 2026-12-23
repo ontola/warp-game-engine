@@ -1,6 +1,7 @@
 //! Articulated capsule bodies with interpolated world-space skin deltas.
 //! A game supplies joint positions and maps its skin joints to these segments.
 use super::{Body, BodyDesc, Physics, Shape, to, to_q};
+pub mod human;
 use glam::{Mat4, Quat, Vec3};
 use rapier3d::prelude::{Group, InteractionGroups, InteractionTestMode, SphericalJointBuilder, ImpulseJointHandle, JointAxis, MotorModel};
 

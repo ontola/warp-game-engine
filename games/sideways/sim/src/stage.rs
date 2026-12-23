@@ -52,6 +52,8 @@ pub struct River {
     pub depth: f64,
     pub cross: usize,
     pub ford: bool,
+    /// Half width of the shallow road bed, including the shoulder.
+    ford_shelf: f64,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -166,6 +168,7 @@ impl Stage {
         s.recorded_profile(rng);
         s.recorded_ledges(rng);
         s.make_rivers(rng, &[]);
+        s.index_rivers(true);
         s.index();
         s.pace_notes(None);
         s.road_surfaces = vec![Surface::Gravel as u8; s.points.len()];
@@ -338,7 +341,6 @@ impl Stage {
         self.rivers.clear();
         let n = self.points.len();
         if n < 300 {
-            self.index_rivers();
             return; // too short for a stream crossing (Godot would fail here)
         }
         let count = if self.length < 2500.0 { 1 } else { 2 };
@@ -428,15 +430,20 @@ impl Stage {
                 wet[k] = (g > l - 0.3 && g < l + 9.0) as u8;
             }
             wet[mid] = 1;
-            self.rivers.push(River { pts, levels, wet, half, depth, cross: c, ford });
+            self.rivers.push(River { pts, levels, wet, half, depth, cross: c, ford, ford_shelf: 0. });
         }
-        self.index_rivers();
     }
 
-    fn index_rivers(&mut self) {
+    fn index_rivers(&mut self, recorded: bool) {
         let mut h: HashMap<Cell, Vec<(usize, usize)>> = HashMap::new();
         for (ri, r) in self.rivers.iter().enumerate() {
             for (k, p) in r.pts.iter().enumerate() {
+                // Keep one dry endpoint at each bank to cap the channel.
+                // A loop of rejected samples can run through the ford and
+                // otherwise win the closest-point query over the wet bed.
+                if !recorded && !r.wet[k.saturating_sub(1)..=(k + 1).min(r.wet.len() - 1)].contains(&1) {
+                    continue;
+                }
                 h.entry(cell_of(p.x as f64, p.y as f64)).or_default().push((ri, k));
             }
         }
@@ -610,6 +617,15 @@ impl Stage {
         let half = r.half;
         let mut bed = level - r.depth * (1.0 - smoothstep(half * 0.45, half, d)) + 0.25 * smoothstep(half * 0.8, half, d);
         bed += (d - half).max(0.0) * 0.5;
+        if r.ford_shelf > 0. && near >= 0 && r.cross.abs_diff(near as usize) <= 8 {
+            // The ford carries the road bed out to the verge. Cutting the
+            // full channel under its 80 cm shoulder leaves a wheel-deep pit.
+            let p = self.points[r.cross];
+            let dir = self.dirs[r.cross];
+            let across = ((z - p.z as f64) * dir.x as f64 - (x - p.x as f64) * dir.z as f64).abs();
+            let cut = smoothstep(r.ford_shelf, r.ford_shelf + 3. * GRID, across);
+            bed = lerp(h, bed, cut);
+        }
         let carved = h.min(bed);
         // A river used to impose its 1:2 bank plane up to 40 m away,
         // including past an endpoint. That sliced nearby cut faces into
@@ -1031,8 +1047,8 @@ mod cut_bank_tests {
     fn compact_river_banks_join_continuously_without_a_forty_metre_ring() {
         let mut s=reported_stage();
         s.rivers=vec![River {pts:vec![v2(0.0,-100.0),v2(0.0,0.0),v2(0.0,100.0)],
-            levels:vec![0.0;3],wet:vec![1;3],half:3.0,depth:1.0,cross:0,ford:false}];
-        s.index_rivers();
+            levels:vec![0.0;3],wet:vec![1;3],half:3.0,depth:1.0,cross:0,ford:false,ford_shelf:0.}];
+        s.index_rivers(true);
         for radius in [5.0,15.0,40.0] {for offset in [-10.0,-0.4,0.4,10.0] {
             let h=(radius-3.0)*0.5+0.25+offset;
             let sample=|x:f64|s.carve(x,0.0,h,-1);

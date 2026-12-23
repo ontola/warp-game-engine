@@ -168,7 +168,11 @@ pub fn terrain_chunk(s: &Stage, c: (i32, i32)) -> Chunk {
                     let gy = { let a = l(hs[k], hs[k + 1], fx); let b = l(hs[k + m], hs[k + m + 1], fx); a + (b - a) * fz };
                     let yaw = (rng.randf() as f64 * TAU) as f32;
                     let sy = gs as f32 * rng.randf_range_f32(0.8, 1.3);
-                    grass.push(Spot { pos: v3(gx as f32, (gy - 0.03) as f32, gz as f32).into(), yaw, scale: gs as f32, scale_y: sy });
+                    // A clump can scatter across the waterline even when the
+                    // parent terrain cell starts on dry land. Keep RNG draws.
+                    if s.rivers.is_empty() || s.water_level(gx, gz) < gy - 0.15 {
+                        grass.push(Spot { pos: v3(gx as f32, (gy - 0.03) as f32, gz as f32).into(), yaw, scale: gs as f32, scale_y: sy });
+                    }
                 }
             }
             if i < n - 1 && j < n - 1 && (i + j * 3) % 2 == 0 {

@@ -3,8 +3,27 @@
 Native Sideways and the browser race both use [Warp Humans](warp-humans.md).
 Fans gather on both sides of the start and finish gates, with smaller groups
 along the course and larger turnouts by bends. They face the approach and
-wave and hop more energetically as cars come past. They have no colliders
-and draw no random numbers from the race.
+wave and hop more energetically as cars come past. Their reactions draw
+no random numbers from the race.
+
+## Vehicle contact
+
+Sideways sweeps each car between consecutive 120 Hz poses. The same sweep
+tests a spectator and a roadside marker. Recovery, ghost cars and a change
+of stage break the sweep. Each spectator can leave the cheering animation
+once per stage.
+
+The first hit starts a secondary Rapier world. The person keeps their
+appearance as the animation gives way to eleven jointed body segments.
+The joint limits and brace settings come from the human rig used by Warp
+Theft Auto. Subsequent contacts use moving copies of the cars and nearby
+static collision shapes from the level. This keeps the race simulation and
+its input replay independent of the number of people drawn.
+
+Up to 24 people can be falling at once. All views share their poses.
+Once a person settles on the ground the renderer retains their final pose
+and releases their physics bodies. Native F12 captures record
+`state.crowds.struck` and `state.struck_markers`.
 
 ## Placement
 

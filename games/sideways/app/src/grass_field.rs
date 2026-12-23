@@ -9,7 +9,7 @@ use render::{
 use sideways::{
     builder::{Chunk, N},
     stage::GRID,
-    vegetation::{Season, Vegetation},
+    vegetation::Season,
 };
 
 /// Warp's engine meadow (render::meadow, the grass Warp Theft Auto's
@@ -205,8 +205,9 @@ fn terrain_samples(heightfield: &Heightfield, chunks: &[Chunk]) -> Result<Vec<[f
 pub fn build(
     heightfield: &Heightfield,
     chunks: &[Chunk],
-    vegetation: Vegetation,
+    stage: &sideways::stage::Stage,
 ) -> Result<(MeadowField, String, serde_json::Value), String> {
+    let vegetation = stage.vegetation;
     let profile = profile(std::env::var("SIDEWAYS_MEADOW_PROFILE").ok().as_deref())?;
     let mixed_species = mixed_species(std::env::var("SIDEWAYS_MEADOW_SPECIES").ok().as_deref(), profile)?;
     let override_radius = std::env::var("SIDEWAYS_MEADOW_SOURCE_RADIUS").ok();
@@ -218,7 +219,34 @@ pub fn build(
         override_radius.as_deref(),
         override_band.as_deref(),
     )? };
-    let samples = terrain_samples(heightfield, chunks)?;
+    let mut samples = terrain_samples(heightfield, chunks)?;
+    // Reuse the meadow clearance channel for river banks. Only visit the
+    // small grid rectangles containing wet segments, even on long stages.
+    for r in &stage.rivers {
+        let to_grid = |p: gdcompat::math::V2| {
+            (glam::Vec2::new(p.x, p.y) - glam::Vec2::from_array(heightfield.origin)) / heightfield.cell
+        };
+        let pad = glam::Vec2::splat((r.half as f32 + 4.) / heightfield.cell);
+        for (i, pair) in r.pts.windows(2).enumerate() {
+            if r.wet[i] == 0 || r.wet[i + 1] == 0 { continue; }
+            let a = to_grid(pair[0]);
+            let b = to_grid(pair[1]);
+            let delta = b - a;
+            let min = (a.min(b) - pad).floor().as_uvec2();
+            let max = (a.max(b) + pad).ceil().as_uvec2();
+            for z in min.y..=max.y.min(heightfield.h - 1) {
+                for x in min.x..=max.x.min(heightfield.w - 1) {
+                    let sample = &mut samples[(z * heightfield.w + x) as usize];
+                    let q = glam::Vec2::new(x as f32, z as f32) - a;
+                    let t = (q.dot(delta) / delta.length_squared().max(1e-6)).clamp(0., 1.);
+                    let edge = (q - delta * t).length() * heightfield.cell - r.half as f32;
+                    if sample[0] <= r.levels[i].max(r.levels[i + 1]) + 0.6 {
+                        sample[1] = sample[1].min(edge);
+                    }
+                }
+            }
+        }
+    }
     // Growth scales blades about their fixed basal anchors, not the patch
     // footprint. Season is a shared material operation at cooking time.
     let dry_season = match vegetation.season {

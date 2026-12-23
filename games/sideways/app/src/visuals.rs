@@ -23,6 +23,7 @@ use stage_mesh::native_terrain_normal;
 
 pub struct Built {
     pub scene: Scene,
+    pub posts: crate::roadside_hits::Posts,
     pub audience: crate::roadside_crowds::Audience,
     /// What each mesh id is, for picking.
     pub mesh_names: Vec<String>,
@@ -610,7 +611,7 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     let excluded=procedural_patch.as_ref().map(|patch|patch.excluded);
     let mut procedural_grass=procedural_patch.map(|patch| {log.push(patch.summary);patch.metadata});
     let live_ground_cover = if meadow_field {
-        let (field,summary,metadata)=crate::grass_field::build(&scene.heightfield,&chunks,stage.vegetation)?;
+        let (field,summary,metadata)=crate::grass_field::build(&scene.heightfield,&chunks,stage)?;
         log.push(summary);procedural_grass=Some(metadata);scene.meadow=Some(field);
         None
     } else if live_cover {
@@ -638,7 +639,7 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     // stage_builder.gd's steel: Color(0.62, 0.64, 0.66) (sRGB), metallic 0.7, roughness 0.42.
     let steel_mat = scene.add_material(Material { tint: [0.342, 0.368, 0.392], layer: -1, roughness: 0.42, flags: 0, scale: 1.0, metal: 0.7 });
     let ground = crate::roadside_crowds::Ground::new(&chunks, &[], &[]);
-    rally_furniture::append(&mut scene, stage, &ground, &mut mesh_names);
+    let posts = rally_furniture::append(&mut scene, stage, &ground, &mut mesh_names);
     landmarks::append(&mut scene, stage, &mut mesh_names);
     for line in builder::barrier_lines(stage) {
         let pts: Vec<Vec3> = line.points.iter().map(|p| Vec3::new(p.x, p.y, p.z)).collect();
@@ -677,7 +678,7 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
         scene.set_instance_categories(first..scene.instances.len(), GeometryCategory::Cars);
     }
     log.push(scene.stats());
-    Ok(Built { scene, audience, mesh_names, log, cars: dynamic_cars, car_slots, live_ground_cover, procedural_grass, tree_source, tree_pool })
+    Ok(Built { scene, posts, audience, mesh_names, log, cars: dynamic_cars, car_slots, live_ground_cover, procedural_grass, tree_source, tree_pool })
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! Each bend is (entry %, exit %, outgoing heading in degrees) in its set.
 //! Keeping headings within +/-69 degrees makes progress along -Z strictly
 //! monotone, even through the tightest switchback.
-use super::{Pcg, RUNOUT, STEP, Stage, V3, smoothstep, v3};
+use super::{Pcg, RIVER_STEP, RUNOUT, STEP, Stage, V3, smoothstep, v2, v3};
 
 type Bend = (usize, usize, f64);
 
@@ -110,7 +110,60 @@ impl Stage {
             }
         }
         self.make_rivers(rng, &crossings);
+        self.fit_crossings();
         finish_crest
+    }
+
+    // A flat strip laid across a grade can end high above the road on the
+    // downhill side. Give the ford a shallow basin with two dry approaches.
+    // The road mesh, tyres, roadside furniture and AI all see this profile.
+    fn fit_crossings(&mut self) {
+        for r in &mut self.rivers {
+            let c = r.cross;
+            let mid = r.pts.len() / 2;
+            let side = v2(-self.dirs[c].z, self.dirs[c].x);
+            let centre = r.pts[mid];
+            if r.ford { r.half = r.half.max(4.5); }
+            // Cross the road squarely, then blend back into the meander.
+            // A returning bend must not excavate a second, unbridged trench.
+            for k in 0..r.pts.len() {
+                let offset = k as f32 - mid as f32;
+                let straight = centre + side * (offset * RIVER_STEP as f32);
+                let t = smoothstep(3., 9., offset.abs() as f64) as f32;
+                r.pts[k] = straight.lerp(r.pts[k], t);
+                if offset.abs() <= 3. {
+                    r.wet[k] = 1;
+                } else if self.points.iter().enumerate().any(|(i, p)| {
+                    let margin = self.widths[i] + r.half as f32 + 5.;
+                    r.pts[k].distance_squared_to(v2(p.x, p.z)) < margin * margin
+                }) {
+                    r.wet[k] = 0;
+                }
+            }
+            if !r.ford { continue; }
+            r.ford_shelf = self.widths[c] as f64 + 0.8;
+            let level = r.levels[mid];
+            self.points[c].y = level - 0.145;
+            for direction in [-1isize, 1] {
+                let at = |i: usize| c.checked_add_signed(direction * i as isize).unwrap();
+                self.points[at(1)].y = level - 0.055;
+                self.points[at(2)].y = level + 0.17;
+                // Hermite join to the existing approach at its original
+                // grade. Start with a rounded lip beyond the waterline.
+                let end = 30;
+                let y0 = level + 0.31;
+                let y1 = self.points[at(end)].y;
+                let slope = self.points[at(end + 1)].y - y1;
+                let run = (end - 3) as f32;
+                for i in 3..end {
+                    let t = (i - 3) as f32 / run;
+                    let h = t * t * (3. - 2. * t);
+                    self.points[at(i)].y = y0 + (y1 - y0) * h
+                        + run * t * (1. - t) * (0.045 * (1. - t) - slope * t);
+                }
+            }
+        }
+        self.index_rivers(false);
     }
 
     fn grade_road(&mut self, mut heights: Vec<f32>) {
@@ -233,6 +286,41 @@ mod tests {
         let b = race_stage(1, 1000.);
         assert_eq!(a.points, b.points);
         assert_eq!(a.widths, b.widths);
+    }
+
+    #[test]
+    fn fords_have_a_shallow_bed_and_two_dry_banks_before_the_mesh_ends() {
+        let mut count = 0;
+        for seed in (1..=16).chain([33, 181, 233]) {
+            let stage = race_stage(seed, 3000.);
+            for r in stage.rivers.iter().filter(|r| r.ford) {
+                count += 1;
+                let i = r.cross;
+                let centre = stage.points[i];
+                let level = r.levels[r.pts.len() / 2];
+                let depth = level - centre.y;
+                assert!((0.08..0.2).contains(&depth), "seed {seed}, depth {depth}");
+                for j in i - 2..=i + 2 {
+                    let p = stage.points[j];
+                    for side in [-1., 0., 1.] {
+                        let q = p + v3(-stage.dirs[j].z, 0., stage.dirs[j].x) * side * stage.widths[j];
+                        let surface = stage.water_level(q.x as f64, q.z as f64);
+                        let ground = stage.height(q.x as f64, q.z as f64);
+                        assert!(q.y as f64 - ground < 0.17, "deep trench on ford shoulder, seed {seed}");
+                        assert!(surface.is_finite(), "water mesh ends before bank, seed {seed}");
+                        if j.abs_diff(i) == 2 {
+                            assert!(q.y as f64 > surface + 0.12, "open edge over a submerged road, seed {seed}");
+                        } else {
+                            assert!((q.y as f64) < surface, "dry bed inside crossing, seed {seed}");
+                        }
+                    }
+                }
+                for pair in stage.points[i - 30..=i + 30].windows(2) {
+                    assert!((pair[0].y - pair[1].y).abs() <= 0.23 * STEP as f32, "grade, seed {seed}");
+                }
+            }
+        }
+        assert!(count > 0);
     }
 
     #[test]

@@ -26,6 +26,8 @@ mod hud;
 mod plant_species;
 #[path = "../../app/src/roadside_crowds.rs"]
 mod roadside_crowds;
+#[path = "../../app/src/roadside_hits.rs"]
+mod roadside_hits;
 mod scene;
 mod sound;
 #[path = "../../app/src/wheel_effects.rs"]
@@ -160,6 +162,7 @@ struct Driving {
     /// drives to the finish (Joep: a player leaving never restarts).
     humans: Vec<usize>,
     wheels: wheel_effects::WheelEffects,
+    traffic: roadside_hits::Traffic,
     exhaust: exhaust_fx::ExhaustFx,
     previous: Vec<CarPose>,
     current: Vec<CarPose>,
@@ -187,6 +190,7 @@ impl Driving {
         wheels.step(&race);
         exhaust.step(&race);
         Ok(Self {
+            traffic: roadside_hits::Traffic::new(&race),
             race,
             timings: Timings::default(),
             seats,
@@ -438,7 +442,13 @@ impl Game for RallyGame {
             // Hold the lights until the stage draws smoothly.
         } else {
             let round = self.d().race.round;
-            self.dm().tick(controls);
+            let d = self.driving.as_mut().expect("driving");
+            d.tick(controls);
+            if let Some((_, built)) = self.built.as_mut().filter(|(stage, _)| *stage == d.race.round) {
+                d.traffic.advance(&d.race, &mut built.posts, &mut built.audience);
+            } else {
+                d.traffic.step(&d.race);
+            }
             if round != self.d().race.round && self.smooth.is_some() {
                 self.smooth = Some(0);
             }
@@ -517,7 +527,8 @@ impl Game for RallyGame {
         if upload {
             built.audience.prepare(&built.scene, gpu, renderer)?;
         }
-        built.audience.animate(gpu, renderer, light.time, poses.iter().map(|p| p.pos))?;
+        built.posts.draw(&mut built.scene, gpu, renderer, alpha)?;
+        built.audience.animate_at(gpu, renderer, light.time, poses.iter().map(|p| p.pos), alpha)?;
         renderer.set_wind(gpu, &render::wind::WindState {
             time_seconds: seconds,
             strength: 0.3,

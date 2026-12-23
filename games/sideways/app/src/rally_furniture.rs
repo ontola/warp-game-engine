@@ -2,6 +2,7 @@
 //! local +X points to the driver's right. Only the verge carries geometry.
 use super::roadside_model::Model;
 use crate::roadside_crowds::Ground;
+use crate::roadside_hits::{PostShape, Posts};
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use render::{
     Scene,
@@ -229,11 +230,12 @@ pub(super) fn append(
     stage: &Stage,
     ground: &Ground<'_>,
     names: &mut Vec<String>,
-) {
+) -> Posts {
     use Marker::*;
+    let mut posts = Posts::default();
     let placed = placements(stage, ground);
     if placed.is_empty() {
-        return;
+        return posts;
     }
     let paint = [
         [0.012, 0.017, 0.024],
@@ -252,6 +254,7 @@ pub(super) fn append(
             metal: 0.0,
         })
     });
+    let mut first_moving = None;
     for marker in [Start, Finish, Feather, Left, Right, Reflector, Ford] {
         let mut instances = placed.iter().filter(|(kind, _)| *kind == marker).peekable();
         if instances.peek().is_none() {
@@ -260,9 +263,25 @@ pub(super) fn append(
         let id = scene.add_mesh(&mesh(marker, paint));
         names.push(format!("rally {marker:?}"));
         for (_, xf) in instances {
+            let owner = scene.instances.len();
             scene.add_classified_instance(id, *xf, GeometryCategory::Structures);
+            let shape = match marker {
+                Start | Finish => continue,
+                Left | Right => PostShape::Arrow,
+                Feather => PostShape::Feather,
+                Reflector => PostShape::Reflector,
+                Ford => PostShape::Ford,
+            };
+            first_moving.get_or_insert(owner);
+            posts.register(owner, id, *xf, shape, ground);
         }
     }
+    // Exclude the movable owners from the stage-static sun depth texture.
+    // The gate towers remain static at the beginning of the instance list.
+    if let Some(first) = first_moving {
+        scene.dynamic_instances.push(first..scene.instances.len());
+    }
+    posts
 }
 
 #[cfg(test)]
@@ -303,6 +322,7 @@ mod tests {
         let mut names = Vec::new();
         append(&mut scene, &stage, &ground, &mut names);
         assert_eq!(scene.instances.len(), placed.len());
+        assert_eq!(scene.dynamic_instances, [4..placed.len()], "both gate pairs stay rigid");
         assert_eq!(scene.meshes.len(), names.len());
         assert!(scene.meshes.len() <= 7 && scene.tris.len() < 550);
         assert!(scene.vertices.iter().all(|v| Vec3::from(v.pos).is_finite()));

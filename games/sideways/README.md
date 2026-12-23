@@ -23,13 +23,22 @@ over the crest for the landing.
 * The narrower dirt tracks run through woodland past stacks of cut timber.
   Rolling resistance is higher here. Steel rails mark bridges. Red and
   white poles mark fords, where the earth turns to mud before the tyres hit the water.
+  Both approaches rise above the waterline. The wheels and road mesh share
+  the same shallow crossing profile. The stream fades over its bed and
+  grass stops at the banks.
+
+Cars can knock down reflector posts, ford poles, chevron signs and flagpoles.
+Each marker tips in the direction of the impact, bounces against the bank
+and stays down for everyone on that stage. These lightweight markers leave
+the car's handling unchanged.
 
 The tyre model, AI speed plan and road shader read the same two-metre
 surface rows. The simulation also places the farm and forestry obstacles,
 so both versions share their clearings and collision boxes. Groups of
 [Warp Humans](../../engine/docs/roadside-crowds.md) watch from the verges
-and cheer as the cars pass. Their positions and reactions leave the race
-random number stream untouched.
+and cheer as the cars pass. A car reaching a spectator knocks them off
+balance. The articulated body can hit the moving car and nearby scenery.
+The impact and the fallen markers appear in every player's view.
 
 ## Play in a browser
 

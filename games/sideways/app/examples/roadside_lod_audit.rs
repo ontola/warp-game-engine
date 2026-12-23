@@ -11,6 +11,7 @@
 #[path="../src/far_ground_cover.rs"] mod far_ground_cover;
 #[path="../src/procedural_rocks.rs"] mod procedural_rocks;
 #[path="../src/roadside_crowds.rs"] mod roadside_crowds;
+#[path="../src/roadside_hits.rs"] mod roadside_hits;
 #[path="../src/tree_assets.rs"] mod tree_assets;
 #[path="../src/plant_species.rs"] mod plant_species;
 #[path="../src/plant_population.rs"] mod plant_population;

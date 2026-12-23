@@ -69,6 +69,7 @@ pub struct Crowd {
     seats: Vec<GpuSeat>,
     seats_dirty: bool,
     human_identities: Option<Vec<crate::humans::Instance>>,
+    physical_poses: bool,
     ambient_lux: Option<f32>,
     positions: Vec<Vec3>,
     alive: Vec<u32>,
@@ -100,7 +101,7 @@ impl Crowd {
         }
         scene.crowd = Some(CrowdSpec { first: first as u32, capacity: capacity as u32 });
         Crowd { first, capacity, count: 0, seats: Vec::new(), seats_dirty: true, human_identities: None, ambient_lux: None, positions: Vec::new(), alive: vec![0; capacity], dirty: Some((0, capacity)),
-            excitement: 0.0, panic: 0.0, arm_pivot: 0.0, ring: Vec2::ZERO, stimuli: Vec::new(), receipts: VecDeque::new(), hits:Vec::new(), reset_reactions:true, helmet: [0; 2] }
+            physical_poses: false, excitement: 0.0, panic: 0.0, arm_pivot: 0.0, ring: Vec2::ZERO, stimuli: Vec::new(), receipts: VecDeque::new(), hits:Vec::new(), reset_reactions:true, helmet: [0; 2] }
     }
 
     /// Seat a new crowd (a new level); everyone alive, nobody fleeing.
@@ -129,6 +130,13 @@ impl Crowd {
     pub fn set_humans(&mut self, seed: u64, seats: &[Seat]) {
         self.human_identities = Some(seats.iter().take(self.count).enumerate()
             .map(|(i, seat)| crate::humans::Instance::spectator(seed, i, seat)).collect());
+        self.seats_dirty = true;
+    }
+
+    /// Reserve per-seat articulated poses for a crowd that can fall. Call
+    /// before the initial flush. Ordinary stadium crowds pay no storage cost.
+    pub fn enable_physical_poses(&mut self) {
+        self.physical_poses = true;
         self.seats_dirty = true;
     }
 
@@ -294,7 +302,7 @@ impl Crowd {
     pub fn flush(&mut self, gpu: &Gpu, renderer: &crate::Renderer, time: f32) -> Result<(), String> {
         self.collect_hits()?;
         if self.seats_dirty {
-            renderer.set_crowd_humans(gpu, self.human_identities.as_deref(), self.first as u32, self.ambient_lux)?;
+            renderer.set_crowd_humans(gpu, self.human_identities.as_deref(), self.first as u32, self.ambient_lux, self.physical_poses)?;
         }
         let alive = self.dirty.take().map(|(a, b)| (a, &self.alive[a..b]));
         let seats = std::mem::take(&mut self.seats_dirty).then_some(bytemuck::cast_slice::<_, u8>(&self.seats));

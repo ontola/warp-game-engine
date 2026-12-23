@@ -49,7 +49,9 @@ a bonus. After the hearing, the player takes a seat in Port Donuts. The
 
 [Sideways roadside spectators](roadside-crowds.md) use Warp Humans by default on desktop and web. Groups at the gates and along the course share a pool of up to 256 people across all views. They cheer as cars approach. Roadside crowds preload the face mesh and use it above 56 internal pixels per person. Grass can hide people and water behind it.
 
-[Tyre sound](audio.md#tyre-sound) in Sideways and Warp Theft Auto uses the shared contact and slip telemetry. The pitch changes with speed and traction. Loose surfaces add distinct impacts and wet surfaces damp the rubber squeal.
+Sideways cars can knock over roadside markers and [spectators](roadside-crowds.md#vehicle-contact). The falling spectators use the shared Rapier human joint limits. The road and water meet on both banks of the shallow fords.
+
+[Tyre sound](audio.md#tyre-sound) in Sideways and Warp Theft Auto uses the shared contact and slip telemetry. The pitch changes with speed and traction. Loose surfaces add a low gravel rumble and wet surfaces damp the rubber squeal.
 
 Distant and medium stadium spectators have a narrower chest and continuous trouser legs that bend around a shared knee. The `human_lod` example captures both body transitions from the front and side.
 

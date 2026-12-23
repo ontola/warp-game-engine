@@ -3,6 +3,8 @@
 #[path = "roadside_ground.rs"]
 mod ground;
 pub(crate) use ground::Ground;
+#[path = "roadside_falls.rs"]
+mod falls;
 
 use glam::{Vec2, Vec3};
 use render::{
@@ -212,6 +214,7 @@ struct Pool {
     seats: Vec<Seat>,
     seed: u64,
     crowd: Mutex<Crowd>,
+    falls: Mutex<falls::Falls>,
 }
 
 // A graphics worker prepares the same pool on startup and after graphics
@@ -235,11 +238,23 @@ impl Audience {
         }
         let seed = ((stage.noise_seed as u32 as u64) << 32) | stage.detail_seed as u32 as u64;
         let crowd = Mutex::new(Crowd::reserve(scene, seats.len()));
-        Self(Some(Arc::new(Pool { seats, seed, crowd })))
+        let falls = Mutex::new(falls::Falls::new(seats.len()));
+        Self(Some(Arc::new(Pool { seats, seed, crowd, falls })))
     }
 
     pub(crate) fn seats(&self) -> &[Seat] {
         self.0.as_ref().map_or(&[], |pool| &pool.seats)
+    }
+
+    /// One physics tick, independent of how many views get rendered.
+    pub(crate) fn step(&self, sweeps: &[crate::roadside_hits::Sweep], road: &sideways::physics::Physics, seconds: f32) -> usize {
+        let Some(pool) = &self.0 else { return 0; };
+        let mut falls = pool.falls.lock().unwrap_or_else(|e| e.into_inner());
+        falls.step(sweeps, road, seconds, pool.seed, &pool.seats)
+    }
+
+    pub(crate) fn hit_count(&self) -> usize {
+        self.0.as_ref().map_or(0, |p| p.falls.lock().unwrap_or_else(|e| e.into_inner()).count())
     }
 
     /// Build the human pipelines and upload the seat table with the stage.
@@ -256,6 +271,8 @@ impl Audience {
             crowd.flush(gpu, renderer, 0.)?;
             drop(crowd); // The renderer owns the shared detail page.
             renderer.preload_crowd_detail(gpu, DETAIL_ABOVE_PX)?;
+            let falls = pool.falls.lock().unwrap_or_else(|e| e.into_inner());
+            renderer.update_crowd_poses(gpu, &falls.resting)?;
         }
         Ok(())
     }
@@ -269,10 +286,24 @@ impl Audience {
         seconds: f32,
         cars: impl IntoIterator<Item = Vec3>,
     ) -> Result<(), String> {
+        self.animate_at(gpu, renderer, seconds, cars, 1.)
+    }
+
+    pub(crate) fn animate_at(
+        &self,
+        gpu: &Gpu,
+        renderer: &Renderer,
+        seconds: f32,
+        cars: impl IntoIterator<Item = Vec3>,
+        alpha: f32,
+    ) -> Result<(), String> {
         if let Some(pool) = &self.0 {
             let mut crowd = pool.crowd.lock().unwrap_or_else(|e| e.into_inner());
             crowd.mood(excitement(self.seats(), cars), 0.);
             crowd.flush(gpu, renderer, seconds)?;
+            drop(crowd);
+            let mut falls = pool.falls.lock().unwrap_or_else(|e| e.into_inner());
+            renderer.update_crowd_poses(gpu, falls.poses(alpha))?;
         }
         Ok(())
     }
@@ -282,6 +313,7 @@ impl Pool {
     fn seat_crowd(&self, scene: &Scene, crowd: &mut Crowd) {
         crowd.set_seats(scene, &self.seats, Vec2::ZERO);
         crowd.set_humans(self.seed, &self.seats);
+        crowd.enable_physical_poses();
         for i in 0..self.seats.len() {
             let roll = hash(self.seed as u32 ^ i as u32) as usize % 10;
             if let Some(&colour) = TEAM_COLOURS.get(roll) {
@@ -305,7 +337,8 @@ pub(crate) fn metadata(scene: &Scene) -> serde_json::Value {
     scene.crowd.map(|pool|serde_json::json!({"enabled":true,"quality":"warp_humans",
         "actors":pool.capacity,"actor_capacity":ACTOR_BUDGET,"scope":"one shared world pool, per-view culling",
         "detail_above_render_px":DETAIL_ABOVE_PX,
-        "placement":"supported terrain triangles, road/water/obstacle rejection","collidable":false
+        "placement":"supported terrain triangles, road/water/obstacle rejection","collidable":true,
+        "contact":"swept chassis, articulated Warp Human, one-way vehicle response"
     })).unwrap_or(serde_json::json!({"enabled":false}))
 }
 

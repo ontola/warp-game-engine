@@ -1,5 +1,6 @@
 //! Bounded acceptance fixture for the production roadside crowd path.
 //! Run only with an exclusive GPU. --cpu-only never creates a GPU.
+//! --impact follows a scripted car crossing through an actual roadside group.
 //! Warp Humans use their own colour/depth pass after the ordinary mesh picks.
 #![allow(dead_code)]
 #[path = "../src/car_look.rs"]
@@ -16,6 +17,8 @@ mod grass_field;
 mod grass_voxel_asset;
 #[path = "../src/ground_cover.rs"]
 mod ground_cover;
+#[path = "crowds_gpu/impact.rs"]
+mod impact;
 #[path = "../src/live_ground_cover.rs"]
 mod live_ground_cover;
 #[path = "../src/plant_population.rs"]
@@ -26,6 +29,8 @@ mod plant_species;
 mod procedural_rocks;
 #[path = "../src/roadside_crowds.rs"]
 mod roadside_crowds;
+#[path = "../src/roadside_hits.rs"]
+mod roadside_hits;
 #[path = "../src/tree_assets.rs"]
 mod tree_assets;
 #[path = "../src/visuals.rs"]
@@ -402,7 +407,13 @@ fn main() {
     let result = (|| {
         let out = args
             .first()
-            .ok_or("usage: crowds_gpu FRESH_DIR [--cpu-only] [--four-views] [--native-only]")?;
+            .ok_or("usage: crowds_gpu FRESH_DIR [--cpu-only] [--four-views] [--native-only] [--impact]")?;
+        if args.iter().skip(1).any(|a| a == "--impact") {
+            if args.iter().skip(1).any(|a| a != "--impact" && a != "--native-only" && a != "--cpu-only") {
+                return Err("impact fixture takes one native view".into());
+            }
+            return impact::run(Path::new(out), args.iter().any(|a| a == "--cpu-only"));
+        }
         if args
             .iter()
             .skip(1)

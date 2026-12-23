@@ -12,7 +12,7 @@ pub mod ragdoll;
 pub mod vehicle;
 pub mod terrain;
 mod static_set;
-pub use static_set::StaticSet;
+pub use static_set::{StaticSet, StaticMirror};
 
 fn to(v: Vec3) -> glamx::Vec3 { glamx::Vec3::from_array(v.to_array()) }
 fn from(v: glamx::Vec3) -> Vec3 { Vec3::from_array(v.to_array()) }
@@ -101,6 +101,16 @@ impl Physics {
     /// infers contact velocity from consecutive poses and moves dynamic bodies.
     pub fn add_kinematic_box(&mut self, b: &YawBox) -> Body {
         self.add_kinematic_shape(b.center, Quat::from_rotation_y(b.yaw), SharedShape::cuboid(b.half.x, b.half.y, b.half.z))
+    }
+
+    /// One kinematic obstacle built from local box centres and half extents.
+    /// Keep the owner's pitch and roll, including at the first contact.
+    pub fn add_kinematic_boxes(&mut self, pos: Vec3, rot: Quat, boxes: impl Iterator<Item=(Vec3, Vec3)>) -> Body {
+        let parts = boxes.map(|(center, half)| (
+            Pose3::from_parts(to(center), glamx::Quat::IDENTITY),
+            SharedShape::cuboid(half.x, half.y, half.z),
+        )).collect();
+        self.add_kinematic_shape(pos, rot, SharedShape::compound(parts))
     }
 
     fn add_kinematic_shape(&mut self, position: Vec3, rotation: Quat, shape: SharedShape) -> Body {

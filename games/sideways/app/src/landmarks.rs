@@ -182,28 +182,40 @@ fn timber(scene: &mut Scene) -> Model {
 
 // The water follows the channel's wet mask and level. The opaque road
 // hides it beneath bridges, while the submerged crown shows through a ford.
-fn stream(river: &River, material: u32) -> Primitive {
+fn stream(stage: &Stage, river: &River, material: u32) -> Primitive {
     let mut p = Primitive {
         material,
         ..Default::default()
     };
     let last = river.pts.len() - 1;
+    // Sample the shoulders more closely than the centre. The renderer
+    // interpolates depth across the bed and fades to zero at exposed ends.
+    const ACROSS: [f32; 9] = [-1., -0.86, -0.68, -0.4, 0., 0.4, 0.68, 0.86, 1.];
+    let columns = ACROSS.len() as u32;
     for (i, q) in river.pts.iter().enumerate() {
+        if river.wet[i] == 0 { continue; }
         let d = river.pts[(i + 1).min(last)] - river.pts[i.saturating_sub(1)];
         let side = Vec3::new(-d.y, 0., d.x).normalize_or(Vec3::X);
         let centre = Vec3::new(q.x, river.levels[i], q.y);
-        for col in -2..=2 {
-            let at = centre + side * ((river.half as f32 + 0.5) * col as f32 * 0.5);
-            let normal =
-                Vec3::new(0.05 * (at.x * 4.3).sin(), 1., 0.04 * (at.z * 3.7).cos()).normalize();
+        let connected = i > 0 && river.wet[i - 1] != 0;
+        let interior = connected && i < last && river.wet[i + 1] != 0;
+        for (col, offset) in ACROSS.into_iter().enumerate() {
+            let at = centre + side * ((river.half as f32 + 0.5) * offset);
+            let mut bed = stage.height(at.x as f64, at.z as f64) as f32;
+            if river.ford && i.abs_diff(last / 2) <= 1 {
+                let road = stage.locate(gdcompat::math::v3(at.x, at.y, at.z), river.cross as i64);
+                bed = bed.max(road.height as f32 - 0.06 * (road.offset.abs() as f32 / stage.widths[river.cross]).min(1.));
+            }
+            let cover = if interior && offset.abs() < 1. { 1. } else { 0. };
             p.vertices.push(Vertex {
                 pos: at.to_array(),
-                normal: normal.to_array(),
-                uv: [0.; 2],
+                normal: Vec3::Y.to_array(),
+                uv: [at.y - bed, cover],
             });
-            if col > -2 && i > 0 && river.wet[i] != 0 && river.wet[i - 1] != 0 {
+            if col > 0 && connected {
                 let k = p.vertices.len() as u32 - 1;
-                p.indices.extend([k - 6, k, k - 1, k - 6, k - 5, k]);
+                let a = k - columns - 1;
+                p.indices.extend([a, k, k - 1, a, a + 1, k]);
             }
         }
     }
@@ -231,10 +243,10 @@ pub(super) fn append(scene: &mut Scene, stage: &Stage, names: &mut Vec<String>) 
         }
     }
     if !stage.rivers.is_empty() {
-        let water = paint(scene, [0.078, 0.19, 0.22], 0.14);
-        scene.set_material_blend(water, 0.58, true);
+        let water = paint(scene, [0.042, 0.105, 0.105], 0.19);
+        scene.set_material_water(water, 0.72);
         for river in &stage.rivers {
-            let surface = stream(river, water);
+            let surface = stream(stage, river, water);
             if surface.indices.is_empty() {
                 continue;
             }

@@ -75,6 +75,7 @@ impl SceneAssets {
 
 pub struct Built {
     pub scene: Scene,
+    pub posts: crate::roadside_hits::Posts,
     pub audience: crate::roadside_crowds::Audience,
     cars: Vec<(usize, car_model::CarMeshes)>,
     grass: render::meadow::TuftPressure,
@@ -296,7 +297,7 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
     });
     let mut names = Vec::new();
     let ground = crate::roadside_crowds::Ground::new(&scenery.terrain, &scenery.trees, &scenery.rocks);
-    rally_furniture::append(&mut scene, stage, &ground, &mut names);
+    let posts = rally_furniture::append(&mut scene, stage, &ground, &mut names);
     landmarks::append(&mut scene, stage, &mut names);
     let audience = crate::roadside_crowds::Audience::new(&mut scene, stage, &ground);
     drop(ground);
@@ -457,7 +458,7 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
         audience.seats().len(),
         scene.stats()
     ));
-    Ok(Built { scene, audience, cars, grass, grass_time: 0.0 })
+    Ok(Built { scene, posts, audience, cars, grass, grass_time: 0.0 })
 }
 
 /// The lighter browser scene (fewer grass tufts): on a phone and on a

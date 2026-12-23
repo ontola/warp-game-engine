@@ -120,10 +120,15 @@ pub fn prepare(a: &ShotArgs) -> Result<Setup, String> {
     let mut wheel_effects=crate::wheel_effects::WheelEffects::new(a.seed);wheel_effects.step(&race);
     let mut timings = kern::Timings::default();
     let mut meadow_history = Vec::new();
+    let mut traffic = crate::roadside_hits::Traffic::new(&race);
+    let mut crossings = Vec::new();
     for tick in 1..a.frames {
         race.step(&mut timings);
         exhaust.step(&race);
         wheel_effects.step(&race);
+        if a.lineup == 0 {
+            crossings.push((race.frame, traffic.step(&race).to_vec()));
+        }
         // Recreate the approach to a still shot at 30 Hz. A lineup replaces
         // these race positions with static copies of the first model.
         if a.ground_cover && a.lineup == 0 && a.frames - tick <= 150 && tick % 4 == 0 {
@@ -181,6 +186,13 @@ pub fn prepare(a: &ShotArgs) -> Result<Setup, String> {
     let t = Stopwatch::start();
     let camera_positions: Vec<_> = cams.iter().take(a.views).map(|c| c.pos).collect();
     let mut built = visuals::build(&race.stage, &poses, &camera_positions, a.ground_cover, &looks)?;
+    // The static scene is constructed once the final camera is known.
+    // Reapply fixed-tick contacts against its terrain in the original order.
+    for (tick, sweeps) in crossings {
+        built.posts.step(&sweeps);
+        built.audience.step(&sweeps, &race.phys, tick as f32 / 120.);
+    }
+    built.posts.pose(&mut built.scene, 1.);
     if built.scene.meadow.is_some() {
         meadow_history.push((race.frame as f64 / 120.0, visuals::meadow_footprints(&race, &poses, a.lineup > 0)));
     }
@@ -267,6 +279,8 @@ pub fn prepare(a: &ShotArgs) -> Result<Setup, String> {
     metadata["local_lights"]=crate::play::local_lights_metadata(&local_lights,vehicle_local_light_count);
     metadata["exhaust_local_lights_disabled_for_lineup"]=(a.lineup>0).into();
     metadata["wheel_effects"]=wheel_effects.metadata();
+    metadata["crowds"]["struck"]=built.audience.hit_count().into();
+    metadata["struck_markers"]=built.posts.hit_count().into();
     metadata["wheel_effects_disabled_for_lineup"]=(a.lineup>0).into();
     if a.lineup>0 {wheel_effects=crate::wheel_effects::WheelEffects::new(a.seed);}
     metadata["procedural_grass"]=built.procedural_grass.clone().unwrap_or(serde_json::Value::Null);

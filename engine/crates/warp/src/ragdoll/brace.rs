@@ -1,30 +1,3 @@
-//! A fall recruits a modest local flexion bias, then returns to the resting
-//! joints. All rotations use Warp Human's bind frame (+Y up, +Z forward).
-use glam::Vec3;
-use physics::ragdoll::JointBrace;
-
-pub(super) fn fall(part: usize) -> JointBrace {
-    let (degrees, stiffness, damping) = match part {
-        1 => ([16., 0., 0.], 3., 0.65),           // round the torso slightly
-        2 => ([17., 0., 0.], 1., 0.15),           // tuck the chin
-        3 => ([-10., -28., -55.], 2.1, 0.32),     // bring the arms forward
-        5 => ([-10., 28., 55.], 2.1, 0.32),
-        4 => ([0., -85., 0.], 1.25, 0.17),        // draw the forearms toward the body
-        6 => ([0., 85., 0.], 1.25, 0.17),
-        7 | 9 => ([-44., 0., 0.], 4.2, 0.58),     // hips and knees flex together
-        8 | 10 => ([74., 0., 0.], 2.6, 0.32),
-        _ => unreachable!("only articulated limb joints have a fall response"),
-    };
-    JointBrace {
-        target: Vec3::from_array(degrees.map(f32::to_radians)),
-        stiffness,
-        damping,
-        ramp: 0.19,
-        hold: 0.28,
-        release: 0.78,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use crate::{config::HumanPool, humans::Humans};

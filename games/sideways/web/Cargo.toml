@@ -14,6 +14,7 @@ vfs = { path = "../../../engine/crates/vfs" }
 script = { path = "../../../engine/crates/script" }
 gdcompat.workspace = true
 kern.workspace = true
+physics = { path = "../../../engine/crates/physics" }
 sideways.workspace = true
 serde.workspace = true
 serde_json.workspace = true
