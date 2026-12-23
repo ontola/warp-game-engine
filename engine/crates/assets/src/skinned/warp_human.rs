@@ -22,6 +22,8 @@ mod suit;
 pub struct Tailoring {
     /// Resolved once per shared body, independent of animated instances.
     pub anatomy: Option<render::humans::Anatomy>,
+    /// Colours of a close-up face, and how its skin and eyes are.
+    pub look: Option<super::Look>,
     pub suit: Option<[f32; 3]>,
     pub shirt: Option<[f32; 3]>,
     pub tie: Option<[f32; 3]>,
@@ -549,13 +551,15 @@ impl Character {
             limbs.push((arm, leg));
         }
         let skin_color = skin.map(Vec3::from).unwrap_or_else(|| person.skin_color());
-        let (hair, brows) = person.hair_and_brows(skin_color);
+        let look = style.and_then(|s| s.look).unwrap_or_default();
+        let dyed = look.hair_and_brows();
+        let (hair, brows) = dyed.unwrap_or_else(|| person.hair_and_brows(skin_color));
         // What the seed makes of this person's skin and hair, at their age.
         let seed = shape_seed(person);
         let fair = skin_color.dot(Vec3::new(0.3, 0.6, 0.1));
         let mut traits = warp_skin::Traits::new(seed, fair);
         traits.makeup = style.is_some_and(|s| s.makeup);
-        let traits = traits.aged(age.unwrap_or_else(|| person.age_years()));
+        let traits = traits.aged(age.unwrap_or_else(|| person.age_years())).asked(&look);
         let mut cut = warp_hair::Cut::new(seed, fair, traits.years());
         let haircut = style.and_then(|s| s.haircut).filter(|_| close_face);
         // The crowd's afro, locs and straight cuts are drawn from formulas
@@ -575,7 +579,7 @@ impl Character {
         let person = straight.as_ref().unwrap_or(person);
         cut.head_scale = scale.x / scale.y;
         // Coiled hair is dark: light shades of it are rare.
-        let (hair, brows) = if cut.coil > 0.5 || cut.locs { (hair * 0.75, brows * 0.7) } else { (hair, brows) };
+        let (hair, brows) = if dyed.is_none() && (cut.coil > 0.5 || cut.locs) { (hair * 0.75, brows * 0.7) } else { (hair, brows) };
         // Painted hair (a moustache) has the strands' mean colour.
         let groom_hair = hair.lerp(Vec3::splat(0.65), cut.grey);
         // Brows grey later and less than the head.
@@ -609,7 +613,7 @@ impl Character {
         let face_tint = over(skin_color, CHEEKS[person.face_tile()]);
         whiskers.color = over(hair.lerp(Vec3::splat(0.62), whiskers.grey) * 0.62, face_tint).min(Vec3::ONE);
         let brow_hairs = warp_skin::Brows::of(&body, eye_midpoint(&body),
-            over(brows * 0.8, face_tint).min(Vec3::ONE));
+            over(brows * Vec3::new(0.84, 0.78, 0.73), face_tint).min(Vec3::ONE));
         let mut mouth = if close_face { mouth::Mouth::of(&body, &indices, caricature) } else { None };
         if let Some(parted) = mouth.take_if(|_| caricature == 0) {
             parted.close(&mut body);
@@ -917,6 +921,7 @@ impl Character {
             if wanted.is_some() { name.push_str(&format!("-{:?}", whiskers.kind)); }
             if caricature != 0 { name.push_str(&format!("-caricature{caricature}")); }
             if traits.makeup { name.push_str("-makeup"); }
+            if look != Default::default() { name.push_str(&format!("-look{}", look.key())); }
             (
                 name,
                 std::sync::Arc::new(preview.albedo), preview.normal, generate,
