@@ -192,11 +192,15 @@ into hit, burn, poison, freeze, utility.
 ### Not fitted
 
 - **Cataclysms** (any full queue cast ahead: Meteor, Tempest, Black Hole and the rest) are
-  hand-made showpieces in `OverloadFx` at a fixed 40 mana plus loading.
-  They may be stronger than the budget, because they empty your queue.
-  Measured on 23 Dec 2026 most are far weaker (see below); only the Tidal
-  Wave was changed: its front hits each monster once for 75 (`WAVE_BLOW`)
-  and carries it for 35 a second (`WAVE_CARRY`), whatever rides in it.
+  hand-made showpieces in `overload_step` at a fixed 40 mana plus loading.
+  The rule since 23 Dec 2026: on a pack a cataclysm does more than two of its
+  element cast ahead, on one monster at least half of that and mostly about
+  as much (`a_cataclysm_beats_two_of_its_element`, tests/run.rs). Before,
+  most did a fraction: a Meteor 120 on one monster, a Blizzard 5. Each has
+  its own damage in spells.rs (`METEOR_BLOW`, `BLIZZARD_BITE`, ...), the same
+  whatever rides in it; the riders bring their statuses. In 150 s of three
+  bots (64 seeds) it made no measurable difference to the kills (37.5
+  against 36.2, both +-1.6; the cannon was still a little stronger then).
 
 ### What spells do in play
 
@@ -206,18 +210,14 @@ really lands. 23 December 2026, one monster / the pack:
 
 | | cast (18 mana) | cast x2 (36) | burst x2 | cataclysm (55) |
 |---|---|---|---|---|
-| Poison | 328 / 391 | 556 / 980 | 245 / 1150 | 0 / 25 |
-| Fire | 290 / 704 | 474 / 1636 | 207 / 964 | 120 / 584 |
-| Void | 211 / 166 | 412 / 368 | 167 / 739 | 43 / 167 |
-| Earth | 183 / 183 | 393 / 393 | 158 / 697 | 77 / 348 |
-| Frost | 171 / 360 | 318 / 676 | 154 / 687 | 5 / 21 |
-| Lightning | 147 / 283 | 294 / 606 | 143 / 627 | 218 / 617 |
-| Water | 121 / 277 (was 24 / 78) | 232 / 599 (was 33 / 132) | 118 / 522 (was 48 / 192) | 131 / 623 (was 5 / 17) |
-| Air | 110 / 224 (was 9 / 34) | 217 / 520 (was 12 / 46) | 112 / 505 (was 33 / 134) | 53 / 83 (was 9 / 11) |
-
-So a cataclysm of one element does less than two of it cast ahead, for more
-mana. Blizzard, Venom Cannon, Black Hole and Tornado are the weakest: monsters
-walk out of the cold and between the globs before it adds up.
+| Poison | 328 / 391 | 556 / 980 | 245 / 1150 | 437 / 1716 (was 0 / 25) |
+| Fire | 290 / 704 | 474 / 1636 | 207 / 964 | 424 / 2092 (was 120 / 584) |
+| Void | 211 / 166 | 412 / 368 | 167 / 739 | 354 / 1495 (was 43 / 167) |
+| Earth | 183 / 183 | 393 / 393 | 158 / 697 | 280 / 1368 (was 77 / 348) |
+| Frost | 171 / 360 | 318 / 676 | 154 / 687 | 312 / 1314 (was 5 / 21) |
+| Lightning | 147 / 283 | 294 / 606 | 143 / 627 | 319 / 928 (was 218 / 617) |
+| Water | 121 / 277 (was 24 / 78) | 232 / 599 (was 33 / 132) | 118 / 522 (was 48 / 192) | 211 / 1022 (was 5 / 17) |
+| Air | 110 / 224 (was 9 / 34) | 217 / 520 (was 12 / 46) | 112 / 505 (was 33 / 134) | 277 / 848 (was 9 / 11) |
 
 ## Enchantments: a store you shoot up
 

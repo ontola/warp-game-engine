@@ -822,3 +822,51 @@ fn water_hurts() {
     assert!(jet > 90.0, "jet {jet}");
     assert!(wave > 100.0 && wave < 250.0, "wave {wave}");
 }
+
+/// A full queue of one element costs half as much again as two of it, so on
+/// a pack it does more (23 Dec: most did a fraction, a Blizzard next to
+/// nothing). On one monster it is worth at least half of the two.
+#[test]
+fn a_cataclysm_beats_two_of_its_element() {
+    use spellstorm::{El, Form};
+    let cast = |e: El, n: usize, pack: usize| {
+        let far = if n == 3 { spellstorm::spells::OVERLOAD_REACH } else { 4.0 };
+        let (mut w, me, first, ahead) = duel("ghoul", far);
+        for i in 1..pack {
+            let side = ((i + 1) / 2) as f32 * if i % 2 == 0 { 1.3 } else { -1.3 };
+            let at = w.pos(first) + ahead.cross(glam::Vec3::Y) * side;
+            w.spawn_enemy(spellstorm::enemy::kind("ghoul"), at, false, -1);
+        }
+        let foes: Vec<_> = w.enemies.iter().copied().filter(|&f| w.a(f).alive).collect();
+        let stand: Vec<_> = foes.iter().map(|&f| w.pos(f)).collect();
+        for &f in &foes {
+            let mut a = w.am(f);
+            (a.hp, a.max_hp, a.resist) = (1e6, 1e6, [0.0; 13]);
+        }
+        let s = spellstorm::compose(&vec![e; n], Form::Cast, &Default::default());
+        let windup = spellstorm::balance::windup(s.shape);
+        for t in 0..900 {
+            if (t as f64) < 120.0 + windup * 60.0 {
+                for (&f, &p) in foes.iter().zip(&stand) { w.am(f).pos = p; }
+            }
+            if t == 120 {
+                let mut wz = w.wiz_mut(me);
+                wz.charge_t = 0.0;
+                wz.charge_need = windup;
+                wz.charging = Some(Box::new(s.clone()));
+            }
+            let p = w.pos(me);
+            let near = foes.iter().map(|&f| w.pos(f) - p).min_by(|a, b| a.length().total_cmp(&b.length())).unwrap();
+            w.wiz_mut(me).input.aim = glam::Vec2::new(near.x, near.z).normalize_or_zero();
+            (w.am(me).hp, w.am(me).max_hp) = (1e6, 1e6);
+            w.step();
+        }
+        foes.iter().map(|&f| 1e6 - w.a(f).hp).sum::<f64>()
+    };
+    for e in spellstorm::el::BASE {
+        let (one, two) = ((cast(e, 3, 1), cast(e, 2, 1)), (cast(e, 3, 5), cast(e, 2, 5)));
+        println!("{:<10} one: {:.0} against {:.0}; pack: {:.0} against {:.0}", e.name(), one.0, one.1, two.0, two.1);
+        assert!(two.0 > two.1, "{}: {:.0} against {:.0} on a pack", e.name(), two.0, two.1);
+        assert!(one.0 > one.1 * 0.5, "{}: {:.0} against {:.0} on one", e.name(), one.0, one.1);
+    }
+}

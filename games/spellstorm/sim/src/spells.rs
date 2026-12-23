@@ -265,10 +265,29 @@ pub const WAVE_START: f32 = 1.5;
 pub const WAVE_SPEED: f32 = 8.0;
 pub const WAVE_TIME: f64 = 1.8;
 pub const WAVE_RUN: f32 = WAVE_SPEED * WAVE_TIME as f32;
-/// What the front of a tidal wave does to each monster it reaches, and what
-/// it does a second to those it carries, before weaknesses and tomes.
-pub const WAVE_BLOW: f64 = 75.0;
-pub const WAVE_CARRY: f64 = 35.0;
+// What the cataclysms do to each monster they hit, before weaknesses and
+// tomes and whatever rides in them (`crush`). Each is worth at least two of
+// its element cast ahead (docs/balance.md, "Cataclysms").
+/// The front of a tidal wave, once, and a second to those it carries.
+pub const WAVE_BLOW: f64 = 140.0;
+pub const WAVE_CARRY: f64 = 45.0;
+/// A meteor's landing; each of a shower's five does SHOWER of it.
+pub const METEOR_BLOW: f64 = 280.0;
+pub const SHOWER: f64 = 0.25;
+/// The boulder rolling over a monster.
+pub const BOULDER_BLOW: f64 = 280.0;
+/// The black hole tears at what it holds, a second, and then falls in.
+pub const HOLE_TEAR: f64 = 30.0;
+pub const HOLE_BLOW: f64 = 220.0;
+/// The first gust of a blizzard, and a second in it.
+pub const BLIZZARD_GUST: f64 = 70.0;
+pub const BLIZZARD_BITE: f64 = 22.0;
+/// A second in the tornado.
+pub const TORNADO_TEAR: f64 = 28.0;
+/// One strike out of the storm cloud, on each monster in its chain.
+pub const STORM_BOLT: f64 = 29.0;
+/// One glob of the venom cannon, its poison not counted.
+pub const VENOM_GLOB: f64 = 16.0;
 pub const METEOR_FROM: Vec3 = Vec3::new(4.0, 22.0, -4.0);
 pub const STORM_TIME: f64 = 3.2;
 pub const STORM_EVERY: f64 = 0.22;
@@ -278,7 +297,9 @@ pub const STORM_EVERY: f64 = 0.22;
 /// and `VENOM_FAR` ahead, within `VENOM_CONE` radians either side of the aim.
 pub const VENOM_TIME: f64 = 2.4;
 pub const VENOM_EVERY: f64 = 0.05;
-pub const VENOM_NEAR: f32 = 2.5;
+pub const VENOM_NEAR: f32 = 1.5;
+/// How far round where it lands a glob splashes.
+pub const VENOM_SPLASH: f32 = 1.6;
 pub const VENOM_FAR: f32 = 10.0;
 pub const VENOM_CONE: f32 = 0.38;
 /// The boulder (three earth cast): it grows over the caster's head, is
@@ -1639,6 +1660,8 @@ impl World {
                     if o.t > 0.9 {
                         o.thing = None;
                         let s = o.spell.clone();
+                        let shower = s.counts.iter().any(|c| c.0.contains(El::Earth));
+                        self.crush_near(caster, &s, METEOR_BLOW * if shower { SHOWER } else { 1.0 }, o.target, 5.0);
                         self.nova(
                             caster,
                             &s,
@@ -1678,8 +1701,6 @@ impl World {
                 let side = Vec3::new(dir.z, 0.0, -dir.x).normalize_or_zero();
                 let ff = self.ff();
                 let mix = mix_of(&o.spell.counts);
-                // Every wave strikes as hard, whatever rides in it.
-                let unit = mix.iter().map(|&(e, n)| e.effect().dmg * n).sum::<f64>().max(1.0);
                 for a in self.living() {
                     if a == caster {
                         continue;
@@ -1692,9 +1713,9 @@ impl World {
                         let had = self.a(a).push;
                         if !o.crushed.contains(&a) {
                             o.crushed.push(a);
-                            self.hit(a, &mix, WAVE_BLOW / unit, Some(caster), dir, ff);
+                            self.crush(a, &mix, WAVE_BLOW, caster, dir, ff);
                         }
-                        self.hit(a, &mix, dt * WAVE_CARRY / unit, Some(caster), dir, ff);
+                        self.crush(a, &mix, dt * WAVE_CARRY, caster, dir, ff);
                         // It goes with the wave, not flung ahead of it.
                         self.am(a).push = had.lerp(dir * 13.0, 0.5);
                     }
@@ -1725,8 +1746,10 @@ impl World {
                         ac.push = ac.push.lerp(d.normalize() * 7.0, (4.0 * dt) as f32);
                     }
                 }
+                let s = o.spell.clone();
+                self.crush_near(caster, &s, HOLE_TEAR * dt, o.target, 4.5);
                 if o.t > 3.0 {
-                    let s = o.spell.clone();
+                    self.crush_near(caster, &s, HOLE_BLOW, o.target, 4.5);
                     self.nova(
                         caster,
                         &s,
@@ -1750,6 +1773,18 @@ impl World {
                 let mut end = o.t > 9.0;
                 match o.field.filter(|&f| self.ecs.contains(f)) {
                     Some(f) => {
+                        let at = self.field_ref(f).pos;
+                        let s = o.spell.clone();
+                        if o.spell.primary == Some(El::Frost) {
+                            // The first gust freezes what stands in it, or it
+                            // would be out of the cold before that bites.
+                            if o.t - dt <= 0.0 {
+                                self.crush_near(caster, &s, BLIZZARD_GUST, at, 5.5);
+                            }
+                            self.crush_near(caster, &s, BLIZZARD_BITE * dt, at, 5.5);
+                        } else {
+                            self.crush_near(caster, &s, TORNADO_TEAR * dt, at, 2.4);
+                        }
                         if o.spell.primary == Some(El::Air) {
                             // The tornado hunts the nearest monster.
                             let fp = self.field_ref(f).pos;
@@ -1789,6 +1824,34 @@ impl World {
             self.gone(id);
         } else {
             self.put(id, o);
+        }
+    }
+
+    /// A cataclysm's blow on `a`: `dmg` whatever elements are in the mix,
+    /// and those elements' statuses. It never throws; the cataclysm moves
+    /// what it hits in its own way.
+    fn crush(&mut self, a: Id, mix: &[(El, f64)], dmg: f64, caster: Id, dir: Vec3, ff: f64) {
+        let unit = mix.iter().map(|&(e, n)| e.effect().dmg * n).sum::<f64>().max(1.0);
+        let had = self.a(a).push;
+        self.hit(a, mix, dmg / unit, Some(caster), dir, ff);
+        self.am(a).push = had;
+    }
+
+    /// The same on every foe within `r` of `at`.
+    fn crush_near(&mut self, caster: Id, s: &Spell, dmg: f64, at: Vec3, r: f32) {
+        if !self.ecs.contains(caster) {
+            return;
+        }
+        let team = self.team(caster);
+        let mix = mix_of(&s.counts);
+        for a in self.living() {
+            let (d, foe) = {
+                let ac = self.a(a);
+                (flat(ac.pos - at), ac.team != team && flat(ac.pos - at).length() < r + ac.radius)
+            };
+            if foe {
+                self.crush(a, &mix, dmg, caster, d.normalize_or_zero(), 1.0);
+            }
         }
     }
 
@@ -1849,7 +1912,7 @@ impl World {
             }
             if !o.crushed.contains(&a) {
                 o.crushed.push(a);
-                self.hit(a, &mix, 1.6, Some(caster), dir, ff);
+                self.crush(a, &mix, BOULDER_BLOW, caster, dir, ff);
                 self.burst(p + Vec3::Y * 0.6, fx::el_c(El::Earth), 10, 4.0, 0.25, Some(El::Earth));
             }
         }
@@ -1894,12 +1957,12 @@ impl World {
             o.next_t += VENOM_EVERY;
             o.strikes += 1;
             // It whips from side to side and in and out, over the same
-            // ground evenly, each glob next to the last: one hose of venom
+            // ground from right in front to its reach, each glob next to the last: one hose of venom
             // (Joep: globs landing at random beside the jet looked wrong).
             let at = o.strikes as f64 * VENOM_EVERY;
             let swing = |period: f64, from: f64| ((at / period + from) * std::f64::consts::TAU).sin() as f32;
             let a = VENOM_CONE * swing(0.8, 0.0);
-            let d = VENOM_NEAR + (VENOM_FAR - VENOM_NEAR) * (0.5 + 0.5 * swing(1.7, 0.1)).sqrt();
+            let d = VENOM_NEAR + (VENOM_FAR - VENOM_NEAR) * (0.5 + 0.5 * swing(1.7, 0.1));
             let to = flat(self.level.clamp_inside(flat(tip) + yaw_rot(o.wave_dir, a) * d));
             let flight = 0.2 + d as f64 * 0.03;
             self.ev(Ev::Lob { from: tip, to, el: El::Poison, time: flight as f32 });
@@ -1931,8 +1994,8 @@ impl World {
                 (ac.pos, ac.radius)
             };
             let d = flat(p - at);
-            if d.length() < 1.0 + r {
-                self.hit(a, &mix, 0.09, Some(caster), d.normalize_or_zero(), ff);
+            if d.length() < VENOM_SPLASH + r {
+                self.crush(a, &mix, VENOM_GLOB, caster, d.normalize_or_zero(), ff);
             }
         }
         self.ev(Ev::Splat { at, el: El::Poison, big: puddle });
@@ -2025,7 +2088,6 @@ impl World {
         const RANGE: f32 = 2.5;
         const HOPS: usize = 2;
         const HOP_RANGE: f32 = 4.0;
-        const RATE: f64 = 0.55;
         let origin = flat(at) + Vec3::Y * 9.0;
         let team = self.team(caster);
         let mut first = None;
@@ -2089,7 +2151,7 @@ impl World {
         for &a in &chain {
             let p = self.pos(a) + Vec3::Y * 0.9;
             let d = p - prev;
-            self.hit(a, &mix, RATE, Some(caster), flat(d).normalize_or_zero(), ff);
+            self.crush(a, &mix, STORM_BOLT, caster, flat(d).normalize_or_zero(), ff);
             pts.push(p);
             prev = p;
         }
