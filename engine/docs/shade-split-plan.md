@@ -224,5 +224,28 @@ Compile time, Chromium with SwiftShader, each kernel alone:
 
 Pictures, lavapipe: a foggy room with a mirror at most 1 of 255 off
 (`probe_fog_is_a_pass_of_its_own`), the Swiss flight and terrain with a car at
-most 2 of 255 off against one kernel. Next in size: the sun march of
-`apply_distance_fog` (about 1.3 s of the light kernel).
+most 2 of 255 off against one kernel.
+
+RTX 5070 Ti, medians of 3 cold runs, before (8ffec6e9 with the WGSL fix of
+PR 134) and after (8d94f6f6):
+
+| Chromium | Before | After |
+| --- | --- | --- |
+| light kernel alone | 4.6 s | 2.8 s |
+| terms kernel alone | 1.6 s | 1.8 s |
+| Game Room, full lighting compiled | 10.8 s | 6.1 s |
+| Neon Siege, full renderer compiled | 6.7 s | 3.0 s |
+| Growing Guns, Play to ready | 14.9 s | 10.6 s |
+| Sideways, Play to ready | 11.0 s | 10.3 s |
+
+One "before" run of each overlapped a Rust build on the same machine; it is
+the slowest of its three, so the median hides it.
+
+Native Sideways at 2560x1440 with the split on: 9.97 ms GPU per frame before,
+9.90 ms after (light 0.47 to 0.41 ms, terms 0.78 to 0.82 ms). The same frame
+differs by at most 14 of 255, in 32 pixels by more than 8.
+
+Left: `shade_full_terrain_surface` is the slowest kernel alone (4.2 s). In the
+light kernel `apply_distance_fog` and the irradiance lookup cost about 0.7 s
+each, reflections about 0.4 s. Growing Guns still pauses the room for about
+3.7 s while it loads, before and after.
