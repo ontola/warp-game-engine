@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Filtering gaps in moving crowns, 23 December](2026-12-23-tree-coverage.md)
 - [Moving trees without TAA, 23 December](2026-12-23-tree-motion.md)
 - [Tree silhouettes across rocky slopes, 23 December](2026-12-23-terrain-lod.md)
 - [Grass and trunk feedback, 23 December](2026-12-23-terrain-grass.md)
