@@ -897,13 +897,14 @@ impl Shade {
                 }
             }
         }
-        // The head itself lets nothing through.
+        // The head itself lets nothing through, its jaw and neck neither: a
+        // beard is dark when the sun is behind the head.
         for z in 0..nz {
             for y in 0..ny {
                 for x in 0..nx {
                     let p = low + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * Self::CELL;
                     let d = p - skull.centre;
-                    if p.y > -0.06 && d.length() < Skull::read(&skull.solid, d) - 0.006 {
+                    if p.y > -0.16 && d.length() < Skull::read(&skull.solid, d) - 0.006 {
                         fog[at(x, y, z)] += 400.;
                     }
                 }

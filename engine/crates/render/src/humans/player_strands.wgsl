@@ -314,7 +314,8 @@ fn strand_radiance(v:StrandOut)->vec3f {
         // No hair lies exactly along its lock: tilt each a little its own
         // way, and the highlight breaks into strands.
         tangent=normalize(tangent+n*.16*(v.edge.w-.5));
-        let sheen=hair_reflection(tangent,n,eye,light.sun_dir.xyz,pigment);
+        // A brow is dry and lies every way: it shines less than combed hair.
+        let sheen=hair_reflection(tangent,n,eye,light.sun_dir.xyz,pigment)*select(1.,.4,v.edge.z>1.5);
         let sun=lux*light.sun_color.rgb;
         let room=vec3f(light.fog_sampling.z);
         // The sky's own reflection off the hairs: all that is seen of
