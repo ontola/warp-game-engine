@@ -165,7 +165,8 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
 
 - Procedural terrain from one height function with CPU and WGSL copies,
   GPU patches by projected error ([terrain](terrain.md)). High mountain
-  crests retain folded relief at wavelengths of 32 to 128 m.
+  crests retain folded relief at wavelengths of 32 to 512 m. The
+  slopes of these folds affect exposed rock, snow and vegetation.
 - [Exposed stone](terrain.md#exposed-stone) follows outcrop joints.
   Near rock shelves keep a stable crest and carry fine relief in shading.
   Loose boulders limit their exposed area as the mesh gets coarser.

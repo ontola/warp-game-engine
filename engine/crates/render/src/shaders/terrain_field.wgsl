@@ -201,6 +201,7 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     let damp = drs * (alpine * 1100.0 * 6.0 * pt * (1.0 - pt) / 0.7);
     var h = 0.0;
     var crest = 0.0;
+    var crest_slope = vec2<f32>(0.0);
     var low = 0.0;
     var low1 = 0.0;
     var low_slope = vec2<f32>(0.0);
@@ -218,13 +219,19 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
         // kinks it, and a kink there would step the height.
         d += n.yz;
         let e = 1.0 / (1.0 + d.x * d.x + d.y * d.y);
-        slope += vec2<f32>(m.x * n.y + m.z * n.z, m.y * n.y + m.w * n.z) * (b * e * w);
+        let gradient = vec2<f32>(m.x * n.y + m.z * n.z, m.y * n.y + m.w * n.z);
+        slope += gradient * (b * e * w);
         // Mountains fold the middle octaves into sharp ridges and aretes.
         let k = select(0.0, 0.8 * mountains, i >= 1 && i <= 4);
         h += b * (n.x + k * (0.4 - abs(n.x) - n.x)) * e * w;
-        // Keep some of the 32-128 m folds above the eroded shoulders.
-        // Centre their height so a coarser cut does not lower every peak.
-        if i >= 4 { crest += b * (0.18 - abs(n.x)) * w; }
+        // Broad spurs carry the skyline. Smaller folds break their
+        // flanks. Keep the crease in the height but ease its derivative
+        // through zero so the ledges below do not jump across the ridge.
+        if i >= 2 {
+            let weight = b * w * select(select(1.0, 0.6, i == 6), 0.32, i == 2);
+            crest += weight * (0.17 - abs(n.x));
+            crest_slope -= gradient * (weight * clamp(n.x / 0.06, -1.0, 1.0));
+        }
         // Valley floors follow the unfolded kilometre shapes, which match
         // the slope estimate.
         low += b * n.x * e * w * select(0.0, 1.0, i <= 2);
@@ -370,6 +377,13 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
             g += wind * (dh * df / 200.0);
         }
     }
+    // Keep carved floors level and let the exposed faces control where
+    // stone, trees and snow can settle. The base erosion is unchanged.
+    // A low tundra snow line must not bring mountain folds to sea level.
+    let relief_line = max(st.snow_line, 1000.0);
+    let relief_scale = 1740.0 * mountains * tf_smooth(relief_line - 630.0, relief_line - 225.0, y) * open;
+    y += crest * relief_scale;
+    g += crest_slope * (relief_scale / TF_BASE);
     let steep = sqrt(g.x * g.x + g.y * g.y);
     let up = 1.0 / sqrt(1.0 + steep * steep);
 
@@ -385,7 +399,6 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     let boulder_density = clamp(0.02 + 0.45 * tor_foot + 0.2 * crag + 0.3 * tf_smooth(5.0, 1.0, stream) + 0.25 * tf_smooth(ch_w + 3.0, ch_w, ch), 0.0, 0.6);
     let bo = tf_boulders(x, z, min(boulder_density * st.boulders, 0.8), cut, seed);
     y += bo.x;
-    y += crest * 640.0 * mountains * tf_smooth(st.snow_line - 550.0, st.snow_line - 100.0, y) * open;
 
     // Fine relief, far rougher on rock; calm on valley floors.
     let rough = 0.15 + 0.85 * rock;
