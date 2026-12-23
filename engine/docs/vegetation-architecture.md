@@ -247,6 +247,10 @@ with TAA off. Feedback goes under the demo folder's `build/screenshots/`.
   and the fixed 5.5 m grove grid. Each height also stores the seven-bit
   density roll for the live slider. Both the eye and the sun use these
   roots, including where the ground behind a tree is bare rock or water.
+  The arboretum applies `placement::check_tree_footing` to the grove,
+  the natural population and the adjustable grid. For each candidate
+  that passes the density roll it samples ground 6 m to either side
+  along both axes. A gradient above 1.2 excludes a tree on a cliff.
   During the paired handover the sun projection uses the filtered mask
   coverage with a 1 m minimum footprint before the atlas tile limit.
   The eye projection keeps its sharper crown outline.
@@ -257,8 +261,13 @@ with TAA off. Feedback goes under the demo folder's `build/screenshots/`.
   Height differences in wider groups shift the ray hit for finer detail,
   so the crowns move relative to one another as the camera travels.
   Group height redistributes the stand's cover and the slope changes
-  its lighting. Each scale fades between four and two pixels. Past
-  the last one the stand returns to its mean colour and cover.
+  its lighting. Each scale fades between four and two pixels.
+  Four nearby centres on a jittered 16 m grid supply tapered crown
+  shapes while the pixel still resolves their projected width and
+  height. The profile integral is subtracted before varying the cover.
+  At grazing incidence the sun projection blends toward the filtered
+  stand to limit long streaks. Once all scales fade, the stand returns
+  to its mean colour and cover.
   A projected tree still needs terrain behind it.
   Terrain without a linked atlas retains analytical coverage.
   During a turn, streamed crowns within three bounding radii of the
@@ -284,7 +293,8 @@ with TAA off. Feedback goes under the demo folder's `build/screenshots/`.
   After coarse reconstruction the terrain shader resolves meadow
   relief per pixel. The live blade fade controls how much of the
   clump lighting takes over. At grazing angles four overlapping tufts
-  on a 2.4 m grid supply irregular, narrow strokes across the view.
+  on a 0.62 m grid supply irregular, narrow strokes across the view.
+  The tuft diameter stays below the length of one 32-bit pattern.
   Their centres stay fixed on the ground. The four contributions are
   weighted to keep stroke contrast even across the grid. The terrain shader filters
   by pixel width across the view and along each stroke's gradient.

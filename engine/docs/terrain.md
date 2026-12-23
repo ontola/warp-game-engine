@@ -122,8 +122,11 @@ On cliffs, two sets of inclined strata sample world height as well as
 horizontal position. The material uses the noise gradients for the light
 and shallow recesses for the colour. This preserves detail on steep faces
 where several metres of height project onto almost the same map point.
-On high cliffs broader beds take over as the fine pattern fades. The
-two sets filter out at pixel footprints of 6 and 30 m respectively.
+The interpolated normal of the final mesh exposes bedrock on steep
+valley walls even where the site slope still suggests pasture. Snow
+thins on near-vertical faces. The strata bend across oblique fractures
+and broader beds take over on high or steep walls as the fine pattern
+fades. The two sets filter out at footprints of 6 and 30 m respectively.
 They leave the patch vertices in place.
 
 ## Distant slopes
@@ -185,7 +188,9 @@ same function on both sides (`wc_*` in WGSL):
   at the ground pixel.
   Narrow rows therefore resolve into trees and gaps. In the desktop
   arboretum the eye and sun project [groups of crowns](vegetation-architecture.md#moving-through-a-procedural-forest)
-  after individual trees become too small to resolve. Group relief
+  after individual trees become too small to resolve. Both the detailed
+  arboretum and its projected roots check the rise across 12 m of
+  terrain to exclude cliffs missed by the local slope. Group relief
   fades to average cover as the pixel footprint grows.
   The regional snow line limits the forest
   to 250 m below the snow, with a filtered edge. Sample the terrain at

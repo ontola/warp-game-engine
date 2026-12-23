@@ -228,8 +228,9 @@ Owned by the foliage work; its working checklist is
   same spots and respects the regional snow line. Ordinary single-biome
   recipe forests use species silhouettes and a moving grid of root heights for
   [distant trees and their shadows](vegetation-architecture.md#moving-through-a-procedural-forest).
-  The desktop arboretum retains group relief, parallax and shadows after
-  individual crowns fade. Distant crowns still need a terrain surface
+  The desktop arboretum checks the slope across each tree's footprint.
+  Tapered crown groups retain relief, parallax and shadows after the
+  individual tree masks fade. Distant crowns still need a terrain surface
   behind them and cannot change the skyline.
   Grass cells fade with eye distance into terrain with matching pigment
   and directional tuft shading. Recipe trunks use smooth normals and
@@ -275,7 +276,8 @@ Owned by the foliage work; its working checklist is
   stays out of other rooms, past a shut 4 cm door too.
 - Opt-in [aerial perspective and volumetric clouds](atmosphere.md#aerial-perspective-and-clouds-lightingsky_volume)
   (`Lighting::sky_volume`, on in `terrain_fly`): froxel aerial perspective
-  from the sky bake's LUTs, one raymarched cumulus layer with cloud shadows.
+  from the sky bake's LUTs, one raymarched cumulus layer with varying
+  billow heights and cloud shadows.
   Open: sky from altitude, clouds in skylight and reflections, real-GPU cost.
 - [Traced reflections](dynamic-gi.md) (default on, also without TAA): glossy
   surfaces reflect what the frame shows, traced through the depth buffer

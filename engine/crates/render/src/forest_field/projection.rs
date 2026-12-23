@@ -111,7 +111,7 @@ impl RecipeSites {
                 style: &self.style,
                 constraints: None,
             };
-            let tree = placement::tree_rule(1.);
+            let tree = placement::check_tree_footing(placement::tree_rule(1.));
             window(first, side, &self.words, |i, j| {
                 let cell = Cell::new(i, j, seed);
                 let x = (i as f32 + cell.hash(1)) * tree.cell;
@@ -363,7 +363,10 @@ mod tests {
             adjustable: true,
             constraints: None,
         };
-        for centre in [Vec2::new(-422., -732.), Vec2::new(2771., 2326.)] {
+        let world = crate::placement::TerrainWorld { seed: sites.seed, style: &sites.style, constraints: None };
+        let mut rejected = 0;
+        // The last window includes the cliff in Swiss 115 capture 1798034995071.
+        for centre in [Vec2::new(-422., -732.), Vec2::new(2771., 2326.), Vec2::new(-2690., -1300.)] {
             let first = (centre / forest_field::CELL).floor().as_ivec2() - IVec2::splat(16);
             let words = sites.sample_window(first, 32);
             let heights = &words[3..3 + 32 * 32];
@@ -372,7 +375,12 @@ mod tests {
                 let i = first.x + (k % 32) as i32;
                 let j = first.y + (k / 32) as i32;
                 for percent in [0, 62, 100] {
-                    let near = forest_field::tree(i, j, sites.seed, &sites.style, percent as f32 / 100.);
+                    let near = forest_field::tree(i, j, sites.seed, &sites.style, percent as f32 / 100.)
+                        .filter(|tree| {
+                            let ok = crate::placement::supports_tree(&world, tree.pos);
+                            if !ok { rejected += 1; }
+                            ok
+                        });
                     let present = word != EMPTY.to_bits() && (word & 127) < percent;
                     assert_eq!(present, near.is_some(), "cell {i},{j} density {percent}");
                     if let Some(tree) = near {
@@ -381,6 +389,7 @@ mod tests {
                 }
             }
         }
+        assert!(rejected > 0, "exercise steep sites that pass the analytic slope test");
     }
 
     #[test]

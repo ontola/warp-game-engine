@@ -392,20 +392,25 @@ fn cloud_density(altitude: f32, world: vec3<f32>, cheap: bool) -> f32 {
     let h = height_fraction(altitude);
     let w = cloud_weather(world.xz + u.cloud_motion.xy, u.cloud.x);
     if w <= 0.0 { return 0.0; }
-    // Cumulus-like profile: a flat-ish base, rounded tops that reach higher
-    // where the weather is denser.
-    let top = mix(0.55, 1.0, w);
-    let profile = smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(top * 0.6, top, h));
-    if profile <= 0.0 { return 0.0; }
+    let ceiling = mix(0.55, 1.0, w);
+    if h <= 0.0 || h >= ceiling { return 0.0; }
     let drift = vec3<f32>(u.cloud_motion.x, 0.0, u.cloud_motion.y);
     // Skew the shape with height so tops lean downwind.
     let shape_p = (world + drift + vec3<f32>(h * 400.0, 0.0, h * 150.0)) / u.cloud_shape.x;
     let s = textureSampleLevel(noise_shape, repeat_samp, shape_p, 0.0);
     let fbm = s.g * 0.625 + s.b * 0.25 + s.a * 0.125;
-    let base = clamp(remap(s.r, fbm - 1.0, 1.0, 0.0, 1.0), 0.0, 1.0);
+    // Keep a common condensation level while individual updrafts rise
+    // above their neighbours. Both the eye and the light see the same
+    // turrets, including where the weather map saturates.
+    let top = ceiling * clamp(0.86 + 0.95 * (s.r - 0.74) + 0.25 * (s.g - 0.48), 0.52, 1.0);
+    let bottom = 0.075 * (1.0 - s.g);
+    let profile = smoothstep(bottom, bottom + 0.14, h) * (1.0 - smoothstep(top * 0.62, top, h));
+    // The shape already contains connected billows. Preserve its low
+    // densities so blue sky can show through between them.
+    let base = clamp(s.r + 0.32 * (fbm - 0.48), 0.0, 1.0);
     // The weather lowers the threshold the 3D shape must clear: sparse
     // turrets at the edge of a cell, a lumpy mass with holes at its centre.
-    var d = clamp(remap(base * profile, mix(1.0, 0.6, w), 1.0, 0.0, 1.0), 0.0, 1.0);
+    var d = clamp(remap(base * profile, mix(1.0, 0.66, w), 1.0, 0.0, 1.0), 0.0, 1.0);
     if d <= 0.0 { return 0.0; }
     if !cheap {
         let detail = textureSampleLevel(noise_detail, repeat_samp, (world + drift) / u.cloud_shape.y, 0.0).a;

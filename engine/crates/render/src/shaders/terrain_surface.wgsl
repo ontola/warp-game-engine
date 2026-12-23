@@ -512,6 +512,39 @@ fn far_mask(layer: i32, tile: vec3<f32>, uv: vec2<f32>, footprint: vec2<f32>, co
     return select(smoothstep(0.06, 0.76, sample.a), sample.a, continuous);
 }
 
+// Beyond the planted grid, project a few tapered crown profiles into
+// the grouped canopy. The same centres face the eye and cast shadows.
+// Return the departure from average coverage and a tip-to-base tint.
+fn far_profiles(p: vec2<f32>, dir: vec2<f32>, shear: f32, radius: f32, span: f32,
+                taper: f32, across: f32, along: f32, seed: u32) -> vec2<f32> {
+    let pitch = 16.0;
+    let width = clamp(1.3 * radius, 2.8, 4.2);
+    let height = clamp(span, width, 9.0);
+    let visibility = 1.0 - smoothstep(0.38, 1.55, max(across / width, along / height));
+    if visibility <= 0.0 { return vec2<f32>(0.0); }
+    let side = vec2<f32>(-dir.y, dir.x);
+    let axis = dir + side * clamp(shear, -0.6, 0.6);
+    let cell = vec2<i32>(floor(p / pitch));
+    let f = fract(p / pitch);
+    var shape = vec2<f32>(0.0);
+    // At a cell boundary the omitted centres are at least 12.8 m away.
+    // Width, height and shear bound the entire profile inside that disc.
+    for (var i = 0; i < 4; i++) {
+        let step = vec2<i32>(i & 1, i >> 1u);
+        let c = cell + step;
+        let h = ff_mix(u32(c.x) * 0x9e3779b9u ^ u32(c.y) * 0x85ebca6bu ^ seed);
+        let jitter = vec2<f32>(f32(h & 65535u), f32(h >> 16u)) / 65535.0 - 0.5;
+        let delta = (vec2<f32>(step) - f + 0.4 * jitter) * pitch;
+        let t = clamp(dot(delta, axis) / height, -1.0, 1.0);
+        let x = dot(delta, side) / (width * (1.0 - taper * t));
+        let profile = max(0.0, 1.0 - x * x - t * t);
+        shape += vec2<f32>(1.0, t) * (profile * profile);
+    }
+    // Integral of (1 - r²)² on the disc. Taper is odd and integrates out.
+    let average = 3.14159265 * width * height / (3.0 * pitch * pitch);
+    return (shape - vec2<f32>(average, 0.0)) * visibility;
+}
+
 // A vertical crown projected onto the local ground plane. On a hillside
 // the relevant grazing angle is relative to that plane, even when the
 // camera is below the tree. The smooth terrain normal keeps the crown
@@ -572,6 +605,11 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, site: f32, seed: u32, par
         // coverage before the viewer or light ray can reach its edge.
         far = max(far, smoothstep(2800.0, 3350.0, distance(s.p.xz, params.centre)));
     }
+    // A light ray almost parallel to the slope can stay inside the
+    // same shadow for the entire search. Filter it before the reach cap.
+    if grove_sun {
+        far = max(far, 1.0 - smoothstep(0.03, 0.22, incidence / max(normal.y, 0.1)));
+    }
     // Sample the same crown layer along the view and light rays. Project
     // to the middle of the foliage above this slope so crowns shift over
     // the ground as the eye moves and the shadow stays with the stand.
@@ -583,11 +621,15 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, site: f32, seed: u32, par
         let dx = length(s.dx);
         let dy = length(s.dy);
         let footprint = max(sqrt(dx * dy), 0.4 * max(dx, dy));
-        let relief = ff_canopy_relief(s.p.xz + dir * centre, dir * cot, footprint, seed);
+        let mid = s.p.xz + dir * centre;
+        let relief = ff_canopy_relief(mid, dir * cot, footprint, seed);
+        let profiles = far_profiles(mid, dir, shear, r, span, taper, across, along, seed);
         // The sun term also reads the mean directly for crown lighting.
         // Introduce local gaps continuously even on that path.
-        mean = mix(mean, ff_group_cover(mean, relief.x), far);
-        group_tint = vec3<f32>(1.0 + clamp(0.18 * relief.x, -0.5, 0.5));
+        let group = ff_group_cover(mean, relief.x);
+        let local = group + group * (1.0 - group) * 2.8 * profiles.x;
+        mean = mix(mean, clamp(local, 0.0, 1.0), far);
+        group_tint = vec3<f32>(1.0 + clamp(0.18 * relief.x + profiles.y, -0.5, 0.5));
         group_slope = relief.yz * 2.0;
     }
     if far >= 1.0 { return FarCover(mean, group_tint, mean, 1.0, 0.0, group_slope); }
@@ -1009,10 +1051,10 @@ fn field_meadow(ground: FieldGrass, s: SurfaceIn, f: FieldAttr, m: Material, d: 
 // spacing and lean without a pattern following the camera.
 fn meadow_fibres(s: SurfaceIn, seed: u32, across: vec2<f32>, streamed: bool) -> f32 {
     let dir = s.dir.xz;
-    // At ground level one pixel covers a long strip of turf, but
-    // resolves blades across the strip. Let a tuft span several such
-    // pixels and foreshorten its lean along with the ground.
-    let span = select(0.48, 2.4, streamed);
+    // Keep a tuft shorter than its row of 32 blade groups, even at
+    // 25 groups per metre. Longer rows repeat as parallel stripes
+    // across hillsides. Keep the centres fixed as the camera moves.
+    let span = select(0.48, 0.62, streamed);
     let lean = select(0.18, 0.26 * clamp(abs(dot(s.n, s.dir)), 0.025, 0.30), streamed);
     let p = s.p.xz / span;
     let cell = vec2<i32>(floor(p));
@@ -1031,7 +1073,7 @@ fn meadow_fibres(s: SurfaceIn, seed: u32, across: vec2<f32>, streamed: bool) -> 
         let row = fs_hash(cell.x + corner.x, cell.y + corner.y, seed + 1u);
         let index = 15.0 + dot(axis, q * span) + h.x;
         let bit = u32(i32(floor(index))) & 31u;
-        // Wrap the row inside a wide tuft. Emphasise changes between
+        // Wrap at the word boundary. Emphasise changes between
         // adjacent groups so long runs of equal bits do not form bars.
         let bits = (row >> bit) | (row << ((32u - bit) & 31u));
         let a = f32(bits & 1u);
@@ -1094,7 +1136,7 @@ fn meadow_relief(s: SurfaceIn, cover: f32, fw: f32) -> vec2<f32> {
         let upright = select(0.0, fibres, streamed);
         grain *= 1.0 - 0.45 * upright;
         slope *= 1.0 - 0.45 * upright;
-        grain += select(0.58, 0.82, streamed) * fibres * meadow_fibres(s, seed + 98u, across, streamed);
+        grain += select(0.58, 0.60, streamed) * fibres * meadow_fibres(s, seed + 98u, across, streamed);
     }
     // The stand's pigment already includes average occlusion. Preserve
     // bright sides as well as dark gaps, leaving diffuse sky independent
@@ -1273,20 +1315,34 @@ fn cliff_relief(p: vec3<f32>, n: vec3<f32>, seed: u32, fw: f32) -> vec4<f32> {
     let u = vec3<f32>(0.62, 0.0, 0.78);
     let v = vec3<f32>(-0.78, 0.0, 0.62);
     let dip = vec3<f32>(0.14, 1.0, -0.19);
-    let bed = fs_noised(vec2<f32>(dot(p, u) / 58.0, dot(p, dip) / 17.0), seed + 111u);
-    let joint = fs_noised(vec2<f32>(dot(p, v) / 17.0, dot(p, dip) / 32.0), seed + 112u);
-    let slope = (0.29 * bed.y * u + bed.z * dip) * clamp(6.0 * bed.x, -1.0, 1.0)
-        + (joint.y * v + 0.53 * joint.z * dip) * clamp(6.0 * joint.x, -1.0, 1.0);
+    // Bend the bedding across the wall. Oblique fractures interrupt
+    // long horizontal runs even on faces parallel to one of the axes.
+    let a = u + vec3<f32>(0.0, 0.41, 0.0);
+    let b = v - vec3<f32>(0.0, 0.23, 0.0);
+    let bend = fs_noised(vec2<f32>(dot(p, a), dot(p, b)) / 28.0, seed + 113u);
+    let level = dot(p, dip) + 10.0 * bend.x;
+    let grad = dip + (10.0 / 28.0) * (a * bend.y + b * bend.z);
+    let bed = fs_noised(vec2<f32>(dot(p, u) / 58.0, level / 17.0), seed + 111u);
+    let joint = fs_noised(vec2<f32>(dot(p, b) / 17.0, level / 32.0), seed + 112u);
+    let slope = (0.29 * bed.y * u + bed.z * grad) * clamp(6.0 * bed.x, -1.0, 1.0)
+        + (joint.y * b + 0.53 * joint.z * grad) * clamp(6.0 * joint.x, -1.0, 1.0);
     let gap = 1.0 - smoothstep(0.0, 0.16, min(abs(bed.x), abs(joint.x)));
     let strength = 1.0 - smoothstep(1.0, 6.0, fw);
     return vec4<f32>(0.31 * (slope - n * dot(n, slope)), 0.95 * gap - 0.32) * strength;
 }
 
 fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
-    let f = field_attr(s);
+    var f = field_attr(s);
     let g = field_ground(s);
     let p = s.p;
     let n = s.n;
+    // The site slope precedes the final valley cut and ridge folds.
+    // Use the interpolated mesh normal to expose the resulting walls,
+    // including the ones below the snow line.
+    let up = abs(n.y);
+    let face = 1.0 - smoothstep(0.32, 0.70, up);
+    f.up = mix(f.up, min(f.up, up), face);
+    f.rock = max(f.rock, face);
     let wuv = p.xz;
     let mapping = terrain_mapping(p);
     // Breakup noise, metres: large patches and small mottling.
@@ -1365,7 +1421,9 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     // Bedrock: triplanar, mossy where it faces up.
     let relief_line = max(g.reserved.z, 1000.0);
     let high = smoothstep(relief_line - 630.0, relief_line - 225.0, p.y);
-    let m_rock = smoothstep(0.25, 0.75 - 0.23 * pasture, f.rock + chips + (mottle - 0.5) * 0.35);
+    // A broad boundary survives after the metre-scale gravel filters out.
+    let edge = (broad - 0.5) * pasture * smoothstep(0.65, 2.4, fw);
+    let m_rock = smoothstep(0.25, 0.75 - 0.23 * pasture, f.rock + chips + (mottle - 0.5) * 0.35 + edge * 0.85);
     if m_rock > 0.0 {
         var tw = abs(n);
         tw = tw * tw * tw * tw;
@@ -1397,7 +1455,7 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
         }
         // On tall walls the horizontal height field stretches vertically.
         // Keep broad dipping beds in world space above the small ledges.
-        let wall = high * cliff * smoothstep(0.8, 4.0, fw);
+        let wall = max(high, face) * cliff * smoothstep(0.8, 4.0, fw);
         if wall > 0.0 && fw < 30.0 {
             let beds = cliff_relief(p * 0.2, n, u32(s.metal + 0.5) + 2u, fw * 0.2) * wall;
             relief += beds.xyz;
@@ -1495,7 +1553,7 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     // material's metal carries the seed: terrain is never metal).
     let detail = field_detail_relief(p, u32(s.metal + 0.5), fw, f, road_cover, high);
     // Suppress streaking from a top-down height field on vertical faces.
-    let planar = smoothstep(0.12, 0.68, f.up);
+    let planar = smoothstep(0.12, 0.68, f.up) * (1.0 - face);
     nn = normalize(nn + vec3<f32>(-detail.x, 0.0, -detail.y) * planar);
     // Sheltered hollows stay darker even on the side away from the sun.
     c *= 1.0 + detail.z * planar;
@@ -1517,6 +1575,7 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
         let cover = g.snow.w * smoothstep(0.6, 0.85, f.up) * (1.0 - f.water * 4.0);
         m_snow = max(m_snow, smoothstep(0.3, 0.7, cover + (mottle - 0.5) * 0.4 + (broad - 0.5) * 0.3));
     }
+    m_snow *= smoothstep(0.12, 0.46, up);
     if m_snow > 0.0 {
         let snow_tone = 0.93 + 0.1 * mottle + high * detail.z * planar * 0.7;
         c = mix(c, g.snow.rgb * snow_tone, m_snow);

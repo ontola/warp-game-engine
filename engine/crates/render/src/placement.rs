@@ -362,6 +362,29 @@ pub fn tree_rule(density: f32) -> Rule {
     }
 }
 
+/// Check the actual hillside across a crown. The analytic slope used
+/// for vegetation can miss a steep valley wall after carving. Centre
+/// the differences so the test has no preferred uphill direction.
+pub(crate) fn supports_tree(world: &dyn World, p: Vec3) -> bool {
+    let r = 6.0;
+    let max_rise = 2.0 * r * 1.2;
+    let dx = world.ground(p.x + r, p.z).pos.y - world.ground(p.x - r, p.z).pos.y;
+    if dx.abs() > max_rise { return false; }
+    let dz = world.ground(p.x, p.z + r).pos.y - world.ground(p.x, p.z - r).pos.y;
+    dx * dx + dz * dz <= max_rise * max_rise
+}
+
+/// Keep trees off cliff faces in both an adjustable forest and its
+/// projected root grid. Only sample neighbours for surviving candidates.
+pub fn check_tree_footing(mut rule: Rule) -> Rule {
+    let density = rule.density;
+    rule.density = Box::new(move |s| {
+        let share = density(s);
+        if s.cell.hash(3) >= share || supports_tree(s.world, s.ground.pos) { share } else { 0.0 }
+    });
+    rule
+}
+
 /// Boulders where bedrock breaks through and on scree, a few in the grass
 /// (erratics), half sunk; clear of tree trunks.
 pub fn boulder_rule() -> Rule {
