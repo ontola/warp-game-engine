@@ -4135,10 +4135,22 @@ fn object_material(g: FullPixel) -> FullSurface {
         c = mix(c, mud, worn * 0.85);
         c *= mix(1.0, 0.62, road_wet);
         var earth_col = mix(g2 * vec3<f32>(0.55, 0.40, 0.26), lo * vec3<f32>(0.65, 0.50, 0.35), 0.4);
-        earth_col *= (0.9 + 0.2 * smear) * mix(1.0, 0.65, road_wet);
+        // Compacted tyres expose darker earth. At wet crossings the ruts
+        // hold water even in clear weather.
+        earth_col *= (0.82 + 0.36 * smear) * mix(1.0, 0.65, road_wet);
+        earth_col *= (1.0 - 0.32 * worn) * (1.0 - muddy * (0.34 + 0.24 * worn));
         c = mix(c, earth_col, max(earth, muddy * 0.8));
         var asphalt_col = vec3<f32>(0.065, 0.068, 0.070) * (0.65 + 0.7 * dot(gr, vec3<f32>(0.333333)));
         asphalt_col *= mix(1.0, 0.88, worn) * mix(1.0, 0.7, light.fog.w);
+        if asphalt > 0.0 {
+            // Weathered edge lines follow the actual lane width. Integrate
+            // coverage across a pixel to keep thin paint stable in split view.
+            let px = max(abs(duv_x.x) + abs(duv_y.x), 0.003);
+            let dx = a - 0.77;
+            let line = clamp((min(dx + px * 0.5, 0.015) - max(dx - px * 0.5, -0.015)) / px, 0.0, 1.0);
+            let paint = vec3<f32>(0.36, 0.35, 0.31) * (0.76 + 0.24 * smear) * (1.0 - light.fog.w * 0.35);
+            asphalt_col = mix(asphalt_col, paint, line * smoothstep(0.13, 0.44, smear));
+        }
         c = mix(c, asphalt_col, asphalt);
         base = c * m.tint;
         // Gravel relief, fading with distance; mud and asphalt are smoother.

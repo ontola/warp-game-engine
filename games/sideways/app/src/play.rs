@@ -534,7 +534,9 @@ impl App {
         snapshot["scenario"]=self.scenario.as_ref().map(|s|s.config.metadata()).unwrap_or(serde_json::Value::Null);
         snapshot["last_stage_load"]=self.last_stage_load.clone();
         snapshot["stage_loading_error"]=self.loading_error.clone().into();
+        snapshot["stage_layout"] = sideways::stage::LAYOUT_VERSION.into();
         snapshot["crowds"]=crate::roadside_crowds::metadata(&self.built.scene);
+        snapshot["crowds"]["time_seconds"] = self.ambient_clock.seconds.into();
         snapshot["exhaust"]=self.exhaust.metadata();
         snapshot["wheel_effects"]=self.wheel_effects.metadata();
         snapshot["procedural_grass"]=self.built.procedural_grass.clone().unwrap_or(serde_json::Value::Null);
@@ -614,6 +616,7 @@ impl App {
         };
         if let Some(g) = &mut self.graphics {
             let renderer = Renderer::new(&g.gpu, &self.built.scene, &self.light);
+            self.built.audience.prepare(&self.built.scene, &g.gpu, &renderer)?;
             renderer.set_upscale(&g.gpu,self.args.upscale)?;
             g.renderer = renderer;
             // A new renderer starts from the built forest: place the pool again.
@@ -750,7 +753,7 @@ impl App {
         let baseline=self.tree_baseline.as_ref().unwrap();
         baseline.apply_scene(&mut self.built.scene,settings)?;
         let scene=std::mem::take(&mut self.built.scene);
-        self.tree_loading=Some(stage_loading::Startup::new(scene,self.light.clone(),self.args.upscale));
+        self.tree_loading=Some(stage_loading::Startup::new(scene,self.light.clone(),self.args.upscale,self.built.audience.clone()));
         self.tree_loading_settings=settings;
         self.debug.cancel_interaction();self.accumulator=0.0;self.input_edges=[(0,false);4];
         self.last_tree_load=serde_json::json!({"outcome":"queued","round":self.race.round,"race_frame":self.race.frame,"clock":self.race.clock});
@@ -1403,8 +1406,9 @@ impl App {
         // first visible frame reuses their DLSS features and targets.
         let size = if invisible && self.host.is_some() && self.args.smoke_frames==0 {self.shown_size()} else {self.window.as_ref().unwrap().inner_size()};
         if size.width == 0 || size.height == 0 { return Ok(()); }
-        let render_light=self.debug.effective_light(&self.light);
+        let mut render_light=self.debug.effective_light(&self.light);
         self.ambient_clock.advance(dt, self.race.frame, !invisible, running, self.paused);
+        render_light.time = self.ambient_clock.seconds as f32;
         let ordered:Vec<_>=self.view_order.iter().filter_map(|i|cams.get(*i).copied()).collect();
         let shown_views=self.shown_views();
         let (render_w,render_h)=self.quality.as_ref().map_or((size.width,size.height),|q|q.render_size(size.width,size.height));
@@ -1467,6 +1471,7 @@ impl App {
         }
         g.renderer.set_wind(&g.gpu,&self.ambient_clock.wind(self.args.nature))?;
         g.renderer.set_animation_time(self.ambient_clock.seconds)?;
+        self.built.audience.animate(&g.gpu, &g.renderer, render_light.time, poses.iter().map(|p| p.pos))?;
         let headlight_indices:Vec<_>=if self.view_order.is_empty(){(0..views.len()).collect()}else{self.view_order.iter().copied().take(views.len()).collect()};
         let headlights=if self.debug.options.headlights_enabled {crate::car_headlights::from_poses(&poses,&headlight_indices,&render_light)}else{vec![]};
         g.renderer.set_headlights(&headlights)?;
@@ -1824,7 +1829,7 @@ impl ApplicationHandler for App {
                 usage:wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::COPY_DST,view_formats:&[]});
             gpu.queue.write_texture(background.as_image_copy(),&[8,12,18,255],wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(4),rows_per_image:Some(1)},background.size());
             self.startup_timing.mark("loading_presenter_hud_setup");
-            let build=stage_loading::Startup::new(std::mem::take(&mut self.built.scene),self.light.clone(),self.args.upscale);
+            let build=stage_loading::Startup::new(std::mem::take(&mut self.built.scene),self.light.clone(),self.args.upscale,self.built.audience.clone());
             println!("play GPU: {}, {}x{}, {} views, hidden={}, 120 Hz / {} substeps",gpu.info.name,size.width,size.height,self.args.views,self.args.smoke_frames>0,sideways::car::SUBSTEPS);
             self.startup=Some(StartupGpu {instance,surface,config,gpu,presenter,hud,hud_profile,background,build});
             self.window=Some(window.clone()); self.last_frame=Instant::now(); self.started=Instant::now();

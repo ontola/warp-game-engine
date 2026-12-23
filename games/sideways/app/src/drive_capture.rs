@@ -194,7 +194,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     } else {
         None
     };
-    let light = play::lighting(race.weather);
+    let mut light = play::lighting(race.weather);
     let mut renderer = None;
     let mut samples = Vec::new();
     let mut frames = Vec::new();
@@ -241,8 +241,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 let positions = cams.iter().take(views).map(|c| c.pos).collect::<Vec<_>>();
                 built.update_cars(&poses);
                 let dirty = built.update_ground_cover(&positions);
+                light.time = race.frame as f32 / 120.;
+                let upload = renderer.is_none();
                 let renderer = renderer
                     .get_or_insert_with(|| render::Renderer::new(gpu, &built.scene, &light));
+                if upload {
+                    built.audience.prepare(&built.scene, gpu, renderer)?;
+                }
+                built.audience.animate(gpu, renderer, light.time, poses.iter().map(|p| p.pos))?;
                 if let Some(range) = dirty {
                     renderer.update_instances(gpu, range.start, &built.scene.instances[range])?;
                 }

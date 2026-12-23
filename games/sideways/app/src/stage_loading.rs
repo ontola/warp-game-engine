@@ -1,6 +1,7 @@
 //! Next-stage construction off the window thread. The displayed world and
 //! simulation stay unchanged until a complete replacement is ready.
 use super::{cameras, lighting, poses};
+use crate::roadside_crowds::Audience;
 use crate::{car_look::Looks, splitscreen_club::Seat, procedural_sky::PreparedSky, visuals::{self, Built}};
 use gdcompat::Pcg;
 use kern::Timings;
@@ -51,7 +52,7 @@ pub struct Request {
 /// Heavy first-renderer construction uses the same device as the presenter,
 /// but owns the CPU scene until it returns. The race never advances here.
 pub struct InitialGraphics {pub scene:render::Scene,pub renderer:Renderer}
-struct InitialRequest {scene:render::Scene,light:Lighting,upscale:render::upscale::UpscaleMode}
+struct InitialRequest {scene:render::Scene,light:Lighting,upscale:render::upscale::UpscaleMode,audience:Audience}
 // Keep ownership outside the fallible/panicking graphics closure. The same
 // slot also survives a failure to spawn the worker, without cloning a scene.
 fn prepare_retaining_scene<T>(slot:&Mutex<Option<render::Scene>>,prepare:impl FnOnce(&render::Scene)->Result<T,String>)
@@ -81,8 +82,8 @@ pub struct Startup {
     recovery_scene:Arc<Mutex<Option<render::Scene>>>,
 }
 impl Startup {
-    pub fn new(scene:render::Scene,light:Lighting,upscale:render::upscale::UpscaleMode)->Self {
-        let now=Instant::now();Self {gate:PresentationGate::new(InitialRequest {scene,light,upscale}),
+    pub fn new(scene:render::Scene,light:Lighting,upscale:render::upscale::UpscaleMode,audience:Audience)->Self {
+        let now=Instant::now();Self {gate:PresentationGate::new(InitialRequest {scene,light,upscale,audience}),
             worker:None,cancel:Arc::new(AtomicBool::new(false)),failure:None,started:now,
             recovery_scene:Arc::new(Mutex::new(None)),
             progress:Arc::new(Mutex::new(Progress {phase:Phase::WaitingForDisplay,since:now,
@@ -91,7 +92,7 @@ impl Startup {
     pub fn display_frames(&self)->u64 {self.gate.frames}
     pub fn displayed(&mut self,gpu:&Gpu,displayed:bool) {
         let Some(request)=self.gate.presented(displayed) else{return;};
-        let InitialRequest {scene,light,upscale}=request;
+        let InitialRequest {scene,light,upscale,audience}=request;
         *self.recovery_scene.lock().unwrap_or_else(|e|e.into_inner())=Some(scene);
         let recovery_scene=Arc::clone(&self.recovery_scene);
         let gpu=gpu.clone();
@@ -104,6 +105,7 @@ impl Startup {
                 let mut p=progress.lock().unwrap_or_else(|e|e.into_inner());p.phase=Phase::Graphics;p.since=start;
             }
             let renderer=Renderer::new(&gpu,scene,&light);
+            audience.prepare(scene, &gpu, &renderer)?;
             let renderer_prepare_ms=start.elapsed().as_secs_f64()*1000.0;
             let upscale_started=Instant::now();renderer.set_upscale(&gpu,upscale)?;
             let upscale_prepare_ms=upscale_started.elapsed().as_secs_f64()*1000.0;
@@ -263,6 +265,7 @@ fn build(request:Request,gpu:Gpu,progress:Arc<Mutex<Progress>>,cancel:Arc<Atomic
     let sky=if let Some(sky)=request.sky {sky.apply_scene(&mut built.scene,&mut light);sky.metadata}else{crate::procedural_sky::apply_environment(&mut built.scene,&mut light)?};
     record("sky_ms",(at.elapsed().as_secs_f64()*1000.0).into());
     phase(Phase::Graphics)?;let at=Instant::now();let renderer=Renderer::new(&gpu,&built.scene,&light);
+    built.audience.prepare(&built.scene, &gpu, &renderer)?;
     record("renderer_prepare_ms",(at.elapsed().as_secs_f64()*1000.0).into());let upscale_started=Instant::now();renderer.set_upscale(&gpu,request.upscale)?;
     record("upscale_prepare_ms",(upscale_started.elapsed().as_secs_f64()*1000.0).into());
     record("graphics_prepare_ms",(at.elapsed().as_secs_f64()*1000.0).into());
@@ -307,7 +310,7 @@ mod tests {
     fn initial_graphics_retains_existing_scene_and_light_until_first_presentation() {
         let mut scene=render::Scene::default();scene.aux=vec![71,93];
         let light=Lighting {ev100:7.25,..Default::default()};
-        let mut startup=Startup::new(scene,light,render::upscale::UpscaleMode::Native);
+        let mut startup=Startup::new(scene,light,render::upscale::UpscaleMode::Native,Audience::default());
         assert!(startup.poll().is_none());assert_eq!(startup.display_frames(),0);
         let request=startup.gate.request.as_ref().unwrap();
         assert_eq!(request.scene.aux,[71,93]);assert_eq!(request.light.ev100,7.25);
@@ -334,7 +337,7 @@ mod tests {
     #[test]
     fn startup_recovery_survives_an_unstarted_worker_and_is_taken_once() {
         let mut scene=render::Scene::default();scene.aux=vec![83,91];let allocation=scene.aux.as_ptr();
-        let mut startup=Startup::new(scene,Lighting::default(),render::upscale::UpscaleMode::Native);
+        let mut startup=Startup::new(scene,Lighting::default(),render::upscale::UpscaleMode::Native,Audience::default());
         assert!(startup.take_failed_scene().is_none());
         let request=startup.gate.presented(true).unwrap();
         *startup.recovery_scene.lock().unwrap()=Some(request.scene);

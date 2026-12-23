@@ -1,12 +1,35 @@
 # Sideways
 
-A gravel rally game for Splitscreen Club, running on [Warp](../../engine/README.md).
+A mixed-surface rally game for Splitscreen Club, running on [Warp](../../engine/README.md).
 Up to four players share a 4K output. The 120 FPS target is not yet reached.
 
 `app/` contains the native application, HUD, visuals and Splitscreen Club adapter.
 `sim/` contains stages, physics, AI and race state. `determinism/` retains
 stable RNG/noise/math behavior without a Godot runtime. Existing Cargo package
 names are retained for script compatibility.
+
+## Reading the stage
+
+The one-kilometre sprint links a fast series of bends and a tighter hillside
+section across a valley. Their order, direction and shape vary by seed.
+Amber chevrons face the approach to sharp turns. The road widens at tight
+apexes and rises just before the chequered finish. Keep the car straight
+over the crest for the landing.
+
+* Launch on rutted gravel. The loose shoulders offer less grip.
+* Look for white edge lines, reflectors and open fields on the wider asphalt lane.
+  The tarmac is smoother and grips best in the dry. Wet weather cuts that
+  advantage. Red barns and hay bales stand on level ground in the clearings.
+* The narrower dirt tracks run through woodland past stacks of cut timber.
+  Rolling resistance is higher here. Steel rails mark bridges. Red and
+  white poles mark fords, where the earth turns to mud before the tyres hit the water.
+
+The tyre model, AI speed plan and road shader read the same two-metre
+surface rows. The simulation also places the farm and forestry obstacles,
+so both versions share their clearings and collision boxes. Groups of
+[Warp Humans](../../engine/docs/roadside-crowds.md) watch from the verges
+and cheer as the cars pass. Their positions and reactions leave the race
+random number stream untouched.
 
 ## Play in a browser
 

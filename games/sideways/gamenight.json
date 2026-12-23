@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
   "id": "sideways",
   "title": "Sideways (Beta)",
-  "tagline": "Gravel rally through Finnish pine forest, everyone on the stage at once, split screen.",
+  "tagline": "Race from gravel to tarmac through Finnish forests and farmland, then fly over the finish crest.",
   "developer": "Joep Meindertsma",
   "players": {
     "min": 1,

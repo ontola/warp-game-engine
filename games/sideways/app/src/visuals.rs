@@ -8,6 +8,12 @@ use render::scene::{ALPHA_TEST, GeometryCategory, Material, ROAD, Scene, TERRAIN
 use sideways::builder::{self, Chunk, N};
 use sideways::stage::{GRID, Stage};
 use std::path::PathBuf;
+#[path = "roadside_model.rs"]
+mod roadside_model;
+#[path = "landmarks.rs"]
+mod landmarks;
+#[path = "rally_furniture.rs"]
+mod rally_furniture;
 #[path = "stage_mesh.rs"]
 mod stage_mesh;
 use stage_mesh::{heightfield, rail_mesh, wall_mesh};
@@ -17,6 +23,7 @@ use stage_mesh::native_terrain_normal;
 
 pub struct Built {
     pub scene: Scene,
+    pub audience: crate::roadside_crowds::Audience,
     /// What each mesh id is, for picking.
     pub mesh_names: Vec<String>,
     pub log: Vec<String>,
@@ -620,6 +627,9 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     let _ = barrier_mat;
     // stage_builder.gd's steel: Color(0.62, 0.64, 0.66) (sRGB), metallic 0.7, roughness 0.42.
     let steel_mat = scene.add_material(Material { tint: [0.342, 0.368, 0.392], layer: -1, roughness: 0.42, flags: 0, scale: 1.0, metal: 0.7 });
+    let ground = crate::roadside_crowds::Ground::new(&chunks, &[], &[]);
+    rally_furniture::append(&mut scene, stage, &ground, &mut mesh_names);
+    landmarks::append(&mut scene, stage, &mut mesh_names);
     for line in builder::barrier_lines(stage) {
         let pts: Vec<Vec3> = line.points.iter().map(|p| Vec3::new(p.x, p.y, p.z)).collect();
         let mesh = if line.rail { rail_mesh(&pts, steel_mat) } else { wall_mesh(&pts, stone_mat) };
@@ -628,9 +638,8 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
         scene.add_classified_instance(id, Affine3A::IDENTITY, if line.rail { GeometryCategory::Other } else { GeometryCategory::Terrain });
     }
     // Animated world actors precede the contiguous CPU-updated car range.
-    if let Some(summary)=crate::roadside_crowds::append(&mut scene,stage,&chunks,&mut mesh_names)? {
-        log.push(summary);
-    }
+    let audience = crate::roadside_crowds::Audience::new(&mut scene, stage, &ground);
+    log.push(format!("roadside spectators: {} Warp Humans", audience.seats().len()));
     let mut car_textures = std::collections::HashMap::new();
     let mut dynamic_cars = Vec::new();
     let mut car_slots = Vec::new();
@@ -658,7 +667,7 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
         scene.set_instance_categories(first..scene.instances.len(), GeometryCategory::Cars);
     }
     log.push(scene.stats());
-    Ok(Built { scene, mesh_names, log, cars: dynamic_cars, car_slots, live_ground_cover, procedural_grass, tree_source, tree_pool })
+    Ok(Built { scene, audience, mesh_names, log, cars: dynamic_cars, car_slots, live_ground_cover, procedural_grass, tree_source, tree_pool })
 }
 
 #[cfg(test)]
@@ -802,7 +811,7 @@ mod geometry_tests {
     fn reported_road_shoulder_is_source_exact_in_camera_and_shadow_lod_cuts() {
         use std::collections::HashSet;
         let mut rng=gdcompat::Pcg::new(1);rng.next_u32();
-        let stage=Stage::generate(&mut rng,3000.0+sideways::stage::RUNOUT);
+        let stage=Stage::generate_recorded(&mut rng,3000.0+sideways::stage::RUNOUT);
         assert_eq!((stage.noise_seed,stage.detail_seed),(683407368,2033395789));
         let road=builder::road(&stage);let mesh=road_mesh(&stage,0);
         assert_eq!(mesh.vertices.len(),road.verts.len());
@@ -960,9 +969,9 @@ mod geometry_tests {
         // Exact stage of F12 sideways-1792850230938-134304-2: seed1,
         // round2, unchanged3km, one human/no rivals in both rounds.
         let mut rng=gdcompat::Pcg::new(1);rng.next_u32();
-        let _=Stage::generate(&mut rng,3000.0+sideways::stage::RUNOUT);
+        let _=Stage::generate_recorded(&mut rng,3000.0+sideways::stage::RUNOUT);
         rng.skip(sideways::race::WHEEL_FX_PARTICLES);rng.randf_global();rng.next_u32();
-        let stage=Stage::generate(&mut rng,3000.0+sideways::stage::RUNOUT);
+        let stage=Stage::generate_recorded(&mut rng,3000.0+sideways::stage::RUNOUT);
         assert_eq!((stage.noise_seed,stage.detail_seed),(370671355,-305494282));
         let mut old_count=0;let mut new_count=0;let mut old_faces=Vec::new();let mut new_faces=Vec::new();
         let mut geometry=Vec::new();
@@ -1012,9 +1021,9 @@ mod geometry_tests {
     #[test]
     fn captured_adaptive_cliff_visible_cut_keeps_surface_orientation() {
         let mut rng=gdcompat::Pcg::new(1);rng.next_u32();
-        let _=Stage::generate(&mut rng,3000.0+sideways::stage::RUNOUT);
+        let _=Stage::generate_recorded(&mut rng,3000.0+sideways::stage::RUNOUT);
         rng.skip(sideways::race::WHEEL_FX_PARTICLES);rng.randf_global();rng.next_u32();
-        let stage=Stage::generate(&mut rng,3000.0+sideways::stage::RUNOUT);
+        let stage=Stage::generate_recorded(&mut rng,3000.0+sideways::stage::RUNOUT);
         assert_eq!((stage.noise_seed,stage.detail_seed),(370671355,-305494282));
         let cam=Vec3::new(-24.095289,1.317953,-452.8251);
         let target=Vec3::new(-28.131865,0.167953,-451.87842);
@@ -1072,7 +1081,7 @@ mod geometry_tests {
     #[test]
     fn captured_cliff_normals_match_rendered_faces_without_moving_relief_or_road() {
         let mut rng=gdcompat::Pcg::new(1);rng.next_u32();
-        let stage=Stage::generate(&mut rng,3000.0+sideways::stage::RUNOUT);
+        let stage=Stage::generate_recorded(&mut rng,3000.0+sideways::stage::RUNOUT);
         assert_eq!((stage.noise_seed,stage.detail_seed),(683407368,2033395789));
         let mut geometry=Vec::new();
         for z in -7..=-5 {for x in -3..=-1 {let c=builder::terrain_chunk(&stage,(x,z));geometry.push(chunk_geometry(&c,|x,z|stage.height(x,z)as f32));}}
