@@ -652,9 +652,8 @@ impl Character {
             // Hair grown from the seed out of this person's own scalp.
             let eyes_at = eye_midpoint(&body);
             let (mut grown, mut cords) = warp_hair::strands(&body, &indices, eyes_at, skull, cut);
-            let tile = person.face_tile();
             grown.extend(whiskers.strands(&body, &indices, eyes_at, skull, |[u, v]| {
-                warp_skin::lip(warp_skin::bilinear(&shared_tiles()[tile], u, v).map(|c| c as u8), CHEEKS[tile])
+                warp_skin::lip(u, v)
             }));
             // A beard has no cords, also under locs.
             if !cords.is_empty() {
