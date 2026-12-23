@@ -275,6 +275,8 @@ fn hair_reflection(t:vec3f, n:vec3f, eye:vec3f, light_dir:vec3f, pigment:vec3f)-
     let rim=1.-clamp(dot(n,eye),0.,1.);
     let facing=clamp(0.28+0.72*dot(n,light_dir),0.,1.);
     let back=max(0.,-dot(eye,light_dir))*rim*rim;
-    return facing*(vec3f(0.044*lobe.x)+0.13*lobe.y*sqrt(pigment))
+    // The second lobe has been through the hair: next to nothing of it comes
+    // back out of a black one, or black brows turn grey in the sun.
+    return facing*(vec3f(0.044*lobe.x)+0.16*lobe.y*pow(max(pigment,vec3f(1e-4)),vec3f(.85)))
         +back*(0.014+0.16*sqrt(pigment));
 }

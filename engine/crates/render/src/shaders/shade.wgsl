@@ -1029,11 +1029,15 @@ fn env_brdf(f0: vec3<f32>, rough: f32, ndv: f32) -> vec3<f32> {
 
 // Radiance arriving along r: the sky above the horizon (blurred into its
 // irradiance as the surface gets rougher), lit ground below it.
+// How much wider the horizon is in what a surface mirrors: an eye shows
+// people, walls and trees there, which the sky does not hold.
+var<private> horizon_blur: f32;
+
 fn environment(r: vec3<f32>, rough: f32, bounce: vec3<f32>) -> vec3<f32> {
     // The sun is already evaluated by GGX and its shadow map. Match the SH
     // sun exclusion here so the HDRI does not add a second, unshadowed sun.
     let ground = bounce / PI;
-    let sky_weight = smoothstep(-0.08, 0.04, r.y);
+    let sky_weight = smoothstep(-0.08 - horizon_blur, 0.04 + horizon_blur, r.y);
     // Exact smoothstep endpoints: do not sample a contribution weighted zero.
     if sky_weight <= 0.0 { return ground; }
     var sky: vec3<f32>;
@@ -4283,6 +4287,7 @@ fn object_material(g: FullPixel) -> FullSurface {
                 nn = eye.n;
                 orm = vec3<f32>(orm.x * eye.open, eye.rough / max(m.roughness, 1e-3), orm.z);
                 gloss = eye.mirror;
+                horizon_blur = 0.45;
             }
         }
     }

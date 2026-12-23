@@ -165,7 +165,9 @@ impl Instance {
         (palette.groom(), palette.brows(skin))
     }
     pub fn skin_color(&self) -> Vec3 {
-        let cheeks = [Vec3::new(0.855, 0.659, 0.541), Vec3::new(0.894, 0.741, 0.639), Vec3::new(0.353, 0.224, 0.149)];
+        // Albedo, not how skin looks in a photograph: the fairest sends back
+        // about 40% of the light, and more than that turns to chalk in the sun.
+        let cheeks = [Vec3::new(0.855, 0.659, 0.541), Vec3::new(0.835, 0.665, 0.565), Vec3::new(0.353, 0.224, 0.149)];
         let pigment = Vec3::new(0.28, 0.125, 0.076).lerp(Vec3::new(0.85, 0.55, 0.409), self.pigment());
         cheeks[self.face_tile()].lerp(pigment, 0.46)
     }

@@ -341,7 +341,9 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32, 
         let slack = noise(Vec3::new(p.x * 0.6, sagging * 1.4, p.z * 0.6), 0.0022, 97);
         let crepe = (1. - smooth(0., 0.45, slack.abs())) * (cheeks + 0.8 * eye + 0.5 * (1. - front)).min(1.);
         height -= 0.000_13 * lined * (1. + 0.6 * late) * crepe * skin;
-        fold = (fold + 0.4 * crepe * lined).min(1.);
+        // Creases this fine hide little of the sky: shaded like the folds,
+        // they made a cobbled street of an old cheek.
+        fold = (fold + 0.12 * crepe * lined).min(1.);
     }
 
     // Colour. Pores and furrows hold shadow; blood shows unevenly, more on
@@ -407,7 +409,7 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32, 
         height += 0.000_12 * spot * skin;
     }
     // Folds hold shadow.
-    tint *= 1. - 0.10 * deep.min(1.8) * fold;
+    tint *= 1. - 0.06 * deep.min(1.8) * fold;
     if old > 0. {
         // Old lips lose their red.
         tint *= Vec3::ONE.lerp(Vec3::new(0.95, 1.07, 1.07), 0.7 * old * lips);
@@ -428,7 +430,7 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32, 
     // it lies on the ridges and not in the pores.
     let oily = 0.42 + 0.40 * nose.max(0.75 * forehead * smooth(0.055, 0.02, p.x.abs())).max(0.45 * cheeks) + 0.10 * patch;
     let shine = (oily * (1. - 0.75 * pore - 0.35 * furrow)).clamp(0.05, 1.);
-    (height, tint, shine + (1. - shine) * lips, (0.45 * form + 0.35 * deep.min(1.8) * fold).min(0.8))
+    (height, tint, shine + (1. - shine) * lips, (0.45 * form + 0.20 * deep.min(1.8) * fold).min(0.6))
 }
 
 /// Distance from `p` to the segment from `a` to `b`.
@@ -672,13 +674,13 @@ fn iris_color(traits: Traits) -> Vec3 {
     let color = if roll < 1. - 0.6 * light {
         brown.lerp(Vec3::new(0.22, 0.13, 0.08), 1. - light)
     } else if roll < 1. - 0.42 * light {
-        Vec3::new(0.45, 0.36, 0.17) // hazel
+        Vec3::new(0.40, 0.33, 0.20) // hazel
     } else if roll < 1. - 0.30 * light {
-        Vec3::new(0.33, 0.42, 0.26) // green
+        Vec3::new(0.35, 0.37, 0.27) // green
     } else if roll < 1. - 0.10 * light {
-        Vec3::new(0.34, 0.45, 0.56) // blue
+        Vec3::new(0.36, 0.43, 0.49) // blue
     } else {
-        Vec3::new(0.46, 0.52, 0.56) // grey
+        Vec3::new(0.44, 0.47, 0.49) // grey
     };
     color * shade
 }
@@ -705,7 +707,7 @@ fn eye(x: f32, y: f32, traits: Traits) -> Vec3 {
     let pupil = 0.30;
     let t = smooth(pupil, 1., r);
     // Lighter round the pupil (the collarette), darker towards the rim.
-    let mut iris = color * (1.25 - 0.55 * t) * (1. + 0.38 * fibre);
+    let mut iris = color * (1.10 - 0.45 * t) * (1. + 0.38 * fibre);
     let collarette = (1. - ((r - 0.48 - 0.04 * fibre) / 0.10).abs()).clamp(0., 1.);
     iris = iris.lerp(color.lerp(Vec3::new(0.62, 0.50, 0.30), 0.5) * 1.3, 0.35 * collarette);
     iris = iris.lerp(Vec3::splat(0.02), smooth(pupil + 0.03, pupil - 0.03, r));
@@ -715,7 +717,7 @@ fn eye(x: f32, y: f32, traits: Traits) -> Vec3 {
     let p = Vec3::new(x, y, 0.);
     let vessel = 1. - smooth(0.0, 0.10, noise(p * 1.9, 1., seed ^ 9).abs());
     let edge = smooth(1.05, 2.2, r);
-    let mut white = Vec3::new(0.70, 0.665, 0.635).lerp(Vec3::new(0.68, 0.47, 0.42), 0.6 * edge);
+    let mut white = Vec3::new(0.65, 0.615, 0.585).lerp(Vec3::new(0.64, 0.44, 0.39), 0.6 * edge);
     white = white.lerp(Vec3::new(0.72, 0.36, 0.32), 0.22 * vessel * smooth(1.05, 2.0, r));
     // The rim of the iris is soft: the cornea's edge overlaps the white.
     // The upper lid and its lashes shade the top of the eye.
