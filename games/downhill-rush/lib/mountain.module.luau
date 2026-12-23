@@ -21,6 +21,20 @@ local TAU = pi * 2
 local UP = vec(0, 1, 0)
 local hex, lightened, darkened, mix, pack = LowPoly.hex, LowPoly.lightened, LowPoly.darkened, LowPoly.mix, LowPoly.pack
 
+-- Trees are Warp Vegetation: grown trees baked to meshes (assets/trees, see
+-- tools/tree_forms.py), six forms per species, placed as entities. Each look
+-- names its species and the height it grows to here (metres, before the
+-- per-tree spread).
+local REAL_TREES: { [string]: { string | number } } = {
+	pine = { "pine-a", 10.95, 9.5 }, fir = { "spruce-a", 12.2, 9.0 }, birch = { "birch-a", 9.77, 8.5 },
+	oak = { "broadleaf-a", 6.2, 7.0 }, autumn = { "broadleaf-a", 6.2, 7.0 },
+	snowfir = { "spruce-a", 12.2, 8.5 }, snowpine = { "pine-a", 10.95, 9.0 },
+}
+local TREE_FORMS = 6
+local function tree_model(species: string, form: number): string
+	return `assets/trees/{species}-{form}.gltf`
+end
+
 local CHUNK = 30.0
 local ROW = 0.5 -- Fine rows so ledges are as sharp on screen as under the wheels.
 local NROWS = floor(CHUNK / ROW) + 1
@@ -36,7 +50,7 @@ local WOOD_S, ROOF_S = Course.WOOD, Course.ROOF
 -- Surface kinds in surface.wgsl.
 local SURFACE_TERRAIN, SURFACE_WATER, SURFACE_PROPS = 1, 2, 3
 
-local PACKED = vec(0.85, 0.63, 0.4)
+local PACKED = vec(0.4, 0.32, 0.25)
 local TRUNK = vec(0.42, 0.3, 0.22)
 local PINES = { vec(0.16, 0.36, 0.25), vec(0.2, 0.42, 0.27), vec(0.13, 0.3, 0.24), vec(0.26, 0.47, 0.27) }
 local AUTUMN = { vec(0.88, 0.56, 0.24), vec(0.93, 0.74, 0.3), vec(0.78, 0.36, 0.22) }
@@ -51,16 +65,16 @@ local WALLS = { hex("efe4cf"), hex("e2d3b8"), hex("d9c7a6") }
 -- Ground colours per biome: grass, grass_dark, meadow, dirt, dirt_dark, stone,
 -- cliff, scree, sand, forest_floor, fern.
 local PALETTES: { [string]: { vector } } = {
-	alpine = { vec(0.47, 0.63, 0.28), vec(0.28, 0.46, 0.25), vec(0.74, 0.7, 0.34), vec(0.74, 0.5, 0.31), vec(0.5, 0.33, 0.22),
-		vec(0.6, 0.6, 0.62), vec(0.42, 0.4, 0.4), vec(0.68, 0.64, 0.58), vec(0.7, 0.66, 0.52), vec(0.3, 0.36, 0.2), vec(0.3, 0.55, 0.22) },
-	forest = { vec(0.36, 0.6, 0.26), vec(0.2, 0.42, 0.2), vec(0.55, 0.68, 0.3), vec(0.5, 0.35, 0.24), vec(0.33, 0.23, 0.17),
-		vec(0.58, 0.6, 0.58), vec(0.4, 0.42, 0.4), vec(0.6, 0.6, 0.55), vec(0.65, 0.62, 0.5), vec(0.24, 0.3, 0.16), vec(0.26, 0.52, 0.2) },
-	autumn = { vec(0.6, 0.62, 0.3), vec(0.45, 0.45, 0.22), vec(0.86, 0.6, 0.26), vec(0.62, 0.4, 0.25), vec(0.42, 0.27, 0.18),
-		vec(0.62, 0.6, 0.58), vec(0.44, 0.4, 0.38), vec(0.66, 0.62, 0.55), vec(0.7, 0.64, 0.5), vec(0.5, 0.32, 0.17), vec(0.7, 0.5, 0.2) },
-	desert = { vec(0.88, 0.74, 0.52), vec(0.8, 0.62, 0.42), vec(0.93, 0.82, 0.6), vec(0.78, 0.45, 0.28), vec(0.6, 0.32, 0.2),
-		vec(0.8, 0.58, 0.44), vec(0.62, 0.34, 0.24), vec(0.82, 0.64, 0.48), vec(0.9, 0.8, 0.6), vec(0.72, 0.5, 0.34), vec(0.6, 0.62, 0.3) },
-	snow = { vec(0.93, 0.95, 0.98), vec(0.8, 0.85, 0.93), vec(0.98, 0.98, 1.0), vec(0.76, 0.76, 0.8), vec(0.58, 0.56, 0.6),
-		vec(0.56, 0.58, 0.64), vec(0.36, 0.37, 0.43), vec(0.68, 0.7, 0.76), vec(0.8, 0.86, 0.93), vec(0.86, 0.9, 0.96), vec(0.4, 0.5, 0.42) },
+	alpine = { vec(0.3, 0.38, 0.2), vec(0.24, 0.32, 0.17), vec(0.37, 0.4, 0.21), vec(0.44, 0.37, 0.3), vec(0.36, 0.29, 0.23),
+		vec(0.5, 0.49, 0.47), vec(0.42, 0.41, 0.4), vec(0.52, 0.5, 0.47), vec(0.55, 0.5, 0.42), vec(0.3, 0.26, 0.2), vec(0.27, 0.38, 0.18) },
+	forest = { vec(0.27, 0.37, 0.18), vec(0.2, 0.29, 0.14), vec(0.33, 0.4, 0.2), vec(0.38, 0.3, 0.23), vec(0.3, 0.23, 0.17),
+		vec(0.47, 0.47, 0.45), vec(0.4, 0.4, 0.38), vec(0.5, 0.49, 0.46), vec(0.53, 0.48, 0.4), vec(0.27, 0.22, 0.16), vec(0.24, 0.36, 0.16) },
+	autumn = { vec(0.4, 0.4, 0.22), vec(0.33, 0.32, 0.18), vec(0.5, 0.42, 0.22), vec(0.42, 0.32, 0.22), vec(0.33, 0.24, 0.16),
+		vec(0.5, 0.48, 0.46), vec(0.42, 0.4, 0.38), vec(0.52, 0.5, 0.46), vec(0.55, 0.5, 0.42), vec(0.44, 0.28, 0.14), vec(0.5, 0.38, 0.16) },
+	desert = { vec(0.62, 0.52, 0.38), vec(0.55, 0.44, 0.32), vec(0.68, 0.58, 0.42), vec(0.62, 0.42, 0.28), vec(0.5, 0.32, 0.22),
+		vec(0.62, 0.46, 0.36), vec(0.52, 0.32, 0.24), vec(0.64, 0.5, 0.4), vec(0.72, 0.62, 0.46), vec(0.55, 0.4, 0.28), vec(0.45, 0.46, 0.28) },
+	snow = { vec(0.9, 0.92, 0.95), vec(0.84, 0.87, 0.92), vec(0.93, 0.94, 0.97), vec(0.62, 0.6, 0.6), vec(0.5, 0.47, 0.46),
+		vec(0.52, 0.52, 0.54), vec(0.36, 0.36, 0.38), vec(0.6, 0.6, 0.62), vec(0.8, 0.84, 0.9), vec(0.82, 0.86, 0.92), vec(0.3, 0.38, 0.3) },
 }
 
 local function clamp(x: number, lo: number, hi: number): number
@@ -117,7 +131,25 @@ local function new()
 			{ data = empty_props, surface = SURFACE_PROPS, roughness = 0.9 },
 		}, { reshape = RADIUS, solid = false, visible = false, pos = vec(0, -2000 - i * 10, 0) })
 		if not id then error(`mountain: {err}`) end
-		slots[i] = { id = id, k = -1, shown = false }
+		slots[i] = { id = id, k = -1, shown = false, trees = {} }
+	end
+	-- Tree entities not in use, per model, hidden.
+	local tree_free: { [string]: { number } } = {}
+	for _, real in REAL_TREES do
+		for form = 0, TREE_FORMS - 1 do
+			local model = tree_model(real[1] :: string, form)
+			if not tree_free[model] then
+				world.warm(model)
+				tree_free[model] = {}
+			end
+		end
+	end
+	local function release_trees(slot: any)
+		for _, t in slot.trees do
+			world.set(t[2], { visible = false })
+			table.insert(tree_free[t[1]], t[2])
+		end
+		table.clear(slot.trees)
 	end
 
 	local terrain = buffer.create(terrain_bytes)
@@ -137,6 +169,17 @@ local function new()
 
 	local SHADOW = vec(0.1, 0.09, 0.1)
 	local ICE = vec(0.7, 0.82, 0.92)
+	-- What the ground is made of, beside its colour: weights of rock, soil,
+	-- snow and forest litter (grass is the rest) and how worn it is, packed
+	-- for surface.wgsl by `pack_ground`. Set by every vertex_color call.
+	local mat_rock, mat_soil, mat_snow, mat_litter, mat_wear, mat_crisp = 0.0, 0.0, 0.0, 0.0, 0.0, 0
+	local function pack_ground(): number
+		if mat_crisp > 0 then return -mat_crisp end
+		local function q(x: number): number
+			return floor(clamp(x, 0.0, 1.0) * 31.0 + 0.5)
+		end
+		return q(mat_rock) + q(mat_soil) * 32 + q(mat_snow) * 1024 + q(mat_litter) * 32768 + floor(clamp(mat_wear, 0.0, 1.0) * 15.0 + 0.5) * 1048576
+	end
 	local function vertex_color(nr: vector, y: number, s: number, d: number): vector
 		local c = course
 		local n2 = c.noise
@@ -145,28 +188,40 @@ local function new()
 		local slope = sqrt(max(0.0, 1.0 - ny * ny)) / max(ny, 0.05)
 		local kind = c.surface(s, d, slope)
 		local col: vector
+		mat_rock, mat_soil, mat_snow, mat_litter, mat_wear, mat_crisp = 0.0, 0.0, if snow then 1.0 else 0.0, 0.0, 0.0, 0
 		if kind == ASPHALT_S then
+			mat_crisp = 1
 			return ASPHALT
 		elseif kind == WOOD_S then
+			mat_crisp = 2
 			-- Planks across the way: every other row a shade apart.
 			local plank = floor(s / ROW + 0.5) % 2
 			return darkened(lightened(PLANK, plank * 0.1 + hash(floor(s / ROW + 0.5), 3.0) * 0.06), clamp(steep * 0.5, 0.0, 0.3))
 		elseif kind == ROOF_S then
+			mat_crisp = 3
 			-- Tiles on top, the barn's wall down the sides.
 			if steep > 0.45 then return WALLS[c.seed % #WALLS + 1] end
 			return darkened(if snow then mix(ROOFS[c.seed % #ROOFS + 1], SNOW, 0.75) else ROOFS[c.seed % #ROOFS + 1], (floor(s / ROW + 0.5) % 2) * 0.08)
 		elseif kind == WATER_S then
 			col = SAND
+			mat_soil, mat_snow = 1.0, 0.0
 		elseif kind == ICE_S then
 			col = ICE
+			mat_crisp = 4
 		elseif kind == SCREE_S then
 			col = mix(SCREE, STONE, c.detail(s * 2.0, d * 2.0) * 0.5 + 0.5)
+			mat_rock, mat_soil = 0.55, 0.45
+			if snow then mat_snow = 0.4 end
 		elseif kind == DIRT_S then
 			col = mix(DIRT, DIRT_DARK, clamp(n2(s * 6.0, d * 6.0) + 0.3, 0.0, 0.6))
+			mat_soil = 1.0
+			if snow then mat_snow = 0.55 end
 		elseif kind == TRAIL_S then
 			-- Packed dirt, or trodden snow, a shade apart from loose dirt.
 			local worn = clamp(n2(s * 5.0 + 90.0, d * 5.0) + 0.5, 0.0, 1.0)
 			col = mix(if snow then mix(GRASS_DARK, STONE, 0.35) else mix(PACKED, DIRT, 0.35), DIRT_DARK, worn * 0.25)
+			mat_soil, mat_wear = 1.0, 0.6 + worn * 0.4
+			if snow then mat_soil, mat_snow = 0.25, 0.75 end
 		else
 			local patch = n2(s * 0.9 + 400.0, d * 0.9)
 			col = mix(GRASS, GRASS_DARK, clamp(patch * 1.6 + 0.4, 0.0, 1.0))
@@ -184,12 +239,21 @@ local function new()
 			local crag = n2(s * 2.5 + 1200.0, d * 2.5)
 			local floor_col = mix(GRASS_DARK, FOREST_FLOOR, clamp(n2(s * 1.5, d * 1.5) + 0.5, 0.0, 1.0))
 			col = mix(col, darkened(floor_col, clamp(steep * 0.4, 0.0, 0.25)), woods)
-			if crag > 0.15 and wall > 2.0 then col = mix(col, lightened(CLIFF, crag * 0.4), clamp((crag - 0.15) * 5.0, 0.0, 1.0)) end
+			if not snow then mat_litter = max(mat_litter, woods * (1.0 - mat_soil) * 0.85) end
+			if crag > 0.15 and wall > 2.0 then
+				local k = clamp((crag - 0.15) * 5.0, 0.0, 1.0)
+				col = mix(col, lightened(CLIFF, crag * 0.4), k)
+				mat_rock = max(mat_rock, k)
+			end
 		end
 		if steep > 0.35 and wall < 2.0 then
 			-- Ledges and cliff faces are bare rock, so they read from far above.
-			col = mix(col, CLIFF, clamp((steep - 0.35) * 3.0, 0.0, 1.0))
+			local k = clamp((steep - 0.35) * 3.0, 0.0, 1.0)
+			col = mix(col, CLIFF, k)
+			mat_rock = max(mat_rock, k)
 		end
+		-- Snow slides off steep rock.
+		if snow then mat_snow = min(mat_snow, 1.0 - clamp((steep - 0.45) * 2.5, 0.0, 0.8)) end
 		-- Gorges fall away into shadow.
 		local below = c.base_height(s) - y
 		if below > 3.0 then col = mix(col, SHADOW, clamp((below - 3.0) / 7.0, 0.0, 0.85)) end
@@ -201,6 +265,12 @@ local function new()
 	local rng: any = Rng.new(1)
 
 	local function tree(lp: any, p: vector, look: string)
+		local real = REAL_TREES[look]
+		if real then
+			local grown = (real[3] :: number) / (real[2] :: number) * rng.range(0.8, 1.25)
+			table.insert(job.trees, { tree_model(real[1] :: string, rng.int(0, TREE_FORMS - 1)), p, rng.float() * TAU, grown })
+			return
+		end
 		local scale = rng.range(0.8, 1.35)
 		local axis = normalize(vec(rng.range(-1, 1), 0, rng.range(-1, 1) + 0.001))
 		local by = normalize(UP + cross(axis, UP) * rng.range(0.0, 0.06))
@@ -285,7 +355,9 @@ local function new()
 
 	local function rock(lp: any, p: vector, r: number)
 		local col = lightened(STONE, rng.range(-0.12, 0.08))
+		lp.finish(3)
 		lp.blob(p + vec(0, r * 0.25, 0), vec(r, r * 0.8, r * rng.range(0.8, 1.2)), col, rng, 3, 6, 0.22)
+		lp.finish(0)
 		if snow then lp.blob(p + vec(r * 0.1, r * 0.8, 0), vec(r * 0.6, r * 0.22, r * 0.55), SNOW, rng, 2, 7, 0.3) end
 	end
 
@@ -546,7 +618,7 @@ local function new()
 		slot.k = -1
 		job = {
 			k = k, slot = slot, s0 = s0, s1 = s1, ox = ox, oy = oy, oz = oz,
-			stage = "rows", r = 0, i = 1, s = s0,
+			stage = "rows", r = 0, i = 1, s = s0, trees = {},
 			row = nil, row_y = nil, next_row = nil, next_y = nil,
 		}
 	end
@@ -586,6 +658,7 @@ local function new()
 	local SOFTEN = 1 -- 0 off, 1 a little, 2 wide
 	local raw: { vector }, crisp: { boolean } = table.create(ncols), table.create(ncols)
 	local above: { vector } = table.create(ncols)
+	local ground: { number } = table.create(ncols)
 	local have_above = false
 
 	local function facet_normal(row: { vector }, nxt: { vector }, i: number): vector
@@ -607,6 +680,7 @@ local function new()
 			local kind = c.surface(s, d, sqrt(max(0.0, 1.0 - ny * ny)) / max(ny, 0.05))
 			crisp[i] = kind == ASPHALT_S or kind == WOOD_S or kind == ROOF_S
 			raw[i] = vertex_color(nr, ys[i], s, d)
+			ground[i] = pack_ground()
 			-- The first row of a chunk has no row above it in memory: colour
 			-- that one from the mountain too, so chunks meet without a seam.
 			if SOFTEN > 0 and not have_above then above[i] = vertex_color(nr, ys[i], s - ROW, d) end
@@ -638,7 +712,7 @@ local function new()
 			writef32(terrain, o + 16, nr.y)
 			writef32(terrain, o + 20, nr.z)
 			writef32(terrain, o + 24, pack(col))
-			writef32(terrain, o + 28, 0)
+			writef32(terrain, o + 28, ground[i])
 			o += 32
 		end
 		for i = 1, ncols do above[i] = raw[i] end
@@ -1043,6 +1117,19 @@ local function new()
 				world.reshape(slot.id, 2, water.buf)
 				world.reshape(slot.id, 3, props.buf)
 				world.set(slot.id, { pos = vec(j.ox, j.oy, j.oz), visible = true })
+				release_trees(slot)
+				local origin = vec(j.ox, j.oy, j.oz)
+				for _, t in j.trees do
+					local free = tree_free[t[1]]
+					local id = if free and #free > 0 then table.remove(free) else nil
+					local at = { pos = origin + t[2], rot = vec(0, t[3], 0), size = t[4], visible = true }
+					if id then
+						world.set(id, at)
+					else
+						id = world.spawn(t[1], { pos = at.pos, rot = at.rot, size = at.size, solid = false, tag = "tree" })
+					end
+					table.insert(slot.trees, { t[1], id })
+				end
 				slot.k = j.k
 				slot.shown = true
 				self.built += 1
@@ -1089,6 +1176,7 @@ local function new()
 				world.set(slot.id, { visible = false })
 				slot.shown = false
 			end
+			release_trees(slot)
 		end
 	end
 
@@ -1123,6 +1211,7 @@ local function new()
 					world.set(best.id, { visible = false })
 					best.shown = false
 				end
+				release_trees(best)
 				start(want, best)
 			end
 			budget = work(budget)

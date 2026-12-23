@@ -177,9 +177,9 @@ local function set_weather(c: any)
 	elseif w == "fog" then
 		post.set({ saturation = 1.05, contrast = 1.0, bloom = 0.2 })
 	elseif w == "dusk" then
-		post.set({ saturation = 1.25, contrast = 1.08, bloom = 0.35 })
+		post.set({ saturation = 1.08, contrast = 1.04, bloom = 0.3 })
 	else
-		post.set({ saturation = 1.2, contrast = 1.08, bloom = 0.15 })
+		post.set({ saturation = 1.0, contrast = 1.03, bloom = 0.12 })
 	end
 	hud_.rain = w == "rain"
 	dust_look = { color = if snow then "#e8eef2" elseif c.biome == "desert" then "#c9a36e" else "#a58a66", roughness = 1.0 }
