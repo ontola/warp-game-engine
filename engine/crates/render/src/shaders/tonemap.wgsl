@@ -218,22 +218,27 @@ fn forest_at(p: vec2<i32>) -> bool {
 // Stochastic crown coverage leaves alternating sky and leaf pixels.
 // Exchange equal amounts of perceptual colour across each pair touching
 // a tree. Filtering just the hits would bias crowns towards the sky.
-// The four weights sum to at most half. No history or extra render pass.
+// In a crown this gives the separable [1 2 1] kernel on both axes.
+// The diagonals already sit in the tile. The same symmetric weights
+// apply in the untiled path and at the edge of a crown.
 fn resolve_forest(p: vec2<i32>, l: vec2<i32>, c: vec3<f32>, tiled: bool) -> vec3<f32> {
-    let offsets = array<vec2<i32>, 4>(vec2<i32>(-1,0), vec2<i32>(1,0), vec2<i32>(0,-1), vec2<i32>(0,1));
+    let offsets = array<vec2<i32>, 8>(
+        vec2<i32>(-1,0), vec2<i32>(1,0), vec2<i32>(0,-1), vec2<i32>(0,1),
+        vec2<i32>(-1,-1), vec2<i32>(1,-1), vec2<i32>(-1,1), vec2<i32>(1,1));
     var hit: bool;
     if tiled { hit = tile_pixel(l).w > 0.0; } else { hit = forest_at(p); }
     let center = sqrt(c);
     var filtered = center;
     var active_pair = false;
-    for (var i = 0u; i < 4u; i++) {
+    for (var i = 0u; i < 8u; i++) {
         let d = offsets[i];
         var neighbour: bool;
         if tiled { neighbour = tile_pixel(l + d).w > 0.0; } else { neighbour = forest_at(p + d); }
         if hit || neighbour {
             var other: vec3<f32>;
             if tiled { other = tile_at(l + d); } else { other = display(p + d); }
-            filtered += tone.hdr.z * (sqrt(other) - center);
+            let weight = tone.hdr.z * select(1.0, 0.5, i >= 4u);
+            filtered += weight * (sqrt(other) - center);
             active_pair = true;
         }
     }

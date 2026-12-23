@@ -874,6 +874,7 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     scene.add_texture(&root.join("mossy_rock_albedo.jpg"))?;
     let material = scene.add_material(Material { tint: [1.0; 3], layer: t0, roughness: 0.9, flags: TERRAIN | SURFACE, scale: 4.0, metal: 0.0 });
     if world.trees || world.grass {
+        scene.spatial_vegetation_aa = true;
         let roots = forest(seed, &style, lands, centre, world, track.as_ref(), &mut grass);
         recipe_spruces(&mut scene, lands, palette.meadow_dry_season, world, &roots, world.branch_slots)?;
     }
@@ -912,7 +913,6 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     }
     let mut pool = layers.build(&mut scene, POOL, material, seed, style);
     if world.grass {
-        scene.spatial_vegetation_aa = true;
         let tint = std::env::var("KERN_GRASS_PROXY").ok().and_then(|v| {
             v.split(',').map(|x| x.trim().parse::<f32>()).collect::<Result<Vec<_>, _>>().ok()?.try_into().ok()
         }).unwrap_or([1.; 3]);
@@ -978,7 +978,6 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     // the open-sky exposure the understory was near black, and followed in
     // full its deep shade looked like an overcast field.
     if world.trees && style.forest_cover > 0.5 {
-        scene.spatial_vegetation_aa = true;
         light.auto_exposure = Some(render::auto_exposure::AutoExposure { adaptation: 0.85, ..Default::default() });
         // Warm shafts at low sun, cooler scattered light in the understory.
         let low_sun = (1.0 - light.sun_dir.y).clamp(0.0, 1.0);

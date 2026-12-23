@@ -229,8 +229,9 @@ Fly surface texture families in its `textures/` folder.
   control and leaves sky light intact. Each scale fades with the pixel
   footprint. Paths, rock, snow, water and projected tree crowns mask
   the grass response.
-- The arboretum sets `Scene::spatial_vegetation_aa`. With temporal
-  reconstruction off, the camera samples foliage cutouts using the full
+- The arboretum and `terrain_fly` scenes with trees or grass set
+  `Scene::spatial_vegetation_aa`. With temporal reconstruction off,
+  the camera samples foliage cutouts using the full
   pixel footprint. Pixel art and shadow passes keep their own mask filters.
   On the direct windswept meadow path, four coverage samples per pixel
   share a depth test against the opaque scene. The hardware resolve
@@ -244,13 +245,16 @@ Fly surface texture families in its `textures/` folder.
   colour and depth targets are allocated only for active multisampled
   views and released on the next single-sample draw.
 - In the automatic forest with voxel surfaces, the native path also
-  checks the main visibility buffer during tone mapping. A pixel with a
-  voxel splat or a live plant's virtual mesh exchanges one eighth of its
-  display colour with each of its four direct neighbours in square-root
-  space. The weight applies in both directions so sky gaps cannot brighten
-  the crowns. The stencil stops at the view boundary. Pixels with no
-  forest hit in the cross keep their own colour. This uses the current
-  frame only and turns off with TAA or upscaling.
+  checks the main visibility buffer during tone mapping. Each pair of
+  neighbouring pixels exchanges display colour in square-root space if
+  either pixel belongs to a voxel splat or a live plant's virtual mesh.
+  Direct neighbours exchange one eighth and diagonals one sixteenth.
+  This leaves a quarter of the centre pixel inside a crown and smooths
+  one-pixel changes as leaves move across the pixel grid. The weights
+  are symmetric so gaps between leaves do not bias the crown towards
+  the sky. The filter stays within the view and leaves pixels with no
+  forest hit in their 3×3 neighbourhood unchanged. It uses only the
+  current frame and turns off with TAA or upscaling.
 - In the arboretum, shrubs and flower patches stay at full size
   through the entire live grass range. Each planting site has a
   stable taper based on horizontal distance. Shrubs start tapering
