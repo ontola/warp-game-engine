@@ -28,6 +28,9 @@ pub struct Props {
     kit: Kit,
     items: Slots,
     fx: Slots,
+    /// The disco ball's spots of light, and how bright they are now.
+    spots: Slots,
+    spot_light: f32,
     sparks: Vec<Spark>,
     flashes: Vec<Flash>,
     /// Per fireball kind, per pool member.
@@ -85,6 +88,11 @@ impl Props {
         let items = Slots::reserve(scene, ITEM_SLOTS);
         let fx = Slots::reserve(scene, FX_SLOTS);
         for i in &mut scene.instances[fx.first..fx.first + FX_SLOTS] { i.flags |= NO_SHADOW; }
+        let mut spots = Slots::reserve(scene, crate::beat::SPOTS);
+        spots.mark_no_shadow(scene);
+        for (_, material) in &kit.spots {
+            if let Some(&id) = room.material_ids.get(material) { scene.set_material_additive(id, 1.0, false); }
+        }
         for pool in &kit.fireballs {
             for &(instance, material) in pool {
                 if let Some(&id) = room.material_ids.get(&material) { scene.set_material_additive(id, 1.0, false); }
@@ -93,7 +101,7 @@ impl Props {
         }
         if let Some(i) = room.scene_index[kit.beam] { scene.instances[i].flags |= NO_SHADOW; }
         let fireballs = kit.fireballs.iter().map(|p| p.iter().map(|_| None).collect()).collect();
-        Self { kit, items, fx, sparks: vec![], flashes: vec![], fireballs, beam: None, prev: HashMap::new(), blades: HashMap::new(), depths: HashMap::new(),
+        Self { kit, items, fx, spots, spot_light: 0.0, sparks: vec![], flashes: vec![], fireballs, beam: None, prev: HashMap::new(), blades: HashMap::new(), depths: HashMap::new(),
             shake: 0.0, rng: Pcg::new(9), moved: vec![], faded: vec![], blasts: render::fx::Effects::default(), pending_blasts: vec![], now: 0.0 }
     }
 
@@ -359,6 +367,19 @@ impl Props {
         (lights, shot_lights)
     }
 
+    /// The mirror ball, turned by `yaw`, throws its spots while there is a
+    /// beat; without one there are none.
+    pub fn disco(&mut self, room: &Room, scene: &mut Scene, groove: &crate::beat::Groove, yaw: f32) {
+        self.spots.clear(scene);
+        self.spot_light = groove.amount * 0.45 + groove.pulse() * 0.55;
+        if self.spot_light <= 0.01 { return; }
+        for s in crate::beat::spots(crate::room::DISCO_ORIGIN, yaw) {
+            let mesh = room.scene_mesh[self.kit.spots[s.color].0].expect("kit mesh");
+            let turn = Quat::from_mat3(&glam::Mat3::from_cols(s.along, s.normal.cross(s.along), s.normal));
+            self.spots.add(scene, mesh, Affine3A::from_scale_rotation_translation(Vec3::new(s.size * s.stretch, s.size, 1.0), turn, s.at));
+        }
+    }
+
     /// A new renderer (the room uploaded again): the blasts' quality follows
     /// its profile, and their pipelines are made now, behind the room's
     /// loading, not in the frame of the first bomb.
@@ -376,6 +397,15 @@ impl Props {
         self.blasts.flush(gpu, renderer, self.now)?;
         self.items.flush(gpu, renderer, scene)?;
         self.fx.flush(gpu, renderer, scene)?;
+        self.spots.flush(gpu, renderer, scene)?;
+        if self.spot_light > 0.01 {
+            for (_, m) in &self.kit.spots {
+                if let Some((id, mut material)) = room.material_now(*m) {
+                    material.scale *= self.spot_light;
+                    renderer.update_materials(gpu, id as usize, &[material])?;
+                }
+            }
+        }
         for &k in &self.moved {
             if let Some(i) = room.sync_instance(scene, k, true) { renderer.update_instances(gpu, i, &scene.instances[i..i + 1])?; }
         }

@@ -21,16 +21,21 @@ pub const DIM: Color = crate::room::DIM;
 pub const LOST_SECONDS: f32 = 30.0;
 /// How long Y is held at a door to swap profiles.
 pub const HOLD_SECONDS: f32 = 0.8;
-/// Holding X at the jukebox: from both in full to music only.
-const CROSSFADE_SECONDS: f32 = 3.0;
+/// X held at the jukebox, the stick all the way over: from both in full to
+/// music only.
+const CROSSFADE_SECONDS: f32 = 2.0;
 
 /// The jukebox crossfade while someone moves it.
 #[derive(Default)]
 pub(crate) struct Crossfade {
+    /// Who holds X at the jukebox.
     by: Option<String>,
+    /// Their stick, left to right.
+    stick: f32,
+    /// Their stick does not walk until it is back in the middle.
+    still: HashSet<String>,
     /// The games' volume, 0 to 100, ahead of the host's echo.
     volume: f32,
-    up: bool,
     sent: u8,
     /// The prompt shows the balance until then.
     until: f32,
@@ -390,13 +395,14 @@ impl Lobby {
         // The room-code field: Y on the ledge under the JOIN sign, as every
         // station (Joep, 10 December; X from the floor was odd).
         let station_x = matches!(kind.as_str(), "shelf" | "queue");
+        if kind == "music" && pressed & BTN_X != 0 { self.start_crossfade(id); }
+        let (walk, stick) = self.crossfade_stick(id, buttons, stick);
         // X only works the room's buttons; the world never sees it.
-        self.world.set_input(id, buttons & !BTN_X, stick);
+        self.world.set_input(id, walk & !BTN_X, stick);
         if station.as_ref().is_some_and(|s| s.hold) {
             if pressed & BTN_Y != 0 { self.holds.insert(id.into(), (station.as_ref().unwrap().id.clone(), self.time)); }
         } else if pressed & BTN_Y != 0 { self.use_station(id, false); }
         if station_x && pressed & BTN_X != 0 { self.use_station(id, true); }
-        if kind == "music" && pressed & BTN_X != 0 { self.start_crossfade(id); }
         if kind == "shelf" && pressed & (BTN_LB | BTN_RB) != 0 {
             let key = if pressed & BTN_LB != 0 { "LB" } else { "RB" };
             self.press_prompt("shelf", key);
@@ -510,13 +516,33 @@ impl Lobby {
     fn start_crossfade(&mut self, id: &str) {
         let Some(volume) = self.host.game_volume() else { return };
         let volume = self.crossfade.shown(self.time).unwrap_or(volume as f32);
-        self.crossfade.up = if volume <= 0.0 { true } else if volume >= 100.0 { false } else { !self.crossfade.up };
         // The first touch shows the balance at once.
         self.crossfade.until = self.time + 2.5;
         self.crossfade.by = Some(id.into());
+        self.crossfade.stick = 0.0;
+        self.crossfade.still.insert(id.into());
         self.crossfade.volume = volume;
         self.crossfade.sent = volume.round() as u8;
         self.press_prompt("music", "X");
+    }
+
+    /// The buttons and stick as the room sees them: whoever holds X at the
+    /// jukebox moves the crossfade with the stick (or the D-pad) and stands
+    /// still, also after letting go of X, until both have been at rest.
+    fn crossfade_stick(&mut self, id: &str, buttons: u32, stick: [f32; 2]) -> (u32, [f32; 2]) {
+        const PAD: u32 = BTN_LEFT | BTN_RIGHT | BTN_UP | BTN_DOWN;
+        if self.crossfade.by.as_deref() == Some(id) {
+            if buttons & BTN_X != 0 {
+                let pad = (buttons & BTN_RIGHT != 0) as i32 - (buttons & BTN_LEFT != 0) as i32;
+                self.crossfade.stick = if pad != 0 { pad as f32 } else { stick[0] };
+                return (buttons & !PAD, [0.0; 2]);
+            }
+            self.crossfade.by = None;
+            self.screens_dirty = true;
+        }
+        if !self.crossfade.still.contains(id) { return (buttons, stick); }
+        if buttons & PAD == 0 && stick[0].hypot(stick[1]) <= 0.25 { self.crossfade.still.remove(id); }
+        (buttons & !PAD, [0.0; 2])
     }
 
     /// The mouse has no hold: each click a step towards the music, then back.
@@ -531,7 +557,7 @@ impl Lobby {
         self.crossfade.volume = volume;
         self.crossfade.until = self.time + 2.5;
         self.screens_dirty = true;
-        // In steps of 5: the host hears of it eight times a second at most.
+        // In steps of 5: the host hears of it ten times a second at most.
         let step = (volume / 5.0).round() as u8 * 5;
         if step != self.crossfade.sent {
             self.crossfade.sent = step;
@@ -539,13 +565,18 @@ impl Lobby {
         }
     }
 
-    /// Moves the crossfade while its player keeps X down at the jukebox.
+    /// Moves the crossfade with the stick of whoever keeps X down at the
+    /// jukebox: left to the music, right to the games, as the row reads. The
+    /// stick in the middle leaves it where it is (Joep, 23 December).
     pub(crate) fn update_crossfade(&mut self, delta: f32) {
         if self.crossfade.until > 0.0 && self.time > self.crossfade.until { self.crossfade.until = 0.0; self.screens_dirty = true; }
         let Some(id) = self.crossfade.by.clone() else { return };
         let held = self.held.get(&id).copied().unwrap_or(0) & BTN_X != 0;
         if !held || self.station_for(&id).is_none_or(|s| s.kind != "music") || self.host.game_volume().is_none() { self.crossfade.by = None; return; }
-        let move_by = delta * 100.0 / CROSSFADE_SECONDS * if self.crossfade.up { 1.0 } else { -1.0 };
+        // Full tilt is full speed; a little tilt is for fine tuning.
+        let stick = self.crossfade.stick.clamp(-1.0, 1.0);
+        let tilt = ((stick.abs() - 0.25) / 0.75).max(0.0) * stick.signum();
+        let move_by = delta * 100.0 / CROSSFADE_SECONDS * tilt;
         self.set_crossfade((self.crossfade.volume + move_by).clamp(0.0, 100.0));
     }
 
@@ -1091,7 +1122,7 @@ impl Lobby {
         // While it moves the row is the balance: whoever holds X stands in
         // front of the jukebox's own screen.
         let balance = self.crossfade.shown(self.time).map(|v| format!("Music {:.0}%   Games {:.0}%", 100.0 - v / 2.0, v / 2.0));
-        let music: Vec<(&str, &str, bool)> = if let Some(balance) = &balance { vec![("X", balance, true)] } else if self.host.has_track() {
+        let music: Vec<(&str, &str, bool)> = if let Some(balance) = &balance { vec![(if self.crossfade.by.is_some() { "LS" } else { "X" }, balance, true)] } else if self.host.has_track() {
             let mut keys = vec![("LB", "Previous", true), ("Y", if playing { "Pause" } else { "Play" }, true)];
             if self.host.game_volume().is_some() { keys.push(("X", "Crossfade", true)); }
             keys.push(("RB", "Next", true));

@@ -208,6 +208,20 @@ fn balance_band() {
     assert!((b::bolt_dps(Poison) / b::flight(Some(Poison)).rate - 5.52).abs() < 0.01);
 }
 
+/// Joep (23 Dec): water did next to no damage, nearly all of its budget went
+/// to pushing. Every pure spell is mostly damage.
+#[test]
+fn every_element_hurts() {
+    for e in el::ALL {
+        for (n, form) in [(1, Form::Cast), (2, Form::Cast), (2, Form::Nova), (2, Form::Plant), (3, Form::Plant)] {
+            let s = spell(&vec![e; n], form);
+            let w = b::worth(&s);
+            let part = (w.hit + w.burn + w.poison) / (w.total / w.targets);
+            assert!(part >= 0.6, "{}: {part:.2} of it is damage", s.name);
+        }
+    }
+}
+
 #[test]
 fn enchantments() {
     for slots in [

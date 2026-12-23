@@ -176,7 +176,7 @@ fn fs_noised(p: vec2<f32>, seed: u32) -> vec3<f32> {
 // Recover slopes (xy) and relative elevation (z) of the folds the mesh
 // has filtered out but a pixel can still see.
 // Reuse terrain_field's warped coordinates, rotation and per-octave seed.
-fn field_detail_relief(pos: vec3<f32>, seed: u32, fw: f32, f: FieldAttr, road: f32) -> vec3<f32> {
+fn field_detail_relief(pos: vec3<f32>, seed: u32, fw: f32, f: FieldAttr, road: f32, high: f32) -> vec3<f32> {
     if fw >= 32.0 { return vec3<f32>(0.0); }
     let p = pos.xz / 2048.0;
     let warp = vec2<f32>(fs_noised(p * 1.5 + vec2<f32>(5.2, 1.3), seed + 3u).x, fs_noised(p * 1.5 + vec2<f32>(1.7, 9.2), seed + 3u).x);
@@ -210,14 +210,16 @@ fn field_detail_relief(pos: vec3<f32>, seed: u32, fw: f32, f: FieldAttr, road: f
             // stronger normal detail at the same world coordinates.
             var amplitude = da * (0.6 + select(0.0, 0.55 * shelf, wl <= 1.0));
             if i < 7u {
-                // Approximate mountain strength from slope for the 128 m
-                // ridge. The 64 and 32 m bands use signed noise. Centre
-                // the folded noise so its mean stays neutral in the haze.
-                k = select(0.0, 0.8 * steep, i == 4u);
+                // Continue the folded alpine profile as the mesh drops
+                // these bands. Snow and bare stone share the same relief.
+                k = mix(select(0.0, 0.8 * steep, i == 4u), 1.0, high);
                 height += w * mix(n.x, 0.17 - abs(n.x), k);
-                amplitude = wl * fold;
+                amplitude = wl * mix(fold, select(0.50, 0.30, i == 6u) * (1.0 - road), high);
             }
-            let dq = mix(n.yz, -sign(n.x) * n.yz, k);
+            // Match the rounded crest derivative in terrain_eval as
+            // the folded bands transfer from vertices to pixels.
+            let crease = mix(sign(n.x), clamp(n.x / 0.06, -1.0, 1.0), select(0.0, high, i < 7u));
+            let dq = mix(n.yz, -crease * n.yz, k);
             g += transpose(j) * dq * (amplitude * w);
         }
         if i >= 7u { da *= 0.6597539; }
@@ -431,7 +433,7 @@ fn far_forest(ground: vec3<f32>, nn: vec3<f32>, n: vec3<f32>, s: SurfaceIn, f: F
         let rest = max(0.0, visibility * sun_strip.cover - sun_cover);
         far_tree_shadow = lit_g * rest / max(transmitted, 1e-4);
     }
-    let up = normalize(n + vec3<f32>(0.0, 1.0, 0.0));
+    let up = normalize(n + vec3<f32>(-crowns.slope.x, 1.0, -crowns.slope.y));
     return ForestSurface(c, normalize(mix(nn, up, cover)), cover);
 }
 
@@ -481,6 +483,7 @@ struct FarCover {
     mean: f32,
     averaged: f32,
     painted: f32,
+    slope: vec2<f32>,
 };
 
 // Match the high half of placement::instance_id(TREE, i, j) times
@@ -517,6 +520,7 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, site: f32, seed: u32, par
     let fs = params.style;
     let recipe = params.recipes != 0u;
     let roots = recipe || params.grids != 0u;
+    let grove_sun = params.paired && rank < 0.0 && params.grids != 0u;
     let horizontal = length(ray.xz);
     let dir = select(vec2<f32>(1.0, 0.0), ray.xz / max(horizontal, 1e-5), horizontal > 1e-5);
     let side = vec2<f32>(-dir.y, dir.x);
@@ -533,7 +537,9 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, site: f32, seed: u32, par
     // An ellipsoid spanning 30..100% of the tree height estimates the
     // footprint for filtering and supplies the fallback without an atlas.
     let r = fs.crown.x * size;
-    if r <= 0.0 || (!roots && (incidence <= 0.0 || (crowd <= 0.0 && exact <= 0.0))) { return FarCover(0.0, vec3<f32>(1.0), 0.0, 1.0, 0.0); }
+    if r <= 0.0 || (!roots && (incidence <= 0.0 || (crowd <= 0.0 && exact <= 0.0))) {
+        return FarCover(0.0, vec3<f32>(1.0), 0.0, 1.0, 0.0, vec2<f32>(0.0));
+    }
     let centre = 0.65 * height;
     let span = length(vec2<f32>(r * stretch, 0.35 * height));
     // A round top view becomes a tapered profile on a grazing ray. The
@@ -566,7 +572,25 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, site: f32, seed: u32, par
         // coverage before the viewer or light ray can reach its edge.
         far = max(far, smoothstep(2800.0, 3350.0, distance(s.p.xz, params.centre)));
     }
-    if far >= 1.0 { return FarCover(mean, vec3<f32>(1.0), mean, 1.0, 0.0); }
+    // Sample the same crown layer along the view and light rays. Project
+    // to the middle of the foliage above this slope so crowns shift over
+    // the ground as the eye moves and the shadow stays with the stand.
+    // Only the unresolved fraction uses this layer. Keep the planting
+    // masks and their per-root handover intact while they are visible.
+    var group_tint = vec3<f32>(1.0);
+    var group_slope = vec2<f32>(0.0);
+    if params.grids != 0u && far > 0.0 && mean > 0.0 {
+        let dx = length(s.dx);
+        let dy = length(s.dy);
+        let footprint = max(sqrt(dx * dy), 0.4 * max(dx, dy));
+        let relief = ff_canopy_relief(s.p.xz + dir * centre, dir * cot, footprint, seed);
+        // The sun term also reads the mean directly for crown lighting.
+        // Introduce local gaps continuously even on that path.
+        mean = mix(mean, ff_group_cover(mean, relief.x), far);
+        group_tint = vec3<f32>(1.0 + clamp(0.18 * relief.x, -0.5, 0.5));
+        group_slope = relief.yz * 2.0;
+    }
+    if far >= 1.0 { return FarCover(mean, group_tint, mean, 1.0, 0.0, group_slope); }
     let blur = clamp(0.25 + 2.0 * FAR_CROWN_FILTER * pixel, 0.2, 0.7);
     // Break up smooth crown rims with the same clumps in the view and
     // shadow projections. The perturbation is centred on zero and fades
@@ -728,12 +752,17 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, site: f32, seed: u32, par
                         row = length(vec2<f32>(dot(s.dx, up), dot(s.dy, up)));
                     }
                     let uv = vec2<f32>(x / width, dy / projected) + 0.5;
-                    let fw = vec2<f32>(across / width, row / projected);
+                    // Match the soft caster footprint through the grove
+                    // handover. Filter in metres before converting to
+                    // tile UVs, without blurring the visible silhouette.
+                    var footprint = vec2<f32>(across, row);
+                    if grove_sun { footprint = sqrt(footprint * footprint + 1.0); }
+                    let fw = footprint / vec2<f32>(width, projected);
                     let vertical = smoothstep(0.35, 1.65, rise / top_span);
                     if vertical >= 1.0 && abs(dy) >= 0.5 * projected { continue; }
                     var mask = 0.0;
                     if vertical > 0.0 {
-                        mask = far_mask(dims.layer, dims.tint, uv, fw, recipe);
+                        mask = far_mask(dims.layer, dims.tint, uv, fw, recipe || grove_sun);
                     }
                     if vertical < 1.0 {
                         // Anchor the overhead mask in the tree's local XZ plane.
@@ -742,7 +771,7 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, site: f32, seed: u32, par
                         let q_local = dir * mid - offset;
                         let local = vec2<f32>(dot(q_local, axis), dot(q_local, vec2<f32>(-axis.y, axis.x))) / k;
                         let top_uv = (local.yx - vec2<f32>(top.metal, top.roughness)) / vec2<f32>(dims.metal, -dims.roughness) + 0.5;
-                        mask = mix(far_mask(dims.layer, top.tint, top_uv, fw.yx, recipe), mask, vertical);
+                        mask = mix(far_mask(dims.layer, top.tint, top_uv, fw.yx, recipe || grove_sun), mask, vertical);
                     }
                     // Alpha already contains the gaps between branches.
                     if params.grids != 0u { mask *= 1.0 - smoothstep(0.85 * FF_CELL, FF_CELL, abs(lateral)); }
@@ -792,10 +821,9 @@ fn far_strip(s: SurfaceIn, ray: vec3<f32>, crowd: f32, site: f32, seed: u32, par
     }
     let cover = mix(1.0 - open, mean, far);
     let tone = tint / max(weight, 1e-8);
-    let resolved = (1.0 - open) * (1.0 - far);
-    let neutral = vec3<f32>(1.0);
-    return FarCover(cover, neutral + (tone - neutral) * resolved / max(cover, 1e-5),
-        mean, far, (1.0 - painted_open) * (1.0 - far));
+    let resolved = (1.0 - open) * (1.0 - far) / max(cover, 1e-5);
+    return FarCover(cover, mix(group_tint, tone, resolved), mean, far,
+        (1.0 - painted_open) * (1.0 - far), group_slope * (1.0 - resolved));
 }
 
 // The ground's palette (vegetation_style.rs GroundStyle): tint rgb, and per
@@ -823,7 +851,7 @@ var<private> field_grass: f32 = 0.0;
 var<private> field_crown: f32 = 0.0;
 const FIELD_GROUND_DEFAULT = FieldGround(vec4<f32>(0.43, 0.55, 0.23, 0.3), vec4<f32>(0.32, 0.69, 0.28, 0.0),
     vec4<f32>(0.6, 0.72, 0.7, 0.8), vec4<f32>(0.85, 0.8, 0.75, 0.35), vec4<f32>(0.95, 0.97, 1.0, 0.5),
-    vec4<f32>(1.0, 1.04, 1.1, 0.35), vec4<f32>(0.84, 0.87, 0.92, 0.0), vec4<f32>(0.0, 0.0, 0.0, 0.0));
+    vec4<f32>(1.0, 1.04, 1.1, 0.35), vec4<f32>(0.84, 0.87, 0.92, 0.0), vec4<f32>(0.0, 0.0, 1500.0, 0.0));
 fn field_material_pair(m: Material) -> array<vec4<f32>, 2> {
     return array<vec4<f32>, 2>(vec4<f32>(m.tint, bitcast<f32>(m.layer)), vec4<f32>(m.roughness, bitcast<f32>(m.flags), m.scale, m.metal));
 }
@@ -952,6 +980,9 @@ fn field_meadow(ground: FieldGrass, s: SurfaceIn, f: FieldAttr, m: Material, d: 
     }
     // Use the blade pigment itself. Multiplying the soil texture by it
     // gave dry tufts a second green tint just outside the blade radius.
+    // At ground level the upright strokes take over from this horizontal
+    // clump texture. Otherwise both layers form a crosshatch.
+    relief *= 1.0 - 0.65 * fade * (1.0 - smoothstep(0.08, 0.33, abs(dot(s.n, s.dir))));
     let blade = field_albedo(m.layer);
     // A pixel starts to average different tints as individual blades
     // disappear. Preserve the larger swaths until those too are subpixel.
@@ -976,29 +1007,46 @@ fn field_meadow(ground: FieldGrass, s: SurfaceIn, f: FieldAttr, m: Material, d: 
 // Each tuft carries a short row of random light/dark blade groups.
 // Project across its own centre so neighbouring groups have different
 // spacing and lean without a pattern following the camera.
-fn meadow_fibres(s: SurfaceIn, seed: u32) -> f32 {
+fn meadow_fibres(s: SurfaceIn, seed: u32, across: vec2<f32>, streamed: bool) -> f32 {
     let dir = s.dir.xz;
-    let across = vec2<f32>(dir.y, -dir.x) / max(length(dir), 0.01);
-    let p = s.p.xz / 0.48;
+    // At ground level one pixel covers a long strip of turf, but
+    // resolves blades across the strip. Let a tuft span several such
+    // pixels and foreshorten its lean along with the ground.
+    let span = select(0.48, 2.4, streamed);
+    let lean = select(0.18, 0.26 * clamp(abs(dot(s.n, s.dir)), 0.025, 0.30), streamed);
+    let p = s.p.xz / span;
     let cell = vec2<i32>(floor(p));
     let f = fract(p);
     var value = 0.0;
+    var power = 0.0;
     for (var i = 0; i < 4; i++) {
         let corner = vec2<i32>(i & 1, i >> 1);
         let q = f - vec2<f32>(corner);
         let h = fs_grad(cell.x + corner.x, cell.y + corner.y, seed);
-        let axis = (across + 0.18 * h.x * dir) * (18.0 + 5.0 * h.y);
+        let axis = (across + lean * h.x * dir) * (select(18.0, 20.0, streamed) + 5.0 * h.y);
         let rate = max(abs(dot(axis, s.dx.xz)), abs(dot(axis, s.dy.xz)));
         let window = max(1.0 - dot(q, q), 0.0);
         // One bit per group. Interpolate the nearest two, filtering
         // out the whole row once a pixel spans one group.
         let row = fs_hash(cell.x + corner.x, cell.y + corner.y, seed + 1u);
-        let index = clamp(15.0 + dot(axis, q * 0.48) + h.x, 0.0, 30.0);
-        let pair = row >> u32(index);
-        let brightness = mix(f32(pair & 1u), f32((pair >> 1u) & 1u), fract(index));
-        value += window * window * (brightness - 0.5) * (1.0 - smoothstep(0.38, 1.0, rate));
+        let index = 15.0 + dot(axis, q * span) + h.x;
+        let bit = u32(i32(floor(index))) & 31u;
+        // Wrap the row inside a wide tuft. Emphasise changes between
+        // adjacent groups so long runs of equal bits do not form bars.
+        let bits = (row >> bit) | (row << ((32u - bit) & 31u));
+        let a = f32(bits & 1u);
+        let b = f32((bits >> 1u) & 1u);
+        let c = f32((bits >> 2u) & 1u);
+        let brightness = mix(a, b, fract(index));
+        let edge = brightness - mix(b, c, fract(index));
+        let stroke = brightness - 0.5 + select(0.0, 0.30 * edge, streamed);
+        let weight = window * window;
+        value += weight * stroke * (1.0 - smoothstep(0.38, 1.0, rate));
+        power += weight * weight;
     }
-    return value;
+    // Four independent rows blend at cell centres. Equalise their RMS
+    // contrast across the grid before the footprint filter fades them.
+    return value * select(1.0, 0.7 * inverseSqrt(max(power, 0.01)), streamed);
 }
 
 // Full-resolution shading after reconstructing the coarse terrain. The
@@ -1037,9 +1085,16 @@ fn meadow_relief(s: SurfaceIn, cover: f32, fw: f32) -> vec2<f32> {
         slope += tips.yz * (0.16 * fine);
     }
     let side = 1.0 - smoothstep(0.18, 0.72, abs(dot(s.n, s.dir)));
-    let fibres = side * fade * (1.0 - smoothstep(0.10, 0.32, fw));
+    let streamed = m.tint.z > 0.0;
+    let across = vec2<f32>(s.dir.z, -s.dir.x) / max(length(s.dir.xz), 0.01);
+    let cross_width = max(abs(dot(across, s.dx.xz)), abs(dot(across, s.dy.xz)));
+    let resolved = (1.0 - smoothstep(0.028, 0.075, cross_width)) * (1.0 - smoothstep(0.40, 0.90, fw));
+    let fibres = side * fade * select(1.0 - smoothstep(0.10, 0.32, fw), resolved, streamed);
     if fibres > 0.0 {
-        grain += 0.58 * fibres * meadow_fibres(s, seed + 98u);
+        let upright = select(0.0, fibres, streamed);
+        grain *= 1.0 - 0.45 * upright;
+        slope *= 1.0 - 0.45 * upright;
+        grain += select(0.58, 0.82, streamed) * fibres * meadow_fibres(s, seed + 98u, across, streamed);
     }
     // The stand's pigment already includes average occlusion. Preserve
     // bright sides as well as dark gaps, leaving diffuse sky independent
@@ -1308,6 +1363,8 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     }
 
     // Bedrock: triplanar, mossy where it faces up.
+    let relief_line = max(g.reserved.z, 1000.0);
+    let high = smoothstep(relief_line - 630.0, relief_line - 225.0, p.y);
     let m_rock = smoothstep(0.25, 0.75 - 0.23 * pasture, f.rock + chips + (mottle - 0.5) * 0.35);
     if m_rock > 0.0 {
         var tw = abs(n);
@@ -1337,6 +1394,14 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
             let ledges = cliff_relief(p, n, u32(s.metal + 0.5), fw) * cliff;
             relief += ledges.xyz;
             cleft += ledges.w;
+        }
+        // On tall walls the horizontal height field stretches vertically.
+        // Keep broad dipping beds in world space above the small ledges.
+        let wall = high * cliff * smoothstep(0.8, 4.0, fw);
+        if wall > 0.0 && fw < 30.0 {
+            let beds = cliff_relief(p * 0.2, n, u32(s.metal + 0.5) + 2u, fw * 0.2) * wall;
+            relief += beds.xyz;
+            cleft += beds.w;
         }
         // Pasture outcrops collect soil and lichen near the buried edge.
         let foot = pasture * (1.0 - smoothstep(0.42, 0.94, f.rock));
@@ -1428,7 +1493,7 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
 
     // Roughness finer than the mesh, from the terrain function itself (the
     // material's metal carries the seed: terrain is never metal).
-    let detail = field_detail_relief(p, u32(s.metal + 0.5), fw, f, road_cover);
+    let detail = field_detail_relief(p, u32(s.metal + 0.5), fw, f, road_cover, high);
     // Suppress streaking from a top-down height field on vertical faces.
     let planar = smoothstep(0.12, 0.68, f.up);
     nn = normalize(nn + vec3<f32>(-detail.x, 0.0, -detail.y) * planar);
@@ -1453,8 +1518,9 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
         m_snow = max(m_snow, smoothstep(0.3, 0.7, cover + (mottle - 0.5) * 0.4 + (broad - 0.5) * 0.3));
     }
     if m_snow > 0.0 {
-        c = mix(c, g.snow.rgb * (0.93 + 0.1 * mottle), m_snow);
-        nn = normalize(mix(nn, n, m_snow * 0.8));
+        let snow_tone = 0.93 + 0.1 * mottle + high * detail.z * planar * 0.7;
+        c = mix(c, g.snow.rgb * snow_tone, m_snow);
+        nn = normalize(mix(nn, n, m_snow * (0.8 - 0.45 * high)));
         rough = mix(rough, 0.6, m_snow);
     }
 

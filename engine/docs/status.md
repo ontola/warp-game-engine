@@ -165,7 +165,8 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
 
 - Procedural terrain from one height function with CPU and WGSL copies,
   GPU patches by projected error ([terrain](terrain.md)). High mountain
-  crests retain folded relief at wavelengths of 32 to 128 m.
+  crests retain folded relief at wavelengths of 32 to 512 m. The
+  slopes of these folds affect exposed rock, snow and vegetation.
 - [Exposed stone](terrain.md#exposed-stone) follows outcrop joints.
   Near rock shelves keep a stable crest and carry fine relief in shading.
   Loose boulders limit their exposed area as the mesh gets coarser.
@@ -219,6 +220,9 @@ Owned by the foliage work; its working checklist is
   same spots and respects the regional snow line. Ordinary single-biome
   recipe forests use species silhouettes and a moving grid of root heights for
   [distant trees and their shadows](vegetation-architecture.md#moving-through-a-procedural-forest).
+  The desktop arboretum retains group relief, parallax and shadows after
+  individual crowns fade. Distant crowns still need a terrain surface
+  behind them and cannot change the skyline.
   Grass cells fade with eye distance into terrain with matching pigment
   and directional tuft shading. Recipe trunks use smooth normals and
   procedural bark. Sub-pixel camera splats are thinned by area (kept with

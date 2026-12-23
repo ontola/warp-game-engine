@@ -21,10 +21,12 @@ local effects = {
 	void = { dmg = 16 },
 	fire = { dmg = 7, burn = 1 },
 	frost = { dmg = 3, chill = 1 },
-	water = { dmg = 1, wet = 1, push = 1.5 },
+	-- Water and air: real damage first, then the shove (Joep: water did
+	-- next to none, nearly all of its worth went to pushing).
+	water = { dmg = 6, wet = 1, push = 3 },
 	lightning = { dmg = 12, shock = 1 },
 	earth = { dmg = 16, push = 2 },
-	air = { dmg = 1, push = 4 },
+	air = { dmg = 6, push = 6 },
 	steam = { dmg = 10, wet = 0.6, burn = 0.3 },
 	ice = { dmg = 12, chill = 1.2 },
 	-- Mud: mostly a hit, a little slow (Joep: the Mud Ball felt weak; most

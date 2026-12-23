@@ -1704,6 +1704,7 @@ dependencies = [
  "app",
  "audio",
  "base64 0.22.1",
+ "beat",
  "game-room-sim",
  "gdcompat",
  "glam 0.31.1",

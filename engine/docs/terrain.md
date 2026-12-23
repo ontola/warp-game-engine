@@ -48,10 +48,14 @@ The dump uses each patch's input origin and spacing. Exposed ledges
 can move the output vertices horizontally, including the corners.
 
 A `terrain_field::Style` sets the shape (lowland, alpine, polder and so on).
-High mountain ridges retain part of the 32, 64 and 128 m folds after
-erosion. Their contribution grows from 550 to 100 m below the snow
-line and fades with the mesh cut and towards valley and stream floors.
-The same folds affect collision, placement, shadows and the visible mesh.
+On high mountains, folds 256 and 512 m across form spurs along the
+skyline. Shorter folds down to 32 m break up their flanks. Their
+contribution grows from 630 to 225 m below the snow line (using a
+minimum reference elevation of 1000 m for cold lowlands) and fades
+with the mesh cut and towards valley and stream floors. The slope
+estimate includes the folds, with a softened derivative at each crest.
+Rock exposure, snow retention and planting follow this slope. Collision,
+shadows and the visible mesh share the elevation.
 `render::biome` wraps a style with a vegetation palette and growth amounts
 as data, and `biome::Environment` adds the season and hour (palette shift,
 seasonal snow, sun position).
@@ -118,7 +122,9 @@ On cliffs, two sets of inclined strata sample world height as well as
 horizontal position. The material uses the noise gradients for the light
 and shallow recesses for the colour. This preserves detail on steep faces
 where several metres of height project onto almost the same map point.
-It fades out below pixel scale and leaves the patch vertices in place.
+On high cliffs broader beds take over as the fine pattern fades. The
+two sets filter out at pixel footprints of 6 and 30 m respectively.
+They leave the patch vertices in place.
 
 ## Distant slopes
 
@@ -127,8 +133,9 @@ and what a pixel can resolve. It follows the height field's warp, noise
 seeds and rotation for folds 128, 64 and 32 m across, then the finer
 roughness from 16 m down. It estimates cell spacing from camera range
 and the default 24 pixel cell limit at up to 1440p. Slope controls the
-strength of the broad folds and roads suppress them. The same noise
-gives hollows a darker tone even in mountain shade. The shading changes
+strength of the broad folds and roads suppress them. On the high ridges
+all three bands follow the folded profile of the mesh. The same noise
+gives hollows a darker tone, including under alpine snow. The shading changes
 the direction each face presents to the sun, leaving the skyline and
 collision surface alone.
 
@@ -176,8 +183,11 @@ same function on both sides (`wc_*` in WGSL):
   Single-biome recipe forests use the [planted elevation](vegetation-architecture.md#moving-through-a-procedural-forest)
   of each candidate. The analytic fallback estimates slope and moisture
   at the ground pixel.
-  Narrow rows therefore resolve into trees and gaps. Unresolved trees
-  contribute average cover. The regional snow line limits the forest
+  Narrow rows therefore resolve into trees and gaps. In the desktop
+  arboretum the eye and sun project [groups of crowns](vegetation-architecture.md#moving-through-a-procedural-forest)
+  after individual trees become too small to resolve. Group relief
+  fades to average cover as the pixel footprint grows.
+  The regional snow line limits the forest
   to 250 m below the snow, with a filtered edge. Sample the terrain at
   a cut above 0: `x / 0` in the terrain fade is not portable WGSL.
 - **Grass streaming.** With `--grass`, ordinary Terrain Fly scenes cache

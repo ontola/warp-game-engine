@@ -5,7 +5,7 @@
 //!   game-room play [--players 1] [--bots 3] [--fullscreen]
 //!   game-room bake-light --out room-light.bin
 //!   game-room loading-shot --out loading.png [--size 2400x1080] [--css 2.75] [--pads N] [--ready N] [--code K7MQ2X] [--fraction 0.4] [--no-poster] [--nod 0.5]
-//!   game-room live-shot --out room.png [--ticks 180] [--bots 3] [--items] [--fx [--fx-ticks 8]] [--mouse X,Y] [--mouse-menu] [--pending NAME] [--queue TITLE] [--loading TITLE] [--keys] [--catalog] [--back-menu] [--keyboard] [--shelf] [--crossfade] [--bug]
+//!   game-room live-shot --out room.png [--ticks 180] [--bots 3] [--items] [--fx [--fx-ticks 8]] [--mouse X,Y] [--mouse-menu] [--pending NAME] [--queue TITLE] [--loading TITLE] [--keys] [--catalog] [--back-menu] [--keyboard] [--shelf] [--crossfade] [--beat BPM [--at-beat N]] [--bug]
 //!
 //! For now the room comes from the Godot lobby's export (tools/
 //! warp_export.gd in gamenight/lobbies/game-room), so both engines draw the
@@ -162,6 +162,13 @@ fn run() -> Result<(), String> {
             lobby.sync_visit();
         }
         let ticks = numf("--ticks", 180.0) as u32;
+        // `--beat BPM`: music plays, everyone dances (`--at-beat N`: the shot
+        // is N beats in, after `--ticks`).
+        if let Some(bpm) = arg("--beat").and_then(|v| v.parse::<f64>().ok()) {
+            lobby.music.metronome(bpm);
+            let ahead = (numf("--at-beat", 16.0) as f64 * 60.0 / bpm - ticks as f64 / 60.0).max(0.0);
+            for _ in 0..(ahead * 60.0) as u32 { lobby.music.frame(1.0 / 60.0); }
+        }
         let mut rgba = headless.frame(&mut lobby)?;
         for t in 0..ticks {
             if flag("--fx") && t + numf("--fx-ticks", 8.0) as u32 == ticks {
@@ -189,8 +196,6 @@ fn run() -> Result<(), String> {
                 if t + numf("--drop", 12.0) as u32 == ticks { lobby.set_idle_controllers(b); }
             }
             if flag("--mouse-menu") && t == 0 { app::Game::escape(&mut lobby); }
-            // `--crossfade`: the jukebox balance moved a step towards the music.
-            if flag("--crossfade") && t + 10 == ticks { lobby.step_crossfade(); }
             // `--shelf`: the first player stands at the game shelf.
             if flag("--shelf") && t < 3 {
                 for x in (0..40).map(|k| -10.5 + k as f64 * 0.1) {
@@ -215,7 +220,14 @@ fn run() -> Result<(), String> {
             }
             // `--keys`: someone typing, caught mid-keystroke.
             if flag("--keys") && t + 4 == ticks { lobby.key_pressed(t); }
-            app::Game::tick(&mut lobby, &vec![app::Controls::default(); local]);
+            let mut controls = vec![app::Controls::default(); local];
+            // `--crossfade`: the first player (`--stand 3.6`) holds X at the
+            // jukebox and pushes the stick towards the music.
+            if flag("--crossfade") && t + 10 >= ticks && let Some(c) = controls.first_mut() {
+                c.held.0 |= app::Buttons::WEST;
+                c.mv = [-1.0, 0.0];
+            }
+            app::Game::tick(&mut lobby, &controls);
             // A real host answers in real time.
             if flag("--host") { std::thread::sleep(std::time::Duration::from_millis(16)); }
             rgba = headless.frame(&mut lobby)?;

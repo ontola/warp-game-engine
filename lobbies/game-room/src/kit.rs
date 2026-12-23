@@ -64,6 +64,8 @@ pub struct Kit {
     /// game's colour), and the dark band at the top.
     pub spines: Vec<(usize, usize)>,
     pub spine_band: usize,
+    /// The disco ball's spots of light: per colour (instance, material).
+    pub spots: Vec<(usize, usize)>,
 }
 
 /// Spine slots on the shelf (room.gd `set_shelf`: 5 per row, two rows).
@@ -142,7 +144,7 @@ impl Item<'_> {
 /// Add every prop to `r`, hidden.
 pub fn add(r: &mut RoomBuild) -> Kit {
     let mut kit = Kit { items: HashMap::new(), pivots: HashMap::new(), shots: HashMap::new(), sparks: HashMap::new(), fireballs: vec![], beam: 0,
-        door_frame: 0, door_bar: 0, door_canvas: vec![], spines: vec![], spine_band: 0 };
+        door_frame: 0, door_bar: 0, door_canvas: vec![], spines: vec![], spine_band: 0, spots: vec![] };
     let mut items = HashMap::new();
     let mut item = |r: &mut RoomBuild, key: String, make: &dyn Fn(&mut Item)| {
         r.group = format!("kit/{key}");
@@ -305,6 +307,25 @@ pub fn add(r: &mut RoomBuild) -> Kit {
     }
     kit.spine_band = r.box_flat(Vec3::new(0.205, 0.08, 0.505), Vec3::ZERO, &m("12141f", 0.35));
     r.hidden.push(kit.spine_band);
+    // Soft round spots, added to what they fall on (beat.rs): black adds
+    // nothing, so the picture is its own edge.
+    let texture = r.image(image::RgbaImage::from_fn(64, 64, |x, y| {
+        let d = ((x as f32 - 31.5).hypot(y as f32 - 31.5) / 31.0).min(1.0);
+        let v = ((1.0 - d) * 2.2).min(1.0);
+        let v = (v * v * (3.0 - 2.0 * v) * 255.0) as u8;
+        image::Rgba([v, v, v, 255])
+    }));
+    r.group = "kit/spots".into();
+    for c in crate::beat::SPOT_COLORS {
+        let c = Color::hex(c);
+        let mut m = mat(raw(Vec3::new(c.r, c.g, c.b) * 1.7), 1.0, 0.0, Color::BLACK, 0.0);
+        m.texture = texture;
+        m.unshaded = true;
+        m.transparent = true;
+        let i = r.quad(Vec2::splat(2.0), Vec3::ZERO, &m);
+        r.hidden.push(i);
+        kit.spots.push((i, r.material_of(i)));
+    }
     r.group.clear();
     kit
 }

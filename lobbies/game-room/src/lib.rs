@@ -1,5 +1,6 @@
 //! The Splitscreen Club Game Room lobby on Warp: the room (built in Rust, or loaded
 //! from a Godot export for comparison), its renderer setup, and the lobby.
+pub mod beat;
 pub mod board;
 pub mod card;
 pub mod catalog;

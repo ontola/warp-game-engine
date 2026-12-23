@@ -196,6 +196,30 @@ fn ff_crown_growth(eye: vec3<f32>, fs: ForestStyle) -> f32 {
     return min(sqrt(1.0 + 0.8 * fs.far.w * cot / (3.14159265 * fs.crown.x)), 7.0 / fs.crown.x);
 }
 
+// Relative height and slope of crown groups (forest_field.rs canopy_relief).
+fn ff_canopy_relief(p: vec2<f32>, ray_xz_per_metre: vec2<f32>, footprint: f32, seed: u32) -> vec3<f32> {
+    let bands = array<vec4<f32>, 3>(
+        vec4<f32>(48.0, 3.5, 1.7, 3.2),
+        vec4<f32>(23.0, 4.5, 4.4, 0.7),
+        vec4<f32>(9.0, 2.5, 0.3, 5.8));
+    let channels = array<u32, 3>(85u, 83u, 84u);
+    var relief = vec3<f32>(0.0);
+    for (var i = 0u; i < 3u; i++) {
+        let width = bands[i].x;
+        let weight = ff_band(width, footprint);
+        if weight <= 0.0 { break; }
+        let rise = clamp(relief.x, -0.075 * width, 0.075 * width);
+        let at = p + ray_xz_per_metre * rise;
+        let n = tf_noised(at / width + bands[i].zw, seed + channels[i]);
+        relief += vec3<f32>(n.x, n.yz / width) * (bands[i].y * weight);
+    }
+    return relief;
+}
+
+fn ff_group_cover(mean: f32, height: f32) -> f32 {
+    return mean + mean * (1.0 - mean) * clamp(0.85 * height, -1.0, 1.0);
+}
+
 // The canopy at (x, z) for a pixel `footprint` metres across, lit from
 // `sun` and seen from `eye` (units, towards each), on ground of `site`
 // (ff_site, or FF_NO_FOREST). Crown cones up close, as wide as their side
@@ -206,24 +230,18 @@ fn forest_canopy(x: f32, z: f32, footprint: f32, sun: vec3<f32>, eye: vec3<f32>,
     let crowd = ff_share(x, z, seed, site, footprint) * density;
     let grow = ff_crown_growth(eye, fs);
     // Crowns overlap at random: the share of ground they hide.
-    let mean_cover = 1.0 - exp(-crowd * fs.crown.y * grow * grow);
+    let p = vec2<f32>(x, z);
+    let relief = ff_canopy_relief(p, eye.xz / max(eye.y, 0.25), footprint, seed);
+    let mean_cover = ff_group_cover(1.0 - exp(-crowd * fs.crown.y * grow * grow), relief.x);
     // Gaps sit in their neighbours' shade only where the stand is dense.
     let gap = 1.0 - (1.0 - fs.floor.w) * min(crowd * 1.25, 1.0);
     var mean: ForestCanopy;
     // The same light as the crowns and gaps it stands for (albedo x occlusion).
     mean.albedo = mix(fs.floor.rgb, needles, mean_cover);
     let light = needles.y * FF_CROWN_OCCLUSION * mean_cover + fs.floor.y * gap * (1.0 - mean_cover);
-    // Clumps of crowns and the gaps between them, a few metres high.
-    let p = vec2<f32>(x, z);
-    let wa = ff_band(23.0, footprint);
-    let wb = ff_band(9.0, footprint);
-    var a = vec3<f32>(0.0);
-    if wa > 0.0 { a = tf_noised(p / 23.0 + vec2<f32>(4.4, 0.7), seed + 83u) * wa; }
-    var b = vec3<f32>(0.0);
-    if wb > 0.0 { b = tf_noised(p / 9.0 + vec2<f32>(0.3, 5.8), seed + 84u) * wb; }
     let rise = min(crowd, 1.0);
-    let slope = (a.yz * (3.0 / 23.0) + b.yz * (1.5 / 9.0)) * rise;
-    let clump = max(1.0 + 0.6 * (a.x + 0.5 * b.x) * rise, 0.2);
+    let slope = relief.yz * rise;
+    let clump = 1.0 + clamp(0.18 * relief.x, -0.5, 0.5) * rise;
     mean.normal = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
     mean.occlusion = light / mean.albedo.y * clump;
     mean.cover = mean_cover;

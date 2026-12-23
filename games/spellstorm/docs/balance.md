@@ -58,9 +58,13 @@ everything it is likely to hit:
   puts all of it out. On a wizard fire doesn't pile up: 7 a second, at most
   6 seconds.
 - **Freeze:** worth 12 damage, since it holds a monster still.
-- **Utility, in damage per unit:** push 1, wet 1, slow 3, shock 2. Wet and
+- **Utility, in damage per unit:** push 0.5, wet 1, slow 3, shock 2. Wet and
   shock are combo enablers (shock does double on wet), so they count, but
   not as much as damage.
+- **Every element has to hurt.** At least 60% of what a pure spell is worth is
+  damage (`every_element_hurts`, tests/spells.rs). Water was 29% and air 20%
+  until 23 Dec 2026: push counted as 1 and they hit for 1, so the budget went
+  to shoving (Joep: water did next to nothing).
 - **Poison:** a dose of damage that seeps out: each unit of scale adds 25,
   and the dose drains a fifth of itself a second, so it fades instead of
   stopping (the last bit at 2 a second). Doses stack up to 150 on one
@@ -94,8 +98,7 @@ only what runs on after counts less.
 The budget pays for credited damage, so the longer an effect lasts, the more
 it really deals per mana. Poison lasts longest and is the strongest element:
 `tests/balance_test.gd` prints real damage per mana for spells led by each
-element and fails when poison is not on top (now poison 1.34, fire 1.24,
-the rest 0.7 to 1.0).
+element and fails when poison is not on top (poison 1.34, fire 1.24).
 
 ### How many monsters a shape hits
 
@@ -144,6 +147,13 @@ or beam you cannot shoot at all. A spell's gain is its worth
 A flamethrower does a lot a second, but you also stop shooting for its whole
 length, and the sum knows it.
 
+### A spray holds, it doesn't fling
+
+A spray pushes a monster to at most 4.5 m/s (`STREAM_PUSH`), about what a
+ghoul walks: it stands in the stream and takes all of it. Without that limit
+the water jet pushed monsters out of its own reach and landed under half of
+its damage. Bursts, bolts and the wave still throw.
+
 ### Hard spells earn a little more
 
 `EASE` multiplies a shape's target: an aimed boulder that is slow to land
@@ -182,8 +192,32 @@ into hit, burn, poison, freeze, utility.
 ### Not fitted
 
 - **Cataclysms** (any full queue cast ahead: Meteor, Tempest, Black Hole and the rest) are
-  hand-made showpieces in `OverloadFx` at a fixed 40 mana plus loading.
-  They may be stronger than the budget, because they empty your queue.
+  hand-made showpieces in `overload_step` at a fixed 40 mana plus loading.
+  The rule since 23 Dec 2026: on a pack a cataclysm does more than two of its
+  element cast ahead, on one monster at least half of that and mostly about
+  as much (`a_cataclysm_beats_two_of_its_element`, tests/run.rs). Before,
+  most did a fraction: a Meteor 120 on one monster, a Blizzard 5. Each has
+  its own damage in spells.rs (`METEOR_BLOW`, `BLIZZARD_BITE`, ...), the same
+  whatever rides in it; the riders bring their statuses. In 150 s of three
+  bots (64 seeds) it made no measurable difference to the kills (37.5
+  against 36.2, both +-1.6; the cannon was still a little stronger then).
+
+### What spells do in play
+
+`cargo run --release -p spellstorm --example spell_damage` casts every pure
+spell at one monster and at a pack of five that walk at you, and counts what
+really lands. 23 December 2026, one monster / the pack:
+
+| | cast (18 mana) | cast x2 (36) | burst x2 | cataclysm (55) |
+|---|---|---|---|---|
+| Poison | 328 / 391 | 556 / 980 | 245 / 1150 | 437 / 1716 (was 0 / 25) |
+| Fire | 290 / 704 | 474 / 1636 | 207 / 964 | 424 / 2092 (was 120 / 584) |
+| Void | 211 / 166 | 412 / 368 | 167 / 739 | 354 / 1495 (was 43 / 167) |
+| Earth | 183 / 183 | 393 / 393 | 158 / 697 | 280 / 1368 (was 77 / 348) |
+| Frost | 171 / 360 | 318 / 676 | 154 / 687 | 312 / 1314 (was 5 / 21) |
+| Lightning | 147 / 283 | 294 / 606 | 143 / 627 | 319 / 928 (was 218 / 617) |
+| Water | 121 / 277 (was 24 / 78) | 232 / 599 (was 33 / 132) | 118 / 522 (was 48 / 192) | 211 / 1022 (was 5 / 17) |
+| Air | 110 / 224 (was 9 / 34) | 217 / 520 (was 12 / 46) | 112 / 505 (was 33 / 134) | 277 / 848 (was 9 / 11) |
 
 ## Enchantments: a store you shoot up
 
@@ -229,8 +263,12 @@ a fire spark. Loading an element (5 mana) gives 2.25 seconds of its bolts
 (`AMMO_TIME`): 14 fire bolts, 3 rocks. In a mixed queue the front element sets
 how the bolt flies; every element in it keeps its own worth a second.
 
-A plain bolt (empty queue) does 0.12 of an earth hit: weak on purpose, so
-loading is worth it.
+A plain bolt (empty queue) does 0.12 of an earth hit, 11.5 damage a second:
+weak on purpose, so loading is worth it. It has no element, and neither have
+the bare sword swing and the stomp (`hit_plain`): no monster is weak to them
+or resists them, so they never show a critical (Joep, 23 Dec: they did on
+skeletons, who are weak to earth). They do still break a frozen monster's ice
+for double damage.
 
 ## Where mana comes from
 

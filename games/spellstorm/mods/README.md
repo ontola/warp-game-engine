@@ -70,7 +70,7 @@ return {
   a spell table to cast that instead (same timing: let go spells stay ones
   that wind up), or nothing to keep it.
 - `hit(g, e)`: before a spell lands. `e = { target, by, strength, elements }`
-  (`elements.fire = units`). Return the new strength, or nothing.
+  (`elements.fire = units`; empty for the bare staff). Return the new strength, or nothing.
 - `tick(g)`: every tick. Keep it cheap.
 
 ## `g`, the live world in a hook
