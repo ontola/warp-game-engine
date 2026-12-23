@@ -145,9 +145,14 @@ impl Whiskers {
         kept * (1. - smooth(0.04, 0.35, lips))
     }
 
+    /// Whether it covers the skin.
+    pub fn grown(&self) -> bool {
+        !matches!(self.kind, Beard::None | Beard::Stubble)
+    }
+
     /// The most the painted hairs may lighten the skin: stubble not at all.
     pub fn over_skin(&self) -> f32 {
-        if matches!(self.kind, Beard::None | Beard::Stubble) { 0.7 } else { f32::INFINITY }
+        if self.grown() { f32::INFINITY } else { 0.7 }
     }
 
     /// Pigment of cut hairs in the skin at `p`, 0 to 1: a shade
