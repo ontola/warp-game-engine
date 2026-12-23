@@ -171,11 +171,12 @@ same function on both sides (`wc_*` in WGSL):
   contribute average cover. The regional snow line limits the forest
   to 250 m below the snow, with a filtered edge. Sample the terrain at
   a cut above 0: `x / 0` in the terrain fade is not portable WGSL.
-- **Grass streaming.** Terrain Fly caches each sampled meadow cell, including
-  bare cells, for the current scene. Moving the field rechecks the gradual
-  handover to the ground proxy and samples newly encountered cells. Cells
-  outside the new bounding box are dropped. A seed, biome, or world rebuild
-  starts a fresh cache.
+- **Grass streaming.** With `--grass`, ordinary Terrain Fly scenes cache
+  1.5 m cells within 97 m, including bare cells. The worker samples cells
+  entering the disc and drops those outside the new bounding box. Shared
+  cells keep their placement. A seed, biome or world rebuild starts a fresh
+  cache. The GPU fades blades into the [shaded turf](vegetation-architecture.md#moving-through-a-procedural-forest)
+  over 12–42 m from the eye, including altitude.
 - **Rule placement.** `render::placement` places objects (trees, boulders,
   trunks, flower patches, buildings) from rules on jittered grids. Each
   object has a stable `id` from its grid cell and seed, the same on every

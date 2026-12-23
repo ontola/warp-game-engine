@@ -357,6 +357,11 @@ fn stem(id: u64) -> PartGeometry {
     mesh
 }
 
+/// Linear pigment shared by the cooked blades and their terrain material.
+pub(crate) fn grass_pigment(dry: f32) -> Vec3 {
+    Vec3::new(0.105, 0.18, 0.039).lerp(Vec3::new(0.24, 0.19, 0.075), dry)
+}
+
 pub fn generate(p: Parameters, limits: Limits) -> Result<Assembly, String> {
     let patch = p.archetype == Archetype::MeadowPatch;
     let max_density = if patch { 360 } else { 128 };
@@ -371,9 +376,9 @@ pub fn generate(p: Parameters, limits: Limits) -> Result<Assembly, String> {
     if limits.max_parts < 3 || limits.max_branches < 5 || limits.max_instances < count {
         return Err("procedural foliage structure exceeds explicit limits".into());
     }
-    let green = if grass { Vec3::new(0.105, 0.18, 0.039) } else { Vec3::new(0.045, 0.10, 0.032) };
-    let dry = if grass { Vec3::new(0.24, 0.19, 0.075) } else { Vec3::new(0.072, 0.095, 0.036) };
-    let colour = green.lerp(dry, p.season);
+    let colour = if grass { grass_pigment(p.season) } else {
+        Vec3::new(0.045, 0.10, 0.032).lerp(Vec3::new(0.072, 0.095, 0.036), p.season)
+    };
     // Shared palette, never a unique random colour/material per blade. The
     // meadow does not compensate for silhouette changes by darkening albedo.
     let materials = if meadow || patch {

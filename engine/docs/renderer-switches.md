@@ -113,7 +113,7 @@ Use these to compare against the old path. All of them are the normal route.
 | `KERN_VOXEL_LEAF_PARITY` | 1 | Voxel leaves use the brush shade, local two-sided sky visibility and projected normal lobes for diffuse sunlight. At 0 they use a single normal and the legacy sky lift. |
 | `KERN_VOXEL_DISC_DEPTH` | 1 | Voxel splat alpha uses the optical depth over the drawn disc's mean chord (cell/1.487) for camera and sun splats and the splat booking estimate; 0 = the old cube chord cell/L1 (`voxel_forest.wgsl` `volume_splat_append`). |
 | `KERN_FAR_CROWN` | unset | Comma-separated look values for the painted far forest in the order base, area, sun_loss, sky_loss, opacity, filter, gap, size, shadow_opacity, shadow_size; any may be left empty (`frame.rs`, `terrain_surface.wgsl`). |
-| `KERN_GRASS_PROXY` | 0.6,0.85,0.5 | `r,g,b` colour the ground takes past the grass disc in `terrain_fly`. |
+| `KERN_GRASS_PROXY` | 1,1,1 | `r,g,b` multiply the seasonal blade pigment of the terrain beneath and beyond the recipe cells in `terrain_fly --grass`. |
 
 ## Diagnostics
 

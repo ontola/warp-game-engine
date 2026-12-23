@@ -184,22 +184,24 @@ fn add_used(cost:vec4<u32>) {
  }
 }
 // A negative start opts into per-variant bands. Only voxel roots have
-// free source-table words 9 and 10. Unconfigured bands are both zero.
-fn fade_band(root:Tree)->vec4<f32> {
+// free source-table words 9–11. Unconfigured bands are zero.
+struct FadeBand { d:f32, start:f32, end:f32, ground:bool };
+fn fade_band(root:Tree)->FadeBand {
  let band=view.handover;
- if band.z>=0.0 {return band;}
- if (node_links(root.info.x).w&4u)!=0u {return vec4<f32>(0.0);}
- let distances=bitcast<vec2<f32>>(node_links(root.info.x+catalog_nodes()).yz);
- return vec4<f32>(band.xy,distances);
+ let delta=vec2<f32>(root.x.w,root.z.w)-band.xy;
+ if band.z>=0.0 {return FadeBand(length(delta),band.z,band.w,false);}
+ if (node_links(root.info.x).w&4u)!=0u {return FadeBand(0.0,0.0,0.0,false);}
+ let data=node_links(root.info.x+catalog_nodes());
+ let ground=data.w==1u;
+ let dy=select(0.0,root.y.w-band.w,ground);
+ return FadeBand(length(vec3<f32>(delta,dy)),bitcast<f32>(data.y),bitcast<f32>(data.z),ground);
 }
 // A single terrain share per root applies to the camera and sun, down to
 // individual branch groups. Store it in the spare low byte below role bits.
 // Invisible guard roots stay in the population but cost no refinement work.
-fn terrain_share(root:Tree)->u32 {
- let band=fade_band(root);
- if band.w<=band.z {return 0u;}
- let d=distance(vec2<f32>(root.x.w,root.z.w),band.xy);
- return u32(round(255.0*smoothstep(band.z,band.w,d)));
+fn terrain_share(band:FadeBand)->u32 {
+ if band.end<=band.start {return 0u;}
+ return u32(round(255.0*smoothstep(band.start,band.end,band.d)));
 }
 fn fading(tree:u32)->bool {return (demand[tree].bucket&255u)!=0u;}
 
@@ -212,8 +214,11 @@ var<workgroup> seed_scan:array<vec4<u32>,256>;
   let root=tree_at(tree);var consumers=0u;
   var fade=0u;
   if root.info.w==0u {
-   fade=terrain_share(root);
-   if fade<255u {consumers=mask(sphere(root,node_at(root.info.x)),768u);}
+   let band=fade_band(root);
+   fade=terrain_share(band);
+   // Ground cover receives sun shadows. Its terrain material supplies
+   // local occlusion in place of opaque blade-sized voxel casters.
+   if fade<255u {consumers=mask(sphere(root,node_at(root.info.x)),select(768u,256u,band.ground));}
   }
   if view.counts.w!=0u && seed_visibility[tree]==0u {consumers&=~256u;}
   // Each half remembers how deep its own reservations reached. Keep
@@ -1069,9 +1074,8 @@ fn fast_family_finish(f:Family,shared_at:u32,shared_count:u32)->vec4<u32> {
  if (task.z&256u)!=0u && source_leaves && task.y!=NONE && (n.links.w&1u)==0u {
   var step=source_step(t,n);
   let band=fade_band(t);
-  if band.w>band.z && band.z>0.0 {
-   let d=distance(vec2<f32>(t.x.w,t.z.w),band.xy);
-   step*=1.0-smoothstep(0.85*band.z,band.z,d);
+  if band.end>band.start && band.start>0.0 {
+   step*=1.0-smoothstep(0.85*band.start,band.start,band.d);
   }
   var retained=false;
   if (n.links.w>>8u)==0u {
@@ -1080,7 +1084,7 @@ fn fast_family_finish(f:Family,shared_at:u32,shared_count:u32)->vec4<u32> {
     // At a common crown priority many groups have the exact same error.
     // Spread only the optional source step of a streamed tree. The split
     // number is stable across pool swaps, views and page relocation.
-    if SOURCE_PER_TREE && band.w>band.z {
+    if SOURCE_PER_TREE && band.end>band.start {
      let phase=f32((id*0x9e3779b9u)>>16u)/65536.0;
      step*=mix(0.84,1.14,phase);
     }

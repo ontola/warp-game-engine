@@ -749,6 +749,7 @@ struct FieldGround {
 // forest.
 var<private> field_sun: f32 = 1.0;
 var<private> field_grass: f32 = 0.0;
+var<private> field_crown: f32 = 0.0;
 const FIELD_GROUND_DEFAULT = FieldGround(vec4<f32>(0.43, 0.55, 0.23, 0.3), vec4<f32>(0.32, 0.69, 0.28, 0.0),
     vec4<f32>(0.6, 0.72, 0.7, 0.8), vec4<f32>(0.85, 0.8, 0.75, 0.35), vec4<f32>(0.95, 0.97, 1.0, 0.5),
     vec4<f32>(1.0, 1.04, 1.1, 0.35), vec4<f32>(0.84, 0.87, 0.92, 0.0), vec4<f32>(0.0, 0.0, 0.0, 0.0));
@@ -974,9 +975,40 @@ fn meadow_relief(s: SurfaceIn, cover: f32, fw: f32) -> vec2<f32> {
     // of the direction of sunlight.
     let response = clamp(1.0 - dot(slope, sun.xz), 0.38, 1.58);
     let direct = response * (1.0 - shade * light.sun_color.w);
-    let strength = fade * mix(0.68, 1.0, side);
+    // Recipe grass has no opaque voxel caster. Keep soft tuft occlusion
+    // between the actual blades too, attenuating only direct sunlight.
+    let strength = select(fade, mix(0.65, 1.0, fade), m.tint.z < 0.0) * mix(0.68, 1.0, side);
     return vec2<f32>(1.0 + cover * clamp(grain + strength * height, -0.65, 0.80),
         mix(1.0, direct, cover * strength));
+}
+
+// Recipe blades have one pigment per season. Keep the same turf throughout
+// the camera fade, including between blades and across the stream boundary.
+fn field_grass_cells(ground: FieldGrass, s: SurfaceIn, f: FieldAttr, m: Material, footprint: f32) -> FieldGrass {
+    let seed = u32(s.metal + 0.5);
+    // GrassCells::roots samples this field at 1.5 m intervals. Soften its
+    // boundary over a cell, widening the filter as the footprint grows.
+    let swath = fs_noised(s.p.xz / 40.0, seed + 31u).x;
+    let threshold = 0.5 + 0.8 * swath * (1.0 - smoothstep(10.0, 40.0, footprint));
+    let width = clamp(0.04 * footprint, 0.06, 0.28);
+    let cover = smoothstep(threshold - width, threshold + width, -m.tint.z)
+        * (1.0 - smoothstep(0.2, 0.6, f.rock)) * (1.0 - smoothstep(0.65, 0.8, f.scree))
+        * (1.0 - smoothstep(0.0, 0.02, f.water)) * (1.0 - smoothstep(0.15, 0.45, f.snow));
+    if cover <= 0.0 { return ground; }
+    // Retain some variation from the soil and reduce the exposed light
+    // at blade roots. The upper canopy replaces their mean as they fade.
+    let fade = smoothstep(m.roughness, m.tint.y, distance(s.p, view.cam.xyz));
+    let blade = field_albedo(m.layer);
+    // Low angles show the darker sides of upright blades.
+    let side = 1.0 - smoothstep(0.08, 0.62, abs(dot(s.n, s.dir)));
+    // At low angles toward the sun the visible light passes through
+    // blades, just as in thin_foliage_lighting. Use the same second
+    // pigment absorption on the unresolved canopy, including dry grass.
+    let through = side * smoothstep(0.15, 0.88, dot(s.dir, light.sun_dir.xyz));
+    let transmitted = blade * blade / max(max(blade.r, blade.g), max(blade.b, 1e-4));
+    let pigment = mix(mix(blade, ground.albedo, mix(0.22, 0.11, side)), transmitted, through);
+    let turf = pigment * (0.48 + 0.21 * fade - swath * 0.22) * (1.0 - 0.18 * side);
+    return FieldGrass(mix(ground.albedo, turf, cover), ground.normal, cover);
 }
 
 fn grass_proxy(canopy: MeadowCanopy, s: SurfaceIn, f: FieldAttr, meadow_w: f32, footprint: f32) -> FieldGrass {
@@ -985,6 +1017,7 @@ fn grass_proxy(canopy: MeadowCanopy, s: SurfaceIn, f: FieldAttr, meadow_w: f32, 
     let m = material(u32(-s.scale - 0.5) + 7u);
     let radius = m.tint.y;
     if radius <= 0.0 { return ground; }
+    if m.tint.z < 0.0 { return field_grass_cells(ground, s, f, m, footprint); }
     if m.tint.z > 0.0 { return field_meadow(ground, s, f, m, distance(s.p, view.cam.xyz), footprint); }
     let d = distance(s.p.xz, view.cam.xz);
     let c = canopy.albedo;
@@ -1403,6 +1436,9 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     // Looking into the sun exposes the blade shadows between tufts. The
     // open soil would reflect a single broad highlight over the whole field.
     field_grass = grass_share * (1.0 - road_cover) * (1.0 - m_snow) * (1.0 - w) * (1.0 - forest.cover);
+    // Keep tuft relief off the trees without restoring the ground's
+    // specular reflection inside each projected silhouette.
+    field_crown = forest.cover * grass_share;
     let forward = clamp(dot(s.dir, light.sun_dir.xyz), 0.0, 1.0);
     let opposed = forward * forward;
     field_sun *= 1.0 - 0.40 * field_grass * opposed * opposed;

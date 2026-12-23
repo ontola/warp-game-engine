@@ -90,11 +90,39 @@ table in `Scene::aux` caches the minimum site value for growth in each
 fixed optimization. Beyond its edges the shader evaluates the same
 placement rule directly. Neither path adds a temporal history buffer.
 
+Recipe trunks have a fluted base around their collision cylinder and
+share vertex normals around the sides. Stems and limbs with a radius
+of at least 3 cm use the procedural bark material in rest space. This
+keeps the plates attached in wind and applies the stem receiver bias.
+Thin wood keeps its plain species colour.
+
 Mixed regions, ditch rows and missing proxies retain the analytic forest,
 which tapers upright crowns toward their tips on oblique views. For
 `--grown` the distant canopy averages tree proxies with the species
 shares, excluding understory plants. Joined banana leaf strips use
 different widths along the blade at the same triangle count.
+
+Ordinary `--grass` flights use the same GPU population for the 1.5 m
+meadow cells. Each contains nine jittered patches of 180 blades. The
+cell has full coverage within 12 m and fades out by 42 m in three
+dimensions. The streaming worker retains another 55 m of
+cells. Voxel roots store the two distances in words 9 and 10 of their
+unused source work table. Word 11 selects terrain-shaded ground cover.
+The per-variant camera uniform carries the eye height in its fourth
+component. Trees and shrubs still measure horizontal distance.
+
+The ground material shares the recipe's seasonal blade pigment and the
+40 m placement noise. A negative cover in terrain data material 7 selects
+the cell field. The positive range belongs to the arboretum meadow.
+Blades receive shadows from the scene. The terrain estimates tuft
+occlusion along the current sun direction, including in the gaps
+between nearby blades, so the cells need no voxel shadow pass.
+
+Looking toward the sun at shallow angles, the turf approximates light
+transmitted through the blades using their seasonal pigment a second
+time. Projected trees block ground reflections independently of the
+tuft detail. The coarse terrain buffer stores this coverage in five low
+bits of the second packed normal component, leaving 11 bits for that axis.
 
 ### Flying through the arboretum
 

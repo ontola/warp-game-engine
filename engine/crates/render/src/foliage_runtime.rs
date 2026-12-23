@@ -78,7 +78,7 @@ pub struct Spec {
     pub source_budget:crate::foliage_pages::source::Budget,
     pub nodes:Vec<Node>,
     /// Per node: source clusters the cull visits per error bin (source_work_table).
-    /// Voxel roots have no source work. Words 9 and 10 hold their optional fade.
+    /// Voxel roots have no source work. Words 9–11 hold fade distances and mode.
     pub source_tables:Vec<crate::foliage_pages::source::PackedSourceTable>,
     pub roots:Vec<Instance>,branches:Vec<Branch>,representations:Vec<[u32;4]>,
     proxies:Vec<GpuTree>,templates:Vec<RootTemplate>,population:crate::foliage_population::Population,pub first_owner:u32,pub slots:u32,pub error:f32,pub raster_budget:u32,pub source_cluster_budget:u32,
@@ -95,7 +95,17 @@ impl Spec {
             return Err("plant fade requires a voxel root".into());
         }
         // The selector uses word 8 for source hysteresis, even on voxel nodes.
-        self.source_tables[node][9..11].copy_from_slice(&[start.to_bits(), end.to_bits()]);
+        self.source_tables[node][9..12].copy_from_slice(&[start.to_bits(), end.to_bits(), 0]);
+        Ok(())
+    }
+
+    /// Hand a patch of short blades to a shaded terrain material. The camera
+    /// uses 3D distance and the material supplies tuft shadows at every range.
+    /// Use with [`Runtime::set_variant_fade_camera`].
+    pub fn set_ground_cover_fade(&mut self, variant: usize, start: f32, end: f32) -> Result<(), String> {
+        self.set_variant_fade(variant, start, end)?;
+        let node = self.templates[variant].node as usize;
+        self.source_tables[node][11] = 1;
         Ok(())
     }
 
@@ -682,9 +692,14 @@ impl Runtime {
     /// Use the camera's XZ and the bands configured by [`Spec::set_variant_fade`].
     /// Other variants stay fully visible. This replaces any global handover.
     pub fn set_variant_fade_centre(&self, centre: [f32; 2]) {
+        self.set_variant_fade_camera([centre[0], 0., centre[1]]);
+    }
+    /// Like [`Self::set_variant_fade_centre`], including height for ground cover.
+    pub fn set_variant_fade_camera(&self, eye: [f32; 3]) {
         // A negative start selects per-variant distances in foliage_refine.
-        *self.handover.lock().unwrap() = if centre.iter().all(|v| v.is_finite()) {
-            [centre[0], centre[1], -1., -1.]
+        // Only in that mode the global end word is free for camera height.
+        *self.handover.lock().unwrap() = if eye.iter().all(|v| v.is_finite()) {
+            [eye[0], eye[2], -1., eye[1]]
         } else {
             [0.; 4]
         };
@@ -1161,7 +1176,7 @@ impl Runtime {
     fn tilted_cell_initial_and_streamed_placements_match() {
         use super::*;
         let cooked=crate::recipe_forest::cook_meadow_cells(&[(47,0.2)],None).unwrap();
-        assert_eq!(cooked[0].plant.stats().placements,1080);
+        assert_eq!(cooked[0].plant.stats().placements,9 * 180);
         assert_eq!(cooked[0].plant.stats().branches,37);
         let p=RootPlacement {pos:Vec3::new(3.,2.,-4.),yaw:0.8,scale:1.1,variant:0,up:Vec3::new(-0.3,1.,0.2).normalize()};
         let world=[crate::foliage_population::WorldRoot {id:1,placement:p}];
@@ -1352,6 +1367,22 @@ impl Runtime {
                     assert_eq!(*seed.get_or_insert(v.bounds_max[3]), v.bounds_max[3]);
                 }
             }
+        }
+
+        // Same root and XZ, only the height changes. A terrain-shaded
+        // patch must never publish a second, opaque shadow proxy.
+        spec.set_ground_cover_fade(0, 10., 20.).unwrap();
+        let runtime = Runtime::new(&gpu, spec, &instances, &volumes).unwrap();
+        for (height, mode) in [(0., 3.), (15., 3.25), (20., 1.), (0., 3.)] {
+            runtime.set_variant_fade_camera([0., height, 0.]);
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            runtime.encode_timed(&gpu, &mut enc, &consumers, spec.first_owner, None).unwrap();
+            gpu.queue.submit([enc.finish()]);
+            let data = read(&volumes);
+            let records: &[GpuTree] = bytemuck::cast_slice(&data);
+            let base = spec.slots as usize;
+            assert!((records[base].bounds_min[3] - mode).abs() < 0.002);
+            assert_eq!(records[base + spec.roots.len()].bounds_min[3], 1.);
         }
     }
 

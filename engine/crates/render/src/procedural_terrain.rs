@@ -246,6 +246,20 @@ fn meadow_blade_colour(dry: f32, edits: [f32; 3]) -> i32 {
     pack_field_albedo(crate::meadow_windswept::mean_albedo(dry) * Vec3::from_array(edits))
 }
 
+/// Terrain beneath recipe grass. A negative threshold distinguishes the
+/// 1.5 m cells from streamed windswept blades and the simple soil tint.
+pub fn grass_cell_proxy(scene: &mut Scene, material: u32, fade: [f32; 2], cover: f32,
+    dry: f32, tint: [f32; 3]) {
+    let at = style_block(scene, material) + 7;
+    let m = &mut scene.materials[at];
+    m.layer = pack_field_albedo(crate::foliage_assembly::grass_pigment(dry) * Vec3::from_array(tint));
+    m.tint[1] = if cover > 0. { fade[1] } else { 0. };
+    m.tint[2] = -cover.clamp(0., 1.);
+    m.roughness = fade[0];
+    m.scale = 1.;
+    m.metal = 1.;
+}
+
 /// Match a streamed meadow's fade, patch coverage and live quality settings.
 /// Returns the changed material index for a partial GPU upload. Shares the
 /// grass proxy slot with the simpler tint used by static grass cells.
@@ -1598,6 +1612,16 @@ mod tests {
         assert_eq!(scene.materials[at].flags, 337);
         assert_eq!(scene.materials[at].tint, [0.4, 0., 0.]);
         assert_eq!(meadow_proxy(&mut scene, material, fade, 0., Default::default()), None);
+
+        grass_cell_proxy(&mut scene, material, [12., 42.], 0.7, 0.4, [1.; 3]);
+        let data = scene.materials[at];
+        assert_eq!(data.flags, 337);
+        assert_eq!(data.tint, [0.4, 42., -0.7]);
+        assert_eq!(data.roughness, 12.);
+        let pigment = crate::foliage_assembly::grass_pigment(0.4);
+        assert!(Vec3::from_array(unpack(data.layer)).abs_diff_eq(pigment, 1. / 4096.));
+        grass_cell_proxy(&mut scene, material, [12., 42.], 0., 0.4, [1.; 3]);
+        assert_eq!(scene.materials[at].tint[1], 0.);
     }
 
     fn terrain() -> ProceduralTerrain {

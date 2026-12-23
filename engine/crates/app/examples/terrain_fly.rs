@@ -92,8 +92,10 @@ const TREES_RECENTRE: f32 = 150.0;
 const SHADOW_SIZE: f32 = 20000.0;
 const SHADOW_CELL: f32 = 20.0;
 const SHADOW_RECENTRE: f32 = 4000.0;
-/// Loaded grass-cell domain, not source LOD distance. GPU chooses all cuts.
-const GRASS_RADIUS: f32 = 240.0;
+/// The GPU measures blade visibility from the eye. Keep the stream boundary
+/// outside the last visible cell even while the next population is cooking.
+const GRASS_FADE: [f32; 2] = [12., 42.];
+const GRASS_RADIUS: f32 = GRASS_FADE[1] + GRASS_RECENTRE + 40.;
 /// Grass cells tile their 1.5 m step exactly. At 1.15 (against bare seams
 /// of the old 3x3 lattice) the overlap doubled the blades along every seam:
 /// lines from the air. Jittered patches (cook_meadow_cells) cover the seams.
@@ -612,9 +614,9 @@ impl Game for Fly {
         // ground, in steps of sqrt(2) (each step resizes the map), at most out
         // to the trees: from 600 m up its edge read as a ring in the forest.
         if let Some(renderer)=frame.renderer() {
-            if self.inspector.is_none() && self.built_world.trees
+            if self.inspector.is_none() && (self.built_world.trees || self.built_world.grass)
                 && let Some(runtime) = renderer.gpu_forest_runtime() {
-                runtime.set_variant_fade_centre([pos.x, pos.z]);
+                runtime.set_variant_fade_camera(pos.to_array());
             }
             // A rebuilt renderer starts native: apply the mode to each one.
             if let Err(e)=renderer.set_upscale(frame.gpu,self.upscale) {
@@ -865,14 +867,6 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
             centre: [centre.x, centre.z], start, end, density: world.tree_density,
         });
     }
-    // Past the grass disc the ground takes the blades' mean colour (measured
-    // against the bare ground at the disc edge; KERN_GRASS_PROXY=r,g,b to tune).
-    if world.grass {
-        let tint=std::env::var("KERN_GRASS_PROXY").ok().and_then(|v|{
-            let p:Vec<f32>=v.split(',').filter_map(|x|x.trim().parse().ok()).collect();
-            (p.len()==3).then(||[p[0],p[1],p[2]])}).unwrap_or([0.6,0.85,0.5]);
-        layers.grass = Some(procedural_terrain::GrassProxy { radius: GRASS_RADIUS, tint });
-    }
     let stand = if world.arboretum {
         layers.forest = Some(arboretum::band(Vec2::new(centre.x, centre.z)));
         Some(arboretum::Stand::load(&mut scene, seed, *env, material, Vec2::new(centre.x, centre.z), world.branch_slots)?)
@@ -892,6 +886,13 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
         forest.page_budget.upload_bytes = 24 << 20;
     }
     let mut pool = layers.build(&mut scene, POOL, material, seed, style);
+    if world.grass {
+        scene.spatial_vegetation_aa = true;
+        let tint = std::env::var("KERN_GRASS_PROXY").ok().and_then(|v| {
+            v.split(',').map(|x| x.trim().parse::<f32>()).collect::<Result<Vec<_>, _>>().ok()?.try_into().ok()
+        }).unwrap_or([1.; 3]);
+        procedural_terrain::grass_cell_proxy(&mut scene, material, GRASS_FADE, style.grass, palette.meadow_dry_season, tint);
+    }
     if world.trees && !world.arboretum && camera_forest() {
         procedural_terrain::pair_camera_forest(&mut scene, material, grown());
         // A single recipe flora has a known variant order and one set of
@@ -1118,6 +1119,12 @@ fn recipe_spruces(scene:&mut Scene,lands:&render::biome::Lands,season:f32,world:
     let spare = roots.len().min(1 << 16);
     let capacity=(roots.len()+spare).max(grass_capacity).max(16384);
     render::foliage_runtime::plant_species_population(scene,&species,roots,capacity,branch_slots,policy)?;
+    if world.grass {
+        let forest = scene.gpu_forest.as_mut().unwrap();
+        for variant in species.len() - grass.len()..species.len() {
+            forest.set_ground_cover_fade(variant, GRASS_FADE[0], GRASS_FADE[1])?;
+        }
+    }
     if world.trees && camera_forest() {
         let forest = scene.gpu_forest.as_mut().unwrap();
         for (variant, shrub) in shrub_variants(lands, grown()).into_iter().enumerate() {
@@ -1338,10 +1345,9 @@ impl GrassCells {
                 let x = (i as f32 + 0.5) * cell + shift;
                 let d = Vec2::new(x, z).distance(centre);
                 if d > radius { continue; }
-                // The ground proxy takes over across the outer 30%. This test
-                // depends on the new centre even when the placement is cached.
+                // All overlapping cells survive a stream swap. Only the GPU
+                // changes coverage, continuously from the current camera.
                 let key = Cell::new(i, j, seed);
-                if key.hash(81) < ((d - 0.7 * radius) / (0.3 * radius)).clamp(0., 1.) { continue; }
                 let root = placements.entry((i, j)).or_insert_with(|| {
                     let ground = land.ground(x, z);
                     let sparse = 0.5 + 0.8 * terrain_field::noised(Vec2::new(x, z) / 40., seed.wrapping_add(31)).x > grass(x, z);
@@ -1797,6 +1803,7 @@ mod vegetation_tests {
             let world = World { grass, ..World::default() };
             assert!(world.tree_band().1 + world.guard() <= world.tree_radius);
             assert!(world.shrub_band().1 + world.guard() <= 490.);
+            if grass { assert!(GRASS_FADE[1] + world.guard() <= GRASS_RADIUS); }
         }
     }
 
@@ -1882,7 +1889,10 @@ mod vegetation_tests {
             assert!((p.pos.y-(0.2*p.pos.x-0.1*p.pos.z-0.015)).abs()<1e-5);
             assert!(p.up.abs_diff_eq(Vec3::new(-0.2,1.,0.1).normalize(),1e-5));
             assert!(!(2.0..4.0).contains(&p.pos.x));assert!((7..7+GRASS_VARIANT_SEEDS.len()).contains(&p.variant));
-            if let Some(next)=b.iter().find(|r|r.id==root.id) {assert_eq!(root,next);overlap+=1;}
+            let next = b.iter().find(|r| r.id == root.id);
+            let inside = Vec2::new(p.pos.x, p.pos.z).distance(Vec2::new(4., 0.)) <= 12.;
+            assert_eq!(next.is_some(), inside, "no thinning in the overlap");
+            if let Some(next) = next { assert_eq!(root,next); overlap+=1; }
         }
         assert!(overlap>a.len()/3);
     }

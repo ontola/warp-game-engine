@@ -9,7 +9,7 @@ use crate::{
     foliage_assembly::{
         Archetype, Assembly, BranchGroup, Limits, Parameters, PartGeometry, PartInstance,
     },
-    scene::{Material, THIN_FOLIAGE, TWO_SIDED},
+    scene::{BARK_LAYER, Material, THIN_FOLIAGE, TWO_SIDED},
 };
 use glam::{Mat3, Mat4, Quat, Vec3};
 
@@ -150,46 +150,58 @@ fn triangle(part: &mut PartGeometry, a: Vec3, b: Vec3, c: Vec3) {
     }
 }
 
-/// Twelve-sided closed stem. The lower 80% has constant radius; the upper collar
-/// tapers. Radius one is the apothem, so a radius-r trunk encloses an r cylinder.
+/// Closed stem with a fluted foot. The first 80% encloses the unit
+/// collision cylinder, including the faces between adjacent ring points.
 fn stem() -> PartGeometry {
+    const SIDES: usize = 12;
+    // Height, minimum apothem, and extra root flare. Five rings with
+    // both caps fit one cluster. The soil crosses the flare at about 0.07.
+    const RINGS: [(f32, f32, f32); 5] = [
+        (0.0, 1.08, 0.36),
+        (0.08, 1.06, 0.21),
+        (0.20, 1.04, 0.0),
+        (0.80, 1.0, 0.0),
+        (1.0, 0.16, 0.0),
+    ];
     let mut part = PartGeometry {
-        id: 0x5750_5354_454d_0001,
+        id: 0x5750_5354_454d_0002,
         vertices: vec![],
         indices: vec![],
     };
-    let ring = |i: usize, y: f32, radius: f32| {
-        let a = i as f32 * std::f32::consts::TAU / 12.0;
-        Vec3::new(
-            a.cos() * radius / (std::f32::consts::PI / 12.0).cos(),
-            y,
-            a.sin() * radius / (std::f32::consts::PI / 12.0).cos(),
-        )
+    let ring = |i: usize, j: usize| {
+        let a = i as f32 * std::f32::consts::TAU / SIDES as f32;
+        let (y, radius, flare) = RINGS[j];
+        let lobes = 1.0 + 0.45 * (3.0 * a + 0.7).sin() + 0.25 * (5.0 * a).cos();
+        let r = (radius + flare * lobes) / (std::f32::consts::PI / SIDES as f32).cos();
+        Vec3::new(a.cos() * r, y, a.sin() * r)
     };
-    for i in 0..12 {
-        let next = (i + 1) % 12;
-        for (y0, r0, y1, r1) in [(0.0, 1.0, 0.8, 1.0), (0.8, 1.0, 1.0, 0.16)] {
-            let (a, b, c, d) = (
-                ring(i, y0, r0),
-                ring(i, y1, r1),
-                ring(next, y1, r1),
-                ring(next, y0, r0),
-            );
-            triangle(&mut part, a, b, c);
-            triangle(&mut part, a, c, d);
+    // Share side normals across quads, including the wrap. Caps retain
+    // separate axial normals and exactly the same boundary positions.
+    let top = RINGS.len() - 1;
+    for j in 0..=top {
+        for i in 0..SIDES {
+            let next = (i + 1) % SIDES;
+            let p = ring(i, j);
+            let around = ring(next, j) - ring((i + SIDES - 1) % SIDES, j);
+            let along = ring(i, (j + 1).min(top)) - ring(i, j.saturating_sub(1));
+            part.vertices.push(Vertex {
+                pos: p.to_array(),
+                normal: along.cross(around).normalize().to_array(),
+                uv: [p.x + 0.5, p.y],
+            });
+            if j < top {
+                let a = (j * SIDES + i) as u32;
+                let b = (j * SIDES + next) as u32;
+                let step = SIDES as u32;
+                part.indices
+                    .extend_from_slice(&[a, a + step, b + step, a, b + step, b]);
+            }
         }
-        triangle(
-            &mut part,
-            Vec3::ZERO,
-            ring(i, 0.0, 1.0),
-            ring(next, 0.0, 1.0),
-        );
-        triangle(
-            &mut part,
-            Vec3::Y,
-            ring(next, 1.0, 0.16),
-            ring(i, 1.0, 0.16),
-        );
+    }
+    for i in 0..SIDES {
+        let next = (i + 1) % SIDES;
+        triangle(&mut part, Vec3::ZERO, ring(i, 0), ring(next, 0));
+        triangle(&mut part, Vec3::Y, ring(next, top), ring(i, top));
     }
     part
 }
@@ -302,6 +314,9 @@ pub fn build(
     let protected = recipe.protected_trunk_height > 0.0;
     let embed = if protected { 0.5 } else { 0.0 };
     let trunk_radius = recipe.trunk_radius * if protected { 1.0 } else { growth };
+    // Use the grown trees' procedural bark and voxel self-shadow correction
+    // on resolved stems. Keep thin wood and the many twig sprays inexpensive.
+    let wood = |radius: f32| if radius >= 0.03 { 2 } else { 0 };
     let lower_length = if protected {
         (recipe.protected_trunk_height + embed) / 0.8 + 0.01
     } else {
@@ -330,7 +345,7 @@ pub fn build(
             Quat::IDENTITY,
             -Vec3::Y * embed,
         ),
-        material: 0,
+        material: wood(trunk_radius),
     }];
     // Overlapping tapered sections give the upper trunk a continuous organic
     // axis. The protected lower cylinder still exactly encloses its collider.
@@ -345,7 +360,7 @@ pub fn build(
             id: identity(31, j),
             part: 13,
             branch: 0,
-            material: 0,
+            material: wood(radius),
             rest: Mat4::from_scale_rotation_translation(
                 Vec3::new(radius, delta.length() * 1.04, radius),
                 Quat::from_rotation_arc(Vec3::Y, delta.normalize()),
@@ -415,7 +430,7 @@ pub fn build(
                     id: identity(32, u64::from(i) * 4 + section),
                     part: 13,
                     branch: pose,
-                    material: 0,
+                    material: wood(r),
                     rest: Mat4::from_scale_rotation_translation(
                         Vec3::new(r, delta.length() * 1.06, r),
                         Quat::from_rotation_arc(Vec3::Y, delta.normalize()),
@@ -485,6 +500,12 @@ pub fn build(
     };
     let colour =
         std::array::from_fn(|i| recipe.foliage_colour[i] * (1.0 + (dry[i] - 1.0) * options.season));
+    let timber = material(recipe.wood_colour, false);
+    let bark = Material {
+        layer: BARK_LAYER,
+        scale: (trunk_radius * 0.40).clamp(0.01, 0.10),
+        ..timber
+    };
     Assembly::from_parts(
         Parameters {
             seed: options.seed,
@@ -496,7 +517,7 @@ pub fn build(
         primitive_library(),
         branches,
         instances,
-        vec![material(recipe.wood_colour, false), material(colour, true)],
+        vec![timber, material(colour, true), bark],
         limits,
     )
 }
@@ -544,6 +565,40 @@ mod tests {
             })
             .collect()
     }
+
+    #[test]
+    fn trunk_has_smooth_bark_and_a_closed_foot_around_the_collider() {
+        let r = recipe();
+        let tree = build(&r, BuildOptions::new(1), recipe_limits()).unwrap();
+        let trunk = &tree.instances[0];
+        let bark = tree.materials[trunk.material as usize];
+        assert_eq!(bark.layer, BARK_LAYER);
+        assert_eq!(bark.tint, r.wood_colour);
+        assert!((0.01..=0.10).contains(&bark.scale));
+        assert_eq!(tree.materials[0].layer, -1, "twig sprays stay plain");
+        let stem = &tree.parts[trunk.part as usize];
+        assert!(stem.indices.len() / 3 <= crate::cluster::MAX_TRIS);
+        let part = crate::cluster::Part {
+            vertices: &stem.vertices,
+            indices: &stem.indices,
+            material: trunk.material,
+        };
+        assert_eq!(
+            crate::foliage_voxel::validate_closed_part(&part).unwrap(),
+            1
+        );
+        for v in &stem.vertices {
+            let [x, y, z] = v.pos;
+            if y > 0.0 && y <= 0.8 {
+                let radial = Vec3::new(x, 0.0, z);
+                let [nx, _, nz] = v.normal;
+                let outward = Vec3::new(nx, 0.0, nz).normalize();
+                assert!(outward.dot(radial.normalize()) > 0.98, "faceted stem");
+                assert!(radial.length() * (std::f32::consts::PI / 12.0).cos() >= 1.0 - 1e-6);
+            }
+        }
+    }
+
     #[test]
     fn immutable_sprays_and_identities_survive_growth_and_season() {
         let r = recipe();
