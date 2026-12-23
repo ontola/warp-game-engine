@@ -636,7 +636,7 @@ fn the_pages_notice_is_a_card_under_the_controller_card_with_buttons() {
 /// Holding X at the jukebox fades from both in full to music only, and the
 /// next hold back; without a track or on a host that can't, X does nothing.
 #[test]
-fn holding_x_at_the_jukebox_crossfades() {
+fn x_and_the_stick_at_the_jukebox_crossfade() {
     let party = json!({
         "players": [{"id": "p0", "name": "Sanne", "color": "#e36c76"}],
         "seats": [{"index": 0, "occupant": {"kind": "local", "player_id": "p0"}, "controller": "pad-a"}],
@@ -648,9 +648,10 @@ fn holding_x_at_the_jukebox_crossfades() {
     let mut lobby = Lobby::connect_with(options(), config).unwrap();
     run_until(&mut lobby, |l| l.accepts_input() && l.world.player("p0").is_some() && l.host.game_volume() == Some(100));
     let x = game_room_sim::layout::stand_x(game_room_sim::layout::JUKEBOX);
-    let hold = |lobby: &mut Lobby, buttons: u32, ticks: u32| for _ in 0..ticks {
-        if let Some(p) = lobby.world.player_mut("p0") { p.x = x; p.y = 0.0; p.vx = 0.0; p.grounded = true; }
-        lobby.input("p0", buttons, [0.0; 2]);
+    let hold = |lobby: &mut Lobby, buttons: u32, x_axis: f32, ticks: u32| for _ in 0..ticks {
+        if let Some(p) = lobby.world.player_mut("p0") { p.x = x; p.y = 0.0; p.grounded = true; }
+        lobby.input("p0", buttons, [x_axis, 0.0]);
+        tick(lobby);
         lobby.update(1.0 / 60.0);
     };
     let volumes = |from: &mpsc::Receiver<Value>| {
@@ -658,22 +659,33 @@ fn holding_x_at_the_jukebox_crossfades() {
         from.try_iter().filter(|m| m["type"] == "set_game_volume").map(|m| m["volume"].as_u64().unwrap()).collect::<Vec<_>>()
     };
     for _ in 0..30 { if let Some(p) = lobby.world.player_mut("p0") { p.x = x; } tick(&mut lobby); }
-    hold(&mut lobby, 0, 2);
+    hold(&mut lobby, 0, 0.0, 2);
     assert_eq!(lobby.prompt_active.get("music"), Some(&true), "stands at the jukebox");
     assert!(lobby.prompts["music"].items.iter().any(|i| i.0 == "X"), "{:?}", lobby.prompts["music"].items);
-    hold(&mut lobby, game_room_sim::world::BTN_X, 90);
-    hold(&mut lobby, 0, 5);
-    let down = volumes(&from_lobby);
-    assert!(down.len() > 5 && down.is_sorted_by(|a, b| a > b), "{down:?}");
-    assert!((40..=60).contains(down.last().unwrap()), "half way after half the time: {down:?}");
-    hold(&mut lobby, game_room_sim::world::BTN_X, 30);
-    hold(&mut lobby, 0, 5);
-    let up = volumes(&from_lobby);
-    assert!(up.is_sorted_by(|a, b| a < b) && up.first() > down.last(), "the next hold goes back: {up:?}");
-    hold(&mut lobby, game_room_sim::world::BTN_X, 1);
-    hold(&mut lobby, 0, 1);
-    hold(&mut lobby, game_room_sim::world::BTN_X, 1);
-    hold(&mut lobby, 0, 1);
-    hold(&mut lobby, game_room_sim::world::BTN_X, 240);
-    assert_eq!(volumes(&from_lobby).last().map(|v| v % 100), Some(0), "stops at an end");
+    let x_down = game_room_sim::world::BTN_X;
+    hold(&mut lobby, x_down, 0.0, 90);
+    assert_eq!(volumes(&from_lobby), Vec::<u64>::new(), "X alone moves nothing");
+    assert!(lobby.prompts["music"].items[0].1.starts_with("Music 50%"), "it shows the balance: {:?}", lobby.prompts["music"].items);
+    hold(&mut lobby, x_down, -1.0, 60);
+    let left = volumes(&from_lobby);
+    assert!(left.len() > 5 && left.is_sorted_by(|a, b| a > b), "{left:?}");
+    assert!((40..=60).contains(left.last().unwrap()), "half way after half the time: {left:?}");
+    assert_eq!(lobby.world.player("p0").unwrap().vx, 0.0, "the player stands still");
+    hold(&mut lobby, x_down, 0.0, 200);
+    assert_eq!(volumes(&from_lobby), Vec::<u64>::new(), "the stick in the middle leaves it");
+    assert_eq!(lobby.prompts["music"].items[0].0, "LS", "still shown while X is down");
+    hold(&mut lobby, x_down, 1.0, 20);
+    let right = volumes(&from_lobby);
+    assert!(right.is_sorted_by(|a, b| a < b) && right.first() > left.last(), "right goes back: {right:?}");
+    // X up with the stick still over: no walking off until it was centred.
+    hold(&mut lobby, 0, -1.0, 20);
+    assert_eq!(lobby.world.player("p0").unwrap().vx, 0.0, "stands until the stick is centred");
+    assert_eq!(volumes(&from_lobby), Vec::<u64>::new(), "without X the stick moves nothing");
+    hold(&mut lobby, 0, 0.0, 1);
+    hold(&mut lobby, 0, -1.0, 5);
+    let vx = lobby.world.player("p0").unwrap().vx;
+    assert!(vx < 0.0, "then it walks again: {vx}");
+    hold(&mut lobby, 0, 0.0, 60);
+    hold(&mut lobby, x_down | game_room_sim::world::BTN_LEFT, 0.0, 240);
+    assert_eq!(volumes(&from_lobby).last(), Some(&0), "stops at music only");
 }

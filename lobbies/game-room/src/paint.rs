@@ -852,7 +852,9 @@ pub fn prompt(c: &mut Canvas, state: &Prompt) {
     for (key, label, item_on) in &state.items {
         let cap = if state.keys && !state.mouse { key_cap_on(state.half, key) } else { None };
         let bumper_key = cap.is_none() && (key == "LB" || key == "RB");
-        let badge = match cap { Some(cap) => key_cap_width(cap) + 24.0, None if bumper_key => 150.0, None => 96.0 };
+        // A stick to tilt has an arrow on both sides.
+        let tilt = is_stick(key) && key.ends_with('S');
+        let badge = match cap { Some(cap) => key_cap_width(cap) + 24.0, None if bumper_key => 150.0, None if tilt => 124.0, None => 96.0 };
         let tw = render::hud::measure(label, bold(), 44.0)[0];
         let (w, scale) = if bumper_key || cap.is_some() { (1.0, 1.0) } else { state.reveal() };
         let label_x = x + (badge - 6.0) * w + 24.0 * (1.0 - w);
@@ -874,7 +876,7 @@ pub fn prompt(c: &mut Canvas, state: &Prompt) {
         } else if cap.is_some() || bumper_key {
             glyph(c, [x + badge / 2.0, h / 2.0], 35.0, key, cap, on, pressed, 0.0);
         } else if scale > 0.02 {
-            let center = [x + (h / 2.0 - 4.0) * w + 24.0 * (1.0 - w), h / 2.0];
+            let center = [x + (if tilt { badge / 2.0 } else { h / 2.0 - 4.0 }) * w + 24.0 * (1.0 - w), h / 2.0];
             let hold = state.hold.as_ref().filter(|p| &p.0 == key).map_or(0.0, |p| p.1);
             glyph(c, center, 35.0 * scale, key, None, on, pressed, hold);
         }
