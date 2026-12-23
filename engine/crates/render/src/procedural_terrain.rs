@@ -292,13 +292,15 @@ pub fn far_forest_site(scene: &mut Scene, material: u32, style: &terrain_field::
 
 /// Pair a statistical forest with voxel roots using camera-relative variant
 /// fades. The loaded population needs a guard beyond the visible band.
-/// Call after far_forest_handover, without an atlas or planted-cell map.
+/// Call after far_forest_handover. The unused centre Z can then point
+/// to the species table built by [recipe_forest_projections].
 pub fn pair_camera_forest(scene: &mut Scene, material: u32, grown: bool) {
     let first = style_block(scene, material);
     let params = &mut scene.materials[first + 2];
     // Paired, without a fixed centre. The unused X selects the scale rule.
     params.flags = 2;
     params.tint[2] = if grown { 1. } else { 0. };
+    params.roughness = 0.;
 }
 
 /// far_forest for trees placed around `centre` (x, z) and handed over in the
@@ -334,6 +336,10 @@ pub fn forest_projections_with_albedo(
         scene.materials.resize(scene.materials.len() + 2 * forms.len(), Material::zeroed());
     }
     let start = scene.materials[params].flags as usize;
+    write_projections(scene, start, forms);
+}
+
+fn write_projections(scene: &mut Scene, start: usize, forms: &[(crate::tree_impostor::CrownProjection, Option<Vec3>)]) {
     for (i, (p, albedo)) in forms.iter().enumerate() {
         scene.materials[start + i * 2] = Material {
             tint: p.side, layer: p.layer, roughness: p.size.x, scale: p.size.y, metal: p.size.z, flags: 0,
@@ -343,6 +349,76 @@ pub fn forest_projections_with_albedo(
             roughness: p.centre.x, scale: p.centre.y, metal: p.centre.z, flags: 0,
         };
     }
+}
+
+// Match biome::layered's normalized choice on channel 7. Pad the last
+// threshold to one so roundoff never selects a missing species.
+fn species_thresholds(weights: &[f32]) -> Option<[f32; 3]> {
+    let total: f32 = weights.iter().sum();
+    if !(1..=4).contains(&weights.len()) || !total.is_finite() || weights.iter().any(|&w| w <= 0.) {
+        return None;
+    }
+    let mut cuts = [1.; 3];
+    let mut sum = 0.;
+    for (i, &weight) in weights[..weights.len() - 1].iter().enumerate() {
+        sum += weight / total;
+        cuts[i] = sum;
+    }
+    Some(cuts)
+}
+
+/// Project the same canopy species that the GPU forest draws. The pairs
+/// are whole-plant proxies and their placement weights, in variant order.
+/// Missing masks leave the analytic canopy intact. Call once after reserve
+/// and pair_camera_forest. This appends 4 MiB to Scene::aux around centre.
+pub fn recipe_forest_projections(
+    scene: &mut Scene, ground: u32, trees: &[(&crate::foliage_voxel::VoxelAsset, f32)], scale: f32,
+    centre: glam::Vec2,
+) -> bool {
+    let first = style_block(scene, ground);
+    let params = scene.materials[first + 2];
+    if params.flags != 2 || params.tint[2] != 0. || params.roughness != 0. || params.tint[1] <= 0.
+        || !scale.is_finite() || scale <= 0. { return false; }
+    let (plants, weights): (Vec<_>, Vec<_>) = trees.iter().copied().unzip();
+    let Some(cuts) = species_thresholds(&weights) else { return false; };
+    let Some(masks) = forest_field::projection::bake(scene, &plants) else { return false; };
+    let mut radius = 0.0_f32;
+    let mut height = 0.0_f32;
+    let mut mean = Vec3::ZERO;
+    let mut area = 0.;
+    let mut mean_height = 0.;
+    let total: f32 = weights.iter().sum();
+    let forms: Vec<_> = masks.into_iter().zip(trees).map(|(mut p, &(asset, weight))| {
+        p.centre *= scale;
+        p.size *= scale;
+        let edge = p.centre.abs() + 0.5 * p.size;
+        radius = radius.max(edge.x.max(edge.z));
+        height = height.max(edge.y);
+        let measured = forest_field::ForestStyle::default().measured(&[asset]);
+        let [r, g, b, _] = measured.needles;
+        let colour = Vec3::new(r, g, b);
+        let share = weight / total;
+        area += share * measured.crown[1] * scale * scale;
+        mean_height += share * measured.far[3] * scale;
+        mean += share * colour;
+        (p, Some(colour))
+    }).collect();
+    // Keep the landscape's palette. Apply the relative species colours
+    // about that mean and use the measured dimensions for subpixel crowns.
+    let mut style: forest_field::ForestStyle = bytemuck::cast([scene.materials[first], scene.materials[first + 1]]);
+    style.far[3] = mean_height;
+    style.crown[0] = (area / std::f32::consts::PI).sqrt() * forest_field::CELL;
+    style.crown[1] = area;
+    let forest: [Material; 2] = bytemuck::cast(style);
+    scene.materials[first..first + 2].copy_from_slice(&forest);
+    let table = scene.materials.len();
+    scene.materials[first + 2].roughness = table as f32;
+    let seed = scene.materials[ground as usize].metal as u32;
+    let sites = forest_field::projection::cache_sites(scene, centre, seed, params.tint[1]);
+    scene.materials.push(Material { tint: cuts, scale: height, roughness: radius, layer: pack_field_albedo(mean), flags: sites, ..Material::zeroed() });
+    scene.materials.resize(table + 1 + forms.len() * 2, Material::zeroed());
+    write_projections(scene, table + 1, &forms);
+    true
 }
 
 /// Link this stand's strip atlases to the same handover as the terrain.
@@ -1375,6 +1451,32 @@ impl TerrainRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn projected_species_match_tree_rules_including_nonuniform_weights() {
+        use crate::placement::{Cell, Spot, TerrainWorld, World};
+        for name in ["swiss", "temperate", "alpine", "lowland", "tundra"] {
+            let biome = crate::biome::Biome::named(name).unwrap();
+            let world = TerrainWorld { seed: 115, style: &biome.terrain, constraints: None };
+            let ground = world.ground(0., 0.);
+            let trees = biome.rules().remove(0);
+            let weights: Vec<_> = biome.flora.trees.iter().map(|&(_, w)| w).filter(|&w| w > 0.).collect();
+            let cuts = species_thresholds(&weights).unwrap();
+            for i in -512..512 {
+                let cell = Cell::new(i, -i / 7, world.seed);
+                let shape = (trees.shape)(&Spot { cell, ground, world: &world });
+                let variant = cuts.iter().filter(|&&cut| cell.hash(7) >= cut).count();
+                assert_eq!(variant as u32, shape.variant, "{name} at {i}");
+                let scale = (0.75 + 0.5 * cell.hash(4)) * (0.9 + 0.25 * cell.hash(5));
+                assert!((scale * biome.flora.tree_scale - shape.scale.y).abs() < 1e-6);
+                assert_eq!(shape.lift, -0.2);
+            }
+        }
+        assert_eq!(species_thresholds(&[2.]), Some([1.; 3]));
+        for weights in [&[][..], &[0.], &[-1.], &[f32::NAN], &[1.; 5]] {
+            assert!(species_thresholds(weights).is_none());
+        }
+    }
 
     #[test]
     fn forest_snow_line_follows_terrain_across_regions_and_palette_changes() {

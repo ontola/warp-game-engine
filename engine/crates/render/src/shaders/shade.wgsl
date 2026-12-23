@@ -3946,6 +3946,7 @@ fn pixel_point(px: vec2<i32>, size: vec2<u32>, ndc: vec2<f32>, dir: vec3<f32>, d
     if SHADE_PROBE == 2u { textureStore(out_hdr,px,vec4<f32>(n*0.5+0.5,1.0)); return out; }
     field_sun = 1.0;
     field_grass = 0.0;
+    far_tree_shadow = -1.0;
     out.ok = true;
     out.px = px; out.size = size; out.dir = dir; out.depth = depth;
     out.vis = vis; out.cl_material = cl.material; out.inst = inst; out.m = m; out.gust = gust;
@@ -4269,7 +4270,7 @@ fn full_material(g: FullPixel) -> FullSurface {
                     field_sun *= relief.y;
                 }
             }
-            if FAR_TREE_SHADOWS && near_sharp_cover(p) < 1.0 { far_tree_shadow = far_tree_cast(si); }
+            if FAR_TREE_SHADOWS && far_tree_shadow < 0.0 && near_sharp_cover(p) < 1.0 { far_tree_shadow = far_tree_cast(si); }
         } else { so = game_surface(si); }
         base = so.albedo;
         n = so.normal;

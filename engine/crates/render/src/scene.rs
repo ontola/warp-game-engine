@@ -768,6 +768,8 @@ pub struct Scene {
     /// Eight-legged walkers posed once per frame by the GPU.
     pub swarm: Option<crate::swarm::Spec>,
     pub textures: Vec<TextureSource>,
+    /// Layers sampled as continuous coverage, without alpha-test mip rescaling.
+    pub continuous_alpha_layers: Vec<i32>,
     /// Full-resolution sources generated at upload time. The corresponding
     /// entries in `textures` hold small previews for CPU sampling and mip tails.
     pub generated_textures: std::collections::BTreeMap<u32, GeneratedTexture>,

@@ -18,6 +18,8 @@
 use crate::terrain_field::{self, Sample, Style};
 use glam::{Vec2, Vec3};
 
+pub(crate) mod projection;
+
 pub const WGSL: &str = include_str!("shaders/forest_field.wgsl");
 
 /// Metres between tree spots.

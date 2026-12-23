@@ -211,7 +211,10 @@ Owned by the foliage work; its working checklist is
   65536 branch slots by default. Ordinary flights use camera-relative
   tree and shrub fades with extra roots loaded around the visible area.
   The terrain projects the distant trees and their shadows from the
-  same spots and respects the regional snow line. Sub-pixel camera
+  same spots and respects the regional snow line. Ordinary single-biome
+  recipe forests use species silhouettes and a cached growth test for
+  [distant trees and their shadows](vegetation-architecture.md#moving-through-a-procedural-forest).
+  Sub-pixel camera
   splats are thinned by area (kept with
   probability = disc area, drawn larger), and splat booking is calibrated
   against the splats the raster stored last frame. No CPU near-tree pool.

@@ -894,6 +894,18 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     let mut pool = layers.build(&mut scene, POOL, material, seed, style);
     if world.trees && !world.arboretum && camera_forest() {
         procedural_terrain::pair_camera_forest(&mut scene, material, grown());
+        // A single recipe flora has a known variant order and one set of
+        // weights. Region mixtures and ditch rows use their own placement.
+        if let [biome] = lands.biomes.as_slice() && !grown() && !biome.flora.tree_rows {
+            let plants = cooked_flora(lands)?;
+            let canopy = biome.flora.trees.iter().filter(|(_, w)| *w > 0.)
+                .zip(plants).map(|((_, w), plant)| Some((plant.proxy()?, *w)))
+                .collect::<Option<Vec<_>>>();
+            if let Some(trees) = canopy {
+                procedural_terrain::recipe_forest_projections(&mut scene, material, &trees,
+                    biome.flora.tree_scale, Vec2::new(centre.x, centre.z));
+            }
+        }
     }
     // The --track road: the land bends to it, and its pixels draw gravel.
     if let Some(w) = track.clone() {

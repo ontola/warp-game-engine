@@ -73,11 +73,28 @@ discs retain at least 85% of their radius and load the guard beyond it.
 Pinned layouts and the single-species inspection modes keep their own
 placement cuts. The arboretum has its own measured projections.
 
-The analytic forest tapers upright crowns toward their tips on oblique
-views. Width and height follow the placement hashes independently of
-colour. For `--grown` the distant canopy averages tree proxies with
-the species shares, excluding understory plants. Joined banana leaf
-strips use different widths along the blade at the same triangle count.
+Ordinary single-biome flights project each tree species onto the distant
+terrain. At scene creation Warp integrates the optical depth of the
+whole-plant voxels from the side and above. Up to four species share a
+256 × 256 texture. Each view is 64 × 64 with a gutter. The mip chain
+averages opacity so gaps survive filtering. The placement roll, scale and
+root depth match the detailed trees. Species tints vary around the biome
+palette. As individual trees become too small to resolve, their average
+cover and height follow the species mixture.
+
+The view and the sun project those silhouettes onto the local slope.
+Shadow coverage changes at the distance of each trunk. The terrain reuses
+the same sun projection where the detailed shadow maps run out. A 4 MiB
+table in `Scene::aux` caches the minimum site value for growth in each
+8 m cell across an 8,192 m square around the initial view. This is a
+fixed optimization. Beyond its edges the shader evaluates the same
+placement rule directly. Neither path adds a temporal history buffer.
+
+Mixed regions, ditch rows and missing proxies retain the analytic forest,
+which tapers upright crowns toward their tips on oblique views. For
+`--grown` the distant canopy averages tree proxies with the species
+shares, excluding understory plants. Joined banana leaf strips use
+different widths along the blade at the same triangle count.
 
 ### Flying through the arboretum
 
