@@ -518,7 +518,12 @@ pub struct ClusterMesh {
 
 impl ClusterMesh {
     pub fn build(parts: &[Part]) -> ClusterMesh {
-        Self::build_with_policy(parts, |_| SimplificationPolicy::Geometry)
+        // Made ahead (precook), perhaps for a scene with other material
+        // numbers: there a cluster names its part, here the part's material.
+        crate::precook::step("cluster mesh", || {
+            let numbered: Vec<Part> = parts.iter().enumerate().map(|(k, p)| Part { material: k as u32, ..*p }).collect();
+            Self::build_with_policy(&numbered, |_| SimplificationPolicy::Geometry)
+        }).with_materials(|part| parts[part as usize].material)
     }
 
     /// Build source-only clusters for deforming meshes without simplification.
@@ -810,6 +815,12 @@ impl ClusterMesh {
     /// Triangles at full detail (the DAG's leaves).
     pub fn leaf_triangles(&self) -> usize {
         self.clusters.iter().filter(|c| c.own_error == 0.0).map(|c| c.tri_count as usize).sum()
+    }
+
+    /// This mesh, built with numbers for materials, with `material` of each.
+    pub fn with_materials(mut self, material: impl Fn(u32) -> u32) -> ClusterMesh {
+        for cluster in &mut self.clusters { cluster.material = material(cluster.material); }
+        self
     }
 
     /// Append a coarse whole-mesh replacement level that activates once `error`

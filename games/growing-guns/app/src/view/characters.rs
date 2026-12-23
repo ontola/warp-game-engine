@@ -282,17 +282,44 @@ pub(crate) fn preview_model(seed: u64) -> Result<Character, String> {
     load_rig()?.warp_human(&person)
 }
 
+/// The seeded person of one seat, fitted to the player rig.
+fn fit_player(rig: &Character, seed: u64, slot: usize, profile: crate::party::PlayerColors) -> Result<Character, String> {
+    render::precook::scope(&crate::precook::player_key("body", seed, slot, profile), || {
+        let person = super::pov_arms::roster_person(seed, slot, profile);
+        let mut model = rig.warp_human_player(&person, profile.skin)?;
+        let g = crate::graphics::get();
+        if g.character_keep < 1.0 { model.simplify(g.character_keep, g.character_error); }
+        Ok(model)
+    })
+}
+
+/// The roster's models, `pause`d between people: in a browser the page draws then.
+#[cfg(target_arch = "wasm32")]
+pub(super) async fn fit_roster_slowly(seed: u64, count: usize, colors: &[crate::party::PlayerColors], pause: impl AsyncFn()) -> Result<Vec<Character>, String> {
+    let rig = load_rig()?;
+    let mut models = Vec::with_capacity(count);
+    for slot in 0..count {
+        models.push(fit_player(&rig, seed, slot, colors.get(slot).copied().unwrap_or_default())?);
+        pause().await;
+    }
+    Ok(models)
+}
+
+/// [`fit_player`] alone, for a job made ahead (crate::precook).
+pub(super) fn cook_player(seed: u64, slot: usize, profile: crate::party::PlayerColors) -> Result<Character, String> {
+    fit_player(&load_rig()?, seed, slot, profile)
+}
+
 impl Characters {
     pub(crate) fn load_roster(seed: u64, count: usize, colors: &[crate::party::PlayerColors]) -> Result<Self, String> {
         let rig = load_rig()?;
-        let models = (0..count).map(|slot| {
-            let profile = colors.get(slot).copied().unwrap_or_default();
-            let person = super::pov_arms::roster_person(seed, slot, profile);
-            let mut model = rig.warp_human_player(&person, profile.skin)?;
-            let g = crate::graphics::get();
-            if g.character_keep < 1.0 { model.simplify(g.character_keep, g.character_error); }
-            Ok::<_, String>(model)
-        }).collect::<Result<Vec<_>, _>>()?;
+        let models = (0..count).map(|slot| fit_player(&rig, seed, slot, colors.get(slot).copied().unwrap_or_default())).collect::<Result<Vec<_>, _>>()?;
+        Self::with_models(seed, models)
+    }
+
+    /// The roster of players already fitted ([`fit_roster_slowly`]).
+    pub(super) fn with_models(seed: u64, models: Vec<Character>) -> Result<Self, String> {
+        let count = models.len();
         let locomotion = Locomotion::bind(models.first().ok_or("empty player roster")?)?;
         let shaper = shape::Shaper::bind(&models[0])?;
         crate::say(&format!("characters: {count} seeded Warp Humans, roster seed {seed}, {} triangles each", models[0].triangles));

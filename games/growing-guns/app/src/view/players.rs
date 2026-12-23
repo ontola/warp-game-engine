@@ -182,9 +182,9 @@ impl PlayersView {
     }
 
     /// Player and tracer instances, rewritten every frame.
-    pub(crate) fn reserve_dynamic(&mut self, scene: &mut Scene, players: usize, seed: u64, colors: &[crate::party::PlayerColors]) {
+    pub(crate) fn reserve_dynamic(&mut self, scene: &mut Scene, players: usize, seed: u64, colors: &[crate::party::PlayerColors], fitted: Option<Vec<assets::skinned::Character>>) {
         let rigid = crate::graphics::get().rigid_characters;
-        self.characters = if !crate::graphics::get().characters && !rigid {None}else{match Characters::load_roster(seed, players, colors) {
+        self.characters = if !crate::graphics::get().characters && !rigid {None}else{match fitted.map_or_else(|| Characters::load_roster(seed, players, colors), |models| Characters::with_models(seed, models)) {
             Ok(characters) => Some(characters),
             Err(error) => { eprintln!("characters: using primitive fallback: {error}"); None }
         }};
@@ -235,10 +235,11 @@ impl PlayersView {
     }
 
     /// Gib pieces shattered from the players' own meshes.
-    pub fn reserve_gore(&mut self, scene: &mut Scene, seed: u64, cut: Option<[usize; 3]>) {
+    pub(crate) fn reserve_gore(&mut self, scene: &mut Scene, seed: u64, roster: u64, colors: &[crate::party::PlayerColors], cut: Option<[usize; 3]>) {
         // The minimum renderer's rigid pieces use the plain gib meshes.
         let models = self.characters.as_ref().filter(|_| !crate::graphics::get().rigid_characters).map_or(&[][..], |c| c.models());
-        self.gore = Some(Gore::reserve(scene, &std::mem::take(&mut self.sources), models, seed, cut));
+        let people: Vec<String> = (0..models.len()).map(|i| crate::precook::player_key("gore", roster, i, colors.get(i).copied().unwrap_or_default())).collect();
+        self.gore = Some(Gore::reserve(scene, &std::mem::take(&mut self.sources), models, &people, seed, cut));
     }
 
     fn gore(&mut self) -> &mut Gore { self.gore.as_mut().expect("reserve_gore") }

@@ -22,7 +22,9 @@ pub(crate) fn served(rel: &str) -> Option<std::path::PathBuf> {
 /// The page's background worker runs job `name` (app::web_jobs): the
 /// stadium's lighting bakes.
 #[cfg(target_arch = "wasm32")]
-pub fn job(name: &str, input: &[u8]) -> Result<Vec<u8>, String> { crate::stadium::bake_jobs::run(name, input) }
+pub fn job(name: &str, input: &[u8]) -> Result<Vec<u8>, String> {
+    if name == "growing-guns/visuals" { crate::precook::worker(input) } else { crate::stadium::bake_jobs::run(name, input) }
+}
 
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub use page::*;
@@ -75,6 +77,11 @@ mod page {
             None => crate::graphics::switch(crate::graphics::Graphics::for_level(app::web::device_level())),
         }
         app::web::log(&format!("growing-guns: graphics {}", crate::graphics::get().name()));
+        // The players and the arena are seconds of work: in a browser mostly
+        // in background workers, so the room keeps drawing.
+        #[cfg(target_arch = "wasm32")]
+        let mut game = crate::play::Gg::new_slowly(world, crate::session::Session::Local, (0..humans).collect(), async || app::web::yield_to_browser().await).await;
+        #[cfg(not(target_arch = "wasm32"))]
         let mut game = crate::play::Gg::new(world, crate::session::Session::Local, (0..humans).collect());
         // Later arenas bake their light in the page's background worker; the first in place.
         game.vis.stadium.bake_in_background = true;

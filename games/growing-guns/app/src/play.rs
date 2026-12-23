@@ -156,8 +156,20 @@ pub struct Gg {
 impl Gg {
     pub fn new(mut world: World, session: Session, slots: Vec<usize>) -> Self {
         let scripts = crate::scripts::attach(&mut world).map_err(|e| eprintln!("mods: {e}")).ok();
+        let vis = view::Visuals::build(&world);
+        Self::assemble(world, scripts, vis, session, slots)
+    }
+
+    /// [`Gg::new`] in a browser: the page keeps drawing meanwhile (`pause`).
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) async fn new_slowly(mut world: World, session: Session, slots: Vec<usize>, pause: impl AsyncFn()) -> Self {
+        let scripts = crate::scripts::attach(&mut world).map_err(|e| eprintln!("mods: {e}")).ok();
+        let vis = view::Visuals::build_slowly(&world, world.arena.seed, &[], pause).await;
+        Self::assemble(world, scripts, vis, session, slots)
+    }
+
+    fn assemble(world: World, scripts: Option<std::sync::Arc<crate::scripts::Scripts>>, mut vis: view::Visuals, session: Session, slots: Vec<usize>) -> Self {
         let roster_seed = world.arena.seed;
-        let mut vis = view::Visuals::build(&world);
         vis.hide_own_bodies(&slots);
         Gg { recorder: Default::default(), replay: None, replay_size: [1600, 900], replay_alpha: 1.0, prev: view::Pose::all(&world), stepped: true, xr_gun: None, xr_aim: None, xr_stereo: false, vis, light: view::lighting(),
             hud: hud::Hud::new(&world), ui: Default::default(), plates: Default::default(), start_seats: Vec::new(), world, session, slots, since_snap: 0.0, since_poll: 0, rebuild: true, settling: 0, ready_due: false, environment_dirty: false, split_hint_left: 0.0, inferno: false, sounds: None, crowd_tx: None, crowd_audible: true, music: None, menus: Vec::new(), pointer: Default::default(), quit: false, no_kbm: false, scripts, party: None, music_db: None, settings_file: None, gn_preview: None, names: Vec::new(), party_colors: Vec::new(), roster_seed, aim_synced: Vec::new(), live: None,
