@@ -377,3 +377,37 @@ def export_with(ob, extra, path):
         export_yup=True, export_apply=True, export_texcoords=True, export_normals=True,
         export_tangents=False, export_image_format='JPEG', export_jpeg_quality=88)
     set_material_extras(path, {'warpPreserveShading': True})
+
+def bake_levels(name, build, outdir, sizes=(1024, 512, 256), extra=None):
+    """The usual main(): build(0, True) is the material-carrying source,
+    build(d, False) each level; bake, export NAME_lod{d}.glb. extra(d)
+    may return unbaked objects (glass) exported with that level."""
+    os.makedirs(outdir, exist_ok=True)
+    hi = build(0, True); hi.name = name + '_source'
+    for d in range(len(sizes)):
+        lo = build(d, False); lo.name = f'{name}_lod{d}'
+        uv_unwrap(lo, 0.006)
+        maps = bake(lo, hi, sizes[d], None)
+        export_material(lo, maps, outdir, f'{name}_lod{d}')
+        path = os.path.join(outdir, f'{name}_lod{d}.glb')
+        more = extra(d) if extra else []
+        if more: export_with(lo, more, path)
+        else: export_glb(lo, path)
+        print(f'{name} lod{d}: {len(lo.data.polygons)} faces', flush=True)
+        lo.hide_render = True; lo.hide_set(True)
+        for o in more: o.hide_render = True; o.hide_set(True)
+    hi.hide_render = True; hi.hide_set(True)
+
+def box_mesh(name, size, at, rot=None):
+    """A plain box mesh object (size full extents, at its centre), optionally
+    turned by a 3x3/4x4 Matrix about its centre."""
+    bm = bmesh.new(); r = bmesh.ops.create_cube(bm, size=1.0)
+    m = Matrix.Translation(Vector(at))
+    if rot is not None: m = m @ rot.to_4x4()
+    transform(bm, r['verts'], m @ Matrix.Diagonal((*size, 1)))
+    return obj_from_bmesh(name, bm, 30)
+
+def paint(objs, mat):
+    for o in objs:
+        o.data.materials.clear(); o.data.materials.append(mat)
+    return objs

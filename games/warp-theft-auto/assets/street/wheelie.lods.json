@@ -1,0 +1,4 @@
+{"levels": [
+    {"model": "wheelie_lod1.glb", "below_px": 96},
+    {"model": "wheelie_lod2.glb", "below_px": 40}
+]}
