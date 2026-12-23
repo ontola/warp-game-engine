@@ -192,6 +192,9 @@ fn build_colliders_for_scene(stage: &Stage, mut scenery: Option<&mut StageScener
     for b in builder::barriers(stage) {
         phys.add_block(&b);
     }
+    for landmark in &stage.landmarks {
+        phys.add_block(&landmark.collider());
+    }
     (phys, cells.len(), trees)
 }
 
@@ -258,6 +261,7 @@ impl Race {
         if let Some(land) = &self.settings.land { self.stage.vegetation.land_tint = land.tint; }
         let stage = &self.stage;
         if let Some(scene) = &mut self.scenery {
+            scene.terrain.clear();
             scene.trees.clear();
             scene.rocks.clear();
         }
@@ -600,6 +604,26 @@ mod human_control_tests {
     fn control_rejects_nonfinite_and_clamps_device_ranges() {
         assert_eq!(Control { throttle: f64::NAN, brake: f64::INFINITY, steer: -4.0, handbrake: 3.0, shift: -9, recover: true }.sanitized(),
             Control { throttle: 0.0, brake: 0.0, steer: -1.0, handbrake: 1.0, shift: -1, recover: true });
+    }
+
+    #[test]
+    fn the_next_stage_replaces_the_whole_landscape() {
+        let settings = Settings { stage_km: 1.0, ..Settings::default() };
+        let mut race = Race::with_scenery(4, settings, Cars::load(None).unwrap());
+        let seed = race.stage.noise_seed;
+        race.new_stage(&mut Timings::default());
+        assert_ne!(race.stage.noise_seed, seed);
+        let scenery = race.scenery.as_ref().unwrap();
+        let cells = scenery.terrain.iter().map(|c| c.cell).collect::<Vec<_>>();
+        assert_eq!(cells, builder::chunk_cells(&race.stage));
+        assert!(!race.stage.landmarks.is_empty());
+        for item in &race.stage.landmarks {
+            let centre = item.collider().centre;
+            assert!(race.phys.world.colliders.iter().any(|(_, c)| {
+                c.shape().as_cuboid().is_some() && c.translation() == Vec3::new(centre.x, centre.y, centre.z)
+            }));
+            assert!(scenery.trees.iter().all(|tree| !item.occupies(tree.pos.0, tree.pos.2, 3.5)));
+        }
     }
 
     #[test]

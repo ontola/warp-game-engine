@@ -1,6 +1,7 @@
 //! CPU-only native-terrain ray probes for an F12 grass report.
 //! No scene/GPU is created. Ignores foreground objects and render CLOD;
 //! distances locate the native terrain, not a claimed exact visible-pixel ID.
+#[path="support/captured_route.rs"] mod captured_route;
 use glam::Vec3;
 use serde_json::json;
 use sideways::stage::{Stage, GRID, RUNOUT};
@@ -23,7 +24,8 @@ fn main() {
     let seed = capture["seed"].as_u64().unwrap();
     let mut rng = gdcompat::Pcg::new(seed); rng.next_u32();
     let km = capture["state"]["active_settings"]["stage_km"].as_f64().unwrap();
-    let stage = Stage::generate(&mut rng,km*1000.0+RUNOUT);
+    let generate = captured_route::generator(&capture).unwrap();
+    let stage = generate(&mut rng,km*1000.0+RUNOUT);
     assert_eq!(stage.noise_seed as i64,capture["stage_noise_seed"].as_i64().unwrap(),"only initial-stage captures supported");
     assert_eq!(stage.detail_seed as i64,capture["stage_detail_seed"].as_i64().unwrap());
     let camera = &capture["views"][0]["camera"];

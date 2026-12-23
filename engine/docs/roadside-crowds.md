@@ -1,123 +1,62 @@
-# Roadside crowds prototype
+# Sideways roadside spectators
 
-Status: opt-in source foundation, CPU and WGSL validated on 2026-10-24.
-No GPU image, timing, motion-oracle or playtest acceptance has been performed.
-The existing live session was not interrupted. This is procedural placeholder
-quality, not a finished character-art or 100,000-person crowd system.
+Native Sideways and the browser race both use [Warp Humans](warp-humans.md).
+Fans gather on both sides of the start and finish gates, with smaller groups
+along the course and larger turnouts by bends. They face the approach and
+wave and hop more energetically as cars come past. They have no colliders
+and draw no random numbers from the race.
 
-## Enable and reproduce
+## Placement
 
-Set `SIDEWAYS_CROWDS=1` before constructing a stage with `play` or `shot`.
-Omitting the variable keeps the feature off. The Windows development launcher
-records the variable in its manifest. Play snapshots (including F12 state) and
-shot metadata record actual actor/part/clip counts, atlas size and quality.
-The current release candidate intentionally leaves this feature disabled.
+The road furniture and spectators share a terrain and obstacle index.
+The browser's separate lists of trunks and rocks feed the same checks as
+the native chunks. Each candidate stands 4 to 7.5 metres beyond the road
+edge, clear of nearby trees, stumps, rocks and buildings. The check uses
+the nearest road section even when two turns come close together. The
+toes and heels of both feet need dry support on the collision triangles,
+with at most 5.5 cm of height difference. A group can move to another
+spot, shrink or disappear where verges are steep, low or crowded.
 
-The first application creates groups of 6–12 candidates and occasional groups
-of 32–48. It searches nearby route positions and both verges, preferring curves,
-and can shrink or reject a group if there is no safe space. A single shared world
-pool is capped at 256 people / 3,840 rigid parts, independent of player count.
-Groups are deterministic from the stage's existing seeds and never consume the
-simulation RNG. Height, three torso widths, skin/clothing palettes, facing,
-idle/cheer clip, phase and playback rate vary deterministically.
+The stage seeds set stature, clothing, appearance and gesture timing.
+Some fans keep their generated shirt and others wear bright team colours.
+For a crowd with team shirts, call `Crowd::set_human_shirt` with an sRGB
+colour after `set_humans` and before the first `flush`.
 
-Placement samples the native terrain triangles with their actual diagonal.
-Both footprints must have support, a height spread no greater than 5.5 cm,
-sufficient road clearance (at least 4.5 m outside the drivable width), no water,
-and no nearby source tree/rock/stump or other spectator. The bodies remain
-upright; this prototype has no foot IK. Spectators cast ordinary shadows but
-are not marked as forest/solid GI proxies and have no gameplay colliders.
+## Rendering
 
-## Reusable renderer API
+One pool of up to 256 people serves all cameras. `Audience::prepare` loads
+their identities when a renderer is built. Native startup, tree edits and
+new stages use the graphics worker. Each frame, `Audience::animate` sets
+the shared crowd excitement from the nearest car-to-spectator distance,
+rising from 35% at 48 metres to 100% within 16 metres. The GPU computes
+individual poses on the presentation clock, then chooses visible people
+and geometry detail for each view. The crowd's pose slots precede the
+car range so updating the cars leaves them intact.
 
-`render::baked_animation::BakedAnimations` contains shared `Clip` atlases,
-`Actor` root/phase/rate data and `Part` bindings to ordinary scene instances.
-`Scene.baked_animations` is optional. `Renderer::set_animation_time(seconds)`
-sets one presentation clock for the world. It is independent of wind strength.
+For a matched native capture without spectators, set `SIDEWAYS_CROWDS=0`
+before launching Sideways. Play captures and shot metadata record the
+active count under `crowds`.
 
-Clips contain periodic frame-major model-space rigid poses, with quaternion
-rotation and translation (32 bytes per pose). The crowd application bakes two
-48-frame, 15-part clips once: idle and cheer. They share 46,080 pose bytes across
-all actors. Rotation uses shortest-arc normalized interpolation; scale is
-uniform at the actor root. Body dimensions are baked into reusable mesh assets,
-so animation does not introduce sheared normal bases. A future importer can
-supply the same rigid pose format; smooth skeletal skinning is not implemented.
+## Headless checks
 
-One bounded compute dispatch writes each part's live 3×4 instance matrix and
-current conservative sphere before shadow and camera passes. Existing source
-cluster LOD, per-view frustum/fog culling and visibility-buffer shading are used.
-There is no independent animation evaluation per camera and no CPU per-person
-update. Animation computes the entire bounded pool even when some people are
-offscreen; GPU worklist/animation LOD and distant impostors are future work.
-The generic API rejects over 384 actors, 8,192 parts, 16 clips or 65,536 poses.
+Run from the repository root with a fresh output directory per capture.
 
-Parts are appended before the contiguous CPU-updated car instances. The
-renderer rejects CPU range updates overlapping animated owners and rejects
-owners also driven by foliage wind. Actual poses feed shadow culling and
-invalidate cached direct shadows when time changes; that cache cost needs
-measurement before choosing a production population budget.
-
-Ordinary rigid motion already uses the current instance inverse and the
-previous instance matrix in `motion.wgsl`. Those buffers are snapshotted after
-all cameras. The new pass runs before every view and writes the same instance
-buffer, so it requires no new motion format. CPU correspondence passes, but
-this is not evidence of GPU DLSS correctness: compare animated source pixels
-and motion vectors in a dedicated GPU fixture before promotion.
-
-## Verified checks
-
-- `cargo test -p render baked_animation -- --nocapture`: **3 passed**. WGSL/Naga
-  and byte layouts; loop continuity; interpolation bounds; rigid current/old
-  correspondence; shared pose over four views; invalid/duplicate owner,
-  double-deformation, malformed atlas and capacity rejection.
-- `cargo test -p cli roadside_crowds -- --nocapture`: **3 passed**. Native-ground
-  placement and road clearance, deterministic output and unchanged stage data,
-  fixed feet and clip continuity, outward body geometry winding.
-- Real generated seed-1, 1,600 m CPU fixture: **81 actors in 7 groups**, group
-  sizes 7, 6, 6, 12, 6, 10 and 34; **1,215 shared parts**. This is a placement
-  result, not a render-performance measurement.
-- Main CLI compiled with the feature's optional hooks. No physics/simulation
-  core source was changed. No GPU test or game restart was run by this task.
-
-## Next exclusive-GPU check
-
-The production-path fixture is now `crates/cli/examples/crowds_gpu.rs`:
-
-```powershell
-cargo run -p cli --release --example crowds_gpu --features render/dlss -- FRESH_DIRECTORY --cpu-only
-cargo run -p cli --release --example crowds_gpu --features render/dlss -- FRESH_DIRECTORY --four-views
+```sh
+cargo test --locked -p cli --bin sideways roadside_crowds
+cargo test --locked -p sideways-web --lib roadside_crowds
+cargo run --release --locked -p cli --example crowds_gpu -- build/crowd-placement --cpu-only
+cargo run --release --locked -p cli --example crowds_gpu -- build/crowd-native --native-only --four-views
+cargo run --release --locked -p cli --example crowds_gpu --features render/dlss -- build/crowd-dlss --four-views
 ```
 
-It enables crowds only in its own process. CPU-only mode constructs the real
-placement/animation data and verifies that both mixed idle/cheer and large
-groups have usable camera targets; it does not create a GPU. GPU mode uses
-`visuals::build_live`, the production meshes/materials/animation pass, and the
-actual actor roots to select close, medium and large-group cameras. Native
-1920x1080 and DLSS Quality capture the same 16-frame actor-motion sequence;
-a second sequence holds actors still and moves only the camera. The optional
-four-view capture is 3840x2160 output with four 1920x1080 panels sharing the
-same world pool. DLSS failure is an error, never a silent native fallback.
+The CPU example checks that seed 1 has supported groups to film. The
+GPU example records 16 frames each of spectator motion and camera motion
+at 1920×1080 with selected PNGs. The optional four-view frame is 3840×2160.
+The default comparison also requests DLSS Quality. Use `--native-only` on
+machines without DLSS. Run GPU checks serially on an idle GPU.
 
-Each saved frame checks the actual post-compute instance matrices, bounds,
-identity and planted feet against the CPU quaternion reference. Torso picks
-also check that real crowd owners are visible. `report.json` records images,
-actual render sizes, per-pass timings and numeric acceptance separately from
-visual acceptance. Image inspection remains required; this fixture does not
-independently read motion-vector textures or establish a crowd-off/on cost.
-
-1. Construct a fresh stage with `SIDEWAYS_CROWDS=1`; log population and camera
-   positions. Inspect a close idle/cheer group, medium group and large group.
-2. Read back actual post-compute matrices at times 0, 0.25 and 1.0 and compare
-   against `BakedAnimations::sample`, including spheres and planted feet.
-3. Render identical one-view and four-view poses: appearance and animation must
-   match for equal cameras and world time; check all shadow passes.
-4. Freeze time, move only the camera; then freeze the camera and move only the
-   actors. Compare native and DLSS motion/edges, especially hands and heads.
-5. Measure paired off/on scenes with matched cameras and routes. Report crowd
-   compute, raster and shadow cost separately; do not infer 120 FPS support
-   from the small atlas or CPU tests. The 4K / four-player / 120 FPS target
-   remains unproven.
-
-Full skinning/VAT import, richer faces/clothing, collisions/reactions, crowd
-avoidance, impostors, animation LOD and migration to a moving actor pool remain
-outside this bounded first implementation.
+Inspect the images alongside `report.json`. Warp Humans draw in a separate
+pass from ordinary mesh picking. The native motion check counts changing
+pixels around the projected spectators with wind off. Other overlapping
+geometry can also affect this count. The reported GPU times cover the whole
+scene and cannot establish the cost of the crowd in isolation.

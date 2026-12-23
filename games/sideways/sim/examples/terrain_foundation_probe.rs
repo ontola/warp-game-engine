@@ -9,7 +9,7 @@ fn actual_stage() -> Stage {
     // Recorded stage seeds are consecutive draws 835 and 836 of Pcg(seed=1).
     // Replay that state directly: no physics, rendering, car assets or window.
     let mut rng=Pcg::new(1);rng.skip(835);
-    let s=Stage::generate(&mut rng,3000.0+RUNOUT);
+    let s=Stage::generate_recorded(&mut rng,3000.0+RUNOUT);
     assert_eq!((s.noise_seed,s.detail_seed),(370671355,-305494282));
     s
 }

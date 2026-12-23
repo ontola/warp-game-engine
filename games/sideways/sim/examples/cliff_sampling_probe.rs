@@ -11,7 +11,7 @@ fn triangle(s:&Stage,x:f64,z:f64,pitch:f64)->f64 {
 }
 fn stats(mut a:Vec<f64>)->serde_json::Value {a.sort_by(f64::total_cmp);json!({"n":a.len(),"mean":a.iter().sum::<f64>()/a.len()as f64,"p95":a[a.len()*95/100],"max":a.last()})}
 fn main() {
-    let mut rng=Pcg::new(1);rng.next_u32();let mut s=Stage::generate(&mut rng,3000.0+RUNOUT);
+    let mut rng=Pcg::new(1);rng.next_u32();let mut s=Stage::generate_recorded(&mut rng,3000.0+RUNOUT);
     if std::env::args().any(|s|s=="--dry") {s.rivers.clear();}
     assert_eq!((s.noise_seed,s.detail_seed),(683407368,2033395789));
     let mut reports=Vec::new();

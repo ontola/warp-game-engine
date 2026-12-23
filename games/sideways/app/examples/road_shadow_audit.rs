@@ -33,7 +33,7 @@ fn hit(o:Vec3,d:Vec3,tri:[Vertex;3])->Option<f32> {
 fn main()->Result<(),String> {
     let out=std::env::args().nth(1).ok_or("output JSON required")?;
     let mut rng=gdcompat::Pcg::new(1);rng.next_u32();
-    let stage=sideways::stage::Stage::generate(&mut rng,3000.+sideways::stage::RUNOUT);
+    let stage=sideways::stage::Stage::generate_recorded(&mut rng,3000.+sideways::stage::RUNOUT);
     assert_eq!((stage.noise_seed,stage.detail_seed),(683407368,2033395789));
     let mesh=visuals::road_mesh(&stage,0);let source=triangles(&mesh,1.,0.);
     let car=Vec3::new(-9.260852813720703,11.925579071044922,-1025.5147705078125);

@@ -23,7 +23,7 @@ fn source(v:&[Vertex],c:&Chunk,p:Vec3)->(Vec3,f32) {
 }
 fn stats(mut values:Vec<f32>)->Value {if values.is_empty(){return json!(null)}values.sort_by(f32::total_cmp);json!({"mean":values.iter().sum::<f32>()/values.len()as f32,"p95":values[values.len()*95/100],"max":values.last(),"n":values.len()})}
 fn main() {
-    let mut rng=gdcompat::Pcg::new(1);rng.next_u32();let stage=Stage::generate(&mut rng,3000.0+RUNOUT);
+    let mut rng=gdcompat::Pcg::new(1);rng.next_u32();let stage=Stage::generate_recorded(&mut rng,3000.0+RUNOUT);
     assert_eq!((stage.noise_seed,stage.detail_seed),(683407368,2033395789));
     let camera=Vec3::new(-16.447708,1.2655956,-849.5579);let pixels=720.0/(64f32.to_radians()*0.5).tan();
     let indices:Vec<u32>=(0..N-1).flat_map(|z|(0..N-1).flat_map(move|x|{let a=(z*N+x)as u32;let n=N as u32;[a,a+n,a+1,a+1,a+n,a+n+1]})).collect();

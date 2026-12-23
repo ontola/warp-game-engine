@@ -1,9 +1,10 @@
-//! Sideways, the gravel rally game, as a deterministic simulation.
+//! Sideways, the mixed-surface rally game, as a deterministic simulation.
 
 pub mod ai;
 pub mod bench;
 pub mod builder;
 pub mod car;
+pub mod countryside;
 pub mod game_assets;
 pub mod physics;
 pub mod race;

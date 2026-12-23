@@ -16,6 +16,7 @@
 #[path="../src/plant_population.rs"] mod plant_population;
 #[path="../src/voxel_tree_patch.rs"] mod voxel_tree_patch;
 #[path="../src/visuals.rs"] mod visuals;
+#[path="support/captured_route.rs"] mod captured_route;
 use glam::Vec3;
 use render::cluster::{ClusterMesh,Vertex};
 use serde_json::{Value,json};
@@ -69,7 +70,8 @@ fn main()->Result<(),String> {
     if capture["state"]["race_round"].as_u64()!=Some(1){return Err("this bounded audit supports exact round one only".into());}
     let mut rng=gdcompat::Pcg::new(capture["seed"].as_u64().ok_or("seed")?);rng.next_u32();
     let km=capture["state"]["active_settings"]["stage_km"].as_f64().ok_or("stage length")?;
-    let stage=sideways::stage::Stage::generate(&mut rng,km*1000.+sideways::stage::RUNOUT);
+    let generate = captured_route::generator(&capture)?;
+    let stage=generate(&mut rng,km*1000.+sideways::stage::RUNOUT);
     if capture["stage_noise_seed"].as_i64()!=Some(stage.noise_seed as i64)||capture["stage_detail_seed"].as_i64()!=Some(stage.detail_seed as i64) {
         return Err("stage history mismatch".into());
     }
