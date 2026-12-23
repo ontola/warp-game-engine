@@ -97,7 +97,7 @@ impl TailoringProfile {
         if !(0.0..=1.0).contains(&self.belly) { return Err("belly must be in 0..1".into()); }
         if !(0.0..=1.0).contains(&self.caricature) { return Err("caricature must be in 0..1".into()); }
         Ok(assets::skinned::Tailoring {
-            anatomy: None, look: None,
+            anatomy: None, look: None, features: None,
             caricature: (255. * self.caricature).round() as u8,
             suit: rgb(&self.suit)?, shirt: rgb(&self.shirt)?, tie: rgb(&self.tie)?,
             belly: self.belly, shades: rgb(&self.shades)?, moustache: self.moustache, beard: self.beard,
@@ -147,6 +147,9 @@ pub struct HumanPool {
     /// Eye and hair colour, redness, freckles and so on of a close-up face;
     /// what it leaves out is seeded.
     pub look: Option<assets::skinned::Look>,
+    /// The shape of a close-up face: nose, jaw, chin, cheeks, lips, eyes and
+    /// brows; what it leaves out is seeded.
+    pub features: Option<assets::skinned::Features>,
     /// Age range in years (adults); default: seeded, 18 to 78 with the
     /// young the most.
     pub age: Option<[f32; 2]>,
@@ -157,7 +160,7 @@ pub struct HumanPool {
 }
 
 impl Default for HumanPool {
-    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, fingers: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, androgen: None, frame: None, fat_distribution: None, angularity: None, hair: None, garment: None, tailoring: None, anatomy: None, look: None, age: None, seed: 1, dye: false } }
+    fn default() -> Self { HumanPool { count: 8, reserved: 0, distant: 0, variety: 4, style: "person".into(), skin: None, shirt: None, gripping: false, fingers: false, height: [1.6, 1.9], weight: None, muscle: None, shape: None, androgen: None, frame: None, fat_distribution: None, angularity: None, hair: None, garment: None, tailoring: None, anatomy: None, look: None, features: None, age: None, seed: 1, dye: false } }
 }
 
 impl Default for GameToml {
@@ -345,6 +348,11 @@ mod tests {
         assert_eq!((look.eyes, look.pupil, look.veins), (Some([1., 0., 0.]), Some(0.5), None));
         for bad in ["redness=1.1", "veins=-0.1", "shine=nan", "eyes='blue'", "hair='#12'", "wrong=0"] {
             assert!(parse(bad).is_err(), "{bad}");
+        }
+        let shape = |fields: &str| GameToml::parse(&format!("[humans.actor]\nfeatures={{ {fields} }}"));
+        assert_eq!(shape("lips=-1, nose_tip=0.5").unwrap().humans["actor"].features.unwrap().nose_tip, Some(0.5));
+        for bad in ["lips=1.1", "jaw_width=nan", "ears=0"] {
+            assert!(shape(bad).is_err(), "{bad}");
         }
     }
 
