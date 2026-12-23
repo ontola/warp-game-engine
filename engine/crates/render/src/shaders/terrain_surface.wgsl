@@ -532,7 +532,7 @@ fn far_profiles(p: vec2<f32>, dir: vec2<f32>, shear: f32, radius: f32, span: f32
     for (var i = 0; i < 4; i++) {
         let step = vec2<i32>(i & 1, i >> 1u);
         let c = cell + step;
-        let h = ff_mix(u32(c.x) * 0x9e3779b9u ^ u32(c.y) * 0x85ebca6bu ^ seed);
+        let h = ff_mix((u32(c.x) * 0x9e3779b9u) ^ (u32(c.y) * 0x85ebca6bu) ^ seed);
         let jitter = vec2<f32>(f32(h & 65535u), f32(h >> 16u)) / 65535.0 - 0.5;
         let delta = (vec2<f32>(step) - f + 0.4 * jitter) * pitch;
         let t = clamp(dot(delta, axis) / height, -1.0, 1.0);

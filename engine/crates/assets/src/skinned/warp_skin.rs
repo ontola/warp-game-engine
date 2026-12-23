@@ -262,13 +262,15 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32, 
         let near = line.windows(2).map(|w| segment(fold_at, w[0], w[1])).fold(f32::MAX, f32::min);
         smooth(width, 0., near)
     };
-    let lid = groove(&[Vec2::new(0.018, 0.004), Vec2::new(0.023, 0.0088), Vec2::new(0.031, 0.0108), Vec2::new(0.039, 0.0092), Vec2::new(0.047, 0.004)], 0.0019) * own(0x301);
+    let lid = groove(&[Vec2::new(0.018, 0.004), Vec2::new(0.023, 0.0088), Vec2::new(0.031, 0.0108), Vec2::new(0.039, 0.0092), Vec2::new(0.047, 0.004)], 0.0023) * own(0x301)
+        // It runs out before the corner of the eye.
+        * smooth(0.046, 0.034, q.x.abs()) * smooth(0.017, 0.022, q.x.abs());
     let smile = groove(&[Vec2::new(0.0195, -0.036), Vec2::new(0.027, -0.054), Vec2::new(0.034, -0.076)], 0.0075) * own(0x302);
     let wing = groove(&[Vec2::new(0.0165, -0.030), Vec2::new(0.0205, -0.037), Vec2::new(0.0195, -0.045)], 0.0024);
     let above_lip = groove(&[Vec2::new(0., -0.052), Vec2::new(0., -0.064)], 0.0042) * own(0x303);
     let above_chin = groove(&[Vec2::new(0., -0.0945), Vec2::new(0.011, -0.0935), Vec2::new(0.017, -0.090)], 0.0065) * own(0x304);
     let form = (0.8 * lid + 0.35 * smile + 0.7 * wing + 0.35 * above_lip + 0.45 * above_chin).min(1.) * front * skin;
-    height -= (0.000_55 * lid + 0.000_75 * smile + 0.000_60 * wing + 0.000_55 * above_lip + 0.000_80 * above_chin) * front * skin;
+    height -= (0.000_50 * lid + 0.000_75 * smile + 0.000_60 * wing + 0.000_55 * above_lip + 0.000_80 * above_chin) * front * skin;
 
     // Expression lines that age leaves: across the forehead, fanning from
     // the outer eye corners.
@@ -602,6 +604,9 @@ pub(super) const EYE_PATCH: ([f32; 2], f32) = ([0.914, 0.086], 0.066);
 /// How far across the patch the eyeball's outline lies (1 is its edge). The
 /// shader finds the point of the eye from these (shade.wgsl `EYE_CENTRE`).
 pub(super) const EYE_SPAN: f32 = 0.94;
+/// Where in the patch, across and down, the pink of the inner corner of the
+/// eye is: outside the eyeball's outline.
+pub(super) const EYE_FLESH: f32 = 0.93;
 
 /// Where a person's eyebrows grow and what the face texture holds there.
 #[derive(Clone, Copy)]
@@ -671,7 +676,7 @@ fn iris_color(traits: Traits) -> Vec3 {
     } else if roll < 1. - 0.30 * light {
         Vec3::new(0.33, 0.42, 0.26) // green
     } else if roll < 1. - 0.10 * light {
-        Vec3::new(0.30, 0.46, 0.62) // blue
+        Vec3::new(0.34, 0.45, 0.56) // blue
     } else {
         Vec3::new(0.46, 0.52, 0.56) // grey
     };
@@ -684,9 +689,13 @@ fn iris_color(traits: Traits) -> Vec3 {
 /// this is too coarse for.
 fn eye(x: f32, y: f32, traits: Traits) -> Vec3 {
     let seed = traits.seed;
-    // The iris is 0.37 of the eyeball's radius.
+    if x.min(y) > EYE_FLESH - 0.12 {
+        let blood = 0.5 + 0.5 * noise(Vec3::new(x, y, 0.), 0.03, seed ^ 11);
+        return Vec3::new(0.52, 0.30, 0.26).lerp(Vec3::new(0.80, 0.50, 0.44), traits.fair) * (1. - Vec3::new(0.05, 0.22, 0.20) * blood);
+    }
+    // The iris is 0.35 of the eyeball's radius (shade.wgsl `IRIS`): 12 mm.
     let (x, y) = (x / EYE_SPAN, y / EYE_SPAN);
-    let r = x.hypot(y) / 0.37;
+    let r = x.hypot(y) / 0.35;
     let angle = y.atan2(x);
     let at = Vec3::new(angle.cos(), angle.sin(), 0.);
     // Fibres run from the pupil outward, in two layers.
@@ -705,8 +714,8 @@ fn eye(x: f32, y: f32, traits: Traits) -> Vec3 {
     // few fine vessels.
     let p = Vec3::new(x, y, 0.);
     let vessel = 1. - smooth(0.0, 0.10, noise(p * 1.9, 1., seed ^ 9).abs());
-    let edge = smooth(1.15, 2.4, r);
-    let mut white = Vec3::new(0.76, 0.735, 0.71).lerp(Vec3::new(0.70, 0.50, 0.46), 0.6 * edge);
+    let edge = smooth(1.05, 2.2, r);
+    let mut white = Vec3::new(0.70, 0.665, 0.635).lerp(Vec3::new(0.68, 0.47, 0.42), 0.6 * edge);
     white = white.lerp(Vec3::new(0.72, 0.36, 0.32), 0.22 * vessel * smooth(1.05, 2.0, r));
     // The rim of the iris is soft: the cornea's edge overlaps the white.
     // The upper lid and its lashes shade the top of the eye.
@@ -838,7 +847,13 @@ impl FacePaint<'_> {
         // that work.
         let lips = lip(u, v);
         let own = cheek * 255.;
-        color = (own * (color.max(Vec3::ONE) / own).powf(0.35)).lerp(own * Vec3::new(0.86, 0.72, 0.73).lerp(Vec3::new(0.93, 0.70, 0.69), traits.fair), lips);
+        // Of its brows and the light above its eyes nothing: they left
+        // orange and white stains beside the person's own brows.
+        let keep = texel.map_or(0.35, |t| {
+            let at = t.p * 1000.;
+            0.35 * (1. - smooth(14., 20., at.x.abs()) * smooth(70., 60., at.x.abs()) * smooth(-2., 5., at.y) * smooth(38., 30., at.y))
+        });
+        color = (own * (color.max(Vec3::ONE) / own).powf(keep)).lerp(own * Vec3::new(0.86, 0.72, 0.73).lerp(Vec3::new(0.93, 0.70, 0.69), traits.fair), lips);
         if let Some(t) = texel {
             // The painting calls the nose, the lips and the skin between
             // them no skin at all, and they shone like plastic. Here all is

@@ -697,9 +697,8 @@ impl Character {
                 face_style::build(&mut body, &mut indices, &worn);
             }
         }
-        if close_face {
-            round_eyes(&mut body, &mut indices, base_len, scale.x / scale.y);
-        }
+        // From here on: the flesh in the inner corners of the eyes.
+        let flesh = if close_face { round_eyes(&mut body, &mut indices, base_len, scale.x / scale.y) } else { usize::MAX };
         if person.garment().top == render::humans::Top::Pullover {
             sleeve::ease(&mut body[..base_len.0], &indices[..base_len.1], suited);
         }
@@ -758,7 +757,8 @@ impl Character {
             if let Some(face) = &face {
                 if v.material == 6 {
                     inf = Influence { joints: [0;8], weights: [0.;8] };
-                    inf.joints[0] = (face.first + usize::from(p.x > 0.)) as u32;
+                    // That flesh does not turn with the eye.
+                    inf.joints[0] = if i < flesh { face.first + usize::from(p.x > 0.) } else { face.head } as u32;
                     inf.weights[0] = 1.;
                 } else if v.lid_closure != Vec3::ZERO || v.expression != [0.; 2] {
                     inf = Influence { joints: [0;8], weights: [0.;8] };
@@ -797,7 +797,11 @@ impl Character {
                 }
                 inf.weights[skull] -= inf.weights[6] + inf.weights[7];
             }
-            let uv = if v.material == 6 {
+            let uv = if v.material == 6 && i >= flesh {
+                let ([cu, cv], half) = warp_skin::EYE_PATCH;
+                let [x, y] = [v.normal.x, -v.normal.y].map(|n| warp_skin::EYE_FLESH + 0.03 * n);
+                [cu + x * half, cv + y * half]
+            } else if v.material == 6 {
                 // A fitted person's eyes are drawn into a free patch of
                 // their own face texture; others share the eye tile.
                 let ([cu, cv], half) = if close_face { warp_skin::EYE_PATCH } else { ([0.5; 2], 1.) };
@@ -1035,8 +1039,9 @@ pub(super) fn eye_midpoint(body: &[BodyVertex]) -> Vec3 {
 /// have some thirty vertices in view whose normals lie up to twelve degrees
 /// off: the iris and what mirrors in the eye came out with corners. `wide`:
 /// how much wider than high the skeleton makes a head (1: as modelled), which
-/// would draw the iris out to an oval.
-fn round_eyes(body: &mut Vec<BodyVertex>, indices: &mut Vec<u32>, of: (usize, usize), wide: f32) {
+/// would draw the iris out to an oval. Returns where the vertices of the
+/// flesh in the inner corners begin (`caruncle`).
+fn round_eyes(body: &mut Vec<BodyVertex>, indices: &mut Vec<u32>, of: (usize, usize), wide: f32) -> usize {
     let wide = Vec3::new(wide, 1., wide);
     const RINGS: u32 = 10;
     const SPOKES: u32 = 28;
@@ -1079,6 +1084,56 @@ fn round_eyes(body: &mut Vec<BodyVertex>, indices: &mut Vec<u32>, of: (usize, us
                 (sum + w * r, weight + w)
             });
             v.position = centre + v.normal * (sum / weight) / wide;
+        }
+        for ring in 0..RINGS {
+            for spoke in 0..SPOKES {
+                let [a, b] = [spoke, (spoke + 1) % SPOKES].map(|k| first + ring * SPOKES + k);
+                let (c, d) = (a + SPOKES, b + SPOKES);
+                if ring > 0 {
+                    indices.extend([a, d, b]);
+                }
+                indices.extend([a, c, d]);
+            }
+        }
+    }
+    let flesh = body.len();
+    caruncle(body, indices, of.0);
+    flesh
+}
+
+/// The pink flesh in the inner corner of each eye. The body leaves a hollow
+/// there, five millimetres deep between the eyeball and the corner of the
+/// lids, and an eye that ends at its white looks cut off.
+fn caruncle(body: &mut Vec<BodyVertex>, indices: &mut Vec<u32>, of: usize) {
+    const RINGS: u32 = 6;
+    const SPOKES: u32 = 12;
+    let mm = 0.001 / warp_skin::METRES;
+    for side in [-1., 1.] {
+        let own: Vec<Vec3> = body[..of].iter().filter(|v| v.material == 6 && v.position.x * side > 0.).map(|v| v.position).collect();
+        let Some(&eye) = own.first() else { continue };
+        let (lo, hi) = own.iter().fold((eye, eye), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
+        let middle = (lo + hi) * 0.5;
+        // The corner: the innermost point of the lower lid's rim, which
+        // looks up and does not move in a blink.
+        let corner = body[..of].iter().filter(|v| v.material == warp_skin::FACE && v.lid_closure == Vec3::ZERO && v.normal.y > 0.5)
+            .map(|v| v.position)
+            .filter(|p| {
+                let d = (*p - middle) * Vec3::new(side, 1., 1.) / mm;
+                d.x > -17. && d.x < -10. && d.y > -7.5 && d.y < -1.5 && d.z > 8.
+            })
+            .min_by(|a, b| (a.x * side).total_cmp(&(b.x * side)));
+        let Some(corner) = corner else { continue };
+        let centre = corner + Vec3::new(2.4 * side, 0.5, -2.7) * mm;
+        let size = Vec3::new(3.6, 2.6, 1.9) * mm;
+        let like = body[..of].iter().find(|v| v.material == 6).copied().expect("an eye");
+        let first = body.len() as u32;
+        for ring in 0..=RINGS {
+            let (s, c) = (ring as f32 / RINGS as f32 * 1.75).sin_cos();
+            for spoke in 0..SPOKES {
+                let (y, x) = (spoke as f32 / SPOKES as f32 * std::f32::consts::TAU).sin_cos();
+                let way = Vec3::new(x * s, y * s, c);
+                body.push(BodyVertex { position: centre + way * size, normal: (way / size).normalize(), ..like });
+            }
         }
         for ring in 0..RINGS {
             for spoke in 0..SPOKES {
@@ -1300,9 +1355,10 @@ mod fit_tests {
         let (mut body, mut indices) = person.fitted_mesh(false);
         let of = (body.len(), indices.len());
         let wide = Vec3::new(0.85, 1., 0.85);
-        round_eyes(&mut body, &mut indices, of, wide.x);
+        let flesh = round_eyes(&mut body, &mut indices, of, wide.x);
+        assert_eq!(body.len() - flesh, 2 * 7 * 12, "flesh in both inner corners");
         for left in [false, true] {
-            let eye: Vec<_> = body[of.0..].iter().filter(|v| (v.position.x > 0.) == left).collect();
+            let eye: Vec<_> = body[of.0..flesh].iter().filter(|v| (v.position.x > 0.) == left).collect();
             assert_eq!(eye.len(), 11 * 28);
             let centre = eye[0].position - Vec3::Z * eye.iter().map(|v| v.position.x - eye[0].position.x).fold(0., f32::max);
             // The iris reaches as far to the side as up, as drawn.

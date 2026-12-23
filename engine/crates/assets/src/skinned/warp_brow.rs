@@ -163,7 +163,7 @@ pub(super) fn strands(body: &[BodyVertex], indices: &[u32], eyes: Vec3, skull: f
                 } else {
                     (0.0028 + 0.0012 * u, -0.45, -0.45)
                 };
-                let length = length * (0.45 + 0.55 * ends) * (0.75 + 0.35 * roll(4));
+                let length = length * (0.45 + 0.55 * ends) * (0.55 + 0.5 * roll(4));
                 let step = length / (POINTS - 1) as f32;
                 let mut p = root + if upper { Vec3::Z * 0.0006 * (roll(5) - 0.8) } else { Vec3::ZERO };
                 let mut points = [p; POINTS];

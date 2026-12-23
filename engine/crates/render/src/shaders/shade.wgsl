@@ -1964,13 +1964,9 @@ fn sky_irradiance(n: vec3<f32>) -> vec3<f32> {
 var<private> sun_receiver_tri: array<vec3<f32>,3>;
 var<private> sun_receiver_tri_set: bool;
 var<private> sun_receiver_error: f32;
-// Metres along the sun by which the shaded skin triangle, being flat, can
-// lie behind the rounded surface its vertex normals describe: its longest
-// edge times how far its own facing of the sun departs from its vertices'.
-// Skin in the sun's way within this is the mesh's facets, not the person.
-var<private> skin_facet_slack: f32;
-// Half of what that triangle spans along the sun, metres.
-var<private> skin_facet_reach: f32;
+// The shaded point of skin, lifted from its flat triangle onto the rounded
+// surface the vertex normals describe: what the sun has to reach.
+var<private> skin_round: vec3<f32>;
 // How sharply the skin bends there, in radians to the metre.
 var<private> skin_bend: f32;
 fn shadow_cross2(a:vec2<f32>,b:vec2<f32>)->f32 { return a.x*b.y-a.y*b.x; }
@@ -3044,8 +3040,12 @@ const SKIN_REACH: vec3<f32> = vec3<f32>(0.0037, 0.0014, 0.0007);
 // an ear glows, a cheek two centimetres behind the nose's shadow does not.
 // (Four times this, to make up for the coarse sun map's texel of margin, lit
 // whole cheeks orange once the map was fine enough to measure them.)
-const SKIN_FACET: f32 = 1.5;
 const SKIN_PATH: vec3<f32> = vec3<f32>(0.00367, 0.00137, 0.00068);
+// Skin in the sun's way within this, metres, is the mesh's facets and not
+// the person, and how far along the sun a point's own plane is trusted. The
+// same for every triangle: measured for each, they drew its outline.
+const SKIN_FACET: f32 = 0.0006;
+const SKIN_PLANE: f32 = 0.0025;
 
 // x: skin share, y: hair share. SKIN alone: all skin; HAIR alone: all hair.
 // SKIN|HAIR: the albedo alpha says per texel, 0 hair, 0.5 skin, 1 neither
@@ -3160,27 +3160,24 @@ fn skin_hash(c: vec2<f32>) -> vec3<f32> {
 // slope to add to the normal map's, and how much light the hollow keeps.
 // `porous`: how deep the pores are, most where the skin is oily.
 fn skin_detail(at: vec2<f32>, porous: f32) -> vec3<f32> {
-    // Lines run along the borders between the fields' middles.
-    let warped = at + 0.16 * sin(at.yx * 2.3 + 1.7 * sin(at * 0.9)) + 0.05 * sin(at.yx * 9.0);
-    let p = warped / 0.95;
-    let cell = floor(p);
-    var r1 = vec2<f32>(9.0); var r2 = vec2<f32>(9.0);
-    var d1 = 99.0; var d2 = 99.0;
-    var c1 = vec2<f32>(0.0); var c2 = vec2<f32>(0.0);
-    for (var i = 0; i < 9; i++) {
-        let c = cell + vec2<f32>(f32(i % 3) - 1.0, f32(i / 3) - 1.0);
-        let r = c + 0.1 + 0.8 * skin_hash(c).xy - p;
-        let d = dot(r, r);
-        if d < d1 { d2 = d1; r2 = r1; c2 = c1; d1 = d; r1 = r; c1 = c; } else if d < d2 { d2 = d; r2 = r; c2 = c; }
+    // Skin folds along three directions, and where those lines cross they
+    // leave the small triangles and diamonds one sees on the back of a hand.
+    // Lines round fields of every shape read as cracked paint.
+    var grad = vec2<f32>(0.0);
+    var shut = 0.0;
+    let drift = vec2<f32>(vnoise(at * 0.8 + 11.0), vnoise(at * 0.8 + 47.0)) + 0.35 * vec2<f32>(vnoise(at * 2.3 + 5.0), vnoise(at * 2.3 + 83.0));
+    for (var k = 0; k < 3; k++) {
+        let a = f32(k) * 1.05 + 0.3;
+        let across = vec2<f32>(cos(a), sin(a));
+        let along = vec2<f32>(-across.y, across.x);
+        let t = dot(at, across) / (0.52 + 0.09 * f32(k)) + 1.1 * drift[k & 1] + 7.3 * f32(k);
+        let from_line = (fract(t) - 0.5) / 0.17;
+        // A line comes and goes along its way.
+        let h = vnoise(vec2<f32>(floor(t) * 5.7 + f32(k) * 31.0, dot(at, along) * 0.75));
+        let line = exp(-from_line * from_line) * smoothstep(0.15, 0.85, h);
+        grad += across * line * from_line * 0.17;
+        shut = max(shut, 0.09 * line);
     }
-    let across = normalize(r2 - r1 + vec2<f32>(1e-5, 0.0));
-    let edge = dot(0.5 * (r1 + r2), across) / 0.13;
-    // Each border its own depth, many hardly there: cracked mud has them all.
-    let deep = skin_hash(c1 + c2 + 91.0).x;
-    let line = exp(-edge * edge) * (0.12 + 0.88 * deep * deep);
-    // Down towards the border: the height falls along `across`.
-    var grad = -across * line * edge * 0.40;
-    var shut = 0.15 * line;
     // Pores, each its own size.
     let q = at / 1.6;
     let home = floor(q);
@@ -3206,15 +3203,17 @@ const EYE_CENTRE: vec2<f32> = vec2<f32>(0.914, 0.086);
 const EYE_HALF: f32 = 0.066;
 const EYE_RADIUS: f32 = 0.066 * 0.94;
 // The iris, in radii of the eyeball.
-const IRIS: f32 = 0.37;
+const IRIS: f32 = 0.35;
 
-struct EyeSurface { base: vec3<f32>, n: vec3<f32>, rough: f32, open: f32 };
+struct EyeSurface { base: vec3<f32>, n: vec3<f32>, rough: f32, open: f32, mirror: f32 };
 
-// How much of what surrounds it a point of the eye sees past the lids: they
-// stand a millimetre or two in front of it, at the depth the picture has.
-fn eye_open(p: vec3<f32>, up: vec3<f32>, size: vec2<u32>) -> f32 {
+// x: how much of what surrounds it a point of the eye sees past the lids:
+// they stand a millimetre or two in front of it, at the depth the picture
+// has. y: metres up from the edge of the lower lid.
+fn eye_open(p: vec3<f32>, up: vec3<f32>, size: vec2<u32>) -> vec2<f32> {
     let far = distance(p, view.cam.xyz);
     var shut = 0.0;
+    var above = 1.0;
     for (var side = 0; side < 2; side++) {
         let towards = up * select(-1.0, 1.0, side == 0);
         // To the first of six steps a lid stands over, then halves to its edge.
@@ -3231,11 +3230,12 @@ fn eye_open(p: vec3<f32>, up: vec3<f32>, size: vec2<u32>) -> f32 {
             if lid_over(p + towards * mid, far, size) { under = mid; } else { clear = mid; }
         }
         shut = max(shut, select(0.45, 1.0, side == 0) * (1.0 - under / 0.0054));
+        if side == 1 { above = under; }
     }
-    return 1.0 - 0.72 * shut;
+    return vec2<f32>(1.0 - 0.72 * shut, above);
 }
 
-// Whether the picture has something 0.6 to 16 mm in front of the eye there.
+// Whether the picture has something 0.25 to 16 mm in front of the eye there.
 fn lid_over(q: vec3<f32>, far: f32, size: vec2<u32>) -> bool {
     let clip = view.view_proj * vec4<f32>(q, 1.0);
     let px = vec2<i32>((clip.xy / clip.w * vec2<f32>(0.5, -0.5) + 0.5) * vec2<f32>(size));
@@ -3243,7 +3243,7 @@ fn lid_over(q: vec3<f32>, far: f32, size: vec2<u32>) -> bool {
     let ndc = (vec2<f32>(px) + 0.5) / vec2<f32>(size) * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
     let hit = view.inv_view_proj * vec4<f32>(ndc, textureLoad(depth_tex, px, 0), 1.0);
     let gap = far - distance(hit.xyz / hit.w, view.cam.xyz);
-    return gap > 0.0006 && gap < 0.016;
+    return gap > 0.00025 && gap < 0.016;
 }
 
 fn eye_corner(v: u32) -> vec3<f32> {
@@ -3273,6 +3273,8 @@ fn eye_surface(layer: i32, uv: vec2<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>, ax
     base: vec3<f32>, size: vec2<u32>) -> EyeSurface {
     // The point of the unit eye, x to its side, y up, z where it looks.
     let d = (uv - EYE_CENTRE) / EYE_RADIUS * vec2<f32>(1.0, -1.0);
+    // Outside its outline lies the wet flesh of the inner corner.
+    if dot(d, d) > 1.5 { return EyeSurface(base * 0.85, n, 0.36, 0.55, 0.6); }
     let z = sqrt(max(1.0 - dot(d, d), 0.04));
     let r = length(d) / IRIS;
     let pixel = max(length(duv_x), length(duv_y)) / (EYE_RADIUS * IRIS);
@@ -3296,7 +3298,7 @@ fn eye_surface(layer: i32, uv: vec2<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>, ax
         // Fibres: ridges from the pupil outward that split and wander.
         let wander = 0.5 * vnoise(seen * 14.0 + 7.0);
         let strands = 0.6 * abs(2.0 * vnoise(ray * (9.0 + wander) + q * 0.9 + 31.0) - 1.0) + 0.4 * abs(2.0 * vnoise(ray * 21.0 + q * 2.2 + wander + 57.0) - 1.0);
-        let iris = 1.0 - smoothstep(0.93, 1.02, q);
+        let iris = 1.0 - smoothstep(0.90, 1.06, q + 0.05 * (vnoise(ray * 6.0 + 71.0) - 0.5));
         fine *= mix(1.0, 0.62 + 1.05 * strands, iris * smoothstep(0.30, 0.42, q));
         let soft = max(0.02, pixel);
         fine = mix(fine, vec3<f32>(0.004), 1.0 - smoothstep(0.31 - soft, 0.31 + soft, q));
@@ -3308,8 +3310,22 @@ fn eye_surface(layer: i32, uv: vec2<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>, ax
         fine *= mix(vec3<f32>(1.0), vec3<f32>(0.86, 0.42, 0.36), red);
         color = mix(base, fine, close);
     }
-    let open = mix(0.8, eye_open(p, y, size), close);
-    return EyeSurface(color * mix(open, 1.0, 0.25), out_n, mix(0.17, 0.07, cornea), open);
+    let lids = eye_open(p, y, size);
+    // Towards its corners the eye turns in under the lids.
+    let open = mix(0.8, lids.x, close) * (1.0 - 0.5 * smoothstep(0.36, 0.74, abs(d.x)));
+    // Tears stand along the lower lid and curve up to it: a thin line there
+    // mirrors the sky.
+    let tear = close * (1.0 - smoothstep(0.00025, 0.00045, lids.y));
+    let wet_n = safe_normalize(out_n + y * 0.9 * tear);
+    // The brow, the lids and their lashes stand in front of most of the sky,
+    // the nose and the cheek before what lies lower: what the eye mirrors is
+    // the band between them.
+    let gleam = reflect(safe_normalize(p - view.cam.xyz), wet_n);
+    let rise = dot(gleam, y) + 0.05 * (vnoise(d * vec2<f32>(26.0, 3.0) + 5.0) - 0.5);
+    let face = smoothstep(0.75, 0.30, rise) * smoothstep(-0.75, -0.35, rise) * smoothstep(-0.1, 0.35, dot(gleam, look));
+    // Water mirrors 2.5% where the plain material has 4%.
+    let mirror = 0.62 * mix(0.12, 1.0, max(face, 0.8 * tear));
+    return EyeSurface(color * mix(open, 1.0, 0.25), wet_n, mix(0.17, 0.09, cornea), open, mirror);
 }
 
 // Kajiya-Kay strand highlight around tangent t, normalised so that its
@@ -3346,22 +3362,25 @@ fn skin_hair_direct(albedo: vec3<f32>, n: vec3<f32>, surface_n: vec3<f32>, geo_n
         // through, red furthest), centimetres in a cast shadow. A lit or
         // dark test of the flat triangles cut the wrapped light off in
         // steps along a cheek. `far_shadow`: what lies beyond the fine map.
-        let front = sun_through_skin(p, geo_n * select(-1.0, 1.0, dot(geo_n, surface_n) >= 0.0), skin_facet_reach, -0.25, skin_facet_slack);
+        let front = sun_through_skin(skin_round, surface_n, SKIN_PLANE, -0.25, SKIN_FACET);
         let fine = 1.0 - smoothstep(0.004, 0.010, front.w);
         // Skin that faces the sun has no thin skin before it: millimetres
         // there are a collar or hair, which let no red through. Only the
         // shadow's edge stays a little warm.
         let covered = pow(vec3<f32>(clamp(front.b, 0.0, 1.0)), vec3<f32>(0.7, 0.92, 1.0));
-        let through = mix(front.rgb, covered, smoothstep(0.05, 0.25, dot(surface_n, l)));
+        let through = mix(front.rgb, covered, smoothstep(-0.08, 0.10, dot(surface_n, l)));
         soft = mix(soft, through * far_shadow, fine);
         let lit = dot(soft, vec3<f32>(0.2126, 0.7152, 0.0722));
         var rad = albedo / PI * sun_open * soft * lambert;
         // Transmission: light entering the sunlit side of thin parts (ears,
         // nostrils, fingers) leaves through the far side, reddened by the
         // path through the skin. Thickness from the sun shadow map.
-        // That map also holds the cloth over a neck, which then passed for
-        // thin skin and glowed red. What is thin bends sharply; a neck does not.
-        let back = clamp(-dot(surface_n, l), 0.0, 1.0) * smoothstep(35.0, 80.0, skin_bend);
+        // Only where the skin turns well away from the sun: before that its
+        // own neighbours, and a collar, are the millimetres in the way. (How
+        // sharply it bends would tell an ear from a neck too, but is known a
+        // triangle at a time, and drew those.)
+        let away = -dot(surface_n, l);
+        let back = max(away, 0.0) * smoothstep(0.35, 0.8, away);
         if back > 0.0 {
             rad += albedo / PI * sun_open * sun_through_skin(p, vec3<f32>(0.0), 0.0, 1.5, 0.0).rgb * back * 0.6;
         }
@@ -3985,27 +4004,23 @@ fn pixel_point(px: vec2<i32>, size: vec2<u32>, ndc: vec2<f32>, dir: vec3<f32>, d
     // Probe 12: no material work (textures, procedural, surfaces, weather), as a
     // light pass reading the surface from a prepass would run.
     if SHADE_PROBE == 12u { m.layer = -1; m.flags = (m.flags & 0xc0000009u) | 1024u; }
-    skin_facet_slack = 0.0;
-    skin_facet_reach = 0.0;
+    skin_round = p;
     skin_bend = 0.0;
     if FEATURE_SKIN_HAIR && !GAME_PIXELS && (m.flags & 0x40000000u) != 0u {
-        let outward = geo_n * select(-1.0, 1.0, dot(geo_n, n) >= 0.0);
-        let facing = dot(outward, light.sun_dir.xyz);
-        var turn = 0.0;
         var bend = vec3<f32>(0.0);
         var corner: array<vec3<f32>, 3>;
         for (var k = 0u; k < 3u; k++) {
             let v = vi[k];
             let nk = normalize(xform_dir(inst, vec3<f32>(vertex_f32(v + 3u), vertex_f32(v + 4u), vertex_f32(v + 5u)), cl.pad));
-            turn = max(turn, abs(dot(nk, light.sun_dir.xyz) - facing));
             corner[k] = nk;
         }
         bend = vec3<f32>(distance(corner[0], corner[1]) / max(length(p1 - p0), 1e-6), distance(corner[1], corner[2]) / max(length(p2 - p1), 1e-6),
             distance(corner[2], corner[0]) / max(length(p0 - p2), 1e-6));
         skin_bend = min((bend.x + bend.y + bend.z) / 3.0, 150.0);
-        let sun_side = vec3<f32>(dot(p0, light.sun_dir.xyz), dot(p1, light.sun_dir.xyz), dot(p2, light.sun_dir.xyz));
-        skin_facet_reach = 0.5 * (max(sun_side.x, max(sun_side.y, sun_side.z)) - min(sun_side.x, min(sun_side.y, sun_side.z)));
-        skin_facet_slack = max(length(p1 - p0), max(length(p2 - p1), length(p0 - p2))) * turn * SKIN_FACET;
+        // Where the point lies on the rounded surface: on the plane of each
+        // corner, where that lies outside the triangle, weighted as the point is.
+        skin_round = p + b0 * max(dot(p0 - p, corner[0]), 0.0) * corner[0] + b1 * max(dot(p1 - p, corner[1]), 0.0) * corner[1]
+            + b2 * max(dot(p2 - p, corner[2]), 0.0) * corner[2];
     }
     // Two-sided cards and backfaces face the viewer. A broad leaf takes the
     // side its triangle shows: its normals bend over the blade, and by the
@@ -4222,6 +4237,7 @@ fn object_material(g: FullPixel) -> FullSurface {
                 base = eye.base;
                 nn = eye.n;
                 orm = vec3<f32>(orm.x * eye.open, eye.rough / max(m.roughness, 1e-3), orm.z);
+                gloss = eye.mirror;
             }
         }
     }
@@ -4567,11 +4583,13 @@ fn light_point(g: FullPixel, s: FullSurface) -> LightPoint {
     // without such a map.
     var open_skin = 1.0;
     var skin_rough = SKIN_ROUGHNESS;
-    if FEATURE_SKIN_HAIR && (m.flags & 0x40000000u) != 0u && gloss < 0.998 {
+    // An eye has the alpha of a plain material; its gloss is what it mirrors.
+    let eye = (m.flags & 0xc0000000u) == 0xc0000000u && tex_alpha > 0.75;
+    if FEATURE_SKIN_HAIR && (m.flags & 0x40000000u) != 0u && gloss < 0.998 && !eye {
         open_skin = min(gloss * 2.0, 1.0);
         let oil = max(gloss * 2.0 - 1.0, 0.0);
-        skin_rough = mix(SKIN_ROUGHNESS + 0.12, SKIN_ROUGHNESS - 0.24, oil);
-        gloss = open_skin * mix(0.35, 1.9, oil);
+        skin_rough = mix(SKIN_ROUGHNESS + 0.12, SKIN_ROUGHNESS - 0.18, oil);
+        gloss = open_skin * mix(0.35, 1.45, oil);
     }
     if FEATURE_SKIN_HAIR && (m.flags & 0xc0000000u) != 0u {
         let shares = skin_hair_shares(m.flags, tex_alpha);

@@ -976,6 +976,10 @@ pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], rides: &[Vec3], jaw: i
             // The grid is too coarse for the hollows of a face: a beard is read
             // a little off the skin.
             let mut d = shade.at(if whisker { m + (m - head.centre).normalize_or_zero() * 0.005 } else { m });
+            // Its hairs are thinner than those the grid counts.
+            if whisker {
+                d = d.map(|d| d * 0.62);
+            }
             if let Some(&cord) = cords.get(i).filter(|c| c.is_finite()) {
                 for (side, d) in d.iter_mut().enumerate() {
                     *d += through_cord(cord, side);
@@ -993,7 +997,7 @@ pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], rides: &[Vec3], jaw: i
                 (0, (jaw(Vec3::from_slice(&points[i / POINTS * POINTS]) * Vec3::new(skull, 1., skull)) * 255.).round() as u32)
             };
             // Drawn as wide as the hair of the head, or as straight hair is.
-            let thin = if kind >= BROW { 0.55 } else { 1. };
+            let thin = if kind >= BROW { 0.55 } else { 0.62 };
             let fine = if whisker { (255. * thin / cut.width()).round() as u32 } else { 255 };
             let d = d.map(|d| ((d / DEEPEST).min(1.).sqrt() * 255.).round() as u32);
             [
