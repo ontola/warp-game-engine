@@ -256,12 +256,19 @@ impl Sentry {
 }
 
 pub const OVERLOAD_REACH: f32 = 7.0;
+/// How fast a spray can push at most, in metres a second: about what a ghoul
+/// walks, so it stands in the stream; a faster one creeps on.
+pub const STREAM_PUSH: f32 = 4.5;
 pub const WAVE_WIDTH: f32 = 7.2;
 pub const WAVE_START: f32 = 1.5;
 // Slow enough to watch it roll and carry monsters along (Joep).
 pub const WAVE_SPEED: f32 = 8.0;
 pub const WAVE_TIME: f64 = 1.8;
 pub const WAVE_RUN: f32 = WAVE_SPEED * WAVE_TIME as f32;
+/// What the front of a tidal wave does to each monster it reaches, and what
+/// it does a second to those it carries, before weaknesses and tomes.
+pub const WAVE_BLOW: f64 = 75.0;
+pub const WAVE_CARRY: f64 = 35.0;
 pub const METEOR_FROM: Vec3 = Vec3::new(4.0, 22.0, -4.0);
 pub const STORM_TIME: f64 = 3.2;
 pub const STORM_EVERY: f64 = 0.22;
@@ -318,7 +325,8 @@ pub struct Overload {
     /// The thunderstorm's cloud.
     pub cloud: Option<Vec3>,
     end_at: f64,
-    /// The boulder's crushed, each crushed once; the venom's next glob.
+    /// Whom the boulder crushed or the wave's front struck, each once; the
+    /// venom's next glob.
     crushed: Vec<Id>,
     next_t: f64,
 }
@@ -350,14 +358,7 @@ impl World {
             return;
         }
         if s.counts.is_empty() {
-            self.hit(
-                a,
-                &one(El::Earth),
-                b::PLAIN_BOLT * mult,
-                Some(src),
-                dir,
-                1.0,
-            );
+            self.hit_plain(a, b::PLAIN_BOLT * mult, Some(src), dir, 1.0);
             return;
         }
         for &(e, _) in &s.counts {
@@ -969,6 +970,7 @@ impl World {
         }
         let half = (n.angle * 0.5).to_radians() as f32;
         let ff = self.ff();
+        let strong = self.mods(s.caster).push as f32;
         let mix = mix_of(&s.spell.counts);
         for a in self.living() {
             if a == s.caster {
@@ -987,14 +989,17 @@ impl World {
                 continue;
             }
             let falloff = 1.0 - 0.4 * d as f64 / n.range;
-            self.hit(
-                a,
-                &mix,
-                dt * n.rate * falloff,
-                Some(s.caster),
-                to.normalize(),
-                ff,
-            );
+            let way = to.normalize();
+            let had = self.a(a).push.dot(way);
+            self.hit(a, &mix, dt * n.rate * falloff, Some(s.caster), way, ff);
+            // It holds a monster off and walks it back; piling up it threw
+            // it out of the stream before the water had done its damage.
+            let most = had.max(STREAM_PUSH * strong);
+            let mut ac = self.am(a);
+            let over = ac.push.dot(way) - most;
+            if over > 0.0 {
+                ac.push -= way * over;
+            }
         }
         s.touch_t -= dt;
         if s.touch_t <= 0.0 {
@@ -1673,19 +1678,25 @@ impl World {
                 let side = Vec3::new(dir.z, 0.0, -dir.x).normalize_or_zero();
                 let ff = self.ff();
                 let mix = mix_of(&o.spell.counts);
+                // Every wave strikes as hard, whatever rides in it.
+                let unit = mix.iter().map(|&(e, n)| e.effect().dmg * n).sum::<f64>().max(1.0);
                 for a in self.living() {
                     if a == caster {
                         continue;
                     }
                     let d = flat(self.pos(a) - at);
                     if d.dot(dir).abs() < 1.4 && d.dot(side).abs() < WAVE_WIDTH * 0.5 {
-                        {
-                            let mut ac = self.am(a);
-                            ac.push = ac.push.lerp(dir * 13.0, 0.5);
+                        // The front breaks on it once, then it is carried
+                        // along (Joep: water has to hurt too; the whole wave
+                        // used to do 5).
+                        let had = self.a(a).push;
+                        if !o.crushed.contains(&a) {
+                            o.crushed.push(a);
+                            self.hit(a, &mix, WAVE_BLOW / unit, Some(caster), dir, ff);
                         }
-                        // As much in all as at its old 11 m/s: a slower wave holds
-                        // a monster longer.
-                        self.hit(a, &mix, dt * 1.2 * (WAVE_SPEED / 11.0) as f64, Some(caster), dir, ff);
+                        self.hit(a, &mix, dt * WAVE_CARRY / unit, Some(caster), dir, ff);
+                        // It goes with the wave, not flung ahead of it.
+                        self.am(a).push = had.lerp(dir * 13.0, 0.5);
                     }
                 }
                 if o.t > WAVE_TIME {

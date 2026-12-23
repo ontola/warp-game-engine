@@ -748,3 +748,77 @@ fn a_harder_hit_throws_further() {
     assert_eq!(stream.0, 0.0, "a stream never shoves");
     assert!(volley.2 <= mid.2 * 1.01, "a volley pushes as hard as its hardest hit");
 }
+
+/// One wizard and one monster of `key` with a lot of health, `away` metres
+/// ahead of them where there is room, and nothing else near.
+fn duel(key: &str, away: f32) -> (World, spellstorm::world::Id, spellstorm::world::Id, glam::Vec3) {
+    let mut w = World::new(&[Seat::player(0, "Ann")], 3, Settings::default());
+    for _ in 0..10 { w.step(); }
+    w.run.encounters.clear();
+    for e in w.enemies.clone() { let hp = w.a(e).hp; w.take(e, hp + 1.0); }
+    for _ in 0..240 { w.step(); }
+    let me = w.wizards[0];
+    let at = w.pos(me);
+    let ahead = (0..32)
+        .map(|i| glam::Quat::from_rotation_y(i as f32 * std::f32::consts::TAU / 32.0) * glam::Vec3::X)
+        .max_by_key(|&d| (0..40).take_while(|&k| { let p = at + d * k as f32 * 0.4; w.level.clamp_inside(p).distance(p) < 0.05 }).count())
+        .unwrap();
+    w.spawn_enemy(spellstorm::enemy::kind(key), at + ahead * away, false, -1);
+    let foe = *w.enemies.last().unwrap();
+    (w.am(foe).hp, w.am(foe).max_hp) = (1e6, 1e6);
+    w.wiz_mut(me).input.aim = glam::Vec2::new(ahead.x, ahead.z);
+    (w, me, foe, ahead)
+}
+
+/// Joep (23 Dec): the plain staff has no element, so it is never a critical,
+/// also not on a skeleton, who is weak to earth. Nothing resists it either.
+#[test]
+fn the_bare_staff_is_never_a_critical() {
+    use spellstorm::spells::BoltSpell;
+    let bare = BoltSpell { counts: vec![], primary: None, scales: vec![] };
+    let mut did = Vec::new();
+    for key in ["skeleton", "bone_archer", "sprite", "ghoul", "shieldbearer", "bile"] {
+        let (mut w, me, foe, ahead) = duel(key, 3.0);
+        w.am(foe).shield = false;
+        w.strike(foe, &bare, 1.0, me, ahead);
+        did.push(1e6 - w.a(foe).hp);
+        w.hit_plain(foe, 0.4, Some(me), ahead, 1.0);
+        let a = w.a(foe);
+        assert!(!a.shown.weak && !a.shown.resist, "{key}");
+        assert_eq!(a.last_el, None, "{key}");
+    }
+    assert!(did[0] > 1.0 && did.iter().all(|d| (d - did[0]).abs() < 1e-6), "{did:?}");
+    // An earth bolt still is one on a skeleton.
+    let (mut w, me, foe, ahead) = duel("skeleton", 3.0);
+    w.hit(foe, &[(spellstorm::El::Earth, 1.0)], 0.4, Some(me), ahead, 1.0);
+    assert!(w.a(foe).shown.weak);
+}
+
+/// Joep (23 Dec): water attacks have to do damage too. The jet keeps a
+/// walking monster in its stream, and the Tidal Wave (it did 5) hits.
+#[test]
+fn water_hurts() {
+    use spellstorm::{El, Form};
+    let cast = |n: usize, away: f32| {
+        let (mut w, me, foe, _) = duel("ghoul", away);
+        w.am(foe).resist = [0.0; 13];
+        let stand = w.pos(foe);
+        let s = spellstorm::compose(&vec![El::Water; n], Form::Cast, &Default::default());
+        for t in 0..600 {
+            if t < 180 { w.am(foe).pos = stand; }
+            if t == 120 {
+                let mut wz = w.wiz_mut(me);
+                wz.charge_t = 0.0;
+                wz.charge_need = 1.0;
+                wz.charging = Some(Box::new(s.clone()));
+            }
+            (w.am(me).hp, w.am(me).max_hp) = (1e6, 1e6);
+            w.step();
+        }
+        1e6 - w.a(foe).hp
+    };
+    let (jet, wave) = (cast(1, 4.0), cast(3, 7.0));
+    println!("jet {jet:.0} wave {wave:.0}");
+    assert!(jet > 90.0, "jet {jet}");
+    assert!(wave > 100.0 && wave < 250.0, "wave {wave}");
+}

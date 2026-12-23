@@ -955,14 +955,7 @@ impl World {
             }
             first_hit.get_or_insert(ap);
             w.swung.push(a);
-            self.hit(
-                a,
-                &[(El::Earth, 1.0)],
-                0.4 * whet,
-                Some(id),
-                to.normalize_or_zero(),
-                1.0,
-            );
+            self.hit_plain(a, 0.4 * whet, Some(id), to.normalize_or_zero(), 1.0);
             if !enchanted {
                 self.strike(a, &touch, 2.5 * whet, id, to.normalize_or_zero());
             }
@@ -1039,7 +1032,7 @@ impl World {
                     self.hit(a, &mix, b::ENCHANT_SWING, Some(id), dir, 1.0);
                 }
                 None => {
-                    self.hit(a, &[(El::Earth, 1.0)], 0.4 * whet, Some(id), dir, 1.0);
+                    self.hit_plain(a, 0.4 * whet, Some(id), dir, 1.0);
                     self.strike(a, &touch, 2.5 * whet, id, dir);
                     w.add_mana(b::MANA_PER_SWING);
                 }
@@ -1537,14 +1530,7 @@ impl World {
             if to.length() > 2.6 + self.a(a).radius {
                 continue;
             }
-            self.hit(
-                a,
-                &[(El::Earth, 1.0)],
-                0.55,
-                Some(id),
-                to.normalize_or_zero(),
-                ff,
-            );
+            self.hit_plain(a, 0.55, Some(id), to.normalize_or_zero(), ff);
         }
         self.ev(Ev::Ring {
             at: pos,

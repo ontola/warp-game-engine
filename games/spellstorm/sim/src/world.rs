@@ -256,6 +256,17 @@ const HEAVY_BLOW: f64 = 0.7;
 /// And from here (40 damage) it is heard as well, over the spell's own sound.
 const CRUSHING_BLOW: f64 = 1.0;
 
+/// What of its target a blow meets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Meets {
+    /// Its resistances, its weaknesses and what heals it.
+    Resistance,
+    /// Only its weaknesses.
+    Weakness,
+    /// Nothing: a blow of no element.
+    Nothing,
+}
+
 impl World {
     pub fn new(seats: &[Seat], seed: u64, settings: Settings) -> World {
         let mut w = World {
@@ -538,14 +549,22 @@ impl World {
         dir: Vec3,
         ff: f64,
     ) -> f64 {
-        self.hit_with(target, mix, scale, src, dir, ff, false)
+        self.hit_with(target, mix, scale, src, dir, ff, Meets::Resistance)
+    }
+
+    /// A blow of no element: the bare staff, its bolts, a stomp. It weighs
+    /// what `scale` of an earth hit does, but no monster is weak to it and
+    /// none resists it (Joep, 23 Dec: the plain staff was a critical on
+    /// skeletons, who are weak to earth).
+    pub fn hit_plain(&mut self, target: Id, scale: f64, src: Option<Id>, dir: Vec3, ff: f64) -> f64 {
+        self.hit_with(target, &[(El::Earth, 1.0)], scale, src, dir, ff, Meets::Nothing)
     }
 
     /// A boss's orb knocked back into it: the orb's own damage, whatever the
     /// boss resists or drinks (Joep, 20 and 22 Dec: it always hurts, never
     /// heals, and is no share of the boss's health). A weakness still counts.
     pub fn hit_back(&mut self, target: Id, mix: &[(El, f64)], scale: f64, src: Option<Id>, dir: Vec3) -> f64 {
-        self.hit_with(target, mix, scale, src, dir, 1.0, true)
+        self.hit_with(target, mix, scale, src, dir, 1.0, Meets::Weakness)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -557,9 +576,11 @@ impl World {
         src: Option<Id>,
         dir: Vec3,
         ff: f64,
-        pierce: bool,
+        meets: Meets,
     ) -> f64 {
-        let scale = crate::rules::hit(self, target, src, mix, scale);
+        let plain = meets == Meets::Nothing;
+        let pierce = meets != Meets::Resistance;
+        let scale = crate::rules::hit(self, target, src, if plain { &[] } else { mix }, scale);
         let (src_team, mods) =
             match src.and_then(|s| self.ecs.get::<&Actor>(s).ok().map(|a| (a.team, a.mods))) {
                 Some((t, m)) => (Some(t), m),
@@ -617,9 +638,9 @@ impl World {
         let mut top_el = None;
         let mut top_d = 0.0;
         for &(e, count) in mix {
-            let n = count * scale * mods.el[e.idx()] * if src_team == Some(WIZARDS) { crate::knobs::spell_damage() } else { 1.0 };
+            let n = count * scale * if plain { 1.0 } else { mods.el[e.idx()] } * if src_team == Some(WIZARDS) { crate::knobs::spell_damage() } else { 1.0 };
             let eff = e.effect();
-            let mult = 1.0 - a.resistance(e);
+            let mult = if plain { 1.0 } else { 1.0 - a.resistance(e) };
             // What its damage meets; its statuses still meet the resistance.
             let bite = if pierce { mult.max(1.0) } else { mult };
             if eff.dmg > 0.0 {
@@ -640,7 +661,7 @@ impl World {
             let mut d = eff.dmg * n * bite;
             if d > top_d {
                 top_d = d;
-                top_el = Some(e);
+                top_el = (!plain).then_some(e);
             }
             if eff.shock > 0.0 {
                 if a.wet > 0.0 {
@@ -651,6 +672,7 @@ impl World {
                     a.stun = a.stun.max(if scale > 0.2 { 0.3 } else { 0.08 } * ally_k.min(1.0));
                 }
             }
+            // Anything heavy breaks ice, a bare staff too.
             if e == El::Earth && a.frozen > 0.0 {
                 d *= 2.0;
                 a.frozen = 0.0;
@@ -753,7 +775,7 @@ impl World {
             }
             if back > 0.0 {
                 let per = El::Earth.effect().dmg.max(0.1);
-                self.hit(s, &[(El::Earth, 1.0)], back / per, Some(target), Vec3::ZERO, 1.0);
+                self.hit_plain(s, back / per, Some(target), Vec3::ZERO, 1.0);
             }
         }
         dmg

@@ -89,6 +89,9 @@ pub const FIT_RANGE: (f64, f64) = (0.05, 30.0);
 pub const DENSITY: f64 = 0.04;
 pub const MAX_TARGETS: f64 = 6.0;
 pub const CROWD: f64 = 0.5;
+/// A unit of push in damage. Little: a shove also throws the monster out of
+/// the spell that shoves it.
+pub const PUSH_WORTH: f64 = 0.5;
 pub const FREEZE_WORTH: f64 = 12.0;
 pub const FREEZE_TIME: f64 = 2.6;
 pub const POISON_CREDIT: f64 = PATIENCE / (PATIENCE + POISON_TIME);
@@ -133,7 +136,7 @@ fn ranged(s: Shape) -> bool {
 /// summed in balance.gd's order.
 fn utility(e: &crate::el::Effect, scale: f64) -> f64 {
     let mut w = 0.0;
-    w += e.push * scale * 1.0;
+    w += e.push * scale * PUSH_WORTH;
     w += e.wet * scale * 1.0;
     w += e.slow * scale * 3.0;
     w += e.shock * scale * 2.0;
