@@ -454,6 +454,7 @@ pub struct StripHandover {
     strips: Vec<usize>,
     params: usize,
     sites: Option<(usize, i32, f32)>,
+    root_grids: Option<u32>,
 }
 
 impl StripHandover {
@@ -466,14 +467,40 @@ impl StripHandover {
             scene.materials[i].scale == crate::tree_impostor::STRIP_SCALE
                 && crate::tree_impostor::is_material(scene, i as u32)
         }).collect();
-        Self { strips, params, sites: None }
+        Self { strips, params, sites: None, root_grids: None }
+    }
+
+    /// Project the strip atlas from planted elevations. The natural grid
+    /// follows the camera through RecipeSites::recenter. The supplementary
+    /// grove remains at world zero. Both grids select trees by the same
+    /// integer density threshold as the near population.
+    pub fn reserve_root_grids(
+        &mut self, scene: &mut Scene, centre: glam::Vec2, seed: u32,
+        style: terrain_field::Style, grove_cell: f32, grove_radius: f32,
+        grove: &[crate::placement::Instance],
+    ) -> RecipeSites {
+        assert!(self.sites.is_none() && self.root_grids.is_none());
+        let sites = RecipeSites::adjustable(scene, centre, seed, style);
+        let grove_at = scene.aux.len();
+        let fixed = forest_field::projection::grove_window(grove_cell, grove_radius, grove);
+        scene.aux.extend_from_slice(&fixed);
+        self.root_grids = Some(scene.materials.len() as u32);
+        scene.materials.push(Material {
+            flags: sites.offset() as u32 + 1,
+            // Keep auxiliary pointers distinct from texture layers.
+            layer: !(grove_at as i32),
+            metal: grove_cell,
+            tint: [grove_radius, 0., 0.],
+            ..Material::zeroed()
+        });
+        sites
     }
 
     /// Reserve before upload. One bit per natural forest cell, stored as
     /// three exact 24-bit integers per data material (44 KiB for 1.26 km).
     /// The margin keeps a moving camera inside the completed disc.
     pub fn reserve_sites(&mut self, scene: &mut Scene, radius: f32, margin: f32) {
-        assert!(self.sites.is_none() && radius > margin && margin >= 0.);
+        assert!(self.sites.is_none() && self.root_grids.is_none() && radius > margin && margin >= 0.);
         let at = scene.materials.len();
         let side = 2 * (radius / forest_field::CELL).ceil() as i32 + 1;
         let words = (side as usize).pow(2).div_ceil(72);
@@ -510,6 +537,20 @@ impl StripHandover {
     /// coverage decision per camera pixel with the projected stand.
     pub fn pair_voxels(&self, scene: &mut Scene) {
         scene.materials[self.params].flags |= 2;
+        if let Some(at) = self.root_grids {
+            let atlas = scene.materials[self.params + 5].flags as usize;
+            assert_ne!(atlas, 0);
+            let mut extent = Vec3::ZERO;
+            for form in scene.materials[atlas..atlas + 48].chunks_exact(2) {
+                let [a, b] = [form[0], form[1]];
+                let size = Vec3::new(a.roughness, a.scale, a.metal);
+                let centre = Vec3::new(b.roughness, b.scale, b.metal);
+                extent = extent.max(centre.abs() + 0.5 * size);
+            }
+            scene.materials[at as usize].scale = extent.y;
+            scene.materials[at as usize].roughness = extent.x.max(extent.z);
+            scene.materials[self.params].flags |= at << 2;
+        }
     }
 
     /// Move only the fade, leaving the streamed population in place.
@@ -1085,6 +1126,15 @@ impl ProceduralTerrain {
         inst.sphere = [origin[0] + half, centre_y, origin[1] + half, radius];
         inst.cluster_count = 1;
         inst
+    }
+
+    /// Input grids for comparing built slots with the CPU field. Ledges
+    /// displace the output vertices horizontally, including patch corners.
+    pub fn debug_grids(&self) -> impl Iterator<Item = (u32, [f32; 2], f32)> + '_ {
+        self.slots.iter().map(|(&key, &slot)| {
+            let job = self.job(key, slot);
+            (slot, job.origin, job.spacing)
+        })
     }
 
     fn job(&self, (n, m): (Node, u32), slot: u32) -> Job {

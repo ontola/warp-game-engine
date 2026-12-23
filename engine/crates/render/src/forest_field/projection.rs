@@ -27,6 +27,7 @@ pub struct RecipeSites {
     seed: u32,
     style: crate::terrain_field::Style,
     density: f32,
+    adjustable: bool,
     constraints: Option<Arc<crate::world_constraints::World>>,
 }
 
@@ -48,7 +49,28 @@ impl RecipeSites {
                 .map(|t| t.style)
                 .unwrap_or_default(),
             density,
+            adjustable: false,
             constraints,
+        };
+        sites.recenter(centre);
+        scene.aux.extend_from_slice(sites.words());
+        sites
+    }
+
+    pub(crate) fn adjustable(
+        scene: &mut Scene,
+        centre: Vec2,
+        seed: u32,
+        style: crate::terrain_field::Style,
+    ) -> Self {
+        let mut sites = Self {
+            offset: scene.aux.len(),
+            words: Arc::default(),
+            seed,
+            style,
+            density: 1.,
+            adjustable: true,
+            constraints: None,
         };
         sites.recenter(centre);
         scene.aux.extend_from_slice(sites.words());
@@ -82,7 +104,31 @@ impl RecipeSites {
 
     fn sample_window(&self, first: IVec2, side: usize) -> Arc<[u32]> {
         let (seed, density) = (self.seed, self.density);
-        if let Some(constraints) = self.constraints.as_deref() {
+        if self.adjustable {
+            use crate::placement::{self, Cell, Spot, TerrainWorld, World};
+            let world = TerrainWorld {
+                seed,
+                style: &self.style,
+                constraints: None,
+            };
+            let tree = placement::tree_rule(1.);
+            window(first, side, &self.words, |i, j| {
+                let cell = Cell::new(i, j, seed);
+                let x = (i as f32 + cell.hash(1)) * tree.cell;
+                let z = (j as f32 + cell.hash(2)) * tree.cell;
+                let spot = Spot {
+                    cell,
+                    ground: world.ground(x, z),
+                    world: &world,
+                };
+                let share = (tree.density)(&spot);
+                let roll = cell.hash(3);
+                if roll >= share {
+                    return EMPTY;
+                }
+                adjustable_root(spot.ground.pos.y + (tree.shape)(&spot).lift, (100. * roll / share) as u32)
+            })
+        } else if let Some(constraints) = self.constraints.as_deref() {
             use crate::placement::{self, Cell, Spot, TerrainWorld, World};
             let world = TerrainWorld {
                 seed,
@@ -118,6 +164,34 @@ impl RecipeSites {
             })
         }
     }
+}
+
+// The density slider selects integer percentages. Store the minimum roll
+// in the seven low mantissa bits of the elevation (under 2 cm at 1500 m).
+fn adjustable_root(y: f32, threshold: u32) -> f32 {
+    f32::from_bits((y.to_bits() & !127) | threshold.min(100))
+}
+
+// A fixed second planting grid fills gaps in the natural forest near the
+// world origin. Reuse its actual planting decisions, including avoidance.
+pub(crate) fn grove_window(
+    cell: f32,
+    radius: f32,
+    roots: &[crate::placement::Instance],
+) -> Arc<[u32]> {
+    let side = (2 * (radius / cell).ceil() as usize + 2).next_multiple_of(32);
+    let first = IVec2::splat(-(side as i32 / 2));
+    let mut heights = vec![EMPTY; side * side];
+    for root in roots {
+        let cell = (Vec2::new(root.pos.x, root.pos.z) / cell).floor().as_ivec2() - first;
+        if cell.min_element() >= 0 && cell.max_element() < side as i32 {
+            heights[cell.y as usize * side + cell.x as usize] =
+                adjustable_root(root.pos.y, root.variant);
+        }
+    }
+    window(first, side, &[], |x, y| {
+        heights[(y - first.y) as usize * side + (x - first.x) as usize]
+    })
 }
 
 // Three header words (first cell and row stride), then the world-space Y
@@ -276,6 +350,59 @@ mod tests {
     }
 
     #[test]
+    fn adjustable_roots_match_the_swiss_slopes_at_several_densities() {
+        let sites = RecipeSites {
+            offset: 0,
+            words: Arc::default(),
+            seed: 115,
+            style: crate::terrain_field::Style {
+                forest_slopes: 0.,
+                ..crate::terrain_field::Style::swiss()
+            },
+            density: 1.,
+            adjustable: true,
+            constraints: None,
+        };
+        for centre in [Vec2::new(-422., -732.), Vec2::new(2771., 2326.)] {
+            let first = (centre / forest_field::CELL).floor().as_ivec2() - IVec2::splat(16);
+            let words = sites.sample_window(first, 32);
+            let heights = &words[3..3 + 32 * 32];
+            assert!(heights.iter().any(|&w| w != EMPTY.to_bits()));
+            for (k, &word) in heights.iter().enumerate() {
+                let i = first.x + (k % 32) as i32;
+                let j = first.y + (k / 32) as i32;
+                for percent in [0, 62, 100] {
+                    let near = forest_field::tree(i, j, sites.seed, &sites.style, percent as f32 / 100.);
+                    let present = word != EMPTY.to_bits() && (word & 127) < percent;
+                    assert_eq!(present, near.is_some(), "cell {i},{j} density {percent}");
+                    if let Some(tree) = near {
+                        assert!((tree.pos.y - f32::from_bits(word & !127)).abs() < 0.02);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn grove_grid_keeps_each_planted_root_and_its_density_threshold() {
+        let root = crate::placement::Instance {
+            rule: crate::placement::TREE,
+            id: crate::placement::instance_id(crate::placement::TREE, -2, 1),
+            pos: Vec3::new(-6., 122.37, 8.),
+            yaw: 0.,
+            scale: Vec3::ONE,
+            variant: 61,
+        };
+        let words = grove_window(5.5, 66., &[root]);
+        assert_eq!(&words[..3], &[(-16i32) as u32, (-16i32) as u32, 32]);
+        let heights = &words[3..3 + 32 * 32];
+        assert_eq!(heights.iter().filter(|&&w| w != EMPTY.to_bits()).count(), 1);
+        let packed = heights[17 * 32 + 14];
+        assert_eq!(packed & 127, 61);
+        assert!((f32::from_bits(packed & !127) - root.pos.y).abs() < 0.02);
+    }
+
+    #[test]
     fn swiss_root_heights_match_near_placement() {
         use crate::placement::{self, TerrainWorld};
         use crate::world_constraints::{Constraints, Track};
@@ -290,6 +417,7 @@ mod tests {
             seed: 115,
             style: crate::terrain_field::Style::swiss(),
             density: 0.6,
+            adjustable: false,
             constraints: None,
         };
         let road = Track::spline(

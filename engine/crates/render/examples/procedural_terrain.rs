@@ -222,14 +222,12 @@ fn render_shot(gpu: &Gpu, renderer: &Renderer, terrain: &mut ProceduralTerrain, 
         if dump {
             // GPU vertices against the CPU mirror (interior points only).
             let (mut bad, mut total) = (0, 0);
-            for slot in 0..stats.patches as u32 {
+            for (slot, origin, s) in terrain.debug_grids() {
                 let (v, _, _) = renderer.procedural_terrain_debug(gpu, slot).unwrap();
-                let s = v[8] - v[0];
-                if !(s > 0.0) { continue; }
                 for j in 1..8 {
                     for i in 1..8 {
                         let k = (j * 9 + i) * 8;
-                        let (x0, z0) = (v[0] + i as f32 * s, v[2] + j as f32 * s);
+                        let (x0, z0) = (origin[0] + i as f32 * s, origin[1] + j as f32 * s);
                         let c = terrain_field::eval(x0, z0, s, seed, style);
                         let up = (v[k + 7] as u32 & 255) as f32 / 255.0;
                         let rock = (v[k + 6] as u32 & 255) as f32 / 255.0;

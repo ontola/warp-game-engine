@@ -159,7 +159,12 @@ fn meadow_color_with_geometric(in:MeadowVertex,geometric:vec3<f32>)->vec4<f32> {
     let geo_n=geometric*select(-1.0,1.0,dot(geometric,n)>=0.0);
     var base=meadow_fragment_albedo(in.color,in.blade_color,in.pigment,meadow.edits.rgb);
     let rough=clamp(in.color.w,0.04,1.0);
-    if MEADOW_SPATIAL_WIDTH>0.0 && in.blade_color.w>0.0 {
+    // At grazing angles the tips hide most of the darker lower blade.
+    // Approach the turf's mean pigment as the procedural meadow fades,
+    // including on single-sampled paths where unresolved is zero.
+    let turf=select(0.0,1.0-in.opacity,meadow.lods[0].w!=0u);
+    let weight=max(0.85*in.unresolved,smoothstep(0.0,0.70,turf));
+    if weight>0.0 && in.blade_color.w>0.0 {
         // Integrate pigment and occlusion over 2*(1-t), the same source
         // area as meadow_windswept::mean_albedo. Retain the local tint.
         let mean=in.color.rgb*0.375+(in.blade_color.rgb-in.color.rgb)*(1.0/60.0+3.0/112.0);
@@ -167,7 +172,7 @@ fn meadow_color_with_geometric(in:MeadowVertex,geometric:vec3<f32>)->vec4<f32> {
         // Interpolate in perceptual space: linear RGB interpolation lets
         // small bright tips wash out the lower blade before tone mapping.
         let average=clamp(tinted_mean,vec3<f32>(0.0),vec3<f32>(1.0));
-        let filtered=mix(sqrt(base),sqrt(average),0.85*in.unresolved);
+        let filtered=mix(sqrt(base),sqrt(average),weight);
         base=filtered*filtered;
     }
     let l=light.sun_dir.xyz;var shadow=1.0;

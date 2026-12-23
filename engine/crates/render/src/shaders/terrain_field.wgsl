@@ -200,6 +200,7 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     let amp = 100.0 * st.hills + 640.0 * mountains - 340.0 * alpine + 1100.0 * alpine * pt * pt * (3.0 - 2.0 * pt);
     let damp = drs * (alpine * 1100.0 * 6.0 * pt * (1.0 - pt) / 0.7);
     var h = 0.0;
+    var crest = 0.0;
     var low = 0.0;
     var low1 = 0.0;
     var low_slope = vec2<f32>(0.0);
@@ -221,6 +222,9 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
         // Mountains fold the middle octaves into sharp ridges and aretes.
         let k = select(0.0, 0.8 * mountains, i >= 1 && i <= 4);
         h += b * (n.x + k * (0.4 - abs(n.x) - n.x)) * e * w;
+        // Keep some of the 32-128 m folds above the eroded shoulders.
+        // Centre their height so a coarser cut does not lower every peak.
+        if i >= 4 { crest += b * (0.18 - abs(n.x)) * w; }
         // Valley floors follow the unfolded kilometre shapes, which match
         // the slope estimate.
         low += b * n.x * e * w * select(0.0, 1.0, i <= 2);
@@ -381,6 +385,7 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     let boulder_density = clamp(0.02 + 0.45 * tor_foot + 0.2 * crag + 0.3 * tf_smooth(5.0, 1.0, stream) + 0.25 * tf_smooth(ch_w + 3.0, ch_w, ch), 0.0, 0.6);
     let bo = tf_boulders(x, z, min(boulder_density * st.boulders, 0.8), cut, seed);
     y += bo.x;
+    y += crest * 640.0 * mountains * tf_smooth(st.snow_line - 550.0, st.snow_line - 100.0, y) * open;
 
     // Fine relief, far rougher on rock; calm on valley floors.
     let rough = 0.15 + 0.85 * rock;

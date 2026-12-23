@@ -151,6 +151,16 @@ An executable named `arboretum` starts this mode directly. For a standalone
 bundle put the set in an adjacent `arboretum/` directory and the six Terrain
 Fly surface texture families in its `textures/` folder.
 
+On Windows, copy `engine/tools/arboretum-windows.py` and a starting F4
+capture named `pine.json` into a stable demo folder. Point the desktop
+shortcut at Python with the script's full path and `--repo C:\dev\warp-gg`.
+The launcher fetches origin/main on every start. Code changes trigger a
+dev build and a fresh bake in a temporary worktree. The launcher checks
+the world before replacing `current/` and reports update failures in the
+console. It leaves local branches and running games alone. Use `--prepare`
+to update without opening a window. The shortcut uses native resolution
+with TAA off. Feedback goes under the demo folder's `build/screenshots/`.
+
 - The baker grows two individuals per species at three ages, keeping the
   same seed, exposure and gap for each age series. The native `.cook` files
   preserve the original articulated stems, sprays and individual blades
@@ -197,15 +207,22 @@ Fly surface texture families in its `textures/` folder.
   and the sun. The site hash and size agree with planted trees. Each
   resolved mask uses the linear pigment of that form's cooked voxel
   model when available. Subpixel stands approach the stand mean.
-  The automatic GPU cut stores one bit per natural planting cell in
-  the material table. The map updates with the placement disc and on
-  panel changes. It lets a crown hide a bare slope or reflective water
-  behind it. The projection blends back to the statistical stand
-  between 85% and 100% of the disc's usable radius, before the streaming
-  margin. Terrain without a linked atlas retains analytical coverage.
+  The desktop GPU cut uses planted elevations on the moving 8 m grid
+  and the fixed 5.5 m grove grid. Each height also stores the seven-bit
+  density roll for the live slider. Both the eye and the sun use these
+  roots, including where the ground behind a tree is bare rock or water.
+  At 2800–3350 m the projection blends into the statistical stand before
+  the 8192 m grid moves. A projected tree still needs terrain behind it.
+  Terrain without a linked atlas retains analytical coverage.
+  During a turn, streamed crowns within three bounding radii of the
+  camera compete for early refinement alongside retained branches,
+  even on the first frame in view. The slot and splat caps still apply.
 - The GPU meadow uses a separate world-aligned height grid. On
   procedural terrain the windswept blades, their contact and the turf
-  fade together between 22 and 36 m from the camera, including height.
+  fade together between 12 and 36 m from the camera, including height.
+  In that interval, the blades approach their mean pigment as their
+  opacity drops. This keeps the light tips from forming a bright band
+  at grazing angles, including when TAA is active.
   The terrain uses the mean colour of a tapered blade from the same
   palette, including dry season and live RGB edits. The data material
   at offset 7 packs the three linear channels into its negative layer

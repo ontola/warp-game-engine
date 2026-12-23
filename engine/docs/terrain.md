@@ -41,10 +41,17 @@ Check parity after any change, one style at a time (the full suite reports
 false mismatches):
 
 ```sh
-cargo run --release -p render --example procedural_terrain -- --dump --only NAME
+cargo run --locked -p render --example procedural_terrain -- --out build/parity --dump --only NAME
 ```
 
+The dump uses each patch's input origin and spacing. Exposed ledges
+can move the output vertices horizontally, including the corners.
+
 A `terrain_field::Style` sets the shape (lowland, alpine, polder and so on).
+High mountain ridges retain part of the 32, 64 and 128 m folds after
+erosion. Their contribution grows from 550 to 100 m below the snow
+line and fades with the mesh cut and towards valley and stream floors.
+The same folds affect collision, placement, shadows and the visible mesh.
 `render::biome` wraps a style with a vegetation palette and growth amounts
 as data, and `biome::Environment` adds the season and hour (palette shift,
 seasonal snow, sun position).

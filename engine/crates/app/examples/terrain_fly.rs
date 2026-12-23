@@ -893,7 +893,7 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
             centre: [centre.x, centre.z], start, end, density: world.tree_density,
         });
     }
-    let stand = if world.arboretum {
+    let mut stand = if world.arboretum {
         layers.forest = Some(arboretum::band(Vec2::new(centre.x, centre.z)));
         Some(arboretum::Stand::load(&mut scene, seed, *env, material, Vec2::new(centre.x, centre.z), world.branch_slots)?)
     } else { None };
@@ -918,7 +918,7 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
         }).unwrap_or([1.; 3]);
         procedural_terrain::grass_cell_proxy(&mut scene, material, GRASS_FADE, style.grass, palette.meadow_dry_season, tint);
     }
-    let mut sites = None;
+    let mut sites = stand.as_mut().and_then(|s| s.reserve_projections(&mut scene));
     if world.trees && !world.arboretum && camera_forest() {
         procedural_terrain::pair_camera_forest(&mut scene, material, grown());
         // A single recipe flora has a known variant order and one set of

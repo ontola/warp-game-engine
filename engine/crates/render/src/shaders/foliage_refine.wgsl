@@ -68,6 +68,7 @@ struct Parked { task:vec4<u32>, proposal:Proposal };
 @group(0) @binding(16) var<storage,read> seed_visibility:array<u32>;
 const NONE:u32=0xffffffffu;
 const CAMERA_DETAILED:u32=1024u;
+const CAMERA_FOREGROUND:u32=2048u;
 // Error-driven cut (fast_*): multiplier on the pixel targets, 1 = exact target.
 // The budgeted admission kernels never change it.
 var<private> cut_scale:f32=1.0;
@@ -212,13 +213,21 @@ var<workgroup> seed_scan:array<vec4<u32>,256>;
  let tree=id.x;var value=vec4<u32>(0u);
  if tree<view.counts.x {
   let root=tree_at(tree);var consumers=0u;
-  var fade=0u;
+  var fade=0u;var priority=0u;
   if root.info.w==0u {
    let band=fade_band(root);
    fade=terrain_share(band);
    // Ground cover receives sun shadows. Its terrain material supplies
    // local occlusion in place of opaque blade-sized voxel casters.
-   if fade<255u {consumers=mask(sphere(root,node_at(root.info.x)),select(768u,256u,band.ground));}
+   if fade<255u {
+    let bounds=sphere(root,node_at(root.info.x));
+    consumers=mask(bounds,select(768u,256u,band.ground));
+    // A streamed crown within a few radii can fill the view on the
+    // first frame of a turn, before it has any refinement history.
+    if !band.ground && band.end>band.start && band.d<3.0*bounds.w {
+     priority=CAMERA_FOREGROUND;
+    }
+   }
   }
   if view.counts.w!=0u && seed_visibility[tree]==0u {consumers&=~256u;}
   // Each half remembers how deep its own reservations reached. Keep
@@ -227,7 +236,7 @@ var<workgroup> seed_scan:array<vec4<u32>,256>;
   let previous=atomicExchange(&demand[tree].count,0u);
   let camera_rounds=min(atomicExchange(&demand[tree].failed,0u),255u);
   let shadow_rounds=min(atomicLoad(&demand[tree+view.counts.x].failed),255u);
-  demand[tree].bucket=fade|consumers|(camera_rounds<<16u)|select(0u,CAMERA_DETAILED,previous>1u);
+  demand[tree].bucket=fade|consumers|priority|(camera_rounds<<16u)|select(0u,CAMERA_DETAILED,previous>1u);
   demand[tree].prefix=0u;
   demand[tree+view.counts.x].bucket=(consumers&512u)|(shadow_rounds<<16u);demand[tree+view.counts.x].prefix=0u;
   // The tail of demand is private to the cut. For each group of 32
@@ -909,7 +918,10 @@ const FAMILY_SHARED:u32=2048u;
 // last frame first use of those slots, just as shadows retain their splat
 // budget. Visibility, error, residency and the hard caps still apply.
 fn fast_late(task:vec4<u32>,round:u32)->bool {
- if task.z==256u {return round>=2u && (demand[task.x].bucket>>16u)<=round;}
+ if task.z==256u {
+  let state=demand[task.x].bucket;
+  return round>=2u && (state&CAMERA_FOREGROUND)==0u && (state>>16u)<=round;
+ }
  return (demand[task.x+view.counts.x].bucket>>16u)<=round;
 }
 // The phase is the entry point, not a state word: a one-thread dispatch
