@@ -223,6 +223,13 @@ pub struct RoomBuild {
     pub visit: std::ops::Range<usize>,
     /// Where the switch's lever is: 0 Public (left), 1 Private.
     switch_at: f32,
+    /// How far the beat has moved the moving heads and the disco ball away
+    /// from where time alone has them (radians), and the ball's turn now.
+    beat_sweep: f32,
+    beat_spin: f32,
+    pub disco_yaw: f32,
+    /// The beat's lamps as built: light index, energy and colour.
+    lamps: Vec<(usize, f32, Color)>,
     /// Instance shapes, for run-time copies (spines, items).
     pub shapes: Vec<Shape>,
     /// Each pad's pose as last posed.
@@ -263,6 +270,10 @@ impl RoomBuild {
             switch: 0..0,
             visit: 0..0,
             switch_at: 1.0,
+            beat_sweep: 0.0,
+            beat_spin: 0.0,
+            disco_yaw: 0.0,
+            lamps: vec![],
             meshes: HashMap::new(),
             group: String::new(),
             rng: Pcg::new(1),
@@ -1020,8 +1031,10 @@ fn switch(r: &mut RoomBuild) {
 }
 
 /// Where a moving head points at `time` (room.gd's `_process`).
-pub fn mover_target(side: f32, time: f32) -> Vec3 {
-    let t = time * 0.35 + if side < 0.0 { 0.0 } else { PI };
+pub fn mover_target(side: f32, time: f32) -> Vec3 { mover_aim(side, time * 0.35) }
+
+fn mover_aim(side: f32, sweep: f32) -> Vec3 {
+    let t = sweep + if side < 0.0 { 0.0 } else { PI };
     Vec3::new(t.sin() * 7.0 - side * 1.5, 0.0, 1.0 + (t * 0.7).cos() * 1.5)
 }
 
@@ -1225,11 +1238,13 @@ pub struct Mood {
     pub pad_drop: [Option<f32>; crate::pads::MAX],
     /// The online switch is on Public (browser host).
     pub public: bool,
+    /// The music's beat (beat.rs).
+    pub groove: crate::beat::Groove,
 }
 
 impl Default for Mood {
     fn default() -> Self {
-        Mood { music_playing: false, color: VIOLET, pad_hop: 99.0, pad_activity: 0.0, pad_drop: [None; crate::pads::MAX], public: false }
+        Mood { music_playing: false, color: VIOLET, pad_hop: 99.0, pad_activity: 0.0, pad_drop: [None; crate::pads::MAX], public: false, groove: Default::default() }
     }
 }
 
@@ -1264,11 +1279,40 @@ impl RoomBuild {
         self.dump.lights.iter().position(|l| l["name"] == name).unwrap_or_else(|| panic!("no light {name}"))
     }
 
+    /// The lamps on the beat: the moving heads swell and change colour every
+    /// bar, the fixed spots take turns.
+    fn light_the_beat(&mut self, groove: &crate::beat::Groove) {
+        if self.lamps.is_empty() {
+            self.lamps = ["mover0", "mover1", "ceiling0", "ceiling1", "ceiling2", "disco"].into_iter().map(|name| {
+                let i = self.light(name);
+                let (l, f) = (&self.dump.lights[i], |v: &Value| v.as_f64().unwrap_or(0.0) as f32);
+                (i, f(&l["energy"]), rgba(f(&l["color"][0]), f(&l["color"][1]), f(&l["color"][2]), 1.0))
+            }).collect();
+        }
+        let (pulse, amount) = (groove.pulse(), groove.amount);
+        for (n, &(i, energy, color)) in self.lamps.iter().enumerate() {
+            let (gain, color) = match n {
+                0 | 1 => (1.0 + 0.2 * amount + 1.0 * pulse, color.lerp(groove.head_color(n), amount)),
+                2..=4 => (1.0 - 0.2 * amount + if groove.count().rem_euclid(3) as usize == n - 2 { 0.75 * pulse } else { 0.0 }, color),
+                _ => (1.0 + 1.5 * pulse, color),
+            };
+            self.dump.lights[i]["energy"] = json!(energy * gain);
+            self.dump.lights[i]["color"] = json!(color.array());
+        }
+    }
+
     /// room.gd `_process` at `time` with `delta` since the last pose: neon
     /// pulses, the logo flicker, moving heads, the disco ball, the jukebox
     /// EQ, the TV light and the table pads. Changes the description in
     /// place; the caller uploads what changed.
     pub fn pose(&mut self, time: f32, delta: f32, mood: &Mood) {
+        let groove = &mood.groove;
+        let pulse = groove.pulse();
+        // Only what the beat adds, so without music time alone decides.
+        if groove.amount > 0.0 {
+            self.beat_sweep = (self.beat_sweep + groove.sweep(delta, 0.35, 0.3) - 0.35 * delta) % (20.0 * PI);
+            self.beat_spin = (self.beat_spin + groove.sweep(delta, 0.6, 0.35) - 0.6 * delta) % (2.0 * PI);
+        }
         for n in &self.neon {
             // GDScript works in doubles here.
             let mut f = 1.0f64;
@@ -1278,18 +1322,21 @@ impl RoomBuild {
             if n.flicker && time % 9.0 > 8.6 {
                 f = if (time * 20.0) as i64 % 3 == 0 { 0.35 } else { 1.0 };
             }
+            if n.speed > 0.0 { f *= 1.0 + 0.35 * pulse as f64; }
             self.dump.materials[n.material]["emission_energy"] = json!((n.base * f) as f32);
         }
         for (i, s) in [-1.0f32, 1.0].into_iter().enumerate() {
             let origin = mover_origin(s);
-            let head = xf(looking_at(mover_target(s, time) - origin, Vec3::Y), origin);
+            let head = xf(looking_at(mover_aim(s, time * 0.35 + self.beat_sweep) - origin, Vec3::Y), origin);
             for k in self.find(&format!("mover{i}")) {
                 set_transform(&mut self.dump.instances[k].transform, head);
             }
             let light = self.light(&format!("mover{i}"));
             self.dump.lights[light]["transform"] = json!(glam::Mat4::from(head).to_cols_array());
         }
-        let disco = xf(euler(0.0, time * 0.6, 0.0), DISCO_ORIGIN);
+        self.light_the_beat(groove);
+        self.disco_yaw = time * 0.6 + self.beat_spin;
+        let disco = xf(euler(0.0, self.disco_yaw, 0.0), DISCO_ORIGIN);
         for k in self.find("disco") {
             // The wire hangs above the ball.
             let wire = matches!(self.shapes[k], Shape::Cylinder { top, .. } if top == 0.01);
@@ -1312,6 +1359,9 @@ impl RoomBuild {
                 let f = i as f32;
                 level = 0.45 + 0.55 * ((time * (3.1 + f * 0.7) + f * 1.9).sin() * (time * 1.7 + f).sin()).abs();
             }
+            // On the beat the bars jump together, each its own height.
+            let jump = 0.35 + pulse * (0.5 + 0.15 * (i as f32 * 2.1 + groove.count() as f32 * 1.3).sin());
+            level += (jump - level) * groove.amount * 0.8;
             // Grows up from the base, never into the dome.
             let pos = Vec3::new(l::JUKEBOX as f32 - 0.6 + i as f32 * 0.2, 0.55 + level * 0.35, BACK + 0.55 + 0.47);
             for k in self.find(&format!("eq{i}")) {

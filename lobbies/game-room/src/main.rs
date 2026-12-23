@@ -5,7 +5,7 @@
 //!   game-room play [--players 1] [--bots 3] [--fullscreen]
 //!   game-room bake-light --out room-light.bin
 //!   game-room loading-shot --out loading.png [--size 2400x1080] [--css 2.75] [--pads N] [--ready N] [--code K7MQ2X] [--fraction 0.4] [--no-poster] [--nod 0.5]
-//!   game-room live-shot --out room.png [--ticks 180] [--bots 3] [--items] [--fx [--fx-ticks 8]] [--mouse X,Y] [--mouse-menu] [--pending NAME] [--queue TITLE] [--loading TITLE] [--keys] [--catalog] [--back-menu] [--keyboard] [--shelf] [--crossfade] [--bug]
+//!   game-room live-shot --out room.png [--ticks 180] [--bots 3] [--items] [--fx [--fx-ticks 8]] [--mouse X,Y] [--mouse-menu] [--pending NAME] [--queue TITLE] [--loading TITLE] [--keys] [--catalog] [--back-menu] [--keyboard] [--shelf] [--crossfade] [--beat BPM [--at-beat N]] [--bug]
 //!
 //! For now the room comes from the Godot lobby's export (tools/
 //! warp_export.gd in gamenight/lobbies/game-room), so both engines draw the
@@ -162,6 +162,13 @@ fn run() -> Result<(), String> {
             lobby.sync_visit();
         }
         let ticks = numf("--ticks", 180.0) as u32;
+        // `--beat BPM`: music plays, everyone dances (`--at-beat N`: the shot
+        // is N beats in, after `--ticks`).
+        if let Some(bpm) = arg("--beat").and_then(|v| v.parse::<f64>().ok()) {
+            lobby.music.metronome(bpm);
+            let ahead = (numf("--at-beat", 16.0) as f64 * 60.0 / bpm - ticks as f64 / 60.0).max(0.0);
+            for _ in 0..(ahead * 60.0) as u32 { lobby.music.frame(1.0 / 60.0); }
+        }
         let mut rgba = headless.frame(&mut lobby)?;
         for t in 0..ticks {
             if flag("--fx") && t + numf("--fx-ticks", 8.0) as u32 == ticks {
