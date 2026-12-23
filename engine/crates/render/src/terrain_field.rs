@@ -277,6 +277,7 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     let damp = drs * (alpine * 1100.0 * 6.0 * pt * (1.0 - pt) / 0.7);
     let mut h = 0.0f32;
     let mut crest = 0.0f32;
+    let mut crest_slope = Vec2::ZERO;
     let mut low = 0.0f32;
     let mut low1 = 0.0f32;
     let mut low_slope = Vec2::ZERO;
@@ -291,12 +292,18 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
         let n = noised(q, sd(10 + i));
         d += Vec2::new(n.y, n.z);
         let e = 1.0 / (1.0 + d.x * d.x + d.y * d.y);
-        slope += Vec2::new(m[0] * n.y + m[2] * n.z, m[1] * n.y + m[3] * n.z) * (b * e * w);
+        let gradient = Vec2::new(m[0] * n.y + m[2] * n.z, m[1] * n.y + m[3] * n.z);
+        slope += gradient * (b * e * w);
         let k = if (1..=4).contains(&i) { 0.8 * mountains } else { 0.0 };
         h += b * (n.x + k * (0.4 - n.x.abs() - n.x)) * e * w;
-        // Keep some of the 32-128 m folds above the eroded shoulders.
-        // Centre their height so a coarser cut does not lower every peak.
-        if i >= 4 { crest += b * (0.18 - n.x.abs()) * w; }
+        // Broad spurs carry the skyline. Smaller folds break their
+        // flanks. Keep the crease in the height but ease its derivative
+        // through zero so the ledges below do not jump across the ridge.
+        if i >= 2 {
+            let weight = b * w * if i == 2 { 0.32 } else if i == 6 { 0.6 } else { 1.0 };
+            crest += weight * (0.17 - n.x.abs());
+            crest_slope -= gradient * (weight * (n.x / 0.06).clamp(-1.0, 1.0));
+        }
         if i <= 2 { low += b * n.x * e * w; }
         if i <= 1 { low1 += b * n.x * e * w; }
         if i == 1 {
@@ -428,6 +435,13 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
             g += wind * (dh * df / 200.0);
         }
     }
+    // Keep carved floors level and let the exposed faces control where
+    // stone, trees and snow can settle. The base erosion is unchanged.
+    // A low tundra snow line must not bring mountain folds to sea level.
+    let relief_line = st.snow_line.max(1000.0);
+    let relief_scale = 1740.0 * mountains * smooth(relief_line - 630.0, relief_line - 225.0, y) * open;
+    y += crest * relief_scale;
+    g += crest_slope * (relief_scale / BASE);
     let steep = (g.x * g.x + g.y * g.y).sqrt();
     let up = 1.0 / (1.0 + steep * steep).sqrt();
 
@@ -442,7 +456,6 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     let boulder_density = (0.02 + 0.45 * tor_foot + 0.2 * crag + 0.3 * smooth(5.0, 1.0, stream) + 0.25 * smooth(ch_w + 3.0, ch_w, ch)).clamp(0.0, 0.6);
     let (bh, bc) = boulders(x, z, (boulder_density * st.boulders).min(0.8), cut, seed);
     y += bh;
-    y += crest * 640.0 * mountains * smooth(st.snow_line - 550.0, st.snow_line - 100.0, y) * open;
 
     let rough = 0.15 + 0.85 * rock;
     // The smooth ground, before its fine relief: still water stands level on it.
@@ -555,6 +568,23 @@ mod tests {
             assert_eq!(a, eval(x, z, 0.0, 7, &Style::default()));
             assert!(a.pos.is_finite() && a.pos.y.abs() < MAX_ABS_HEIGHT, "{a:?}");
             assert!((a.pos.x - x).abs() <= MAX_PUSH && (a.pos.z - z).abs() <= MAX_PUSH);
+        }
+    }
+
+    #[test]
+    fn swiss_ridge_keeps_relief_and_exposed_faces_at_distance() {
+        // North-south across the crest in the Swiss 115 mountain view.
+        // Measure departures from a 60 m chord, ignoring the overall tilt.
+        for cut in [16.0, 32.0, 64.0] {
+            let profile: [Sample; 100] = std::array::from_fn(|i| {
+                eval(7794.0, 1090.0 + 6.0 * i as f32, cut, 115, &Style::swiss())
+            });
+            let relief = profile.windows(11).map(|w| {
+                (w[5].pos.y - 0.5 * (w[0].pos.y + w[10].pos.y)).abs()
+            }).sum::<f32>() / 90.0;
+            let faces = profile.iter().filter(|s| s.up < 0.7 && s.rock > 0.3).count();
+            assert!(relief > 5.0 && relief < 16.0, "cut {cut}, relief {relief}");
+            assert!(faces >= 8 && faces < 60, "cut {cut}, exposed faces {faces}");
         }
     }
 

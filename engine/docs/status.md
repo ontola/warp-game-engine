@@ -165,7 +165,8 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
 
 - Procedural terrain from one height function with CPU and WGSL copies,
   GPU patches by projected error ([terrain](terrain.md)). High mountain
-  crests retain folded relief at wavelengths of 32 to 128 m.
+  crests retain folded relief at wavelengths of 32 to 512 m. The
+  slopes of these folds affect exposed rock, snow and vegetation.
 - [Exposed stone](terrain.md#exposed-stone) follows outcrop joints.
   Near rock shelves keep a stable crest and carry fine relief in shading.
   Loose boulders limit their exposed area as the mesh gets coarser.
@@ -277,9 +278,10 @@ Owned by the foliage work; its working checklist is
 - **Split full shade pass** (native default, [plan](shade-split-plan.md)):
   material, sun shadow with contact/SSAO, then light as three kernels
   (`KERN_SPLIT_FULL_SHADE`). Growing Guns FULL 1440p on an M5 Pro: GPU
-  median 20.2 to 18.1 ms, p95 32.4 to 24.8 ms. Open: the browser keeps
-  one kernel until measured on WebGPU (`?split_shade=2` opts in); scenes
-  with cars, terrain, grass, tracks or meadow still use one kernel. With
+  median 20.2 to 18.1 ms, p95 32.4 to 24.8 ms. The browser splits
+  too (`?split_shade=0` turns it off), also in scenes with cars, terrain,
+  grass, tracks or meadow (`KERN_SPLIT_CLASSES`); natively those still use
+  one kernel until a GPU A/B. With
   `KERN_SPLIT_UNLIT` (default)
   frames without local lights run the split too and the unsplit `shade`
   is made only on demand.

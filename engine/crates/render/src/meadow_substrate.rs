@@ -271,9 +271,10 @@ mod tests {
         // Lock the lighting scope: one neutral initializer, one terrain-only
         // assignment, and two diffuse-sky factors (ordinary ambient and
         // cached indoor visibility). No direct/specular/fog use. The other
-        // four carry it from the material stage to the light stage
-        // (FullSurface's field, its constructor, the light stage's read).
-        assert_eq!(shade.matches("meadow_ground_sky").count(),8);
+        // six carry it from the material stage to the light stage
+        // (FullSurface's field, its constructor, the split's store and load,
+        // the light stage's read).
+        assert_eq!(shade.matches("meadow_ground_sky").count(),10);
         assert!(shade.contains("let meadow_ground_sky = s.meadow_ground_sky;"));
         assert!(shade.contains("sky_irradiance(n)*sky_vis*meadow_ground_sky*meadow_edge.x+bounce*(1.0-sky_vis)"));
         assert!(shade.contains("sky_irradiance(n)*sky_vis*meadow_ground_sky*meadow_edge.x*access"));

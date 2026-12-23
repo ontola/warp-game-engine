@@ -35,6 +35,8 @@ struct SplitShade {
 /// `split_target` and the `split_emit` buffer, then the light from them.
 struct SplitFullShade {
     surface: wgpu::ComputePipeline,
+    /// The terrain's surface, in scenes that have it (KERN_SPLIT_CLASSES).
+    terrain_surface: Option<wgpu::ComputePipeline>,
     /// The game's own materials over it (KERN_SPLIT_GAME_SURFACE).
     game_surface: Option<wgpu::ComputePipeline>,
     light: wgpu::ComputePipeline,
@@ -49,28 +51,52 @@ struct SplitFullShade {
     surface_pl: wgpu::PipelineLayout,
     light_pl: wgpu::PipelineLayout,
     terms_pl: Option<wgpu::PipelineLayout>,
+    /// The constants its kernels are made with: the shade constants for
+    /// terrain and the rest together (no `SHADE_CLASS`).
+    constants: Vec<(&'static str, f64)>,
 }
 
-/// The kernels of the full split: (label, entry point, `SHADE_SPLIT`).
-const SPLIT_SURFACE: (&str, &str, f64) = ("shade surface", "shade_full_surface", 1.0);
-const SPLIT_GAME_SURFACE: (&str, &str, f64) = ("shade game surface", "shade_full_game_surface", 1.0);
-const SPLIT_TERMS: (&str, &str, f64) = ("shade terms", "shade_full_terms", 3.0);
-const SPLIT_LIGHT_TERMS: (&str, &str, f64) = ("shade", "shade_full_light_terms", 2.0);
-const SPLIT_LIGHT: (&str, &str, f64) = ("shade", "shade_full_light", 2.0);
+/// A kernel of the full split: (label, entry point).
+type SplitKernel = (&'static str, &'static str);
+const SPLIT_SURFACE: SplitKernel = ("shade surface", "shade_full_surface");
+const SPLIT_TERRAIN_SURFACE: SplitKernel = ("shade terrain surface", "shade_full_terrain_surface");
+const SPLIT_GAME_SURFACE: SplitKernel = ("shade game surface", "shade_full_game_surface");
+const SPLIT_TERMS: SplitKernel = ("shade terms", "shade_full_terms");
+const SPLIT_LIGHT_TERMS: SplitKernel = ("shade", "shade_full_light_terms");
+const SPLIT_LIGHT: SplitKernel = ("shade", "shade_full_light");
 
 impl SplitFullShade {
     /// The light kernel this split runs (with or without a terms pass).
-    fn light_kernel(&self) -> (&'static str, &'static str, f64) { if self.terms.is_some() { SPLIT_LIGHT_TERMS } else { SPLIT_LIGHT } }
+    fn light_kernel(&self) -> SplitKernel { if self.terms.is_some() { SPLIT_LIGHT_TERMS } else { SPLIT_LIGHT } }
 }
 
 /// Gives each [`Renderer`] its id.
 static NEXT_RENDERER_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// The opaque lighting a reload makes: the one-kernel shade (if it was
-/// made), the full split's surface, game surface, light and terms kernels, classify, the
-/// RSM gather and filters, and fog injection.
-type ShadeBuilt = (Option<wgpu::ComputePipeline>, Option<(wgpu::ComputePipeline, Option<wgpu::ComputePipeline>, wgpu::ComputePipeline, Option<wgpu::ComputePipeline>)>,
+/// made), the full split's kernels, classify, the RSM gather and filters,
+/// and fog injection.
+type ShadeBuilt = (Option<wgpu::ComputePipeline>, Option<SplitBuilt>,
     wgpu::ComputePipeline, Option<crate::rsm::Pipelines>, Option<wgpu::ComputePipeline>);
+
+/// The kernels of a [`SplitFullShade`], made again.
+struct SplitBuilt {
+    surface: wgpu::ComputePipeline,
+    terrain_surface: Option<wgpu::ComputePipeline>,
+    game_surface: Option<wgpu::ComputePipeline>,
+    light: wgpu::ComputePipeline,
+    terms: Option<wgpu::ComputePipeline>,
+}
+
+/// What a [`SplitBuilt`] is made from.
+struct SplitJob {
+    surface_pl: wgpu::PipelineLayout,
+    light_pl: wgpu::PipelineLayout,
+    terms_pl: Option<wgpu::PipelineLayout>,
+    light_kernel: SplitKernel,
+    terrain: bool,
+    constants: Vec<(&'static str, f64)>,
+}
 
 /// Everything [`ShadeBuilt`] is made from, owned, so a thread can make it
 /// while the renderer keeps drawing.
@@ -79,8 +105,7 @@ struct ShadeJob {
     layout: wgpu::PipelineLayout,
     /// The one-kernel shade's entry, when the renderer made it.
     entry: Option<&'static str>,
-    /// Surface layout, light layout and kernel, terms layout.
-    split: Option<(wgpu::PipelineLayout, wgpu::PipelineLayout, (&'static str, &'static str, f64), Option<wgpu::PipelineLayout>)>,
+    split: Option<SplitJob>,
     rsm: bool,
     fog: Option<wgpu::PipelineLayout>,
     /// The constants the renderer was made with (scene features or their
@@ -109,10 +134,16 @@ impl ShadeJob {
             // were made with: with the split on, they are what frames run.
             // The one-kernel shade only if it was made (else on first use,
             // from the new text).
-            let split = self.split.as_ref().map(|(surface, light, light_kernel, terms)| {
-                let kernel = |layout: &wgpu::PipelineLayout, kernel: (&str, &str, f64)|
-                    split_full_kernel(&gpu.device, gpu.pipeline_cache(), layout, module_for(kernel.1), game_free, kernel, constants);
-                (kernel(surface, SPLIT_SURFACE), game_free.game_surface().then(|| kernel(surface, SPLIT_GAME_SURFACE)), kernel(light, *light_kernel), terms.as_ref().map(|layout| kernel(layout, SPLIT_TERMS)))
+            let split = self.split.as_ref().map(|job| {
+                let kernel = |layout: &wgpu::PipelineLayout, kernel: SplitKernel|
+                    split_full_kernel(&gpu.device, gpu.pipeline_cache(), layout, module_for(kernel.1), game_free, kernel, &job.constants);
+                SplitBuilt {
+                    surface: kernel(&job.surface_pl, SPLIT_SURFACE),
+                    terrain_surface: job.terrain.then(|| kernel(&job.surface_pl, SPLIT_TERRAIN_SURFACE)),
+                    game_surface: game_free.game_surface().then(|| kernel(&job.surface_pl, SPLIT_GAME_SURFACE)),
+                    light: kernel(&job.light_pl, job.light_kernel),
+                    terms: job.terms_pl.as_ref().map(|layout| kernel(layout, SPLIT_TERMS)),
+                }
             });
             (self.entry.map(make), split, make("classify"),
                 self.rsm.then(|| crate::rsm::Pipelines { gather: make("rsm_gather"), filters: [make("rsm_filter1"), make("rsm_filter2"), make("rsm_filter4")] }),
@@ -159,13 +190,17 @@ fn shade_kernel(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>, layo
     })
 }
 
-/// One kernel of the full split ([`shade_kernel`] with its `SHADE_SPLIT`).
+/// One kernel of the full split ([`shade_kernel`]).
 fn split_full_kernel(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule,
-        game_free: &crate::shaders::GameFree, (label, entry, split): (&str, &str, f64), constants: &[(&str, f64)]) -> wgpu::ComputePipeline {
-    let constants: Vec<(&str, f64)> = constants.iter().copied().chain([("SHADE_SPLIT", split)])
+        game_free: &crate::shaders::GameFree, (label, entry): SplitKernel, constants: &[(&str, f64)]) -> wgpu::ComputePipeline {
+    let terrain = entry == SPLIT_TERRAIN_SURFACE.1;
+    let constants: Vec<(&str, f64)> = constants.iter().map(|&(k, v)| if terrain && NOT_ON_TERRAIN.contains(&k) { (k, 0.0) } else { (k, v) })
         .chain((entry == SPLIT_GAME_SURFACE.1).then_some(("GAME_PIXELS", 1.0))).collect();
     shade_kernel(device, cache, layout, module, game_free, label, entry, &constants)
 }
+
+/// Scene features no terrain pixel reaches.
+const NOT_ON_TERRAIN: [&str; 4] = ["FEATURE_CARS", "FEATURE_FOLIAGE", "FEATURE_PROCEDURAL", "FEATURE_GRASS"];
 
 /// `constants` for frames without spot or local lights: the local light
 /// loop and the clustered lights compiled out (about 0.5 ms of shading at
@@ -190,8 +225,8 @@ type UnlitJob = Box<dyn FnOnce() + Send>;
 type UnlitJob = Box<dyn FnOnce()>;
 
 /// One split kernel without local lights, to make off the frame: its
-/// layout, module label and text, and (label, entry, `SHADE_SPLIT`).
-struct UnlitKernel { layout: wgpu::PipelineLayout, label: &'static str, text: String, kernel: (&'static str, &'static str, f64) }
+/// layout, module label and text, and (label, entry).
+struct UnlitKernel { layout: wgpu::PipelineLayout, label: &'static str, text: String, kernel: SplitKernel }
 
 /// Override constants as wgpu reads them: by name, the last value wins.
 fn constant_map(constants: Vec<(&'static str, f64)>) -> std::collections::BTreeMap<&'static str, u64> {
@@ -220,6 +255,16 @@ fn split_full_shade_mode() -> u32 {
     let sw = &crate::switches::SPLIT_FULL_SHADE;
     let web = WEB_SPLIT_FULL_SHADE.load(std::sync::atomic::Ordering::Relaxed);
     if sw.off() { 0 } else if sw.on() { 1 } else if sw.is("2") { 2 } else if web <= 2 { web } else { 2 }
+}
+
+/// KERN_SPLIT_CLASSES: the full split also in scenes with terrain, grass,
+/// tracks, a meadow or cars, the terrain's surface in a kernel of its own.
+/// Default on in a browser, where load time is the point (Sideways waited
+/// 19 of its 25 s for one kernel that holds everything, RTX 5070 Ti,
+/// 22 December 2026); off natively until a GPU A/B.
+fn split_classes() -> bool {
+    let sw = &crate::switches::SPLIT_CLASSES;
+    if sw.on() { true } else if sw.off() { false } else { cfg!(target_arch = "wasm32") }
 }
 
 /// The browser has no environment: `?split_shade=0|1|2` there sets
@@ -1730,6 +1775,9 @@ pub struct Renderer {
     /// shade for procedural terrain pixels only (SHADE_CLASS 1); `shade`
     /// then lights everything else (2).
     terrain_shade: Option<wgpu::ComputePipeline>,
+    /// The one-kernel shade runs per class: terrain, then the rest
+    /// (KERN_SHADE_CLASSES).
+    shade_classes: bool,
     /// Constants of the shade pipelines with their diagnostics, and those
     /// pipelines (shade, terrain shade), built the first time
     /// Lighting::debug asks for a component view.
@@ -2678,9 +2726,7 @@ impl Renderer {
                 }
             });
             pass.set_bind_group(3, write, &[]);
-            pass.set_pipeline(&split.surface);
-            pass.dispatch_workgroups(groups, groups, 1);
-            if let Some(pipe) = &split.game_surface {
+            for pipe in [Some(&split.surface), split.terrain_surface.as_ref(), split.game_surface.as_ref()].into_iter().flatten() {
                 pass.set_pipeline(pipe);
                 pass.dispatch_workgroups(groups, groups, 1);
             }
@@ -3500,12 +3546,12 @@ impl Renderer {
         let shade_classes = !simple_lighting && shade_features.terrain && !crate::switches::SHADE_CLASSES.off();
         // The terrain class keeps every feature terrain pixels can reach.
         let terrain_constants: Vec<(&'static str, f64)> = shade_constants.iter().map(|&(k, v)| match k {
-            "FEATURE_CARS" | "FEATURE_FOLIAGE" | "FEATURE_PROCEDURAL" | "FEATURE_GRASS" => (k, 0.0), _ => (k, v) })
+            k if NOT_ON_TERRAIN.contains(&k) => (k, 0.0), _ => (k, v) })
             .chain([("SHADE_CLASS", 1.0)]).collect();
-        // The rest class drops the terrain branch unless a car part carries
-        // the TERRAIN bit (car materials keep their index in bits 16..).
-        let car_terrain = scene.materials.iter().any(|m| m.flags & crate::scene::TERRAIN != 0 && crate::scene::car_tag(m.flags) != 0);
-        if shade_classes && !car_terrain {
+        // The split's kernels take both classes (a surface kernel for each).
+        let mut split_constants = shade_constants.clone();
+        // The rest class has no terrain.
+        if shade_classes {
             for c in shade_constants.iter_mut() { if c.0 == "FEATURE_TERRAIN" { c.1 = 0.0; } }
         }
         shade_constants.push(("SHADE_CLASS", if shade_classes {2.0} else {0.0}));
@@ -3520,6 +3566,7 @@ impl Renderer {
         if crate::switches::LIGHT_TILES.off() { shade_constants.push(("LIGHT_TILES", 0.0)); }
         if crate::switches::FOOTPRINT_LOD.on() { shade_constants.push(("FOOTPRINT_LOD", 1.0)); }
         if let Some(bias) = crate::switches::ALBEDO_LOD_BIAS.parse::<f64>() { shade_constants.push(("ALBEDO_LOD_BIAS", bias)); }
+        split_constants.extend(shade_constants[split_constants.len()..].iter().map(|&(k, v)| if k == "SHADE_CLASS" { (k, 0.0) } else { (k, v) }));
         let shade_entry = if compact_shade {"shade_compact"} else if simple_lighting {"shade_simple"} else {"shade"};
         let split_shade = (vb && compact_shade && (crate::switches::SPLIT_SHADE.on() || crate::switches::SPLIT_SHADE.is("2"))).then(|| {
             let write_layout = layout(gpu, "shade surface out", &[(33, wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: wgpu::TextureFormat::Rgba32Uint, view_dimension: wgpu::TextureViewDimension::D2 })]);
@@ -3539,8 +3586,14 @@ impl Renderer {
             SplitShade { surface: make("shade surface", "shade_compact_surface", &write_layout, &surface_constants),
                 light: make("shade", "shade_compact_light", &read_layout, &shade_constants), write_layout, read_layout, ambient }
         });
-        let split_full_shade = (vb && !compact_shade && !simple_lighting && !sky_tiles && !voxel_surface && !shade_classes
-            && !shade_features.cars && !shade_features.terrain && !shade_features.grass && !shade_features.tracks && !shade_features.meadow
+        // A car part with the game's own surface has more to store than fits
+        // (shade.wgsl store_full_surface); no scene has one. The table also
+        // holds settings of terrain and forest, whose bits are no real tag.
+        let car_surface = scene.materials.iter().any(|m| m.flags & crate::scene::SURFACE != 0
+            && (1..=scene.car_materials.len()).contains(&(crate::scene::car_tag(m.flags) as usize)));
+        let plain = !voxel_surface && !shade_features.cars && !shade_features.terrain && !shade_features.grass && !shade_features.tracks && !shade_features.meadow;
+        let split_full_shade = (vb && !compact_shade && !simple_lighting && !sky_tiles
+            && (plain || split_classes() && !car_surface && (!voxel_surface || voxel_pass_on))
             && split_full_shade_mode() > 0).then(|| {
             let with_terms = split_full_shade_mode() == 2;
             let write_layout = layout(gpu, "shade full surface out", &[
@@ -3554,14 +3607,14 @@ impl Renderer {
                 layout(gpu, "shade full surface in", &[surface_in, (38, buffer(true))])
             };
             let group3_pl = |group3: &wgpu::BindGroupLayout| pl(&[lighting_scene_layout, &shade_layout, &clustered.layout, group3]);
-            let make = |layout: &wgpu::PipelineLayout, kernel: (&str, &str, f64)|
-                split_full_kernel(&gpu.device, gpu.pipeline_cache(), layout, shade_mod_for(kernel.1), &game_free, kernel, &shade_constants);
+            let make = |layout: &wgpu::PipelineLayout, kernel: SplitKernel|
+                split_full_kernel(&gpu.device, gpu.pipeline_cache(), layout, shade_mod_for(kernel.1), &game_free, kernel, &split_constants);
             let (surface_pl, light_pl) = (group3_pl(&write_layout), group3_pl(&read_layout));
             let terms_layout = with_terms.then(|| layout(gpu, "shade full terms", &[surface_in, (38, buffer(true)), (39, buffer(false))]));
             let terms_pl = terms_layout.as_ref().map(group3_pl);
             let terms = terms_layout.map(|terms_layout| (make(terms_pl.as_ref().unwrap(), SPLIT_TERMS), terms_layout));
-            SplitFullShade { surface: make(&surface_pl, SPLIT_SURFACE), game_surface: game_free.game_surface().then(|| make(&surface_pl, SPLIT_GAME_SURFACE)), light: make(&light_pl, if with_terms { SPLIT_LIGHT_TERMS } else { SPLIT_LIGHT }),
-                write_layout, read_layout, terms, surface_pl, light_pl, terms_pl }
+            SplitFullShade { surface: make(&surface_pl, SPLIT_SURFACE), terrain_surface: shade_features.terrain.then(|| make(&surface_pl, SPLIT_TERRAIN_SURFACE)), game_surface: game_free.game_surface().then(|| make(&surface_pl, SPLIT_GAME_SURFACE)), light: make(&light_pl, if with_terms { SPLIT_LIGHT_TERMS } else { SPLIT_LIGHT }),
+                write_layout, read_layout, terms, surface_pl, light_pl, terms_pl, constants: split_constants.clone() }
         });
         // The one-kernel shade. With the full split and KERN_SPLIT_UNLIT no
         // frame runs it (frames without local lights run the split too, a
@@ -3601,7 +3654,8 @@ impl Renderer {
             size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
             dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba32Uint,
             usage: wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] }).create_view(&Default::default());
-        let terrain_shade = (vb && shade_classes).then(|| {
+        // Not where every frame runs the split (as `shade`).
+        let terrain_shade = (vb && shade_classes && !unlit_split).then(|| {
             let mut constants = terrain_constants.clone();
             constants.push(("SHADE_DIAGNOSTICS", 0.0));
             gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -3844,7 +3898,7 @@ impl Renderer {
             voxel_depth_fallback,
             voxel_surface,
             voxel_pass,
-            terrain_shade,
+            terrain_shade, shade_classes,
             diagnostic_constants,
             shade_diagnostic: std::sync::OnceLock::new(),
             field_features: (crate::shade_features::field_style_blocks(scene), shade_features.field_regions, shade_features.field_roads),
@@ -4796,14 +4850,11 @@ impl Renderer {
     /// the test `split_kernels_read_no_light_feature_beyond_the_table`
     /// (shaders.rs) over every game's surface.
     fn unlit_split_kernels(&self, split: &SplitFullShade) -> (Option<UnlitKernel>, UnlitKernel) {
-        let lit = &self.shade_constants;
+        let lit = &split.constants;
         let unlit = unlit_constants(lit);
-        let reads_lights = |(_, entry, split): (&str, &str, f64)| {
-            let with = |c: &[(&'static str, f64)]| c.iter().copied().chain([("SHADE_SPLIT", split)]).collect::<Vec<_>>();
-            constant_map(crate::shaders::only_reached(self.shade_game_free.overrides(), entry, &with(lit)))
-                != constant_map(crate::shaders::only_reached(self.shade_game_free.overrides(), entry, &with(&unlit)))
-        };
-        let kernel = |layout: &wgpu::PipelineLayout, kernel: (&'static str, &'static str, f64)| {
+        let reads_lights = |(_, entry): SplitKernel| constant_map(crate::shaders::only_reached(self.shade_game_free.overrides(), entry, lit))
+            != constant_map(crate::shaders::only_reached(self.shade_game_free.overrides(), entry, &unlit));
+        let kernel = |layout: &wgpu::PipelineLayout, kernel: SplitKernel| {
             let (label, text) = match &self.shade_game_free.text {
                 Some(free) if self.shade_game_free.wants(kernel.1) => ("shade game-free without local lights", free.clone()),
                 _ => ("shade without local lights", self.shade_text.clone()),
@@ -4824,11 +4875,8 @@ impl Renderer {
     pub(crate) fn unlit_split_constants(&self) -> Vec<(&'static str, std::collections::BTreeMap<&'static str, u64>)> {
         let Some(split) = &self.split_full_shade else { return Vec::new() };
         let (terms, light) = self.unlit_split_kernels(split);
-        let unlit = unlit_constants(&self.shade_constants);
-        terms.into_iter().chain([light]).map(|k| {
-            let with: Vec<_> = unlit.iter().copied().chain([("SHADE_SPLIT", k.kernel.2)]).collect();
-            (k.kernel.1, constant_map(self.shade_game_free.constants(k.kernel.1, &with)))
-        }).collect()
+        let unlit = unlit_constants(&split.constants);
+        terms.into_iter().chain([light]).map(|k| (k.kernel.1, constant_map(self.shade_game_free.constants(k.kernel.1, &unlit)))).collect()
     }
 
     /// The shade pipelines for frames without spot or local lights, made
@@ -4842,7 +4890,7 @@ impl Renderer {
                 let build: UnlitJob = match self.split_full_shade.as_ref().filter(|_| self.unlit_split) {
                     Some(split) => {
                         let (terms, light) = self.unlit_split_kernels(split);
-                        let unlit = unlit_constants(&self.shade_constants);
+                        let unlit = unlit_constants(&split.constants);
                         let game_free = self.shade_game_free.clone();
                         Box::new(move || {
                             let mut modules: Vec<(String, wgpu::ShaderModule)> = Vec::new();
@@ -4863,12 +4911,12 @@ impl Renderer {
                         let unlit=[("SHADE_DIAGNOSTICS",0.0),("FEATURE_LOCAL_LIGHTS",0.0),("FEATURE_CLUSTERED_LIGHTS",0.0)];
                         let rest: Vec<(&'static str, f64)> = self.diagnostic_constants.iter().copied().filter(|c|c.0!="FEATURE_CLUSTERED_LIGHTS").chain(unlit).collect();
                         let terrain: Vec<(&'static str, f64)> = self.diagnostic_constants.iter().filter(|c|c.0!="FEATURE_CLUSTERED_LIGHTS").map(|&(k, v)| match k {
-                            "FEATURE_CARS" | "FEATURE_FOLIAGE" | "FEATURE_PROCEDURAL" | "FEATURE_GRASS" => (k, 0.0), "FEATURE_TERRAIN" => (k, 1.0),
+                            k if NOT_ON_TERRAIN.contains(&k) => (k, 0.0), "FEATURE_TERRAIN" => (k, 1.0),
                             "SHADE_CLASS" => (k, 1.0), _ => (k, v) }).chain(unlit).collect();
                         // Cut to what `shade` reads like the full pipelines: with
                         // profiles, the same key in every game of a profile.
                         let (rest, terrain) = (self.shade_game_free.constants("shade", &rest), self.shade_game_free.constants("shade", &terrain));
-                        let (layout, text, with_terrain) = (self.shade_pl.clone(), self.shade_text.clone(), self.terrain_shade.is_some());
+                        let (layout, text, with_terrain) = (self.shade_pl.clone(), self.shade_text.clone(), self.shade_classes);
                         Box::new(move || {
                             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade without local lights"),
                                 source: wgpu::ShaderSource::Wgsl(text.as_str().into()) });
@@ -4980,7 +5028,9 @@ impl Renderer {
         // forward_lit.wgsl is not reloaded either).
         let job = (self.minimal_forward.is_none() && (sources.shade != self.shade_text || game_free.text != self.shade_game_free.text)).then(|| ShadeJob {
             gpu: gpu.clone(), layout: self.shade_pl.clone(), entry: self.shade.get().map(|_| self.shade_entry),
-            split: self.split_full_shade.as_ref().map(|split| (split.surface_pl.clone(), split.light_pl.clone(), split.light_kernel(), split.terms_pl.clone())),
+            split: self.split_full_shade.as_ref().map(|split| SplitJob {
+                surface_pl: split.surface_pl.clone(), light_pl: split.light_pl.clone(), terms_pl: split.terms_pl.clone(), light_kernel: split.light_kernel(),
+                terrain: split.terrain_surface.is_some(), constants: split.constants.clone() }),
             rsm: self.rsm_gather.is_some(), fog: self.fog_inject.as_ref().map(|_| self.fog_inject_pl.clone()),
             constants: self.shade_constants.clone(), text: sources.shade.clone(), game_free: game_free.clone(),
         });
@@ -5005,11 +5055,12 @@ impl Renderer {
         if !rebuilt { return Ok(false); }
         if let Some((pipeline, split, classify, gather, fog)) = shade {
             self.shade = pipeline.map(std::sync::OnceLock::from).unwrap_or_default();
-            if let (Some(live), Some((surface, game_surface, light, terms))) = (self.split_full_shade.as_mut(), split) {
-                live.surface = surface;
-                live.game_surface = game_surface;
-                live.light = light;
-                if let (Some(t), Some(terms)) = (live.terms.as_mut(), terms) { t.0 = terms; }
+            if let (Some(live), Some(made)) = (self.split_full_shade.as_mut(), split) {
+                live.surface = made.surface;
+                live.terrain_surface = made.terrain_surface;
+                live.game_surface = made.game_surface;
+                live.light = made.light;
+                if let (Some(t), Some(terms)) = (live.terms.as_mut(), made.terms) { t.0 = terms; }
             }
             self.shade_classify = VbOnly(Some(classify)); self.rsm_gather = gather; self.fog_inject = fog; self.shade_text = sources.shade; self.shade_game_free = game_free;
             // Made again from the new text when next asked for.
@@ -7332,9 +7383,9 @@ impl Renderer {
                     label: Some("shade diagnostics"), layout: Some(&self.shade_pl), module: &module, entry_point: Some("shade"),
                     compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() }, cache: gpu.pipeline_cache() });
                 let terrain: Vec<(&str, f64)> = self.diagnostic_constants.iter().map(|&(k, v)| match k {
-                    "FEATURE_CARS" | "FEATURE_FOLIAGE" | "FEATURE_PROCEDURAL" | "FEATURE_GRASS" => (k, 0.0), "FEATURE_TERRAIN" => (k, 1.0),
+                    k if NOT_ON_TERRAIN.contains(&k) => (k, 0.0), "FEATURE_TERRAIN" => (k, 1.0),
                     "SHADE_CLASS" => (k, 1.0), _ => (k, v) }).collect();
-                (make(&self.diagnostic_constants), self.terrain_shade.as_ref().map(|_| make(&terrain)))
+                (make(&self.diagnostic_constants), self.shade_classes.then(|| make(&terrain)))
             }));
             // No spot or local light this frame: the pipelines without them.
             let lights=!self.headlight_state.lock().unwrap().is_empty() || !self.local_light_state.lock().unwrap().is_empty()
@@ -7345,10 +7396,10 @@ impl Renderer {
                 Some(UnlitShade::Split { terms, light }) => (None, Some((terms.as_ref(), light))),
                 None => (None, None),
             };
-            // Terrain and voxels first: glossy surfaces in the main pass
-            // reflect the already lit frame around them.
-            if let Some(terrain) = &self.terrain_shade {
-                passes.push(("shade terrain", diagnostic.and_then(|d| d.1.as_ref()).or(unlit.and_then(|u| u.1.as_ref())).unwrap_or(terrain), vec![&self.scene_bind, &shade_bind, &self.clustered.bind]));
+            // The one-kernel shade's terrain class (the split takes all).
+            let split_on = self.split_full_shade.is_some() && diagnostic.is_none() && unlit.is_none();
+            if let Some(terrain) = diagnostic.and_then(|d| d.1.as_ref()).or(unlit.and_then(|u| u.1.as_ref())).or(self.terrain_shade.as_ref()).filter(|_| !split_on) {
+                passes.push(("shade terrain", terrain, vec![&self.scene_bind, &shade_bind, &self.clustered.bind]));
             }
             if let Some(voxels) = &self.voxel_pass { passes.push(("shade voxels", voxels, vec![&self.scene_bind, &shade_bind, &self.clustered.bind])); }
             // Split compact shade: the surface words, then the light from them
@@ -7375,7 +7426,7 @@ impl Renderer {
                 });
                 (split, write, read, ambient)
             });
-            let split_full = self.split_full_shade.as_ref().filter(|_| diagnostic.is_none() && unlit.is_none()).map(|split| {
+            let split_full = self.split_full_shade.as_ref().filter(|_| split_on).map(|split| {
                 if resources.split_target.as_ref().is_none_or(|(t, _)| t.width() != w || t.height() != h || t.format() != wgpu::TextureFormat::Rgba32Uint) {
                     let tex = tex2d("shade surface", w, h, wgpu::TextureFormat::Rgba32Uint, wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING);
                     let view = tex.create_view(&Default::default());
@@ -7404,6 +7455,9 @@ impl Renderer {
             let shade_scene = self.compact_shade_scene.as_ref().unwrap_or(&self.scene_bind);
             if let Some((split, write, read, terms)) = &split_full {
                 passes.push(("shade surface", &split.surface, vec![shade_scene, &shade_bind, &self.clustered.bind, write]));
+                if let Some(pipe) = &split.terrain_surface {
+                    passes.push((SPLIT_TERRAIN_SURFACE.0, pipe, vec![shade_scene, &shade_bind, &self.clustered.bind, write]));
+                }
                 if let Some(pipe) = &split.game_surface {
                     passes.push(("shade game surface", pipe, vec![shade_scene, &shade_bind, &self.clustered.bind, write]));
                 }
@@ -9196,7 +9250,7 @@ mod split_unlit_tests {
     fn set(vars: &[(&str, Option<&str>)]) {
         for (k, v) in vars { unsafe { match v { Some(v) => std::env::set_var(k, v), None => std::env::remove_var(k) } } }
     }
-    const SWITCHES: [&str; 6] = ["KERN_SPLIT_FULL_SHADE", "KERN_SPLIT_UNLIT", "KERN_SPLIT_GAME_SURFACE", "KERN_SHADE_PROFILES", "KERN_SHADE_UNLIT", "KERN_SHADER_DIR"];
+    const SWITCHES: [&str; 7] = ["KERN_SPLIT_FULL_SHADE", "KERN_SPLIT_UNLIT", "KERN_SPLIT_GAME_SURFACE", "KERN_SHADE_PROFILES", "KERN_SHADE_UNLIT", "KERN_SHADER_DIR", "KERN_SPLIT_CLASSES"];
     fn clear() { set(&SWITCHES.map(|k| (k, None))); }
 
     /// A plain scene: a floor and a box; `foliage` adds an alpha-tested
@@ -9244,8 +9298,9 @@ mod split_unlit_tests {
             let (a, b) = (Renderer::new(&gpu, &scene(false), &light()), Renderer::new(&gpu, &scene(true), &light()));
             // The kernels without local lights have one key in both scenes.
             let constants = a.unlit_split_constants();
+            // Only the light kernel: the terms kernel has no light loop.
             assert_eq!(constants.iter().map(|c| c.0).collect::<Vec<_>>(),
-                if split == "2" { vec!["shade_full_terms", "shade_full_light_terms"] } else { vec!["shade_full_light"] }, "split {split}");
+                [if split == "2" { "shade_full_light_terms" } else { "shade_full_light" }], "split {split}");
             assert!(constants.iter().all(|(_, c)| c.get("FEATURE_LOCAL_LIGHTS") == Some(&0f64.to_bits())), "{constants:?}");
             assert_eq!(constants, b.unlit_split_constants(), "split {split}");
             // No frame path needs the one-kernel shade: not made with the
@@ -9358,6 +9413,64 @@ mod split_unlit_tests {
         assert!(renderer.reload_shaders(&gpu).unwrap());
         assert!(draw(&renderer) == draw(&fresh(&second, "0")), "the reload differs from a fresh renderer");
         crate::shaders::set_game_surface(original);
+        clear();
+    }
+
+    /// KERN_SPLIT_CLASSES: terrain, a car part, leaves and plain things drawn
+    /// by the split look as they do from the one-kernel shade (within the
+    /// rounding of the stored surface), also after a reload, and that shade
+    /// is not made.
+    #[test]
+    #[ignore = "exclusive GPU test: sets KERN_SPLIT_FULL_SHADE, KERN_SPLIT_UNLIT, KERN_SHADE_UNLIT, KERN_SPLIT_CLASSES"]
+    fn the_split_draws_terrain_and_cars() {
+        let gpu = Gpu::new().unwrap();
+        clear();
+        let mut scene = scene(true);
+        for k in 0..6u8 {
+            let rgba = image::RgbaImage::from_fn(16, 16, |x, y| image::Rgba([90 + 10 * k + 4 * x as u8, 110, 60 + 5 * y as u8, 255]));
+            scene.textures.push(crate::scene::TextureSource { name: format!("soil {k}"), rgba, normal: None, orm: None });
+        }
+        let ground = scene.add_material(Material { tint: [0.5, 0.5, 0.4], layer: 0, roughness: 0.9, flags: crate::scene::TERRAIN, scale: 1.0, metal: 0.0 });
+        let car = scene.add_car_material(crate::scene::GpuCarMaterial { colour: [0.6, 0.05, 0.05, 0.0], second: [0.1, 0.2, 0.6, 1.0], surface: [0.4, 0.3, 1.0, 0.05],
+            flake: [0.6, 0.0006, 0.4, 0.3], wear: [0.2, 0.2, 0.2, 0.1], grime: [0.3, 0.2, 0.1, 3.0], dirt: [0.3, 0.25, 0.2, 0.3], body: [-0.5, 0.5, -0.5, 0.5], axles: [0.4, -0.4, 0.3, 0.4] });
+        let paint = scene.add_material(Material { tint: [0.6, 0.05, 0.05], layer: -1, roughness: 0.4, flags: car | 32, scale: 1.0, metal: 0.3 });
+        for (material, x) in [(ground, -1.4), (paint, 1.4)] {
+            let cube = scene.add_mesh(&crate::primitives::cube(material).mesh());
+            scene.add_instance(cube, Affine3A::from_translation(Vec3::new(x, 0.5, 0.0)));
+            // As streamed terrain patches: this bit is MOLTEN_DEBRIS on
+            // anything else, in scenes with rock or lava.
+            if material == ground { scene.instances.last_mut().unwrap().flags |= crate::procedural_terrain::PROCEDURAL; }
+        }
+        scene.add_material(Material { tint: [0.5; 3], layer: -1, roughness: 0.9, flags: crate::scene::ROCK, scale: 1.0, metal: 0.0 });
+        // A needle card and a broad leaf (THIN_FOLIAGE's metal word).
+        for (breadth, x) in [(0.0, -0.4), (1.0, 0.6)] {
+            let leaf = scene.add_material(Material { tint: [0.1, 0.3, 0.05], layer: -1, roughness: 0.5, flags: crate::scene::THIN_FOLIAGE | 8, scale: 1.0, metal: breadth });
+            let card = scene.add_mesh(&crate::primitives::quad(leaf).mesh());
+            scene.add_instance(card, Affine3A::from_translation(Vec3::new(x, 1.3, 1.0)));
+        }
+        let draw = |r: &Renderer| {
+            for _ in 0..4 { frame(&gpu, r); }
+            r.reset_capture_sampling();
+            frame(&gpu, r)
+        };
+        let made = |classes: &str, split: &str| {
+            clear();
+            set(&[("KERN_SPLIT_FULL_SHADE", Some(split)), ("KERN_SHADE_UNLIT", Some("0")), ("KERN_SPLIT_CLASSES", Some(classes))]);
+            Renderer::new(&gpu, &scene, &light())
+        };
+        let whole = made("0", "2");
+        assert!(whole.split_full_shade.is_none() && whole.shade_made());
+        let one = draw(&whole);
+        for split in ["2", "1"] {
+            let mut r = made("1", split);
+            assert!(r.split_full_shade.as_ref().is_some_and(|s| s.terrain_surface.is_some()) && !r.shade_made());
+            for reload in [false, true] {
+                if reload { r.reload_shaders(&gpu).unwrap(); }
+                let picture = draw(&r);
+                let off = picture.iter().zip(&one).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+                assert!(off <= 2, "split {split}, reload {reload}: {off} of 255");
+            }
+        }
         clear();
     }
 

@@ -26,7 +26,7 @@ SHADER_OVERRIDE_NAMES = (
     "car_material.wgsl", "car_lamps.wgsl", "grass_lighting.wgsl", "incident_lights.wgsl",
     "headlights.wgsl", "clustered_lights.wgsl", "rsm.wgsl", "froxel_fog.wgsl", "transparency.wgsl",
     "grass_transition.wgsl", "far_grass.wgsl", "voxel_forest.wgsl",
-    "leaf_wind.wgsl", "branch_wind.wgsl", "baked_branch.wgsl",
+    "leaf_wind.wgsl", "branch_wind.wgsl", "baked_branch.wgsl", "sun_bounce.wgsl",
 )
 SHADER_FILE_LIMIT = 2 * 1024 * 1024
 

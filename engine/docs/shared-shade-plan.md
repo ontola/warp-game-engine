@@ -102,7 +102,15 @@ the loading report must show it.
    `log/2026-12-10-split-shade-sharing.md`. `reload_shaders` rebuilds the
    split kernels now (with the switch on or off). The browser splits by
    default since 10 December 2026 (`log/2026-12-10-split-shade-in-chrome.md`).
-   Still open: the split is off for cars, terrain, grass, tracks and meadow.
+   *Cars, terrain, grass, tracks and meadow, 22 December 2026*
+   (`KERN_SPLIT_CLASSES`, on in a browser): those scenes split as well. The
+   terrain's surface is a kernel of its own (`shade_full_terrain_surface`),
+   the terms and light kernels take all pixels. What a car part and terrain
+   store on top (coat, glint; field sun, grass cover, tree shadow) fits in
+   words their pixels leave unused. The kernels also hold only their own
+   stage now: the terms kernel no light, the light kernel after it no sun shadow
+   maps and no contact code, the surface kernels no sky (test
+   `the_split_kernels_hold_their_own_stage`).
 4. **Feature profiles.** Replace the exact per-scene `FEATURE_*` sets on the
    shared kernels with a few fixed profiles (plain, outdoor, vehicles, all),
    so two games with slightly different scenes still share pipelines. The
@@ -136,7 +144,7 @@ the loading report must show it.
    surface kernel is the game-free one, the same pipeline as the room's, and
    `shade_full_game_surface` writes the pixels of the game's own materials
    over it. That kernel comes from the whole chain but calls only what it
-   needs (`game_pixel`, `game_material`): a first version that switched the
+   needs (`surface_pixel`, `game_material`): a first version that switched the
    engine's materials off by constants still took 6.5 to 8.6 s in Chrome on
    an RTX 5070 Ti, because the compiler goes through everything a kernel
    can call. The test `the_game_surface_kernel_is_small` guards it. Only where
