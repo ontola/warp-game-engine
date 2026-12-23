@@ -189,8 +189,6 @@ fn run() -> Result<(), String> {
                 if t + numf("--drop", 12.0) as u32 == ticks { lobby.set_idle_controllers(b); }
             }
             if flag("--mouse-menu") && t == 0 { app::Game::escape(&mut lobby); }
-            // `--crossfade`: the jukebox balance moved a step towards the music.
-            if flag("--crossfade") && t + 10 == ticks { lobby.step_crossfade(); }
             // `--shelf`: the first player stands at the game shelf.
             if flag("--shelf") && t < 3 {
                 for x in (0..40).map(|k| -10.5 + k as f64 * 0.1) {
@@ -215,7 +213,14 @@ fn run() -> Result<(), String> {
             }
             // `--keys`: someone typing, caught mid-keystroke.
             if flag("--keys") && t + 4 == ticks { lobby.key_pressed(t); }
-            app::Game::tick(&mut lobby, &vec![app::Controls::default(); local]);
+            let mut controls = vec![app::Controls::default(); local];
+            // `--crossfade`: the first player (`--stand 3.6`) holds X at the
+            // jukebox and pushes the stick towards the music.
+            if flag("--crossfade") && t + 10 >= ticks && let Some(c) = controls.first_mut() {
+                c.held.0 |= app::Buttons::WEST;
+                c.mv = [-1.0, 0.0];
+            }
+            app::Game::tick(&mut lobby, &controls);
             // A real host answers in real time.
             if flag("--host") { std::thread::sleep(std::time::Duration::from_millis(16)); }
             rgba = headless.frame(&mut lobby)?;
