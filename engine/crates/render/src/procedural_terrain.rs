@@ -381,6 +381,8 @@ fn species_thresholds(weights: &[f32]) -> Option<[f32; 3]> {
     Some(cuts)
 }
 
+pub use forest_field::projection::RecipeSites;
+
 /// Project the same canopy species that the GPU forest draws. The pairs
 /// are whole-plant proxies and their placement weights, in variant order.
 /// Missing masks leave the analytic canopy intact. Call once after reserve
@@ -389,13 +391,23 @@ pub fn recipe_forest_projections(
     scene: &mut Scene, ground: u32, trees: &[(&crate::foliage_voxel::VoxelAsset, f32)], scale: f32,
     centre: glam::Vec2,
 ) -> bool {
+    let constraints = scene.procedural_terrain.as_ref().and_then(|spec| spec.constraints.clone());
+    recipe_forest_sites(scene, ground, trees, scale, centre, constraints).is_some()
+}
+
+/// Like recipe_forest_projections, with a movable window of planted root
+/// elevations. Pass the same constraints as the near population.
+pub fn recipe_forest_sites(
+    scene: &mut Scene, ground: u32, trees: &[(&crate::foliage_voxel::VoxelAsset, f32)], scale: f32,
+    centre: glam::Vec2, constraints: Option<Arc<world_constraints::World>>,
+) -> Option<RecipeSites> {
     let first = style_block(scene, ground);
     let params = scene.materials[first + 2];
     if params.flags != 2 || params.tint[2] != 0. || params.roughness != 0. || params.tint[1] <= 0.
-        || !scale.is_finite() || scale <= 0. { return false; }
+        || !scale.is_finite() || scale <= 0. { return None; }
     let (plants, weights): (Vec<_>, Vec<_>) = trees.iter().copied().unzip();
-    let Some(cuts) = species_thresholds(&weights) else { return false; };
-    let Some(masks) = forest_field::projection::bake(scene, &plants) else { return false; };
+    let cuts = species_thresholds(&weights)?;
+    let masks = forest_field::projection::bake(scene, &plants)?;
     let mut radius = 0.0_f32;
     let mut height = 0.0_f32;
     let mut mean = Vec3::ZERO;
@@ -428,11 +440,11 @@ pub fn recipe_forest_projections(
     let table = scene.materials.len();
     scene.materials[first + 2].roughness = table as f32;
     let seed = scene.materials[ground as usize].metal as u32;
-    let sites = forest_field::projection::cache_sites(scene, centre, seed, params.tint[1]);
-    scene.materials.push(Material { tint: cuts, scale: height, roughness: radius, layer: pack_field_albedo(mean), flags: sites, ..Material::zeroed() });
+    let sites = RecipeSites::reserve(scene, centre, seed, params.tint[1], constraints);
+    scene.materials.push(Material { tint: cuts, scale: height, roughness: radius, layer: pack_field_albedo(mean), flags: sites.offset() as u32, ..Material::zeroed() });
     scene.materials.resize(table + 1 + forms.len() * 2, Material::zeroed());
     write_projections(scene, table + 1, &forms);
-    true
+    Some(sites)
 }
 
 /// Link this stand's strip atlases to the same handover as the terrain.

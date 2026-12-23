@@ -213,7 +213,7 @@ Owned by the foliage work; its working checklist is
   tree and shrub fades with extra roots loaded around the visible area.
   The terrain projects the distant trees and their shadows from the
   same spots and respects the regional snow line. Ordinary single-biome
-  recipe forests use species silhouettes and a cached growth test for
+  recipe forests use species silhouettes and a moving grid of root heights for
   [distant trees and their shadows](vegetation-architecture.md#moving-through-a-procedural-forest).
   Grass cells fade with eye distance into terrain with matching pigment
   and directional tuft shading. Recipe trunks use smooth normals and

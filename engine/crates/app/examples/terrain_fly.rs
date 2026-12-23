@@ -111,6 +111,7 @@ struct ForestArea {
     stand: Option<arboretum::Stand>,
     centre: Vec3,
     grass: GrassCells,
+    sites: Option<procedural_terrain::RecipeSites>,
 }
 
 enum ForestUpdate {
@@ -188,6 +189,8 @@ struct Fly {
     forest_at:Option<Vec3>,
     grass_cells:GrassCells,
     forest_building: Option<Receiver<ForestUpdate>>,
+    sites: Option<procedural_terrain::RecipeSites>,
+    sites_building: Option<Receiver<procedural_terrain::RecipeSites>>,
     forest_material:Option<(usize,Material)>,
     sun_building:Option<Receiver<(Vec3,render::scene::Heightfield,Vec<f32>)>>,
     /// Terrain LOD from the debug menu, kept across rebuilds.
@@ -220,6 +223,7 @@ struct Fly {
 impl Fly {
     fn new(seed: u32, style: usize, world: World) -> Result<Self, String> {
         let mut fly = Fly { inspector: None, seed, style, pos: Vec3::ZERO, prev: Vec3::ZERO, yaw: 0.6, pitch: -0.15, turn: (0.0, 0.0), speed: 40.0, last_action: "Ready".into(), hug: None, wheel: 0.0,
+            sites: None, sites_building: None,
             building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
             track: std::env::args().any(|a| a == "--track"), regions: None, town: std::env::args().any(|a| a == "--town"), constraints: None,
             upscale: Default::default() };
@@ -527,6 +531,8 @@ impl Game for Fly {
             self.building = None;
             let (prebuilt, scene, light, pool, area) = built??;
             let world_at = Some(area.centre);
+            self.sites = area.sites;
+            self.sites_building = None;
             self.grass_cells = area.grass;
             self.forest_at=world_at;self.forest_building=None;self.sun_building=None;
             self.forest_material=scene.materials.iter().find(|m|m.flags&TERRAIN!=0 && m.scale<0.)
@@ -552,6 +558,25 @@ impl Game for Fly {
             if std::mem::take(&mut self.stale) { self.rebuild()?; }
         }
         if self.building.is_none() && self.world_stale() { self.rebuild()?; }
+        // The distant forest spans 8 km. Move its grid independently of the
+        // small grass disc so terrain sampling never delays a near-tree swap.
+        if self.building.is_none() {
+            if let Some(sites) = self.sites_building.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                let renderer = frame.renderer().ok_or("forest sites have no renderer")?;
+                renderer.update_aux_words(frame.gpu, sites.offset(), sites.words())?;
+                self.sites = Some(sites);
+                self.sites_building = None;
+            }
+            let centre = Vec2::new(self.pos.x, self.pos.z);
+            if let Some(mut sites) = self.sites.take_if(|s| s.centre().distance(centre) > 512.) {
+                let (tx, rx) = channel();
+                background(move || {
+                    sites.recenter(centre);
+                    let _ = tx.send(sites);
+                });
+                self.sites_building = Some(rx);
+            }
+        }
         if self.building.is_none() && (self.built_world.trees || self.built_world.grass) {
             if let Some(update)=self.forest_building.as_ref().and_then(|rx|rx.try_recv().ok()) {
                 match update {
@@ -893,6 +918,7 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
         }).unwrap_or([1.; 3]);
         procedural_terrain::grass_cell_proxy(&mut scene, material, GRASS_FADE, style.grass, palette.meadow_dry_season, tint);
     }
+    let mut sites = None;
     if world.trees && !world.arboretum && camera_forest() {
         procedural_terrain::pair_camera_forest(&mut scene, material, grown());
         // A single recipe flora has a known variant order and one set of
@@ -903,8 +929,8 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
                 .zip(plants).map(|((_, w), plant)| Some((plant.proxy()?, *w)))
                 .collect::<Option<Vec<_>>>();
             if let Some(trees) = canopy {
-                procedural_terrain::recipe_forest_projections(&mut scene, material, &trees,
-                    biome.flora.tree_scale, Vec2::new(centre.x, centre.z));
+                sites = procedural_terrain::recipe_forest_sites(&mut scene, material, &trees,
+                    biome.flora.tree_scale, Vec2::new(centre.x, centre.z), track.clone());
             }
         }
     }
@@ -966,7 +992,7 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     for kv in std::env::args().collect::<Vec<_>>().windows(2).filter(|w| w[0] == "--light").flat_map(|w| w[1].split(',').map(String::from).collect::<Vec<_>>()) {
         if let Err(e) = light.set(&kv) { eprintln!("--light {kv}: {e}"); }
     }
-    Ok((scene, light, pool, ForestArea { centre, grass, stand }))
+    Ok((scene, light, pool, ForestArea { centre, grass, stand, sites }))
 }
 
 /// The renderer for `scene`, built on the scene thread: the swap then

@@ -166,7 +166,9 @@ same function on both sides (`wc_*` in WGSL):
   line for line identical; `gpu_matches_cpu` tests them) says where trees
   grow and what a distant forest looks like. The projected crown and
   its shadow both test the stand and hedgerow at the candidate trunk.
-  The ground pixel supplies the local slope and moisture estimate.
+  Single-biome recipe forests use the [planted elevation](vegetation-architecture.md#moving-through-a-procedural-forest)
+  of each candidate. The analytic fallback estimates slope and moisture
+  at the ground pixel.
   Narrow rows therefore resolve into trees and gaps. Unresolved trees
   contribute average cover. The regional snow line limits the forest
   to 250 m below the snow, with a filtered edge. Sample the terrain at

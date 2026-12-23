@@ -5,8 +5,9 @@ use crate::{
     foliage_voxel::{VoxelAsset, VoxelLevel},
     tree_impostor::CrownProjection,
 };
-use glam::Vec3;
+use glam::{IVec2, Vec2, Vec3};
 use image::{GrayImage, Luma, Rgba, RgbaImage, imageops};
+use std::sync::Arc;
 
 // Eight views fit in a 3 × 3 grid. Leave room for the shader's maximum
 // footprint (one tenth of a mask) before the next tile at coarse mips.
@@ -14,44 +15,163 @@ const ATLAS: u32 = 256;
 const MASK: u32 = 64;
 const GUTTER: u32 = 8;
 
-// At a trunk the noise and hedgerows in share() are constant. Only the
-// terrain's site term varies across pixels. Invert the linear ramp once
-// per cell rather than re-evaluating six octaves in each projection.
-fn minimum_site(i: i32, j: i32, seed: u32, density: f32) -> f32 {
-    let Some((p, ..)) = super::spot(i, j, seed, density, 0.) else {
-        return f32::INFINITY;
-    };
-    let roll = super::hash(i, j, 3, seed);
-    if roll < density * 0.04_f32.max(0.8 * super::hedgerow(p.x, p.y, seed)) {
-        return super::NO_FOREST;
-    }
-    roll / (5. * density) - 0.05 - super::stand(p.x, p.y, seed, 0., 0.)
+const SIDE: usize = 1024;
+const EMPTY: f32 = -1e9;
+
+/// Sliding window of planted root elevations for the distant forest.
+/// A clone shares immutable data until the worker moves the window.
+#[derive(Clone, Debug)]
+pub struct RecipeSites {
+    offset: usize,
+    words: Arc<[u32]>,
+    seed: u32,
+    style: crate::terrain_field::Style,
+    density: f32,
+    constraints: Option<Arc<crate::world_constraints::World>>,
 }
 
-/// A fixed 8 km window. Outside this cache the same test runs in WGSL.
-/// The three header words are the first cell and the row stride.
-pub(crate) fn cache_sites(scene: &mut Scene, centre: glam::Vec2, seed: u32, density: f32) -> u32 {
-    const SIDE: usize = 1024;
-    let first = (centre / super::CELL).floor().as_ivec2() - glam::IVec2::splat(SIDE as i32 / 2);
-    let at = scene.aux.len();
-    scene
-        .aux
-        .extend([first.x as u32, first.y as u32, SIDE as u32]);
-    scene.aux.resize(at + 3 + SIDE * SIDE, 0);
-    let workers = std::thread::available_parallelism().map_or(4, |n| n.get());
-    let rows = SIDE.div_ceil(workers);
-    crate::par::scope(|s| {
-        for (k, chunk) in scene.aux[at + 3..].chunks_mut(rows * SIDE).enumerate() {
-            s.spawn(move || {
-                for (index, word) in chunk.iter_mut().enumerate() {
-                    let i = first.x + (index % SIDE) as i32;
-                    let j = first.y + (k * rows + index / SIDE) as i32;
-                    *word = minimum_site(i, j, seed, density).to_bits();
-                }
-            });
+impl RecipeSites {
+    pub(crate) fn reserve(
+        scene: &mut Scene,
+        centre: Vec2,
+        seed: u32,
+        density: f32,
+        constraints: Option<Arc<crate::world_constraints::World>>,
+    ) -> Self {
+        let mut sites = Self {
+            offset: scene.aux.len(),
+            words: Arc::default(),
+            seed,
+            style: scene
+                .procedural_terrain
+                .as_ref()
+                .map(|t| t.style)
+                .unwrap_or_default(),
+            density,
+            constraints,
+        };
+        sites.recenter(centre);
+        scene.aux.extend_from_slice(sites.words());
+        sites
+    }
+
+    /// Upload the complete window, including its origin, at this word offset.
+    pub fn offset(&self) -> usize {
+        self.offset
+    }
+    pub fn words(&self) -> &[u32] {
+        &self.words
+    }
+
+    /// Centre in world XZ, snapped to a planting cell.
+    pub fn centre(&self) -> Vec2 {
+        let first = IVec2::new(self.words[0] as i32, self.words[1] as i32);
+        (first + IVec2::splat(SIDE as i32 / 2)).as_vec2() * super::CELL
+    }
+
+    /// Sample only entering strips. Publish with Renderer::update_aux_words
+    /// when this returns true. Run on a worker between streaming updates.
+    pub fn recenter(&mut self, centre: Vec2) -> bool {
+        let first = (centre / super::CELL).floor().as_ivec2() - IVec2::splat(SIDE as i32 / 2);
+        if self.words.starts_with(&[first.x as u32, first.y as u32]) {
+            return false;
         }
+        self.words = self.sample_window(first, SIDE);
+        true
+    }
+
+    fn sample_window(&self, first: IVec2, side: usize) -> Arc<[u32]> {
+        let (seed, density) = (self.seed, self.density);
+        if let Some(constraints) = self.constraints.as_deref() {
+            use crate::placement::{self, Cell, Spot, TerrainWorld, World};
+            let world = TerrainWorld {
+                seed,
+                style: &self.style,
+                constraints: Some(constraints),
+            };
+            // Same rule as the single-biome population, including road
+            // clearance, zone weights and the elevation of the graded land.
+            let rules = placement::regional(vec![vec![placement::tree_rule(density)]], |_, v| v);
+            let rules = placement::thinned(rules, "zone:town");
+            let tree = &rules[0];
+            window(first, side, &self.words, |i, j| {
+                let cell = Cell::new(i, j, seed);
+                let roll = cell.hash(3);
+                if roll >= tree.cap {
+                    return EMPTY;
+                }
+                let x = (i as f32 + cell.hash(1)) * tree.cell;
+                let z = (j as f32 + cell.hash(2)) * tree.cell;
+                let spot = Spot {
+                    cell,
+                    ground: world.ground(x, z),
+                    world: &world,
+                };
+                if roll >= (tree.density)(&spot) {
+                    return EMPTY;
+                }
+                spot.ground.pos.y + (tree.shape)(&spot).lift
+            })
+        } else {
+            window(first, side, &self.words, |i, j| {
+                super::tree(i, j, seed, &self.style, density).map_or(EMPTY, |t| t.pos.y)
+            })
+        }
+    }
+}
+
+// Three header words (first cell and row stride), then the world-space Y
+// of each trunk, including its planting depth. Parallelize by row to share
+// the cost of the new strips even when only the Z coordinate changed.
+fn window(
+    first: IVec2,
+    side: usize,
+    old: &[u32],
+    sample: impl Fn(i32, i32) -> f32 + Sync,
+) -> Arc<[u32]> {
+    let n = side as i32;
+    let delta = if old.is_empty() {
+        IVec2::splat(n)
+    } else {
+        first - IVec2::new(old[0] as i32, old[1] as i32)
+    };
+    let start = (-delta.x).clamp(0, n) as usize;
+    let end = (n - delta.x).clamp(0, n) as usize;
+    let rows = crate::par::map(side, |y| {
+        let j = first.y + y as i32;
+        let prev = y as i32 + delta.y;
+        let height = |x: usize| sample(first.x + x as i32, j).to_bits();
+        let mut row = Vec::with_capacity(side);
+        if (0..n).contains(&prev) && start < end {
+            let at = 3 + prev as usize * side + (start as i32 + delta.x) as usize;
+            row.extend((0..start).map(height));
+            row.extend_from_slice(&old[at..at + end - start]);
+            row.extend((end..side).map(height));
+        } else {
+            row.extend((0..side).map(height));
+        }
+        row
     });
-    at as u32
+    // The shader scans short runs on either axis. One bit per cell in
+    // each direction lets it visit populated cells only, even on rock.
+    let pitch = side.div_ceil(32);
+    let cols = 3 + side * side;
+    let rows_at = cols + pitch * side;
+    let mut words = Vec::with_capacity(rows_at + pitch * side);
+    words.extend([first.x as u32, first.y as u32, side as u32]);
+    for row in rows {
+        words.extend(row);
+    }
+    words.resize(rows_at + pitch * side, 0);
+    for y in 0..side {
+        for x in 0..side {
+            if words[3 + y * side + x] != EMPTY.to_bits() {
+                words[cols + x * pitch + y / 32] |= 1 << (y % 32);
+                words[rows_at + y * pitch + x / 32] |= 1 << (x % 32);
+            }
+        }
+    }
+    words.into()
 }
 
 /// Integrate depth along the remaining axis, then filter coverage. Adding
@@ -136,17 +256,89 @@ mod tests {
     use crate::forest_field;
 
     #[test]
-    fn cached_threshold_matches_stands_hedges_and_open_ground() {
-        for density in [0., 0.15, 0.6, 1.] {
-            for i in -500..500 {
-                let (j, seed) = (-i / 9, 115);
-                let min = minimum_site(i, j, seed, density);
-                let (p, ..) = forest_field::spot(i, j, seed, 1., 0.).unwrap();
-                let roll = forest_field::hash(i, j, 3, seed);
-                for site in [forest_field::NO_FOREST, -0.5, 0., 0.13, 0.4, 1.2] {
-                    let share = forest_field::share(p.x, p.y, seed, site, 0.);
-                    assert_eq!(site > min, roll < density * share);
-                }
+    fn sliding_window_only_samples_entering_strips() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let side = 32;
+        let first = IVec2::new(-15, -28);
+        let sample = |i, j| (i + 256 * j) as f32;
+        let old = window(first, side, &[], sample);
+        for (x, y) in [(0, 0), (3, -6), (-9, 12), (31, 0), (0, -32), (121, 7)] {
+            let shift = IVec2::new(x, y);
+            let count = AtomicUsize::new(0);
+            let moved = window(first + shift, side, &old, |i, j| {
+                count.fetch_add(1, Ordering::Relaxed);
+                sample(i, j)
+            });
+            let kept = (IVec2::splat(side as i32) - shift.abs()).max(IVec2::ZERO);
+            assert_eq!(count.into_inner(), side * side - (kept.x * kept.y) as usize);
+            assert_eq!(moved, window(first + shift, side, &[], sample));
+        }
+    }
+
+    #[test]
+    fn swiss_root_heights_match_near_placement() {
+        use crate::placement::{self, TerrainWorld};
+        use crate::world_constraints::{Constraints, Track};
+        use crate::zones::Zone;
+        let side = 48;
+        let centre = Vec2::new(-2945., -3393.);
+        let first =
+            (centre / forest_field::CELL).floor().as_ivec2() - IVec2::splat(side as i32 / 2);
+        let mut sites = RecipeSites {
+            offset: 0,
+            words: Arc::default(),
+            seed: 115,
+            style: crate::terrain_field::Style::swiss(),
+            density: 0.6,
+            constraints: None,
+        };
+        let road = Track::spline(
+            &[
+                Vec3::new(centre.x, 320., centre.y - 180.),
+                Vec3::new(centre.x, 320., centre.y + 180.),
+            ],
+            4.,
+            false,
+        );
+        let town = Zone::new(
+            "town",
+            vec![
+                centre - Vec2::splat(125.),
+                centre + Vec2::new(125., -125.),
+                centre + Vec2::new(0., 125.),
+            ],
+            20.,
+        );
+        let track = Constraints {
+            tracks: vec![road],
+            zones: vec![town],
+            ..Default::default()
+        }
+        .bake(sites.seed, &sites.style);
+        for constraints in [None, Some(Arc::new(track))] {
+            sites.constraints = constraints;
+            let words = sites.sample_window(first, side);
+            let world = TerrainWorld {
+                seed: sites.seed,
+                style: &sites.style,
+                constraints: sites.constraints.as_deref(),
+            };
+            let rules = placement::thinned(vec![placement::tree_rule(sites.density)], "zone:town");
+            let near = placement::place(&rules, &world, centre, side as f32 * forest_field::CELL);
+            let roots: std::collections::HashMap<_, _> =
+                near.iter().map(|tree| (tree.id, tree.pos.y)).collect();
+            let elevations = &words[3..3 + side * side];
+            assert!(elevations.iter().any(|&w| w != EMPTY.to_bits()));
+            let pitch = side.div_ceil(32);
+            let (cols, rows) = words[3 + side * side..].split_at(pitch * side);
+            for (k, &word) in elevations.iter().enumerate() {
+                let cell = first + IVec2::new((k % side) as i32, (k / side) as i32);
+                let id = placement::instance_id(placement::TREE, cell.x, cell.y);
+                assert_eq!(f32::from_bits(word), *roots.get(&id).unwrap_or(&EMPTY));
+                let (x, y) = (k % side, k / side);
+                let present = word != EMPTY.to_bits();
+                assert_eq!((cols[x * pitch + y / 32] >> (y % 32)) & 1 != 0, present);
+                assert_eq!((rows[y * pitch + x / 32] >> (x % 32)) & 1 != 0, present);
             }
         }
     }
@@ -219,7 +411,7 @@ mod tests {
         let asset = two_voxels();
         let mut scene = Scene::default();
         let ground = scene.add_material(Material::zeroed());
-        terrain::far_forest(&mut scene, ground, 420., 0.6, &Default::default());
+        terrain::far_forest(&mut scene, ground, 420., 0.01, &Default::default());
         terrain::pair_camera_forest(&mut scene, ground, false);
         let first = (-scene.materials[ground as usize].scale) as usize - 1;
         assert_eq!(scene.materials[first + 2].roughness, 0.);

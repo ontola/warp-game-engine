@@ -82,13 +82,20 @@ root depth match the detailed trees. Species tints vary around the biome
 palette. As individual trees become too small to resolve, their average
 cover and height follow the species mixture.
 
-The view and the sun project those silhouettes onto the local slope.
+The view and the sun project the silhouettes from each planted root.
+The terrain normal bounds the search for nearby trunks. A rock behind
+a tree can show the whole crown, and a bare slope can receive its shadow.
 Shadow coverage changes at the distance of each trunk. The terrain reuses
-the same sun projection where the detailed shadow maps run out. A 4 MiB
-table in `Scene::aux` caches the minimum site value for growth in each
-8 m cell across an 8,192 m square around the initial view. This is a
-fixed optimization. Beyond its edges the shader evaluates the same
-placement rule directly. Neither path adds a temporal history buffer.
+the same sun projection where the detailed shadow maps run out.
+
+A 4 MiB table in `Scene::aux` holds a root elevation or an empty marker
+per 8 m cell across an 8,192 m square. Row and column masks add 256 KiB
+and let either projection skip empty cells. Terrain Fly uses the same growth
+rules, terrain and road clearance as the detailed population. After 512 m
+of travel a worker copies the overlap and samples only the new strips.
+The renderer uploads the origin and elevations together. Individual crowns
+blend into average stand cover between 2,800 and 3,350 m, or sooner if
+the pixel footprint grows too large. No temporal history is required.
 
 Recipe trunks have a fluted base around their collision cylinder and
 share vertex normals around the sides. Stems and limbs with a radius
