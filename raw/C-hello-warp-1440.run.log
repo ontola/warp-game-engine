@@ -1,0 +1,46 @@
+sounds/jump.luau: loaded jump
+sounds/pickup.luau: loaded pickup
+loaded main.luau
+pipeline cache: program=hello-warp enabled=true supported=true active=true blob=loaded bytes=2241753 (driver hits not observable)
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+22:43:47.880 warp renderer: scene built in 314 ms
+NVIDIA GeForce RTX 5070 Ti, 2560x1440, rendered at 2560x1440, 1700 plain frames
+GPU 1.74 ms a frame (median; p95 2.00)
+
+pass                                     ms      p95
+shade terms                            0.58     0.59
+shade                                  0.24     0.25
+shade surface                          0.17     0.17
+tonemap                                0.11     0.11
+taa                                    0.10     0.11
+occlusion pyramid                      0.10     0.10
+motion vectors                         0.10     0.26
+bloom                                  0.09     0.10
+sssr resolve                           0.07     0.07
+reflection mips                        0.05     0.09
+visibility history                     0.05     0.05
+occluder raster                        0.03     0.03
+near shadow raster                     0.01     0.01
+
+inside shade terms                       ms    up to   share
+  visibility and depth reads           0.03     0.03      5%
+  triangle and normal                  0.05     0.08      8%
+  sun shadow                           0.13     0.21     22%
+  sky visibility                       0.02     0.22      3%
+  screen-space AO and contact          0.36     0.58     61%
+
+inside shade                             ms    up to   share
+  visibility and depth reads           0.04     0.04     16%
+  triangle and normal                  0.05     0.09     20%
+  stored surface and shadow            0.01     0.09      2%
+  sun bounce, reflected sky            0.01     0.11      6%
+  ambient and irradiance               0.03     0.14     13%
+  reflections and sun                  0.04     0.18     16%
+  skin, coat, local lights             0.03     0.21     11%
+  emission, styling, glow              0.03     0.24     12%
+  fog                                  0.01     0.24      3%
+
+inside shade surface                     ms    up to   share
+  visibility and depth reads           0.03     0.03     17%
+  triangle and normal                  0.05     0.08     30%
+  material and textures                0.09     0.17     54%

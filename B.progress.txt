@@ -1,0 +1,21 @@
+23:32:33 B-growing-guns-1v-2160 warm exit 0 18s
+23:32:46 B-growing-guns-1v-2160 run exit 0 12s
+23:33:01 B-growing-guns-4v-2160 warm exit 0 15s
+23:33:16 B-growing-guns-4v-2160 run exit 0 15s
+23:33:38 B-spaceracer-city-1p-2160 warm exit 0 21s
+23:33:52 B-spaceracer-city-1p-2160 run exit 0 14s
+23:34:11 B-spaceracer-city-4p-2160 warm exit 0 19s
+23:34:28 B-spaceracer-city-4p-2160 run exit 0 16s
+23:34:44 B-spaceracer-forest-1p-2160 warm exit 0 16s
+23:34:56 B-spaceracer-forest-1p-2160 run exit 0 12s
+23:35:13 B-spaceracer-forest-4p-2160 warm exit 0 16s
+23:35:30 B-spaceracer-forest-4p-2160 run exit 0 16s
+23:36:11 B-sideways-1v-1440 warm exit 0 40s
+23:36:23 B-sideways-1v-1440 run exit 0 12s
+23:36:37 B-sideways-4v-1440 warm exit 0 14s
+23:36:51 B-sideways-4v-1440 run exit 0 14s
+23:37:51 B-terrain-fly-trees-1440 warm exit 0 59s
+23:38:14 B-terrain-fly-trees-1440 run exit 0 22s
+23:38:28 B-terrain-fly-no-trees-1440 warm exit 0 14s
+23:38:42 B-terrain-fly-no-trees-1440 run exit 0 14s
+done 0

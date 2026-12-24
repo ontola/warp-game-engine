@@ -1,0 +1,10 @@
+samples.lock: 2 recorded sounds in 2 groups
+sounds/bike.luau: loaded roll, freewheel, hop, land, crash, thud, ouch, knock, scrape, splash, respawn
+sounds/nature.luau: loaded bird_chaffinch, bird_tit, bird_blackbird, bird_robin, bird_cuckoo, woodpecker, buzzard, raven, marmot, dove, wren, owl, leaves, brook
+sounds/ui.luau: loaded count, go, life, out, poof, join, win, match
+sounds/world.luau: loaded car, horn, car_hit, bear, bear_hit, sheep, deer, hare, hiker, hiker_hit, gate, cowbell, ambience, rain
+loaded main.luau
+pipeline cache: program=game-profile enabled=true supported=true active=true blob=loaded bytes=9104435 (driver hits not observable)
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+22:26:39.580 game_profile renderer: scene built in 767 ms
+surface.wgsl: compiled

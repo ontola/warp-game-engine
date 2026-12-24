@@ -1,0 +1,15 @@
+pipeline cache: program=growing-guns enabled=true supported=true active=true blob=loaded bytes=13629889 (driver hits not observable)
+build [Card(5), Card(5), Card(15), Card(15), Card(0)]
+characters: 8 seeded Warp Humans, roster seed 2258294368, 25493 triangles each
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+animation: loaded support_hand.luau
+cpu spans ms per frame (331 frames, total 1.37): setup 0.049, shadows and prepasses 0.025, view start 0.001, view canopy 0.000, view lights and targets 0.048, view foliage and camera 0.003, view setup 0.020, view cull and raster 0.034, view shade and layers 0.055, view temporal 0.038, view effects, bloom, tonemap 0.037, live screens 0.004, diagnostics 0.005, submit 1.050, tail 0.005
+GPU NVIDIA GeForce RTX 5070 Ti | 3840x2160, 1 views, 59422 instances, light full
+crowd geometry (not visible-triangle counts): {"alive":12695,"detail_selection":"per view","renderer":"warp humans","seated":12695}
+serialized benchmark FPS (1000 / median wall ms): 103.4
+backend Vulkan; full scene/FX uploads; GPU coverage 300/300, dropped 0, errors 0
+scope: offscreen CPU submit plus serialized GPU completion wait; renderer CPU spans include startup/warmup and exclude simulation/scene/FX uploads
+startup ms: device 516, scene 1308.5, renderer 5891, first frame 43
+frame ms (median / p95): cpu submit 1.63 / 2.47, wall 9.67 / 13.37, gpu 7.87 / 11.46
+gpu covered union ms frame to frame: p10 7.12, p90 11.25, |change| median 0.284 / p95 1.691
+gpu passes ms (300 samples, 38 distinct): shade 1.556, warp humans 1.445, shade terms 1.197, shade surface 0.824, transparency 0.616, fx 0.378, motion vectors 0.276, shadow raster 0.275, tonemap 0.252, taa 0.250, bloom 0.175, reflection mips 0.164, sssr resolve 0.158, occluder raster 0.153

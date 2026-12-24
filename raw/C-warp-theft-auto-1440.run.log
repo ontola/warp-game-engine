@@ -1,0 +1,57 @@
+samples.lock: 24 recorded sounds in 11 groups
+sounds/arcade_launcher.luau: loaded arcade_launcher
+sounds/arcade_pistol.luau: loaded arcade_pistol
+sounds/bank_alarm.luau: loaded bank_alarm
+sounds/dispatch.luau: loaded dispatch
+sounds/explosion_bang.luau: loaded explosion_bang
+sounds/explosion_rumble.luau: loaded explosion_rumble
+sounds/growing_guns_shot.luau: loaded growing_guns_shot
+sounds/motor.luau: loaded motor, motor_sport, motor_wagon, motor_hatch, motor_mv6, motor_van
+sounds/props.luau: loaded prop_metal, prop_wood, prop_plastic, prop_card, hydrant_burst
+sounds/radio_click.luau: loaded radio_click
+sounds/rotor.luau: loaded rotor
+sounds/stinger.luau: loaded stinger
+loaded main.luau
+pipeline cache: program=donut-patrol enabled=true supported=true active=true blob=loaded bytes=15707843 (driver hits not observable)
+GPU meadow: 16 m radius, 6241 candidates/view, 0 MiB pool/view, source triangles [660, 300, 60]; immutable terrain/recipes, GPU roots/LOD/branch wind
+GPU meadow: indexed=true, shared index allocation=12240 bytes (payload 12240), flat vertices [1980, 900, 180], common unique depth [780, 420, 180], color [780, 420, 180]; unique references are ideal budgets, not GPU invocation counts
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+22:40:56.188 warp renderer: scene built in 1136 ms
+surface.wgsl: compiled
+NVIDIA GeForce RTX 5070 Ti, 2560x1440, rendered at 2560x1440, 1200 plain frames
+GPU 6.18 ms a frame (median; p95 6.41)
+
+pass                                     ms      p95
+shade                                  3.63     3.82
+shadow raster                          0.66     0.73
+weighted character skinning            0.32     0.33
+motion vectors                         0.18     0.20
+sky volume                             0.17     0.18
+tonemap                                0.17     0.17
+sssr resolve                           0.15     0.15
+transparency                           0.12     0.12
+player hair                            0.11     0.11
+taa                                    0.11     0.11
+occlusion pyramid                      0.10     0.11
+occluder raster                        0.09     0.10
+bloom                                  0.09     0.09
+reflection mips                        0.05     0.05
+near shadow raster                     0.05     0.10
+remaining raster                       0.05     0.05
+visibility history                     0.04     0.04
+hair sun shadow                        0.03     0.03
+shadow cull                            0.01     0.01
+
+inside shade                             ms    up to   share
+  visibility and depth reads           0.03     0.03      1%
+  triangle and normal                  0.07     0.09      2%
+  material and textures                0.35     0.45     10%
+  sun shadow                           0.67     1.12     18%
+  sky visibility                      -0.01     1.10     -0%
+  screen-space AO and contact          0.94     2.04     26%
+  sun bounce, reflected sky            0.03     2.07      1%
+  ambient and irradiance               0.23     2.30      6%
+  reflections and sun                  0.11     2.41      3%
+  skin, coat, local lights             1.09     3.50     30%
+  emission, styling, glow              0.03     3.53      1%
+  fog                                  0.11     3.64      3%

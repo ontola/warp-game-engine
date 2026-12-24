@@ -1,0 +1,36 @@
+samples.lock: 111 recorded sounds in 17 groups
+sounds/alarm.luau: loaded alarm
+sounds/bark.luau: loaded bark
+sounds/bell.luau: loaded bell
+sounds/car.luau: loaded car
+sounds/car_door.luau: loaded car_door
+sounds/car_glass.luau: loaded car_glass
+sounds/car_thump.luau: loaded car_thump
+sounds/click.luau: loaded click
+sounds/crack.luau: loaded crack
+sounds/down.luau: loaded down
+sounds/feed.luau: loaded feed
+sounds/groan.luau: loaded groan
+sounds/gun.luau: loaded gun
+sounds/hit.luau: loaded hit
+sounds/hurt.luau: loaded hurt
+sounds/moan.luau: loaded moan
+sounds/pant.luau: loaded pant
+sounds/pickup.luau: loaded pickup
+sounds/radio.luau: loaded radio
+sounds/revive.luau: loaded revive
+sounds/rummage.luau: loaded rummage
+sounds/scream.luau: loaded scream
+sounds/search.luau: loaded search
+sounds/shotgun.luau: loaded shotgun
+sounds/shove.luau: loaded shove
+sounds/splat.luau: loaded splat
+sounds/step.luau: loaded step
+sounds/swing.luau: loaded swing
+sounds/zstep.luau: loaded zstep
+loaded main.luau
+pipeline cache: program=game-profile enabled=true supported=true active=true blob=loaded bytes=9862884 (driver hits not observable)
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+22:28:37.754 game_profile renderer: scene built in 745 ms
+surface.wgsl: compiled
+humans: survivor cut to 9 of 10 slots to fit 1945 MB and 256 actors

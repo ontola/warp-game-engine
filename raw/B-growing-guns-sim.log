@@ -1,0 +1,8 @@
+characters: 8 seeded Warp Humans, roster seed 2258294368, 25493 triangles each
+animation: loaded support_hand.luau
+Warp sim bench | build [Card(5), Card(5), Card(15), Card(15), Card(0)] | seed 52 | arena 65.6 m, 1157 chunks | scene build 1456 ms
+per tick ms (mean / p50 / p95 / max):
+  sim step        0.018 /   0.010 /   0.048 /   0.633
+  scene update    0.160 /   0.061 /   0.566 /  13.231
+  total           0.178 /   0.087 /   0.624 /  13.825
+events per s: shots 4, explosions 3.9, kills 0.3; chunks removed 0 (~0/s); gore pieces 0

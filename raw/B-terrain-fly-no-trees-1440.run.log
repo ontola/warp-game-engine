@@ -1,0 +1,78 @@
+grass world cells: count=4019 generation_cpu_ms=37.22 radius_m=97
+grass cell 0: loaded in 18.0 ms, 1620 placements, 37 branches, 9 mesh bindings
+grass cell 1: loaded in 17.1 ms, 1620 placements, 37 branches, 9 mesh bindings
+grass cell 2: loaded in 17.4 ms, 1620 placements, 37 branches, 9 mesh bindings
+grass cell 3: loaded in 16.9 ms, 1620 placements, 37 branches, 9 mesh bindings
+GPU vegetation: 4019 world roots, 17689 reserved roots, 65536 shared branch slots
+pipeline cache: program=terrain-fly enabled=true supported=true active=true blob=loaded bytes=24047573 (driver hits not observable)
+Headless camera stationary=false; wind and asset streaming continue
+terrain stream: scene_cpu_ms=724.95 renderer_build_wall_ms=0.00
+voxel brick visibility: enabled=false references=100914 catalog_bytes=16
+voxel integrator: interval_capacity=64 active_capacity=16 empty_ceiling=true (accepted skip fix; bounded prototype, complete scan on cache overflow)
+voxel normals: antipodal_requested=false antipodal_eligible=true antipodal_enabled=false normal_lobes=6 cell_bytes=128 (experimental; exact pairs, generic fallback)
+voxel global intervals: enabled=false stream_bytes_per_view=33554432 maximum_pixel_slots=262144 (experimental; complete scan on overflow)
+voxel raster: enabled cells=111664 splats_per_view=8388608 (stochastic opaque voxels; integrator off)
+Cluster traversal: 0 meshes, 0 nodes, 196696 shared bytes; exact camera predicates, shadow paths unchanged
+Cluster traversal range: first=0, clusters=1, owner_slots=1098, indexed=false
+Cluster traversal range: first=2, clusters=1, owner_slots=1026, indexed=false
+Cluster traversal range: first=1, clusters=1, owner_slots=1017, indexed=false
+Cluster traversal range: first=3, clusters=1, owner_slots=702, indexed=false
+Cluster traversal range: first=4, clusters=1, owner_slots=630, indexed=false
+Cluster traversal range: first=5, clusters=1, owner_slots=567, indexed=false
+Cluster traversal range: first=8, clusters=1, owner_slots=504, indexed=false
+Cluster traversal range: first=6, clusters=1, owner_slots=495, indexed=false
+Cluster traversal range: first=7, clusters=1, owner_slots=441, indexed=false
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+22:38:30.706 terrain_fly renderer: scene built in 1054 ms
+grass world cells: count=4141 generation_cpu_ms=5.65 radius_m=97
+forest stream: {"active":4141,"capacity":17689,"changed":635,"retained":3506,"upload_bytes":172720,"prepare_cpu_ms":0.6156999999999999,"proxy_cpu_ms":0.186,"root_upload_cpu_ms":0.1113} enqueue_cpu_ms=0.32
+grass world cells: count=3832 generation_cpu_ms=4.75 radius_m=97
+forest stream: {"active":3832,"capacity":17689,"changed":571,"retained":3570,"upload_bytes":155312,"prepare_cpu_ms":0.5196000000000001,"proxy_cpu_ms":0.2981,"root_upload_cpu_ms":0.2146} enqueue_cpu_ms=0.53
+grass world cells: count=3393 generation_cpu_ms=2.76 radius_m=97
+forest stream: {"active":3393,"capacity":17689,"changed":557,"retained":3286,"upload_bytes":151504,"prepare_cpu_ms":0.4646,"proxy_cpu_ms":0.1849,"root_upload_cpu_ms":0.097} enqueue_cpu_ms=0.29
+grass world cells: count=3038 generation_cpu_ms=3.20 radius_m=97
+forest stream: {"active":3038,"capacity":17689,"changed":615,"retained":2908,"upload_bytes":167280,"prepare_cpu_ms":0.4632,"proxy_cpu_ms":0.1742,"root_upload_cpu_ms":0.1036} enqueue_cpu_ms=0.29
+grass world cells: count=2790 generation_cpu_ms=3.71 radius_m=97
+forest stream: {"active":2790,"capacity":17689,"changed":660,"retained":2584,"upload_bytes":179520,"prepare_cpu_ms":0.4566,"proxy_cpu_ms":0.19340000000000002,"root_upload_cpu_ms":0.1144} enqueue_cpu_ms=0.32
+grass world cells: count=2560 generation_cpu_ms=3.13 radius_m=97
+forest stream: {"active":2560,"capacity":17689,"changed":600,"retained":2375,"upload_bytes":163200,"prepare_cpu_ms":0.4068,"proxy_cpu_ms":0.2698,"root_upload_cpu_ms":0.1646} enqueue_cpu_ms=0.45
+grass world cells: count=2373 generation_cpu_ms=2.61 radius_m=97
+forest stream: {"active":2373,"capacity":17689,"changed":331,"retained":2301,"upload_bytes":90032,"prepare_cpu_ms":0.3135,"proxy_cpu_ms":0.183,"root_upload_cpu_ms":0.1227} enqueue_cpu_ms=0.31
+grass world cells: count=2421 generation_cpu_ms=3.37 radius_m=97
+forest stream: {"active":2421,"capacity":17689,"changed":356,"retained":2219,"upload_bytes":96832,"prepare_cpu_ms":0.3584,"proxy_cpu_ms":0.2099,"root_upload_cpu_ms":0.1707} enqueue_cpu_ms=0.39
+grass world cells: count=2643 generation_cpu_ms=4.24 radius_m=97
+forest stream: {"active":2643,"capacity":17689,"changed":394,"retained":2328,"upload_bytes":107168,"prepare_cpu_ms":0.4983,"proxy_cpu_ms":0.1806,"root_upload_cpu_ms":0.1307} enqueue_cpu_ms=0.32
+grass world cells: count=2826 generation_cpu_ms=3.87 radius_m=97
+forest stream: {"active":2826,"capacity":17689,"changed":348,"retained":2514,"upload_bytes":94656,"prepare_cpu_ms":0.3617,"proxy_cpu_ms":0.21589999999999998,"root_upload_cpu_ms":0.12459999999999999} enqueue_cpu_ms=0.35
+grass world cells: count=2899 generation_cpu_ms=4.19 radius_m=97
+forest stream: {"active":2899,"capacity":17689,"changed":455,"retained":2573,"upload_bytes":123760,"prepare_cpu_ms":0.49839999999999995,"proxy_cpu_ms":0.1914,"root_upload_cpu_ms":0.16679999999999998} enqueue_cpu_ms=0.36
+grass world cells: count=2891 generation_cpu_ms=5.11 radius_m=97
+forest stream: {"active":2891,"capacity":17689,"changed":847,"retained":2377,"upload_bytes":230384,"prepare_cpu_ms":0.49030000000000007,"proxy_cpu_ms":0.2614,"root_upload_cpu_ms":0.11950000000000001} enqueue_cpu_ms=0.39
+grass world cells: count=2682 generation_cpu_ms=3.69 radius_m=97
+forest stream: {"active":2682,"capacity":17689,"changed":477,"retained":2414,"upload_bytes":129744,"prepare_cpu_ms":0.4654,"proxy_cpu_ms":0.1946,"root_upload_cpu_ms":0.1803} enqueue_cpu_ms=0.40
+grass world cells: count=2573 generation_cpu_ms=3.29 radius_m=97
+forest stream: {"active":2573,"capacity":17689,"changed":301,"retained":2381,"upload_bytes":81872,"prepare_cpu_ms":0.5809,"proxy_cpu_ms":0.24889999999999998,"root_upload_cpu_ms":0.2195} enqueue_cpu_ms=0.48
+grass world cells: count=2828 generation_cpu_ms=4.87 radius_m=97
+forest stream: {"active":2828,"capacity":17689,"changed":418,"retained":2410,"upload_bytes":113696,"prepare_cpu_ms":0.383,"proxy_cpu_ms":0.1846,"root_upload_cpu_ms":0.1344} enqueue_cpu_ms=0.33
+grass world cells: count=3355 generation_cpu_ms=6.15 radius_m=97
+forest stream: {"active":3355,"capacity":17689,"changed":745,"retained":2610,"upload_bytes":202640,"prepare_cpu_ms":0.6289,"proxy_cpu_ms":0.2021,"root_upload_cpu_ms":0.1785} enqueue_cpu_ms=0.39
+grass world cells: count=3943 generation_cpu_ms=6.81 radius_m=97
+forest stream: {"active":3943,"capacity":17689,"changed":845,"retained":3098,"upload_bytes":229840,"prepare_cpu_ms":0.5121,"proxy_cpu_ms":0.2405,"root_upload_cpu_ms":0.1409} enqueue_cpu_ms=0.39
+grass world cells: count=4680 generation_cpu_ms=7.12 radius_m=97
+forest stream: {"active":4680,"capacity":17689,"changed":916,"retained":3764,"upload_bytes":249152,"prepare_cpu_ms":0.6332,"proxy_cpu_ms":0.1943,"root_upload_cpu_ms":0.23120000000000002} enqueue_cpu_ms=0.44
+grass world cells: count=5396 generation_cpu_ms=7.56 radius_m=97
+forest stream: {"active":5396,"capacity":17689,"changed":944,"retained":4452,"upload_bytes":256768,"prepare_cpu_ms":0.7846,"proxy_cpu_ms":0.26870000000000005,"root_upload_cpu_ms":0.2034} enqueue_cpu_ms=0.48
+grass world cells: count=5951 generation_cpu_ms=7.63 radius_m=97
+forest stream: {"active":5951,"capacity":17689,"changed":985,"retained":4966,"upload_bytes":267920,"prepare_cpu_ms":0.874,"proxy_cpu_ms":0.2712,"root_upload_cpu_ms":0.19469999999999998} enqueue_cpu_ms=0.48
+grass world cells: count=6658 generation_cpu_ms=9.06 radius_m=97
+forest stream: {"active":6658,"capacity":17689,"changed":1171,"retained":5487,"upload_bytes":318512,"prepare_cpu_ms":0.7199,"proxy_cpu_ms":0.3036,"root_upload_cpu_ms":0.20220000000000002} enqueue_cpu_ms=0.52
+grass world cells: count=7592 generation_cpu_ms=8.93 radius_m=97
+forest stream: {"active":7592,"capacity":17689,"changed":1274,"retained":6318,"upload_bytes":346528,"prepare_cpu_ms":0.9942,"proxy_cpu_ms":0.2243,"root_upload_cpu_ms":0.1516} enqueue_cpu_ms=0.38
+grass world cells: count=8490 generation_cpu_ms=8.27 radius_m=97
+forest stream: {"active":8490,"capacity":17689,"changed":1135,"retained":7355,"upload_bytes":308720,"prepare_cpu_ms":1.1428,"proxy_cpu_ms":0.2229,"root_upload_cpu_ms":0.1388} enqueue_cpu_ms=0.37
+grass world cells: count=8975 generation_cpu_ms=7.33 radius_m=97
+Voxel raster final: {"capacity":8388608,"splats":0,"vertices":0,"view":0}
+GPU voxel page cache: {"allocated_bytes":8288496,"resident_pages":8,"pending_pages":0,"uploads":8,"evictions":0,"uploaded_bytes":4744,"frame_upload_bytes":0,"misses":0,"feedback_skipped":0,"source":{"allocated_bytes":73640288,"resident_pages":1,"total_pages":2,"uploads":1,"evictions":0,"uploaded_bytes":73634528,"pinned_bytes":73634528}}
+GPU forest final: {"trees":17689,"active_roots":8490,"branch_capacity":65536,"selected_records":0,"tested_nodes":0,"source_slots":0,"voxel_slots":0,"shadow_voxel_slots":0,"direct_roots":0,"fallback_trees":0,"retained":0,"assigned":0,"slot_failures":0,"hash_failures":0,"frontier_overflow_requests":0,"peak_frontier_requests":0,"reserved_source_clusters":0,"source_cluster_budget_stops":0,"reserved_raster_splats":[0,0],"refinement_budget_stops":0,"refinement_faults":0,"error_cut_scale":[4.0,1.0],"source_cut_scale":4.0,"level_cut_scale":4.0,"error_cut_fill":[0.0,0.0],"error_cut_page_blocked":0,"reused_refinement_proposals":0,"dormant_records":0,"dormant_wakes":0,"dormant_wake_passes":0,"dormant_park_events":0,"dormant_overflows":0,"selected_spatial_error_pixels":[0.0,0.0],"selected_error_target_ratio":[0.0,0.0],"selected_over_target":[0,0],"error_unknown_proxies":0,"error_unmatched_direct":0,"error_forced_nodes":0,"pose_requests":0,"evaluated_shared_poses":0,"pose_hash_failures":0,"camera_roots":0,"shadow_only_roots":0,"camera_fallback_roots":0,"shadow_only_fallback_roots":0,"camera_refinement_limits":{"over_target":0,"branch_slots":0,"camera_splats":0,"shadow_splats":0,"missing_pages":0,"no_children":0,"affordable_resident":0},"selected_source_consumers":{"outside":0,"camera_only":0,"shadow_only":0,"both":0},"selected_voxel_consumers":{"outside":0,"camera_only":0,"shadow_only":0,"both":0},"selected_direct_consumers":{"outside":0,"camera_only":0,"shadow_only":0,"both":0},"camera_published_branches":0,"shadow_only_published_branches":0}
+GPU tree recovery final: {"clusters_rejected":1043,"clusters_tested":2392,"deferred_capacity":1048576,"deferred_clusters":2392,"deferred_overflow":false,"history_first":true,"instances_rejected":0,"instances_tested":0,"phase1_clusters":774,"phase2_clusters":1349}
+2560x1440 595 frames at 40 m/s: p50 14.1 ms  p99 16.7 ms  max 18.2 ms  0 frames over 3x p50

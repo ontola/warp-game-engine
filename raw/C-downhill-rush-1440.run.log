@@ -1,0 +1,57 @@
+samples.lock: 2 recorded sounds in 2 groups
+sounds/bike.luau: loaded roll, freewheel, hop, land, crash, thud, ouch, knock, scrape, splash, respawn
+sounds/nature.luau: loaded bird_chaffinch, bird_tit, bird_blackbird, bird_robin, bird_cuckoo, woodpecker, buzzard, raven, marmot, dove, wren, owl, leaves, brook
+sounds/ui.luau: loaded count, go, life, out, poof, join, win, match
+sounds/world.luau: loaded car, horn, car_hit, bear, bear_hit, sheep, deer, hare, hiker, hiker_hit, gate, cowbell, ambience, rain
+loaded main.luau
+pipeline cache: program=downhill-rush enabled=true supported=true active=true blob=loaded bytes=6233665 (driver hits not observable)
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+22:42:28.310 warp renderer: scene built in 771 ms
+surface.wgsl: compiled
+NVIDIA GeForce RTX 5070 Ti, 2560x1440, rendered at 2560x1440, 1700 plain frames
+GPU 4.95 ms a frame (median; p95 5.31)
+
+pass                                     ms      p95
+shade surface                          1.27     1.36
+shade terms                            0.77     0.97
+shade                                  0.68     0.68
+shadow raster                          0.42     0.49
+occluder raster                        0.36     0.36
+near shadow raster                     0.27     0.28
+weighted character skinning            0.19     0.20
+tonemap                                0.17     0.17
+motion vectors                         0.16     0.18
+taa                                    0.12     0.12
+occlusion pyramid                      0.11     0.11
+bloom                                  0.10     0.10
+sssr resolve                           0.07     0.08
+reflection mips                        0.07     0.08
+visibility history                     0.06     0.06
+player hair                            0.03     0.04
+remaining raster                       0.02     0.02
+hair sun shadow                        0.02     0.02
+occluder cull                          0.01     0.01
+shadow cull                            0.01     0.01
+
+inside shade surface                     ms    up to   share
+  visibility and depth reads           0.03     0.03      3%
+  triangle and normal                  0.10     0.13      8%
+  material and textures                1.13     1.27     89%
+
+inside shade terms                       ms    up to   share
+  visibility and depth reads           0.04     0.04      6%
+  triangle and normal                  0.09     0.13     12%
+  sun shadow                           0.25     0.38     33%
+  sky visibility                       0.01     0.39      1%
+  screen-space AO and contact          0.37     0.77     49%
+
+inside shade                             ms    up to   share
+  visibility and depth reads           0.04     0.04      6%
+  triangle and normal                  0.09     0.13     14%
+  stored surface and shadow            0.03     0.16      4%
+  sun bounce, reflected sky            0.01     0.18      2%
+  ambient and irradiance               0.08     0.25     12%
+  reflections and sun                  0.05     0.30      7%
+  skin, coat, local lights             0.15     0.45     22%
+  emission, styling, glow              0.11     0.55     16%
+  fog                                  0.12     0.68     18%

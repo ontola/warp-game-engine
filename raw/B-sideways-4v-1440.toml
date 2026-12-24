@@ -1,0 +1,10 @@
+[[job]]
+kind = "stage-frame"
+name = "stage"
+seed = 4242
+at = 300
+weather = "clear"
+views = 4
+size = [2560, 1440]
+warmup = 60
+repeat = 180

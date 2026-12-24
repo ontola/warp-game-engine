@@ -1,0 +1,27 @@
+sounds/boom.luau: loaded boom
+sounds/boss.luau: loaded boss
+sounds/burst.luau: loaded burst
+sounds/death.luau: loaded death
+sounds/hit.luau: loaded hit
+sounds/hurt.luau: loaded hurt
+sounds/laser.luau: loaded laser
+sounds/pickup.luau: loaded pickup
+sounds/pulse.luau: loaded pulse
+sounds/rocket.luau: loaded rocket
+sounds/shot.luau: loaded shot
+sounds/up_bounce.luau: loaded up_bounce
+sounds/up_homing.luau: loaded up_homing
+sounds/up_laser.luau: loaded up_laser
+sounds/up_pierce.luau: loaded up_pierce
+sounds/up_rapid.luau: loaded up_rapid
+sounds/up_repair.luau: loaded up_repair
+sounds/up_rocket.luau: loaded up_rocket
+sounds/up_spread.luau: loaded up_spread
+sounds/wave.luau: loaded wave
+sounds/win.luau: loaded win
+loaded backdrop.luau
+loaded main.luau
+pipeline cache: program=game-profile enabled=true supported=true active=true blob=loaded bytes=9358289 (driver hits not observable)
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+22:27:16.974 game_profile renderer: scene built in 377 ms
+surface.wgsl: compiled
