@@ -102,6 +102,7 @@ pub const MEASURED_ERRORS: Switch = Switch::new("KERN_MEASURED_ERRORS");
 pub const NEAR_SHADOW_LOD: Switch = Switch::new("KERN_NEAR_SHADOW_LOD");
 pub const NEAR_SUN_SOURCE: Switch = Switch::new("KERN_NEAR_SUN_SOURCE");
 pub const NEEDLE_BRUSH_OWN: Switch = Switch::new("KERN_NEEDLE_BRUSH_OWN");
+pub const NEEDLE_CUT: Switch = Switch::new("KERN_NEEDLE_CUT");
 pub const OCCLUSION: Switch = Switch::new("KERN_OCCLUSION");
 pub const OCCLUSION_REJECT: Switch = Switch::new("KERN_OCCLUSION_REJECT");
 pub const OWNER_RANGE_INDEX: Switch = Switch::new("KERN_OWNER_RANGE_INDEX");
@@ -286,6 +287,7 @@ pub const ALL: &[&Switch] = &[
     &NEAR_SHADOW_LOD,
     &NEAR_SUN_SOURCE,
     &NEEDLE_BRUSH_OWN,
+    &NEEDLE_CUT,
     &OCCLUSION,
     &OCCLUSION_REJECT,
     &OWNER_RANGE_INDEX,

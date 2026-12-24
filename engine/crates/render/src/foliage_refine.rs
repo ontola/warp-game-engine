@@ -49,14 +49,20 @@ pub const CUT_HYSTERESIS: f32 = 1.25;
 /// and slot budgets do not move it: cards are what a tree turns to when its
 /// voxels would show. KERN_CARD_CUT overrides it.
 pub const CARD_CUT: f32 = 4.0;
+/// Least screen error at which cards become needles, however much of the
+/// needle budget is free. 1 leaves it to the budget (whose own floor is
+/// CAMERA_CUT_FLOOR); higher keeps cards nearer the camera, for views that
+/// cannot pay for needles. KERN_NEEDLE_CUT overrides it.
+pub const NEEDLE_CUT: f32 = 1.0;
 
 pub(crate) fn refine_source() -> String {
     let floor = crate::switches::CAMERA_CUT_FLOOR.parse::<f32>().filter(|v| v.is_finite() && *v >= 1.0).unwrap_or(CAMERA_CUT_FLOOR);
     let hysteresis = crate::switches::CUT_HYSTERESIS.parse::<f32>().filter(|v| v.is_finite() && *v >= 1.0).unwrap_or(CUT_HYSTERESIS);
     let card = crate::switches::CARD_CUT.parse::<f32>().filter(|v| v.is_finite() && *v > 0.0).unwrap_or(CARD_CUT);
+    let needle = crate::switches::NEEDLE_CUT.parse::<f32>().filter(|v| v.is_finite() && *v >= 1.0).unwrap_or(NEEDLE_CUT);
     let per_tree = !crate::switches::SOURCE_PER_TREE.off();
     let wave = !crate::switches::REFINE_WAVE_PUBLISH.off();
-    format!("const CAMERA_CUT_FLOOR: f32 = {floor:?};\nconst CUT_HYSTERESIS: f32 = {hysteresis:?};\nconst CARD_CUT: f32 = {card:?};\nconst SOURCE_PER_TREE: bool = {per_tree};\nconst WAVE_PUBLISH: bool = {wave};\n{}", include_str!("shaders/foliage_refine.wgsl"))
+    format!("const CAMERA_CUT_FLOOR: f32 = {floor:?};\nconst CUT_HYSTERESIS: f32 = {hysteresis:?};\nconst CARD_CUT: f32 = {card:?};\nconst NEEDLE_CUT: f32 = {needle:?};\nconst SOURCE_PER_TREE: bool = {per_tree};\nconst WAVE_PUBLISH: bool = {wave};\n{}", include_str!("shaders/foliage_refine.wgsl"))
 }
 struct Rounds {cameras:Vec<(glam::Vec3,glam::Vec3,f32)>,stale:u64,full:bool,used:Option<u32>,hint:Option<u32>,encoded:u32,frame:u64,newest:u64,slots:Vec<RoundSlot>}
 struct RoundSlot {buffer:wgpu::Buffer,encoded:u32,frame:u64,pending:Option<std::sync::mpsc::Receiver<Result<(),wgpu::BufferAsyncError>>>}

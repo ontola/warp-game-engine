@@ -1133,7 +1133,7 @@ fn fast_family_finish(f:Family,shared_at:u32,shared_count:u32)->vec4<u32> {
     retained=(atomicLoad(&demand[history].failed)&bit)!=0u;
    }
   }
-  var s=fast_source_scale();if to_card {s=CARD_CUT;}
+  var s=fast_source_scale();if to_card {s=CARD_CUT;} else if from_card {s=max(s,NEEDLE_CUT);}
   s/=select(1.0,CUT_HYSTERESIS,retained);
   if step<1e29 && step*n.error.x<=view.pixels.z*s && step*n.error.y<=s {return task;}
  }
