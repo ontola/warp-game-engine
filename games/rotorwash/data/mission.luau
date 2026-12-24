@@ -2,6 +2,7 @@
 -- as a bearing (degrees from north, clockwise) and a distance from the
 -- forward operating base; the game puts them on the terrain.
 -- Live reload: edits apply when a new sortie starts.
+-- The objective moves to the flattest spot near its place, on a levelled yard.
 -- `check` names a condition the simulation knows (mission.rs CHECKS).
 
 local checklist = {

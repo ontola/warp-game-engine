@@ -56,42 +56,19 @@ impl Crew {
     fn pilot(&mut self, world: &World, ground: &dyn Ground, input: &mut SeatInput) {
         let s = &world.systems;
         let me = Seat::Pilot;
-        // The checklist, step by step (the gunner does their own displays).
-        let step = world.progress.current_step().map(|k| world.plan.checklist[k].check.clone());
-        let guard = |id: &str| world.cockpit.find(me, id).is_some_and(|i| world.guards[i]);
-        match step.as_deref() {
-            Some("battery") if !s.battery => self.press(world, me, "battery", input),
-            Some("anti_collision") if !s.anti_collision => self.press(world, me, "anti_collision", input),
-            Some("boost_pump") if !s.boost_pump => self.press(world, me, "boost_pump", input),
-            Some("apu_running") if !s.apu_switch => self.press(world, me, "apu", input),
-            Some("mfds") => {
-                if s.avionics_up() {
-                    if !s.mfd[0][0] { self.press(world, me, "mfd_l", input); } else if !s.mfd[0][1] { self.press(world, me, "mfd_r", input); }
-                }
+        // An engine that failed to start: lever back to OFF, then try again.
+        if let Some(e) = (0..2).find(|&e| s.engines[e].state == EngineState::Failed && s.levers[e] != Lever::Off) {
+            if self.wait == 0.0 {
+                input.back = world.cockpit.find(me, ["lever1", "lever2"][e]);
+                self.wait = PACE;
             }
-            Some("rotor_brake_off") if s.rotor_brake => self.press(world, me, "rotor_brake", input),
-            Some(step @ ("eng1_idle" | "eng2_idle")) => {
-                let e = if step == "eng1_idle" { 0 } else { 1 };
-                let engine = &s.engines[e];
-                let (start, lever) = if e == 0 { ("eng1_start", "lever1") } else { ("eng2_start", "lever2") };
-                if engine.state == EngineState::Off && s.levers[e] == Lever::Off { self.press(world, me, start, input); }
-                // Fuel in once the starter has the engine turning well.
-                else if engine.state == EngineState::Cranking && engine.ng > 0.2 && s.levers[e] == Lever::Off { self.press(world, me, lever, input); }
-            }
-            Some("gens") => {
-                if !s.gens[0] { self.press(world, me, "gen1", input); } else if !s.gens[1] { self.press(world, me, "gen2", input); }
-            }
-            Some("apu_off") if s.apu_switch => self.press(world, me, "apu", input),
-            Some("levers_fly") => {
-                if s.levers[0] != Lever::Fly { self.press(world, me, "lever1", input); } else if s.levers[1] != Lever::Fly { self.press(world, me, "lever2", input); }
-            }
-            Some("sas") if !s.sas => self.press(world, me, "sas", input),
-            Some("park_brake_off") if s.park_brake => self.press(world, me, "park_brake", input),
-            Some("controls") if world.flying.is_none() => self.press(world, me, "cyclic", input),
-            _ => {}
+            return;
         }
-        // A guard opened by the first press of a guarded switch needs a second.
-        if step.as_deref() == Some("apu_running") && guard("apu") && !s.apu_switch { self.press(world, me, "apu", input); }
+        // The checklist, a switch at a time; the gunner does their own displays.
+        match world.next_switch() {
+            Some((Seat::Pilot, id)) => self.press(world, me, id, input),
+            Some((Seat::Gunner, _)) | None => {}
+        }
         if world.flying == Some(me) && s.nr > 0.9 && !s.rotor_brake {
             if destination(world).2.is_some() && self.hold.is_none() {
                 let (at, _, alt) = find_hold(world, ground);
@@ -110,8 +87,7 @@ impl Crew {
         if world.sight == Sight::Tads { self.press(world, me, "sight", input); }
         // Weapons live once airborne and on the way.
         if !world.on_ground && s.ac() {
-            let guard = world.cockpit.find(me, "master_arm").is_some_and(|i| world.guards[i]);
-            if !s.master_arm { self.press(world, me, "master_arm", input); let _ = guard; }
+            if !s.master_arm { self.press(world, me, "master_arm", input); }
             else if !s.gun { self.press(world, me, "gun", input); }
         }
         // The nearest live vehicle in reach and in sight.
@@ -165,7 +141,7 @@ pub fn hold_point(world: &World) -> (Vec2, Vec2) {
 }
 
 /// Where to hold to engage: the default hold point if the targets can be
-/// seen from low down there, else the spot round the objective (900 to
+/// seen from low down there, else the spot round the objective (750 to
 /// 1500 m out) that sees them from the least height. The sight line clears
 /// the ground by 20 m. Returns the point, the objective and the altitude.
 pub fn find_hold(world: &World, ground: &dyn Ground) -> (Vec2, Vec2, f32) {
@@ -181,13 +157,16 @@ pub fn find_hold(world: &World, ground: &dyn Ground) -> (Vec2, Vec2, f32) {
         }
         y
     };
-    let mut best = (need(hold) - low(hold), hold, need(hold));
-    for r in [900.0f32, 1200.0, 1500.0] {
+    // Low over the ground, and not looking down so steeply that the gunner
+    // would have to aim through their own instrument panel (about 11 degrees).
+    let price = |at: Vec2, y: f32| (y - low(at)) + 2.0 * (y - obj.y - 0.19 * at.distance(face)).max(0.0);
+    let mut best = (price(hold, need(hold)), hold, need(hold));
+    for r in [750.0f32, 950.0, 1200.0, 1500.0] {
         for k in 0..24 {
             let a = k as f32 / 24.0 * std::f32::consts::TAU;
             let at = face + Vec2::new(a.cos(), a.sin()) * r;
             let y = need(at);
-            let cost = y - low(at) + (at - hold).length() * 0.01;
+            let cost = price(at, y) + (at - hold).length() * 0.01;
             if cost < best.0 { best = (cost, at, y); }
         }
     }
@@ -254,6 +233,28 @@ mod tests {
     use crate::flight::Flat;
     use crate::mission::Phase;
     use crate::TICK_HZ;
+
+    /// A person burnt an engine and left the seat: the AI pilot takes the
+    /// lever back and starts it properly.
+    #[test]
+    fn an_ai_pilot_recovers_from_a_hot_start() {
+        let g = Flat(100.0);
+        let mut w = World::on_flat(100.0);
+        let mut pilot = Crew::new();
+        let mut burnt = false;
+        for _ in 0..(180.0 * TICK_HZ) as usize {
+            let mut i = pilot.input(&w, Seat::Pilot, &g, 1.0 / TICK_HZ);
+            if !burnt && w.systems.engines[0].state == EngineState::Cranking {
+                i.press = w.cockpit.find(Seat::Pilot, "lever1");
+                burnt = true;
+            }
+            w.tick([i, SeatInput::default()], &g);
+            // The gunner's displays, so that the checklist moves on.
+            w.systems.mfd[1] = [true; 2];
+        }
+        assert!(burnt);
+        assert_eq!(w.systems.engines[0].state, EngineState::Running);
+    }
 
     /// An AI pilot does the whole cold start alone (the gunner's displays by
     /// an AI gunner) and flies the route to the hold point.

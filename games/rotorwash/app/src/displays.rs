@@ -1,10 +1,15 @@
-//! The four multifunction displays: engine, map (TSD), flight and
-//! checklist pages, drawn as HUD lists into screen texture layers. One
-//! display is redrawn per frame, so each updates at a quarter of the frame
-//! rate (enough for gauges, and cheap).
+//! The cockpits' glass, drawn as HUD lists into screen texture layers: the
+//! four multifunction displays (engine, map, flight and checklist pages),
+//! the up-front display with the standby gauges, and the gunner's sight
+//! page. One layer is redrawn per frame, so each updates at a sixth of the
+//! frame rate (enough for gauges, and cheap).
+//!
+//! Pages are laid out on 512 units. A display covers about 14 degrees of
+//! the view, 270 pixels in a Quest 2: nothing to read is under 24 units.
 use glam::{Vec2, Vec3};
 use render::hud::{FontFace, HudDrawList, HudImage, ImageFilter, TextAlign, TextRun};
 use render::picture::Picture;
+use crate::art;
 use rotorwash::cockpit::Seat;
 use rotorwash::systems::{EngineState, Lever};
 use rotorwash::{Page, World};
@@ -12,8 +17,12 @@ use std::sync::Arc;
 
 const MAP: HudImage = HudImage(0x524f_544f_0001);
 const S: f32 = 512.0;
-const GREEN: [f32; 4] = [0.35, 1.0, 0.45, 1.0];
-const DIM: [f32; 4] = [0.2, 0.55, 0.25, 1.0];
+const GREEN: [f32; 4] = [0.30, 1.0, 0.42, 1.0];
+const DIM: [f32; 4] = [0.16, 0.62, 0.26, 1.0];
+const FAINT: [f32; 4] = [0.05, 0.20, 0.09, 1.0];
+const SKY: [f32; 4] = [0.06, 0.25, 0.50, 1.0];
+const EARTH: [f32; 4] = [0.27, 0.15, 0.05, 1.0];
+const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 const AMBER: [f32; 4] = [1.0, 0.72, 0.2, 1.0];
 const RED: [f32; 4] = [1.0, 0.25, 0.2, 1.0];
 const WHITE: [f32; 4] = [0.9, 0.95, 0.9, 1.0];
@@ -52,82 +61,137 @@ impl Relief {
     }
 }
 
-fn text(list: &mut HudDrawList, id: &mut u64, s: impl Into<String>, at: [f32; 2], size: f32, colour: [f32; 4], align: TextAlign) {
-    *id += 1;
-    let k = list.size[0] as f32 / S;
-    let c = colour.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
-    let x = match align { TextAlign::Left => at[0], TextAlign::Center => at[0] - 250.0, TextAlign::Right => at[0] - 500.0 };
-    list.text.push(TextRun { id: *id, text: s.into(), position: [x * k, at[1] * k], bounds: [0.0, 0.0, list.size[0] as f32, list.size[1] as f32],
-        font_size: size * k, color: c, font: FontFace::Body, align, width: 500.0 * k });
-}
-
 struct Pen<'a> { list: &'a mut HudDrawList, k: f32, clip: [f32; 4], id: u64 }
-impl Pen<'_> {
+impl<'a> Pen<'a> {
+    fn new(list: &'a mut HudDrawList) -> Self {
+        let size = list.size[0] as f32;
+        Self { k: size / S, clip: [0.0, 0.0, size, size], id: 0, list }
+    }
+    /// Draw only inside `[x, y, w, h]` until the next call.
+    fn within(&mut self, r: [f32; 4]) { self.clip = r.map(|v| v * self.k); }
+    fn all(&mut self) { self.within([0.0, 0.0, S, S]); }
     fn line(&mut self, a: Vec2, b: Vec2, w: f32, c: [f32; 4]) { self.list.line((a * self.k).to_array(), (b * self.k).to_array(), w * self.k, c, self.clip); }
     fn rect(&mut self, r: [f32; 4], c: [f32; 4]) { self.list.rect(r.map(|v| v * self.k), c, self.clip); }
+    fn frame(&mut self, r: [f32; 4], w: f32, c: [f32; 4]) {
+        let [x, y, rw, h] = r;
+        for q in [[x, y, rw, w], [x, y + h - w, rw, w], [x, y, w, h], [x + rw - w, y, w, h]] { self.rect(q, c); }
+    }
+    fn fill(&mut self, p: &[Vec2], c: [f32; 4]) { let p: Vec<[f32; 2]> = p.iter().map(|q| (*q * self.k).to_array()).collect(); self.list.smooth_polygon(&p, c, self.clip); }
     fn ring(&mut self, at: Vec2, r: f32, w: f32, c: [f32; 4]) { self.list.ring((at * self.k).to_array(), r * self.k, w * self.k, c, self.clip); }
-    fn circle(&mut self, at: Vec2, r: f32, c: [f32; 4]) { self.list.circle((at * self.k).to_array(), r * self.k, c, self.clip); }
-    fn text(&mut self, s: impl Into<String>, at: [f32; 2], size: f32, c: [f32; 4], align: TextAlign) { text(self.list, &mut self.id, s, at, size, c, align); }
-    /// A vertical bar gauge.
-    fn bar(&mut self, x: f32, y: f32, h: f32, value: f32, max: f32, red: f32, label: &str, reading: String) {
-        self.rect([x, y, 30.0, h], [0.05, 0.12, 0.06, 1.0]);
-        let f = (value / max).clamp(0.0, 1.0);
+    fn arc(&mut self, at: Vec2, r: f32, from: f32, to: f32, w: f32, c: [f32; 4]) { self.list.arc((at * self.k).to_array(), r * self.k, from, to, w * self.k, c, self.clip); }
+    /// Text with its capitals centred on `at`'s height.
+    fn text(&mut self, s: impl Into<String>, at: [f32; 2], size: f32, c: [f32; 4], align: TextAlign) {
+        self.id += 1;
+        let c = c.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
+        let x = match align { TextAlign::Left => at[0], TextAlign::Center => at[0] - 300.0, TextAlign::Right => at[0] - 600.0 };
+        let b = self.clip;
+        self.list.text.push(TextRun { id: self.id, text: s.into(), position: [x * self.k, (at[1] - size * 0.62) * self.k], bounds: [b[0], b[1], b[0] + b[2], b[1] + b[3]],
+            font_size: size * self.k, color: c, font: FontFace::Body, align, width: 600.0 * self.k });
+    }
+    /// A framed value on black.
+    fn boxed(&mut self, s: impl Into<String>, at: [f32; 2], w: f32, size: f32, c: [f32; 4]) {
+        let h = size * 1.25;
+        self.rect([at[0] - w * 0.5, at[1] - h * 0.5, w, h], BLACK);
+        self.frame([at[0] - w * 0.5, at[1] - h * 0.5, w, h], 2.0, c);
+        self.text(s, at, size, c, TextAlign::Center);
+    }
+    /// A vertical tape gauge with coloured bands and a pointer; `red` and up
+    /// is out of limits.
+    fn tape(&mut self, x: f32, y: f32, h: f32, value: f32, max: f32, red: f32) {
+        let w = 26.0;
+        self.rect([x, y, w, h], FAINT);
+        let at = |v: f32| y + h * (1.0 - (v / max).clamp(0.0, 1.0));
         let c = if value >= red { RED } else { GREEN };
-        self.rect([x + 3.0, y + h * (1.0 - f), 24.0, h * f], c);
-        let ry = y + h * (1.0 - red / max);
-        self.line(Vec2::new(x - 4.0, ry), Vec2::new(x + 34.0, ry), 2.0, RED);
-        self.text(label, [x + 15.0, y + h + 6.0], 18.0, DIM, TextAlign::Center);
-        self.text(reading, [x + 15.0, y - 26.0], 20.0, c, TextAlign::Center);
+        self.rect([x, at(value), w, y + h - at(value)], c);
+        for k in 0..=5 { let v = max * k as f32 / 5.0; self.line(Vec2::new(x - 7.0, at(v)), Vec2::new(x, at(v)), 2.0, DIM); }
+        self.rect([x - 7.0, y, 4.0, at(red) - y], RED);
+        self.line(Vec2::new(x - 7.0, at(red)), Vec2::new(x + w, at(red)), 3.0, RED);
+    }
+    /// The horizon: ground and sky turned by bank and moved by pitch, a
+    /// ladder every ten degrees, inside a circle or box the caller clips to.
+    fn attitude(&mut self, c: Vec2, r: f32, pitch: f32, bank: f32, per_degree: f32, label: f32) {
+        let (s, co) = bank.sin_cos();
+        let (along, down) = (Vec2::new(co, -s), Vec2::new(s, co));
+        let mid = c + down * (pitch.to_degrees() * per_degree);
+        let far = r * 4.0;
+        self.fill(&[mid - along * far, mid + along * far, mid + along * far + down * far, mid - along * far + down * far], EARTH);
+        self.line(mid - along * far, mid + along * far, 3.0, WHITE);
+        for step in 1..=4 {
+            for sign in [-1.0f32, 1.0] {
+                let deg = step as f32 * 10.0 * sign;
+                let m = mid - down * deg * per_degree;
+                if (m - c).length() > r { continue; }
+                let half = if step % 2 == 0 { r * 0.30 } else { r * 0.19 };
+                self.line(m - along * half, m + along * half, 2.0, WHITE);
+                if label > 0.0 && step % 2 == 1 { let p = m + along * (half + label); self.text(format!("{:.0}", deg.abs()), p.to_array(), label, WHITE, TextAlign::Center); }
+            }
+        }
     }
 }
 
+fn degrees(heading: f32) -> i32 { heading.to_degrees().rem_euclid(360.0).round() as i32 % 360 }
+
 /// Draw display `side` of `seat`'s cockpit.
 pub fn draw(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, relief: Option<&Relief>) {
-    let k = list.size[0] as f32 / S;
-    let mut pen = Pen { list, k, clip: [0.0, 0.0, S * k, S * k], id: 0 };
+    let mut pen = Pen::new(list);
     let sys = &world.systems;
     let mfd = world.mfd[seat.index()][side];
     if !sys.mfd_on(seat.index(), side) {
         if sys.ac() && sys.mfd[seat.index()][side] {
-            pen.text("SELF TEST", [256.0, 230.0], 30.0, DIM, TextAlign::Center);
-            let f = (sys.avionics / 3.0).clamp(0.0, 1.0);
-            pen.rect([156.0, 280.0, 200.0 * f, 10.0], DIM);
+            pen.text("SELF TEST", [256.0, 226.0], 40.0, GREEN, TextAlign::Center);
+            pen.frame([136.0, 266.0, 240.0, 22.0], 2.0, DIM);
+            pen.rect([140.0, 270.0, 232.0 * (sys.avionics / 3.0).clamp(0.0, 1.0), 14.0], GREEN);
         }
         return;
     }
-    // Bezel legends beside the keys.
-    let name = match mfd.page { Page::Eng => "ENG", Page::Tsd => "TSD", Page::Flt => "FLT", Page::Chk => "CHK" };
-    pen.text(format!("{name} >"), [8.0, 8.0], 20.0, WHITE, TextAlign::Left);
     match mfd.page {
         Page::Eng => engine_page(&mut pen, world),
         Page::Tsd => map_page(&mut pen, world, mfd.range, relief),
         Page::Flt => flight_page(&mut pen, world),
         Page::Chk => checklist_page(&mut pen, world),
     }
-    // Cautions along the bottom of every page.
-    let mut y = 512.0 - 26.0;
-    for c in sys.cautions.iter().rev().take(4) {
-        pen.text(c.text(), [256.0, y], 18.0, if c.warning() { RED } else { AMBER }, TextAlign::Center);
-        y -= 22.0;
+    pen.all();
+    // The page's name beside its key, cautions along the bottom.
+    let name = match mfd.page { Page::Eng => "ENG", Page::Tsd => "TSD", Page::Flt => "FLT", Page::Chk => "CHK" };
+    pen.boxed(name, [44.0, 30.0], 76.0, 30.0, WHITE);
+    let shown: Vec<_> = sys.cautions.iter().rev().take(2).collect();
+    for (k, c) in shown.iter().enumerate() {
+        let y = 490.0 - k as f32 * 36.0;
+        let colour = if c.warning() { RED } else { AMBER };
+        pen.rect([0.0, y - 18.0, S, 36.0], [0.0, 0.0, 0.0, 0.86]);
+        pen.text(c.text(), [256.0, y], 26.0, colour, TextAlign::Center);
     }
 }
 
 fn engine_page(pen: &mut Pen, world: &World) {
     let sys = &world.systems;
+    let (top, h) = (106.0, 214.0);
+    let nr = sys.nr * 100.0;
+    let nr_colour = if (96.0..=104.0).contains(&nr) { GREEN } else if nr > 0.5 { AMBER } else { DIM };
     for (i, e) in sys.engines.iter().enumerate() {
-        let x = 40.0 + i as f32 * 250.0;
+        let side = i as f32 * 2.0 - 1.0;
+        let x = 256.0 + side * 142.0;
+        let torque = e.torque * 100.0;
+        // Outside torque, inside turbine temperature, either side of the rotor.
+        for (dx, value, max, red, name, reading) in [(side * 62.0, torque, 125.0, 110.0, "TQ", format!("{torque:.0}")), (side * -26.0, e.tgt, 1000.0, 870.0, "TGT", format!("{:.0}", e.tgt))] {
+            pen.tape(x + dx - 13.0, top, h, value, max, red);
+            pen.text(name, [x + dx, top - 20.0], 24.0, DIM, TextAlign::Center);
+            pen.text(reading, [x + dx, top + h + 22.0], 30.0, if value >= red { RED } else { GREEN }, TextAlign::Center);
+        }
         let state = match e.state { EngineState::Off => "OFF", EngineState::Cranking => "START", EngineState::Lighting => "LIGHT", EngineState::Running => "RUN", EngineState::Failed => "FAIL" };
         let lever = match sys.levers[i] { Lever::Off => "OFF", Lever::Idle => "IDLE", Lever::Fly => "FLY" };
-        pen.text(format!("ENG {}  {state}  {lever}", i + 1), [x, 44.0], 20.0, if e.state == EngineState::Failed { RED } else { GREEN }, TextAlign::Left);
-        pen.bar(x + 10.0, 110.0, 200.0, e.ng * 100.0, 110.0, 103.0, "NG", format!("{:.0}", e.ng * 100.0));
-        pen.bar(x + 70.0, 110.0, 200.0, e.tgt, 1000.0, 870.0, "TGT", format!("{:.0}", e.tgt));
-        pen.bar(x + 130.0, 110.0, 200.0, e.torque * 100.0, 125.0, 110.0, "TQ", format!("{:.0}", e.torque * 100.0));
+        let c = match e.state { EngineState::Failed => RED, EngineState::Running => GREEN, EngineState::Off => DIM, _ => AMBER };
+        pen.boxed(format!("NG {:.0}", e.ng * 100.0), [x + side * 18.0, 382.0], 128.0, 32.0, c);
+        pen.text(format!("{} {state} / {lever}", i + 1), [x + side * 18.0, 420.0], 24.0, c, TextAlign::Center);
     }
-    let nr = sys.nr * 100.0;
-    let colour = if (96.0..=104.0).contains(&nr) { GREEN } else if nr > 0.5 { AMBER } else { DIM };
-    pen.text(format!("NR {nr:.0} %"), [256.0, 352.0], 30.0, colour, TextAlign::Center);
-    let apu = if sys.apu_running() { "APU ON".to_string() } else if sys.apu > 0.01 { format!("APU {:.0} %", sys.apu * 100.0) } else { "APU OFF".into() };
-    pen.text(format!("{apu}   BATT {}   AC {}", if sys.battery { "ON" } else { "OFF" }, if sys.ac() { "ON" } else { "OFF" }), [256.0, 392.0], 18.0, DIM, TextAlign::Center);
+    pen.text("NR", [256.0, top - 20.0], 24.0, DIM, TextAlign::Center);
+    pen.tape(243.0, top, h, nr, 125.0, 106.0);
+    pen.text(format!("{nr:.0}"), [256.0, top + h + 22.0], 34.0, nr_colour, TextAlign::Center);
+    let on = |b: bool| if b { GREEN } else { DIM };
+    let apu = if sys.apu > 0.01 && !sys.apu_running() { format!("APU {:.0}", sys.apu * 100.0) } else { "APU".into() };
+    for (k, (s, lit)) in [("BATT".to_string(), sys.battery), (apu, sys.apu_running()), ("AC".into(), sys.ac()), ("SAS".into(), sys.sas)].into_iter().enumerate() {
+        pen.text(s, [150.0 + k as f32 * 92.0, 30.0], 26.0, on(lit), TextAlign::Center);
+    }
 }
 
 fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
@@ -137,30 +201,42 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
     // Heading up, ownship two thirds down the display.
     let centre = Vec2::new(256.0, 330.0);
     let px = 250.0 / range;
+    let (s, c) = heading.sin_cos();
     let to_screen = |p: Vec2| -> Vec2 {
         let d = p - me;
-        let (s, c) = heading.sin_cos();
         // Rotate world (x east, z south) so the heading points up.
-        let right = d.x * c + d.y * s;
-        let ahead = d.x * s - d.y * c;
-        centre + Vec2::new(right, -ahead) * px
+        centre + Vec2::new(d.x * c + d.y * s, -(d.x * s - d.y * c)) * px
     };
     if let Some(r) = relief {
         let corners = [Vec2::new(-r.half, -r.half), Vec2::new(r.half, -r.half), Vec2::new(r.half, r.half), Vec2::new(-r.half, r.half)]
             .map(|c| (to_screen(r.centre + c) * pen.k).to_array());
         pen.list.provide_image(MAP, &r.picture, ImageFilter::Linear);
-        pen.list.image_quad(corners, MAP, [0.0, 0.0, 1.0, 1.0], [0.7, 0.75, 0.7, 1.0], pen.clip);
+        pen.list.image_quad(corners, MAP, [0.0, 0.0, 1.0, 1.0], [0.62, 0.68, 0.62, 1.0], pen.clip);
+    }
+    // Range ring with the compass on it.
+    let r = 220.0;
+    pen.ring(centre, r, 2.0, [0.9, 0.95, 0.9, 0.55]);
+    pen.ring(centre, r * 0.5, 1.5, [0.9, 0.95, 0.9, 0.35]);
+    for k in 0..12 {
+        let a = k as f32 * 30f32.to_radians() - heading;
+        let dir = Vec2::new(a.sin(), -a.cos());
+        pen.line(centre + dir * r, centre + dir * (r - 12.0), 2.5, WHITE);
+        if k % 3 == 0 { pen.text(["N", "E", "S", "W"][k / 3], (centre + dir * (r - 30.0)).to_array(), 28.0, WHITE, TextAlign::Center); }
     }
     // Route.
     let base = to_screen(Vec2::new(world.plan.base.x, world.plan.base.z));
-    pen.ring(base, 9.0, 2.0, CYAN);
+    pen.ring(base, 11.0, 3.0, CYAN);
     let mut last = base;
     for (i, w) in world.plan.waypoints.iter().enumerate() {
         let p = to_screen(Vec2::new(w.pos.x, w.pos.z));
         let active = i == world.progress.waypoint;
-        pen.line(last, p, 2.0, if active { MAGENTA } else { CYAN });
-        pen.ring(p, if i + 1 == world.plan.waypoints.len() { world.plan.objective_radius * px } else { 7.0 }, 2.0, if active { MAGENTA } else { CYAN });
-        pen.text(&w.name, [p.x + 10.0, p.y - 24.0], 16.0, if active { MAGENTA } else { CYAN }, TextAlign::Left);
+        let colour = if active { MAGENTA } else { CYAN };
+        pen.line(last, p, 3.5, colour);
+        if i + 1 == world.plan.waypoints.len() { pen.ring(p, (world.plan.objective_radius * px).max(12.0), 3.0, colour); }
+        else { for k in 0..4 { let q = |k: i32| p + [Vec2::Y, Vec2::X, -Vec2::Y, -Vec2::X][k as usize % 4] * 12.0; pen.line(q(k), q(k + 1), 3.0, colour); } }
+        let short = w.name.split(' ').next().unwrap_or(&w.name);
+        // Not under the block at the top right that names the active one.
+        if p.x < 330.0 || p.y > 110.0 { pen.text(short, [p.x + 18.0, p.y - 14.0], 26.0, colour, TextAlign::Left); }
         last = p;
     }
     // Known targets near the objective, once within 3 km.
@@ -168,60 +244,172 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
     if me.distance(obj) < 3000.0 {
         for t in &world.plan.targets {
             let p = to_screen(Vec2::new(t.pos.x, t.pos.z));
-            pen.rect([p.x - 4.0, p.y - 4.0, 8.0, 8.0], if t.alive() { RED } else { DIM });
+            let d = 7.0;
+            if t.alive() { pen.fill(&[p + Vec2::new(0.0, -d * 1.3), p + Vec2::new(d, d), p + Vec2::new(-d, d)], RED); }
+            else { pen.line(p - Vec2::splat(d), p + Vec2::splat(d), 2.5, WHITE); pen.line(p + Vec2::new(-d, d), p + Vec2::new(d, -d), 2.5, WHITE); }
         }
     }
-    // Ownship.
-    pen.line(centre + Vec2::new(0.0, -14.0), centre + Vec2::new(0.0, 12.0), 3.0, WHITE);
-    pen.line(centre + Vec2::new(-11.0, 0.0), centre + Vec2::new(11.0, 0.0), 3.0, WHITE);
-    pen.line(centre + Vec2::new(-5.0, 10.0), centre + Vec2::new(5.0, 10.0), 3.0, WHITE);
-    // Heading and steering to the active waypoint.
-    let hdg = (heading.to_degrees().rem_euclid(360.0)).round() as i32 % 360;
-    pen.rect([206.0, 6.0, 100.0, 34.0], [0.0, 0.0, 0.0, 0.7]);
-    pen.text(format!("{hdg:03}"), [256.0, 8.0], 26.0, WHITE, TextAlign::Center);
+    // Ownship: a small helicopter.
+    for (a, q, w) in [((0.0, -16.0), (0.0, 20.0), 5.0), ((-16.0, -12.0), (16.0, 8.0), 3.0), ((16.0, -12.0), (-16.0, 8.0), 3.0), ((-7.0, 20.0), (7.0, 20.0), 3.5)] {
+        pen.line(centre + Vec2::new(a.0, a.1), centre + Vec2::new(q.0, q.1), w, WHITE);
+    }
+    pen.boxed(format!("{:03}", degrees(heading)), [256.0, 30.0], 84.0, 36.0, WHITE);
+    pen.boxed(format!("{:.1}", range / 1000.0), [44.0, 256.0], 72.0, 28.0, WHITE);
     if let Some(w) = world.plan.waypoints.get(world.progress.waypoint) {
         let d = Vec2::new(w.pos.x, w.pos.z) - me;
-        let brg = d.x.atan2(-d.y).to_degrees().rem_euclid(360.0);
-        let eta = if b.vel.length() > 5.0 { format!("  {:.0}:{:02.0}", (d.length() / b.vel.length() / 60.0).floor(), (d.length() / b.vel.length()) % 60.0) } else { String::new() };
-        pen.text(format!("{}  {:03.0}  {:.1} KM{eta}", w.name, brg, d.length() / 1000.0), [504.0, 44.0], 18.0, MAGENTA, TextAlign::Right);
+        let brg = degrees(d.x.atan2(-d.y));
+        pen.rect([332.0, 6.0, 176.0, 92.0], [0.0, 0.0, 0.0, 0.8]);
+        pen.text(&w.name, [500.0, 24.0], 26.0, MAGENTA, TextAlign::Right);
+        pen.text(format!("{brg:03}  {:.1} KM", d.length() / 1000.0), [500.0, 53.0], 26.0, MAGENTA, TextAlign::Right);
+        let speed = b.vel.length();
+        let eta = if speed > 5.0 { let t = d.length() / speed; format!("{:.0}:{:02.0}", (t / 60.0).floor(), t % 60.0) } else { "--:--".into() };
+        pen.text(eta, [500.0, 82.0], 26.0, MAGENTA, TextAlign::Right);
     }
-    pen.text(format!("{:.1} KM", range / 1000.0), [504.0, 8.0], 18.0, WHITE, TextAlign::Right);
 }
 
 fn flight_page(pen: &mut Pen, world: &World) {
     let b = &world.body;
-    let c = Vec2::new(256.0, 230.0);
-    let pitch = b.pitch();
-    let bank = b.bank();
-    // Attitude: a horizon line turned by bank, moved by pitch.
-    let (s, co) = bank.sin_cos();
-    let off = pitch.to_degrees() * 4.0;
-    let along = Vec2::new(co, -s);
-    let normal = Vec2::new(s, co);
-    let mid = c + normal * off;
-    pen.line(mid - along * 170.0, mid + along * 170.0, 3.0, WHITE);
-    for deg in [-20.0f32, -10.0, 10.0, 20.0] {
-        let m = c + normal * (off - deg * 4.0);
-        pen.line(m - along * 30.0, m + along * 30.0, 2.0, DIM);
+    let c = Vec2::new(256.0, 250.0);
+    pen.within([96.0, 84.0, 320.0, 332.0]);
+    pen.rect([96.0, 84.0, 320.0, 332.0], SKY);
+    pen.attitude(c, 160.0, b.pitch(), b.bank(), 5.5, 24.0);
+    pen.all();
+    // The aircraft symbol and the bank scale.
+    for s in [-1.0f32, 1.0] {
+        pen.line(c + Vec2::new(s * 30.0, 0.0), c + Vec2::new(s * 84.0, 0.0), 7.0, AMBER);
+        pen.line(c + Vec2::new(s * 30.0, 0.0), c + Vec2::new(s * 30.0, 14.0), 7.0, AMBER);
     }
-    pen.line(c + Vec2::new(-60.0, 0.0), c + Vec2::new(-20.0, 0.0), 4.0, AMBER);
-    pen.line(c + Vec2::new(20.0, 0.0), c + Vec2::new(60.0, 0.0), 4.0, AMBER);
-    pen.circle(c, 4.0, AMBER);
+    pen.rect([252.0, 246.0, 8.0, 8.0], AMBER);
+    for deg in [-45.0f32, -30.0, -20.0, -10.0, 0.0, 10.0, 20.0, 30.0, 45.0] {
+        let (s, co) = deg.to_radians().sin_cos();
+        let dir = Vec2::new(s, -co);
+        pen.line(c + dir * 150.0, c + dir * if deg % 30.0 == 0.0 { 164.0 } else { 158.0 }, 3.0, WHITE);
+    }
+    let (s, co) = (-b.bank()).sin_cos();
+    let (dir, side) = (Vec2::new(s, -co), Vec2::new(co, s));
+    pen.fill(&[c + dir * 149.0, c + dir * 132.0 + side * 9.0, c + dir * 132.0 - side * 9.0], WHITE);
+    // Speed left, height right, heading above.
     let knots = b.vel.length() * 1.944;
-    pen.text(format!("{knots:.0} KT"), [20.0, 210.0], 26.0, GREEN, TextAlign::Left);
-    pen.text(format!("{:.0} FT", b.pos.y * 3.281), [492.0, 210.0], 26.0, GREEN, TextAlign::Right);
-    pen.text(format!("VS {:+.0}", b.vel.y * 196.85), [492.0, 250.0], 18.0, DIM, TextAlign::Right);
-    pen.text(format!("HDG {:03.0}", b.heading().to_degrees().rem_euclid(360.0)), [256.0, 420.0], 22.0, GREEN, TextAlign::Center);
-    pen.text(format!("COLL {:.0} %   NR {:.0} %", world.controls.collective * 100.0, world.systems.nr * 100.0), [256.0, 60.0], 18.0, DIM, TextAlign::Center);
+    let feet = (b.pos.y - world.plan.base.y) * 3.281;
+    pen.boxed(format!("{knots:.0}"), [48.0, 250.0], 88.0, 42.0, GREEN);
+    pen.text("KT", [48.0, 294.0], 24.0, DIM, TextAlign::Center);
+    pen.boxed(format!("{feet:.0}"), [464.0, 250.0], 94.0, 38.0, GREEN);
+    pen.text("FT", [464.0, 294.0], 24.0, DIM, TextAlign::Center);
+    let climb = b.vel.y * 196.85;
+    pen.text(format!("{climb:+.0}"), [464.0, 330.0], 26.0, if climb < -1500.0 { AMBER } else { GREEN }, TextAlign::Center);
+    pen.boxed(format!("{:03}", degrees(b.heading())), [256.0, 40.0], 96.0, 40.0, GREEN);
+    let tq = world.systems.engines.iter().map(|e| e.torque).sum::<f32>() * 50.0;
+    pen.text(format!("NR {:.0}", world.systems.nr * 100.0), [48.0, 380.0], 26.0, GREEN, TextAlign::Center);
+    pen.text(format!("TQ {tq:.0}"), [48.0, 412.0], 26.0, if tq > 110.0 { RED } else { GREEN }, TextAlign::Center);
 }
 
 fn checklist_page(pen: &mut Pen, world: &World) {
-    pen.text(world.plan.name.to_uppercase(), [256.0, 40.0], 22.0, WHITE, TextAlign::Center);
+    pen.text(world.plan.name.to_uppercase(), [290.0, 30.0], 32.0, WHITE, TextAlign::Center);
     let current = world.progress.current_step();
-    let first = current.unwrap_or(world.plan.checklist.len()).saturating_sub(3);
-    for (row, i) in (first..world.plan.checklist.len()).take(12).enumerate() {
+    let first = current.unwrap_or(world.plan.checklist.len()).saturating_sub(2);
+    let mut y = 86.0;
+    for i in (first..world.plan.checklist.len()).take(9) {
         let step = &world.plan.checklist[i];
-        let (colour, mark) = if world.progress.done[i] { (DIM, "x") } else if Some(i) == current { (AMBER, ">") } else { (GREEN, " ") };
-        pen.text(format!("{mark} {}", step.text), [18.0, 80.0 + row as f32 * 30.0], 17.0, colour, TextAlign::Left);
+        let (done, now) = (world.progress.done[i], Some(i) == current);
+        let colour = if done { DIM } else if now { AMBER } else { GREEN };
+        // "SWITCH - ACTION. MORE": the switch left, the action right, more below.
+        let (what, more) = step.text.split_once(". ").unwrap_or((&step.text, ""));
+        let (name, action) = what.split_once(" - ").unwrap_or((what, ""));
+        if now { pen.rect([0.0, y - 20.0, S, if more.is_empty() { 40.0 } else { 74.0 }], [0.16, 0.10, 0.0, 1.0]); }
+        pen.frame([12.0, y - 11.0, 22.0, 22.0], 2.0, colour);
+        if done { pen.line(Vec2::new(15.0, y), Vec2::new(21.0, y + 7.0), 3.5, GREEN); pen.line(Vec2::new(21.0, y + 7.0), Vec2::new(33.0, y - 9.0), 3.5, GREEN); }
+        pen.text(name, [48.0, y], 27.0, colour, TextAlign::Left);
+        pen.text(action, [500.0, y], 27.0, colour, TextAlign::Right);
+        if now && !more.is_empty() { y += 34.0; pen.text(more, [500.0, y], 24.0, colour, TextAlign::Right); }
+        y += 40.0;
+        if y > 440.0 { break; }
     }
+}
+
+/// The up-front display (the layer's top strip) and the standby gauges.
+pub fn aux(list: &mut HudDrawList, world: &World) {
+    let mut pen = Pen::new(list);
+    let sys = &world.systems;
+    if sys.dc() {
+        // Amber text, three columns as on the real one: warnings, cautions, advice.
+        let deep = art::UFD[3] * S;
+        let columns = [("WARN", true), ("CAUTION", false)];
+        for (k, (title, warning)) in columns.into_iter().enumerate() {
+            let x = 10.0 + k as f32 * 178.0;
+            let list: Vec<_> = sys.cautions.iter().filter(|c| c.warning() == warning).collect();
+            pen.text(title, [x, 14.0], 15.0, DIM, TextAlign::Left);
+            for (row, c) in list.iter().rev().take(3).enumerate() {
+                let short = c.text().split([':', '-']).next().unwrap_or("").trim().to_string();
+                pen.text(short, [x, 34.0 + row as f32 * 20.0], 19.0, if warning { RED } else { AMBER }, TextAlign::Left);
+            }
+            pen.line(Vec2::new(x + 168.0, 6.0), Vec2::new(x + 168.0, deep - 6.0), 1.0, DIM);
+        }
+        let radio = [("LINK", if world.flying.is_some() { "ON CTRL" } else { "NO CTRL" }.to_string()), ("ROUNDS", world.rounds_left.to_string()), ("TIME", { let t = world.tick as u32 / 120; format!("{:02}:{:02}", t / 60, t % 60) })];
+        for (row, (name, value)) in radio.into_iter().enumerate() {
+            let y = 18.0 + row as f32 * 26.0;
+            pen.text(name, [366.0, y], 17.0, DIM, TextAlign::Left);
+            pen.text(value, [504.0, y], 21.0, GREEN, TextAlign::Right);
+        }
+    }
+    // Standby attitude: a gyro of its own, so always alive.
+    let b = &world.body;
+    let centre = |r: [f32; 4]| Vec2::new((r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5) * S;
+    let half = 0.25 * S;
+    let c = centre(art::STANDBY);
+    pen.within([art::STANDBY[0] * S, art::STANDBY[1] * S, 0.5 * S, 0.5 * S]);
+    pen.rect([c.x - half, c.y - half, half * 2.0, half * 2.0], SKY);
+    pen.attitude(c, half * 0.9, b.pitch(), b.bank(), 2.6, 0.0);
+    for s in [-1.0f32, 1.0] { pen.line(c + Vec2::X * s * 22.0, c + Vec2::X * s * 66.0, 7.0, AMBER); }
+    pen.ring(c, 5.0, 5.0, AMBER);
+    // Airspeed: a dial with a needle.
+    let c = centre(art::SPEEDO);
+    pen.all();
+    pen.ring(c, half - 6.0, 2.0, WHITE);
+    let knots = b.vel.length() * 1.944;
+    let angle = |kt: f32| (kt / 200.0 * 300.0 - 90.0 + 30.0).to_radians();
+    for k in 0..=20 {
+        let kt = k as f32 * 10.0;
+        let (s, co) = angle(kt).sin_cos();
+        let dir = Vec2::new(co, s);
+        let long = k % 4 == 0;
+        pen.line(c + dir * (half - 8.0), c + dir * (half - if long { 26.0 } else { 17.0 }), if long { 4.0 } else { 2.0 }, WHITE);
+        if long { pen.text(format!("{kt:.0}"), (c + dir * (half - 45.0)).to_array(), 25.0, WHITE, TextAlign::Center); }
+    }
+    pen.arc(c, half - 12.0, angle(150.0), angle(197.0), 7.0, AMBER);
+    pen.text("KNOTS", [c.x, c.y + 34.0], 20.0, WHITE, TextAlign::Center);
+    let (s, co) = angle(knots.min(200.0)).sin_cos();
+    let (dir, side) = (Vec2::new(co, s), Vec2::new(-s, co));
+    pen.fill(&[c - dir * 16.0 + side * 5.0, c + dir * (half - 22.0), c - dir * 16.0 - side * 5.0], WHITE);
+    pen.ring(c, 9.0, 9.0, DIM);
+}
+
+/// The gunner's sight page: where the sight looks, what it is set to and
+/// the gun, shown while no live picture is rendered for the display.
+pub fn tedac(list: &mut HudDrawList, world: &World) {
+    let mut pen = Pen::new(list);
+    let sys = &world.systems;
+    if !sys.ac() { return; }
+    let (w, h) = (S, S * art::TEDAC_UV[3]);
+    let c = Vec2::new(w * 0.5, h * 0.46);
+    // The field of regard with the sight's footprint and the gun's cross.
+    let (rx, ry) = (190.0, 104.0);
+    pen.frame([c.x - rx, c.y - ry, rx * 2.0, ry * 2.0], 2.0, DIM);
+    let (lo, hi) = rotorwash::ELEVATION_LIMITS;
+    let place = |a: Vec2| c + Vec2::new(a.x / rotorwash::AZIMUTH_LIMIT * rx, (0.5 - (a.y - lo) / (hi - lo)) * 2.0 * ry);
+    let zero = place(Vec2::ZERO);
+    pen.line(Vec2::new(c.x - rx, zero.y), Vec2::new(c.x + rx, zero.y), 1.5, FAINT);
+    pen.line(Vec2::new(c.x, c.y - ry), Vec2::new(c.x, c.y + ry), 1.5, FAINT);
+    let eye = place(world.tads);
+    let half = (rotorwash::TADS_FOV[world.tads_fov] / rotorwash::AZIMUTH_LIMIT * rx * 0.5).max(7.0);
+    pen.frame([eye.x - half * 1.33, eye.y - half, half * 2.66, half * 2.0], 3.0, GREEN);
+    let g = place(world.turret);
+    let armed = sys.master_arm && sys.gun;
+    let gun = if armed { AMBER } else { DIM };
+    pen.line(g - Vec2::X * 14.0, g + Vec2::X * 14.0, 3.0, gun);
+    pen.line(g - Vec2::Y * 14.0, g + Vec2::Y * 14.0, 3.0, gun);
+    let head = world.sight == rotorwash::Sight::Head;
+    pen.text(if head { "SIGHT HEAD" } else { "SIGHT TADS" }, [14.0, 26.0], 32.0, GREEN, TextAlign::Left);
+    pen.text(world.vision[Seat::Gunner.index()].label(), [498.0, 26.0], 32.0, GREEN, TextAlign::Right);
+    pen.text(["WIDE", "MEDIUM", "NARROW", "ZOOM"][world.tads_fov], [14.0, h - 24.0], 32.0, GREEN, TextAlign::Left);
+    pen.text(if armed { format!("GUN {}", world.rounds_left) } else { "SAFE".into() }, [498.0, h - 24.0], 32.0, gun, TextAlign::Right);
 }

@@ -17,5 +17,6 @@ glam = "0.31"
 serde_json.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 web-time = "1.1"
+ab_glyph = "0.2"
 warp-xr = { path = "../../../engine/crates/xr", features = ["desktop"] }
 wgpu = "30"

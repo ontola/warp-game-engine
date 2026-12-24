@@ -140,7 +140,7 @@ impl Cache {
         let deps=sets.iter().map(|s|s.iter().filter_map(|c|owners.get(c).copied()).collect::<BTreeSet<_>>().into_iter().collect()).collect();
         let totals=pages.iter().fold([0u64;3],|mut a,p|{for(i,c)in p.cost().iter().enumerate(){a[i]+=c;}a});
         let limits=[budget.vertices as u64,budget.cluster_vertices as u64,budget.triangles as u64];let capacities=std::array::from_fn(|i|totals[i].min(limits[i]));
-        if (0..3).any(|i|pages[0].cost()[i]>capacities[i]){return Err("pinned source geometry exceeds cache budget".into());}
+        if (0..3).any(|i|pages[0].cost()[i]>capacities[i]){return Err(format!("pinned source geometry exceeds cache budget: {:?} vertices, cluster vertices and triangles of {capacities:?}",pages[0].cost()));}
         let sizes=[capacities[0]*32,capacities[1]*4,capacities[2]*4,scene.clusters.len()as u64*80];
         if sizes.iter().any(|&s|s>gpu.device.limits().max_storage_buffer_binding_size as u64){return Err("source cache exceeds device binding limit".into());}
         let topology=crate::topology::Topology::new(gpu,"bounded forest source topology",[sizes[0],sizes[1],sizes[2]],wgpu::BufferUsages::COPY_SRC);

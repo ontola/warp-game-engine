@@ -54,6 +54,9 @@ pub enum Sight { #[default] Head, Tads }
 pub enum Vision { #[default] Day, Nvg, Flir }
 impl Vision {
     pub fn next(self) -> Self { match self { Vision::Day => Vision::Nvg, Vision::Nvg => Vision::Flir, Vision::Flir => Vision::Day } }
+    /// What the eyes see of it: goggles are worn, the thermal picture is only
+    /// on the sight.
+    pub fn worn(self) -> Self { if self == Vision::Nvg { self } else { Vision::Day } }
     pub fn label(self) -> &'static str { match self { Vision::Day => "DAY", Vision::Nvg => "NVG", Vision::Flir => "FLIR" } }
 }
 
@@ -185,7 +188,9 @@ impl World {
         let targets = plan.targets.len();
         Self { frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
             flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, gun_cooldown: 0.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_fov: 0, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0,
-            crashed: false, on_ground: true, rotor_azimuth: 0.0, tail_azimuth: 0.0, prev_rotor: [0.0; 2], tick: 0, events: Vec::new(),
+            crashed: false, on_ground: true,
+            // Parked with the blades on the diagonals, clear of the windscreen.
+            rotor_azimuth: std::f32::consts::FRAC_PI_4, tail_azimuth: 0.0, prev_rotor: [std::f32::consts::FRAC_PI_4, 0.0], tick: 0, events: Vec::new(),
             enemy_cooldown: vec![3.0; targets], rng: 0x9e37_79b9_7f4a_7c15 }
     }
 
@@ -297,7 +302,11 @@ impl World {
                 if tads && self.sight == Sight::Head { self.tads = self.turret; self.prev_tads = self.tads; }
                 self.sight = if tads { Sight::Tads } else { Sight::Head };
             }
-            "vision" if self.systems.ac() => { self.vision[si] = if forward { self.vision[si].next() } else { Vision::Day }; }
+            "vision" if self.systems.ac() => {
+                // The pilot has goggles only: the thermal camera is the gunner's.
+                let next = self.vision[si].next();
+                self.vision[si] = match seat { _ if !forward => Vision::Day, Seat::Pilot => next.worn(), Seat::Gunner => next };
+            }
             "tads_zoom" if self.systems.ac() => {
                 self.tads_fov = if forward { (self.tads_fov + 1) % TADS_FOV.len() } else { self.tads_fov.saturating_sub(1) };
             }
@@ -321,6 +330,41 @@ impl World {
 
     fn take_controls(&mut self, seat: Seat) {
         self.flying = if self.flying == Some(seat) { None } else { Some(seat) };
+    }
+
+    /// The switch the current checklist step asks for next, and whose it is;
+    /// none while the step waits for the machine (an engine spooling up).
+    pub fn next_switch(&self) -> Option<(Seat, &'static str)> {
+        let s = &self.systems;
+        let step = &self.plan.checklist[self.progress.current_step()?];
+        let pilot = |wanted: bool, id: &'static str| wanted.then_some((Seat::Pilot, id));
+        match step.check.as_str() {
+            "battery" => pilot(!s.battery, "battery"),
+            "anti_collision" => pilot(!s.anti_collision, "anti_collision"),
+            "boost_pump" => pilot(!s.boost_pump, "boost_pump"),
+            "apu_running" => pilot(!s.apu_switch, "apu"),
+            "mfds" if s.avionics_up() => [Seat::Pilot, Seat::Gunner].into_iter()
+                .find_map(|seat| s.mfd[seat.index()].iter().position(|on| !on).map(|side| (seat, ["mfd_l", "mfd_r"][side]))),
+            "rotor_brake_off" => pilot(s.rotor_brake, "rotor_brake"),
+            "eng1_idle" | "eng2_idle" => {
+                let e = usize::from(step.check == "eng2_idle");
+                let engine = &s.engines[e];
+                if s.levers[e] != Lever::Off { return None; }
+                // Fuel in once the starter has the engine turning well.
+                match engine.state {
+                    EngineState::Off => Some((Seat::Pilot, ["eng1_start", "eng2_start"][e])),
+                    EngineState::Cranking => pilot(engine.ng > 0.2, ["lever1", "lever2"][e]),
+                    _ => None,
+                }
+            }
+            "gens" => s.gens.iter().position(|on| !on).map(|k| (Seat::Pilot, ["gen1", "gen2"][k])),
+            "apu_off" => pilot(s.apu_switch, "apu"),
+            "levers_fly" => s.levers.iter().position(|l| *l != Lever::Fly).map(|k| (Seat::Pilot, ["lever1", "lever2"][k])),
+            "sas" => pilot(!s.sas, "sas"),
+            "park_brake_off" => pilot(s.park_brake, "park_brake"),
+            "controls" => pilot(self.flying.is_none(), "cyclic"),
+            _ => None,
+        }
     }
 
     fn check(&self, name: &str) -> bool {
@@ -407,7 +451,10 @@ impl World {
         if !self.systems.ac() { self.sight = Sight::Head; for v in &mut self.vision { *v = Vision::Day; } }
         if self.sight == Sight::Tads && !self.crashed {
             let rate = TADS_FOV[self.tads_fov] * 0.9;
-            self.tads = clamp_sight(self.tads + input[1].slew.clamp(Vec2::splat(-6.0), Vec2::splat(6.0)) * rate * dt);
+            // Gyro steadied: the sight keeps its bearing while the aircraft
+            // turns and pitches under it.
+            let steady = angles(self.body.rot.inverse() * self.prev.rot * turret_direction(self.tads));
+            self.tads = clamp_sight(steady + input[1].slew.clamp(Vec2::splat(-6.0), Vec2::splat(6.0)) * rate * dt);
         }
         self.gun(input[1], ground, dt);
         self.enemies(ground, dt);
@@ -570,6 +617,21 @@ mod tests {
         w.tick(input, g);
     }
     fn wait(w: &mut World, seconds: f32, input: [SeatInput; 2], g: &dyn Ground) { for _ in 0..(seconds * TICK_HZ) as usize { w.tick(input, g); } }
+
+    /// The pilot switches between eyes and goggles; the thermal camera is the
+    /// gunner's and never colours what the eyes see.
+    #[test]
+    fn thermal_belongs_to_the_gunners_sight() {
+        let g = Flat(100.0);
+        let mut w = World::on_flat(100.0);
+        for id in ["battery", "boost_pump", "apu", "apu"] { press(&mut w, Seat::Pilot, id, &g); }
+        wait(&mut w, 12.0, [SeatInput::default(); 2], &g);
+        assert!(w.systems.ac());
+        let seen = |w: &mut World, seat: Seat| [0; 3].map(|_| { press(w, seat, "vision", &g); w.vision[seat.index()] });
+        assert_eq!(seen(&mut w, Seat::Pilot), [Vision::Nvg, Vision::Day, Vision::Nvg]);
+        assert_eq!(seen(&mut w, Seat::Gunner), [Vision::Nvg, Vision::Flir, Vision::Day]);
+        assert_eq!(Vision::Flir.worn(), Vision::Day);
+    }
 
     /// The checklist from mission.luau, switch by switch, ends in a hover.
     #[test]

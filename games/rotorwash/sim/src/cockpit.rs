@@ -53,7 +53,10 @@ pub struct Panel {
     /// Tilt about x in degrees (positive leans the top away from the crew).
     #[serde(default)]
     pub tilt: f32,
-    /// What the renderer shapes it as: panel, shield, console or ort.
+    /// Printed at the head of a plate.
+    #[serde(default)]
+    pub title: String,
+    /// What the renderer shapes it as: panel, plate, shield, console or tedac.
     #[serde(default = "panel_style")]
     pub style: String,
 }

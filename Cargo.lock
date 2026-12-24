@@ -5180,6 +5180,7 @@ dependencies = [
 name = "rotorwash-app"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "app",
  "assets",
  "glam 0.31.1",

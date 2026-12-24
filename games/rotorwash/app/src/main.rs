@@ -6,6 +6,7 @@
 //!   cargo run --release -p rotorwash-app -- --hot         # rotor already turning
 //!   cargo run --release -p rotorwash-app -- --at-objective --players 2   # in the air at the targets
 //!   cargo run --release -p rotorwash-app -- --vr          # in the PC's headset (OpenXR: Virtual Desktop, Link)
+//!   cargo run --release -p rotorwash-app -- --studio "pilot 0 -25 a.png; hot; gunner 0 -30 b.png"   # cockpit pictures without the terrain
 //!   cargo run --release -p rotorwash-app -- --shot out.png [--frames N] [--script steps.json]
 //!
 //! The world, its streaming forest and the sky are terrain_fly's
@@ -15,9 +16,13 @@
 #[allow(dead_code, unused_imports, unused_variables, private_interfaces, clippy::all)]
 mod fly;
 mod art;
+mod bake;
 mod displays;
 mod game;
+mod kit;
+mod models;
 mod rig;
+mod studio;
 
 use std::path::PathBuf;
 
@@ -39,6 +44,8 @@ fn main() -> Result<(), String> {
         data: root.join("data"),
         assets: root.join("assets"),
     };
+    // The aircraft alone under a plain sky: seconds instead of a minute.
+    if let Some(shots) = arg("--studio") { return studio::run(&opts, &shots, arg("--size").as_deref()); }
     let mut game = game::Rotorwash::new(opts)?;
     // A headset on this PC (Virtual Desktop, Quest Link, SteamVR).
     if has("--vr") { return game::xr::run(game); }

@@ -198,7 +198,9 @@ Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/a
   - MFD pages drawn into screen textures (moving map with shaded relief) `app/src/displays.rs` [reusable].
   - Embeds `terrain_fly` as a module (pads, scene_extra hook) `app/src/game.rs`.
   - AI crew for an empty seat: checklist-driven start-up, route autopilot with hover hold, target picking with ballistic lead `sim/src/crew.rs` [reusable for vehicle bots].
-  - Cockpit art from primitives: bevelled boxes, consoles, bucket seats, MFD bezels with keys `app/src/art.rs` [reusable].
+  - Hard-surface modelling kit: rounded boxes, lathes, tubes, lofts, rivets, UVs in metres `app/src/kit.rs` [reusable].
+  - Surfaces baked on the CPU with normal and roughness maps: worn paint, webbing, tread plate, and printed panels (labels, fasteners, hazard stripes) packed into sheets `app/src/bake.rs` [reusable].
+  - Two attack helicopter cockpits `app/src/art.rs`; seated crew, pointing glove, army lorry, twin AA gun (also as thermal picture) `app/src/models.rs` [reusable].
   - PC VR with the full renderer (OpenXR via `warp_xr::run_desktop`), sensor picture laid into both eyes as a window at infinity `app/src/xr.rs` [reusable pattern].
 
 ### Hollowhearth (`games/hollowhearth`): paper-diorama co-op survival sandbox

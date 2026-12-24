@@ -12,11 +12,14 @@ VR is how it is meant to be played: `--vr` runs it in the PC's headset
 flies or shoots from the seat you are not in (`--ai off` leaves it empty), and
 Tab (in the headset: left stick press) swaps seats.
 
-The cockpit follows the AH-64's layout, simplified to what you can use: the
-pilot behind with two MFDs, the gunner in front behind the ORT (the sight's
-console with its two handgrips) with two MFDs below it. The gunner aims with
-the head (helmet sight) or through the TADS, the nose sight: a zoomable
-camera picture (four fields of view) in day colour, night vision or thermal.
+The cockpit is modelled after photographs of the AH-64's, simplified to what
+you can use: the pilot behind two big displays with an up-front caution display
+and standby gauges, the gunner in front behind the sight display between its
+two handgrips. Every switch has its printed label, and a ring pulses round the
+one the checklist wants next. The gunner aims with the head (helmet sight) or
+through the TADS, the nose sight: a gyro-steadied camera with four fields of
+view in day colour, night vision or thermal. In the headset the sight display
+always shows its live picture.
 
 ![Cold start, MFDs on, lift-off and transit](docs/images/first-sortie.jpg)
 
@@ -82,9 +85,9 @@ destroys four trucks and two AA guns. The AA guns shoot back.
 | Path | What |
 | --- | --- |
 | `sim/` (package `rotorwash`) | everything that decides: flight model (`flight.rs`), aircraft systems and the start-up (`systems.rs`), cockpit switches and picking (`cockpit.rs`), mission (`mission.rs`), the world tick (`lib.rs`). No renderer; `cargo test -p rotorwash`. |
-| `data/cockpit.luau` | where every panel, switch and display sits, per seat. Read at each new sortie (Enter). |
+| `data/cockpit.luau` | where every panel, switch plate, switch and display sits, per seat, and what is printed there. Switches are read at each new sortie (Enter); the modelled parts at the next start. |
 | `data/mission.luau` | checklist, route and targets. Read at each new sortie. |
-| `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), the aircraft and cockpit meshes (`rig.rs`, cockpit tub, seats, consoles and bezels in `art.rs`), MFD pages drawn to screen textures (`displays.rs`), the headset (`xr.rs`). |
+| `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the headset (`xr.rs`), quick pictures (`studio.rs`). |
 | `sim/src/crew.rs` | the computer crew: an AI pilot that works the checklist, lifts off and flies the route to a hold short of the objective; an AI gunner that finds and shoots targets. | |
 | `assets/apache/` | the airframe, copied from Donut Patrol (CC BY 4.0, see its CREDITS.md). |
 
@@ -94,6 +97,11 @@ the scene on the build thread) and `Fly::views` (cameras for the terrain
 update), and turns `World::buildings` off.
 
 ## Headless checks
+
+`--studio "SHOTS"` draws the aircraft without the terrain in under a minute, for
+work on the cockpit: `pilot YAW PITCH PATH [FOV]`, `gunner ...`, `outside YAW
+PATH`, `target K PATH [hot]`, and `hot`, `cold`, `press SEAT SWITCH` in between,
+separated by `;`.
 
 `--do "STEPS"` runs without a window and prints state JSON. Steps: `wait S`,
 `frames N`, `shot PATH`, `state`, and the game commands `press SEAT SWITCH`,
@@ -116,10 +124,10 @@ window ahead in the headset; AI crew for the empty seat; TADS with day, night
 vision and thermal.
 
 Open:
-- VR: not yet tried on a headset (built and checked headless only); no hands on
-  the cyclic and collective yet (sticks fly), no Quest standalone build (the
+- VR: not yet tried on a headset (built and checked headless only); a glove points at
+  switches but cannot grip the cyclic and collective yet (sticks fly), no Quest standalone build (the
   Quest's minimum renderer cannot draw the procedural terrain).
 - Online co-op (each seat on its own machine); now one machine only.
 - Sound (rotor, turbines, gun), rocket pods, damage model beyond a health bar,
-  more cockpit detail (the side consoles are plain).
+  glass in the canopy.
 - Measure frame time on Mancave, Quest 2 and the phone. Only lavapipe so far.

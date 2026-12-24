@@ -9,6 +9,13 @@ pub struct Step { pub text: String, pub check: String, #[serde(default)] pub sea
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Place { pub name: String, pub bearing: f32, pub distance: f32, #[serde(default)] pub radius: f32 }
+impl Place {
+    /// Move it to `x` east and `z` south of the base ([`Definition::offset`]'s inverse).
+    pub fn at(&mut self, x: f32, z: f32) {
+        self.bearing = x.atan2(-z).to_degrees();
+        self.distance = x.hypot(z);
+    }
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -111,4 +118,19 @@ impl Progress {
     }
     /// The first step not yet done.
     pub fn current_step(&self) -> Option<usize> { self.done.iter().position(|d| !d) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_moves_to_where_it_is_put() {
+        let mut p = Place { name: "X".into(), bearing: 0.0, distance: 1.0, radius: 0.0 };
+        for (x, z) in [(300.0, -400.0), (-120.0, 50.0), (0.0, 900.0)] {
+            p.at(x, z);
+            let (a, b) = Definition::offset(p.bearing, p.distance);
+            assert!((a - x).abs() < 0.1 && (b - z).abs() < 0.1, "{a} {b}");
+        }
+    }
 }

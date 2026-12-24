@@ -81,15 +81,15 @@ pub struct Rotorwash {
     error: Option<String>,
 }
 
-/// A flat, dry spot for the pad near `from`: low slope over 40 m, no water.
-fn pad_site(fly: &Fly, from: Vec2) -> Vec2 {
+/// A flat, dry spot near `from`: low slope over `span` metres each way, no water.
+fn flat_site(fly: &Fly, from: Vec2, span: f32) -> Vec2 {
     let (seed, style) = (fly.seed, fly.style());
     let flatness = |p: Vec2| {
         let s = render::terrain_field::eval(p.x, p.y, 0.0, seed, &style);
         if s.water > 0.0 || s.wet > 0.5 || s.snow > 0.2 { return f32::INFINITY; }
         let h = |d: Vec2| render::terrain_field::height(p.x + d.x, p.y + d.y, seed, &style);
         let c = h(Vec2::ZERO);
-        [Vec2::new(20.0, 0.0), Vec2::new(-20.0, 0.0), Vec2::new(0.0, 20.0), Vec2::new(0.0, -20.0)].iter().map(|d| (h(*d) - c).abs()).sum::<f32>()
+        [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y].map(|d| d * span).iter().map(|d| (h(*d) - c).abs()).sum::<f32>()
     };
     let mut best = (f32::INFINITY, from);
     for k in 0..400 {
@@ -107,12 +107,21 @@ impl Rotorwash {
     pub fn new(opts: Options) -> Result<Self, String> {
         let read = |name: &str| std::fs::read_to_string(opts.data.join(name)).map_err(|e| format!("{}: {e}", opts.data.join(name).display()));
         let cockpit = Cockpit::read(&read("cockpit.luau")?)?;
-        let def = Definition::read(&read("mission.luau")?)?;
+        let mut def = Definition::read(&read("mission.luau")?)?;
         let world = fly::World { trees: true, buildings: false, ..fly::World::default() };
         let mut fly = Fly::unbuilt(opts.seed, fly::DEFAULT_STYLE, world);
-        let site = pad_site(&fly, Vec2::ZERO);
+        let site = flat_site(&fly, Vec2::ZERO, 20.0);
         let to_wp1 = def.route.first().map_or(0.0, |w| w.bearing).to_radians();
         fly.pads.push(render::world_constraints::Footprint::rect(site, Vec2::new(70.0, 70.0), -to_wp1, 30.0, None).bare(1.0));
+        // The objective is a camp on a levelled gravel yard, so its vehicles
+        // stand in the open: the flattest spot near where the mission puts it.
+        let (x, z) = Definition::offset(def.objective.bearing, def.objective.distance);
+        let camp = flat_site(&fly, site + Vec2::new(x, z), 60.0);
+        let (mut lo, mut hi) = (Vec2::ZERO, Vec2::ZERO);
+        for t in &def.targets { let q = Vec2::new(t.east, -t.north); lo = lo.min(q); hi = hi.max(q); }
+        fly.pads.push(render::world_constraints::Footprint::rect(camp + (lo + hi) * 0.5, hi - lo + Vec2::splat(36.0), 0.0, 40.0, None).bare(1.0));
+        let camp = camp - site;
+        def.objective.at(camp.x, camp.y);
         fly.bake_track();
         let frame = rotorwash::flight::Airframe::default();
         let base = Vec3::new(site.x, fly.ground(site.x, site.y) - frame.wheels[0].y + 0.02, site.y);
@@ -124,7 +133,14 @@ impl Rotorwash {
         let cockpit = Arc::new(game.cockpit.clone());
         let snapshot = Arc::new(game.world.clone());
         let assets = game.opts.assets.clone();
-        game.fly.scene_extra = Some(Arc::new(move |scene: &mut Scene| -> fly::Extra { Box::new(rig::build(scene, &cockpit, &snapshot, &assets)) }));
+        game.fly.scene_extra = Some(Arc::new(move |scene: &mut Scene| -> fly::Extra {
+            let before = scene.vertices.len();
+            let rig = rig::build(scene, &cockpit, &snapshot, &assets);
+            // The forest's geometry cache holds the whole scene's vertices:
+            // make room for the aircraft beside the terrain and the trees.
+            if let Some(forest) = &mut scene.gpu_forest { forest.source_budget.vertices += (scene.vertices.len() - before) as u32; }
+            Box::new(rig)
+        }));
         game.fly.pos = game.world.body.pos + Vec3::Y * 2.0;
         game.fly.prev = game.fly.pos;
         game.fly.rebuild()?;
@@ -148,7 +164,12 @@ impl Rotorwash {
         // Edited data applies here (live reload at the sortie boundary).
         let read = |name: &str| std::fs::read_to_string(self.opts.data.join(name)).ok();
         if let Some(c) = read("cockpit.luau").and_then(|s| Cockpit::read(&s).map_err(|e| self.error = Some(e)).ok()) { self.cockpit = c; }
-        if let Some(d) = read("mission.luau").and_then(|s| Definition::read(&s).map_err(|e| self.error = Some(e)).ok()) { self.def = d; }
+        if let Some(d) = read("mission.luau").and_then(|s| Definition::read(&s).map_err(|e| self.error = Some(e)).ok()) {
+            // The camp's ground was levelled when the world was made: it stays there.
+            let (x, z) = Definition::offset(self.def.objective.bearing, self.def.objective.distance);
+            self.def = d;
+            self.def.objective.at(x, z);
+        }
         let plan = Plan::place(&self.def, self.world.plan.base, self.world.plan.base_heading, |x, z| self.fly.ground(x, z));
         let mut world = World::new(self.cockpit.clone(), plan);
         if self.opts.hot || self.opts.at_objective { world = world.hot(); world.systems.park_brake = false; world.flying = Some(Seat::Pilot); }
@@ -253,7 +274,18 @@ impl Rotorwash {
         let c = [x0 + w * 0.5, y0 + h * 0.5];
         // Crosshair with a gap.
         for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
-            list.line([c[0] + dx * 12.0 * k, c[1] + dy * 12.0 * k], [c[0] + dx * 60.0 * k, c[1] + dy * 60.0 * k], 2.0 * k, white, clip);
+            for (from, to, wide, colour) in [(14.0, 96.0, 4.0, [0.0, 0.0, 0.0, 0.55]), (15.0, 95.0, 2.0, white)] {
+                list.line([c[0] + dx * from * k, c[1] + dy * from * k], [c[0] + dx * to * k, c[1] + dy * to * k], wide * k, colour, clip);
+            }
+        }
+        // Corner brackets: what the next field of view in will show.
+        if let Some(next) = TADS_FOV.get(world.tads_fov + 1) {
+            let r = (next * 0.5).tan() / (TADS_FOV[world.tads_fov] * 0.5).tan() * h * 0.5;
+            for sx in [-1.0f32, 1.0] { for sy in [-1.0f32, 1.0] {
+                let p = [c[0] + sx * r * 4.0 / 3.0, c[1] + sy * r];
+                list.line(p, [p[0] - sx * r * 0.3, p[1]], 2.0 * k, white, clip);
+                list.line(p, [p[0], p[1] - sy * r * 0.3], 2.0 * k, white, clip);
+            } }
         }
         // Where the sight looks against the turret's limits.
         let (bx, by, bw) = (c[0] - 120.0 * k, y0 + h - 60.0 * k, 240.0 * k);
@@ -271,16 +303,16 @@ impl Rotorwash {
         let range = (1..400).map(|i| i as f32 * 20.0).find(|d| { let p = from + dir * *d; p.y <= self.fly.ground(p.x, p.z) });
         let fov = ["WFOV", "MFOV", "NFOV", "ZOOM"][world.tads_fov];
         let labels = [
-            (format!("TADS  {fov}  {}", world.vision[1].label()), [x0 + 20.0 * k, y0 + 60.0 * k], TextAlign::Left),
+            (format!("TADS  {fov}  {}", world.vision[1].label()), [x0 + 20.0 * k, y0 + 62.0 * k], TextAlign::Left),
             (range.map_or("RNG ----".into(), |r| format!("RNG {r:.0}")), [x0 + 20.0 * k, y0 + h - 90.0 * k], TextAlign::Left),
             (if world.systems.master_arm && world.systems.gun { format!("GUN  {}", world.rounds_left) } else { "SAFE".into() }, [x0 + w - 20.0 * k, y0 + h - 90.0 * k], TextAlign::Right),
-            ("T  HEAD SIGHT   N  VISION   G  ZOOM".into(), [c[0], y0 + h - 30.0 * k], TextAlign::Center),
+            (if self.vr { "X  HEAD SIGHT   L GRIP  VISION   R GRIP  ZOOM" } else { "T  HEAD SIGHT   N  VISION   G  ZOOM" }.into(), [c[0], y0 + h - 34.0 * k], TextAlign::Center),
         ];
         for (i, (t, at, align)) in labels.into_iter().enumerate() {
             let id = (rect.0 as u64) << 32 | 0xffff_0000 | i as u64;
             let wide = 700.0 * k;
             let x = match align { TextAlign::Left => at[0], TextAlign::Center => at[0] - wide * 0.5, TextAlign::Right => at[0] - wide };
-            list.text.push(TextRun { id, text: t, position: [x, at[1]], bounds: clip, font_size: 18.0 * k, color: [235, 240, 235, 240], font: FontFace::Body, align, width: wide });
+            list.text.push(TextRun { id, text: t, position: [x, at[1]], bounds: clip, font_size: 22.0 * k, color: [235, 240, 235, 240], font: FontFace::Body, align, width: wide });
             list.outline(id, 2.0 * k, [0, 0, 0, 200]);
         }
         // Boxes round the objective's vehicles in the picture, and the gun's line.
@@ -299,7 +331,10 @@ impl Rotorwash {
         }
     }
 
-    fn vision_of(&self, v: &View) -> Vision { if v.outside { Vision::Day } else { self.world.vision[v.seat.index()] } }
+    fn vision_of(&self, v: &View) -> Vision {
+        let vision = self.world.vision[v.seat.index()];
+        if v.outside { Vision::Day } else if v.seat == Seat::Gunner && self.world.sight == Sight::Tads { vision } else { vision.worn() }
+    }
 
     /// Views that see the thermal picture (bit i: view i).
     fn flir_mask(&self) -> u8 {
@@ -311,8 +346,30 @@ impl Rotorwash {
         self.views.iter().enumerate().filter(|(_, v)| v.seat == Seat::Gunner && self.world.sight == Sight::Tads && !v.outside).fold(0, |m, (i, _)| m | 1 << i)
     }
 
-    fn crew_mask(&self) -> u8 {
-        self.views.iter().enumerate().filter(|(_, v)| !v.outside).fold(0, |m, (i, _)| m | 1 << i)
+    /// What the split-screen views are, for posing the aircraft.
+    fn watch(&self) -> rig::Watch {
+        let mut w = rig::Watch { flir: self.flir_mask(), sight: self.sight_mask(), ..Default::default() };
+        for (i, v) in self.views.iter().enumerate() {
+            if !v.outside { w.seats[v.seat.index()] |= 1 << i; }
+            w.hover[i.min(1)] = v.hover;
+        }
+        w
+    }
+
+    /// The switch the current checklist step asks for, if a player sits there.
+    fn next_switch(&self) -> Option<usize> {
+        if !self.help { return None; }
+        let (seat, id) = self.world.next_switch()?;
+        self.views.iter().any(|v| v.seat == seat && !v.outside).then(|| self.world.cockpit.find(seat, id)).flatten()
+    }
+
+    /// The nose sight's camera.
+    fn tads_camera(&self, alpha: f32) -> (Camera, Vec3) {
+        let h = rig::aircraft(&self.world, alpha);
+        let tads = self.world.prev_tads.lerp(self.world.tads, alpha);
+        let pos: Vec3 = h.transform_point3(TADS);
+        let dir = h.transform_vector3(rotorwash::turret_direction(tads));
+        (Camera { pos, target: pos + dir * 1.0e4, fov_y: TADS_FOV[self.world.tads_fov], near: 0.5 }, h.transform_vector3(Vec3::Y))
     }
 
     fn camera(&self, v: &View, alpha: f32) -> (Camera, Vec3) {
@@ -325,11 +382,7 @@ impl Rotorwash {
             return (Camera { pos: centre + back, target: centre, fov_y: 55f32.to_radians(), near: 0.1 }, Vec3::Y);
         }
         if v.seat == Seat::Gunner && self.world.sight == Sight::Tads {
-            // The nose sight's picture, steadied on the aircraft's roll.
-            let tads = self.world.prev_tads.lerp(self.world.tads, alpha);
-            let pos: Vec3 = h.transform_point3(TADS);
-            let dir = rot * rotorwash::turret_direction(tads);
-            return (Camera { pos, target: pos + dir * 1.0e4, fov_y: TADS_FOV[self.world.tads_fov], near: 0.5 }, rot * Vec3::Y);
+            return self.tads_camera(alpha);
         }
         let yaw = v.prev.0 + (v.yaw - v.prev.0) * alpha;
         let pitch = v.prev.1 + (v.pitch - v.prev.1) * alpha;
@@ -361,8 +414,8 @@ impl Rotorwash {
     fn say(&mut self, s: &str) { self.message = Some((s.into(), 5.0)); }
 
     /// terrain_fly's scene seen by `views`, the aircraft posed and one
-    /// cockpit display redrawn. `crew_views`/`flir_views`: bit i for view i.
-    fn draw_scene(&mut self, frame: &mut Frame, views: &[(Camera, Vec3)], crew_views: u8, flir_views: u8, sight_views: u8) -> Result<Draw, String> {
+    /// cockpit display redrawn. `watch` says what each view is.
+    fn draw_scene(&mut self, frame: &mut Frame, views: &[(Camera, Vec3)], mut watch: rig::Watch) -> Result<Draw, String> {
         let alpha = frame.alpha;
         self.fly.pos = views[0].0.pos;
         self.fly.prev = self.fly.pos;
@@ -375,20 +428,29 @@ impl Rotorwash {
         }
         if let Some(rx) = &self.relief_building { if let Ok(r) = rx.try_recv() { self.relief = Some(r); self.relief_building = None; } }
         let time = self.world.tick as f32 / TICK_HZ;
+        // The crew's heads: players look where they look, the computer at its job.
+        watch.gaze = [Vec3::NEG_Z, rotorwash::turret_direction(self.world.turret)];
+        for v in &self.views { if v.seat == Seat::Pilot { watch.gaze[0] = rig::head_dir(v.yaw, v.pitch); } }
+        watch.next = self.next_switch();
         if let (Some(layout), Some(renderer)) = (&self.layout, frame.renderer()) {
-            let instances = layout.pose(&self.world, alpha, crew_views, flir_views, sight_views, &self.flashes, time);
+            let instances = layout.pose(&self.world, alpha, &watch, &self.flashes, time);
             renderer.update_instances(frame.gpu, layout.first(), &instances)?;
             renderer.set_camera_up_axes(&views.iter().map(|v| v.1).collect::<Vec<_>>());
             // One display a frame.
             if self.screen.is_none() { self.screen = Some(render::screen::Screen::new(frame.gpu)?); }
-            let k = self.screen_turn % 4;
+            let k = self.screen_turn % 6;
             self.screen_turn += 1;
-            let (seat, side) = (Seat::from_index(k / 2), k % 2);
             let mut list = HudDrawList::new([render::screen::SIZE; 2]);
-            displays::draw(&mut list, &self.world, seat, side, self.relief.as_ref());
-            if let Some(screen) = &mut self.screen {
-                screen.draw(frame.gpu, renderer, layout.screens[seat.index()][side], [0.0, 0.02, 0.0, 1.0], &list)?;
-            }
+            let (layer, back) = match k {
+                4 => { displays::aux(&mut list, &self.world); (layout.aux, [0.004, 0.004, 0.004, 1.0]) }
+                5 => { displays::tedac(&mut list, &self.world); (layout.tedac, [0.0, 0.012, 0.004, 1.0]) }
+                _ => {
+                    let (seat, side) = (Seat::from_index(k / 2), k % 2);
+                    displays::draw(&mut list, &self.world, seat, side, self.relief.as_ref());
+                    (layout.screens[seat.index()][side], [0.0, 0.012, 0.006, 1.0])
+                }
+            };
+            if let Some(screen) = &mut self.screen { screen.draw(frame.gpu, renderer, layer, back, &list)?; }
         }
         Ok(draw)
     }
@@ -421,7 +483,7 @@ impl Rotorwash {
         let tads = v.seat == Seat::Gunner && world.sight == Sight::Tads && !v.outside;
         if tads { self.tads_hud(list, rect, &project); }
         if !v.outside && !tads {
-            list.circle(centre, 2.5 * k, [1.0, 1.0, 1.0, 0.8], clip);
+            if !self.vr { list.circle(centre, 2.0 * k, [1.0, 1.0, 1.0, 0.8], clip); }
             if let Some(i) = v.hover {
                 let sw = &world.cockpit.switches[i];
                 let look = world.look(i);
@@ -437,21 +499,74 @@ impl Rotorwash {
         }
         // Helmet symbology once the avionics are up.
         if world.systems.avionics_up() && !v.outside && !tads {
+            // As in the real helmet: one colour, heading over the top, power
+            // and speed left, height right, and lines that follow the world.
             let b = &world.body;
-            let hdg = b.heading().to_degrees().rem_euclid(360.0);
-            text(list, format!("{hdg:03.0}"), [centre[0], y0 + 14.0 * k], 24.0, green, TextAlign::Center);
-            let agl = b.pos.y - self.fly.ground(b.pos.x, b.pos.z) + world.frame.wheels[0].y;
-            text(list, format!("{:.0} KT", b.vel.length() * 1.944), [x0 + w * 0.22, centre[1] - 12.0 * k], 22.0, green, TextAlign::Center);
-            text(list, format!("{:.0} R", (agl * 3.281).max(0.0)), [x0 + w * 0.78, centre[1] - 12.0 * k], 22.0, green, TextAlign::Center);
-            text(list, format!("NR {:.0}  TQ {:.0}", world.systems.nr * 100.0, world.systems.engines.iter().map(|e| e.torque).sum::<f32>() * 50.0), [x0 + w * 0.22, centre[1] + 18.0 * k], 16.0, green, TextAlign::Center);
-            text(list, format!("VS {:+.0}", b.vel.y * 196.85), [x0 + w * 0.78, centre[1] + 18.0 * k], 16.0, green, TextAlign::Center);
-            // Velocity vector and the waypoint cue.
-            if b.vel.length() > 3.0 { if let Some(p) = project(cam.pos + b.vel.normalize() * 1000.0) { list.ring(p, 7.0 * k, 2.0 * k, [0.35, 1.0, 0.45, 0.9], clip); } }
+            let line = [0.35, 1.0, 0.47, 0.92];
+            let (cx, cy) = (centre[0], centre[1]);
+            let wide = (h * 0.40).min(w * 0.40);
+            // Heading tape: 10 degree ticks, a caret where the head looks.
+            let heading = b.heading().to_degrees();
+            let ty = y0 + 62.0 * k;
+            let px = wide / 60.0;
+            for tick in ((heading - 60.0) / 10.0).ceil() as i32..=((heading + 60.0) / 10.0).floor() as i32 {
+                let deg = tick * 10;
+                let x = cx + (deg as f32 - heading) * px;
+                let long = deg.rem_euclid(30) == 0;
+                list.line([x, ty], [x, ty - if long { 12.0 } else { 7.0 } * k], 2.0 * k, line, clip);
+                if long && (x - cx).abs() > 40.0 * k {
+                    let name = match deg.rem_euclid(360) { 0 => "N".to_string(), 90 => "E".into(), 180 => "S".into(), 270 => "W".into(), d => format!("{:02}", d / 10) };
+                    text(list, name, [x, ty - 34.0 * k], 17.0, green, TextAlign::Center);
+                }
+            }
+            list.line([cx - wide, ty], [cx + wide, ty], 2.0 * k, line, clip);
+            text(list, format!("{:03.0}", heading.rem_euclid(360.0)), [cx, ty - 42.0 * k], 26.0, green, TextAlign::Center);
+            let bearing = |d: Vec3| d.x.atan2(-d.z).to_degrees();
+            let apart = |deg: f32| (deg - heading + 180.0).rem_euclid(360.0) - 180.0;
+            let mark = |list: &mut HudDrawList, deg: f32, colour: [f32; 4]| {
+                let x = cx + apart(deg).clamp(-60.0, 60.0) * px;
+                list.triangle([[x, ty + 2.0 * k], [x - 7.0 * k, ty + 14.0 * k], [x + 7.0 * k, ty + 14.0 * k]], colour, clip);
+            };
+            mark(list, bearing(fwd), line);
+            // Torque, rotor speed and airspeed on the left.
+            let left = cx - wide;
+            let tq = world.systems.engines.iter().map(|e| e.torque).sum::<f32>() * 50.0;
+            let nr = world.systems.nr * 100.0;
+            text(list, format!("{tq:.0}%"), [left, y0 + h * 0.24], 24.0, if tq > 110.0 { [255, 70, 50, 255] } else { green }, TextAlign::Center);
+            if !(95.0..=105.0).contains(&nr) { text(list, format!("NR {nr:.0}"), [left, y0 + h * 0.24 + 28.0 * k], 20.0, [255, 190, 60, 255], TextAlign::Center); }
+            text(list, format!("{:.0}", b.vel.length() * 1.944), [left, cy - 16.0 * k], 30.0, green, TextAlign::Center);
+            // Height above the ground and the climb rate's tape on the right.
+            let right_x = cx + wide;
+            let agl = (b.pos.y - self.fly.ground(b.pos.x, b.pos.z) + world.frame.wheels[0].y).max(0.0) * 3.281;
+            text(list, format!("{agl:.0}"), [right_x, cy - 16.0 * k], 30.0, green, TextAlign::Center);
+            let (vx, half) = (right_x + 46.0 * k, 90.0 * k);
+            for t in -2..=2 { let y = cy + t as f32 * half * 0.5; list.line([vx, y], [vx + if t == 0 { 14.0 } else { 9.0 } * k, y], 2.0 * k, line, clip); }
+            let climb = (b.vel.y * 196.85 / 1000.0).clamp(-1.0, 1.0);
+            let y = cy - climb * half;
+            list.triangle([[vx - 2.0 * k, y], [vx - 13.0 * k, y - 7.0 * k], [vx - 13.0 * k, y + 7.0 * k]], line, clip);
+            // The horizon ahead, level with the world, broken in the middle.
+            let ahead = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or(Vec3::NEG_Z);
+            let across = ahead.cross(Vec3::Y);
+            for (from, to) in [(-0.34f32, -0.09f32), (0.09, 0.34)] {
+                if let (Some(p), Some(q)) = (project(cam.pos + (ahead + across * from) * 1.0e4), project(cam.pos + (ahead + across * to) * 1.0e4)) { list.line(p, q, 2.0 * k, line, clip); }
+            }
+            // The line of sight, and the velocity vector: a ring with wings.
+            for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                list.line([cx + dx * 9.0 * k, cy + dy * 9.0 * k], [cx + dx * 24.0 * k, cy + dy * 24.0 * k], 2.0 * k, line, clip);
+            }
+            if b.vel.length() > 3.0 { if let Some(p) = project(cam.pos + b.vel.normalize() * 1000.0) {
+                list.ring(p, 8.0 * k, 2.0 * k, line, clip);
+                for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, -1.0)] { list.line([p[0] + dx * 8.0 * k, p[1] + dy * 8.0 * k], [p[0] + dx * 19.0 * k, p[1] + dy * 19.0 * k], 2.0 * k, line, clip); }
+            } }
+            // Where to go: a home plate on the waypoint and its mark on the tape.
             if let Some(wp) = world.plan.waypoints.get(world.progress.waypoint) {
-                let target = wp.pos + Vec3::Y * 30.0;
-                if let Some(p) = project(target) {
-                    list.ring(p, 10.0 * k, 2.0 * k, [1.0, 0.4, 0.9, 0.9], clip);
-                    text(list, format!("{} {:.1} KM", wp.name, (wp.pos - b.pos).length() / 1000.0), [p[0], p[1] + 14.0 * k], 16.0, [255, 110, 230, 230], TextAlign::Center);
+                let cue = [1.0, 0.45, 0.92, 0.95];
+                mark(list, bearing(wp.pos - b.pos), cue);
+                if let Some(p) = project(wp.pos + Vec3::Y * 30.0) {
+                    let r = 11.0 * k;
+                    let plate = [[-r, -r], [r, -r], [r, r * 0.4], [0.0, r * 1.5], [-r, r * 0.4]].map(|q| [p[0] + q[0], p[1] + q[1]]);
+                    for i in 0..5 { list.line(plate[i], plate[(i + 1) % 5], 2.0 * k, cue, clip); }
+                    text(list, format!("{} {:.1} KM", wp.name, (wp.pos - b.pos).length() / 1000.0), [p[0], p[1] - 34.0 * k], 17.0, [255, 125, 235, 240], TextAlign::Center);
                 }
             }
             if v.seat == Seat::Gunner && world.systems.master_arm && world.systems.gun {
@@ -474,13 +589,13 @@ impl Rotorwash {
                 let s = &world.plan.checklist[step];
                 text(list, format!("NEXT: {}", s.text), [x0 + 14.0 * k, y0 + 34.0 * k], 18.0, [255, 200, 90, 240], TextAlign::Left);
             } else if world.progress.phase == Phase::Transit || world.progress.phase == Phase::Engage {
-                let gunner = if v.seat == Seat::Gunner { "  MASTER ARM + GUN ON, LOOK TO AIM, FIRE" } else { "" };
-                text(list, format!("FLY THE ROUTE ON THE MAP (TSD){gunner}"), [x0 + 14.0 * k, y0 + 34.0 * k], 16.0, [255, 200, 90, 240], TextAlign::Left);
+                let task = if v.seat == Seat::Gunner { "MASTER ARM + GUN ON, LOOK TO AIM, FIRE" } else { "FLY THE ROUTE ON THE MAP (TSD)" };
+                text(list, task.into(), [x0 + 14.0 * k, y0 + 34.0 * k], 16.0, [255, 200, 90, 240], TextAlign::Left);
             }
             let keys = if self.vr { "POINT + TRIGGER switch  B back  A take controls  L-STICK cyclic  R-STICK collective/pedals  L-STICK PRESS swap seat  X sight  GRIPS vision/zoom" }
                 else if v.keyboard { "MOUSE look  CLICK switch  X back  F take controls  WASD cyclic  SPACE/CTRL collective  Q/E pedals  TAB swap seat  V outside  H help" }
                 else { "R-STICK look  A switch  B back  Y take controls  L-STICK cyclic  RT/LT collective  LB/RB pedals  RT fire (gunner)" };
-            text(list, keys.into(), [x0 + w * 0.5, y0 + h - 30.0 * k], 14.0, [220, 220, 220, 200], TextAlign::Center);
+            if !tads { text(list, keys.into(), [x0 + w * 0.5, y0 + h - 30.0 * k], 14.0, [220, 220, 220, 200], TextAlign::Center); }
         }
         if let Some((m, _)) = &self.message { text(list, m.clone(), [centre[0], y0 + h * 0.3], 30.0, [255, 230, 120, 255], TextAlign::Center); }
         if let Some(e) = &self.error { text(list, e.clone(), [x0 + 14.0 * k, y0 + 60.0 * k], 14.0, [255, 120, 100, 255], TextAlign::Left); }
@@ -515,7 +630,7 @@ impl Game for Rotorwash {
     fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> {
         let alpha = frame.alpha;
         let views: Vec<(Camera, Vec3)> = self.views.iter().map(|v| self.camera(v, alpha)).collect();
-        let mut draw = self.draw_scene(frame, &views, self.crew_mask(), self.flir_mask(), self.sight_mask())?;
+        let mut draw = self.draw_scene(frame, &views, self.watch())?;
         let rects = render::split_rects_with(views.len(), frame.size[0], frame.size[1], self.split());
         let mut hud = HudDrawList::new(frame.size);
         for (i, v) in self.views.iter().enumerate() {
@@ -603,9 +718,6 @@ pub fn look(vision: Vision) -> render::ViewLook {
     match vision {
         Vision::Day => render::ViewLook::default(),
         Vision::Nvg => render::ViewLook { exposure: 5.0, saturation: 0.0, grain: 0.45, tint: [0.32, 1.0, 0.42], contrast: 1.15 },
-        Vision::Flir => render::ViewLook { exposure: 1.8, saturation: 0.0, grain: 0.2, tint: [0.95, 0.97, 1.0], contrast: 1.5 },
+        Vision::Flir => render::ViewLook { exposure: 1.15, saturation: 0.0, grain: 0.16, tint: [0.96, 0.98, 1.0], contrast: 1.12 },
     }
 }
-
-#[allow(dead_code)]
-fn _unused(_: Affine3A) {}
