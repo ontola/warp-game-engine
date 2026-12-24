@@ -319,13 +319,7 @@ pub async fn prepare_graphics(name: &str, game: &mut crate::LuaGame, wanted: Opt
             app::web::yield_to_browser().await;
             if interrupted() { return Ok(None); }
         }
-        let started = web_time::Instant::now();
         let (scene, light) = game.scene_for_renderer(budget)?;
-        {
-            app::web::log(&format!("{name}: attached scene in {:.0} ms", started.elapsed().as_secs_f32() * 1000.0));
-            app::web::yield_to_browser().await;
-            if interrupted() { game.restore_scene(scene); return Ok(None); }
-        }
         // Firefox: the compact shade, as the room (app::web::game_compact);
         // the stand-ins and the real renderer alike, or the real one
         // compiles a pipeline the stand-ins never asked for.
