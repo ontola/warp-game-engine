@@ -1028,7 +1028,7 @@ mod fixed_topology_tests {
     }
 }
 
-pub(crate) fn bounding_sphere(v: &[Vertex]) -> [f32; 4] {
+pub fn bounding_sphere(v: &[Vertex]) -> [f32; 4] {
     if v.is_empty() {
         return [0.0; 4];
     }

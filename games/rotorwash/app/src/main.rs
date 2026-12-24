@@ -38,11 +38,11 @@ fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
     let arg = |k: &str| args.windows(2).find(|w| w[0] == k).map(|w| w[1].clone());
     let has = |k: &str| args.iter().any(|a| a == k);
-    // Two eyes at full resolution, 90 times a second: the cheapest shading that
+    // Two eyes at full resolution, 90 times a second: the cheapest shading and trees that
     // still looks right. A variable set to 0 switches it off again.
     let vr = ["--vr", "--vr-shot", "--vr-bench"].iter().any(|k| has(k));
     if vr {
-        for name in ["KERN_COMPACT_SHADE", "KERN_FOOTPRINT_LOD"] {
+        for name in ["KERN_COMPACT_SHADE", "KERN_FOOTPRINT_LOD", "KERN_FOREST_CARDS"] {
             if std::env::var_os(name).is_none() { unsafe { std::env::set_var(name, "1"); } }
         }
     }

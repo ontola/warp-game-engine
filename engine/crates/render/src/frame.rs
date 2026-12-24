@@ -2216,7 +2216,7 @@ fn texture_array_bytes(layers: usize, size: u32, encoding: crate::texture_stream
     layers.max(1) as u64 * u64::from(size) * u64::from(size) * texel * 4 / 3
 }
 
-async fn texture_array(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaImage>], size: u32, format: wgpu::TextureFormat, encoding: crate::texture_stream::Encoding, fill: [u8; 4], cutout_layers: &[bool], tail: &[bool], profile: &mut crate::startup_profile::Trace) -> wgpu::Texture {
+async fn texture_array(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaImage>], size: u32, format: wgpu::TextureFormat, encoding: crate::texture_stream::Encoding, fill: [u8; 4], cutout_layers: &[crate::texture_cache::Cutout], tail: &[bool], profile: &mut crate::startup_profile::Trace) -> wgpu::Texture {
     #[cfg(target_arch = "wasm32")]
     {
         use std::hash::{Hash, Hasher};
@@ -2243,7 +2243,7 @@ async fn texture_array(gpu: &Gpu, label: &'static str, images: &[Option<&image::
     texture_array_built(gpu, label, images, size, format, encoding, fill, cutout_layers, tail, profile).await
 }
 
-async fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaImage>], size: u32, format: wgpu::TextureFormat, encoding: crate::texture_stream::Encoding, fill: [u8; 4], cutout_layers: &[bool], tail: &[bool], profile: &mut crate::startup_profile::Trace) -> wgpu::Texture {
+async fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaImage>], size: u32, format: wgpu::TextureFormat, encoding: crate::texture_stream::Encoding, fill: [u8; 4], cutout_layers: &[crate::texture_cache::Cutout], tail: &[bool], profile: &mut crate::startup_profile::Trace) -> wgpu::Texture {
     let enabled=profile.enabled();
     let allocation_start=enabled.then(web_time::Instant::now);
     // A browser bakes on the page's one thread, where this pass took
@@ -2267,10 +2267,10 @@ async fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&i
     });
     let allocation_cpu_ms=crate::startup_profile::elapsed(allocation_start);
     let cache=crate::texture_cache::Cache::from_env();
-    let chain = |src: Option<&image::RgbaImage>, preserve_alpha: bool, layer:usize| {
+    let chain = |src: Option<&image::RgbaImage>, cutout: crate::texture_cache::Cutout, layer:usize| {
         let tail_only = tail.get(layer).copied().unwrap_or(false);
         let size = if tail_only { crate::texture_stream::TAIL.min(size) } else { size };
-        let settings=crate::texture_cache::Settings{size,format,fill,preserve_alpha,linear_cutout_rgb};
+        let settings=crate::texture_cache::Settings{size,format,fill,cutout,linear_cutout_rgb};
         let total=enabled.then(web_time::Instant::now);
         let mut cache_profile=crate::startup_profile::TextureCacheProfile::default();
         let source_size=src.map_or([0,0],|s|[s.width(),s.height()]);
@@ -2311,7 +2311,7 @@ async fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&i
         let _ = next;
         let mut all = Vec::new();
         for (layer, image) in images.iter().enumerate() {
-            all.push(chain(*image, cutout_layers.get(layer).copied().unwrap_or(false), layer));
+            all.push(chain(*image, cutout_layers.get(layer).copied().unwrap_or(crate::texture_cache::Cutout::No), layer));
             crate::slowly::pause().await;
         }
         all
@@ -2324,7 +2324,7 @@ async fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&i
             loop {
                 let layer = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(image) = images.get(layer) else { break done };
-                done.push((layer, chain(*image, cutout_layers.get(layer).copied().unwrap_or(false), layer)));
+                done.push((layer, chain(*image, cutout_layers.get(layer).copied().unwrap_or(crate::texture_cache::Cutout::No), layer)));
             }
         })).collect();
         let mut all: Vec<_> = handles.into_iter().flat_map(|h| h.join().unwrap()).collect();
@@ -3014,20 +3014,24 @@ impl Renderer {
         let albedo_src: Vec<Option<&image::RgbaImage>> = scene.textures.iter().map(|t| Some(&t.rgba)).collect();
         // Continuous alpha must average coverage naturally. Applying foliage's
         // threshold-preserving mip scale to glass/decals changes their opacity.
-        let mut cutout_layers = vec![true; scene.textures.len()];
+        use crate::texture_cache::Cutout;
+        let mut cutout_layers = vec![Cutout::Balanced; scene.textures.len()];
+        for &layer in &scene.halftone_layers {
+            if let Some(cutout) = cutout_layers.get_mut(layer as usize) { *cutout = Cutout::Halftone; }
+        }
         for &layer in &scene.continuous_alpha_layers {
-            if let Some(cutout) = cutout_layers.get_mut(layer as usize) { *cutout = false; }
+            if let Some(cutout) = cutout_layers.get_mut(layer as usize) { *cutout = Cutout::No; }
         }
         for &material in scene.blended_materials.keys() {
             let layer = scene.materials[material as usize].layer;
-            if layer >= 0 { cutout_layers[layer as usize] = false; }
+            if layer >= 0 { cutout_layers[layer as usize] = Cutout::No; }
         }
         // Nor is the alpha of SKIN with HAIR a hole: it says which of the two a
         // texel is, and hair (0) keeps its own colour. Taken for a cutout, a
         // head's scalp was filled in with the skin round it.
         for m in &scene.materials {
             if m.layer >= 0 && m.flags & (crate::scene::SKIN | crate::scene::HAIR) == crate::scene::SKIN | crate::scene::HAIR {
-                cutout_layers[m.layer as usize] = false;
+                cutout_layers[m.layer as usize] = Cutout::No;
             }
         }
         // BC7 where the device has it; screen layers are drawn into (RGBA8).
@@ -3081,7 +3085,7 @@ impl Renderer {
         let normal_size = NORMAL_SIZE >> bias;
         let pipelines_only = PIPELINES_ONLY.load(std::sync::atomic::Ordering::Relaxed);
         let albedo = if pipelines_only {
-            texture_array_built(gpu, "albedo", &[None], albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &[true], &[false], &mut startup).await
+            texture_array_built(gpu, "albedo", &[None], albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &[Cutout::Balanced], &[false], &mut startup).await
         } else {
             texture_array(gpu, "albedo", &albedo_src, albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &cutout_layers, &tails, &mut startup).await
         };
@@ -3113,7 +3117,7 @@ impl Renderer {
         // A browser bakes on the page's one thread, where this pass took
     // over a second a cutout layer: it keeps the plain mips.
     let linear_cutout_rgb = !crate::switches::CUTOUT_LINEAR_RGB.off() && !cfg!(target_arch = "wasm32");
-        let settings = |size, format, fill, preserve_alpha| crate::texture_cache::Settings { size, format, fill, preserve_alpha, linear_cutout_rgb };
+        let settings = |size, format, fill, cutout| crate::texture_cache::Settings { size, format, fill, cutout, linear_cutout_rgb };
         let encodings = [albedo_encoding, encoding];
         let mut jobs = Vec::new();
         let mut baked_now = Vec::new();
@@ -3122,7 +3126,7 @@ impl Renderer {
             let generate = scene.generated_textures.get(&layer).cloned();
             if pipelines_only || (!streamed[l] && generate.is_none()) { continue; }
             let (rgba, normal) = if generate.is_some() { (None, None) } else { (Some(t.rgba.clone()), t.normal.clone()) };
-            let normal_settings = settings(normal_size, wgpu::TextureFormat::Rgba8Unorm, [128, 128, 255, 255], false);
+            let normal_settings = settings(normal_size, wgpu::TextureFormat::Rgba8Unorm, [128, 128, 255, 255], Cutout::No);
             let albedo_settings = settings(albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, [255; 4], cutout_layers[l]);
             // A generated layer is cached by its recipe (name, preview, build).
             let key = |s| generate.as_ref().and_then(|_| crate::texture_cache::generated_key(&t.name, &t.rgba, t.normal.as_ref(), s));
