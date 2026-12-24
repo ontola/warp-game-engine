@@ -86,9 +86,9 @@ local function scatter(tile, spacing: number, margin: number, r)
 	return out
 end
 
-local function spawn(isl, m, at: vector)
-	local id = m:spawn({ pos = isl.at + at })
-	if id then table.insert(isl.ids, id) end
+local function spawn(isl, m, at: vector, far: boolean?)
+	local id = m:spawn({ pos = isl.at + at }, nil, far)
+	table.insert(isl.ids, id)
 	return id
 end
 
@@ -296,8 +296,7 @@ local function lake_field(isl, tile, r)
 		local d = INNER * (0.55 + r() * 0.2)
 		reeds:box(v(cx + math.cos(b) * d, level - 0.3, cz + math.sin(b) * d), v(0.08, 1.3 + r(), 0.08), b, "#6f7a3a")
 	end
-	local id = reeds:spawn({ pos = isl.at })
-	if id then table.insert(isl.ids, id) end
+	spawn(isl, reeds, v(0, 0, 0), true)
 	for _ = 1, 6 do
 		local b = r() * math.pi * 2
 		local d = INNER * (0.78 + r() * 0.08)
@@ -329,7 +328,7 @@ local function harbour(isl, g, h, r)
 		m:box(start + out * (15 + k * 1.3) + Mk.turn(v(-0.6 + (k % 2) * 1.2, 1.05, 0), yaw), v(1.1, 1.0, 1.1), yaw + k * 0.3, color, Mk.WOOD)
 	end
 	D.boat(m, start + out * 13 + Mk.turn(v(3.6, 0, 0), yaw) + v(0, 0.05, 0), yaw + 0.08, 7, true)
-	spawn(isl, m, v(0, 0, 0))
+	spawn(isl, m, v(0, 0, 0), true)
 	h.label_at = isl.at + start + out * 16 + v(0, 4, 0)
 end
 
