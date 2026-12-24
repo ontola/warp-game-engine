@@ -84,7 +84,7 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
     let mut event=xr::EventDataBuffer::new(); let mut last=Instant::now(); let mut recentered=false;
     let profile=std::path::Path::new("xr-profile").exists();
     let mut detail=[0.0f64;5];let mut detail_max=[0.0f64;5];
-    let mut in_flight:Option<wgpu::SubmissionIndex>=None;
+    let mut in_flight=std::collections::VecDeque::<wgpu::SubmissionIndex>::new();
     let mut frames=0u64; let mut report=Instant::now(); let mut timings=[0.0f64;6];
     while !destroyed && !stop.load(Ordering::Acquire) {
         while let Some(event)=instance.poll_event(&mut event)? {
@@ -120,9 +120,11 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
         if destroyed {break;} if !running {std::thread::sleep(Duration::from_millis(20));continue;}
         let frame_start=Instant::now();
         let state=waiter.wait()?;
-        // The CPU works at most one frame ahead of the GPU.
+        // The CPU works at most one frame ahead of the GPU: the last frame may
+        // still be drawing while this one is prepared, the one before it not.
+        // (Waiting for the last one would put CPU and GPU time end to end.)
         let pace_start=Instant::now();
-        if let Some(previous)=in_flight.take() {bridge.gpu.wait_for(previous);}
+        while in_flight.len()>1 {if let Some(older)=in_flight.pop_front() {bridge.gpu.wait_for(older);}}
         let paced=pace_start.elapsed();
         {let _turn=bridge.gpu.queue_turn();stream.begin()?;}
         let now=Instant::now(); let dt=(now-last).as_secs_f32().min(0.1);last=now;
@@ -190,7 +192,7 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
         let gpu_start=Instant::now();
         // On a PC the runtime orders its work after ours on the shared queue,
         // so the next frame can be prepared while the GPU draws this one.
-        match present { Present::Copy{..}=>in_flight=Some(bridge.gpu.submit([])), Present::Direct=>bridge.gpu.wait() }
+        match present { Present::Copy{..}=>in_flight.push_back(bridge.gpu.submit([])), Present::Direct=>bridge.gpu.wait() }
         let end_start=Instant::now();
         let turn=bridge.gpu.queue_turn();
         color.release_image()?;right.release_image()?;ui.release_image()?;
