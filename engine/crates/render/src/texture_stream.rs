@@ -140,7 +140,7 @@ impl PictureBake {
     /// Mips (an alpha-tested cutout's) and compression. Never cached on
     /// disk: these are people's pictures.
     pub fn bake(self, picture: &RgbaImage) -> BakedPicture {
-        let settings = crate::texture_cache::Settings { size: self.size, format: wgpu::TextureFormat::Rgba8UnormSrgb, fill: [255; 4], preserve_alpha: true,
+        let settings = crate::texture_cache::Settings { size: self.size, format: wgpu::TextureFormat::Rgba8UnormSrgb, fill: [255; 4], charts: 1,
             linear_cutout_rgb: !cfg!(target_arch = "wasm32") };
         let (chain, _) = crate::frame::texture_mips::build(Some(picture), settings, false, 0);
         let levels = match self.encoding {
