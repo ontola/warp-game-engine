@@ -53,7 +53,8 @@ impl Bridge {
                 "GPU limits below Warp requirements: storage buffers {}, sampled textures {}", al.max_storage_buffers_per_shader_stage, al.max_sampled_textures_per_shader_stage);
             let mut limits = wgpu::Limits::default().using_resolution(al.clone());
             limits.max_storage_buffer_binding_size = al.max_storage_buffer_binding_size;
-            limits.max_buffer_size = al.max_buffer_size;
+            // A device made from hal takes no more than wgpu's own indices reach.
+            limits.max_buffer_size = al.max_buffer_size.min(u64::from(u32::MAX));
             limits.max_storage_buffers_per_shader_stage = 16;
             limits.max_sampled_textures_per_shader_stage = al.max_sampled_textures_per_shader_stage.min(32);
             limits.max_compute_workgroups_per_dimension = al.max_compute_workgroups_per_dimension;
