@@ -167,9 +167,8 @@ end)
 sound("leaves", function()
   loop()
   local gust = clamp(0.45 + wander(0.17) * 0.45 + wander(0.6) * 0.2, 0.08, 1)
-  local rush = bandpass(noise("pink"), 1500 + gust * 1500, 0.5) * gust
-  local fine = highpass(noise(), 4200) * gust * gust * 0.16
-  return (rush * 0.8 + fine) * param("gain", 1) * adsr(1.2, 0.1, 1, 1.0)
+  local rush = lowpass(bandpass(noise("pink"), 700 + gust * 800, 0.6), 2400) * gust
+  return rush * 0.9 * param("gain", 1) * adsr(1.2, 0.1, 1, 1.0)
 end)
 
 -- Water over stones: a soft rush, and bubbles that each ring at a pitch of

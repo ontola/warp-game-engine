@@ -1,9 +1,10 @@
 --!strict
--- A low-poly BMX rider, posed from a Bike state every tick.
+-- A mountain biker, posed from a Bike state every tick.
 --
--- Each rider is sixteen rigid pieces (frame, fork and bars, two wheels,
--- torso, head, arms, legs, shoes). The pieces are reshapeable meshes made
--- once in `init`, so dressing a rider in new colours never stalls; every tick
+-- The bike is a painted frame plus models (tools/bake_bike.py); the rider is
+-- a Warp Human with a helmet and a pack, or a low-poly body where the device
+-- has none to spare. The painted pieces are reshapeable meshes made once in
+-- `init`, so dressing a rider in new colours never stalls; every tick
 -- only their positions and rotations change, and the engine draws them
 -- between ticks. Riding, the body has its own inertia over the bike and the
 -- limbs follow by two-bone IK; in a crash the pieces follow the ragdoll.
@@ -27,7 +28,6 @@ local LOOK = 1.45
 local WHEEL = 0.27
 local WHEELBASE = 0.98
 local DARK = vec(0.13, 0.13, 0.15)
-local RIM = vec(0.78, 0.8, 0.84)
 local SKINS = { vec(0.93, 0.76, 0.62), vec(0.62, 0.43, 0.3), vec(0.8, 0.6, 0.45), vec(0.42, 0.29, 0.21) }
 local TROUSERS = { vec(0.35, 0.45, 0.65), vec(0.18, 0.18, 0.2), vec(0.72, 0.62, 0.45), vec(0.45, 0.5, 0.42) }
 local ACCENTS = { vec(0.98, 0.9, 0.3), vec(0.98, 0.96, 0.9), vec(0.25, 0.9, 0.85), vec(0.98, 0.45, 0.6), vec(0.6, 0.95, 0.4), vec(1.0, 0.65, 0.2), vec(0.7, 0.55, 1.0), vec(0.95, 0.3, 0.25) }
@@ -133,51 +133,106 @@ local THIGH_ID = { l = "thigh_l", r = "thigh_r" }
 local SHIN_ID = { l = "shin_l", r = "shin_r" }
 local SHOE_ID = { l = "shoe_l", r = "shoe_r" }
 
-local PARTS = { "frame", "steering", "front", "rear", "helmet", "torso", "head", "upper_l", "upper_r", "fore_l", "fore_r", "thigh_l", "thigh_r", "shin_l", "shin_r", "shoe_l", "shoe_r" }
-local ROOM = { frame = 600, steering = 420, front = 1700, rear = 2000, helmet = 400, torso = 130, head = 330, upper_l = 26, upper_r = 26, fore_l = 26, fore_r = 26, thigh_l = 12, thigh_r = 12, shin_l = 12, shin_r = 12, shoe_l = 24, shoe_r = 24 }
+local PARTS = { "frame", "helmet", "pack", "torso", "head", "upper_l", "upper_r", "fore_l", "fore_r", "thigh_l", "thigh_r", "shin_l", "shin_r", "shoe_l", "shoe_r" }
+local ROOM = { frame = 2600, helmet = 900, pack = 700, torso = 130, head = 330, upper_l = 26, upper_r = 26, fore_l = 26, fore_r = 26, thigh_l = 12, thigh_r = 12, shin_l = 12, shin_r = 12, shoe_l = 24, shoe_r = 24 }
 local SURFACE_PROPS = 3
-local BIKE_PARTS = { frame = true, steering = true, front = true, rear = true, helmet = true }
-local builder = LowPoly.new(2400)
+-- What a Warp Human rides and wears; the other parts are the low-poly body.
+local BIKE_PARTS = { frame = true, helmet = true, pack = true }
+-- What has no player colour: models from tools/bake_bike.py.
+local MODELS = { parts = "bike-parts", steering = "bike-steering", front = "bike-wheel-front", rear = "bike-wheel-rear", cranks = "bike-cranks", pedal_l = "bike-pedal", pedal_r = "bike-pedal" }
+-- Smooth finishes (surface.wgsl).
+local CLOTH, PAINT = 5, 6
+local builder = LowPoly.new(3600)
 
--- A tube between two points, round (eight sides).
-local function tube(lp: any, a: vector, b: vector, r: number, col: vector, r1: number?)
-	local d = b - a
-	local len = magnitude(d)
-	if len < 0.001 then return end
-	local y = d / len
-	local x = normalize(cross(y, if abs(y.y) < 0.95 then Y else X))
-	local z = cross(x, y)
-	lp.cone(a, r, r1 or r, len, 8, col, x, y, z, 0, nil, false)
+-- Fewer segments on a phone.
+local function round(n: number): number
+	return if game.phone() then max(6, floor(n * 0.5)) else n
 end
 
-local TYRE = vec(0.035, 0.034, 0.033)
-local ALLOY = vec(0.16, 0.16, 0.17)
-local STEEL = vec(0.7, 0.71, 0.73)
+-- Points on a smooth curve through `a` and `b`, pulled towards `m`.
+local function curve(a: vector, m: vector, b: vector, n: number): { vector }
+	local out = table.create(n + 1)
+	for i = 0, n do
+		local t = i / n
+		out[i + 1] = a * ((1 - t) * (1 - t)) + m * (2 * t * (1 - t)) + b * (t * t)
+	end
+	return out
+end
 
-local function wheel(lp: any, rear: boolean)
-	-- A 27.5-inch trail wheel: fat knobbly tyre, dark rim, 28 laced
-	-- spokes, a hub and a brake rotor.
-	local tyre = WHEEL - 0.036
-	lp.ring(ZERO, tyre, 0.036, TYRE, 32, X, Y, Z)
-	-- Knobs round the tread.
-	for k = 0, 39 do
-		local a = TAU * k / 40
-		local d = vec(0, cos(a), sin(a))
-		local side = if k % 2 == 0 then 0.02 else -0.02
-		lp.box(d * (tyre + 0.034) + X * side, vec(0.022, 0.012, 0.02), TYRE, X, d, cross(X, d))
+-- A trail helmet about the middle of the head: lanes run from the brow over
+-- the top to low on the nape, every other lane open in vents.
+local function helmet(lp: any, color: vector, accent: vector)
+	local LANES, ALONG = 14, round(14)
+	local size = vec(0.104, 0.122, 0.137)
+	local rows, normals = {}, {}
+	for l = 0, LANES do
+		local lat = (l / LANES * 2 - 1) * 1.5
+		local row, nrow = {}, {}
+		for k = 0, ALONG do
+			-- From the brow (just above level) to the nape (well below it).
+			local b = 0.12 + (pi + 0.55 - 0.12) * k / ALONG
+			local d = vec(sin(lat), cos(lat) * sin(b), cos(lat) * cos(b))
+			row[k + 1], nrow[k + 1] = d * size, normalize(d / size)
+		end
+		rows[l + 1], normals[l + 1] = row, nrow
 	end
-	lp.ring(ZERO, tyre - 0.04, 0.011, ALLOY, 28, X, Y, Z)
-	tube(lp, vec(-0.05, 0, 0), vec(0.05, 0, 0), 0.022, ALLOY)
-	for k = 0, 27 do
-		local a = TAU * k / 28
-		local side = if k % 2 == 0 then 0.04 else -0.04
-		lp.beam(vec(side, 0, 0), vec(0, cos(a + 0.25), sin(a + 0.25)) * (tyre - 0.045), 0.0045, STEEL)
+	local function vent(l: number, k: number): boolean
+		local at = k / ALONG
+		return l > 3 and l < LANES - 2 and l % 2 == 0 and ((at > 0.14 and at < 0.4) or (at > 0.48 and at < 0.78))
 	end
-	lp.ring(vec(0.052, 0, 0), 0.085, 0.006, STEEL, 20, X, Y, Z)
-	if rear then
-		-- Cassette.
-		for k = 0, 2 do lp.ring(vec(-0.03 - k * 0.009, 0, 0), 0.07 - k * 0.014, 0.004, STEEL, 12, X, Y, Z) end
+	lp.finish(PAINT)
+	lp.patch(rows, normals, false, function(l, k)
+		if vent(l, k) then return vec(0.02, 0.02, 0.022) end
+		return if l <= 2 or l >= LANES - 1 then accent else color
+	end)
+	lp.finish(CLOTH)
+	-- The lower edge and the peak.
+	for _, k in { 1, ALONG + 1 } do
+		local edge = {}
+		for l = 1, LANES + 1 do edge[l] = rows[l][k] end
+		lp.pipe(edge, 0.006, 5, DARK)
 	end
+	local top, under, up = {}, {}, {}
+	for j = 0, 3 do
+		local out = j / 3
+		local a, b, c = {}, {}, {}
+		for i = 0, 8 do
+			local x = (i / 8 * 2 - 1)
+			local p = vec(x * (0.078 - 0.012 * out), 0.05 - 0.02 * x * x + 0.012 * out, sqrt(1 - x * x * 0.55) * 0.115 + 0.062 * out)
+			a[i + 1], b[i + 1], c[i + 1] = p, p - vec(0, 0.005, 0), normalize(vec(x * 0.4, 1, 0.1))
+		end
+		top[j + 1], under[j + 1], up[j + 1] = a, b, c
+	end
+	local down = {}
+	for j, n in up do
+		down[j] = {}
+		for i, v in n do down[j][i] = -v end
+	end
+	lp.patch(top, up, false, function() return DARK end)
+	lp.patch(under, down, false, function() return DARK end)
+end
+
+-- A slim riding pack, about the middle of the back: x across, y up the
+-- spine, z away from it.
+local function pack(lp: any, accent: vector)
+	local rows, normals = {}, {}
+	local n = round(16)
+	local shape = { { -0.155, 0.02, 0.01 }, { -0.15, 0.08, 0.025 }, { -0.1, 0.105, 0.042 }, { -0.03, 0.112, 0.046 }, { -0.012, 0.112, 0.046 }, { 0.1, 0.1, 0.038 }, { 0.145, 0.075, 0.024 }, { 0.153, 0.02, 0.01 } }
+	for r, q in shape do
+		local row, nrow = {}, {}
+		for i = 0, n - 1 do
+			local a = TAU * i / n
+			local c, d = cos(a), sin(a)
+			-- A rounded box, flatter on the spine.
+			local sx, sz = (if c < 0 then -1 else 1) * sqrt(abs(c)), (if d < 0 then -0.5 else 1) * sqrt(abs(d))
+			row[i + 1] = vec(sx * q[2], q[1], 0.03 + sz * q[3])
+			local slope = if r == 1 then -4 elseif r == #shape then 4 else (shape[r - 1][2] - shape[r + 1][2]) * 3
+			nrow[i + 1] = normalize(vec(c, slope, d))
+		end
+		rows[r], normals[r] = row, nrow
+	end
+	lp.finish(CLOTH)
+	lp.patch(rows, normals, true, function(r, _) return if r == 4 then accent else vec(0.1, 0.105, 0.115) end)
 end
 
 -- Elliptical rings from waist to neck: (height 0..1, half width, half depth).
@@ -219,6 +274,10 @@ local function new(index: number)
 			{ reshape = 2.5, solid = false, visible = false, size = LOOK, pos = vec(index * 3, -1500, 0) })
 		if not id then error(`rider: {err}`) end
 		ids[name] = id
+	end
+	local suffix = if game.phone() then "-low" else ""
+	for name, model in MODELS do
+		ids[name] = world.spawn(`assets/props/{model}{suffix}.glb`, { size = LOOK, solid = false, visible = false, pos = vec(index * 3, -1500, 0) })
 	end
 	self.ids = ids
 	local rng = Rng.new(index * 977 + 3)
@@ -264,6 +323,8 @@ local function new(index: number)
 	function self.dress(color: vector, style: number)
 		if self.style == style and magnitude(self.color - color) < 0.004 then return end
 		self.color, self.style = color, style
+		-- Dyed cloth and paint reflect less than the bright colour on screen.
+		color = vec(color.x ^ 1.4, color.y ^ 1.4, color.z ^ 1.4) * 0.85
 		if human then humans.set(human, { shirt = color }) end
 		local lp = builder
 		lp.clear()
@@ -271,69 +332,31 @@ local function new(index: number)
 		if magnitude(accent - color) < 0.35 then accent = vec(0.98, 0.97, 0.92) end
 		local tone = SKINS[style % #SKINS + 1]
 		local seat = vec(0, 0.7, -0.24)
-		local bb = vec(0, WHEEL + 0.02, -0.05)
+		local bb = CRANK_AT
 		local head_low = HEAD - vec(0, 0.13, -0.03)
 		local paint = color
-		lp.finish(1)
-		-- Frame: a trail hardtail, sloping top tube, fat down tube.
-		tube(lp, bb, head_low, 0.03, paint) -- down tube
-		tube(lp, seat - vec(0, 0.06, -0.01), HEAD - vec(0, 0.02, -0.01), 0.022, paint) -- top tube
-		tube(lp, bb, seat - vec(0, 0.02, 0), 0.024, paint) -- seat tube
-		tube(lp, HEAD + vec(0, 0.02, 0), head_low - vec(0, 0.03, 0), 0.03, paint) -- head tube
+		local seg = round(12)
+		-- Frame: a trail hardtail in hydroformed tubes that swell and bend.
+		lp.finish(PAINT)
+		lp.pipe(curve(bb, vec(0, bb.y + 0.06, bb.z + 0.24), head_low, 7), { 0.03, 0.031, 0.032, 0.032, 0.031, 0.029, 0.027, 0.026 }, seg, paint, 0.85) -- down tube
+		lp.pipe(curve(seat - vec(0, 0.07, -0.01), vec(0, 0.6, 0.12), HEAD - vec(0, 0.03, 0.0), 6), { 0.016, 0.017, 0.018, 0.02, 0.022, 0.024, 0.025 }, seg, paint, 1.1) -- top tube
+		lp.pipe({ bb, seat - vec(0, 0.02, 0) }, { 0.021, 0.018 }, seg, paint) -- seat tube
+		lp.pipe({ HEAD + vec(0, 0.02, -0.003), HEAD - vec(0, 0.055, -0.012), head_low - vec(0, 0.03, -0.004) }, { 0.027, 0.023, 0.028 }, seg, paint) -- head tube
 		for side = -1, 1, 2 do
-			tube(lp, bb + vec(side * 0.03, 0, 0), REAR_AXLE + vec(side * 0.06, 0, 0), 0.012, paint) -- chain stays
-			tube(lp, seat - vec(side * -0.02, 0.07, 0), REAR_AXLE + vec(side * 0.06, 0, 0), 0.011, paint) -- seat stays
+			local drop = REAR_AXLE + vec(side * 0.062, 0, 0)
+			lp.pipe(curve(bb + vec(side * 0.02, 0, 0), bb + vec(side * 0.07, 0.0, -0.12), drop, 5), 0.0105, round(8), paint) -- chain stays
+			lp.pipe(curve(seat - vec(side * -0.012, 0.09, 0), seat - vec(side * -0.06, 0.16, 0.12), drop, 5), 0.0085, round(8), paint) -- seat stays
+			lp.pipe({ drop - X * 0.006, drop + X * 0.006 }, 0.02, round(10), paint)
+			-- A stripe in the second colour along the down tube.
+			local stripe = curve(bb + vec(side * 0.028, 0.0, 0.02), vec(side * 0.029, bb.y + 0.065, bb.z + 0.24), head_low + vec(side * 0.024, -0.005, -0.02), 6)
+			lp.pipe(stripe, { 0.001, 0.009, 0.01, 0.01, 0.009, 0.007, 0.001 }, 5, accent, 0.4)
 		end
-		lp.finish(0)
-		tube(lp, seat - vec(0, 0.03, 0), seat + vec(0, 0.07, -0.01), 0.014, DARK) -- seat post
-		do -- Saddle: narrow at the nose.
-			local top = seat + vec(0, 0.085, -0.01)
-			lp.box(top + vec(0, 0, -0.04), vec(0.13, 0.03, 0.1), DARK)
-			lp.box(top + vec(0, -0.003, 0.06), vec(0.05, 0.025, 0.14), DARK)
-		end
-		-- Drivetrain: chainring, cranks, flat pedals at rest, chain.
-		lp.ring(bb + vec(-0.055, 0, 0), 0.085, 0.006, ALLOY, 20, X, Y, Z)
-		tube(lp, bb + vec(-0.07, 0, 0), bb + vec(0.07, 0, 0), 0.02, ALLOY)
-		lp.beam(bb + vec(-0.055, 0.08, 0), REAR_AXLE + vec(-0.055, 0.05, 0), 0.006, ALLOY)
-		lp.beam(bb + vec(-0.055, -0.08, 0), REAR_AXLE + vec(-0.055, -0.05, 0), 0.006, ALLOY)
 		commit("frame")
-		-- Suspension fork, stem, riser bar, grips, brake levers: about the
-		-- top of the head tube.
-		local axle = FRONT_AXLE - HEAD
-		local crown = vec(0, -0.16, 0.03)
-		lp.box(crown, vec(0.15, 0.03, 0.05), DARK)
-		for side = -1, 1, 2 do
-			local top = crown + vec(side * 0.055, 0.0, 0)
-			local mid = top + (axle + vec(side * 0.055, 0, 0) - top) * 0.45
-			tube(lp, top, mid, 0.017, STEEL) -- stanchion
-			tube(lp, mid - (mid - top) * 0.1, axle + vec(side * 0.055, 0.02, 0), 0.022, DARK) -- lower
-		end
-		tube(lp, crown, vec(0, 0.04, 0), 0.017, DARK) -- steerer
-		tube(lp, vec(0, 0.03, -0.01), vec(0, 0.05, 0.06), 0.02, DARK) -- stem
-		local bar_y, bar_z = GRIP.y, GRIP.z
-		for side = -1, 1, 2 do
-			tube(lp, vec(0, 0.05, 0.06), vec(side * 0.12, bar_y - 0.02, bar_z + 0.06), 0.012, DARK)
-			tube(lp, vec(side * 0.12, bar_y - 0.02, bar_z + 0.06), vec(side * 0.3, bar_y, bar_z + 0.04), 0.011, DARK)
-			tube(lp, vec(side * 0.24, bar_y, bar_z + 0.045), vec(side * 0.36, bar_y, bar_z + 0.035), 0.018, vec(0.06, 0.06, 0.06)) -- grip
-			tube(lp, vec(side * 0.2, bar_y + 0.01, bar_z + 0.05), vec(side * 0.27, bar_y - 0.01, bar_z + 0.13), 0.006, STEEL) -- lever
-		end
-		commit("steering")
-		wheel(lp, false)
-		commit("front")
-		wheel(lp, true)
-		commit("rear")
-		-- Helmet (worn by the Warp Human): a trail lid with vents and a peak,
-		-- around its own origin at the top of the head.
-		do
-			lp.dome(vec(0, -0.03, 0.0), vec(0.1, 0.1, 0.115), color, 4, 14)
-			for k = -1, 1 do
-				lp.box(vec(k * 0.035, 0.065, 0.01), vec(0.014, 0.01, 0.09), DARK)
-			end
-			local px, py, pz = euler(0.35, 0, 0)
-			lp.box(vec(0, 0.015, 0.115), vec(0.15, 0.01, 0.055), DARK, px, py, pz)
-			lp.ring(vec(0, -0.03, 0), 0.108, 0.006, DARK, 16, Y, X, Z)
-		end
+		-- Worn by the Warp Human.
+		helmet(lp, color, accent)
 		commit("helmet")
+		pack(lp, color)
+		commit("pack")
 		-- Tee: one smooth torso from the waist up through sloping shoulders.
 		local shoulder = vec(0, 1.3, 0.06)
 		torso(lp, HIP + vec(0, -0.04, 0), shoulder + vec(0, 0.02, 0), color)
@@ -418,7 +441,7 @@ local function new(index: number)
 		if on == visible then return end
 		visible = on
 		for name, id in ids do
-			world.set(id, { visible = on and (human == nil or BIKE_PARTS[name] == true) })
+			world.set(id, { visible = on and (human == nil or BIKE_PARTS[name] == true or MODELS[name] ~= nil) })
 		end
 		if human then humans.set(human, { visible = on }) end
 	end
@@ -546,7 +569,7 @@ local function new(index: number)
 	-- body at these world points.
 	local RIDE: any = { pelvis = ZERO, chest = ZERO, hand_l = ZERO, hand_r = ZERO, foot_l = ZERO, foot_r = ZERO }
 	local HUMAN_SET: any = { pos = ZERO, yaw = 0.0, ride = RIDE }
-	local function place_human(root: vector, yaw: number, pelvis: vector, chest: vector, hl: vector, hr: vector, fl: vector, fr: vector)
+	local function place_human(root: vector, yaw: number, pelvis: vector, chest: vector, hl: vector, hr: vector, fl: vector, fr: vector, thrown: boolean)
 		if not human then return end
 		local cy, sy = cos(yaw), sin(yaw)
 		local function lo(v: vector): vector
@@ -556,14 +579,24 @@ local function new(index: number)
 		RIDE.pelvis, RIDE.chest, RIDE.hand_l, RIDE.hand_r, RIDE.foot_l, RIDE.foot_r = lo(pelvis), lo(chest), lo(hl), lo(hr), lo(fl), lo(fr)
 		HUMAN_SET.pos, HUMAN_SET.yaw = root, yaw
 		humans.set(human, HUMAN_SET)
-		-- The helmet sits on the head as it was posed last frame.
+		-- The helmet sits on the head as it is posed now: level with the
+		-- eyes, which look down the trail, or along the neck when thrown off.
 		local head, neck = humans.joint(human, "head"), humans.joint(human, "neck")
 		if head and neck then
-			local up = normalize(head - neck)
-			local fwd = vec(sin(yaw), 0, cos(yaw))
-			local x = normalize(cross(up, fwd))
+			local spine = normalize(head - neck)
+			local ahead = vec(sin(yaw), 0, cos(yaw))
+			local up = if thrown then spine else normalize(Y * 0.9 + ahead * 0.22 + spine * 0.15)
+			local x = normalize(cross(up, ahead))
 			local z = cross(x, up)
-			put(ids.helmet, head + up * 0.1 + z * 0.012, to_euler(x, up, z))
+			put(ids.helmet, head + up * 0.02 + z * 0.012, to_euler(x, up, z))
+		end
+		-- The pack lies along the back, from the hips to between the shoulders.
+		local chest_at, hips_at = humans.joint(human, "chest"), humans.joint(human, "hips")
+		if chest_at and hips_at and neck then
+			local up = normalize(neck - hips_at)
+			local x = normalize(cross(up, vec(sin(yaw), 0, cos(yaw))))
+			local back = cross(up, x)
+			put(ids.pack, chest_at - up * 0.07 + back * 0.085, to_euler(-x, up, back))
 		end
 	end
 
@@ -671,6 +704,7 @@ local function new(index: number)
 
 		-- Bike.
 		put(ids.frame, origin, to_euler(bx, by, bz))
+		put(ids.parts, origin, to_euler(bx, by, bz))
 		local wx, wy, wz = mul(bx, by, bz, sx, sy, sz)
 		put(ids.steering, W(HEAD), to_euler(wx, wy, wz))
 		local tx, ty, tz = euler(front_angle, 0, 0)
@@ -679,6 +713,13 @@ local function new(index: number)
 		tx, ty, tz = euler(rear_angle, 0, 0)
 		ax, ay, az = mul(bx, by, bz, tx, ty, tz)
 		put(ids.rear, W(REAR_AXLE), to_euler(ax, ay, az))
+		tx, ty, tz = euler(crank, 0, 0)
+		ax, ay, az = mul(bx, by, bz, tx, ty, tz)
+		put(ids.cranks, W(CRANK_AT), to_euler(ax, ay, az))
+		local level = to_euler(bx, by, bz)
+		local cy, cz = cos(crank) * CRANK_R, sin(crank) * CRANK_R
+		put(ids.pedal_l, W(CRANK_AT + vec(0.13, cy, cz)), level)
+		put(ids.pedal_r, W(CRANK_AT + vec(-0.13, -cy, -cz)), level)
 
 		if crashing then
 			-- The rider is a ragdoll: every piece follows its two joints.
@@ -699,7 +740,7 @@ local function new(index: number)
 				end
 				local fwd = cross(Y, side)
 				local hyaw = if magnitude(fwd) > 0.01 then atan2(-fwd.x, -fwd.z) else crash_yaw
-				place_human(o - vec(0, 0.9 * LOOK, 0), hyaw, o, sh(w[CHEST]), sh(w[HAND_L]), sh(w[HAND_R]), sh(w[FOOT_L]), sh(w[FOOT_R]))
+				place_human(o - vec(0, 0.9 * LOOK, 0), hyaw, o, sh(w[CHEST]), sh(w[HAND_L]), sh(w[HAND_R]), sh(w[FOOT_L]), sh(w[FOOT_R]), true)
 			end
 			for name, r in rest do
 				local jx, jy, jz = joint_frame(w[r.a], w[r.b], side)
@@ -750,9 +791,9 @@ local function new(index: number)
 					return W(CRANK_AT + vec(side * 0.13, cos(a) * CRANK_R + 0.07, sin(a) * CRANK_R - 0.02))
 				end
 				local function grip_w(side: number): vector
-					return W(HEAD + rot(sx, sy, sz, vec(GRIP.x * side * 0.92, GRIP.y - 0.04, GRIP.z + 0.03)))
+					return W(HEAD + rot(sx, sy, sz, vec(side * 0.3, GRIP.y, GRIP.z + 0.038)))
 				end
-				place_human(origin, yaw, R(POSE[PELVIS]), R(POSE[CHEST]), grip_w(1), grip_w(-1), pedal_at(1), pedal_at(-1))
+				place_human(origin, yaw, R(POSE[PELVIS]), R(POSE[CHEST]), grip_w(1), grip_w(-1), pedal_at(1), pedal_at(-1), false)
 			end
 			-- Hands on the grips: two-bone IK from each shoulder, elbows out
 			-- and back.

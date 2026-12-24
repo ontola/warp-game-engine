@@ -54,6 +54,14 @@ software Vulkan, no GPU timing).
   are the fallback. The freewheel is single clicks of a real hub laid at an
   even pace (`tools/bake_hub.py`), played 15 to 36 clicks a second.
 
+- Riders wear the riding kit (`tailoring.riding`, new in the engine). `cycle`
+  now takes hand targets where the fist closes on the bar and turns the hand
+  to it. Helmet and pack are game meshes placed from `humans.joint`. Bike
+  parts without the player's colour are models (`tools/bake_bike.py`): all of
+  it as `world.mesh` went over the generated geometry budget.
+- `tools/bake_brook.py` takes the steady hiss out of the brook; all beds are
+  6 to 12 dB lower than first mixed (Joep: "subtiel en zachtjes").
+
 ## Measured and open
 
 - Mancave (RTX 5070 Ti), first round after optimising, before the grass,

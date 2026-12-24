@@ -45,18 +45,18 @@ local MIX: { [string]: { db: number, jitter: number?, cooldown: number?, flat: b
 	gate = { db = -4, flat = true },
 	cowbell = { db = -6, jitter = 0.03, cooldown = 1.0, flat = true },
 	-- Birds and beasts, heard from around the riders (lib/nature.module.luau).
-	bird_chaffinch = { db = -13, jitter = 0.03 },
-	bird_tit = { db = -14, jitter = 0.03 },
-	bird_blackbird = { db = -12, jitter = 0.05 },
-	bird_robin = { db = -15, jitter = 0.04 },
-	bird_cuckoo = { db = -15, jitter = 0.03 },
-	woodpecker = { db = -13, jitter = 0.08 },
-	buzzard = { db = -14, jitter = 0.05 },
-	raven = { db = -14, jitter = 0.06 },
-	marmot = { db = -15, jitter = 0.05 },
-	dove = { db = -13, jitter = 0.04 },
-	wren = { db = -17, jitter = 0.06 },
-	owl = { db = -13, jitter = 0.04 },
+	bird_chaffinch = { db = -17, jitter = 0.03 },
+	bird_tit = { db = -18, jitter = 0.03 },
+	bird_blackbird = { db = -16, jitter = 0.05 },
+	bird_robin = { db = -19, jitter = 0.04 },
+	bird_cuckoo = { db = -19, jitter = 0.03 },
+	woodpecker = { db = -17, jitter = 0.08 },
+	buzzard = { db = -18, jitter = 0.05 },
+	raven = { db = -18, jitter = 0.06 },
+	marmot = { db = -19, jitter = 0.05 },
+	dove = { db = -17, jitter = 0.04 },
+	wren = { db = -21, jitter = 0.06 },
+	owl = { db = -17, jitter = 0.04 },
 	-- The screen.
 	count = { db = -6, flat = true },
 	go = { db = -4, flat = true },
@@ -83,13 +83,15 @@ local BEDS: { [string]: { number } } = {
 	snow = { 0.9, 0.7, 0.15, 0 },
 }
 -- Beds, for a source at -20 dB RMS; the synth beds are trimmed to that.
+-- They are all kinds of noise and add up to hiss, so each stays low: a
+-- friendly mountain, heard behind the birds and the bikes.
 local MASTER_DB = -3 -- Everything, cues and beds.
-local BED_DB, ROLL_DB, CAR_DB = -10 + MASTER_DB, -8 + MASTER_DB, -4 + MASTER_DB
-local RAIN_DB = -15 + MASTER_DB
-local LEAVES_DB, BROOK_DB = -10 + MASTER_DB, -5 + MASTER_DB
+local BED_DB, ROLL_DB, CAR_DB = -18 + MASTER_DB, -14 + MASTER_DB, -4 + MASTER_DB
+local RAIN_DB = -21 + MASTER_DB
+local LEAVES_DB, BROOK_DB = -19 + MASTER_DB, -17 + MASTER_DB
 -- Freewheels: a player's own hub is clear, a bot's is in the background.
-local HUB_DB, HUB_BOT_DB = -9 + MASTER_DB, -18 + MASTER_DB
-local LEAVES_TRIM, BROOK_TRIM, HUB_TRIM = 14, 7, 5
+local HUB_DB, HUB_BOT_DB = -15 + MASTER_DB, -25 + MASTER_DB
+local LEAVES_TRIM, BROOK_TRIM, HUB_TRIM = 16.7, 7, 5
 local BED_TRIM, ROLL_TRIM, CAR_TRIM = 18.4, 21.0, -9.5
 
 local function gain_of(db: number): number

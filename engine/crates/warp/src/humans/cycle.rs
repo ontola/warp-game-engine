@@ -6,6 +6,10 @@
 //! knees ahead, the feet stay along the pedals and the head looks ahead.
 use super::{Bone::*, Mat4, Quat, Rig, Skeleton, Vec3, turn};
 
+/// From the wrist to the middle of a closed fist: metres along the hand and
+/// out of its back.
+const FIST: Vec3 = Vec3::new(0.09, -0.03, 0.0);
+
 /// Where the body's ends go (person space). The defaults are a rider
 /// standing on the pedals of a mountain bike, cranks level.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,7 +115,23 @@ pub(super) fn apply(rig: &Rig, body: &Skeleton, palette: &mut [Mat4], ride: Ride
         let _ = sign;
     }
 
-    // Arms: the wrists to the grips, elbows out and down.
-    body.arms.reach_primary(palette, r.hand_r);
-    body.arms.reach_support(palette, r.hand_l);
+    // Arms: each fist closes on its grip, elbows out and down. The hand
+    // carries on from the forearm, bent up a little at the wrist, its back to
+    // the sky, so it lies over a bar and still looks right thrown off one.
+    for (left, [elbow, hand], grip) in [(false, [LowerArmR, HandR], r.hand_r), (true, [LowerArmL, HandL], r.hand_l)] {
+        let mut wrist = grip;
+        let mut hold = Quat::IDENTITY;
+        for _ in 0..3 {
+            if left { body.arms.reach_support(palette, wrist) } else { body.arms.reach_primary(palette, wrist) }
+            let forearm = (at(hand, palette) - at(elbow, palette)).normalize_or(Vec3::Z);
+            let sky = Vec3::new(if left { 0.25 } else { -0.25 }, 1.0, 0.0);
+            let along = (forearm + 0.35 * sky.reject_from_normalized(forearm).normalize_or(Vec3::Y)).normalize();
+            let back = sky.reject_from_normalized(along).normalize_or(Vec3::Y);
+            hold = Quat::from_mat3(&glam::Mat3::from_cols(along, back, along.cross(back)));
+            wrist = grip - hold * FIST;
+        }
+        let q = hold * render::humans::hand_frame(left).inverse();
+        let i = joint(hand);
+        palette[i] = Mat4::from_rotation_translation(q, at(hand, palette) - q * body.rest(hand));
+    }
 }

@@ -480,6 +480,13 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     let n = dr_facet(s);
     let col = dr_unpack(s.uv0.x) * s.bary.x + dr_unpack(s.uv1.x) * s.bary.y + dr_unpack(s.uv2.x) * s.bary.z;
     if s.kind == 3u {
+        if s.uv0.y > 4.5 {
+            // Bikes and helmets: smooth normals. 5 cloth and plastic, 6 paint,
+            // 7 bare metal, 8 rubber.
+            let f = u32(s.uv0.y + 0.5);
+            let rough = select(select(select(0.72, 0.24, f == 6u), 0.3, f == 7u), 0.88, f == 8u);
+            return SurfaceOut(col, s.n, rough, select(0.0, 1.0, f == 7u), vec3<f32>(0.0));
+        }
         if s.uv0.y > 3.5 {
             let fw = max(max(length(s.dx), length(s.dy)), 1e-4);
             return dr_ice(s.p.xz, col, n, fw);
