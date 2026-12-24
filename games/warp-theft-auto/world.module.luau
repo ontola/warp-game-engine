@@ -11,6 +11,7 @@ local shells = require("building_shell")
 local architecture = require("architecture")
 local oldTown = require("old_town")
 local townPlan = require("old_town_plan")
+local facade = require("facade")
 local city = { STEP = sidewalk.step, BOUND = 178, pavement = sidewalk.at }
 local v = vector.create
 local STEP = city.STEP
@@ -63,6 +64,19 @@ local function obstacle(s,x,y,z,w,h,d,color,surface,extra,model)
 end
 
 city.resetVehicles = shells.resetVehicles
+
+-- Climbable relief on the walls and clutter on the roof of one building.
+-- Rooftop solids join the roof index and fall with the building.
+local function dress(s,b,walls,roofs)
+    for _,opts in walls do facade.dress(s,b,opts) end
+    for _,r in roofs do
+        for _,c in facade.roof(b,r.opts,b.seed+r.salt,r.keep) do
+            local id,hit=obstacle(s,c.x,c.y,c.z,c.w,c.h,c.d,c.color)
+            if b.structure then table.insert(b.structure.parts,{id=id,hit=hit,solid=true}) end
+        end
+    end
+    facade.finish(b)
+end
 
 -- A live script reload can still be running a city built before Old Town.
 function city.groundRoom(s,id)
@@ -293,6 +307,14 @@ local function office(s,x,z,ix,iz,seed)
     else
         shells.trim(lobby,sign(x,BLOCK_Y+3.44,z+d/2+2.16,6.0,1.20,"#24616a",1))
     end
+    local rim={top=BLOCK_Y+h+4.9,overhang=.3,depth=.7}
+    local crown=if landmark or noise(seed,ix,iz,5)>.38 then {{x=x,z=z,w=w*.72,d=d*.75}} else {}
+    dress(s,lobby,{
+        {style="lobby",x=x,z=z,w=w+6,d=d+4,base=BLOCK_Y,top=BLOCK_Y+GROUND_HEIGHT,street=BLOCK_Y,front=true,
+            rim={top=BLOCK_Y+GROUND_HEIGHT,overhang=0,depth=1}},
+        {style="office",x=x,z=z,w=w,d=d,base=BLOCK_Y+GROUND_HEIGHT,top=BLOCK_Y+GROUND_HEIGHT+h,street=BLOCK_Y,
+            fascia=false,from=BLOCK_Y+GROUND_HEIGHT,rim=rim},
+    },{{salt=7,keep=crown,opts={style="office",x=x,z=z,w=w+.6,d=d+.6,rim=rim}}})
 end
 
 local function hotel(s,x,z,ix,iz,seed)
@@ -323,6 +345,10 @@ local function hotel(s,x,z,ix,iz,seed)
             shells.body(b,tone,HOTEL,obstacle(s,u,BLOCK_Y+(h+GROUND_HEIGHT)/2,center,w,h-GROUND_HEIGHT,b.d,tone,HOTEL))
             shells.part(b,obstacle(s,u,BLOCK_Y+h+.2,center,w+.5,.4,b.d+(if home then 0 else .55),LIMESTONE))
             shells.part(b,obstacle(s,u,BLOCK_Y+h+.95,center-2,w*.28,1.5,b.d*.29,"#919e99"))
+            local rim={top=BLOCK_Y+h+.4,overhang=.25,depth=.4}
+            dress(s,b,{{style="hotel",x=u,z=center,w=w,d=b.d,base=BLOCK_Y+GROUND_HEIGHT,top=BLOCK_Y+h,
+                street=BLOCK_Y,ground=BLOCK_Y+GROUND_HEIGHT,front=true,rim=rim}},
+                {{salt=11,keep={{x=u,z=center-2,w=w*.28,d=b.d*.29}},opts={style="hotel",x=u,z=center,w=w,d=b.d,rim=rim}}})
         end
         if home then
             shells.trim(b,box(u,BLOCK_Y+2.78,z+d/2+.36,3.65,.18,1.12,"#397c7c"))
@@ -346,6 +372,13 @@ local function docks(s,x,z,ix,iz,seed)
             shells.part(b,obstacle(s,x-5+side*4,BLOCK_Y+h+1.5,z-8,1.4,2.2,1.4,METAL))
         end
     end
+    local rim={top=BLOCK_Y+h+.4,overhang=.5,depth=.4}
+    local stacks={}
+    if b.use=="factory" then
+        for _,side in {-1,1} do table.insert(stacks,{x=x-5+side*4,z=z-8,w=1.4,d=1.4}) end
+    end
+    dress(s,b,{{style="warehouse",x=x-5,z=z-3,w=22,d=23,base=BLOCK_Y,top=BLOCK_Y+h,street=BLOCK_Y,front=true,rim=rim}},
+        {{salt=13,keep=stacks,opts={style="warehouse",x=x-5,z=z-3,w=22,d=23,rim=rim}}})
     for i=0,2 do
         local c = sample(CONTAINERS,noise(seed,ix,iz,33+i))
         local units = if noise(seed,ix,iz,37+i)>.53 then 2 else 1
@@ -672,6 +705,7 @@ function city.build(seed,data,baked)
     local s = { seed=seed, blocks={}, buildings={}, parks={}, walkLoops={}, plantSites={}, lamps={}, lampRanges={}, landmarks={}, furnitureSites={} }
     s.towers, s.floors = {}, {}
     shells.init(s)
+    facade.init(s)
     for i=1,36 do s.blocks[i]={} end
     box(0,-3.9,0,30000,.8,30000,"#467e84",WATER)
     box(0,-2,0,BOUND*2,4,BOUND*2,"#61666a",ASPHALT,true)

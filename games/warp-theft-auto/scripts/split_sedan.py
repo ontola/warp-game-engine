@@ -202,6 +202,21 @@ def add_inserts(meshes, views, accessors):
     return data
 
 
+def car_surfaces(doc, paint):
+    """The fleet's procedural paint, chrome and trim (bake_fleet.FINISHES)."""
+    from bake_fleet import FINISHES, PAINTS, AXLES
+    body = [-.15, 1.12, -2.21, 2.19]
+    looks = {"Body_Paint": dict(FINISHES[paint], clearcoat=1, coat_roughness=.03, orange_peel=.3, scratches=.08,
+                                swirls=.2, dust=.12, seed=29+list(PAINTS).index(paint)),
+             "Body_Chrome": dict(kind="chrome", fade=.05, dust=.1),
+             "Body_Plastic": dict(kind="plastic", fade=.15, dust=.15)}
+    for m in doc["materials"]:
+        if m["name"] in looks:
+            m.setdefault("extras", {})["warpCar"] = dict(looks[m["name"]], body=body, axles=AXLES)
+        if m["name"] == "Body_Paint":
+            m["pbrMetallicRoughness"].update(roughnessFactor=.36)
+
+
 def wreck_descriptor(model):
     # The same shell, crushed geometry and detachable parts can all share one
     # set of burn materials, irrespective of the paint the vehicle started with.
@@ -220,7 +235,9 @@ def wreck_descriptor(model):
                 color, rough, metal = [.077, .071, .064, 1], .78, .32
             else:
                 color, rough, metal = [.021, .020, .019, 1], .95, .02
-            material["extras"] = {**original.get("extras", {}), "warpSurface": 220}
+            # The burn is the game's own surface: never a procedural car surface.
+            extras = {k: v for k, v in original.get("extras", {}).items() if k != "warpCar"}
+            material["extras"] = {**extras, "warpSurface": 220}
         material["pbrMetallicRoughness"] = {
             "baseColorFactor": color, "roughnessFactor": rough, "metallicFactor": metal,
         }
@@ -285,6 +302,7 @@ def bake():
         doc["nodes"] = [{"name": name, "mesh": i, "extras": {"warpPart": i}} for i, name in enumerate(NAMES)]
         doc["materials"] = doc["materials"][:8] + [{"name":"Cabin_Charcoal","pbrMetallicRoughness":{
             "baseColorFactor":[.075,.083,.088,1],"roughnessFactor":.94,"metallicFactor":0}}]
+        car_surfaces(doc, path.stem.partition("-")[2] or "teal")
         doc["meshes"], doc["accessors"], doc["bufferViews"] = meshes, accessors, views
         doc["buffers"] = [doc["buffers"][0], {"uri":"toyama-inserts.bin","byteLength":len(inserts)}]
         yield path, (json.dumps(doc, separators=(",", ":"))+"\n").encode()

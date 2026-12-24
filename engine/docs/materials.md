@@ -31,6 +31,25 @@ Warp samples grain and relief on the undeformed mesh, using the length of
 each transformed axis to keep the pattern in metres. The branch and wind
 transforms carry relief normals with the wood.
 
+## Procedural car surfaces
+
+Set `"extras": {"warpCar": {...}}` on an opaque, untextured or textured glTF
+material to give it the car surface Sideways uses: clear coat, metallic or
+pearl flakes, orange peel, swirl marks, scratches, chips, dust, mud and rust.
+`kind` is `paint` (default), `rubber`, `metal`, `chrome` or `plastic`;
+`finish` is `solid`, `metallic`, `pearl` or `candy`, with `second` the pearl
+or candy colour. The numbers `clearcoat`, `coat_roughness`, `flake`,
+`flake_size`, `flake_spread`, `orange_peel`, `chips`, `scratches`, `swirls`,
+`fade`, `dust`, `mud`, `rust` and `wetness` match `render::GpuCarMaterial`;
+`dirt` is the grime colour, `seed` varies the pattern and `body`
+(`[x0, x1, z0, z1]`, metres) and `axles` place the grime around the wheels.
+The base colour, roughness and metalness come from the material itself.
+Warp rejects unknown keys, a texture-array layer or a non-opaque material.
+
+Paint variants that point at the same buffers and nodes (same `.gltf`
+geometry, other materials) load their geometry once: `World` keys models by
+that geometry and gives each variant only its own material table.
+
 ## Material maps
 
 Each texture layer can carry a material map (`TextureSource::orm`) in glTF's
