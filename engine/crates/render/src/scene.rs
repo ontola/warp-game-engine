@@ -478,8 +478,28 @@ pub fn sibling_map(albedo: &std::path::Path, kinds: &[&str]) -> Option<std::path
     kinds.iter().flat_map(|k| ["jpg", "png"].map(|e| albedo.with_file_name(format!("{prefix}_{k}{suffix}.{e}")))).find(|p| crate::files::exists(p))
 }
 
-/// Decode an albedo with its sibling normal and material maps.
+/// The files [`Scene::add_texture`] reads for `albedo`: itself and the maps
+/// beside it.
+pub fn texture_files(albedo: &std::path::Path) -> Vec<std::path::PathBuf> {
+    std::iter::once(albedo.to_path_buf()).chain(["normal", "nor_gl", "orm", "arm", "ao", "occlusion", "rough", "roughness", "metal", "metallic", "metalness"]
+        .iter().filter_map(|kind| sibling_map(albedo, &[kind]))).collect()
+}
+
+/// Decode an albedo with its sibling normal and material maps, or take them
+/// from [`crate::precook`] where [`decode_texture_ahead`] ran.
 fn decode_texture(path: &std::path::Path, encoding: NormalEncoding) -> Result<TextureSource, String> {
+    crate::precook::scope(&format!("texture/{}/{encoding:?}", path.display()), || {
+        let mut maps = crate::precook::step_pictures("maps", || decode_maps(path, encoding).map(|t| vec![Some(t.rgba), t.normal, t.orm]))?.into_iter();
+        let mut next = || maps.next().flatten();
+        Ok(TextureSource { name: path.display().to_string(), rgba: next().ok_or("a texture without colour")?, normal: next(), orm: next() })
+    })
+}
+
+/// Inside [`crate::precook::record`]: what [`Scene::add_texture_with_normal_encoding`]
+/// will decode for `path`.
+pub fn decode_texture_ahead(path: &std::path::Path, encoding: NormalEncoding) { let _ = decode_texture(path, encoding); }
+
+fn decode_maps(path: &std::path::Path, encoding: NormalEncoding) -> Result<TextureSource, String> {
     // The normal map sits beside the albedo: x_albedo.jpg, x_normal.jpg
     // (or .png), or Poly Haven's x_diff_1k.jpg, x_nor_gl_1k.jpg.
     let normal_path = sibling_map(path, &["normal", "nor_gl"]);
@@ -830,6 +850,27 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// What the scene holds, by name, as plain bytes: for a test that two
+    /// ways to build one give the same scene.
+    pub fn contents(&self) -> Vec<(String, Vec<u8>)> {
+        let mut all: Vec<(String, Vec<u8>)> = vec![
+            ("vertices".into(), bytemuck::cast_slice(&self.vertices).to_vec()),
+            ("cluster verts".into(), bytemuck::cast_slice(&self.cluster_verts).to_vec()),
+            ("tris".into(), bytemuck::cast_slice(&self.tris).to_vec()),
+            ("clusters".into(), bytemuck::cast_slice(&self.clusters).to_vec()),
+            ("materials".into(), bytemuck::cast_slice(&self.materials).to_vec()),
+            ("instances".into(), bytemuck::cast_slice(&self.instances).to_vec()),
+            ("aux".into(), bytemuck::cast_slice(&self.aux).to_vec()),
+            ("sky".into(), self.sky.as_ref().map(|s| bytemuck::cast_slice(&s.2).to_vec()).unwrap_or_default()),
+        ];
+        for t in &self.textures {
+            let maps = [Some(&t.rgba), t.normal.as_ref(), t.orm.as_ref()];
+            all.push((t.name.clone(), maps.into_iter().flat_map(|i| i.map(|i| i.as_raw().clone()).unwrap_or_default()).collect()));
+        }
+        all.extend(self.skinning.actors.iter().enumerate().map(|(i, a)| (format!("actor {i}"), format!("{:?}", a.influences).into_bytes())));
+        all
+    }
+
     /// Exact immutable mesh buffers and reserved array sizes, for rewinding
     /// runtime state on the same renderer. This does not compare textures or
     /// dynamic instance/material/auxiliary values; those still need restoring.

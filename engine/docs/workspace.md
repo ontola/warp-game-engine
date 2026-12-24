@@ -13,12 +13,11 @@ engine/
                             renderer test fixtures
   tools/                    Python diagnostics: frame budgets, scenarios
   docs/                     these guides; docs/log/ holds the development log
-games/
-  sideways/                 rally game: app/, sim/, determinism/, assets/,
-                            data/, scenarios/, tools/
-  growing-guns/             arena shooter: app/, sim/, mods/, scripts/,
-                            assets/, tools/
-  hello-warp/               a Luau-only game for the warp executable
+games/                      one folder per game, all listed in INDEX.md
+  sideways/, growing-guns/, spaceracer/, spellstorm/
+                            Rust games: app/, sim/, their assets and scripts
+  hello-warp/, ...          Luau games: main.luau, lib/, sounds/, scripts/
+lobbies/game-room/          Splitscreen Club's lobby and its browser host
 website/                    the static site built from these docs
 ```
 
@@ -30,6 +29,10 @@ website/                    the static site built from these docs
 | `render` | The renderer: GPU-driven clusters with LOD, a visibility buffer, HDR shading in physical units, sun and sky light, shadows, vegetation, atmosphere, particles, effects, HUD, temporal reconstruction and optional DLSS. Headless by design. | wgpu, glyphon, meshopt |
 | `app` | The game shell: window and presentation, a fixed tick with interpolation, keyboard, mouse and gamepads as one `Controls` type, split screen, F11 fullscreen, F12 screenshots, headless frames (`Headless`, `capture`), JSON scripted playtests (`app::script`), menus (`app::ui`) and speaker output (`app::sound`). | render, audio, winit, gilrs, cpal |
 | `audio` | Engine-sound synthesis, tyre sounds, sample playback for effects (`sfx`), WAV and Ogg Vorbis decoding, spectrograms, and the procedural synth (`audio::synth`). | lewton, serde, toml |
+| `beat` | The beat of the music people play on the host, told by Splitscreen Club. See [the beat](beat.md). | |
+| `body` | Bodies that move without hand animation: a standard skeleton, built-in motion-captured clips (CC0), `Gait` (what to blend from what a body does), rigs of rigid pieces. See [animation](animation.md). | |
+| `architecture` | Buildings inside and out from glTF (AtomicBuildings, IFC). See [buildings](architecture.md). | |
+| `splitscreen-club` | Native Splitscreen Club client: party host, seats, wire contract. | |
 | `physics` | Rigid bodies on Rapier with enhanced determinism: static boxes, dynamic boxes, spheres and capsules, impulses, radial blasts, ball joints and rays. | rapier3d, kern, glam |
 | `assets` | Asset import: static glTF models with materials and textures (`assets::gltf`), and baked weighted characters (`assets::skinned`). | render, gltf, image |
 | `net` | Online play over iroh (QUIC with hole punching and relays): a host and clients exchange the game's own typed messages through channels the game loop polls. | iroh, tokio, postcard |

@@ -118,6 +118,7 @@ pub(super) fn shape(p: &Person, alpha: f32, door: f32) -> Digits {
             let plant = ramp(0., 0.27, t) * (1. - ramp(0.4, 0.72, t));
             [mix(RELAXED, OPEN, plant), mix(RELAXED, LEDGE, plant)]
         }
+        "mount" => both(mix(RELAXED, OPEN, ramp(0., 0.22, t) * (1. - ramp(0.66, 0.92, t)))),
         "board" => {
             let hook = mix(RELAXED, HOOK, ramp(0.35, 0.9, door));
             // The outside hand holds the door: the left one on the

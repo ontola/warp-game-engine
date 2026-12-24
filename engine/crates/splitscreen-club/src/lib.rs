@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use tungstenite::{Message, stream::MaybeTlsStream};
 
 pub mod lobby;
+mod music;
 pub mod artwork;
 pub mod party;
 pub mod load;
@@ -155,6 +156,7 @@ pub struct State {
     pub connected: bool,
     host_sdk: Option<u64>,
     party: Value,
+    music: Option<music::Heard>,
     frames: BTreeMap<String, Value>,
     frame_at: Option<Instant>,
     edges: BTreeMap<usize, ButtonEdges>,
@@ -168,8 +170,12 @@ pub struct State {
 impl State {
     pub fn new(game_id: String) -> Self {
         Self { game_id, session: String::new(), phase: "idle".into(), connected: false, host_sdk: None,
-            party: json!({}), frames: BTreeMap::new(), frame_at: None, edges: BTreeMap::new(), activity_at: BTreeMap::new(), max_seats: 4 }
+            party: json!({}), music: None, frames: BTreeMap::new(), frame_at: None, edges: BTreeMap::new(), activity_at: BTreeMap::new(), max_seats: 4 }
     }
+
+    /// The beat of the host's music now. None without music or a steady
+    /// beat, and on hosts that cannot hear it: play as if there were none.
+    pub fn music_beat(&self) -> Option<beat::Beat> { self.music.filter(|_| self.connected).map(|m| m.now()) }
 
     pub fn is_running(&self) -> bool { self.connected && self.phase == "running" }
 
@@ -284,10 +290,12 @@ impl State {
             "welcome" => {
                 if msg["protocol_version"].as_u64() != Some(1) { return vec![Command::Error("Unsupported or missing Splitscreen Club protocol_version".into())]; }
                 self.connected = true;
+                self.music = None;
                 self.host_sdk = msg["godot_sdk"].as_u64();
                 self.party = msg.get("party").cloned().unwrap_or_else(|| json!({}));
                 vec![Command::Connected]
             }
+            "music_beat" => { self.music = music::Heard::from(&msg); vec![] }
             "party_state" => { self.party = msg.get("party").cloned().unwrap_or_else(|| json!({})); vec![] }
             // Small and fast: the Back panel while someone holds Back, without
             // waiting for (or resending) the whole party with its screenshots.
@@ -508,7 +516,7 @@ impl Client {
 }
 
 fn transport(config: Config, outgoing: Receiver<Value>, incoming: &Sender<Incoming>) -> Result<(), String> {
-    let mut hello = json!({"type":"hello", "role":"game", "game":config.game_id});
+    let mut hello = json!({"type":"hello", "role":"game", "game":config.game_id, "music_beat":true});
     if !config.token.is_empty() { hello["token"] = json!(config.token); }
     transport_with(&config.url, hello, outgoing, incoming)
 }
@@ -955,7 +963,7 @@ mod tests {
             stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let mut socket = tungstenite::accept(stream).unwrap();
             let hello: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
-            assert_eq!(hello, json!({"type":"hello","role":"game","game":"sideways","token":"test-token"}));
+            assert_eq!(hello, json!({"type":"hello","role":"game","game":"sideways","music_beat":true,"token":"test-token"}));
             for msg in [json!({"type":"welcome","protocol_version":1,"party":{}}), prepare()] { socket.send(Message::Text(msg.to_string().into())).unwrap(); }
             let ready: Value = serde_json::from_str(socket.read().unwrap().to_text().unwrap()).unwrap();
             assert_eq!(ready, json!({"type":"ready","session":"s1"}));
@@ -975,5 +983,21 @@ mod tests {
         assert!(throttle, "host controller frame did not reach canonical seat");
         client.notify_finished("s1").unwrap();
         server.join().unwrap();
+    }
+
+    #[test]
+    fn the_beat_comes_goes_and_ends_with_the_host() {
+        let now = Instant::now();
+        let mut s = State::new("dancer".into());
+        s.receive(json!({"type":"welcome","protocol_version":1,"party":{}}), now);
+        assert_eq!(s.music_beat(), None, "a host that cannot hear says nothing");
+        let on = json!({"type":"music_beat","beat":{"bpm":120.0,"at_ms":0.0,"count":0}});
+        s.receive(on.clone(), now);
+        assert_eq!(s.music_beat().unwrap().bpm, 120.0);
+        s.receive(json!({"type":"music_beat"}), now);
+        assert_eq!(s.music_beat(), None);
+        s.receive(on, now);
+        s.connected = false;
+        assert_eq!(s.music_beat(), None);
     }
 }

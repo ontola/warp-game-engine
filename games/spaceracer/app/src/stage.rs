@@ -5,6 +5,7 @@ use super::{
     visuals::{material, quad, surface},
 };
 use assets::woodland;
+use render::slowly::pause;
 use glam::{Affine3A, Mat3, Quat, Vec3};
 use render::{
     Scene,
@@ -151,6 +152,8 @@ struct Walker {
 }
 pub struct Stage {
     pub landscape: Arc<Landscape>,
+    /// Height of the forest lake's surface (none in other worlds).
+    pub lake: Option<f32>,
     pub obstacles: Vec<Obstacle>,
     pub lamps: Vec<LocalLight>,
     dynamic: Vec<(usize, Request)>,
@@ -402,7 +405,8 @@ fn mat(scene: &mut Scene, name: &str, cache: &mut HashMap<String, u32>) -> u32 {
     m
 }
 impl Stage {
-    pub fn build(scene: &mut Scene, race: &Race, root: &Path) -> Result<Self, String> {
+    /// With pauses (`kern::slowly`).
+    pub async fn build(scene: &mut Scene, race: &Race, root: &Path) -> Result<Self, String> {
         // Stable texture slots for the faithful facade and road-reflection shader.
         for name in [
             "office-facade.png",
@@ -410,6 +414,7 @@ impl Stage {
             "city-billboards.png",
         ] {
             scene.add_texture(&root.join(format!("source/assets/{name}")))?;
+            pause().await;
         }
         let landscape = stage_terrain::generate(race);
         let water = race
@@ -426,24 +431,23 @@ impl Stage {
             "ocean" => surface(scene, 15, [0.16, 0.29, 0.27], 0.9, 1.),
             _ => surface(scene, 6, [0.04, 0.1, 0.09], 0.8, 1.),
         };
-        stage_terrain::mesh(scene, &landscape, ground_mat);
+        pause().await;
+        stage_terrain::mesh(scene, &landscape, ground_mat).await;
         if race.biome == "forest" {
-            let shore = image::RgbaImage::from_fn(256, 256, |x, z| {
-                let h = landscape.height(
-                    x as f32 / 255. * 7680. - 3840.,
-                    z as f32 / 255. * 7680. - 3840.,
-                );
-                let v = ((-(water - h).max(0.) / 14.).exp() * 255.) as u8;
+            // Metres of water over the lake bed, 0..64 m, for the lake
+            // surface (surfaces.wgsl kind 3, engine warp_water). The albedo
+            // array is sRGB: encode so the shader samples depth / 64 linearly,
+            // which also gives the shallows the finest steps.
+            let depth = image::RgbaImage::from_fn(512, 512, |x, z| {
+                let h = landscape.height(x as f32 / 511. * 7680. - 3840., z as f32 / 511. * 7680. - 3840.);
+                let l = (water - h).clamp(0., 64.) / 64.;
+                let e = if l <= 0.0031308 { 12.92 * l } else { 1.055 * l.powf(1. / 2.4) - 0.055 };
+                let v = (e * 255.).round() as u8;
                 image::Rgba([v, v, v, 255])
             });
-            scene.add_image("spaceracer-shore", shore);
-        }
-        if race.biome == "forest" {
-            let m = surface(scene, 3, [0.008, 0.065, 0.09], 0.16, 1.);
-            let mut p = Primitive {
-                material: m,
-                ..Default::default()
-            };
+            scene.add_image("spaceracer-lake-depth", depth);
+            let m = surface(scene, 3, [0.005, 0.026, 0.03], 0.05, 1.);
+            let mut p = Primitive { material: m, ..Default::default() };
             quad(
                 &mut p,
                 [
@@ -463,6 +467,7 @@ impl Stage {
         } else {
             Vec::new()
         });
+        pause().await;
         let nodes = Arc::new(race.world.track.nodes.clone());
         let road: Arc<Vec<Bounds>> = Arc::new(
             (0..nodes.len())
@@ -846,7 +851,18 @@ impl Stage {
             .unwrap()
             .get::<mlua::Function>("build")
             .map_err(|e| e.to_string())?;
-        host.run(0,"build",|lua|function.call::<()>(lua.to_value(&serde_json::json!({"seed":race.world.track.seed,"biome":race.biome,"nodes":nodes.len(),"water":water,"length":race.world.track.length,"venue":venue_on()}))?)).ok_or_else(||host.drain_log().join("\n"))?;
+        pause().await;
+        let args = serde_json::json!({"seed":race.world.track.seed,"biome":race.biome,"nodes":nodes.len(),"water":water,"length":race.world.track.length,"venue":venue_on()});
+        let built = match render::slowly::left() {
+            None => host.run(0, "build", |lua| function.call::<()>(lua.to_value(&args)?)),
+            Some(left) => {
+                let call = host.run(0, "build", |lua| function.bind(lua.to_value(&args)?)).ok_or_else(|| host.drain_log().join("\n"))?;
+                host.run_slowly(0, "build", &call, left, async || { pause().await; render::slowly::left().unwrap_or_default() }).await
+            }
+        };
+        built.ok_or_else(|| host.drain_log().join("\n"))?;
+        pause().await;
+        let requests = std::mem::take(&mut *requests.lock().unwrap());
         let mut materials = HashMap::new();
         let mut liner_palette = None;
         let mut meshes = HashMap::<(String, String), (usize, Vec3, Vec3)>::new();
@@ -857,7 +873,8 @@ impl Stage {
         let mut buildings = Vec::new();
         let live = race.biome == "forest" && live_trees();
         let mut recipe_trees = Vec::new();
-        for r in requests.lock().unwrap().iter() {
+        for r in &requests {
+            pause().await;
             *counts.entry(r.mesh.clone()).or_insert(0) += 1;
             let tree = r.mesh.strip_prefix("tree").map(|id| {
                 &trees[tree_form_index(id.parse().unwrap_or(0), r.xf)]
@@ -1022,7 +1039,7 @@ impl Stage {
         println!(
             "stage {}: {} static/dynamic parts ({} solid), {} traffic/creatures, {} walkers",
             race.biome,
-            requests.lock().unwrap().len(),
+            requests.len(),
             obstacles.len(),
             dynamic.len(),
             walkers.lock().unwrap().len()
@@ -1049,6 +1066,7 @@ impl Stage {
         counts.insert("octopus".into(), animals.len());
         let walker_data = walkers.lock().unwrap().clone();
         let lamps = lamps.lock().unwrap().clone();
+        pause().await;
         let crowd = spectator_crowd(scene, race, &spectators.lock().unwrap(), &mut materials);
         let gore = crowd.as_ref().map(|_| {
             let meshes = render::crowd_gibs::GibMeshes::new(scene);
@@ -1071,6 +1089,7 @@ impl Stage {
             crowd.as_ref().map_or(0, |c| c.len())
         );
         Ok(Self {
+            lake: (race.biome == "forest").then_some(water),
             landscape,
             obstacles,
             lamps,
@@ -1752,7 +1771,7 @@ mod tests {
         for biome in ["city", "forest", "cell", "desert", "ocean"] {
             let race = Race::new(31, "normal", biome, 1, 3);
             let mut scene = Scene::default();
-            let stage = Stage::build(&mut scene, &race, &root).unwrap();
+            let stage = render::slowly::at_once(Stage::build(&mut scene, &race, &root)).unwrap();
             let count = |name: &str| *stage.counts.get(name).unwrap_or(&0);
             let has_motion = |kind: &str| {
                 stage.dynamic.iter().any(|(_, r)| {

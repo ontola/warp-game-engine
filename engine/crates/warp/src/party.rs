@@ -165,6 +165,9 @@ impl Party {
     /// and gives the room the screen, as its Back button does.
     pub fn to_lobby(&self) { if let Err(e) = self.host.client.request_overlay() { eprintln!("splitscreen-club: {e}"); } }
 
+    /// The beat of the host's music now (`music.beat()`).
+    pub fn music_beat(&self) -> Option<beat::Beat> { self.host.client.state.music_beat() }
+
     pub fn room_log(&self, text: &str) { let _ = self.host.client.room_log(text); }
 
     /// Once per tick: a spare controller touched shows "Press A to join"

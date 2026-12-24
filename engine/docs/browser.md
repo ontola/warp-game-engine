@@ -407,6 +407,29 @@ Warp Theft Auto's scene is byte for byte the one built in a single call.
 On a 4-core cloud machine with a software GPU the longest step on the page went
 from 7.1 s to 0.9 s (the real renderer: skinning buffers and texture mips).
 
+What must stay on the page but is long is written once as an `async` function
+that pauses now and then (`kern::slowly`: `pause().await`). A native build
+runs it in one go (`at_once`); the page runs a slice, draws the room, and goes
+on (`app::paced`, or `app::web::slowly` for work that makes things on the
+GPU, which also sets and resets the process-wide renderer switches around each
+slice). A slice is as long as the last pause, 8 to 100 ms. Do not keep a lock,
+a borrow or a switch across a pause. Used for:
+
+- The renderer (`Renderer::slowly`): pauses between its passes, per skinned
+  actor, per mesh and per texture layer. A Rust game names its first scene in
+  `Game::first_scene`, so `app::web::draw_ahead` makes the renderer before the
+  game appears; `Frame::made` hands it over.
+- The stage of Sideways (`Race::with_scenery_slowly`, `scene::build_async`):
+  the same race and scene, with a pause per terrain chunk. Its pictures, trees and cars are made in the
+  workers meanwhile (`sideways_web::ahead`; the test
+  `a_stage_made_ahead_is_the_same_stage`).
+- Space Racer's race (`Racer::slowly`) and Spellstorm's arena
+  (`View::build_slowly`). The Luau that places Space Racer's scenery pauses
+  inside the script (`script::Host::run_slowly` with `slowly::left()`).
+
+Check such a build with `slowly::in_slices`, which stops at every pause, and
+`Scene::contents`: the scene must be byte for byte the one made at once.
+
 ## Error reports (Sentry)
 
 `lobbies/game-room/host/web/error-report.js` sends the browser

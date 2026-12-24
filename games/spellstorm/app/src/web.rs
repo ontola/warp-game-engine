@@ -90,8 +90,10 @@ mod page {
         app::web::progress(Some(0.62), "Spellstorm: reading the wizards and monsters");
         app::web::yield_to_browser().await;
         let t1 = web_time::Instant::now();
-        let kits = crate::kits::Kits::load(None)?;
-        let mut game = crate::play::Spellstorm::with_party(kits, players.max(1), 0, seed, None);
+        let mut game = app::paced(async {
+            let kits = crate::kits::Kits::load_slowly(None).await?;
+            Ok::<_, String>(crate::play::Spellstorm::slowly(kits, players.max(1), 0, seed, None).await)
+        }).await?;
         #[cfg(target_os = "android")]
         game.start_sound();
         app::web::log(&format!("spellstorm: kits loaded in {:.0} ms", t1.elapsed().as_secs_f32() * 1000.0));
@@ -106,7 +108,7 @@ mod page {
         app::web::yield_to_browser().await;
         let t2 = web_time::Instant::now();
         // The scene now, not in the first frame, where it froze the screen.
-        game.prepare()?;
+        app::paced(game.prepare_slowly()).await?;
         app::web::log(&format!("spellstorm: arena built in {:.0} ms", t2.elapsed().as_secs_f32() * 1000.0));
         // On a phone the renderer (buffers, texture arrays, mips) is made on a
         // helper thread, so the room's loading card keeps moving; in a

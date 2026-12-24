@@ -74,6 +74,21 @@ pub mod android;
 pub use android as web;
 #[cfg(target_os = "android")]
 mod android_pads;
+
+/// Work with pauses (`kern::slowly`) that makes nothing on the GPU: a slice
+/// of it, a frame of whatever is on screen, and on. A slice is as long as
+/// the last frame took, so neither starves the other.
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+pub async fn paced<T>(work: impl std::future::Future<Output = T>) -> T {
+    let mut work = Box::pin(work);
+    let mut slice = 8.0;
+    loop {
+        if let Some(done) = render::slowly::poll_for(work.as_mut(), slice) { return done; }
+        let t = web_time::Instant::now();
+        web::yield_to_browser().await;
+        slice = (t.elapsed().as_secs_f32() * 1000.0).clamp(8.0, 100.0);
+    }
+}
 pub use frame_rate::FrameRate;
 
 pub mod couch;
@@ -127,16 +142,19 @@ pub struct Frame<'a> {
     pub hdr: Option<render::hdr::HdrDisplay>,
     stream_generated_textures: bool,
     renderer: &'a mut Option<Renderer>,
+    /// The renderer of the game's first scene, made before its first frame.
+    made: Option<Renderer>,
 }
 
 impl<'a> Frame<'a> {
     /// Frame access for an external presentation shell, including OpenXR.
     pub fn new(gpu: &'a Gpu, renderer: &'a mut Option<Renderer>, size: [u32; 2], dt: f32, alpha: f32) -> Self {
-        Self { gpu, renderer, size, dt, alpha, stream_generated_textures: true, split: render::SplitLayout::SideBySide, scene_fps: if dt > 0.0 { 1.0 / dt } else { 0.0 }, scene_worst_ms: dt * 1000.0, focused: true, hdr: None }
+        Self { gpu, renderer, made: None, size, dt, alpha, stream_generated_textures: true, split: render::SplitLayout::SideBySide, scene_fps: if dt > 0.0 { 1.0 / dt } else { 0.0 }, scene_worst_ms: dt * 1000.0, focused: true, hdr: None }
     }
 
     /// Upload a scene: creates the renderer, or replaces it.
     pub fn set_scene(&mut self, scene: &Scene, light: &Lighting) {
+        if let Some(made) = self.made.take() { *self.renderer = Some(made); return; }
         let t = web_time::Instant::now();
         // A renderer remade mid-game keeps the tier the game started on
         // where it still can: a browser makes a game's first renderer
@@ -210,6 +228,10 @@ pub struct QualityPolicy {
 }
 
 pub trait Game {
+    /// The scene and light the first frame gives [`Frame::set_scene`], once
+    /// they are known: a browser host then makes the renderer before that
+    /// frame, in slices (`app::web::draw_ahead`).
+    fn first_scene(&self) -> Option<(&Scene, Lighting)> { None }
     /// The page is keeping this game behind the room, or bringing it back.
     #[cfg(target_arch = "wasm32")]
     fn web_parked(&mut self, _parked: bool) {}
@@ -776,7 +798,7 @@ impl<'g> Headless<'g> {
     pub fn render_beside(&mut self, game: &mut dyn Game, alpha: f32, next: Option<&[Controls]>) -> Result<(profile::DrawTimings, Option<f64>), String> {
         if !alpha.is_finite() || !(0.0..=1.0).contains(&alpha) { return Err("alpha must be in 0..1".into()); }
         let split = game.split();
-        let mut frame = Frame { gpu: self.gpu, size: self.size, dt: 1.0 / self.tick_hz, alpha, split, scene_fps: self.tick_hz, scene_worst_ms: 1000.0 / self.tick_hz, focused: true, hdr: None, stream_generated_textures: false, renderer: &mut self.renderer };
+        let mut frame = Frame { gpu: self.gpu, size: self.size, dt: 1.0 / self.tick_hz, alpha, split, scene_fps: self.tick_hz, scene_worst_ms: 1000.0 / self.tick_hz, focused: true, hdr: None, stream_generated_textures: false, renderer: &mut self.renderer, made: None };
         let started = Instant::now();
         let mut draw = game.draw(&mut frame)?;
         let game_ms = started.elapsed().as_secs_f64() * 1000.;
@@ -814,7 +836,7 @@ impl<'g> Headless<'g> {
     /// For developer captures: never count this frame in steady-frame timing.
     pub fn measure(&mut self, game: &mut dyn Game) -> Result<render::FrameStats, String> {
         let split = game.split();
-        let mut frame = Frame { gpu: self.gpu, size: self.size, dt: 1.0 / self.tick_hz, alpha: 1.0, split, scene_fps: self.tick_hz, scene_worst_ms: 1000.0 / self.tick_hz, focused: true, hdr: None, stream_generated_textures: false, renderer: &mut self.renderer };
+        let mut frame = Frame { gpu: self.gpu, size: self.size, dt: 1.0 / self.tick_hz, alpha: 1.0, split, scene_fps: self.tick_hz, scene_worst_ms: 1000.0 / self.tick_hz, focused: true, hdr: None, stream_generated_textures: false, renderer: &mut self.renderer, made: None };
         let draw = game.draw(&mut frame)?;
         let renderer = self.renderer.as_ref().ok_or("the game drew without a scene")?;
         let rects = render::split_rects_with(draw.cameras.len(), self.size[0], self.size[1], split);
@@ -1257,7 +1279,7 @@ impl Shell<'_> {
             splitscreen_club::perf::frame(size);
         }
         self.loop_frames += 1;
-        let mut frame = Frame { gpu: &live.gpu, size, dt, alpha: if self.ticked_ahead { 0.0 } else { (self.acc / step).clamp(0.0, 1.0) }, split, scene_fps: self.fps, scene_worst_ms: self.rate.worst_ms(), focused: self.focused, hdr: live.hdr.then_some(live.display), stream_generated_textures: true, renderer: &mut live.renderer };
+        let mut frame = Frame { gpu: &live.gpu, size, dt, alpha: if self.ticked_ahead { 0.0 } else { (self.acc / step).clamp(0.0, 1.0) }, split, scene_fps: self.fps, scene_worst_ms: self.rate.worst_ms(), focused: self.focused, hdr: live.hdr.then_some(live.display), stream_generated_textures: true, renderer: &mut live.renderer, made: None };
         let draw_started=Instant::now();
         let mut draw = self.game.draw(&mut frame)?;
         draw.hud.begin_screen_space();

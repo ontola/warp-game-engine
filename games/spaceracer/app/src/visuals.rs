@@ -1,4 +1,5 @@
 use glam::{Affine3A, Mat3, Quat, Vec3};
+use render::slowly::pause;
 use render::{
     Lighting, Scene,
     cluster::Vertex,
@@ -154,7 +155,7 @@ fn road_edge(parts:&mut [Primitive],a:&spaceracer::track::Node,b:&spaceracer::tr
     // One continuous neon strip along each actual edge, including unguarded edges.
     quad(&mut parts[1],[a.point(x,ha+0.05),a.point(x+inward*0.14,ha+0.05),b.point(y+inward*0.14,hb+0.05),b.point(y,hb+0.05)],top,[[0.;2];4]);
 }
-fn road(scene: &mut Scene, race: &Race) {
+async fn road(scene: &mut Scene, race: &Race) {
     let (paint, accent) = super::circuit_lights::palette(&race.biome);
     let brightness = 2f32.powf(race.environment.exposure);
     // One surface for every ribbon chunk, including forks and landings.
@@ -172,6 +173,7 @@ fn road(scene: &mut Scene, race: &Race) {
     let charge = material(scene, [0.2, 0.9, 0.48], 0.3, 60f32.max(brightness));
     let nodes = &race.world.track.nodes;
     for start in (0..nodes.len()).step_by(64) {
+        pause().await;
         let mut parts: Vec<_> = [deck, edge, rail, boost, charge, leds]
             .map(|material| Primitive {
                 material,
@@ -462,7 +464,9 @@ pub fn minimum() -> bool { MINIMUM.load(std::sync::atomic::Ordering::Relaxed) }
 pub static PROGRESS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 pub fn progress(per_mille: u32) { PROGRESS.store(per_mille, std::sync::atomic::Ordering::Relaxed); }
 impl Visuals {
-    pub fn new(race: &Race, root: &Path) -> Result<Self, String> {
+    pub fn new(race: &Race, root: &Path) -> Result<Self, String> { render::slowly::at_once(Self::slowly(race, root)) }
+    /// [`Visuals::new`] with pauses (`kern::slowly`): the same scene.
+    pub async fn slowly(race: &Race, root: &Path) -> Result<Self, String> {
         let mut scene = Scene {stage_sun:true,..Default::default()};
         scene.graphics.minimal_forward = minimum();
         scene.graphics.sharp_sprites=true;
@@ -515,6 +519,12 @@ impl Visuals {
         lighting.sun_lux = race.environment.sun;
         lighting.sky_lux = race.environment.sky;
         lighting.ev100 = race.environment.exposure;
+        if race.biome == "forest" {
+            // The lake reflects from the live probes alone (lib.rs): screen-
+            // space reflections hit only what is on screen, and where they
+            // gave way to the probe the two pictures met in a visible seam.
+            lighting.traced_reflections = 0.;
+        }
         if race.biome == "city" {
             lighting.sun_color = Vec3::new(0.6, 0.72, 1.);
         }
@@ -547,9 +557,11 @@ impl Visuals {
         lighting.lod_pixels = 0.7;
         lighting.vignette = 0.12;
         lighting.sharpen = 0.15;
-        road(&mut scene, race);
+        pause().await;
+        road(&mut scene, race).await;
         progress(200);
-        let mut stage = super::stage::Stage::build(&mut scene, race, root)?;
+        let mut stage = super::stage::Stage::build(&mut scene, race, root).await?;
+        pause().await;
         progress(750);
         let obstacles = stage.obstacles.clone();
         let mut lamps = track_lights(&mut scene, race);
@@ -559,6 +571,7 @@ impl Visuals {
             .read_to_string(&mut raw)
             .map_err(|e| e.to_string())?;
         let data: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        pause().await;
         let mut faces = super::pilot_faces::Faces::new(&mut scene);
         let mut all_parts = vec![];
         for (design, color) in COLORS.into_iter().enumerate() {
@@ -624,6 +637,7 @@ impl Visuals {
                     .collect(),
             );
             all_parts.push(parts);
+            pause().await;
         }
         let pickup_mat = material(&mut scene, [0.8, 0.4, 1.], 0.3, 320.);
         let pickup_mesh = pickup_mesh(&mut scene, pickup_mat);
@@ -635,6 +649,7 @@ impl Visuals {
             .collect();
         let projectile_mesh = mount_meshes[0];
         let mount_mesh = mount_meshes[2];
+        pause().await;
         let mut slots = Slots::reserve(&mut scene, 1024 + stage.capacity());
         stage.reserve(&mut scene, &mut slots);
         weapon_art.reserve(&mut scene,&mut slots);
@@ -691,6 +706,7 @@ impl Visuals {
                     .unwrap()
             })
             .collect();
+        pause().await;
         let wear_layer = scene.add_texture(&root.join("source/assets/paint-wear.png"))?;
         let vehicle_aux = scene.aux.len();
         scene.aux[5] = vehicle_aux as u32;
@@ -716,7 +732,9 @@ impl Visuals {
                 scene.graphics.minimal_min_angle = a;
             }
         }
+        pause().await;
         let jets = super::jets::Jets::new(root)?;
+        pause().await;
         let crash_fx = super::crash_fx::Crashes::new(root)?;
         let mut fx = render::fx::Effects::default();
         fx.light_scale = crash_fx.config.explosion_light_scale;

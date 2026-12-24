@@ -99,7 +99,7 @@ pub fn load(scene: &mut Scene, path: &std::path::Path, car: usize, game_colour: 
                         gltf::image::Source::View { view, .. } => &blob[view.offset()..view.offset() + view.length()],
                         gltf::image::Source::Uri { .. } => return Err("external image in car glb".into()),
                     };
-                    let rgba = image::load_from_memory(data).map_err(|e| format!("{tkey}: {e}"))?.to_rgba8();
+                    let rgba = render::precook::step_picture(&tkey, || Ok(image::load_from_memory(data).map_err(|e| format!("{tkey}: {e}"))?.to_rgba8()))?;
                     let l = scene.add_image(&tkey, rgba);
                     textures.insert(tkey, l);
                     l
@@ -285,7 +285,10 @@ pub fn curvature(parts: &[(&[Vertex], &[u32])]) -> Vec<Vec<[f32; 2]>> {
     }
     let mut sum = vec![0.0f32; n];
     let mut next: Vec<Vec<u32>> = vec![Vec::new(); n];
-    for (&(a, b), faces) in &edges {
+    // In a fixed order, so a car is the same mesh every time.
+    let mut edges: Vec<_> = edges.into_iter().collect();
+    edges.sort_unstable_by_key(|(edge, _)| *edge);
+    for ((a, b), faces) in edges {
         next[a as usize].push(b);
         next[b as usize].push(a);
         let len = points[a as usize].distance(points[b as usize]);
