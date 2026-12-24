@@ -53,7 +53,7 @@ function constable.exit(cop,car,pos,yaw,t)
 	-- Turn toward the suspect as the last foot clears the door.
 	local face=math.clamp(1-(duration-a.elapsed)/.26,0,1)
 	frame.yaw+=util.angle_diff(yaw,frame.yaw)*face*face*(3-2*face)
-	pose(cop,frame)
+	pose(cop,boarding.reach(a,car,frame))
 	if t>=1 then boarding.close(a,car); cop.exitStep=nil end
 end
 

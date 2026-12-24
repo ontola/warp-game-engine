@@ -1,5 +1,7 @@
-//! cargo run --locked -p warp --example wta_climb -- <frames-directory> [game-directory]
+//! cargo run --locked -p warp --example wta_climb -- <frames-directory> [game-directory] [shots]
 //! Three street-level shots, one PNG per two simulation ticks (30 fps).
+//! `shots` is a comma-separated subset of bench, kiosk, car and the close
+//! views of the hands, kiosk-close and car-close (default: the first three).
 use app::{Buttons, Controls, Game, Headless};
 use std::path::{Path, PathBuf};
 use warp::{LuaGame, Overrides};
@@ -20,6 +22,12 @@ fn main() -> Result<(), String> {
         .unwrap_or_else(|| {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto")
         });
+    let only: Vec<String> = std::env::args()
+        .nth(3)
+        .unwrap_or_else(|| "bench,kiosk,car".into())
+        .split(',')
+        .map(str::to_owned)
+        .collect();
     let options = Overrides {
         players: Some(1),
         seed: Some(1948),
@@ -40,6 +48,9 @@ fn main() -> Result<(), String> {
                     camera: &str,
                     actions: &[(usize, [f32; 2], bool)]|
      -> Result<(), String> {
+        if !only.iter().any(|s| s == name) {
+            return Ok(());
+        }
         game.luau(&format!(
             r#"
             local p=state.fleet.players[1]
@@ -63,7 +74,7 @@ fn main() -> Result<(), String> {
         for &(frames, mv, interact) in actions {
             for tick in 0..frames * 2 {
                 let button = Buttons(if interact && tick == 0 {
-                    if name == "car" {
+                    if name.starts_with("car") {
                         Buttons::NORTH
                     } else {
                         Buttons::SOUTH
@@ -136,6 +147,36 @@ fn main() -> Result<(), String> {
         "car",
         "v(1.94,.02,23.2),0",
         "pos=v(-1.62,1.85,23.3),target=v(2.84,.93,21.08),fov=39",
+        &[
+            (13, WALK, false),
+            (12, STOP, true),
+            (43, STOP, false),
+            (12, STOP, true),
+            (28, STOP, false),
+        ],
+    )?;
+    shot(
+        "kiosk-close",
+        "v(17,.12,-6.92),0",
+        "pos=v(19.2,2.75,-7.4),target=v(17.0,2.3,-9.4),fov=34",
+        &[
+            (16, WALK, false),
+            (25, STOP, true),
+            (20, [0.65, 0.], false),
+            (6, STOP, false),
+            (6, [0., -1.], false),
+            (12, STOP, false),
+            (9, WALK, false),
+            (25, WALK, true),
+            (8, STOP, false),
+            (14, STOP, true),
+            (32, STOP, false),
+        ],
+    )?;
+    shot(
+        "car-close",
+        "v(1.94,.02,23.2),0",
+        "pos=v(-.1,1.55,22.9),target=v(2.5,1.0,21.4),fov=30",
         &[
             (13, WALK, false),
             (12, STOP, true),
