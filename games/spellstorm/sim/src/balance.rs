@@ -99,6 +99,12 @@ pub const RANGE_EVEN: f64 = 14.0;
 pub const RANGE_WEIGHT: f64 = 0.2;
 pub const ENCHANT_BOLT: f64 = 2.5;
 pub const ENCHANT_SWING: f64 = 0.6;
+/// A plain sword cut lands this many seconds of the loaded bolt stream on
+/// each monster it cuts, on top of its own plain hit (0.4 of an earth hit).
+/// In seconds, not shots, so every element's sword is worth the same: it
+/// was 2.5 shots, which made an earth or void sword (slow, heavy bolts)
+/// three times an air or water one (Joep, 24 Dec: swords should be useful).
+pub const SWORD_STREAM: f64 = 1.25;
 pub const SWING_TARGETS: f64 = 2.0;
 pub const ENCHANT_TIME: f64 = 20.0;
 pub const SENTRY_UPTIME: f64 = 0.6;
@@ -473,6 +479,12 @@ pub fn enchant_shot(s: &Spell, scales: &[(El, f64)]) -> f64 {
         }
     }
     w
+}
+
+/// The multiplier on one bolt of `touch` for a plain sword cut:
+/// SWORD_STREAM seconds of its stream.
+pub fn sword_touch(touch: &crate::spells::BoltSpell) -> f64 {
+    SWORD_STREAM * flight(touch.primary).rate
 }
 
 /// What one enchanted swing is worth.
