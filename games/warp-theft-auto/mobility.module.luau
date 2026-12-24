@@ -266,7 +266,7 @@ local function walk(m,p,inp,dt)
 	p.view -= inp.look_x or 0
 	p.pitch = math.clamp(p.pitch+(inp.look_y or 0),-.7,.35)
 	p.walk.speed = if inp.held and inp.held.right_shoulder then 6.5 else 3.8
-	parkour.walk(p,inp,dt,m.layout)
+	parkour.walk(p,inp,dt,m.layout,m.vehicles)
 	-- On foot the bottom face button belongs to traversal, including
 	-- the held part after landing. Menus and lift controls run first.
 	if inp.pressed then inp.pressed.south=false end
