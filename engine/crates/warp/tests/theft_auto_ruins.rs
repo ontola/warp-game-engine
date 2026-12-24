@@ -230,7 +230,10 @@ fn all_lots_change_roofs_and_contacts_with_four_active_rooms_in_budget() {
             for i,b in {t.hotel,t.office,t.other,t.warehouse} do testPlace(i,b,0,3) end
             function checkBudget()
                 t.peak = math.max(t.peak,world.count())
-                assert(t.peak<=world.capacity() and t.peak<=2304, "entity budget: "..t.peak)
+                -- Street props (breakables) carry their own fixed count; the
+                -- ruins budget covers rooms, debris and chips on top of it.
+                local props = #state.city.breakables.items
+                assert(t.peak<=world.capacity() and t.peak<=2304+props, "entity budget: "..t.peak.." with "..props.." street props")
                 assert(#state.district.fx.events<=4)
             end
             function checkLot(b,stage)

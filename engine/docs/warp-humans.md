@@ -255,9 +255,42 @@ look = { eyes = "#6b7f8c", ring = 0.7, pupil = 0.4, veins = 0.1, redness = 0.4, 
 
 `skin` and `hair` are the colour of the material, not of a photograph: fair
 skin is about `#cb9579`, and much lighter than `#d8a58c` turns to chalk in the
-sun. Shape, age, haircut and beard have their own keys (`anatomy`, `age`,
+sun. Shape, age, haircut and beard have their own keys (`features`, `age`,
 `tailoring`). Every person of the pool gets the look, so give someone in
 particular a pool of their own. The crowd's shared faces ignore it.
+
+### Shape of a face
+
+`features` pins the shape of a close-up face, one trait at a time. Every value
+runs from -1 to 1 with 0 the middle, and whatever is left out stays seeded.
+
+```toml
+[humans.reception]
+count = 1
+features = { nose_length = 0.5, nose_width = -0.6, jaw_width = -0.7, cheekbones = 0.8, lips = -0.5 }
+```
+
+| Key | From -1 to 1 |
+| --- | --- |
+| `nose_width` | narrow to broad |
+| `nose_length` | short to standing far out |
+| `nose_tip` | hanging to turned up |
+| `nose_bridge` | dipped to humped |
+| `jaw_width` | narrow to square |
+| `chin_length` | short to long |
+| `chin_out` | receding to jutting |
+| `cheekbones` | flat to pronounced |
+| `cheeks` | hollow to full |
+| `lips` | thin to full |
+| `mouth_width` | small to wide |
+| `eye_spacing` | close together to far apart |
+| `eye_tilt` | outer corners down to up |
+| `brow_height` | low to high |
+| `brow_ridge` | smooth to heavy |
+
+The ends go a little past what a seed draws. Several ends at once add up: a
+square jaw (0.9) with full cheeks looks swollen, so stay near 0.5 when many
+are set. The crowd's shared faces ignore these.
 
 ### Body proportions
 

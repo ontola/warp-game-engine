@@ -116,7 +116,8 @@ pub(super) fn sculpt(body: &mut [BodyVertex], traits: [f32; 9], soft: f32, caric
     if !eyes.is_finite() {
         return;
     }
-    let traits = traits.map(|t| t.clamp(-1., 1.));
+    // The seed stays within 1; a face asked for may go further.
+    let traits = traits.map(|t| t.clamp(-1.8, 1.8));
     let (sin, cos) = (traits[5] * 0.096).sin_cos();
     let sculpt = Sculpt {
         traits,
@@ -179,7 +180,8 @@ mod tests {
                 assert_eq!(a.normal, b.normal);
                 assert_eq!(a.lid_closure, b.lid_closure);
             }
-            for sign in [-1., 1.] {
+            // The seed's reach, and that of a face asked for.
+            for sign in [-1f32, 1., -1.6, 1.6] {
                 body.copy_from_slice(&base);
                 sculpt(&mut body, [sign; 9], 0., 0);
                 let mut lids = 0;
@@ -192,7 +194,7 @@ mod tests {
                     assert_eq!(a.expression, b.expression);
                     assert!(a.normal.is_finite());
                     let displacement = a.position.distance(b.position);
-                    assert!(displacement < 0.012);
+                    assert!(displacement < 0.012 * sign.abs());
                     if a.position.y < 0.82 {
                         assert_eq!(a.position, b.position);
                     }
