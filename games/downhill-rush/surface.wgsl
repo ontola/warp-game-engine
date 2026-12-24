@@ -127,19 +127,25 @@ fn dr_soil(p: vec3<f32>, fw: f32, wear: f32) -> DrMat {
     let jit = vec2<f32>(warp_noise(w * 9.0), warp_noise(w.yx * 9.0 + 3.0)) * 0.25;
     let cell = warp_cells(w * 4.0 + jit);
     let size = 0.3 * (0.35 + 0.65 * fract(cell.z * 7.3));
-    let stone = (1.0 - smoothstep(size * 0.5, size, cell.x)) * step(0.72 + wear * 0.2, cell.z) * warp_fade(0.05, fw);
+    let on = step(0.72 + wear * 0.2, cell.z) * warp_fade(0.05, fw);
+    let stone = (1.0 - smoothstep(size * 0.8, size, cell.x)) * on;
     let dome = sqrt(max(0.0, 1.0 - cell.x * cell.x / (size * size)));
-    let pebble = mix(DR_SOIL, DR_ROCK, 0.55 + 0.35 * fract(cell.z * 13.1)) * (0.7 + 0.35 * dome);
+    // Pale weathered stone, lit a little more on top, and a damp dark rim
+    // in the dirt around it where it is bedded in.
+    let tone = 0.75 + 0.5 * fract(cell.z * 13.1);
+    let pebble = mix(DR_SOIL * 1.6, DR_ROCK * 1.25, 0.6) * tone * (0.82 + 0.25 * dome);
+    let rim = (1.0 - smoothstep(size, size * 1.6, cell.x)) * (1.0 - stone) * on;
+    c *= 1.0 - 0.3 * rim;
     c = mix(c, pebble, stone);
     let grit = mix(0.5, warp_noise(w * 31.0), warp_fade(0.02, fw));
     c *= 0.86 + 0.28 * grit;
     // Ridden ground is packed, darker and smoother.
     c *= 1.0 - 0.18 * wear;
     let ruts = mix(0.5, warp_noise(w * vec2<f32>(1.5, 6.0)), warp_fade(0.1, fw));
-    return DrMat(c, stone * dome * 0.05 + grit * 0.006 + ruts * 0.02 * wear + base * 0.04, 0.95 - 0.15 * wear);
+    return DrMat(c, stone * dome * 0.012 + grit * 0.006 + ruts * 0.02 * wear + base * 0.04, 0.95 - 0.15 * wear);
 }
 
-fn dr_rock(p: vec3<f32>, n: vec3<f32>, fw: f32) -> DrMat {
+fn dr_rock(p: vec3<f32>, n: vec3<f32>, fw: f32, loose: f32) -> DrMat {
     // Layers a little tilted, broken by cracks, spotted with lichen.
     let q = p * 0.55;
     let warp = dr_fbm3(q * 0.6, fw * 0.33);
@@ -149,20 +155,24 @@ fn dr_rock(p: vec3<f32>, n: vec3<f32>, fw: f32) -> DrMat {
     var c = DR_ROCK * (0.72 + 0.28 * strata) * (0.75 + 0.5 * grain) * (0.88 + 0.24 * speck);
     let a = abs(n);
     var h = grain * 0.12 + strata * 0.04;
-    if a.y > 0.72 {
-        // Lying rock is broken into loose stones of every size, angular,
-        // with grit and dark gaps between them.
+    if a.y > 0.72 && loose > 0.5 {
+        // Lying rock is broken into loose stones of every size, raised, each
+        // its own tone, with fine grit filling the ground between them.
         let jit = vec2<f32>(warp_noise(p.xz * 2.3), warp_noise(p.zx * 2.3 + 4.0)) * 0.6;
         let big = warp_cells(p.xz * 1.1 + jit);
         let small = warp_cells(p.xz * 3.7 + jit * 2.0 + 9.0);
-        let use_big = big.z > 0.55;
+        let use_big = big.z > 0.6;
         let cell = select(small, big, use_big);
-        let gap = (1.0 - smoothstep(0.03, 0.12 + fw * 2.0, cell.y)) * warp_fade(0.05, fw);
-        let fines = step(select(0.3, 0.0, use_big), cell.z);
         let lie = smoothstep(0.72, 0.85, a.y);
-        let stone = (0.62 + 0.6 * fract(cell.z * 17.0)) * (1.0 - 0.55 * gap);
-        c *= mix(1.0, mix(0.8, stone, fines), lie);
-        h += lie * (select(0.04, 0.14, use_big) * (1.0 - cell.x) * fines - 0.05 * gap);
+        let size = select(0.42, 0.5, use_big) * (0.6 + 0.4 * fract(cell.z * 5.7));
+        let on = select(step(0.35, cell.z), 1.0, use_big);
+        let stone = (1.0 - smoothstep(size * 0.75, size, cell.x)) * on * warp_fade(0.06, fw);
+        let dome = sqrt(max(0.0, 1.0 - cell.x * cell.x / (size * size)));
+        let rim = (1.0 - smoothstep(size, size * 1.5, cell.x)) * (1.0 - stone) * on;
+        let fines = (0.55 + 0.25 * mix(0.5, warp_noise(p.xz * 23.0), warp_fade(0.02, fw))) * (1.0 - 0.35 * rim);
+        let tone = (0.7 + 0.55 * fract(cell.z * 17.0)) * (0.85 + 0.2 * dome);
+        c *= mix(1.0, mix(fines, tone, stone), lie);
+        h += lie * (select(0.03, 0.08, use_big) * dome * stone);
     } else {
         // Faces: cracks on the plane the face looks most along.
         let uv = select(p.xy, p.zy, a.x > a.z);
@@ -182,8 +192,10 @@ fn dr_snow(p: vec3<f32>, fw: f32) -> DrMat {
     let w = p.xz;
     let drift = warp_fbm(w * 0.18, fw * 0.18);
     let ripple = mix(0.5, warp_noise(w * vec2<f32>(0.8, 3.2) + drift * 2.0), warp_fade(0.08, fw));
-    let c = DR_SNOW * (0.93 + 0.07 * drift);
-    return DrMat(c, drift * 0.08 + ripple * 0.02, 0.62);
+    // Wind crust: faint ridges, and sparkle where a crystal faces the sun.
+    let crust = mix(0.5, warp_noise(w * 14.0 + drift * 3.0), warp_fade(0.03, fw));
+    let c = DR_SNOW * (0.9 + 0.1 * drift) * (0.96 + 0.06 * crust);
+    return DrMat(c, drift * 0.14 + ripple * 0.035 + crust * 0.006, 0.55);
 }
 
 fn dr_litter(p: vec3<f32>, fw: f32) -> DrMat {
@@ -203,7 +215,7 @@ fn dr_blend(p: vec3<f32>, n: vec3<f32>, fw: f32, g: DrGround) -> DrMat {
     let grass_w = max(0.0, 1.0 - g.m.x - g.m.y - g.m.z - g.m.w);
     let gr = dr_grass(p, fw);
     let so = dr_soil(p, fw, g.wear);
-    let ro = dr_rock(p, n, fw);
+    let ro = dr_rock(p, n, fw, 1.0);
     let sn = dr_snow(p, fw);
     let li = dr_litter(p, fw);
     // Edges that wander: noise added to the weights before they are sharpened.
@@ -247,7 +259,16 @@ fn dr_ground_surface(s: SurfaceIn) -> SurfaceOut {
     if crisp < -0.5 {
         let flat_c = dr_unpack(select(select(s.uv2.x, s.uv1.x, big == 1), s.uv0.x, big == 0));
         let uv = s.p.xz;
-        if crisp < -3.5 { return SurfaceOut(flat_c, n, 0.15, 0.0, vec3<f32>(0.0)); }
+        if crisp < -3.5 {
+            // Ice: dark clear water frozen, frosted in drifts, with a
+            // dusting of snow and white cracks.
+            let frost = smoothstep(0.35, 0.8, warp_fbm(uv * 0.35, fw * 0.35));
+            let dust = smoothstep(0.55, 0.75, warp_fbm(uv * 1.7 + 9.0, fw * 1.7)) * 0.6;
+            let crack = warp_cracks(uv, 0.7, 0.012, fw, 0.6);
+            var ic = mix(vec3<f32>(0.05, 0.09, 0.12), flat_c * 0.75, frost);
+            ic = mix(ic, DR_SNOW * 0.85, max(dust, crack * 0.8));
+            return SurfaceOut(ic, n, mix(0.08, 0.45, max(frost, dust)), 0.0, vec3<f32>(0.0));
+        }
         if crisp < -1.5 {
             let wd = warp_wood(vec2<f32>(dot(uv, vec2<f32>(0.0, 1.0)), uv.x), flat_c, fw);
             return SurfaceOut(wd.albedo, n, wd.rough, 0.0, vec3<f32>(0.0));
@@ -281,12 +302,14 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         let a = dr_noise(vec3<f32>(w * 1.7 + vec2<f32>(t * 0.35, t * 0.22), t * 0.3));
         let b = dr_noise(vec3<f32>(w * 4.1 - vec2<f32>(t * 0.5, t * 0.15), 7.0 + t * 0.45));
         let ripple = a * 0.65 + b * 0.35;
-        let deep = vec3<f32>(0.012, 0.11, 0.26);
-        let shallow = vec3<f32>(0.06, 0.3, 0.42);
-        let glint = smoothstep(0.72, 0.86, ripple);
-        let albedo = mix(deep, shallow, ripple) + vec3<f32>(0.5, 0.55, 0.55) * glint;
-        let n = normalize(vec3<f32>((a - 0.5) * 0.35, 1.0, (b - 0.5) * 0.35));
-        return SurfaceOut(albedo, n, 0.12, 0.0, vec3<f32>(0.0));
+        // Mountain water is dark and clear: almost all it shows is the sky
+        // and the sun on the ripples, a little green-brown from the bed.
+        let deep = vec3<f32>(0.012, 0.03, 0.035);
+        let shallow = vec3<f32>(0.035, 0.06, 0.05);
+        let albedo = mix(deep, shallow, ripple);
+        let c = dr_noise(vec3<f32>(w * 9.0 + vec2<f32>(t * 0.9, -t * 0.4), 3.0 + t));
+        let n = normalize(vec3<f32>((a - 0.5) * 0.22 + (c - 0.5) * 0.08, 1.0, (b - 0.5) * 0.22 + (c - 0.5) * 0.06));
+        return SurfaceOut(albedo, n, 0.04, 0.0, vec3<f32>(0.0));
     }
     if s.kind == 1u { return dr_ground_surface(s); }
     let n = dr_facet(s);
@@ -295,10 +318,10 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         if s.uv0.y > 2.5 {
             // Stone: boulders and rocks.
             let fw = max(max(length(s.dx), length(s.dy)), 1e-4);
-            let r = dr_rock(s.p, n, fw);
+            let r = dr_rock(s.p, n, fw, 0.0);
             let tint = clamp(col / DR_ROCK, vec3<f32>(0.25), vec3<f32>(3.0));
-            let h1 = dr_rock(s.p + s.dx, n, fw).h;
-            let h2 = dr_rock(s.p + s.dy, n, fw).h;
+            let h1 = dr_rock(s.p + s.dx, n, fw, 0.0).h;
+            let h2 = dr_rock(s.p + s.dy, n, fw, 0.0).h;
             return SurfaceOut(r.c * tint, warp_bump(n, s.dx, s.dy, h1 - r.h, h2 - r.h), r.r, 0.0, vec3<f32>(0.0));
         }
         if s.uv0.y > 1.5 {

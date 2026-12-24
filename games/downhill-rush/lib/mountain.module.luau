@@ -31,9 +31,18 @@ local REAL_TREES: { [string]: { string | number } } = {
 	snowfir = { "spruce-a", 12.2, 8.5 }, snowpine = { "pine-a", 10.95, 9.0 },
 }
 local TREE_FORMS = 6
+-- Autumn broadleaves turn gold, orange and red; a few are still green.
+local AUTUMN_LEAVES = { "broadleaf-a-gold", "broadleaf-a-gold", "broadleaf-a-orange", "broadleaf-a-orange", "broadleaf-a-red", "broadleaf-a" }
 local function tree_model(species: string, form: number): string
 	return `assets/trees/{species}-{form}.gltf`
 end
+-- Rocks, ferns and stumps are scanned Poly Haven models (CC0), baked to a
+-- few thousand triangles by tools/scan_props.py.
+local ROCK_FORMS, FERN_FORMS = 6, 4
+local SCANNED: { string } = {}
+for i = 0, ROCK_FORMS - 1 do table.insert(SCANNED, `assets/props/rock-{i}.glb`) end
+for i = 0, FERN_FORMS - 1 do table.insert(SCANNED, `assets/props/fern-{i}.glb`) end
+table.insert(SCANNED, "assets/props/stump-0.glb")
 
 local CHUNK = 30.0
 local ROW = 0.5 -- Fine rows so ledges are as sharp on screen as under the wheels.
@@ -55,7 +64,7 @@ local TRUNK = vec(0.42, 0.3, 0.22)
 local PINES = { vec(0.16, 0.36, 0.25), vec(0.2, 0.42, 0.27), vec(0.13, 0.3, 0.24), vec(0.26, 0.47, 0.27) }
 local AUTUMN = { vec(0.88, 0.56, 0.24), vec(0.93, 0.74, 0.3), vec(0.78, 0.36, 0.22) }
 local GREENS = { vec(0.3, 0.52, 0.2), vec(0.38, 0.58, 0.22), vec(0.26, 0.46, 0.22) }
-local SNOW = vec(0.96, 0.97, 1.0)
+local SNOW = vec(0.86, 0.87, 0.9)
 local ASPHALT = hex("505963")
 local WHITE = vec(1, 1, 1)
 local PLANK = vec(0.5, 0.32, 0.19)
@@ -73,7 +82,7 @@ local PALETTES: { [string]: { vector } } = {
 		vec(0.5, 0.48, 0.46), vec(0.42, 0.4, 0.38), vec(0.52, 0.5, 0.46), vec(0.55, 0.5, 0.42), vec(0.44, 0.28, 0.14), vec(0.5, 0.38, 0.16) },
 	desert = { vec(0.62, 0.52, 0.38), vec(0.55, 0.44, 0.32), vec(0.68, 0.58, 0.42), vec(0.62, 0.42, 0.28), vec(0.5, 0.32, 0.22),
 		vec(0.62, 0.46, 0.36), vec(0.52, 0.32, 0.24), vec(0.64, 0.5, 0.4), vec(0.72, 0.62, 0.46), vec(0.55, 0.4, 0.28), vec(0.45, 0.46, 0.28) },
-	snow = { vec(0.9, 0.92, 0.95), vec(0.84, 0.87, 0.92), vec(0.93, 0.94, 0.97), vec(0.62, 0.6, 0.6), vec(0.5, 0.47, 0.46),
+	snow = { vec(0.82, 0.84, 0.88), vec(0.76, 0.79, 0.85), vec(0.85, 0.86, 0.9), vec(0.62, 0.6, 0.6), vec(0.5, 0.47, 0.46),
 		vec(0.52, 0.52, 0.54), vec(0.36, 0.36, 0.38), vec(0.6, 0.6, 0.62), vec(0.8, 0.84, 0.9), vec(0.82, 0.86, 0.92), vec(0.3, 0.38, 0.3) },
 }
 
@@ -135,14 +144,20 @@ local function new()
 	end
 	-- Tree entities not in use, per model, hidden.
 	local tree_free: { [string]: { number } } = {}
-	for _, real in REAL_TREES do
+	local species_list: { string } = table.clone(AUTUMN_LEAVES)
+	for _, real in REAL_TREES do table.insert(species_list, real[1] :: string) end
+	for _, species in species_list do
 		for form = 0, TREE_FORMS - 1 do
-			local model = tree_model(real[1] :: string, form)
+			local model = tree_model(species, form)
 			if not tree_free[model] then
 				world.warm(model)
 				tree_free[model] = {}
 			end
 		end
+	end
+	for _, model in SCANNED do
+		world.warm(model)
+		tree_free[model] = {}
 	end
 	local function release_trees(slot: any)
 		for _, t in slot.trees do
@@ -211,11 +226,12 @@ local function new()
 		elseif kind == SCREE_S then
 			col = mix(SCREE, STONE, c.detail(s * 2.0, d * 2.0) * 0.5 + 0.5)
 			mat_rock, mat_soil = 0.55, 0.45
-			if snow then mat_snow = 0.4 end
+			if snow then col, mat_snow = mix(col, SNOW, 0.35), 0.4 end
 		elseif kind == DIRT_S then
 			col = mix(DIRT, DIRT_DARK, clamp(n2(s * 6.0, d * 6.0) + 0.3, 0.0, 0.6))
 			mat_soil = 1.0
-			if snow then mat_snow = 0.55 end
+			-- Under snow, dirt is snow with a little earth showing through.
+			if snow then col, mat_soil, mat_snow = mix(col, SNOW, 0.8), 0.3, 0.85 end
 		elseif kind == TRAIL_S then
 			-- Packed dirt, or trodden snow, a shade apart from loose dirt.
 			local worn = clamp(n2(s * 5.0 + 90.0, d * 5.0) + 0.5, 0.0, 1.0)
@@ -268,7 +284,9 @@ local function new()
 		local real = REAL_TREES[look]
 		if real then
 			local grown = (real[3] :: number) / (real[2] :: number) * rng.range(0.8, 1.25)
-			table.insert(job.trees, { tree_model(real[1] :: string, rng.int(0, TREE_FORMS - 1)), p, rng.float() * TAU, grown })
+			local species = real[1] :: string
+			if look == "autumn" then species = AUTUMN_LEAVES[rng.int(1, #AUTUMN_LEAVES)] end
+			table.insert(job.trees, { tree_model(species, rng.int(0, TREE_FORMS - 1)), p, rng.float() * TAU, grown })
 			return
 		end
 		local scale = rng.range(0.8, 1.35)
@@ -354,6 +372,12 @@ local function new()
 	end
 
 	local function rock(lp: any, p: vector, r: number)
+		if not desert then
+			-- A scanned boulder, turned and tipped a little, bedded in.
+			local model = `assets/props/rock-{rng.int(0, ROCK_FORMS - 1)}.glb`
+			table.insert(job.trees, { model, p, vec(rng.range(-0.12, 0.12), rng.float() * TAU, rng.range(-0.12, 0.12)), r * rng.range(1.0, 1.2) })
+			return
+		end
 		local col = lightened(STONE, rng.range(-0.12, 0.08))
 		lp.finish(3)
 		lp.blob(p + vec(0, r * 0.25, 0), vec(r, r * 0.8, r * rng.range(0.8, 1.2)), col, rng, 3, 6, 0.22)
@@ -576,6 +600,10 @@ local function new()
 
 	-- A fan of long leaves, the bracken that lines every forest trail.
 	local function fern(lp: any, p: vector)
+		if job then
+			table.insert(job.trees, { `assets/props/fern-{rng.int(0, FERN_FORMS - 1)}.glb`, p, rng.float() * TAU, rng.range(1.1, 1.8) })
+			return
+		end
 		local count = rng.int(5, 8)
 		local scale = rng.range(0.7, 1.3)
 		for k = 0, count - 1 do
@@ -756,7 +784,7 @@ local function new()
 				elseif roll < 0.25 then
 					fern(lp, p)
 				elseif roll < 0.4 then
-					lp.blob(p + vec(0, 0.25, 0), vec(0.7, 0.5, 0.7) * rng.range(0.7, 1.4), lightened(rng.pick(PINES), 0.1), rng, 2, 5)
+					fern(lp, p)
 				elseif roll < 0.75 then
 					tuft(lp, p)
 				else
@@ -1122,7 +1150,8 @@ local function new()
 				for _, t in j.trees do
 					local free = tree_free[t[1]]
 					local id = if free and #free > 0 then table.remove(free) else nil
-					local at = { pos = origin + t[2], rot = vec(0, t[3], 0), size = t[4], visible = true }
+					local rot = if type(t[3]) == "vector" then t[3] else vec(0, t[3], 0)
+					local at = { pos = origin + t[2], rot = rot, size = t[4], visible = true }
 					if id then
 						world.set(id, at)
 					else

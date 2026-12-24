@@ -61,14 +61,16 @@ New round starts one straight away.
 | `lib/bike.module.luau` | Bike physics at 120 Hz: steering through the front wheel, grip, hops, landings, crashes with a ragdoll and a tumbling bike, rider-to-rider bumps. |
 | `lib/bot.module.luau` | Computer riders: they score a fan of lines down the slope and ride the cheapest. |
 | `lib/mountain.module.luau` | The mountain you see: a pool of six 30 m chunk meshes made in `init` and refilled with `world.reshape`, a few rows a tick, as the riders descend. |
-| `lib/rider.module.luau` | A rider and bike as sixteen small meshes, posed from the physics (springs, leg and arm reach) or from the ragdoll. |
-| `lib/traffic.module.luau` | Cars, hikers, wildlife, bears, herds that cross and rolling boulders. |
+| `lib/rider.module.luau` | A rider: a Warp Human (`[humans.riders]`) in the engine's `cycle` pose, hips, hands and feet put on the saddle, grips and pedals every tick, on a hardtail built of small meshes (knobbly tyres, spokes, fork, cassette) with a helmet; the ragdoll poses the same person after a crash. `LOOK` is how big the rider is drawn, apart from the physics' `SCALE`. |
+| `lib/traffic.module.luau` | Cars, hikers (Warp Humans), people watching at the start, the finish and the big jumps (Warp Humans who wave as riders pass), wildlife, bears, herds that cross and rolling boulders. |
 | `lib/marks.module.luau` | Tyre marks and splats. |
 | `lib/landing.module.luau` | The ring on the ground under a rider in the air. |
 | `lib/hud.module.luau` | The HUD. |
 | `lib/audio.module.luau` | The sound desk: one mix line per cue. |
 | `lib/lowpoly.module.luau` | Flat-shaded triangle soup written into buffers, colour per vertex. |
-| `surface.wgsl` | The game's shader: vertex colours, facet normals (rounded off on the ground), water. |
+| `surface.wgsl` | The game's shader: the ground as five materials (grass, soil with pebbles, rock with loose stones and cracked faces, snow, forest floor) blended by height from weights in each vertex, bump from three samples, water. |
+| `assets/trees` | Warp Vegetation trees (spruce, pine, birch, broadleaf, and the broadleaf in three autumn shades), one glTF per form, written by `tools/tree_forms.py`. |
+| `assets/props` | Scanned boulders and ferns (Poly Haven `rock_moss_set_01`, `fern_02`, `tree_stump_01`, CC0, shipped with Sideways), baked to a few thousand triangles and greyed by `tools/scan_props.py` (`pip install bpy`). |
 | `sounds/*.luau` | Synth patches, the fallback for every cue. |
 
 Everything is in mountain space (`s`, `d`) until it is drawn. Nothing is ever
@@ -82,7 +84,10 @@ between rounds (about a second).
 - Riders' name tags, cards and the progress strip use the engine's HUD
   (boxes, discs and one font): no tilted stickers, no arrows at the edge (a
   pulsing disc with "!" instead).
-- Animals are one mesh each; their heads do not turn on their own.
+- Animals are one mesh each; their heads do not turn on their own. They
+  and the undergrowth (flowers, grass tufts) are still low poly.
+- Riders, hikers and people watching are Warp Humans; trees, ferns and
+  boulders are real models instead of low-poly shapes.
 - No snowfall in the snow landscape yet (the fog and the snow are there).
 - The game's settings are in the engine's start menu (its `options` export).
 - Bots think 60 times a second instead of 120.

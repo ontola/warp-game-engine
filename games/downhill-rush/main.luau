@@ -159,13 +159,13 @@ local function set_weather(c: any)
 	-- Towards the sun: high over the camera's shoulder by day; at dusk low
 	-- and from the side, so everything throws a long shadow across the slope.
 	local yaw = c.view_heading(Course.START_LINE) + math.rad(if w == "dusk" then 235.0 else 140.0)
-	local pitch = math.rad(if w == "dusk" then 24.0 else 58.0)
+	local pitch = math.rad(if w == "dusk" then 24.0 else 44.0)
 	sky.set(SKIES[w])
 	light.reset()
 	lights.clear()
 	local look: any = {
 		sun = vec(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)),
-		fog_density = if w == "fog" then 0.015 elseif w == "rain" then 0.007 elseif snow then 0.0036 else 0.0022,
+		fog_density = if w == "fog" then 0.015 elseif w == "rain" then 0.007 elseif snow then 0.0026 else 0.0022,
 	}
 	if w == "fog" then look.fog_start = 6.0 end
 	if w == "rain" then look.sun_lux = 22000 end
@@ -173,13 +173,13 @@ local function set_weather(c: any)
 	if w == "dusk" then look.sun_lux, look.sky_lux = 5000, 2000 end
 	light.set(look)
 	if w == "rain" then
-		post.set({ saturation = 0.95, contrast = 1.02, bloom = 0.1 })
+		post.set({ saturation = 0.92, contrast = 1.03, bloom = 0.1, vignette = 0.2 })
 	elseif w == "fog" then
 		post.set({ saturation = 1.05, contrast = 1.0, bloom = 0.2 })
 	elseif w == "dusk" then
 		post.set({ saturation = 1.08, contrast = 1.04, bloom = 0.3 })
 	else
-		post.set({ saturation = 1.0, contrast = 1.03, bloom = 0.12 })
+		post.set({ saturation = 1.02, contrast = 1.06, bloom = 0.12, vignette = 0.18 })
 	end
 	hud_.rain = w == "rain"
 	dust_look = { color = if snow then "#e8eef2" elseif c.biome == "desert" then "#c9a36e" else "#a58a66", roughness = 1.0 }
