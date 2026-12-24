@@ -1893,3 +1893,37 @@ fn hidden_armies_rules_and_phones() {
     assert_eq!(view["fallen"][1].as_array().unwrap().len(), 1);
     assert_eq!(state(&g)["errors"], json!([]));
 }
+
+/// Goose Trail: the rules checks, throwing from a phone on your own turn
+/// only, and the turn passing once the goose has landed.
+#[test]
+fn goose_trail_rules_and_phones() {
+    let dir = repo().join("games/goose-trail");
+    let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), ..Default::default() }, None).unwrap();
+    g.echo = false;
+    let out = g.command_line("lua return debug.selftest()").unwrap();
+    let checks: u64 = out.split('\t').next().unwrap().trim().parse().unwrap_or_else(|_| panic!("rules: {out}"));
+    assert!(checks > 1000, "rules checks: {out}");
+    let idle = [Controls::default(), Controls::default()];
+    for _ in 0..10 { g.tick(&idle); }
+    let last = |g: &LuaGame, id: u64| state(g)["phones"]["last"].as_array().unwrap().iter().rev()
+        .find(|m| m["to"] == json!(id)).map(|m| m["data"].clone()).unwrap_or(Value::Null);
+    let ids: Vec<u64> = state(&g)["players"].as_array().unwrap().iter().filter(|p| p["bot"] == json!(false)).map(|p| p["id"].as_u64().unwrap()).collect();
+    assert_eq!(ids.len(), 2);
+    for id in &ids { g.command_line(&format!("phone {id} on")).unwrap(); }
+    g.tick(&idle);
+    assert_eq!(last(&g, ids[0])["yours"], json!(true));
+    assert_eq!(last(&g, ids[1])["yours"], json!(false));
+    g.command_line(&format!(r#"phone {} {{"action":"throw"}}"#, ids[1])).unwrap();
+    assert_eq!(last(&g, ids[1])["type"], "error", "not their turn");
+    g.command_line(&format!(r#"phone {} {{"action":"throw"}}"#, ids[0])).unwrap();
+    let view = last(&g, ids[0]);
+    assert_eq!(view["busy"], json!(true));
+    let dice = view["last"]["dice"].as_array().unwrap();
+    assert_eq!(dice.len(), 2);
+    for _ in 0..(60 * 30) { g.tick(&idle); }
+    let view = last(&g, ids[1]);
+    assert_eq!(view["busy"], json!(false));
+    assert!(view["players"][0]["pos"].as_u64().unwrap() > 0);
+    assert_eq!(state(&g)["errors"], json!([]));
+}

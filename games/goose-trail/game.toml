@@ -1,0 +1,17 @@
+# Goose Trail: the old goose game on a spiral of stepping stones round an
+# island. Throw the dice from your phone; your clay goose does the rest.
+title = "Goose Trail"
+id = "goose-trail"
+tick_rate = 60
+split = false
+max_people = 6
+players = 1
+bots = 1
+min_players = 2
+seed = 4
+fresh_seed = true
+sky = "morning:clear"
+companion = "phone/index.html"
+max_entities = 600
+steps = 8000000
+memory_mb = 256
