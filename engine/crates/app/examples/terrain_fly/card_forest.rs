@@ -52,9 +52,20 @@ fn parts(form: &[Primitive]) -> Vec<Part<'_>> {
     form.iter().map(|p| Part { vertices: &p.vertices, indices: &p.indices, material: p.material }).collect()
 }
 
-fn load(scene: &mut Scene, name: &str, dir: &Path) -> Result<Model, String> {
-    let near = woodland::read(scene, &dir.join(format!("{name}.glb")))?;
-    let far = woodland::read(scene, &dir.join(format!("{name}-low.glb")))?;
+/// Each form as tall as the species' recipe, which the placement counts on.
+fn forms(scene: &mut Scene, path: &Path, height: f32) -> Result<Vec<Vec<Primitive>>, String> {
+    let mut forms = woodland::read(scene, path)?;
+    for form in &mut forms {
+        let top = form.iter().flat_map(|p| &p.vertices).map(|v| v.pos[1]).fold(0.0, f32::max);
+        if !top.is_finite() || top <= 0.0 { return Err(format!("{}: nothing above the root", path.display())); }
+        for v in form.iter_mut().flat_map(|p| &mut p.vertices) { v.pos = v.pos.map(|x| x * height / top); }
+    }
+    Ok(forms)
+}
+
+fn load(scene: &mut Scene, name: &str, height: f32, dir: &Path) -> Result<Model, String> {
+    let near = forms(scene, &dir.join(format!("{name}.glb")), height)?;
+    let far = forms(scene, &dir.join(format!("{name}-low.glb")), height)?;
     for p in near.iter().chain(&far).flatten() {
         let m = scene.materials[p.material as usize];
         if m.flags & THIN_FOLIAGE != 0 && !scene.halftone_layers.contains(&m.layer) { scene.halftone_layers.push(m.layer); }
@@ -67,7 +78,6 @@ fn load(scene: &mut Scene, name: &str, dir: &Path) -> Result<Model, String> {
         if canopy.is_none() { canopy = tree_impostor::canopy(scene, &parts(far), &strips, i, woodland::VARIANTS); }
         let points: Vec<_> = near.iter().chain(far).flat_map(|p| &p.vertices).copied().collect();
         let sphere = render::cluster::bounding_sphere(&points);
-        let height = points.iter().map(|v| v.pos[1]).fold(0.0, f32::max);
         let mesh = ClusterMesh::build_fixed(&parts(near), sphere).with_coarse(ClusterMesh::build_fixed(&parts(far), sphere), height * HANDOFF);
         let id = scene.add_mesh(&tree_impostor::attach(mesh, &[strips], |_| true));
         scene.register_tree_wind(id);
@@ -82,14 +92,14 @@ impl CardForest {
         let mut names = Vec::new();
         let mut models = Vec::new();
         let mut species = Vec::new();
-        for (name, _) in lands.species() {
+        for (name, recipe) in lands.species() {
             species.push(match model(name) {
                 None => None,
-                Some(file) => Some(match names.iter().position(|n| *n == file) {
+                Some(file) => Some(match names.iter().position(|n| *n == (file, recipe.height)) {
                     Some(i) => i,
                     None => {
-                        names.push(file);
-                        models.push(load(scene, file, dir)?);
+                        names.push((file, recipe.height));
+                        models.push(load(scene, file, recipe.height, dir)?);
                         models.len() - 1
                     }
                 }),
@@ -182,7 +192,7 @@ mod tests {
         assert_eq!(at(&forest.scene, 0.0), None);
         // Crowns for the terrain, one per placed species.
         let canopy = forest.canopy(&[1.0]).unwrap()[0].0;
-        assert!((8.0..20.0).contains(&canopy.height) && canopy.area > 2.0, "{} m, {} m2", canopy.height, canopy.area);
+        assert!((canopy.height / lands.species()[0].1.height - 1.0).abs() < 0.1 && canopy.area > 2.0, "{} m, {} m2", canopy.height, canopy.area);
         assert!(canopy.colour.y > canopy.colour.x && canopy.colour.y > canopy.colour.z);
     }
 }
