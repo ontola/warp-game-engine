@@ -5,6 +5,7 @@
 
 /// (require name, source)
 pub const FILES: &[(&str, &str)] = &[
+    ("kit/face", include_str!("../kit/face.luau")),
     ("kit/footprint", include_str!("../kit/footprint.luau")),
     ("kit/building", include_str!("../kit/building.luau")),
     ("kit/masonry", include_str!("../kit/masonry.luau")),

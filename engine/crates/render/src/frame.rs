@@ -1554,6 +1554,7 @@ pub struct Renderer {
     camera_projections: std::sync::Mutex<Vec<Mat4>>,
     resource_device: wgpu::Device,
     albedo_array: wgpu::Texture,
+    albedo_encoding: crate::texture_stream::Encoding,
     /// Normal maps, then material maps (`material_maps`).
     normal_array: wgpu::Texture,
     /// Full texture chains still on their way (`Scene::texture_streaming`).
@@ -2532,6 +2533,23 @@ impl Renderer {
     /// layers are redrawn through `screen::Screen`; do not resize it.
     pub fn albedo_array(&self) -> &wgpu::Texture { &self.albedo_array }
 
+    /// How a picture for a `Scene::add_picture_texture` layer must be baked
+    /// for this renderer: run `PictureBake::bake` on any thread, then
+    /// `upload_picture`.
+    pub fn picture_bake(&self) -> crate::texture_stream::PictureBake {
+        crate::texture_stream::PictureBake { size: self.albedo_array.width(), encoding: self.albedo_encoding }
+    }
+
+    /// Put a baked picture in its albedo layer. False when it was baked for
+    /// a renderer with another layer size or encoding: bake it again.
+    pub fn upload_picture(&self, gpu: &Gpu, layer: i32, picture: &crate::texture_stream::BakedPicture) -> Result<bool, String> {
+        if pipelines_only() { return Ok(true); }
+        if layer < 0 || layer as u32 >= self.albedo_array.depth_or_array_layers() { return Err(format!("picture layer {layer} is not in the albedo array")); }
+        if picture.bake != self.picture_bake() { return Ok(false); }
+        crate::texture_stream::upload(gpu, &self.albedo_array, layer as u32, 0, &picture.levels, self.albedo_encoding);
+        Ok(true)
+    }
+
     /// Texture layers still streaming in (`Scene::texture_streaming`); 0
     /// once every layer has its full mip chain.
     pub fn textures_streaming(&self) -> usize { self.texture_stream.as_ref().map_or(0, |s| s.remaining()) }
@@ -2993,7 +3011,7 @@ impl Renderer {
             && !(scene.procedural_terrain.is_some() && crate::portable::wanted(gpu));
         let streamed: Vec<bool> = (0..scene.textures.len()).map(|l| {
             let layer = l as u32;
-            can_stream && !scene.screen_layers.contains(&layer)
+            can_stream && !scene.screen_layers.contains(&layer) && !scene.picture_layers.contains(&layer)
                 && (stream_scene || (stream_generated && scene.generated_textures.contains_key(&layer)))
         }).collect();
         // Generated layers keep compact previews in the scene. Initialize only
@@ -3873,6 +3891,7 @@ impl Renderer {
         let mut renderer=Renderer {
             resource_device: gpu.device.clone(),
             albedo_array: albedo.clone(),
+            albedo_encoding,
             normal_array: normals.clone(),
             texture_stream,
             live_screens: (!scene.live_screen_feeds.is_empty()).then(|| std::sync::Mutex::new(crate::screen_feed::LiveScreens::new(gpu, &albedo, &scene.live_screen_feeds))),

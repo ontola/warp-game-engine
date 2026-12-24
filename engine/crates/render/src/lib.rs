@@ -41,6 +41,7 @@ mod texture_cache;
 mod texture_stream;
 #[cfg(target_arch = "wasm32")]
 pub use texture_stream::take_slow_lines as slow_texture_lines;
+pub use texture_stream::{BakedPicture, PictureBake};
 mod pipeline_cache;
 pub use pipeline_cache::set_program;
 pub mod grass;

@@ -806,6 +806,9 @@ pub struct Scene {
     /// Albedo layers drawn at runtime (`add_screen_texture`): they keep the
     /// albedo array uncompressed, since a compressed one cannot be drawn to.
     pub screen_layers: Vec<u32>,
+    /// Albedo layers whose picture arrives later (`add_picture_texture`):
+    /// never streamed, so no older bake can land on top of a newer picture.
+    pub picture_layers: Vec<u32>,
     /// Weathering per material index (`set_material_layers`); materials
     /// past its end take `MaterialLayers::default()`.
     pub material_layers: Vec<crate::material_maps::MaterialLayers>,
@@ -1242,6 +1245,16 @@ impl Scene {
     pub fn add_screen_texture(&mut self, name: &str) -> i32 {
         self.screen_layers.push(self.textures.len() as u32);
         self.add_image(name, image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255])))
+    }
+
+    /// Reserve an albedo layer for pictures that arrive or change at runtime
+    /// (player portraits): empty, all transparent, until
+    /// `Renderer::upload_picture`. Unlike a screen layer it leaves the array
+    /// compressed and at its budgeted size, at the price of a CPU bake per
+    /// change (`picture_bake`, safe on any thread).
+    pub fn add_picture_texture(&mut self, name: &str) -> i32 {
+        self.picture_layers.push(self.textures.len() as u32);
+        self.add_image(name, image::RgbaImage::new(1, 1))
     }
 
     /// Broadcast a completed scene view to this layer at up to 30 Hz, before

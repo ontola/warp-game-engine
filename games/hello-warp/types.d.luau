@@ -124,6 +124,10 @@ export type MeshPart = {
     positions: {Vec}?, normals: {Vec}?, uvs: {Vec}?, indices: {number}?,
     data: buffer?,
     color: Color?, surface: number?, metal: number?, roughness: number?,
+    -- Show a player's portrait: picture slot 1..16 (players.show_face), uv
+    -- (0, 0) its top left, (1, 1) its bottom right. Round, clear outside the
+    -- head, lit like any surface, seen from both sides. `color` tints it.
+    face: number?,
 }
 
 declare world: {
@@ -217,6 +221,12 @@ declare players: {
 	get: (id: number) -> Player?,
 	-- hud.face as a PNG data URL for phones. Nil for bots and unknown players.
 	face_png: (id: number) -> string?,
+	-- Whose portrait picture slot 1..16 holds in the world: every mesh part
+	-- made with `face = slot` shows it (kit/face makes such parts). Bots get a
+	-- robot head in their colour, and so does a colour in place of an id (a
+	-- house opponent without a seat); nil empties the slot. Cheap at any time, so
+	-- make the meshes in init, one slot per seat, and only call this later.
+	show_face: (slot: number, who: (number | Color)?) -> (),
 	count: () -> number,
 	-- Rumble a person's controller: strength 0..1 for `seconds` (default 0.2).
 	-- Only under Splitscreen Club while the game runs; otherwise nothing happens.

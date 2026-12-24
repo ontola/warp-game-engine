@@ -72,7 +72,6 @@ local function publish()
 end
 
 local function new_game()
-	for _, id in world.find("goose") do world.remove(id) end
 	local ids, names, colors = {}, {}, {}
 	for _, p in players.list() do
 		if #ids >= 6 then break end
@@ -83,14 +82,35 @@ local function new_game()
 	state.g = R.new(ids)
 	state.names, state.colors = names, colors
 	state.show = Show.new()
-	state.geese = {}
-	for i, c in colors do
-		state.geese[i] = P.goose(c)
+	-- The same company plays on with the geese it has: making them again
+	-- would stall the picture.
+	local flock = table.concat(colors, " ")
+	if state.flock ~= flock then
+		for _, id in world.find("goose") do world.remove(id) end
+		state.geese, state.flock = {}, flock
+		for i, c in colors do
+			state.geese[i] = P.goose(c, i)
+		end
 	end
 	state.bot_at = 0
 	state.turn_at = game.time()
 	state.over_at = 0
 	publish()
+end
+
+-- Picture slots: 1..6 each goose's medal, 7 the leader on the pavilion.
+local LEADER = 7
+local function show_faces()
+	local best, lead = 0, nil
+	for i = 1, LEADER - 1 do
+		local p = state.g.players[i]
+		players.show_face(i, if p and players.get(p.id) then p.id else nil)
+		if p then
+			local pos = Show.shown(state, i)
+			if pos > best then best, lead = pos, p.id end
+		end
+	end
+	players.show_face(LEADER, if lead and players.get(lead) then lead else nil)
 end
 
 local function throw(i: number): string?
@@ -111,6 +131,7 @@ local function init()
 	light.set({ sun = T.SUN, exposure = 13.65, fog_start = 26, fog_end = 190, fog_density = 0.0020 })
 	post.set({ bloom = 0.3, vignette = 0.28, saturation = 1.08, contrast = 1.12 })
 	T.build(11)
+	T.medallions(LEADER)
 	P.warm()
 	fx.warm_explosions()
 	state.dice = { P.die(), P.die() }
@@ -152,6 +173,7 @@ local function tick(dt: number, input)
 	end
 	local was = state.show.busy
 	Show.tick(state, dt)
+	show_faces()
 	if was and not state.show.busy then
 		state.turn_at = game.time()
 		if g.phase == "over" then state.over_at = game.time() end

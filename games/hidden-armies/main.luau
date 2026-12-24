@@ -170,12 +170,49 @@ end
 
 -- ------------------------------------------------------------ figures
 
+-- Picture slots: SEATS for each army's flag bearers, then one for each
+-- army's great standards, which show whoever moves for it.
+local SEATS = 4
+local function slot_of(team: number, i: number): number return (team - 1) * SEATS + (i - 1) % SEATS + 1 end
+
+local function show_faces()
+	for t = 1, 2 do
+		local m = members(t)
+		for i = 1, SEATS do
+			local p = m[(i - 1) % math.max(1, #m) + 1]
+			players.show_face(slot_of(t, i), if p then p.id else nil)
+		end
+		-- The house has no seat: a bot's head in its army's colour.
+		local p = mover(t) or m[1]
+		players.show_face(2 * SEATS + t, if p then p.id else F.TEAMS[t].main)
+	end
+end
+
+-- The standards fly harder for the army whose move it is.
+local function fly(dt: number)
+	for i, f in state.standards do
+		local t = f.team
+		f.wind += ((if state.g.phase == "play" and state.g.turn ~= t then 0.55 else 1.25) - f.wind) * math.min(1, dt * 1.5)
+		f.at += dt * (0.55 + 0.45 * f.wind)
+		f.flag.wave(f.at + i * 1.7, f.wind)
+	end
+end
+
 local function spawn_figures()
 	-- Every piece has both looks; only one shows.
 	for _, id in world.find("figure") do world.remove(id) end
 	state.figs = {}
+	-- The bearers stay for good: their pictures are meshes, and a new mesh
+	-- would stall a running game. A slot goes with a home square, never a rank.
+	if not state.bearers then
+		state.bearers = {}
+		for i, p in state.g.pieces do
+			local id, patch = F.bearer(p.team, slot_of(p.team, i))
+			state.bearers[key(p.id)] = { id = id, patch = patch }
+		end
+	end
 	for _, p in state.g.pieces do
-		state.figs[key(p.id)] = { hidden = F.spawn("bearer", p.team), shown = F.spawn(p.kind, p.team), open = false, kind = p.kind }
+		state.figs[key(p.id)] = { hidden = state.bearers[key(p.id)].id, patch = state.bearers[key(p.id)].patch, shown = F.spawn(p.kind, p.team), open = false, kind = p.kind }
 	end
 end
 
@@ -250,6 +287,14 @@ local function init()
 	fx.warm_explosions()
 	F.warm()
 	B.build(7)
+	-- All face the big screen's camera.
+	state.standards = {}
+	for t = 1, 2 do
+		for _, side in { -1, 1 } do
+			local z = if t == 1 then 3.6 else -4.6
+			table.insert(state.standards, { flag = F.standard(t, 2 * SEATS + t, v(side * 5.05, 0, z), math.pi), team = t, wind = 1, at = 0 })
+		end
+	end
 	new_game()
 end
 
@@ -314,6 +359,8 @@ local function tick(dt: number, input)
 	local was = state.show.busy
 	Show.tick(state, dt)
 	Show.marks(state, tv_team())
+	show_faces()
+	fly(dt)
 	local lit = B.burn(game.time(), game.tick())
 	for _, l in Show.lights(state) do table.insert(lit, l) end
 	lights.set(lit)
