@@ -398,6 +398,9 @@ are made in the workers. After that:
   plants, sky maps, one person, one actor, one street body.
 - The stand-in renderer, which only finds out which pipelines a game needs,
   uploads nothing (`wgpu::webgpu::set_skip_uploads`).
+- On the low tier the people's coarser meshes come from the workers too
+  (`render::fixed_cuts`); the renderer looks them up by content. Dead Miles
+  spent 1.3 s on them, twice: the stand-in no longer makes any.
 
 The test `a_game_made_ahead_is_the_same_game` (warp, `ahead.rs`) checks that
 Warp Theft Auto's scene is byte for byte the one built in a single call.

@@ -365,6 +365,7 @@ mod shader_tests {
     }
 }
 
+pub mod fixed_cuts;
 mod forward;
 pub mod portable;
 pub mod switches;

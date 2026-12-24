@@ -17,6 +17,8 @@ enum Job {
     Person { settings: String, one_file: bool, name: String, k: usize },
     /// Models that share their geometry, the first one built in full.
     Models { files: Vec<PathBuf>, trees: Option<render::tree_impostor::Mode> },
+    /// A person's coarser meshes on the low tier (`render::fixed_cuts`).
+    Cuts(Vec<u8>),
 }
 
 /// The precook scope of a model file.
@@ -62,6 +64,7 @@ fn models(dir: &Path) -> Vec<Job> {
 /// Do one job; `render::precook::keep` takes the answer. A person or model
 /// that fails is left to the start, which says why.
 fn run(job: &Job) -> Vec<u8> {
+    if let Job::Cuts(list) = job { return render::fixed_cuts::work(list).unwrap_or_default(); }
     render::precook::record(|| match job {
         Job::Person { settings: text, one_file, name, k } => {
             if let Ok(cfg) = settings(text, *one_file) && let Some(pool) = cfg.humans.get(name) { let _ = crate::humans::fit_ahead(pool, name, *k); }
@@ -77,6 +80,7 @@ fn run(job: &Job) -> Vec<u8> {
                 if base.is_none() { base = made.ok(); }
             }
         }
+        Job::Cuts(_) => {}
     })
 }
 
@@ -122,6 +126,23 @@ pub(crate) async fn in_workers(dir: &Path) {
         Some(e) => format!("{}: built on the page: {e}", dir.display()),
         None => format!("{}: {counts} made in the background in {:.0} ms", dir.display(), start.elapsed().as_secs_f32() * 1000.0),
     });
+}
+
+/// In a browser: the people's coarser meshes for a low-tier renderer of
+/// `scene`, in the background workers.
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn cuts_in_workers(name: &str, scene: &render::Scene) {
+    let start = web_time::Instant::now();
+    render::fixed_cuts::forget();
+    let files: Vec<(PathBuf, render::precook::Bytes)> = Vec::new();
+    let waiting: Vec<_> = render::fixed_cuts::jobs(scene).into_iter()
+        .map(|list| app::web_jobs::job_later("warp/ahead", postcard::to_allocvec(&(Job::Cuts(list), &files)).expect("a job encodes"))).collect();
+    if waiting.is_empty() { return; }
+    let count = waiting.len();
+    for done in waiting {
+        if let Err(e) = done.await.and_then(|made| render::fixed_cuts::keep(&made)) { app::web::log(&format!("{name}: coarser meshes built on the page: {e}")); }
+    }
+    app::web::log(&format!("{name}: coarser cuts of {count} meshes made in the background in {:.0} ms", start.elapsed().as_secs_f32() * 1000.0));
 }
 
 /// The worker's side of [`in_workers`].
