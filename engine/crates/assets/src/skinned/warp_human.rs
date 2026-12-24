@@ -24,6 +24,8 @@ pub struct Tailoring {
     pub anatomy: Option<render::humans::Anatomy>,
     /// Colours of a close-up face, and how its skin and eyes are.
     pub look: Option<super::Look>,
+    /// The shape of a close-up face.
+    pub features: Option<super::Features>,
     pub suit: Option<[f32; 3]>,
     pub shirt: Option<[f32; 3]>,
     pub tie: Option<[f32; 3]>,
@@ -394,8 +396,8 @@ impl Character {
 
     /// How far this person's chin lies from where the skeleton has it
     /// (metres), for a hand that rests on it.
-    pub fn warp_human_chin(person: &Instance) -> Vec3 {
-        warp_skin::own_chin(shape_seed(person)) * person.body_scale()
+    pub fn warp_human_chin(person: &Instance, features: &super::Features) -> Vec3 {
+        warp_skin::own_chin(shape_seed(person), features) * person.body_scale()
     }
 
     /// Rest joints for `warp_human_person`, without fitting a mesh.
@@ -552,6 +554,7 @@ impl Character {
         }
         let skin_color = skin.map(Vec3::from).unwrap_or_else(|| person.skin_color());
         let look = style.and_then(|s| s.look).unwrap_or_default();
+        let features = style.and_then(|s| s.features).unwrap_or_default();
         let dyed = look.hair_and_brows();
         let (hair, brows) = dyed.unwrap_or_else(|| person.hair_and_brows(skin_color));
         // What the seed makes of this person's skin and hair, at their age.
@@ -593,6 +596,7 @@ impl Character {
             let roll = |k: u32| warp_skin::unit(warp_skin::hash(seed ^ k.wrapping_mul(0x9e37_79b9)));
             std::array::from_fn(|i| if caricature == 0 { 1.7 * roll(700 + i as u32) - 0.85 } else { 0. })
         }, |p| p.face());
+        let face_traits = features.traits(face_traits);
         let (mut body, mut indices) = person.fitted_mesh_with_anatomy(gripping, anatomy);
         portrait::sculpt(&mut body, face_traits, composition.0, caricature);
         if let Some(p) = anatomy {
@@ -601,7 +605,7 @@ impl Character {
         // The face comes down with the years.
         if close_face {
             let eyes = eye_midpoint(&body);
-            warp_skin::settle(&mut body, &indices, eyes, traits.age, seed);
+            warp_skin::settle(&mut body, &indices, eyes, traits.age, seed, &features);
         }
         // A comic or made-up face has a beard only when asked for.
         let wanted = style.and_then(|s| {
@@ -904,7 +908,7 @@ impl Character {
                     contour::fit(&mut body, p.contour(), composition);
                 }
                 let rest_eyes = eye_midpoint(&body);
-                warp_skin::settle(&mut body, &indices, rest_eyes, traits.age, seed);
+                warp_skin::settle(&mut body, &indices, rest_eyes, traits.age, seed, &features);
                 let size = render::frame::TEXTURE_SIZE;
                 let maps = bake(&body, &indices, size as usize);
                 (maps.albedo, maps.normal)
@@ -922,6 +926,7 @@ impl Character {
             if caricature != 0 { name.push_str(&format!("-caricature{caricature}")); }
             if traits.makeup { name.push_str("-makeup"); }
             if look != Default::default() { name.push_str(&format!("-look{}", look.key())); }
+            if features != Default::default() { name.push_str(&format!("-features{}", features.key())); }
             (
                 name,
                 std::sync::Arc::new(preview.albedo), preview.normal, generate,

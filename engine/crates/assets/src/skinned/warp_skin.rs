@@ -527,9 +527,11 @@ fn sag(q: Vec3, old: f32) -> Vec3 {
 /// Where this face differs from the blended heads, in metres at `q` of the
 /// reference head. No face is the same left and right: the nose stands a little to one side, the jaw and the
 /// mouth off the middle, one brow higher and one cheek fuller.
-fn own_shape(q: Vec3, seed: u32) -> Vec3 {
+fn own_shape(q: Vec3, seed: u32, asked: &super::Features) -> Vec3 {
     let lump = |centre: Vec3, reach: f32| (-(q.distance_squared(centre)) / (reach * reach)).exp();
     let amount = |k: u32| unit(hash(seed ^ k)) + unit(hash(seed ^ k ^ 0x55)) - 1.;
+    // A little past what the seed draws.
+    let ask = |asked: Option<f32>, k: u32| asked.map_or_else(|| amount(k), |a| 1.5 * a);
     let mut d = Vec3::ZERO;
     d.x += 0.0030 * amount(0x401) * lump(Vec3::new(0., -0.036, 0.034), 0.022);
     d.x += 0.0034 * amount(0x402) * lump(Vec3::new(0., -0.108, 0.010), 0.036);
@@ -539,13 +541,17 @@ fn own_shape(q: Vec3, seed: u32) -> Vec3 {
     let full = 0.0034 * amount(0x406);
     // And what is this person's own: how far the nose stands out, where its
     // tip lies, a hump or a dip on its bridge, the brow, the cheeks, the chin.
-    d += Vec3::new(0., 0.0045 * amount(0x411), 0.0050 * amount(0x412)) * lump(Vec3::new(0., -0.037, 0.036), 0.017);
-    d.z += 0.0034 * amount(0x413) * lump(Vec3::new(0., -0.013, 0.024), 0.012);
-    d += Vec3::new(0., 0.0070 * amount(0x414), 0.0060 * amount(0x415)) * lump(Vec3::new(0., -0.112, 0.010), 0.026);
-    let (ridge, hollow) = (0.0034 * amount(0x416), 0.0045 * amount(0x417));
+    d += Vec3::new(0., 0.0045 * ask(asked.nose_tip, 0x411), 0.0050 * ask(asked.nose_length, 0x412)) * lump(Vec3::new(0., -0.037, 0.036), 0.017);
+    d.z += 0.0034 * ask(asked.nose_bridge, 0x413) * lump(Vec3::new(0., -0.013, 0.024), 0.012);
+    d += Vec3::new(0., -0.0070 * asked.chin_length.map_or_else(|| -amount(0x414), |l| 0.4 * l), 0.0060 * ask(asked.chin_out, 0x415)) * lump(Vec3::new(0., -0.112, 0.010), 0.026);
+    // (Full cheeks on a wide jaw look like mumps, so out is less than in.)
+    let cheeks = ask(asked.cheeks.map(|a| if a > 0. { 0.65 * a } else { a }), 0x417);
+    let (ridge, hollow) = (0.0034 * ask(asked.brow_ridge, 0x416), 0.0045 * cheeks);
     for side in [-1f32, 1.] {
         d.y += side * brow * lump(Vec3::new(side * 0.034, 0.022, 0.016), 0.013);
         d.y += side * mouth * lump(Vec3::new(side * 0.025, -0.077, 0.014), 0.016);
+        // Lips are as wide as the mouth: both corners move, the middle does not.
+        d.x += side * 0.0065 * asked.mouth_width.unwrap_or(0.) * lump(Vec3::new(side * 0.026, -0.077, 0.014), 0.017);
         d.z += ridge * lump(Vec3::new(side * 0.026, 0.019, 0.018), 0.015);
         d += Vec3::new(side * 0.8, 0., 0.5) * hollow * lump(Vec3::new(side * 0.050, -0.062, 0.000), 0.024);
         d += Vec3::new(side * 0.8, 0., 0.6) * side * full * lump(Vec3::new(side * 0.046, -0.050, 0.004), 0.028);
@@ -555,13 +561,13 @@ fn own_shape(q: Vec3, seed: u32) -> Vec3 {
 
 /// How far `own_shape` moves the chin where a right hand rests on it, in the
 /// body's units.
-pub(super) fn own_chin(seed: u32) -> Vec3 {
-    own_shape(Vec3::new(-0.012, -0.110, 0.012), seed) / METRES
+pub(super) fn own_chin(seed: u32, asked: &super::Features) -> Vec3 {
+    own_shape(Vec3::new(-0.012, -0.110, 0.012), seed, asked) / METRES
 }
 
 /// Give a fitted body's head its own shape, move it to its age (0
 /// young adult to 1 old, as `Traits::age`) and turn its normals with the surface.
-pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: f32, seed: u32) {
+pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: f32, seed: u32, asked: &super::Features) {
     // A little by fifty, most of it after.
     let old = 0.4 * smooth(0.25, 0.55, age) + 1.8 * smooth(0.55, 1.0, age).powf(1.3);
     let build = Build::of(body, eyes);
@@ -573,7 +579,7 @@ pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: 
             if v.material == 6 || p.y < -0.26 {
                 return v.position;
             }
-            v.position + (sag(build.reference(p), old) + own_shape(build.reference(p), seed)) * Vec3::new(build.wide, build.long, build.long) / METRES
+            v.position + (sag(build.reference(p), old) + own_shape(build.reference(p), seed, asked)) * Vec3::new(build.wide, build.long, build.long) / METRES
         })
         .collect();
     // Smooth normals of the surface before and after, shared by vertices
