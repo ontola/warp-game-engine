@@ -674,7 +674,7 @@ impl warp_xr::Game for VrGame {
             let clip = [0.0, 0.0, HUD_SIZE[0] as f32, HUD_SIZE[1] as f32];
             let c = [HUD_SIZE[0] as f32 * 0.5, HUD_SIZE[1] as f32 * 0.5];
             let aim = if g.world.steady() { quad.cross(head.position, g.world.sight_point() - head.position) } else { Some(c) };
-            super::regard_mark(&mut hud, &g.world, [c[0], c[1] + 205.0], 95.0, 1.0, clip);
+            super::regard_mark(&mut hud, &g.world, [c[0], c[1] * 1.72], 85.0, 1.0, clip);
             if let Some(p) = aim {
                 let green = [0.35, 1.0, 0.47, 0.92];
                 for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] { hud.line([p[0] + dx * 10.0, p[1] + dy * 10.0], [p[0] + dx * 28.0, p[1] + dy * 28.0], 2.5, green, clip); }
@@ -782,12 +782,12 @@ fn lighter_trees() {
 }
 
 /// `rotorwash --vr`: play in the PC's headset until its session ends.
-/// `RW_XR_SCALE` (default 0.8) scales the runtime's recommended eye size;
+/// `RW_XR_SCALE` (default 0.73) scales the runtime's recommended eye size;
 /// `RW_XR_UPSCALE` draws fewer pixels and reconstructs them (`temporal-quality`).
 pub fn run(mut game: Rotorwash) -> Result<(), String> {
     lighter_trees();
     if let Ok(mode) = std::env::var("RW_XR_UPSCALE") { game.fly.upscale = mode.parse()?; }
-    let scale = std::env::var("RW_XR_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(0.8);
+    let scale = std::env::var("RW_XR_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(0.73);
     let mut vr = VrGame::new(game);
     vr.passes = Some(PassTimes::default());
     warp_xr::run_desktop(vr, scale)

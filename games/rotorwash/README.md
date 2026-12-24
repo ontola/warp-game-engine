@@ -59,7 +59,7 @@ explaining lives there; nothing on the screen repeats the keys.
 
 ```
 cargo run --release -p rotorwash-app -- [--players 1|2] [--seed N] [--hot] [--at-objective] [--ai off]
-powershell -ExecutionPolicy Bypass -File games\rotorwash\tools\vr.ps1 [-Hot] [-AtObjective] [-Scale 0.8]
+powershell -ExecutionPolicy Bypass -File games\rotorwash\tools\vr.ps1 [-Hot] [-AtObjective] [-Scale 0.73]
 ```
 
 `vr.ps1` builds, puts Khronos' `openxr_loader.dll` beside the executable the
@@ -206,8 +206,8 @@ Open:
 - VR: 90 frames a second is not steady, and the trees are why. Low over the forest at
   1822x1962 an eye, native, compact shade (RTX 5070 Ti, headless): GPU p50/p95 13.1/15.6 ms,
   without trees 5.4/6.4; voxel budgets, error scale and tree radius win 1 ms at most. The headset
-  settings: `KERN_COMPACT_SHADE=1 KERN_FOOTPRINT_LOD=1`, `RW_XR_UPSCALE=native`,
-  `RW_XR_SCALE=0.73`, `--no-clouds`. `RW_FULL_BLASTS=0` lowers the explosions for measuring. Before that, headless on an RTX 5070 Ti at 1728x1824 an
+  runs with `KERN_COMPACT_SHADE=1 KERN_FOOTPRINT_LOD=1`, native, scale 0.73 and no clouds unless
+  a variable says otherwise. `RW_FULL_BLASTS=0` lowers the explosions for measuring. Before that, headless on an RTX 5070 Ti at 1728x1824 an
   eye, `temporal-quality`, p50/p95 GPU ms: in flight 8.3/10.7, gunner's cockpit
   10.6/13.1, on the pad among the trees 13.0/16.4 (11.1 is 90). In the headset the last
   measured version, before CPU and GPU overlapped, ran at about 41. No Quest

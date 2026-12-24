@@ -67,6 +67,8 @@ pub struct Options {
     pub players: usize,
     /// Played in a headset.
     pub vr: bool,
+    /// Cumulus clouds; a headset does without for its frame rate.
+    pub clouds: bool,
     /// Start with the rotor turning (skip the start-up).
     pub hot: bool,
     /// Start in the air near the objective (testing the gun).
@@ -249,7 +251,7 @@ impl Rotorwash {
         let read = |name: &str| std::fs::read_to_string(opts.data.join(name)).map_err(|e| format!("{}: {e}", opts.data.join(name).display()));
         let cockpit = Cockpit::read(&read("cockpit.luau")?)?;
         let mut def = Definition::read(&read("mission.luau")?)?;
-        let world = fly::World { trees: true, buildings: false, ..fly::World::default() };
+        let world = fly::World { trees: true, buildings: false, clouds: opts.clouds, ..fly::World::default() };
         let mut fly = Fly::unbuilt(opts.seed, fly::DEFAULT_STYLE, world);
         let site = flat_site(&fly, Vec2::ZERO, 20.0);
         // The objective is a camp on a levelled gravel yard, so its vehicles

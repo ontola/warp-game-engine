@@ -146,6 +146,8 @@ pub(crate) struct World {
     /// Buildings on the zoned plots of a constrained world. A game that
     /// embeds this demo with its own pads turns them off.
     pub(crate) buildings: bool,
+    /// Cumulus clouds and their shadows; without them the aerial perspective stays.
+    pub(crate) clouds: bool,
 }
 
 // Debug menu ids (app::debug::GAME_IDS and up).
@@ -830,7 +832,7 @@ impl Default for World {
     // frame and left 15-40 px voxel discs at 40-100 m (Joep: 'te grote
     // balletjes'); doubling makes them ~1.8x smaller for ~2 ms GPU at 1440p,
     // ~3 at 4K. The 2^24 splat store binds next.
-    fn default() -> Self { World { arboretum: false, grass: false, trees: true, tree_density: 0.6, tree_radius: 2500.0, branch_slots: 65536, buildings: true } }
+    fn default() -> Self { World { arboretum: false, grass: false, trees: true, tree_density: 0.6, tree_radius: 2500.0, branch_slots: 65536, buildings: true, clouds: true } }
 }
 
 /// Terrain textures, the patch pool, the sky, and grass and trees around
@@ -1005,7 +1007,7 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     // aerial perspective. --no-clouds keeps only the aerial perspective,
     // --light sky_volume=0 the earlier distance fog.
     light.sky_volume = Some(render::sky_volume::SkyVolume {
-        clouds: (!std::env::args().any(|a| a == "--no-clouds")).then(|| env.biome.clouds().unwrap_or_default()), ..Default::default() });
+        clouds: (world.clouds && !std::env::args().any(|a| a == "--no-clouds")).then(|| env.biome.clouds().unwrap_or_default()), ..Default::default() });
     // TAA reprojects with per-pixel motion vectors (wind and parts too):
     // turning the camera, foliage shimmers about 75 % less than without it
     // (motion pan test, playtest cameras 3 and 4). Its history converges
