@@ -179,6 +179,7 @@ impl Driving {
             bots: seats,
             rivals: usize::from(seats == 1),
             stage_km: 1.0,
+            shuffle_seasons: true,
             weather: Some("clear".to_owned()),
             ..Default::default()
         };
@@ -476,6 +477,7 @@ impl Game for RallyGame {
             "finished":p.finished,"penalty":p.penalty
         })).collect();
         Some(json!({"game":"sideways","tick":race.frame,"phase":race.phase,"clock":race.clock,"round":race.round,
+            "seed":self.seed,"route":race.stage.noise_seed,"season":race.stage.vegetation.season,
             "crowds":self.built.as_ref().map(|(_, b)| roadside_crowds::metadata(&b.scene)),
             "seats":self.d().humans.len(),"finish":race.stage.finish,"paused":self.menu.is_some(),"cars":cars}).to_string())
     }
@@ -502,6 +504,7 @@ impl Game for RallyGame {
         let seconds = (d.race.frame.saturating_sub(1) as f64 + f64::from(alpha)) / f64::from(HZ);
         let light = Lighting {
             time: seconds as f32,
+            snow: d.race.stage.vegetation.ground_snow(),
             taa: 1.0,
             ..Default::default()
         };

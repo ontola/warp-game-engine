@@ -14,9 +14,9 @@ param(
     # explicitly overridden. Other view counts retain this native fallback.
     [ValidateSet('native', 'dlss-quality', 'dlss-balanced', 'dlss-performance')][string]$Upscale = 'native',
     [ValidateRange(2, 8)][double]$Km = 3,
-    [UInt64]$Seed = 1,
+    [Nullable[UInt64]]$Seed,
     [ValidateSet('clear', 'overcast', 'mist', 'wet')][string]$Weather = 'clear',
-    [ValidateSet('spring', 'summer', 'autumn', 'winter')][string]$Season = 'summer',
+    [ValidateSet('random', 'spring', 'summer', 'autumn', 'winter')][string]$Season = 'random',
     [ValidateRange(0, 1)][double]$Growth = 1,
     [ValidateRange(0, 1)][double]$Wind = 0.3,
     [ValidateRange(1.0, 1.35)][double]$TreeFullness = 1.25,
@@ -179,11 +179,12 @@ try {
     $buildError = Join-Path $directory 'build.stderr.log'
     $playOut = Join-Path $directory 'play.stdout.log'
     $playError = Join-Path $directory 'play.stderr.log'
-    $arguments = @('play', '--views', "$Views", '--size', $Size, '--upscale', $Upscale, '--seed', "$Seed", '--km', $Km.ToString([Globalization.CultureInfo]::InvariantCulture), '--weather', $Weather,
+    $arguments = @('play', '--views', "$Views", '--size', $Size, '--upscale', $Upscale, '--km', $Km.ToString([Globalization.CultureInfo]::InvariantCulture), '--weather', $Weather,
         '--season', $Season, '--growth', $Growth.ToString([Globalization.CultureInfo]::InvariantCulture),
         '--wind', $Wind.ToString([Globalization.CultureInfo]::InvariantCulture),
         '--state-out', (Join-Path $directory 'final-state.json'))
     if ($null -ne $WindTime) { $arguments += @('--wind-time', $WindTime.ToString([Globalization.CultureInfo]::InvariantCulture)) }
+    if ($null -ne $Seed) { $arguments += @('--seed', "$Seed") }
     if ($null -ne $VegetationSeed) { $arguments += @('--vegetation-seed', "$VegetationSeed") }
     if (-not $Windowed) { $arguments += '--fullscreen' }
     if ($Autoplay) { $arguments += '--autoplay' }

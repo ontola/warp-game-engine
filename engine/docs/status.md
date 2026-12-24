@@ -55,7 +55,7 @@ a bonus. After the hearing, the player takes a seat in Port Donuts. The
 
 Sideways cars can knock over roadside markers and [spectators](roadside-crowds.md#vehicle-contact). The falling spectators use the shared Rapier human joint limits. Native and browser races blend worn road surfaces and shorten grass at the verge. The terrain material shades exposed beds of rock on steep cuts and damp gravel at the waterline. Streams have a local current, stones and rushes along the banks, and short wakes from moving wheel contacts.
 
-Sideways uses the HDR sky backdrop for distant mountain ranges. The nearer wooded hills remain geometry. Woodland ferns and patches of seasonal flowers bend under passing cars in both native and browser races.
+Sideways draws a new route and season on desktop and web. The season sets tree colours, ground cover, snow on the ground and the snow line on distant mountains. Both HDR and procedural skies include the mountain ranges. The nearer wooded hills remain geometry. Woodland ferns and seasonal plants bend under passing cars. The timing gates have flags, marked towers and folding boards that cars can knock over.
 
 [Tyre sound](audio.md#tyre-sound) in Sideways and Warp Theft Auto uses the shared contact and slip telemetry. The pitch changes with speed and traction. Loose surfaces add a low gravel rumble and wet surfaces damp the rubber squeal.
 

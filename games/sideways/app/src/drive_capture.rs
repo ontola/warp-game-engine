@@ -199,6 +199,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         None
     };
     let mut light = play::lighting(race.weather);
+    light.snow = race.stage.vegetation.ground_snow();
     let mut renderer = None;
     let mut samples = Vec::new();
     let mut frames = Vec::new();

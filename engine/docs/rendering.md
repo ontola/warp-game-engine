@@ -307,15 +307,23 @@ next draw on the same grid.
   (below).
 - A procedural atmosphere bake: Rayleigh and aerosol Mie single scattering
   with ozone absorption on a spherical planet, supplying both the
-  background and SH9 sky lighting. No clouds, moon or visible sun disc.
+  background and SH9 sky lighting. The renderer adds the solar disc
+  and stars separately to the visible sky.
   See [atmosphere](atmosphere.md).
-- Games using an HDR panorama can set `Scene::sky_backdrop` to paint a
-  distant horizon into the upload copy. The callback receives linear
-  pixels, sky rotation, horizon colour and world sun direction. It runs
-  after sun alignment, exposure and diffuse SH integration, so it affects
-  the background and reflections while preserving the original lighting.
-  Physical skies bypass this step. Sideways uses it for the furthest
-  ridges, where camera translation has negligible parallax.
+- Set `Scene::sky_backdrop` to paint distant scenery into an HDR panorama
+  or a baked atmosphere. Sideways uses this for mountain ridges with
+  negligible parallax. The callback receives width, height, linear RGBA
+  pixels, sky rotation, horizon colour and world sun direction. Write
+  composited RGB and the fraction of open sky in alpha (1 for clear sky,
+  0 for an opaque ridge). Alpha masks the solar disc and stars.
+  The renderer paints only the upload copy, after sun alignment, exposure,
+  reflection limits and diffuse SH integration. The background and
+  reflections show the scenery. The source sky and atmosphere tables
+  keep their original radiance. With a backdrop the default 256×128
+  atmosphere LUT is bilinearly enlarged to 1280×640 before painting.
+  For discrete time or weather changes call
+  `Renderer::update_sky_with_backdrop(gpu, sky, light, scene.sky_backdrop.as_ref())`.
+  `update_sky` and the continuous `update_daylight` stream use the bare sky.
 - Indoor light: `irradiance_volume` probes (an ambient cube per grid
   point) reserved with `Scene::reserve_irradiance_volume` and filled with
   `Renderer::set_irradiance_volume`. Inside the grid they replace sky light

@@ -205,6 +205,38 @@ fn terrain_samples(heightfield: &Heightfield, chunks: &[Chunk]) -> Result<Vec<[f
     Ok(samples)
 }
 
+// The meadow already cooks straw pigment into dry blades. These extra
+// multipliers shift the same root and tip in every cut, before the atlas
+// and soil palette are derived. Keep the analytic tip/base ratio intact.
+fn season_blades(geometry: &mut MeadowGeometry, season: Season) {
+    let tint = match season {
+        Season::Spring => [0.83, 1.26, 0.95],
+        Season::Summer => return,
+        Season::Autumn => [1.32, 0.79, 0.57],
+        Season::Winter => {
+            // Use Warp's short grass palette on all LODs. Tall grass derives
+            // tips from the root using the green summer pigment ratios,
+            // which would turn these neutral frost colours magenta.
+            geometry.mown_turf = true;
+            for v in &mut geometry.vertices {
+                let t = if v.anchor[3] > 0.0 { v.normal[3] } else { 0.5 };
+                let luma = 0.3 * v.color[0] + 0.6 * v.color[1] + 0.1 * v.color[2];
+                let frost = (0.19 + 0.46 * t + 0.16 * luma).min(0.82);
+                let rime = 0.65 + 0.31 * t;
+                for (c, white) in v.color[..3].iter_mut().zip([frost * 0.91, frost, frost * 1.02]) {
+                    *c += (white - *c) * rime;
+                }
+            }
+            return;
+        }
+    };
+    for vertex in &mut geometry.vertices {
+        for (c, multiplier) in vertex.color[..3].iter_mut().zip(tint) {
+            *c = (*c * multiplier).min(1.0);
+        }
+    }
+}
+
 pub fn build(
     heightfield: &Heightfield,
     chunks: &[Chunk],
@@ -245,7 +277,7 @@ pub fn build(
     let budget = blade_budget(requested_budget.as_deref().or(if profile == "windswept" {Some("120")} else {None}))?;
     let blades = if profile == "windswept" {budget.blades() / 3} else {budget.blades()};
     let shading = blade_shading(std::env::var("SIDEWAYS_MEADOW_BLADE_SHADING").ok().as_deref())?;
-    let geometry = if mixed_species {
+    let mut geometry = if mixed_species {
         MeadowGeometry::cook_windswept_recipes(vegetation.seed, dry_season, budget, SPECIES_RECIPES, SPECIES_PATCH_METRES)?
     } else if profile == "windswept" {
         MeadowGeometry::cook_windswept(vegetation.seed, dry_season, budget)?
@@ -254,6 +286,7 @@ pub fn build(
     } else {
         MeadowGeometry::cook_with_blade_budget(vegetation.seed, dry_season, budget)?
     };
+    season_blades(&mut geometry, vegetation.season);
     let lod_errors = geometry.lod_errors;
     let geometry_bytes =
         geometry.vertices.len() * std::mem::size_of::<render::meadow_data::GpuMeadowVertex>();
@@ -359,6 +392,27 @@ pub fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn seasonal_blades_preserve_anchors_geometry_and_summer() {
+        let source = MeadowGeometry::cook_windswept(9, 0.0, MeadowBladeBudget::Blades120).unwrap();
+        for season in [Season::Spring, Season::Summer, Season::Autumn, Season::Winter] {
+            let mut field = source.clone();
+            season_blades(&mut field, season);
+            field.validate().unwrap();
+            for (a, b) in source.vertices.iter().zip(&field.vertices) {
+                assert_eq!((a.position, a.anchor, a.normal, a.color[3]),
+                           (b.position, b.anchor, b.normal, b.color[3]));
+            }
+            assert_eq!(field.vertices == source.vertices, season == Season::Summer);
+            assert_eq!(field.mown_turf, season == Season::Winter);
+            if season == Season::Winter {
+                for tip in field.vertices.iter().filter(|v| v.normal[3] > 0.99) {
+                    let [r, g, b, _] = tip.color;
+                    assert!(g > 0.55 && r <= g * 1.06 && b <= g * 1.12);
+                }
+            }
+        }
+    }
     #[test]
     fn mixed_grass_species_is_explicit_validated_and_bounded() {
         for value in [None, Some("off"), Some("0")] {
