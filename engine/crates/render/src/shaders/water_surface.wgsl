@@ -113,5 +113,9 @@ fn warp_water(p: vec3<f32>, dir: vec3<f32>, sun: vec3<f32>, time: f32, fw: f32, 
     let lap = 0.5 + 0.5 * sin(time * 1.3 + dot(p.xz, vec2<f32>(0.37, 0.29)));
     let foam = (smoothstep(0.0, 0.05, d) * (1.0 - smoothstep(0.05, 0.22 + 0.1 * lap, d))) * 0.7;
     albedo = mix(albedo, vec3<f32>(0.62, 0.68, 0.66), foam);
-    return WarpWater(albedo, n, mix(0.03 + 0.12 * smoothstep(0.1, 1.5, fw), 0.6, foam), foam);
+    // The low tier reflects only the blurred sky (no scene): a mirror there
+    // turns the whole lake into milky sky. A satin finish keeps the water's
+    // own colour and a broad sun glint.
+    let smooth_rough = select(0.03 + 0.12 * smoothstep(0.1, 1.5, fw), 0.5, SURFACE_LOW_DETAIL);
+    return WarpWater(albedo, n, mix(smooth_rough, 0.6, foam), foam);
 }
