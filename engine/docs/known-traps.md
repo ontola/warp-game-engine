@@ -1,0 +1,78 @@
+# Known traps
+
+Things that cost earlier sessions time, by symptom. Search this page for the
+error or for what you see. Add a row when you lose time on something the next
+session will hit too; remove it when the cause is fixed.
+
+## Red CI
+
+| Symptom | Cause and fix |
+| --- | --- |
+| `the_repo_copy_of_hello_warp_is_the_starter` | `types.d.luau` (and the rest of the starter) lives in `engine/crates/warp/starter` and in `games/hello-warp`, and must be equal. `python3 engine/tools/preflight.py --fix` copies it. |
+| `test_override_registry_matches_renderer...` | A shader was added to or removed from `BUILT_IN` in `render/src/shaders.rs`, but not from `SHADER_OVERRIDE_NAMES` in `engine/tools/run-frame-scenario.py`. `preflight.py --fix` does it. |
+| `could not compile render (example ...)`, `missing field`, `cannot find type` | A public struct or import changed and an example was not updated. `cargo check --locked -p render --all-targets`. Also check `sideways-web`, which includes Sideways' app sources by path. |
+| Passes on your branch, fails in CI | CI tests the merge with `main`. Merge `origin/main` and run it again. |
+| The same test is red on `main` | Not yours, but it blocks everyone: fix main first. |
+| `theft_auto_architecture`, `theft_auto_ruins`, `theft_auto_interiors` fail on a count | Donut Patrol's entity budget. The tests need about 300 free entities with four interiors open. Raise `max_entities` in its `game.toml` (with the reason) and the test's peak. |
+| `no_mixed_operators_in_any_shader` | WGSL such as `a * b ^ c * d` needs parentheses. naga accepts it, no browser does. |
+| Exhaustive `match` error in `tests/theft_auto_flight.rs` | A new `HudItem` variant needs an arm there. |
+| `frame::split_unlit_tests` fail together, pass alone | They share process-wide state: run with `--ignored --test-threads=1`. |
+| Tests that count vertices fail after a finer human mesh | Measure area, not count. After changing the human mesh also run `cargo test -p growing-guns-app --lib shape::`. |
+
+## Luau games
+
+| Symptom | Cause and fix |
+| --- | --- |
+| `warp check` or a state dump eats all memory | A table in `state` refers back to itself. `state` is written out as a tree: store ids, not table references. |
+| `state` is nil inside a module | Each module has its own environment. Pass what it needs as an argument. |
+| "destructed callback", or `require` fails at runtime | Call `require` while the module loads, not in a hook. Call `game.phone()` from `init` on, not at load. |
+| No `coroutine`, clock, files or `math.random` | The sandbox leaves them out. Spread work over ticks with a queue of closures, use `random`. |
+| A step budget error | `steps` in `game.toml` is per hook call. Spread the work, or [move the loop to Rust](luau-or-rust.md). |
+| A stall in play when something new appears | A shape and look seen for the first time rebuilds the renderer. `world.warm` it in `init`, and do not call `world.mesh` for things that spawn during play. |
+| "degenerate mesh triangle", "geometry budget exceeded" | `world.mesh` refuses zero-area triangles and more than 65,536 vertices per mesh. Drop such triangles, split the mesh. |
+| Colours or weights packed in mesh `uv` come out scrambled | Simplified levels merge vertices. Make the mesh with `reshape`, which keeps every vertex, and keep packed values small: about 16 bits survive. |
+| A `reshape` mesh gives an error or is culled | Every vertex must stay within the `reshape` radius. |
+| A generated mesh is invisible or shaded inside out | Triangles must wind counter-clockwise seen from outside. |
+| A child entity ignores its parent's `size` | Parenting carries position and rotation, not size. |
+| `sound.play` rejects `volume` | The option is `db`. |
+| HUD text shows through a panel drawn later | Within a layer, text is drawn over all boxes. Skip the text under the panel. Tilted text does keep its order. |
+| The picture turns very dark after `light.set` | `exposure_min`, `exposure_max`, `exposure_bias` and `adapt_speed` turn automatic exposure on. For a fixed look set only `exposure`. |
+| Many explosions become one grey cloud | Close ones merge. Use one per event, or `{merge = false, smoke = 0.3}` as fourth argument. |
+| `humans.set` rejects a key | Options tables refuse unknown keys. The list is in `types.d.luau`. |
+| A human looks frozen in a pose in tests | `humans.tick` does not run in `LuaGame` tests. Check poses in a render with `humans.joint`. |
+| `plants.grow` for hundreds of trees is too heavy | Place card trees (`games/sideways/assets/trees/cards`) as entities; Downhill Rush and `tools/tree_forms.py` show how. |
+| A phone never sees an error it was sent | A `phone_message` that sends an error must return before it publishes the normal page. |
+
+## Rendering
+
+| Symptom | Cause and fix |
+| --- | --- |
+| A headless picture is blurred or shadows look stale | Only capture steps draw. Put `{"bench": 10}` before `capture`. |
+| Buffer binding error on lavapipe, a phone or in a browser | One storage binding is at most 128 MB there. Share geometry between paint variants (`World::shared_geometry`) and make models smaller. |
+| Fine in one view, wrong or a panic with several | Set one lighting focus per view (`set_lighting_focus`). |
+| A baked model smears or turns black at a distance | Cluster LOD collapsed its UV seams. Set the glTF material extra `warpPreserveShading`, and write `NAME.lods.json` for authored levels. |
+| Raised letters or trim vanish at a distance | Details of about 2 pixels are within the LOD error. Put them in a texture. |
+| Terrain differs between CPU and GPU | `render/src/terrain_field.rs` and `shaders/terrain_field.wgsl` must stay line for line identical, and so must `forest_field.rs` and `.wgsl` ([terrain](terrain.md)). Check one shot at a time; the full suite reports false mismatches. |
+| Forest edges differ per device | `x / 0` in the terrain fade is not portable WGSL. Sample the terrain at a cut above 0. |
+| GI or transmittance goes black over terrain | Keep heightfield heights at the -1e9 sentinel for procedural terrain. |
+| A switch changes nothing in a comparison | The scene fell back to another kernel or tier. `KERN_PIPELINE_LOG=FILE` lists what was compiled. |
+| A surface works on a PC, not on the low tier | The low tier compiles only surfaces that avoid the shared noise and wave functions. Test with `WARP_GRAPHICS=minimum`. |
+| Giant trees turn into round blobs | The GPU forest is tuned for trees of 10 to 15 m. Use card trees for much larger ones. |
+| A face looks wrong in one picture | Test six light directions, from 1.5 m with a narrow lens. Skin colours are albedo: fair is about `#cb9579`. |
+
+## Browser
+
+| Symptom | Cause and fix |
+| --- | --- |
+| "divide by zero" when Luau runs in a worker | Call `script::web::init()` first in that worker. |
+| The room freezes while a game loads | A long CPU build on the page's only thread. See [heavy builds beside the room](browser.md#heavy-builds-beside-the-room). It reproduces natively, so profile there. |
+| Minutes per frame in Chromium in the container | SwiftShader is that slow for Sideways. Check that game on a real GPU. |
+
+## Tools and downloads
+
+| Symptom | Cause and fix |
+| --- | --- |
+| A red test looks green | A pipe hid the exit code. `set -o pipefail`. |
+| Wikimedia answers 429 | Wait about 30 s between searches, and use the standard thumbnail widths. |
+| Innerscene models arrive as a dummy file | It blocks bulk downloads after about 14. Ask a person to download more; do not work around it. |
+| A Blender bake leaves holes or black faces | Update normals before triangulating (`bm.normal_update()`), and keep source surfaces slightly proud of the low-poly face. |

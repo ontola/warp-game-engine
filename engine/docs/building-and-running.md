@@ -18,6 +18,12 @@ cargo test --locked -p growing-guns
 cargo test --locked -p cli --bin sideways
 ```
 
+Before you push, `python3 engine/tools/preflight.py --fix` repairs files that
+must stay equal, checks the docs and prints the commands below that your
+changes need. It takes seconds. Setup for the cloud container and a preview
+command per game are in [cloud, Mancave and captures](dev-machines.md); odd
+failures by symptom in [known traps](known-traps.md).
+
 When you filter test output through a pipe, set `set -o pipefail`, or a
 failing `cargo test` looks green.
 
@@ -35,6 +41,7 @@ shared build configuration requests the complete suite.
 | Rust game | The changed crate and its dependants, including games compiled into the lobby. Shared assets run the game's packages and relevant engine fixtures. |
 | Luau game | Run the changed game headlessly for 120 ticks and run its integration tests. The `warp-theft-auto` suite also checks the engine's asset fixtures. |
 | Splitscreen Club | Host page scripts, catalog, audio gate, local reports, freeze monitor and pause transitions run in Node with headless Chromium and a stand-in game. Lobby Rust changes select the lobby packages. |
+| Docs, `INDEX.md`, a Luau game's `main.luau` | The tool tests: links lead somewhere, every guide and game is listed. |
 | Tooling | Python tooling and deployment tests, plus the browser suite for browser tools. |
 | Windows packages | On main: build when the Sideways executable, Warp runtime or a packaged game's files can change. On a pull request only when the change can break Windows alone (PowerShell scripts, manifests, source files with Windows code; `windows_specific` in the selector). Publication requires all five artifacts from that successful main push. |
 
@@ -148,10 +155,14 @@ The step fields:
 | `cmd` | A debug command or a list of them (`Game::command`), run before the ticks. |
 | `capture` | Save the frame as PNG into the output directory. |
 | `compare`, `tolerance` | With `capture`: compare against a reference PNG (relative to the script). Fails when the mean absolute difference per channel (0 to 255) exceeds `tolerance` (default 1.0). A missing reference is written. |
+| `bench` | Draw N frames without ticking and report CPU, GPU and HUD cost. Put `{"bench": 10}` before a `capture`: temporal antialiasing settles and the picture is sharp. |
+| `aim`, `triggers` | Right stick position (twin-stick aim) and analog trigger pressures, held every tick. |
 | `state` | Save `Game::state()` as JSON. |
 | `expect` | A JSON pointer (RFC 6901) into the state, checked with `equals`, or within `min`/`max`, or (with neither) that it exists. |
 | `until`, `max_ticks` | Tick until such a check passes, at most `max_ticks` (default 3600). Not reaching it fails. |
 | `audio` | Write the sound mixed since the previous `audio` step as a WAV and report its peak and RMS. |
+| `measure` | Draw one frame and report clusters and triangles per camera and sun map. |
+| `text`, `keys`, `clipboard`, `pads`, `device`, `cursor` | Typing, virtual pads and the pointer: see the top of `engine/crates/app/src/script.rs`. |
 | `note` | Free text, ignored. |
 
 Every step prints one JSON line. A failed expectation fails the run.

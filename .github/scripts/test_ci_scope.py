@@ -101,6 +101,12 @@ class CiScope(unittest.TestCase):
     def test_tools_docs_and_combined_push(self):
         self.assertFalse(self.scope('engine/docs/overview.md')['rust'])
         self.assertTrue(self.scope('engine/tools/frame-budget.py')['tools'])
+        # Docs and a new game folder run the docs and INDEX.md tests, no Rust.
+        for path in ('engine/docs/overview.md', 'INDEX.md', 'AGENTS.md'):
+            scope = self.scope(path)
+            self.assertTrue(scope['tools'], path)
+            self.assertFalse(scope['rust'] or scope['windows'] or scope['page'], path)
+        self.assertTrue(self.scope('games/pocket-aces/main.luau')['tools'])
         scope = self.scope('engine/crates/kern/src/lib.rs', 'lobbies/game-room/host/web/index.html')
         self.assertTrue(scope['windows'] and scope['rust'] and scope['page'])
 
