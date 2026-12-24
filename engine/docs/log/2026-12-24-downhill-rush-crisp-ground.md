@@ -28,3 +28,23 @@ Bombing Bugs had the same stripes, Hexstead a slightly wrong ground. The
 surfaces now unpack per corner in `game_corner`, which the low tier runs in
 its vertex stage. The desert on the high tier stayed the same (mean difference
 0.0003 of 255). Without shadows the low tier still looks flatter.
+
+## What it costs
+
+RTX 5070 Ti, high tier, headless, seed 7, clear weather, 1500 frames per
+landscape after warmup, two interleaved runs (at 1080p one run before), 2b6feb46
+against cfebe1db. GPU frame, median:
+
+| | 4K before | 4K after | 1080p before | 1080p after |
+| --- | --- | --- | --- | --- |
+| desert | 8.85 ms | 10.41 ms | 3.26 ms | 3.70 ms |
+| autumn | 11.66 ms | 12.79 ms | 4.86 ms | 5.28 ms |
+| alpine | 10.38 ms | 11.58 ms | 3.99 ms | 4.35 ms |
+| snow | 9.94 ms | 10.91 ms | 3.96 ms | 4.20 ms |
+| forest | 11.37 ms | 12.65 ms | 4.74 ms | 5.11 ms |
+
+All of it is in "shade surface" (2.5 to 3.2 ms before, 3.7 to 4.3 ms after at
+4K). The bump looked the whole ground up two more times, a pixel to either
+side. It now takes those heights from the first look-up: noise with its own
+slope, cells with their own centres. Pebbles and gravel became one layer. The
+picture kept its look; this version has not been timed yet.

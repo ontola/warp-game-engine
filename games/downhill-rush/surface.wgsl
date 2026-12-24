@@ -94,25 +94,140 @@ fn dr_hash(p: vec3<f32>) -> f32 {
 
 fn dr_noise(p: vec3<f32>) -> f32 { return warp_noise3(p); }
 
-// Fractal noise in 3D, octaves faded below the pixel footprint.
-fn dr_fbm3(p: vec3<f32>, fw: f32) -> f32 {
-    var sum = 0.0;
+// Heights come in threes: at the point, a pixel along s.dx and a pixel along
+// s.dy, which is what warp_bump needs. Noise and cells give all three from
+// one look-up (the noise's own slope, the cells' own centres), so the bump
+// costs a few sums and not the whole ground twice more.
+struct DrAt { w: vec2<f32>, jx: vec2<f32>, jy: vec2<f32> };
+fn dr_times(at: DrAt, s: vec2<f32>, o: vec2<f32>) -> DrAt { return DrAt(at.w * s + o, at.jx * s, at.jy * s); }
+fn dr_swap(at: DrAt) -> DrAt { return DrAt(at.w.yx, at.jx.yx, at.jy.yx); }
+
+// warp_noise at the three points.
+fn dr_n(at: DrAt) -> vec3<f32> {
+    let i = floor(at.w);
+    let f = fract(at.w);
+    let u = f * f * (3.0 - 2.0 * f);
+    let du = 6.0 * f * (1.0 - f);
+    let a = warp_h21(i);
+    let b = warp_h21(i + vec2<f32>(1.0, 0.0)) - a;
+    let c = warp_h21(i + vec2<f32>(0.0, 1.0)) - a;
+    let d = warp_h21(i + vec2<f32>(1.0, 1.0)) - a - b - c;
+    let v = a + b * u.x + c * u.y + d * u.x * u.y;
+    let g = vec2<f32>(b + d * u.y, c + d * u.x) * du;
+    return vec3<f32>(v, v + dot(g, at.jx), v + dot(g, at.jy));
+}
+// The same, faded to its average, and not worked out where nothing is left.
+fn dr_nf(at: DrAt, fade: f32) -> vec3<f32> {
+    if fade <= 0.0 { return vec3<f32>(0.5); }
+    return mix(vec3<f32>(0.5), dr_n(at), fade);
+}
+fn dr_fbm(at: DrAt, fw: f32) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
     var amp = 0.5;
-    var q = p;
+    var q = at;
     var f = fw;
     let octaves = select(4, 2, SURFACE_LOW_DETAIL);
     for (var i = 0; i < octaves; i++) {
-        // Finer than a pixel from here on: only the average is left.
-        if f >= 1.0 {
-            sum += amp * 0.5;
-        } else {
-            sum += amp * mix(0.5, warp_noise3(q), 1.0 - smoothstep(0.3, 1.0, f));
-        }
-        q = q * 2.07 + vec3<f32>(11.3, 5.1, 7.7);
-        f *= 2.07;
+        sum += amp * dr_nf(q, 1.0 - smoothstep(0.3, 1.0, f));
+        q = dr_times(q, vec2<f32>(2.03), vec2<f32>(17.1, 9.4));
+        f *= 2.03;
         amp *= 0.5;
     }
     return sum / select(0.9375, 0.75, SURFACE_LOW_DETAIL);
+}
+
+// warp_noise3 with its slope in yzw.
+fn dr_n3(p: vec3<f32>) -> vec4<f32> {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let du = 6.0 * f * (1.0 - f);
+    let a0 = warp_h31(i);
+    let a1 = warp_h31(i + vec3<f32>(1.0, 0.0, 0.0));
+    let b0 = warp_h31(i + vec3<f32>(0.0, 1.0, 0.0));
+    let b1 = warp_h31(i + vec3<f32>(1.0, 1.0, 0.0));
+    let c0 = warp_h31(i + vec3<f32>(0.0, 0.0, 1.0));
+    let c1 = warp_h31(i + vec3<f32>(1.0, 0.0, 1.0));
+    let d0 = warp_h31(i + vec3<f32>(0.0, 1.0, 1.0));
+    let d1 = warp_h31(i + vec3<f32>(1.0, 1.0, 1.0));
+    let x = mix(vec4<f32>(a0, b0, c0, d0), vec4<f32>(a1, b1, c1, d1), u.x);
+    let gx = vec4<f32>(a1 - a0, b1 - b0, c1 - c0, d1 - d0);
+    let y = mix(x.xz, x.yw, u.y);
+    let gy = x.yw - x.xz;
+    let gxy = mix(gx.xz, gx.yw, u.y);
+    return vec4<f32>(mix(y.x, y.y, u.z), vec3<f32>(mix(gxy.x, gxy.y, u.z), mix(gy.x, gy.y, u.z), y.y - y.x) * du);
+}
+
+// Fractal noise in 3D at the three points, octaves faded below the pixel
+// footprint.
+fn dr_fbm3(p: vec3<f32>, jx: vec3<f32>, jy: vec3<f32>, fw: f32, octaves: i32) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    var total = 0.0;
+    var amp = 0.5;
+    var q = p;
+    var scale = 1.0;
+    let count = select(octaves, min(octaves, 2), SURFACE_LOW_DETAIL);
+    for (var i = 0; i < count; i++) {
+        // Finer than a pixel from here on: only the average is left.
+        let f = fw * scale;
+        var v = vec3<f32>(0.5);
+        if f < 1.0 {
+            let n = dr_n3(q);
+            let at = vec3<f32>(n.x, n.x + dot(n.yzw, jx) * scale, n.x + dot(n.yzw, jy) * scale);
+            v = mix(at, vec3<f32>(0.5), smoothstep(0.3, 1.0, f));
+        }
+        sum += amp * v;
+        total += amp;
+        q = q * 2.07 + vec3<f32>(11.3, 5.1, 7.7);
+        scale *= 2.07;
+        amp *= 0.5;
+    }
+    return sum / total;
+}
+
+// Cells (warp_cells): the way from the nearest centre and from the second
+// nearest, and a number per cell.
+struct DrCell { a: vec2<f32>, b: vec2<f32>, z: f32 };
+fn dr_cells(p: vec2<f32>) -> DrCell {
+    let i = floor(p);
+    let f = fract(p);
+    var d1 = 81.0;
+    var d2 = 81.0;
+    var a = vec2<f32>(9.0);
+    var b = vec2<f32>(9.0);
+    var id = vec2<f32>(0.0);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let o = vec2<f32>(f32(x), f32(y));
+            let v = f - o - warp_h22(i + o);
+            let d = dot(v, v);
+            if d < d1 { d2 = d1; b = a; d1 = d; a = v; id = i + o; } else if d < d2 { d2 = d; b = v; }
+        }
+    }
+    return DrCell(a, b, warp_h21(id + 3.7));
+}
+// How far the three points are from a centre.
+fn dr_away(v: vec2<f32>, jx: vec2<f32>, jy: vec2<f32>) -> vec3<f32> {
+    return vec3<f32>(length(v), length(v + jx), length(v + jy));
+}
+fn dr_step(lo: f32, hi: f32, v: vec3<f32>) -> vec3<f32> {
+    let t = clamp((v - lo) / (hi - lo), vec3<f32>(0.0), vec3<f32>(1.0));
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// warp_cracks at the three points.
+fn dr_cracks(at: DrAt, size: f32, width: f32, fw: f32, amount: f32) -> vec3<f32> {
+    let fade = warp_fade(width * 2.0, fw);
+    if fade <= 0.0 { return vec3<f32>(0.0); }
+    let q = at.w / size;
+    let keep = smoothstep(1.0 - amount, 1.0 - amount + 0.2, warp_noise(q * 1.7 + 4.0));
+    if keep <= 0.0 { return vec3<f32>(0.0); }
+    let wq = q + (vec2<f32>(warp_noise(q * 2.3 + 1.7), warp_noise(q * 2.3 + 9.1)) - 0.5) * 0.55
+        + (vec2<f32>(warp_noise(q * 9.0 + 3.3), warp_noise(q * 9.0 + 6.6)) - 0.5) * 0.12 * warp_fade(size / 9.0, fw);
+    let c = dr_cells(wq);
+    let gap = dr_away(c.b, at.jx / size, at.jy / size) - dr_away(c.a, at.jx / size, at.jy / size);
+    let w = width / size;
+    return (1.0 - dr_step(w * 0.4, w + fw / size, gap)) * keep * fade;
 }
 
 // The facet's own normal, towards the eye.
@@ -124,66 +239,54 @@ fn dr_facet(s: SurfaceIn) -> vec3<f32> {
     return select(n, -n, dot(n, s.dir) > 0.0);
 }
 
-// One ground material at a point: albedo, height (metres) and roughness.
-struct DrMat { c: vec3<f32>, h: f32, r: f32 };
+// One ground material at a point: albedo, height (metres, at the three
+// points) and roughness.
+struct DrMat { c: vec3<f32>, h: vec3<f32>, r: f32 };
 
-// What the bump samples, a pixel away, take over from the first one: terms
-// too broad to change over a pixel, and whether there is a stone at all.
-struct DrKeep {
-    base: f32,   // soil: the broad patches
-    pebble: f32, // soil: how present the stone at this point is, 0 for none
-    weave: f32,  // soil: the tyre grooves' weave
-    here: f32,   // soil: and where they are
-    warp: f32,   // rock: the bend in the layers
-    big: bool,   // rock: a big stone or a small one
-    loose: f32,  // rock: how present it is
-    litter: vec2<f32>, // soil: how present the big stone and the gravel are
-    crust: f32,  // soil: how cracked it is
-    ripple: f32, // soil: how rippled the sand is
-    bend: f32,   // soil: and the bend in the ripples
-};
-const DR_FRESH: DrKeep = DrKeep(0.0, 0.0, 0.0, 0.0, 0.0, false, 0.0, vec2<f32>(0.0), 0.0, 0.0, 0.0);
-
-// Tufts as they look from the race camera: ragged, hard-edged mottles a hand
-// or two across. x the tufts, y the tone of the clump they are in.
-fn dr_clumps(w: vec2<f32>, fw: f32) -> vec2<f32> {
-    let n = warp_noise(w * 4.6) * 0.6 + warp_noise(w.yx * 11.0 + 3.0) * 0.4;
-    return mix(vec2<f32>(0.5), vec2<f32>(smoothstep(0.4, 0.58, n), warp_noise(w * 2.1 + 50.0)), warp_fade(0.1, fw));
-}
-
-fn dr_grass(p: vec3<f32>, fw: f32) -> DrMat {
-    let w = p.xz;
+fn dr_grass(at: DrAt, fw: f32) -> DrMat {
+    let w = at.w;
     // Drier and lusher patches over tens of metres, clumps over a hand.
     let field = warp_fbm(w * 0.07, fw * 0.07);
     let tuft_patch = warp_fbm(w * 0.45 + 31.0, fw * 0.45);
-    let clump = mix(0.5, warp_noise(w * 4.3), warp_fade(0.12, fw));
-    let blade = mix(0.5, warp_noise(w * vec2<f32>(41.0, 33.0)), warp_fade(0.03, fw));
+    let clump = dr_nf(dr_times(at, vec2<f32>(4.3), vec2<f32>(0.0)), warp_fade(0.12, fw));
+    let blade = dr_nf(dr_times(at, vec2<f32>(41.0, 33.0), vec2<f32>(0.0)), warp_fade(0.03, fw));
     var c = DR_GRASS * (0.72 + 0.6 * field);
     c = mix(c, c * vec3<f32>(1.55, 1.25, 0.7), smoothstep(0.45, 0.8, tuft_patch) * 0.6);
-    c *= 0.7 + 0.45 * clump;
+    c *= 0.7 + 0.45 * clump.x;
     // Tussocks a stride across: lit tops, dark and mossy between.
     let tussock = mix(0.5, warp_noise(w * 1.5 + tuft_patch * 2.0), warp_fade(0.3, fw));
     c = mix(c * vec3<f32>(0.5, 0.6, 0.55), c * vec3<f32>(1.3, 1.2, 1.05), smoothstep(0.2, 0.75, tussock));
-    var tuft = vec2<f32>(0.5);
-    if !SURFACE_LOW_DETAIL { tuft = dr_clumps(w, fw); }
-    c *= (0.8 + 0.4 * tuft.y) * (0.66 + 0.6 * tuft.x);
+    // Tufts as they look from the race camera: ragged, hard-edged mottles a
+    // hand or two across, each clump of them its own tone.
+    var tuft = vec3<f32>(0.5);
+    var tone = 0.5;
+    let near = warp_fade(0.1, fw);
+    if !SURFACE_LOW_DETAIL && near > 0.0 {
+        let n = dr_n(dr_times(at, vec2<f32>(4.6), vec2<f32>(0.0))) * 0.6 + dr_n(dr_times(dr_swap(at), vec2<f32>(11.0), vec2<f32>(3.0))) * 0.4;
+        tuft = mix(tuft, dr_step(0.4, 0.58, n), near);
+        tone = mix(0.5, warp_noise(w * 2.1 + 50.0), near);
+    }
+    c *= (0.8 + 0.4 * tone) * (0.66 + 0.6 * tuft.x);
     // Straw showing through here and there.
-    c = mix(c, c * vec3<f32>(1.7, 1.35, 0.8), smoothstep(0.62, 0.72, tuft.y) * tuft.x * 0.5);
-    c *= 0.82 + 0.36 * blade;
+    c = mix(c, c * vec3<f32>(1.7, 1.35, 0.8), smoothstep(0.62, 0.72, tone) * tuft.x * 0.5);
+    c *= 0.82 + 0.36 * blade.x;
     // Little flowers in the meadow, yellow and white.
     let bloom = warp_h21(floor(w * 9.0) + 7.0);
     let dot_at = smoothstep(0.985, 0.995, bloom) * smoothstep(0.55, 0.7, tuft_patch) * warp_fade(0.06, fw);
     c = mix(c, select(vec3<f32>(0.75, 0.6, 0.08), vec3<f32>(0.75, 0.75, 0.7), bloom > 0.991), dot_at);
-    return DrMat(c, clump * 0.04 + blade * 0.01 + tuft.x * 0.03, 0.92);
+    return DrMat(c, clump * 0.04 + blade * 0.01 + tuft * 0.03, 0.92);
 }
 
 // Tyre grooves worn into the ridden line: long, narrow, weaving down the
 // trail (z runs down the course), 0 between them and 1 in the bottom. They
 // come and go, so they read as passes and not as a pattern.
-fn dr_groove(w: vec2<f32>, fw: f32, weave: f32, here: f32) -> f32 {
-    if here <= 0.0 { return 0.0; }
-    let n = warp_noise(vec2<f32>(w.y * 0.07, w.x * 0.9 + weave));
-    return (1.0 - smoothstep(0.0, 0.1, abs(n - 0.5))) * here * warp_fade(0.2, fw);
+fn dr_groove(at: DrAt, fw: f32) -> vec3<f32> {
+    let w = at.w.yx;
+    let here = smoothstep(0.4, 0.65, warp_noise(w * vec2<f32>(0.17, 0.8) + 5.0)) * warp_fade(0.2, fw);
+    if here <= 0.0 { return vec3<f32>(0.0); }
+    let weave = warp_noise(w * vec2<f32>(0.11, 0.06) + 47.0) * 5.0;
+    let n = dr_n(dr_times(dr_swap(at), vec2<f32>(0.07, 0.9), vec2<f32>(0.0, weave)));
+    return (1.0 - dr_step(0.0, 0.1, abs(n - 0.5))) * here;
 }
 
 // What the race camera, thirty metres up, still sees of bare ground: a pixel
@@ -191,136 +294,139 @@ fn dr_groove(w: vec2<f32>, fw: f32, weave: f32, here: f32) -> f32 {
 // stride across and has a hard edge. Noise alone reads as blur from there.
 
 // Angular stones, one to a cell at most, `scale` cells to a metre and up to
-// `size` of a cell: x how much is stone, y its height 0..1, z its number,
-// w the dirt's dark rim round it. `few` is the share of cells left empty.
-fn dr_stones(w: vec2<f32>, scale: f32, size: f32, few: f32, fw: f32) -> vec4<f32> {
-    let q = w * scale;
-    let c = warp_cells(q + (vec2<f32>(warp_noise(q * 2.7), warp_noise(q.yx * 2.7 + 5.0)) - 0.5) * 0.3);
-    if c.z < few { return vec4<f32>(0.0); }
+// `size` of a cell. `few` is the share of cells left empty.
+struct DrStones {
+    on: f32,         // how much is stone
+    top: f32,        // its height, 0..1
+    z: f32,          // its number
+    rim: f32,        // the dirt's dark rim round it
+    lift: vec3<f32>, // on times top at the three points
+};
+fn dr_stones(at: DrAt, scale: f32, size: f32, few: f32, fw: f32) -> DrStones {
+    let q = at.w * scale;
+    let c = dr_cells(q + (vec2<f32>(warp_noise(q * 2.7), warp_noise(q.yx * 2.7 + 5.0)) - 0.5) * 0.3);
+    if c.z < few { return DrStones(0.0, 0.0, 0.0, 0.0, vec3<f32>(0.0)); }
     let reach = size * (0.45 + 0.55 * fract(c.z * 7.3));
     // Inside the round reach and clear of the next cell: flat-sided stones.
-    let inside = min(reach - c.x, c.y * 0.6 - 0.03);
+    let near = dr_away(c.a, at.jx * scale, at.jy * scale);
+    let gap = dr_away(c.b, at.jx * scale, at.jy * scale) - near;
+    let inside = min(reach - near, gap * 0.6 - 0.03);
     let soft = max(fw * scale * 0.7, 0.02);
-    return vec4<f32>(smoothstep(-soft * 0.5, soft * 0.5, inside), clamp(inside / reach * 2.2, 0.0, 1.0),
-        fract(c.z * 13.1), 1.0 - smoothstep(0.0, 0.16, -inside));
+    let on = dr_step(-soft * 0.5, soft * 0.5, inside);
+    let top = clamp(inside / reach * 2.2, vec3<f32>(0.0), vec3<f32>(1.0));
+    return DrStones(on.x, top.x, fract(c.z * 13.1), 1.0 - smoothstep(0.0, 0.16, -inside.x), on * top);
 }
-const DR_BIG: f32 = 1.7;
-const DR_GRAVEL: f32 = 5.5;
 
 // Wind ripples in sand: long gentle backs and short steep fronts.
-fn dr_ripple(w: vec2<f32>, bend: f32) -> f32 {
-    let t = fract(w.y * 2.6 + w.x * 0.7 + bend);
-    return select((1.0 - t) / 0.28, t / 0.72, t < 0.72);
+fn dr_ripple(at: DrAt, bend: f32) -> vec3<f32> {
+    let along = vec2<f32>(0.7, 2.6);
+    let t = fract(dot(at.w, along) + bend + vec3<f32>(0.0, dot(at.jx, along), dot(at.jy, along)));
+    return select((1.0 - t) / 0.28, t / 0.72, t < vec3<f32>(0.72));
 }
 
-fn dr_soil(p: vec3<f32>, fw: f32, wear: f32, sand: f32, keep: ptr<function, DrKeep>) -> DrMat {
-    let w = p.xz;
+fn dr_soil(at: DrAt, fw: f32, wear: f32, sand: f32) -> DrMat {
+    let w = at.w;
     let base = warp_fbm(w * 0.5, fw * 0.5);
     var c = DR_SOIL * (0.7 + 0.6 * base);
-    // Stones from pebbles to fists, half sunk in the dirt, fewer where the
-    // trail is ridden smooth.
-    let jit = vec2<f32>(warp_noise(w * 9.0), warp_noise(w.yx * 9.0 + 3.0)) * 0.25;
-    let cell = warp_cells(w * 4.0 + jit);
-    let size = 0.3 * (0.35 + 0.65 * fract(cell.z * 7.3));
-    // They gather in drifts, with bare earth between.
-    let gather = smoothstep(0.45, 0.7, warp_noise(w * 0.42 + 21.0));
-    let on = step(0.96 - 0.3 * gather + wear * 0.05, cell.z) * warp_fade(0.05, fw);
-    let stone = (1.0 - smoothstep(size * 0.8, size, cell.x)) * on;
-    let dome = sqrt(max(0.0, 1.0 - cell.x * cell.x / (size * size)));
-    // Pale weathered stone, lit a little more on top, and a damp dark rim
-    // in the dirt around it where it is bedded in.
-    let tone = 0.55 + 0.6 * fract(cell.z * 13.1);
-    let pebble = mix(DR_SOIL * 1.6, DR_ROCK, 0.5) * tone * (0.82 + 0.25 * dome);
-    let rim = (1.0 - smoothstep(size, size * 1.6, cell.x)) * (1.0 - stone) * on;
-    c *= 1.0 - 0.3 * rim;
-    c = mix(c, pebble, stone);
-    let grit = mix(0.5, warp_noise(w * 31.0), warp_fade(0.02, fw));
-    c *= 0.86 + 0.28 * grit;
-    let clod = mix(0.5, warp_noise(w * 3.4 + base * 2.0), warp_fade(0.15, fw));
-    c *= 0.74 + 0.52 * clod;
+    let grit = dr_nf(dr_times(at, vec2<f32>(31.0), vec2<f32>(0.0)), warp_fade(0.02, fw));
+    c *= 0.86 + 0.28 * grit.x;
+    let clod = dr_nf(dr_times(at, vec2<f32>(3.4), vec2<f32>(base * 2.0)), warp_fade(0.15, fw));
+    c *= 0.74 + 0.52 * clod.x;
+    var h = grit * 0.006 + clod * 0.03 + base * 0.04;
     // Damp hollows and drier crowns, a stride or two across.
     c *= 0.72 + 0.5 * smoothstep(0.25, 0.7, warp_fbm(w * 0.23 + 60.0, fw * 0.23));
-    // Drifts of gravel with some fists of rock, thinned out by riding.
-    let drift = smoothstep(0.42, 0.66, warp_noise(w * 0.31 + 90.0) * 0.65 + gather * 0.35);
-    let far = warp_fade(0.09, fw);
-    let rock_at = dr_stones(w, DR_BIG, 0.3, 0.9 - 0.25 * drift + 0.1 * wear, fw) * warp_fade(0.2, fw);
-    var gravel = vec4<f32>(0.0);
-    if !SURFACE_LOW_DETAIL { gravel = dr_stones(w + 40.0, DR_GRAVEL, 0.42, 0.93 - 0.6 * drift * (1.0 - 0.6 * wear), fw) * far; }
-    // Dried mud: plates with dark gaps, off the ridden line.
-    let crusty = smoothstep(0.5, 0.62, warp_noise(w * 0.19 + 140.0)) * (1.0 - wear) * (1.0 - drift);
-    var plates = 0.0;
-    if crusty > 0.0 && !SURFACE_LOW_DETAIL { plates = warp_cracks(w, 0.55, 0.035, fw, 0.75) * crusty; }
-    let rippled = sand * smoothstep(0.5, 0.68, warp_noise(w * 0.14 + 200.0)) * (1.0 - wear) * (1.0 - crusty) * warp_fade(0.12, fw);
-    let bend = warp_noise(w * 0.5 + 8.0) * 2.2 + warp_noise(w * 1.7) * 0.5;
-    var wave = 0.5;
-    if rippled > 0.0 { wave = dr_ripple(w, bend); }
-    c *= 1.0 + (wave - 0.5) * 0.22 * rippled;
-    c *= 1.0 - 0.5 * plates;
-    c *= 1.0 - 0.45 * max(rock_at.w * (1.0 - rock_at.x), gravel.w * (1.0 - gravel.x));
     // Hard flecks of dark grit and pale chips.
-    let fleck = warp_noise(w * 13.0 + 70.0);
-    c *= 1.0 + (smoothstep(0.72, 0.8, fleck) * 0.3 - smoothstep(0.28, 0.2, fleck) * 0.3) * warp_fade(0.05, fw);
+    let small = warp_fade(0.05, fw);
+    if small > 0.0 {
+        let fleck = warp_noise(w * 13.0 + 70.0);
+        c *= 1.0 + (smoothstep(0.72, 0.8, fleck) + smoothstep(0.2, 0.28, fleck) - 1.0) * 0.3 * small;
+    }
+    // Stones gather in drifts, thinned out by riding, with bare earth between.
+    let gather = smoothstep(0.45, 0.7, warp_noise(w * 0.42 + 21.0));
+    let drift = smoothstep(0.42, 0.66, warp_noise(w * 0.31 + 90.0) * 0.65 + gather * 0.35);
+    // Dried mud: plates with dark gaps, off the ridden line.
+    var crusty = 0.0;
+    if !SURFACE_LOW_DETAIL && drift < 1.0 && wear < 1.0 {
+        crusty = smoothstep(0.5, 0.62, warp_noise(w * 0.19 + 140.0)) * (1.0 - wear) * (1.0 - drift);
+        if crusty > 0.0 {
+            let plates = dr_cracks(at, 0.55, 0.035, fw, 0.75) * crusty;
+            c *= 1.0 - 0.5 * plates.x;
+            h -= plates * 0.02;
+        }
+    }
+    if sand > 0.0 {
+        let rippled = sand * smoothstep(0.5, 0.68, warp_noise(w * 0.14 + 200.0)) * (1.0 - wear) * (1.0 - crusty) * warp_fade(0.12, fw);
+        if rippled > 0.0 {
+            let wave = dr_ripple(at, warp_noise(w * 0.5 + 8.0) * 2.2 + warp_noise(w * 1.7) * 0.5) - 0.5;
+            c *= 1.0 + wave.x * 0.22 * rippled;
+            h += wave * 0.018 * rippled;
+        }
+    }
+    // Pale weathered stone with a damp dark rim in the dirt round it:
+    // pebbles and gravel, and some fists of rock.
     let bare = mix(DR_SOIL * 1.7, DR_ROCK, 0.45 * (1.0 - sand));
-    c = mix(c, bare * (0.5 + 0.65 * gravel.z) * (0.75 + 0.3 * gravel.y), gravel.x);
-    c = mix(c, bare * (0.55 + 0.5 * rock_at.z) * (0.75 + 0.3 * rock_at.y), rock_at.x);
-    // Within a pixel or so of a stone the bump samples look for it too.
-    (*keep).litter = vec2<f32>(select(0.0, 1.0, rock_at.w > 0.0), select(0.0, far, gravel.w > 0.0));
-    (*keep).crust = select(0.0, crusty, plates > 0.0);
-    (*keep).ripple = rippled;
-    (*keep).bend = bend;
+    let far = warp_fade(0.09, fw);
+    if far > 0.0 {
+        let g = dr_stones(DrAt(w + 40.0, at.jx, at.jy), 5.0, 0.42, 0.9 - 0.58 * max(drift, gather * 0.35) * (1.0 - 0.6 * wear), fw);
+        c *= 1.0 - 0.45 * g.rim * (1.0 - g.on) * far;
+        c = mix(c, bare * (0.5 + 0.65 * g.z) * (0.75 + 0.3 * g.top), g.on * far);
+        h += g.lift * 0.022 * far;
+    }
+    let wide = warp_fade(0.2, fw);
+    if wide > 0.0 {
+        let g = dr_stones(at, 1.7, 0.3, 0.9 - 0.25 * drift + 0.1 * wear, fw);
+        c *= 1.0 - 0.45 * g.rim * (1.0 - g.on) * wide;
+        c = mix(c, bare * (0.55 + 0.5 * g.z) * (0.75 + 0.3 * g.top), g.on * wide);
+        h += g.lift * 0.07 * wide;
+    }
     // Ridden ground is packed, darker and smoother.
     c *= 1.0 - 0.18 * wear;
-    (*keep).base = base;
-    // Bare earth well clear of a stone has none a pixel away either.
-    (*keep).pebble = select(0.0, on, cell.x < size + fw * 8.0);
-    (*keep).here = 0.0;
     if wear > 0.15 {
-        (*keep).weave = warp_noise(w.yx * vec2<f32>(0.11, 0.06) + 47.0) * 5.0;
-        (*keep).here = smoothstep(0.4, 0.65, warp_noise(w.yx * vec2<f32>(0.17, 0.8) + 5.0));
+        let groove = dr_groove(at, fw) * smoothstep(0.15, 0.7, wear);
+        c *= 1.0 - 0.34 * groove.x;
+        h -= groove * 0.05;
     }
-    let groove = dr_groove(w, fw, (*keep).weave, (*keep).here) * smoothstep(0.15, 0.7, wear);
-    c *= 1.0 - 0.34 * groove;
-    let ruts = mix(0.5, warp_noise(w * vec2<f32>(6.0, 1.5)), warp_fade(0.1, fw));
-    return DrMat(c, stone * dome * 0.012 + grit * 0.006 + ruts * 0.02 * wear + base * 0.04 + clod * 0.03 - groove * 0.05
-        + rock_at.x * rock_at.y * 0.07 + gravel.x * gravel.y * 0.022 - plates * 0.02 + (wave - 0.5) * 0.018 * rippled, 0.95 - 0.15 * wear);
+    if wear > 0.0 { h += dr_nf(dr_times(at, vec2<f32>(6.0, 1.5), vec2<f32>(0.0)), warp_fade(0.1, fw)) * 0.02 * wear; }
+    return DrMat(c, h, 0.95 - 0.15 * wear);
 }
 
-fn dr_rock(p: vec3<f32>, n: vec3<f32>, fw: f32, loose: f32, keep: ptr<function, DrKeep>) -> DrMat {
+fn dr_rock(p: vec3<f32>, jx: vec3<f32>, jy: vec3<f32>, n: vec3<f32>, fw: f32, loose: f32) -> DrMat {
     // Layers a little tilted, broken by cracks, spotted with lichen.
-    let q = p * 0.55;
-    let warp = dr_fbm3(q * 0.6, fw * 0.33);
-    let strata = sin((p.y + p.x * 0.18 + warp * 3.0) * 3.1) * 0.5 + 0.5;
-    let grain = dr_fbm3(p * 2.2, fw * 2.2);
-    (*keep).warp = warp;
-    let speck = mix(0.5, warp_noise3(p * 19.0), warp_fade(0.03, fw));
-    var c = DR_ROCK * (0.72 + 0.28 * strata) * (0.75 + 0.5 * grain) * (0.88 + 0.24 * speck);
+    let warp = dr_fbm3(p * 0.33, vec3<f32>(0.0), vec3<f32>(0.0), fw * 0.33, 2).x;
+    let tilt = vec3<f32>(0.18, 1.0, 0.0) * 3.1;
+    let strata = sin(dot(p, tilt) + warp * 9.3 + vec3<f32>(0.0, dot(jx, tilt), dot(jy, tilt))) * 0.5 + 0.5;
+    let grain = dr_fbm3(p * 2.2, jx * 2.2, jy * 2.2, fw * 2.2, 4);
+    let fine = warp_fade(0.03, fw);
+    var speck = 0.5;
+    if fine > 0.0 { speck = mix(0.5, warp_noise3(p * 19.0), fine); }
+    var c = DR_ROCK * (0.72 + 0.28 * strata.x) * (0.75 + 0.5 * grain.x) * (0.88 + 0.24 * speck);
     let a = abs(n);
     var h = grain * 0.12 + strata * 0.04;
     if a.y > 0.72 && loose > 0.5 {
         // Lying rock is broken into loose stones of every size, raised, each
         // its own tone, with fine grit filling the ground between them.
         let jit = vec2<f32>(warp_noise(p.xz * 2.3), warp_noise(p.zx * 2.3 + 4.0)) * 0.6;
-        let big = warp_cells(p.xz * 1.1 + jit);
-        let small = warp_cells(p.xz * 3.7 + jit * 2.0 + 9.0);
-        let use_big = big.z > 0.6;
-        let cell = select(small, big, use_big);
+        var cell = dr_cells(p.xz * 1.1 + jit);
+        let use_big = cell.z > 0.6;
+        if !use_big { cell = dr_cells(p.xz * 3.7 + jit * 2.0 + 9.0); }
+        let scale = select(3.7, 1.1, use_big);
         let lie = smoothstep(0.72, 0.85, a.y);
         let size = select(0.42, 0.5, use_big) * (0.6 + 0.4 * fract(cell.z * 5.7));
         let on = select(step(0.35, cell.z), 1.0, use_big);
-        let stone = (1.0 - smoothstep(size * 0.75, size, cell.x)) * on * warp_fade(0.06, fw);
-        let dome = sqrt(max(0.0, 1.0 - cell.x * cell.x / (size * size)));
-        (*keep).big = use_big;
-        (*keep).loose = select(0.0, on, cell.x < size + fw * 8.0);
-        let rim = (1.0 - smoothstep(size, size * 1.5, cell.x)) * (1.0 - stone) * on;
+        let away = dr_away(cell.a, jx.xz * scale, jy.xz * scale);
+        let stone = (1.0 - dr_step(size * 0.75, size, away)) * on * warp_fade(0.06, fw);
+        let dome = sqrt(max(vec3<f32>(0.0), 1.0 - away * away / (size * size)));
+        let rim = (1.0 - smoothstep(size, size * 1.5, away.x)) * (1.0 - stone.x) * on;
         let fines = (0.55 + 0.25 * mix(0.5, warp_noise(p.xz * 23.0), warp_fade(0.02, fw))) * (1.0 - 0.35 * rim);
-        let tone = (0.7 + 0.55 * fract(cell.z * 17.0)) * (0.85 + 0.2 * dome);
-        c *= mix(1.0, mix(fines, tone, stone), lie);
-        h += lie * (select(0.03, 0.08, use_big) * dome * stone);
+        let tone = (0.7 + 0.55 * fract(cell.z * 17.0)) * (0.85 + 0.2 * dome.x);
+        c *= mix(1.0, mix(fines, tone, stone.x), lie);
+        h += lie * select(0.03, 0.08, use_big) * dome * stone;
     } else {
         // Faces: cracks on the plane the face looks most along.
-        let uv = select(p.xy, p.zy, a.x > a.z);
-        let crack = warp_cracks(uv, 1.6, 0.02, fw, 0.55);
-        c = mix(c, c * 0.35, crack);
+        var at = DrAt(p.xy, jx.xy, jy.xy);
+        if a.x > a.z { at = DrAt(p.zy, jx.zy, jy.zy); }
+        let crack = dr_cracks(at, 1.6, 0.02, fw, 0.55);
+        c = mix(c, c * 0.35, crack.x);
         h -= crack * 0.04;
         // Dark streaks where water runs down the face.
         let streak = smoothstep(0.55, 0.8, warp_noise(vec2<f32>(dot(p.xz, vec2<f32>(0.8, 0.6)) * 2.0, p.y * 0.25)));
@@ -331,143 +437,64 @@ fn dr_rock(p: vec3<f32>, n: vec3<f32>, fw: f32, loose: f32, keep: ptr<function, 
     return DrMat(c, h, 0.82);
 }
 
-// Snow crust broken by the wind: ragged low scales across the wind. 0..1.
-fn dr_windcut(w: vec2<f32>, drift: f32, fw: f32) -> f32 {
-    let n = warp_noise(w * vec2<f32>(1.3, 4.2) + drift * 3.0) * 0.65 + warp_noise(w * vec2<f32>(4.0, 9.0) + 5.0) * 0.35;
-    return mix(0.5, smoothstep(0.42, 0.56, n), smoothstep(0.35, 0.6, drift) * warp_fade(0.1, fw));
-}
-
-fn dr_snow(p: vec3<f32>, fw: f32) -> DrMat {
-    let w = p.xz;
-    let drift = warp_fbm(w * 0.18, fw * 0.18);
-    let ripple = mix(0.5, warp_noise(w * vec2<f32>(0.8, 3.2) + drift * 2.0), warp_fade(0.08, fw));
+fn dr_snow(at: DrAt, fw: f32) -> DrMat {
+    let drift = dr_fbm(dr_times(at, vec2<f32>(0.18), vec2<f32>(0.0)), fw * 0.18);
+    let ripple = dr_nf(dr_times(at, vec2<f32>(0.8, 3.2), vec2<f32>(drift.x * 2.0)), warp_fade(0.08, fw));
     // Wind crust: faint ridges, and sparkle where a crystal faces the sun.
-    let crust = mix(0.5, warp_noise(w * 14.0 + drift * 3.0), warp_fade(0.03, fw));
-    let cut = dr_windcut(w, drift, fw);
-    let c = DR_SNOW * (0.9 + 0.1 * drift) * (0.96 + 0.06 * crust) * (0.96 + 0.08 * cut);
+    let crust = dr_nf(dr_times(at, vec2<f32>(14.0), vec2<f32>(drift.x * 3.0)), warp_fade(0.03, fw));
+    // Broken by the wind: ragged low scales across it.
+    var cut = vec3<f32>(0.5);
+    let torn = smoothstep(0.35, 0.6, drift.x) * warp_fade(0.1, fw);
+    if torn > 0.0 {
+        let n = dr_n(dr_times(at, vec2<f32>(1.3, 4.2), vec2<f32>(drift.x * 3.0))) * 0.65 + dr_n(dr_times(at, vec2<f32>(4.0, 9.0), vec2<f32>(5.0))) * 0.35;
+        cut = mix(cut, dr_step(0.42, 0.56, n), torn);
+    }
+    let c = DR_SNOW * (0.9 + 0.1 * drift.x) * (0.96 + 0.06 * crust.x) * (0.96 + 0.08 * cut.x);
     return DrMat(c, drift * 0.14 + ripple * 0.035 + crust * 0.006 + cut * 0.02, 0.55);
 }
 
-// Fallen leaves, twigs and cones: ragged flecks in two sizes. x light ones,
-// y dark ones.
-fn dr_flecks(w: vec2<f32>, fw: f32) -> vec2<f32> {
-    let a = warp_noise(w * vec2<f32>(9.0, 6.0) + 12.0) * 0.6 + warp_noise(w.yx * vec2<f32>(23.0, 15.0)) * 0.4;
-    return vec2<f32>(smoothstep(0.56, 0.64, a), smoothstep(0.42, 0.34, a)) * warp_fade(0.07, fw);
-}
-fn dr_moss(w: vec2<f32>, fw: f32) -> f32 {
-    let n = warp_fbm(w * 0.9 + 5.0, fw * 0.9) + (warp_noise(w * 6.5 + 31.0) - 0.5) * 0.3 * warp_fade(0.1, fw);
-    return smoothstep(0.6, 0.68, n);
-}
-
-fn dr_litter(p: vec3<f32>, fw: f32) -> DrMat {
-    let w = p.xz;
-    let tuft_patch = warp_fbm(w * 0.6 + 77.0, fw * 0.6);
-    let fleck = dr_flecks(w, fw);
-    var c = DR_LITTER * (0.8 + 0.4 * tuft_patch) * (1.0 + 0.7 * fleck.x - 0.45 * fleck.y);
+fn dr_litter(at: DrAt, fw: f32) -> DrMat {
+    let tuft_patch = dr_fbm(dr_times(at, vec2<f32>(0.6), vec2<f32>(77.0)), fw * 0.6);
+    // Fallen leaves, twigs and cones: ragged flecks in two sizes, light
+    // ones and dark ones.
+    let near = warp_fade(0.07, fw);
+    var pale = vec3<f32>(0.0);
+    var dark = vec3<f32>(0.0);
+    if near > 0.0 {
+        let n = dr_n(dr_times(at, vec2<f32>(9.0, 6.0), vec2<f32>(12.0))) * 0.6 + dr_n(dr_times(dr_swap(at), vec2<f32>(23.0, 15.0), vec2<f32>(0.0))) * 0.4;
+        pale = dr_step(0.56, 0.64, n) * near;
+        dark = (1.0 - dr_step(0.34, 0.42, n)) * near;
+    }
+    var c = DR_LITTER * (0.8 + 0.4 * tuft_patch.x) * (1.0 + 0.7 * pale.x - 0.45 * dark.x);
     // Moss in the damp hollows, leaves lying on it.
-    let moss = dr_moss(w, fw) * (1.0 - fleck.x * 0.7);
-    c = mix(c, vec3<f32>(0.045, 0.07, 0.022) * (0.8 + 0.4 * tuft_patch) * (1.0 - 0.35 * fleck.y), moss);
-    return DrMat(c, (fleck.x - fleck.y) * 0.012 + moss * 0.02 + tuft_patch * 0.03, 0.93);
-}
-
-// Heights alone, for the bump samples: the same terms as the materials
-// above, without the colour work.
-fn dr_grass_h(p: vec3<f32>, fw: f32) -> f32 {
-    let w = p.xz;
-    let clump = mix(0.5, warp_noise(w * 4.3), warp_fade(0.12, fw));
-    let blade = mix(0.5, warp_noise(w * vec2<f32>(41.0, 33.0)), warp_fade(0.03, fw));
-    var tuft = 0.5;
-    if !SURFACE_LOW_DETAIL { tuft = dr_clumps(w, fw).x; }
-    return clump * 0.04 + blade * 0.01 + tuft * 0.03;
-}
-
-fn dr_soil_h(p: vec3<f32>, fw: f32, wear: f32, keep: DrKeep) -> f32 {
-    let w = p.xz;
-    var h = keep.base * 0.04;
-    if keep.pebble > 0.0 {
-        let jit = vec2<f32>(warp_noise(w * 9.0), warp_noise(w.yx * 9.0 + 3.0)) * 0.25;
-        let cell = warp_cells(w * 4.0 + jit);
-        let size = 0.3 * (0.35 + 0.65 * fract(cell.z * 7.3));
-        let stone = (1.0 - smoothstep(size * 0.8, size, cell.x)) * keep.pebble;
-        h += stone * sqrt(max(0.0, 1.0 - cell.x * cell.x / (size * size))) * 0.012;
-    }
-    let grit = mix(0.5, warp_noise(w * 31.0), warp_fade(0.02, fw));
-    let ruts = mix(0.5, warp_noise(w * vec2<f32>(6.0, 1.5)), warp_fade(0.1, fw));
-    let clod = mix(0.5, warp_noise(w * 3.4 + keep.base * 2.0), warp_fade(0.15, fw));
-    let groove = dr_groove(w, fw, keep.weave, keep.here) * smoothstep(0.15, 0.7, wear);
-    if keep.litter.x > 0.0 {
-        let s = dr_stones(w, DR_BIG, 0.3, 0.0, fw) * warp_fade(0.2, fw);
-        h += s.x * s.y * 0.07;
-    }
-    if keep.litter.y > 0.0 {
-        let s = dr_stones(w + 40.0, DR_GRAVEL, 0.42, 0.0, fw) * keep.litter.y;
-        h += s.x * s.y * 0.022;
-    }
-    if keep.crust > 0.0 { h -= warp_cracks(w, 0.55, 0.035, fw, 0.75) * keep.crust * 0.02; }
-    if keep.ripple > 0.0 { h += (dr_ripple(w, keep.bend) - 0.5) * 0.018 * keep.ripple; }
-    return h + grit * 0.006 + ruts * 0.02 * wear + clod * 0.03 - groove * 0.05;
-}
-
-fn dr_rock_h(p: vec3<f32>, n: vec3<f32>, fw: f32, loose: f32, keep: DrKeep) -> f32 {
-    let strata = sin((p.y + p.x * 0.18 + keep.warp * 3.0) * 3.1) * 0.5 + 0.5;
-    let grain = dr_fbm3(p * 2.2, fw * 2.2);
-    var h = grain * 0.12 + strata * 0.04;
-    let a = abs(n);
-    if a.y > 0.72 && loose > 0.5 {
-        if keep.loose > 0.0 {
-            let jit = vec2<f32>(warp_noise(p.xz * 2.3), warp_noise(p.zx * 2.3 + 4.0)) * 0.6;
-            let at = select(p.xz * 3.7 + jit * 2.0 + 9.0, p.xz * 1.1 + jit, keep.big);
-            let cell = warp_cells(at);
-            let size = select(0.42, 0.5, keep.big) * (0.6 + 0.4 * fract(cell.z * 5.7));
-            let stone = (1.0 - smoothstep(size * 0.75, size, cell.x)) * keep.loose * warp_fade(0.06, fw);
-            let dome = sqrt(max(0.0, 1.0 - cell.x * cell.x / (size * size)));
-            h += smoothstep(0.72, 0.85, a.y) * (select(0.03, 0.08, keep.big) * dome * stone);
-        }
-    } else {
-        let uv = select(p.xy, p.zy, a.x > a.z);
-        h -= warp_cracks(uv, 1.6, 0.02, fw, 0.55) * 0.04;
-    }
-    return h;
-}
-
-fn dr_snow_h(p: vec3<f32>, fw: f32) -> f32 {
-    let w = p.xz;
-    let drift = warp_fbm(w * 0.18, fw * 0.18);
-    let ripple = mix(0.5, warp_noise(w * vec2<f32>(0.8, 3.2) + drift * 2.0), warp_fade(0.08, fw));
-    let crust = mix(0.5, warp_noise(w * 14.0 + drift * 3.0), warp_fade(0.03, fw));
-    return drift * 0.14 + ripple * 0.035 + crust * 0.006 + dr_windcut(w, drift, fw) * 0.02;
-}
-
-fn dr_litter_h(p: vec3<f32>, fw: f32) -> f32 {
-    let w = p.xz;
-    let fleck = dr_flecks(w, fw);
-    return (fleck.x - fleck.y) * 0.012 + dr_moss(w, fw) * (1.0 - fleck.x * 0.7) * 0.02 + warp_fbm(w * 0.6 + 77.0, fw * 0.6) * 0.03;
+    let damp = dr_fbm(dr_times(at, vec2<f32>(0.9), vec2<f32>(5.0)), fw * 0.9)
+        + (dr_nf(dr_times(at, vec2<f32>(6.5), vec2<f32>(31.0)), warp_fade(0.1, fw)) - 0.5) * 0.3;
+    let moss = dr_step(0.6, 0.68, damp) * (1.0 - pale * 0.7);
+    c = mix(c, vec3<f32>(0.045, 0.07, 0.022) * (0.8 + 0.4 * tuft_patch.x) * (1.0 - 0.35 * dark.x), moss.x);
+    return DrMat(c, (pale - dark) * 0.012 + moss * 0.02 + tuft_patch * 0.03, 0.93);
 }
 
 // Where loose ground is looked up: from above, or on a steep face from the
 // side it faces, or the pattern would be drawn out down the wall.
-fn dr_lay(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+fn dr_lay(p: vec3<f32>, jx: vec3<f32>, jy: vec3<f32>, n: vec3<f32>) -> DrAt {
     let a = abs(n);
-    if a.y > 0.55 { return p; }
-    return select(vec3<f32>(p.x, 0.0, p.y), vec3<f32>(p.z, 0.0, p.y), a.x > a.z);
+    if a.y > 0.55 { return DrAt(p.xz, jx.xz, jy.xz); }
+    if a.x > a.z { return DrAt(p.zy, jx.zy, jy.zy); }
+    return DrAt(p.xy, jx.xy, jy.xy);
 }
 
 // The ground at p: each material's look, blended by weight and by height so
 // rock pokes through grass and snow fills the hollows before it covers all.
-// Only the materials present here are worked out; `k` keeps the blend so the
-// bump samples can reuse it.
-struct DrBlend { m: DrMat, k: array<f32, 5>, keep: DrKeep };
-fn dr_blend(p: vec3<f32>, n: vec3<f32>, fw: f32, g: DrGround) -> DrBlend {
+// Only the materials present here are worked out.
+fn dr_blend(p: vec3<f32>, jx: vec3<f32>, jy: vec3<f32>, n: vec3<f32>, fw: f32, g: DrGround) -> DrMat {
     let grass_w = max(0.0, 1.0 - g.m.x - g.m.y - g.m.z - g.m.w);
     let w0 = array<f32, 5>(grass_w, g.m.y, g.m.x, g.m.z, g.m.w);
-    var mats = array<DrMat, 5>(
-        DrMat(vec3<f32>(0.0), 0.0, 0.0), DrMat(vec3<f32>(0.0), 0.0, 0.0), DrMat(vec3<f32>(0.0), 0.0, 0.0),
-        DrMat(vec3<f32>(0.0), 0.0, 0.0), DrMat(vec3<f32>(0.0), 0.0, 0.0));
-    var keep = DR_FRESH;
-    let l = dr_lay(p, n);
+    let none = DrMat(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
+    var mats = array<DrMat, 5>(none, none, none, none, none);
+    let l = dr_lay(p, jx, jy, n);
     if w0[0] > 0.01 { mats[0] = dr_grass(l, fw); }
-    if w0[1] > 0.01 { mats[1] = dr_soil(l, fw, g.wear, g.sand * smoothstep(0.78, 0.92, n.y), &keep); }
-    if w0[2] > 0.01 { mats[2] = dr_rock(p, n, fw, 1.0, &keep); }
+    if w0[1] > 0.01 { mats[1] = dr_soil(l, fw, g.wear, g.sand * smoothstep(0.78, 0.92, n.y)); }
+    if w0[2] > 0.01 { mats[2] = dr_rock(p, jx, jy, n, fw, 1.0); }
     if w0[3] > 0.01 { mats[3] = dr_snow(l, fw); }
     if w0[4] > 0.01 { mats[4] = dr_litter(l, fw); }
     // Edges that wander in bays a few strides long: noise added to the weights before they are sharpened.
@@ -480,42 +507,24 @@ fn dr_blend(p: vec3<f32>, n: vec3<f32>, fw: f32, g: DrGround) -> DrBlend {
             + (warp_noise(p.xz * 0.38 + 17.0) - 0.5) * 1.6;
     }
     let a = array<f32, 5>(
-        w0[0] + mats[0].h * 3.0 + edge * 0.35,
-        w0[1] + mats[1].h * 3.0 - edge * 0.25,
-        w0[2] + mats[2].h * 2.0 + edge * 0.3,
-        w0[3] + mats[3].h * 2.0 - edge * 0.2,
-        w0[4] + mats[4].h * 3.0 + edge * 0.2);
+        w0[0] + mats[0].h.x * 3.0 + edge * 0.35,
+        w0[1] + mats[1].h.x * 3.0 - edge * 0.25,
+        w0[2] + mats[2].h.x * 2.0 + edge * 0.3,
+        w0[3] + mats[3].h.x * 2.0 - edge * 0.2,
+        w0[4] + mats[4].h.x * 3.0 + edge * 0.2);
     var top = -9.0;
     for (var i = 0; i < 5; i++) { if w0[i] > 0.01 { top = max(top, a[i]); } }
-    var k = array<f32, 5>(0.0, 0.0, 0.0, 0.0, 0.0);
     var sum = 0.0;
+    var m = none;
     for (var i = 0; i < 5; i++) {
-        k[i] = select(0.0, max(a[i] - top + 0.18, 0.0), w0[i] > 0.01);
-        sum += k[i];
+        let k = select(0.0, max(a[i] - top + 0.18, 0.0), w0[i] > 0.01);
+        sum += k;
+        m.c += mats[i].c * k;
+        m.h += mats[i].h * k;
+        m.r += mats[i].r * k;
     }
     sum = max(sum, 1e-4);
-    var c = vec3<f32>(0.0);
-    var h = 0.0;
-    var r = 0.0;
-    for (var i = 0; i < 5; i++) {
-        k[i] /= sum;
-        c += mats[i].c * k[i];
-        h += mats[i].h * k[i];
-        r += mats[i].r * k[i];
-    }
-    return DrBlend(DrMat(c, h, r), k, keep);
-}
-
-// The blended height at p with the blend already known.
-fn dr_blend_h(p: vec3<f32>, n: vec3<f32>, fw: f32, wear: f32, k: array<f32, 5>, keep: DrKeep) -> f32 {
-    var h = 0.0;
-    let l = dr_lay(p, n);
-    if k[0] > 0.0 { h += k[0] * dr_grass_h(l, fw); }
-    if k[1] > 0.0 { h += k[1] * dr_soil_h(l, fw, wear, keep); }
-    if k[2] > 0.0 { h += k[2] * dr_rock_h(p, n, fw, 1.0, keep); }
-    if k[3] > 0.0 { h += k[3] * dr_snow_h(l, fw); }
-    if k[4] > 0.0 { h += k[4] * dr_litter_h(l, fw); }
-    return h;
+    return DrMat(m.c / sum, m.h / sum, m.r / sum);
 }
 
 // Ice: dark clear water frozen, frosted in drifts, with a dusting of snow
@@ -565,13 +574,8 @@ fn dr_ground_surface(s: SurfaceIn) -> SurfaceOut {
     let grass_w = max(0.0, 1.0 - g.m.x - g.m.y - g.m.z - g.m.w);
     let plain = DR_GRASS * grass_w + DR_SOIL * g.m.y + DR_ROCK * g.m.x + DR_SNOW * g.m.z + DR_LITTER * g.m.w;
     let tint = clamp(col / max(plain, vec3<f32>(1e-3)), vec3<f32>(0.25), vec3<f32>(3.0));
-    let b = dr_blend(s.p, n, fw, g);
-    let m = b.m;
-    // Bump: the height's change across the pixel, from two more samples of
-    // the materials' heights under the same blend.
-    let h1 = dr_blend_h(s.p + s.dx, n, fw, g.wear, b.k, b.keep);
-    let h2 = dr_blend_h(s.p + s.dy, n, fw, g.wear, b.k, b.keep);
-    let bn = warp_bump(n, s.dx, s.dy, h1 - m.h, h2 - m.h);
+    let m = dr_blend(s.p, s.dx, s.dy, n, fw, g);
+    let bn = warp_bump(n, s.dx, s.dy, m.h.y - m.h.x, m.h.z - m.h.x);
     return SurfaceOut(m.c * tint, bn, m.r, 0.0, vec3<f32>(0.0));
 }
 
@@ -613,8 +617,7 @@ fn dr_water(s: SurfaceIn) -> SurfaceOut {
     let down = max(-ray.y, 0.35);
     let path = depth / down;
     let bed_at = s.p + ray * path;
-    var keep = DR_FRESH;
-    let bed = dr_rock(vec3<f32>(bed_at.x, 0.0, bed_at.z), vec3<f32>(0.0, 1.0, 0.0), fw, 1.0, &keep).c * vec3<f32>(0.62, 0.6, 0.5);
+    let bed = dr_rock(vec3<f32>(bed_at.x, 0.0, bed_at.z), vec3<f32>(0.0), vec3<f32>(0.0), vec3<f32>(0.0, 1.0, 0.0), fw, 1.0).c * vec3<f32>(0.62, 0.6, 0.5);
     // Sunlight gathered by the ripples plays over a shallow bed.
     let c1 = warp_noise3(vec3<f32>(bed_at.xz * 2.6, s.time * 0.9));
     let c2 = warp_noise3(vec3<f32>(bed_at.zx * 3.1 + 7.0, s.time * 1.1));
@@ -649,12 +652,9 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         if s.uv0.y > 2.5 {
             // Stone: boulders and rocks.
             let fw = max(max(length(s.dx), length(s.dy)), 1e-4);
-            var keep = DR_FRESH;
-            let r = dr_rock(s.p, n, fw, 0.0, &keep);
+            let r = dr_rock(s.p, s.dx, s.dy, n, fw, 0.0);
             let tint = clamp(col / DR_ROCK, vec3<f32>(0.25), vec3<f32>(3.0));
-            let h1 = dr_rock_h(s.p + s.dx, n, fw, 0.0, keep);
-            let h2 = dr_rock_h(s.p + s.dy, n, fw, 0.0, keep);
-            return SurfaceOut(r.c * tint, warp_bump(n, s.dx, s.dy, h1 - r.h, h2 - r.h), r.r, 0.0, vec3<f32>(0.0));
+            return SurfaceOut(r.c * tint, warp_bump(n, s.dx, s.dy, r.h.y - r.h.x, r.h.z - r.h.x), r.r, 0.0, vec3<f32>(0.0));
         }
         if s.uv0.y > 1.5 {
             // Markers that must read in any light: they glow in their colour.
