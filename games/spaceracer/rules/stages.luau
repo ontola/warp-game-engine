@@ -515,12 +515,58 @@ local function start_venue(ctx)
                 end
             end
             local roofy=top+7.5
-            put("box",SKIN.shell,at_o(back*.5+.6,roofy+back*.09),V(L+.02,.45,back+2.4),V(.18,yaw,0))
-            put("box","neon3",at_o(-.55,roofy+back*.09+(back*.5+1.15)*.18+.05),V(L+.02,.18,.18),V(0,yaw,0))
-            put("box","neon0",at_o(back*.5,roofy+back*.09-.3),V(.25,.08,back),V(.18,yaw,0))
-            -- Raked struts from the back wall to the roof's leading third.
-            if (d//L)%2==0 then
-                line("metal",at_o(back+.3,top+1),at_o(back*.35,roofy+back*.15),.45)
+            -- Each world's roof (one per segment, so the stand reads as built
+            -- from that world's material): the plate rises toward the track.
+            local lip=at_o(-.55,roofy+back*.09+(back*.5+1.15)*.18+.05)
+            local segment=d//L
+            if ctx.biome=="forest" then
+                -- A timber shed roof on exposed glulam rafters and V posts.
+                put("box",SKIN.shell,at_o(back*.5+.6,roofy+back*.09+.55),V(L+.02,.3,back+2.4),V(.18,yaw,0))
+                for k=0,3 do
+                    local along=f*((k+.5)/4-.5)*L
+                    line(SKIN.deck,at_o(back+.3,roofy+back*.09+.05-(back*.5)*.18)+along,at_o(-.4,roofy+back*.09+.3+(back*.5+.6)*.18)+along,.32)
+                end
+                put("box",SKIN.deck,lip+U*.25,V(L+.02,.5,.4),V(0,yaw,0))
+                if segment%2==0 then
+                    local foot=at_o(back+.3,top+1)
+                    line(SKIN.shell,foot,at_o(back*.4,roofy+back*.15)+f*L*.3,.4)
+                    line(SKIN.shell,foot,at_o(back*.4,roofy+back*.15)-f*L*.3,.4)
+                end
+            elseif ctx.biome=="desert" then
+                -- Shade sails: half-segment panels tilted alternately along
+                -- the track, a saw of terracotta canvas, on masts and stays.
+                for k=0,1 do
+                    local along=f*((k+.5)/2-.5)*L
+                    put("box",SKIN.shell,at_o(back*.5+.6,roofy+back*.09+.6)+along,V(L*.5+.3,.12,back+2.4),V(.18,yaw,(k*2-1)*.2))
+                end
+                if segment%2==0 then
+                    local mast=at_o(back+.6,top+1)
+                    line("metal",mast,mast+U*(roofy-top+5),.35)
+                    line("metal",mast+U*(roofy-top+5),at_o(-.4,roofy+back*.09+(back*.5+.6)*.18+.6),.06)
+                end
+                put("box","neon3",lip,V(L+.02,.12,.12),V(0,yaw,0))
+            elseif ctx.biome=="ocean" then
+                -- A wave: the plate rolls along the track, each segment a
+                -- step of one swell, on curved alloy ribs.
+                local swell=math.sin(segment*.7)
+                put("box",SKIN.shell,at_o(back*.5+.6,roofy+back*.09+swell*1.2),V(L+.4,.4,back+2.4),V(.18+swell*.05,yaw,math.cos(segment*.7)*.12))
+                put("box","neon3",lip+U*swell*1.2,V(L+.02,.18,.18),V(0,yaw,0))
+                if segment%2==0 then
+                    line("metal",at_o(back+.3,top+1),at_o(back*.6,roofy+back*.12+swell),.4)
+                    line("metal",at_o(back*.6,roofy+back*.12+swell),at_o(back*.2,roofy+back*.15+swell*1.2),.4)
+                end
+            elseif ctx.biome=="cell" then
+                -- Membrane: a run of swollen cells instead of a plate.
+                put("sphere",SKIN.shell,at_o(back*.5+.4,roofy+back*.09+.4),V(L*.62,2.6+(segment%3)*.5,back+3.2),V(.18,yaw,0))
+                put("sphere","neon0",at_o(back*.5+.4,roofy+back*.09-.9),V(L*.2,.25,back*.7),V(.18,yaw,0))
+            else
+                put("box",SKIN.shell,at_o(back*.5+.6,roofy+back*.09),V(L+.02,.45,back+2.4),V(.18,yaw,0))
+                put("box","neon3",lip,V(L+.02,.18,.18),V(0,yaw,0))
+                put("box","neon0",at_o(back*.5,roofy+back*.09-.3),V(.25,.08,back),V(.18,yaw,0))
+                -- Raked struts from the back wall to the roof's leading third.
+                if segment%2==0 then
+                    line("metal",at_o(back+.3,top+1),at_o(back*.35,roofy+back*.15),.45)
+                end
             end
             if (d//L)%10==3 then
                 team(at_o(3,roofy+back*.09+(back*.5-2.4)*.18),f,o,yaw,d//100)

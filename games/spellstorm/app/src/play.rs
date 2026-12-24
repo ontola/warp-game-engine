@@ -459,7 +459,8 @@ impl Spellstorm {
         }
         self.interp.keep(&mut self.world);
         let playing = !self.world.paused;
-        self.world.beat = self.beat.tick(spellstorm::world::DT).filter(|_| playing);
+        let host = self.party.as_ref().and_then(|p| p.music_beat());
+        self.world.beat = self.beat.tick(spellstorm::world::DT, host).filter(|_| playing);
         self.world.step();
         if let Some(p) = &mut self.party {
             for e in &self.world.events {

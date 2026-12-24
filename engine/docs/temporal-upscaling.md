@@ -77,6 +77,17 @@ between owners under jitter, so it left tree crowns unresolved.
 
 The pass uses 7 storage buffers and 10 sampled textures.
 
+## Measuring against a reference
+
+`terrain_fly --temporal-capture N DIR` writes, per tick, the first view's
+temporal inputs (colour, depth, motion, bias), its resolved output and the
+jitter. With `--ref-samples K` (K a square, run with `--upscale native --taa
+0`) it instead averages K renders on a stratified jitter grid with the
+forest cut frozen: a pixel-integrated reference for the same tick.
+`engine/tools/taa-reference` turns these into PSNR and a flicker score (change
+over time the reference does not have), plus side-by-side clips. Use it to
+judge any change to the upscaler, TAA or thin geometry such as trees.
+
 ## Open
 
 - Swaying branch voxels have no motion of their own. Moving each voxel

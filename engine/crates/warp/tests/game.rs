@@ -1830,6 +1830,20 @@ fn pocket_aces_rules_and_phones() {
     assert_eq!(s["errors"], json!([]), "{s}");
 }
 
+#[test]
+fn a_game_moves_to_the_music_and_plays_on_without() {
+    let dir = folder("music");
+    write(&dir.join("main.luau"), "return { tick = function() local b = music.beat() state.b = if b then { bpm = b.bpm, beats = b.beats, phase = b.phase, period = b.period } else 'none' end }");
+    let mut g = game(&dir);
+    g.beat_override = None;
+    ticks(&mut g, 1, Controls::default());
+    assert_eq!(state(&g)["state"]["b"], "none", "no host, no music");
+    g.beat_override = Some(beat::Override::Metronome(120.0));
+    ticks(&mut g, 45, Controls::default());
+    // The 46th tick runs at 0.75 s of game time.
+    assert_eq!(state(&g)["state"]["b"], json!({"bpm": 120, "beats": 1.5, "phase": 0.5, "period": 0.5}));
+}
+
 /// Hidden Armies: the rules checks, private phone views (no enemy ranks
 /// before a battle), the setup handshake and a move from a phone.
 #[test]

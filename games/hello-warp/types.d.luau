@@ -257,6 +257,14 @@ declare sound: {
 	recorded: (name: string) -> boolean,
 }
 
+-- The music people play on the host (Splitscreen Club hears it), to dance, pulse or shoot to.
+declare music: {
+	-- Where the music is now, or nil: no music, no steady beat, or a host that cannot hear it. Always
+	-- play as usual without one. bpm: tempo. beats: a count that is whole right on a beat. phase: its
+	-- fraction, 0 on the beat to 1. period: seconds from one beat to the next. WARP_BEAT=120 is a metronome.
+	beat: () -> { bpm: number, beats: number, phase: number, period: number }?,
+}
+
 declare hud: {
 	-- Text in pixels from the top left, drawn this frame (call from draw).
 	text: (text: any, x: number, y: number, opts: { size: number?, color: Color?, align: ("left" | "center" | "right")?, width: number?, outline: number?, outline_color: Color?, font: string? }?) -> (), -- outline: a stroke of that many pixels round the letters (default colour black). align lines the text up in a box from x, `width` wide; without a width the box runs from x to the screen's right edge, so "center" does NOT centre on x: to centre on x pass x - w / 2 and width = w (right-align at x: x - w, width w)
