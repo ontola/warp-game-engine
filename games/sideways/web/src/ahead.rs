@@ -134,19 +134,7 @@ mod tests {
             for (i, car) in ["cars/mv6.glb", "cars/asti_stradale.glb", "cars/toyama_xr.glb", "cars/mv6.glb"].iter().enumerate() {
                 scene::load_car(&mut scene, &root.join("assets").join(car), i, [0.2, 0.3, 0.1 * i as f32], &looks, &mut slots, &mut pictures).unwrap();
             }
-            let mut all: Vec<(String, Vec<u8>)> = vec![
-                ("vertices".into(), bytemuck::cast_slice(&scene.vertices).to_vec()),
-                ("cluster verts".into(), bytemuck::cast_slice(&scene.cluster_verts).to_vec()),
-                ("tris".into(), bytemuck::cast_slice(&scene.tris).to_vec()),
-                ("clusters".into(), bytemuck::cast_slice(&scene.clusters).to_vec()),
-                ("materials".into(), bytemuck::cast_slice(&scene.materials).to_vec()),
-                ("sky".into(), bytemuck::cast_slice(&scene.sky.as_ref().unwrap().2).to_vec()),
-            ];
-            for t in &scene.textures {
-                let maps = [Some(&t.rgba), t.normal.as_ref(), t.orm.as_ref()];
-                all.push((t.name.clone(), maps.into_iter().flatten().flat_map(|i| i.as_raw().iter().copied()).collect()));
-            }
-            all
+            scene.contents()
         };
         let plain = build();
         let jobs: Vec<Vec<u8>> = jobs(&root, 4, Season::Autumn, Some(Mode::Strips)).iter().map(|j| postcard::to_allocvec(&(j, Vec::<(PathBuf, precook::Bytes)>::new())).unwrap()).collect();
