@@ -440,7 +440,7 @@ impl Stage {
                 image::Rgba([v, v, v, 255])
             });
             scene.add_image("spaceracer-lake-depth", depth);
-            let m = surface(scene, 3, [0.014, 0.068, 0.070], 0.05, 1.);
+            let m = surface(scene, 3, [0.005, 0.026, 0.03], 0.05, 1.);
             let mut p = Primitive { material: m, ..Default::default() };
             quad(
                 &mut p,

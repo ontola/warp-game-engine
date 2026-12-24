@@ -385,7 +385,7 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
         let at=s.p.xz/7680.0+0.5;
         var depth=64.0;
         if all(at>vec2<f32>(0.0)) && all(at<vec2<f32>(1.0)) { depth=textureSampleLevel(albedo,samp,at,3,0.0).r*64.0; }
-        let bed=vec3<f32>(0.11,0.10,0.07);
+        let bed=vec3<f32>(0.045,0.04,0.026); // peaty forest silt
         let w=warp_water(s.p,s.dir,light.sun_dir.xyz,s.time,fp,depth,bed,s.tint);
         o.albedo=w.albedo;o.normal=w.normal;o.rough=w.rough;o.metal=0.0;
     } else if s.kind==4u {
