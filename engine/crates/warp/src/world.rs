@@ -359,6 +359,9 @@ pub struct World {
     materials: HashMap<[i32; 9], u32>,
     meshes: HashMap<(usize, u32), usize>,
     models: HashMap<String, ModelInfo>,
+    /// The first model loaded per `assets::gltf::geometry_key`: later files
+    /// with the same geometry (other paints) reuse its vertices.
+    shared_geometry: HashMap<String, assets::gltf::Model>,
     dents: dents::Pool,
     geometry: geometry::Pool,
     /// Explicitly preloaded looks survive scene replacement even with no live instances.
@@ -434,7 +437,7 @@ impl World {
         let m = scene.add_material(material(&Look::default()));
         let cube = scene.add_mesh(&primitives::cube(m).mesh());
         let slots = Slots::reserve(&mut scene, max_entities);
-        let mut w = World { fleet: None, props: Default::default(), entities: BTreeMap::new(), next: 1, scene, slots, materials: HashMap::new(), meshes: HashMap::new(), models: HashMap::new(), geometry: Default::default(), dents: Default::default(), warmed: BTreeMap::new(), rebuild: true, added: Vec::new(), dir: dir.to_path_buf(), fx: Fx::default(), explosions: None, baked_explosion_smoke: false, explosion_budget: render::fx::ExplosionBudget::LOW, sparks: None, draws_gpu_particles: true, explosions_prepared: None, lens_prepared: None, debris_live: false };
+        let mut w = World { fleet: None, props: Default::default(), entities: BTreeMap::new(), next: 1, scene, slots, materials: HashMap::new(), meshes: HashMap::new(), models: HashMap::new(), shared_geometry: HashMap::new(), geometry: Default::default(), dents: Default::default(), warmed: BTreeMap::new(), rebuild: true, added: Vec::new(), dir: dir.to_path_buf(), fx: Fx::default(), explosions: None, baked_explosion_smoke: false, explosion_budget: render::fx::ExplosionBudget::LOW, sparks: None, draws_gpu_particles: true, explosions_prepared: None, lens_prepared: None, debris_live: false };
         w.materials.insert(Look::default().key(), m);
         w.meshes.insert((0, m), cube);
         w
@@ -517,6 +520,7 @@ impl World {
         self.materials = w.materials;
         self.meshes = w.meshes;
         self.models = w.models;
+        self.shared_geometry = w.shared_geometry;
         self.geometry = w.geometry;
         self.rebuild = true;
         Ok(())
@@ -609,7 +613,15 @@ impl World {
 
     fn load_model(&mut self, file: &Path) -> Result<assets::gltf::Model, String> {
         let mode = app::graphics::tree_impostors();
-        let model = assets::gltf::load_with_tree_lod(&mut self.scene, file, mode)?;
+        let key = assets::gltf::geometry_key(file);
+        let model = match key.as_ref().and_then(|k| self.shared_geometry.get(k)) {
+            Some(base) => assets::gltf::load_variant(&mut self.scene, file, &base.clone())?,
+            None => {
+                let model = assets::gltf::load_with_tree_lod(&mut self.scene, file, mode)?;
+                if let Some(k) = key { self.shared_geometry.insert(k, model.clone()); }
+                model
+            }
+        };
         if !crate::phone() {
             self.scene.register_tree_wind(model.mesh);
         }

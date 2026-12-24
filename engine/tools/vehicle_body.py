@@ -116,16 +116,17 @@ class Coachwork:
         self.batches=defaultdict(dict)
         self.faces=defaultdict(list)
 
-    def triangle(self,part,material,points,normals):
+    def triangle(self,part,material,points,normals,uvs=None):
         group=part,material
         batch=self.batches[group]
         indices=self.faces[group]
-        for p,n in zip(points,normals):
-            key=(p,n)
+        for p,n,uv in zip(points,normals,uvs or [None]*3):
+            key=(p,n,uv) if uvs else (p,n)
             indices.append(batch.setdefault(key,len(batch)))
 
-    def pack(self):
-        """Return descriptor, shared binary data, and detached half-extents by id."""
+    def pack(self,materials=MATERIALS):
+        """Return descriptor, shared binary data, and detached half-extents by id.
+        Batches of textured materials carry (position, normal, uv) keys."""
         data,views,accessors,meshes,nodes=bytearray(),[],[],[],[]
         def attribute(rows,fmt,component,kind,box=False):
             data.extend(bytes(-len(data)%4))
@@ -140,16 +141,20 @@ class Coachwork:
         halves={}
         for part,name in enumerate(PARTS):
             primitives=[];coords=[]
-            for m,material in enumerate(MATERIALS):
+            for m,material in enumerate(materials):
                 batch=self.batches.get((part,material))
                 if not batch:continue
-                positions,normals=zip(*batch)
+                rows=list(zip(*batch))
+                positions,normals=rows[0],rows[1]
                 ids=self.faces[part,material]
                 coords.extend(positions)
                 pos=attribute(positions,"3f",5126,"VEC3",True)
                 nrm=attribute(normals,"3f",5126,"VEC3")
-                idx=attribute([(i,) for i in ids],"H",5123,"SCALAR")
-                primitives.append(dict(material=m,attributes=dict(POSITION=pos,NORMAL=nrm),indices=idx))
+                wide=len(positions)>65535
+                idx=attribute([(i,) for i in ids],"I" if wide else "H",5125 if wide else 5123,"SCALAR")
+                attributes=dict(POSITION=pos,NORMAL=nrm)
+                if len(rows)>2: attributes["TEXCOORD_0"]=attribute(rows[2],"2f",5126,"VEC2")
+                primitives.append(dict(material=m,attributes=attributes,indices=idx))
             if not coords:continue
             halves[part]=[(hi-lo)*.5 for lo,hi in bounds(coords)]
             nodes.append(dict(name=name,mesh=len(meshes),extras=dict(warpPart=part)))

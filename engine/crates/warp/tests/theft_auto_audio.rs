@@ -49,7 +49,7 @@ fn authored_muffler_geometry_survives_patch_serialization_and_edits() {
     let restored: synth::Patch = serde_json::from_str(&encoded).unwrap();
     assert_eq!(restored, production);
 
-    let longer = MOTOR.replace("chamber_length = 0.46", "chamber_length = 0.64");
+    let longer = MOTOR.replace("chamber_length = 0.49", "chamber_length = 0.64");
     assert_ne!(longer, MOTOR);
     let params = [("rpm", 3200.0), ("throttle", 0.8), ("load", 0.7)];
     let render = |p: &synth::Patch| p.voice(&params, 41, RATE as f32).render_all(0.4);
@@ -65,8 +65,8 @@ fn authored_muffler_geometry_survives_patch_serialization_and_edits() {
     assert_eq!(original, render(&restored));
 
     for invalid in [
-        MOTOR.replace("chamber_length = 0.46", "chamber_length = -1"),
-        MOTOR.replace("packing = 0.78", "packing = 0/0"),
+        MOTOR.replace("chamber_length = 0.49", "chamber_length = -1"),
+        MOTOR.replace("packing = 0.72", "packing = 0/0"),
         MOTOR.replace("chamber_diameter", "chamber_radius"),
         MOTOR.replace("inline_four", "nonexistent_car"),
     ] {
@@ -78,7 +78,7 @@ fn authored_muffler_geometry_survives_patch_serialization_and_edits() {
 fn street_engines_keep_distinct_tones_at_the_same_rpm_and_load() {
     let family = synth::lua::load("motor", MOTOR).unwrap();
     let mut spectra = Vec::new();
-    for name in ["motor", "motor_sport", "motor_wagon"] {
+    for name in ["motor", "motor_sport", "motor_wagon", "motor_hatch", "motor_mv6", "motor_van"] {
         let patch = family.iter().find(|p| p.name == name).unwrap().compile().unwrap();
         assert!(patch.looping);
         // Same seed, RPM and load, with the tyres silent.
@@ -106,9 +106,9 @@ fn street_engines_keep_distinct_tones_at_the_same_rpm_and_load() {
 }
 
 #[test]
-fn street_tyres_follow_slip_and_wet_contact_on_all_three_motors() {
+fn street_tyres_follow_slip_and_wet_contact_on_every_motor() {
     let family = synth::lua::load("motor", MOTOR).unwrap();
-    for name in ["motor", "motor_sport", "motor_wagon"] {
+    for name in ["motor", "motor_sport", "motor_wagon", "motor_hatch", "motor_mv6", "motor_van"] {
         let patch = family.iter().find(|p| p.name == name).unwrap().compile().unwrap();
         let render = |slip, contact, wet| {
             let params = [("speed", 20.), ("rpm", 3000.), ("slip", slip), ("contact", contact), ("wet", wet)];

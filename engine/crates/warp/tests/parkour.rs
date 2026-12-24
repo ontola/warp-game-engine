@@ -146,3 +146,40 @@ fn vault_clears_the_bench_and_jump_in_open_space_returns_to_ground() {
     run(&mut g, 45, [0., 0.], false);
     phase(&mut g, "walk");
 }
+
+// A hotel's side wall in seed 1948: the string course over the ground
+// floor, the cornice, then window sills and hoods up to the roof parapet.
+#[test]
+fn climbs_a_hotel_wall_ledge_by_ledge_onto_the_roof() {
+    let mut g = game();
+    g.luau("local p=state.fleet.players[1]; world.place(p.body,vector.create(-67.3,.97,-140.3),math.pi/2);p.view=math.pi/2;p.walk.yaw=p.view").unwrap();
+    run(&mut g, 4, [0., 0.], false);
+    run(&mut g, 30, [0., 1.], true);
+    phase(&mut g, "hang");
+    g.luau("local c=state.fleet.players[1].climb; assert(c.hold and c.hold.kind=='band',c.hold and c.hold.kind)").unwrap();
+    let mut heights = Vec::new();
+    for _ in 0..14 {
+        run(&mut g, 45, [0., 1.], true);
+        let y: f64 = g.luau("return state.fleet.players[1].pos.y").unwrap().parse().unwrap();
+        heights.push(y);
+        if g.luau("return state.fleet.players[1].climb==nil").unwrap() == "true" {
+            break;
+        }
+    }
+    run(&mut g, 40, [0., 0.], false);
+    phase(&mut g, "walk");
+    g.luau("local p=state.fleet.players[1]; assert(p.walk.grounded and p.pos.y>15.9 and p.pos.x< -68.3,tostring(p.pos))").unwrap();
+    assert!(heights.windows(2).all(|w| w[1] >= w[0] - 0.05), "never slides down: {heights:?}");
+}
+
+#[test]
+fn a_ruined_building_loses_its_holds() {
+    let mut g = game();
+    g.luau("local p=state.fleet.players[1]; world.place(p.body,vector.create(-67.3,.97,-140.3),math.pi/2);p.view=math.pi/2;p.walk.yaw=p.view").unwrap();
+    run(&mut g, 4, [0., 0.], false);
+    run(&mut g, 30, [0., 1.], true);
+    phase(&mut g, "hang");
+    g.luau("local b=state.city.buildings[state.fleet.players[1].climb.hold.building]; b.damage=1").unwrap();
+    run(&mut g, 2, [0., 0.], false);
+    phase(&mut g, "air");
+}
