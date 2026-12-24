@@ -1055,7 +1055,7 @@ impl FxRenderer {
                 });
                 self.render_output(gpu, &mut enc, index, &color, &depth, camera, Mat4::IDENTITY,
                     projection, projection, 1., if minimal { 1. } else { 0. }, &light, Vec3::ONE, Vec3::ONE, 1., None, None)?;
-                gpu.queue.submit([enc.finish()]);
+                gpu.submit([enc.finish()]);
             }
             // Web's first-visible-frame queue callback also covers these earlier submits.
             #[cfg(not(target_arch = "wasm32"))]

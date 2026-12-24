@@ -176,7 +176,7 @@ impl GpuBurn {
             pass.set_bind_group(0, &self.bind, &[]);
             pass.dispatch_workgroups(GROUPS, 1, 1);
         }
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
     }
 }
 

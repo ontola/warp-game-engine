@@ -2015,12 +2015,12 @@ pub(crate) mod tests {
             let vp=Mat4::from_translation(Vec3::new(0.,0.,0.5))*Mat4::from_scale(Vec3::splat(0.1));
             let mut enc=gpu.device.create_command_encoder(&Default::default());
             selector.first(&gpu,&mut enc,vp,vp,[128;2],if coarse{1e6}else{0.},false,&depth).unwrap();
-            selector.second(&gpu,&mut enc,&depth);gpu.queue.submit([enc.finish()]);
+            selector.second(&gpu,&mut enc,&depth);gpu.submit([enc.finish()]);
             let read=|buffer:&wgpu::Buffer|->Vec<u32> {
                 let out=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("shared recipe oracle"),size:buffer.size(),
                     usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
                 let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(buffer,0,&out,0,buffer.size());
-                let submission=gpu.queue.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::sync_channel(1);
+                let submission=gpu.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::sync_channel(1);
                 out.slice(..).map_async(wgpu::MapMode::Read,move|r|{let _=tx.send(r);});
                 gpu.device.poll(wgpu::PollType::Wait {submission_index:Some(submission),timeout:Some(std::time::Duration::from_secs(30))}).unwrap();rx.recv().unwrap().unwrap();
                 let bytes=out.slice(..).get_mapped_range().unwrap();bytes.chunks_exact(4).map(bytemuck::pod_read_unaligned).collect()
@@ -2060,7 +2060,7 @@ pub(crate) mod tests {
             let out=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("cut oracle read"),size:buffer.size(),
                 usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
             let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(buffer,0,&out,0,buffer.size());
-            gpu.queue.submit([enc.finish()]);out.slice(..).map_async(wgpu::MapMode::Read,|r|r.unwrap());gpu.wait();
+            gpu.submit([enc.finish()]);out.slice(..).map_async(wgpu::MapMode::Read,|r|r.unwrap());gpu.wait();
             let bytes=out.slice(..).get_mapped_range().unwrap();bytes.chunks_exact(4).map(bytemuck::pod_read_unaligned).collect()
         };
         let vp=Mat4::from_translation(Vec3::new(0.,0.,0.5))*Mat4::from_scale(Vec3::splat(0.05));
@@ -2071,7 +2071,7 @@ pub(crate) mod tests {
         for &error in errors.iter().chain(errors.iter().rev()) {
             let mut enc=gpu.device.create_command_encoder(&Default::default());
             selector.first(&gpu,&mut enc,vp,vp,[128;2],error,false,&depth).unwrap();
-            selector.second(&gpu,&mut enc,&depth);gpu.queue.submit([enc.finish()]);
+            selector.second(&gpu,&mut enc,&depth);gpu.submit([enc.finish()]);
             let counters=read(&selector.counters);let records=selector.records.read(&gpu);
             assert_eq!(selector.fallback.read(&gpu)[0],0,"unconstrained cut must not overflow");
             let mut coverage=vec![0u32;cooked.placements.len()];let mut kinds=[false;3];

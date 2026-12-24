@@ -1468,7 +1468,7 @@ impl Shell<'_> {
                             view_formats: &[] });
                         let mut enc = live.gpu.device.create_command_encoder(&Default::default());
                         enc.copy_texture_to_texture(hdr.as_image_copy(), copy.as_image_copy(), hdr.size());
-                        live.gpu.queue.submit([enc.finish()]);
+                        live.gpu.submit([enc.finish()]);
                         picker.with_hdr(feedback::HdrFrame { texture: copy, hud: draw.hud.clone(),
                             sdr_white_nits: live.display.white_scale * 80.0, peak_nits: live.display.peak_nits })
                     }

@@ -231,7 +231,7 @@ fn main() {{
         let mut encoder=gpu.device.create_command_encoder(&Default::default());
         {let mut pass=encoder.begin_compute_pass(&Default::default());pass.set_pipeline(&pipeline);pass.set_bind_group(0,&bind,&[]);pass.dispatch_workgroups(1,1,1);}
         {let mut pass=encoder.begin_compute_pass(&Default::default());pass.set_pipeline(&reserve);pass.set_bind_group(0,&bind,&[]);pass.dispatch_workgroups(1,1,1);}
-        encoder.copy_buffer_to_buffer(&output,0,&read,0,output.size());let submission=gpu.queue.submit([encoder.finish()]);
+        encoder.copy_buffer_to_buffer(&output,0,&read,0,output.size());let submission=gpu.submit([encoder.finish()]);
         let (send,receive)=std::sync::mpsc::sync_channel(1);
         read.slice(..).map_async(wgpu::MapMode::Read,move |r|{let _=send.send(r);});
         gpu.device.poll(wgpu::PollType::Wait {submission_index:Some(submission),timeout:Some(std::time::Duration::from_secs(30))}).unwrap();

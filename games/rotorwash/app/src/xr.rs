@@ -244,14 +244,16 @@ impl warp_xr::Game for VrGame {
             let y = (centre[1] - wh[1] as f32 * 0.5).clamp(0.0, (size[1] - wh[1]) as f32) as u32;
             copy(&mut enc, [size[0] * 2, 0], [i as u32 * size[0] + x, y], wh);
         }
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         Ok(warp_xr::FrameOutput { color: Some(output.clone()), hud })
     }
 }
 
 /// `rotorwash --vr`: play in the PC's headset until its session ends.
-/// `RW_XR_SCALE` (default 0.8) scales the runtime's recommended eye size.
-pub fn run(game: Rotorwash) -> Result<(), String> {
+/// `RW_XR_SCALE` (default 0.8) scales the runtime's recommended eye size;
+/// `RW_XR_UPSCALE` draws fewer pixels and reconstructs them (`temporal-quality`).
+pub fn run(mut game: Rotorwash) -> Result<(), String> {
+    if let Ok(mode) = std::env::var("RW_XR_UPSCALE") { game.fly.upscale = mode.parse()?; }
     let scale = std::env::var("RW_XR_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(0.8);
     warp_xr::run_desktop(VrGame::new(game), scale)
 }

@@ -280,7 +280,7 @@ impl VegetationBrickRenderer {
         let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("vegetation brick diagnostics readback"),size:COUNTER_BYTES*live.len() as u64,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let mut encoder=gpu.device.create_command_encoder(&Default::default());
         for (slot,(_,target)) in live.iter().enumerate() {encoder.copy_buffer_to_buffer(&target.counters,0,&read,slot as u64*COUNTER_BYTES,COUNTER_BYTES);}
-        let submission=gpu.queue.submit([encoder.finish()]);let (tx,rx)=std::sync::mpsc::sync_channel(1);
+        let submission=gpu.submit([encoder.finish()]);let (tx,rx)=std::sync::mpsc::sync_channel(1);
         read.slice(..).map_async(wgpu::MapMode::Read,move|result|{let _=tx.send(result);});
         gpu.device.poll(wgpu::PollType::Wait {submission_index:Some(submission),timeout:Some(Duration::from_secs(60))}).map_err(|e|format!("vegetation brick diagnostics wait: {e:?}"))?;
         rx.try_recv().map_err(|e|format!("vegetation brick diagnostics callback: {e}"))?.map_err(|e|format!("vegetation brick diagnostics map: {e:?}"))?;

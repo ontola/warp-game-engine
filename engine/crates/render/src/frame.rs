@@ -3086,7 +3086,7 @@ impl Renderer {
         #[cfg(target_arch = "wasm32")]
         for job in baked_now.drain(..) {
             job.build(encodings).upload(gpu, &albedo, &normals, encodings);
-            gpu.queue.submit([]);
+            gpu.submit([]);
             crate::slowly::pause().await;
         }
         if !baked_now.is_empty() {
@@ -3104,7 +3104,7 @@ impl Renderer {
                 drop(send);
                 for ready in done {
                     ready.upload(gpu, &albedo, &normals, encodings);
-                    gpu.queue.submit([]);
+                    gpu.submit([]);
                 }
             });
         }
@@ -3279,7 +3279,7 @@ impl Renderer {
             // A disabled or baked hierarchy is a placeholder that shading never reads.
             if world_visibility.enabled && !world_visibility.baked { scene_tables.copy_in(&mut enc, &world_visibility.buffer, scene_tables.terrain); }
             if foliage_sun_pages.enabled { scene_tables.copy_in(&mut enc, &foliage_sun_pages.metadata, scene_tables.sun); }
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
         }
         startup.mark("foliage_sun_page_resources");
         crate::slowly::pause().await;
@@ -4162,7 +4162,7 @@ impl Renderer {
                 size: bytes, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false});
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             enc.copy_buffer_to_buffer(source, 0, &dst, 0, bytes);
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
             dst.slice(..).map_async(wgpu::MapMode::Read, |_| {}); gpu.wait();
             let result = dst.slice(..).get_mapped_range().map_err(|e|e.to_string())?.to_vec();
             dst.unmap(); Ok(result)
@@ -4242,7 +4242,7 @@ impl Renderer {
         let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("seed counters"),size:192,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let mut enc=gpu.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(&target.targets.counter,0,&read,0,192);
-        gpu.queue.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+        gpu.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let words=bytemuck::cast_slice::<u8,u32>(&read.slice(..).get_mapped_range().map_err(|e|e.to_string())?).to_vec();
         read.unmap();Ok(words)
     }
@@ -4256,7 +4256,7 @@ impl Renderer {
             size:crate::occlusion::COUNTER_BYTES,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let mut enc=gpu.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(&target.counter,0,&read,0,crate::occlusion::COUNTER_BYTES);
-        gpu.queue.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+        gpu.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let result={let mapped=read.slice(..).get_mapped_range().map_err(|e|e.to_string())?;
             let words:&[u32]=bytemuck::cast_slice(&mapped);
             if words[0]>MAX_VISIBLE {return Err("visible-cluster capacity exceeded".into());}
@@ -4270,7 +4270,7 @@ impl Renderer {
             size:bytes,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let mut enc=gpu.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(&target.counter,crate::cluster_traversal::COUNTER_OFFSET,&traversal_read,0,bytes);
-        gpu.queue.submit([enc.finish()]);traversal_read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+        gpu.submit([enc.finish()]);traversal_read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let decoded={let mapped=traversal_read.slice(..).get_mapped_range().map_err(|e|e.to_string())?;
             self.cluster_traversal.diagnostics(bytemuck::cast_slice(&mapped))};
         traversal_read.unmap();result.cluster_traversal=Some(decoded?);Ok(result)
@@ -4493,7 +4493,7 @@ impl Renderer {
                 usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
             enc.copy_buffer_to_buffer(&v.counter,ARGS,&read,0,ARGS_BYTES);
             let pending=std::mem::replace(enc,gpu.device.create_command_encoder(&Default::default()));
-            gpu.queue.submit([pending.finish()]);
+            gpu.submit([pending.finish()]);
             read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
             let words:Vec<u32>=bytemuck::cast_slice(&read.slice(..).get_mapped_range().expect("draw arguments")).to_vec();
             read.unmap();eprintln!("direct draw {name}: {words:?}");Some(words)
@@ -5451,7 +5451,7 @@ impl Renderer {
     pub fn advance_replay_debris(&self, gpu: &Gpu) {
         if let Some(debris) = &self.debris {
             let mut enc = gpu.device.create_command_encoder(&Default::default());
-            if debris.encode(gpu, &mut enc, None) { gpu.queue.submit(Some(enc.finish())); }
+            if debris.encode(gpu, &mut enc, None) { gpu.submit(Some(enc.finish())); }
         }
     }
 
@@ -6142,7 +6142,7 @@ impl Renderer {
                 skinning.encode(&mut enc,None);
                 let (topology,_,ranges)=&self.motion_geometry;
                 forward.copy_skinned(&mut enc,&topology.buffer,topology.regions[0].0,ranges);
-                gpu.queue.submit([enc.finish()]);
+                gpu.submit([enc.finish()]);
             }
             if forward.lit() {
                 // The HDR bloom's strength, on the 8-bit image (tuned by eye on the Game Room).
@@ -8300,7 +8300,7 @@ impl Renderer {
                 Some(shadow_validation.as_mut().unwrap().encode(gpu,&mut enc,&pages)
                     .ok_or("foliage page validation queue unexpectedly full")?)
             };
-            gpu.queue.submit(segments.finish(enc));
+            gpu.submit(segments.finish(enc));
             if exposure_mirrored { self.auto_exposure.submitted(); }
             cpu.mark("submit");
             if let Some(ticket)=page_validation {shadow_validation.as_mut().unwrap().submitted(ticket);}
@@ -8347,7 +8347,7 @@ impl Renderer {
             if async_ticket.is_none() { enc.resolve_query_set(qs, 0..ts, resolve, 0); }
             enc.copy_buffer_to_buffer(resolve, 0, read, 0, 8 * ts as u64);
         }
-        gpu.queue.submit(segments.finish(enc));
+        gpu.submit(segments.finish(enc));
         if exposure_mirrored { self.auto_exposure.submitted(); }
         *self.sun_diagnostics.lock().unwrap()=crate::shadow_diagnostics::State {context:Some(profile_context),passes:solar_passes};
         *self.headlight_diagnostics.lock().unwrap()=crate::shadow_diagnostics::State {context:Some(profile_context),passes:lamp_passes};
@@ -8363,7 +8363,7 @@ impl Renderer {
             for (view,(target,ids,..)) in views.iter().zip(&keep) {
                 submission.views.push(PendingVisibility::stage(gpu,&mut enc,view,ids,&target.visible));
             }
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
         }
         let pixels = if readback==Readback::ImageAndMetrics { gpu.read_rgba8(&ldr) } else { Vec::new() };
         let mut stats = FrameStats {
@@ -8406,7 +8406,7 @@ impl Renderer {
                 let vis_list = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: MAX_VISIBLE as u64 * 8, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
                 let mut pick_encoder = gpu.device.create_command_encoder(&Default::default());
                 pick_encoder.copy_buffer_to_buffer(&main.visible, 0, &vis_list, 0, MAX_VISIBLE as u64 * 8);
-                gpu.queue.submit([pick_encoder.finish()]);
+                gpu.submit([pick_encoder.finish()]);
                 vis_list.slice(..).map_async(wgpu::MapMode::Read, |_| {});
                 gpu.wait();
                 {

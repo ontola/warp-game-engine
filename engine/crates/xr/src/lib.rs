@@ -90,7 +90,7 @@ pub fn draw_vision(gpu:&render::Gpu,tints:&[[f32;4]],target:&wgpu::Texture) {
     let mut enc=gpu.device.create_command_encoder(&Default::default());
     {let _pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("full-vision tint"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{
         view:&view,depth_slice:None,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(vision_color(tints)),store:wgpu::StoreOp::Store}})],..Default::default()});}
-    gpu.queue.submit([enc.finish()]);
+    gpu.submit([enc.finish()]);
 }
 
 /// Shared HUD submission for native presentation and headless GPU measurements.
@@ -106,7 +106,7 @@ pub fn draw_hud_timed(gpu:&render::Gpu,hud:&mut render::hud::HudRenderer,list:&r
     {let mut pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("XR HUD"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{
         view:&view,depth_slice:None,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),store:wgpu::StoreOp::Store}})],..Default::default()});hud.render(&mut pass)?;}
     let commands=enc.finish();let encoded=std::time::Instant::now();
-    gpu.queue.submit([commands]);Ok(([(prepared-start).as_secs_f64()*1000.,(encoded-prepared).as_secs_f64()*1000.,encoded.elapsed().as_secs_f64()*1000.],stats))
+    gpu.submit([commands]);Ok(([(prepared-start).as_secs_f64()*1000.,(encoded-prepared).as_secs_f64()*1000.,encoded.elapsed().as_secs_f64()*1000.],stats))
 }
 
 #[cfg(test)]

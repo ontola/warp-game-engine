@@ -193,7 +193,7 @@ mod tests {
         enc.copy_texture_to_buffer(tex.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buf,
             layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         gpu.wait();
         let data = buf.slice(..).get_mapped_range().expect("mapped readback");
@@ -238,7 +238,7 @@ mod tests {
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             let out = upscaler.evaluate(&gpu, &mut enc, 0, input, output, Inputs { color: &color, depth: &depth, motion: &motion,
                 bias: &bias, jitter, reset, exposure: 0.5, min_blend: 0.05, clip_gamma: 1.5, exposure_state: None }, None).unwrap();
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
             read_red(&gpu, &out)
         };
         let truth_out: Vec<f32> = (0..output.1).flat_map(|y| (0..output.0).map(move |x|

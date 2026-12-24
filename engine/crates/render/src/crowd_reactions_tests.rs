@@ -79,7 +79,7 @@ fn repeated_gunfire_preserves_positions_and_deaths_across_draws() {
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         crowd.encode(&mut enc, None);
         enc.copy_buffer_to_buffer(&instances, 0, &read, 0, instances.size());
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         read.slice(..)
             .map_async(wgpu::MapMode::Read, |r| r.unwrap());
         gpu.wait();

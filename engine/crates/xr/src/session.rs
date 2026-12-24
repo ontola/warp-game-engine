@@ -84,6 +84,7 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
     let mut event=xr::EventDataBuffer::new(); let mut last=Instant::now(); let mut recentered=false;
     let profile=std::path::Path::new("xr-profile").exists();
     let mut detail=[0.0f64;5];let mut detail_max=[0.0f64;5];
+    let mut in_flight:Option<wgpu::SubmissionIndex>=None;
     let mut frames=0u64; let mut report=Instant::now(); let mut timings=[0.0f64;6];
     while !destroyed && !stop.load(Ordering::Acquire) {
         while let Some(event)=instance.poll_event(&mut event)? {
@@ -118,23 +119,29 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
         }
         if destroyed {break;} if !running {std::thread::sleep(Duration::from_millis(20));continue;}
         let frame_start=Instant::now();
-        let state=waiter.wait()?; stream.begin()?;
+        let state=waiter.wait()?;
+        // The CPU works at most one frame ahead of the GPU.
+        let pace_start=Instant::now();
+        if let Some(previous)=in_flight.take() {bridge.gpu.wait_for(previous);}
+        let paced=pace_start.elapsed();
+        {let _turn=bridge.gpu.queue_turn();stream.begin()?;}
         let now=Instant::now(); let dt=(now-last).as_secs_f32().min(0.1);last=now;
-        if !state.should_render {stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?;continue;}
+        if !state.should_render {let _turn=bridge.gpu.queue_turn();stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?;continue;}
         let (flags,views)=session.locate_views(VIEW,state.predicted_display_time,&stage)?;
         let h=head.locate(&stage,state.predicted_display_time)?;
         let valid=flags.contains(xr::ViewStateFlags::POSITION_VALID|xr::ViewStateFlags::ORIENTATION_VALID)
             && h.location_flags.contains(xr::SpaceLocationFlags::POSITION_VALID|xr::SpaceLocationFlags::ORIENTATION_VALID);
-        if !valid||views.len()!=2 {stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?;continue;}
+        if !valid||views.len()!=2 {let _turn=bridge.gpu.queue_turn();stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?;continue;}
         let (controls,turn,aim)=actions.sample(&session,&stage,state.predicted_display_time,focused)?;
         let tracking=Tracking {eyes:std::array::from_fn(|i|Eye {pose:pose(views[i].pose),fov:[views[i].fov.angle_left,views[i].fov.angle_right,views[i].fov.angle_up,views[i].fov.angle_down]}),
             head:pose(h.pose),aim,controls,turn,focused,recentered:std::mem::take(&mut recentered)};
-        if game.quit() { session.request_exit()?; stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?; continue; }
+        if game.quit() { session.request_exit()?; let _turn=bridge.gpu.queue_turn(); stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?; continue; }
         if frames==0 {log::info!("Drawing first native Warp stereo frame");}
         let acquire_start=Instant::now();
-        let color_index=color.acquire_image()?;color.wait_image(xr::Duration::INFINITE)?;
-        let right_index=right.acquire_image()?;right.wait_image(xr::Duration::INFINITE)?;
-        let ui_index=ui.acquire_image()?;ui.wait_image(xr::Duration::INFINITE)?;
+        // The runtime submits to the game's queue: nobody else may meanwhile.
+        let (color_index,right_index,ui_index)={let _turn=bridge.gpu.queue_turn();
+            (color.acquire_image()?,right.acquire_image()?,ui.acquire_image()?)};
+        for chain in [&mut color,&mut right,&mut ui] {chain.wait_image(xr::Duration::INFINITE)?;}
         let draw_start=Instant::now();
         let eyes=[&color_targets.images[color_index as usize],&right_targets.images[right_index as usize]];
         let output=match present {
@@ -159,7 +166,7 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
                     let _pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("eye back to attachment"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{
                         view:&view,depth_slice:None,resolve_target:None,ops:wgpu::Operations{load,store:wgpu::StoreOp::Store}})],..Default::default()});
                 }
-                bridge.gpu.queue.submit([enc.finish()]);
+                bridge.gpu.submit([enc.finish()]);
                 output
             }
         };
@@ -169,7 +176,7 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
         let mut tinted=[false;2];
         for (i,(chain,targets,tints)) in [(&mut vision_bg,&vision_bg_targets,&output.hud.vision_background_tints),(&mut vision,&vision_targets,&output.hud.vision_tints)].into_iter().enumerate() {
             if !tints.is_empty() {
-                let start=Instant::now();let index=chain.acquire_image()?;chain.wait_image(xr::Duration::INFINITE)?;
+                let start=Instant::now();let index={let _turn=bridge.gpu.queue_turn();chain.acquire_image()?};chain.wait_image(xr::Duration::INFINITE)?;
                 overlay_parts[0]+=start.elapsed().as_secs_f64()*1000.;let start=Instant::now();
                 crate::draw_vision(&bridge.gpu,tints,&targets.images[index as usize]);tinted[i]=true;overlay_parts[1]+=start.elapsed().as_secs_f64()*1000.;
             }
@@ -181,8 +188,11 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
             if frames>0&&frames%120==0 {log::info!("XR detail 120 frames mean={:?} max={:?}",detail.map(|v|v/120.),detail_max);detail.fill(0.);detail_max.fill(0.);}
         }
         let gpu_start=Instant::now();
-        bridge.gpu.wait();
+        // On a PC the runtime orders its work after ours on the shared queue,
+        // so the next frame can be prepared while the GPU draws this one.
+        match present { Present::Copy{..}=>in_flight=Some(bridge.gpu.submit([])), Present::Direct=>bridge.gpu.wait() }
         let end_start=Instant::now();
+        let turn=bridge.gpu.queue_turn();
         color.release_image()?;right.release_image()?;ui.release_image()?;
         if tinted[0]{vision_bg.release_image()?;}if tinted[1]{vision.release_image()?;}
         let rect=xr::Rect2Di {offset:xr::Offset2Di{x:0,y:0},extent:xr::Extent2Di{width:size[0] as i32,height:size[1] as i32}};
@@ -210,7 +220,8 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
             [false,true]=>stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[&projection,&quad,&tint])?,
             [true,true]=>stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[&projection,&bg,&quad,&tint])?,
         }
-        for (total,span) in timings.iter_mut().zip([acquire_start-frame_start,draw_start-acquire_start,hud_start-draw_start,gpu_start-hud_start,end_start-gpu_start,end_start.elapsed()]) { *total+=span.as_secs_f64()*1000.0; }
+        drop(turn);
+        for (total,span) in timings.iter_mut().zip([acquire_start-frame_start-paced,draw_start-acquire_start,hud_start-draw_start,gpu_start-hud_start,end_start-gpu_start+paced,end_start.elapsed()]) { *total+=span.as_secs_f64()*1000.0; }
         frames+=1;
         if frames==1 {log::info!("First native Warp stereo frame submitted");report=Instant::now();timings.fill(0.0);}
         if frames>1 && (frames-1)%30==0 {log::info!("30 frames submitted in {:.2}s ({:.1} fps), focused={}, controller={}, mean ms wait/acquire/game/hud/gpu/end={:?}",report.elapsed().as_secs_f32(),30.0/report.elapsed().as_secs_f32(),focused,tracking.aim.is_some(),timings.map(|t|(t/30.0*100.0).round()/100.0));report=Instant::now();timings.fill(0.0);}

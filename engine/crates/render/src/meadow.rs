@@ -2345,7 +2345,7 @@ impl MeadowRenderer {
             if let Some(groups) = &self.groups {
                 groups.copy_diagnostics(&mut enc, index, &read, args_bytes);
             }
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
             read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
             gpu.wait();
             let data = read

@@ -32,7 +32,7 @@ fn read(gpu:&Gpu, source:&wgpu::Buffer, bytes:u64)->Result<Vec<u8>,String> {
     let target=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("solar capture readback"),size:bytes,
         usage:wgpu::BufferUsages::MAP_READ|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
     let mut encoder=gpu.device.create_command_encoder(&Default::default());
-    encoder.copy_buffer_to_buffer(source,0,&target,0,bytes);gpu.queue.submit([encoder.finish()]);
+    encoder.copy_buffer_to_buffer(source,0,&target,0,bytes);gpu.submit([encoder.finish()]);
     target.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
     let data=target.slice(..).get_mapped_range().map_err(|e|e.to_string())?.to_vec();
     target.unmap();Ok(data)

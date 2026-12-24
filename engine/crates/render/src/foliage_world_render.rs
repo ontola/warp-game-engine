@@ -617,7 +617,7 @@ impl WorldRenderer {
                     depth_or_array_layers: 1,
                 },
             );
-            let submit = gpu.queue.submit([enc.finish()]);
+            let submit = gpu.submit([enc.finish()]);
             let raw = map_buffer(gpu, &read, submit)?;
             let mut packed = Vec::with_capacity((w * h * 8) as usize);
             for r in raw.chunks_exact(row as usize) {
@@ -712,7 +712,7 @@ fn read_buffer(
     });
     let mut enc = gpu.device.create_command_encoder(&Default::default());
     enc.copy_buffer_to_buffer(source, offset, &read, 0, size);
-    let submit = gpu.queue.submit([enc.finish()]);
+    let submit = gpu.submit([enc.finish()]);
     map_buffer(gpu, &read, submit)
 }
 #[cfg(test)]
