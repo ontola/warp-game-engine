@@ -26,7 +26,27 @@ cloud on a software GPU.
 - Old brows grey less than the head.
 - Strands are kept up to their length outside the picture, in the lens's scale.
 
+## Hair by the ears, and the neck
+
+- Hair of a short cut stopped 15 to 25 mm short of the ear and was thin there.
+  The hairline now runs along the ear, which itself grows none. Clipped hair
+  gets up to 2.5 times the strands, each about half as wide, and the skin
+  between them shows the stubs' colour.
+- The side of the neck had a smooth patch with a straight edge. The neck lies
+  two to three times smaller in the face's texture, so the fine skin drawn in
+  the shader came out that much too large there, and relief between texels more
+  than 4 mm apart was dropped as if it crossed a seam.
+- `scattered`, which picks the hairs a distant head draws, strode by a whole
+  number near the golden ratio. At 15,785 strands that number lay next to 34/55
+  and the first quarter sat 5 mm to one side. It now sorts by the golden
+  ratio's multiples, which is even at any count.
+- Growing Guns' test that a drawn head fits its hitbox counted vertices, and
+  round ears have many (a grunt fell from 0.96 to 0.88 inside). By area the
+  round head and the old one are the same: 0.922 and 0.925 inside for a normal
+  body, 0.77 for a grunt. The test now counts area, with 0.75 as its limit in
+  place of 0.95 of the vertices.
+
 ## Not done
 
-GPU time was not measured. Strands above the ears of a short cut are still
-patchy, and white brows on dark skin are still thick.
+GPU time was not measured. White brows on dark skin are still thick, and hair
+shadows on the skin above the ear are blotchy from very close.

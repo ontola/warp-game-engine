@@ -3152,6 +3152,9 @@ fn sun_through_skin(p: vec3<f32>, plane_n: vec3<f32>, reach: f32, margin: f32, s
 // Millimetres of face across a Warp Human's skin texture, about: its texels
 // are a third of one, and those of its relief two thirds.
 const SKIN_MM: f32 = 680.0;
+// The neck lies small in a corner of it (assets warp_skin `neck_uv`).
+const NECK_MM: vec2<f32> = vec2<f32>(1700.0, 2000.0);
+const NECK_UV: vec2<f32> = vec2<f32>(0.28, 0.122);
 
 fn skin_hash(c: vec2<f32>) -> vec3<f32> {
     var q = vec3<u32>(vec2<u32>(vec2<i32>(c)), 0x9e3779b9u) * vec3<u32>(1597334673u, 3812015801u, 2798796415u);
@@ -4313,10 +4316,15 @@ fn object_material(g: FullPixel) -> FullSurface {
                 if gloss < 0.998 { orm.x *= relief.w; }
                 // Open skin of a face with its own map; its lips have creases instead.
                 let bare = smoothstep(0.35, 0.5, gloss) * (1.0 - smoothstep(0.970, 0.985, gloss));
-                let close = bare * (1.0 - smoothstep(0.16, 0.42, max(length(duv_x), length(duv_y)) * SKIN_MM));
+                let neck = all(uv < NECK_UV);
+                let mm = select(vec2<f32>(SKIN_MM), NECK_MM, neck);
+                let close = bare * (1.0 - smoothstep(0.16, 0.42, max(length(duv_x * mm), length(duv_y * mm))));
                 if close > 0.0 {
-                    let fine = skin_detail(uv * SKIN_MM, mix(0.25, 0.9, smoothstep(0.69, 0.84, gloss)));
+                    let fine = skin_detail(uv * mm, mix(0.25, 0.9, smoothstep(0.69, 0.84, gloss)));
                     slope += fine.xy * close;
+                    // Its texels are a millimetre and more: too coarse for the
+                    // skin's fields, which the face's map holds.
+                    if neck { slope += 1.8 * skin_detail(uv * mm / 2.3 + 31.0, 0.5).xy * close; }
                     base *= 1.0 - fine.z * close * vec3<f32>(0.8, 1.05, 1.1);
                     gloss = mix(gloss, max(gloss - 0.35 * fine.z, 0.5), close);
                 }

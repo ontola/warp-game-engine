@@ -22,11 +22,11 @@ fn hairline(p: Vec3, recede: f32) -> f32 {
     let front = 0.062 + recede * (0.6 + 0.9 * corners) - 0.034 * smooth(0.030, 0.072, p.x.abs());
     // Curve up to the rim of the ear (about 80 mm behind the eyes).
     // Both slopes meet at a single tip so the sideburn narrows as it falls.
-    let side = 0.009;
+    let side = 0.002;
     let nape = -0.072;
     let line = front + (side - front) * smooth(-0.020, -0.050, p.z);
-    let sideburn = 0.024 * smooth(-0.032, -0.051, p.z) * smooth(-0.073, -0.051, p.z);
-    line - sideburn + (nape - side) * smooth(-0.090, -0.131, p.z)
+    let sideburn = 0.017 * smooth(-0.032, -0.051, p.z) * smooth(-0.073, -0.051, p.z);
+    line - sideburn + (nape - side) * smooth(-0.084, -0.122, p.z)
 }
 
 /// Metres over the skin from the hairline to `p`, negative on bare skin.
@@ -45,7 +45,10 @@ fn behind(p: Vec3, recede: f32) -> f32 {
 /// from the point between the eyes (x to the person's left, y up, z out of
 /// the face). It thickens over the first centimetre and a half.
 pub(super) fn scalp(p: Vec3, recede: f32) -> f32 {
-    smooth(-0.003, 0.015, behind(p, recede))
+    // The hair comes right up to the ear; the ear itself, which stands off
+    // the side of the head there, grows none.
+    let ear = smooth(0.0785, 0.0825, p.x.abs()) * smooth(0.016, 0.010, p.y) * smooth(-0.050, -0.056, p.z) * smooth(-0.122, -0.114, p.z);
+    smooth(-0.003, 0.015, behind(p, recede)) * (1. - ear)
 }
 
 /// What the seed decides about a head of hair: a cut as a hairdresser
@@ -348,6 +351,17 @@ impl Cut {
     /// The same between `from` and `to` metres behind the hairline.
     pub fn inside(&self, p: Vec3, from: f32, to: f32) -> f32 {
         smooth(from, to, behind(self.scalp_point(p), self.recede)) * self.grows(p) * self.full
+    }
+
+    /// How closely the hair is clipped at `p`, as beside the ears of a short
+    /// cut: 0 where it is long enough to lie over its neighbours, to 1.
+    /// Clipped hairs cover no skin but their own spot, so it takes more of
+    /// them, and finer ones, and the skin between shows their stubs.
+    pub fn clipped(&self, p: Vec3) -> f32 {
+        if self.coil > 0.5 || self.locs || self.hem > UNCUT {
+            return 0.;
+        }
+        smooth(0.034, 0.012, self.length(p, 0.130)) * smooth(-0.020, -0.055, self.scalp_point(p).z)
     }
 
     /// The length in metres to which hair is cut where it grows at, or lies
@@ -1072,7 +1086,8 @@ pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], rides: &[Vec3], jaw: i
                 // The first hairs behind the hairline are down, not hair: the
                 // line is where they thicken, not where they stop.
                 let root = cut.scalp_point(metres[i / POINTS * POINTS]);
-                0.22 + 0.78 * smooth(-0.002, 0.022, behind(root, cut.recede))
+                (0.22 + 0.78 * smooth(-0.002, 0.022, behind(root, cut.recede)))
+                    * (1. - 0.45 * cut.clipped(metres[i / POINTS * POINTS]))
             };
             let fine = (255. * fine).round() as u32;
             let d = d.map(|d| ((d / DEEPEST).min(1.).sqrt() * 255.).round() as u32);
@@ -1114,8 +1129,9 @@ pub(super) fn strands(body: &[BodyVertex], indices: &[u32], eyes: Vec3, skull: f
     let skull_shape = Skull::of(&head_triangles(body, indices, eyes)).over(below);
     // Over the forehead the hairs are finer (`packed`), so more of them grow.
     let crowded = |p: Vec3, recede: f32| {
+        let clipped = cut.clipped(p);
         let p = cut.scalp_point(p);
-        1. + 1.8 * smooth(0.022, 0.006, behind(p, recede)) * smooth(-0.055, -0.020, p.z)
+        1. + 1.5 * clipped + 1.8 * smooth(0.022, 0.006, behind(p, recede)) * smooth(-0.055, -0.020, p.z)
     };
     // Hair-bearing area, to share the strands out evenly.
     let cover = |t: &[&BodyVertex; 3]| {
@@ -1193,17 +1209,13 @@ pub(super) fn strands(body: &[BodyVertex], indices: &[u32], eyes: Vec3, skull: f
 /// (player_strands.wgsl `choose`).
 pub(super) fn scattered<T: Copy>(points: &[T]) -> Vec<T> {
     let n = points.len() / POINTS;
-    let shares = |mut a: usize, mut b: usize| {
-        while b > 0 {
-            (a, b) = (b, a % b);
-        }
-        a > 1
-    };
-    let mut step = (n as f64 * 0.618_034) as usize;
-    while n > 1 && shares(step.max(1), n) {
-        step += 1;
-    }
-    (0..n).flat_map(|i| &points[i * step.max(1) % n * POINTS..][..POINTS]).copied().collect()
+    // By the golden ratio's multiples, whose fractions below any bound are
+    // spread evenly over the strands. (Striding through them by a whole number
+    // near that ratio does so for most counts of strands, not for all.)
+    let turn = |i: usize| (i as f64 * 0.618_033_988_749_895).fract();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| turn(a).total_cmp(&turn(b)));
+    order.into_iter().flat_map(|i| &points[i * POINTS..][..POINTS]).copied().collect()
 }
 
 #[cfg(test)]
@@ -1234,7 +1246,8 @@ mod tests {
             assert!(density(-0.013, -0.051) < density(-0.002, -0.051));
             assert_eq!(density(-0.024, -0.051), 0.);
             assert_eq!(density(-0.009, -0.064), 0.);
-            assert!(density(0.003, -0.080) < 0.2);
+            // Close over the ear, whose rim ends at 0.010.
+            assert!(density(-0.006, -0.080) < 0.2);
             assert!(density(0.027, -0.080) > 0.95);
         }
     }
@@ -1365,7 +1378,7 @@ mod tests {
         let spread = |to: usize| (0..to).map(|i| metres(&hair[i * POINTS..], eyes, 0).distance_squared(mean(to))).sum::<f32>() / to as f32;
         for share in [4, 16] {
             let apart = mean(n / share).distance(mean(n));
-            assert!(apart < 0.004, "the first {}th lies {apart} m aside", share);
+            assert!(apart < 0.004, "the first {share}th of {n} lies {} aside", mean(n / share) - mean(n));
             let ratio = spread(n / share) / spread(n);
             assert!((0.9..1.1).contains(&ratio), "the first {share}th spreads {ratio} of the whole");
         }

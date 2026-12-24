@@ -1034,11 +1034,11 @@ impl FacePaint<'_> {
             let hair = cut.grows(t.p);
             // Longer hair leans away from its roots: the first centimetre
             // behind the line lies open and is plain skin.
-            let open = smooth(0.005, 0.03, cut.top);
+            let open = smooth(0.005, 0.03, cut.top) * (1. - cut.clipped(t.p));
             color = color.lerp(under_hair * 255., 0.88 * hair * cut.inside(t.p, 0.008 * open, 0.016 + 0.014 * open));
             // Deeper in, the hair stands over it: darker, the
             // more the less light the hair lets through.
-            let deep = cut.under(t.p) * open;
+            let deep = cut.under(t.p) * smooth(0.005, 0.03, cut.top);
             color = color.lerp(under_hair * 255. * (1. - shade), deep);
             painted[3] *= 1. - cut.under(t.p) * smooth(0.002, 0.012, cut.top);
             color = color.lerp(brows.color * 255., brows.painted(t.p));
@@ -1095,7 +1095,7 @@ fn surface_normal(texels: &[Option<Texel>], height: &[[f32; 3]], i: usize, size:
             let d = pa.distance(pb);
             // Neighbours in the texture that are far apart on the
             // head lie across a seam.
-            if d > 1e-6 && d < 0.004 { (hb - ha) / d } else { 0. }
+            if d > 1e-6 && d < 0.007 { (hb - ha) / d } else { 0. }
         }
         _ => 0.,
     };
