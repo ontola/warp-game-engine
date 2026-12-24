@@ -75,6 +75,8 @@ fn load(scene: &mut Scene, name: &str, height: f32, dir: &Path) -> Result<Model,
     let mut meshes = Vec::new();
     for (i, ((near, far), strips)) in near.iter().zip(&far).zip(strips).enumerate() {
         let strips = strips.ok_or_else(|| format!("{name}: no strips"))?;
+        let atlas = scene.materials[strips.clusters[0].material as usize].layer;
+        if !scene.halftone_layers.contains(&atlas) { scene.halftone_layers.push(atlas); }
         if canopy.is_none() { canopy = tree_impostor::canopy(scene, &parts(far), &strips, i, woodland::VARIANTS); }
         let points: Vec<_> = near.iter().chain(far).flat_map(|p| &p.vertices).copied().collect();
         let sphere = render::cluster::bounding_sphere(&points);
