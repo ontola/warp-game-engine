@@ -161,24 +161,6 @@ mod tests {
     use crate::{LuaGame, Overrides};
 
     /// Everything a renderer reads of a scene, as bytes.
-    fn bytes(scene: &render::Scene) -> Vec<(String, Vec<u8>)> {
-        let mut all = vec![
-            ("vertices".into(), bytemuck::cast_slice(&scene.vertices).to_vec()),
-            ("cluster verts".into(), bytemuck::cast_slice(&scene.cluster_verts).to_vec()),
-            ("tris".into(), bytemuck::cast_slice(&scene.tris).to_vec()),
-            ("clusters".into(), bytemuck::cast_slice(&scene.clusters).to_vec()),
-            ("materials".into(), bytemuck::cast_slice(&scene.materials).to_vec()),
-        ];
-        for t in &scene.textures {
-            let picture = |p: Option<&[u8]>| p.map(<[u8]>::to_vec).unwrap_or_default();
-            all.push((t.name.clone(), [t.rgba.to_vec(), picture(t.normal.as_ref().map(|i| &i.as_raw()[..])), picture(t.orm.as_ref().map(|i| &i.as_raw()[..]))].concat()));
-        }
-        for (i, a) in scene.skinning.actors.iter().enumerate() {
-            all.push((format!("actor {i}"), format!("{:?}", a.influences).into_bytes()));
-        }
-        all
-    }
-
     /// Warp Theft Auto has it all: people, crowds, cars in several paints,
     /// trees, models with detail levels.
     #[test]
@@ -188,7 +170,7 @@ mod tests {
         let open = || LuaGame::open(&dir, &over, None, crate::storage::Location::Memory, None).unwrap();
         let mut plain = open();
         plain.start_new();
-        let plain = bytes(&plain.scene_for_renderer(1 << 30).unwrap().0);
+        let plain = plain.scene_for_renderer(1 << 30).unwrap().0.contents();
         let jobs: Vec<Job> = people(&dir, None).into_iter().chain(models(&dir)).collect();
         assert!(jobs.len() > 60, "{}", jobs.len());
         // As a worker gets them.
@@ -199,7 +181,7 @@ mod tests {
         let mut pieces = 0;
         while ahead.next_scene_piece(1 << 30) { pieces += 1; }
         assert!(pieces > 60, "{pieces}");
-        let ahead = bytes(&ahead.scene_for_renderer(1 << 30).unwrap().0);
+        let ahead = ahead.scene_for_renderer(1 << 30).unwrap().0.contents();
         forget_models(&dir);
         assert_eq!(plain.len(), ahead.len());
         for (a, b) in plain.iter().zip(&ahead) { assert!(a == b, "{} differs: {} and {} bytes", a.0, a.1.len(), b.1.len()); }

@@ -48,6 +48,8 @@ def plan(paths, crates):
         return True
 
     for path in paths or ():
+        # The docs and INDEX.md tests: links, and every guide and game listed.
+        tools |= path.endswith(('.md', '/main.luau'))
         if path in ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'rust-toolchain',
                     '.github/workflows/ci.yml', '.github/scripts/ci_scope.py') or path.startswith(
                     ('.cargo/', 'engine/vendor/', 'engine/assets/', 'engine/licenses/')):

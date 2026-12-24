@@ -206,15 +206,14 @@ impl Racer {
     }
 
 
-    fn new(
-        root: PathBuf,
-        players: usize,
-        seed: i64,
-        biome: usize,
-        difficulty: usize,
-        demo: bool,
-    ) -> Result<Self, String> {
+    fn new(root: PathBuf, players: usize, seed: i64, biome: usize, difficulty: usize, demo: bool) -> Result<Self, String> {
+        render::slowly::at_once(Self::slowly(root, players, seed, biome, difficulty, demo))
+    }
+    /// [`Racer::new`] with pauses (`kern::slowly`): the same race.
+    async fn slowly(root: PathBuf, players: usize, seed: i64, biome: usize, difficulty: usize, demo: bool) -> Result<Self, String> {
+        use render::slowly::pause;
         let rules = Rules::new(Some(&root.join("rules")))?;
+        pause().await;
         let mut race = Race::with_rules(
             seed,
             DIFFICULTIES[difficulty],
@@ -224,7 +223,9 @@ impl Racer {
             3,
             rules,
         )?;
-        let visuals = visuals::Visuals::new(&race, &root.join("assets"))?;
+        pause().await;
+        let visuals = visuals::Visuals::slowly(&race, &root.join("assets")).await?;
+        pause().await;
         race.obstacles = visuals.obstacles.clone().into();
         race.environment.landscape = Some(visuals.stage.landscape.clone());
         let previous = (0..race.pilots.len()).map(|i| race.pose(i)).collect();
@@ -658,8 +659,8 @@ impl Racer {
     /// A race for a browser page (web.rs): straight into the race as under
     /// Splitscreen Club, the world drawn from `seed`, later races on Random.
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    fn for_page(root: PathBuf, players: usize, seed: u64) -> Result<Self, String> {
-        let mut game = Racer::new(root, players, (seed % 99999) as i64 + 1, (seed / 7 % BIOMES.len() as u64) as usize, 1, false)?;
+    async fn for_page(root: PathBuf, players: usize, seed: u64) -> Result<Self, String> {
+        let mut game = Racer::slowly(root, players, (seed % 99999) as i64 + 1, (seed / 7 % BIOMES.len() as u64) as usize, 1, false).await?;
         game.random_biome = true;
         game.random_difficulty = true;
         game.random_seed = true;
@@ -1547,6 +1548,21 @@ mod tests {
         seats[0].ai = true;
         seats[2].ai = true;
         assert_eq!(viewed(&left(&seats)), [0], "always one view");
+    }
+    /// A page builds the race in slices while the room draws.
+    #[test]
+    fn a_race_built_in_slices_is_the_same_race() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+        for biome in 0..BIOMES.len() {
+            let plain = Racer::new(root.clone(), 1, 31, biome, 0, false).unwrap();
+            let (sliced, slices) = render::slowly::in_slices(Racer::slowly(root.clone(), 1, 31, biome, 0, false));
+            let sliced = sliced.unwrap();
+            assert!(slices > 100, "{}: {slices} slices", BIOMES[biome]);
+            let (a, b) = (plain.visuals.scene.contents(), sliced.visuals.scene.contents());
+            assert_eq!(a.len(), b.len());
+            for (a, b) in a.iter().zip(&b) { assert!(a == b, "{}: {} differs", BIOMES[biome], a.0); }
+            assert_eq!(format!("{:?}", plain.visuals.obstacles), format!("{:?}", sliced.visuals.obstacles));
+        }
     }
     #[test]
     fn page_joins_wait_for_the_next_grid() {

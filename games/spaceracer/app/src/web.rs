@@ -49,7 +49,7 @@ mod page {
         app::web::yield_to_browser().await;
         let t1 = web_time::Instant::now();
         crate::install_shaders(false);
-        let game = crate::Racer::for_page(Path::new(ROOT).to_path_buf(), players.clamp(1, 4), seed)?;
+        let game = app::paced(crate::Racer::for_page(Path::new(ROOT).to_path_buf(), players.clamp(1, 4), seed)).await?;
         app::web::log(&format!("spaceracer: race built in {:.0} ms", t1.elapsed().as_secs_f32() * 1000.0));
         let cfg = app::Config { title: "Space Racer".into(), tick_hz: 120.0, keyboard: true, pointer: false, ..Default::default() };
         Ok((cfg, Box::new(game)))

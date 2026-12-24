@@ -110,13 +110,19 @@ fn index(v: &Value) -> Option<usize> {
 
 impl Kits {
     /// The kits next to the binary's sources (app/assets/kits), or `dir`.
-    pub fn load(dir: Option<&Path>) -> Result<Kits, String> {
+    pub fn load(dir: Option<&Path>) -> Result<Kits, String> { kern::slowly::at_once(Self::load_slowly(dir)) }
+
+    /// [`Kits::load`] with pauses (`kern::slowly`).
+    pub async fn load_slowly(dir: Option<&Path>) -> Result<Kits, String> {
+        use kern::slowly::pause;
         let dir = dir.map(Path::to_path_buf).unwrap_or_else(default_dir);
         let text = vfs::read_to_string(dir.join("kits.json")).map_err(|e| format!("{}: {e}", dir.join("kits.json").display()))?;
         let file: File = serde_json::from_str(&text).map_err(|e| format!("kits.json: {e}"))?;
         let gz = vfs::read(dir.join("meshes.bin.gz")).map_err(|e| format!("meshes.bin.gz: {e}"))?;
+        pause().await;
         let mut bin = Vec::new();
-        flate2::read::GzDecoder::new(&gz[..]).read_to_end(&mut bin).map_err(|e| format!("meshes.bin.gz: {e}"))?;
+        let mut unzip = flate2::read::GzDecoder::new(&gz[..]);
+        while unzip.by_ref().take(1 << 20).read_to_end(&mut bin).map_err(|e| format!("meshes.bin.gz: {e}"))? > 0 { pause().await; }
         let mut kits = HashMap::new();
         for (name, v) in &file.kits {
             let Some(nodes) = v["nodes"].as_array() else { continue };
@@ -152,6 +158,7 @@ impl Kits {
                 root.visible = true;
             }
             kits.insert(name.clone(), Kit { nodes, tree, eyes, base_scale });
+            pause().await;
         }
         Ok(Kits { dir, file, bin, kits })
     }

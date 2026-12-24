@@ -423,6 +423,12 @@ a borrow or a switch across a pause. Used for:
   the same race and scene, with a pause per terrain chunk. Its pictures, trees and cars are made in the
   workers meanwhile (`sideways_web::ahead`; the test
   `a_stage_made_ahead_is_the_same_stage`).
+- Space Racer's race (`Racer::slowly`) and Spellstorm's arena
+  (`View::build_slowly`). The Luau that places Space Racer's scenery pauses
+  inside the script (`script::Host::run_slowly` with `slowly::left()`).
+
+Check such a build with `slowly::in_slices`, which stops at every pause, and
+`Scene::contents`: the scene must be byte for byte the one made at once.
 
 ## Error reports (Sentry)
 
