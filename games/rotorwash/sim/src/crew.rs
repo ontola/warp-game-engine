@@ -274,7 +274,7 @@ fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, input: &mu
     // Slide from side to side over the hold point.
     // Both the slide and the height kept there come in gradually: a switch
     // at some distance would send it to and fro across it.
-    let there = 1.0 - crate::flight::smooth(WEAVE * 2.0, WEAVE * 8.0, here.distance(to));
+    let there = 1.0 - crate::flight::smooth(WEAVE, WEAVE * 3.0, here.distance(to));
     if let Some(f) = face {
         let phase = world.tick as f32 / crate::TICK_HZ / WEAVE_SECONDS * std::f32::consts::TAU;
         to += (f - to).normalize_or(Vec2::NEG_Y).perp() * WEAVE * there * phase.sin();
