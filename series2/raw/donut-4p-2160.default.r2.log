@@ -1,0 +1,47 @@
+samples.lock: 24 recorded sounds in 11 groups
+sounds/arcade_launcher.luau: loaded arcade_launcher
+sounds/arcade_pistol.luau: loaded arcade_pistol
+sounds/bank_alarm.luau: loaded bank_alarm
+sounds/dispatch.luau: loaded dispatch
+sounds/explosion_bang.luau: loaded explosion_bang
+sounds/explosion_rumble.luau: loaded explosion_rumble
+sounds/growing_guns_shot.luau: loaded growing_guns_shot
+sounds/motor.luau: loaded motor, motor_sport, motor_wagon, motor_hatch, motor_mv6, motor_van
+sounds/props.luau: loaded prop_metal, prop_wood, prop_plastic, prop_card, hydrant_burst
+sounds/radio_click.luau: loaded radio_click
+sounds/rotor.luau: loaded rotor
+sounds/stinger.luau: loaded stinger
+loaded main.luau
+pipeline cache: program=game-profile enabled=true supported=true active=true blob=loaded bytes=17506364 (driver hits not observable)
+GPU meadow: 16 m radius, 6241 candidates/view, 0 MiB pool/view, source triangles [660, 300, 60]; immutable terrain/recipes, GPU roots/LOD/branch wind
+GPU meadow: indexed=true, shared index allocation=12240 bytes (payload 12240), flat vertices [1980, 900, 180], common unique depth [780, 420, 180], color [780, 420, 180]; unique references are ideal budgets, not GPU invocation counts
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+23:29:13.817 game_profile renderer: scene built in 1119 ms
+surface.wgsl: compiled
+GPU meadow: 16 m radius, 6241 candidates/view, 0 MiB pool/view, source triangles [660, 300, 60]; immutable terrain/recipes, GPU roots/LOD/branch wind
+GPU meadow: indexed=true, shared index allocation=12240 bytes (payload 12240), flat vertices [1980, 900, 180], common unique depth [780, 420, 180], color [780, 420, 180]; unique references are ideal budgets, not GPU invocation counts
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+23:29:27.754 game_profile renderer: scene built in 938 ms
+GPU meadow: 16 m radius, 6241 candidates/view, 0 MiB pool/view, source triangles [660, 300, 60]; immutable terrain/recipes, GPU roots/LOD/branch wind
+GPU meadow: indexed=true, shared index allocation=12240 bytes (payload 12240), flat vertices [1980, 900, 180], common unique depth [780, 420, 180], color [780, 420, 180]; unique references are ideal budgets, not GPU invocation counts
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+23:29:28.873 game_profile renderer: scene built in 970 ms
+renderer rebuilt mid-game for new looks: cube #5a3a20 emissive 0.06, cube #e8e6dc emissive 0.06 (warm them in init with world.warm, or reuse a look)
+GPU meadow: 16 m radius, 6241 candidates/view, 0 MiB pool/view, source triangles [660, 300, 60]; immutable terrain/recipes, GPU roots/LOD/branch wind
+GPU meadow: indexed=true, shared index allocation=12240 bytes (payload 12240), flat vertices [1980, 900, 180], common unique depth [780, 420, 180], color [780, 420, 180]; unique references are ideal budgets, not GPU invocation counts
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+23:29:30.095 game_profile renderer: scene built in 921 ms
+renderer rebuilt mid-game for new looks: cube #3b3d36 emissive 0.06, cube #dfe2dc emissive 0.06 (warm them in init with world.warm, or reuse a look)
+GPU meadow: 16 m radius, 6241 candidates/view, 0 MiB pool/view, source triangles [660, 300, 60]; immutable terrain/recipes, GPU roots/LOD/branch wind
+GPU meadow: indexed=true, shared index allocation=12240 bytes (payload 12240), flat vertices [1980, 900, 180], common unique depth [780, 420, 180], color [780, 420, 180]; unique references are ideal budgets, not GPU invocation counts
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+23:29:33.603 game_profile renderer: scene built in 941 ms
+renderer rebuilt mid-game for new looks: cube #8a5c32 emissive 0.06, cube #7a5634 emissive 0.06, cube #c41614 emissive 0.06, cube #e8e8e2 emissive 0.06 and 1 more (warm them in init with world.warm, or reuse a look)
+GPU meadow: 16 m radius, 6241 candidates/view, 0 MiB pool/view, source triangles [660, 300, 60]; immutable terrain/recipes, GPU roots/LOD/branch wind
+GPU meadow: indexed=true, shared index allocation=12240 bytes (payload 12240), flat vertices [1980, 900, 180], common unique depth [780, 420, 180], color [780, 420, 180]; unique references are ideal budgets, not GPU invocation counts
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+23:29:48.388 game_profile renderer: scene built in 934 ms
+GPU meadow: 16 m radius, 6241 candidates/view, 0 MiB pool/view, source triangles [660, 300, 60]; immutable terrain/recipes, GPU roots/LOD/branch wind
+GPU meadow: indexed=true, shared index allocation=12240 bytes (payload 12240), flat vertices [1980, 900, 180], common unique depth [780, 420, 180], color [780, 420, 180]; unique references are ideal budgets, not GPU invocation counts
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+23:30:00.585 game_profile renderer: scene built in 937 ms

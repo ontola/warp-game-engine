@@ -1,0 +1,7 @@
+00:19:51 hexstead-1p-1440.default warm exit 0 14s
+00:20:01 hexstead-1p-1440.default r1 exit 0 9s
+00:20:10 hexstead-1p-1440.default r2 exit 0 9s
+00:20:22 hexstead-1p-2160.default warm exit 0 12s
+00:20:34 hexstead-1p-2160.default r1 exit 0 12s
+00:20:46 hexstead-1p-2160.default r2 exit 0 12s
+done 0

@@ -1,0 +1,59 @@
+"""Series 2: alternating variants. python run2.py 1|2|3|4|5 [filter]. Output NAME.VARIANT.rN.json"""
+import os, sys
+sys.path.insert(0, r"C:\dev\perf\2026-12-24-render-refactor")
+import run as R
+R.OUT = O = os.path.dirname(os.path.abspath(__file__)); WT, REL, G = R.WT, R.REL, "games/"
+GP = REL + r"\examples\game_profile.exe"; SR = WT + r"\build\spaceracer-native\spaceracer.exe"
+def sr(b, p, extra=()):
+    return lambda o: [SR,"--demo","--seed","35","--biome",b,"--difficulty","hard","--players",str(p),"--ticks","2400","--bench","360","--warmup","120","--width","3840","--height","2160","--out",o+".json",*extra]
+def gp(g, p, w, h, tour=None):
+    return lambda o: [GP, G+g, str(p), str(w), str(h), o+".json"] + ([tour] if tour else [])
+def gg(v): return lambda o: [REL+r"\growing-guns.exe","bench","--seed","52","--graphics","full","--warp-humans","--frames","300","--size","3840x2160","--views",str(v)]
+D = {}
+T0 = {"KERN_LIGHT_TILES":"0"}
+S = {
+ "1": [("hexstead-1p-1440", {"default":(gp("hexstead",1,2560,1440),D)}, 2), ("hexstead-1p-2160", {"default":(gp("hexstead",1,3840,2160),D)}, 2)],
+ "2": [("donut-4p-2160", {"tiles0":(gp("warp-theft-auto",4,3840,2160,G+"warp-theft-auto/profile/four-players.json"),T0),
+        "default":(gp("warp-theft-auto",4,3840,2160,G+"warp-theft-auto/profile/four-players.json"),D),
+        "split":(gp("warp-theft-auto",4,3840,2160,G+"warp-theft-auto/profile/four-players.json"),{"KERN_SPLIT_CLASSES":"1"})}, 2),
+       ("donut-costs-1440", {k:(lambda o: [REL+r"\warp.exe","costs",G+"warp-theft-auto","--size","2560x1440","--samples","100","--json",o+".json"],e) for k,e in (("tiles0",T0),("default",D),("split",{"KERN_SPLIT_CLASSES":"1"}))}, 1)],
+ "3": [(f"gg-{v}v-2160", {"tiles0":(gg(v),T0),"default":(gg(v),D)}, 3) for v in (1,4)],
+ "4": [("sr-city-1p", {"default":(sr("city",1),D),"norefl":(sr("city",1,["--profile-no-reflections"]),D),"sssr0":(sr("city",1),{"KERN_SSSR":"0"}),
+        "traced0":(sr("city",1),{"KERN_TRACED_REFLECTIONS":"0"}),"split0":(sr("city",1),{"KERN_SPLIT_FULL_SHADE":"0"}),"tiles0":(sr("city",1),T0),"sunlevels4":(sr("city",1),{"KERN_SUN_LEVELS":"4"}),"venue0":(sr("city",1),{"SPACERACER_VENUE":"0"}),"sssr0traced0":(sr("city",1),{"KERN_SSSR":"0","KERN_TRACED_REFLECTIONS":"0"})}, 2)],
+ "5": [(f"sr-forest-{p}p", {"default":(sr("forest",p),D),"clipmap0":(sr("forest",p),{"KERN_SUN_CLIPMAP":"0"}),"stagger0":(sr("forest",p),{"KERN_SUN_STAGGER":"0"}),
+        "distlod2":(sr("forest",p),{"KERN_SHADOW_DISTANCE_LOD":"2"}),"reach90":(sr("forest",p),{"KERN_SHADOW_REACH":"90"})}, 2) for p in (1,4)],
+}
+def scr(b, p, extra=()):
+    return lambda o: [SR,"--demo","--seed","35","--biome",b,"--difficulty","hard","--players",str(p),"--script",O+r"\sr-moment.json","--out",o,*extra]
+S["4b"] = [("sr-city-1p-moment", {"default":(scr("city",1),D),"norefl":(scr("city",1,["--profile-no-reflections"]),D)}, 1),
+           ("sr-forest-1p-moment", {"default":(scr("forest",1),D)}, 1)]
+B = r"C:\dev\warp-gg\build"
+OLD = {"nov16":B+r"\spaceracer-native\spaceracer.prev-1118.exe","dec11":B+r"\spaceracer-native\spaceracer.exe","dec12a":B+r"\spaceracer-thrust\pre-jet.exe",
+       "dec12b":B+r"\spaceracer-thrust\spaceracer.exe","dec19":r"C:\dev\wt\sr-build\build\spaceracer-native\spaceracer.exe","dec20":B+r"\spaceracer-1220\spaceracer.exe","now":SR}
+def oldrun(exe, b): return lambda o: [exe] + sr(b,1)(o)[1:]
+S["4c"] = [(f"sr-{b}-1p-old", {k:(oldrun(e,b),D) for k,e in OLD.items()}, 2) for b in ("city","forest")]
+AO0, AO1 = {"KERN_HALF_AO":"0"}, {"KERN_HALF_AO":"1"}; SP = {"KERN_SPLIT_CLASSES":"1"}
+TOUR = G+"warp-theft-auto/profile/four-players.json"
+def dm(o): return [REL+r"\warp.exe","script",G+"warp-theft-auto",O+r"\donut-moment.json","--out",o]
+S["ao"] = [(f"ao-hello-{p}p-2160", {"ao0":(gp("hello-warp",p,3840,2160),AO0),"ao1":(gp("hello-warp",p,3840,2160),AO1)}, 2) for p in (1,4)] + [
+  (f"ao-donut-{p}p-2160", {"plain":(gp("warp-theft-auto",p,3840,2160,TOUR if p==4 else None),D),"split-ao0":(gp("warp-theft-auto",p,3840,2160,TOUR if p==4 else None),{**SP,**AO0}),"split-ao1":(gp("warp-theft-auto",p,3840,2160,TOUR if p==4 else None),{**SP,**AO1})}, 2) for p in (1,4)] + [
+  (f"ao-gg-{v}v-2160", {"split-ao0":(gg(v),{**SP,**AO0}),"split-ao1":(gg(v),{**SP,**AO1})}, 2) for v in (1,4)] + [
+  ("ao-donut-moment", {"plain":(dm,D),"split-ao0":(dm,{**SP,**AO0}),"split-ao1":(dm,{**SP,**AO1})}, 1)]
+def go(name, variants, reps):
+    def run(v, tag):
+        cmd, env = variants[v]; o = f"{O}\\{name}.{v}.{tag}"
+        old = {k: os.environ.get(k) for k in env}; os.environ.update(env)
+        try: ok = R.one(f"{name}.{v}", cmd(o), tag)
+        finally:
+            for k, x in old.items():
+                if x is None: os.environ.pop(k, None)
+                else: os.environ[k] = x
+        if not ok: print("  FAILED/dirty:", open(f"{O}\\{name}.{v}.{tag}.log", encoding="utf-8", errors="replace").read()[-500:], flush=True)
+        return ok
+    for v in variants: run(v, "warm")
+    for r in range(1, reps+1):
+        for v in variants: run(v, f"r{r}") or run(v, f"r{r}")
+if __name__ == "__main__":
+    f = sys.argv[2] if len(sys.argv) > 2 else ""
+    for s in S[sys.argv[1]]:
+        if f in s[0]: go(*s)

@@ -1,0 +1,16 @@
+00:22:21 donut-4p-2160.tiles0 warm exit 0 95s
+00:23:39 donut-4p-2160.default warm exit 0 78s
+00:24:50 donut-4p-2160.split warm exit 0 71s
+00:25:56 donut-4p-2160.tiles0 r1 exit 0 65s
+00:27:01 donut-4p-2160.default r1 exit 0 65s
+00:28:03 donut-4p-2160.split r1 exit 0 61s
+00:29:07 donut-4p-2160.tiles0 r2 exit 0 64s
+00:30:12 donut-4p-2160.default r2 exit 0 65s
+00:31:13 donut-4p-2160.split r2 exit 0 61s
+00:33:13 donut-costs-1440.tiles0 warm exit 0 119s
+00:34:39 donut-costs-1440.default warm exit 0 85s
+00:35:40 donut-costs-1440.split warm exit 0 61s
+00:36:17 donut-costs-1440.tiles0 r1 exit 0 37s
+00:36:53 donut-costs-1440.default r1 exit 0 35s
+00:37:35 donut-costs-1440.split r1 exit 0 42s
+done 0

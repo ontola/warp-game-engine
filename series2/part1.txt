@@ -1,0 +1,4 @@
+hexstead-1p-1440.default.r1                n 180 GPU   3.57/  3.72 | cpu  3.21/ 3.49 enc 1.05 hud 1.066/1.197 tick 0.58 | 2842MHz | shade 0.97, shade surface 0.63, shade terms 0.38, shadow raster 0.08, near shadow raster 0.02, sssr resolve 0.59
+hexstead-1p-1440.default.r2                n 180 GPU   3.57/  3.72 | cpu  3.21/ 3.56 enc 1.06 hud 1.088/1.193 tick 0.57 | 2842MHz | shade 0.97, shade surface 0.63, shade terms 0.38, shadow raster 0.08, near shadow raster 0.02, sssr resolve 0.59
+hexstead-1p-2160.default.r1                n 180 GPU   7.84/  8.00 | cpu  3.54/ 4.02 enc 1.27 hud 1.120/1.336 tick 0.62 | 2842MHz | shade 2.20, shade surface 1.36, shade terms 0.82, shadow raster 0.08, near shadow raster 0.02, sssr resolve 1.52
+hexstead-1p-2160.default.r2                n 180 GPU   7.84/  8.01 | cpu  3.32/ 3.89 enc 1.12 hud 1.081/1.221 tick 0.59 | 2842MHz | shade 2.19, shade surface 1.36, shade terms 0.83, shadow raster 0.08, near shadow raster 0.02, sssr resolve 1.52
