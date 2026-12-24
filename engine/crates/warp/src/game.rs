@@ -20,7 +20,7 @@ use render::{primitives, Camera, Lighting};
 use script::mlua::{self, Function, Table, Value};
 use script::{Host, Limits};
 use serde_json::{json, Value as Json};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -394,6 +394,7 @@ impl LuaGame {
             phone_sent: 0,
             phone_last: Vec::new(),
             settings: Vec::new(),
+            fonts: Self::fonts(dir, &cfg)?,
             beat: None,
             groove: Default::default(),
         }));
@@ -430,6 +431,27 @@ impl LuaGame {
     }
 
     pub fn core(&self) -> std::sync::MutexGuard<'_, Core> { api::lock(&self.core) }
+
+    /// The game's own HUD fonts (game.toml `fonts`), read once per file and
+    /// kept for the life of the process: reloads and new rounds reuse them.
+    fn fonts(dir: &Path, cfg: &GameToml) -> Result<BTreeMap<String, FontFace>, String> {
+        static LOADED: std::sync::Mutex<BTreeMap<PathBuf, &'static [u8]>> = std::sync::Mutex::new(BTreeMap::new());
+        let mut out = BTreeMap::new();
+        for (name, file) in &cfg.fonts {
+            let path = dir.join(file);
+            let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+            let bytes = match loaded.get(&path) {
+                Some(b) => *b,
+                None => {
+                    let b: &'static [u8] = Box::leak(vfs::read(&path).map_err(|e| format!("game.toml: fonts.{name} {file:?}: {e}"))?.into_boxed_slice());
+                    loaded.insert(path.clone(), b);
+                    b
+                }
+            };
+            out.insert(name.clone(), render::hud::register_font(bytes));
+        }
+        Ok(out)
+    }
 
     fn say(&mut self, line: String) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -1573,11 +1595,11 @@ impl LuaGame {
                     Some(t) => list.circle(t.apply(*center), *radius * t.scale, *color, full),
                     None => list.circle(*center, *radius, *color, full),
                 },
-                HudItem::Text { text, pos, size: fs, color, align, width, outline, ink } => {
+                HudItem::Text { text, pos, size: fs, color, align, width, outline, ink, font } => {
                     if *outline > 0.0 { list.outline(k as u64 + 1, *outline, rgba(*ink)); }
                     if let Some(t) = turn { list.turn(k as u64 + 1, t.pivot, t.angle, t.scale); }
                     list.text.push(TextRun {
-                        id: k as u64 + 1, text: text.clone(), position: *pos, bounds: full, font_size: *fs, color: rgba(*color), font: FontFace::Body, align: *align,
+                        id: k as u64 + 1, text: text.clone(), position: *pos, bounds: full, font_size: *fs, color: rgba(*color), font: *font, align: *align,
                         width: if *width > 0.0 { *width } else { (size[0] as f32 - pos[0]).max(fs * 4.0) },
                     });
                 }

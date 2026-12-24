@@ -15,7 +15,16 @@ use crate::sky::SkyChoice;
 use crate::sounds::SoundOut;
 use crate::world::{Burst, Entity, Filter, Look, RingFx, Shape, Spawn, Wire, World};
 use glam::Vec3;
-use render::hud::TextAlign;
+use render::hud::{FontFace, TextAlign};
+
+/// A HUD font by name: "body", "title" or one of the game's own (game.toml `fonts`).
+fn font_named(c: &Core, name: &str) -> mlua::Result<FontFace> {
+    match name {
+        "body" => Ok(FontFace::Body),
+        "title" => Ok(FontFace::Title),
+        _ => c.fonts.get(name).copied().ok_or_else(|| rt(format!("font {name:?}: body, title or a name from game.toml fonts"))),
+    }
+}
 use script::mlua::{self, Lua, Table, Value, Vector};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -58,7 +67,7 @@ impl Lens {
 #[derive(Clone, Debug)]
 pub enum HudItem {
     /// `outline`: a stroke of that many pixels around the letters in `ink` (0: none).
-    Text { text: String, pos: [f32; 2], size: f32, color: [f32; 4], align: TextAlign, width: f32, outline: f32, ink: [f32; 4] },
+    Text { text: String, pos: [f32; 2], size: f32, color: [f32; 4], align: TextAlign, width: f32, outline: f32, ink: [f32; 4], font: FontFace },
     /// `radius`: rounded corners of that many pixels (0: square). Below 0:
     /// one tile of a mosaic (a face), drawn without soft edges when turned
     /// so neighbours leave no seams.
@@ -129,7 +138,7 @@ fn draw_button(c: &mut Core, i: usize, button: &str, x: f32, y: f32, size: f32, 
     if key.is_some() { rounded(&mut c.hud, [x, y + size * 0.1, w, size], round, a([0.0, 0.0, 0.0, 0.55])); }
     if w <= size + 0.5 && round >= size / 2.0 - 0.01 { c.hud.push(HudItem::Circle { center: [x + w / 2.0, y + size / 2.0], radius: size / 2.0, color: fill }); }
     else { rounded(&mut c.hud, [x, y, w, size], round, fill); }
-    c.hud.push(HudItem::Text { text: label, pos: [x, y + (size - fs * 1.25) / 2.0], size: fs, color: ink, align: TextAlign::Center, width: w, outline: 0.0, ink: [0.0; 4] });
+    c.hud.push(HudItem::Text { text: label, pos: [x, y + (size - fs * 1.25) / 2.0], size: fs, color: ink, align: TextAlign::Center, width: w, outline: 0.0, ink: [0.0; 4], font: FontFace::Body });
     w
 }
 
@@ -145,7 +154,7 @@ pub fn draw_controls(c: &mut Core, rows: &[(String, String)], top: f32, size: [u
     const AMBER: [f32; 4] = [1.0, 0.706, 0.329, 1.0];
     const TEXT: [f32; 4] = [0.933, 0.941, 0.988, 1.0];
     let y0 = top + 30.0 * k;
-    c.hud.push(HudItem::Text { text: "CONTROLS".into(), pos: [0.0, y0], size: 16.0 * k, color: AMBER, align: TextAlign::Center, width: w, outline: 0.0, ink: [0.0; 4] });
+    c.hud.push(HudItem::Text { text: "CONTROLS".into(), pos: [0.0, y0], size: 16.0 * k, color: AMBER, align: TextAlign::Center, width: w, outline: 0.0, ink: [0.0; 4], font: FontFace::Body });
     let colw = (260.0 * k).min(w / people.len() as f32);
     let left = w / 2.0 - colw * people.len() as f32 / 2.0;
     for (n, &i) in people.iter().enumerate() {
@@ -153,11 +162,11 @@ pub fn draw_controls(c: &mut Core, rows: &[(String, String)], top: f32, size: [u
         let mut y = y0 + 34.0 * k;
         let p = &c.roster[i];
         let (name, col) = (p.name.clone(), [p.color[0], p.color[1], p.color[2], 1.0]);
-        c.hud.push(HudItem::Text { text: name, pos: [x, y], size: 20.0 * k, color: col, align: TextAlign::Left, width: -1.0, outline: 0.0, ink: [0.0; 4] });
+        c.hud.push(HudItem::Text { text: name, pos: [x, y], size: 20.0 * k, color: col, align: TextAlign::Left, width: -1.0, outline: 0.0, ink: [0.0; 4], font: FontFace::Body });
         y += 36.0 * k;
         for (button, label) in rows {
             let bw = draw_button(c, i, button, x, y, 30.0 * k, 1.0);
-            c.hud.push(HudItem::Text { text: label.clone(), pos: [x + bw + 12.0 * k, y + 4.0 * k], size: 19.0 * k, color: TEXT, align: TextAlign::Left, width: -1.0, outline: 0.0, ink: [0.0; 4] });
+            c.hud.push(HudItem::Text { text: label.clone(), pos: [x + bw + 12.0 * k, y + 4.0 * k], size: 19.0 * k, color: TEXT, align: TextAlign::Left, width: -1.0, outline: 0.0, ink: [0.0; 4], font: FontFace::Body });
             y += 40.0 * k;
         }
     }
@@ -354,6 +363,8 @@ pub struct Core {
     pub phone_last: Vec<(Option<u32>, serde_json::Value)>,
     /// The host's values for the game's declared `settings` (`game.setting`).
     pub settings: Vec<(String, serde_json::Value)>,
+    /// The game's own HUD fonts by name (game.toml `fonts`).
+    pub fonts: std::collections::BTreeMap<String, FontFace>,
     /// The beat of the host's music this tick or frame (`music.beat`).
     pub beat: Option<beat::Beat>,
     /// The dance to it (`music.groove`).
@@ -1787,15 +1798,16 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("text", f!(core, move |_, (text, x, y, opts): (Value, f32, f32, Option<Table>)| {
             let text = match &text { Value::String(s) => s.to_string_lossy(), other => other.to_string()? };
             let (mut size, mut col, mut align, mut width) = (24.0, [1.0; 4], TextAlign::Left, 0.0);
-            let (mut outline, mut ink) = (0.0, [0.0, 0.0, 0.0, 1.0]);
+            let (mut outline, mut ink, mut font) = (0.0, [0.0, 0.0, 0.0, 1.0], FontFace::Body);
             if let Some(t) = opts {
-                for (k, v) in options(&t, &["size", "color", "align", "width", "outline", "outline_color"], "hud.text")? {
+                for (k, v) in options(&t, &["size", "color", "align", "width", "outline", "outline_color", "font"], "hud.text")? {
                     match k.as_str() {
                         "size" => size = number(&v, "size")?.clamp(4.0, 400.0),
                         "color" => col = color(&v, "color")?,
                         "width" => width = number(&v, "width")?,
                         "outline" => outline = number(&v, "outline")?.clamp(0.0, 64.0),
                         "outline_color" => ink = color(&v, "outline_color")?,
+                        "font" => font = font_named(&lock(&core), &v.to_string()?)?,
                         "align" => align = match v.to_string()?.as_str() {
                             "left" => TextAlign::Left, "center" => TextAlign::Center, "right" => TextAlign::Right,
                             a => return Err(rt(format!("align {a:?}: left, center or right"))),
@@ -1804,7 +1816,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                     }
                 }
             }
-            lock(&core).hud.push(HudItem::Text { text, pos: [x, y], size, color: col, align, width, outline, ink });
+            lock(&core).hud.push(HudItem::Text { text, pos: [x, y], size, color: col, align, width, outline, ink, font });
             Ok(())
         })),
         // Pad button `button` as player `p` presses it (`p` nil: the first
@@ -1880,10 +1892,10 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         // Pixels per point of a 720-line layout: the output height / 720,
         // times the UI scale (1.4 on a phone or tablet, `WARP_UI_SCALE`).
         ("unit", f!(core, move |_, ()| { let s = lock(&core).screen; Ok(s[1] as f32 / 720.0 * crate::ui_scale()) })),
-        ("measure", f!(core, move |_, (text, size): (Value, Option<f32>)| {
-            let _ = &core;
+        ("measure", f!(core, move |_, (text, size, font): (Value, Option<f32>, Option<String>)| {
+            let face = match font { Some(name) => font_named(&lock(&core), &name)?, None => FontFace::Body };
             let text = match &text { Value::String(s) => s.to_string_lossy(), other => other.to_string()? };
-            let [w, h] = render::hud::measure(&text, render::hud::FontFace::Body, size.unwrap_or(24.0).clamp(4.0, 400.0));
+            let [w, h] = render::hud::measure(&text, face, size.unwrap_or(24.0).clamp(4.0, 400.0));
             Ok((w, h))
         })),
         ("project", f!(core, move |_, (pos, p): (Value, Option<i64>)| {
@@ -2117,24 +2129,28 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("spawn", f!(core, move |_, (pool, opts): (String, Option<Table>)| {
             let mut c = lock(&core);
             sim(&c, "humans.spawn")?;
-            let (mut pos, mut yaw, mut look, mut resident) = (Vec3::ZERO, 0.0, None, None);
+            let (mut pos, mut yaw, mut look, mut resident, mut scale) = (Vec3::ZERO, 0.0, None, None, 1.0);
             if let Some(t) = opts {
-                for (k, v) in options(&t, &["pos", "yaw", "look", "resident"], "humans.spawn")? {
+                for (k, v) in options(&t, &["pos", "yaw", "look", "resident", "scale"], "humans.spawn")? {
                     match k.as_str() {
                         "pos" => pos = vec3(&v, "humans.spawn pos")?,
                         "yaw" => yaw = number(&v, "humans.spawn yaw")?,
                         "look" => look = Some(t.raw_get::<usize>("look")?),
                         "resident" => resident = Some(t.raw_get::<usize>("resident")?),
+                        "scale" => scale = number(&v, "humans.spawn scale")?,
                         _ => unreachable!(),
                     }
                 }
             }
-            c.humans.spawn_with_look(&pool, pos, yaw, look, resident).map_err(rt)
+            if !(0.25..=4.0).contains(&scale) { return Err(rt("humans.spawn scale must be 0.25 to 4".to_string())); }
+            let id = c.humans.spawn_with_look(&pool, pos, yaw, look, resident).map_err(rt)?;
+            if let Some(id) = id { c.humans.scale(id, scale); }
+            Ok(id)
         })),
         ("set", f!(core, move |_, (id, opts): (u32, Table)| {
             let mut c = lock(&core);
             sim(&c, "humans.set")?;
-            let o = options(&opts, &["pos", "yaw", "pose", "t", "tired", "coil", "visible", "grip", "support", "pitch", "motion", "grounded", "floor", "shirt", "skin", "look_at"], "humans.set")?;
+            let o = options(&opts, &["pos", "yaw", "pose", "t", "tired", "coil", "visible", "grip", "support", "pitch", "motion", "grounded", "floor", "shirt", "skin", "ride", "look_at"], "humans.set")?;
             let Some(p) = c.humans.people.get_mut(&id) else { return Ok(false) };
             let mut up = false;
             let mut reset_phase = false;
@@ -2153,6 +2169,21 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                     "t" => p.t = number(&v, "humans.set t")?.clamp(0.0, 1.0),
                     "grip" => p.hold.grip = vec3(&v, "humans.set grip")?,
                     "support" => p.hold.support = vec3(&v, "humans.set support")?,
+                    "ride" => {
+                        let Value::Table(t) = &v else { return Err(rt("humans.set ride: expected a table".to_string())) };
+                        let mut r = p.ride;
+                        for (key, value) in options(t, &["pelvis", "chest", "hand_l", "hand_r", "foot_l", "foot_r"], "humans.set ride")? {
+                            let at = vec3(&value, "humans.set ride")?;
+                            match key.as_str() {
+                                "pelvis" => r.pelvis = at, "chest" => r.chest = at,
+                                "hand_l" => r.hand_l = at, "hand_r" => r.hand_r = at,
+                                "foot_l" => r.foot_l = at, "foot_r" => r.foot_r = at,
+                                _ => unreachable!(),
+                            }
+                        }
+                        if !r.is_finite() { return Err(rt("humans.set ride needs finite points".to_string())); }
+                        p.ride = r;
+                    }
                     "pitch" => p.hold.pitch = number(&v, "humans.set pitch")?.clamp(-1.45, 1.45),
                     // They watch it until told otherwise; false lets them look about again.
                     "look_at" => p.gaze.wanted = if matches!(v, Value::Boolean(false) | Value::Nil) { None } else { Some(vec3(&v, "humans.set look_at")?) },

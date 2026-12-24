@@ -270,7 +270,7 @@ declare music: {
 
 declare hud: {
 	-- Text in pixels from the top left, drawn this frame (call from draw).
-	text: (text: any, x: number, y: number, opts: { size: number?, color: Color?, align: ("left" | "center" | "right")?, width: number?, outline: number?, outline_color: Color? }?) -> (), -- outline: a stroke of that many pixels round the letters (default colour black). align lines the text up in a box from x, `width` wide; without a width the box runs from x to the screen's right edge, so "center" does NOT centre on x: to centre on x pass x - w / 2 and width = w (right-align at x: x - w, width w)
+	text: (text: any, x: number, y: number, opts: { size: number?, color: Color?, align: ("left" | "center" | "right")?, width: number?, outline: number?, outline_color: Color?, font: string? }?) -> (), -- outline: a stroke of that many pixels round the letters (default colour black). align lines the text up in a box from x, `width` wide; without a width the box runs from x to the screen's right edge, so "center" does NOT centre on x: to centre on x pass x - w / 2 and width = w (right-align at x: x - w, width w)
 	-- Pad button `button` ("A", "B", "X", "Y", "LB", "RB", "Start", "Back", or "move")
 	-- as player `player` (id, table or nil for the first) presses it: a coloured
 	-- disc on a controller, the key's cap on a keyboard or keyboard half (two
@@ -299,7 +299,7 @@ declare hud: {
 	-- or tablet (their screens are small). Scale HUD sizes and margins by it.
 	unit: () -> number,
 	-- One line of text in the HUD font: its width and height in pixels.
-	measure: (text: string, size: number?) -> (number, number),
+	measure: (text: string, size: number?, font: string?) -> (number, number),
 	-- A person's split-screen view: x, y, width, height in pixels (a bot: the whole output).
 	view: (player: number?) -> (number, number, number, number),
 	-- Where a world point shows in pixels (in that player's view; default
@@ -375,7 +375,8 @@ declare motion: {
 }
 
 declare humans: {
-	spawn: (pool: string, opts: { pos: Vec?, yaw: number?, look: number?, resident: number? }?) -> number?,
+	-- scale: the person's size, 0.25 to 4 (1 = their own height)
+	spawn: (pool: string, opts: { pos: Vec?, yaw: number?, look: number?, resident: number?, scale: number? }?) -> number?,
 	-- tired 0..1: bent over, out of breath, over any pose; coil -1..1: wound up for a heavy blow (1), swung through (< 0)
 	-- hold: grip = right shoulder to wrist, support = right wrist to left wrist (+Z forward, metres before pitch).
 	-- pitch is in radians, positive up. t blends in the head following that pitch.
@@ -384,9 +385,11 @@ declare humans: {
 	-- grab/climb/vault use t from 0 to 1 and grip = (extra hand half-span,
 	-- height above feet, forward distance to lip). Hold climb at t=0 to hang.
 	-- board uses t from standing to seated and pitch -1/+1 for the door side.
+	-- cycle rides a bike: ride puts pelvis, chest, both hands and both feet, in the
+	-- person's own space (+X left, +Y up, +Z ahead, metres from pos); the body follows by IK.
 	-- shirt/skin tint a person of a `dye = true` pool (a colour; false resets to the look's own)
 	-- look_at: a point in the world to watch, eyes first and then the head (false: look about again)
-	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean?, floor: Vec?, shirt: (Color | false)?, skin: (Color | false)?, look_at: (Vec | false)? }) -> boolean,
+	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean?, floor: Vec?, ride: { pelvis: Vec?, chest: Vec?, hand_l: Vec?, hand_r: Vec?, foot_l: Vec?, foot_r: Vec? }?, shirt: (Color | false)?, skin: (Color | false)?, look_at: (Vec | false)? }) -> boolean,
 	-- A blow along dir (its length the strength, ~1 heavy): the upper body jolts and sways back
 	hit: (id: number, dir: Vec) -> boolean,
 	ragdoll_raycast: (id: number, origin: Vec, dir: Vec, max: number) -> number?,

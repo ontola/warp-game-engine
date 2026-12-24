@@ -1,0 +1,19 @@
+title = "Hexstead"
+id = "hexstead"
+tick_rate = 60
+split = false
+max_people = 6
+players = 1
+bots = 0
+min_players = 3
+seed = 5
+fresh_seed = true
+sky = "morning:clear"
+companion = "phone/index.html"
+max_entities = 6000
+# The first island is built in one go in init (15 to 25 million steps).
+steps = 80000000
+memory_mb = 256
+# The Godot game's lettering: Alegreya for text, Alegreya SC for names and
+# titles (SIL Open Font License, fonts/OFL.txt).
+fonts = { serif = "fonts/Alegreya-SemiBold.ttf", caps = "fonts/AlegreyaSC-Bold.ttf" }
