@@ -269,3 +269,146 @@ fn climbs_the_wedge_tower_and_the_rounded_hotel() {
         return list[1],b.y"#));
     assert!(y > 12., "stood at {y}");
 }
+
+fn two_seats() -> LuaGame {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let mut g = LuaGame::load(&path, &Overrides { seed: Some(1948), players: Some(2), ..Default::default() }, None).unwrap();
+    g.echo = false;
+    g.tick(&[Controls::default(); 2]);
+    g
+}
+
+fn tick2(g: &mut LuaGame, ticks: usize, one: Controls, two: Controls) {
+    for tick in 0..ticks {
+        let first = |c: Controls| if tick == 0 { c } else { Controls { pressed: Buttons(0), ..c } };
+        g.tick(&[first(one), first(two)]);
+    }
+    assert!(g.errors().is_empty(), "{:?} {:?}", g.errors(), g.logs());
+}
+
+/// Vault onto a parked Comet's roof from the side, ride it while another
+/// seat drives off, then slide off the bonnet when the driver stands on
+/// the brakes, and tumble onto the road.
+#[test]
+fn ride_a_car_roof_until_hard_braking_throws_the_rider_off() {
+    let mut g = two_seats();
+    let idle = Controls::default();
+    g.luau(r#"
+        local f=state.fleet
+        local car=f.vehicles[2]
+        assert(car.modelId=="sport" and not car.owner)
+        -- Clear the kerb lane ahead: the sedan parked in front goes away.
+        local away=f.vehicles[1]
+        vehicles.relocate(away.native,vector.create(2000,0,0),0)
+        away.pos,away.prevPos=vector.create(2000,0,0),vector.create(2000,0,0)
+        world.set(away.body,{pos=vector.create(2000,.33,0)})
+        vehicles.set_static_region("ride-test",{},{{pos=vector.create(2000,-.5,0),size=vector.create(20,1,20)}})
+        local p=f.players[1]
+        local v=vector.create
+        -- The chassis' +X in the world (detachment.worldPoint's rotation).
+        local x=v(math.cos(car.yaw),0,-math.sin(car.yaw))
+        local z=v(math.sin(car.yaw),0,math.cos(car.yaw))
+        local side=car.pos-x*1.55+z*.25
+        world.place(p.body,side+v(0,.85,0))
+        local d=car.pos-side
+        p.view=math.atan2(-d.x,-d.z)
+        p.walk.yaw=p.view
+        -- The driver waits by the other door.
+        world.place(f.players[2].body,car.pos+x*1.6+z*1.0+v(0,.87,0))
+    "#).unwrap();
+    tick2(&mut g, 3, idle, idle);
+    let toward = Controls { mv: [0., 1.], ..idle };
+    tick2(&mut g, 1, Controls { pressed: Buttons(Buttons::SOUTH), ..toward }, idle);
+    tick2(&mut g, 16, toward, idle);
+    let vaulting = g.luau("local p=state.fleet.players[1]; return tostring(p.climb and p.climb.car~=nil)").unwrap();
+    assert_eq!(vaulting, "true", "the jump toward the car starts a vault onto it");
+    tick2(&mut g, 60, idle, idle);
+    let on = g.luau(r#"
+        local f=state.fleet
+        local p,car=f.players[1],f.vehicles[2]
+        assert(p.deck and p.deck.car==car, "standing on the car")
+        -- The Comet's roof skin is 1.31 m above car.pos (coachwork top .977).
+        local h=p.pos.y-car.pos.y
+        assert(h>1.15 and h<1.36, "on the roof skin: "..h)
+        state.rideStart=car.pos
+        return string.format("%.2f m up at z %.2f",p.pos.y-car.pos.y,p.deck.z)
+    "#).unwrap();
+    println!("rider on the roof: {on}");
+    // The second seat gets in and floors it.
+    tick2(&mut g, 70, idle, Controls { pressed: Buttons(Buttons::NORTH), ..idle });
+    g.luau("assert(state.fleet.players[2].mode=='drive', state.fleet.players[2].mode)").unwrap();
+    tick2(&mut g, 270, idle, Controls { mv: [0., 0.6], ..idle });
+    let riding = g.luau(r#"
+        local f=state.fleet
+        local p,car=f.players[1],f.vehicles[2]
+        assert(p.deck, "a gentle launch carries the rider")
+        local d=car.pos-state.rideStart
+        local moved=math.sqrt(d.x*d.x+d.z*d.z)
+        assert(moved>8, "the car moved "..moved.." at "..car.speed.." pos "..tostring(car.pos))
+        assert(math.abs(car.speed)>9, "speed "..car.speed)
+        return string.format("%.1f m at %.1f m/s, rider at z %.2f",moved,math.abs(car.speed),p.deck.z)
+    "#).unwrap();
+    println!("riding: {riding}");
+    let mut thrown = false;
+    for _ in 0..150 {
+        tick2(&mut g, 1, idle, Controls { mv: [0., -1.], ..idle });
+        if g.luau("return tostring(state.fleet.players[1].deck==nil)").unwrap() == "true" { thrown = true; break; }
+    }
+    assert!(thrown, "hard braking slides the rider off");
+    tick2(&mut g, 30, idle, idle);
+    let down = g.luau(r#"
+        local p=state.fleet.players[1]
+        return tostring(p.impact and p.impact.stage)
+    "#).unwrap();
+    assert_eq!(down, "down", "thrown off at speed, the rider tumbles");
+}
+
+/// Street furniture other than benches is vaultable too: a wheelie bin
+/// and a newspaper box.
+#[test]
+fn vaults_a_wheelie_bin_and_a_newspaper_box() {
+    for tag in ["street-wheelie", "street-newsbox"] {
+        let mut g = game();
+        let placed = g.luau(&format!(r#"
+            local p=state.fleet.players[1]
+            local v=vector.create
+            local best
+            for _,id in world.find("{tag}") do
+                local c,h,yaw=world.solid_box(id)
+                if not c then continue end
+                -- An open approach: nothing else solid stands in front of it.
+                for i=0,3 do
+                    local a=yaw+i*math.pi/2
+                    local f=v(-math.sin(a),0,-math.cos(a))
+                    local start=v(c.x,c.y-h.y,c.z)+f*((if i%2==0 then h.z else h.x)+1.05)
+                    local ground=world.raycast(start+v(0,1.5,0),v(0,-1,0),3)
+                    if ground then start=ground.point end
+                    local clear=true
+                    -- Around the start and along the run-up.
+                    for _,q in {{ {{start+v(0,.9,0),.9}},{{start-f*.55+v(0,.9,0),.6}} }} do
+                        for _,o in world.overlap(q[1],q[2]) do
+                            local oc,oh=world.solid_box(o)
+                            if o~=id and oc and oc.y+oh.y>start.y+.1 then clear=false end
+                        end
+                    end
+                    if clear then best={{id=id,start=start,f=f}}; break end
+                end
+                if best then break end
+            end
+            assert(best, "no open {tag}")
+            world.place(p.body,best.start+v(0,.85,0))
+            p.view=math.atan2(best.f.x,best.f.z)
+            p.walk.yaw=p.view
+            return tostring(best.start)
+        "#)).unwrap();
+        run(&mut g, 3, [0., 0.], false);
+        run(&mut g, 1, [0., 1.], true);
+        let mut kind = String::new();
+        for _ in 0..20 {
+            run(&mut g, 1, [0., 1.], false);
+            kind = g.luau("local p=state.fleet.players[1]; return tostring(p.climb and p.climb.kind)").unwrap();
+            if kind == "vault" { break; }
+        }
+        assert_eq!(kind, "vault", "{tag} from {placed}");
+    }
+}

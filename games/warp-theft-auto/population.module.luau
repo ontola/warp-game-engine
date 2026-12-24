@@ -13,6 +13,7 @@ local population = {}
 
 -- A phase on a shared sidewalk loop determines a pedestrian's position even
 -- after a long absence. Two parallel lanes let companions walk abreast.
+local ZERO=vector.create(0,0,0)
 local v = vector.create
 local function sampleNoise(seed, index, salt)
 	local n = (seed + index*7385609 + salt*834927) % 2147483647
@@ -331,8 +332,11 @@ local function updateAvatars(pop, seats)
 			-- Combat places the held prop and both wrists together for a walking player.
 			local armed=seat.mode=="walk" and not seat.bot and not seat.holstered
 			local push=not armed and not seat.seatedPos and seat.mode=="walk" and seat.doorPush
+			-- On a car (car_deck): the harder the soles work, the lower the stance.
+			local balance=not armed and not push and not seat.seatedPos and seat.deck and seat.deckEffort
 			humans.set(model,{pos=seat.seatedPos or seat.pos,yaw=seat.seatedYaw or (if armed then nil else seat.yaw+math.pi),
-				pose=if seat.seatedPos then "sit" elseif push then "push" elseif not armed then "walk" else nil,visible=seat.mode=="walk" or seat.seatedPos~=nil})
+				pose=if seat.seatedPos then "sit" elseif push then "push" elseif balance then "balance" elseif not armed then "walk" else nil,visible=seat.mode=="walk" or seat.seatedPos~=nil})
+			if balance then humans.set(model,{t=math.clamp(.25+balance*.75,0,1),motion=true,grounded=true}) end
 			if push then
 				-- A palm on the door leaf (doors.module), in the actor's frame.
 				local yaw=seat.yaw+math.pi
@@ -340,6 +344,9 @@ local function updateAvatars(pop, seats)
 				humans.set(model,{grip=vector.create(d.x*math.cos(yaw)-d.z*math.sin(yaw),d.y,d.x*math.sin(yaw)+d.z*math.cos(yaw)),t=push.t})
 			end
 		end
+		-- Riding a car (car_deck): the car carries the feet, the legs only
+		-- step for the rider's own walk over it.
+		if model then humans.set(model,{floor=if seat.deck and seat.deck.spot then seat.deck.spot else ZERO}) end
 		officer.update(pop,seat,model)
 		if not seat.bot then
 			table.insert(people,seat)
