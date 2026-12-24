@@ -531,12 +531,71 @@ pub struct Person {
     /// Optional dialogue envelope, consumed by react in this simulation tick.
     pub(crate) voice: Option<f32>,
     prev_mood: FaceMood,
+    prev_gaze: Gaze,
+    pub(crate) gaze: Gaze,
     mood: FaceMood,
     prev_age: f32,
     /// Seconds alive (idle sway, the zombie lurch).
     age: f32,
     /// Moved since the last tick.
     fresh: bool,
+}
+
+/// Metres from the feet to the eyes of someone of average height: enough to
+/// say where the head turns, the eyes are aimed from where they are.
+const EYES: f32 = 1.65;
+
+/// What someone watches. The eyes jump to it, the head follows more slowly
+/// and only part of the way.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Gaze {
+    /// The point in the world a game asks them to look at.
+    pub wanted: Option<Vec3>,
+    /// Where the eyes are on their way to it.
+    target: Vec3,
+    /// How much of the gaze is on it, 0 to 1.
+    weight: f32,
+    /// The head's turn to the left and down, radians.
+    head: Vec2,
+}
+
+impl Gaze {
+    fn lerp(self, to: Self, alpha: f32) -> Self {
+        // Before anything was watched there is no point to come from.
+        let from = if self.weight > 0. { self.target } else { to.target };
+        Self { wanted: to.wanted, target: from.lerp(to.target, alpha), weight: self.weight + (to.weight - self.weight) * alpha, head: self.head.lerp(to.head, alpha) }
+    }
+
+    fn step(&mut self, eyes: Vec3, yaw: f32, dt: f32) {
+        let ease = |tau: f32| 1. - (-dt / tau).exp();
+        if let Some(wanted) = self.wanted {
+            self.target = if self.weight > 0. { self.target.lerp(wanted, ease(0.03)) } else { wanted };
+        }
+        let to = Quat::from_rotation_y(-yaw) * (self.target - eyes);
+        let side = to.x.atan2(to.z);
+        let down = -to.y.atan2(to.x.hypot(to.z));
+        // Nobody looks at what is behind them without turning round.
+        let seen = if self.wanted.is_some() { 1. - ramp(1.5, 2.1, side.abs()) } else { 0. };
+        self.weight += (seen - self.weight) * ease(0.07);
+        // Small turns are left to the eyes.
+        let turn = |angle: f32, share: f32, most: f32| angle.signum() * ((angle.abs() - 0.10).max(0.) * share).min(most);
+        let head = Vec2::new(turn(side, 0.8, 1.05), turn(down, 0.6, 0.45)) * seen;
+        self.head = self.head.lerp(head, ease(0.16));
+        if self.wanted.is_none() && self.weight < 1e-3 && self.head.length() < 1e-3 {
+            *self = Self::default();
+        }
+    }
+
+    /// `FaceMood::focus` for a target in the body's own space, from where the
+    /// posed head has the eyes.
+    fn eyes(self, target: Vec3, rig: &Rig, body: &Skeleton, palette: &[Mat4]) -> Vec3 {
+        let head = palette[rig.joint[Bone::Head as usize]];
+        let h = body.stature();
+        let from = head.transform_point3(body.rest(Bone::Head) + Vec3::new(0., 0.026, 0.050) * h);
+        let to = head.to_scale_rotation_translation().1.normalize().inverse() * (target - from);
+        // A little of the restless wandering of the eyes stays.
+        Vec3::new(to.x.atan2(to.z), -to.y.atan2(to.x.hypot(to.z)), 0.94 * self.weight)
+    }
 }
 
 impl Person {
@@ -828,7 +887,7 @@ impl Pool {
 impl Person {
     /// A person standing at the origin in `gait`, for baking poses.
     fn posed(pool: &str, slot: usize, gait: Gait) -> Self {
-        Person { dye: [None; 2], pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: 0., age: 0.0, fresh: false }
+        Person { dye: [None; 2], pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), prev_gaze: Gaze::default(), gaze: Gaze::default(), mood: FaceMood::default(), prev_age: 0., age: 0.0, fresh: false }
     }
 }
 
@@ -885,7 +944,7 @@ impl Humans {
         let id = self.next;
         self.next += 1;
         let age = (hash(id as u64, 7) % 1000) as f32 * 0.01;
-        self.people.insert(id, Person { dye: [None; 2], pool: pool.to_string(), slot, look, size, resident, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
+        self.people.insert(id, Person { dye: [None; 2], pool: pool.to_string(), slot, look, size, resident, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), prev_gaze: Gaze::default(), gaze: Gaze::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
         Ok(Some(id))
     }
 
@@ -1013,6 +1072,8 @@ impl Humans {
             p.jolt_v += (-p.jolt * 140.0 - p.jolt_v * 11.0) * dt;
             p.jolt = (p.jolt + p.jolt_v * dt).clamp(Vec2::splat(-0.9), Vec2::splat(0.9));
             p.react(dt);
+            p.prev_gaze = p.gaze;
+            p.gaze.step(p.pos + Vec3::Y * EYES * p.size.y, p.yaw, dt);
             p.prev_age = p.age;
             p.age += dt;
             p.fresh = false;
@@ -1266,7 +1327,12 @@ impl Humans {
             let limp = doll_pose(rig, &self.dolls, &self.mirrored_dolls, *id, alpha, &mut self.palettes[k]);
             if limp.is_none() { pose(rig, pool.skeleton(rig, &p.pool, p.slot), p, pool.zombie, alpha, &mut self.palettes[k]); }
             let age = p.prev_age + (p.age - p.prev_age) * alpha;
-            let mood = p.face_mood(alpha);
+            let mut mood = p.face_mood(alpha);
+            let gaze = p.prev_gaze.lerp(p.gaze, alpha);
+            if mood.focus.z == 0. && gaze.weight > 0. && limp.is_none() {
+                let place = model_transform(pos, yaw) * Affine3A::from_scale(p.size);
+                mood.focus = gaze.eyes(place.inverse().transform_point3(gaze.target), rig, pool.skeleton(rig, &p.pool, p.slot), &self.palettes[k]);
+            }
             model.pose_face_mood(&mut self.palettes[k], age, mood);
             if pool.cfg.fingers && pool.cfg.distant == 0 {
                 let seat = p
@@ -1367,7 +1433,7 @@ impl Humans {
                 let pos = online::unmm(w.pos);
                 let yaw = online::unangle(w.yaw);
                 let age = (hash(*id as u64, 7) % 1000) as f32 * 0.01;
-                self.people.insert(*id, Person { dye: [None; 2], pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
+                self.people.insert(*id, Person { dye: [None; 2], pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), prev_gaze: Gaze::default(), gaze: Gaze::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
                 self.next = self.next.max(id + 1);
             }
             let p = self.people.get_mut(id).unwrap();
@@ -1778,6 +1844,7 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
         let neck = at(Bone::Neck, palette);
         let mut glance = (age * 0.23 + own).sin() * (age * 0.071 + own * 0.6).sin();
         if p.pose == "pat" { glance *= 1. - ramp(0., 1., t); }
+        glance *= 1. - p.prev_gaze.lerp(p.gaze, alpha).weight;
         turn(palette, &[rig.joint[Bone::Neck as usize], rig.joint[Bone::Head as usize]], neck, Quat::from_rotation_y(still * 0.22 * glance * (1. - greeting)) * Quat::from_rotation_x(still * (0.012 * breath - 0.064 * greeting)) * Quat::from_rotation_z(-0.09 * greeting));
         for left in [true, false] {
             let side = if left { 1.0 } else { -1.0 };
@@ -1958,6 +2025,14 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
         }
         _ => {}
     }
+    // Watching something: the neck and the head each take half of the turn.
+    let gaze = p.prev_gaze.lerp(p.gaze, alpha);
+    if gaze.head != Vec2::ZERO && !lying && p.seated.is_none() {
+        let half = Quat::from_rotation_y(0.5 * gaze.head.x) * Quat::from_rotation_x(0.5 * gaze.head.y);
+        let [neck, head] = [Bone::Neck, Bone::Head].map(|b| rig.joint[b as usize]);
+        turn(palette, &[neck, head], at(Bone::Neck, palette), half);
+        turn(palette, &[head], at(Bone::Head, palette), half);
+    }
 }
 
 #[cfg(test)]
@@ -2005,6 +2080,28 @@ mod tests {
         assert_eq!(h.pools["guest"].models.len(), 2);
         assert_eq!(h.pools["host"].models.len(), 1);
         assert_eq!(scene.skinning.actors.len(), 3);
+    }
+
+    #[test]
+    fn eyes_reach_a_target_before_the_head_and_let_go_of_it() {
+        let eyes = Vec3::new(0., EYES, 0.);
+        for (hz, yaw) in [(30, 0.), (120, 0.), (60, 2.5)] {
+            // A metre to the left, a metre ahead: 45 degrees.
+            let target = eyes + Quat::from_rotation_y(yaw) * Vec3::new(1., 0., 1.);
+            let mut gaze = Gaze { wanted: Some(target), ..Default::default() };
+            let run = |gaze: &mut Gaze, seconds: f32| for _ in 0..(seconds * hz as f32) as u32 { gaze.step(eyes, yaw, 1. / hz as f32); };
+            run(&mut gaze, 0.1);
+            assert!(gaze.weight > 0.6 && gaze.head.x < 0.35, "{gaze:?}");
+            run(&mut gaze, 2.);
+            assert!(gaze.weight > 0.99 && (0.5..0.6).contains(&gaze.head.x) && gaze.head.y.abs() < 1e-3, "{gaze:?}");
+            // Behind them there is nothing to see.
+            gaze.wanted = Some(eyes - Quat::from_rotation_y(yaw) * Vec3::Z);
+            run(&mut gaze, 2.);
+            assert!(gaze.weight < 0.01 && gaze.head.length() < 0.01, "{gaze:?}");
+            gaze.wanted = None;
+            run(&mut gaze, 3.);
+            assert_eq!((gaze.weight, gaze.head), (0., Vec2::ZERO));
+        }
     }
 
     #[test]
