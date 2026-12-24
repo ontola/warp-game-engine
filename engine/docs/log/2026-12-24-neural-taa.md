@@ -55,3 +55,46 @@ most of the remaining error is resolution and alpha coverage, not flicker.
 
 Not measured yet: GPU cost of the network (no WGSL port yet), larger
 resolutions, LOD swaps (the cut was frozen), more scenes.
+
+## Smaller networks
+
+Same training (400 steps, flicker weight 3, 3x3 filter output), held out:
+
+| Network | forest_walk dB / flicker / detail | hill_pan dB / flicker / detail |
+| --- | --- | --- |
+| 12 channels (kpn3) | 34.94 / 1.95 / 7.00 | 38.27 / 1.98 / 6.26 |
+| 8 channels | 35.08 / 1.97 / 7.06 | 38.21 / 1.99 / 6.29 |
+| 4 channels | 35.24 / 2.01 / 7.16 | 38.31 / 1.99 / 6.30 |
+| 4 channels, per-pixel first layer | 35.17 / 2.00 / 7.16 | 38.11 / 2.03 / 6.45 |
+
+The gain does not need width: it comes from simple per-pixel decisions.
+
+## GPU cost
+
+`neural_taa_probe --bench` on Mancave (RTX 5070 Ti, commit f805454), render
+scale 2/3, median of 240 frames, synthetic inputs. WGSL output matches the
+JAX model to 0.001 in display space (lavapipe, hill_pan).
+
+| Network, output | features+conv1 | conv2 | blend | kernel | total | today's TAAU |
+| --- | --- | --- | --- | --- | --- | --- |
+| 12 ch, 1440p | 2.70 | 10.77 | 0.31 | 0.17 | 13.96 ms | 0.14 ms |
+| 8 ch, 1440p | 2.24 | 0.48 | 0.25 | 0.15 | 3.11 ms | 0.14 ms |
+| 4 ch, 1080p | 1.00 | 0.12 | 0.12 | 0.08 | 1.32 ms | 0.08 ms |
+| 4 ch, 1440p | 1.80 | 0.21 | 0.22 | 0.16 | 2.38 ms | 0.14 ms |
+| 4 ch, 4K | 4.09 | 0.48 | 0.51 | 0.36 | 5.43 ms | 0.34 ms |
+
+12 channels' conv2 (10.8 ms) is register spilling of the 3-vec4 arrays.
+Most of the 4-channel cost is the first pass: features for an 8x8 tile plus
+halo in workgroup memory (1.56x the pixels) and the 3x3 convolution over 25
+inputs. A per-pixel first layer needs no tile; estimated 0.5 to 0.7 ms at
+1440p (not built).
+
+## Verdict
+
+A real but small gain (5 to 14% less flicker than today's upscaler on
+unseen clips, never worse, slightly sharper) for 16 times its cost as
+built, perhaps 4 times with a per-pixel first layer. On the phone that is
+several milliseconds. Not worth shipping in this form. What stays useful is
+the measurement: 64-sample references and the flicker metric show any TAA
+change against ground truth, and they show that most of the remaining error
+of every temporal method here is blur and alpha coverage, not flicker.

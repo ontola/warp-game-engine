@@ -14,6 +14,7 @@ ap.add_argument('--hidden', type=int, default=model.HIDDEN)
 ap.add_argument('--out', default='weights.pkl')
 ap.add_argument('--kpn', action='store_true')
 ap.add_argument('--v3', action='store_true')
+ap.add_argument('--k1', type=int, default=3)
 a = ap.parse_args()
 
 clips = []
@@ -44,7 +45,7 @@ def chunk_loss(p, frames, refs, hist, prev_res, prev_ref):
 grad_first = jax.jit(jax.value_and_grad(lambda p, f, r: chunk_loss(p, f, r, None, None, None), has_aux=True))
 grad_next = jax.jit(jax.value_and_grad(chunk_loss, has_aux=True))
 
-p = model.init(jax.random.PRNGKey(0), a.hidden, a.kpn, a.v3)
+p = model.init(jax.random.PRNGKey(0), a.hidden, a.kpn, a.v3, a.k1)
 print('params', model.nparams(p))
 opt = optax.adam(optax.cosine_decay_schedule(a.lr, a.steps, 0.05))
 st = opt.init(p)

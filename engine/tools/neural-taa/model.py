@@ -11,11 +11,11 @@ HIDDEN = 12
 NIN = 25
 
 
-def init(key, hidden=HIDDEN, kpn=False, v3=False):
+def init(key, hidden=HIDDEN, kpn=False, v3=False, k1=3):
     k = jax.random.split(key, 3)
     he = lambda k, shape, fan: jax.random.normal(k, shape) * np.sqrt(2.0 / fan)
     p = {
-        'w1': he(k[0], (3, 3, NIN, hidden), 9 * NIN), 'b1': jnp.zeros(hidden),
+        'w1': he(k[0], (k1, k1, NIN, hidden), k1 * k1 * NIN), 'b1': jnp.zeros(hidden),
         'w2': he(k[1], (3, 3, hidden, hidden), 9 * hidden) * 0.5, 'b2': jnp.zeros(hidden),
         'w3': jax.random.normal(k[2], (hidden, (13 if kpn else 4) + (1 if v3 else 0))) * 0.01, 'b3': jnp.zeros((13 if kpn else 4) + (1 if v3 else 0)),
     }
