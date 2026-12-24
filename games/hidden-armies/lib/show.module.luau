@@ -1,10 +1,11 @@
 --!strict
--- What the TV shows: figures on their cells, every move as a little hop,
+-- What the TV shows: figures on their cells, every move as a heavy slide,
 -- every battle as a short film (approach, both figures turn face up, the
--- clash in the winner's own style, the loser topples and shatters), the
--- camera that follows it, and the HUD. The rules have already decided the
--- outcome when a film starts; this only tells it. Everything here runs on
--- game time, so a replay shows the same film.
+-- clash in the winner's own style, the loser topples and shatters, a last
+-- look at the winner) and the camera that follows it. The rules have already
+-- decided the outcome when a film starts; this only tells it. Everything
+-- here runs on game time, so a replay shows the same film. lib/tv draws the
+-- overlay.
 local R = require("lib/rules")
 local F = require("lib/figures")
 local B = require("lib/board")
@@ -16,7 +17,7 @@ local normalize, magnitude, cross = vector.normalize, vector.magnitude, vector.c
 local M = {}
 
 local HIDDEN = v(0, -20, 0)
-M.SCALE = 1.25 -- figures are modelled for a 0.8 m cell; the board's are 1 m
+M.SCALE = F.SCALE
 local UP = v(0, 1, 0)
 
 local function key(id): string return tostring(id) end
@@ -36,7 +37,7 @@ function M.new()
 		busy = false, ev = nil, t0 = 0, fired = {}, len = 0,
 		caption = "", sub = "", caption_at = 0, tone = "",
 		cam = { pos = v(0, 9, 10), target = v(0, 0, 0), fov = 42, cut = true },
-		battle = false, intro_at = 0, cheer = 0,
+		battle = false, intro_at = 0, side = v(1, 0, 0), aside = {}, shake = 0, shake_at = 0, flash = nil,
 	}
 end
 
@@ -86,10 +87,60 @@ function M.intro(state)
 	s.busy = true
 	s.ev = { kind = "intro" }
 	s.t0 = game.time()
-	s.len = 2.6
+	s.len = 4.2
 	s.fired = {}
 	say(state, "To battle!", "The Sun army moves first", "sun")
 	sound.play("next_round", { db = -6 })
+end
+
+-- The camera films a battle from beside it, on the side with the fewest
+-- figures in the way; those few step out of the shot until it is over.
+local function choose_side(state, ev)
+	local to = B.cell(ev.tx, ev.ty)
+	local d = normalize(to - B.cell(ev.fx, ev.fy))
+	local mid = to - d * 0.5
+	local best, best_side = nil, cross(d, UP)
+	for _, side in { cross(d, UP), -cross(d, UP) } do
+		local aside, n = {}, 0
+		for _, p in state.g.pieces do
+			if p.alive and p.id ~= ev.id and p.id ~= ev.defender then
+				local at = B.cell(p.x, p.y) - mid
+				local out, along = vector.dot(at, side), math.abs(vector.dot(at, d))
+				if out > 0.5 and out < 4.2 and along < 1.9 then
+					aside[p.id] = true
+					n += 1
+				end
+			end
+		end
+		-- A figure's face is in the sun when filmed from the Sun army's side.
+		local cost = n - side.z * 0.5 - side.x * 0.1
+		if best == nil or cost < best then
+			best, best_side = cost, side
+			state.show.aside = aside
+		end
+	end
+	state.show.side = best_side
+end
+
+local function shake(s, amount: number)
+	s.shake, s.shake_at = amount, game.time()
+end
+
+-- A burst of light in the scene, gone in `life` seconds.
+local function flash(s, pos: vector, color: string, intensity: number, life: number)
+	s.flash = { pos = pos, color = color, intensity = intensity, life = life, at = game.time() }
+end
+
+-- The film's own lights, for lights.set.
+function M.lights(state): { any }
+	local f = state.show.flash
+	if not f then return {} end
+	local k = 1 - (game.time() - f.at) / f.life
+	if k <= 0 then
+		state.show.flash = nil
+		return {}
+	end
+	return { { pos = f.pos, color = f.color, intensity = f.intensity * k * k, range = 9 } }
 end
 
 -- How long the approach takes for a run of `cells`.
@@ -111,8 +162,9 @@ function M.play(state, ev)
 	else
 		local a = approach(cells)
 		s.a = a
-		s.len = a + (if ev.why == "crown" then 7.5 else 4.4)
+		s.len = a + (if ev.why == "crown" then 8 else 5.4)
 		s.battle = true
+		choose_side(state, ev)
 	end
 end
 
@@ -142,15 +194,15 @@ local function battle(state, t: number)
 	local from, to = B.cell(ev.fx, ev.fy), B.cell(ev.tx, ev.ty)
 	local d = normalize(to - from)
 	local A = s.a
-	local contact = to - d * 0.8
+	local contact = to - d * 0.98
 	local yawA, yawD = face(d), face(-d)
 	local akind, dkind = ev.akind, ev.dkind
 	local winner = ev.outcome -- attacker, defender, both
 	local why = ev.why
-	local top = to + v(0, 0.35, 0)
+	local top = to + v(0, 0.9, 0)
 	-- Approach.
 	local pa = lerp(from, contact, ease(phase(t, 0, A)))
-	pa += v(0, math.abs(sin(phase(t, 0, A) * pi * math.max(1, math.floor(magnitude(contact - from) / 0.5)))) * 0.06, 0)
+	pa += v(0, math.abs(sin(phase(t, 0, A) * pi * math.max(1, math.floor(magnitude(contact - from) / 0.5)))) * 0.05, 0)
 	local pd = to
 	local ra, rd = v(0, yawA, 0), v(0, if R.KINDS[dkind].moves then yawD else B.yaw(def.team), 0)
 	local sa, sd = 1, 1
@@ -158,7 +210,9 @@ local function battle(state, t: number)
 	local function reveal(f, p, at: number, where: vector)
 		if once(s, "open" .. p.id, at, t) then
 			f.open = true
-			fx.ring(where + v(0, 0.03, 0), { color = F.TEAMS[p.team].text, emissive = 1.2, radius = 0.5, life = 0.5, width = 0.03 })
+			fx.ring(where + v(0, 0.03, 0), { color = F.TEAMS[p.team].text, emissive = 1.2, radius = 0.8, life = 0.6, width = 0.04 })
+			fx.particles(where + v(0, 0.1, 0), { preset = "dust", count = 24, speed = { 0.5, 1.4 } })
+			flash(s, where + v(0, 1.2, 0) + s.side * 0.8, F.TEAMS[p.team].ember, 6000, 0.7)
 			sound.play("card_flip", { at = top, db = -2 })
 		end
 	end
@@ -171,13 +225,13 @@ local function battle(state, t: number)
 	-- Turning to face each other on reveal.
 	local spinA = phase(t, A + 0.15, A + 0.45)
 	local spinD = phase(t, A + 0.65, A + 0.95)
-	if spinA > 0 and spinA < 1 then ra = v(0, yawA + (1 - ease(spinA)) * pi * 2, 0); sa = 1 + sin(spinA * pi) * 0.25 end
-	if spinD > 0 and spinD < 1 then rd = v(0, rd.y + (1 - ease(spinD)) * pi * 2, 0); sd = 1 + sin(spinD * pi) * 0.25 end
+	if spinA > 0 and spinA < 1 then ra = v(0, yawA + (1 - ease(spinA)) * pi * 2, 0); sa = 1 + sin(spinA * pi) * 0.12 end
+	if spinD > 0 and spinD < 1 then rd = v(0, rd.y + (1 - ease(spinD)) * pi * 2, 0); sd = 1 + sin(spinD * pi) * 0.12 end
 	local C = A + 1.45 -- the clash starts
 	local K = A + 2.55 -- the loser falls
 	local loser = if winner == "attacker" then "defender" elseif winner == "defender" then "attacker" else "both"
 	local wkind = if winner == "attacker" then akind elseif winner == "defender" then dkind else akind
-	local hitpos = (contact + to) / 2 + v(0, 0.3, 0)
+	local hitpos = (contact + to) / 2 + v(0, 0.85, 0)
 	-- The clash, in the winner's style.
 	if why == "crown" then
 		if once(s, "c1", C, t) then say(state, "The Crown is taken!", "", "gold") end
@@ -186,10 +240,14 @@ local function battle(state, t: number)
 		pa = lerp(contact, contact + d * 0.2, ease(phase(t, C, C + 0.4)))
 		if once(s, "fuse", C, t) then
 			sound.play("lava_sizzle", { at = to, db = -6 })
-			fx.particles(to + v(0.07, 0.5, -0.04), { preset = "sparks", count = 40, duration = 0.6, speed = { 0.4, 1.2 } })
+			fx.particles(to + v(0, 0.80, 0), { preset = "sparks", count = 60, duration = 0.7, speed = { 0.5, 1.6 } })
+			flash(s, to + v(0, 1, 0), "#ffb060", 2500, 0.8)
 		end
 		if once(s, "boom", C + 0.7, t) then
-			fx.explosion(to + v(0, 0.3, 0), 0.8, 4)
+			fx.explosion(to + v(0, 0.5, 0), 1.3, 5)
+			fx.particles(to + v(0, 0.4, 0), { preset = "embers", count = 60, speed = { 2, 6 }, life = { 0.8, 1.8 } })
+			flash(s, to + v(0, 1.2, 0), "#ffa050", 60000, 0.9)
+			shake(s, 0.16)
 			sound.play("explosion_bang", { at = to })
 			sound.play("explosion_rumble", { at = to, db = -4 })
 			say(state, "BOOM!", `The powder trap takes the {R.KINDS[akind].name}`, "boom")
@@ -197,7 +255,7 @@ local function battle(state, t: number)
 	elseif why == "defuse" then
 		pa = lerp(contact, contact + d * 0.25, ease(phase(t, C, C + 0.6)))
 		if once(s, "snip", C + 0.6, t) then
-			fx.particles(to + v(0.07, 0.5, -0.04), { preset = "sparks", count = 25, duration = 0.3, speed = { 0.2, 0.8 } })
+			fx.particles(to + v(0, 0.80, 0), { preset = "sparks", count = 25, duration = 0.3, speed = { 0.2, 0.8 } })
 			fx.particles(to + v(0, 0.3, 0), { preset = "dust", count = 30, speed = { 0.3, 0.8 } })
 			sound.play("hitmarker", { at = to, db = -6 })
 			say(state, "Defused!", "The Sapper cuts the fuse", "win")
@@ -206,19 +264,20 @@ local function battle(state, t: number)
 		-- Fire breath from the dragon's head across the gap.
 		local dragon_at = if winner == "attacker" then pa else pd
 		local dir = if winner == "attacker" then d else -d
-		local head = dragon_at + v(0, 0.55 * M.SCALE, 0) + dir * 0.3
-		if once(s, "roar", C - 0.1, t) then sound.play("roar", { at = head, pitch = 0.7, db = 2 }) end
+		local head = dragon_at + v(0, 1.76 * M.SCALE, 0) + dir * 0.26
+		if once(s, "roar", C - 0.1, t) then sound.play("roar", { at = head, pitch = 0.7, db = 2 }); shake(s, 0.05) end
 		local burn = phase(t, C, C + 1.0)
 		local beat = math.floor(burn * 16)
 		if burn > 0 and burn < 1 and not s.fired["f" .. beat] then
 			s.fired["f" .. beat] = true
-			local reach = 0.4 + burn * 0.7
+			local reach = 0.35 + burn * 0.55
 			for k = 0, 5 do
 				local u = k / 5 * reach
-				fx.flame(head + dir * (0.1 + u) - v(0, u * 0.5, 0), 0.12 + u * 0.3, 0.22 + u * 0.4, 0.4)
+				fx.flame(head + dir * (0.06 + u) - v(0, u * 0.55, 0), 0.16 + u * 0.45, 0.28 + u * 0.7, 0.4)
 			end
-			if beat % 4 == 0 then fx.explosion(head + dir * (0.2 + reach) - v(0, reach * 0.5, 0), 0.22, 2) end
+			if beat % 4 == 0 then fx.explosion(head + dir * (0.1 + reach) - v(0, reach * 0.6, 0), 0.34, 2) end
 			fx.particles(head + dir * 0.1, { preset = "burning", count = 24, direction = dir - v(0, 0.35, 0), spread = 0.25, speed = { 1.5, 3 }, life = { 0.25, 0.5 } })
+			flash(s, head + dir * 0.6 + s.side * 0.5, "#ff8a35", 26000, 0.4)
 			fx.particles(head + dir * 0.5, { preset = "embers", count = 8, direction = dir, speed = { 1, 2.5 } })
 		end
 		if once(s, "fsnd", C, t) then sound.play("lava_sizzle", { at = head, db = 0 }) end
@@ -226,31 +285,35 @@ local function battle(state, t: number)
 		-- A bolt from the staff.
 		local w_at = if winner == "attacker" then pa else pd
 		local dir = if winner == "attacker" then d else -d
-		local staff = w_at + v(0, 0.66 * M.SCALE, 0) + cross(UP, dir) * -0.21
-		local target = (if winner == "attacker" then pd else pa) + v(0, 0.32, 0)
+		local staff = w_at + v(0, 2.42 * M.SCALE, 0) + cross(dir, UP) * 0.24
+		local target = (if winner == "attacker" then pd else pa) + v(0, 0.85, 0)
 		if once(s, "charge", C, t) then
 			sound.play("ion_burst", { at = staff, db = -4 })
-			fx.particles(staff, { preset = "sparks", count = 30, duration = 0.5, color = "#b98cff", speed = { 0.2, 0.6 } })
-			s.bolt = world.spawn("sphere", { pos = staff, size = 0.16, color = "#d6b6ff", emissive = 6, solid = false, surface = false, tag = "fx" })
+			fx.particles(staff, { preset = "sparks", count = 30, duration = 0.5, color = "#8fd0ff", speed = { 0.2, 0.6 } })
+			s.bolt = world.spawn("sphere", { pos = staff, size = 0.16, color = "#bfe6ff", emissive = 6, solid = false, surface = false, tag = "fx" })
+			flash(s, staff + s.side * 0.4, "#8fd0ff", 12000, 0.9)
 		end
 		if s.bolt then
 			local u = phase(t, C + 0.45, C + 0.85)
 			local at = lerp(staff, target, u) + v(0, sin(u * pi) * 0.25, 0)
 			world.set(s.bolt, { pos = at, size = 0.16 + sin(t * 40) * 0.03 })
-			if u > 0 and u < 1 then fx.particles(at, { preset = "sparks", count = 6, color = "#c9a2ff", speed = { 0.1, 0.4 }, life = { 0.2, 0.4 } }) end
+			if u > 0 and u < 1 then fx.particles(at, { preset = "sparks", count = 6, color = "#a8dcff", speed = { 0.1, 0.4 }, life = { 0.2, 0.4 } }) end
 			if u >= 1 then
 				world.remove(s.bolt)
 				s.bolt = nil
-				fx.explosion(target, 0.45, 3)
-				fx.particles(target, { preset = "sparks", count = 50, color = "#c9a2ff", speed = { 1, 3 } })
+				fx.explosion(target, 0.6, 3)
+				flash(s, target + s.side * 0.6, "#8fd0ff", 40000, 0.8)
+				shake(s, 0.08)
+				fx.particles(target, { preset = "sparks", count = 50, color = "#a8dcff", speed = { 1, 3 } })
 				sound.play("explosion_bang", { at = target, db = -8, pitch = 1.4 })
 			end
 		end
 	elseif why == "spy" then
 		-- The spy slips under the dragon and strikes once.
-		pa = lerp(contact, to - d * 0.12, ease(phase(t, C, C + 0.25)))
+		pa = lerp(contact, to - d * 0.55, ease(phase(t, C, C + 0.25)))
 		if once(s, "stab", C + 0.25, t) then
-			fx.particles(to + v(0, 0.35, 0), { preset = "sparks", count = 40, speed = { 1, 3 } })
+			fx.particles(to + v(0, 0.75, 0), { preset = "sparks", count = 60, speed = { 1, 3 } })
+			shake(s, 0.06)
 			sound.play("melee", { at = to, db = 0 })
 			sound.play("roar", { at = to, pitch = 1.3, db = -4 })
 			say(state, "The Spy slays the Dragon!", "", "win")
@@ -261,17 +324,19 @@ local function battle(state, t: number)
 			local at = C + k * 0.45
 			local u = phase(t, at, at + 0.35)
 			if u > 0 and u < 1 then
-				pa = contact + d * sin(u * pi) * 0.2
-				pd = to - d * sin(u * pi) * 0.1
+				pa = contact + d * sin(u * pi) * 0.16
+				pd = to - d * sin(u * pi) * 0.08
 			end
 			if once(s, "hit" .. k, at + 0.17, t) then
-				fx.particles(hitpos, { preset = "sparks", count = 45, speed = { 1.5, 4 }, direction = cross(d, UP) })
+				fx.particles(hitpos, { preset = "sparks", count = 45, speed = { 1.5, 4 }, direction = s.side + UP * 0.6 })
+				flash(s, hitpos + s.side * 0.5, "#ffe2a8", 9000, 0.25)
+				shake(s, 0.035 + k * 0.025)
 				sound.play(if k == 0 then "melee" else "hit", { at = hitpos, db = -1, pitch = 0.9 + k * 0.15 })
 			end
 		end
 	end
 	-- Lean into it.
-	ra = v(sin(phase(t, C, C + 0.3) * pi) * -0.25, ra.y, 0)
+	ra = v(sin(phase(t, C, C + 0.3) * pi) * -0.14, ra.y, 0)
 	-- The verdict and the fall.
 	if why == "rank" or why == "tie" or why == "spy" then
 		if once(s, "verdict", K - 0.1, t) then
@@ -283,48 +348,51 @@ local function battle(state, t: number)
 			end
 		end
 	end
-	local fall = phase(t, K, K + 0.35)
+	local fall = phase(t, K, K + 0.5) ^ 2 -- like a falling tree: slow, then fast
 	local function topple(p, pos: vector, rot: vector, dir: vector)
 		return pos + v(0, -fall * 0.05, 0), v(rot.x + fall * 1.3 * (if dir.z > 0 then 1 else -1) * (if math.abs(dir.z) > 0.5 then 1 else 0), rot.y, fall * 1.3 * (if math.abs(dir.z) <= 0.5 then (if dir.x > 0 then -1 else 1) else 0))
 	end
 	local showA, showD = true, true
 	if loser == "attacker" or loser == "both" then
 		pa, ra = topple(att, pa, ra, -d)
-		if t >= K + 0.35 then showA = false end
+		if t >= K + 0.5 then showA = false end
 	end
 	if loser == "defender" or loser == "both" then
 		pd, rd = topple(def, pd, rd, d)
-		if t >= K + 0.35 then showD = false end
+		if t >= K + 0.5 then showD = false end
 	end
-	if once(s, "shatter", K + 0.35, t) then
+	if once(s, "shatter", K + 0.5, t) then
 		for _, who in { "attacker", "defender" } do
 			if loser == who or loser == "both" then
 				local p = if who == "attacker" then att else def
-				local at = (if who == "attacker" then pa else pd) + v(0, 0.2, 0)
-				fx.burst(at, { color = F.TEAMS[p.team].main, count = 22, speed = 2.6, life = 0.9, size = 0.07, gravity = 9 })
-				fx.burst(at, { color = "#6b4428", count = 10, speed = 1.8, life = 0.8, size = 0.05, gravity = 9 })
-				fx.particles(at, { preset = "dust", count = 20, speed = { 0.3, 1 } })
+				local base = if who == "attacker" then pa else pd
+				local along = if who == "attacker" then -d else d
+				-- It lies along its fall: stone, metal and cloth fly from all of it.
+				for k = 0, 3 do
+					local at = base + along * (0.15 + k * 0.33) + v(0, 0.2, 0)
+					fx.burst(at, { color = "#8d877c", count = 14, speed = 2.6, life = 1.1, size = 0.085, gravity = 9 })
+					fx.burst(at, { color = F.TEAMS[p.team].trim, count = 8, speed = 3.0, life = 1.0, size = 0.05, gravity = 9 })
+					fx.burst(at, { color = F.TEAMS[p.team].main, count = 8, speed = 2.0, life = 1.1, size = 0.06, gravity = 9 })
+					fx.particles(at, { preset = "dust", count = 26, speed = { 0.4, 1.5 } })
+				end
 			end
 		end
+		shake(s, 0.09)
 		sound.play("tumble", { at = to, db = -2 })
 	end
 	-- The winner steps into the cell and cheers.
 	if winner == "attacker" then
-		local u = ease(phase(t, K + 0.5, K + 0.9))
-		if u > 0 then pa = lerp(contact, to, u) + v(0, sin(u * pi) * 0.12, 0) end
+		local u = ease(phase(t, K + 0.8, K + 1.3))
+		if u > 0 then pa = lerp(contact, to, u) + v(0, sin(u * pi) * 0.05, 0) end
 		if u >= 1 then ra = v(0, B.yaw(att.team), 0) end
-	end
-	local cheer = phase(t, K + 0.9, K + 1.5)
-	if cheer > 0 and cheer < 1 then
-		local hop = math.abs(sin(cheer * pi * 2)) * 0.12
-		if winner == "attacker" then pa += v(0, hop, 0) elseif winner == "defender" then pd += v(0, hop, 0) end
 	end
 	if why == "crown" and t > K then
 		-- Fireworks over the field.
 		for k = 0, 8 do
 			if once(s, "fw" .. k, K + k * 0.45, t) then
 				local c = if ev.team == 1 then { "#ffcf6b", "#ff6a4a", "#fff2c2" } else { "#9cc4ff", "#e0ecff", "#6aa0ff" }
-				local at = v(math.sin(k * 2.3) * 3, 3.2 + (k % 3) * 0.6, math.cos(k * 1.7) * 3)
+				local at = to + v(math.sin(k * 2.3) * 4, 4.5 + (k % 3) * 1.2, math.cos(k * 1.7) * 4)
+				flash(s, at, c[1], 30000, 0.8)
 				fx.particles(at, { preset = "sparks", count = 120, color = c[(k % 3) + 1], speed = { 2, 5 }, gravity = 2, glow = 3, life = { 0.8, 1.6 } })
 				sound.play("explosion_bang", { at = at, db = -12, pitch = 1.6 })
 			end
@@ -341,7 +409,7 @@ local function move_film(state, t: number)
 	local from, to = B.cell(ev.fx, ev.fy), B.cell(ev.tx, ev.ty)
 	local cells = math.abs(ev.tx - ev.fx) + math.abs(ev.ty - ev.fy)
 	local u = phase(t, 0, approach(cells))
-	local pos = lerp(from, to, ease(u)) + v(0, math.abs(sin(u * pi * cells)) * 0.14, 0)
+	local pos = lerp(from, to, ease(u)) + v(0, math.abs(sin(u * pi * cells)) * 0.10, 0)
 	local yaw = face(normalize(to - from))
 	if u >= 1 then yaw = B.yaw(p.team) end
 	local f = state.figs[key(p.id)]
@@ -354,17 +422,18 @@ end
 local function overview(state, t: number): (vector, vector, number)
 	local g = state.g
 	if g.phase == "setup" then
-		local a = t * 0.05
-		return v(sin(a) * 4, 10.5, 8.5 + cos(a) * 0.8), v(0, 0, 0.4), 44
+		-- Low behind the Sun army, the Moon castle across the field.
+		local a = sin(t * 0.07) * 0.5
+		return v(sin(a) * 9.4, 3.3, cos(a) * 9.4), v(0, 1.75, -1.5), 46
 	end
 	if g.phase == "over" and g.last then
 		local at = B.cell(g.last.tx, g.last.ty)
 		local a = t * 0.1
 		local c = at * 0.5
-		return c + v(sin(a) * 7, 4.2, cos(a) * 7), c + v(0, 0.3, 0), 44
+		return c + v(sin(a) * 7.6, 3.6, cos(a) * 7.6), c + v(0, 1.0, 0), 46
 	end
 	local sway = sin(t * 0.05) * 1.0
-	return v(sway, 7.4, 8.6), v(sway * 0.3, 0, 0.6), 44
+	return v(sway, 8.3, 10.2), v(sway * 0.3, 0.2, -0.3), 45
 end
 
 local function direct(state, dt: number)
@@ -373,7 +442,17 @@ local function direct(state, dt: number)
 	local pos, target, fov = overview(state, t)
 	local cut = false
 	local stop, focus = 0, 0
-	if s.busy and s.ev and s.ev.kind == "move" then
+	if s.busy and s.ev and s.ev.kind == "intro" then
+		-- Along the Sun army's line, then up to the overview.
+		local u = ease((t - s.t0 - 0.9) / 3.0)
+		local w = t - s.t0
+		pos = lerp(v(-4.6 + w * 0.5, 1.35, 5.4), pos, u)
+		target = lerp(v(1.5 + w * 0.5, 1.5, -2.5), target, u)
+		if not s.incam then
+			s.incam = true
+			cut = true
+		end
+	elseif s.busy and s.ev and s.ev.kind == "move" then
 		local p = R.piece(state.g, s.ev.id)
 		local at = B.cell(p.x, p.y)
 		target = lerp(target, at, 0.35)
@@ -385,24 +464,34 @@ local function direct(state, dt: number)
 		if u < s.a * 0.8 then
 			target = lerp(target, to, 0.5)
 		else
-			local side = cross(d, UP)
-			if side.z < 0 then side = -side end
-			if math.abs(side.z) < 0.3 and side.x < 0 then side = -side end
-			local mid = to - d * 0.4
-			local k = (u - s.a) * 0.08
-			pos = mid + side * (3.0 - k) + v(0, 1.05 + k * 0.4, 0) - d * 0.5
-			target = mid + v(0, 0.42, 0)
-			fov = 38
+			local side = s.side
+			local mid = to - d * 0.49
+			local k = (u - s.a) * 0.10
+			local floor = v(0, B.TOP, 0)
+			local ground = mid - v(0, mid.y, 0) + floor
+			pos = ground + side * (3.35 - k) + v(0, 0.62 + k * 0.3, 0) - d * 0.55
+			target = ground + v(0, 0.84, 0)
+			fov = 36
 			stop, focus = 3.2, magnitude(pos - target)
+			-- A last look up at whoever is left standing.
+			if u > s.a + 3.75 and ev.outcome ~= "both" and ev.why ~= "crown" then
+				local w = to
+				local ahead = v(0, 0, if (ev.outcome == "attacker") == (ev.team == 1) then -1 else 1)
+				local h = (u - s.a - 3.75) * 0.12
+				pos = w + side * (1.75 - h) + ahead * 1.15 + v(0, 0.42, 0)
+				target = w + v(0, 0.92, 0)
+				fov = 40
+				focus = magnitude(pos - target)
+			end
 			if not s.incam then
 				s.incam = true
 				cut = true
 			end
 			if s.ev.why == "crown" and u > s.a + 3 then
 				local a = (u - s.a - 3) * 0.25
-				pos = to + v(sin(a) * 4, 2.2 + a * 0.6, cos(a) * 4)
-				target = to + v(0, 0.6, 0)
-				fov = 44
+				pos = to + v(sin(a) * 5.5, 1.2 + a * 1.2, cos(a) * 5.5)
+				target = to + v(0, 1.8, 0)
+				fov = 50
 				stop = 0
 			end
 		end
@@ -419,11 +508,14 @@ local function direct(state, dt: number)
 		c.target = lerp(c.target, target, k)
 		c.fov = lerp(c.fov, fov, k)
 	end
+	-- Blows and blasts jolt the picture, not the camera's own path.
+	local j = s.shake * math.exp(-(t - s.shake_at) * 7)
+	local jolt = v(sin(t * 71) * j, sin(t * 83 + 1) * j, sin(t * 67 + 2) * j)
 	for _, p in players.list() do
 		if stop > 0 then
-			camera.set(p.id, { pos = c.pos, target = c.target, fov = c.fov, f_stop = stop, focus = focus })
+			camera.set(p.id, { pos = c.pos + jolt, target = c.target + jolt * 0.5, fov = c.fov, f_stop = stop, focus = focus })
 		else
-			camera.set(p.id, { pos = c.pos, target = c.target, fov = c.fov, f_stop = 0 })
+			camera.set(p.id, { pos = c.pos + jolt, target = c.target + jolt * 0.5, fov = c.fov, f_stop = 0 })
 		end
 		if cut then camera.cut(p.id) end
 	end
@@ -470,161 +562,15 @@ function M.tick(state, dt: number)
 		if s.ev.defender then skip[s.ev.defender] = true end
 	end
 	for _, p in g.pieces do
-		if not skip[p.id] then rest(state, p) end
+		if skip[p.id] then
+			continue
+		elseif s.busy and s.battle and s.incam and s.aside[p.id] then
+			show_look(state, p, "none", HIDDEN, v(0, 0, 0))
+		else
+			rest(state, p)
+		end
 	end
 	direct(state, dt)
-end
-
--- ------------------------------------------------------------ HUD
-
-local TONES = {
-	sun = "#ffcf6b", moon = "#9cc4ff", vs = "#f4ead4", boom = "#ff8a3c", win = "#7ee0a1", tie = "#e6dccb", gold = "#ffd76a",
-}
-
-local function cell_quad(x: number, y: number, inset: number): { number }?
-	local c = B.cell(x, y)
-	local h = 0.5 - inset
-	local pts = { c + v(-h, 0.005, -h), c + v(h, 0.005, -h), c + v(h, 0.005, h), c + v(-h, 0.005, h) }
-	local out = {}
-	for _, p in pts do
-		local sx, sy = hud.project(p)
-		if not sx then return nil end
-		table.insert(out, sx)
-		table.insert(out, sy)
-	end
-	return out
-end
-
-local function badge(text: string, x: number, y: number, s: number, team: number, big: boolean)
-	local T = F.TEAMS[team]
-	local size = (if big then 30 else 19) * s
-	local w = math.max(hud.measure(text, size) + 14 * s, size * 1.25)
-	local h = size * 1.25
-	hud.box(x - w / 2, y - h, w, h, "#0d1020e0", h / 2)
-	hud.box(x - w / 2 + 2 * s, y - h + 2 * s, w - 4 * s, h - 4 * s, T.text .. "33", h / 2)
-	hud.text(text, x - w / 2, y - h + (h - size) * 0.45, { size = size, color = T.text, align = "center", width = w })
-end
-
-local function label(k: string): string
-	local K = R.KINDS[k]
-	if k == "crown" then return "CROWN" end
-	if k == "trap" then return "TRAP" end
-	return tostring(K.rank)
-end
-
-local function plate(state, team: number, x: number, y: number, s: number, right: boolean, mover)
-	local g = state.g
-	local T = F.TEAMS[team]
-	local alive = 0
-	for _, p in g.pieces do
-		if p.alive and p.team == team then alive += 1 end
-	end
-	local active = g.phase == "play" and g.turn == team
-	local w, h = 330 * s, 74 * s
-	local x0 = if right then x - w else x
-	hud.box(x0, y, w, h, "#0d1020d8", 16 * s)
-	if active then hud.box(x0, y + h - 5 * s, w, 5 * s, T.text, 3 * s) end
-	hud.text(string.upper(T.name), x0 + 18 * s, y + 9 * s, { size = 30 * s, color = T.text })
-	local who = ""
-	if team == 1 or team == 2 then
-		local names = {}
-		for _, id in state.teams[team].members do
-			local p = players.get(id)
-			if p and not p.bot then table.insert(names, p.name) end
-		end
-		who = if #names == 0 then "House general" else table.concat(names, " & ")
-	end
-	hud.text(who, x0 + 18 * s, y + 44 * s, { size = 20 * s, color = "#c9cbd8", width = w - 120 * s })
-	hud.text(`{alive}`, x0 + w - 110 * s, y + 8 * s, { size = 34 * s, color = "#f4ead4", align = "right", width = 92 * s })
-	hud.text("pieces", x0 + w - 110 * s, y + 46 * s, { size = 16 * s, color = "#a8adc4", align = "right", width = 92 * s })
-	if g.phase == "setup" then
-		local ready = state.teams[team].ready
-		hud.text(if ready then "Ready" else "Setting up…", x0, y + h + 8 * s, { size = 20 * s, color = if ready then "#3ddc97" else "#ffb454", align = if right then "right" else "left", width = w })
-	elseif active and not state.show.busy then
-		local m = mover(team)
-		hud.text(if m then `{m.name} to move` else "Thinking…", x0, y + h + 8 * s, { size = 20 * s, color = T.text, align = if right then "right" else "left", width = w })
-	end
-end
-
-function M.draw(state, tv_team: number, mover)
-	local sw, sh = hud.size()
-	local s = sh / 1080
-	local g = state.g
-	local sh_ = state.show
-	-- Rank badges over figures that are face up (and the controller army's own).
-	for _, p in g.pieces do
-		if p.alive then
-			local f = state.figs[key(p.id)]
-			local known = (f and f.open) or p.team == tv_team
-			if known then
-				local id = if f and f.open then f.shown else f.hidden
-				local e = world.get(id)
-				local at = if e then e.pos else B.cell(p.x, p.y)
-				local x, y = hud.project(at + v(0, F.top(if f.open then p.kind else "bearer") * M.SCALE + 0.1, 0))
-				if x and y then
-					local big = sh_.busy and sh_.battle and (sh_.ev.id == p.id or sh_.ev.defender == p.id)
-					badge(label(p.kind), x, y, s, p.team, big)
-					if big then
-						hud.text(R.KINDS[p.kind].name, x - 150 * s, y + 4 * s, { size = 24 * s, color = "#f4ead4", align = "center", width = 300 * s, outline = 3 * s, outline_color = "#0d1020" })
-					end
-				end
-			end
-		end
-	end
-	-- Controller cursor and the selected piece's moves.
-	if tv_team > 0 and g.phase == "play" and g.turn == tv_team and not sh_.busy then
-		local c = state.cursor
-		if c.sel ~= 0 then
-			local p = R.piece(g, c.sel)
-			if p then
-				for _, m in R.moves(g, p) do
-					local q = cell_quad(m[1], m[2], 0.3)
-					if q then hud.polygon(q, if m[3] then "#ff6a4a88" else "#ffffff55") end
-				end
-				local q = cell_quad(p.x, p.y, 0.04)
-				if q then hud.polygon(q, "#ffcf6b55") end
-			end
-		end
-		local q = cell_quad(c.x, c.y, 0.02)
-		if q then
-			hud.polygon(q, "#ffffff40")
-		end
-	end
-	-- Last move: a faint mark on where it came from.
-	if g.last and not sh_.busy and g.phase == "play" then
-		local q = cell_quad(g.last.fx, g.last.fy, 0.36)
-		if q then hud.polygon(q, F.TEAMS[g.last.team].text .. "55") end
-	end
-	plate(state, 1, 36 * s, 30 * s, s, false, mover)
-	plate(state, 2, sw - 36 * s, 30 * s, s, true, mover)
-	-- The caption.
-	local age = game.time() - sh_.caption_at
-	if sh_.caption ~= "" and (age < 3.2 or g.phase == "over") then
-		local a = clamp(age * 5, 0, 1) * (if g.phase == "over" then 1 else clamp((3.2 - age) * 3, 0, 1))
-		local size = (if sh_.tone == "boom" then 96 elseif g.phase == "over" then 92 else 64) * s * (0.85 + 0.15 * a)
-		local col = TONES[sh_.tone] or "#f4ead4"
-		local y = if sh_.battle and sh_.busy then sh * 0.09 else sh * 0.2
-		hud.text(sh_.caption, 0, y, { size = size, color = col, align = "center", width = sw, outline = 5 * s, outline_color = "#0d1020" })
-		if sh_.sub ~= "" then
-			hud.text(sh_.sub, 0, y + size * 1.1, { size = 32 * s, color = "#f4ead4", align = "center", width = sw, outline = 3 * s, outline_color = "#0d1020" })
-		end
-	end
-	-- Setup and end panels.
-	local hint = ""
-	if g.phase == "setup" then
-		hud.text("Hidden Armies", 0, sh * 0.16, { size = 84 * s, color = "#ffe6b0", align = "center", width = sw, outline = 5 * s, outline_color = "#2a170c" })
-		hud.text("Arrange your army on your phone. Only you see your ranks.", 0, sh * 0.16 + 100 * s, { size = 30 * s, color = "#f4ead4", align = "center", width = sw, outline = 3 * s, outline_color = "#0d1020" })
-		if tv_team > 0 then hint = "No phone? A: ready   Y: new setup" end
-	elseif g.phase == "over" then
-		hint = "Play again: tap it on a phone, or press A"
-	elseif tv_team > 0 and g.turn == tv_team and not sh_.busy then
-		hint = "Move the cursor, A: pick a piece, A: where it goes, B: drop"
-	end
-	if hint ~= "" then
-		local w = hud.measure(hint, 24 * s) + 48 * s
-		hud.box((sw - w) / 2, sh - 84 * s, w, 50 * s, "#0d1020d0", 25 * s)
-		hud.text(hint, (sw - w) / 2, sh - 84 * s + 12 * s, { size = 24 * s, color = "#eef0fc", align = "center", width = w })
-	end
 end
 
 return M

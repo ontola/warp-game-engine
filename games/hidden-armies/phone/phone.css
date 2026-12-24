@@ -1,127 +1,135 @@
-@font-face {
-  font-family: Barlow;
-  src: url("BarlowCondensed-SemiBold.ttf") format("truetype");
-  font-display: swap;
-  font-weight: 600;
-}
+/* The same language as the TV (lib/tv): dark stone plaques with cut corners
+   in the army's metal, crests on shields, Cinzel for names and titles. */
+@font-face { font-family: Crest; src: url("fonts/Cinzel-Bold.woff2") format("woff2"); font-display: swap; font-weight: 700 }
+@font-face { font-family: Plain; src: url("fonts/AlegreyaSans-Bold.woff2") format("woff2"); font-display: swap; font-weight: 700 }
 :root {
-  --ink: #f6ead2;
-  --muted: #c8b693;
-  --wood: #2a1c11;
-  --wood-2: #3a2717;
-  --line: #f2c14e33;
-  --sun: #ffcf6b;
-  --sun-bg: #c23b2a;
-  --moon: #9cc4ff;
-  --moon-bg: #2f5fb3;
-  --grass: #5f8e3a;
-  --grass-2: #557f33;
-  --lake: #2d6f8f;
-  --ready: #3ddc97;
+  --bone: #efe4cc;
+  --faint: #b9ab90;
+  --stone: #1a1511;
+  --pit: #0d0a08;
+  --metal: #d9a441; --metal-dark: #6b4a1a; --text: #f0c56e; --field: #8e1f17;
+  --sun-metal: #d9a441; --sun-field: #8e1f17;
+  --moon-metal: #b9c6d8; --moon-field: #1d3f86;
+  --cut: 10px;
   color-scheme: dark;
 }
+body.moon { --metal: #b9c6d8; --metal-dark: #56627a; --text: #c6d6ee; --field: #1d3f86 }
 * { box-sizing: border-box }
 [hidden], #notice:empty, #detail:empty { display: none !important }
 body {
   margin: 0;
-  background: radial-gradient(ellipse at 50% 30%, #3a2717 0%, #1b130c 70%) fixed;
-  font: 600 18px/1.2 Barlow, "Arial Narrow", sans-serif;
-  color: var(--ink);
+  background:
+    radial-gradient(ellipse 120% 70% at 50% 0%, color-mix(in srgb, var(--field) 42%, transparent), transparent 70%),
+    linear-gradient(#0009, #0009), url("art/stone.jpg") center top / 512px fixed #15110d;
+  font: 700 18px/1.25 Plain, "Gill Sans", sans-serif;
+  color: var(--bone);
   -webkit-tap-highlight-color: transparent;
-  user-select: none;
+  user-select: none; -webkit-user-select: none;
 }
 main {
-  width: min(100%, 520px);
-  margin: auto;
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: max(12px, env(safe-area-inset-top)) min(4vw, 20px) max(20px, env(safe-area-inset-bottom));
+  width: min(100%, 520px); margin: auto; min-height: 100svh;
+  display: flex; flex-direction: column; gap: 12px;
+  padding: max(12px, env(safe-area-inset-top)) min(3.5vw, 18px) max(22px, env(safe-area-inset-bottom));
 }
-header { display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; border-bottom: 1px solid var(--line) }
-.brand { color: #ffe6b0; text-transform: uppercase; letter-spacing: .12em; font-size: 17px }
-.side { padding: 4px 12px; border-radius: 999px; font-size: 16px; letter-spacing: .06em; text-transform: uppercase }
-.side.sun { background: var(--sun-bg); color: var(--sun) }
-.side.moon { background: var(--moon-bg); color: #e6f0ff }
-h2, p, ul { margin: 0; padding: 0 }
-#reconnecting { margin-top: 30vh; text-align: center; color: var(--muted) }
-#reconnecting h2 { color: var(--ink); margin-bottom: 6px }
-#game { display: flex; flex-direction: column; gap: 10px }
-#status { min-height: 52px }
-#headline { font-size: 26px }
-#headline.yours { color: var(--sun) }
-body.moon #headline.yours { color: var(--moon) }
-#detail { color: var(--muted); font-size: 17px; margin-top: 2px }
-#notice { color: #ffb454; font-size: 16px }
+h1, h2, h3, p, ul { margin: 0; padding: 0 }
+h1, h2, h3, button, summary { font-family: Crest, Georgia, serif; font-weight: 700 }
+header { display: flex; align-items: center; gap: 12px }
+.crest {
+  width: 50px; height: 59px; padding: 5px 9px 14px; color: var(--metal); fill: currentColor; flex: none;
+  background: linear-gradient(var(--field), color-mix(in srgb, var(--field) 65%, #000));
+  clip-path: polygon(0 0, 100% 0, 100% 44%, 96% 60%, 86% 76%, 70% 89%, 50% 100%, 30% 89%, 14% 76%, 4% 60%, 0 44%);
+}
+h1 { font-size: 23px; color: #f3e2b4; letter-spacing: .02em; line-height: 1.1; text-shadow: 0 2px 6px #000 }
+#side { color: var(--text); font-size: 17px }
+
+/* Cut corners in a metal frame: metal, a dark line, stone. */
+.plaque, .frame, button.primary, .buttons button, details {
+  clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
+}
+.plaque, details { position: relative; isolation: isolate; background: var(--metal-dark); padding: 12px 16px }
+.plaque::before, details::before {
+  content: ""; position: absolute; inset: 2px; z-index: -1; background: linear-gradient(#241d17, var(--stone));
+  clip-path: inherit;
+}
+.plaque.yours { background: linear-gradient(100deg, var(--metal-dark), var(--metal) 30%, #fff6dc 50%, var(--metal) 70%, var(--metal-dark)); background-size: 220% 100%; animation: gleam 3.2s linear infinite }
+@keyframes gleam { from { background-position: 160% 0 } to { background-position: -60% 0 } }
+@media (prefers-reduced-motion: reduce) { .plaque.yours { animation: none } }
+#reconnecting { margin-top: 26vh; text-align: center; color: var(--faint) }
+#reconnecting h2 { color: var(--bone); margin-bottom: 6px }
+#game { display: flex; flex-direction: column; gap: 12px }
+#status { min-height: 76px }
+#headline { font-size: 24px; line-height: 1.15 }
+#status.yours #headline { color: var(--text) }
+#detail { color: var(--faint); font-size: 17px; margin-top: 3px }
+#notice { color: #ff9a4a; font-size: 17px; margin-top: 3px }
+
+.frame { --cut: 13px; background: linear-gradient(160deg, var(--metal), var(--metal-dark) 45%, var(--metal) 100%); padding: 3px }
 #board {
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 3px;
-  padding: 7px;
-  border-radius: 12px;
-  background: linear-gradient(#6b4428, #4a2c18);
-  box-shadow: 0 6px 18px #0008, inset 0 0 0 2px #caa14a55;
-  aspect-ratio: 1;
+  display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; padding: 6px; aspect-ratio: 1;
+  background: var(--pit); clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 12px, 100% calc(100% - 12px), calc(100% - 12px) 100%, 12px 100%, 0 calc(100% - 12px), 0 12px);
 }
 .cell {
-  position: relative;
-  border: 0;
-  padding: 0;
-  margin: 0;
-  border-radius: 5px;
-  background: var(--grass);
-  color: var(--ink);
-  font: inherit;
-  display: grid;
-  place-items: center;
-  aspect-ratio: 1;
-  min-width: 0;
+  position: relative; border: 0; padding: 0; margin: 0; min-width: 0; aspect-ratio: 1; font: inherit; color: var(--bone);
+  display: grid; place-items: center; border-radius: 2px;
+  background: url("art/slabs.jpg") calc(var(--c) * 100% / 7) calc(var(--r) * 100% / 7) / 800% 800%;
+  box-shadow: inset 0 1px 0 #ffffff24, inset 0 -2px 2px #0007;
 }
-.cell.alt { background: var(--grass-2) }
-.cell.lake { background: radial-gradient(circle at 40% 35%, #5fb6dc, #2f7fa8) }
-.cell.home { box-shadow: inset 0 0 0 2px #ffffff14 }
+.cell.lake { background: radial-gradient(circle at 40% 30%, #3d9a9e, #14535e 60%, #0b3640); box-shadow: inset 0 3px 7px #000b }
 .cell.target::after {
-  content: ""; position: absolute; width: 34%; height: 34%; border-radius: 50%;
-  background: #fff8; box-shadow: 0 0 10px #fff8;
+  content: ""; position: absolute; width: 36%; height: 36%; transform: rotate(45deg);
+  background: var(--metal); box-shadow: 0 0 0 2px #0008, 0 0 12px var(--metal);
 }
-.cell.target.attack::after { width: 90%; height: 90%; background: transparent; box-shadow: inset 0 0 0 3px #ff6a4a, 0 0 12px #ff6a4a; }
-.cell.from { box-shadow: inset 0 0 0 2px #fff6 }
-.cell.to { box-shadow: inset 0 0 0 2px #fffa }
+.cell.target.attack::after { width: 100%; height: 100%; transform: none; background: none; border-radius: 2px; box-shadow: inset 0 0 0 3px #ff5a34, inset 0 0 14px #ff5a34 }
+.cell.from { box-shadow: inset 0 0 0 2px #efe4cc66 }
+.cell.to { box-shadow: inset 0 0 0 2px #efe4ccb0 }
+
+/* A piece: its sculpted figure in a shield, the rank on its lower edge. */
 .piece {
-  width: 88%; height: 88%; border-radius: 50%;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  line-height: .9; pointer-events: none;
-  box-shadow: 0 2px 0 #0006, inset 0 -3px 0 #0003;
+  --m: var(--sun-metal); --f: var(--sun-field);
+  position: relative; width: 92%; height: 96%; display: block; pointer-events: none;
+  filter: drop-shadow(0 2px 1px #000b);
 }
-.piece.t1 { background: var(--sun-bg); color: var(--sun) }
-.piece.t2 { background: var(--moon-bg); color: #e6f0ff }
-.piece .rank { font-size: clamp(14px, 5.2vw, 24px) }
-.piece .name { font-size: clamp(7px, 2.2vw, 10px); text-transform: uppercase; letter-spacing: .03em; opacity: .9 }
-.piece.secret { background: transparent; box-shadow: none }
-.piece.secret.t1 .flag { color: var(--sun-bg) }
-.piece.secret.t2 .flag { color: var(--moon-bg) }
-.piece.secret .flag { font-size: clamp(18px, 7vw, 32px); text-shadow: 0 1px 0 #0008 }
-.piece.secret .moved { position: absolute; bottom: 8%; font-size: 9px; color: #fffc }
-.piece.known { opacity: .92; box-shadow: 0 0 0 2px #fff6 }
-.piece.selected { outline: 3px solid #fff; outline-offset: 1px }
-.piece.mover { box-shadow: 0 0 0 2px #fff4, 0 0 12px #fff6 }
+.piece.t2 { --m: var(--moon-metal); --f: var(--moon-field) }
+.piece .pic {
+  position: absolute; inset: 0 3%; background: var(--m);
+  clip-path: polygon(0 0, 100% 0, 100% 62%, 92% 78%, 74% 91%, 50% 100%, 26% 91%, 8% 78%, 0 62%);
+}
+.piece .pic::before {
+  content: ""; position: absolute; inset: 1.5px 1.5px 2px; clip-path: inherit;
+  background: var(--art) center 8% / 100% auto no-repeat, linear-gradient(color-mix(in srgb, var(--f) 80%, #fff 4%), color-mix(in srgb, var(--f) 55%, #000));
+}
+.piece .rank {
+  position: absolute; left: 50%; bottom: -3%; transform: translateX(-50%); min-width: 46%; padding: 0 3px; text-align: center;
+  font: 700 clamp(12px, 3.7vw, 18px)/1.15 Crest, serif; color: #1c130a; background: linear-gradient(#fff3d6, var(--m)); border-radius: 3px; box-shadow: 0 0 0 1px #0009;
+}
+.piece.secret .pic::before { filter: saturate(.8) brightness(.9) }
+.piece .moved { position: absolute; right: 2%; top: 2%; width: 22%; height: 22%; transform: rotate(45deg); background: var(--bone); box-shadow: 0 0 0 1px #000a }
+.piece.selected { filter: drop-shadow(0 0 2px #fff) drop-shadow(0 0 7px var(--m)); transform: translateY(-7%) scale(1.08) }
+.piece.mover .pic::after { content: ""; position: absolute; inset: 0; background: linear-gradient(#ffffff3a, transparent 45%) }
+
 .buttons { display: flex; gap: 10px }
-button { font: inherit }
 .buttons button, #again {
-  flex: 1; padding: 14px 10px; border-radius: 12px; border: 1px solid var(--line);
-  background: #ffffff12; color: var(--ink); font-size: 20px;
+  flex: 1; width: 100%; padding: 15px 10px 14px; border: 0; font-size: 19px; color: var(--bone);
+  background: linear-gradient(#3a3027, #221b15); box-shadow: inset 0 0 0 2px #6b5c45;
 }
-.primary { background: #7c5cff !important; border-color: #a78bfa !important; color: #fff !important }
-#ready.is-ready { background: #1f6b4c !important; border-color: var(--ready) !important }
+#setup .primary, #again { color: #1c130a; background: linear-gradient(#fff0c9, var(--metal) 45%, color-mix(in srgb, var(--metal) 70%, #000)); box-shadow: inset 0 0 0 2px #fff5; }
+#ready.is-ready { color: var(--text) !important; background: linear-gradient(#2c241c, #1a1511) !important; box-shadow: inset 0 0 0 2px var(--metal) !important }
+button:active { filter: brightness(1.15) }
 button:disabled { opacity: .45 }
-.hint { color: var(--muted); font-size: 16px; margin-bottom: 8px }
-#armies { display: flex; flex-direction: column; gap: 4px; font-size: 15px; color: var(--muted) }
-.fallen { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline }
-.fallen .label { text-transform: uppercase; letter-spacing: .06em; font-size: 12px; min-width: 88px }
-.chip { padding: 1px 7px; border-radius: 99px; background: #ffffff14; color: var(--ink) }
-#legend summary { color: var(--muted); font-size: 15px; text-transform: uppercase; letter-spacing: .06em }
-#kinds { list-style: none; margin-top: 8px; display: grid; gap: 6px }
-#kinds li { display: grid; grid-template-columns: 54px 1fr; gap: 8px; align-items: center; font-size: 15px }
-#kinds .count { color: var(--muted) }
-#kinds .note { color: var(--muted); font-size: 14px }
+.hint { color: var(--bone); font-size: 17px; margin-bottom: 10px; text-align: center; text-shadow: 0 1px 3px #000 }
+#armies { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+.fallen h3 { font-size: 14px; color: var(--faint); margin-bottom: 5px }
+.fallen div { display: flex; flex-wrap: wrap; gap: 3px; min-height: 40px; color: var(--faint) }
+.fallen .piece { width: 34px; height: 39px; filter: grayscale(.65) brightness(.75) }
+.fallen .piece .rank { font-size: 12px }
+details { padding: 0 }
+summary { padding: 13px 16px; font-size: 17px; color: var(--text); list-style: none }
+summary::-webkit-details-marker { display: none }
+summary::after { content: "+"; float: right; font-size: 20px; line-height: 1 }
+details[open] summary::after { content: "–" }
+#kinds { list-style: none; padding: 0 16px 14px; display: grid; gap: 10px }
+#kinds li { display: grid; grid-template-columns: 52px 1fr; gap: 12px; align-items: center }
+#kinds .piece { width: 52px; height: 60px }
+#kinds b { font: 700 18px/1.1 Crest, serif; color: var(--bone) }
+#kinds .count { color: var(--faint); font-size: 15px }
+#kinds .note { display: block; color: var(--faint); font-size: 16px }

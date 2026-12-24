@@ -3,31 +3,46 @@
 (() => {
   const $ = id => document.getElementById(id);
   const KINDS = {
-    crown: { rank: '♛', name: 'Crown', count: 1, note: 'Lose it and you lose. Never moves.' },
-    trap: { rank: '✹', name: 'Trap', count: 2, note: 'Blows up any attacker but a Sapper. Never moves.' },
+    crown: { rank: '♛\uFE0E', name: 'Crown', count: 1, note: 'Lose it and you lose. Never moves.' },
+    trap: { rank: '✹\uFE0E', name: 'Trap', count: 2, note: 'Blows up any attacker but a Sapper. Never moves.' },
     spy: { rank: '1', name: 'Spy', count: 1, note: 'Slays the Dragon when the Spy attacks.' },
     scout: { rank: '2', name: 'Scout', count: 3, note: 'Runs any distance in a straight line.' },
     sapper: { rank: '3', name: 'Sapper', count: 2, note: 'Defuses traps.' },
-    soldier: { rank: '4', name: 'Soldier', count: 2, note: '' },
-    knight: { rank: '5', name: 'Knight', count: 2, note: '' },
-    captain: { rank: '6', name: 'Captain', count: 1, note: '' },
-    wizard: { rank: '7', name: 'Wizard', count: 1, note: '' },
+    soldier: { rank: '4', name: 'Soldier', count: 2, note: 'Holds the line.' },
+    knight: { rank: '5', name: 'Knight', count: 2, note: 'Beats ranks 1 to 4.' },
+    captain: { rank: '6', name: 'Captain', count: 1, note: 'Beats ranks 1 to 5.' },
+    wizard: { rank: '7', name: 'Wizard', count: 1, note: 'Beats everyone but the Dragon.' },
     dragon: { rank: '8', name: 'Dragon', count: 1, note: 'Beats everyone, but fears the Spy.' },
   };
   const ORDER = ['dragon', 'wizard', 'captain', 'knight', 'soldier', 'sapper', 'scout', 'spy', 'trap', 'crown'];
   let state = null, online = false, selected = null, pending = false;
 
-  // Legend once.
-  for (const k of ORDER) {
-    const li = document.createElement('li'), r = document.createElement('span'), t = document.createElement('span');
-    r.className = 'piece t1'; r.style.width = '44px'; r.style.height = '44px';
-    r.innerHTML = '<span class="rank"></span>';
-    r.firstChild.textContent = KINDS[k].rank;
-    t.innerHTML = '<span></span> <span class="count"></span><br><span class="note"></span>';
-    t.children[0].textContent = KINDS[k].name;
-    t.children[1].textContent = `×${KINDS[k].count}`;
-    t.children[3].textContent = KINDS[k].note;
-    li.append(r, t); $('kinds').append(li);
+  // A figure in its shield. kind null: the secret standard bearer.
+  function token(kind, t) {
+    const el = document.createElement('span'), pic = document.createElement('span');
+    el.className = `piece t${t}`; pic.className = 'pic';
+    el.style.setProperty('--art', `url("art/${kind || 'bearer'}_${t === 2 ? 'moon' : 'sun'}.webp")`);
+    el.append(pic);
+    if (kind) {
+      const r = document.createElement('span');
+      r.className = 'rank'; r.textContent = KINDS[kind].rank; el.append(r);
+    } else el.classList.add('secret');
+    return el;
+  }
+
+  // The legend shows your own army's figures.
+  let legendTeam = 0;
+  function legend(t) {
+    if (t === legendTeam) return;
+    legendTeam = t;
+    $('kinds').replaceChildren(...ORDER.map(k => {
+      const li = document.createElement('li'), d = document.createElement('div');
+      const n = document.createElement('b'), c = document.createElement('span'), w = document.createElement('span');
+      n.textContent = KINDS[k].name; c.className = 'count'; c.textContent = ` ×${KINDS[k].count}`;
+      w.className = 'note'; w.textContent = KINDS[k].note;
+      d.append(n, c, w); li.append(token(k, t), d);
+      return li;
+    }));
   }
 
   const team = () => state?.you?.team || 1;
@@ -36,7 +51,6 @@
     return team() === 2 ? { col: 7 - x, row: y } : { col: x, row: 7 - y };
   }
   const lake = (x, y) => (x === 2 || x === 5) && (y === 3 || y === 4);
-  const home = (t, x, y) => (t === 1 ? y <= 1 : y >= 6);
   function slot(x, y) {
     // Matches rules.home: front row first, left to right as the team sees it.
     if (team() === 1) return (1 - y) * 8 + x + 1;
@@ -44,21 +58,9 @@
   }
 
   function piece(p, mine) {
-    const el = document.createElement('span');
-    el.className = `piece t${p.team}`;
-    if (p.kind) {
-      const r = document.createElement('span'), n = document.createElement('span');
-      r.className = 'rank'; r.textContent = KINDS[p.kind].rank;
-      n.className = 'name'; n.textContent = KINDS[p.kind].name;
-      el.append(r, n);
-      if (!mine) el.classList.add('known');
-    } else {
-      el.classList.add('secret');
-      const f = document.createElement('span');
-      f.className = 'flag'; f.textContent = '⚑';
-      el.append(f);
-      if (p.moved) { const m = document.createElement('span'); m.className = 'moved'; m.textContent = 'moved'; el.append(m); }
-    }
+    const el = token(p.kind, p.team);
+    if (p.kind && !mine) el.classList.add('known');
+    if (!p.kind && p.moved) { const m = document.createElement('span'); m.className = 'moved'; el.append(m); }
     return el;
   }
 
@@ -80,9 +82,9 @@
     for (const { x, y } of cells) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'cell' + ((x + y) % 2 ? ' alt' : '');
+      b.className = 'cell';
+      const at_ = screen(x, y); b.style.setProperty('--c', at_.col); b.style.setProperty('--r', at_.row);
       if (lake(x, y)) { b.classList.add('lake'); b.disabled = true; b.setAttribute('aria-label', 'Lake'); }
-      if (home(team(), x, y)) b.classList.add('home');
       const p = at[`${x},${y}`];
       const k = `${x},${y}`;
       if (k in targets) { b.classList.add('target'); if (targets[k]) b.classList.add('attack'); }
@@ -160,16 +162,11 @@
     return `${name(w)} beat ${name(l)}.`;
   }
 
-  function chips(target, list) {
-    target.replaceChildren();
-    if (!list.length) { target.textContent = '–'; return; }
-    for (const k of ORDER) {
-      const n = list.filter(x => x === k).length;
-      if (!n) continue;
-      const c = document.createElement('span');
-      c.className = 'chip'; c.textContent = `${KINDS[k].name}${n > 1 ? ' ×' + n : ''}`;
-      target.append(c);
-    }
+  function fallen(target, list, t) {
+    const out = [];
+    for (const k of ORDER) for (const x of list) if (x === k) out.push(token(k, t));
+    target.replaceChildren(...out);
+    if (!out.length) target.textContent = 'None yet';
   }
 
   function receive(data) {
@@ -184,17 +181,18 @@
     document.body.classList.toggle('moon', t === 2);
     const side = $('side');
     side.hidden = !data.you.team;
-    side.className = `side ${t === 2 ? 'moon' : 'sun'}`;
-    side.textContent = data.you.team ? `${data.teams[t - 1].name} army` : 'Watching';
+    $('crest').setAttribute('href', t === 2 ? '#crest-moon' : '#crest-sun');
+    legend(t);
+    side.textContent = data.you.team ? `${data.teams[t - 1].name} Army` : 'Watching';
     const head = $('headline'), detail = $('detail');
-    head.classList.toggle('yours', !!data.yours);
+    $('status').classList.toggle('yours', !!data.yours);
     $('setup').hidden = data.phase !== 'setup' || !data.you.team;
     $('over').hidden = data.phase !== 'over';
     if (data.phase === 'setup') {
       const mine = data.teams[t - 1], other = data.teams[2 - t];
       head.textContent = mine.ready ? 'Ready. Waiting…' : 'Set up your army';
       detail.textContent = other.ready ? `${other.name} army is ready.` : `${other.name} army is still setting up.`;
-      $('ready').textContent = mine.ready ? '✓ Ready · tap to undo' : 'Ready';
+      $('ready').textContent = mine.ready ? 'Ready, tap to undo' : 'Ready';
       $('ready').classList.toggle('is-ready', mine.ready);
       $('shuffle').disabled = mine.ready;
     } else if (data.phase === 'over') {
@@ -213,8 +211,8 @@
       detail.textContent = words(data.last);
     }
     if (data.yours && !wasYours) navigator.vibrate?.([60, 40, 60]);
-    chips($('fallen-you'), data.fallen[t - 1] || []);
-    chips($('fallen-them'), data.fallen[2 - t] || []);
+    fallen($('fallen-you'), data.fallen[t - 1] || [], t);
+    fallen($('fallen-them'), data.fallen[2 - t] || [], 3 - t);
     if (data.phase === 'setup') markSetup(); else render();
   }
 

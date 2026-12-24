@@ -3,26 +3,37 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#1b130c">
+  <meta name="theme-color" content="#15110d">
   <title>Hidden Armies · Your army</title>
   <link rel="stylesheet" href="phone.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="crest-sun" viewBox="-50 -50 100 100">
+    <path d="M0-46 7.5-28.6 21.5-37.2 20.2-20.2 37.2-21.5 28.6-7.5 46 0 28.6 7.5 37.2 21.5 20.2 20.2 21.5 37.2 7.5 28.6 0 46-7.5 28.6-21.5 37.2-20.2 20.2-37.2 21.5-28.6 7.5-46 0-28.6-7.5-37.2-21.5-20.2-20.2-21.5-37.2-7.5-28.6Z"/>
+    <circle r="20" fill="none" stroke="var(--field)" stroke-width="4"/>
+  </symbol>
+  <symbol id="crest-moon" viewBox="-50 -50 100 100">
+    <path d="M0-47 7-32H-7ZM0 47-7 32H7ZM-47 0-32-7V7ZM47 0 32 7V-7Z"/>
+    <circle r="34" fill="none" stroke="currentColor" stroke-width="4.5"/>
+    <path d="M23-10A25 25 0 1 1-13-21 19 19 0 1 0 23-10Z"/>
+  </symbol>
+</svg>
 <main>
   <header>
-    <div class="brand">Hidden Armies</div>
-    <span id="side" class="side" hidden></span>
+    <svg class="crest"><use id="crest" href="#crest-sun"/></svg>
+    <div class="title"><h1>Hidden Armies</h1><p id="side" hidden></p></div>
   </header>
   <section id="reconnecting" role="status">
     <h2>Joining the battle</h2><p>Your army will appear here.</p>
   </section>
   <div id="game" hidden>
-    <section id="status" aria-live="polite">
+    <section id="status" class="plaque" aria-live="polite">
       <h2 id="headline"></h2>
       <p id="detail"></p>
+      <p id="notice" role="status"></p>
     </section>
-    <div id="notice" role="status" aria-live="polite"></div>
-    <div id="board" role="grid" aria-label="The battlefield"></div>
+    <div class="frame"><div id="board" role="grid" aria-label="The battlefield"></div></div>
     <section id="setup" hidden>
       <p class="hint">Tap two of your pieces to swap them. Keep your Crown safe behind traps.</p>
       <div class="buttons">
@@ -34,11 +45,11 @@
       <button id="again" class="primary" type="button">Play again</button>
     </section>
     <section id="armies">
-      <div class="fallen"><span class="label">Fallen</span><span id="fallen-you"></span></div>
-      <div class="fallen"><span class="label">Enemy fallen</span><span id="fallen-them"></span></div>
+      <div class="fallen"><h3>Your fallen</h3><div id="fallen-you"></div></div>
+      <div class="fallen"><h3>Enemy fallen</h3><div id="fallen-them"></div></div>
     </section>
     <details id="legend">
-      <summary>Your army</summary>
+      <summary>Ranks and powers</summary>
       <ul id="kinds"></ul>
     </details>
   </div>
