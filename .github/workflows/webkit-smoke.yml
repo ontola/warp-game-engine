@@ -1,9 +1,15 @@
-# By hand: the /play/ smoke test in WebKit (Safari's engine, WebGPU on Metal)
-# on a macOS runner, against a published candidate (play-<12 hex>), with
-# play-smoke.cjs from the chosen ref. For debugging Safari without a full
-# release run; the release workflow's webkit job does the same per candidate.
+# The /play/ smoke test in WebKit (Safari's engine, WebGPU on Metal; on Linux
+# it has none) on a macOS runner: every candidate the release workflow
+# publishes, or one by hand. It only reports. It stays outside the release
+# workflow because a Mac is often not to be had: GitHub then cancels the job,
+# which made whole green releases "cancelled", and the host only installs a
+# successful run (December 2026).
 name: WebKit smoke test
 on:
+  workflow_run:
+    workflows: ['Play release candidate']
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       candidate:
@@ -17,26 +23,48 @@ on:
         required: false
 permissions:
   contents: read
+concurrency:
+  # Only the newest candidate matters.
+  group: webkit-smoke-${{ github.event_name }}
+  cancel-in-progress: true
 jobs:
   webkit:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - name: Bundle
         env:
           GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ github.event.inputs.candidate }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
-          gh release download '${{ github.event.inputs.candidate }}' -p warp-web.tar.gz -D build
+          gh release download "${CANDIDATE:-play-${SHA:0:12}}" -p warp-web.tar.gz -D build
           tar xzf build/warp-web.tar.gz -C build && mv build/warp-web build/web
       - name: WebKit smoke test
+        env:
+          GAMES: ${{ github.event.inputs.games }}
+          QUERY: ${{ github.event.inputs.query }}
         run: |
           npm install --no-save --no-package-lock playwright@1.63.0
           npx playwright install webkit
           args=()
-          [ -n '${{ github.event.inputs.games }}' ] && args+=(--games '${{ github.event.inputs.games }}')
-          [ -n '${{ github.event.inputs.query }}' ] && args+=(--query '${{ github.event.inputs.query }}')
-          node engine/tools/play-smoke.cjs build/web --browser webkit --game-timeout 600 --report build/smoke-webkit.json --shots build/shots-webkit "${args[@]}"
+          [ -n "$GAMES" ] && args+=(--games "$GAMES")
+          [ -n "$QUERY" ] && args+=(--query "$QUERY")
+          node engine/tools/play-smoke.cjs build/web --browser webkit --game-timeout 600 --report build/smoke-webkit.json --shots build/shots-webkit ${args[@]+"${args[@]}"}
+      - name: Report
+        if: always()
+        run: |
+          [ -f build/smoke-webkit.json ] || exit 0
+          python3 - >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          import json
+          print('### WebKit (Safari engine, macOS) smoke test, reports only\n')
+          for c in json.load(open('build/smoke-webkit.json'))['results']:
+              print(f"- {'ok' if c['ok'] else '**FAIL**'} `webkit:{c['name']}`: {(c['detail'] or '').splitlines()[0] if c['detail'] else ''}")
+          EOF
       - if: always()
         uses: actions/upload-artifact@v4
         with:

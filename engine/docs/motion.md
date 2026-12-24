@@ -86,24 +86,52 @@ humans.set(id, {pos = edge - vector.create(0, 1.80, 0.36),
     yaw = 0, pose = "climb", t = 0, grip = vector.create(0, 1.80, 0.36)})
 ```
 
-For `grab`, `climb` and `vault`, `grip.y` is the lip height relative to the
-feet and `grip.z` the signed distance to the lip along the actor's forward
-axis, in metres. Update both as the root moves. `grip.x` changes the hand
-half-span from 24.5 cm by up to 10 cm to alternate reach while traversing.
-A target out of reach is clamped. Supply `t` in the range 0 to 1.
+For `grab`, `climb`, `climb_up` and `vault`, `grip.y` is the lip height
+relative to the feet and `grip.z` the signed distance to the lip along the
+actor's forward axis, in metres. Update both as the root moves. `grip.x` is
+the distance travelled along the lip since the hang began, towards the
+actor's +X (its left). The hands move over each other from it: one wrist
+stays planted while the other lifts off and moves, a 28 cm stride at a
+time, so stopping leaves both hands on the lip. Reset it when the climber
+takes a new hold. `support.x` is how far the lip sticks out of the wall;
+under about 12 cm the fingers hook over the edge instead of lying flat,
+and 0 means a deep top. A target out of reach is clamped. Supply `t` in
+the range 0 to 1.
 
 | Pose | Start | End |
 | --- | --- | --- |
 | `grab` | Beginning the reach | Hanging from the edge |
 | `climb` | Hanging, including a stationary hold at 0 | Standing on top |
+| `climb_up` | Hanging from a lip `support.y` metres below `grip` | Hanging from the lip at `grip` |
 | `vault` | Launch from the approach | Feet on the far side |
 | `board` | Standing at the door | Seated |
 
+In `climb_up` the right hand reaches first and the left lets go of the old
+lip once the right one holds the new one.
+
 Use `pitch = -1` for the driver's door and `1` for the passenger's door in
-the boarding pose. For an exit, reverse progress. The examples in
+the boarding pose. For an exit, reverse progress. The outside hand (the
+left one on the driver's side) holds the door: pass the handle's position
+in the actor frame as `grip` and how firmly to hold it, 0 to 1, as
+`support.x`, and move the handle with the door. The hand pulls the handle
+from the street and the inside pull from the seat. When the handle is just
+beyond the arm, the body leans from the waist; once a long door swings
+further than that, the hand lets go, and takes hold again when the door
+comes back within reach. The examples in
 [parkour](../../games/warp-theft-auto/parkour.module.luau) and
 [boarding](../../games/warp-theft-auto/boarding.module.luau) place the root
-along the approach and handle transitions back to the normal controller.
+along the approach, swing the door slowly while it is held and handle
+transitions back to the normal controller.
+
+### Fingers
+
+A full-detail pool with `fingers = true` poses two joints per digit for
+what the hands are doing: loose at rest, wrapped round a grip for `hold`
+and a driver's wheel, a fist for `punch` and `jab`, open for `pat`,
+`shove` and `wave`, flat on a lip or hooked over a narrow sill while
+climbing, and hooked round the door handle while boarding. The shapes
+blend with the same weights that move the wrists. Warp Theft Auto's
+players and the patrol officer use it.
 
 ## Decorative GPU swarm
 

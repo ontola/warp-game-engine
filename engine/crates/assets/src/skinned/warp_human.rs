@@ -577,6 +577,9 @@ impl Character {
         if let Some(choice) = choice {
             cut = cut.restyled(choice);
         }
+        if close_face {
+            cut = cut.asked(&look);
+        }
         let waves = haircut == Some(Haircut::Waves);
         let straight = waves.then(|| person.with_hair(render::humans::HairStyle::Straight));
         let person = straight.as_ref().unwrap_or(person);
@@ -605,7 +608,7 @@ impl Character {
         // The face comes down with the years.
         if close_face {
             let eyes = eye_midpoint(&body);
-            warp_skin::settle(&mut body, &indices, eyes, traits.age, seed, &features);
+            warp_skin::settle(&mut body, &indices, eyes, traits.sag, traits.lines, seed, &features);
         }
         // A comic or made-up face has a beard only when asked for.
         let wanted = style.and_then(|s| {
@@ -615,9 +618,10 @@ impl Character {
             seed, person.androgen(), traits.years(), &cut, &body, eye_midpoint(&body), wanted,
         );
         let face_tint = over(skin_color, CHEEKS[person.face_tile()]);
+        whiskers.asked(&look);
         whiskers.color = over(hair.lerp(Vec3::splat(0.62), whiskers.grey) * 0.62, face_tint).min(Vec3::ONE);
         let brow_hairs = warp_skin::Brows::of(&body, eye_midpoint(&body),
-            over(brows * Vec3::new(0.84, 0.78, 0.73), face_tint).min(Vec3::ONE));
+            over(brows * Vec3::new(0.84, 0.78, 0.73), face_tint).min(Vec3::ONE), traits.brows);
         let mut mouth = if close_face { mouth::Mouth::of(&body, &indices, caricature) } else { None };
         if let Some(parted) = mouth.take_if(|_| caricature == 0) {
             parted.close(&mut body);
@@ -908,7 +912,7 @@ impl Character {
                     contour::fit(&mut body, p.contour(), composition);
                 }
                 let rest_eyes = eye_midpoint(&body);
-                warp_skin::settle(&mut body, &indices, rest_eyes, traits.age, seed, &features);
+                warp_skin::settle(&mut body, &indices, rest_eyes, traits.sag, traits.lines, seed, &features);
                 let size = render::frame::TEXTURE_SIZE;
                 let maps = bake(&body, &indices, size as usize);
                 (maps.albedo, maps.normal)
