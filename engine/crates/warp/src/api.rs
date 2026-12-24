@@ -16,6 +16,8 @@ use crate::sounds::SoundOut;
 use crate::world::{Burst, Entity, Filter, Look, RingFx, Shape, Spawn, Wire, World};
 use glam::Vec3;
 use render::hud::{FontFace, TextAlign};
+use script::mlua::{self, Lua, Table, Value, Vector};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// A HUD font by name: "body", "title" or one of the game's own (game.toml `fonts`).
 fn font_named(c: &Core, name: &str) -> mlua::Result<FontFace> {
@@ -25,8 +27,6 @@ fn font_named(c: &Core, name: &str) -> mlua::Result<FontFace> {
         _ => c.fonts.get(name).copied().ok_or_else(|| rt(format!("font {name:?}: body, title or a name from game.toml fonts"))),
     }
 }
-use script::mlua::{self, Lua, Table, Value, Vector};
-use std::sync::{Arc, Mutex, MutexGuard};
 
 /// A local player's camera. `fov` is vertical, in degrees; `near` is the
 /// near clip plane in metres (default 0.05).
