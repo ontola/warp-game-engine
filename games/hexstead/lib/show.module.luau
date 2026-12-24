@@ -30,10 +30,27 @@ local UP = {
 -- The two dice stay in the scene for the whole game (hidden between
 -- islands), so a throw never adds a mesh.
 local dice: { number } = {}
+local bolts: { number } = {}
+-- The storm cloud's greys, all seen before the first cloud.
+local BASE = { "#3a404c", "#474e5b", "#555c6a" }
+local BILLOW = { "#7a8290", "#8f96a3", "#a4abb6", "#b9c0ca" }
 function S.init()
 	if dice[1] then return end
 	for res in GOODS do world.warm(`assets/cards/{res}.glb`) end
 	for k = 1, 2 do dice[k] = Die.spawn(DIE) end
+	for _, c in GOODS do world.warm("cube", { color = c, emissive = 1.5 }) end
+	for _, c in BASE do world.warm("sphere", { color = c, roughness = 1 }) end
+	for _, c in BILLOW do world.warm("sphere", { color = c, roughness = 1 }) end
+	-- Three bolts, one metre high; a strike stretches one from cloud to field.
+	for k = 1, 3 do
+		local pts, edges = {}, {}
+		for j = 0, 9 do
+			local loose = if j == 0 or j == 9 then 0 else 1
+			table.insert(pts, v(math.sin(k * 31 + j * 7.1) * 2.5 * loose, -j / 9, math.cos(k * 17 + j * 5.7) * 2.5 * loose))
+			if j > 0 then table.insert(edges, j); table.insert(edges, j + 1) end
+		end
+		bolts[k] = world.spawn("wire", { pos = v(0, -500, 0), points = pts, edges = edges, width = 0.35, color = "#dfe8ff", emissive = 30, solid = false, visible = false, tag = "bolt" })
+	end
 end
 
 function S.new(isl)
@@ -186,7 +203,8 @@ local function cloud(seed: number, at: vector): number
 		local d = r() * (if base then 11 else 8)
 		local s = if base then 7 + r() * 4 else 4.5 + r() * 4.5
 		local y = if base then -1 - r() else 0.5 + (1 - d / 8) * 4.5 + r() * 1.5
-		local c = if base then Mk.mix("#3a404c", "#555c6a", r()) else Mk.mix("#7a8290", "#b9c0ca", r())
+		local greys = if base then BASE else BILLOW
+		local c = greys[1 + math.floor(r() * #greys) % #greys]
 		world.spawn("sphere", { pos = v(math.cos(a) * d, y, math.sin(a) * d * 0.8), size = v(s, s * (if base then 0.55 else 0.85), s),
 			color = c, roughness = 1, solid = false, tag = "storm" }, root)
 	end
@@ -214,22 +232,13 @@ function S.lightning(st, at: vector?)
 	local base = at or c.to
 	local ground = st.isl.at + v(base.x - st.isl.at.x, 0, base.z - st.isl.at.z)
 	local h = Terrain.height(st.isl.t, ground.x - st.isl.at.x, ground.z - st.isl.at.z)
-	local pts = {}
-	local top = c.pos - v(0, 4, 0)
-	local n = 9
-	local seed = game.tick()
-	for k = 0, n do
-		local u = k / n
-		local p = lerp(top, v(ground.x + 3, math.max(h, 0), ground.z - 2), u)
-		local j = if k == 0 or k == n then 0 else 1
-		p += v(math.sin(seed + k * 7.1) * 2.5 * j, 0, math.cos(seed * 1.3 + k * 5.7) * 2.5 * j)
-		table.insert(pts, p - top)
-	end
-	local edges = {}
-	for k = 1, n do table.insert(edges, k); table.insert(edges, k + 1) end
-	local id = world.spawn("wire", { pos = top, points = pts, edges = edges, width = 0.35, color = "#dfe8ff", emissive = 30, solid = false, tag = "bolt" })
-	table.insert(st.bolts, { id = id, t = 0, at = pts[#pts] + top })
-	fx.particles(pts[#pts] + top, { preset = "sparks", count = 40, color = "#cfe0ff" })
+	-- Straight down out of the cloud, 2 m beside the middle of the field.
+	local foot = v(ground.x + 3, math.max(h, 0), ground.z - 2)
+	local top = v(foot.x, c.pos.y - 4, foot.z)
+	local id = bolts[game.tick() % #bolts + 1]
+	world.set(id, { pos = top, size = v(1, math.max(top.y - foot.y, 1), 1), visible = true })
+	table.insert(st.bolts, { id = id, t = 0, at = foot })
+	fx.particles(foot, { preset = "sparks", count = 40, color = "#cfe0ff" })
 	sound.play("thunder", { db = -6 })
 end
 
@@ -260,7 +269,7 @@ local function storm_tick(st, dt: number, t: number)
 			lights.set({ { pos = b.at + v(0, 12, 0), color = "#cfdcff", intensity = 9000, range = 160 } })
 			table.insert(keep, b)
 		else
-			world.remove(b.id)
+			world.set(b.id, { visible = false })
 			lights.set({})
 		end
 	end
@@ -303,7 +312,7 @@ end
 function S.remove(st)
 	for _, id in dice do world.set(id, { visible = false }) end
 	for _, f in st.fly do world.remove(f.id) end
-	for _, b in st.bolts do world.remove(b.id) end
+	for _, b in st.bolts do world.set(b.id, { visible = false }) end
 	if st.cloud then world.remove(st.cloud.id) end
 	st.fly, st.bolts, st.cloud, st.fireworks = {}, {}, nil, {}
 end

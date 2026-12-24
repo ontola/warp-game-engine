@@ -42,8 +42,10 @@ cargo run --release -p warp -- run games/hexstead
 | `lib/island` | Ground chunks, sea and lake as packed `world.mesh` parts, built in steps so the next island grows while the last one celebrates. |
 | `lib/decor` | What stands on each field: Warp Vegetation card trees (`assets/trees`, `tools/tree_forms.py`), sheep, windmills, farmsteads, kilns, mines, reeds, harbours with piers and boats. |
 | `lib/pieces` | Hamlets, towns and roads in player colours, rising out of the ground when built; the glowing hints of where a phone player may build. |
+| `lib/flags` | What carries a player's colour: a banner at each village, the sail of their ship, and the standard on the beach that rises for whoever is on turn and stands over the winner. The round medallion holds the seat's emblem. |
+| `lib/pool` | Every generated mesh comes from here. A new mesh rebuilds the renderer and stops the picture, so init makes all a game and the next island can need, and later ones rewrite a spare. `debug.census().late` counts slips; the test wants 0. |
 | `lib/die` | A die as real geometry: round edges, a hollow bowl with a soft lip for every pip. |
-| `lib/life` | What moves between turns: villagers and ox carts on the players' roads, chimney smoke, sailing boats, gulls and dolphins. All made once in init, for show only. |
+| `lib/life` | What moves between turns: villagers and ox carts on the players' roads, chimney smoke, a ship for every player, gulls and dolphins. For show only. |
 | `lib/show` | Giant dice tumbling onto a spit of sand, a 3D card rising from each field that produces and flying to the village that earns it, the storm cloud with rain and lightning, fireworks. |
 | `lib/tv` | The camera director (sweep, close-ups, dice, aim, winner orbit) and a light overlay in the Godot game's paper look: number tokens, harbour tags, scores, market day, turn banner, offers. |
 | `lib/mk` | Small flat-shaded mesh builder with colour and finish packed in the vertex uv. |
