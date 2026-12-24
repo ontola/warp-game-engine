@@ -96,10 +96,16 @@ fn shrines_rise_ahead_and_before_their_ward() {
                     let at = p(a.pos);
                     // Up against a shut wall is as far ahead as anything can be.
                     let at_wall = w.run.wards.iter().any(|wd| wd.k >= 0 && !wd.opening && (wd.past(glam::Vec2::new(a.pos.x, a.pos.z)).0 + 2.0).abs() < 0.5);
-                    // The boss's shrine stands in its arena, which the party
-                    // can't leave until it rises: anywhere in there is near.
-                    let arena = if seen / 4 == 2 { w.level.clearings[2].z } else { 2.5 };
-                    assert!(at_wall || at + arena >= front, "seed {seed}: shrine {} altar at {at} m, behind the front at {front} m (clearings {:?})", seen / 4, w.level.clearing_at);
+                    // The boss's shrine stands in the middle of its arena, and
+                    // the party can be anywhere in there, its far edge
+                    // included: what counts is that the tomes are in it too.
+                    if seen / 4 == 2 {
+                        let c = w.level.clearings[2];
+                        let off = glam::Vec2::new(a.pos.x - c.x, a.pos.z - c.y).length();
+                        assert!(off < c.z, "seed {seed}: an altar {off} m from the middle of an arena of {} m", c.z);
+                    } else {
+                        assert!(at_wall || at + 2.5 >= front, "seed {seed}: shrine {} altar at {at} m, behind the front at {front} m (clearings {:?})", seen / 4, w.level.clearing_at);
+                    }
                     for wd in w.run.wards.iter().filter(|wd| wd.k == (seen / 4) as i32 && !wd.opening) {
                         let (d, within) = wd.past(glam::Vec2::new(a.pos.x, a.pos.z));
                         assert!(!within || d < -1.0 || d > 12.0, "seed {seed}: an altar at {:?}, {d} m past the ward", a.pos);
