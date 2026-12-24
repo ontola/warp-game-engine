@@ -1,5 +1,8 @@
 //! Stage data for the GPU meadow renderer. No CPU root list, moving plant
 //! pool, photographed fallback, or bounded demonstration rectangle.
+#[path = "grass_verge.rs"]
+mod grass_verge;
+use glam::Vec2;
 use render::{
     meadow_data::{MAX_FIELD_SAMPLES, MeadowField, MeadowGeometry, ROOT_CELL},
     meadow_windswept::WindsweptRecipe,
@@ -220,31 +223,15 @@ pub fn build(
         override_band.as_deref(),
     )? };
     let mut samples = terrain_samples(heightfield, chunks)?;
-    // Reuse the meadow clearance channel for river banks. Only visit the
-    // small grid rectangles containing wet segments, even on long stages.
-    for r in &stage.rivers {
-        let to_grid = |p: gdcompat::math::V2| {
-            (glam::Vec2::new(p.x, p.y) - glam::Vec2::from_array(heightfield.origin)) / heightfield.cell
-        };
-        let pad = glam::Vec2::splat((r.half as f32 + 4.) / heightfield.cell);
-        for (i, pair) in r.pts.windows(2).enumerate() {
-            if r.wet[i] == 0 || r.wet[i + 1] == 0 { continue; }
-            let a = to_grid(pair[0]);
-            let b = to_grid(pair[1]);
-            let delta = b - a;
-            let min = (a.min(b) - pad).floor().as_uvec2();
-            let max = (a.max(b) + pad).ceil().as_uvec2();
-            for z in min.y..=max.y.min(heightfield.h - 1) {
-                for x in min.x..=max.x.min(heightfield.w - 1) {
-                    let sample = &mut samples[(z * heightfield.w + x) as usize];
-                    let q = glam::Vec2::new(x as f32, z as f32) - a;
-                    let t = (q.dot(delta) / delta.length_squared().max(1e-6)).clamp(0., 1.);
-                    let edge = (q - delta * t).length() * heightfield.cell - r.half as f32;
-                    if sample[0] <= r.levels[i].max(r.levels[i + 1]) + 0.6 {
-                        sample[1] = sample[1].min(edge);
-                    }
-                }
-            }
+    let origin = Vec2::from_array(heightfield.origin);
+    grass_verge::banks(stage, origin, heightfield.w, heightfield.h, |index, edge| {
+        samples[index][1] = samples[index][1].min(edge);
+    });
+    for (z, row) in samples.chunks_exact_mut(heightfield.w as usize).enumerate() {
+        for (x, sample) in row.iter_mut().enumerate() {
+            if sample[2] == 0.0 { continue; }
+            let p = origin + Vec2::new(x as f32, z as f32) * heightfield.cell;
+            sample[3] = -grass_verge::cutback(stage, p, sample[1]);
         }
     }
     // Growth scales blades about their fixed basal anchors, not the patch
@@ -315,11 +302,11 @@ pub fn build(
         "wind":"four GPU angle groups per patch; each blade bends about its own fixed root; current and previous pose share geometry",
         "material_variation":"stable world-space fresh/olive/dry patches plus small per-root and blade-height pigment variation; shared across source LODs",
         "root_distribution":"Stratified basal roots in overlapping rounded patches with tapered edge density; optional per-patch source budget retains every world patch and balanced wind groups/prototypes; stable world-root jitter and full-angle yaw, footprint independent of growth",
-        "growth_distribution":"smooth world-space variation at 9 m and 3 m scales with 5% stable per-patch variation; source and aggregate share the same growth",
+        "growth_distribution":"9 m and 3 m growth patches with an irregular, shorter, warmer and sparser verge at roads and water margins. Static cutback uses the same triangle interpolation and blade anchors across views and LODs.",
         "terrain_alignment":"root triangle gradient shears current/previous branch poses with inverse-transpose normals; 5 mm soil inset",
         "source_derived_closed_lods":false, "source_derived_ribbon_lods":true, "all_blades_retained":true, "voxel_representation":false,
         "lod_error_metric":"physical affine source-to-cut ribbon correspondence; conservative scalar fallback for unsupported geometry; projected error threshold unchanged",
-        "all_blades_retained_scope":"every authored blade survives source LOD selection; static road-edge habitat may reject blades before rasterization",
+        "all_blades_retained_scope":"Every authored blade survives source LOD selection. Static edge clearance and verge thinning reject blades consistently before rasterization.",
         "road_edge_filter":"stable per-blade road-plane habitat inside one native triangle; conservative whole-patch fallback at triangle boundaries",
         "geometry_count_scope":"selected patch source/submitted triangles and authored blades; upper bounds before per-blade habitat and raster visibility rejection",
         "nominal_blades_per_square_metre":blades as f64 / (ROOT_CELL as f64 * ROOT_CELL as f64),

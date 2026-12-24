@@ -1722,7 +1722,7 @@ impl App {
                 render::write_png(Path::new(path), size.width, size.height, &g.gpu.read_rgba8(target))?;
                 if self.args.feedback {
                     let png=Path::new(path);
-                    let mut meta=serde_json::json!({"capture":{"size":[size.width,size.height],"png":png},
+                    let mut meta=serde_json::json!({"seed":self.args.seed,"capture":{"size":[size.width,size.height],"png":png},
                         "drive":self.recorder.capture(&self.race,self.args.biome.as_deref())});
                     crate::drive_capture::save_visibility(png,&mut meta,capture_stats.as_ref().unwrap(),&self.built)?;
                     std::fs::write(png.with_extension("json"),serde_json::to_vec(&meta).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;

@@ -39,7 +39,7 @@ fn meadow_growth_factor(xz:vec2<f32>,cell:vec2<i32>,seed:u32)->f32 {
     return clamp(0.7+0.6*vigor,0.7,1.3);
 }
 
-struct MeadowGround {height:f32,road:f32,up:f32,valid:bool,slope:vec2<f32>,road_gradient:vec2<f32>,road_plane_safe:bool};
+struct MeadowGround {height:f32,road:f32,up:f32,valid:bool,slope:vec2<f32>,road_gradient:vec2<f32>,road_plane_safe:bool,cutback:f32};
 fn meadow_ground_at(xz:vec2<f32>)->MeadowGround {
     var result:MeadowGround;
     if meadow.grid.x<2u || meadow.grid.y<2u || meadow.field.z<=0.0 {return result;}
@@ -64,10 +64,11 @@ fn meadow_ground_at(xz:vec2<f32>)->MeadowGround {
        !all(abs(vec3<f32>(aa.y,bb.y,cc.y))<vec3<f32>(1e20)) {return result;}
     result.height=dot(vec3<f32>(aa.x,bb.x,cc.x),weights);
     result.road=dot(vec3<f32>(aa.y,bb.y,cc.y),weights);
+    result.cutback=dot(clamp(-vec3<f32>(aa.w,bb.w,cc.w),vec3<f32>(0.0),vec3<f32>(0.9)),weights);
     result.road_gradient=road_gradient;
     // A baked clearance plane can extend across neighbouring triangles. Natural
     // fields with a zero certificate keep their original within-triangle test.
-    result.road_plane_safe=meadow_ground[a].w>=meadow.support.x
+    result.road_plane_safe=(result.cutback==0.0 && meadow_ground[a].w>=meadow.support.x)
         || meadow_road_plane_safe(f,meadow.field.z,meadow.support.x);
     result.up=inverseSqrt(1.0+dot(slope,slope));result.slope=slope;result.valid=true;return result;
 }
@@ -152,7 +153,12 @@ fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
     let xz=(vec2<f32>(cell)+meadow_root_fraction(cell,seed))*meadow.field.w;
     let horizontal=distance(xz,view.cam.xz);
     if !page && (horizontal>=meadow.range.x || (meadow.support.z>1.5 && horizontal<meadow.shape.w)) {return result;}
-    let scale=meadow_growth_factor(xz,cell,seed)*meadow.shape.x;
+    let ground=meadow_ground_at(xz);
+    if !ground.valid || ground.up<=0.7 {return result;}
+    // Scale before testing road clearance so shorter blades can occupy
+    // the verge while still clearing it through their entire wind envelope.
+    let cut=ground.cutback*(0.89+0.11*meadow_random(cell,213u,seed));
+    let scale=meadow_growth_factor(xz,cell,seed)*meadow.shape.x*(1.0-cut);
     if scale<=0.0 {return result;}
     let variant=meadow_source_variant(cell,xz,seed,meadow.grid.w,meadow_recipe[0].z);
     var max_angle=0.0;
@@ -169,8 +175,6 @@ fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
     // the windswept recipe. Its angle varies with height but preserves length.
     let wind_margin=select(meadow.support.y*scale*max_angle*1.5,0.0,meadow.wind_history.w>0.5);
     let clearance=rest_radius+wind_margin;
-    let ground=meadow_ground_at(xz);
-    if !ground.valid || ground.up<=0.7 {return result;}
     let trim_road=ground.road_plane_safe && dot(ground.road_gradient,ground.road_gradient)>1e-8
         && all(abs(ground.road_gradient)<vec2<f32>(65504.0));
     var packed_road_gradient=0u;var usable_road=0.0;
@@ -188,6 +192,12 @@ fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
         // Avoid a per-vertex hash across millions of fully eligible blades.
         if usable_road-length(decoded)*meadow.support.x>=0.12 {packed_road_gradient=0u;}
     } else if ground.road<0.9+clearance {return result;}
+    // Thin individual blades only where the entire patch has already
+    // passed the road test. A partial patch keeps its stricter edge plane.
+    if packed_road_gradient==0u && cut>0.16 {
+        packed_road_gradient=MEADOW_THINNED;
+        usable_road=1.0-0.60*smoothstep(0.16,0.84,cut);
+    }
     let directions=array<vec2<f32>,4>(vec2<f32>(1.0,0.0),vec2<f32>(-1.0,0.0),vec2<f32>(0.0,1.0),vec2<f32>(0.0,-1.0));
     for(var k=0u;k<4u;k++) {
         let edge=meadow_ground_at(xz+directions[k]*clearance);
@@ -238,7 +248,8 @@ fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
     // anchor/blade radial bounds cover every angle, including road trimming.
     let yaw=meadow_random(cell,3u,seed)*MEADOW_TAU;
     let natural_pigment=meadow_material_tint(xz,cell,seed);
-    let pigment=select(natural_pigment,mix(vec3<f32>(1.0),natural_pigment,0.32),meadow_recipe[0].w>0.5);
+    let uncut=select(natural_pigment,mix(vec3<f32>(1.0),natural_pigment,0.32),meadow_recipe[0].w>0.5);
+    let pigment=uncut*mix(vec3<f32>(1.0),vec3<f32>(1.24,1.05,0.83),cut);
     result.plant.yaw=vec4<f32>(cos(yaw),sin(yaw),ground.slope);
     // World-cell identity has already seeded placement/wind. These formerly
     // unused render words carry the edge plane in both serialized layouts.

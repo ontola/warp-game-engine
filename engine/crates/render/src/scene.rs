@@ -1030,6 +1030,8 @@ impl Scene {
 
     /// A rippled water surface with an untextured tint. Supply depth above
     /// the bed in UV.x and coverage (0 at open edges, 1 inside) in UV.y.
+    /// For horizontal water, a horizontal normal supplies the downstream
+    /// direction instead. Upward normals give stationary open water.
     pub fn set_material_water(&mut self, material: u32, alpha: f32) {
         self.set_material_blend(material, alpha, true);
         let blend = self.blended_materials.get_mut(&material).unwrap();
