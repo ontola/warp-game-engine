@@ -205,9 +205,15 @@ pub(crate) fn forward_lit_game_free() -> &'static str {
 /// surface may call, on every tier. Put in front of the surface source.
 pub(crate) const SURFACE_LIB: &str = include_str!("shaders/surface_lib.wgsl");
 
+/// Shared open water for game surfaces (water_surface.wgsl, `warp_water`):
+/// pure like the `warp_` library and put in front of every surface with it.
+pub(crate) const WATER_LIB: &str = include_str!("shaders/water_surface.wgsl");
+
 /// A game surface without its own `game_glow` gets the one that adds none,
 /// and every surface gets the `warp_` library in front of it.
 fn with_glow(mut source: String) -> String {
+    source.insert_str(0, "\n");
+    source.insert_str(0, WATER_LIB);
     source.insert_str(0, "\n");
     source.insert_str(0, SURFACE_LIB);
     if !source.contains("fn game_glow(") {
@@ -585,6 +591,17 @@ mod tests {
         let module = naga::front::wgsl::parse_str(&format!("const SURFACE_LOW_DETAIL: bool = false;\n{SURFACE_LIB}")).unwrap();
         assert!(module.global_variables.is_empty());
         for (_, f) in module.functions.iter() { assert!(f.name.as_deref().unwrap().starts_with("warp_")); }
+        // The open water beside it follows the same rules.
+        for banned in ["@group", "var<uniform", "var<storage", "textureSample", "override "] {
+            assert!(!WATER_LIB.contains(banned), "water_surface.wgsl uses {banned}");
+        }
+        for low in [false, true] {
+            let source = format!("const SURFACE_LOW_DETAIL: bool = {low};\n{WATER_LIB}");
+            validate("water_surface", &source);
+            let module = naga::front::wgsl::parse_str(&source).unwrap();
+            assert!(module.global_variables.is_empty());
+            for (_, f) in module.functions.iter() { assert!(f.name.as_deref().unwrap().starts_with("warp_water")); }
+        }
     }
 
     /// The whole 26-file shading chain with the library in front of the
