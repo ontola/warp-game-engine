@@ -55,7 +55,7 @@ Climb, tower of coins). No template: `engine/crates/warp/starter/` (same as
 - `world`: spawn cube, pane, sphere, capsule, outline, wire, glTF path; parenting, raycast, `move` (character mover), `separate`, `mesh`/`reshape` (generated meshes), `heightfield`, `.lods.json` LODs.
 - `fx`: `explosion` (the one shared explosion, `render::blast`), `flame`, `exhaust_smoke`, `burst`, `ring`, `water`, `spray`, `dent`, `gib_mist`.
 - `vehicles`: the shared four-wheel car solver (`vehicles.rs`, `engine/docs/physics.md`). `props`: breakable street props on `physics::knockdown`.
-- `humans`: Warp Humans pools from `[humans.*]` in game.toml, poses, traversal (grab, climb, vault, board), hands, ragdolls, distant crowds (`engine/docs/warp-humans.md`; every profile field in `games/human-portraits/game.toml`). `motion.walker`: foot placement (`engine/docs/motion.md`).
+- `humans`: Warp Humans pools from `[humans.*]` in game.toml, poses, traversal (grab, climb, vault, board), hands, ragdolls, distant crowds, suits and a cyclist's kit (`tailoring`) (`engine/docs/warp-humans.md`; every profile field in `games/human-portraits/game.toml`). `motion.walker`: foot placement (`engine/docs/motion.md`).
 - `plants.grow` (grown GPU trees), `grass.set` (GPU meadow), `sky` presets, `set_time`, `clouds`, `light`/`post`/`lights`, `camera` (cuts, dynamic split, depth of field).
 - `sound`: the game's `sounds/*.luau` synth patches, 3D (`engine/docs/audio.md`). `hud`: text, shapes, prompts, Splitscreen Club faces.
 - `cells`: falling sand, water, lava with chunk meshes. `storage`: JSON saves. `phone`: phone companion. Stories (`apply_story`), mods (`engine/docs/mods.md`), online (`engine/docs/online.md`), live MCP (`engine/docs/live-control.md`).
@@ -211,8 +211,8 @@ All art is Warp primitives; 9 synth patches `sounds/*.luau`.
 
 ### Downhill Rush (`games/downhill-rush`): one-screen downhill BMX, 1-4 plus bots
 
-- **Assets**: no models, all procedural low poly. Synth patches `sounds/world|bike|ui.luau`; `sounds/brief.json` for the sound picker.
-- **Logic** (`lib/`): `course` (analytic mountain with sections: fork, ridge, ramp, village) [reusable], `mountain` (30 m chunk streaming from a fixed mesh pool) [reusable], `bike` (rider physics, 15-point stick ragdoll) [reusable], `rider` (16-piece rider), `bot` (scores a fan of lines), `traffic` (cars, hikers, wildlife), `hud` (sticker style), `audio` (per-cue level, pitch variance, cooldown) [reusable], `lowpoly` (flat-shaded mesh builder, colour in uv) [reusable], `marks`, `landing`, `rng` [reusable].
+- **Assets**: baked props in `assets/props/` with `-low` versions for phones: chalets, adobe houses, race gates, cars (`tools/bake_built.py`), mountain bike in parts with turning wheels and cranks (`tools/bake_bike.py`), grass, shrubs, sage, sheep, cactus (`tools/bake_props.py`), trees in autumn colours (`tools/tree_forms.py`), scanned rocks and ferns (`tools/scan_props.py`) [reusable]. Synth patches `sounds/world|bike|ui.luau`, and `sounds/nature.luau` with birds, insects, wind and brook per landscape [reusable]; `sounds/brief.json` for the sound picker.
+- **Logic** (`lib/`): `course` (analytic mountain with sections: fork, ridge, ramp, village) [reusable], `mountain` (30 m chunk streaming from a fixed mesh pool) [reusable], `bike` (rider physics, 15-point stick ragdoll) [reusable], `rider` (Warp Human in the engine's `cycle` pose and riding kit, helmet and pack placed from `humans.joint`) [reusable], `bot` (scores a fan of lines), `traffic` (cars, hikers, wildlife), `hud` (sticker style), `audio` (per-cue level, pitch variance, cooldown) [reusable], `lowpoly` (flat-shaded mesh builder, colour in uv) [reusable], `marks`, `landing`, `rng` [reusable].
 - Realistic revamp uses engine vegetation, scanned rocks and Warp Human riders (see the game README).
 
 ### Bombing Bugs (`games/bombing-bugs`): bomberman with clay insects, 1-4
@@ -293,6 +293,7 @@ Capsules collect orbs, split screen, bot chases nearest orb. Same files as the `
 | Trees as meshes | `engine/tools/woodland.py`, `games/bake_woodland.py`, `engine/tools/plant_glb.py` |
 | Simple glTF from code | `games/warp-theft-auto/scripts/mesh_glb.py`, `games/pocket-aces/tools/make_assets.py` |
 | Find and rank sounds | `games/spellstorm/tools/sound_picker.py`, `sound_judge.py` |
+| Take the hiss out of a recorded loop | `games/downhill-rush/tools/bake_brook.py` |
 | CC0 recordings by hash | `samples.lock` pattern (`games/dead-miles`) |
 | Warp Humans mesh | `engine/tools/cook-humans.py` |
 | Explosion smoke | `engine/tools/bake-explosion-smoke.py` |
@@ -330,6 +331,6 @@ kit or engine and update this list.
 - **Sound**: `sounds/*.luau` patches in Growing Guns, Hollowhearth, Donut Patrol, Dead Miles; recorded CC0 sets in Spellstorm (fantasy), SpaceRacer (sci-fi), Growing Guns (crowd), Donut Patrol (panic, guns), Game Room (UI).
 - **Platforming**: `kit/controller` platformer, Relay Keepers `jump`, Game Room `sim`.
 - **Card and table games**: Pocket Aces `rules`, cards and chips generator, phone companion.
-- **Board games with phones**: Hidden Armies `rules` (hidden information per side), `phone/` board grid, `show` battle films; Goose Trail dice (`pieces.die`), spiral track, Throw-button phone page.
+- **Board games with phones**: Hidden Armies `rules` (hidden information per side), `phone/` board grid, `show` battle films; Goose Trail dice (`pieces.die`), spiral track, Throw-button phone page. Hexstead: hex board with phone picker and trading, glossy dice with hollow pips (`die`), painted goods cards (`tools/make_cards.js`), villagers, boats and gulls (`life`).
 - **Modding**: Hollowhearth `lib/mod*`, Growing Guns `mods/`, Spellstorm `mods/`, `engine/docs/mods.md`.
 - **UI**: `lobbies/game-room/DESIGN.md` first, then `kit/ui`.

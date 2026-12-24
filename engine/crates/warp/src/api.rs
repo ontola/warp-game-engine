@@ -2127,24 +2127,28 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("spawn", f!(core, move |_, (pool, opts): (String, Option<Table>)| {
             let mut c = lock(&core);
             sim(&c, "humans.spawn")?;
-            let (mut pos, mut yaw, mut look, mut resident) = (Vec3::ZERO, 0.0, None, None);
+            let (mut pos, mut yaw, mut look, mut resident, mut scale) = (Vec3::ZERO, 0.0, None, None, 1.0);
             if let Some(t) = opts {
-                for (k, v) in options(&t, &["pos", "yaw", "look", "resident"], "humans.spawn")? {
+                for (k, v) in options(&t, &["pos", "yaw", "look", "resident", "scale"], "humans.spawn")? {
                     match k.as_str() {
                         "pos" => pos = vec3(&v, "humans.spawn pos")?,
                         "yaw" => yaw = number(&v, "humans.spawn yaw")?,
                         "look" => look = Some(t.raw_get::<usize>("look")?),
                         "resident" => resident = Some(t.raw_get::<usize>("resident")?),
+                        "scale" => scale = number(&v, "humans.spawn scale")?,
                         _ => unreachable!(),
                     }
                 }
             }
-            c.humans.spawn_with_look(&pool, pos, yaw, look, resident).map_err(rt)
+            if !(0.25..=4.0).contains(&scale) { return Err(rt("humans.spawn scale must be 0.25 to 4".to_string())); }
+            let id = c.humans.spawn_with_look(&pool, pos, yaw, look, resident).map_err(rt)?;
+            if let Some(id) = id { c.humans.scale(id, scale); }
+            Ok(id)
         })),
         ("set", f!(core, move |_, (id, opts): (u32, Table)| {
             let mut c = lock(&core);
             sim(&c, "humans.set")?;
-            let o = options(&opts, &["pos", "yaw", "pose", "t", "tired", "coil", "visible", "grip", "support", "pitch", "motion", "grounded", "floor", "shirt", "skin", "look_at"], "humans.set")?;
+            let o = options(&opts, &["pos", "yaw", "pose", "t", "tired", "coil", "visible", "grip", "support", "pitch", "motion", "grounded", "floor", "shirt", "skin", "ride", "look_at"], "humans.set")?;
             let Some(p) = c.humans.people.get_mut(&id) else { return Ok(false) };
             let mut up = false;
             let mut reset_phase = false;
@@ -2163,6 +2167,21 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                     "t" => p.t = number(&v, "humans.set t")?.clamp(0.0, 1.0),
                     "grip" => p.hold.grip = vec3(&v, "humans.set grip")?,
                     "support" => p.hold.support = vec3(&v, "humans.set support")?,
+                    "ride" => {
+                        let Value::Table(t) = &v else { return Err(rt("humans.set ride: expected a table".to_string())) };
+                        let mut r = p.ride;
+                        for (key, value) in options(t, &["pelvis", "chest", "hand_l", "hand_r", "foot_l", "foot_r"], "humans.set ride")? {
+                            let at = vec3(&value, "humans.set ride")?;
+                            match key.as_str() {
+                                "pelvis" => r.pelvis = at, "chest" => r.chest = at,
+                                "hand_l" => r.hand_l = at, "hand_r" => r.hand_r = at,
+                                "foot_l" => r.foot_l = at, "foot_r" => r.foot_r = at,
+                                _ => unreachable!(),
+                            }
+                        }
+                        if !r.is_finite() { return Err(rt("humans.set ride needs finite points".to_string())); }
+                        p.ride = r;
+                    }
                     "pitch" => p.hold.pitch = number(&v, "humans.set pitch")?.clamp(-1.45, 1.45),
                     // They watch it until told otherwise; false lets them look about again.
                     "look_at" => p.gaze.wanted = if matches!(v, Value::Boolean(false) | Value::Nil) { None } else { Some(vec3(&v, "humans.set look_at")?) },

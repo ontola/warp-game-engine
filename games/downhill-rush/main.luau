@@ -159,13 +159,14 @@ local function set_weather(c: any)
 	-- Towards the sun: high over the camera's shoulder by day; at dusk low
 	-- and from the side, so everything throws a long shadow across the slope.
 	local yaw = c.view_heading(Course.START_LINE) + math.rad(if w == "dusk" then 235.0 else 140.0)
-	local pitch = math.rad(if w == "dusk" then 24.0 else 58.0)
+	-- The desert's canyon walls would put half the course in shade, so its sun stands higher.
+	local pitch = math.rad(if w == "dusk" then 24.0 elseif c.biome == "desert" then 54.0 else 46.0)
 	sky.set(SKIES[w])
 	light.reset()
 	lights.clear()
 	local look: any = {
 		sun = vec(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)),
-		fog_density = if w == "fog" then 0.015 elseif w == "rain" then 0.007 elseif snow then 0.0036 else 0.0022,
+		fog_density = if w == "fog" then 0.015 elseif w == "rain" then 0.007 elseif snow then 0.0018 else 0.0011,
 	}
 	if w == "fog" then look.fog_start = 6.0 end
 	if w == "rain" then look.sun_lux = 22000 end
@@ -173,13 +174,13 @@ local function set_weather(c: any)
 	if w == "dusk" then look.sun_lux, look.sky_lux = 5000, 2000 end
 	light.set(look)
 	if w == "rain" then
-		post.set({ saturation = 0.95, contrast = 1.02, bloom = 0.1 })
+		post.set({ saturation = 0.92, contrast = 1.03, bloom = 0.1, vignette = 0.2 })
 	elseif w == "fog" then
 		post.set({ saturation = 1.05, contrast = 1.0, bloom = 0.2 })
 	elseif w == "dusk" then
-		post.set({ saturation = 1.25, contrast = 1.08, bloom = 0.35 })
+		post.set({ saturation = 1.08, contrast = 1.04, bloom = 0.3 })
 	else
-		post.set({ saturation = 1.2, contrast = 1.08, bloom = 0.15 })
+		post.set({ saturation = 1.08, contrast = 1.08, bloom = 0.12, vignette = 0.18 })
 	end
 	hud_.rain = w == "rain"
 	dust_look = { color = if snow then "#e8eef2" elseif c.biome == "desert" then "#c9a36e" else "#a58a66", roughness = 1.0 }
@@ -190,6 +191,17 @@ end
 -- What the weather does every tick: drops that land around the pack in the
 -- rain, a lamp on every bike at dusk.
 local lamps: { any } = {}
+-- Dust and water in the air are soft particles: `size` metres across at
+-- first, thrown out at up to `speed`. A phone gets a third of them.
+local FEW = if game.phone() then 0.34 else 1.0
+local function dust(at: vector, count: number, speed: number, size: number, along: vector?)
+	fx.particles(at, { preset = "dust", count = math.ceil(count * FEW), speed = { speed * 0.2, speed }, life = { 0.5, 1.2 }, size = { size * 0.5, size }, direction = UP, spread = 1.4, radius = size, velocity = along or vec(0, 0, 0), gravity = 0.6, drag = 2.6, turbulence = 1.0, color = `{dust_look.color}48`, color_end = `{dust_look.color}00` })
+end
+
+local function drops(at: vector, count: number, speed: number, along: vector?)
+	fx.particles(at, { preset = "dust", count = math.ceil(count * FEW), speed = { 0.8, speed }, life = { 0.3, 0.75 }, size = { 0.03, 0.09 }, direction = UP, spread = 0.9, radius = 0.12, velocity = along or vec(0, 0, 0), gravity = 9.8, drag = 0.4, turbulence = 0, stretch = 0.03, color = "#dbe8eee0", color_end = "#c4d6de80" })
+end
+
 local function weather_tick()
 	if weather == "rain" then
 		for _ = 1, 2 do
@@ -572,7 +584,7 @@ local function rider_events(r: any)
 	if b.landed then
 		audio.play("land", r.at, clamp(b.impact / 6.0, 0.3, 1.5), { hard = if b.hard_landing then 1 else 0 })
 		if dust_look and b.impact > 3.0 then
-			fx.burst(r.at - vec(0, 0.7, 0), { color = dust_look.color, roughness = 1.0, emissive = 0, count = 5, speed = 2.5, life = 0.5, size = 0.22, flat = true })
+			dust(r.at - vec(0, 0.7, 0), 16, 3.0, 0.4)
 		end
 		if r.human and b.hard_landing then players.rumble(r.id, 0.5, 0.15) end
 	end
@@ -580,7 +592,7 @@ local function rider_events(r: any)
 	if b.scrape > 0.3 then audio.play("scrape", r.at, clamp(b.scrape / 3.0, 0.4, 1.3)) end
 	if b.wet and not r.was_wet and b.v > 2.0 then
 		audio.play("splash", r.at, clamp(b.v / 8.0, 0.4, 1.3))
-		fx.burst(r.at - vec(0, 0.6, 0), { color = "#cfe6f2", roughness = 0.3, emissive = 0, count = 7, speed = 3.5, life = 0.45, size = 0.16, gravity = 9 })
+		drops(r.at - vec(0, 0.6, 0), 60, 4.5, r.view.going * (b.v * 0.4))
 	end
 	r.was_wet = b.wet
 	if b.crashes > r.seen_crashes then
@@ -707,11 +719,21 @@ local function ride_feel()
 		t.soft += if snow then 1.0 elseif sf == Course.GRASS then 0.7 elseif sf == Course.ROCK or sf == Course.ASPHALT then 0.0 else 0.25
 		if b.wet then t.wet += 1 end
 		if b.pedaling < 0.1 and b.v > 2.0 then t.coast += 1 end
+		-- Wheels through water leave a wake and throw spray.
+		for w = 1, 2 do
+			local at = r.view.wet[w]
+			if at and b.v > 0.5 then
+				fx.water(r.slot * 2 + w, at, clamp(b.v / 13.0, 0.15, 0.75))
+				if b.v > 3.0 and tick_n % 3 == w then
+					drops(at, 24, 2.0 + b.v * 0.35, r.view.going * (b.v * 0.35))
+				end
+			end
+		end
 		-- Dust off a sliding tyre.
 		if b.skid > 0.45 and b.v > 3.0 and dust_look and not b.wet then
 			r.dust += 1
 			if r.dust % 5 == 0 then
-				fx.burst(r.at - vec(0, 0.75, 0), { color = dust_look.color, roughness = 1.0, emissive = 0, count = 2, speed = 1.6, life = 0.45, size = 0.2, flat = true })
+				dust(r.at - vec(0, 0.75, 0), 4, 1.6, 0.35, r.view.going * (b.v * 0.25))
 			end
 		end
 	end
@@ -732,6 +754,22 @@ local function nearest_car(): vector?
 		end
 	end
 	return pos
+end
+
+-- The closest stream to the middle of the picture, for the sound of it.
+local water_near: vector? = nil
+local function nearest_water()
+	local c = G.course
+	local best, near = 60.0, nil
+	for _, st in c.streams do
+		if abs(st.s - focus_s) < 70.0 then
+			local x, y, z = c.world(c.stream_line(st, focus_d), focus_d)
+			local at = vec(x, y, z)
+			local far = magnitude(at - cam_target)
+			if far < best then best, near = far, at end
+		end
+	end
+	water_near = near
 end
 
 local function init()
@@ -838,15 +876,31 @@ local function tick(dt: number, input: any)
 	-- Rolling boulders kick up dust each time they land.
 	if dust_look and tick_n % 5 == 0 then
 		for _, bo in traffic.boulders do
-			fx.burst(bo.pos - vec(0, 0.9, 0), { color = dust_look.color, roughness = 1.0, emissive = 0, count = 3, speed = 2.2, life = 0.6, size = 0.3, flat = true })
+			dust(bo.pos - vec(0, 0.9, 0), 8, 2.4, 0.6)
 		end
 	end
 	update_camera(dt)
 	camera.set(1, { pos = cam_pos, target = cam_target, fov = CAMERA_FOV })
+	-- A look at one rider from close by, for checking how things look
+	-- (console: `lua state.look_cam = {rider, yaw, distance}`).
+	local lc = state.look_cam
+	if type(lc) == "table" and views[lc[1]] and views[lc[1]].shown then
+		local at = views[lc[1]].head_at - vec(0, 1.6, 0)
+		local a = lc[2] or 0.0
+		local dist = lc[3] or 5.0
+		camera.set(1, { pos = at + vec(sin(a) * dist, dist * 0.45, cos(a) * dist), target = at, fov = 40 })
+	end
 	mountain.update(focus_s, BUILD_BUDGET)
 	marks.update(dt, cam_target)
 	landing.update(G.riders, c, cam_target)
-	audio.update(dt, cam_pos, cam_target, tyres, nearest_car())
+	-- A wheel spins on in the air, so a jump rattles too.
+	for _, r in G.riders do
+		local b = r.bike
+		local free = not (r.out or r.respawn_left > 0.0 or b.crashed) and b.pedaling < 0.1 and b.v > 1.0
+		audio.hub(r.slot, if free then b.v else nil, r.at, r.human ~= nil and r.human ~= false, dt)
+	end
+	if tick_n % 12 == 0 then nearest_water() end
+	audio.update(dt, cam_pos, cam_target, tyres, nearest_car(), water_near)
 	hud_.tick(dt, G)
 	if tick_n % 30 == 0 then
 		for _, r in G.riders do r.keys = r.human and hud.key(r.id, "A") ~= nil end

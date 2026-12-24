@@ -440,7 +440,14 @@ keyboard mapping is in `app::input`.
   played by `t`, 0 to 1), `dead` (the fall over `t`) and `down` (lying).
   [Traversal poses](motion.md#ledges-and-vehicle-seats) use `grab`, `climb`,
   `vault` and `board` for reaching a lip, pulling up, clearing an obstacle
-  and getting into a car.
+  and getting into a car. `cycle` rides a bike: `humans.set(id, {pose="cycle",
+  ride={pelvis=..., chest=..., hand_l=..., hand_r=..., foot_l=..., foot_r=...}})`
+  puts those six points in the person's own space (+X left, +Y up, +Z ahead,
+  metres from `pos`), set every tick from the bike's saddle, grips and
+  pedals; the trunk leans to the chest, arms and legs reach by two-bone IK
+  and the head looks ahead (Downhill Rush's riders).
+  `humans.spawn(pool, {scale=k})` draws that person `k` times their own
+  height (0.25 to 4), for games built larger than life.
   `humans.set(id, {pose="pat", grip=vector.create(0, 0.07, 0.44), pitch=-0.08, t=1})`
   rests the open right hand on a shoulder. Use a pool with `gripping=false`.
   `grip` is the offset from the actor's right shoulder to the wrist in metres
