@@ -160,13 +160,13 @@ local function set_weather(c: any)
 	-- and from the side, so everything throws a long shadow across the slope.
 	local yaw = c.view_heading(Course.START_LINE) + math.rad(if w == "dusk" then 235.0 else 140.0)
 	-- The desert's canyon walls would put half the course in shade, so its sun stands higher.
-	local pitch = math.rad(if w == "dusk" then 24.0 elseif c.biome == "desert" then 56.0 else 44.0)
+	local pitch = math.rad(if w == "dusk" then 24.0 elseif c.biome == "desert" then 54.0 else 46.0)
 	sky.set(SKIES[w])
 	light.reset()
 	lights.clear()
 	local look: any = {
 		sun = vec(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)),
-		fog_density = if w == "fog" then 0.015 elseif w == "rain" then 0.007 elseif snow then 0.0026 else 0.0022,
+		fog_density = if w == "fog" then 0.015 elseif w == "rain" then 0.007 elseif snow then 0.0018 else 0.0011,
 	}
 	if w == "fog" then look.fog_start = 6.0 end
 	if w == "rain" then look.sun_lux = 22000 end
@@ -180,7 +180,7 @@ local function set_weather(c: any)
 	elseif w == "dusk" then
 		post.set({ saturation = 1.08, contrast = 1.04, bloom = 0.3 })
 	else
-		post.set({ saturation = 1.02, contrast = 1.06, bloom = 0.12, vignette = 0.18 })
+		post.set({ saturation = 1.08, contrast = 1.08, bloom = 0.12, vignette = 0.18 })
 	end
 	hud_.rain = w == "rain"
 	dust_look = { color = if snow then "#e8eef2" elseif c.biome == "desert" then "#c9a36e" else "#a58a66", roughness = 1.0 }
@@ -708,6 +708,16 @@ local function ride_feel()
 		t.soft += if snow then 1.0 elseif sf == Course.GRASS then 0.7 elseif sf == Course.ROCK or sf == Course.ASPHALT then 0.0 else 0.25
 		if b.wet then t.wet += 1 end
 		if b.pedaling < 0.1 and b.v > 2.0 then t.coast += 1 end
+		-- Wheels through water leave a wake and throw spray.
+		for w = 1, 2 do
+			local at = r.view.wet[w]
+			if at and b.v > 0.5 then
+				fx.water(r.slot * 2 + w, at, clamp(b.v / 9.0, 0.2, 1.0))
+				if b.v > 3.0 and tick_n % 3 == w then
+					fx.burst(at, { color = vec(0.72, 0.8, 0.83), roughness = 0.2, emissive = 0, count = 3, speed = 1.2 + b.v * 0.22, life = 0.45, size = 0.07, flat = true })
+				end
+			end
+		end
 		-- Dust off a sliding tyre.
 		if b.skid > 0.45 and b.v > 3.0 and dust_look and not b.wet then
 			r.dust += 1

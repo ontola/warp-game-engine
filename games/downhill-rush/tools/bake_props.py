@@ -368,6 +368,62 @@ def tuft(i, seed, dry):
     export(f"tuft-{i}")
 
 
+def sward(name, seed, low, high, dry, blades=520, broad=1.0):
+    """A square of meadow about 2.6 m across that tiles loosely with its
+    neighbours: broad blades in clumps, thinning out towards the rim. One mesh
+    and one small picture: every blade takes a column of it as its colour."""
+    clear()
+    rng = random.Random(seed)
+    h, w = 32, 32
+    ramp = np.linspace(0, 1, h)[::-1, None, None]
+    img = np.array(low) * (1 - ramp) + np.array(high) * ramp
+    img = np.repeat(img, w, axis=1)
+    nrng = np.random.default_rng(seed)
+    img *= (0.78 + 0.44 * nrng.random(w))[None, :, None]
+    straw = nrng.random(w) < dry
+    img[:, straw] = img[:, straw] * 0.35 + np.array((0.56, 0.5, 0.28)) * (0.35 + 0.65 * ramp) * 0.65
+    m = material(name, picture(name, img), 0.85)
+    clumps = [(rng.uniform(-1.3, 1.3), rng.uniform(-1.3, 1.3), rng.uniform(0.55, 1.7)) for _ in range(26)]
+    verts, faces, uvs = [], [], []
+    for _ in range(blades):
+        cx, cz, tall = rng.choice(clumps)
+        x, z = cx + rng.gauss(0, 0.15), cz + rng.gauss(0, 0.15)
+        a = rng.uniform(0, 2 * math.pi)
+        lean = np.array([math.cos(a), 0, math.sin(a)]) * rng.uniform(0.05, 0.2)
+        hh = rng.uniform(0.18, 0.36) * tall
+        side = np.array([-math.sin(a), 0, math.cos(a)]) * rng.uniform(0.013, 0.024) * broad
+        u = (rng.randrange(w) + 0.5) / w
+        base = np.array([x, -0.05, z])
+        j = len(verts)
+        for t, k in ((0.0, 1.0), (0.55, 0.8)):
+            c = base + lean * t * t + np.array([0, (hh + 0.05) * t, 0])
+            verts += [tuple(c - side * k), tuple(c + side * k)]
+            uvs += [(u, t), (u, t)]
+        verts.append(tuple(base + lean + np.array([0, hh + 0.05, 0])))
+        uvs.append((u, 0.98))
+        faces += [(j, j + 1, j + 3, j + 2), (j + 2, j + 3, j + 4)]
+    obj = mesh("blades", verts, faces, uvs, m)
+    m.use_backface_culling = False
+    # Blades take the light of the ground they stand on, or a field of them
+    # glitters like foil.
+    up = [(rng.uniform(-0.25, 0.25), rng.uniform(-0.25, 0.25), 1.0) for _ in range(len(faces) // 2)]
+    normals = []
+    for i in range(len(verts)):
+        n = np.array(up[i // 5])
+        normals.append(tuple(n / np.linalg.norm(n)))
+    obj.data.normals_split_custom_set_from_vertices(normals)
+    export(name)
+
+
+def swards():
+    for i in range(3):
+        sward(f"sward-green-{i}", 700 + i, (0.09, 0.14, 0.04), (0.47, 0.57, 0.2), 0.12)
+        # Phones: a sixth of the blades, each as wide as three.
+        sward(f"sward-green-low-{i}", 700 + i, (0.09, 0.14, 0.04), (0.47, 0.57, 0.2), 0.12, 85, 3.0)
+        sward(f"sward-dry-low-{i}", 710 + i, (0.17, 0.15, 0.06), (0.62, 0.56, 0.28), 0.45, 85, 3.0)
+        sward(f"sward-dry-{i}", 710 + i, (0.17, 0.15, 0.06), (0.62, 0.56, 0.28), 0.45)
+
+
 def bark_skin(seed, base, streak):
     """Bark: vertical fibres and cracks."""
     rng = np.random.default_rng(seed)
@@ -463,6 +519,10 @@ def export(name):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    if "swards" in sys.argv:
+        swards()
+        return
+    swards()
     for i in range(4):
         saguaro(i)
     for i in range(3):

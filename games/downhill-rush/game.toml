@@ -15,6 +15,7 @@ memory_mb = 192
 # The riders: Warp Humans posed on the bikes ("cycle"), in their colours.
 [humans.riders]
 count = 8
+reserved = 8 # A phone keeps a quarter of the rest: every rider has to be there.
 variety = 8
 gripping = true
 dye = true
@@ -24,6 +25,7 @@ seed = 11
 
 [humans.hikers]
 count = 8
+reserved = 8 # You can ride into them, so none may go missing either.
 variety = 4
 dye = true
 height = [1.6, 1.9]

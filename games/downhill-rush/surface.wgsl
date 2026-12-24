@@ -106,7 +106,7 @@ fn dr_grass(p: vec3<f32>, fw: f32) -> DrMat {
     let field = warp_fbm(w * 0.07, fw * 0.07);
     let tuft_patch = warp_fbm(w * 0.45 + 31.0, fw * 0.45);
     let clump = mix(0.5, warp_noise(w * 4.3), warp_fade(0.12, fw));
-    let blade = mix(0.5, warp_h21(floor(w * 38.0)), warp_fade(0.03, fw));
+    let blade = mix(0.5, warp_noise(w * vec2<f32>(41.0, 33.0)), warp_fade(0.03, fw));
     var c = DR_GRASS * (0.72 + 0.6 * field);
     c = mix(c, c * vec3<f32>(1.55, 1.25, 0.7), smoothstep(0.45, 0.8, tuft_patch) * 0.6);
     c *= 0.7 + 0.45 * clump;
@@ -127,22 +127,28 @@ fn dr_soil(p: vec3<f32>, fw: f32, wear: f32) -> DrMat {
     let jit = vec2<f32>(warp_noise(w * 9.0), warp_noise(w.yx * 9.0 + 3.0)) * 0.25;
     let cell = warp_cells(w * 4.0 + jit);
     let size = 0.3 * (0.35 + 0.65 * fract(cell.z * 7.3));
-    let on = step(0.72 + wear * 0.2, cell.z) * warp_fade(0.05, fw);
+    // They gather in drifts, with bare earth between.
+    let gather = smoothstep(0.45, 0.7, warp_noise(w * 0.42 + 21.0));
+    let on = step(0.96 - 0.3 * gather + wear * 0.05, cell.z) * warp_fade(0.05, fw);
     let stone = (1.0 - smoothstep(size * 0.8, size, cell.x)) * on;
     let dome = sqrt(max(0.0, 1.0 - cell.x * cell.x / (size * size)));
     // Pale weathered stone, lit a little more on top, and a damp dark rim
     // in the dirt around it where it is bedded in.
-    let tone = 0.75 + 0.5 * fract(cell.z * 13.1);
-    let pebble = mix(DR_SOIL * 1.6, DR_ROCK * 1.25, 0.6) * tone * (0.82 + 0.25 * dome);
+    let tone = 0.55 + 0.6 * fract(cell.z * 13.1);
+    let pebble = mix(DR_SOIL * 1.6, DR_ROCK, 0.5) * tone * (0.82 + 0.25 * dome);
     let rim = (1.0 - smoothstep(size, size * 1.6, cell.x)) * (1.0 - stone) * on;
     c *= 1.0 - 0.3 * rim;
     c = mix(c, pebble, stone);
     let grit = mix(0.5, warp_noise(w * 31.0), warp_fade(0.02, fw));
     c *= 0.86 + 0.28 * grit;
+    let clod = mix(0.5, warp_noise(w * 3.4 + base * 2.0), warp_fade(0.15, fw));
+    c *= 0.74 + 0.52 * clod;
+    // Damp hollows and drier crowns, a stride or two across.
+    c *= 0.72 + 0.5 * smoothstep(0.25, 0.7, warp_fbm(w * 0.23 + 60.0, fw * 0.23));
     // Ridden ground is packed, darker and smoother.
     c *= 1.0 - 0.18 * wear;
     let ruts = mix(0.5, warp_noise(w * vec2<f32>(1.5, 6.0)), warp_fade(0.1, fw));
-    return DrMat(c, stone * dome * 0.012 + grit * 0.006 + ruts * 0.02 * wear + base * 0.04, 0.95 - 0.15 * wear);
+    return DrMat(c, stone * dome * 0.012 + grit * 0.006 + ruts * 0.02 * wear + base * 0.04 + clod * 0.03, 0.95 - 0.15 * wear);
 }
 
 fn dr_rock(p: vec3<f32>, n: vec3<f32>, fw: f32, loose: f32) -> DrMat {
@@ -214,7 +220,7 @@ fn dr_litter(p: vec3<f32>, fw: f32) -> DrMat {
 fn dr_grass_h(p: vec3<f32>, fw: f32) -> f32 {
     let w = p.xz;
     let clump = mix(0.5, warp_noise(w * 4.3), warp_fade(0.12, fw));
-    let blade = mix(0.5, warp_h21(floor(w * 38.0)), warp_fade(0.03, fw));
+    let blade = mix(0.5, warp_noise(w * vec2<f32>(41.0, 33.0)), warp_fade(0.03, fw));
     return clump * 0.04 + blade * 0.01;
 }
 
@@ -224,12 +230,15 @@ fn dr_soil_h(p: vec3<f32>, fw: f32, wear: f32) -> f32 {
     let jit = vec2<f32>(warp_noise(w * 9.0), warp_noise(w.yx * 9.0 + 3.0)) * 0.25;
     let cell = warp_cells(w * 4.0 + jit);
     let size = 0.3 * (0.35 + 0.65 * fract(cell.z * 7.3));
-    let on = step(0.72 + wear * 0.2, cell.z) * warp_fade(0.05, fw);
+    // They gather in drifts, with bare earth between.
+    let gather = smoothstep(0.45, 0.7, warp_noise(w * 0.42 + 21.0));
+    let on = step(0.96 - 0.3 * gather + wear * 0.05, cell.z) * warp_fade(0.05, fw);
     let stone = (1.0 - smoothstep(size * 0.8, size, cell.x)) * on;
     let dome = sqrt(max(0.0, 1.0 - cell.x * cell.x / (size * size)));
     let grit = mix(0.5, warp_noise(w * 31.0), warp_fade(0.02, fw));
     let ruts = mix(0.5, warp_noise(w * vec2<f32>(1.5, 6.0)), warp_fade(0.1, fw));
-    return stone * dome * 0.012 + grit * 0.006 + ruts * 0.02 * wear + base * 0.04;
+    let clod = mix(0.5, warp_noise(w * 3.4 + base * 2.0), warp_fade(0.15, fw));
+    return stone * dome * 0.012 + grit * 0.006 + ruts * 0.02 * wear + base * 0.04 + clod * 0.03;
 }
 
 fn dr_rock_h(p: vec3<f32>, n: vec3<f32>, fw: f32) -> f32 {
@@ -390,22 +399,60 @@ fn dr_ground_surface(s: SurfaceIn) -> SurfaceOut {
     return SurfaceOut(m.c * tint, bn, m.r, 0.0, vec3<f32>(0.0));
 }
 
+// Streams and tarns, moved by the engine's own water (water_motion.wgsl and
+// water_waves: currents, contacts from fx.water, foam). The sheet is opaque
+// to the renderer, so what shows through it is worked out here: the eye's ray
+// bends at the surface and meets a pebble bed, dimmed by the water it crosses.
+fn dr_wet(u: f32) -> vec3<f32> {
+    let i = u32(u + 0.5);
+    let c = vec3<f32>(f32(i & 255u), f32((i >> 8u) & 255u), f32((i >> 16u) & 255u)) / 255.0;
+    return vec3<f32>(c.x * 2.5, (c.yz - 0.5) * 12.0);
+}
+
+fn dr_water(s: SurfaceIn) -> SurfaceOut {
+    let w = dr_wet(s.uv0.x) * s.bary.x + dr_wet(s.uv1.x) * s.bary.y + dr_wet(s.uv2.x) * s.bary.z;
+    let depth = w.x;
+    var flow = w.yz;
+    if dot(flow, flow) < 0.01 { flow = vec2<f32>(0.0); } // 8-bit zero.
+    let fw = max(max(length(s.dx.xz), length(s.dy.xz)), 1e-4);
+    let p = s.p.xz;
+    let speed = length(flow);
+    let rapids = smoothstep(1.2, 4.0, speed);
+    if SURFACE_LOW_DETAIL {
+        // Phones: one set of waves over a plain bed.
+        let wave = water_waves(p, s.time, flow, rapids, depth, max(fw, 0.02), 0.0);
+        let bed = DR_SOIL * 1.1 * (0.7 + 0.6 * warp_noise(p * 3.0));
+        let low = mix(vec3<f32>(0.012, 0.034, 0.03), bed, exp(-depth * 1.6));
+        return SurfaceOut(mix(low, vec3<f32>(0.68, 0.74, 0.75), clamp(wave.z, 0.0, 1.0)), normalize(vec3<f32>(-wave.x, 1.0, -wave.y)), mix(0.12, 0.6, clamp(wave.z, 0.0, 1.0)), 0.0, vec3<f32>(0.0));
+    }
+    var still: WaterMotion;
+    let m = water_response(s.p, flow, depth, s.time, 0.0, still);
+    // Broken water where it runs thin over the bank and the stones.
+    let thin = (1.0 - smoothstep(0.03, 0.16, depth)) * smoothstep(0.5, 2.0, speed);
+    let micro = water_waves(p, s.time, flow + m.turn * speed, rapids, depth, fw, m.foam + thin * 0.35);
+    let slope = m.slope * (1.0 - smoothstep(0.1, 0.6, fw)) + micro.xy;
+    let n = normalize(vec3<f32>(-slope.x, 1.0, -slope.y));
+    // Down to the bed.
+    let ray = refract(s.dir, n, 1.0 / 1.333);
+    let down = max(-ray.y, 0.35);
+    let path = depth / down;
+    let bed_at = s.p + ray * path;
+    let bed = dr_rock(vec3<f32>(bed_at.x, 0.0, bed_at.z), vec3<f32>(0.0, 1.0, 0.0), fw, 1.0).c * vec3<f32>(0.62, 0.6, 0.5);
+    // Sunlight gathered by the ripples plays over a shallow bed.
+    let c1 = warp_noise3(vec3<f32>(bed_at.xz * 2.6, s.time * 0.9));
+    let c2 = warp_noise3(vec3<f32>(bed_at.zx * 3.1 + 7.0, s.time * 1.1));
+    let web = pow(1.0 - abs(c1 + c2 - 1.0), 9.0) * smoothstep(0.02, 0.2, depth) * exp(-depth * 1.4) * warp_fade(0.12, fw);
+    let through = exp(-vec3<f32>(0.95, 0.4, 0.42) * (path + depth));
+    let body = vec3<f32>(0.012, 0.034, 0.03);
+    var c = bed * (1.0 + 1.1 * web) * through + body * (1.0 - through);
+    let foam = clamp(micro.z, 0.0, 1.0);
+    c = mix(c, vec3<f32>(0.68, 0.74, 0.75), foam);
+    return SurfaceOut(c, n, mix(0.07 + 0.08 * rapids, 0.6, foam), 0.0, vec3<f32>(0.0));
+}
+
 fn game_surface(s: SurfaceIn) -> SurfaceOut {
     if s.kind == 2u {
-        // Water: two sets of ripples sliding over each other.
-        let w = s.p.xz;
-        let t = s.time;
-        let a = dr_noise(vec3<f32>(w * 1.7 + vec2<f32>(t * 0.35, t * 0.22), t * 0.3));
-        let b = dr_noise(vec3<f32>(w * 4.1 - vec2<f32>(t * 0.5, t * 0.15), 7.0 + t * 0.45));
-        let ripple = a * 0.65 + b * 0.35;
-        // Mountain water is dark and clear: almost all it shows is the sky
-        // and the sun on the ripples, a little green-brown from the bed.
-        let deep = vec3<f32>(0.012, 0.03, 0.035);
-        let shallow = vec3<f32>(0.035, 0.06, 0.05);
-        let albedo = mix(deep, shallow, ripple);
-        let c = dr_noise(vec3<f32>(w * 9.0 + vec2<f32>(t * 0.9, -t * 0.4), 3.0 + t));
-        let n = normalize(vec3<f32>((a - 0.5) * 0.22 + (c - 0.5) * 0.08, 1.0, (b - 0.5) * 0.22 + (c - 0.5) * 0.06));
-        return SurfaceOut(albedo, n, 0.04, 0.0, vec3<f32>(0.0));
+        return dr_water(s);
     }
     if s.kind == 1u { return dr_ground_surface(s); }
     let n = dr_facet(s);

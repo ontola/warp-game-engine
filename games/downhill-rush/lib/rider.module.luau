@@ -403,6 +403,13 @@ local function new(index: number)
 	local visible = false
 	-- The rider's frame over the bike (in the bike's space): rotation and origin.
 	local rx, ry, rz, ro = X, Y, Z, ZERO
+	-- What the bike shows: each wheel's own height, so it sits on the slope
+	-- under it. The physics rides one point between them.
+	local HALF = WHEELBASE * 0.5 * LOOK
+	local wheel_y, wheel_v = { 0.0, 0.0 }, { 0.0, 0.0 }
+	local wheels_known = false
+	local tilt, tilt_side, sit_y = 0.0, 0.0, 0.0 -- Pitch, roll with the side slope, height of the bike.
+	self.wet = { false, false } -- Per wheel, the point on the water it cuts.
 	self.splat = nil -- Set by the game: function(s, y, d, size).
 	self.head_at = ZERO -- World position above the head, for the name tag.
 
@@ -424,7 +431,7 @@ local function new(index: number)
 	function self.reset()
 		pitch, pitch_v, roll, roll_v, squat, squat_v, shift, shift_v, reach = 0, 0, 0, 0, 0, 0, 0, 0, 0
 		last_y, last_vy, last_v = huge, 0, 0
-		wheels_ready = false
+		wheels_ready, wheels_known = false, false
 		was_crashed = false
 		rx, ry, rz, ro = X, Y, Z, ZERO
 	end
@@ -471,24 +478,24 @@ local function new(index: number)
 		local along = clamp((b.v - last_v) / dt, -30.0, 30.0)
 		last_y, last_vy, last_v = y, vy, b.v
 		-- Pitch: mostly level, leaning a little with the slope.
-		local want_pitch = if b.grounded then b.pitch * 0.45 else b.pitch * 0.6
+		local want_pitch = if b.grounded then tilt * 0.45 else tilt * 0.6
 		pitch_v += (70.0 * (want_pitch - pitch) - 13.0 * pitch_v) * dt
 		pitch += pitch_v * dt
 		-- Roll: the bike leans more than the body in a turn.
-		roll_v += (70.0 * (b.lean * 0.5 - roll) - 13.0 * roll_v) * dt
+		roll_v += (70.0 * ((b.lean + tilt_side) * 0.5 - roll) - 13.0 * roll_v) * dt
 		roll += roll_v * dt
 		-- Legs: the bike's vertical acceleration pushes the body down into them.
-		local stance = -0.04 - 0.08 * clamp(abs(b.pitch), 0.0, 1.0)
+		local stance = -0.04 - 0.08 * clamp(abs(tilt), 0.0, 1.0)
 		local jolt = if b.grounded then -ay / SCALE * 0.012 else 0.0
 		if b.landed then squat_v -= clamp(0.5 + b.severity * 1.2, 0.0, 1.8) end
 		squat_v += (150.0 * (stance - squat) - 14.0 * squat_v + jolt * 60.0) * dt
 		squat = clamp(squat + squat_v * dt, -0.24, 0.06)
 		-- Weight back down steep pitches, forward when the bike slows.
-		local want_shift = clamp(b.pitch * 0.22 - along * 0.006, -0.16, 0.1)
+		local want_shift = clamp(tilt * 0.22 - along * 0.006, -0.16, 0.1)
 		shift_v += (90.0 * (want_shift - shift) - 15.0 * shift_v) * dt
 		shift += shift_v * dt
 		-- The body turns about the pedals, where it stands on the bike.
-		rx, ry, rz = euler(b.pitch - pitch + reach, 0.0, roll - b.lean)
+		rx, ry, rz = euler(tilt - pitch + reach, 0.0, roll - (b.lean + tilt_side))
 		ro = CRANK_AT + vec(0.0, squat, shift) - rot(rx, ry, rz, CRANK_AT)
 		-- Bars out of reach (bike pitched far forward): lean a little further
 		-- over them, easing in and out. Never so far the belly meets the bars.
@@ -559,6 +566,54 @@ local function new(index: number)
 		end
 	end
 
+	-- Stand the bike on the ground: a wheel is held up by the ground under it
+	-- and otherwise falls like anything else, so it tips over a ledge instead
+	-- of snapping down it. In the air both ease to the line the physics flies.
+	local function stand(b: any, c: any, sit: vector, yaw: number, dt: number)
+		dt = max(dt, 1 / 240)
+		local fx, fz = c.forward(b.s)
+		local gx, gz = c.right(b.s)
+		local hx, hz = sin(yaw), cos(yaw)
+		local scale = Bike.path_scale(c, b.s, b.d)
+		local rocks = Bike.rocks_by(c, b.s, b.d)
+		-- Rocks lift the whole bike the way the physics has it.
+		local lift = if #rocks > 0 then Bike.riding_height(b, c, b.s, b.d, rocks) - c.height(b.s, b.d) else 0.0
+		local function ground_at(ox: number, oz: number): number
+			return c.height(b.s + (ox * fx + oz * fz) * scale, b.d + ox * gx + oz * gz) + lift
+		end
+		local reach = HALF * cos(tilt)
+		for w = 1, 2 do
+			local k = if w == 1 then reach else -reach
+			local line = b.y + (if w == 1 then HALF else -HALF) * sin(b.pitch)
+			local ground = ground_at(hx * k, hz * k)
+			local y = line
+			if wheels_known then
+				if b.grounded then
+					y = wheel_y[w] + (wheel_v[w] - Bike.G * dt) * dt
+				else
+					local flown = wheel_y[w] + b.vy * dt
+					y = line + (flown - line) * exp(-9.0 * dt)
+				end
+			end
+			y = max(y, ground)
+			wheel_v[w] = if wheels_known then clamp((y - wheel_y[w]) / dt, -40.0, 40.0) else 0.0
+			wheel_y[w] = y
+			-- Where this wheel cuts the water, for wakes and spray.
+			local top = c.water_top(b.s + (hx * k * fx + hz * k * fz) * scale, b.d + hx * k * gx + hz * k * gz)
+			self.wet[w] = if top and top > y + 0.03 then vec(sit.x + hx * k, top, sit.z + hz * k) else false
+		end
+		tilt = asin(clamp((wheel_y[1] - wheel_y[2]) / (2.0 * HALF), -1.0, 1.0))
+		sit_y = (wheel_y[1] + wheel_y[2]) * 0.5
+		-- Across: the bike gives in part to a side slope, the rider balancing
+		-- the rest. (cos, -sin) is the bike's left.
+		local side = 0.0
+		if b.grounded then
+			side = atan2(ground_at(hz * 0.3, -hx * 0.3) - ground_at(-hz * 0.3, hx * 0.3), 0.6) * 0.45
+		end
+		tilt_side = if wheels_known then tilt_side + (side - tilt_side) * (1.0 - exp(-12.0 * dt)) else side
+		wheels_known = true
+	end
+
 	function self.pose(b: any, c: any, dt: number)
 		self.shown = true
 		local px, py, pz = c.world(b.s, b.d, b.y)
@@ -568,7 +623,14 @@ local function new(index: number)
 		-- Bars turn about the head tube, which leans back like a real one.
 		local sx, sy, sz = about(FORK_AXIS, b.steer_angle)
 		drivetrain(b, dt)
-		if not b.crashed then ride_body(b, py, dt, sx, sy, sz) end
+		if not b.crashed then
+			stand(b, c, vec(px, py, pz), yaw, dt)
+			py = sit_y
+			ride_body(b, py, dt, sx, sy, sz)
+		else
+			wheels_known = false
+			self.wet[1], self.wet[2] = false, false
+		end
 
 		-- The bike's rotation in the world, and where its ground point is.
 		local bx, by, bz
@@ -576,7 +638,7 @@ local function new(index: number)
 			local rag, bb = b.rider_body, b.bike_body
 			if not was_crashed then
 				crash_yaw = yaw
-				kx, ky, kz = euler(-b.pitch, 0, b.lean)
+				kx, ky, kz = euler(-tilt, 0, b.lean + tilt_side)
 				splats_seen = 0
 			end
 			local spin = bb.spin * dt
@@ -597,7 +659,7 @@ local function new(index: number)
 			py += lift
 		else
 			local yx, yy, yz = euler(0, yaw, 0)
-			local ex, ey, ez = euler(-b.pitch, 0, b.lean)
+			local ex, ey, ez = euler(-tilt, 0, b.lean + tilt_side)
 			bx, by, bz = mul(yx, yy, yz, ex, ey, ez)
 		end
 		local origin = vec(px, py, pz)
@@ -666,8 +728,8 @@ local function new(index: number)
 			end
 		else
 			if was_crashed then
-				pitch, pitch_v, squat, squat_v = b.pitch, 0.0, -0.2, 0.0
-				rx, ry, rz = euler(b.pitch - pitch + reach, 0.0, roll - b.lean)
+				pitch, pitch_v, squat, squat_v = tilt, 0.0, -0.2, 0.0
+				rx, ry, rz = euler(tilt - pitch + reach, 0.0, roll - b.lean - tilt_side)
 				ro = CRANK_AT + vec(0.0, squat, shift) - rot(rx, ry, rz, CRANK_AT)
 			end
 			-- The rider's rotation in the world.

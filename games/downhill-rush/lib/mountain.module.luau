@@ -51,6 +51,12 @@ for i = 0, SNAG_FORMS - 1 do
 	table.insert(SCANNED, `assets/props/snag-{i}.glb`)
 	table.insert(SCANNED, `assets/props/joshua-{i}.glb`)
 end
+local SWARD_FORMS = 3 -- Squares of meadow grass, with far fewer blades on a phone.
+local SWARD_LOD = if game.phone() then "-low" else ""
+for i = 0, SWARD_FORMS - 1 do
+	table.insert(SCANNED, `assets/props/sward-green{SWARD_LOD}-{i}.glb`)
+	table.insert(SCANNED, `assets/props/sward-dry{SWARD_LOD}-{i}.glb`)
+end
 for i = 0, FLOWER_FORMS - 1 do table.insert(SCANNED, `assets/props/flowers-{i}.glb`) end
 for i = 0, TUFT_FORMS - 1 do table.insert(SCANNED, `assets/props/tuft-{i}.glb`) end
 for i = 0, SAGUARO_FORMS - 1 do table.insert(SCANNED, `assets/props/saguaro-{i}.glb`) end
@@ -63,7 +69,9 @@ local POOL = 6
 local RADIUS = 140.0 -- Every chunk fits in this, around its own origin.
 local AHEAD, BEHIND = 80.0, 48.0 -- Metres of mountain kept around the camera.
 local PROP_TRIS = 10000
-local WATER_TRIS = 420
+local WATER_TRIS = 1600
+local STREAM_ACROSS = { -1.25, -0.8, -0.3, 0.3, 0.8, 1.25 } -- Strands of a stream, metres from its middle.
+local LAKE_RINGS = { 0.0, 0.35, 0.65, 0.88, 1.0 }
 local EDGE, CORRIDOR, TRACK_HALF, START_LINE = Course.EDGE, Course.CORRIDOR, Course.TRACK_HALF, Course.START_LINE
 local GRASS_S, DIRT_S, ROCK_S, SCREE_S, WATER_S, ICE_S, TRAIL_S, ASPHALT_S = Course.GRASS, Course.DIRT, Course.ROCK, Course.SCREE, Course.WATER, Course.ICE, Course.TRAIL, Course.ASPHALT
 local WOOD_S, ROOF_S = Course.WOOD, Course.ROOF
@@ -79,7 +87,7 @@ local GREENS = { vec(0.3, 0.52, 0.2), vec(0.38, 0.58, 0.22), vec(0.26, 0.46, 0.2
 local SNOW = vec(0.86, 0.87, 0.9)
 local ASPHALT = hex("505963")
 local WHITE = vec(1, 1, 1)
-local PLANK = vec(0.5, 0.32, 0.19)
+local PLANK = vec(0.47, 0.35, 0.24)
 local ROOFS = { hex("b8493c"), hex("8f4a3a"), hex("5d6b7a"), hex("a8643c") }
 local WALLS = { hex("efe4cf"), hex("e2d3b8"), hex("d9c7a6") }
 
@@ -100,6 +108,11 @@ local PALETTES: { [string]: { vector } } = {
 
 local function clamp(x: number, lo: number, hi: number): number
 	return if x < lo then lo elseif x > hi then hi else x
+end
+
+local function smooth01(t: number): number
+	t = clamp(t, 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
 end
 
 -- A steady pseudo-random number for a place, so neighbouring chunks agree.
@@ -223,9 +236,8 @@ local function new()
 			return ASPHALT
 		elseif kind == WOOD_S then
 			mat_crisp = 2
-			-- Planks across the way: every other row a shade apart.
-			local plank = floor(s / ROW + 0.5) % 2
-			return darkened(lightened(PLANK, plank * 0.1 + hash(floor(s / ROW + 0.5), 3.0) * 0.06), clamp(steep * 0.5, 0.0, 0.3))
+			-- One colour for the whole build: the shader lays the planks.
+			return PLANK
 		elseif kind == ROOF_S then
 			mat_crisp = 3
 			-- Tiles on top, the barn's wall down the sides.
@@ -244,6 +256,12 @@ local function new()
 		elseif kind == DIRT_S then
 			col = mix(DIRT, DIRT_DARK, clamp(n2(s * 6.0, d * 6.0) + 0.3, 0.0, 0.6))
 			mat_soil = 1.0
+			-- Off the ridden line grass creeps over the bare earth in mats.
+			if not snow and not desert then
+				local creep = clamp(n2(s * 3.1 + 830.0, d * 3.1) * 1.5 + 0.38, 0.0, 0.7) * smooth01((abs(d - c.trail_d(s)) - c.trail_half(s) + 0.5) / 3.0)
+				mat_soil = 1.0 - creep
+				col = mix(col, GRASS_DARK, creep)
+			end
 			-- Under snow, dirt is snow with a little earth showing through.
 			if snow then col, mat_soil, mat_snow = mix(col, SNOW, 0.8), 0.3, 0.85 end
 		elseif kind == TRAIL_S then
@@ -780,6 +798,47 @@ local function new()
 		end
 	end
 
+	-- The meadow itself: squares of grass laid on the slope, wherever the
+	-- ground is grass. Thinner up under the trees.
+	local SWARD_STEP = if game.phone() then 2.9 else 2.1
+	local function sward_row(s: number)
+		if snow or desert then return end
+		local c = course
+		local el, er = c.edges(s)
+		local d = max(el - 9.0, -EDGE + 2.0)
+		local last = min(er + 9.0, EDGE - 2.0)
+		while d < last do
+			local ss = s + rng.range(-0.45, 0.45)
+			local dd = d + rng.range(-0.45, 0.45)
+			d += SWARD_STEP
+			local wall = max(dd - er, el - dd)
+			if wall > 0.0 and rng.float() < wall / 11.0 then continue end
+			local kind = c.surface(ss, dd, 0.2)
+			local small = 1.0
+			if kind == DIRT_S then
+				-- Tussocks where the grass creeps over the earth.
+				local creep = c.noise(ss * 3.1 + 830.0, dd * 3.1) * 1.5 + 0.38
+				if creep < 0.3 or abs(dd - c.trail_d(ss)) < c.trail_half(ss) + 1.6 then continue end
+				small = 0.6 + 0.4 * min(creep, 1.0)
+			elseif kind ~= GRASS_S or c.surface(ss, dd - 0.8, 0.2) == TRAIL_S or c.surface(ss, dd + 0.8, 0.2) == TRAIL_S then
+				continue
+			end
+			if c.in_water(ss, dd) or c.in_water(ss - 1.0, dd) or c.in_water(ss + 1.0, dd) then continue end
+			local px, pz = L(ss, dd + 0.6) - L(ss, dd - 0.6), L(ss + 0.6, dd) - L(ss - 0.6, dd)
+			local up = normalize(cross(px, pz))
+			if up.y < 0.0 then up = -up end
+			if up.y < 0.72 then continue end
+			-- A frame standing on the slope, turned at random about it.
+			local a = rng.float() * TAU
+			local z = vec(sin(a), 0, cos(a))
+			z = normalize(z - up * dot(z, up))
+			local x = cross(up, z)
+			local turn = vec(math.asin(clamp(-z.y, -1, 1)), math.atan2(z.x, z.z), math.atan2(x.y, up.y))
+			local dry = c.noise(ss * 0.9 + 400.0, dd * 0.9) + rng.range(-0.15, 0.15) > (if c.biome == "autumn" then 0.0 else 0.38)
+			table.insert(job.trees, { `assets/props/sward-{if dry then "dry" else "green"}{SWARD_LOD}-{rng.int(0, SWARD_FORMS - 1)}.glb`, L(ss, dd), turn, small * rng.range(0.9, 1.25) })
+		end
+	end
+
 	-- Deliberate patches beside the route make the open slope feel alive
 	-- without hiding the riding surface.
 	local function verge(s: number)
@@ -961,25 +1020,50 @@ local function new()
 	local function waters()
 		local c = course
 		local s0, s1 = job.s0, job.s1
-		-- Streams: a sheet of water sitting in each ditch.
-		water.finish(2)
+		-- Streams: a sheet of water sitting in each ditch, rows every half
+		-- metre and a few strands across. The shader needs its depth and its
+		-- current, a "colour" per corner (see dr_water in surface.wgsl).
+		local function wet(depth: number, vx: number, vz: number): vector
+			return vec(clamp(depth, 0.0, 2.5) / 2.5, clamp(vx / 12.0 + 0.5, 0.0, 1.0), clamp(vz / 12.0 + 0.5, 0.0, 1.0))
+		end
 		for _, st in c.streams do
 			if st.s >= s0 and st.s < s1 then
+				-- The surface at `d`: level over the ditch, never above what
+				-- the ditch holds on its lower bank.
+				local function level_at(d: number): number
+					local mid = c.stream_line(st, d)
+					return c.height(mid, d) + 0.42
+				end
+				local prev, prev_wet = nil, nil
 				local d = -CORRIDOR - 6.0
-				while d < CORRIDOR + 6.0 do
-					local d1 = d + 1.0
-					local c0 = c.stream_line(st, d)
-					local c1 = c.stream_line(st, d1)
-					local y0 = c.height(c0, d) + 0.42
-					local y1 = c.height(c1, d1) + 0.42
-					-- The ditch runs across the fall line, so its lower bank is
-					-- below the water in the middle: each edge dips just under
-					-- its own bank instead of hanging over it.
-					local a0, b0 = min(y0, c.height(c0 - 1.1, d) - 0.04), min(y0, c.height(c0 + 1.1, d) - 0.04)
-					local a1, b1 = min(y1, c.height(c1 - 1.1, d1) - 0.04), min(y1, c.height(c1 + 1.1, d1) - 0.04)
-					water.quad(L(c0 - 1.1, d, a0), L(c0, d, y0), L(c1, d1, y1), L(c1 - 1.1, d1, a1), WHITE)
-					water.quad(L(c0, d, y0), L(c0 + 1.1, d, b0), L(c1 + 1.1, d1, b1), L(c1, d1, y1), WHITE)
-					d = d1
+				while d <= CORRIDOR + 6.0 do
+					local mid = c.stream_line(st, d)
+					local y = level_at(d)
+					-- It runs the way the ditch falls, as fast as the drop drives it.
+					local fall = (level_at(d - 1.0) - level_at(d + 1.0)) * 0.5
+					local speed = min(sqrt(abs(fall)) * 5.0, 5.0) + 0.35
+					local x0, _, z0 = c.world(c.stream_line(st, d - 0.5), d - 0.5)
+					local x1, _, z1 = c.world(c.stream_line(st, d + 0.5), d + 0.5)
+					local run = normalize(vec(x1 - x0, 0, z1 - z0)) * (if fall >= 0.0 then speed else -speed)
+					local row, row_wet = {}, {}
+					for i, o in STREAM_ACROSS do
+						local ground = c.height(mid + o, d)
+						-- The outer strands dip under their own bank, so the
+						-- waterline is where the ground cuts the sheet.
+						local yy = if abs(o) > 1.0 then min(y, ground - 0.05) else y
+						local slow = 1.0 - 0.6 * (o / 1.25) ^ 2
+						row[i] = L(mid + o, d, yy)
+						row_wet[i] = wet(max(yy - ground, 0.0), run.x * slow, run.z * slow)
+					end
+					if prev then
+						water.finish(1)
+						for i = 1, #row - 1 do
+							water.tri3(prev[i], prev[i + 1], row[i + 1], prev_wet[i], prev_wet[i + 1], row_wet[i + 1])
+							water.tri3(prev[i], row[i + 1], row[i], prev_wet[i], row_wet[i + 1], row_wet[i])
+						end
+					end
+					prev, prev_wet = row, row_wet
+					d += 0.5
 				end
 			end
 		end
@@ -989,13 +1073,17 @@ local function new()
 				local level = c.water_level(sec.cs) + (if frozen then 0.03 else 0.0)
 				local count = 40
 				local centre = L(sec.cs, sec.cd, level)
-				local function shore(a: number): vector
+				local function shore_r(a: number): number
 					-- Walk out from the middle to where the shore is.
 					local r = 0.0
 					while r < 1.6 do
 						if c.lake_q(sec, sec.cs + cos(a) * sec.rs * r, sec.cd + sin(a) * sec.rd * r) > 1.18 then break end
 						r += 0.05
 					end
+					return r
+				end
+				local function shore(a: number): vector
+					local r = shore_r(a)
 					return L(sec.cs + cos(a) * sec.rs * r, sec.cd + sin(a) * sec.rd * r, level)
 				end
 				local prev = shore(0)
@@ -1012,7 +1100,26 @@ local function new()
 						props.tri3(m0, prev, cur, deep, frost, frost)
 						props.tri3(m0, cur, m1, deep, frost, deep)
 					else
-						water.tri(centre, prev, cur, WHITE)
+						-- Rings out from the middle, each corner as deep as the
+						-- bed under it.
+						water.finish(0)
+						local a0, a1 = TAU * (k - 1) / count, TAU * k / count
+						local function ring(a: number, edge: vector, t: number): (vector, vector)
+							local at = mix(centre, edge, t)
+							local reach = magnitude(vec(edge.x - centre.x, 0, edge.z - centre.z)) * t
+							local r = shore_r(a) * t
+							local depth = if reach < 0.01 then level - c.height(sec.cs, sec.cd) else level - c.height(sec.cs + cos(a) * sec.rs * r, sec.cd + sin(a) * sec.rd * r)
+							return at, wet(max(depth, 0.0), 0.0, 0.0)
+						end
+						for j = 0, 3 do
+							local t0, t1 = LAKE_RINGS[j + 1], LAKE_RINGS[j + 2]
+							local p00, w00 = ring(a0, prev, t0)
+							local p01, w01 = ring(a1, cur, t0)
+							local p10, w10 = ring(a0, prev, t1)
+							local p11, w11 = ring(a1, cur, t1)
+							water.tri3(p00, p10, p11, w00, w10, w11)
+							if t0 > 0.0 then water.tri3(p00, p11, p01, w00, w11, w01) end
+						end
 					end
 					prev = cur
 				end
@@ -1117,8 +1224,9 @@ local function new()
 					j.stage = "upload"
 				else
 					decorate_row(j.s)
+					sward_row(j.s)
 					j.s += 2.0
-					budget -= 3
+					budget -= 9
 				end
 			elseif stage == "upload" then
 				local slot = j.slot

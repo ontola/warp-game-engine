@@ -37,7 +37,7 @@ local BOULDER_ROOM = 160
 local BOULDER_RADIUS = 1.05
 local CAR_ROOM, BEAR_ROOM, HIKER_ROOM, ANIMAL_ROOM = 560, 380, 260, 340
 local HIDDEN = vec(0, -1500, 0)
-local FANS = 18
+local FANS = if game.phone() then 5 else 18
 local PEOPLE_SCALE = 1.2
 
 local function sign(x: number): number
