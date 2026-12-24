@@ -450,11 +450,13 @@ impl Layout {
                     if !t.alive() { if let Some(alt) = p.alt { mesh = alt; } }
                     Some(Affine3A::from_rotation_translation(Quat::from_rotation_y(-t.heading), t.pos) * p.local)
                 }
-                Pose::Round(k) => world.rounds.get(k).map(|r| {
+                // The tracer burns from a hundred metres out: nothing flares
+                // across the nose sight, which looks along the barrel.
+                Pose::Round(k) => world.rounds.get(k).filter(|r| r.age > 0.12).map(|r| {
                     if r.enemy { if let Some(alt) = p.alt { mesh = alt; } }
                     let dir = r.vel.normalize_or_zero();
                     let len = (r.vel.length() / 60.0).min(14.0);
-                    Affine3A::from_scale_rotation_translation(Vec3::new(0.06, 0.06, len), Quat::from_rotation_arc(Vec3::Z, dir), r.pos - dir * len * 0.5)
+                    Affine3A::from_scale_rotation_translation(Vec3::new(0.035, 0.035, len), Quat::from_rotation_arc(Vec3::Z, dir), r.pos - dir * len * 0.5)
                 }),
                 Pose::Flash(k) => flashes.get(k).map(|f| {
                     let t = (f.age / 0.35).clamp(0.0, 1.0);

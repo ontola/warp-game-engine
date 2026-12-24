@@ -7,7 +7,7 @@
 use crate::cockpit::Seat;
 use crate::flight::Ground;
 use crate::systems::{EngineState, Lever};
-use crate::{SeatInput, Sight, World, GUN_SPEED};
+use crate::{SeatInput, Sight, World};
 use glam::{Vec2, Vec3};
 
 /// Seconds between two switch actions, like a person's hand.
@@ -16,8 +16,8 @@ const PACE: f32 = 0.7;
 const CRUISE_AGL: f32 = 70.0;
 const CRUISE_SPEED: f32 = 42.0;
 /// Where the AI pilot holds: this far short of the objective, this high.
-const STANDOFF: f32 = 1150.0;
-const HOLD_AGL: f32 = 90.0;
+const STANDOFF: f32 = 480.0;
+const HOLD_AGL: f32 = 60.0;
 
 #[derive(Clone, Debug, Default)]
 pub struct Crew {
@@ -95,11 +95,9 @@ impl Crew {
         let target = world.plan.targets.iter().filter(|t| t.alive()).map(|t| (t, (t.pos - muzzle).length()))
             .filter(|(t, d)| *d < 2300.0 && visible(ground, muzzle, t.pos + Vec3::Y))
             .min_by(|a, b| a.1.total_cmp(&b.1));
-        let Some((t, range)) = target else { self.burst = 0.0; return; };
-        // Lead: the round keeps the aircraft's velocity and drops on the way.
-        let time = range / GUN_SPEED;
-        let aim = t.pos + Vec3::Y * (0.8 + 0.5 * crate::flight::GRAVITY * time * time) - world.body.vel * time;
-        input.look = world.body.rot.inverse() * (aim - muzzle).normalize();
+        let Some((t, _)) = target else { self.burst = 0.0; return; };
+        // Look at it: the fire control adds the drop and the lead.
+        input.look = world.body.rot.inverse() * (t.centre() - world.body.point(world.eye(me))).normalize();
         // Bursts of a second and a half, then a pause to see the hits.
         if self.pause > 0.0 { self.pause -= dt; return; }
         if self.burst <= 0.0 { self.burst = 1.5; }
@@ -141,8 +139,8 @@ pub fn hold_point(world: &World) -> (Vec2, Vec2) {
 }
 
 /// Where to hold to engage: the default hold point if the targets can be
-/// seen from low down there, else the spot round the objective (750 to
-/// 1500 m out) that sees them from the least height. The sight line clears
+/// seen from low down there, else the spot round the objective (400 to
+/// 1200 m out) that sees them from the least height. The sight line clears
 /// the ground by 20 m. Returns the point, the objective and the altitude.
 pub fn find_hold(world: &World, ground: &dyn Ground) -> (Vec2, Vec2, f32) {
     let (hold, face) = hold_point(world);
@@ -161,7 +159,7 @@ pub fn find_hold(world: &World, ground: &dyn Ground) -> (Vec2, Vec2, f32) {
     // would have to aim through their own instrument panel (about 11 degrees).
     let price = |at: Vec2, y: f32| (y - low(at)) + 2.0 * (y - obj.y - 0.19 * at.distance(face)).max(0.0);
     let mut best = (price(hold, need(hold)), hold, need(hold));
-    for r in [750.0f32, 950.0, 1200.0, 1500.0] {
+    for r in [400.0f32, 520.0, 680.0, 900.0, 1200.0] {
         for k in 0..24 {
             let a = k as f32 / 24.0 * std::f32::consts::TAU;
             let at = face + Vec2::new(a.cos(), a.sin()) * r;

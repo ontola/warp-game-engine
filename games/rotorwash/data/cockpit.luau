@@ -128,10 +128,11 @@ end
 local sight, outward = on(0, -0.335, -0.50, TEDAC, 0.12)
 for i, k in {
 	{ "sight", "SIGHT", "Aim the gun with your helmet (HEAD) or the nose camera (TADS)" },
-	{ "vision", "VIDEO", "Picture: day, night vision (green) or thermal" },
+	{ "vision", "VIDEO", "Picture: day, night vision (green), thermal white hot or black hot" },
 	{ "tads_zoom", "FOV", "TADS field of view: wide, medium, narrow, zoom" },
+	{ "tads_lock", "LOCK", "Lock the TADS on the vehicle nearest the crosshair, or let go" },
 } do
-	local x, y, z = sight((i - 2) * 0.062, -0.094, 0.006)
+	local x, y, z = sight((i - 2.5) * 0.050, -0.094, 0.006)
 	add("gunner", GUNNER, k[1], k[2], "key", x, y, z, k[3], outward)
 end
 add("gunner", GUNNER, "ort", "SIGHT GRIP", "grip", 0.180, -0.45, -0.40, "Look through the TADS: the stick (or mouse) moves the sight")

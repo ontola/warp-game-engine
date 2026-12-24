@@ -46,12 +46,14 @@ targets (gunner practice).
 | Left click / A | operate the switch under the dot (guards flip up first) |
 | X or Backspace / B | flip a switch back, step a lever down |
 | F / Y | take or hand over the flight controls (or click the cyclic grip) |
-| WASD / left stick | cyclic |
-| Space, Ctrl / RT, LT | collective up, down (while you fly) |
-| Q, E / LB, RB | pedals |
+| WASD / right stick | cyclic: tilt forward, back and sideways |
+| Space, Ctrl / left stick up, down | collective: power |
+| Q, E / left stick left, right | pedals: turn on the spot |
+| LT held while flying | the right stick looks around |
+| Right click / LT in the TADS | lock the sight on the nearest vehicle, or let go |
 | Hold left click / RT | fire the gun (gunner, master arm on, airborne) |
 | T / X | sight: helmet (head) or TADS (camera) |
-| N / LB | vision: day, night vision, thermal (LB while someone else flies) |
+| N / LB | vision: day, night vision, thermal white hot, black hot (LB while someone else flies) |
 | G / RB | TADS zoom (RB while someone else flies) |
 | Mouse or right stick in the TADS | slew the sight |
 | Tab | swap seat (one player) |
@@ -60,11 +62,15 @@ targets (gunner practice).
 | Enter | new sortie after a crash or the end |
 
 In the headset: point the right controller at a switch, trigger operates it,
-B moves it back, A takes the controls. Flying: left stick cyclic, right stick
-up/down collective and left/right pedals. Gunner: X sight, left grip vision,
-right grip zoom, right stick slews the TADS, trigger (pointing at no switch)
+B moves it back, A takes the controls. Flying is as in
+Battlefield: left stick power (up/down) and turning (left/right), right stick
+tilts the aircraft. Gunner: X sight, left trigger lock, left grip vision, right
+grip zoom, right stick slews the TADS, trigger (pointing at no switch)
 fires. Left stick press swaps seat, right stick press help, menu button a new
 sortie after a crash or the end.
+
+`--do` also takes `lock`, `fire on|off`, `slew X Y` and `film FRAMES DIR` (24
+frames a second as numbered PNGs) for gunnery clips.
 
 ## Cold start (mission "Ridge Watch")
 
@@ -121,11 +127,12 @@ mission with route and targets; crash on hard landings and rotor strikes.
 
 Also: PC VR through OpenXR with controller pointing, the TADS picture as a
 window ahead in the headset; AI crew for the empty seat; TADS with day, night
-vision and thermal.
+vision and thermal (white or black hot), a tracker that holds a vehicle in the
+crosshair, a laser range and a gun that works out drop and lead; explosions,
+burning wrecks and smoke.
 
 Open:
-- VR: not yet tried on a headset (built and checked headless only); a glove points at
-  switches but cannot grip the cyclic and collective yet (sticks fly), no Quest standalone build (the
+- VR: not yet tried on a headset (built and checked headless only); no Quest standalone build (the
   Quest's minimum renderer cannot draw the procedural terrain).
 - Online co-op (each seat on its own machine); now one machine only.
 - Sound (rotor, turbines, gun), rocket pods, damage model beyond a health bar,

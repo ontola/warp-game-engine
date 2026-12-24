@@ -3,8 +3,8 @@
 //!
 //! The room rides in the seat: the head looks round the cockpit, the right
 //! controller points at switches (trigger presses, B moves back), the left
-//! stick is the cyclic and the right stick collective (up/down) and pedals
-//! (left/right) once you have the controls. The computer crew takes the seat
+//! stick is power (up/down) and turning (left/right) and the right stick
+//! tilts the aircraft once you have the controls. The computer crew takes the seat
 //! you leave (left stick press swaps). Through the TADS the gunner sees the
 //! sight's picture in a window ahead, as on the helmet's display, and slews it
 //! with the right stick; the display between the handgrips shows it always.
@@ -74,11 +74,10 @@ impl VrGame {
         }
         let stick = Vec2::new(c.aim[0], c.aim[1]);
         if flying {
-            input.cyclic = Vec2::new(c.mv[0], c.mv[1]);
-            input.collective = stick.y;
-            input.pedals = stick.x;
+            super::sticks_fly(&mut input, c.mv, c.aim);
         } else if tads {
             input.slew = stick;
+            input.lock = c.pressed.has(Buttons::LEFT_TRIGGER);
         }
         // The gun fires on the trigger held while it points at no switch.
         input.fire = !flying && hover.is_none() && c.held.has(Buttons::RIGHT_TRIGGER);
@@ -141,7 +140,7 @@ impl warp_xr::Game for VrGame {
         let eye_vision = if tads { Vision::Day } else { vision.worn() };
         // The display shows what the camera sees, whatever the helmet does.
         let feed_vision = vision;
-        let flir = if eye_vision == Vision::Flir { 0b11 } else { 0 } | if feed && feed_vision == Vision::Flir { 0b100 } else { 0 };
+        let flir = if eye_vision.thermal() { 0b11 } else { 0 } | if feed && feed_vision.thermal() { 0b100 } else { 0 };
         let mut watch = rig::Watch { flir, sight: if feed { 0b100 } else { 0 }, live: feed, ..Default::default() };
         watch.seats[view.seat.index()] = 0b11;
         watch.hover[0] = view.hover;
@@ -218,6 +217,83 @@ impl warp_xr::Game for VrGame {
 pub fn run(game: Rotorwash) -> Result<(), String> {
     let scale = std::env::var("RW_XR_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(0.8);
     warp_xr::run_desktop(VrGame::new(game), scale)
+}
+
+/// What one `--vr-bench` run draws: eye size and reconstruction, written
+/// `1728x1824` or `1728x1824:temporal-quality`.
+struct BenchRun { eye: [u32; 2], mode: render::upscale::UpscaleMode }
+
+impl std::str::FromStr for BenchRun {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, String> {
+        let (size, mode) = s.split_once(':').unwrap_or((s, "native"));
+        let (w, h) = size.split_once('x').ok_or_else(|| format!("{s}: WIDTHxHEIGHT[:MODE]"))?;
+        let side = |v: &str| v.parse::<u32>().ok().filter(|v| *v >= 64).ok_or_else(|| format!("{s}: bad eye size"));
+        Ok(Self { eye: [side(w)?, side(h)?], mode: mode.parse()? })
+    }
+}
+
+/// `--vr-bench RUNS --frames N`: the headset's frame without a headset, for
+/// every run in the comma separated list, from the seat and place `--do` set
+/// up. The head sweeps round the cockpit so culling and history see motion.
+/// One JSON line per run: CPU wall time of the whole frame call and the GPU's
+/// measured passes, apart. Leaves out the runtime's compositor and streaming.
+pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
+    use warp_xr::Game as _;
+    let runs = runs.split(',').map(str::parse).collect::<Result<Vec<BenchRun>, _>>()?;
+    let gpu = render::Gpu::new()?;
+    let mut vr = VrGame::new(game);
+    const WARMUP: usize = 120;
+    let fov = [-0.85, 0.75, 0.80, -0.85];
+    let tracking = |i: usize| {
+        let t = i as f32 / 90.0;
+        let orientation = Quat::from_rotation_y((t * 0.9).sin() * 0.6) * Quat::from_rotation_x((t * 0.6).sin() * 0.25 - 0.1);
+        let head = Pose { position: Vec3::new((t * 1.3).sin() * 0.03, 1.2, 0.0), orientation };
+        let eyes = [-0.032, 0.032].map(|x| Eye { pose: Pose { position: head.position + orientation * Vec3::X * x, ..head }, fov });
+        Tracking { eyes, head, aim: None, controls: Default::default(), turn: 0.0, focused: true, recentered: false }
+    };
+    // Build the scene and let the forest and shadows stream in.
+    let started = std::time::Instant::now();
+    while vr.frame(&gpu, &tracking(0), runs[0].eye, 1.0 / 90.0, None)?.color.is_none() {
+        if started.elapsed().as_secs() > 600 { return Err("the scene did not build in ten minutes".into()); }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    for run in &runs {
+        // Every run flies the same stretch of the head's sweep.
+        vr.game.fly.upscale = run.mode;
+        let (mut cpu, mut whole, mut passes) = (Vec::new(), Vec::new(), std::collections::BTreeMap::<&'static str, Vec<f64>>::new());
+        let (mut busy, mut late) = (Vec::new(), 0);
+        for i in 0..WARMUP + frames {
+            if let Some(r) = vr.renderer.as_ref() {
+                r.set_gpu_profile_frame_id(i as u64);
+                if i == 0 { r.set_async_gpu_profiling(&gpu, true)?; }
+            }
+            let start = std::time::Instant::now();
+            vr.frame(&gpu, &tracking(i), run.eye, 1.0 / 90.0, None)?;
+            let encoded = start.elapsed().as_secs_f64() * 1000.0;
+            gpu.wait();
+            let done = start.elapsed().as_secs_f64() * 1000.0;
+            let drain = vr.renderer.as_ref().ok_or("the renderer went away")?.drain_gpu_profiles(&gpu);
+            if i < WARMUP { continue; }
+            cpu.push(encoded);
+            whole.push(done);
+            if encoded > 1000.0 / 90.0 { late += 1; }
+            for sample in drain.samples.iter().filter(|s| s.frame_id >= WARMUP as u64) {
+                busy.push(sample.covered_union_ms);
+                for (name, ms) in &sample.gpu_ms { passes.entry(name).or_default().push(*ms); }
+            }
+        }
+        let status = vr.renderer.as_ref().unwrap().upscale_status();
+        let mut top: Vec<_> = passes.iter().map(|(n, v)| (*n, (v.iter().sum::<f64>() / v.len() as f64 * 100.0).round() / 100.0)).collect();
+        top.sort_by(|a, b| b.1.total_cmp(&a.1));
+        println!("{}", serde_json::json!({ "vr_bench": run.eye, "mode": status.mode.as_str(),
+            "input": status.views.first().map(|v| [v.input[0], v.input[1]]),
+            "seat": format!("{:?}", vr.game.views[0].seat), "frames": frames, "gpu": gpu.info.name,
+            "cpu_ms": app::profile::distribution(&cpu), "cpu_frames_over_11_1_ms": late,
+            "gpu_ms": app::profile::distribution(&busy), "serialized_ms": app::profile::distribution(&whole),
+            "gpu_pass_mean_ms": top }));
+    }
+    Ok(())
 }
 
 /// Headless stereo check on the desktop GPU: two eyes from the pilot's or

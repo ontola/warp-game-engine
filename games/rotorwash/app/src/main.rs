@@ -57,7 +57,13 @@ fn main() -> Result<(), String> {
             headless(&mut game, &steps, [w, h])?;
             return game::xr::shot(game, &out, arg("--eye").and_then(|s| s.parse().ok()).unwrap_or(720), 12);
         }
-        return headless(&mut game, &steps, [w, h]);
+        headless(&mut game, &steps, [w, h])?;
+        // The headset's frame timed on this GPU, without a headset.
+        if let Some(runs) = arg("--vr-bench") {
+            let frames = arg("--frames").map(|n| n.parse().map_err(|_| "--frames N")).transpose()?.unwrap_or(600);
+            return game::xr::bench(game, &runs, frames);
+        }
+        return Ok(());
     }
     let frames = arg("--frames").map(|n| n.parse().map_err(|_| "--frames N")).transpose()?.unwrap_or(0);
     app::run(app::Config { title: "Rotorwash".into(), tick_hz: rotorwash::TICK_HZ, fullscreen: has("--fullscreen"), frames,
@@ -83,6 +89,20 @@ fn headless(game: &mut game::Rotorwash, steps: &str, size: [u32; 2]) -> Result<(
             "frames" => {
                 let n: usize = rest.trim().parse().map_err(|_| format!("{step}: frames N"))?;
                 for _ in 0..n { game.tick(&vec![app::Controls::default(); game.local_players()]); last = out.frame(game)?; }
+            }
+            // `film N DIR`: N frames at 24 a second as numbered PNGs.
+            "film" => {
+                let (n, dir) = rest.trim().split_once(' ').ok_or_else(|| format!("{step}: film FRAMES DIR"))?;
+                let n: usize = n.parse().map_err(|_| format!("{step}: film FRAMES DIR"))?;
+                let dir = std::path::Path::new(dir.trim());
+                std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                let first = std::fs::read_dir(dir).map_err(|e| e.to_string())?.count();
+                for i in 0..n {
+                    for _ in 0..(rotorwash::TICK_HZ / 24.0) as usize { game.tick(&vec![app::Controls::default(); game.local_players()]); }
+                    last = out.frame(game)?;
+                    render::write_png(&dir.join(format!("{:05}.png", first + i)), size[0], size[1], &last)?;
+                }
+                eprintln!("film {}: {} frames", dir.display(), first + n);
             }
             "shot" => {
                 if last.is_empty() { last = out.frame(game)?; }
