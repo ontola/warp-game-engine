@@ -260,6 +260,7 @@ look = { eyes = "#6b7f8c", ring = 0.7, pupil = 0.4, veins = 0.1, redness = 0.4, 
 | Key | What it sets |
 | --- | --- |
 | `eyes` | the iris |
+| `left_eye` | the person's left iris, where the two differ |
 | `ring` | the dark ring round the iris, from none to broad and black |
 | `pupil` | from a pinhole to wide open |
 | `veins` | blood vessels in the white of the eye |
@@ -277,12 +278,19 @@ look = { eyes = "#6b7f8c", ring = 0.7, pupil = 0.4, veins = 0.1, redness = 0.4, 
 | `wrinkles` | smooth to deeply lined, with folds beside the mouth |
 | `sag` | firm to hanging |
 | `spots` | even skin to sun spots |
+| `teeth` | the colour of the teeth, which else yellow with age |
+| `lipstick`, `eyeshadow`, `blush` | a colour on the lips, the upper lids or the cheeks; nothing when left out |
+| `makeup` | how much of the skin those three cover, from sheer to opaque (0.6) |
+| `eyeliner` | a line along the upper lashes, from none to thick and black |
 
 `skin` and `hair` are the colour of the material, not of a photograph: fair
 skin is about `#cb9579`, and much lighter than `#d8a58c` turns to chalk in the
 sun. Shape, age, haircut and beard have their own keys (`features`, `age`,
 `tailoring`). `wrinkles`, `sag`, `grey`, `hairline`, `thinning` and `spots`
-replace what `age` would do, each on its own. Every person of the pool gets the look, so give someone in
+replace what `age` would do, each on its own. Make-up shows in the colour asked
+for on any skin, also when it is lighter than the skin; it is painted into the
+face texture and costs nothing per frame. `tailoring.makeup` stays the short way
+to a plain set of tinted lips and lids. Every person of the pool gets the look, so give someone in
 particular a pool of their own. The crowd's shared faces ignore it.
 
 ### Shape of a face
@@ -535,9 +543,9 @@ A fitted person (a player or a Luau human) keeps a 64 × 64 face preview and the
 
 At upload, the CPU bakes the detailed albedo and normal maps in 64-row strips, with one neighbouring row on each side for the normal calculation. Their source resolution is 2048 × 2048 on desktop, 1024 × 1024 in the browser and 512 × 512 on Android. The renderer encodes the mips and submits each pair to the GPU before baking the next face. After upload the scene and character retain just the previews and recipe, so rebuilding the renderer can regenerate the detail. Native interactive sessions show the preview while one background worker bakes the full pairs. Headless captures and browser sessions upload them during scene setup. The browser uses its single page thread.
 
-The painted face tile they share supplies the fall of colour over the head, the lips and the lids. Over it the seed adds the skin's relief as a normal map (millimetre polygons bounded by fine furrows, pores where they meet, lip creases, forehead lines and crow's feet with age) and its colour (dark pores and furrows, redness on cheeks, nose, chin and ears and in patches, darker skin under the eyes, mottled pigment, freckles, moles, a few spots and pale scars). Pores have to be dark in the colour too: on skin that faces the sun a slope hardly changes the light, so relief alone looks smooth there. A third map says how oily the skin is: most on the nose and forehead, little in pores and furrows; oily skin has a narrower and stronger highlight. The relief is a function of the point on the head, so it crosses UV seams and keeps its size where the unwrap stretches. The same texture holds the person's eyes in a free corner: an iris with fibres, a collarette and a dark rim in a colour drawn from the seed (lighter colours only with fair skin), and a white that warms towards the corners. The crowd keeps the shared tiles.
+The painted face tile they share supplies the fall of colour over the head, the lips and the lids. Over it the seed adds the skin's relief as a normal map (millimetre polygons bounded by fine furrows, pores where they meet, lip creases, forehead lines and crow's feet with age) and its colour (dark pores and furrows, redness on cheeks, nose, chin and ears and in patches, darker skin under the eyes, mottled pigment, freckles, moles, a few spots and pale scars). Pores have to be dark in the colour too: on skin that faces the sun a slope hardly changes the light, so relief alone looks smooth there. A third map says how oily the skin is: most on the nose and forehead, little in pores and furrows; oily skin has a narrower and stronger highlight. The relief is a function of the point on the head, so it crosses UV seams and keeps its size where the unwrap stretches. The same texture holds the person's two eyes in two free corners: an iris with fibres, a collarette and a dark rim in a colour drawn from the seed (lighter colours only with fair skin), and a white that warms towards the corners. The crowd keeps the shared tiles.
 
-Of the painted tile only a third of the shading remains; the rest is the person's own skin colour. Everyone's lips have one shape on the unwrap (`warp_skin::lip`) and a red that goes with their skin, and the whole face is lit as skin (the tile's alpha calls the nose and lips a plain material). Age folds bend through three points, run out at their ends and differ left and right. `warp_light::openness` measures for every vertex of the head how much of the sky it sees (160 directions), and the bake adds the depth of folds to that and stores it in the blue of the normal map, so eye sockets, nostrils and the line of the mouth lie in soft shade. (A browser bakes too small a map for it.)
+Of the painted tile only a third of the shading remains; the rest is the person's own skin colour. Everyone's lips have one outline on the unwrap, along the ridges of the sculpted lips (`warp_skin::lip`), and a red that goes with their skin, and the whole face is lit as skin (the tile's alpha calls the nose and lips a plain material). Age folds bend through three points, run out at their ends and differ left and right. `warp_light::openness` measures for every vertex of the head how much of the sky it sees (160 directions), and the bake adds the depth of folds to that and stores it in the blue of the normal map, so eye sockets, nostrils and the line of the mouth lie in soft shade. (A browser bakes too small a map for it.)
 
 The seed also shapes the head. Unless a game asks for a face, it draws the traits of `portrait::sculpt` (jaw, cheeks, nose, lips and so on), and `warp_skin::own_shape` moves the nose, brow, cheeks and chin a few millimetres and makes left and right differ. Lips that part at rest because of it are brought together (`Mouth::close`).
 
@@ -660,7 +668,9 @@ What makes grown hair read as hair:
 
 Grown hair casts into the sun levels up to 12 m wide: a quarter of its
 strands, drawn a texel wide. The scalp under it gets about a third of the
-sun (its normal map's alpha is 0 there).
+sun (its normal map's alpha is 0 there). The lighter a hair,
+the fewer of them cast: fair and grey hair pass on most of the light they meet,
+by the same rule that shades the hair itself.
 
 Hair on the face (`assets::skinned::warp_beard`) follows from `androgen`, the
 age and the seed: from about the middle of the androgen range up it grows, and

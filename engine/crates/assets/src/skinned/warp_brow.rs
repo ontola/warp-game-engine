@@ -71,6 +71,12 @@ fn rim(body: &[BodyVertex], eyes: Vec3, left: bool, upper: bool) -> Vec<(Vec3, V
         .collect()
 }
 
+/// Where the upper lashes stand on the right and the left lid, from the nose
+/// outward, metres from between the eyes.
+pub(super) fn lash_lines(body: &[BodyVertex], eyes: Vec3) -> [Vec<Vec3>; 2] {
+    [false, true].map(|left| rim(body, eyes, left, true).into_iter().map(|(p, _)| p).collect())
+}
+
 /// Strands of POINTS points as `warp_hair::strands` returns them, and for
 /// every point how it rides the face: of a brow the share of its lift, of a
 /// lash its root's travel when the eye closes (metres).
