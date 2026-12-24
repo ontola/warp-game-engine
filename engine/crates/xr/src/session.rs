@@ -142,9 +142,9 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
         let valid=flags.contains(xr::ViewStateFlags::POSITION_VALID|xr::ViewStateFlags::ORIENTATION_VALID)
             && h.location_flags.contains(xr::SpaceLocationFlags::POSITION_VALID|xr::SpaceLocationFlags::ORIENTATION_VALID);
         if !valid||views.len()!=2 {let _turn=bridge.gpu.queue_turn();stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?;continue;}
-        let (controls,turn,aim,hands)=actions.sample(&session,&stage,state.predicted_display_time,focused)?;
+        let (controls,turn,[left_aim,aim],hands)=actions.sample(&session,&stage,state.predicted_display_time,focused)?;
         let tracking=Tracking {eyes:std::array::from_fn(|i|Eye {pose:pose(views[i].pose),fov:[views[i].fov.angle_left,views[i].fov.angle_right,views[i].fov.angle_up,views[i].fov.angle_down]}),
-            head:pose(h.pose),aim,hands,controls,turn,focused,recentered:std::mem::take(&mut recentered)};
+            head:pose(h.pose),aim,left_aim,hands,controls,turn,focused,recentered:std::mem::take(&mut recentered)};
         if game.quit() { session.request_exit()?; let _turn=bridge.gpu.queue_turn(); stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?; continue; }
         if frames==0 {log::info!("Drawing first native Warp stereo frame");}
         let acquire_start=Instant::now();
@@ -180,6 +180,8 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
                 output
             }
         };
+        // Touch is a nicety: a runtime that refuses it does not end the game.
+        if let Err(e)=actions.vibrate(&session,game.vibration()) {log::warn!("vibration: {e}");}
         let hud_start=Instant::now();
         let (hud_parts,hud_stats)=crate::draw_hud_timed(&bridge.gpu,&mut hud,&output.hud,&ui_targets.images[ui_index as usize]).map_err(anyhow::Error::msg)?;
         let mut overlay_parts=[0.0f64;2];

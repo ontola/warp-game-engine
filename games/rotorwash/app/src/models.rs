@@ -75,8 +75,10 @@ pub fn crew_head(m: &Kit) -> Vec<Primitive> {
     out
 }
 
-/// A right-hand glove pointing along -Z with its fingertip at the origin.
-pub fn glove(m: &Kit) -> Vec<Primitive> {
+/// A glove pointing along -Z with its fingertip at the origin, `side` 1 for
+/// the right hand and -1 for the left.
+pub fn glove(m: &Kit, side: f32) -> Vec<Primitive> {
+    let v = |x: f32, y: f32, z: f32| v(side * x, y, z);
     let knuckle = v(-0.006, -0.012, 0.088);
     let mut out = vec![
         limb(m.glove, &[v(0.0, 0.0, 0.006), v(0.0, 0.001, 0.030), v(-0.002, -0.003, 0.060), knuckle], &[0.0066, 0.0085, 0.0098, 0.0115]),

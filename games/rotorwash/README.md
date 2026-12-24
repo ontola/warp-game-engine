@@ -33,6 +33,15 @@ it can climb over what stands there; at the objective it slides from side to
 side in sight of the vehicles. Damage wears off after five seconds out of the
 fire.
 
+In the headset the hands work the cockpit: a fingertip pushes keys and throws
+switches the way it pushes them, a grip held on a power lever moves it through
+its gates (forward is more), a grip held on the checklist takes the paper off
+its board to read it, and a grip held on a switch flips it. The controller
+ticks at a touch and at the click. Out of reach the right hand still points,
+and the trigger presses. In the air, with the controls in hand, the consoles'
+switches and levers answer the pointer only, so that a resting hand never stops
+an engine; the grips then hold the stick and the power, as before.
+
 Start (the Quest's menu button, Enter) opens the menu: resume, restart, change
 seats, skip the start-up from now on, the ring round the next switch, the
 controls and six steps to fly. The sortie stands still behind it. All the

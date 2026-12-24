@@ -19,6 +19,7 @@ mod art;
 mod bake;
 mod displays;
 mod game;
+mod hands;
 mod kit;
 mod menu;
 mod models;
