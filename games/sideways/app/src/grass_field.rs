@@ -214,14 +214,16 @@ fn season_blades(geometry: &mut MeadowGeometry, season: Season) {
         Season::Summer => return,
         Season::Autumn => [1.32, 0.79, 0.57],
         Season::Winter => {
-            // Dry stems contain very little green. A neutral rime layer,
-            // strongest on the tips, keeps them pale even in blue shade.
+            // Use Warp's short grass palette on all LODs. Tall grass derives
+            // tips from the root using the green summer pigment ratios,
+            // which would turn these neutral frost colours magenta.
+            geometry.mown_turf = true;
             for v in &mut geometry.vertices {
                 let t = if v.anchor[3] > 0.0 { v.normal[3] } else { 0.5 };
                 let luma = 0.3 * v.color[0] + 0.6 * v.color[1] + 0.1 * v.color[2];
-                let frost = (0.18 + 0.40 * t + 0.37 * luma).min(0.82);
-                let rime = 0.55 + 0.36 * t;
-                for (c, white) in v.color[..3].iter_mut().zip([frost, frost, frost * 1.02]) {
+                let frost = (0.19 + 0.46 * t + 0.16 * luma).min(0.82);
+                let rime = 0.65 + 0.31 * t;
+                for (c, white) in v.color[..3].iter_mut().zip([frost * 0.91, frost, frost * 1.02]) {
                     *c += (white - *c) * rime;
                 }
             }
@@ -402,6 +404,13 @@ mod tests {
                            (b.position, b.anchor, b.normal, b.color[3]));
             }
             assert_eq!(field.vertices == source.vertices, season == Season::Summer);
+            assert_eq!(field.mown_turf, season == Season::Winter);
+            if season == Season::Winter {
+                for tip in field.vertices.iter().filter(|v| v.normal[3] > 0.99) {
+                    let [r, g, b, _] = tip.color;
+                    assert!(g > 0.55 && r <= g * 1.06 && b <= g * 1.12);
+                }
+            }
         }
     }
     #[test]
