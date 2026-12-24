@@ -31,7 +31,7 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | .name')
-          for game in sideways hello-warp dead-miles relay-keepers bombing-bugs; do
+          for game in sideways hello-warp dead-miles relay-keepers bombing-bugs neon-siege stack-together; do
             if ! grep -Fxq "$game-windows" <<< "$names"; then
               echo "No complete Windows build in run $RUN_ID. Skipping publication."
               echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -58,14 +58,16 @@ jobs:
     with:
       game: hello-warp
       entrypoint: warp.exe
-  # Dead Miles, Relay Keepers and Bombing Bugs (Luau games: warp.exe with
-  # the game folder) go straight to stable, so they are in the store: every
+  # Dead Miles, Relay Keepers, Bombing Bugs, Neon Siege and Stack Together
+  # (Luau games: warp.exe with the game folder) go straight to stable, so they are in the store: every
   # green main build first refreshes the store page from
   # games/GAME/gamenight.json and games/GAME/assets/gamenight, then uploads
   # the package. Each needs its own publish key, in
   # GAMENIGHT_API_TOKEN_DEAD_MILES, GAMENIGHT_API_TOKEN_RELAY_KEEPERS and
   # GAMENIGHT_API_TOKEN_BOMBING_BUGS (the store's bombing-bugs, which the
-  # Warp port replaces); a game without its key is skipped with a warning.
+  # Warp port replaces), GAMENIGHT_API_TOKEN_NEON_SIEGE and
+  # GAMENIGHT_API_TOKEN_STACK_TOGETHER (the store entries of the retired LÖVE
+  # versions); a game without its key is skipped with a warning.
   luau-store:
     needs: packages
     if: needs.packages.outputs.ready == 'true'
@@ -77,6 +79,8 @@ jobs:
           - { game: dead-miles, key: GAMENIGHT_API_TOKEN_DEAD_MILES }
           - { game: relay-keepers, key: GAMENIGHT_API_TOKEN_RELAY_KEEPERS }
           - { game: bombing-bugs, key: GAMENIGHT_API_TOKEN_BOMBING_BUGS }
+          - { game: neon-siege, key: GAMENIGHT_API_TOKEN_NEON_SIEGE }
+          - { game: stack-together, key: GAMENIGHT_API_TOKEN_STACK_TOGETHER }
     concurrency:
       group: splitscreen-club-store-${{ matrix.game }}
       cancel-in-progress: false
