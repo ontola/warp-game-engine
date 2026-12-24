@@ -957,7 +957,7 @@ impl World {
             w.swung.push(a);
             self.hit_plain(a, 0.4 * whet, Some(id), to.normalize_or_zero(), 1.0);
             if !enchanted {
-                self.strike(a, &touch, 2.5 * whet, id, to.normalize_or_zero());
+                self.strike(a, &touch, b::sword_touch(&touch) * whet, id, to.normalize_or_zero());
             }
             self.sword_blow(a, to.normalize_or_zero(), power, el.or(touch.primary));
             w.add_mana(b::MANA_PER_SWING);
@@ -1071,7 +1071,7 @@ impl World {
                 }
                 None => {
                     self.hit_plain(a, 0.4 * whet, Some(id), dir, 1.0);
-                    self.strike(a, &touch, 2.5 * whet, id, dir);
+                    self.strike(a, &touch, b::sword_touch(&touch) * whet, id, dir);
                     w.add_mana(b::MANA_PER_SWING);
                 }
             }
