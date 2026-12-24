@@ -230,7 +230,7 @@ impl Reactions {
                 reads.push((read, chunk.to_vec()));
             }
         }
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         reads
             .into_iter()
             .map(|(buffer, events)| {

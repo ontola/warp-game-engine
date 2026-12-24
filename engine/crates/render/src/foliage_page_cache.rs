@@ -286,7 +286,7 @@ impl Cache {
         // Copy last submitted GPU demand before this frame's selector overwrites
         // it. This submission/readback never waits and uses a bounded two-slot ring.
         if let Some(slot)=self.feedback.iter_mut().find(|s|s.pending.is_none()) {
-            let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(&runtime.asset_requests,0,&slot.buffer,0,slot.buffer.size());gpu.queue.submit(Some(enc.finish()));
+            let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(&runtime.asset_requests,0,&slot.buffer,0,slot.buffer.size());gpu.submit(Some(enc.finish()));
             let(tx,rx)=mpsc::sync_channel(1);slot.buffer.slice(..).map_async(wgpu::MapMode::Read,move|r|{let _=tx.send(r);});slot.pending=Some(rx);slot.sequence=self.frame;
         }else {self.stats.feedback_skipped+=1;}
         Ok(())
@@ -362,7 +362,7 @@ mod tests {
         let bytes=cache.stats().allocated_bytes;
         let read=|buffer:&wgpu::Buffer| {
             let dst=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("page fixture read"),size:buffer.size(),usage:wgpu::BufferUsages::MAP_READ|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
-            let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(buffer,0,&dst,0,buffer.size());gpu.queue.submit(Some(enc.finish()));dst.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();let bytes=dst.slice(..).get_mapped_range().unwrap().to_vec();dst.unmap();bytes
+            let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(buffer,0,&dst,0,buffer.size());gpu.submit(Some(enc.finish()));dst.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();let bytes=dst.slice(..).get_mapped_range().unwrap().to_vec();dst.unmap();bytes
         };
         for target in [1usize,2,1] {
             for frame in 0..40 {

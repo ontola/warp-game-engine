@@ -5,7 +5,9 @@
 // the GPU from one clock; the CPU uploads births only when they change.
 struct FxUniform {
     view_proj: mat4x4<f32>,
-    inverse_view_proj: mat4x4<f32>,
+    // From clip space to metres relative to the camera (no world position:
+    // it would round away a zoomed view's rays).
+    ray_from_clip: mat4x4<f32>,
     depth_vp: mat4x4<f32>,
     view: mat4x4<f32>,
     // camera position, near plane
@@ -228,6 +230,13 @@ fn sphere_uv(v: u32, segments: u32, rings: u32) -> vec2<f32> {
 }
 
 // Godot's TRANS_EXPO / EASE_OUT.
+/// A point far along the ray through `clip`: a volume's fragments take their
+/// ray from the camera to it, and near the camera a world position is too
+/// coarse for that.
+fn sightline(clip: vec2<f32>) -> vec3<f32> {
+    let near = u.ray_from_clip * vec4<f32>(clip, 1.0, 1.0);
+    return u.camera_near.xyz + near.xyz / near.w * (1000.0 / u.camera_near.w);
+}
 fn expo_out(t: f32) -> f32 { return select(1.0 - pow(2.0, -10.0 * t), 1.0, t >= 1.0); }
 
 // Ground dust packs horizontal travel in extra.rgb. All other billows keep
@@ -371,8 +380,7 @@ fn fx_column_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32
     lo=clamp(lo,vec2<f32>(-1.0),vec2<f32>(1.0));hi=clamp(hi,vec2<f32>(-1.0),vec2<f32>(1.0));
     let corner=array<vec2<f32>,6>(vec2<f32>(0.0,0.0),vec2<f32>(1.0,0.0),vec2<f32>(1.0,1.0),vec2<f32>(0.0,0.0),vec2<f32>(1.0,1.0),vec2<f32>(0.0,1.0))[vi];
     let clip=mix(lo,hi,corner);
-    let point = u.inverse_view_proj * vec4<f32>(clip, 1.0, 1.0);
-    var out = additive_vertex(id, point.xyz / point.w, age);
+    var out = additive_vertex(id, sightline(clip), age);
     out.position = vec4<f32>(clip, 0.0, 1.0);
     return out;
 }
@@ -717,8 +725,7 @@ fn fx_smoke_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     let corner = array<vec2<f32>, 6>(vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0),
         vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0))[vi];
     let clip = mix(lo, hi, corner);
-    let point = u.inverse_view_proj * vec4<f32>(clip, 1.0, 1.0);
-    var out = additive_vertex(id, point.xyz / point.w, age);
+    var out = additive_vertex(id, sightline(clip), age);
     out.position = vec4<f32>(clip, 0.0, 1.0);
     return out;
 }
@@ -870,8 +877,8 @@ fn compact_billow(p:Puff)->vec4<f32> {
  if !front {lo=vec2<f32>(0.0);hi=vec2<f32>(0.0);}
  lo=clamp(lo,vec2<f32>(-1.0),vec2<f32>(1.0));hi=clamp(hi,vec2<f32>(-1.0),vec2<f32>(1.0));
  let uv=array<vec2<f32>,6>(vec2<f32>(0.0,0.0),vec2<f32>(1.0,0.0),vec2<f32>(1.0,1.0),vec2<f32>(0.0,0.0),vec2<f32>(1.0,1.0),vec2<f32>(0.0,1.0))[vi];
- let xy=mix(lo,hi,uv);let point=u.inverse_view_proj*vec4<f32>(xy,1.0,1.0);
- var out=additive_vertex(id,point.xyz/point.w,age);out.position=vec4<f32>(xy,0.0,1.0);return out;
+ let xy=mix(lo,hi,uv);
+ var out=additive_vertex(id,sightline(xy),age);out.position=vec4<f32>(xy,0.0,1.0);return out;
 }
 @fragment fn fx_min_billow(in:V)->@location(0) vec4<f32> {
  let p=puffs[in.id];let ball=compact_billow(p);if ball.w<=0.001 {discard;}

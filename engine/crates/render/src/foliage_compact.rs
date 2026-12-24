@@ -407,7 +407,7 @@ fn probe_select(@builtin(global_invocation_id) id:vec3<u32>,
                         buffer
                     })
                     .collect();
-                gpu.queue.submit([encoder.finish()]);
+                gpu.submit([encoder.finish()]);
                 for buffer in &readbacks {
                     buffer
                         .slice(..)

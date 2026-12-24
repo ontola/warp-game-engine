@@ -723,7 +723,7 @@ impl Runtime {
             {let mut pass=encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {label:Some("forest population publish"),timestamp_writes:None});
                 pass.set_pipeline(&self.publish_pipeline);pass.set_bind_group(0,&bind,&[]);pass.dispatch_workgroups((batch.len()as u32).div_ceil(64),1,1);}
             }
-            gpu.queue.submit(Some(encoder.finish()));
+            gpu.submit(Some(encoder.finish()));
         }
         let stats=PopulationStats {active:update.next.active(),capacity:population.slots.len(),changed:changes.len(),retained:update.retained,
             upload_bytes:changes.len()*std::mem::size_of::<RootChange>(),prepare_cpu_ms,proxy_cpu_ms,root_upload_cpu_ms:started.elapsed().as_secs_f64()*1000.};
@@ -735,7 +735,7 @@ impl Runtime {
     pub(crate) fn annotate_raster_profile(&self,gpu:&Gpu,profiles:&mut [serde_json::Value])->Result<(),String> {
         fn read(gpu:&Gpu,source:&wgpu::Buffer)->Result<Vec<u8>,String> {
             let out=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("offline foliage ownership"),size:source.size(),usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
-            let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(source,0,&out,0,source.size());gpu.queue.submit([enc.finish()]);
+            let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(source,0,&out,0,source.size());gpu.submit([enc.finish()]);
             let(tx,rx)=std::sync::mpsc::sync_channel(1);out.slice(..).map_async(wgpu::MapMode::Read,move|r|{let _=tx.send(r);});gpu.wait();rx.recv().map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
             let data=out.slice(..).get_mapped_range().map_err(|e|e.to_string())?;Ok(data.to_vec())
         }
@@ -811,7 +811,7 @@ impl Runtime {
         let output=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("forest cut snapshot"),size:inputs.iter().map(|i|i.2).sum(),usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let mut enc=gpu.device.create_command_encoder(&Default::default());let mut offset=0;
         for (buffer,from,len) in inputs {enc.copy_buffer_to_buffer(buffer,from,&output,offset,len);offset+=len;}
-        let submission=gpu.queue.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::sync_channel(1);
+        let submission=gpu.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::sync_channel(1);
         output.slice(..).map_async(wgpu::MapMode::Read,move|r|{let _=tx.send(r);});
         gpu.device.poll(wgpu::PollType::Wait {submission_index:Some(submission),timeout:Some(std::time::Duration::from_secs(30))}).map_err(|e|e.to_string())?;
         rx.recv().map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
@@ -845,7 +845,7 @@ impl Runtime {
         let mut enc=gpu.device.create_command_encoder(&Default::default());let mut offset=0;
         self.selector.refiner.audit(gpu,&mut enc,&self.selector);
         for (buffer,from,len) in inputs {enc.copy_buffer_to_buffer(buffer,from,&output,offset,len);offset+=len;}
-        let submission=gpu.queue.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::sync_channel(1);
+        let submission=gpu.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::sync_channel(1);
         output.slice(..).map_async(wgpu::MapMode::Read,move|r|{let _=tx.send(r);});
         gpu.device.poll(wgpu::PollType::Wait {submission_index:Some(submission),timeout:Some(std::time::Duration::from_secs(30))}).map_err(|e|e.to_string())?;
         rx.recv().map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
@@ -1296,7 +1296,7 @@ impl Runtime {
         let upload=|bytes:&[u8]|gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {label:None,contents:bytes,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::COPY_SRC});
         let read=|buffer:&wgpu::Buffer| {
             let out=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:None,size:buffer.size(),usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
-            let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(buffer,0,&out,0,buffer.size());gpu.queue.submit([enc.finish()]);out.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+            let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(buffer,0,&out,0,buffer.size());gpu.submit([enc.finish()]);out.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
             let bytes=out.slice(..).get_mapped_range().unwrap().to_vec();out.unmap();bytes
         };
         let instances=upload(bytemuck::cast_slice(&scene.instances));let volumes=upload(bytemuck::cast_slice(&scene.voxel_forest.as_ref().unwrap().instances));
@@ -1309,7 +1309,7 @@ impl Runtime {
                 let mut consumers=Vec::new();
                 if roles&256!=0 {consumers.push(crate::foliage_select::ConsumerView::camera(view));}
                 if roles&512!=0 {consumers.push(crate::foliage_select::ConsumerView::shadow(view));}
-                let mut enc=gpu.device.create_command_encoder(&Default::default());runtime.encode_timed(&gpu,&mut enc,&consumers,spec.first_owner,None).unwrap();gpu.queue.submit([enc.finish()]);
+                let mut enc=gpu.device.create_command_encoder(&Default::default());runtime.encode_timed(&gpu,&mut enc,&consumers,spec.first_owner,None).unwrap();gpu.submit([enc.finish()]);
                 let direct=runtime.selector.direct.read(&gpu);assert_ne!(direct[0],0,"fixture must publish a complete resident ancestor");
                 if fallback {
                     // Exercise the actual fallback materializer without changing consumer demand.
@@ -1317,7 +1317,7 @@ impl Runtime {
                     runtime.selector.demand.write(&gpu,0,bytemuck::cast_slice(&[0u32,roles,0,0]));
                     let mut enc=gpu.device.create_command_encoder(&Default::default());
                     {let mut pass=enc.begin_compute_pass(&Default::default());pass.set_pipeline(&runtime.pipeline);pass.set_bind_group(0,&runtime.bind,&[0]);pass.dispatch_workgroups((spec.slots+spec.roots.len()as u32).div_ceil(64),1,1);}
-                    gpu.queue.submit([enc.finish()]);
+                    gpu.submit([enc.finish()]);
                 }
                 let raw=read(&volumes);let rendered:&[GpuTree]=bytemuck::cast_slice(&raw);
                 assert_eq!(rendered[spec.slots as usize].bounds_min[3],if roles&256!=0 {3.}else{1.});
@@ -1352,7 +1352,7 @@ impl Runtime {
             }
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             runtime.encode_timed(&gpu, &mut enc, &consumers, spec.first_owner, None).unwrap();
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
             let data = read(&volumes);
             let records: &[GpuTree] = bytemuck::cast_slice(&data);
             let share = crate::forest_field::handover(centre.unwrap_or(0.), 10., 20.);
@@ -1377,7 +1377,7 @@ impl Runtime {
             runtime.set_variant_fade_camera([0., height, 0.]);
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             runtime.encode_timed(&gpu, &mut enc, &consumers, spec.first_owner, None).unwrap();
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
             let data = read(&volumes);
             let records: &[GpuTree] = bytemuck::cast_slice(&data);
             let base = spec.slots as usize;
@@ -1407,7 +1407,7 @@ impl Runtime {
         let upload=|bytes:&[u8]|gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {label:Some("group oracle"),contents:bytes,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::COPY_SRC});
         let read=|buffer:&wgpu::Buffer| {
             let target=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("group oracle read"),size:buffer.size(),usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
-            let mut e=gpu.device.create_command_encoder(&Default::default());e.copy_buffer_to_buffer(buffer,0,&target,0,buffer.size());gpu.queue.submit([e.finish()]);target.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+            let mut e=gpu.device.create_command_encoder(&Default::default());e.copy_buffer_to_buffer(buffer,0,&target,0,buffer.size());gpu.submit([e.finish()]);target.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
             let bytes=target.slice(..).get_mapped_range().unwrap().to_vec();target.unmap();bytes
         };
         let instances=upload(bytemuck::cast_slice(&scene.instances));let volumes=upload(bytemuck::cast_slice(&scene.voxel_forest.as_ref().unwrap().instances));
@@ -1419,7 +1419,7 @@ impl Runtime {
             let mut enc=gpu.device.create_command_encoder(&Default::default());let mut consumers=Vec::new();
             if roles&256!=0 {consumers.push(crate::foliage_select::ConsumerView::camera(view));}
             if roles&512!=0 {consumers.push(crate::foliage_select::ConsumerView::shadow(view));}
-            runtime.encode_timed(&gpu,&mut enc,&consumers,spec.first_owner,None).unwrap();gpu.queue.submit([enc.finish()]);
+            runtime.encode_timed(&gpu,&mut enc,&consumers,spec.first_owner,None).unwrap();gpu.submit([enc.finish()]);
             let slot_bytes=read(&runtime.residency.slots);let slots:&[crate::foliage_residency::ResidentSlot]=bytemuck::cast_slice(&slot_bytes);
             let volume_bytes=read(&volumes);let rendered:&[GpuTree]=bytemuck::cast_slice(&volume_bytes);
             let source_bytes=read(&instances);let sources:&[GpuInstance]=bytemuck::cast_slice(&source_bytes);
@@ -1461,7 +1461,7 @@ impl Runtime {
         let upload=|bytes:&[u8]|gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {label:Some("pose oracle"),contents:bytes,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::COPY_SRC});
         let read=|buffer:&wgpu::Buffer,size:u64| {
             let target=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("pose oracle read"),size,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
-            let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(buffer,0,&target,0,size);gpu.queue.submit(Some(enc.finish()));target.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+            let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(buffer,0,&target,0,size);gpu.submit(Some(enc.finish()));target.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
             let result=target.slice(..).get_mapped_range().unwrap().to_vec();target.unmap();result
         };
         for mode in [Deformation::Rigid,Deformation::BasalShear] {
@@ -1489,7 +1489,7 @@ impl Runtime {
                 (17., 0.35, close, None), (30., 0.40, close, None), (119., 1.0, close, None),
             ] {
                 let wind=crate::wind::WindState {strength,time_seconds:time,..Default::default()}.validated().unwrap();runtime.set_wind(&wind).unwrap();
-                let mut enc=gpu.device.create_command_encoder(&Default::default());runtime.encode(&gpu,&mut enc,views,spec.first_owner).unwrap();gpu.queue.submit(Some(enc.finish()));
+                let mut enc=gpu.device.create_command_encoder(&Default::default());runtime.encode(&gpu,&mut enc,views,spec.first_owner).unwrap();gpu.submit(Some(enc.finish()));
                 let data=read(&instances,scene.instances.len()as u64*std::mem::size_of::<GpuInstance>()as u64);
                 let actual:&[GpuInstance]=bytemuck::cast_slice(&data);let data=read(&runtime.residency.slots,spec.slots as u64*32);let slots:&[crate::foliage_residency::ResidentSlot]=bytemuck::cast_slice(&data);
                 let mut compared=0;
@@ -1530,7 +1530,7 @@ impl Runtime {
                 if capacity.is_none(){assert_eq!(d.pose_hash_failures,0);assert_eq!(d.evaluated_shared_poses,4);}else{assert!(d.pose_hash_failures>0);}
             }
             let page=spec.representations.iter().position(|r|r[0]==1 && r[1]==0).unwrap()as u32;
-            let draw=|| {let mut enc=gpu.device.create_command_encoder(&Default::default());runtime.encode(&gpu,&mut enc,&[view],spec.first_owner).unwrap();gpu.queue.submit(Some(enc.finish()));runtime.diagnostics(&gpu).unwrap()};
+            let draw=|| {let mut enc=gpu.device.create_command_encoder(&Default::default());runtime.encode(&gpu,&mut enc,&[view],spec.first_owner).unwrap();gpu.submit(Some(enc.finish()));runtime.diagnostics(&gpu).unwrap()};
             runtime.selector.publish_asset_pages(&gpu,&[(page,false,1)]).unwrap();
             let d=draw();
             let bytes=read(&runtime.pose_args,64*12);let args:&[u32]=bytemuck::cast_slice(&bytes);
@@ -1610,7 +1610,7 @@ impl Runtime {
             let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("static split raw depth oracle"),size:size.width as u64*size.height as u64*4,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
             let mut enc=gpu.device.create_command_encoder(&Default::default());
             enc.copy_texture_to_buffer(wgpu::TexelCopyTextureInfo {texture:&texture,mip_level:0,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::DepthOnly},wgpu::TexelCopyBufferInfo {buffer:&read,layout:wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(size.width*4),rows_per_image:Some(size.height)}},size);
-            gpu.queue.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+            gpu.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
             let result=bytemuck::cast_slice::<u8,u32>(&read.slice(..).get_mapped_range().unwrap()).to_vec();read.unmap();result
         };
         for step in 0..4 {
@@ -1642,7 +1642,7 @@ impl Runtime {
             let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("cached sun raw depth oracle"),size:size.width as u64*size.height as u64*4,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
             let mut enc=gpu.device.create_command_encoder(&Default::default());
             enc.copy_texture_to_buffer(wgpu::TexelCopyTextureInfo {texture:&texture,mip_level:0,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::DepthOnly},wgpu::TexelCopyBufferInfo {buffer:&read,layout:wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(size.width*4),rows_per_image:Some(size.height)}},size);
-            gpu.queue.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::channel();read.slice(..).map_async(wgpu::MapMode::Read,move|r|{tx.send(r).unwrap();});gpu.wait();rx.recv().unwrap().unwrap();
+            gpu.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::channel();read.slice(..).map_async(wgpu::MapMode::Read,move|r|{tx.send(r).unwrap();});gpu.wait();rx.recv().unwrap().unwrap();
             let words=bytemuck::cast_slice::<u8,u32>(&read.slice(..).get_mapped_range().unwrap()).to_vec();read.unmap();words
         };
         for step in 0..6 {

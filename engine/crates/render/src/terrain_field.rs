@@ -924,7 +924,7 @@ struct Params { seed: u32, cut: f32, pad0: u32, pad1: u32, style: TerrainStyle }
                     pass.dispatch_workgroups((points.len() as u32).div_ceil(64), 1, 1);
                 }
                 enc.copy_buffer_to_buffer(&output, 0, &read, 0, size);
-                gpu.queue.submit([enc.finish()]);
+                gpu.submit([enc.finish()]);
                 read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
                 let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
                 let got: Vec<[f32; 8]> = bytemuck::cast_slice(&read.slice(..).get_mapped_range().unwrap()).to_vec();

@@ -178,7 +178,9 @@ the anchored far map. From high up the first level grows with the camera's
 height over its lighting focus (`frame.rs` `clipmap_base`: half extent at
 least half the height, at most 384 m, kept within a band), so the levels
 cover the visible ground instead of texels far below a pixel, and the
-outermost reaches past the drawn trees. Every level is cached like the shared map: the same caster history marks
+outermost reaches past the drawn trees. Views given exactly the same lighting
+focus (`set_lighting_focus`: a headset's two eyes, a sight picture beside
+them) share one set: the first of them draws it, the others read it. Every level is cached like the shared map: the same caster history marks
 damaged tiles in every level (one pass for all maps, `shadow_damage::MAX_MAPS`
 slots), projections scroll, and only damaged tiles redraw. Level 0 redraws
 every frame; outer levels keep collecting damage between their staggered

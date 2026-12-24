@@ -171,7 +171,7 @@ impl Resources {
             wgpu::TexelCopyBufferInfo {buffer:&buffer,layout:wgpu::TexelCopyBufferLayout {
                 offset:0,bytes_per_row:Some(row),rows_per_image:Some(SHADOW_SIZE)}},
             wgpu::Extent3d {width:SHADOW_SIZE,height:SHADOW_SIZE,depth_or_array_layers:count as u32});
-        gpu.queue.submit([encoder.finish()]);
+        gpu.submit([encoder.finish()]);
         let(tx,rx)=std::sync::mpsc::channel();
         buffer.slice(..).map_async(wgpu::MapMode::Read,move|result|{let _=tx.send(result);});gpu.wait();
         rx.recv().map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;

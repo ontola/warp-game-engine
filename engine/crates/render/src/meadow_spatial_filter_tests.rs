@@ -243,7 +243,7 @@ fn spatial_filter_gpu_preserves_coverage_and_rejects_foreground() {
         ]});
         let mut encoder=gpu.device.create_command_encoder(&Default::default());
         {let mut pass=encoder.begin_compute_pass(&Default::default());pass.set_pipeline(&pipeline);pass.set_bind_group(0,&bind,&[]);pass.dispatch_workgroups((SIZE as u32).div_ceil(8),(SIZE as u32).div_ceil(8),1);}
-        encoder.copy_buffer_to_buffer(&output,0,&read,0,bytes);gpu.queue.submit([encoder.finish()]);
+        encoder.copy_buffer_to_buffer(&output,0,&read,0,bytes);gpu.submit([encoder.finish()]);
         read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let data=read.slice(..).get_mapped_range().unwrap();let actual:&[[f32;4]]=bytemuck::cast_slice(&data);
         for (pixel,((actual,expected),original)) in actual.iter().zip(case.oracle()).zip(&case.color).enumerate() {

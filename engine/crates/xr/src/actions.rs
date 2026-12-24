@@ -9,7 +9,7 @@ pub struct Actions {
     fire: xr::Action<f32>, grenade: xr::Action<f32>, dash: xr::Action<f32>,
     jump: xr::Action<bool>, grip: xr::Action<f32>, reload: xr::Action<bool>, accept: xr::Action<bool>, back: xr::Action<bool>, menu: xr::Action<bool>,
     left_stick: xr::Action<bool>, right_stick: xr::Action<bool>,
-    aim: xr::Action<xr::Posef>, space: xr::Space, previous: u32,
+    aim: xr::Action<xr::Posef>, space: xr::Space, hands: [(xr::Action<xr::Posef>, xr::Space); 2], previous: u32,
 }
 impl Actions {
     pub fn new(instance: &xr::Instance, session: &xr::Session<xr::Vulkan>) -> Result<Self> {
@@ -28,6 +28,8 @@ impl Actions {
         let left_stick=set.create_action("left_stick", "Left stick press", &[])?;
         let right_stick=set.create_action("right_stick", "Right stick press", &[])?;
         let aim=set.create_action::<xr::Posef>("aim", "Gun aim", &[])?;
+        let left_hand=set.create_action::<xr::Posef>("left_hand", "Left hand", &[])?;
+        let right_hand=set.create_action::<xr::Posef>("right_hand", "Right hand", &[])?;
         instance.suggest_interaction_profile_bindings(instance.string_to_path("/interaction_profiles/oculus/touch_controller")?, &[
             xr::Binding::new(&movement,instance.string_to_path("/user/hand/left/input/thumbstick")?),
             xr::Binding::new(&turn,instance.string_to_path("/user/hand/right/input/thumbstick")?),
@@ -43,14 +45,18 @@ impl Actions {
             xr::Binding::new(&left_stick,instance.string_to_path("/user/hand/left/input/thumbstick/click")?),
             xr::Binding::new(&right_stick,instance.string_to_path("/user/hand/right/input/thumbstick/click")?),
             xr::Binding::new(&aim,instance.string_to_path("/user/hand/right/input/aim/pose")?),
+            xr::Binding::new(&left_hand,instance.string_to_path("/user/hand/left/input/grip/pose")?),
+            xr::Binding::new(&right_hand,instance.string_to_path("/user/hand/right/input/grip/pose")?),
         ])?;
         let space=aim.create_space(session,xr::Path::NULL,xr::Posef::IDENTITY)?;
+        let left_space=left_hand.create_space(session,xr::Path::NULL,xr::Posef::IDENTITY)?;
+        let right_space=right_hand.create_space(session,xr::Path::NULL,xr::Posef::IDENTITY)?;
         session.attach_action_sets(&[&set])?;
-        Ok(Self {set,movement,turn,fire,grenade,dash,jump,grip,reload,accept,back,menu,left_stick,right_stick,aim,space,previous:0})
+        Ok(Self {set,movement,turn,fire,grenade,dash,jump,grip,reload,accept,back,menu,left_stick,right_stick,aim,space,hands:[(left_hand,left_space),(right_hand,right_space)],previous:0})
     }
-    pub fn sample(&mut self, session: &xr::Session<xr::Vulkan>, base: &xr::Space, time: xr::Time, focused: bool) -> Result<(Controls,f32,Option<Pose>)> {
+    pub fn sample(&mut self, session: &xr::Session<xr::Vulkan>, base: &xr::Space, time: xr::Time, focused: bool) -> Result<(Controls,f32,Option<Pose>,[Option<Pose>;2])> {
         session.sync_actions(&[(&self.set).into()])?;
-        if !focused { self.previous=0; return Ok((Controls::default(),0.0,None)); }
+        if !focused { self.previous=0; return Ok((Controls::default(),0.0,None,[None;2])); }
         let path=xr::Path::NULL;
         let vec=|a:&xr::Action<xr::Vector2f>| -> Result<[f32;2]> { let s=a.state(session,path)?; Ok(if s.is_active {[s.current_state.x,s.current_state.y]}else{[0.0;2]}) };
         let boolean=|a:&xr::Action<bool>| -> Result<bool> {let s=a.state(session,path)?;Ok(s.is_active&&s.current_state)};
@@ -71,9 +77,11 @@ impl Actions {
         let aim_stick=vec(&self.turn)?.map(|x| if x.abs()<0.18 {0.0}else{x});
         let controls=Controls {mv, aim:aim_stick, triggers, held:Buttons(held),pressed:Buttons(held & !self.previous),..Default::default()};
         self.previous=held;
-        let aim=if self.aim.is_active(session,path)? { let loc=self.space.locate(base,time)?;
-            loc.location_flags.contains(xr::SpaceLocationFlags::POSITION_VALID|xr::SpaceLocationFlags::ORIENTATION_VALID).then(||crate::session::pose(loc.pose))
-        } else {None};
-        Ok((controls,vec(&self.turn)?[0],aim))
+        let locate=|a:&xr::Action<xr::Posef>,space:&xr::Space| -> Result<Option<Pose>> { if !a.is_active(session,path)? {return Ok(None);} let loc=space.locate(base,time)?;
+            Ok(loc.location_flags.contains(xr::SpaceLocationFlags::POSITION_VALID|xr::SpaceLocationFlags::ORIENTATION_VALID).then(||crate::session::pose(loc.pose))) };
+        let aim=locate(&self.aim,&self.space)?;
+        let [left,right]=&self.hands;
+        let hands=[locate(&left.0,&left.1)?,locate(&right.0,&right.1)?];
+        Ok((controls,vec(&self.turn)?[0],aim,hands))
     }
 }

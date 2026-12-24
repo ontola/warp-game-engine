@@ -58,6 +58,8 @@ pub struct Gpu {
     pub features: wgpu::Features,
     pub limits: wgpu::Limits,
     pipeline_cache: std::sync::Arc<crate::pipeline_cache::Cache>,
+    /// Held while anyone uses the Vulkan queue ([`Gpu::queue_turn`]).
+    queue_turn: std::sync::Arc<std::sync::Mutex<()>>,
 }
 
 #[derive(Debug, Clone)]
@@ -269,7 +271,7 @@ impl Gpu {
         }
         let pipeline_cache = std::sync::Arc::new(crate::pipeline_cache::Cache::new(&device, &info));
         let _ = ADAPTER_KIND.set(info.device_type);
-        Ok((Gpu { device, queue, info, features, limits, pipeline_cache }, adapter))
+        Ok((Gpu { device, queue, info, features, limits, pipeline_cache, queue_turn: Default::default() }, adapter))
     }
 
     /// Adopt a device created for an external compositor (e.g. OpenXR).
@@ -279,7 +281,7 @@ impl Gpu {
         let limits = device.limits();
         let pipeline_cache = std::sync::Arc::new(crate::pipeline_cache::Cache::new(&device, &info));
         let _ = ADAPTER_KIND.set(info.device_type);
-        Self { device, queue, info, features, limits, pipeline_cache }
+        Self { device, queue, info, features, limits, pipeline_cache, queue_turn: Default::default() }
     }
 
     /// One cache is shared by all views, stage workers and pipeline variants.
@@ -296,6 +298,22 @@ impl Gpu {
             device_type: format!("{:?}", self.info.device_type),
             timestamps: self.features.contains(wgpu::Features::TIMESTAMP_QUERY),
         }
+    }
+
+    /// Submit commands. Use this, not `queue.submit`: in a headset the OpenXR
+    /// runtime uses the same Vulkan queue, which only one thread may touch at
+    /// a time, while a renderer may be building on another.
+    pub fn submit<I: IntoIterator<Item = wgpu::CommandBuffer>>(&self, commands: I) -> wgpu::SubmissionIndex {
+        let _turn = self.queue_turn();
+        self.queue.submit(commands)
+    }
+
+    /// Exclusive use of the queue, for calls into a runtime that submits to it.
+    pub fn queue_turn(&self) -> std::sync::MutexGuard<'_, ()> { self.queue_turn.lock().unwrap_or_else(|e| e.into_inner()) }
+
+    /// Wait until the GPU has finished `submission` and all before it.
+    pub fn wait_for(&self, submission: wgpu::SubmissionIndex) {
+        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: None });
     }
 
     pub fn wait(&self) {
@@ -333,7 +351,7 @@ impl Gpu {
             wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
-        self.queue.submit([enc.finish()]);
+        self.submit([enc.finish()]);
         buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         self.wait();
         let data = buf.slice(..).get_mapped_range().expect("mapped readback");

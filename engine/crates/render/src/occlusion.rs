@@ -165,7 +165,7 @@ mod tests {
             gpu.queue.write_texture(wgpu::TexelCopyTextureInfo {texture:&texture,mip_level:0,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::All},bytemuck::cast_slice(&pixels),wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(32),rows_per_image:Some(8)},wgpu::Extent3d {width:8,height:8,depth_or_array_layers:1});
             let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("history oracle readback"),size:65536,usage:wgpu::BufferUsages::MAP_READ|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
             let mut enc=gpu.device.create_command_encoder(&Default::default());r.capture_history(&gpu,&mut enc,&history,&texture.create_view(&Default::default()),&input,(8,8),None);
-            enc.copy_buffer_to_buffer(&history,0,&read,0,65536);gpu.queue.submit(Some(enc.finish()));
+            enc.copy_buffer_to_buffer(&history,0,&read,0,65536);gpu.submit(Some(enc.finish()));
             read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
             let mapped=read.slice(..).get_mapped_range().unwrap();let actual:&[u32]=bytemuck::cast_slice(&mapped);let mut expected=vec![0u32;16384];
             for pixel in pixels.into_iter().filter(|p|*p!=u32::MAX) {let pair=records[(pixel>>7)as usize];let seed=pair[0]^pair[1].wrapping_mul(0x9e3779b9);
@@ -296,7 +296,7 @@ mod tests {
         enc.copy_buffer_to_buffer(&buffer,0,&read,super::COUNTER_BYTES,super::COUNTER_BYTES);
         enc.clear_buffer(&buffer,crate::cluster_traversal::COUNTER_OFFSET,Some(crate::cluster_traversal::COUNTER_BYTES));
         enc.copy_buffer_to_buffer(&buffer,0,&read,super::COUNTER_BYTES*2,super::COUNTER_BYTES);
-        gpu.queue.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+        gpu.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let mapped=read.slice(..).get_mapped_range().unwrap();let words:&[u32]=bytemuck::cast_slice(&mapped);
         let n=super::COUNTER_WORDS;let split=(super::PHASE_COUNTER_BYTES/4)as usize;
         assert_eq!(&words[..n],initial);

@@ -252,7 +252,7 @@ mod tests {
             let mut encoder=gpu.device.create_command_encoder(&Default::default());
             selector.encode(gpu,&mut encoder,&output,vp,[128;2],enabled,None).unwrap();
             encoder.copy_buffer_to_buffer(&output,0,&read,0,output.size());
-            let submission=gpu.queue.submit([encoder.finish()]);
+            let submission=gpu.submit([encoder.finish()]);
             let (send,receive)=std::sync::mpsc::sync_channel(1);
             read.slice(..).map_async(wgpu::MapMode::Read,move |result|{let _=send.send(result);});
             gpu.device.poll(wgpu::PollType::Wait {submission_index:Some(submission),

@@ -1076,7 +1076,7 @@ impl ReviewRenderer {
             enc.copy_buffer_to_buffer(b, 0, &self.read, 120, 16);
         }
         enc.copy_buffer_to_buffer(&self.args, 0, &self.read, 0, DRAW_BYTES);
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         self.read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         gpu.wait();
         let data = self

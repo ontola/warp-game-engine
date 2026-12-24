@@ -1,6 +1,7 @@
 //! Pictures of the aircraft without the terrain, for working on the cockpit:
 //! `--studio "pilot YAW PITCH out.png; hot; gunner 0 -30 b.png; target 0 c.png"`.
-//! `cold` (the start) and `hot` set the aircraft's state; `outside YAW PATH`
+//! `cold` (the start) and `hot` set the aircraft's state, `hold` puts both hands
+//! on the flight controls; `outside YAW PATH`
 //! looks at it from outside, `target K PATH` at one of the vehicles.
 use crate::displays;
 use crate::game::Options;
@@ -34,11 +35,26 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
     let mut screen = render::screen::Screen::new(&gpu)?;
     let relief = displays::Relief::build(Vec2::ZERO, 7000.0, 128, |x, z| ((x * 0.0021).sin() * 140.0 + (z * 0.0017).cos() * 160.0, 0.0, 0.2, 0.0, 0.0));
     let mut tick = 0.0;
+    let mut holds = [false; 2];
     for shot in shots.split(';').map(str::trim).filter(|s| !s.is_empty()) {
         let parts: Vec<&str> = shot.split_whitespace().collect();
         let number = |k: usize| parts.get(k).and_then(|s| s.parse::<f32>().ok()).ok_or(format!("{shot}: a number is missing"));
         match parts[0] {
             "hot" => { world = world.hot(); continue; }
+            // Both hands on the flight controls from here on.
+            "hold" => { holds = [true; 2]; continue; }
+            // The headset's loading screen after a number of seconds.
+            "loading" => {
+                let mut list = crate::game::xr::loading_screen(number(1)?);
+                let [lw, lh] = list.size;
+                let target = gpu.device.create_texture(&wgpu::TextureDescriptor { label: Some("loading"), size: wgpu::Extent3d { width: lw, height: lh, depth_or_array_layers: 1 },
+                    mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[] });
+                list.optics.clear();
+                warp_xr::draw_hud(&gpu, &mut render::hud::HudRenderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb)?, &list, &target)?;
+                render::write_png(std::path::Path::new(parts.get(2).ok_or("loading SECONDS PATH")?), lw, lh, &gpu.read_rgba8(&target))?;
+                continue;
+            }
             "cold" => { world = World::new(cockpit.clone(), world.plan.clone()); continue; }
             "press" => {
                 let seat = if parts[1] == "gunner" { Seat::Gunner } else { Seat::Pilot };
@@ -51,11 +67,12 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
         }
         for _ in 0..400 { world.tick(Default::default(), &Flat); }
         let h_xf = rig::aircraft(&world, 1.0);
-        let mut watch = Watch { gaze: [Vec3::NEG_Z; 2], next: world.next_switch().and_then(|(s, id)| world.cockpit.find(s, id)), ..Default::default() };
+        let mut watch = Watch { gaze: [Vec3::NEG_Z; 2], ..Default::default() };
         let (cam, up) = match parts[0] {
             "pilot" | "gunner" => {
                 let seat = if parts[0] == "pilot" { Seat::Pilot } else { Seat::Gunner };
                 watch.seats[seat.index()] = 1;
+                watch.holds = holds;
                 let look = rig::head(number(1)?.to_radians(), number(2)?.to_radians());
                 let look = glam::Quat::from_mat3a(&h_xf.matrix3) * look;
                 let pos = h_xf.transform_point3(world.eye(seat));
@@ -79,11 +96,12 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
         tick += 0.35;
         renderer.update_instances(&gpu, layout.first(), &layout.pose(&world, 1.0, &watch, &[], tick))?;
         renderer.set_camera_up_axes(&[up]);
-        for k in 0..6 {
+        for k in 0..7 {
             let mut list = HudDrawList::new([render::screen::SIZE; 2]);
             let (layer, back) = match k {
                 4 => { displays::aux(&mut list, &world); (layout.aux, [0.004, 0.004, 0.004, 1.0]) }
                 5 => { displays::tedac(&mut list, &world); (layout.tedac, [0.0, 0.012, 0.004, 1.0]) }
+                6 => { displays::paper(&mut list, &world); (layout.paper, displays::PAPER) }
                 _ => { displays::draw(&mut list, &world, Seat::from_index(k / 2), k % 2, Some(&relief)); (layout.screens[k / 2][k % 2], [0.0, 0.012, 0.006, 1.0]) }
             };
             screen.draw(&gpu, &renderer, layer, back, &list)?;

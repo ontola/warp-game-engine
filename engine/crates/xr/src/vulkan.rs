@@ -7,7 +7,7 @@ use openxr as xr;
 use render::Gpu;
 use std::ffi::CString;
 
-pub struct Bridge { pub gpu: Gpu }
+pub struct Bridge { pub gpu: Gpu, #[cfg_attr(target_os = "android", allow(dead_code))] pub instance: wgpu::Instance, #[cfg_attr(target_os = "android", allow(dead_code))] pub adapter: wgpu::Adapter }
 /// Declared after its OpenXR swapchain, so wrappers and their GPU work are
 /// retired before the runtime frees the images, including on error returns.
 pub struct ExternalTargets { pub images:Vec<wgpu::Texture>, device:wgpu::Device }
@@ -53,7 +53,8 @@ impl Bridge {
                 "GPU limits below Warp requirements: storage buffers {}, sampled textures {}", al.max_storage_buffers_per_shader_stage, al.max_sampled_textures_per_shader_stage);
             let mut limits = wgpu::Limits::default().using_resolution(al.clone());
             limits.max_storage_buffer_binding_size = al.max_storage_buffer_binding_size;
-            limits.max_buffer_size = al.max_buffer_size;
+            // A device made from hal takes no more than wgpu's own indices reach.
+            limits.max_buffer_size = al.max_buffer_size.min(u64::from(u32::MAX));
             limits.max_storage_buffers_per_shader_stage = 16;
             limits.max_sampled_textures_per_shader_stage = al.max_sampled_textures_per_shader_stage.min(32);
             limits.max_compute_workgroups_per_dimension = al.max_compute_workgroups_per_dimension;
@@ -75,7 +76,7 @@ impl Bridge {
             let info = xr::vulkan::SessionCreateInfo { instance: instance_handle.as_raw() as _,
                 physical_device: physical.as_raw() as _, device: device.handle().as_raw() as _, queue_family_index: family, queue_index: 0 };
             drop(hal_device);
-            Ok((Self { gpu }, info))
+            Ok((Self { gpu, instance, adapter }, info))
         }
     }
 

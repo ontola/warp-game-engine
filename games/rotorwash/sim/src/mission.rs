@@ -5,7 +5,13 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Step { pub text: String, pub check: String, #[serde(default)] pub seat: String }
+pub struct Step {
+    pub text: String,
+    pub check: String,
+    #[serde(default)] pub seat: String,
+    /// The console its switch is on, `L` or `R`, printed on the paper checklist.
+    #[serde(default)] pub side: String,
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Place { pub name: String, pub bearing: f32, pub distance: f32, #[serde(default)] pub radius: f32 }
@@ -58,8 +64,15 @@ impl Definition {
 pub struct Waypoint { pub name: String, pub pos: Vec3 }
 
 #[derive(Clone, Debug, Serialize)]
-pub struct Target { pub kind: TargetKind, pub pos: Vec3, pub heading: f32, pub health: f32 }
-impl Target { pub fn alive(&self) -> bool { self.health > 0.0 } }
+pub struct Target { pub kind: TargetKind, pub pos: Vec3, pub heading: f32, /// What is left of it, 1 when whole.
+    pub health: f32 }
+impl Target {
+    pub fn alive(&self) -> bool { self.health > 0.0 }
+    /// Its armour: damage is divided by it.
+    pub fn armour(&self) -> f32 { match self.kind { TargetKind::Truck => 1.0, TargetKind::Aa => 1.6 } }
+    /// The middle of its body, what a sight aims at.
+    pub fn centre(&self) -> Vec3 { self.pos + Vec3::Y * 1.2 }
+}
 
 /// A sortie placed on the ground.
 #[derive(Clone, Debug, Serialize)]
@@ -90,7 +103,7 @@ impl Plan {
         waypoints.push(Waypoint { name: def.objective.name.clone(), pos: objective });
         let targets = def.targets.iter().map(|t| {
             let (x, z) = (objective.x + t.east, objective.z - t.north);
-            Target { kind: t.kind, pos: Vec3::new(x, ground(x, z), z), heading: t.heading.to_radians(), health: match t.kind { TargetKind::Truck => 1.0, TargetKind::Aa => 1.6 } }
+            Target { kind: t.kind, pos: Vec3::new(x, ground(x, z), z), heading: t.heading.to_radians(), health: 1.0 }
         }).collect();
         Plan { name: def.name.clone(), briefing: def.briefing.clone(), checklist: def.checklist.clone(), base, base_heading,
             waypoints, objective, objective_radius: def.objective.radius, targets }
