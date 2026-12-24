@@ -22,7 +22,13 @@ static SURFACE: OnceLock<TextureSource> = OnceLock::new();
 
 /// Return an owned source for the renderer; the expensive bake happens once.
 pub fn texture() -> TextureSource {
-    let source = SURFACE.get_or_init(cook);
+    let source = SURFACE.get_or_init(|| {
+        let [rgba, normal] = crate::precook::step_images("stone surface", || {
+            let cooked = cook();
+            [cooked.rgba, cooked.normal.expect("the stone has a normal map")]
+        });
+        TextureSource { name: NAME.to_owned(), rgba, normal: Some(normal), orm: None }
+    });
     TextureSource {
         name: source.name.clone(),
         rgba: source.rgba.clone(),

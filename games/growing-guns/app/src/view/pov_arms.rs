@@ -39,6 +39,10 @@ impl Arms {
     pub(super) const SLOTS: usize = 6;
 
     pub fn reserve(scene: &mut Scene, seed: u64, slot: usize, profile: PlayerColors) -> Self {
+        render::precook::scope(&crate::precook::player_key("arms", seed, slot, profile), || Self::make(scene, seed, slot, profile))
+    }
+
+    fn make(scene: &mut Scene, seed: u64, slot: usize, profile: PlayerColors) -> Self {
         let person = roster_person(seed, slot, profile);
         let skin = profile
             .skin
@@ -47,28 +51,11 @@ impl Arms {
             super::material(scene, skin, 0.6),
             super::material(scene, person.shirt_color(), 0.9),
         ];
-        let mut pair = |vertices: &[BodyVertex], indices: &[u32], pose| {
-            [false, true].map(|left| {
-                let mesh = forearm(
-                    vertices,
-                    indices,
-                    materials,
-                    person.body_scale(),
-                    left,
-                    pose,
-                );
-                scene.add_mesh(&mesh)
-            })
-        };
-        let (relaxed_body, triangles) = person.fitted_mesh(false);
-        let seated = pair(&relaxed_body, &triangles, ArmPose::Seated);
-        let open = pair(&relaxed_body, &triangles, ArmPose::Flying);
-        let reaching = pair(&relaxed_body, &triangles, ArmPose::Hand(false));
-        let (gripping_body, triangles) = person.fitted_mesh(true);
-        let grip = pair(&gripping_body, &triangles, ArmPose::Hand(true));
-        let long_sleeves = relaxed_body
-            .iter()
-            .any(|v| v.material == 12 && v.position.x > 0.24 && v.limb_weights[0] > 0.75);
+        let (meshes, long_sleeves) = render::precook::step("arms", || forearms(&person));
+        let mut meshes = meshes.into_iter().map(|mesh| scene.add_mesh(&mesh.with_materials(|m| materials[m as usize])));
+        let [seated, open, reaching, grip] =
+            std::array::from_fn(|_| std::array::from_fn(|_| meshes.next().expect("four poses, two sides")));
+        drop(meshes);
         let lower = scene.add_mesh(&arm_segment(
             materials[usize::from(long_sleeves)],
             &[
@@ -398,6 +385,23 @@ enum ArmPose {
     Seated,
     Flying,
     Hand(bool),
+}
+
+/// Both forearms in each pose (seated, flying, reaching, gripping), skin as
+/// material 0 and sleeve as 1, and whether the sleeves reach the wrist.
+fn forearms(person: &Instance) -> (Vec<ClusterMesh>, bool) {
+    let mut meshes = Vec::new();
+    let mut pair = |vertices: &[BodyVertex], indices: &[u32], pose| {
+        meshes.extend([false, true].map(|left| forearm(vertices, indices, [0, 1], person.body_scale(), left, pose)));
+    };
+    let (relaxed_body, triangles) = person.fitted_mesh(false);
+    for pose in [ArmPose::Seated, ArmPose::Flying, ArmPose::Hand(false)] { pair(&relaxed_body, &triangles, pose); }
+    let (gripping_body, triangles) = person.fitted_mesh(true);
+    pair(&gripping_body, &triangles, ArmPose::Hand(true));
+    let long_sleeves = relaxed_body
+        .iter()
+        .any(|v| v.material == 12 && v.position.x > 0.24 && v.limb_weights[0] > 0.75);
+    (meshes, long_sleeves)
 }
 
 fn forearm(
