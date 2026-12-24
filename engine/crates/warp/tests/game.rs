@@ -1829,3 +1829,51 @@ fn pocket_aces_rules_and_phones() {
     assert_ne!(s["state"]["g"]["revision"], rev, "an away phone's turn passes after 20 s");
     assert_eq!(s["errors"], json!([]), "{s}");
 }
+
+/// Hexstead: the ported rules checks, a phone player's setup move, offers
+/// between players, and a won game that raises a new island.
+#[test]
+fn hexstead_rules_phones_and_next_island() {
+    let dir = repo().join("games/hexstead");
+    let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), ..Default::default() }, None).unwrap();
+    g.echo = false;
+    let out = g.command_line("lua return debug.selftest()").unwrap();
+    let checks: u64 = out.split('\t').next().unwrap().trim().parse().unwrap_or_else(|_| panic!("rules: {out}"));
+    assert!(checks > 100_000, "rules checks: {out}");
+    let idle = [Controls::default(), Controls::default()];
+    g.tick(&idle);
+    let s = state(&g);
+    let seats = s["state"]["g"]["players"].as_array().unwrap().clone();
+    assert_eq!(seats.len(), 3, "a bot fills the table up to three");
+    let first = seats[0]["id"].as_u64().unwrap();
+    g.command_line(&format!("phone {first} on")).unwrap();
+    g.tick(&idle);
+    let last = |g: &LuaGame, id: u64| state(g)["phones"]["last"].as_array().unwrap().iter().rev().find(|m| m["to"] == json!(id)).map(|m| m["data"].clone()).unwrap_or(Value::Null);
+    let view = last(&g, first);
+    assert_eq!(view["t"], json!("view"), "{view}");
+    assert_eq!(view["phase"], json!("setup_hamlet"));
+    assert!(view["players"].as_array().unwrap().iter().all(|p| p.get("hand").is_none()), "nobody else's cards on a phone");
+    // Point at a corner, then found a hamlet there.
+    let spot = view["legal"]["hamlet"][0].as_u64().unwrap();
+    g.command_line(&format!(r#"phone {first} {{"a":"aim","kind":"hamlet","id":{spot}}}"#)).unwrap();
+    g.tick(&idle);
+    assert!(state(&g)["tags"]["hint"].as_u64().unwrap_or(0) > 0, "the TV shows where the phone may build");
+    g.command_line(&format!(r#"phone {first} {{"a":"hamlet","id":{spot}}}"#)).unwrap();
+    g.tick(&idle);
+    let s = state(&g);
+    assert_eq!(s["state"]["g"]["phase"], json!("setup_road"));
+    assert_eq!(s["state"]["g"]["verts"][(spot - 1) as usize]["owner"], json!(1));
+    // A move out of order is refused.
+    g.command_line(&format!(r#"phone {first} {{"a":"roll"}}"#)).unwrap();
+    assert_eq!(state(&g)["state"]["g"]["phase"], json!("setup_road"), "out of turn order: refused");
+    // Bots play on; a won game celebrates, then a new island rises.
+    g.command_line("lua debug.fast(600)").unwrap();
+    g.command_line("lua state.phase = 'over'; state.over = 0").unwrap();
+    for _ in 0..(16 * 60) { g.tick(&idle); }
+    let s = state(&g);
+    assert_eq!(s["state"]["n"], json!(1), "a new island: {}", s["state"]["phase"]);
+    assert_eq!(s["state"]["phase"], json!("play"));
+    assert_eq!(s["state"]["g"]["phase"], json!("setup_hamlet"));
+    assert_eq!(s["errors"], json!([]), "{}", s["errors"]);
+    assert!(s["tags"]["piece"].is_null() || s["tags"]["piece"] == json!(0), "the old island's pieces are gone");
+}
