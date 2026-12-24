@@ -42,6 +42,12 @@ fn bb_unpack(u: f32) -> vec3<f32> {
     return pow(c, vec3<f32>(2.2));
 }
 
+// One corner's packed colour and grain (engine: surface_corner blends them).
+fn game_corner(kind: u32, uv: vec2<f32>) -> SurfaceCorner {
+    let o = vec4<f32>(0.0);
+    return SurfaceCorner(vec4<f32>(bb_unpack(uv.x), uv.y), o, o, o);
+}
+
 // Fine grain over three scales, faded out where a pixel covers several grains.
 fn bb_grain(p: vec3<f32>, fw: f32) -> f32 {
     let kf = warp_fade(1.0 / 65.0, fw);
@@ -56,8 +62,9 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     let fw = max(max(length(s.dx), length(s.dy)), 0.0005);
     let n = normalize(s.n);
     if s.kind == 1u {
-        let col = bb_unpack(s.uv0.x) * s.bary.x + bb_unpack(s.uv1.x) * s.bary.y + bb_unpack(s.uv2.x) * s.bary.z;
-        let grain = s.uv0.y * s.bary.x + s.uv1.y * s.bary.y + s.uv2.y * s.bary.z;
+        let k = surface_corner(s).a;
+        let col = k.rgb;
+        let grain = k.w;
         let g = bb_grain(s.p, fw);
         return SurfaceOut(col * (1.0 + (g - 0.5) * grain * 3.0), n, 0.94, 0.0, vec3<f32>(0.0));
     }

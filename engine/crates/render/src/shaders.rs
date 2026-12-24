@@ -160,6 +160,13 @@ static GAME_SURFACE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(No
 /// colour becomes `lit * (1 - a) + rgb`: `a = 0` only adds light, `a = 1`
 /// replaces the surface (bright additive colour washes out to cream under
 /// the tonemapper; replacing keeps an ember edge saturated).
+///
+/// A surface that packs numbers into uvs (colours, material weights) defines
+/// `fn game_corner(kind: u32, uv: vec2<f32>) -> SurfaceCorner`, which unpacks
+/// one corner into four vec4s, and reads them blended over the triangle with
+/// `surface_corner(s)`. The low tier has no corners in its fragment, only the
+/// interpolated uv, in which packed numbers are noise; there the vertex stage
+/// does the unpacking ([`has_corner`]).
 pub fn set_game_surface(source: &str) {
     *GAME_SURFACE.lock().unwrap() = Some(source.to_owned());
 }
@@ -185,8 +192,29 @@ fn forward_lit_with(surface: String) -> Result<String, String> {
 }
 
 fn forward_lit_text(surface: &str) -> String {
-    format!("{}\n{}\n{}\n{}", include_str!("shaders/lod_coverage.wgsl"), include_str!("shaders/forward_surface.wgsl"), surface, include_str!("shaders/forward_lit.wgsl"))
+    let base = include_str!("shaders/forward_lit.wgsl");
+    let (surface, corner) = if has_corner(surface) {
+        (surface.replace(CORNER_BLEND, ""), include_str!("shaders/forward_corner.wgsl"))
+    } else { (surface.to_owned(), "") };
+    format!("{}\n{}\n{surface}\n{base}{corner}", include_str!("shaders/lod_coverage.wgsl"), include_str!("shaders/forward_surface.wgsl"))
 }
+
+/// Whether a surface unpacks its uvs per corner (`game_corner`): the low
+/// tier then shades with the entries of forward_corner.wgsl.
+pub(crate) fn has_corner(surface: &str) -> bool { surface.contains("fn game_corner(") }
+
+/// What `game_corner` returns.
+const CORNER_STRUCT: &str = "\nstruct SurfaceCorner { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };\n";
+/// `surface_corner` where the shade pass knows the triangle's three corners.
+const CORNER_BLEND: &str = "
+fn surface_corner(s: SurfaceIn) -> SurfaceCorner {
+    let i = game_corner(s.kind, s.uv0);
+    let j = game_corner(s.kind, s.uv1);
+    let k = game_corner(s.kind, s.uv2);
+    return SurfaceCorner(i.a * s.bary.x + j.a * s.bary.y + k.a * s.bary.z, i.b * s.bary.x + j.b * s.bary.y + k.b * s.bary.z,
+        i.c * s.bary.x + j.c * s.bary.y + k.c * s.bary.z, i.d * s.bary.x + j.d * s.bary.y + k.d * s.bary.z);
+}
+";
 
 /// The low tier's shader with the engine's own surface: the same text in
 /// every game (and the room's own when it has no surface). The low tier's
@@ -210,7 +238,8 @@ pub(crate) const SURFACE_LIB: &str = include_str!("shaders/surface_lib.wgsl");
 pub(crate) const WATER_LIB: &str = include_str!("shaders/water_surface.wgsl");
 
 /// A game surface without its own `game_glow` gets the one that adds none,
-/// and every surface gets the `warp_` library in front of it.
+/// and every surface gets the `warp_` library in front of it. One that
+/// unpacks its corners gets the blend of them.
 fn with_glow(mut source: String) -> String {
     source.insert_str(0, "\n");
     source.insert_str(0, WATER_LIB);
@@ -218,6 +247,10 @@ fn with_glow(mut source: String) -> String {
     source.insert_str(0, SURFACE_LIB);
     if !source.contains("fn game_glow(") {
         source.push_str("\nfn game_glow(p: vec3<f32>, instance: u32, material: u32) -> vec4<f32> { return vec4<f32>(0.0); }\n");
+    }
+    if has_corner(&source) {
+        source.push_str(CORNER_STRUCT);
+        source.push_str(CORNER_BLEND);
     }
     source
 }
@@ -604,6 +637,20 @@ mod tests {
         }
     }
 
+    /// Numbers packed into a uv are noise once interpolated, which is all the
+    /// low tier's fragment has: a surface that unpacks them there drew
+    /// Downhill Rush's ground in coloured stripes (24 December 2026).
+    #[test]
+    fn packed_uvs_are_unpacked_per_corner() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../games/");
+        for name in ["downhill-rush", "bombing-bugs", "hexstead"] {
+            let text = std::fs::read_to_string(format!("{root}{name}/surface.wgsl")).unwrap();
+            let low = forward_lit_with(with_glow(text)).unwrap();
+            for entry in ["fn vs_corner(", "fn fs_corner(", "fn fs_corner_srgb("] { assert!(low.contains(entry), "{name}: {entry}"); }
+            assert!(low.contains("return corner_smooth;") && !low.contains(CORNER_BLEND), "{name}");
+        }
+    }
+
     /// The whole 26-file shading chain with the library in front of the
     /// built-in surface and of each game's surface.wgsl in the repo parses
     /// and validates (no name clashes with the chain), and so does the low
@@ -900,6 +947,7 @@ mod game_free {
             for entry in ["fs", "fs_srgb"] {
                 assert!(t[entry].surface && t[entry].glow, "{name}: {entry} should reach the surface");
             }
+            assert_eq!(t.contains_key("vs_corner"), super::has_corner(&game(name)), "{name}");
         }
     }
 

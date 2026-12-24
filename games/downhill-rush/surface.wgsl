@@ -69,6 +69,23 @@ fn dr_ground(v: f32) -> DrGround {
     return DrGround(m, f32((i >> 20u) & 15u) / 15.0, f32(sand));
 }
 
+// One corner's uv, unpacked (engine: surface_corner blends the three).
+// a: colour, and 1 on ice (ground). Ground: b rock, soil, snow, litter;
+// c wear, sand, wood; d the colour of a built corner times 1, w 1 if built.
+// Water: a depth and flow.
+fn game_corner(kind: u32, uv: vec2<f32>) -> SurfaceCorner {
+    let o = vec4<f32>(0.0);
+    if kind == 2u { return SurfaceCorner(vec4<f32>(dr_wet(uv.x), 0.0), o, o, o); }
+    let col = dr_unpack(uv.x);
+    if kind != 1u { return SurfaceCorner(vec4<f32>(col, 0.0), o, o, o); }
+    if uv.y < -0.5 {
+        let wood = uv.y < -1.5 && uv.y > -3.5;
+        return SurfaceCorner(vec4<f32>(col, select(0.0, 1.0, uv.y < -3.5)), o, vec4<f32>(0.0, 0.0, select(0.0, 1.0, wood), 0.0), vec4<f32>(col, 1.0));
+    }
+    let g = dr_ground(uv.y);
+    return SurfaceCorner(vec4<f32>(col, 0.0), g.m, vec4<f32>(g.wear, g.sand, 0.0, 0.0), o);
+}
+
 fn dr_hash(p: vec3<f32>) -> f32 {
     var q = fract(p * 0.1031);
     q += dot(q, q.yzx + 33.33);
@@ -522,37 +539,28 @@ fn dr_ground_surface(s: SurfaceIn) -> SurfaceOut {
     // edge (a ledge, a cliff top), which stays crisp.
     let crease = smoothstep(0.08, 0.3, 1.0 - dot(facet, ns));
     let n = normalize(mix(facet, ns, DR_ROUND * (1.0 - crease)));
-    let col = dr_unpack(s.uv0.x) * s.bary.x + dr_unpack(s.uv1.x) * s.bary.y + dr_unpack(s.uv2.x) * s.bary.z;
-    // Built surfaces (asphalt, planks, roofs, ice) keep their colour.
-    let big = select(select(2, 1, s.bary.y >= s.bary.z), 0, s.bary.x >= max(s.bary.y, s.bary.z));
-    let corner_v = array<f32, 3>(s.uv0.y, s.uv1.y, s.uv2.y);
-    // A kicker's planks run right down to the ground: a triangle that
-    // touches wood is all wood, so its sides don't end in grass teeth.
-    var crisp = corner_v[big];
-    var wood_at = big;
-    for (var i = 0; i < 3; i++) { if corner_v[i] < -1.5 && corner_v[i] > -2.5 { crisp = corner_v[i]; wood_at = i; } }
+    let k = surface_corner(s);
+    let col = k.a.rgb;
     let fw = max(max(length(s.dx), length(s.dy)), 1e-4);
-    if crisp < -0.5 {
-        let flat_c = dr_unpack(select(select(s.uv2.x, s.uv1.x, wood_at == 1), s.uv0.x, wood_at == 0));
+    // Built surfaces (asphalt, planks, roofs, ice) keep their colour. A
+    // kicker's planks run right down to the ground: a triangle that touches
+    // wood is all wood, so its sides don't end in grass teeth.
+    let wood = k.c.z > 0.002;
+    if wood || k.d.w > 0.5 {
+        let flat_c = k.d.rgb / max(k.d.w, 1e-3);
         let uv = s.p.xz;
-        if crisp < -3.5 { return dr_ice(uv, flat_c, n, fw); }
-        if crisp < -1.5 {
+        if wood {
             // Boards nailed across the run on top; on the sides they stand up.
             let side = abs(facet.y) < 0.55;
             let across = select(uv, vec2<f32>(s.p.y, uv.x + uv.y), side);
             let wd = warp_wood(across, flat_c * select(1.0, 0.62, side), fw);
             return SurfaceOut(wd.albedo, n, wd.rough, 0.0, vec3<f32>(0.0));
         }
+        if k.a.w > 0.5 * k.d.w { return dr_ice(uv, flat_c, n, fw); }
         let asph = warp_asphalt(uv, flat_c, fw);
         return SurfaceOut(asph.albedo, n, asph.rough, 0.0, vec3<f32>(0.0));
     }
-    var g = DrGround(vec4<f32>(0.0), 0.0, 0.0);
-    let g0 = dr_ground(s.uv0.y);
-    let g1 = dr_ground(s.uv1.y);
-    let g2 = dr_ground(s.uv2.y);
-    g.m = g0.m * s.bary.x + g1.m * s.bary.y + g2.m * s.bary.z;
-    g.wear = g0.wear * s.bary.x + g1.wear * s.bary.y + g2.wear * s.bary.z;
-    g.sand = g0.sand * s.bary.x + g1.sand * s.bary.y + g2.sand * s.bary.z;
+    let g = DrGround(k.b, k.c.x, k.c.y);
     // The tint: how the palette's colour differs from the plain materials.
     let grass_w = max(0.0, 1.0 - g.m.x - g.m.y - g.m.z - g.m.w);
     let plain = DR_GRASS * grass_w + DR_SOIL * g.m.y + DR_ROCK * g.m.x + DR_SNOW * g.m.z + DR_LITTER * g.m.w;
@@ -578,7 +586,7 @@ fn dr_wet(u: f32) -> vec3<f32> {
 }
 
 fn dr_water(s: SurfaceIn) -> SurfaceOut {
-    let w = dr_wet(s.uv0.x) * s.bary.x + dr_wet(s.uv1.x) * s.bary.y + dr_wet(s.uv2.x) * s.bary.z;
+    let w = surface_corner(s).a;
     let depth = w.x;
     var flow = w.yz;
     if dot(flow, flow) < 0.01 { flow = vec2<f32>(0.0); } // 8-bit zero.
@@ -625,7 +633,7 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     }
     if s.kind == 1u { return dr_ground_surface(s); }
     let n = dr_facet(s);
-    let col = dr_unpack(s.uv0.x) * s.bary.x + dr_unpack(s.uv1.x) * s.bary.y + dr_unpack(s.uv2.x) * s.bary.z;
+    let col = surface_corner(s).a.rgb;
     if s.kind == 3u {
         if s.uv0.y > 4.5 {
             // Bikes and helmets: smooth normals. 5 cloth and plastic, 6 paint,

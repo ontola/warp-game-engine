@@ -17,4 +17,14 @@ than about 38 degrees or taller than 2 cm took over the picture.
 
 Checked with `warp script` on lavapipe, commit of this entry, seed 7, tick
 1000, 1600x900, all five landscapes, and the desert with `WARP_PHONE=1`
-(phones leave out gravel, cracks and tufts). Not timed on a GPU.
+(phones leave out gravel, cracks and tufts).
+
+## The low tier drew stripes
+
+`KERN_FORWARD=1`, which the Android host picks by itself for this game, drew
+the ground in coloured stripes, before this change too: the fragment there has
+only the interpolated uv, and the ground packs its colour and weights into it.
+Bombing Bugs had the same stripes, Hexstead a slightly wrong ground. The
+surfaces now unpack per corner in `game_corner`, which the low tier runs in
+its vertex stage. The desert on the high tier stayed the same (mean difference
+0.0003 of 255). Without shadows the low tier still looks flatter.
