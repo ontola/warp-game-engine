@@ -333,6 +333,10 @@ pub async fn prepare_graphics(name: &str, game: &mut crate::LuaGame, wanted: Opt
             render::shaders::read_game_free_shade();
             app::web::yield_to_browser().await;
             if interrupted() { game.restore_scene(scene); return Ok(None); }
+        } else {
+            crate::ahead::cuts_in_workers(name, &scene).await;
+            app::web::yield_to_browser().await;
+            if interrupted() { game.restore_scene(scene); return Ok(None); }
         }
         let kept = app::web::prewarm_with(&gpu, name, || {
             if interrupted() { return None; }
