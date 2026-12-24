@@ -473,6 +473,9 @@ struct LitShaders {
     module:wgpu::ShaderModule,free:wgpu::ShaderModule,pl:wgpu::PipelineLayout,
     /// A depth prepass before shading (scenes with game surfaces).
     prepass:bool,
+    /// The surface unpacks its uvs in the vertex stage (forward_corner.wgsl):
+    /// the shading's vertex stage is then the game's module, too.
+    corner:bool,
 }
 /// The low tier's pipelines for one output format.
 struct LitPipelines {
@@ -495,9 +498,11 @@ impl LitShaders {
         // Every stage that reaches no game hook comes from `free`, the vertex
         // stage too: the depth prepass and the shading then run the same
         // vertex code, so their depths match exactly (the shading tests
-        // GreaterEqual against the prepass's depth).
+        // GreaterEqual against the prepass's depth). With `corner` the shading
+        // has its own; the position is `invariant` in both.
+        let (vertex_module,vertex_entry)=if self.corner {(module,"vs_corner")} else {(free,"vs")};
         let pipeline=|format,entry,blend:bool,write:bool|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward lit"),layout:Some(pl),
-            vertex:wgpu::VertexState{module:free,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[
+            vertex:wgpu::VertexState{module:vertex_module,entry_point:Some(vertex_entry),compilation_options:Default::default(),buffers:&[
                 Some(wgpu::VertexBufferLayout{array_stride:32,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2]}),
                 Some(wgpu::VertexBufferLayout{array_stride:64,step_mode:wgpu::VertexStepMode::Instance,attributes:&wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Uint32,7=>Uint32,8=>Uint32,9=>Uint32]})]},
             primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},
@@ -518,7 +523,8 @@ impl LitShaders {
             depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(false),depth_compare:Some(wgpu::CompareFunction::GreaterEqual),stencil:Default::default(),bias:Default::default()}),
             multisample:Default::default(),fragment:Some(wgpu::FragmentState{module:free,entry_point:Some(entry),compilation_options:Default::default(),
                 targets:&[Some(wgpu::ColorTargetState{format,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache:gpu.pipeline_cache()});
-        let (fs,fs_sky)=if srgb {("fs_srgb","fs_sky_srgb")} else {("fs","fs_sky")};
+        let fs_sky=if srgb {"fs_sky_srgb"} else {"fs_sky"};
+        let fs=match (self.corner,srgb) {(false,false)=>"fs",(false,true)=>"fs_srgb",(true,false)=>"fs_corner",(true,true)=>"fs_corner_srgb"};
         LitPipelines{opaque:pipeline(format,fs,false,true),blend:pipeline(format,fs,true,false),shaded:self.prepass.then(||pipeline(format,fs,false,false)),sky:sky_pipeline(format,fs_sky),prepass:self.prepass.then(||depth_only(format))}
     }
 }
@@ -543,7 +549,7 @@ impl Lit {
         let free_text=crate::shaders::forward_lit_game_free();
         let free=(inputs.source!=free_text).then(||gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("forward lit game-free"),source:wgpu::ShaderSource::Wgsl(free_text.into())}));
         let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:None,bind_group_layouts:&[Some(layout0),Some(&layout),Some(&surface_layout)],immediate_size:0});
-        let shaders=LitShaders{free:free.unwrap_or_else(||module.clone()),module,pl,prepass:inputs.prepass};
+        let shaders=LitShaders{free:free.unwrap_or_else(||module.clone()),module,pl,prepass:inputs.prepass,corner:crate::shaders::has_corner(&inputs.source)};
         // No anisotropy: on an Adreno 740 anisotropic taps cost the shade
         // pass 3.4x (2026-11-25).
         let samp=gpu.device.create_sampler(&wgpu::SamplerDescriptor{label:Some("forward lit albedo"),address_mode_u:wgpu::AddressMode::Repeat,address_mode_v:wgpu::AddressMode::Repeat,

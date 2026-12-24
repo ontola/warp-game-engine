@@ -240,7 +240,9 @@ local function new()
 		local function q(x: number): number
 			return floor(clamp(x, 0.0, 1.0) * 31.0 + 0.5)
 		end
-		return q(mat_rock) + q(mat_soil) * 32 + q(mat_snow) * 1024 + q(mat_litter) * 32768 + floor(clamp(mat_wear, 0.0, 1.0) * 15.0 + 0.5) * 1048576
+		-- Bit 24 says desert sand; a float has 24 bits, so the lowest goes.
+		local rock = if desert then q(mat_rock) // 2 * 2 else q(mat_rock)
+		return rock + q(mat_soil) * 32 + q(mat_snow) * 1024 + q(mat_litter) * 32768 + floor(clamp(mat_wear, 0.0, 1.0) * 15.0 + 0.5) * 1048576 + (if desert then 16777216 else 0)
 	end
 	local function vertex_color(nr: vector, y: number, s: number, d: number): vector
 		local c = course
