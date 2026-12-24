@@ -346,13 +346,17 @@ fn hx_dice(s: SurfaceIn) -> SurfaceOut {
     }
     let d = hx_pip_face(uv, value);
     let fw = max(max(length(s.dx), length(s.dy)), 0.0005) / max(s.scale, 1e-3);
-    let pip = 1.0 - smoothstep(0.075, 0.075 + fw * 1.5, d);
-    let ivory = hx_lin(vec3<f32>(0.96, 0.93, 0.85));
-    let ink = select(hx_lin(vec3<f32>(0.08, 0.07, 0.07)), hx_lin(vec3<f32>(0.75, 0.08, 0.06)), value == 1u);
-    let c = mix(ivory, ink, pip);
-    // A soft bevel at the edges.
-    let edge = smoothstep(0.42, 0.5, max(max(min(a.x, a.y), min(a.y, a.z)), min(a.x, a.z)));
-    return SurfaceOut(c * (1.0 - 0.15 * edge), s.n, mix(0.3, 0.6, pip), 0.0, vec3<f32>(0.0));
+    let r = 0.082;
+    let pip = 1.0 - smoothstep(r, r + fw * 1.5, d);
+    // Engraved: a thin shadow round each pip and a darker floor at its rim.
+    let rim = (1.0 - smoothstep(r, r + 0.03 + fw, d)) * (1.0 - pip);
+    let floor_shade = mix(1.0, 0.55, smoothstep(r * 0.4, r, d));
+    let ivory = hx_lin(vec3<f32>(0.95, 0.92, 0.84));
+    let ink = select(hx_lin(vec3<f32>(0.05, 0.045, 0.05)), hx_lin(vec3<f32>(0.62, 0.05, 0.04)), value == 1u);
+    var c = mix(ivory * (1.0 - 0.28 * rim), ink * floor_shade, pip);
+    // A faint grain in the ivory.
+    c *= 0.97 + 0.03 * warp_noise(s.local.xz * 40.0 + s.local.yy * 23.0);
+    return SurfaceOut(c, s.n, mix(0.26, 0.55, pip), 0.0, vec3<f32>(0.0));
 }
 
 fn game_surface(s: SurfaceIn) -> SurfaceOut {

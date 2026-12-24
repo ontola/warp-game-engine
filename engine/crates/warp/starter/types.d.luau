@@ -259,7 +259,7 @@ declare sound: {
 
 declare hud: {
 	-- Text in pixels from the top left, drawn this frame (call from draw).
-	text: (text: any, x: number, y: number, opts: { size: number?, color: Color?, align: ("left" | "center" | "right")?, width: number?, outline: number?, outline_color: Color? }?) -> (), -- outline: a stroke of that many pixels round the letters (default colour black). align lines the text up in a box from x, `width` wide; without a width the box runs from x to the screen's right edge, so "center" does NOT centre on x: to centre on x pass x - w / 2 and width = w (right-align at x: x - w, width w)
+	text: (text: any, x: number, y: number, opts: { size: number?, color: Color?, align: ("left" | "center" | "right")?, width: number?, outline: number?, outline_color: Color?, font: string? }?) -> (), -- outline: a stroke of that many pixels round the letters (default colour black). align lines the text up in a box from x, `width` wide; without a width the box runs from x to the screen's right edge, so "center" does NOT centre on x: to centre on x pass x - w / 2 and width = w (right-align at x: x - w, width w)
 	-- Pad button `button` ("A", "B", "X", "Y", "LB", "RB", "Start", "Back", or "move")
 	-- as player `player` (id, table or nil for the first) presses it: a coloured
 	-- disc on a controller, the key's cap on a keyboard or keyboard half (two
@@ -288,7 +288,7 @@ declare hud: {
 	-- or tablet (their screens are small). Scale HUD sizes and margins by it.
 	unit: () -> number,
 	-- One line of text in the HUD font: its width and height in pixels.
-	measure: (text: string, size: number?) -> (number, number),
+	measure: (text: string, size: number?, font: string?) -> (number, number),
 	-- A person's split-screen view: x, y, width, height in pixels (a bot: the whole output).
 	view: (player: number?) -> (number, number, number, number),
 	-- Where a world point shows in pixels (in that player's view; default

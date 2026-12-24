@@ -96,9 +96,13 @@ Terrain.SLOT = SLOT
 
 -- An island for the terrain: tiles by "q,r", from the rules' tiles.
 function Terrain.new(tiles, seed: number)
-	local by = {}
-	for _, t in tiles do by[`{t.q},{t.r}`] = t end
-	return { by = by, seed = seed % 100000 }
+	local by, list = {}, {}
+	for _, t in tiles do
+		by[`{t.q},{t.r}`] = t
+		local cx, cz = Terrain.center(t.q, t.r)
+		table.insert(list, { cx = cx, cz = cz })
+	end
+	return { by = by, tiles = list, seed = seed % 100000 }
 end
 
 -- The field's own relief at a point `inner` metres inside its border.
@@ -185,8 +189,17 @@ function Terrain.sample(isl, x: number, z: number): (number, number, number, num
 		end
 	else
 		-- The sea around the island: a beach, then a shelf, then the deep.
-		local d = coast + (noise(x * 0.04, z * 0.04, seed + 7) - 0.5) * 12 + (noise(x * 0.13, z * 0.13, seed + 8) - 0.5) * 3
-		h = base * (1 - smoothstep(0, 13, d)) - 2.5 * smoothstep(9, 30, d) - 10 * smoothstep(25, 95, d)
+		local wobble = (noise(x * 0.04, z * 0.04, seed + 7) - 0.5) * 12 + (noise(x * 0.13, z * 0.13, seed + 8) - 0.5) * 3
+		local d = coast + wobble
+		-- The shelf follows a rounded outline of the whole island (a soft
+		-- minimum over every field), not the zigzag of the hexes.
+		local far = 0
+		for _, t in isl.tiles do
+			local dx, dz = x - t.cx, z - t.cz
+			far += math.exp(-(math.sqrt(dx * dx + dz * dz) - 22.5) / 14)
+		end
+		local round = 10 - 14 * math.log(math.max(far, 1e-30)) + wobble
+		h = base * (1 - smoothstep(0, 13, d)) - 2.5 * smoothstep(9, 30, round) - 10 * smoothstep(25, 95, round)
 		-- The coast carries on the look of the field it borders until the
 		-- sand takes over, so the island's edge has no seam.
 		if total < 0.01 then

@@ -229,7 +229,7 @@ All art is Warp primitives; 9 synth patches `sounds/*.luau`.
 
 ### Hexstead (`games/hexstead`): hex-island settling board game, 1-6 with phones
 
-- **Assets**: Warp Vegetation card trees in six forms per species (`assets/trees`, made by `tools/tree_forms.py`) [reusable]. Phone companion `phone/` with trading. Synth patches `sounds/cues.luau` (dice clatter, thunder, fireworks, fanfare) [reusable].
+- **Assets**: Warp Vegetation card trees in six forms per species (`assets/trees`, made by `tools/tree_forms.py`) [reusable]. Phone companion `phone/` with trading. Alegreya HUD fonts `fonts/` (game.toml `fonts`, the first game with its own HUD font). Synth patches `sounds/cues.luau` (dice clatter, thunder, fireworks, fanfare) [reusable].
 - **Logic** (`lib/`): `rules` (hex board, setup snake, dice, storm, trades between players, harbours, Long Road, phone views) [reusable for hex board games], `rules_test`, `bot`, `terrain` (hex field heights with beaches), `island` (chunked packed ground, sea and lake meshes, built in steps), `decor` (field dressing), `pieces` (villages and roads that rise, build hints), `show` (giant dice with chosen faces, flying goods, storm cloud with lightning, fireworks) [reusable], `tv` (event camera and board-game overlay) [reusable pattern], `mk` (flat mesh builder with colour and finish in uv) [reusable].
 - **Shader**: blended field materials with verges, depth-coloured water with surf, plaster/wood/tile props, dice pips.
 

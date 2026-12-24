@@ -13,3 +13,6 @@ companion = "phone/index.html"
 max_entities = 6000
 steps = 20000000
 memory_mb = 256
+# The Godot game's lettering: Alegreya for text, Alegreya SC for names and
+# titles (SIL Open Font License, fonts/OFL.txt).
+fonts = { serif = "fonts/Alegreya-SemiBold.ttf", caps = "fonts/AlegreyaSC-Bold.ttf" }

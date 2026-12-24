@@ -113,17 +113,42 @@ end
 
 -- ------------------------------------------------------------ overlay
 
-local INK = "#2a2018"
-local PAPER = "#f6eeda"
-local PAPER_2 = "#e5d6b2"
+-- The Godot game's look: cream paper in a dark green frame, Alegreya
+-- lettering, kept small so the island fills the screen.
+local INK = "#3a2a1c"
+local SOFT = "#7a6450"
+local PAPER = "#f4e8c8"
+local FRAME = "#2f4a3a"
+local GOLD = "#c9a24a"
 local GOODS = { timber = "#3f7a2e", clay = "#c2643a", wool = "#e9e4d4", grain = "#e2b04a", ore = "#7f7c90" }
 
-local function panel(x: number, y: number, w: number, h: number, s: number)
-	hud.box(x + 3 * s, y + 5 * s, w, h, "#00000055", 14 * s)
-	hud.box(x, y, w, h, PAPER, 14 * s)
+-- Panels drawn this frame: tokens and tags under them are left out (the
+-- HUD draws text above every box).
+local covered: { { number } } = {}
+local function free(x: number, y: number, r: number): boolean
+	for _, c in covered do
+		if x + r > c[1] and x - r < c[1] + c[3] and y + r > c[2] and y - r < c[2] + c[4] then return false end
+	end
+	return true
 end
 
-local function phase_text(gg, i: number): string
+local function paper(x: number, y: number, w: number, h: number, s: number, r: number?)
+	table.insert(covered, { x - 4 * s, y - 4 * s, w + 10 * s, h + 12 * s })
+	local rr = (r or 12) * s
+	hud.box(x + 3 * s, y + 5 * s, w, h, "#00000040", rr)
+	hud.box(x, y, w, h, FRAME, rr)
+	hud.box(x + 3 * s, y + 3 * s, w - 6 * s, h - 6 * s, PAPER, rr - 3 * s)
+end
+
+local function text(t: string, x: number, y: number, size: number, color: string, font: string?, align: string?, width: number?)
+	hud.text(t, x, y, { size = size, color = color, font = font or "serif", align = align :: any, width = width })
+end
+
+local function measure(t: string, size: number, font: string?): number
+	return (hud.measure(t, size, font or "serif"))
+end
+
+local function phase_text(gg): string
 	if gg.phase == "setup_hamlet" then return "founds a hamlet"
 	elseif gg.phase == "setup_road" then return "lays a road"
 	elseif gg.phase == "roll" then return "rolls the dice"
@@ -133,7 +158,7 @@ local function phase_text(gg, i: number): string
 	return ""
 end
 
-local function tokens(gg, s: number, pid: number?, sw: number, sh: number)
+local function tokens(gg, s: number, pid: number?)
 	if not pid then return end
 	local eye = cam.pos
 	for _, t in gg.tiles do
@@ -142,32 +167,36 @@ local function tokens(gg, s: number, pid: number?, sw: number, sh: number)
 		local p = isl.at + v(x, math.max(Terrain.height(isl.t, x, z), 0) + 2, z)
 		local sx, sy = hud.project(p, pid)
 		if not sx or not sy then continue end
-		local dist = vector.magnitude(p - eye)
-		local r = math.clamp(5200 / dist, 12, 40) * s
+		local r = math.clamp(5000 / vector.magnitude(p - eye), 11, 36) * s
+		if not free(sx, sy, r * 1.3) then continue end
 		local hot = number_flash.n == t.num and number_flash.t < 3.5
-		local blocked = gg.storm == t.id
-		if hot then hud.circle(sx, sy, r * (1.35 + 0.08 * math.sin(number_flash.t * 10)), "#fff2a8") end
-		hud.circle(sx, sy + 2 * s, r, "#00000066")
-		hud.circle(sx, sy, r, if blocked then "#8f8f96" else PAPER)
+		if hot then hud.circle(sx, sy, r * (1.3 + 0.08 * math.sin(number_flash.t * 10)), "#ffe9a0") end
+		hud.circle(sx + 1.5 * s, sy + 3 * s, r, "#00000045")
+		hud.circle(sx, sy, r, "#5a4632")
+		hud.circle(sx, sy, r * 0.9, if gg.storm == t.id then "#b9b3a6" else PAPER)
 		local red = t.num == 6 or t.num == 8
+		local ink = if red then "#a8321e" else INK
 		local size = r * 1.05
-		hud.text(tostring(t.num), sx - r, sy - size * 0.62, { size = size, color = if red then "#b8291e" else INK, align = "center", width = r * 2 })
-		-- Pips: how likely the number is.
+		text(tostring(t.num), sx - r, sy - size * 0.72, size, ink, "caps", "center", r * 2)
 		local pips = R.pips(t.num)
 		for k = 1, pips do
-			hud.circle(sx + (k - (pips + 1) / 2) * r * 0.22, sy + r * 0.58, r * 0.075, if red then "#b8291e" else INK)
+			hud.circle(sx + (k - (pips + 1) / 2) * r * 0.2, sy + r * 0.55, r * 0.065, ink)
 		end
 	end
-	-- Harbour tags.
+	-- Harbour tags: small paper labels by the piers.
 	for _, h in gg.harbours do
 		if not h.label_at then continue end
 		local sx, sy = hud.project(h.label_at, pid)
-		if not sx or not sy then continue end
-		local label = if h.kind == "any" then "3:1" else `2:1 {R.LABEL[h.kind]}`
-		local w = hud.measure(label, 15 * s) + 22 * s
-		hud.box(sx - w / 2, sy - 13 * s, w, 26 * s, "#1d2a33dd", 8 * s)
-		if h.kind ~= "any" then hud.circle(sx - w / 2 + 11 * s, sy, 5 * s, GOODS[h.kind]) end
-		hud.text(label, sx - w / 2 + (if h.kind == "any" then 0 else 9 * s), sy - 10 * s, { size = 15 * s, color = "#f4ead2", align = "center", width = w })
+		if not sx or not sy or not free(sx, sy, 30 * s) then continue end
+		local label = if h.kind == "any" then "3 : 1" else `2 : 1`
+		local size = 14 * s
+		local w = measure(label, size, "caps") + (if h.kind == "any" then 16 else 30) * s
+		hud.box(sx - w / 2, sy - 11 * s, w, 22 * s, "#f4e8c8e8", 6 * s)
+		if h.kind ~= "any" then
+			hud.circle(sx - w / 2 + 11 * s, sy, 5.5 * s, "#5a4632")
+			hud.circle(sx - w / 2 + 11 * s, sy, 4.5 * s, GOODS[h.kind])
+		end
+		text(label, sx - w / 2 + (if h.kind == "any" then 0 else 9 * s), sy - 10 * s, size, FRAME, "caps", "center", w)
 	end
 end
 
@@ -176,97 +205,96 @@ local function bundle_text(b): string
 	for _, res in R.RESOURCES do
 		if (b[res] or 0) > 0 then table.insert(parts, `{b[res]} {R.LABEL[res]}`) end
 	end
-	return table.concat(parts, " + ")
+	return table.concat(parts, " and ")
 end
 
 function T.draw(st, pid: number?, bot_plays, connected, grace: number)
 	if not isl then return end
 	local gg = st.g
 	local sw, sh = hud.size()
-	local s = math.min(sh / 1080, sw / 1600)
-	tokens(gg, s, pid, sw, sh)
+	local s = math.min(sh / 1080, sw / 1700)
+	covered = {}
 
-	-- Scores, top left.
-	local x, y = 28 * s, 26 * s
-	local row = 50 * s
-	local w = 380 * s
-	panel(x, y, w, 58 * s + row * #gg.players, s)
-	hud.text("HEXSTEAD", x + 20 * s, y + 14 * s, { size = 22 * s, color = "#8a6a3a" })
-	hud.text(`first to {R.GOAL}`, x, y + 18 * s, { size = 16 * s, color = "#8a7a62", align = "right", width = w - 20 * s })
+	-- Scores, top left: small.
+	local x, y = 26 * s, 24 * s
+	local row = 42 * s
+	local w = 300 * s
+	local h = 50 * s + row * #gg.players + 10 * s
+	paper(x, y, w, h, s)
+	text("Hexstead", x + 20 * s, y + 12 * s, 22 * s, INK, "caps")
+	text(`round {gg.round} · first to {R.GOAL}`, x, y + 17 * s, 14 * s, SOFT, "serif", "right", w - 18 * s)
+	hud.box(x + 18 * s, y + 44 * s, w - 36 * s, 1.5 * s, "#2f4a3a60")
 	for k, p in gg.players do
-		local ry = y + 50 * s + (k - 1) * row
-		local on = gg.turn == k and st.phase == "play"
-		if on then hud.box(x + 8 * s, ry, w - 16 * s, row - 6 * s, "#fff6d0", 10 * s) end
-		hud.circle(x + 30 * s, ry + row / 2 - 3 * s, 12 * s, p.color)
-		local tag = ""
-		if p.bot then tag = " · bot" elseif not connected(p.id) then tag = " · no phone" end
-		hud.text(p.name .. tag, x + 52 * s, ry + 8 * s, { size = 21 * s, color = INK })
-		local vp = R.vp(gg, p)
-		hud.text(tostring(vp), x, ry + 4 * s, { size = 28 * s, color = INK, align = "right", width = w - 24 * s })
-		local extra = `{R.cards(p)} cards`
-		if gg.long_road == k then extra ..= " · Long Road" end
-		hud.text(extra, x + 230 * s, ry + 14 * s, { size = 14 * s, color = "#7a6a52" })
+		local ry = y + 52 * s + (k - 1) * row
+		if gg.turn == k and st.phase == "play" then
+			hud.polygon({ x + 12 * s, ry + 10 * s, x + 21 * s, ry + 16 * s, x + 12 * s, ry + 22 * s }, "#b0482a")
+		end
+		hud.circle(x + 36 * s, ry + 16 * s, 10 * s, "#00000050")
+		hud.circle(x + 36 * s, ry + 15 * s, 10 * s, p.color)
+		text(p.name, x + 54 * s, ry + 1 * s, 20 * s, INK, "caps")
+		local note = if p.bot then "bot" elseif not connected(p.id) then "no phone yet" else `{R.cards(p)} cards`
+		if gg.long_road == k then note ..= " · Long Road" end
+		text(note, x + 54 * s, ry + 22 * s, 13 * s, SOFT)
+		text(tostring(R.vp(gg, p)), x, ry + 1 * s, 28 * s, INK, "caps", "right", w - 20 * s)
 	end
 
-	-- Whose turn, top middle.
+	-- Market day, top right: one small tag.
+	local market = `Market day: {R.LABEL[gg.market]} 2 for 1`
+	local mw = measure(market, 17 * s) + 52 * s
+	paper(sw - mw - 26 * s, 24 * s, mw, 40 * s, s, 10)
+	hud.circle(sw - mw - 26 * s + 24 * s, 44 * s, 8 * s, "#5a4632")
+	hud.circle(sw - mw - 26 * s + 24 * s, 44 * s, 7 * s, GOODS[gg.market])
+	text(market, sw - mw - 26 * s + 38 * s, 33 * s, 17 * s, INK)
+
+	-- Whose turn, bottom middle.
 	if st.phase == "play" then
 		local p = gg.players[gg.turn]
-		local line = `{p.name} {phase_text(gg, gg.turn)}`
+		local line = `{p.name} {phase_text(gg)}`
 		local note = gg.messages[1] or ""
-		local bw = math.max(hud.measure(line, 30 * s), hud.measure(note, 18 * s)) + 80 * s
-		local bx = sw / 2 - bw / 2
-		panel(bx, 22 * s, bw, 84 * s, s)
-		hud.box(bx, 22 * s, 14 * s, 84 * s, p.color, 7 * s)
-		hud.text(line, bx, 32 * s, { size = 30 * s, color = INK, align = "center", width = bw })
-		hud.text(note, bx, 72 * s, { size = 18 * s, color = "#6a5a42", align = "center", width = bw })
-		-- A person without a phone: how long until a bot steps in.
 		if not p.bot and not connected(p.id) and not bot_plays(gg.turn) then
-			local left = math.max(0, math.ceil(grace - st.away))
-			local hint = `Open Hexstead on your phone. A bot plays for you in {left} s.`
-			local hw = hud.measure(hint, 18 * s) + 40 * s
-			hud.box(sw / 2 - hw / 2, 114 * s, hw, 34 * s, "#1d2a33dd", 10 * s)
-			hud.text(hint, sw / 2 - hw / 2, 121 * s, { size = 18 * s, color = "#f4ead2", align = "center", width = hw })
+			note = `Open Hexstead on your phone, or a bot plays in {math.max(0, math.ceil(grace - st.away))} s`
 		end
-	end
+		local bw = math.max(measure(line, 28 * s, "caps"), measure(note, 17 * s)) + 96 * s
+		local bx, by = sw / 2 - bw / 2, sh - 108 * s
+		paper(bx, by, bw, 80 * s, s)
+		hud.circle(bx + 34 * s, by + 40 * s, 15 * s, "#00000050")
+		hud.circle(bx + 34 * s, by + 39 * s, 15 * s, p.color)
+		text(line, bx + 60 * s, by + 10 * s, 28 * s, INK, "caps")
+		text(note, bx + 60 * s, by + 46 * s, 17 * s, SOFT)
 
-	-- An open offer, under the banner.
-	if gg.offer and st.phase == "play" then
-		local o = gg.offer
-		local from = gg.players[o.from]
-		local line = `{from.name} offers {bundle_text(o.give)} for {bundle_text(o.get)}`
-		local ow = hud.measure(line, 22 * s) + 60 * s
-		local oy = 160 * s
-		panel(sw / 2 - ow / 2, oy, ow, 78 * s, s)
-		hud.text(line, sw / 2 - ow / 2, oy + 10 * s, { size = 22 * s, color = INK, align = "center", width = ow })
-		local names = {}
-		for _, p in gg.players do
-			if p.index ~= o.from then
-				local said = if R.contains(o.declined, p.index) then "no" else "…"
-				table.insert(names, `{p.name}: {said}`)
+		-- An open offer, just above.
+		if gg.offer then
+			local o = gg.offer
+			local from = gg.players[o.from]
+			local offer = `{from.name} offers {bundle_text(o.give)} for {bundle_text(o.get)}`
+			local names = {}
+			for _, q in gg.players do
+				if q.index ~= o.from then
+					table.insert(names, `{q.name} {if R.contains(o.declined, q.index) then "says no" else "thinks"}`)
+				end
 			end
+			local who = table.concat(names, " · ")
+			local ow = math.max(measure(offer, 19 * s), measure(who, 15 * s)) + 40 * s
+			local oy = by - 78 * s
+			paper(sw / 2 - ow / 2, oy, ow, 66 * s, s, 10)
+			text(offer, sw / 2 - ow / 2, oy + 9 * s, 19 * s, INK, "serif", "center", ow)
+			text(who, sw / 2 - ow / 2, oy + 36 * s, 15 * s, SOFT, "serif", "center", ow)
 		end
-		hud.text(table.concat(names, "   "), sw / 2 - ow / 2, oy + 44 * s, { size = 17 * s, color = "#6a5a42", align = "center", width = ow })
 	end
-
-	-- Market and costs, bottom left.
-	local by = sh - 132 * s
-	panel(x, by, 380 * s, 104 * s, s)
-	hud.circle(x + 30 * s, by + 28 * s, 10 * s, GOODS[gg.market])
-	hud.text(`Market: {R.LABEL[gg.market]} at 2 for 1`, x + 50 * s, by + 15 * s, { size = 20 * s, color = INK })
-	hud.text("Road: timber + clay   Hamlet: + wool + grain", x + 20 * s, by + 50 * s, { size = 14 * s, color = "#6a5a42" })
-	hud.text("Town: 2 grain + 3 ore   Festival: wool, grain, ore", x + 20 * s, by + 72 * s, { size = 14 * s, color = "#6a5a42" })
 
 	-- The winner.
 	if st.phase == "over" and gg.winner ~= 0 then
 		local p = gg.players[gg.winner]
 		local line = `{p.name} wins!`
-		local bw = hud.measure(line, 64 * s) + 120 * s
-		panel(sw / 2 - bw / 2, sh * 0.16, bw, 150 * s, s)
-		hud.box(sw / 2 - bw / 2, sh * 0.16, bw, 16 * s, p.color, 8 * s)
-		hud.text(line, sw / 2 - bw / 2, sh * 0.16 + 26 * s, { size = 64 * s, color = INK, align = "center", width = bw })
-		hud.text("A new island rises soon", sw / 2 - bw / 2, sh * 0.16 + 104 * s, { size = 22 * s, color = "#6a5a42", align = "center", width = bw })
+		local bw = measure(line, 60 * s, "caps") + 140 * s
+		local by = sh * 0.14
+		paper(sw / 2 - bw / 2, by, bw, 136 * s, s, 16)
+		hud.box(sw / 2 - bw / 2 + 3 * s, by + 3 * s, bw - 6 * s, 12 * s, p.color, 10 * s)
+		text(line, sw / 2 - bw / 2, by + 22 * s, 60 * s, INK, "caps", "center", bw)
+		text("A new island rises soon", sw / 2 - bw / 2, by + 94 * s, 20 * s, SOFT, "serif", "center", bw)
 	end
-	local _ = PAPER_2
+	tokens(gg, s, pid)
+	local _ = GOLD
 end
 
 return T

@@ -1,3 +1,3 @@
-{ "size": [1600, 900], "steps": [ {"ticks": 5}, {"cmd": "lua debug.fast(200)"}, {"ticks": 90}, {"bench": 10}, {"capture": "overview.png"},
+{ "size": [1600, 900], "steps": [ {"ticks": 5}, {"cmd": "lua debug.fast(200)"}, {"ticks": 400}, {"bench": 10}, {"capture": "overview.png"},
  {"cmd": "lua debug.look(-75, 48, 75, -5, 4, 0)"}, {"ticks": 2}, {"bench": 8}, {"capture": "low.png"},
  {"cmd": "lua debug.look(-14, 16, 118, 0, 2, 95)"}, {"cmd": "lua debug.dice(6, 5)"}, {"ticks": 62}, {"bench": 4}, {"capture": "dice.png"} ] }

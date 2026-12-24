@@ -25,6 +25,54 @@ local UP = {
 	[3] = v(-math.pi / 2, 0, 0), [4] = v(math.pi / 2, 0, 0),
 }
 
+-- One die: a cube with rounded edges and corners, 1 m across, smooth
+-- normals (surface.wgsl kind 4 paints the pips from the local position).
+local die_parts: any = nil
+local function die_mesh()
+	if die_parts then return die_parts end
+	local N, R = 7, 0.12
+	local verts = {}
+	local function at(face: number, i: number, j: number): (vector, vector)
+		local u, w = -0.5 + i / N, -0.5 + j / N
+		local p = if face == 1 then v(0.5, u, w) elseif face == 2 then v(-0.5, w, u) elseif face == 3 then v(w, 0.5, u)
+			elseif face == 4 then v(u, -0.5, w) elseif face == 5 then v(u, w, 0.5) else v(w, u, -0.5)
+		local q = vector.clamp(p, v(-0.5 + R, -0.5 + R, -0.5 + R), v(0.5 - R, 0.5 - R, 0.5 - R))
+		local n = vector.normalize(p - q)
+		return q + n * R, n
+	end
+	local tris = {}
+	for face = 1, 6 do
+		for j = 0, N - 1 do
+			for i = 0, N - 1 do
+				local a, na = at(face, i, j)
+				local b, nb = at(face, i + 1, j)
+				local c, nc = at(face, i + 1, j + 1)
+				local d, nd = at(face, i, j + 1)
+				-- Wind each triangle to face outwards.
+				local function tri(p1, n1, p2, n2, p3, n3)
+					if vector.dot(vector.cross(p2 - p1, p3 - p1), n1 + n2 + n3) < 0 then p2, n2, p3, n3 = p3, n3, p2, n2 end
+					table.insert(tris, { p1, n1, p2, n2, p3, n3 })
+				end
+				tri(a, na, b, nb, c, nc)
+				tri(a, na, c, nc, d, nd)
+			end
+		end
+	end
+	local buf = buffer.create(#tris * 3 * 32)
+	local o = 0
+	for _, t in tris do
+		for k = 0, 2 do
+			local p, n = t[k * 2 + 1], t[k * 2 + 2]
+			buffer.writef32(buf, o, p.x); buffer.writef32(buf, o + 4, p.y); buffer.writef32(buf, o + 8, p.z)
+			buffer.writef32(buf, o + 12, n.x); buffer.writef32(buf, o + 16, n.y); buffer.writef32(buf, o + 20, n.z)
+			buffer.writef32(buf, o + 24, 0); buffer.writef32(buf, o + 28, 0)
+			o += 32
+		end
+	end
+	die_parts = { { data = buf, surface = 4, roughness = 0.25 } }
+	return die_parts
+end
+
 function S.new(isl)
 	local fx_state: any = { isl = isl, dice = {}, fly = {}, rain = 0, bolts = {}, fireworks = {}, roll = nil, cloud = nil }
 	return fx_state
@@ -59,7 +107,7 @@ function S.roll(st, d1: number, d2: number, seed: number)
 		local side = (k - 1.5) * DIE * 1.6
 		local final = land + v(side, DIE / 2, (k - 1.5) * 1.2)
 		local start = final + v(-side * 0.6 - 14, 26, -30)
-		local id = world.spawn("cube", { pos = start, size = DIE, surface = 4, color = "#f4ecd8", roughness = 0.4, solid = false, tag = "die" })
+		local id = world.mesh(die_mesh(), { pos = start, size = DIE, solid = false, tag = "die" }) :: number
 		table.insert(st.dice, id)
 		local spin = v(7 + (seed % 5), 4 + k * 2, 9 - (seed % 3)) * (if k == 1 then 1 else -1)
 		table.insert(throws, { id = id, start = start, final = final, up = UP[n], spin = spin, yaw = (seed * 0.37 + k) % (math.pi * 2) })

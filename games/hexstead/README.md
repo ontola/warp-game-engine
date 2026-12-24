@@ -43,7 +43,7 @@ cargo run --release -p warp -- run games/hexstead
 | `lib/decor` | What stands on each field: Warp Vegetation card trees (`assets/trees`, `tools/tree_forms.py`), sheep, windmills, farmsteads, kilns, mines, reeds, harbours with piers and boats. |
 | `lib/pieces` | Hamlets, towns and roads in player colours, rising out of the ground when built; the glowing hints of where a phone player may build. |
 | `lib/show` | Giant dice tumbling onto the beach, goods flying to villages, the storm cloud with rain and lightning, fireworks. |
-| `lib/tv` | The camera director (sweep, close-ups, dice, aim, winner orbit) and the overlay (number tokens, harbour tags, scores, turn banner, offers, market). |
+| `lib/tv` | The camera director (sweep, close-ups, dice, aim, winner orbit) and a light overlay in the Godot game's paper look: number tokens, harbour tags, scores, market day, turn banner, offers. |
 | `lib/mk` | Small flat-shaded mesh builder with colour and finish packed in the vertex uv. |
 | `surface.wgsl` | Ground (5 materials blended by height weights, field verges and cart tracks), water, props (plaster, wood, roof tiles, windows) and dice pips. |
 | `phone/` | The phone page (from the Godot game, plus trading with the table). |
@@ -56,5 +56,7 @@ bot moves at once, `lua debug.look(x, y, z, tx, ty, tz)` holds the camera.
 ## Credits
 
 Trees: Warp Vegetation cards from `games/sideways/assets/trees/cards`.
-Phone fonts: Alegreya and Alegreya SC (SIL Open Font License). The phone's
-card pictures come from the Godot game (MIT).
+Fonts on the TV (`fonts/`, game.toml `fonts`) and the phone: Alegreya and
+Alegreya SC (SIL Open Font License, `fonts/OFL.txt`); the TV's Alegreya is
+the variable font fixed at weight 600. The phone's card pictures come from
+the Godot game (MIT).
