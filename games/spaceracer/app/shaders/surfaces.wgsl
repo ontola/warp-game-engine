@@ -160,22 +160,44 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
     let uv=s.uv0*s.bary.x+s.uv1*s.bary.y+s.uv2*s.bary.z;
     let fp=max(length(s.dx),length(s.dy));
     var o=SurfaceOut(s.tint,s.n,s.rough,s.metal,vec3<f32>(0));
-    if s.kind==0u || s.kind==26u || s.kind==27u { // Road: metres along ribbon, normalized lateral position.
-        let grain=sr_noise(s.p.xz*14.0);let variation=sr_noise(s.p.xz*0.11);
+    if s.kind==0u || s.kind==26u || s.kind==27u || s.kind==28u { // Road (28: rain-wet city asphalt): metres along ribbon, normalized lateral position.
+        let variation=sr_noise(s.p.xz*0.11);
+        // Aggregate: stones a few centimetres across in a dark binder, faded
+        // to their mean once a pixel covers several of them.
+        let stone_fade=1.0-smoothstep(0.02,0.12,fp);
+        let stone=sr_noise(s.p.xz*38.0);let grain=sr_noise(s.p.xz*14.0);
         let micro=mix(0.5,grain,1.0-smoothstep(0.03,0.3,fp));
+        let aggregate=mix(0.5,stone,stone_fade);
+        // Patches of fresh and older surface a few metres across.
+        let patchwork=sr_noise(s.p.xz*0.37+vec2<f32>(17.0,3.0));
         let cross_seam=sr_line(fract(uv.y/18.0)-0.5,0.0007,max(0.0004,fp/12.0));
         let long_seam=sr_line(fract(uv.x*4.0)-0.5,0.003,0.002+fp*0.012);
         let lane=sr_line(abs(uv.x)-0.33,0.002,0.001+fp*0.01)*step(0.6,fract(uv.y/18.0));
         let edge=sr_line(abs(uv.x)-0.94,0.008,0.002+fp*0.012);
-        o.albedo=mix(vec3<f32>(0.018,0.025,0.032)*(0.7+micro*0.35+variation*0.35),vec3<f32>(0.32,0.39,0.42),max(lane,edge)*0.5);
+        // The racing lines: the ships' thrust has scoured and darkened two
+        // bands each side of the centre, streaked along the direction of travel.
+        let streak=sr_noise(vec2<f32>(uv.x*90.0,uv.y*0.08));
+        let scour=smoothstep(0.2,0.06,abs(abs(uv.x)-0.42))*mix(0.4,1.0,streak);
+        let binder=vec3<f32>(0.030,0.032,0.036)*(0.82+0.36*patchwork);
+        let stones=vec3<f32>(0.115,0.112,0.108);
+        var asphalt=mix(binder,stones,smoothstep(0.55,0.85,aggregate)*0.8+0.12)*(0.88+0.24*variation);
+        asphalt*=1.0-0.5*scour;
+        o.albedo=mix(asphalt,vec3<f32>(0.32,0.39,0.42),max(lane,edge)*0.5);
         o.albedo*=1.0-max(cross_seam,long_seam)*0.55;
-        o.rough=mix(0.22,0.43,variation);o.metal=0.08;
-        let ripple=vec3<f32>(sin(s.p.x*1.3+s.p.z*8.0),0.0,cos(s.p.z*1.6+s.p.x*3.0))*0.003*(1.0-smoothstep(0.2,2.0,fp));
-        o.normal=normalize(s.n+ripple-s.n*dot(ripple,s.n));
-        o.emission+=sr_reflections(s.p,o.normal,s.dir,fp)*mix(0.38,1.0,micro);
-        // Fine aggregate breaks up the clearcoat; larger wet patches remain coherent.
-        let wet=smoothstep(0.38,0.72,variation);
-        o.rough=mix(0.32,0.24,wet);
+        // Dry asphalt is rough; scoured lines are smoother, and puddles in
+        // the low patches are smooth and clear.
+        var wet=smoothstep(0.72,0.86,variation)*smoothstep(0.45,0.7,patchwork)*0.7;
+        // The city's street is rain-wet: a film everywhere, deeper in the low patches.
+        if s.kind==28u {wet=mix(0.72,1.0,smoothstep(0.3,0.75,variation));}
+        o.rough=mix(mix(0.78,0.55,scour)-0.08*aggregate,0.2,wet);o.metal=0.0;
+        // Stone relief from the noise slope, gone under water and at distance.
+        let e=0.013;
+        let slope=vec2<f32>(sr_noise((s.p.xz+vec2<f32>(e,0.0))*38.0)-stone,sr_noise((s.p.xz+vec2<f32>(0.0,e))*38.0)-stone);
+        // A water film fills the relief: no stone glitter in the city's reflections.
+        let bump=vec3<f32>(slope.x,0.0,slope.y)*0.45*stone_fade*(1.0-wet)*select(1.0,0.0,s.kind==28u);
+        o.normal=normalize(s.n-bump+s.n*dot(bump,s.n));
+        o.albedo*=1.0-0.3*wet;
+        o.emission+=sr_reflections(s.p,o.normal,s.dir,fp)*mix(0.12,1.0,wet);
         let shoulder=smoothstep(0.77,0.98,abs(uv.x));
         let drain=sr_line(fract(uv.y*1.8)-0.5,0.12,clamp(fp*0.7,0.01,0.3));
         o.albedo*=1.0-shoulder*drain*0.35;
@@ -196,6 +218,14 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
             o.emission *= 0.23;
             let pin = smoothstep(0.39,0.42,min(cell.x,cell.y))*(1.0-joint)*fade;
             o.albedo *= 1.0-0.52*pin;
+            // Weathering: thrust-scoured racing lines, grime settled in the
+            // grout, and dust drifted onto the slabs towards the shoulders.
+            let scoured = smoothstep(0.2,0.06,abs(x-0.42))*mix(0.4,1.0,sr_noise(vec2<f32>(uv.x*90.0,uv.y*0.08)));
+            o.albedo *= 1.0-0.32*scoured;
+            let drift = smoothstep(0.55,0.95,x+0.25*(variation-0.5))*(0.6+0.4*micro);
+            o.albedo = mix(o.albedo, s.tint*vec3<f32>(1.05,0.95,0.82)*0.85, drift*0.55);
+            o.rough = mix(o.rough, 0.85, drift);
+            o.albedo *= 0.86+0.14*aggregate;
         } else if s.kind==27u {
             // Brushed titanium plates, dark central spline and vented shoulders.
             let band = step(0.5,fract(uv.x*3.0));
