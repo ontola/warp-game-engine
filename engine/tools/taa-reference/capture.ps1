@@ -1,10 +1,10 @@
-# Neural TAA experiment (engine/docs/log/2026-12-24-neural-taa.md): capture
-# training and test clips with terrain_fly --neural-capture. Per clip: the
+# Reference clips for temporal reconstruction (see README.md): capture
+# clips with terrain_fly --temporal-capture. Per clip: the
 # temporal-quality inputs, native TAA output and a K-sample reference.
 # Usage (repository root, release build of terrain_fly):
-#   pwsh engine/tools/neural-taa-capture.ps1 -Out C:\dev\perf\2026-12-24-neural-taa
+#   pwsh engine/tools/taa-reference/capture.ps1 -Out C:\dev\perf\2026-12-24-taa-reference
 param(
-    [string]$Out = "build/neural-taa",
+    [string]$Out = "build/taa-reference",
     [string]$Exe = "target/release/examples/terrain_fly.exe",
     [string]$Size = "640x360",
     [int]$Frames = 40,
@@ -34,7 +34,7 @@ foreach ($name in $clips.Keys) {
     foreach ($run in $runs.Keys) {
         $target = Join-Path $dir $run
         $t = [Diagnostics.Stopwatch]::StartNew()
-        & $Exe @world @cam @($runs[$run]) --neural-capture $Frames $target *> (Join-Path $dir "$run.log")
+        & $Exe @world @cam @($runs[$run]) --temporal-capture $Frames $target *> (Join-Path $dir "$run.log")
         if ($LASTEXITCODE -ne 0) { throw "$name/$run failed, see $dir/$run.log" }
         "{0}/{1}: {2:n1} s" -f $name, $run, $t.Elapsed.TotalSeconds
     }

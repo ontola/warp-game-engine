@@ -1,5 +1,5 @@
 """Neural TAA experiment: data loading, a JAX port of temporal_upscale.wgsl,
-image helpers and metrics. Data comes from terrain_fly --neural-capture."""
+image helpers and metrics. Data comes from terrain_fly --temporal-capture."""
 import json, os
 import numpy as np
 import jax, jax.numpy as jnp

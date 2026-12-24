@@ -1695,17 +1695,17 @@ fn main() -> Result<(), String> {
         }
         return Ok(());
     }
-    // --neural-capture N DIR: training data for the neural TAA experiment
-    // (engine/docs/log/2026-12-24-neural-taa.md). Warm up (--dump-warm),
+    // --temporal-capture N DIR: temporal reconstruction against ground truth
+    // (engine/docs/temporal-upscaling.md, "Measuring against a reference"). Warm up (--dump-warm),
     // freeze the forest cut, then per tick write the first view's temporal
     // inputs and output (raw GPU bytes) and a meta.json. With
     // --ref-samples K (K a square) every tick instead renders K times on a
     // stratified jitter grid and writes their mean colour as f32 RGB: the
     // pixel-integrated reference. Run the reference with --upscale native
     // --taa 0 at the inputs' output size.
-    if let Some(n) = arg("--neural-capture") {
-        let dir = PathBuf::from(args.windows(3).find(|w| w[0] == "--neural-capture").map(|w| w[2].clone()).ok_or("--neural-capture N DIR")?);
-        let n = n.parse::<u32>().map_err(|_| "--neural-capture N DIR")?;
+    if let Some(n) = arg("--temporal-capture") {
+        let dir = PathBuf::from(args.windows(3).find(|w| w[0] == "--temporal-capture").map(|w| w[2].clone()).ok_or("--temporal-capture N DIR")?);
+        let n = n.parse::<u32>().map_err(|_| "--temporal-capture N DIR")?;
         let [w, h] = arg("--size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))).unwrap_or([960, 540]);
         let samples = arg("--ref-samples").map(|k| k.parse::<u32>()).transpose().map_err(|_| "--ref-samples K")?.unwrap_or(0);
         let grid = (samples as f32).sqrt().round() as u32;
@@ -1717,7 +1717,7 @@ fn main() -> Result<(), String> {
         let warm = arg("--dump-warm").and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
         let forward = if args.iter().any(|a| a == "--dump-forward") { 1.0 } else { 0.0 };
         for _ in 0..warm { game.tick(&[Controls::default()]); headless.frame(&mut game)?; }
-        headless.renderer().ok_or("--neural-capture needs a renderer after warm-up")?.freeze_forest_snapshot(true);
+        headless.renderer().ok_or("--temporal-capture needs a renderer after warm-up")?.freeze_forest_snapshot(true);
         let f16 = |b: u16| -> f32 {
             let (sign, exp, frac) = ((b >> 15) as u32, ((b >> 10) & 0x1f) as i32, (b & 0x3ff) as f32);
             let v = if exp == 0 { frac / 1024.0 * 2f32.powi(-14) } else if exp == 31 { f32::INFINITY } else { (1.0 + frac / 1024.0) * 2f32.powi(exp - 15) };

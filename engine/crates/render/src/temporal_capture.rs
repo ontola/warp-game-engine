@@ -1,5 +1,5 @@
 //! Diagnostic readback of the temporal reconstruction's inputs and output
-//! (neural TAA experiment, 2026-12-24). Armed per frame through
+//! (terrain_fly --temporal-capture, engine/tools/taa-reference). Armed per frame through
 //! `Renderer::arm_temporal_capture`; the frame then copies the first view's
 //! render-resolution HDR colour and, when a temporal mode runs, its motion
 //! depth, vectors, bias and the reconstructed output into buffers that

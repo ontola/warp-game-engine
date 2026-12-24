@@ -98,3 +98,13 @@ several milliseconds. Not worth shipping in this form. What stays useful is
 the measurement: 64-sample references and the flicker metric show any TAA
 change against ground truth, and they show that most of the remaining error
 of every temporal method here is blur and alpha coverage, not flicker.
+
+## Outcome
+
+Joep chose to keep the measurement and drop the network. PR 163 merged only
+the capture (`terrain_fly --temporal-capture`, renamed from
+`--neural-capture`) and `engine/tools/taa-reference` (JAX TAAU port,
+metrics, clips). The network, its WGSL port, `neural_taa_probe`, training
+code and weights were removed before merge; they are in this branch's
+history at commit 7797759 (`engine/tools/neural-taa`,
+`render/src/neural_taa.rs`, `shaders/neural_taa.wgsl`).

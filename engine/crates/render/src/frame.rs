@@ -1607,7 +1607,7 @@ pub struct Renderer {
     part_wind: Option<crate::part_wind::PartWindRenderer>,
     gpu_forest: Option<(crate::foliage_runtime::Runtime,u32)>,
     forest_snapshot_frozen: std::sync::atomic::AtomicBool,
-    /// Diagnostic projection jitter override (neural TAA capture).
+    /// Diagnostic projection jitter override (temporal capture references).
     debug_jitter: std::sync::Mutex<Option<[f32; 2]>>,
     /// Armed flag and the copies of an armed frame (temporal_capture.rs).
     temporal_capture: std::sync::Mutex<(bool, Option<crate::temporal_capture::Capture>)>,

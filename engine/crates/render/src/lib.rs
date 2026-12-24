@@ -175,7 +175,6 @@ pub mod motion;
 pub mod motion_blur;
 pub mod depth_of_field;
 pub mod dlss;
-pub mod neural_taa;
 pub mod temporal_capture;
 pub mod temporal_upscale;
 pub mod upscale;

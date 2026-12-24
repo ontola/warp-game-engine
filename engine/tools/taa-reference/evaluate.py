@@ -1,20 +1,23 @@
 """Compare reconstructions of one clip against its reference.
-Methods: engine TAAU port (temporal-quality, 2/3 scale), the learned filter
-(same inputs), native TAA (full-res render, if captured) and the reference.
+Methods: the JAX port of the engine's TAAU (temporal-quality, 2/3 scale) on
+the clip's inputs, native TAA (CLIP/taa, if captured), any other engine run
+given with --run NAME=DIR (e.g. a build with a changed shader) and the
+reference.
 Metrics in display space (tonemap + gamma), frames >= --skip only:
   psnr     error vs reference
   flicker  mean |(x_t - warp x_t-1) - (ref_t - warp ref_t-1)| x 1000: change
            over time that the reference does not have (shimmer, crawling)
   flicker_detail: the same over the 20% of pixels with most reference detail
 """
-import sys, os, json, argparse, pickle
-import numpy as np, jax, jax.numpy as jnp
+import os, json, argparse
+import numpy as np, jax.numpy as jnp
 from PIL import Image
 from common import *
-import model
+import common
 
 ap = argparse.ArgumentParser()
-ap.add_argument('clip'); ap.add_argument('--weights', action='append', default=[])
+ap.add_argument('clip')
+ap.add_argument('--run', action='append', default=[], help='NAME=DIR: resolved output of another terrain_fly --temporal-capture run')
 ap.add_argument('--skip', type=int, default=8); ap.add_argument('--out')
 ap.add_argument('--tuned', action='store_true')
 ap.add_argument('--crop', default=None, help='x,y,w,h in output pixels for the strips')
@@ -32,7 +35,6 @@ h = None; outs = []
 for t in range(n):
     h = taau_step(fr[t], h, hw); outs.append(np.asarray(h[..., :3]))
 methods['taau'] = outs
-import common
 if a.tuned:
     for name, g, mw in (('taau_g2', 2.0, 25.0), ('taau_w50', 1.5, 50.0), ('taau_g2_w50', 2.0, 50.0), ('taau_g1', 1.0, 25.0)):
         common.CLIP_GAMMA, common.MAXW = g, mw
@@ -41,15 +43,9 @@ if a.tuned:
             h = common.taau_step(fr[t], h, hw); outs.append(np.asarray(h[..., :3]))
         methods[name] = outs
     common.CLIP_GAMMA, common.MAXW = 1.5, 25.0
-for wp in a.weights:
-    p = jax.tree.map(jnp.asarray, pickle.load(open(wp, 'rb')))
-    stepf = jax.jit(lambda p, f, h: model.step(p, f, h, hw)[0])
-    h = None; outs = []
-    for t in range(n):
-        f = {k: v for k, v in fr[t].items() if k != 'resolved'}
-        h = stepf(p, f, h) if h is not None else model.step(p, f, None, hw)[0]
-        outs.append(np.asarray(h[..., :3]))
-    methods[os.path.basename(wp).replace('.pkl', '')] = outs
+for r in a.run:
+    name, d = r.split('=', 1)
+    methods[name] = [f['resolved'][..., :3] for f in load_inputs(d)][:n]
 if taa is not None: methods['native_taa'] = [x[..., :3] for x in taa]
 methods['reference'] = ref[:n]
 
