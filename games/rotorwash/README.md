@@ -21,7 +21,7 @@ through in pen. The gunner aims with the head (helmet sight) or
 through the TADS, the nose sight: a gyro-steadied camera with four fields of
 view in day colour, night vision or thermal. In the headset the camera's
 picture is all the gunner sees, the cockpit gone, steered with the head and the
-right stick; X brings the cockpit back, where the sight display shows it live.
+right stick; X brings the cockpit back, where the sight display shows it live while you look at it.
 
 Start (the Quest's menu button, Enter) opens the menu: resume, restart, change
 seats, skip the start-up from now on, the ring round the next switch, the

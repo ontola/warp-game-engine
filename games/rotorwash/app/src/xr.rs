@@ -303,9 +303,11 @@ impl warp_xr::Game for VrGame {
         let (_, px) = eye_axes(eyes[0].fov, size);
         let window = [(WINDOW[0] * 2.0 * px[0]) as u32 & !1, (WINDOW[1] * 2.0 * px[1]) as u32 & !1];
         let window = [window[0].min(size[0] * 2), window[1].min(size[1])];
-        // The gunner's sight is always on its display in the cockpit. Through
-        // it, it is all there is to draw: one view instead of three.
-        let feed = view.seat == Seat::Gunner && g.world.systems.ac() && !full;
+        // The gunner's sight shows live on its display in the cockpit while
+        // they look that way: it is a whole view more to draw. Through it, it
+        // is all there is to draw.
+        let display = (g.world.cockpit.find(Seat::Gunner, "sight")).map(|i| (Vec3::from(g.world.cockpit.switches[i].at) - g.world.eye(Seat::Gunner)).normalize());
+        let feed = view.seat == Seat::Gunner && g.world.systems.ac() && !full && display.is_some_and(|d| self.gaze.dot(d) > 0.82);
         let mut cams: Vec<(Camera, Vec3)> = Vec::new();
         if full {
             let late = turn(self.followed[0] + turn(self.followed[0], self.followed[1]) * alpha, rotorwash::angles(self.gaze));
@@ -381,10 +383,11 @@ impl warp_xr::Game for VrGame {
         // On the cockpit's display alone the picture needs no more than its feed keeps.
         let picture = [512, 384.min(size[1])];
         if feed { rects.push(render::ViewRect { cam: cams[2].0, x: size[0] * 2, y: 0, w: picture[0], h: picture[1] }); }
-        // Shadows and sky light gathered round each view's own camera.
-        // (on the ground below the aircraft, as terrain_fly does for one view).
-        let foot = |p: Vec3| Vec3::new(p.x, self.game.fly.ground(p.x, p.z).min(p.y), p.z);
-        let _ = renderer.set_lighting_focus(&rects.iter().map(|r| foot(r.cam.pos)).collect::<Vec<_>>());
+        // Shadows and sky light gathered round one point for every view (the
+        // ground below the aircraft, as terrain_fly does), so that the sun is
+        // drawn once and not for each eye.
+        let p = head.position;
+        renderer.set_lighting_focus(&vec![Vec3::new(p.x, self.game.fly.ground(p.x, p.z).min(p.y), p.z); rects.len()])?;
         // The gunner's two ways of looking share one size: changing costs a frame.
         let scene_w = size[0] * 2 + if feed || full { picture[0] } else { 0 };
         if self.scene.as_ref().is_none_or(|s| s.width() != scene_w || s.height() != size[1]) {

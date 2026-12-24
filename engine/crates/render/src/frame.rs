@@ -1941,6 +1941,12 @@ fn resolve_lighting_focus(views:&[ViewRect], requested:&[Vec3])->Result<Vec<Vec3
     Ok(points)
 }
 
+/// For each view the first view with the same lighting receiver: that one
+/// draws the sun maps both read. Every view its own when not `shared`.
+fn sun_map_owners(focus:&[Vec3], shared:bool)->Vec<usize> {
+    (0..focus.len()).map(|v|if shared {focus.iter().position(|p|*p==focus[v]).unwrap_or(v)} else {v}).collect()
+}
+
 pub(crate) fn storage(read_only: bool) -> wgpu::BindingType {
     wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only }, has_dynamic_offset: false, min_binding_size: None }
 }
@@ -4746,6 +4752,8 @@ impl Renderer {
     /// camera targets. Orbiting a stationary receiver must not move its sun
     /// projection or density grids. Empty uses each camera position. A supplied
     /// list must match the next frame's views; stale split-screen mappings fail.
+    /// Views given the very same point share one set of sun maps: give both eyes
+    /// of a headset one point and the sun is drawn once.
     pub fn set_lighting_focus(&self, points:&[Vec3])->Result<(),String> {
         if points.iter().any(|p|!p.is_finite()) {
             return Err("lighting focus must contain finite world positions".into());
@@ -6375,10 +6383,16 @@ impl Renderer {
         // with or without the clipmap (the separate maps' levels: 3, 12, 24, 48 m).
         let clipmap_close = self.shade_features.skin_hair && !crate::switches::SUN_CLOSE.off();
         let close_ahead = clipmap_close && self.lighting_focus.lock().unwrap().is_empty() && diagnostic_sun.is_empty() && !self.legacy_light_lookahead;
+        // Views with one receiver (a headset's two eyes, a picture in picture)
+        // need one set of sun maps: the first of them draws it, the others read it.
+        let sun_owner = sun_map_owners(&focus, clipmap_frame && !close_ahead && diagnostic_sun.is_empty()
+            && !self.legacy_light_lookahead && !self.receiver_demand.enabled());
         // Level k of view v covers clipmap_extent(k, bases[v], clipmap_close).
         let clipmap_bases: Vec<usize> = {
             let mut kept = self.clipmap_bases.lock().unwrap();
-            let bases: Vec<usize> = views.iter().enumerate().map(|(vi, view)| {
+            let bases: Vec<usize> = (0..views.len()).map(|v| {
+                let vi = sun_owner[v];
+                let view = &views[vi];
                 if !clipmap_frame || !diagnostic_sun.is_empty() || self.legacy_light_lookahead {return 0;}
                 clipmap_base(view.cam.pos.y - focus[vi].y, kept.get(vi).copied())
             }).collect();
@@ -6406,7 +6420,7 @@ impl Renderer {
             }
             if sun_needed && !clipmap_frame {part_animation_views.push(AnimationView {view_projection:svp,viewport:[SHADOW_SIZE;2]});}
             if light.near_shadows>0.5 && light.shadow_strength>0.0 && light.sun_lux>0.0 {
-                for (vi,view) in views.iter().enumerate() {
+                for (vi,view) in views.iter().enumerate().filter(|(vi,_)|sun_owner[*vi]==*vi) {
                     let center=if !diagnostic_sun.is_empty(){anchors[vi]}
                         else if self.legacy_light_lookahead{view.cam.target}else{focus[vi]};
                     // Every clipmap level is a shadow consumer: its casters
@@ -6884,7 +6898,8 @@ impl Renderer {
         let mut new_near_views = Vec::new();
         let mut near_shadows = self.near_shadows.lock().unwrap();
         if near_enabled {
-            while near_shadows.len() < views.len() {
+            // Up to the last view that draws its own.
+            while near_shadows.len() <= sun_owner.iter().copied().max().unwrap_or(0) {
                 new_near_views.push(near_shadows.len());
                 let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
                         label: Some("near sun shadow"),
@@ -6946,6 +6961,11 @@ impl Renderer {
                 for slot in 1..crate::shadow_damage::MAX_MAPS {damage.invalidate_slot(slot);}
             }
             *drawn_policy=near_cached.then_some(policy);
+            // A view reading another's maps leaves its own undrawn: start over
+            // when it draws again.
+            for vi in (0..).take_while(|&vi|clipmap_slot(vi,NEAR_LEVELS_MAX-1)<crate::shadow_damage::MAX_MAPS).filter(|&vi|sun_owner.get(vi)!=Some(&vi)) {
+                for k in 0..NEAR_LEVELS_MAX {damage.invalidate_slot(clipmap_slot(vi,k));}
+            }
             for &vi in &new_near_views {for k in 0..NEAR_LEVELS_MAX {damage.invalidate_slot(clipmap_slot(vi,k));}}
             // The clipmap's first level changed (the camera climbed or came
             // down): every level whose extent is still in the ladder keeps
@@ -6955,7 +6975,7 @@ impl Renderer {
                 let levels=self.near_levels();
                 let mut drawn_extents=self.clipmap_extents.lock().unwrap();
                 let extents:Vec<[f32;NEAR_LEVELS_MAX]>=if near_cached {(0..views.len()).map(|vi|std::array::from_fn(|k|clipmap_extent(k,clipmap_bases[vi],clipmap_close))).collect()} else {Vec::new()};
-                for (vi,now) in extents.iter().enumerate() {
+                for (vi,now) in extents.iter().enumerate().filter(|(vi,_)|sun_owner[*vi]==*vi) {
                     let Some(old)=drawn_extents.get(vi).filter(|old|*old!=now && !new_near_views.contains(&vi)) else {continue;};
                     let sources:Vec<Option<usize>>=now[..levels].iter().map(|e|old[..levels].iter().position(|o|o==e)).collect();
                     damage.renumber_slots(gpu,&mut enc,clipmap_slot(vi,0),&sources)?;
@@ -6979,7 +6999,7 @@ impl Renderer {
             let mut maps=Vec::new();
             if draw_main_sun {maps.push(crate::shadow_damage::MapRequest {slot:0,vp:svp,size:SHADOW_SIZE,depth:Some((&cache.as_ref().unwrap().tex,0)),defer:false});}
             if near_cached {
-                for (vi,vps) in near_vps.iter().enumerate() {for k in 0..self.near_levels() {
+                for (vi,vps) in near_vps.iter().enumerate().filter(|(vi,_)|sun_owner[*vi]==*vi) {for k in 0..self.near_levels() {
                     // Outer levels collect damage every frame and redraw it on
                     // a stagger, or as soon as they move.
                     maps.push(crate::shadow_damage::MapRequest {slot:clipmap_slot(vi,k),vp:vps[k],size:NEAR_SHADOW_SIZE,depth:Some((&near_shadows[vi].tex,k as u32)),
@@ -7183,7 +7203,16 @@ impl Renderer {
                 }
             }
             let mut view_light = lu;
-            let (near_view, near_layer0) = if near_enabled {
+            let (near_view, near_layer0) = if near_enabled && sun_owner[vi] != vi {
+                // Drawn for an earlier view of this frame.
+                let near = &near_shadows[sun_owner[vi]];
+                for k in 0..self.near_levels() {
+                    let vp = near_vps[vi][k].to_cols_array_2d();
+                    if k == 0 { view_light.near_shadow_view_proj = vp; view_light.near_shadow[2] = 1.0; } else { view_light.near_levels_view_proj[k - 1] = vp; }
+                }
+                view_light.near_levels[0] = self.near_levels() as f32;
+                (near.array.clone(), near.layers[0].clone())
+            } else if near_enabled {
                 let near = &near_shadows[vi];
                 let near_centre=if !diagnostic_sun.is_empty() {anchors[vi]}
                     else if self.legacy_light_lookahead {cam.target} else {focus[vi]};
@@ -7218,9 +7247,13 @@ impl Renderer {
                     // Lighting::sun_camera_lod: this view's camera sets the
                     // casters' finest LOD (cull.wgsl projected_for).
                     if let Some(factor)=sun_camera_lod(light.sun_camera_lod) {
-                        let angle=2.0*(cam.fov_y*0.5).tan()/view.h.max(1) as f32;
-                        near_uniform.lod_cams[0]=[cam.pos.x,cam.pos.y,cam.pos.z,angle];
-                        near_uniform.lod=[1.0,-factor,0.0,0.0];
+                        let mut readers=0;
+                        for v in views.iter().zip(&sun_owner).filter(|(_,owner)|**owner==vi).map(|(v,_)|v).take(near_uniform.lod_cams.len()) {
+                            let angle=2.0*(v.cam.fov_y*0.5).tan()/v.h.max(1) as f32;
+                            near_uniform.lod_cams[readers]=[v.cam.pos.x,v.cam.pos.y,v.cam.pos.z,angle];
+                            readers+=1;
+                        }
+                        near_uniform.lod=[readers as f32,-factor,0.0,0.0];
                     }
                     if self.receiver_demand.enabled() && k == 0 {near_uniform.extra[2]=-((vi+2)as f32);}
                     gpu.queue.write_buffer(&targets.uniform, 0, bytemuck::bytes_of(&near_uniform));
@@ -7274,7 +7307,7 @@ impl Renderer {
                 // Level 0's texel and the base level (shade.wgsl near_level_visibility).
                 view_light.near_shadow[0] = 2.0 * clipmap_extent(0, clipmap_bases[vi], clipmap_close) / NEAR_SHADOW_SIZE as f32;
                 view_light.near_levels[2] = clipmap_bases[vi] as f32;
-                near_shadows[vi].layers[outer].clone()
+                near_shadows[sun_owner[vi]].layers[outer].clone()
             } else { shadow_v.clone() };
             let light_buf = self.view_uniform(gpu, vi, 1, "view light", bytemuck::bytes_of(&view_light));
             // Per-view targets live across frames while the view keeps its size:
@@ -8319,7 +8352,7 @@ impl Renderer {
             return Ok((ldr, Vec::new(), split_stats));
         }
         cpu.mark("diagnostics (slow path)");
-        let near_count = if near_enabled { views.len() } else { 0 };
+        let near_count = if near_enabled { views.len().min(near_shadows.len()) } else { 0 };
         let far_counter_index=views.len()+1+near_count+headlights.len();
         let page_counter_index=far_counter_index+usize::from(self.far_sun.enabled);
         let static_counter_index=page_counter_index+page_plan.updates.len();
@@ -9235,6 +9268,14 @@ mod layout_tests {
         car.set_hit_flash(0.5); // proxy coverage shares this non-caster byte
         assert!(!changes.update(1, &[car]));
         assert!(changes.changed.is_empty());
+    }
+
+    #[test]
+    fn views_with_one_receiver_share_the_suns_maps() {
+        use glam::Vec3;
+        let (a,b)=(Vec3::new(1.0,2.0,3.0),Vec3::new(1.0,2.0,3.01));
+        assert_eq!(super::sun_map_owners(&[a,a,b,a,b],true),[0,0,2,0,2]);
+        assert_eq!(super::sun_map_owners(&[a,a,b],false),[0,1,2]);
     }
 
     #[test]
