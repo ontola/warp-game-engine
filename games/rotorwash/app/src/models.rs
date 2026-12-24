@@ -98,6 +98,25 @@ pub fn glove(m: &Kit) -> Vec<Primitive> {
     out
 }
 
+/// A gloved hand closed round an upright handle at the origin, `side` 1 for
+/// the right hand; the sleeve runs along `arm` from the wrist.
+pub fn fist(m: &Kit, side: f32, arm: [Vec3; 3]) -> Vec<Primitive> {
+    let s = side;
+    let mut out = vec![
+        // The palm against the handle's side, and the ball of the thumb.
+        loft(m.glove, &[ring(s * 0.030, -0.050, 0.016, 0.012, 0.020, 2.4), ring(s * 0.032, -0.036, 0.014, 0.017, 0.030, 2.6), ring(s * 0.032, 0.0, 0.012, 0.018, 0.034, 2.7), ring(s * 0.030, 0.032, 0.012, 0.017, 0.032, 2.6), ring(s * 0.028, 0.044, 0.014, 0.011, 0.022, 2.4)], 22, Affine3A::IDENTITY),
+        limb(m.glove, &[v(s * 0.030, 0.004, 0.034), v(s * 0.014, 0.030, 0.040), v(s * -0.010, 0.044, 0.032), v(s * -0.026, 0.050, 0.012)], &[0.0165, 0.0145, 0.0118, 0.0088]),
+        limb(m.glove, &[v(s * 0.031, -0.006, 0.026), arm[0], arm[0].lerp(arm[1], 0.4)], &[0.027, 0.027, 0.029]),
+        limb(m.suit, &[arm[0].lerp(arm[1], 0.22), arm[1], arm[2]], &[0.036, 0.043, 0.047]),
+    ];
+    for k in 0..4 {
+        let y = 0.029 - k as f32 * 0.0205;
+        let l = [0.96, 1.0, 0.97, 0.86][k];
+        out.push(limb(m.glove, &[v(s * 0.038, y, 0.000), v(s * 0.032, y, -0.026 * l), v(s * 0.004, y - 0.001, -0.037 * l), v(s * -0.024 * l, y - 0.002, -0.022), v(s * -0.027 * l, y - 0.002, 0.004)], &[0.0118, 0.0120, 0.0112, 0.0104, 0.0086]));
+    }
+    out
+}
+
 /// What a vehicle is painted with; the thermal sight's copy has the same
 /// shape with glowing materials: engine and tyres hot, canvas cool.
 #[derive(Clone, Copy)]

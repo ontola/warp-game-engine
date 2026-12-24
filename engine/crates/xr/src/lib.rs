@@ -19,6 +19,8 @@ pub use session::Present;
 #[cfg(all(not(target_os = "android"), feature = "desktop"))]
 mod desktop;
 #[cfg(all(not(target_os = "android"), feature = "desktop"))]
+mod mirror;
+#[cfg(all(not(target_os = "android"), feature = "desktop"))]
 pub use desktop::run_desktop;
 
 #[derive(Clone, Copy, Debug)]
@@ -54,6 +56,9 @@ pub fn projection(fov: [f32; 4], near: f32) -> Mat4 {
 #[derive(Clone, Debug)]
 pub struct Tracking {
     pub eyes: [Eye; 2], pub head: Pose, pub aim: Option<Pose>,
+    /// The left and right hand themselves (OpenXR's grip pose), for a game in
+    /// which they hold and turn things.
+    pub hands: [Option<Pose>; 2],
     pub controls: app::Controls, pub turn: f32, pub focused: bool,
     /// Runtime recenter: reset the game-owned tracking origin on this frame.
     pub recentered: bool,
@@ -74,6 +79,9 @@ pub trait Game {
     /// Optional explicit developer diagnostics before starting a session.
     fn diagnose(&mut self, _gpu: &render::Gpu) -> Result<(), String> { Ok(()) }
     fn quit(&self) -> bool { false }
+    /// The player put the headset on (or came back to the game), or took it
+    /// off: `frame` may stop being called, so silence the game here.
+    fn focus(&mut self, _on: bool) {}
     /// Draw directly into supplied per-eye attachments, or return side-by-side RGBA8 for diagnostics.
     fn frame(&mut self, gpu: &render::Gpu, tracking: &Tracking, eye_size: [u32; 2], dt: f32, targets: Option<&[&wgpu::Texture]>) -> Result<FrameOutput, String>;
 }

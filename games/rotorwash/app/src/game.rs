@@ -98,6 +98,9 @@ pub struct Rotorwash {
     speaker: Option<app::sound::Speaker>,
     /// Headless: the mixer renders along with the ticks into this recording.
     tape: Option<(audio::synth::Mixer, Vec<f32>)>,
+    /// The menu's last row was picked.
+    leaving: bool,
+
     message: Option<(String, f32)>,
     error: Option<String>,
 }
@@ -109,6 +112,45 @@ pub fn sticks_fly(input: &mut SeatInput, left: [f32; 2], right: [f32; 2]) {
     input.collective = left[1];
     input.pedals = left[0];
     input.cyclic = Vec2::from(right);
+}
+
+/// The route ahead, over everything: a home plate on each waypoint still to
+/// come, the one to fly to brightest and with its name and distance. That one
+/// is never lost: outside `reach` (pixels either side of `centre`) an arrow at
+/// the edge points to it. `project` gives a place's pixel, if it is ahead, and
+/// `aside` which way it lies on the screen.
+#[allow(clippy::too_many_arguments)]
+pub fn waypoint_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, aside: impl Fn(Vec3) -> [f32; 2],
+    eye: Vec3, centre: [f32; 2], reach: [f32; 2], k: f32, clip: [f32; 4]) {
+    let next = world.progress.waypoint;
+    for (i, wp) in world.plan.waypoints.iter().enumerate().skip(next) {
+        let at = wp.pos + Vec3::Y * 30.0;
+        let active = i == next;
+        let colour = if active { [1.0, 0.45, 0.92, 0.95] } else { [1.0, 0.45, 0.92, 0.45] };
+        let km = (wp.pos - eye).length() / 1000.0;
+        let label = |list: &mut HudDrawList, s: String, x: f32, y: f32| {
+            let id = 0x5750_0000 + i as u64;
+            list.text.push(TextRun { id, text: s, position: [x - 200.0 * k, y], bounds: clip, font_size: if active { 18.0 } else { 14.0 } * k,
+                color: colour.map(|v| (v * 255.0) as u8), font: FontFace::Body, align: TextAlign::Center, width: 400.0 * k });
+            list.outline(id, 2.0, [0, 0, 0, 190]);
+        };
+        let seen = project(at).filter(|p| ((p[0] - centre[0]) / reach[0]).hypot((p[1] - centre[1]) / reach[1]) < 1.0);
+        if let Some(p) = seen {
+            let r = if active { 9.0 } else { 6.0 } * k;
+            let plate = [[-r, -r], [r, -r], [r, r * 0.4], [0.0, r * 1.5], [-r, r * 0.4]].map(|q| [p[0] + q[0], p[1] + q[1]]);
+            for j in 0..5 { list.line(plate[j], plate[(j + 1) % 5], 1.6 * k, colour, clip); }
+            label(list, if active { format!("{} {km:.1} KM", wp.name) } else { wp.name.clone() }, p[0], p[1] - r - 24.0 * k);
+        } else if active {
+            let d = Vec2::from(aside(at)).normalize_or(Vec2::X);
+            // From the middle to the edge of the ellipse, that way.
+            let edge = Vec2::from(centre) + d * (1.0 / (d.x / reach[0]).hypot(d.y / reach[1]));
+            let across = d.perp() * 9.0 * k;
+            let (tip, back) = (edge + d * 14.0 * k, edge - d * 2.0 * k);
+            list.triangle([tip.into(), (back + across).into(), (back - across).into()], colour, clip);
+            let text = edge - d * Vec2::new(70.0, 24.0) * k;
+            label(list, format!("{} {km:.1} KM", wp.name), text.x, text.y - 10.0 * k);
+        }
+    }
 }
 
 /// A flat, dry spot near `from`: low slope over `span` metres each way, no water.
@@ -157,7 +199,7 @@ impl Rotorwash {
         let base = Vec3::new(site.x, fly.ground(site.x, site.y) - frame.wheels[0].y + 0.02, site.y);
         let plan = Plan::place(&def, base, to_wp1, |x, z| fly.ground(x, z));
         let mut game = Self { world: World::new(cockpit.clone(), plan), fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0,
-            relief: None, relief_building: None, flashes: Vec::new(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
+            relief: None, relief_building: None, leaving: false, flashes: Vec::new(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
         game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
         if game.opts.remember { game.settings = Settings::load(); }
         game.start_sortie();
@@ -260,7 +302,7 @@ impl Rotorwash {
     /// One tick of the menu: true while the sortie waits behind it.
     /// `point` is where a headset's controller points on it.
     fn menu_step(&mut self, c: &Controls, point: Option<[f32; 2]>) -> bool {
-        if let Some(s) = &mut self.sounds { s.quiet(self.menu.is_open()); }
+        if let Some(s) = &mut self.sounds { s.level(if self.menu.is_open() { 0.12 } else { 1.0 }); }
         if !self.menu.is_open() {
             let up = c.pressed.has(Buttons::START) || self.wrecked > 3.0;
             if !up { return false; }
@@ -271,6 +313,7 @@ impl Rotorwash {
         match self.menu.step(c, point, &mut self.settings) {
             Some(Choice::Restart) => self.start_sortie(),
             Some(Choice::Seat) => self.swap_seat(0),
+            Some(Choice::Quit) => self.leaving = true,
             Some(Choice::Settings) => if self.opts.remember { self.settings.save(); },
             None => {}
         }
@@ -712,6 +755,11 @@ impl Rotorwash {
                 text(list, sw.help.clone(), [centre[0], centre[1] + 44.0 * k], 16.0, [210, 220, 210, 230], TextAlign::Center);
             }
         }
+        if world.systems.avionics_up() && !v.outside {
+            let side = fwd.cross(up).normalize_or(Vec3::X);
+            let above = side.cross(fwd);
+            waypoint_marks(list, world, &project, |p| [(p - cam.pos).dot(side), -(p - cam.pos).dot(above)], cam.pos, centre, [w * 0.40, h * 0.36], k, clip);
+        }
         // Helmet symbology once the avionics are up.
         if world.systems.avionics_up() && !v.outside && !tads {
             // As in the real helmet: one colour, heading over the top, power
@@ -773,16 +821,10 @@ impl Rotorwash {
                 list.ring(p, 8.0 * k, 2.0 * k, line, clip);
                 for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, -1.0)] { list.line([p[0] + dx * 8.0 * k, p[1] + dy * 8.0 * k], [p[0] + dx * 19.0 * k, p[1] + dy * 19.0 * k], 2.0 * k, line, clip); }
             } }
-            // Where to go: a home plate on the waypoint and its mark on the tape.
+            // Where to go, on the tape.
             if let Some(wp) = world.plan.waypoints.get(world.progress.waypoint) {
                 let cue = [1.0, 0.45, 0.92, 0.95];
                 mark(list, bearing(wp.pos - b.pos), cue);
-                if let Some(p) = project(wp.pos + Vec3::Y * 30.0) {
-                    let r = 11.0 * k;
-                    let plate = [[-r, -r], [r, -r], [r, r * 0.4], [0.0, r * 1.5], [-r, r * 0.4]].map(|q| [p[0] + q[0], p[1] + q[1]]);
-                    for i in 0..5 { list.line(plate[i], plate[(i + 1) % 5], 2.0 * k, cue, clip); }
-                    text(list, format!("{} {:.1} KM", wp.name, (wp.pos - b.pos).length() / 1000.0), [p[0], p[1] - 34.0 * k], 17.0, [255, 125, 235, 240], TextAlign::Center);
-                }
             }
             if v.seat == Seat::Gunner && world.systems.master_arm && world.systems.gun {
                 if let Some(p) = project(world.gun_point()) {
@@ -810,6 +852,7 @@ impl Rotorwash {
 
 impl Game for Rotorwash {
     fn local_players(&self) -> usize { self.views.len() }
+    fn quit(&self) -> bool { self.leaving }
     fn key_layout(&self) -> Option<&'static [(KeyCode, u32)]> { Some(KEYS) }
     fn devices(&mut self, devices: &[(app::Device, Controls)]) {
         let keyboard = devices.iter().any(|d| matches!(d.0, app::Device::Keyboard));

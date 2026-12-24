@@ -86,12 +86,20 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
     let mut detail=[0.0f64;5];let mut detail_max=[0.0f64;5];
     let mut in_flight=std::collections::VecDeque::<wgpu::SubmissionIndex>::new();
     let mut frames=0u64; let mut report=Instant::now(); let mut timings=[0.0f64;6];
+    #[cfg(not(target_os = "android"))]
+    let mut mirror=match present { Present::Copy{..}=>crate::mirror::Mirror::open(game.name(),&bridge.instance,&bridge.adapter,&bridge.gpu), Present::Direct=>None };
+    #[cfg(not(target_os = "android"))]
+    let mut leaving=false;
     while !destroyed && !stop.load(Ordering::Acquire) {
+        // The window beside the headset was closed.
+        #[cfg(not(target_os = "android"))]
+        if !leaving && mirror.as_ref().is_some_and(|m|m.closed()) {if !running {break;} leaving=true;session.request_exit()?;}
         while let Some(event)=instance.poll_event(&mut event)? {
             match event {
                 xr::Event::SessionStateChanged(e)=> {
                     log::info!("OpenXR state {:?}",e.state());
                     focused=e.state()==xr::SessionState::FOCUSED;
+                    game.focus(focused);
                     match e.state() {
                         xr::SessionState::READY=>{
                             session.begin(VIEW)?;running=true;last=Instant::now();
@@ -134,9 +142,9 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
         let valid=flags.contains(xr::ViewStateFlags::POSITION_VALID|xr::ViewStateFlags::ORIENTATION_VALID)
             && h.location_flags.contains(xr::SpaceLocationFlags::POSITION_VALID|xr::SpaceLocationFlags::ORIENTATION_VALID);
         if !valid||views.len()!=2 {let _turn=bridge.gpu.queue_turn();stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?;continue;}
-        let (controls,turn,aim)=actions.sample(&session,&stage,state.predicted_display_time,focused)?;
+        let (controls,turn,aim,hands)=actions.sample(&session,&stage,state.predicted_display_time,focused)?;
         let tracking=Tracking {eyes:std::array::from_fn(|i|Eye {pose:pose(views[i].pose),fov:[views[i].fov.angle_left,views[i].fov.angle_right,views[i].fov.angle_up,views[i].fov.angle_down]}),
-            head:pose(h.pose),aim,controls,turn,focused,recentered:std::mem::take(&mut recentered)};
+            head:pose(h.pose),aim,hands,controls,turn,focused,recentered:std::mem::take(&mut recentered)};
         if game.quit() { session.request_exit()?; let _turn=bridge.gpu.queue_turn(); stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?; continue; }
         if frames==0 {log::info!("Drawing first native Warp stereo frame");}
         let acquire_start=Instant::now();
@@ -188,6 +196,11 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
             for i in 0..5 {detail[i]+=parts[i];detail_max[i]=detail_max[i].max(parts[i]);}
             if parts.iter().sum::<f64>()>4. {log::info!("XR detail hitch frame={} hud_prepare/encode/submit/overlay_acquire/submit_ms={:?} text={} vertices={} tints={:?} reshaped={} upload/shape/warm/outline/atlas_ms={:?}",frames,parts,output.hud.text.len(),output.hud.vertices.len(),tinted,hud_stats.reshaped,hud_stats.phase_ms);}
             if frames>0&&frames%120==0 {log::info!("XR detail 120 frames mean={:?} max={:?}",detail.map(|v|v/120.),detail_max);detail.fill(0.);detail_max.fill(0.);}
+        }
+        #[cfg(not(target_os = "android"))]
+        if let Some(m)=&mut mirror {
+            let quad=output.hud_at.unwrap_or_else(||crate::Quad::locked(tracking.head));
+            if let Err(e)=m.show(&bridge.gpu,output.color.as_ref(),size,&tracking.eyes[0],&hud,&quad) {log::warn!("window beside the headset: {e}");mirror=None;}
         }
         let gpu_start=Instant::now();
         // On a PC the runtime orders its work after ours on the shared queue,

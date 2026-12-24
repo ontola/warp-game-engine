@@ -49,11 +49,11 @@ enum Page { Main, Controls, Basics }
 
 /// What a row does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Row { Resume, Restart, Seat, SkipStartUp, Rings, Controls, Basics, Back }
+enum Row { Resume, Restart, Seat, SkipStartUp, Rings, Controls, Basics, Quit, Back }
 
 /// What the game has to do for the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Choice { Restart, Seat, Settings }
+pub enum Choice { Restart, Seat, Settings, Quit }
 
 /// Which controls the pages explain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +69,7 @@ pub struct Menu {
     point: Option<[f32; 2]>,
 }
 
-const ROW: f32 = 50.0;
+const ROW: f32 = 46.0;
 const LEFT: f32 = 370.0;
 const WIDE: f32 = 540.0;
 
@@ -81,12 +81,12 @@ impl Menu {
 
     fn rows(&self) -> &'static [Row] {
         match self.page {
-            Page::Main => &[Row::Resume, Row::Restart, Row::Seat, Row::SkipStartUp, Row::Rings, Row::Controls, Row::Basics],
+            Page::Main => &[Row::Resume, Row::Restart, Row::Seat, Row::SkipStartUp, Row::Rings, Row::Controls, Row::Basics, Row::Quit],
             _ => &[Row::Back],
         }
     }
     fn rect(&self, i: usize) -> [f32; 4] {
-        let top = if self.page == Page::Main { 212.0 } else { 610.0 };
+        let top = if self.page == Page::Main { 204.0 } else { 614.0 };
         [LEFT, top + i as f32 * (ROW + 8.0), WIDE, ROW]
     }
 
@@ -114,6 +114,7 @@ impl Menu {
             Row::Rings => { settings.rings ^= true; Some(Choice::Settings) }
             Row::Controls => { self.turn_to(Page::Controls); None }
             Row::Basics => { self.turn_to(Page::Basics); None }
+            Row::Quit => Some(Choice::Quit),
             Row::Back => { self.turn_to(Page::Main); None }
         }
     }
@@ -148,7 +149,7 @@ impl Menu {
         match self.page {
             Page::Main => text(list, if note.is_empty() { "The sortie waits for you" } else { note }, [left, 150.0], 24.0, amber, FontFace::Body, TextAlign::Left, 540.0),
             Page::Controls => for (i, (button, what)) in controls(hands).iter().enumerate() {
-                let y = 162.0 + i as f32 * 36.0;
+                let y = 156.0 + i as f32 * 34.0;
                 text(list, button, [left, y], 25.0, amber, FontFace::Body, TextAlign::Left, 270.0);
                 text(list, what, [left + 270.0, y], 25.0, ink, FontFace::Body, TextAlign::Left, 490.0);
             },
@@ -166,12 +167,12 @@ impl Menu {
             if chosen { list.rect(at([r[0], r[1], 5.0, r[3]]), [0.36, 0.90, 0.50, 1.0], clip); }
             let name = match row {
                 Row::Resume => "Resume", Row::Restart => "Restart the mission", Row::Seat => "Change seats", Row::SkipStartUp => "Skip the start-up",
-                Row::Rings => "Ring round the next switch", Row::Controls => "Controls", Row::Basics => "Flying in six steps", Row::Back => "Back",
+                Row::Rings => "Ring round the next switch", Row::Controls => "Controls", Row::Basics => "Flying in six steps", Row::Quit => "Quit the game", Row::Back => "Back",
             };
-            text(list, name, [r[0] + 24.0, r[1] + 9.0], 28.0, if chosen { ink } else { dim }, FontFace::Body, TextAlign::Left, 460.0);
+            text(list, name, [r[0] + 24.0, r[1] + 7.0], 28.0, if chosen { ink } else { dim }, FontFace::Body, TextAlign::Left, 460.0);
             let ticked = match row { Row::SkipStartUp => Some(settings.skip_start_up), Row::Rings => Some(settings.rings), _ => None };
             if let Some(on) = ticked {
-                let b = [r[0] + r[2] - 50.0, r[1] + 11.0, 28.0, 28.0];
+                let b = [r[0] + r[2] - 50.0, r[1] + 9.0, 28.0, 28.0];
                 list.rect(at(b), [0.55, 0.62, 0.56, 1.0], clip);
                 list.rect(at([b[0] + 2.5, b[1] + 2.5, 23.0, 23.0]), [0.012, 0.018, 0.014, 1.0], clip);
                 if on {
@@ -193,17 +194,18 @@ fn controls(hands: Hands) -> &'static [(&'static str, &'static str)] {
     match hands {
         Hands::Headset => &[
             ("Right hand, trigger", "Press the switch you point at"),
-            ("B", "Move that switch back"),
+            ("B", "Switch back; in the air: night vision"),
             ("A", "Take the flying controls"),
             ("Left stick", "Up and down: climb and sink. Sideways: turn"),
             ("Right stick", "Tilt the helicopter; it stays tilted"),
+            ("Hold right grip", "Hold the stick: steer finely by hand"),
+            ("Hold left grip", "Hold the power: raise or lower your hand"),
             ("Press left stick", "Change seats"),
             ("X", "Gunner: camera on or off"),
-            ("Head, right stick", "Gunner: aim the camera"),
+            ("Head, right stick", "Gunner: aim (hold right grip: by hand)"),
             ("Right trigger", "Gunner: fire"),
             ("Left trigger", "Gunner: lock on what you aim at"),
-            ("Left grip", "Night vision and thermal"),
-            ("Right grip", "Camera zoom"),
+            ("Press right stick", "Gunner: camera zoom"),
         ],
         Hands::Pad => &[
             ("Left stick", "Up and down: climb and sink. Sideways: turn"),

@@ -69,9 +69,22 @@ targets (gunner practice).
 
 In the headset: point the right controller at a switch, trigger operates it,
 B moves it back, A takes the controls. Left stick: climb, sink and turn; right
-stick: tilt. Left stick press changes seats; the gunner's seat opens the camera
-at once when there is power. Gunner: head and right stick aim, trigger fires,
-left trigger locks, left grip vision, right grip zoom, X camera on or off.
+stick: tilt. For fine work hold a control in the hand: with the right grip
+closed the glove is on the stick and the wrist tilts and twists it, with the
+left grip closed the raised or lowered hand works the power; where the hand
+closed is the centre, and it never reaches the thumbstick's speed. Left stick
+press changes seats; the gunner's seat opens the camera at once when there is
+power. Gunner: head, right stick or the hand with the right grip closed aim,
+trigger fires, left trigger locks, right stick press zooms, X camera on or off.
+B in the air (or the NVS MODE and VIDEO switches) changes the vision.
+
+A window on the PC shows what the left eye sees (`warp_xr`'s mirror); closing
+it, or "Quit the game" in the menu, ends the game. With the headset off the
+game is silent.
+
+The waypoints still to come stand over the world in every direction, in the
+headset and on a screen. The next one has its name and distance, and an arrow
+at the edge of the view points to it when it is out of sight.
 
 Nothing to read is locked to the head: text there sits in the corner of the eye
 and cannot be read. Speed, height, heading, the way to go and messages stand in
@@ -107,7 +120,7 @@ destroys four trucks and two AA guns. The AA guns shoot back.
 | `data/mission.luau` | checklist, route and targets. Read at each new sortie. |
 | `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), the headset (`xr.rs`), quick pictures (`studio.rs`). |
 | `sim/src/crew.rs` | the computer crew: an AI pilot that works the checklist, lifts off and flies the route to a hold short of the objective; an AI gunner that finds and shoots targets. | |
-| `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Judge a change with `warp-audio render FILE --sound NAME`. |
+| `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Judge a change with `warp-audio render FILE --sound NAME`. The rotor and the engines are held to recordings of real helicopters, by octave and by pulse (noise bursts at 19 Hz, no clean tones); the recordings are on branch `claude/rotorwash-media`, `ref/`. |
 | `assets/apache/` | the airframe, copied from Donut Patrol (CC BY 4.0, see its CREDITS.md). |
 
 The game reuses `engine/crates/app/examples/terrain_fly.rs` as a module: it sets
@@ -148,8 +161,10 @@ crosshair, a laser range and a gun that works out drop and lead; explosions,
 burning wrecks and smoke.
 
 Open:
-- VR: 90 frames a second is not reached at full scale (first headset test on an
-  RTX 5070 Ti: about 33 at 1747x1881 an eye, before the frames overlapped). No Quest
+- VR: 90 frames a second is not steady. Headless on an RTX 5070 Ti at 1728x1824 an
+  eye, `temporal-quality`, p50/p95 GPU ms: in flight 8.3/10.7, gunner's cockpit
+  10.6/13.1, on the pad among the trees 13.0/16.4 (11.1 is 90). In the headset the last
+  measured version, before CPU and GPU overlapped, ran at about 41. No Quest
   standalone build: the Quest's minimum renderer cannot draw the procedural terrain.
 - Online co-op (each seat on its own machine); now one machine only.
 - Rocket pods, damage model beyond a health bar,

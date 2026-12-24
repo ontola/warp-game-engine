@@ -26,6 +26,41 @@ const WINDOW: [f32; 2] = [1.00, 0.80];
 /// the coaming, and far away so that its marks lie on what they mark.
 const GLASS_UP: f32 = 0.10;
 const GLASS_FAR: f32 = 12.0;
+const GLASS_AHEAD: Vec3 = Vec3::new(0.0, GLASS_UP, -1.0);
+/// Looking this far (cosine) from the middle of the flight data's quad brings
+/// it along: it covers only part of the view, and the waypoints lie all round.
+const GLASS_REACH: f32 = 0.955;
+/// A wrist turned this far, radians, is the whole way of a held control.
+const WRIST: f32 = 0.6;
+/// A hand raised this far, metres, is all the power there is.
+const LIFT: f32 = 0.15;
+
+/// A control held in a closed hand: where the hand closed, and where it was
+/// last tick and is now. The place where it closed is the control's centre.
+#[derive(Clone, Copy, Debug)]
+struct Hold { from: Pose, last: Pose, now: Pose }
+
+impl Hold {
+    /// Fine near the centre, and never as fast as the thumbsticks.
+    fn fine(x: f32) -> f32 { let x = x.clamp(-1.0, 1.0); x * (0.2 + 0.6 * x.abs()) }
+    /// Roll right, pitch forward and turn right, from the turned wrist.
+    fn stick(&self) -> [f32; 3] {
+        let d = (self.now.orientation * self.from.orientation.inverse()).to_scaled_axis() / WRIST;
+        // Nobody bends a wrist without twisting it a little.
+        let twist = d.y.signum() * (d.y.abs() - 0.25).max(0.0);
+        [Self::fine(-d.z), Self::fine(-d.x), Self::fine(-twist)]
+    }
+    /// Up for more power: the raised hand, or the wrist bent up.
+    fn power(&self) -> f32 {
+        let d = (self.now.orientation * self.from.orientation.inverse()).to_scaled_axis();
+        Self::fine((self.now.position.y - self.from.position.y) / LIFT + d.x / WRIST)
+    }
+    /// How far the hand turned since the last tick (azimuth, elevation).
+    fn moved(&self) -> Vec2 {
+        let d = (self.now.orientation * self.last.orientation.inverse()).to_scaled_axis();
+        Vec2::new(-d.y, d.x)
+    }
+}
 
 pub struct VrGame {
     game: Rotorwash,
@@ -38,6 +73,11 @@ pub struct VrGame {
     sight: Option<wgpu::Texture>,
     /// Where the menu (or the loading screen) hangs in the room.
     panel: Option<Quad>,
+    /// Where the flight data hangs in the aircraft: which way its quad faces.
+    glass_at: Vec3,
+    /// Left and right hand, and what each holds, in the seat's frame.
+    palms: [Option<Pose>; 2],
+    holds: [Option<Hold>; 2],
     /// Where the head pointed (azimuth, elevation in the aircraft) at the last
     /// two ticks: what the camera has followed.
     followed: [Vec2; 2],
@@ -60,7 +100,7 @@ impl VrGame {
         // Snap turn would turn you out of your seat: the right stick flies.
         let mut space = PlaySpace::new(0.0);
         space.snap_degrees = 0.0;
-        Self { game, renderer: None, scene: None, output: None, sight: None, panel: None, followed: [Vec2::ZERO; 2], open_sight: false, space, accumulator: 0.0, pending: 0, hand: None, gaze: Vec3::NEG_Z, loading: std::time::Instant::now() }
+        Self { game, renderer: None, scene: None, output: None, sight: None, panel: None, glass_at: GLASS_AHEAD, palms: [None; 2], holds: [None; 2], followed: [Vec2::ZERO; 2], open_sight: false, space, accumulator: 0.0, pending: 0, hand: None, gaze: Vec3::NEG_Z, loading: std::time::Instant::now() }
     }
 
     /// The seat the room is carried by: the crew eye on the aircraft.
@@ -88,23 +128,40 @@ impl VrGame {
         let seat = g.views[0].seat;
         let tads = seat == Seat::Gunner && g.world.sight == Sight::Tads;
         let flying = g.world.flying == Some(seat);
-        // Looking through the camera the hand points at nothing.
-        let hover = self.hand.filter(|_| !full).and_then(|h| g.world.cockpit.pick(seat, h.translation.into(), h.transform_vector3(Vec3::NEG_Z)));
+        // A closed hand holds a control and moves it by hand, for fine work.
+        for (i, button) in [Buttons::LEFT_SHOULDER, Buttons::RIGHT_SHOULDER].into_iter().enumerate() {
+            self.holds[i] = match (self.palms[i], self.holds[i]) {
+                (Some(now), Some(h)) if c.held.has(button) => Some(Hold { last: h.now, now, ..h }),
+                (Some(now), None) if c.held.has(button) => Some(Hold { from: now, last: now, now }),
+                _ => None,
+            };
+        }
+        let holding = self.holds[1].is_some();
+        // Looking through the camera, or holding the stick, the hand points at nothing.
+        let hover = self.hand.filter(|_| !full && !holding).and_then(|h| g.world.cockpit.pick(seat, h.translation.into(), h.transform_vector3(Vec3::NEG_Z)));
         g.views[0].hover = hover;
         let mut input = SeatInput { look: self.gaze, ..Default::default() };
         if c.pressed.has(Buttons::RIGHT_TRIGGER) { input.press = hover; }
         if c.pressed.has(Buttons::EAST) { input.back = hover; }
         // A: take the controls without reaching for the stick.
-        input.take_controls = c.pressed.has(Buttons::SOUTH);
+        // Closing the hand on the pilot's stick takes them too.
+        input.take_controls = c.pressed.has(Buttons::SOUTH) || (seat == Seat::Pilot && !flying && holding && c.pressed.has(Buttons::RIGHT_SHOULDER));
         if input.press.is_none() {
             let find = |id: &str| g.world.cockpit.find(seat, id);
             let open = std::mem::take(&mut self.open_sight) && !tads && g.world.systems.ac();
             if c.pressed.has(Buttons::WEST) || open { input.press = find("sight"); }
-            else if c.pressed.has(Buttons::LEFT_SHOULDER) { input.press = find("vision"); }
-            else if c.pressed.has(Buttons::RIGHT_SHOULDER) { input.press = find("tads_zoom"); }
+            else if c.pressed.has(Buttons::EAST) && hover.is_none() && (full || flying) { input.press = find("vision"); }
+            else if c.pressed.has(Buttons::RIGHT_STICK) { input.press = find("tads_zoom"); }
         }
         if flying {
             super::sticks_fly(&mut input, c.mv, c.aim);
+            let [left, right] = &self.holds;
+            if let Some(h) = right {
+                let [x, y, twist] = h.stick();
+                input.cyclic = (input.cyclic + Vec2::new(x, y)).clamp(Vec2::NEG_ONE, Vec2::ONE);
+                input.pedals = (input.pedals + twist).clamp(-1.0, 1.0);
+            }
+            if let Some(h) = left { input.collective = (input.collective + h.power()).clamp(-1.0, 1.0); }
         } else if tads {
             input.slew = Vec2::new(c.aim[0], c.aim[1]);
             input.lock = c.pressed.has(Buttons::LEFT_TRIGGER);
@@ -116,6 +173,8 @@ impl VrGame {
         if full && g.world.track.is_none() && !input.lock {
             let rate = TADS_FOV[g.world.tads_fov] * 0.9 / TICK_HZ;
             input.slew += turned * follow / rate;
+            // A closed hand turns it too, as finely as the picture is magnified.
+            if let Some(h) = &self.holds[1] { input.slew += h.moved() * follow * 0.6 / rate; }
         }
         // The gun fires on the trigger held while it points at no switch.
         input.fire = !flying && hover.is_none() && c.held.has(Buttons::RIGHT_TRIGGER);
@@ -139,8 +198,18 @@ impl VrGame {
         };
         let far = |d: Vec3| quad.cross(eye, d);
         let h = rig::aircraft(world, 1.0);
-        // The nose: everything is laid out round where it points.
-        let Some([cx, cy]) = far(h.transform_vector3(Vec3::NEG_Z)) else { return };
+        // The way to go stands over the place itself wherever they look; past
+        // the edge of the quad an arrow points there, below the numbers.
+        if world.systems.avionics_up() {
+            let looking = quad.pose.orientation.inverse();
+            super::waypoint_marks(list, world, |p| far(p - eye), |p| { let d = looking * (p - eye); [d.x, -d.y] },
+                eye, [clip[2] * 0.5, clip[3] * 0.62], [clip[2] * 0.40, clip[3] * 0.30], 1.7, clip);
+        }
+        // The nose: the rest is laid out round where it points, if that is on the quad.
+        let Some([cx, cy]) = far(h.transform_vector3(Vec3::NEG_Z)).filter(|p| p[0].abs() < 4000.0 && p[1].abs() < 4000.0) else {
+            if let Some((m, _)) = &g.message { text(list, m.clone(), [clip[2] * 0.5, 130.0], 40.0, [1.0, 0.86, 0.45, 1.0]); }
+            return;
+        };
         let (top, side) = (cy - 300.0, 340.0);
         if let Some((m, _)) = &g.message { text(list, m.clone(), [cx, top + 46.0], 40.0, [1.0, 0.86, 0.45, 1.0]); }
         if let Some(e) = &g.error { text(list, e.clone(), [cx, top + 90.0], 20.0, [1.0, 0.45, 0.4, 1.0]); }
@@ -184,23 +253,24 @@ impl VrGame {
             list.ring(p, 9.0, 2.5, green, clip);
             for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, -1.0)] { list.line([p[0] + dx * 9.0, p[1] + dy * 9.0], [p[0] + dx * 21.0, p[1] + dy * 21.0], 2.5, green, clip); }
         } }
-        // Where to go: on the tape, and over the place itself.
+        // A control held in the hand: how far from where the hand closed.
+        if let Some([x, y, _]) = self.holds[1].filter(|_| world.flying == Some(g.views[0].seat)).map(|h| h.stick()) {
+            let (r, c) = (46.0, [cx, cy + 170.0]);
+            list.ring(c, r, 2.5, [green[0], green[1], green[2], 0.55], clip);
+            list.circle([c[0] + x / 0.8 * r, c[1] - y / 0.8 * r], 6.0, green, clip);
+        }
+        if let Some(y) = self.holds[0].filter(|_| world.flying == Some(g.views[0].seat)).map(|h| h.power()) {
+            let (r, c) = (46.0, [cx - 90.0, cy + 170.0]);
+            list.line([c[0], c[1] - r], [c[0], c[1] + r], 2.5, [green[0], green[1], green[2], 0.55], clip);
+            list.line([c[0] - 9.0, c[1]], [c[0] + 9.0, c[1]], 2.5, [green[0], green[1], green[2], 0.55], clip);
+            list.circle([c[0], c[1] - y / 0.8 * r], 6.0, green, clip);
+        }
+        // Where to go, on the tape.
         if let Some(wp) = world.plan.waypoints.get(world.progress.waypoint) {
             let way = wp.pos - b.pos;
             let off = (way.x.atan2(-way.z).to_degrees() - heading + 180.0).rem_euclid(360.0) - 180.0;
             let x = cx + off.clamp(-40.0, 40.0) * px;
             list.triangle([[x, top + 3.0], [x - 9.0, top + 19.0], [x + 9.0, top + 19.0]], pink, clip);
-            let label = format!("{} {:.1} KM", wp.name, way.length() / 1000.0);
-            match far(wp.pos + Vec3::Y * 30.0 - eye).filter(|p| (p[0] - cx).abs() < side - 60.0 && (p[1] - cy).abs() < 230.0) {
-                Some(p) => {
-                    let r = 13.0;
-                    let plate = [[-r, -r], [r, -r], [r, r * 0.4], [0.0, r * 1.5], [-r, r * 0.4]].map(|q| [p[0] + q[0], p[1] + q[1]]);
-                    for i in 0..5 { list.line(plate[i], plate[(i + 1) % 5], 2.5, pink, clip); }
-                    text(list, label, [p[0], p[1] - 52.0], 30.0, pink);
-                }
-                // Out of the windscreen: only which way and how far.
-                None => text(list, if off < 0.0 { format!("< {label}") } else { format!("{label} >") }, [cx + off.signum() * 170.0, top + 14.0], 30.0, pink),
-            }
         }
     }
 }
@@ -249,6 +319,9 @@ pub fn loading_screen(seconds: f32) -> HudDrawList {
 impl warp_xr::Game for VrGame {
     fn name(&self) -> &str { "Rotorwash" }
     fn refresh_rate(&self) -> Option<f32> { Some(90.0) }
+    fn quit(&self) -> bool { self.game.leaving }
+    /// The headset was put on or off; without it no frame comes to keep the sound company.
+    fn focus(&mut self, on: bool) { if !on { if let Some(s) = &mut self.game.sounds { s.level(0.0); } } }
     fn frame(&mut self, gpu: &render::Gpu, t: &Tracking, size: [u32; 2], dt: f32, _targets: Option<&[&wgpu::Texture]>) -> Result<warp_xr::FrameOutput, String> {
         self.space.update(t);
         let tick = 1.0 / TICK_HZ;
@@ -273,6 +346,8 @@ impl warp_xr::Game for VrGame {
             let a = self.space.place_on(aim, seat);
             to_local * Affine3A::from_rotation_translation(a.orientation, a.position)
         });
+        let room = Quat::from_rotation_y(self.space.yaw);
+        self.palms = t.hands.map(|h| h.map(|h| Pose { position: room * h.position, orientation: room * h.orientation }));
         while self.accumulator >= tick {
             self.accumulator -= tick;
             let mut c = t.controls;
@@ -332,7 +407,10 @@ impl warp_xr::Game for VrGame {
         let mut watch = rig::Watch { flir, sight, live: feed, ..Default::default() };
         watch.seats[view.seat.index()] = crew;
         watch.hover[0] = view.hover;
-        watch.hand = self.hand.map(|h| {
+        // A closed hand is on the control it holds, not in the air.
+        let flying = g.world.flying == Some(view.seat);
+        watch.holds = [self.holds[0].is_some() && flying, self.holds[1].is_some() && flying];
+        watch.hand = self.hand.filter(|_| !watch.holds[1]).map(|h| {
             // The beam ends on the switch it points at.
             let reach = view.hover.map_or(0.45, |i| (Vec3::from(g.world.cockpit.switches[i].at) - Vec3::from(h.translation)).dot(h.transform_vector3(Vec3::NEG_Z)).max(0.05));
             (h, reach)
@@ -364,13 +442,23 @@ impl warp_xr::Game for VrGame {
             let c = [HUD_SIZE[0] as f32 * 0.5, HUD_SIZE[1] as f32 * 0.5];
             for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] { hud.line([c[0] + dx * 10.0, c[1] + dy * 10.0], [c[0] + dx * 28.0, c[1] + dy * 28.0], 2.5, [0.35, 1.0, 0.47, 0.92], clip); }
             if let Some(p) = quad.cross(head.position, g.world.gun_point() - head.position) { hud.ring(p, 14.0, 2.5, [1.0, 0.85, 0.3, 0.95], clip); hud.circle(p, 2.5, [1.0, 0.85, 0.3, 0.95], clip); }
+            if g.world.systems.avionics_up() {
+                let looking = quad.pose.orientation.inverse();
+                super::waypoint_marks(&mut hud, &g.world, |p| quad.cross(head.position, p - head.position), |p| { let d = looking * (p - head.position); [d.x, -d.y] },
+                    head.position, c, [c[0] * 0.72, c[1] * 0.68], 1.7, clip);
+            }
             None
         } else {
-            let ahead = Vec3::new(0.0, GLASS_UP, -1.0);
+            // It hangs still ahead until they look away from it, then comes
+            // along in one step: what it shows stays where it was in the world.
+            if self.gaze.dot(GLASS_AHEAD.normalize()) > GLASS_REACH { self.glass_at = GLASS_AHEAD; }
+            else if self.gaze.dot(self.glass_at.normalize()) < GLASS_REACH { self.glass_at = self.gaze; }
+            let [azimuth, elevation] = rotorwash::angles(self.glass_at).to_array();
+            let (facing, towards) = if self.glass_at == GLASS_AHEAD { (Quat::IDENTITY, GLASS_AHEAD) } else { (Quat::from_euler(glam::EulerRot::YXZ, -azimuth, elevation, 0.0), Vec3::NEG_Z) };
             let (_, rotation, _) = seat.to_scale_rotation_translation();
-            let quad = Quad::seen_from(Pose { position: seat.translation.into(), orientation: rotation }, ahead, GLASS_FAR);
+            let quad = Quad::seen_from(Pose { position: seat.translation.into(), orientation: rotation * facing }, towards, GLASS_FAR);
             self.glass(&mut hud, &quad, head.position);
-            let mut room = Quad::seen_from(Pose::default(), ahead, GLASS_FAR);
+            let mut room = Quad::seen_from(Pose { orientation: facing, ..Pose::default() }, towards, GLASS_FAR);
             room.pose = self.space.in_room(room.pose);
             Some(room)
         };
@@ -483,7 +571,7 @@ pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
         let orientation = Quat::from_rotation_y((t * 0.9).sin() * 0.6) * Quat::from_rotation_x((t * 0.6).sin() * 0.25 - 0.1);
         let head = Pose { position: Vec3::new((t * 1.3).sin() * 0.03, 1.2, 0.0), orientation };
         let eyes = [-0.032, 0.032].map(|x| Eye { pose: Pose { position: head.position + orientation * Vec3::X * x, ..head }, fov });
-        Tracking { eyes, head, aim: None, controls: Default::default(), turn: 0.0, focused: true, recentered: false }
+        Tracking { eyes, head, aim: None, hands: [None; 2], controls: Default::default(), turn: 0.0, focused: true, recentered: false }
     };
     // Build the scene and let the forest and shadows stream in.
     let started = std::time::Instant::now();
@@ -540,7 +628,7 @@ pub fn shot(game: Rotorwash, path: &str, eye: u32, frames: usize) -> Result<(), 
     let eyes = [-0.032, 0.032].map(|x| Eye { pose: Pose { position: head.position + Vec3::X * x, ..head }, fov });
     // The right hand forward and down, pointing at the panel.
     let aim = Pose { position: head.position + Vec3::new(0.18, -0.35, -0.25), orientation: Quat::from_rotation_x(-0.35) };
-    let mut tracking = Tracking { eyes, head, aim: Some(aim), controls: Default::default(), turn: 0.0, focused: true, recentered: false };
+    let mut tracking = Tracking { eyes, head, aim: Some(aim), hands: [None; 2], controls: Default::default(), turn: 0.0, focused: true, recentered: false };
     let mut out = None;
     let mut quad = None;
     let mut shown = 0;
@@ -606,6 +694,24 @@ mod tests {
         // Wider than the eye sees: cut, not squeezed or shifted.
         let (from, to, extent) = place_window(head, &eyes[0], size, [3000, 900]).unwrap();
         assert!(from[0] > 0 && to[0] == 0 && extent[0] == 1700);
+    }
+
+    #[test]
+    fn a_held_stick_follows_the_wrist_from_where_the_hand_closed() {
+        // However the hand was turned when it closed, that is the centre.
+        let from = Pose { position: Vec3::new(0.2, 0.9, -0.3), orientation: Quat::from_euler(glam::EulerRot::YXZ, 0.4, -0.7, 0.3) };
+        let held = |turn: Quat, up: f32| Hold { from, last: from, now: Pose { position: from.position + Vec3::Y * up, orientation: turn * from.orientation } };
+        assert_eq!(held(Quat::IDENTITY, 0.0).stick(), [0.0; 3]);
+        // The top of the hand away from you: the nose goes down.
+        let [x, y, twist] = held(Quat::from_rotation_x(-0.2), 0.0).stick();
+        assert!(y > 0.05 && y < 0.25 && x.abs() < 1e-3 && twist == 0.0, "{x} {y} {twist}");
+        let [x, ..] = held(Quat::from_rotation_z(-0.2), 0.0).stick();
+        assert!(x > 0.05, "leaning right rolls right: {x}");
+        let [.., twist] = held(Quat::from_rotation_y(-0.5), 0.0).stick();
+        assert!(twist > 0.05, "twisting right turns right: {twist}");
+        assert!(held(Quat::IDENTITY, 0.08).power() > 0.1 && held(Quat::IDENTITY, -0.08).power() < -0.1);
+        // Never the thumbstick's whole speed.
+        assert!(held(Quat::from_rotation_x(-1.5), 0.0).stick()[1] <= 0.81);
     }
 
     #[test]

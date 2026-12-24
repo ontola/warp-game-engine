@@ -6865,8 +6865,10 @@ dependencies = [
  "jni 0.21.1",
  "log",
  "openxr",
+ "pollster",
  "render",
  "wgpu",
+ "winit",
 ]
 
 [[package]]

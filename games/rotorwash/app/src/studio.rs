@@ -1,6 +1,7 @@
 //! Pictures of the aircraft without the terrain, for working on the cockpit:
 //! `--studio "pilot YAW PITCH out.png; hot; gunner 0 -30 b.png; target 0 c.png"`.
-//! `cold` (the start) and `hot` set the aircraft's state; `outside YAW PATH`
+//! `cold` (the start) and `hot` set the aircraft's state, `hold` puts both hands
+//! on the flight controls; `outside YAW PATH`
 //! looks at it from outside, `target K PATH` at one of the vehicles.
 use crate::displays;
 use crate::game::Options;
@@ -34,11 +35,14 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
     let mut screen = render::screen::Screen::new(&gpu)?;
     let relief = displays::Relief::build(Vec2::ZERO, 7000.0, 128, |x, z| ((x * 0.0021).sin() * 140.0 + (z * 0.0017).cos() * 160.0, 0.0, 0.2, 0.0, 0.0));
     let mut tick = 0.0;
+    let mut holds = [false; 2];
     for shot in shots.split(';').map(str::trim).filter(|s| !s.is_empty()) {
         let parts: Vec<&str> = shot.split_whitespace().collect();
         let number = |k: usize| parts.get(k).and_then(|s| s.parse::<f32>().ok()).ok_or(format!("{shot}: a number is missing"));
         match parts[0] {
             "hot" => { world = world.hot(); continue; }
+            // Both hands on the flight controls from here on.
+            "hold" => { holds = [true; 2]; continue; }
             // The headset's loading screen after a number of seconds.
             "loading" => {
                 let mut list = crate::game::xr::loading_screen(number(1)?);
@@ -68,6 +72,7 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
             "pilot" | "gunner" => {
                 let seat = if parts[0] == "pilot" { Seat::Pilot } else { Seat::Gunner };
                 watch.seats[seat.index()] = 1;
+                watch.holds = holds;
                 let look = rig::head(number(1)?.to_radians(), number(2)?.to_radians());
                 let look = glam::Quat::from_mat3a(&h_xf.matrix3) * look;
                 let pos = h_xf.transform_point3(world.eye(seat));

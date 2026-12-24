@@ -30,7 +30,7 @@ pub struct Sounds {
     /// How hard the blades slap, eased.
     slap: f32,
     plays: u32,
-    quiet: bool,
+    level: f32,
 }
 
 impl Sounds {
@@ -42,7 +42,7 @@ impl Sounds {
         }
         // A small hard cabin round the crew.
         tx.room(0.35, 0.6, 0.35);
-        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, track: None, vel: Vec3::ZERO, slap: 0.0, plays: 0, quiet: false })
+        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, track: None, vel: Vec3::ZERO, slap: 0.0, plays: 0, level: 1.0 })
     }
 
     fn play(&mut self, name: &str, params: &[(&str, f32)], play: Play) -> Option<Handle> {
@@ -58,9 +58,10 @@ impl Sounds {
         self.caution = false;
     }
 
-    /// Behind the menu the machine is far away.
-    pub fn quiet(&mut self, quiet: bool) {
-        if quiet != self.quiet { self.quiet = quiet; self.tx.volume(if quiet { 0.12 } else { 1.0 }); }
+    /// How loud all of it is: far away behind the menu, silent while the
+    /// headset lies on the table.
+    pub fn level(&mut self, level: f32) {
+        if level != self.level { self.level = level; self.tx.volume(level); }
     }
 
     /// After every tick of the simulation. `gaze` is where the listener's
