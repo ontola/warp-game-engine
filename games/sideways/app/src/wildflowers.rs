@@ -1,4 +1,4 @@
-//! Sun-loving meadow flowers. Each instance is a rooted bunch, so the
+//! Meadow flowers and standing seed heads. Each instance is a rooted bunch, so the
 //! whole plant bends with the same footprint and recovery as nearby grass.
 use super::roadside_model::Model;
 use crate::roadside_crowds::Ground;
@@ -30,12 +30,62 @@ fn radial(angle: f32) -> Vec3 {
     Vec3::new(angle.cos(), 0., angle.sin())
 }
 
-// Tiny cupped heads, angled towards the light. The taller violet flower
-// has a tapered whorl of offset florets with lighter buds at the tip.
-fn bunch(kind: usize, green: u32, gold: u32, petals: u32, tips: u32) -> Model {
+// A flat umbel, an upright spire and a drooping spray. Only the exposed
+// upper faces catch the frost. Narrow lower facets stay the colour of chaff.
+fn seeds(m: &mut Model, kind: usize, head: Vec3, angle: f32, [stem, straw, husk, tip]: [u32; 4]) {
+    let lean = radial(angle) * 0.075;
+    for k in 0..5 {
+        let t = k as f32 * 0.25;
+        let dir = radial(angle + k as f32 * 2.4);
+        let (reach, rise, height, width) = match kind {
+            0 => (0.092 * t.sqrt(), 0.144 - 0.038 * t, 0.027, 0.037),
+            1 => (
+                0.048 * (1. - t),
+                0.043 + 0.148 * t,
+                0.077,
+                0.038 - 0.019 * t,
+            ),
+            _ => (0.123 - 0.088 * t, 0.074 + 0.155 * t, -0.084, 0.024),
+        };
+        let end = head + lean * rise * 4. + dir * reach + Vec3::Y * rise;
+        let rib = dir.cross(Vec3::Y) * 0.004;
+        face(m.paint(stem), head - rib, head + rib, end + rib * 0.44);
+        face(
+            m.paint(stem),
+            head - rib,
+            end + rib * 0.44,
+            end - rib * 0.44,
+        );
+        let point = end + dir * (reach * 0.28) + Vec3::Y * height;
+        let middle = end.lerp(point, if kind == 0 { 0.72 } else { 0.43 });
+        let (base, top) = if height < 0. {
+            (point, end)
+        } else {
+            (end, point)
+        };
+        let rim = [Vec3::X, Vec3::Z, Vec3::NEG_X, Vec3::NEG_Z].map(|v| middle + v * width);
+        for i in 0..4 {
+            let a = rim[i];
+            let b = rim[(i + 1) % 4];
+            face(m.paint(husk), base, a, b);
+            face(m.paint(if k % 3 == 1 { straw } else { tip }), top, b, a);
+        }
+    }
+}
+
+// Tiny cupped heads, angled towards the light. The taller spike has a
+// tapered whorl of offset florets with lighter buds at the tip.
+fn bunch(season: Season, kind: usize, colors: [u32; 4]) -> Model {
+    let [green, gold, petals, tips] = colors;
     let mut m = Model::default();
     let mut rng = Pcg::new(267 + kind as u64);
-    for i in 0..if kind == 2 { 5 } else { 9 } {
+    let stems = match season {
+        Season::Winter => 3,
+        Season::Autumn => 4,
+        _ if kind == 2 => 5,
+        _ => 9,
+    };
+    for i in 0..stems {
         let angle = i as f32 * 2.4 + rng.randf_range_f32(-0.2, 0.2);
         let dir = radial(angle);
         let side = Vec3::Y.cross(dir);
@@ -51,6 +101,24 @@ fn bunch(kind: usize, green: u32, gold: u32, petals: u32, tips: u32) -> Model {
                 head + rib * 0.44,
                 head - rib * 0.44,
             );
+        }
+        if matches!(season, Season::Autumn | Season::Winter) {
+            // A pair of curled, desiccated blades, with the bare stem
+            // continuing above the grass even after it has gone to seed.
+            for sign in [-1., 1.] {
+                let base = root.lerp(head, 0.42 + sign * 0.16);
+                let bend = base + side * sign * 0.092 + Vec3::Y * 0.046;
+                let w = dir * 0.019;
+                face(m.paint(gold), base, bend - w, bend + w);
+                face(
+                    m.paint(green),
+                    bend + w,
+                    bend - w,
+                    bend + side * sign * 0.044 - Vec3::Y * 0.124,
+                );
+            }
+            seeds(&mut m, kind, head, angle, colors);
+            continue;
         }
         for j in 0..4 {
             let base = root.lerp(head, 0.18 + j as f32 * 0.17);
@@ -78,18 +146,29 @@ fn bunch(kind: usize, green: u32, gold: u32, petals: u32, tips: u32) -> Model {
             }
         } else {
             let tilt = Quat::from_rotation_arc(Vec3::Y, (Vec3::Y + dir * 0.58).normalize());
-            for k in 0..7 {
-                let axis = tilt * radial(k as f32 * TAU / 7.);
+            // Spring cups open upwards with broader and more upright petals.
+            let (count, radius, height, width, length, lift, core) = match (season, kind) {
+                (Season::Spring, 0) => (6, 0.044, 0.039, 0.029, 0.055, 0.066, 0.029),
+                (Season::Spring, _) => (5, 0.048, 0.025, 0.036, 0.067, 0.038, 0.018),
+                _ => (7, 0.045, 0.012, 0.020, 0.059, 0.018, 0.009),
+            };
+            for k in 0..count {
+                let axis = tilt * radial(k as f32 * TAU / count as f32);
                 // A folded petal catches light at the rim even when the
                 // driver sees the flower edge-on through taller blades.
                 let up = tilt * Vec3::Y;
-                let rim = head + axis * 0.045 + up * 0.012;
-                let half = axis.cross(up) * 0.020;
-                let tip = head + axis * 0.059 + up * 0.018;
+                let rim = head + axis * radius + up * height;
+                let half = axis.cross(up) * width;
+                let tip = head + axis * length + up * lift;
                 face(m.paint(petals), head, rim + half, rim - half);
-                face(m.paint(petals), rim - half, rim + half, tip);
+                let lip = if season == Season::Spring && kind == 0 {
+                    tips
+                } else {
+                    petals
+                };
+                face(m.paint(lip), rim - half, rim + half, tip);
             }
-            let center = head + tilt * Vec3::Y * 0.009;
+            let center = head + tilt * Vec3::Y * core;
             let disk = [0., TAU / 3., 2. * TAU / 3.].map(|a| center + tilt * radial(a) * 0.021);
             face(m.paint(gold), disk[0], disk[2], disk[1]);
         }
@@ -109,7 +188,7 @@ fn scatter(stage: &Stage, ground: &Ground<'_>) -> Vec<Plant> {
     let mut plants = Vec::new();
     let cover = stage.land.as_ref().map_or(1., |l| l.grass);
     let growth = stage.vegetation.grass_scale();
-    if cover < 0.05 || stage.vegetation.season == Season::Winter {
+    if cover < 0.05 {
         return plants;
     }
     let mut rng = Pcg::new(stage.detail_seed as u32 as u64 ^ 0x7d12_ed6a);
@@ -121,11 +200,7 @@ fn scatter(stage: &Stage, ground: &Ground<'_>) -> Vec<Plant> {
         if rng.randf() > cover * if field { 0.96 } else { 0.42 } {
             continue;
         }
-        let bloom = if stage.vegetation.season == Season::Autumn {
-            1
-        } else {
-            (rng.next_u32() % 3) as usize
-        };
+        let bloom = (rng.next_u32() % 3) as usize;
         let center = stage.point_at(s);
         let d = stage.dir_at(s);
         let dir = Vec2::new(d.x, d.z).normalize();
@@ -169,7 +244,63 @@ fn scatter(stage: &Stage, ground: &Ground<'_>) -> Vec<Plant> {
         }
     }
     super::roadside_model::thin_plantings(&mut plants, LIMIT);
+    // Thin after capping so each winter survivor keeps its summer root,
+    // orientation and species, including on long routes.
+    if stage.vegetation.season == Season::Winter {
+        let surviving = plants.len().div_ceil(3);
+        super::roadside_model::thin_plantings(&mut plants, surviving);
+    }
     plants
+}
+
+// Stem, centre or straw, three species, pale buds or frost.
+fn palette(season: Season, leaf: [f32; 3]) -> ([[f32; 3]; 6], [&'static str; 3]) {
+    match season {
+        Season::Spring => (
+            [
+                leaf,
+                [0.94, 0.39, 0.018],
+                [0.92, 0.215, 0.368],
+                [0.99, 0.825, 0.186],
+                [0.129, 0.245, 0.871],
+                [0.99, 0.753, 0.836],
+            ],
+            ["rose cups", "lemon primroses", "blue flower spikes"],
+        ),
+        Season::Summer => (
+            [
+                leaf,
+                [0.81, 0.34, 0.018],
+                [0.98, 0.92, 0.77],
+                [0.95, 0.57, 0.032],
+                [0.27, 0.115, 0.59],
+                [0.64, 0.44, 0.82],
+            ],
+            ["meadow daisies", "golden buttercups", "violet lupines"],
+        ),
+        Season::Autumn => (
+            [
+                [0.208, 0.113, 0.031],
+                [0.495, 0.262, 0.063],
+                [0.36, 0.136, 0.042],
+                [0.44, 0.064, 0.012],
+                [0.636, 0.33, 0.074],
+                [0.73, 0.473, 0.196],
+            ],
+            ["dry umbels", "rust sorrel", "oat sprays"],
+        ),
+        Season::Winter => (
+            [
+                [0.175, 0.136, 0.092],
+                [0.405, 0.347, 0.274],
+                [0.322, 0.214, 0.122],
+                [0.245, 0.118, 0.068],
+                [0.454, 0.341, 0.186],
+                [0.807, 0.866, 0.91],
+            ],
+            ["frosted umbels", "winter sorrel", "frosted oats"],
+        ),
+    }
 }
 
 pub(super) fn append(
@@ -184,15 +315,9 @@ pub(super) fn append(
     }
     let leaf =
         (Vec3::new(0.09, 0.22, 0.038) * Vec3::from(stage.vegetation.grass_tint())).to_array();
-    let [green, gold, white, yellow, violet, tips] = [
-        leaf,
-        [0.81, 0.34, 0.018],
-        [0.98, 0.92, 0.77],
-        [0.95, 0.57, 0.032],
-        [0.27, 0.115, 0.59],
-        [0.64, 0.44, 0.82],
-    ]
-    .map(|tint| {
+    let season = stage.vegetation.season;
+    let (colors, labels) = palette(season, leaf);
+    let [stem, center, a, b, c, tip] = colors.map(|tint| {
         scene.add_material(Material {
             tint,
             layer: -1,
@@ -202,12 +327,12 @@ pub(super) fn append(
             scale: 1.,
         })
     });
-    let meshes = [white, yellow, violet]
+    let meshes = [a, b, c]
         .into_iter()
         .enumerate()
-        .map(|(i, color)| scene.add_mesh(&bunch(i, green, gold, color, tips).mesh()))
+        .map(|(i, color)| scene.add_mesh(&bunch(season, i, [stem, center, color, tip]).mesh()))
         .collect::<Vec<_>>();
-    names.extend(["meadow daisies", "golden buttercups", "violet lupines"].map(str::to_owned));
+    names.extend(labels.map(str::to_owned));
     for plant in plants {
         let xf = Affine3A::from_scale_rotation_translation(
             Vec3::splat(plant.scale),
@@ -226,7 +351,7 @@ mod tests {
     use sideways::builder;
 
     #[test]
-    fn flower_groups_are_reproducible_on_dry_shoulders_and_rest_in_winter() {
+    fn flower_groups_are_reproducible_on_dry_shoulders_and_thin_in_winter() {
         let mut rng = Pcg::new(1);
         rng.next_u32();
         let mut stage = Stage::generate(&mut rng, 1000. + sideways::stage::RUNOUT);
@@ -235,6 +360,7 @@ mod tests {
             .map(|cell| builder::terrain_chunk(&stage, cell))
             .collect();
         let ground = Ground::new(&chunks, &[], &[]);
+        stage.vegetation.season = Season::Summer;
         let plants = scatter(&stage, &ground);
         assert_eq!(plants, scatter(&stage, &ground));
         assert!((12..=LIMIT).contains(&plants.len()));
@@ -244,7 +370,51 @@ mod tests {
             assert!(near.offset.abs() > stage.width_at(near.along) + 1.5);
             assert!(stage.water_level(pos.x as f64, pos.z as f64) < pos.y as f64);
         }
-        stage.vegetation.season = Season::Winter;
-        assert!(scatter(&stage, &ground).is_empty());
+        for season in [Season::Spring, Season::Autumn, Season::Winter] {
+            stage.vegetation.season = season;
+            let seasonal = scatter(&stage, &ground);
+            let expected = if season == Season::Winter {
+                plants.len().div_ceil(3)
+            } else {
+                plants.len()
+            };
+            assert_eq!(seasonal.len(), expected);
+            let mut summer = plants.iter();
+            for p in seasonal {
+                let original = summer.find(|s| s.root == p.root).unwrap();
+                assert_eq!((original.kind, original.yaw), (p.kind, p.yaw));
+                assert!(p.scale < original.scale);
+            }
+        }
+    }
+
+    #[test]
+    fn seasonal_profiles_have_valid_geometry_within_the_summer_budget() {
+        for season in [
+            Season::Spring,
+            Season::Summer,
+            Season::Autumn,
+            Season::Winter,
+        ] {
+            for kind in 0..3 {
+                let m = bunch(season, kind, [0, 1, 2, 3]);
+                let triangles: usize = m.0.iter().map(|part| part.indices.len() / 3).sum();
+                assert!(
+                    (1..=243).contains(&triangles),
+                    "{season:?} {kind}: {triangles}"
+                );
+                let mut top = 0_f32;
+                for v in m.0.iter().flat_map(|part| &part.vertices) {
+                    let p = Vec3::from(v.pos);
+                    assert!(p.is_finite() && Vec3::from(v.normal).is_normalized());
+                    top = top.max(p.y);
+                }
+                assert!((0.55..1.15).contains(&top));
+                if season == Season::Winter {
+                    let frost = m.0.iter().find(|p| p.material == 3).unwrap();
+                    assert!(frost.vertices.iter().all(|v| v.normal[1] > 0.));
+                }
+            }
+        }
     }
 }

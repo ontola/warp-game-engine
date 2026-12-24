@@ -7,7 +7,7 @@ pub(crate) use camera::ViewMatrices;
 #[cfg(test)]
 use camera::camera_view;
 use crate::Gpu;
-use crate::scene::Scene;
+use crate::scene::{Scene, SkyBackdrop};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3, Vec4};
 use std::f32::consts::PI;
@@ -1860,6 +1860,7 @@ pub struct Renderer {
     view_raster_layout: wgpu::BindGroupLayout,
     instances: u32,
     sky_view: wgpu::TextureView,
+    sky_backdrop: bool,
     sky_sh: [[f32; 4]; 9],
     sky_horizon: Vec3,
     sky_scale: f32,
@@ -2283,8 +2284,51 @@ fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&image::
     tex
 }
 
-/// SH9 projection of an equirectangular sky (radiance in, irradiance
-/// coefficients out), leaving out the sun: the sun is its own light.
+/// The atmosphere LUT is smooth, but a silhouette needs more angular samples.
+/// Use an odd subdivision to preserve the original texel centres and bilinear
+/// interpolation between them. Match sky_dir_uv: wrap longitude, clamp poles.
+fn physical_backdrop(w: u32, h: u32, source: &[[f32; 4]], paint: &SkyBackdrop,
+                     horizon: Vec3, sun: Vec3) -> (u32, u32, Vec<[f32; 4]>) {
+    let limit = (1280 / w).min(640 / h);
+    let scale = limit.saturating_sub(1) | 1;
+    let (width, height) = (w * scale, h * scale);
+    let mut pixels = if scale == 1 {
+        source.to_vec()
+    } else {
+        let axis = |i: u32| {
+            let p = i as i32 - (scale / 2) as i32;
+            (p.div_euclid(scale as i32), p.rem_euclid(scale as i32) as f32 / scale as f32)
+        };
+        let columns: Vec<_> = (0..width).map(|x| {
+            let (i, t) = axis(x);
+            (i.rem_euclid(w as i32) as usize, (i + 1) as usize % w as usize, t)
+        }).collect();
+        let mut pixels = Vec::with_capacity((width * height) as usize);
+        for y in 0..height {
+            let (j, t) = axis(y);
+            let row = |j: i32| &source[j.clamp(0, h as i32 - 1) as usize * w as usize..];
+            let (a, b) = (row(j), row(j + 1));
+            for &(i, k, u) in &columns {
+                let sample = |r: &[[f32; 4]]| Vec4::from(r[i]).lerp(Vec4::from(r[k]), u);
+                pixels.push(sample(a).lerp(sample(b), t).to_array());
+            }
+        }
+        pixels
+    };
+    paint(width, height, &mut pixels, 0.0, horizon, sun);
+    (width, height, pixels)
+}
+
+fn upload_sky(gpu: &Gpu, width: u32, height: u32, pixels: &[[f32; 4]]) -> wgpu::Texture {
+    gpu.device.create_texture_with_data(&gpu.queue, &wgpu::TextureDescriptor {
+        label: Some("sky"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba32Float, usage: wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    }, Default::default(), bytemuck::cast_slice(pixels))
+}
+
 fn scene_environment(gpu: &Gpu, scene: &Scene, light: &Lighting) -> (wgpu::Texture, [[f32;4];9], Vec3, f32, f32, f32) {
         // Sky: turn the HDRI so its sun sits where our sun is, scale it so
         // its diffuse light matches `sky_lux`.
@@ -2322,26 +2366,17 @@ fn scene_environment(gpu: &Gpu, scene: &Scene, light: &Lighting) -> (wgpu::Textu
         }
         // A distant backdrop belongs in the visible and reflected sky,
         // without changing sun alignment, skylight exposure or diffuse SH.
-        if !scene.sky_physical && scene.sky.is_some() {
-            if let Some(paint) = &scene.sky_backdrop {
-                paint(sw, shh, &mut spx, rotation, raw_horizon, light.sun_dir);
+        let sky_tex = match scene.sky_backdrop.as_ref().filter(|_| scene.sky.is_some()) {
+            Some(paint) if scene.sky_physical => {
+                let (w, h, painted) = physical_backdrop(sw, shh, &spx, paint, raw_horizon, light.sun_dir);
+                upload_sky(gpu, w, h, &painted)
             }
-        }
-        let sky_tex = gpu.device.create_texture_with_data(
-            &gpu.queue,
-            &wgpu::TextureDescriptor {
-                label: Some("sky"),
-                size: wgpu::Extent3d { width: sw, height: shh, depth_or_array_layers: 1 },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba32Float,
-                usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-            },
-            Default::default(),
-            bytemuck::cast_slice(&spx),
-        );
+            Some(paint) => {
+                paint(sw, shh, &mut spx, rotation, raw_horizon, light.sun_dir);
+                upload_sky(gpu, sw, shh, &spx)
+            }
+            None => upload_sky(gpu, sw, shh, &spx),
+        };
     (sky_tex, sky_sh, raw_horizon * sky_scale, sky_scale, sky_limit, rotation)
 }
 
@@ -3992,6 +4027,7 @@ impl Renderer {
             view_raster_layout,
             instances: scene.instances.len() as u32,
             sky_view: sky_tex.create_view(&Default::default()),
+            sky_backdrop: scene.sky_backdrop.is_some() && scene.sky.is_some(),
             sky_sh,
             sky_horizon: raw_horizon_scaled,
             sky_scale,
@@ -4684,6 +4720,7 @@ impl Renderer {
     pub fn update_scene_environment(&mut self, gpu: &Gpu, scene: &Scene, light: &Lighting) {
         let (texture, sh, horizon, scale, limit, rotation) = scene_environment(gpu, scene, light);
         self.sky_view = texture.create_view(&Default::default());
+        self.sky_backdrop = scene.sky_backdrop.is_some() && scene.sky.is_some();
         self.sky_sh = sh; self.sky_horizon = horizon; self.sky_scale = scale;
         self.sky_limit = limit; self.sky_rotation = rotation;
         self.invalidate_dynamic_shadow(); self.reset_history();
@@ -4693,11 +4730,18 @@ impl Renderer {
     /// this upload. Temporal history and geometry shadow maps stay valid.
     pub fn update_daylight(&mut self, gpu: &Gpu, cycle: &crate::daylight::DaylightCycle) {
         let sky = cycle.sky();
-        let tex = self.sky_view.texture();
-        debug_assert_eq!((tex.width(), tex.height()), (sky.width, sky.height));
-        gpu.queue.write_texture(tex.as_image_copy(), bytemuck::cast_slice(&sky.pixels),
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(sky.width * 16), rows_per_image: None },
-            tex.size());
+        if self.sky_backdrop {
+            // Switching to a continuously streamed clock drops the static
+            // backdrop and restores the original LUT dimensions once.
+            self.sky_view = upload_sky(gpu, sky.width, sky.height, &sky.pixels).create_view(&Default::default());
+            self.sky_backdrop = false;
+        } else {
+            let tex = self.sky_view.texture();
+            debug_assert_eq!((tex.width(), tex.height()), (sky.width, sky.height));
+            gpu.queue.write_texture(tex.as_image_copy(), bytemuck::cast_slice(&sky.pixels),
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(sky.width * 16), rows_per_image: None },
+                tex.size());
+        }
         self.sky_sh = sky.sh;
         self.sky_horizon = sky.horizon;
         self.sky_scale = 1.0;
@@ -4711,14 +4755,21 @@ impl Renderer {
 
     pub fn update_sky(&mut self, gpu:&Gpu, sky:&crate::atmosphere::BakedSky,
         light:&mut Lighting)->Result<(),String> {
+        self.update_sky_with_backdrop(gpu, sky, light, None)
+    }
+
+    /// Apply a discrete time or weather change with the scene's optional
+    /// distant landscape. Only the uploaded panorama receives the backdrop.
+    pub fn update_sky_with_backdrop(&mut self, gpu: &Gpu, sky: &crate::atmosphere::BakedSky,
+        light: &mut Lighting, backdrop: Option<&SkyBackdrop>) -> Result<(), String> {
         sky.validate()?;
-        let texture=gpu.device.create_texture_with_data(&gpu.queue,&wgpu::TextureDescriptor {
-            label:Some("live atmosphere"),
-            size:wgpu::Extent3d {width:sky.width,height:sky.height,depth_or_array_layers:1},
-            mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,
-            format:wgpu::TextureFormat::Rgba32Float,
-            usage:wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[],
-        },Default::default(),bytemuck::cast_slice(&sky.pixels));
+        let texture = if let Some(paint) = backdrop {
+            let (w, h, painted) = physical_backdrop(sky.width, sky.height, &sky.pixels, paint, sky.horizon, sky.sun_dir);
+            upload_sky(gpu, w, h, &painted)
+        } else {
+            upload_sky(gpu, sky.width, sky.height, &sky.pixels)
+        };
+        self.sky_backdrop = backdrop.is_some();
         self.sky_view=texture.create_view(&Default::default());
         self.sky_sh=sky.sh;
         self.sky_horizon=sky.horizon;
@@ -6484,6 +6535,8 @@ impl Renderer {
         sh.iter_mut().for_each(|c| c[3] = 0.0);
         // The SH's spare w carries snow cover (shade.wgsl material weathering).
         sh[0][3] = light.snow.clamp(0.0, 1.0);
+        // Only opted-in skies use texture alpha to hide stars and the sun.
+        sh[1][3] = if self.sky_backdrop { 1.0 } else { 0.0 };
         let sky_volume = light.sky_volume.and_then(|s| s.validated().ok());
         let aerial_on = sky_volume.is_some_and(|s| s.aerial);
         let cloud_uniforms = sky_volume.map_or(([0.0; 4], [0.0; 4]), |s| s.shade_uniforms(light.time));
@@ -8443,8 +8496,45 @@ impl ViewRect {
 
 #[cfg(test)]
 mod sky_tests {
-    use super::sky_sh;
+    use super::{physical_backdrop, sky_sh, sky_sh_small, SkyBackdrop};
     use glam::Vec3;
+
+    #[test]
+    fn physical_backdrop_preserves_lut_centres_wraps_longitude_and_clamps_poles() {
+        let source: Vec<_> = (0..128).flat_map(|y| {
+            (0..256).map(move |x| [x as f32, y as f32, 0.5, 1.0])
+        }).collect();
+        let paint: SkyBackdrop = Box::new(|_, _, _, _, _, _| {});
+        let (w, h, out) = physical_backdrop(256, 128, &source, &paint, Vec3::ONE, Vec3::Y);
+        assert_eq!((w, h), (1280, 640));
+        let at = |x: usize, y: usize| out[y * w as usize + x];
+        for (i, &pixel) in source.iter().enumerate() {
+            assert_eq!(at(5 * (i % 256) + 2, 5 * (i / 256) + 2), pixel);
+        }
+        assert!((at(0, 0)[0] - 102.0).abs() < 0.0001);
+        assert!((at(1279, 639)[0] - 153.0).abs() < 0.0001);
+        assert_eq!(at(0, 0)[1], 0.0);
+        assert_eq!(at(1279, 639)[1], 127.0);
+        assert!((at(3, 5)[1] - 0.6).abs() < 0.0001);
+    }
+
+    #[test]
+    fn physical_backdrop_paints_only_the_upload_copy() {
+        // A higher resolution bake already has sufficient angular detail.
+        let source = vec![[2.0, 1.0, 0.25, 1.0]; 512 * 256];
+        let lighting = sky_sh_small(512, 256, &source, 0.0, f32::MAX);
+        let paint: SkyBackdrop = Box::new(move |w, h, pixels, rotation, horizon, sun| {
+            assert_eq!((w, h), (512, 256));
+            assert_eq!(rotation, 0.0);
+            assert_eq!(horizon, lighting.1);
+            assert_eq!(sun, Vec3::X);
+            pixels.fill([0.0; 4]);
+        });
+        let (_, _, out) = physical_backdrop(512, 256, &source, &paint, lighting.1, Vec3::X);
+        assert!(out.iter().all(|p| *p == [0.0; 4]));
+        assert_eq!(lighting, sky_sh_small(512, 256, &source, 0.0, f32::MAX));
+    }
+
     fn irradiance(sh:&[[f32;4];9],n:Vec3)->Vec3 {
         // Shader convention; expected values below are independent analytic
         // integrals of a constant sphere or a uniformly lit hemisphere.
