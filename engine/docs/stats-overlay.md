@@ -2,7 +2,7 @@
 
 Press **F3** in any game on the app shell (`terrain_fly`, `hello`, Growing
 Guns menus that leave F3 alone) to see what a frame costs while you play.
-**Shift+F3** cycles the depth of the GPU tree. `WARP_STATS=1` (or 2, 3 for
+**Shift+F3** cycles the depth of the GPU tree. `WARP_STATS=1` (or 2 to 4 for
 the depth) starts with it open; headless captures (`terrain_fly --fly N
 --fly-shot out.png`) draw it too.
 
@@ -29,7 +29,10 @@ F3 only shows numbers and takes no input.
      the union of its passes;
   2. pass, summed over views;
   3. sub-scopes a pass authored (`gpu_profile::Envelope`, e.g. the meadow
-     aggregate's depth, material and illumination).
+     aggregate's depth, material and illumination);
+  4. the steps inside the shading passes: triangle, material, sun shadow, sky,
+     reflections, fog and so on, each with what it adds
+     ([render costs](render-costs.md)).
   Rows under 0.02 ms fold into one "smaller passes" row. The bar is the
   share of the GPU frame.
 - **CPU tree**: window and input, game ticks, game draw, render encode and
@@ -51,6 +54,11 @@ frame log or a probe turned them on). Open:
 - Values smooth every sample; the text changes four times a second, so the
   HUD reshapes only a few runs per refresh.
 - The GPU memory report lists every allocation, so it runs once a second.
+
+- Depth 4 costs more, and only while it is shown: one frame in eight runs
+  one shading pass a second time, up to one step, so that frame takes up to
+  that pass longer. The extra run is left out of the numbers. Its kernels
+  compile on threads first; a line says how far they are.
 
 ## Adding to it
 

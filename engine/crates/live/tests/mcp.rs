@@ -63,7 +63,7 @@ fn mcp_handshake_tools_and_calls() {
         name: "fake".into(), version: "1".into(), about: "A fake game.".into(), guide: "Jump.".into(),
         tools: vec![ToolSpec::new("jump", "Jump some times.", json!({ "type": "object", "properties": { "times": { "type": "integer" } } }))],
         roots: vec![Root::new("mods", dir.join("mods"), Reload::Game, "Luau mods").extensions(&["luau"])],
-        features: Features { state: true, screenshot: true, luau: true, shaders: true, sound: true },
+        features: Features { state: true, screenshot: true, luau: true, shaders: true, sound: true, costs: true },
     };
     let mut server = live::start(cfg, manifest).unwrap();
     let port: u16 = server.url().rsplit(':').next().unwrap().trim_end_matches("/mcp").parse().unwrap();
@@ -80,6 +80,7 @@ fn mcp_handshake_tools_and_calls() {
             while !stop.load(Ordering::Relaxed) {
                 server.serve(&mut fake);
                 if server.wants_capture() { server.captured([128, 64], vec![200; 128 * 64 * 4]); }
+                if let Some(samples) = server.wants_costs() { server.costs(Ok(format!("shade 2.65 ms, {samples} samples"))); }
                 if server.wants_shader_reload() { server.shaders_reloaded(Err("shade.wgsl:3: expected ';'".into())); }
                 std::thread::sleep(std::time::Duration::from_millis(4));
             }
@@ -127,7 +128,7 @@ fn mcp_handshake_tools_and_calls() {
 
     let list = rpc(2, "tools/list", json!({}));
     let names: Vec<&str> = list["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    for n in ["describe", "state", "query", "screenshot", "run_luau", "list_files", "read_file", "write_file", "reload_shaders", "logs", "play_sound", "set_param", "render_sound", "jump"] {
+    for n in ["describe", "state", "query", "screenshot", "run_luau", "list_files", "read_file", "write_file", "reload_shaders", "logs", "play_sound", "set_param", "render_sound", "render_costs", "jump"] {
         assert!(names.contains(&n), "{n} missing from {names:?}");
     }
     assert!(list["result"]["tools"].as_array().unwrap().iter().all(|t| t["inputSchema"]["type"] == "object"));
@@ -156,6 +157,7 @@ fn mcp_handshake_tools_and_calls() {
     assert!(text(&tool(14, "play_sound", json!({ "name": "shot", "params": { "damage": 3 } }))).contains("played shot"));
     tool(15, "set_param", json!({ "sound": "shot", "param": "damage", "value": 0.5 }));
     assert_eq!(text(&tool(21, "render_sound", json!({ "name": "shot", "seconds": 0.5 }))), "rendered shot for Some(0.5) off the game thread: true");
+    assert_eq!(text(&tool(22, "render_costs", json!({ "samples": 7 }))), "shade 2.65 ms, 7 samples");
     let logs = text(&tool(16, "logs", json!({ "filter": "jump" })));
     assert!(logs.contains("jump {\"times\":2} -> ok"), "{logs}");
     // Unknown tools are protocol errors; unknown methods too.

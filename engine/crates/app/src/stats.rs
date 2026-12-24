@@ -17,13 +17,18 @@
 //!
 //! The overlay measures its own CPU time and shows it on its last line.
 //!
+//! - The deepest level times the steps inside the shading passes
+//!   ([`render::shade_stages`]): one frame in eight runs one such pass a
+//!   second time, up to one step. Only that level does.
+//!
 //! Keys: F3 opens and closes it (unless the game claims F3, see
 //! [`crate::Game::function_key`]); Shift+F3 cycles the tree depth.
-//! `WARP_STATS=1` opens it at start, `WARP_STATS=3` at full depth.
+//! `WARP_STATS=1` opens it at start, `WARP_STATS=4` at full depth.
 use render::debug_timing::pass_group;
 use render::gpu_profile::{interval_union_ms, GpuProfileSample};
+use render::shade_stages::{StageId, StageState};
 use render::hud::{FontFace, HudDrawList, TextAlign, TextRun};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use web_time::Instant;
 
 /// HUD text ids from here up are this overlay's.
@@ -37,6 +42,13 @@ const REFRESH: f32 = 0.25;
 const WINDOW: usize = 120;
 /// Tree rows below this many milliseconds fold into one "smaller" row.
 const TINY_MS: f64 = 0.02;
+/// The deepest tree level: the steps inside the shading passes.
+const STEPS: usize = 4;
+/// At that level one frame in this many measures a step.
+const STEP_EVERY: u32 = 8;
+/// Smoothing of a step's time: with some twenty taking turns each gets a
+/// sample every second or two.
+const SMOOTH_STEP: f64 = 0.25;
 
 use render::editor_style::{FG, MUTED, ACCENT};
 const WARN: [u8; 4] = [255, 190, 90, 255];
@@ -110,6 +122,7 @@ pub struct RenderInfo {
     pub upscale: String,
     /// Voxel forest pages: resident, pending, bytes.
     pub foliage_pages: Option<(u32, u32, u64)>,
+    pub shade_stages: StageState,
 }
 
 #[derive(Default)]
@@ -117,9 +130,12 @@ pub struct Stats {
     window: render::editor_window::EditorWindow,
     scroll: usize,
     open: bool,
-    /// Tree depth shown: 1 groups, 2 passes, 3 authored scopes.
+    /// Tree depth shown: 1 groups, 2 passes, 3 authored scopes, 4 the steps
+    /// inside the shading passes.
     detail: usize,
     gpu: HashMap<Key, f64>,
+    /// The shading passes up to each step.
+    steps: BTreeMap<StageId, f64>,
     gpu_total: Option<f64>,
     gpu_worst: VecDeque<f64>,
     gpu_frame: Option<u64>,
@@ -148,12 +164,12 @@ fn bytes(b: u64) -> String {
 }
 
 impl Stats {
-    /// Closed, or open as `WARP_STATS` says (1..=3 is the depth).
+    /// Closed, or open as `WARP_STATS` says (1..=4 is the depth).
     pub fn from_env() -> Self {
         let mut stats = Stats { detail: 2, ..Default::default() };
         if let Some(depth) = std::env::var("WARP_STATS").ok().and_then(|v| v.parse::<usize>().ok()).filter(|d| *d > 0) {
             stats.open = true;
-            stats.detail = depth.clamp(1, 3);
+            stats.detail = depth.clamp(1, STEPS);
         }
         stats
     }
@@ -169,11 +185,15 @@ impl Stats {
         *self = Stats { open: !self.open, detail, window: self.window, ..Default::default() };
     }
 
-    /// Shift+F3: one level deeper, back to groups after scopes. Opens a
+    /// What to give [`render::Renderer::set_shade_stages`] this frame.
+    pub fn shade_stages(&self) -> u32 { if self.open && self.detail == STEPS { STEP_EVERY } else { 0 } }
+
+    /// Shift+F3: one level deeper, back to groups after the shading steps. Opens a
     /// closed overlay.
     pub fn cycle_detail(&mut self) {
         if !self.open { self.toggle(); return; }
-        self.detail = self.detail % 3 + 1;
+        self.detail = self.detail % STEPS + 1;
+        self.steps.clear();
         self.refreshed = None;
     }
 
@@ -191,6 +211,11 @@ impl Stats {
                 }
             }
             self.gpu.retain(|_, v| *v >= 0.0005);
+            if let Some((id, ms)) = sample.stage {
+                // Another kernel took the pass over (the light split): its own steps.
+                self.steps.retain(|k, _| k.pass != id.pass || k.entry == id.entry);
+                match self.steps.get_mut(&id) { Some(v) => *v += (ms - *v) * SMOOTH_STEP, None => { self.steps.insert(id, ms); } }
+            }
             let total = sample.covered_union_ms;
             match &mut self.gpu_total { Some(t) => smooth(t, total), None => self.gpu_total = Some(total) }
             self.gpu_worst.push_back(total);
@@ -263,7 +288,7 @@ impl Stats {
             lines.push(Line::pair("Forest pages", format!("{resident} resident, {pending} pending, {}", bytes(b))));
         }
 
-        lines.push(Line::heading(&format!("GPU  (depth {} of 3, Shift+F3)", self.detail)));
+        lines.push(Line::heading(&format!("GPU  (depth {} of {STEPS}, Shift+F3)", self.detail)));
         let total = self.gpu_total.unwrap_or(0.0).max(0.01);
         let mut keys: Vec<(Key, f64)> = self.gpu.iter().map(|(k, v)| (*k, *v)).collect();
         let cost = |k: Key| self.gpu.get(&k).copied().unwrap_or(0.0);
@@ -285,10 +310,32 @@ impl Stats {
             let label = key.scope.or(key.pass).unwrap_or(key.group);
             let color = if key.depth() == 0 { FG } else if value >= 1.0 { FG } else { MUTED };
             lines.push(Line { depth: key.depth(), label: label.into(), value: ms(value), color, bar: (value / total).clamp(0.0, 1.0) as f32, heading: false });
+            if self.detail == STEPS && key.scope.is_none() && let Some(pass) = key.pass {
+                // Each step less the one before. Not clamped: below zero is noise to see.
+                // Until the one before has had its turn there is nothing to say.
+                let mut before = (0, 0.0);
+                for (id, up_to) in self.steps.iter().filter(|(id, _)| id.pass == pass) {
+                    let known = (before.0 == id.index).then(|| up_to - before.1);
+                    before = (id.index + 1, *up_to);
+                    let Some(step) = known else { continue };
+                    lines.push(Line { depth: 2, label: id.name().into(), value: format!("{step:.2}"), color: if step >= 0.5 { FG } else { MUTED },
+                        bar: (step / total).clamp(0.0, 1.0) as f32, heading: false });
+                }
+            }
         }
         if tiny.0 > 0 { lines.push(Line { depth: 1, label: format!("{} smaller passes", tiny.0), value: ms(tiny.1), color: MUTED, bar: 0.0, heading: false }); }
         if self.gpu_samples > 0 {
             lines.push(Line { color: MUTED, ..Line::pair(format!("{} timestamps a frame, read back without waiting (frame {})", self.timestamps, self.gpu_frame.unwrap_or(0)), "") });
+        }
+
+        if self.detail == STEPS {
+            let note = match self.info.shade_stages {
+                StageState::Off => "Shading steps: starting".into(),
+                StageState::Unsupported => "Shading steps: not with this renderer".into(),
+                StageState::Compiling(done, all) => format!("Shading steps: compiling {done} of {all}"),
+                StageState::Ready(all) => format!("Shading steps: {all}, one in every {STEP_EVERY} frames, which costs that frame extra"),
+            };
+            lines.push(Line { color: MUTED, ..Line::pair(note, "") });
         }
 
         lines.push(Line::heading("CPU"));
@@ -388,7 +435,7 @@ mod tests {
     fn sample(intervals: Vec<GpuPassInterval>) -> GpuProfileSample {
         let union = interval_union_ms(intervals.iter().map(|i| (i.start_ms, i.end_ms))).unwrap_or(0.0);
         GpuProfileSample { frame_id: 7, render_sequence: 7, gpu_ms: Vec::new(), instrumented_gpu_ms: 0.0, covered_interval_ms: union,
-            covered_union_ms: union, intervals, output_size: [1920, 1080], views: 2 }
+            covered_union_ms: union, intervals, output_size: [1920, 1080], views: 2, stage: None }
     }
     fn node(nodes: &[(Key, f64)], group: &'static str, pass: Option<&'static str>, scope: Option<&'static str>) -> f64 {
         nodes.iter().find(|n| n.0 == Key { group, pass, scope }).map(|n| n.1).unwrap_or_else(|| panic!("no {group}/{pass:?}/{scope:?}"))
@@ -432,6 +479,33 @@ mod tests {
         let mut hud = HudDrawList::new([1920, 1080]);
         stats.draw(&mut hud, || panic!("asked the game while closed"));
         assert!(hud.text.is_empty() && hud.vertices.is_empty());
+    }
+
+    #[test]
+    fn the_deepest_level_shows_what_each_shading_step_adds_and_only_it_measures() {
+        let mut stats = Stats::default();
+        assert_eq!(stats.shade_stages(), 0);
+        stats.toggle();
+        assert_eq!((stats.detail, stats.shade_stages()), (1, 0));
+        for _ in 0..3 { stats.cycle_detail(); }
+        assert_eq!((stats.detail, stats.shade_stages()), (STEPS, STEP_EVERY));
+        let ids: Vec<StageId> = StageId::all("shade surface", "shade_full_surface").collect();
+        for (id, ms) in ids.iter().zip([0.5, 0.75, 2.0]) {
+            stats.gpu(&[GpuProfileSample { stage: Some((*id, ms)), ..sample(vec![interval("shade surface", 0.0, 2.0, None, None)]) }]);
+        }
+        stats.refresh(&[]);
+        let at = stats.lines.iter().position(|l| l.label == "shade surface").unwrap();
+        let steps: Vec<_> = stats.lines[at + 1..at + 4].iter().map(|l| (l.label.as_str(), l.value.as_str(), l.depth)).collect();
+        assert_eq!(steps, [(ids[0].name(), "0.50", 2), (ids[1].name(), "0.25", 2), (ids[2].name(), "1.25", 2)]);
+        // A step whose predecessor has no time yet would show both as one.
+        stats.steps.remove(&ids[1]);
+        stats.refresh(&[]);
+        assert!(stats.lines.iter().all(|l| l.label != ids[2].name()) && stats.lines.iter().any(|l| l.label == ids[0].name()));
+        stats.cycle_detail();
+        assert_eq!((stats.detail, stats.shade_stages()), (1, 0));
+        stats.detail = STEPS;
+        stats.toggle();
+        assert_eq!(stats.shade_stages(), 0, "closed measures nothing");
     }
 
     #[test]

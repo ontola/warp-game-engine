@@ -262,21 +262,24 @@ override VOXEL_PASS: bool = false;
 // Like the voxel pass: the kernel's size, not its work, set the pace.
 override SHADE_CLASS: u32 = 0u;
 override SHADE_DIAGNOSTICS: bool = true;
-// KERN_SHADE_PROBE=N (frame.rs): the simple/compact pass stops after stage N
-// and stores what it has, to time each stage on a device. The full pass
-// (`shade`) stops at 2 after triangle and normal, 3 after the material
-// (textures, weathering, wounds, car paint, game surfaces), 4 after the sun
-// shadow, 5 after direct, indirect and specular light; 0 the whole pass.
-// Inside the light stage (after 4): 6 + sky visibility, 7 + screen-space AO
-// and contact rays, 8 + reflected visibility, 9 + ambient and irradiance
-// volume, 10 + reflection probes, traced reflections and sun. 11: the whole
-// pass with SSAO, contact rays and the irradiance volume replaced by
-// constants (what a pass that reads them from a prepass would cost). 12:
-// the whole pass without the material stage's work.
-// For the simple/compact pass: 1 the visibility
-// and depth reads, 2 + triangle and normal, 3 + material, surfaces and sun,
-// 4 + albedo texture and ambient/GI, 5 + local lights, 6 + the game's light
-// styling. 0 the whole pass (6 + flash, glow and fog).
+// Stops a shade kernel after a step and stores what it has, to time each step
+// (shade_stages.rs names the steps of every kernel and measures them beside
+// the running picture; KERN_SHADE_PROBE=N puts one in the picture's place).
+// Every step includes the ones before it, 0 is the whole kernel.
+// The full pass, in the order it runs: 1 visibility and depth reads, 2
+// triangle and normal, 3 material (textures, weathering, wounds, car paint,
+// game surfaces), 4 sun shadow, 6 sky visibility, 7 screen-space AO and
+// contact rays, 8 sun bounce and reflected visibility, 9 ambient and
+// irradiance volume (all of a leaf's or grass blade's light), 10 reflections
+// and sun, 5 skin, coat and local lights, 13 emission, styling, flash and
+// glow, 0 fog. In the full split each kernel has the steps it holds.
+// Not steps: 11 the whole pass with SSAO, contact rays and the irradiance
+// volume replaced by constants (what a pass that reads them from a prepass
+// would cost), 12 the whole pass without the material's work.
+// The simple/compact pass: 1 the visibility and depth reads, 2 triangle and
+// normal, 8 material and game surface, 3 sun shadow, 9 albedo texture, 4
+// ambient/GI and sun, 5 local lights, 6 the game's light styling, 0 flash,
+// glow and fog. Not a step: 7 the whole pass without the albedo texture.
 override SHADE_PROBE: u32 = 0u;
 // KERN_PHONE_GI=1 (the Android phone host's default): the irradiance volume
 // blends its eight probes by distance and facing only, without the DDGI
@@ -3867,7 +3870,8 @@ fn shade_full_terms(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invoca
     if !g.ok || SHADE_PROBE == 3u { return; }
     let s = load_full_surface(g);
     let q = light_point(g, s);
-    let sky = sky_seen(g, q);
+    var sky = vec2<f32>(1.0);
+    if SHADE_PROBE != 4u { sky = sky_seen(g, q); }
     let sun_vis = sun_shadows(g, s, q);
     let contact = contact_terms(g, s, q, sky.x);
     split_terms_out[u32(g.px.y) * u32(g.size.x) + u32(g.px.x)] =
@@ -4040,6 +4044,7 @@ fn pixel_point(px: vec2<i32>, size: vec2<u32>, ndc: vec2<f32>, dir: vec3<f32>, d
     let cl = clusters[vis.y];
     terrain_pixel = terrain_flags(material(cl.material).flags);
     if SHADE_CLASS != 0u && terrain_pixel != (SHADE_CLASS == 1u) { return out; }
+    if SHADE_PROBE == 1u { textureStore(out_hdr,px,vec4<f32>(vec3<f32>(f32(id&255u)/255.0),1.0)); return out; }
     let owner = instance_at(vis.x);
     let inst = baked_branch(owner, cl.pad, tri, wind_coefficients[member_slot(vis.x)].w);
     irradiance_receiver_radius = select(0.0, 0.5, (inst.flags & 64u) != 0u);
@@ -5045,6 +5050,8 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
         // environment where rays miss), so shade leaves the term out.
         if stochastic { sssr_write(px,size,p,visibility_n,v,rough,env_brdf(f0,rough,ndv)*ao*gloss,env,dist); specular=vec3<f32>(0.0); }
     }
+    // A leaf and a grass blade, whose light is one response, stop here for both.
+    if SHADE_PROBE == 9u || SHADE_PROBE == 10u { textureStore(out_hdr,px,vec4<f32>(min(direct+indirect+specular,vec3<f32>(65504.0)),1.0)); return; }
     // Flake and swirl-mark glints sit under (or in) the coat. Non-car
     // materials retain a zero glint and their existing material coat.
     direct += sun_e * glint;
@@ -5127,6 +5134,7 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
     // A game's own glow on any surface (set_game_surface's game_glow).
     let glow = game_glow(p, vis.x, g.cl_material);
     rad = rad * (1.0 - glow.a) + glow.rgb;
+    if SHADE_PROBE == 13u { textureStore(out_hdr,px,vec4<f32>(min(rad,vec3<f32>(65504.0)),1.0)); return; }
     rad = apply_distance_fog(rad, dist, dir);
     // Froxel fog: the surface seen through the medium, plus what it scatters.
     // A probe's capture (fog.w 3) has no grid: `shade_probe_fog` after this.
@@ -5404,6 +5412,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             base = bark.albedo;
             n = bark.normal;
         }
+        if SHADE_PROBE == 8u { textureStore(out_hdr,px,vec4<f32>(base+surface_emit,1.0)); return SimpleSurface(); }
         if sun_visibility_required() {
             sun_vis = shadow_detail_receiver(p, n, plane_n, false);
             if world_visibility.params.w > 0.5 { sun_vis = min(sun_vis, world_terrain_baked_sun(p)); }
@@ -5443,6 +5452,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
         base *= brush_sky;
         sun_vis *= brush_sun / brush_sky;
     }
+    if SHADE_PROBE == 9u { textureStore(out_hdr,px,vec4<f32>(base*(0.2+sun_vis)+surface_emit,1.0)); return SimpleSurface(); }
     if split { return SimpleSurface(true, pack_surface(base, sun_vis, n, surface_emit)); }
     light_simple_surface(px, p, n, dir, base, sun_vis, surface_emit, m, inst.flags, vis.x, cl.material, tile_lights);
     return SimpleSurface();

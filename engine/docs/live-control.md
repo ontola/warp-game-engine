@@ -220,6 +220,7 @@ supports it:
 | `state` | The game's full state as JSON (`Game::state`). |
 | `query` | Parts of the state by JSON pointer (`/players/0/health`, or `players.0.health`). |
 | `screenshot` | A PNG of the current frame, with the HUD. `max_width` downscales it (default 1024). |
+| `render_costs` | What drawing the current picture costs the GPU: milliseconds per pass and per step inside the shading passes ([render-costs.md](render-costs.md)). Measures some ten seconds while the game goes on (`samples` per step, default 10). When it needs longer, because the first run compiles kernels, it answers how far it is after 40 s and goes on; the next call returns the result. |
 | `run_luau` | One Luau chunk in the game's script console, against the live game. |
 | `list_files`, `read_file`, `write_file` | The moddable folders. A write triggers that folder's reload, and the reply says whether it loaded. `read_file` with `offset`/`limit` returns those lines, numbered, so a long file is read in parts. |
 | `find_text`, `edit_file` | Find the lines that hold some text (`path:line: text`), and replace the one place an exact text occurs (it must occur once). An edit reloads like a write; for a long file it beats rewriting it whole. |
@@ -290,7 +291,10 @@ So the rules are:
 5. For screenshots, return `live.wants_capture()` from `Game::wants_capture`
    and pass `Game::captured` on to `live.captured`. The app shell (window
    or headless) renders the frame offscreen as well.
-6. For shaders, when `live.wants_shader_reload()` is true, call
+6. For `render_costs`, set the `costs` feature, return `live.wants_costs()`
+   from `Game::wants_costs`, and pass `Game::costs_progress` and
+   `Game::costs` (as `report.table()`) on to `live`. The shell measures.
+7. For shaders, when `live.wants_shader_reload()` is true, call
    `frame.renderer_mut()` and its `reload_shaders(gpu)` in `Game::frame`,
    then pass the result to `live.shaders_reloaded`.
 

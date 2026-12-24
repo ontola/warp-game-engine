@@ -218,7 +218,8 @@ pub fn find_hold(world: &World, ground: &dyn Ground, from: Vec2, face: Vec2) -> 
     // Nor close to an anti-aircraft gun that still fires.
     let guns: Vec<Vec2> = world.plan.targets.iter().filter(|t| t.alive() && t.kind == crate::mission::TargetKind::Aa).map(|t| Vec2::new(t.pos.x, t.pos.z)).collect();
     let near = |at: Vec2| guns.iter().map(|g| (KEEP_CLEAR - g.distance(at)).max(0.0)).fold(0.0, f32::max);
-    let price = |at: Vec2, y: f32| near(at) + (y - low(at)) + 2.0 * (y - obj.y - 0.15 * at.distance(face)).max(0.0);
+    let price = |at: Vec2, y: f32| near(at) + (y - low(at)) + 2.0 * (y - obj.y - 0.15 * at.distance(face)).max(0.0)
+        + if visible(ground, Vec3::new(at.x, y, at.y), obj + Vec3::Y * 1.5) { 0.0 } else { 1000.0 };
     let way = |at: Vec2| {
         let leg = at - from;
         let t = ((face - from).dot(leg) / leg.length_squared().max(1.0)).clamp(0.0, 1.0);

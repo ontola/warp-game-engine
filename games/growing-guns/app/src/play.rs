@@ -1443,6 +1443,9 @@ impl app::Game for Gg {
     fn title(&self) -> Option<String> { Some(format!("round {}", self.world.round)) }
     fn wants_capture(&self) -> bool { crate::live::wants_capture(self) }
     fn captured(&mut self, size: [u32; 2], rgba: Vec<u8>) { crate::live::captured(self, size, rgba) }
+    fn wants_costs(&self) -> Option<u32> { self.live.as_ref().and_then(|l| l.live.wants_costs()) }
+    fn costs_progress(&mut self, status: String) { if let Some(l) = &mut self.live { l.live.costs_progress(status); } }
+    fn costs(&mut self, report: Result<app::costs::Report, String>) { if let Some(l) = &mut self.live { l.live.costs(report.map(|r| r.table())); } }
 
     fn loading(&mut self, percent: u32, step: &str) { if let Some(p) = self.party.as_mut() { p.loading(percent, step); } }
     fn first_scene(&self) -> Option<(&render::Scene, render::Lighting)> { self.rebuild.then(|| (&self.vis.scene, self.light.clone())) }
