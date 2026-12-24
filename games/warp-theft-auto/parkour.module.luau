@@ -1,9 +1,13 @@
 -- Contextual jumps. A jump can catch a static lip on its way up or down.
 -- Positions are the soles, the invisible walker is centred 85 cm higher.
 local util = require("kit/util")
+local facade = require("facade")
 local v, up = vector.create, util.UP
 local hip = up*.85
 local parkour = {}
+-- Pose for moving from one hold up to the next. Warp Humans names it
+-- "climb_up" once that lands on main; until then the hang pose moves along.
+local CLIMB_UP = "climb"
 
 local function ease(a,b,x)
 	local k=math.clamp((x-a)/(b-a),0,1)
@@ -33,11 +37,43 @@ local function landing(a)
 	return a.edge+a.forward*.48+up*.012
 end
 
+-- A facade hold only needs room for the hanging body: a cornice or roof
+-- slab just above may overhang the head. Pulling up also clears the reach.
+local function roomToHang(a)
+	return clear(hanging(a),a.id) and (a.hold~=nil or clear(hanging(a)+up*.7,a.id))
+end
+
 local function roomToClimb(a)
 	return clear(hanging(a),a.id) and clear(hanging(a)+up*.7,a.id) and clear(landing(a),a.id)
 end
 
-local function find(p,dir)
+-- Hang from a facade hold (facade.module.luau) at the point nearest `pos`.
+local function holdAt(h,pos)
+	local f=-h.out
+	local yaw=util.yaw_to(f)
+	local r=util.right(yaw)
+	local width=h.half
+	local offset=math.clamp(vector.dot(pos-h.mid,r),.35-width,width-.35)
+	return {hold=h,edge=h.mid+r*offset,forward=f,right=r,offset=offset,width=width,
+		startOffset=offset,elapsed=0,kind="grab"}
+end
+
+-- The nearest hold above the hands on the same wall, within reach.
+local function above(city,a)
+	local best,score=nil,math.huge
+	for _,h in facade.near(city,a.edge,facade.REACH+1) do
+		if h==a.hold or vector.dot(h.out,-a.forward)<.95 then continue end
+		local dy=h.mid.y-a.edge.y
+		if dy<.5 or dy>facade.REACH or dy>=score then continue end
+		if math.abs(vector.dot(util.flat(h.mid-a.edge),a.forward))>.35 then continue end
+		if math.abs(vector.dot(a.edge-h.mid,a.right))>h.half-.2 then continue end
+		local b=holdAt(h,a.edge)
+		if roomToHang(b) then best,score=b,dy end
+	end
+	return best
+end
+
+local function find(p,dir,city)
 	local best,score=nil,math.huge
 	for _,id in world.overlap(p.pos+up*1.28,1.63) do
 		local c,h,yaw,tag=world.solid_box(id)
@@ -80,10 +116,24 @@ local function find(p,dir)
 			best,score=a,rank
 		end
 	end
+	-- Facade holds are lips on a wall: catch them, never vault them.
+	for _,h in facade.near(city,p.pos,2) do
+		local rise=h.mid.y-p.takeoff
+		if rise<1.2 or rise>2.69 or h.mid.y-p.pos.y<1.38 then continue end
+		if vector.dot(-h.out,dir)<.68 then continue end
+		local a=holdAt(h,p.pos)
+		if math.abs(vector.dot(p.pos-h.mid,a.right))>h.half-.2 then continue end
+		local gap=vector.dot(util.flat(a.edge-p.pos),a.forward)
+		if gap<-.06 or gap>.84 then continue end
+		local rank=gap-.15*rise
+		if rank>=score or not roomToHang(a) then continue end
+		a.from=p.pos
+		best,score=a,rank
+	end
 	return best
 end
 
-local function place(p,a,pos,pose,t)
+local function place(p,a,pos,pose,t,below)
 	local d=a.edge-pos
 	local yaw=util.yaw_to(a.forward)
 	p.yaw,p.walk.yaw,p.pos,p.speed=yaw,yaw,pos,0
@@ -92,8 +142,11 @@ local function place(p,a,pos,pose,t)
 	-- Alternate the hands at each half stride. One wrist stays on the
 	-- lip while the other moves past it. Stopping freezes both contacts.
 	local spread=.10-math.abs((a.offset-a.startOffset+.10)%.40-.20)
+	-- support.x is the lip depth (0 for the flat top of a box), support.y
+	-- how far below the old hold was while moving up to this one.
 	p.climbPose={pos=pos,yaw=yaw+math.pi,pose=pose,t=t,
-		grip=v(spread,d.y,vector.dot(d,a.forward)),visible=true}
+		grip=v(spread,d.y,vector.dot(d,a.forward)),
+		support=v(if a.hold then a.hold.depth else 0,below or 0,0),visible=true}
 end
 
 local function release(p,drop)
@@ -105,10 +158,14 @@ local function release(p,drop)
 	p.landTime=.36
 end
 
-local function advance(p,dt,dir,jump)
+local function advance(p,dt,dir,jump,city)
 	local a=p.climb
-	local c,h,yaw=world.solid_box(a.id)
-	if c~=a.center or h~=a.half or yaw~=a.yaw then release(p,true); return end
+	if a.hold then
+		if not facade.live(a.hold,city) or (a.next and not facade.live(a.next.hold,city)) then release(p,true); return end
+	else
+		local c,h,yaw=world.solid_box(a.id)
+		if c~=a.center or h~=a.half or yaw~=a.yaw then release(p,true); return end
+	end
 	a.elapsed+=dt
 	if a.kind=="vault" then
 		local t=math.min(1,a.elapsed/.78)
@@ -136,10 +193,31 @@ local function advance(p,dt,dir,jump)
 		if math.abs(step-a.offset)>.0001 then
 			local old=a.edge
 			a.edge+=a.right*(step-a.offset)
-			if roomToClimb(a) then a.offset=step else a.edge=old end
+			if (if a.hold then roomToHang(a) else roomToClimb(a)) then a.offset=step else a.edge=old end
 		end
 		place(p,a,hanging(a),"climb",0)
-		if jump and roomToClimb(a) then a.kind,a.elapsed="pull",0 end
+		if jump then
+			if roomToClimb(a) then a.kind,a.elapsed="pull",0
+			else
+				-- On a wall, jump moves the hands to the next hold above.
+				local b=above(city,a)
+				if b then a.kind,a.elapsed,a.next="up",0,b end
+			end
+		end
+	elseif a.kind=="up" then
+		local b=a.next
+		local t=math.min(1,a.elapsed/.62)
+		local from,to=hanging(a),hanging(b)
+		-- Push off the feet, then let the body settle under the new hands.
+		local rise=ease(.05,.7,t)
+		local pos=from+(to-from)*rise+up*.12*math.sin(math.pi*ease(0,.9,t))
+		-- Both ends were checked. On the way the head may pass under a roof
+		-- slab's edge, so the move itself is not tested against solids.
+		place(p,b,pos,CLIMB_UP,t,b.edge.y-a.edge.y)
+		if t>=1 then
+			b.kind,b.elapsed="hang",0
+			p.climb=b
+		end
 	else
 		local t=math.min(1,a.elapsed/1.03)
 		local rise=1.15*ease(0,.72,t)+.662*ease(.55,1,t)
@@ -147,7 +225,9 @@ local function advance(p,dt,dir,jump)
 		local pos=hanging(a)+up*rise+a.forward*reach
 		-- Knees tuck above the face supporting an overhanging lip.
 		-- Keep testing the torso and head, including any new roof blocker.
-		local tuck=math.clamp(a.edge.y-pos.y,0,.70)
+		-- A facade hold has no box to ignore: everything below its lip
+		-- (the parapet slab, the wall) gives way to the knees.
+		local tuck=if a.hold then math.max(0,a.edge.y-pos.y) else math.clamp(a.edge.y-pos.y,0,.70)
 		if not clear(pos,a.id,tuck) then
 			if not clear(hanging(a),a.id) then release(p,true); return end
 			a.kind,a.elapsed="hang",0
@@ -159,12 +239,12 @@ local function advance(p,dt,dir,jump)
 	end
 end
 
-function parkour.walk(p,inp,dt)
+function parkour.walk(p,inp,dt,city)
 	local active=not p.bot and not p.inLift and not p.boardPose
 	local jump=active and inp.pressed and inp.pressed.south
 	local dir=util.right(p.view)*(inp.move_x or 0)+util.forward(p.view)*(inp.move_y or 0)
 	if p.climb then
-		advance(p,dt,dir,jump)
+		advance(p,dt,dir,jump,city)
 		return
 	end
 	p.landTime=math.max(0,(p.landTime or 0)-dt)
@@ -178,8 +258,8 @@ function parkour.walk(p,inp,dt)
 		local approach=if vector.magnitude(dir)>.15 then vector.normalize(dir)
 			elseif vector.magnitude(util.flat(p.walk.vel))>.5 then vector.normalize(util.flat(p.walk.vel))
 			else util.forward(p.yaw)
-		p.climb=find(p,approach)
-		if p.climb then advance(p,dt,dir,false); return end
+		p.climb=find(p,approach,city)
+		if p.climb then advance(p,dt,dir,false,city); return end
 	end
 	p.walk:update(inp,dt,p.view)
 	p.pos=world.get(p.body).pos-hip
