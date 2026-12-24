@@ -21,18 +21,18 @@ M.TEAMS = {
 
 M.KINDS = { "bearer", "dragon", "wizard", "captain", "knight", "soldier", "sapper", "scout", "spy", "trap", "crown" }
 
--- Height of each look in its own metres (tools/sculpt), for badges over heads.
-local TOP = { bearer = 2.95, dragon = 2.2, wizard = 2.55, captain = 2.5, knight = 2.35, soldier = 2.3, sapper = 2.2, scout = 2.2, spy = 1.75, trap = 1.35, crown = 1.5 }
-
 -- One board cell is 1 m; a plinth is 1.35 m across in the model.
 M.SCALE = 0.60
+
+-- The dragon stands a head over everybody; its plinth just fits a slab.
+function M.size(look: string): number return if look == "dragon" then M.SCALE * 1.18 else M.SCALE end
 
 function M.model(look: string, team: number): string
 	return `assets/pieces/{look}_{M.TEAMS[team].id}{if game.phone() then "_low" else ""}.glb`
 end
 
 function M.spawn(look: string, team: number): number
-	return world.spawn(M.model(look, team), { pos = vec(0, -20, 0), size = M.SCALE, solid = false, visible = false, tag = "figure" })
+	return world.spawn(M.model(look, team), { pos = vec(0, -20, 0), size = M.size(look), solid = false, visible = false, tag = "figure" })
 end
 
 function M.warm()
@@ -40,7 +40,5 @@ function M.warm()
 		for _, look in M.KINDS do world.warm(M.model(look, team), {}) end
 	end
 end
-
-function M.top(look: string): number return (TOP :: any)[look] or 2.3 end
 
 return M

@@ -17,11 +17,12 @@
   const ORDER = ['dragon', 'wizard', 'captain', 'knight', 'soldier', 'sapper', 'scout', 'spy', 'trap', 'crown'];
   let state = null, online = false, selected = null, pending = false;
 
-  // A figure in its shield. kind null: the secret standard bearer.
+  // A figure in its shield. kind null: a secret piece, only its army's crest.
   function token(kind, t) {
     const el = document.createElement('span'), pic = document.createElement('span');
     el.className = `piece t${t}`; pic.className = 'pic';
-    el.style.setProperty('--art', `url("art/${kind || 'bearer'}_${t === 2 ? 'moon' : 'sun'}.webp")`);
+    if (kind) el.style.setProperty('--art', `url("art/${kind}_${t === 2 ? 'moon' : 'sun'}.webp")`);
+    else pic.innerHTML = `<svg><use href="#crest-${t === 2 ? 'moon' : 'sun'}"/></svg>`;
     el.append(pic);
     if (kind) {
       const r = document.createElement('span');
@@ -188,6 +189,7 @@
     $('status').classList.toggle('yours', !!data.yours);
     $('setup').hidden = data.phase !== 'setup' || !data.you.team;
     $('over').hidden = data.phase !== 'over';
+    $('armies').hidden = data.phase === 'setup';
     if (data.phase === 'setup') {
       const mine = data.teams[t - 1], other = data.teams[2 - t];
       head.textContent = mine.ready ? 'Ready. Waiting…' : 'Set up your army';

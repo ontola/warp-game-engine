@@ -1,12 +1,12 @@
 # Hidden Armies
 
 A hidden-rank battle board game for the big screen, 1 to 6 people. Two
-armies of 16 clay figurines face each other on a table-top field with two
-lakes. Your phone shows your own ranks; the TV shows only banners, until two
-pieces meet. Then the camera drops to the table, both figures turn face up
-and the battle plays out: steel on steel, dragon fire, a wizard's bolt, a
-powder trap going off. Take the enemy Crown, or leave the enemy unable to
-move, to win.
+armies of 16 sculpted figures face each other on a stone dais with two
+pools, in a court between their castles. Your phone shows your own ranks;
+the TV shows only hooded standard bearers, until two pieces meet. Then the
+camera drops between them, both figures turn face up and the battle plays
+out: steel on steel, dragon fire, a wizard's bolt, a powder trap going off.
+Take the enemy Crown, or leave the enemy unable to move, to win.
 
 ```sh
 cargo run --release -p warp -- run games/hidden-armies --players 2
@@ -51,11 +51,17 @@ a draw.
   checks battles, moves, lakes, scouts, the two-square rule, private views
   and plays seeded bot games to the end: `cargo test --release -p warp
   --test game hidden_armies`, or the console `lua return debug.selftest()`.
-- `lib/figures.module.luau`: the ten piece figures and the secret banner
-  bearer, each a clay mesh on a plinth in its army's colour.
-- `lib/board.module.luau`: the table, lakes, castles and the valley.
+- `lib/figures.module.luau`: which model stands for which rank and army.
+- `lib/board.module.luau`: places the dais, castles, ruins, firs and peaks,
+  and burns the fire baskets (`M.fire`).
 - `lib/show.module.luau`: moves, battle films (chosen by the winner's kind),
-  the camera and the HUD. The rules decide first; the film only tells it.
+  marks on the slabs and the camera. The rules decide first; the film only
+  tells it. It films from the sunny side; the few figures in the way step
+  out of the shot.
+- `lib/tv.module.luau`: the TV's overlay: army plaques, the battle card,
+  rank shields, headlines.
+- `surface.wgsl`: slabs of pale limestone and slate, the pools with their
+  mosaic floor, carved stone, the ground and the mountains.
 - `phone/`: the phone page. Setup: tap two pieces to swap them, New setup,
   Ready. Play: tap a piece, then a highlighted cell; red rings are attacks.
   The phone never shows enemy ranks a battle has not revealed.
@@ -65,3 +71,29 @@ a draw.
   `scripts/shots.json` shows setup and a house-against-house game
   (`state.autoplay = true`). Without a host, the console line
   `phone ID on|off|JSON` plays a phone.
+
+## One look
+
+The TV and the phone share one language: plaques of dark stone with cut
+corners in a metal frame, crests on shields, Cinzel for names and titles,
+Alegreya Sans for the rest (both SIL OFL, `fonts/`). Gold belongs to the Sun
+army, silver to the Moon army, bone to nobody. `lib/tv` and
+`phone/phone.css` hold the same colours: change them together.
+
+## Making the figures
+
+`tools/sculpt` builds every model in Blender as a Python module
+(`uv venv -p 3.13`, `uv pip install bpy pillow scipy`):
+
+- `body.py`: a posed human from MakeHuman's CC0 base mesh and targets
+  (from the PyPI package `anny`; `ANNY_DATA` points at its `mpfb2` folder).
+- `kit.py`: materials, shapes, simulated cloth, and the bake of the
+  sculpted parts (about 280,000 triangles) onto a game mesh with 1024 px
+  colour, normal and occlusion/roughness/metal maps. Faces nobody can see
+  are dropped first.
+- `armour.py`, `dragon.py`, `pieces.py`: plate, cloaks, arms and the eleven
+  figures. `python pieces.py knight sun --view` draws one quickly;
+  `PY=python sh all.sh` bakes all 22 (about 2 minutes each).
+- `after.py low` makes the phone's lighter figures, `after.py art` their
+  portraits for the phone page, `after.py slabs` its stone.
+- `court.py board castle props land` makes the battlefield.

@@ -462,7 +462,8 @@ def main():
         preview(parts, f'/tmp/view_{kind}_{team}.png', cam=(1.6, 4.4, 1.9), look=(0, 0, big / 2 - 0.1), size=(480, 720), samples=12, fov=math.degrees(2 * math.atan(big / 2 / 4.6)) * 1.05)
         print(f'{time.time() - t:.1f} s'); return
     size = 1024
-    lo = low(parts, {'dragon': 16000}.get(kind, 11000), f'{kind}_{team}')
+    lo = unseen(low(parts, {'dragon': 17000}.get(kind, 17000), f'{kind}_{team}'))
+    print(f'  low {time.time() - t:.0f} s, {tris(lo)} triangles', flush=True)
     hi = join(parts, 'hi')
     path = os.path.join(out, f'{kind}_{team}.glb')
     bake(hi, lo, size, path)

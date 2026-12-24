@@ -2,7 +2,8 @@
 -- The TV's overlay, one language with the phone (phone/phone.css): plaques of
 -- dark stone with cut corners in a metal frame, the army's crest on a shield,
 -- Cinzel for names and titles, Alegreya Sans for the rest. Gold belongs to
--- the Sun army, silver to the Moon army, bone to nobody.
+-- the Sun army, silver to the Moon army, bone to nobody. Marks on the board
+-- itself (the cursor, where a piece may go) are lib/show's.
 local R = require("lib/rules")
 local F = require("lib/figures")
 local B = require("lib/board")
@@ -146,19 +147,6 @@ local function badge(kind: string, x: number, y: number, s: number, team: number
 	end
 end
 
-local function cell_quad(x: number, y: number, inset: number): { number }?
-	local c = B.cell(x, y)
-	local h = 0.5 - inset
-	local out = {}
-	for _, p in { c + v(-h, 0.005, -h), c + v(h, 0.005, -h), c + v(h, 0.005, h), c + v(-h, 0.005, h) } do
-		local sx, sy = hud.project(p)
-		if not sx then return nil end
-		table.insert(out, sx)
-		table.insert(out, sy)
-	end
-	return out
-end
-
 local function who(state, team: number): string
 	local names = {}
 	for _, id in state.teams[team].members do
@@ -226,27 +214,31 @@ local function versus(state, sw: number, sh: number, s: number)
 		local team = if side == 1 then left else 3 - left
 		local attacking = team == ev.team
 		local kind = if attacking then ev.akind else ev.dkind
-		local open = clamp((t - (A + if attacking then 0.2 else 0.7)) * 5, 0, 1)
+		local open = clamp((t - (A + if attacking then 0.05 else 0.55)) * 5, 0, 1)
 		local lost = fell and (ev.outcome == "both" or (ev.outcome == "attacker") ~= attacking)
-		local k = a * (if lost then 0.45 else 1)
+		-- The fallen side goes dull: iron frame, grey field.
+		local k = a
+		local metal = if lost then "#5b544a" else METAL[team]
+		local field = if lost then "#2e2a26" else F.TEAMS[team].ink
+		local ink = if lost then "#8d8371" else BONE
 		local w, h = 560 * s, 92 * s
 		local slide = (1 - a) * 80 * s
 		local x = if side == 1 then sw / 2 - 52 * s - w - slide else sw / 2 + 52 * s + slide
 		local y = sh - 150 * s
-		plaque(x, y, w, h, s, METAL[team], METAL_DARK[team], k)
+		plaque(x, y, w, h, s, metal, if lost then "#2a2620" else METAL_DARK[team], k)
 		local cx = if side == 1 then x + 62 * s else x + w - 62 * s
 		local cw = 92 * s
-		shield(cx, y - 14 * s, cw, fade(METAL[team], k))
-		shield(cx, y - 9 * s, cw * 0.87, fade(F.TEAMS[team].ink, k))
+		shield(cx, y - 14 * s, cw, fade(metal, k))
+		shield(cx, y - 9 * s, cw * 0.87, fade(field, k))
 		local tx = if side == 1 then x + 126 * s else x + 24 * s
 		local tw = w - 150 * s
 		local al = if side == 1 then "left" else "right"
 		if open > 0.5 then
 			local rank = label(kind)
-			if rank == "" then glyph(kind, cx, y + 32 * s, 22 * s, fade(BONE, k)) else text(rank, cx - 60 * s, y - 8 * s, 68 * s, fade(BONE, k), "center", 120 * s, true) end
-			text(R.KINDS[kind].name, tx, y + 14 * s, 42 * s, fade(F.TEAMS[team].text, k), al, tw, true)
+			if rank == "" then glyph(kind, cx, y + 32 * s, 22 * s, fade(ink, k)) else text(rank, cx - 60 * s, y - 8 * s, 68 * s, fade(ink, k), "center", 120 * s, true) end
+			text(R.KINDS[kind].name, tx, y + 14 * s, 42 * s, fade(if lost then ink else F.TEAMS[team].text, k), al, tw, true)
 		else
-			text("?", cx - 60 * s, y - 8 * s, 68 * s, fade(BONE, k), "center", 120 * s, true)
+			text("?", cx - 60 * s, y - 8 * s, 68 * s, fade(ink, k), "center", 120 * s, true)
 			text("Unknown", tx, y + 14 * s, 42 * s, fade(FAINT, k), al, tw, true)
 		end
 		text(if lost then "Fallen" elseif attacking then "Attacks" else "Defends", tx, y + 61 * s, 20 * s, fade(FAINT, k), al, tw)
@@ -291,34 +283,15 @@ function M.draw(state, tv_team: number, mover)
 		hud.box(0, 0, sw, h, "#070504")
 		hud.box(0, sh - h, sw, h, "#070504")
 	end
-	-- Where the last move came from, and the controller's cursor.
-	if g.last and not sv.busy and g.phase == "play" then
-		local q = cell_quad(g.last.fx, g.last.fy, 0.34)
-		if q then hud.polygon(q, fade(METAL[g.last.team], 0.30)) end
-	end
-	if tv_team > 0 and g.phase == "play" and g.turn == tv_team and not sv.busy then
-		local c = state.cursor
-		local p = if c.sel ~= 0 then R.piece(g, c.sel) else nil
-		if p then
-			for _, m in R.moves(g, p) do
-				local q = cell_quad(m[1], m[2], 0.26)
-				if q then hud.polygon(q, if m[3] then "#e2502e90" else fade(METAL[tv_team], 0.45)) end
-			end
-			local q = cell_quad(p.x, p.y, 0.04)
-			if q then hud.polygon(q, fade(METAL[tv_team], 0.40)) end
-		end
-		local q = cell_quad(c.x, c.y, 0.02)
-		if q then hud.polygon(q, "#efe4cc48") end
-	end
-	-- Ranks over the figures that are known.
-	if not film then
+	-- Ranks on the near edge of the plinths, for the figures that are known.
+	if not film and not (sv.busy and sv.ev and sv.ev.kind == "intro") then
 		for _, p in g.pieces do
 			local f = state.figs[key(p.id)]
 			if p.alive and f and (f.open or p.team == tv_team) then
 				local e = world.get(if f.open then f.shown else f.hidden)
 				local at = if e then e.pos else B.cell(p.x, p.y)
-				local x, y = hud.project(at + v(0, F.top(if f.open then p.kind else "bearer") * F.SCALE + 0.06, 0))
-				if x and y then badge(p.kind, x, y, s, p.team, false) end
+				local x, y = hud.project(at + v(0, 0.02, 0.44))
+				if x and y then badge(p.kind, x, y + 12 * s, s, p.team, false) end
 			end
 		end
 	end

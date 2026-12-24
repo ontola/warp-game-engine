@@ -230,6 +230,20 @@ def column(x, y, h, mat, base, broken=False, seed=0):
     return out
 
 
+def shards():
+    """Bits of a fallen figure, about a metre across: the game scales them."""
+    from armour import rock
+    for k, name in enumerate(('shard_a', 'shard_b')):
+        reset(); r = rock((0, 0, 0), 0.5, kind_mat('carved'), 40 + k); mod(r, 'DECIMATE', ratio=160 / tris(r), use_collapse_triangulate=True); write([r], name)
+    for metal in ('gold', 'silver'):
+        reset(); bm = bmesh.new(); bmesh.ops.create_grid(bm, x_segments=7, y_segments=6, size=0.5); rng = np.random.default_rng(9)
+        for v in bm.verts:
+            x, y, _ = v.co; edge = max(abs(x), abs(y)) > 0.45
+            # A plate torn along its edge and bent.
+            v.co = (x + (rng.normal(0, 0.07) if edge else 0), y * 0.8 + (rng.normal(0, 0.07) if edge else 0), 0.34 * math.cos(x * 2.6) + 0.10 * math.sin(y * 5 + x * 3))
+        me = bpy.data.meshes.new('plate'); bm.to_mesh(me); bm.free(); me.materials.append(kind_mat(metal)); o = link('plate', me); mod(o, 'SOLIDIFY', thickness=0.05); mod(o, 'TRIANGULATE'); write([o], f'shard_{metal}')
+
+
 def props():
     """Side colonnades (one long ruin per side), rubble and bronze braziers."""
     reset(); marble = photo_mat('column', 'rock_face_03', (1.0, 0.96, 0.88), 512, 0.85, 1.45); cv = kind_mat('carved'); out = []; hs = [4.4, 4.4, 2.3, 4.4, 1.3, 4.4, 4.4]
@@ -289,6 +303,6 @@ def land():
 
 
 if __name__ == '__main__':
-    for w in sys.argv[1:] or ['board', 'castle', 'props', 'land']:
+    for w in sys.argv[1:] or ['board', 'castle', 'props', 'shards', 'land']:
         if w == 'castle': castle('sun'); castle('moon')
         else: globals()[w]()

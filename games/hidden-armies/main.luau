@@ -199,6 +199,9 @@ local function new_game()
 		R.place(state.g, t, Bot.layout(roll))
 		state.teams[t].ready = is_bot_team(t)
 	end
+	for _, tag in { "mark", "rubble" } do
+		for _, id in world.find(tag) do world.remove(id) end
+	end
 	state.show = Show.new()
 	state.bot_at = 0
 	state.cursor = { x = 3, y = 1, sel = 0 }
@@ -238,11 +241,11 @@ end
 
 local function init()
 	sky.set("afternoon:clear")
-	-- Low and from the side: long shadows, but no castle's shadow on the board.
-	light.set({ sun = vector.normalize(v(-0.80, 0.52, 0.30)) })
-	post.set({ bloom = 0.3, vignette = 0.3, saturation = 1.05, contrast = 1.06 })
+	light.set({ sun = B.SUN, exposure = 13.45 })
+	post.set({ bloom = 0.3, vignette = 0.34, saturation = 1.08, contrast = 1.14 })
 	world.warm("sphere", { color = "#ffd27a", emissive = 2, surface = false })
-	world.warm("cube", { color = "#ffffff", emissive = 0.6 })
+	for _, m in { "shard_a", "shard_b", "shard_gold", "shard_silver" } do world.warm(`assets/court/{m}.glb`, {}) end
+	world.warm("cube", { color = "#fff0d0", emissive = 0.9, surface = false })
 	fx.warm_explosions()
 	F.warm()
 	B.build(7)
@@ -309,6 +312,7 @@ local function tick(dt: number, input)
 	end
 	local was = state.show.busy
 	Show.tick(state, dt)
+	Show.marks(state, tv_team())
 	local lit = B.burn(game.time(), game.tick())
 	for _, l in Show.lights(state) do table.insert(lit, l) end
 	lights.set(lit)
@@ -392,7 +396,7 @@ return {
 	players_changed = players_changed,
 	controls = { { "move", "Move the cursor (no phone)" }, { "A", "Select, move, ready" }, { "B", "Drop the selection" }, { "Y", "New setup" } },
 	debug = {
-		selftest = rules_test.run, apply = apply, new_game = new_game,
+		selftest = rules_test.run, apply = apply, new_game = new_game, go = begin_if_ready,
 		-- Stage a battle in mid-field for shots: team 1's `a` attacks team 2's `b`.
 		duel = function(a: string, b: string, x: number?)
 			local g = state.g

@@ -10,6 +10,9 @@ local M = {}
 
 M.TILE = 1.0
 M.TOP = 0.36 -- height of a slab's top: where plinths stand
+-- Towards the sun: low and from the side, so shadows are long but no
+-- castle's shadow lies on the board.
+M.SUN = vector.normalize(vec(-0.70, 0.58, 0.44))
 M.FAR = 14.0 -- how far each castle's wall stands from the middle
 
 -- Fire baskets: in front of each castle and between the columns.
@@ -59,9 +62,17 @@ function M.build(seed: number)
 		if not in_court and not at_wall then
 			n += 1
 			local s = 0.42 + 0.30 * math.abs(sin(k * 7.13))
-			put(if k % 3 == 0 then "assets/trees/pine-a-low.glb" else "assets/trees/spruce-a-low.glb", vec(x, -0.25, z), a * 3, s)
+			put(`assets/trees/spruce-a{if game.phone() then "-low" else ""}-{k % 6}.gltf`, vec(x, -0.25, z), a * 3, s)
 		end
 	end
+end
+
+-- A puff of fire: soft glowing gas that swirls, cools to red and is gone.
+function M.fire(at: vector, dir: vector, o: any)
+	fx.particles(at, {
+		preset = "embers", shape = "soft", count = o.count, radius = o.radius, direction = dir, spread = o.spread, speed = o.speed, life = o.life, size = o.size,
+		color = "#ff6414", color_end = "#90140200", glow = o.glow or 9000, additive = 0.9, gravity = -2.2, drag = 1.4, turbulence = 5, bounce = 0, duration = o.duration or 0,
+	})
 end
 
 -- Fire in the baskets, every tick: tongues, sparks and a wavering light.
@@ -69,10 +80,11 @@ function M.burn(t: number, tick: number)
 	local list = {}
 	for i, f in M.FIRES do
 		local at = f + vec(0, 1.52, 0)
-		if (tick + i * 3) % 5 == 0 then
+		if (tick + i * 3) % 6 == 0 then
 			local j = tick * 0.37 + i * 2.1
-			fx.flame(at + vec(sin(j) * 0.12, 0.10, cos(j * 1.3) * 0.12), 0.34, 0.62 + 0.20 * sin(j * 2.7), 0.42)
+			fx.flame(at + vec(sin(j) * 0.12, -0.02, cos(j * 1.3) * 0.12), 0.20, 0.36 + 0.14 * sin(j * 2.7), 0.36)
 		end
+		if (tick + i) % 3 == 0 then M.fire(at, vec(0, 1, 0), { count = 9, radius = 0.17, speed = { 0.8, 1.9 }, life = { 0.28, 0.62 }, size = { 0.20, 0.03 }, spread = 0.22 }) end
 		if (tick + i * 11) % 46 == 0 then fx.particles(at + vec(0, 0.2, 0), { preset = "embers", count = 3, speed = { 0.4, 1.2 }, life = { 0.8, 1.6 } }) end
 		local w = 0.86 + 0.09 * sin(t * 11 + i * 1.7) + 0.07 * sin(t * 23.3 + i)
 		table.insert(list, { pos = at + vec(0, 0.45, 0), color = "#ff9440", intensity = 5200 * w, range = 6.5 })

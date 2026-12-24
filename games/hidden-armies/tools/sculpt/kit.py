@@ -2,7 +2,7 @@
 (`pip install bpy`): armour and cloth grown from a posed body, simulated
 capes, weapons, helmets, procedural materials, and the bake to one low-poly
 glTF with base colour, normal and occlusion/roughness/metalness maps."""
-import json, math, os, struct
+import json, math, os, struct, time
 import bpy, bmesh
 import numpy as np
 from mathutils import Matrix, Vector, noise
@@ -482,15 +482,39 @@ def low(objs, budget, name):
     return sharpen(ob, 62)
 
 
+def unseen(ob, reach=0.5, rays=20):
+    """Delete the faces no eye can meet: insides of plates, sleeves and boots.
+    A face goes when no ray from it gets `reach` metres away."""
+    from mathutils.bvhtree import BVHTree
+    bm = bmesh.new(); bm.from_mesh(ob.data); bm.normal_update(); tree = BVHTree.FromBMesh(bm)
+    rng = np.random.default_rng(5); d = rng.normal(size=(rays, 3)); d /= np.linalg.norm(d, axis=1)[:, None]; dirs = [Vector(x) for x in d]
+    gone = []
+    for f in bm.faces:
+        c = f.calc_center_median(); n = f.normal
+        spots = [c] + [c.lerp(v.co, 0.7) for v in f.verts]; seen = False
+        for x in dirs:
+            r = (x + n * 1.02).normalized()
+            if any(tree.ray_cast(p + n * 0.003, r, reach)[0] is None for p in spots): seen = True; break
+        if not seen: gone.append(f)
+    k = len(gone); bmesh.ops.delete(bm, geom=gone, context='FACES'); bm.to_mesh(ob.data); bm.free()
+    print(f'  {k} unseen faces dropped', flush=True)
+    return ob
+
+
 def bake(hi, lo, size, path, base_scale=1.0, cage=0.009):
     """Bake hi's materials onto lo and write path (.glb)."""
     sc = bpy.context.scene
+    t1 = time.time()
+    bm = bmesh.new(); bm.from_mesh(lo.data)
+    # The underside stands on the board: no texture for it.
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if all(v.co.z < 0.004 for v in f.verts)], context='FACES'); bm.to_mesh(lo.data); bm.free()
     active(lo)
     bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.0, scale_to_bounds=False)
     bpy.ops.uv.average_islands_scale()
     bpy.ops.uv.pack_islands(margin=3.0 / size, rotate=True)
     bpy.ops.object.mode_set(mode='OBJECT')
+    print(f'  uv {time.time() - t1:.0f} s', flush=True)
     bm = bpy.data.materials.new('bake'); bm.use_nodes = True; lo.data.materials.clear(); lo.data.materials.append(bm)
     srcs = {s.material for s in hi.material_slots if s.material}
     imgs = {}
@@ -508,15 +532,18 @@ def bake(hi, lo, size, path, base_scale=1.0, cage=0.009):
                 if ch == 'base': nt.links.new(c.outputs['base'], em.inputs['Color'])
                 else:
                     cb = nt.nodes.new('ShaderNodeCombineColor'); cb.name = 'zc'
-                    ao = nt.nodes.new('ShaderNodeAmbientOcclusion'); ao.name = 'za'; ao.samples = 16; ao.inputs['Distance'].default_value = 0.5
+                    ao = nt.nodes.new('ShaderNodeAmbientOcclusion'); ao.name = 'za'; ao.samples = 4; ao.inputs['Distance'].default_value = 0.35
+                    ao.only_local = True  # not the low mesh, which lies on the same surface
                     nt.links.new(ao.outputs['AO'], cb.inputs[0]); nt.links.new(c.outputs['rough'], cb.inputs[1]); nt.links.new(c.outputs['metal'], cb.inputs[2])
                     nt.links.new(cb.outputs[0], em.inputs['Color'])
                 nt.links.new(em.outputs[0], out.inputs['Surface'])
         bpy.ops.object.select_all(action='DESELECT'); hi.select_set(True); lo.select_set(True)
         bpy.context.view_layer.objects.active = lo
         b = sc.render.bake; b.use_selected_to_active = True; b.cage_extrusion = cage; b.max_ray_distance = cage * 2.5
-        sc.cycles.samples = 8
+        sc.cycles.samples = 4 if ch == 'normal' else 8
+        t0 = time.time()
         bpy.ops.object.bake(type='NORMAL' if ch == 'normal' else 'EMIT', use_clear=True, margin=size // 32)
+        print(f'  {ch} {time.time() - t0:.0f} s', flush=True)
         for m, sock in saved:
             nt = m.node_tree; out = next(x for x in nt.nodes if x.type == 'OUTPUT_MATERIAL')
             nt.links.new(sock, out.inputs['Surface'])
