@@ -3208,6 +3208,8 @@ const EYE_HALF: f32 = 0.066;
 const EYE_RADIUS: f32 = 0.066 * 0.94;
 // The iris, in radii of the eyeball.
 const IRIS: f32 = 0.35;
+// Where the texture notes the pupil's radius and the vessels (warp_skin `eye`).
+const EYE_NOTE: vec2<f32> = vec2<f32>(0.914, 0.086) - 0.066 * 0.93;
 
 struct EyeSurface { base: vec3<f32>, n: vec3<f32>, rough: f32, open: f32, mirror: f32 };
 
@@ -3296,6 +3298,10 @@ fn eye_surface(layer: i32, uv: vec2<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>, ax
         let hit = d + into.xy * max(z - 0.88, 0.0) / max(-into.z, 0.3);
         let seen = mix(d, hit, 1.0 - smoothstep(0.92, 1.0, r));
         let q = length(seen) / IRIS;
+        // A preview too small to hold the note has some colour of the eye there.
+        let noted = textureSampleLevel(albedo, samp, EYE_NOTE, layer, albedo_lod_floor(layer)).rgb;
+        let note = select(vec2<f32>(0.30, 0.3), noted.rg, noted.b < 0.004);
+        let pupil = note.x;
         let at = EYE_CENTRE + seen * vec2<f32>(1.0, -1.0) * EYE_RADIUS;
         var fine = tex_w(layer, at, duv_x, duv_y).rgb;
         let ray = seen / max(length(seen), 1e-4);
@@ -3303,14 +3309,16 @@ fn eye_surface(layer: i32, uv: vec2<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>, ax
         let wander = 0.5 * vnoise(seen * 14.0 + 7.0);
         let strands = 0.6 * abs(2.0 * vnoise(ray * (9.0 + wander) + q * 0.9 + 31.0) - 1.0) + 0.4 * abs(2.0 * vnoise(ray * 21.0 + q * 2.2 + wander + 57.0) - 1.0);
         let iris = 1.0 - smoothstep(0.90, 1.06, q + 0.05 * (vnoise(ray * 6.0 + 71.0) - 0.5));
-        fine *= mix(1.0, 0.62 + 1.05 * strands, iris * smoothstep(0.30, 0.42, q));
+        fine *= mix(1.0, 0.62 + 1.05 * strands, iris * smoothstep(pupil - 0.01, pupil + 0.11, q));
         let soft = max(0.02, pixel);
-        fine = mix(fine, vec3<f32>(0.004), 1.0 - smoothstep(0.31 - soft, 0.31 + soft, q));
+        fine = mix(fine, vec3<f32>(0.004), 1.0 - smoothstep(pupil + 0.01 - soft, pupil + 0.01 + soft, q));
         // Vessels in the white, finer and more towards the corners.
-        let bend = vec2<f32>(vnoise(d * 5.0 + 3.0), vnoise(d * 5.0 + 19.0)) * 0.9;
-        let vessel = 1.0 - smoothstep(0.0, 0.07, abs(vnoise(d * vec2<f32>(4.0, 9.0) + bend + 11.0) - 0.5));
-        let thin = 1.0 - smoothstep(0.0, 0.05, abs(vnoise(d * vec2<f32>(9.0, 19.0) + bend * 2.0 + 41.0) - 0.5));
-        let red = (1.0 - iris) * clamp(0.45 * vessel + 0.3 * thin, 0.0, 0.6) * smoothstep(1.15, 2.4, r);
+        // They come out of the corners, wind, and thin out before the iris.
+        let wind = vec2<f32>(vnoise(d * 7.0 + 3.0), vnoise(d * 7.0 + 19.0)) + 0.4 * vec2<f32>(vnoise(d * 23.0 + 5.0), vnoise(d * 23.0 + 29.0));
+        let vessel = 1.0 - smoothstep(0.0, 0.05 + pixel, abs(vnoise(d * vec2<f32>(3.5, 13.0) + wind * 1.3 + 11.0) - 0.5));
+        let thin = 1.0 - smoothstep(0.0, 0.06 + pixel, abs(vnoise(d * vec2<f32>(9.0, 27.0) + wind * 1.7 + 41.0) - 0.5));
+        let out = smoothstep(1.1, 2.6 - 0.9 * note.y, r);
+        let red = (1.0 - iris) * clamp((0.5 * vessel + 0.35 * thin) * (0.35 + 1.6 * note.y) + 0.32 * note.y, 0.0, 0.85) * out;
         fine *= mix(vec3<f32>(1.0), vec3<f32>(0.86, 0.42, 0.36), red);
         color = mix(base, fine, close);
     }

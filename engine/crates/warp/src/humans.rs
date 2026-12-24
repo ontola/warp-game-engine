@@ -1108,6 +1108,7 @@ impl Humans {
             if let Some(profile) = pool.anatomy(name, k) {
                 style.get_or_insert_with(Default::default).anatomy = Some(profile);
             }
+            if pool.cfg.look.is_some() { style.get_or_insert_with(Default::default).look = pool.cfg.look; }
             let fingers = pool.cfg.fingers && !street;
             let mut model = rig.character.warp_human_styled(
                 &person,
