@@ -88,7 +88,7 @@ local BED_DB, ROLL_DB, CAR_DB = -10 + MASTER_DB, -8 + MASTER_DB, -4 + MASTER_DB
 local RAIN_DB = -15 + MASTER_DB
 local LEAVES_DB, BROOK_DB = -10 + MASTER_DB, -5 + MASTER_DB
 -- Freewheels: a player's own hub is clear, a bot's is in the background.
-local HUB_DB, HUB_BOT_DB = -5 + MASTER_DB, -14 + MASTER_DB
+local HUB_DB, HUB_BOT_DB = -9 + MASTER_DB, -18 + MASTER_DB
 local LEAVES_TRIM, BROOK_TRIM, HUB_TRIM = 14, 7, 5
 local BED_TRIM, ROLL_TRIM, CAR_TRIM = 18.4, 21.0, -9.5
 
@@ -182,7 +182,14 @@ local function new()
 			hubs[slot] = nil
 			return
 		end
-		if speed then sound.set_param(voice, "speed", speed) end
+		if speed then
+			-- A recording is played faster and slower instead.
+			if sound.recorded("freewheel") then
+				sound.set_param(voice, "rate", clamp(0.55 + speed / 14.0, 0.6, 1.5))
+			else
+				sound.set_param(voice, "speed", speed)
+			end
+		end
 		if h then h.voice, h.gain = voice, gain else hubs[slot] = { voice = voice, gain = gain } end
 	end
 
@@ -219,10 +226,11 @@ local function new()
 		else
 			sound.set_param(bed, "gain", bed_gain)
 		end
-		-- Leaves, the nearest water, and whoever is calling.
+		-- Leaves, and whoever is calling. The brook is heard only while one
+		-- runs through the middle of the picture (full at 7 m, gone at 19).
 		local b = BEDS[biome] or BEDS.alpine
 		leaves, leaves_gain = bed_at("leaves", leaves, leaves_gain, b[3] * gain_of(LEAVES_DB - duck * 6) * bed_trim("leaves", LEAVES_TRIM), min(1, dt * 2))
-		local near = if water then clamp(1.0 - vector.magnitude(water - focus) / 38.0, 0, 1) else 0.0
+		local near = if water then clamp((19.0 - vector.magnitude(water - focus)) / 12.0, 0, 1) else 0.0
 		brook, brook_gain = bed_at("brook", brook, brook_gain, near * near * gain_of(BROOK_DB - duck * 4) * bed_trim("brook", BROOK_TRIM), min(1, dt * 3), if water then place(water) else nil)
 		nature.update(dt)
 		-- Rain on the ground, under the bed.

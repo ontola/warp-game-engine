@@ -32,10 +32,11 @@ local HIKER_RADIUS = 0.55
 local HIKER_WALK = 1.1
 local RIDER_SCALE = Bike.SCALE
 
+local CAR_KINDS = { "wagon-teal", "sport-vermilion", "wagon-ochre", "sport-pearl", "wagon-vermilion" }
 local CARS, BEARS, HIKERS, ANIMALS, BOULDERS = 6, 2, 8, 20, 7
 local BOULDER_ROOM = 160
 local BOULDER_RADIUS = 1.05
-local CAR_ROOM, BEAR_ROOM, HIKER_ROOM, ANIMAL_ROOM = 560, 380, 260, 340
+local BEAR_ROOM, HIKER_ROOM, ANIMAL_ROOM = 380, 260, 340
 local HIDDEN = vec(0, -1500, 0)
 local FANS = if game.phone() then 5 else 18
 local PEOPLE_SCALE = 1.2
@@ -70,7 +71,15 @@ local function new()
 		end
 		return list
 	end
-	local car_pool = pool(CARS, CAR_ROOM, 3.0, 1)
+	-- Cars are baked models (tools/bake_built.py).
+	local car_pool: { any } = {}
+	for i = 1, CARS do
+		local model = `assets/props/car-{CAR_KINDS[(i - 1) % #CAR_KINDS + 1]}{if game.phone() then "-low" else ""}.glb`
+		world.warm(model)
+		local id, err = world.spawn(model, { pos = HIDDEN + vec(i * 4, 0, -20), size = 0.95, solid = false, visible = false })
+		if not id then error(`traffic: {err}`) end
+		car_pool[i] = { id = id, room = 0, shown = false, user = nil }
+	end
 	local bear_pool = pool(BEARS, BEAR_ROOM, 2.6, 1)
 	local hiker_pool = pool(HIKERS, HIKER_ROOM, 2.4, RIDER_SCALE * 0.9)
 	local animal_pool = pool(ANIMALS, ANIMAL_ROOM, 2.4, 1)
@@ -131,26 +140,6 @@ local function new()
 	end
 
 	-- ── Models ──────────────────────────────────────────────────────────────
-
-	local PAINTS = { "c94d46", "3f6fb5", "e7c14b", "f0ece0", "3c8a63", "8a5fb0" }
-	local function car_mesh(slot: any, k: number)
-		local paint, glass, rubber = hex(PAINTS[(k - 1) % #PAINTS + 1]), hex("304756"), hex("293038")
-		lp.finish(1)
-		lp.box(vec(0, 0.7, 0), vec(1.8, 0.65, 3.8), paint)
-		lp.box(vec(0, 1.22, 0.25), vec(1.6, 0.6, 2.0), glass)
-		lp.box(vec(0, 1.56, 0.25), vec(1.7, 0.12, 2.15), paint)
-		lp.finish(0)
-		for _, x in { -0.85, 0.85 } do
-			for _, z in { -1.2, 1.2 } do
-				lp.ring(vec(x, 0.4, z), 0.32, 0.11, rubber, 10, vec(1, 0, 0), vec(0, 1, 0), vec(0, 0, 1))
-			end
-			lp.box(vec(x * 0.7, 0.8, -1.92), vec(0.32, 0.18, 0.05), hex("fff1b7"))
-			lp.box(vec(x * 0.7, 0.8, 1.92), vec(0.32, 0.18, 0.05), hex("c94d46"))
-		end
-		lp.box(vec(0, 0.46, -1.92), vec(1.82, 0.13, 0.08), hex("c6c7bb"))
-		lp.box(vec(0, 0.46, 1.92), vec(1.82, 0.13, 0.08), hex("c6c7bb"))
-		commit(slot, "car")
-	end
 
 	local function bear_mesh(slot: any, snow: boolean)
 		local fur = if snow then hex("ece8dc") else hex("5b3d27")
@@ -236,7 +225,6 @@ local function new()
 		commit(slot, "boulder")
 	end
 
-	for k, slot in car_pool do car_mesh(slot, k) end
 	for k, slot in hiker_pool do hiker_mesh(slot, k) end
 	local bears_snow: boolean? = nil
 	local animal_kind = ""

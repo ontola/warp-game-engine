@@ -48,6 +48,8 @@ software Vulkan, no GPU timing).
   whose clicks follow the wheel (24 to a turn), also in the air. All synth,
   levelled with `warp audio render --json`; checked by spectrogram and
   numbers, not by ear. In a patch, `env` times count from the point before.
+- Cars, houses and gates are baked models (`tools/bake_built.py`): 9,000
+  triangles for a car (2,200 on phones), 2,400 for a chalet.
 
 ## Measured and open
 
@@ -55,4 +57,4 @@ software Vulkan, no GPU timing).
   water and shrubs: 8.5 to 10.3 ms GPU at 4K, 2.9 to 4.1 ms at 1080p
   (main 5.5 and 1.9). The later rounds are not timed yet.
 - Not run on a real phone, only with `WARP_PHONE=1`.
-- Cars, houses and the start gate are still low poly.
+- Animals other than sheep, fences and boulder rolls are still low poly.

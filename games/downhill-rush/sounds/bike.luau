@@ -15,16 +15,17 @@ end)
 -- crawl and a zipping rattle at speed.
 sound("freewheel", function()
   loop()
-  local TEETH, ROUND = 24, 2.1 -- metres round the tyre
+  local TEETH, ROUND = 18, 2.1 -- metres round the tyre
   local rate = clamp(param("speed", 6), 0.3, 25) * (TEETH / ROUND) * (1 + wander(2) * 0.012)
-  -- Seconds since the last click, from a saw that wraps at each tooth.
+  -- Seconds since the last click, from a saw that wraps at each tooth. A
+  -- greased pawl drops softly: the tap swells over a millisecond, no snap.
   local since = (saw(rate) * 0.5 + 0.5) / rate
-  local tap = noise() * expr("exp(-s * 2500)", { s = since })
+  local tap = lowpass(noise(), 5200) * expr("s * 1400 * exp(1 - s * 1400)", { s = since })
   -- The pawls are not all alike, and the wheel is not quite true.
-  local uneven = 0.78 + sine(rate * 0.5) * 0.16 + sine(rate / TEETH) * 0.1
-  local steel = modal(tap * uneven, 2350 * rand(0.92, 1.1), 1, { { 1, 0.006, 1 }, { 1.72, 0.005, 0.8 }, { 2.63, 0.003, 0.5 } })
-  local body = modal(tap * uneven, 640, 1, { { 1, 0.012, 1 } }) -- the hub shell and the frame
-  return (steel * 0.2 + body * 0.05 + bandpass(tap, 4200, 0.8) * 0.12) * 1.1 * param("gain", 1) * adsr(0.02, 0.05, 1, 0.05)
+  local uneven = 0.75 + sine(rate * 0.5) * 0.14 + sine(rate / TEETH) * 0.12
+  local pawl = bandpass(tap * uneven, 2600 * rand(0.94, 1.06), 1.4)
+  local shell = bandpass(tap * uneven, 1150, 2.2) -- the hub shell, a hollow little tock
+  return lowpass(pawl * 0.55 + shell * 0.9, 4200) * 0.8 * param("gain", 1) * adsr(0.06, 0.05, 1, 0.08)
 end)
 
 -- A bunny hop: the tyres let go and the frame springs up.

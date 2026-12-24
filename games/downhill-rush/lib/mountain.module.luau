@@ -67,6 +67,17 @@ for i = 0, TUFT_FORMS - 1 do table.insert(SCANNED, `assets/props/tuft-{i}.glb`) 
 for i = 0, SAGUARO_FORMS - 1 do table.insert(SCANNED, `assets/props/saguaro-{i}.glb`) end
 for i = 0, BARREL_FORMS - 1 do table.insert(SCANNED, `assets/props/barrel-{i}.glb`) end
 
+-- Cars, houses and gates (tools/bake_built.py).
+local PARKED = { `assets/props/car-wagon-teal{SWARD_LOD}.glb`, `assets/props/car-wagon-ochre{SWARD_LOD}.glb` }
+for _, model in PARKED do table.insert(SCANNED, model) end
+for i = 0, 2 do
+	table.insert(SCANNED, `assets/props/chalet-{i}.glb`)
+	table.insert(SCANNED, `assets/props/chalet-snow-{i}.glb`)
+end
+for i = 0, 1 do table.insert(SCANNED, `assets/props/adobe-{i}.glb`) end
+table.insert(SCANNED, "assets/props/gate-start.glb")
+table.insert(SCANNED, "assets/props/gate-finish.glb")
+
 local CHUNK = 30.0
 local ROW = 0.5 -- Fine rows so ledges are as sharp on screen as under the wheels.
 local NROWS = floor(CHUNK / ROW) + 1
@@ -93,8 +104,8 @@ local SNOW = vec(0.86, 0.87, 0.9)
 local ASPHALT = hex("505963")
 local WHITE = vec(1, 1, 1)
 local PLANK = vec(0.47, 0.35, 0.24)
-local ROOFS = { hex("b8493c"), hex("8f4a3a"), hex("5d6b7a"), hex("a8643c") }
-local WALLS = { hex("efe4cf"), hex("e2d3b8"), hex("d9c7a6") }
+local ROOFS = { hex("6e4a3a"), hex("5f4638"), hex("5a5d60"), hex("70543f") }
+local WALLS = { hex("7a5f47"), hex("6f5844"), hex("84694f") }
 
 -- Ground colours per biome: grass, grass_dark, meadow, dirt, dirt_dark, stone,
 -- cliff, scree, sand, forest_floor, fern.
@@ -395,44 +406,16 @@ local function new()
 
 	local L: (s: number, d: number, y: number?) -> vector
 
-	-- A house: walls, a gable roof, a door, a chimney. `yaw` turns it a little
-	-- off the street.
-	local function house(lp: any, p: vector, s: number, yaw: number, k: number)
+	-- A house, `yaw` turns it a little off the street its door looks at.
+	local function house(p: vector, s: number, yaw: number, k: number)
 		local fx, fz = course.forward(s)
 		local ca, sa = cos(yaw), sin(yaw)
-		local bz = vec(fx * ca - fz * sa, 0, fx * sa + fz * ca)
-		local bx = cross(UP, bz)
-		local wall = WALLS[k % #WALLS + 1]
-		if desert then wall = hex("d9a877") end
-		local roof = if snow then mix(ROOFS[k % #ROOFS + 1], SNOW, 0.8) else ROOFS[k % #ROOFS + 1]
-		local w, l, hh, rise = 2.1, 2.3, 2.5, 1.5
-		local base = p - vec(0, 0.8, 0)
-		lp.box(base + vec(0, (hh + 0.8) * 0.5, 0), vec(w * 2, hh + 0.8, l * 2), wall, bx, UP, bz)
-		local top = p + vec(0, hh, 0)
-		local e0, e1 = top - bx * (w + 0.3), top + bx * (w + 0.3)
-		local r0, r1 = top + vec(0, rise, 0) - bz * (l + 0.3), top + vec(0, rise, 0) + bz * (l + 0.3)
-		if desert then
-			-- Flat roofed, with a parapet.
-			lp.box(top + vec(0, 0.15, 0), vec(w * 2 + 0.3, 0.3, l * 2 + 0.3), darkened(wall, 0.12), bx, UP, bz)
-		else
-			lp.quad(e0 - bz * (l + 0.3), e0 + bz * (l + 0.3), r1, r0, roof, top - vec(0, 1, 0))
-			lp.quad(e1 + bz * (l + 0.3), e1 - bz * (l + 0.3), r0, r1, darkened(roof, 0.1), top - vec(0, 1, 0))
-			for side = -1, 1, 2 do
-				local g = top + bz * (side * l)
-				lp.tri(g - bx * w, g + bx * w, g + vec(0, rise, 0), darkened(wall, 0.06), top)
-			end
-			lp.box(top + bx * (w * 0.5) + vec(0, rise * 0.75, 0) + bz * 0.6, vec(0.5, 1.3, 0.5), darkened(wall, 0.25), bx, UP, bz)
-		end
-		-- Door and windows on the street side and the downhill side.
-		local dark = hex("4a3b33")
-		lp.box(p + bz * (l + 0.03) + vec(0, 0.95, 0), vec(0.8, 1.7, 0.06), dark, bx, UP, bz)
-		lp.box(p + bz * (l + 0.03) + bx * 1.25 + vec(0, 1.5, 0), vec(0.6, 0.6, 0.06), hex("8fb6c9"), bx, UP, bz)
-		lp.box(p - bx * (w + 0.03) + vec(0, 1.5, 0), vec(0.06, 0.6, 0.7), hex("8fb6c9"), bx, UP, bz)
-		lp.box(p + bx * (w + 0.03) + vec(0, 1.5, 0), vec(0.06, 0.6, 0.7), hex("8fb6c9"), bx, UP, bz)
+		local model = if desert then `adobe-{k % 2}` elseif snow then `chalet-snow-{k % 3}` else `chalet-{k % 3}`
+		table.insert(job.trees, { `assets/props/{model}.glb`, p, math.atan2(fx * ca - fz * sa, fx * sa + fz * ca), 1.0 })
 	end
 
 	local function hay(lp: any, p: vector)
-		local col = if snow then mix(hex("d9b24c"), SNOW, 0.5) else hex("d9b24c")
+		local col = if snow then mix(hex("a98f55"), SNOW, 0.5) else hex("a98f55")
 		lp.cone(p - vec(0, 0.2, 0), 0.75, 0.75, 1.15, 9, col, nil, nil, nil, 0, nil, true)
 		lp.cone(p + vec(0, 0.55, 0), 0.77, 0.77, 0.12, 9, darkened(col, 0.2), nil, nil, nil, 0, nil, false)
 	end
@@ -934,41 +917,17 @@ local function new()
 		return nil, nil
 	end
 
-	local function parked_car(lp: any, road: any)
+	local function parked_car(road: any)
 		local c = course
 		for side = -1, 1, 2 do
 			local s, d = parking_spot(road, side)
 			if s and d then
-				local body = if floor(road.s) % 2 == 0 then hex("76b9b2") else hex("d78457")
-				local glass, rubber = hex("304756"), hex("293038")
 				local offset = s - c.road_line(road, d)
 				local fwd = normalize(L(c.road_line(road, d + 0.5) + offset, d + 0.5) - L(c.road_line(road, d - 0.5) + offset, d - 0.5))
 				local right = normalize(cross(UP, fwd))
 				local up = normalize(cross(fwd, right))
-				local at = L(s, d)
-				local function P(x: number, y: number, z: number): vector
-					return at + right * x + up * y + fwd * z
-				end
-				local function B(x: number, y: number, z: number, sx: number, sy: number, sz: number, col: vector)
-					lp.box(P(x, y, z), vec(sx, sy, sz), col, right, up, fwd)
-				end
-				B(0, 0.7, 0, 1.75, 0.65, 3.5, body)
-				B(0, 1.22, 0.2, 1.58, 0.65, 2.1, glass)
-				B(0, 1.57, 0.2, 1.68, 0.13, 2.3, hex("eee8d7"))
-				for _, x in { -0.83, 0.83 } do
-					B(x, 1.23, 0.2, 0.08, 0.66, 0.12, body)
-					for _, z in { -1.08, 1.08 } do
-						lp.ring(P(x, 0.4, z), 0.3, 0.1, rubber, 8, right, up, fwd)
-					end
-					B(x * 0.7, 0.8, -1.78, 0.3, 0.18, 0.05, hex("fff1b7"))
-					B(x * 0.7, 0.8, 1.78, 0.3, 0.18, 0.05, hex("c94d46"))
-				end
-				B(0, 0.46, -1.78, 1.77, 0.13, 0.08, hex("c6c7bb"))
-				B(0, 0.46, 1.78, 1.77, 0.13, 0.08, hex("c6c7bb"))
-				-- Luggage on roof rails makes it read as a trailhead support wagon.
-				B(0, 1.73, -0.45, 1.45, 0.07, 0.07, rubber)
-				B(0, 1.73, 0.85, 1.45, 0.07, 0.07, rubber)
-				B(0, 1.91, 0.2, 1.12, 0.28, 1.35, hex("cdab62"))
+				local turn = vec(math.asin(clamp(-fwd.y, -1, 1)), math.atan2(fwd.x, fwd.z), math.atan2(right.y, up.y))
+				table.insert(job.trees, { PARKED[floor(road.s) % 2 + 1], L(s, d), turn, 0.95 })
 				road.parked = { s = s, d = d }
 				return
 			end
@@ -1009,29 +968,8 @@ local function new()
 		local left, right = L(s, -w), L(s, w)
 		local top = max(left.y, right.y) + 4.2
 		local wood = lightened(TRUNK, 0.1)
-		lp.beam(left - vec(0, 0.5, 0), vec(left.x, top, left.z), 0.35, wood)
-		lp.beam(right - vec(0, 0.5, 0), vec(right.x, top, right.z), 0.35, wood)
-		local a = vec(left.x, top - 0.2, left.z)
-		local b = vec(right.x, top - 0.2, right.z)
-		local squares = 16
 		local fx, fz = c.forward(s)
-		local fwd = vec(fx, 0, fz)
-		for i = 0, squares - 1 do
-			for j = 0, 1 do
-				local p0 = mix(a, b, i / squares) - vec(0, j * 0.5, 0)
-				local p1 = mix(a, b, (i + 1) / squares) - vec(0, j * 0.5, 0)
-				local col
-				if finish then
-					col = if (i + j) % 2 == 0 then vec(0.97, 0.97, 0.95) else vec(0.15, 0.16, 0.2)
-				else
-					col = if j == 0 then vec(0.95, 0.5, 0.3) else vec(0.98, 0.85, 0.45)
-				end
-				-- Two-sided: the banner is seen from both ends of the run.
-				local drop = vec(0, 0.5, 0)
-				lp.quad(p0, p1, p1 - drop, p0 - drop, col, (p0 + p1) * 0.5 - vec(0, 0.25, 0) + fwd)
-				lp.quad(p0, p1, p1 - drop, p0 - drop, col, (p0 + p1) * 0.5 - vec(0, 0.25, 0) - fwd)
-			end
-		end
+		table.insert(job.trees, { `assets/props/gate-{if finish then "finish" else "start"}.glb`, vec((left.x + right.x) * 0.5, top, (left.z + right.z) * 0.5), math.atan2(fx, fz), 1.0 })
 		-- Bunting along the line near the finish.
 		if finish then
 			for k = 0, 7 do
@@ -1211,7 +1149,7 @@ local function new()
 					if o.kind == "tree" then
 						tree(props, p, o.look)
 					elseif o.kind == "house" then
-						house(props, p, o.s, o.yaw or 0.0, o.id)
+						house(p, o.s, o.yaw or 0.0, o.id)
 					elseif o.kind == "hay" then
 						hay(props, p)
 					else
@@ -1227,7 +1165,7 @@ local function new()
 					if road.s >= j.s0 and road.s < j.s0 + CHUNK then
 						j.road = road
 						j.road_d = road.min_d
-						parked_car(props, road)
+						parked_car(road)
 					end
 				end
 				waters()
