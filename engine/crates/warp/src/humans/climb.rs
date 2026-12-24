@@ -1,25 +1,26 @@
 //! Procedural ledge contacts. The game places the root and supplies the
-//! centre of the lip in the actor's local frame, measured from the feet.
+//! centre of the lip in the actor's local frame, measured from the feet,
+//! with the distance travelled along the lip since the hang began in X.
 use super::{Bone, Bone::*, Mat4, Quat, Rig, Skeleton, Vec3, ramp, turn};
 
-struct Body<'a> {
-    rig: &'a Rig,
-    skeleton: &'a Skeleton,
-    palette: &'a mut [Mat4],
+pub(super) struct Body<'a> {
+    pub rig: &'a Rig,
+    pub skeleton: &'a Skeleton,
+    pub palette: &'a mut [Mat4],
 }
 
 impl Body<'_> {
-    fn joint(&self, b: Bone) -> usize {
+    pub fn joint(&self, b: Bone) -> usize {
         self.rig.joint[b as usize]
     }
-    fn at(&self, b: Bone) -> Vec3 {
+    pub fn at(&self, b: Bone) -> Vec3 {
         self.palette[self.joint(b)].transform_point3(self.skeleton.rest(b))
     }
 
     // Keep the segment lengths of the fitted actor even for unreachable
     // targets. Rotating both segments from their bind pose avoids the
     // near-180 degree swing of a hanging arm as it reaches straight up.
-    fn limb(&mut self, bones: [Bone; 3], target: Vec3, pole: Vec3, weight: f32) {
+    pub fn limb(&mut self, bones: [Bone; 3], target: Vec3, pole: Vec3, weight: f32) {
         if weight <= 0. {
             return;
         }
@@ -53,6 +54,46 @@ impl Body<'_> {
     }
 }
 
+/// One stride of a hand-over-hand traverse along the lip, in metres.
+const STRIDE: f32 = 0.28;
+
+/// Hand over hand: each wrist stays where it was planted on the lip while
+/// the other one moves. Going towards +X the +X hand reaches out first and
+/// the other one follows it back to the usual span; going towards -X the
+/// order turns round. Returns the wrist's offset from its resting place in
+/// the actor frame and how far it is off the lip (0..1) after `travel`
+/// metres along +X. Both hands rest at the usual span at zero.
+fn shuffle(travel: f32, plus: bool) -> (f32, f32) {
+    let phase = travel / STRIDE;
+    let f = phase - phase.floor();
+    let start = if plus { 0. } else { 0.5 };
+    let moved = ramp(start, start + 0.5, f);
+    let u = ((f - start) / 0.5).clamp(0., 1.);
+    (STRIDE * (moved - f), 4. * u * (1. - u))
+}
+
+/// More about the hold, from `support`: how far the lip sticks out of the
+/// wall (0 for a deep top) and, moving up with `climb_up`, how far below
+/// the new lip the old one is, both in metres.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Lip {
+    pub depth: f32,
+    pub below: f32,
+}
+
+impl Lip {
+    /// 1 for a sill too narrow to lay the fingers on, so they hook over it.
+    pub fn thin(self) -> f32 {
+        if self.depth > 0. { 1. - ramp(0.06, 0.14, self.depth) } else { 0. }
+    }
+}
+
+/// The hands' progress from the old lip to the new one moving up: the
+/// right hand leads, the left lets go once the right one holds.
+pub(super) fn climb_up(t: f32, left: bool) -> f32 {
+    if left { ramp(0.42, 0.95, t) } else { ramp(0., 0.55, t) }
+}
+
 pub(super) fn apply(
     rig: &Rig,
     body: &Skeleton,
@@ -60,6 +101,7 @@ pub(super) fn apply(
     pose: &str,
     t: f32,
     edge: Vec3,
+    lip: Lip,
 ) {
     let mut actor = Body {
         rig,
@@ -68,7 +110,8 @@ pub(super) fn apply(
     };
     let vault = pose == "vault";
     let grab = pose == "grab";
-    let pull = if grab { 0. } else { t };
+    let up = pose == "climb_up";
+    let pull = if grab || up { 0. } else { t };
     let reach = if grab { ramp(0., 0.82, t) } else { 1. };
     let swing = (t * std::f32::consts::PI).sin().max(0.);
     let weight = if vault {
@@ -141,11 +184,20 @@ pub(super) fn apply(
         let hand = if vault && left {
             actor.at(UpperArmL) + Vec3::new(0.29, 0.05, 0.30)
         } else {
-            // X adjusts the half-span between planted hands during a traverse.
+            let (x, lift, drop) = if up {
+                // Each hand leaves the old lip, swings out past it and
+                // lands on the new one.
+                let u = climb_up(t, left);
+                (0., (std::f32::consts::PI * u).sin(), lip.below * (1. - u))
+            } else {
+                let (x, lift) = shuffle(edge.x, left);
+                (x, lift, 0.)
+            };
+            // A moving hand comes off the lip and back a little.
             Vec3::new(
-                side * (0.245 + edge.x.clamp(-0.1, 0.1)),
-                edge.y + 0.025,
-                edge.z - 0.047,
+                side * 0.245 + x,
+                edge.y + 0.025 + 0.035 * lip.thin() + 0.075 * lift - drop,
+                edge.z - 0.047 - (0.04 + 0.08 * up as u8 as f32) * lift,
             )
         };
         let w = if vault && left { swing } else { plant };
@@ -203,6 +255,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_traverse_moves_one_hand_at_a_time_and_plants_the_other() {
+        // In world terms (actor offset plus distance travelled) a hand
+        // either stays put or is lifted off the lip, and the two hands
+        // never move together.
+        let world = |d: f32, plus: bool| shuffle(d, plus).0 + d;
+        for direction in [1., -1.] {
+            for i in 0..400 {
+                let (d, next) = (direction * i as f32 * 0.003, direction * (i + 1) as f32 * 0.003);
+                let lift = |x: f32| [true, false].map(|plus| shuffle(x, plus).1);
+                assert!(lift(d).iter().any(|l| *l == 0.), "both hands off the lip at {d}");
+                for (k, plus) in [true, false].into_iter().enumerate() {
+                    if lift(d)[k] == 0. && lift(next)[k] == 0. {
+                        assert!((world(next, plus) - world(d, plus)).abs() < 1e-5);
+                    }
+                }
+            }
+        }
+        assert_eq!([shuffle(0., true), shuffle(0., false)], [(0., 0.), (0., 0.)]);
+    }
+
+    #[test]
     fn a_grab_meets_the_hang_and_releases_into_a_standing_pose() {
         let rig = Rig::shared().unwrap();
         let body = &rig.skeleton;
@@ -214,7 +287,7 @@ mod tests {
             |pose: &[Mat4], b: Bone| pose[rig.joint[b as usize]].transform_point3(body.rest(b));
         let sample = |name: &str, t: f32| {
             let mut pose = rest.clone();
-            apply(rig, body, &mut pose, name, t, Vec3::new(0., 1.8, 0.36));
+            apply(rig, body, &mut pose, name, t, Vec3::new(0., 1.8, 0.36), Lip::default());
             pose
         };
         let grab = sample("grab", 1.);
@@ -224,7 +297,7 @@ mod tests {
             assert!(pos(&grab, b).distance(pos(&hang, b)) < 1e-4);
             assert!(pos(&stand, b).distance(pos(&rest, b)) < 1e-4);
         }
-        for name in ["vault", "grab", "climb"] {
+        for name in ["vault", "grab", "climb", "climb_up"] {
             for i in 0..=60 {
                 let pose = sample(name, i as f32 / 60.);
                 assert!(pose.iter().all(|m| m.is_finite()));

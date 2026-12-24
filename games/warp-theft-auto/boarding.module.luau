@@ -3,6 +3,7 @@
 local util=require("kit/util")
 local models=require("vehicles")
 local coachwork=require("coachwork_data")
+local detachment=require("detachment")
 local v=vector.create
 local boarding={}
 local DURATION=.98
@@ -57,8 +58,37 @@ local function swing(a,car,opening)
 		a.door=world.spawn(path,{pos=center,solid=false,tag="car-door"},car.body)
 	end
 	local angle=1.12*opening*a.side
+	a.angle=angle
 	local delta=a.center-a.hinge
 	world.place(a.door,a.hinge+util.right(angle)*delta.x-util.forward(angle)*delta.z,angle)
+end
+
+-- The outside handle near the panel's trailing edge and the inside pull
+-- halfway along it, in vehicle space, swung with the door.
+local function handle(a,car,inside)
+	local length=2*(a.center.z-a.hinge.z)
+	local h=if inside then v(a.hinge.x-.11*a.side,a.center.y+.08,a.hinge.z+.5*length)
+		else v(a.hinge.x+.03*a.side,a.center.y+.17,a.hinge.z+.86*length)
+	local delta=h-a.hinge
+	local angle=a.angle or 0
+	local l=a.hinge+util.right(angle)*delta.x+util.UP*delta.y-util.forward(angle)*delta.z
+	return detachment.worldPoint(car,l)
+end
+
+-- The outside hand pulls the door open from the street and shut from the
+-- seat (in reverse for an exit). Call after the frame's final position.
+function boarding.reach(a,car,frame)
+	local q=a.q or 0
+	local open=ease(0,.09,q)*(1-ease(.36,.48,q))
+	local shut=ease(.60,.72,q)*(1-ease(.94,1,q))
+	if not a.door or open+shut<=0 then
+		frame.grip,frame.support=v(0,0,0),v(0,0,0)
+		return frame
+	end
+	local d=handle(a,car,shut>open)-frame.pos
+	frame.grip=v(vector.dot(d,util.right(frame.yaw)),d.y,-vector.dot(d,util.forward(frame.yaw)))
+	frame.support=v(math.max(open,shut),0,0)
+	return frame
 end
 
 -- Local X points towards this door and Z towards the rear bumper. Crossing
@@ -127,6 +157,7 @@ end
 function boarding.pose(a,car,dt)
 	local clock=if a.destination then boarding.duration(a)-a.elapsed else a.elapsed
 	local q=math.clamp((clock-a.approach)/DURATION,0,1)
+	a.q=q
 	local t=ease(.17,.88,q)
 	local seat,yaw=models.seat(car,a.side)
 	local outward=util.right(car.yaw)*a.side
@@ -143,7 +174,7 @@ function boarding.pose(a,car,dt)
 	end
 	local pos=foot+(seat-foot)*ease(.31,.82,q)
 	a.heading=util.turn_towards(a.heading,heading,11*dt)
-	swing(a,car,ease(.01,.30,q)*(1-ease(.72,.99,q)))
+	swing(a,car,ease(.04,.32,q)*(1-ease(.72,.99,q)))
 	return {pos=pos,yaw=a.heading,pose=pose,t=t,pitch=a.side,visible=true},point.x,outward,back
 end
 
@@ -160,7 +191,7 @@ local function update(a,p,car,dt)
 	-- The generic boarding pose ends on a chair. Duck down to the
 	-- officers' lower car seat as the inside leg crosses the sill.
 	pose.pos-=util.UP*(.16*ease(.08,.72,pose.t))
-	p.boardPose=pose
+	p.boardPose=boarding.reach(a,car,pose)
 	local weight=ease(0,.27,a.elapsed)*ease(0,.24,duration-a.elapsed)
 	local flank=math.clamp(x,-1,1)
 	local offset=outward*(2.9*flank)+back*2.45+v(0,1.08+1.6*(1-math.abs(flank)),0)
