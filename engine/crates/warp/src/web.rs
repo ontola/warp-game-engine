@@ -335,7 +335,7 @@ pub async fn prepare_graphics(name: &str, game: &mut crate::LuaGame, wanted: Opt
         // scene the low tier can't draw gets the full tier from here.
         let light_first = app::web::light_first();
         let tier = render::frame::force_forward();
-        if !light_first && !tier {
+        if !(light_first || tier) || render::frame::needs_full_tier(&scene) {
             render::shaders::read_game_free_shade();
             app::web::yield_to_browser().await;
             if interrupted() { game.restore_scene(scene); return Ok(None); }
