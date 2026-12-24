@@ -6,7 +6,7 @@ import runpy
 import unittest
 from unittest.mock import patch
 
-from ci_scope import changed, commands, plan, workspace
+from ci_scope import changed, commands, plan, windows_specific, workspace
 
 
 @cache
@@ -109,6 +109,14 @@ class CiScope(unittest.TestCase):
             scope = plan(changed(base), self.crates)
             self.assertTrue(scope['page'] and scope['windows'] and scope['tools'])
             self.assertIn('--workspace', list(commands(scope))[0])
+
+    def test_pull_requests_build_windows_only_for_windows_changes(self):
+        for path in ('games/sideways/tools/package-windows.ps1', 'engine/crates/warp/Cargo.toml', 'Cargo.lock',
+                     'engine/crates/render/src/dlss.rs', 'games/dead-miles/samples.lock', '.github/workflows/ci.yml'):
+            self.assertTrue(windows_specific([path]), path)
+        self.assertTrue(windows_specific(None))
+        self.assertFalse(windows_specific(['engine/crates/render/src/shaders/shade.wgsl', 'games/dead-miles/main.luau',
+                                           'engine/crates/render/src/hdr.rs']))
 
     def test_rename_checks_both_old_and_new_paths(self):
         with patch('ci_scope.subprocess.run') as git:

@@ -29,13 +29,32 @@ tools stay out of the release queue. The guide to
 [native and Club checks](building-and-running.md#what-ci-runs) covers those
 changes. Every candidate still tests all games on the shelf in both
 browsers, including changes in pushes that the queue combined.
-The running release job finishes even when main moves. GitHub keeps only
-the newest waiting job. The next build can start while the optional WebKit
-test runs. A manual run (Actions, *Play release candidate*, *Run workflow*,
-optionally with a commit on main) produces a candidate for manual use.
-The workflow runs
-`python3 engine/tools/play-release.py build --native-tests --browser --hlsl --firefox` on a clean
-checkout. When every check passes it publishes the prerelease
+One build runs at a time and finishes even when main moves; GitHub keeps
+only the newest waiting build. The checks of a build run beside the next
+build. The workflow splits one candidate over parallel jobs:
+
+- `bundle`: `play-release.py build --bundle-only` builds the Game Room on a
+  clean checkout, checks its files (`version` to `wta-apache` below) and
+  packages the archive before any other check runs.
+- `native`: `play-release.py native`, the Warp Theft Auto crew tests
+  against the bundled game.
+- `smoke` (one job per shard, `SHARDS` in `play-release.py`):
+  `play-release.py smoke --shard NAME`. On SwiftShader Sideways and Space
+  Racer take minutes each, so they have their own Chromium jobs;
+  `chromium-rest` takes every shelf game no other shard names (and the
+  follow checks), `firefox` takes all of them. Each shard boots the room
+  first.
+- `release`: `play-release.py finish` merges the stages' checks (a check
+  that ran in several shards, such as `browser:room`, passes only where it
+  passed in all), fails a stage or shelf game no job checked, compiles every
+  shard's shaders through DXC and writes `release.json`.
+
+A manual run (Actions, *Play release candidate*, *Run workflow*,
+optionally with a commit on main) produces a candidate for manual use. With
+*dry_run* it tests the workflow on any branch and publishes nothing.
+`python3 engine/tools/play-release.py build --native-tests --browser --hlsl --firefox`
+still runs every check in one go on your own machine. When every check passes
+the workflow publishes the prerelease
 `play-<first 12 hex of the commit>` with:
 
 - `warp-web.tar.gz`: build/web under one top folder `warp-web/`
@@ -60,7 +79,7 @@ Release checks (`play-release.py`, each a line in `release.json`):
 | `wta-apache` | Warp Theft Auto has the two-seat Apache with all eight `assets/apache` files, glTF buffers, `apache_hud`, the airframe and seat mounts in `vehicles`, both boarding roles in `mobility` and the crew display in `instruments`. |
 | `browser:room`, `browser:<game>` | `play-smoke.cjs`: Chromium with WebGPU (SwiftShader, in a virtual X display) boots the Game Room, then plays every game on the shelf and goes back, failing on a panic, GPU error, console or page error, failed request, the crash notice, no first frame, or a blank picture. Screenshots in the run's `play-smoke` artifact |
 | `firefox:room`, `firefox:<game>` | the same smoke test in Playwright's Firefox with WebGPU switched on (`dom.webgpu.enabled`), on Mesa's lavapipe Vulkan: Firefox's and Zen's wgpu and naga instead of Chrome's Dawn and Tint. A grey or one-colour picture fails (fewer than 8 colours on a 32x32 grid). Screenshots in `shots-firefox` |
-| `webkit:*` (not blocking yet) | a second job on a `macos-26` runner runs the same smoke test in Playwright's WebKit (Safari's engine, WebGPU on Metal; Linux WebKit has no WebGPU). It reports in the run summary and the `play-smoke-webkit` artifact; the candidate is published without it until it has passed reliably. Real Safari through safaridriver gets no WebGPU adapter on the runner, so this is WebKit 26.x, not the newest Safari |
+| `webkit:*` (not blocking yet) | [its own workflow](../../.github/workflows/webkit-smoke.yml) on a `macos-26` runner runs, after each published candidate, the same smoke test in Playwright's WebKit (Safari's engine, WebGPU on Metal; Linux WebKit has no WebGPU). It reports in the run summary and the `webkit-smoke` artifact; the candidate is published without it until it has passed reliably. Real Safari through safaridriver gets no WebGPU adapter on the runner, so this is WebKit 26.x, not the newest Safari |
 | `hlsl` | `hlsl-check.py`: every WGSL module the browser compiled in that run goes through naga's HLSL output and DXC, as Firefox does on Windows (the 26 November Zen failure) |
 | `native:…` | The Warp Theft Auto crew tests cover pilot, gunner and vehicle handover. Two more tests play both Donut Patrol arrests from the bundled game with an empty audio cache, checking voice start, jaw curves and subtitle timing. |
 
