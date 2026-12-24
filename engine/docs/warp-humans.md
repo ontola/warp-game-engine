@@ -230,7 +230,7 @@ a crooked smile and an arched brow). It works with or without a suit.
 The fitter reads one byte per shared profile at load time. The character
 keeps its existing mesh topology, expression weights and animation rig.
 
-### Colours, skin and eyes of a face
+### Colours, skin, hair and age of a face
 
 `look` pins what the seed otherwise decides about a close-up face. Amounts run
 from 0 to 1, colours are sRGB hex, and whatever is left out stays seeded.
@@ -251,12 +251,23 @@ look = { eyes = "#6b7f8c", ring = 0.7, pupil = 0.4, veins = 0.1, redness = 0.4, 
 | `redness` | blood on cheeks, nose and ears |
 | `freckles` | how many and how dark |
 | `shine` | from dry and matt to oily skin |
-| `hair` | hair, brows and beard, before age greys them |
+| `hair` | hair, brows and beard, before they grey |
+| `grey` | the share of hairs that are grey |
+| `brows` | thin and sparse to bushy |
+| `curl` | straight, through waves, to tight coils (from 0.7) |
+| `hair_length` | the haircut from a third of its length to nearly three times; 0.5 leaves it |
+| `hairline` | full to gone far back at the temples |
+| `thinning` | a full crown to a bald one |
+| `beard_length` | a beard or moustache of 3 mm to one of 5 cm |
+| `wrinkles` | smooth to deeply lined, with folds beside the mouth |
+| `sag` | firm to hanging |
+| `spots` | even skin to sun spots |
 
 `skin` and `hair` are the colour of the material, not of a photograph: fair
 skin is about `#cb9579`, and much lighter than `#d8a58c` turns to chalk in the
 sun. Shape, age, haircut and beard have their own keys (`features`, `age`,
-`tailoring`). Every person of the pool gets the look, so give someone in
+`tailoring`). `wrinkles`, `sag`, `grey`, `hairline`, `thinning` and `spots`
+replace what `age` would do, each on its own. Every person of the pool gets the look, so give someone in
 particular a pool of their own. The crowd's shared faces ignore it.
 
 ### Shape of a face
@@ -272,21 +283,38 @@ features = { nose_length = 0.5, nose_width = -0.6, jaw_width = -0.7, cheekbones 
 
 | Key | From -1 to 1 |
 | --- | --- |
+| `face_width` | the whole head narrow to broad |
+| `forehead` | sloping back to upright and round |
 | `nose_width` | narrow to broad |
 | `nose_length` | short to standing far out |
 | `nose_tip` | hanging to turned up |
 | `nose_bridge` | dipped to humped |
+| `nose_height` | its tip high on the face to low |
+| `nostrils` | pinched to flared |
 | `jaw_width` | narrow to square |
+| `chin_width` | pointed to broad |
 | `chin_length` | short to long |
 | `chin_out` | receding to jutting |
 | `cheekbones` | flat to pronounced |
 | `cheeks` | hollow to full |
 | `lips` | thin to full |
+| `upper_lip`, `lower_lip` | one of them, on top of `lips` |
 | `mouth_width` | small to wide |
+| `mouth_corners` | turned down to up |
+| `eye_size` | narrowed to wide open |
+| `eyelids` | a deep crease to a hooded lid |
 | `eye_spacing` | close together to far apart |
 | `eye_tilt` | outer corners down to up |
 | `brow_height` | low to high |
 | `brow_ridge` | smooth to heavy |
+| `ears` | small to large |
+| `ears_out` | flat against the head to standing out |
+| `neck` | slender to thick |
+
+To follow a photograph, first try a dozen seeds with the same `features`:
+what the seed keeps (the blend of heads under it) decides more of a likeness
+than any one trait. Then set the camera and the light of the photograph, and
+only then the traits.
 
 The ends go a little past what a seed draws. Several ends at once add up: a
 square jaw (0.9) with full cheeks looks swollen, so stay near 0.5 when many

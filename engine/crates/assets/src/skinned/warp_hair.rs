@@ -171,23 +171,61 @@ impl Cut {
         } else if years > 50. && !coily && matches!(style, Style::Crop | Style::Fringe) && roll(27) < 0.6 {
             style = if roll(28) < 0.6 { Style::SidePart } else { Style::SweptBack };
         }
-        let cut = Self { coil: f32::from(coily), recede, thin, grey, full, ..Self::styled(seed, style) };
-        if !coily {
-            return cut;
-        }
+        let cut = Self { recede, thin, grey, full, ..Self::styled(seed, style) };
+        if coily { cut.coiled(style) } else { cut }
+    }
+
+    /// The same cut of tightly coiled hair.
+    fn coiled(self, style: Style) -> Self {
         // Coiled hair is not combed flat or aside: it stands, and a short
         // cut of it is shorter than the same cut of straight hair.
-        let top = if style == Style::Crop { 0.55 * cut.top } else { cut.top };
-        Self { top, taper: cut.taper.min(top), lift: 0.9, sweep: 0., part: 0., bangs: 0., wave: 0., ..cut }
+        let top = if style == Style::Crop { 0.55 * self.top } else { self.top };
+        Self { coil: 1., top, taper: self.taper.min(top), lift: 0.9, sweep: 0., part: 0., bangs: 0., wave: 0., ..self }
     }
 
     /// Change the cut, keeping this person's age-dependent hairline,
     /// thinning, density and greying at the temples.
     pub fn restyled(self, style: Style) -> Self {
-        Self {
+        let cut = Self {
             coil: f32::from(style == Style::Afro),
             recede: self.recede, thin: self.thin, full: self.full, grey: self.grey,
             ..Self::styled(self.seed, style)
+        };
+        // Cut short, hair keeps its own coils; combed or grown long it was
+        // straightened.
+        if self.coil > 0.5 && matches!(style, Style::Buzz | Style::Crop) { cut.coiled(style) } else { cut }
+    }
+
+    /// What a game asks for in place of the seed's own.
+    pub fn asked(self, look: &super::Look) -> Self {
+        let mut cut = self;
+        if let Some(curl) = look.curl {
+            if curl >= 0.7 {
+                if cut.coil < 0.5 && !cut.locs {
+                    // Worn longer than a crop, coils make an afro.
+                    cut = cut.coiled(Style::Afro);
+                }
+            } else {
+                if cut.coil > 0.5 {
+                    cut = Self { coil: 0., lift: 0.35, mess: 0.5, sweep: 0.2, ..cut };
+                }
+                cut.wave = 0.020 * curl;
+                cut.pitch = 25. + 60. * curl;
+            }
+        }
+        if let Some(length) = look.hair_length {
+            let times = 8f32.powf(length - 0.5);
+            cut.top *= times;
+            cut.taper *= times;
+            if cut.hem > UNCUT {
+                cut.hem -= 0.16 * (length - 0.5);
+            }
+        }
+        Self {
+            grey: look.grey.unwrap_or(cut.grey),
+            recede: look.hairline.map_or(cut.recede, |r| 0.055 * r),
+            thin: look.thinning.unwrap_or(cut.thin),
+            ..cut
         }
     }
 
