@@ -1,0 +1,22 @@
+00:53:03 sr-city-1p-old.nov16 warm exit 0 26s
+00:53:36 sr-city-1p-old.dec11 warm exit 0 33s
+00:54:14 sr-city-1p-old.dec12a warm exit 0 37s
+00:54:28 sr-city-1p-old.dec12b warm exit 0 14s
+00:54:43 sr-city-1p-old.dec19 warm exit 0 14s
+00:54:57 sr-city-1p-old.dec20 warm exit 0 14s
+00:55:11 sr-city-1p-old.now warm exit 0 14s
+00:55:23 sr-city-1p-old.nov16 r1 exit 0 12s
+00:55:38 sr-city-1p-old.dec11 r1 exit 0 14s
+00:55:52 sr-city-1p-old.dec12a r1 exit 0 14s
+00:56:06 sr-city-1p-old.dec12b r1 exit 0 14s
+00:56:20 sr-city-1p-old.dec19 r1 exit 0 14s
+00:56:35 sr-city-1p-old.dec20 r1 exit 0 14s
+00:56:49 sr-city-1p-old.now r1 exit 0 14s
+00:57:01 sr-city-1p-old.nov16 r2 exit 0 12s
+00:57:15 sr-city-1p-old.dec11 r2 exit 0 14s
+00:57:29 sr-city-1p-old.dec12a r2 exit 0 14s
+00:57:44 sr-city-1p-old.dec12b r2 exit 0 14s
+00:57:58 sr-city-1p-old.dec19 r2 exit 0 14s
+00:58:12 sr-city-1p-old.dec20 r2 exit 0 14s
+00:58:26 sr-city-1p-old.now r2 exit 0 14s
+done 0

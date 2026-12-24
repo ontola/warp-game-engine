@@ -1,0 +1,65 @@
+stage city: 59078 static/dynamic parts (58649 solid), 429 traffic/creatures, 0 walkers
+stage city: venue on (graphics auto, phone false, minimum false), 25140 spectators
+pipeline cache: program=spaceracer enabled=true supported=true active=true blob=loaded bytes=14782351 (driver hits not observable)
+rules: loaded effects.luau
+rules: loaded game.luau
+rules: loaded jets.luau
+rules: loaded party.luau
+rules: loaded stages.luau
+{"step":0,"tick":2700}
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+23:51:34.285 spaceracer renderer: scene built in 590 ms
+{"bench":{"frames":10,"game_ms":{"median":0.1656,"p95":0.2053},"gpu_wait_ms":{"median":14.170399999999999,"p95":16.5496},"hud_ms":{"median":0.5345000000000001,"p95":0.6539},"hud_text_runs":13,"hud_vertices":2214,"max_height":null,"present_ms":{"median":0.0518,"p95":0.06430000000000001},"render_ms":{"median":1.1061999999999999,"p95":6.684200000000001},"wall_ms":{"median":15.7601,"p95":24.1633}},"step":1,"tick":2700}
+{"capture":"C:\\dev\\perf\\2026-12-25-render-refactor-2\\sr-city-1p-moment.norefl.r1\\moment.png","state":"C:\\dev\\perf\\2026-12-25-render-refactor-2\\sr-city-1p-moment.norefl.r1\\moment.json","step":2,"tick":2700}
+NVIDIA GeForce RTX 5070 Ti, 3840x2160, rendered at 3840x2160, 1699 plain frames
+GPU 13.63 ms a frame (median; p95 14.04)
+
+pass                                     ms      p95
+shade                                  7.33     7.35
+shade terms                            1.25     1.26
+shadow raster                          1.25     1.41
+shade surface                          0.73     0.74
+sssr resolve                           0.35     0.36
+occluder raster                        0.30     0.32
+motion vectors                         0.29     0.29
+taa                                    0.26     0.26
+tonemap                                0.26     0.26
+reflection mips                        0.19     0.20
+bloom                                  0.17     0.17
+occlusion pyramid                      0.15     0.16
+occluder cull                          0.15     0.15
+sprites                                0.14     0.15
+near shadow raster                     0.14     0.17
+shadow cull                            0.11     0.11
+exhaust                                0.11     0.12
+near shadow cull                       0.10     0.10
+sun clipmap cull                       0.10     0.10
+visibility history                     0.09     0.09
+remaining raster                       0.08     0.08
+warp humans                            0.06     0.06
+
+inside shade                             ms    up to   share
+  visibility and depth reads           0.12     0.12      2%
+  triangle and normal                  0.15     0.27      2%
+  stored surface and shadow            0.03     0.30      0%
+  sun bounce, reflected sky            0.04     0.34      1%
+  ambient and irradiance               3.67     4.01     50%
+  reflections and sun                  0.05     4.06      1%
+  skin, coat, local lights             2.41     6.47     33%
+  emission, styling, glow             -0.91     5.56    -12%
+  fog                                  1.78     7.34     24%
+
+inside shade terms                       ms    up to   share
+  visibility and depth reads           0.08     0.08      7%
+  triangle and normal                  0.13     0.22     11%
+  sun shadow                           0.75     0.97     60%
+  sky visibility                       0.07     1.04      5%
+  screen-space AO and contact          0.21     1.25     17%
+
+inside shade surface                     ms    up to   share
+  visibility and depth reads           0.08     0.08     11%
+  triangle and normal                  0.14     0.22     20%
+  material and textures                0.51     0.73     70%
+
+{"costs":{"adapter":"NVIDIA GeForce RTX 5070 Ti","frames":1699,"gpu_ms":13.634271999999996,"gpu_p95_ms":14.041663999999999,"passes":[{"group":"Lighting","median_ms":7.332704,"name":"shade","p95_ms":7.348323199999999},{"group":"Lighting","median_ms":1.25488,"name":"shade terms","p95_ms":1.258784},{"group":"Shadows","median_ms":1.2502079999999998,"name":"shadow raster","p95_ms":1.4134207999999997},{"group":"Lighting","median_ms":0.730016,"name":"shade surface","p95_ms":0.7356832},{"group":"Other","median_ms":0.347776,"name":"sssr resolve","p95_ms":0.3646816},{"group":"Geometry","median_ms":0.29836799999999997,"name":"occluder raster","p95_ms":0.31553919999999996},{"group":"Post-processing","median_ms":0.2904,"name":"motion vectors","p95_ms":0.29315519999999995},{"group":"Post-processing","median_ms":0.25756799999999996,"name":"taa","p95_ms":0.2617632},{"group":"Post-processing","median_ms":0.25574399999999997,"name":"tonemap","p95_ms":0.26134719999999995},{"group":"Other","median_ms":0.191136,"name":"reflection mips","p95_ms":0.20249599999999998},{"group":"Post-processing","median_ms":0.170752,"name":"bloom","p95_ms":0.17283199999999999},{"group":"Geometry","median_ms":0.14928,"name":"occlusion pyramid","p95_ms":0.15527039999999998},{"group":"Geometry","median_ms":0.146912,"name":"occluder cull","p95_ms":0.14831999999999998},{"group":"Effects","median_ms":0.143808,"name":"sprites","p95_ms":0.1494752},{"group":"Shadows","median_ms":0.139456,"name":"near shadow raster","p95_ms":0.17135039999999996},{"group":"Shadows","median_ms":0.111264,"name":"shadow cull","p95_ms":0.11305599999999999},{"group":"Effects","median_ms":0.107392,"name":"exhaust","p95_ms":0.11719359999999998},{"group":"Shadows","median_ms":0.102048,"name":"near shadow cull","p95_ms":0.10384},{"group":"Shadows","median_ms":0.095232,"name":"sun clipmap cull","p95_ms":0.09574719999999999},{"group":"Geometry","median_ms":0.086112,"name":"visibility history","p95_ms":0.086464},{"group":"Geometry","median_ms":0.082816,"name":"remaining raster","p95_ms":0.083936},{"group":"Other","median_ms":0.061632,"name":"warp humans","p95_ms":0.06432},{"group":"Geometry","median_ms":0.005984,"name":"remaining cull","p95_ms":0.007039999999999999},{"group":"Effects","median_ms":0.0010559999999999999,"name":"crowd","p95_ms":0.0012159999999999999},{"group":"Vegetation","median_ms":0.000992,"name":"tree recovery dispatch","p95_ms":0.001088},{"group":"Effects","median_ms":0.000352,"name":"fx","p95_ms":0.000352},{"group":"Effects","median_ms":0.00031999999999999997,"name":"wheel particles","p95_ms":0.00031999999999999997}],"shading":[{"kernel":"shade_full_light_terms","pass":"shade","steps":[{"ms":0.115696,"name":"visibility and depth reads","probe":1,"samples":100,"up_to_ms":0.115696},{"ms":0.15209600000000004,"name":"triangle and normal","probe":2,"samples":100,"up_to_ms":0.26779200000000003},{"ms":0.028623999999999983,"name":"stored surface and shadow","probe":7,"samples":100,"up_to_ms":0.296416},{"ms":0.042511999999999994,"name":"sun bounce, reflected sky","probe":8,"samples":100,"up_to_ms":0.338928},{"ms":3.6697759999999997,"name":"ambient and irradiance","probe":9,"samples":100,"up_to_ms":4.008704},{"ms":0.0482560000000003,"name":"reflections and sun","probe":10,"samples":100,"up_to_ms":4.05696},{"ms":2.412832,"name":"skin, coat, local lights","probe":5,"samples":100,"up_to_ms":6.469792},{"ms":-0.9083040000000011,"name":"emission, styling, glow","probe":13,"samples":100,"up_to_ms":5.561487999999999},{"ms":1.7763200000000001,"name":"fog","probe":0,"samples":100,"up_to_ms":7.337807999999999}]},{"kernel":"shade_full_terms","pass":"shade terms","steps":[{"ms":0.083648,"name":"visibility and depth reads","probe":1,"samples":100,"up_to_ms":0.083648},{"ms":0.132608,"name":"triangle and normal","probe":2,"samples":100,"up_to_ms":0.216256},{"ms":0.753984,"name":"sun shadow","probe":4,"samples":100,"up_to_ms":0.97024},{"ms":0.06641600000000003,"name":"sky visibility","probe":6,"samples":100,"up_to_ms":1.036656},{"ms":0.21473599999999982,"name":"screen-space AO and contact","probe":0,"samples":100,"up_to_ms":1.2513919999999998}]},{"kernel":"shade_full_surface","pass":"shade surface","steps":[{"ms":0.077152,"name":"visibility and depth reads","probe":1,"samples":100,"up_to_ms":0.077152},{"ms":0.144928,"name":"triangle and normal","probe":2,"samples":100,"up_to_ms":0.22208},{"ms":0.5076319999999999,"name":"material and textures","probe":0,"samples":100,"up_to_ms":0.7297119999999999}]}],"shading_note":null,"size":[3840,2160],"views":[[3840,2160]]},"step":3,"tick":2700}
+{"done":true,"failed":0,"ticks":2700}

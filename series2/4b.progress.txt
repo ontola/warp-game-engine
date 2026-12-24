@@ -1,0 +1,5 @@
+00:49:20 sr-city-1p-moment.default warm exit 0 70s
+00:50:26 sr-city-1p-moment.norefl warm exit 0 65s
+00:51:31 sr-city-1p-moment.default r1 exit 0 65s
+00:52:36 sr-city-1p-moment.norefl r1 exit 0 65s
+done 0

@@ -39,6 +39,12 @@ S["ao"] = [(f"ao-hello-{p}p-2160", {"ao0":(gp("hello-warp",p,3840,2160),AO0),"ao
   (f"ao-donut-{p}p-2160", {"plain":(gp("warp-theft-auto",p,3840,2160,TOUR if p==4 else None),D),"split-ao0":(gp("warp-theft-auto",p,3840,2160,TOUR if p==4 else None),{**SP,**AO0}),"split-ao1":(gp("warp-theft-auto",p,3840,2160,TOUR if p==4 else None),{**SP,**AO1})}, 2) for p in (1,4)] + [
   (f"ao-gg-{v}v-2160", {"split-ao0":(gg(v),{**SP,**AO0}),"split-ao1":(gg(v),{**SP,**AO1})}, 2) for v in (1,4)] + [
   ("ao-donut-moment", {"plain":(dm,D),"split-ao0":(dm,{**SP,**AO0}),"split-ao1":(dm,{**SP,**AO1})}, 1)]
+def dmp(p): return lambda o: [REL+r"\warp.exe","script",G+"warp-theft-auto",O+r"\donut-moment.json","--out",o,"--players",str(p),"--seed","1948"]
+def side(v): return lambda o: [REL+r"\sideways.exe","gpu-run","--jobs",rf"C:\dev\perf\2026-12-24-render-refactor\B-sideways-{v}v-1440.toml","--out",o]
+def terr(o): return [REL+r"\examples\terrain_fly.exe","--seed","1","--style","swiss","--grass","--at","-400,300,80,2.4,-0.4","--speed","40","--fly","600","--fly-times",o+".json","--fly-shot",o+".png","--size","2560x1440"]
+C0, C1 = {"KERN_SPLIT_CLASSES":"0"}, {"KERN_SPLIT_CLASSES":"1"}
+def pair(c): return {"cls0":(c,C0),"cls1":(c,C1)}
+S["split"] = [(f"sp-donut-{p}p-moment", pair(dmp(p)), 2) for p in (1,4)] + [("sp-gg-4v-2160", pair(gg(4)), 2)] + [(f"sp-sideways-{v}v-1440", pair(side(v)), 2) for v in (1,4)] + [("sp-terrain-1440", pair(terr), 2)]
 def go(name, variants, reps):
     def run(v, tag):
         cmd, env = variants[v]; o = f"{O}\\{name}.{v}.{tag}"
