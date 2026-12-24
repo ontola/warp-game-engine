@@ -26,6 +26,35 @@ pub fn sun_at(hour: f32) -> SolarState {
     }
 }
 
+/// A [`DaylightCycle`] made a map at a time, for a page that keeps drawing.
+pub struct DaylightBake {
+    pub weather: WeatherLook,
+    cache: AtmosphereCache,
+    maps: Vec<Arc<BakedSky>>,
+}
+
+impl DaylightBake {
+    pub fn new(weather: WeatherLook) -> Self { Self { weather, cache: AtmosphereCache::default(), maps: Vec::with_capacity(HOURS.len()) } }
+
+    /// Bake the next map; true once all are there.
+    pub fn step(&mut self) -> Result<bool, String> {
+        let quality = BakeQuality { sky_width: 64, sky_height: 32, sky_steps: 24, ..BakeQuality::default() };
+        if let Some(&hour) = HOURS[..HOURS.len() - 1].get(self.maps.len()) {
+            self.maps.push(self.cache.get_or_bake(&self.weather.model(), sun_at(hour), quality)?);
+        }
+        Ok(self.maps.len() == HOURS.len() - 1)
+    }
+
+    /// The cycle, after the last [`DaylightBake::step`].
+    pub fn finish(mut self) -> Result<DaylightCycle, String> {
+        if self.maps.len() != HOURS.len() - 1 { return Err("the day's skies are not all baked".into()); }
+        // Midnight again.
+        self.maps.push(self.maps[0].clone());
+        let peaks = self.maps.iter().map(|s| s.pixels.iter().flat_map(|p| p[..3].iter().copied()).fold(0., f32::max)).collect();
+        Ok(DaylightCycle { weather: self.weather, sky: (*self.maps[0]).clone(), maps: self.maps, peaks, limit: 0., hour: None })
+    }
+}
+
 pub struct DaylightCycle {
     pub weather: WeatherLook,
     maps: Vec<Arc<BakedSky>>,
@@ -37,36 +66,9 @@ pub struct DaylightCycle {
 
 impl DaylightCycle {
     pub fn new(weather: WeatherLook) -> Result<Self, String> {
-        let quality = BakeQuality {
-            sky_width: 64,
-            sky_height: 32,
-            sky_steps: 24,
-            ..BakeQuality::default()
-        };
-        let mut cache = AtmosphereCache::default();
-        let model = weather.model();
-        let mut maps = Vec::with_capacity(HOURS.len());
-        for &hour in &HOURS[..HOURS.len() - 1] {
-            maps.push(cache.get_or_bake(&model, sun_at(hour), quality)?);
-        }
-        maps.push(maps[0].clone());
-        let peaks = maps
-            .iter()
-            .map(|s| {
-                s.pixels
-                    .iter()
-                    .flat_map(|p| p[..3].iter().copied())
-                    .fold(0., f32::max)
-            })
-            .collect();
-        Ok(Self {
-            weather,
-            sky: (*maps[0]).clone(),
-            maps,
-            peaks,
-            limit: 0.,
-            hour: None,
-        })
+        let mut baking = DaylightBake::new(weather);
+        while !baking.step()? {}
+        baking.finish()
     }
 
     pub fn sky(&self) -> &BakedSky {

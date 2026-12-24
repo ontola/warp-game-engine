@@ -359,6 +359,11 @@ pub struct Core {
 impl Core {
     pub(crate) fn tick_start(&mut self) {
         self.world.tick_start();
+        // Headless runs can advance for many ticks without a draw.
+        if self.world.water_active {
+            let now = self.render_time(1.0);
+            self.world.water_wakes.expire(now);
+        }
         self.prev_spot_parents.clear();
         for id in self.spots.iter().filter_map(|spot| spot.parent) {
             if let Some(entity) = self.world.get(id) {
@@ -1526,6 +1531,23 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
     ])?;
 
     table("fx", vec![
+        ("water", f!(core, move |_, (source, at, strength): (f64, Value, Value)| {
+            let at = vec3(&at, "fx.water position")?;
+            let strength = number(&strength, "fx.water strength")?;
+            if source.fract() != 0.0 || !(0.0..=f64::from(u32::MAX)).contains(&source) {
+                return Err(rt("fx.water source must be a whole number from 0 to 4294967295"));
+            }
+            if !at.is_finite() || !(0.0..=1.0).contains(&strength) {
+                return Err(rt("fx.water needs a finite position and a strength in [0, 1]"));
+            }
+            let mut c = lock(&core);
+            sim(&c, "fx.water")?;
+            if strength == 0.0 { return Ok(()); }
+            let time = c.render_time(1.0);
+            c.world.water_active = true;
+            c.world.water_wakes.disturb(source as u32, at, time, strength);
+            Ok(())
+        })),
         ("warm_explosions", f!(core, move |_, ()| {
             let mut c = lock(&core);
             sim(&c, "fx.warm_explosions")?;
@@ -2105,7 +2127,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("set", f!(core, move |_, (id, opts): (u32, Table)| {
             let mut c = lock(&core);
             sim(&c, "humans.set")?;
-            let o = options(&opts, &["pos", "yaw", "pose", "t", "tired", "coil", "visible", "grip", "support", "pitch", "motion", "grounded", "shirt", "skin"], "humans.set")?;
+            let o = options(&opts, &["pos", "yaw", "pose", "t", "tired", "coil", "visible", "grip", "support", "pitch", "motion", "grounded", "shirt", "skin", "look_at"], "humans.set")?;
             let Some(p) = c.humans.people.get_mut(&id) else { return Ok(false) };
             let mut up = false;
             let mut reset_phase = false;
@@ -2120,6 +2142,8 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                     "grip" => p.hold.grip = vec3(&v, "humans.set grip")?,
                     "support" => p.hold.support = vec3(&v, "humans.set support")?,
                     "pitch" => p.hold.pitch = number(&v, "humans.set pitch")?.clamp(-1.45, 1.45),
+                    // They watch it until told otherwise; false lets them look about again.
+                    "look_at" => p.gaze.wanted = if matches!(v, Value::Boolean(false) | Value::Nil) { None } else { Some(vec3(&v, "humans.set look_at")?) },
                     "tired" => p.tired = number(&v, "humans.set tired")?.clamp(0.0, 1.0),
                     "coil" => p.coil = number(&v, "humans.set coil")?.clamp(-1.0, 1.0),
                     // A pool with `dye = true` wears these; false goes back to the look's own.

@@ -29,7 +29,7 @@ pub enum Part { Body, Head, Eyes }
 struct ShardMesh { mesh: usize, centroid: Vec3, half: Vec3 }
 
 #[derive(Clone, Debug, Default)]
-struct CharacterGore {
+pub(super) struct CharacterGore {
     body: Vec<ShardMesh>,
     head: Vec<ShardMesh>,
 }
@@ -60,14 +60,18 @@ pub fn part_xf(part: Part, pos: Vec3, yaw: f32) -> Affine3A {
 
 impl Gore {
     /// `parts[p]`: player p's fallback primitives; `characters`: loaded roster models.
-    pub fn reserve(scene: &mut Scene, parts: &[[Primitive; 3]], characters: &[Character], seed: u64, cut: Option<[usize; 3]>) -> Self {
+    pub fn reserve(scene: &mut Scene, parts: &[[Primitive; 3]], characters: &[Character], people: &[String], seed: u64, cut: Option<[usize; 3]>) -> Self {
         // Flesh: Godot's cap colours run from deep to raw red.
         let flesh: Vec<u32> = [[0.45, 0.06, 0.05], [0.62, 0.11, 0.08], [0.82, 0.16, 0.11]]
             .map(|c| scene.add_material(Material { tint: c.map(|v: f32| v.powf(2.2)), layer: -1, roughness: 0.9, flags: 0, scale: 1.0, metal: 0.0 })).to_vec();
         let character_shards: Vec<CharacterGore> = characters
             .iter()
             .enumerate()
-            .map(|(idx, model)| build_character_gore(scene, model, &flesh, idx))
+            .map(|(idx, model)| {
+                let mut build = || build_character_gore(scene, model, &flesh, idx);
+                // `people` names each model's build, for work made ahead.
+                match people.get(idx) { Some(key) => render::precook::scope(key, build), None => build() }
+            })
             .collect();
         let mut shards = Vec::new();
         if character_shards.is_empty() {
@@ -221,11 +225,34 @@ impl Gore {
 /// Partition a character model's posed geometry into textured anatomical body
 /// chunks (pelvis, left/right chest, arms, forearms, thighs, boots) and 3
 /// head/helmet chunks, each sealed with a raw flesh cap at open cut edges.
-fn build_character_gore(scene: &mut Scene, model: &Character, flesh: &[u32], model_idx: usize) -> CharacterGore {
+pub(super) fn build_character_gore(scene: &mut Scene, model: &Character, flesh: &[u32], model_idx: usize) -> CharacterGore {
+    // Numbered by surface, so the pieces fit any scene; the caps come last.
+    let surfaces = model.surface_materials(scene);
+    let pieces = render::precook::step(&format!("character gore {}", model.triangles), || cut_character(model));
+    let mut add = |pieces: Vec<CutPiece>, first: usize| pieces.into_iter().map(|(k, mesh, centroid, half)| {
+        let cap = flesh[(model_idx + k + first) % flesh.len()];
+        let mesh = scene.add_mesh(&mesh.with_materials(|m| surfaces.get(m as usize).copied().unwrap_or(cap)));
+        ShardMesh { mesh, centroid, half }
+    }).collect();
+    let (body, head) = pieces;
+    CharacterGore { body: add(body, 0), head: add(head, 1) }
+}
+
+/// A cut piece: its place among the body's or the head's, its mesh about
+/// its middle, that middle, and half its size.
+type CutPiece = (usize, ClusterMesh, Vec3, Vec3);
+
+/// The material number of the raw caps in [`cut_character`]'s meshes; every
+/// other number is a surface of the model.
+const CAP: u32 = u32::MAX;
+
+/// The geometry of [`build_character_gore`]: body pieces, then head pieces.
+fn cut_character(model: &Character) -> (Vec<CutPiece>, Vec<CutPiece>) {
     let Some((palette, _)) = super::characters::standing_pose(model, 0.0).ok() else {
-        return CharacterGore::default();
+        return Default::default();
     };
-    let surfaces = model.posed_surfaces(scene, &palette, super::characters::model_transform(Vec3::ZERO, 0.0));
+    let mut surfaces = model.posed_surfaces(&mut Scene::default(), &palette, super::characters::model_transform(Vec3::ZERO, 0.0));
+    for (number, surface) in surfaces.iter_mut().enumerate() { surface.0 = number as u32; }
     let joint_parts: Vec<usize> = model.joints().map(|(name, _)| super::character_ragdoll::part(name)).collect();
 
     // Compute head center so head triangles split into 3 balanced chunks.
@@ -278,28 +305,20 @@ fn build_character_gore(scene: &mut Scene, model: &Character, flesh: &[u32], mod
     let body = body_tris
         .into_iter()
         .enumerate()
-        .filter_map(|(k, tris)| {
-            let cap = flesh[(model_idx + k) % flesh.len()];
-            build_character_shard(scene, &surfaces, &tris, cap)
-        })
+        .filter_map(|(k, tris)| build_character_shard(&surfaces, &tris).map(|(mesh, centroid, half)| (k, mesh, centroid, half)))
         .collect();
     let head = head_tris
         .into_iter()
         .enumerate()
-        .filter_map(|(k, tris)| {
-            let cap = flesh[(model_idx + k + 1) % flesh.len()];
-            build_character_shard(scene, &surfaces, &tris, cap)
-        })
+        .filter_map(|(k, tris)| build_character_shard(&surfaces, &tris).map(|(mesh, centroid, half)| (k, mesh, centroid, half)))
         .collect();
-    CharacterGore { body, head }
+    (body, head)
 }
 
 fn build_character_shard(
-    scene: &mut Scene,
     surfaces: &[(u32, Vec<Vertex>, Vec<u32>, Vec<usize>)],
     tris: &[(usize, [u32; 3])],
-    cap_mat: u32,
-) -> Option<ShardMesh> {
+) -> Option<(ClusterMesh, Vec3, Vec3)> {
     if tris.is_empty() {
         return None;
     }
@@ -395,15 +414,14 @@ fn build_character_shard(
         .map(|(mat, verts, idx)| MeshPart { vertices: verts, indices: idx, material: *mat })
         .collect();
     if !cap_indices.is_empty() {
-        parts.push(MeshPart { vertices: &cap_verts, indices: &cap_indices, material: cap_mat });
+        parts.push(MeshPart { vertices: &cap_verts, indices: &cap_indices, material: CAP });
     }
     if parts.is_empty() {
         return None;
     }
     let cluster_mesh = ClusterMesh::build(&parts).with_coarse(primitives::cube(coarse_mat).mesh(), 0.04);
-    let mesh = scene.add_mesh(&cluster_mesh);
     let half = ((hi - lo) * 0.5).clamp(Vec3::splat(0.03), Vec3::splat(0.45));
-    Some(ShardMesh { mesh, centroid, half })
+    Some((cluster_mesh, centroid, half))
 }
 
 #[cfg(test)]
@@ -416,7 +434,7 @@ mod tests {
         let characters = Characters::load_roster(3, 3, &[]).expect("roster characters load");
         let mut scene = Scene::default();
         let mut phys = Physics::new(Vec3::new(0.0, -9.81, 0.0), 60.0);
-        let mut gore = Gore::reserve(&mut scene, &[], characters.models(), 42, None);
+        let mut gore = Gore::reserve(&mut scene, &[], characters.models(), &[], 42, None);
         assert_eq!(gore.character_shards.len(), characters.models().len());
         for cg in &gore.character_shards {
             assert!(cg.body.len() >= 8, "expected anatomical body chunks, got {}", cg.body.len());

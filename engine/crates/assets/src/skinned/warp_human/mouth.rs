@@ -10,13 +10,14 @@ const DEEP: u32 = 46;
 pub(super) const TEETH: u32 = 47;
 const TONGUE: u32 = 48;
 
-pub(super) fn finish(surface: &mut Surface, tag: u32, age: f32) {
+pub(super) fn finish(surface: &mut Surface, tag: u32, age: f32, teeth: Option<Vec3>) {
     let (tint, roughness) = match tag {
         LINING => (Vec3::new(0.40, 0.13, 0.11), 0.85),
         DEEP => (Vec3::new(0.15, 0.035, 0.03), 0.95),
         // Every light in the renderer comes from outside, so what stands
         // in the shade of the lips is painted darker and duller than it is.
         // Enamel wears down to the yellower dentine.
+        TEETH if teeth.is_some() => (0.8 * Vec3::from_array(teeth.unwrap().to_array().map(crate::skinned::srgb_to_linear)), 0.3),
         TEETH => (Vec3::new(0.71, 0.66, 0.58).lerp(Vec3::new(0.61, 0.51, 0.36), 0.8 * age), 0.3),
         TONGUE => (Vec3::new(0.60, 0.22, 0.18), 0.8),
         _ => return,

@@ -104,17 +104,21 @@ and the measurements and dead ends are in the [development log](log/README.md).
   view, lit with the same sun, sky and shadow code as opaque pixels.
   `Scene::set_material_water` uses an untextured tint and two per-vertex
   values. UV.x is signed depth above the bed in metres. UV.y is coverage
-  from zero at an open bank or endpoint to one inside. On a horizontal
-  stream, put the unit downstream direction in the vertex normal's XZ
-  components and set Y to zero. A regular upward normal gives open water.
-  Ripples advect with the current. Grazing angles retain the reflection
-  while the bed stays visible in the shallows.
+  from zero at an open bank or endpoint to one inside. Put the current
+  in the raw vertex normal as `[vx, -1, vz]` in metres per second. A
+  horizontal unit normal gives a default 0.7 m/s drift. An upward normal
+  gives open water. Set `Lighting::time` to interpolated seconds. Use a
+  fine grid where the surface should move, for example 0.4 m at a ford.
+  Register up to 32 static rocks with `Scene::add_water_obstacle` using
+  world coordinates at the waterline and a horizontal radius in metres.
+  Grazing angles retain the reflection while the bed stays visible in
+  the shallows. See [water](water.md) for the wave and contact model.
   For wakes, sample each moving water contact with `water::Wakes::disturb`
   using a stable source ID, the world-space point on the surface, simulation
   time in seconds and energy from zero to one. Expire old samples at each
   tick and clear on stage changes. Call `Renderer::set_water_wakes` once
   per frame at interpolated presentation time. Up to 32 short segments
-  share a single uniform across all views. Each fades within 0.9 seconds.
+  share the scene table across all views. Each fades within 0.9 seconds.
   `Scene::set_material_refraction` adds a `Refraction` (index of
   refraction and thickness: `Refraction::WINDOW` for a 4 mm pane,
   `Refraction::SOLID` for a solid reaching the background). With refraction
@@ -307,15 +311,23 @@ next draw on the same grid.
   (below).
 - A procedural atmosphere bake: Rayleigh and aerosol Mie single scattering
   with ozone absorption on a spherical planet, supplying both the
-  background and SH9 sky lighting. No clouds, moon or visible sun disc.
+  background and SH9 sky lighting. The renderer adds the solar disc
+  and stars separately to the visible sky.
   See [atmosphere](atmosphere.md).
-- Games using an HDR panorama can set `Scene::sky_backdrop` to paint a
-  distant horizon into the upload copy. The callback receives linear
-  pixels, sky rotation, horizon colour and world sun direction. It runs
-  after sun alignment, exposure and diffuse SH integration, so it affects
-  the background and reflections while preserving the original lighting.
-  Physical skies bypass this step. Sideways uses it for the furthest
-  ridges, where camera translation has negligible parallax.
+- Set `Scene::sky_backdrop` to paint distant scenery into an HDR panorama
+  or a baked atmosphere. Sideways uses this for mountain ridges with
+  negligible parallax. The callback receives width, height, linear RGBA
+  pixels, sky rotation, horizon colour and world sun direction. Write
+  composited RGB and the fraction of open sky in alpha (1 for clear sky,
+  0 for an opaque ridge). Alpha masks the solar disc and stars.
+  The renderer paints only the upload copy, after sun alignment, exposure,
+  reflection limits and diffuse SH integration. The background and
+  reflections show the scenery. The source sky and atmosphere tables
+  keep their original radiance. With a backdrop the default 256×128
+  atmosphere LUT is bilinearly enlarged to 1280×640 before painting.
+  For discrete time or weather changes call
+  `Renderer::update_sky_with_backdrop(gpu, sky, light, scene.sky_backdrop.as_ref())`.
+  `update_sky` and the continuous `update_daylight` stream use the bare sky.
 - Indoor light: `irradiance_volume` probes (an ambient cube per grid
   point) reserved with `Scene::reserve_irradiance_volume` and filled with
   `Renderer::set_irradiance_volume`. Inside the grid they replace sky light

@@ -8,7 +8,7 @@
 //! words and the material extension start), then the baked tree rig, each table packed as its
 //! GPU struct, then `Scene::aux`, the voxel crown replacement words, the
 //! material extension (material_maps.rs: texture layer maps and residency,
-//! material weathering layers), then the copies, then the clustered light
+//! material weathering layers), terrain water disturbances, the copies, then the clustered light
 //! arena. Read in WGSL through `material(i)`, `car_material(i)`,
 //! `solid_occluder(i)` and `aux_word(i)` (shade.wgsl, car_material.wgsl).
 use crate::scene::{GpuCarMaterial, GpuSolidOccluder, Material};
@@ -38,6 +38,12 @@ pub(crate) struct SceneTables {
 }
 
 impl SceneTables {
+    pub fn write_water(&self, gpu: &Gpu, wakes: &crate::water::Wakes, time: f64) {
+        let data = wakes.pack(time);
+        let offset = self.terrain - 16 * u64::from(crate::water::TERRAIN_WORDS);
+        gpu.queue.write_buffer(&self.buffer, offset, bytemuck::cast_slice(&data[..1 + 2 * data[0][0] as usize]));
+    }
+
     pub fn new(gpu: &Gpu, materials: &[Material], cars: &[GpuCarMaterial], solids: &[GpuSolidOccluder], tree_rig: &[[u32; 4]], aux: &[u32], replacement: &[u32], extension: &crate::material_maps::Extension, topology: [u32; 2], copies: [u64; 3]) -> Self {
         let vec4s = |bytes: usize| (bytes / 16) as u32;
         let m = vec4s(std::mem::size_of_val(materials)).max(2);
@@ -51,7 +57,7 @@ impl SceneTables {
         let replacement_at = aux_at + aux_vec4s;
         let extension_at = replacement_at + (replacement.len() as u32).div_ceil(4).max(1);
         let extension_words = extension.words(extension_at);
-        let terrain_at = extension_at + extension_words.len() as u32;
+        let terrain_at = extension_at + extension_words.len() as u32 + crate::water::TERRAIN_WORDS;
         let sun_at = terrain_at + (copies[0].div_ceil(16) as u32);
         let clustered_at = sun_at + (copies[1].div_ceil(16) as u32);
         let end = clustered_at + (copies[2].div_ceil(16) as u32);

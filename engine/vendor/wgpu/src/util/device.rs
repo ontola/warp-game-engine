@@ -64,6 +64,11 @@ impl DeviceExt for crate::Device {
                 usage: descriptor.usage,
                 mapped_at_creation: true,
             };
+            // Warp: see `webgpu::set_skip_uploads`.
+            #[cfg(webgpu)]
+            if crate::backend::webgpu::skip_uploads() {
+                return self.create_buffer(&crate::BufferDescriptor { mapped_at_creation: false, ..wgt_descriptor });
+            }
 
             let buffer = self.create_buffer(&wgt_descriptor);
 

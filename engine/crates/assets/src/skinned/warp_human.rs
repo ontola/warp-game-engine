@@ -562,7 +562,7 @@ impl Character {
         let fair = skin_color.dot(Vec3::new(0.3, 0.6, 0.1));
         let mut traits = warp_skin::Traits::new(seed, fair);
         traits.makeup = style.is_some_and(|s| s.makeup);
-        let traits = traits.aged(age.unwrap_or_else(|| person.age_years())).asked(&look);
+        let mut traits = traits.aged(age.unwrap_or_else(|| person.age_years())).asked(&look);
         let mut cut = warp_hair::Cut::new(seed, fair, traits.years());
         let haircut = style.and_then(|s| s.haircut).filter(|_| close_face);
         // The crowd's afro, locs and straight cuts are drawn from formulas
@@ -609,6 +609,7 @@ impl Character {
         if close_face {
             let eyes = eye_midpoint(&body);
             warp_skin::settle(&mut body, &indices, eyes, traits.sag, traits.lines, seed, &features);
+            super::warp_round::head(&mut body, &mut indices);
         }
         // A comic or made-up face has a beard only when asked for.
         let wanted = style.and_then(|s| {
@@ -618,6 +619,17 @@ impl Character {
             seed, person.androgen(), traits.years(), &cut, &body, eye_midpoint(&body), wanted,
         );
         let face_tint = over(skin_color, CHEEKS[person.face_tile()]);
+        // The texture only darkens its tint: a pigment lighter than the skin
+        // needs a lighter one.
+        let paint = &mut traits.paint;
+        let pigments = [&mut paint.lips, &mut paint.lids, &mut paint.cheeks];
+        let painted_tint = pigments.iter().filter_map(|p| **p).fold(face_tint, Vec3::max);
+        for pigment in pigments.into_iter().flatten() {
+            *pigment = over(*pigment, painted_tint);
+        }
+        if painted_tint != face_tint {
+            paint.lift = Some(over(painted_tint, face_tint));
+        }
         whiskers.asked(&look);
         whiskers.color = over(hair.lerp(Vec3::splat(0.62), whiskers.grey) * 0.62, face_tint).min(Vec3::ONE);
         let brow_hairs = warp_skin::Brows::of(&body, eye_midpoint(&body),
@@ -663,7 +675,7 @@ impl Character {
             };
             // Hair grown from the seed out of this person's own scalp.
             let eyes_at = eye_midpoint(&body);
-            let (mut grown, mut cords) = warp_hair::strands(&body, &indices, eyes_at, skull, cut);
+            let (mut grown, mut cords): (Vec<[f32; 4]>, Vec<Vec3>) = render::precook::step(&format!("hair {} {}", body.len(), indices.len()), || warp_hair::strands(&body, &indices, eyes_at, skull, cut));
             grown.extend(whiskers.strands(&body, &indices, eyes_at, skull, |[u, v]| {
                 warp_skin::lip(u, v)
             }));
@@ -676,7 +688,7 @@ impl Character {
                 seed,
                 brow: (level(brows * 0.8) / level(hair).max(1e-4)).clamp(0.3, 1.3),
                 lash: (0.004 / level(hair).max(1e-4)).clamp(0.12, 1.),
-                grey: 0.7 * cut.grey * cut.grey,
+                grey: 0.45 * cut.grey * cut.grey,
             });
             rides.splice(0..0, std::iter::repeat_n(Vec3::ZERO, grown.len()));
             grown.extend(fine);
@@ -684,7 +696,7 @@ impl Character {
                 cords.resize(grown.len(), Vec3::INFINITY);
             }
             let (grown, cords, rides) = (warp_hair::scattered(&grown), warp_hair::scattered(&cords), warp_hair::scattered(&rides));
-            let strands = std::sync::Arc::new(warp_hair::packed(&grown, &cords, &rides, jaw_at, eyes_at, skull, &warp_hair::head_triangles(&body, &indices, eyes_at), &cut));
+            let strands = std::sync::Arc::new(render::precook::step_pod(&format!("packed hair {} {}", grown.len(), cords.len()), || warp_hair::packed(&grown, &cords, &rides, jaw_at, eyes_at, skull, &warp_hair::head_triangles(&body, &indices, eyes_at), &cut)));
             FaceRig { strands, first, head, eyes, scale, phase: person.face_phase(), caricature, groom, width: cut.width(), jaw: first + 12 }
         });
         let street_face = (retargeted && !close_face).then(|| {
@@ -810,13 +822,13 @@ impl Character {
                 inf.weights[skull] -= inf.weights[6] + inf.weights[7];
             }
             let uv = if v.material == 6 && i >= flesh {
-                let ([cu, cv], half) = warp_skin::EYE_PATCH;
+                let ([cu, cv], half) = warp_skin::EYE_PATCH[usize::from(v.position.x > 0.)];
                 let [x, y] = [v.normal.x, -v.normal.y].map(|n| warp_skin::EYE_FLESH + 0.03 * n);
                 [cu + x * half, cv + y * half]
             } else if v.material == 6 {
                 // A fitted person's eyes are drawn into a free patch of
                 // their own face texture; others share the eye tile.
-                let ([cu, cv], half) = if close_face { warp_skin::EYE_PATCH } else { ([0.5; 2], 1.) };
+                let ([cu, cv], half) = if close_face { warp_skin::EYE_PATCH[usize::from(v.position.x > 0.)] } else { ([0.5; 2], 1.) };
                 let span = if close_face { warp_skin::EYE_SPAN } else { 0.46 };
                 [
                     cu + (v.normal.x * span).clamp(-0.99, 0.99) * half,
@@ -940,7 +952,7 @@ impl Character {
             .into_iter()
             .map(|(tag, mut indices)| {
                 let mut surface = surface(person, tag, skin_color, groom_hair, brows);
-                mouth::finish(&mut surface, tag, traits.age);
+                mouth::finish(&mut surface, tag, traits.age, look.teeth.map(Vec3::from));
                 if let Some(style) = style {
                     if (40..45).contains(&tag) {
                         face_style::finish(&mut surface, tag, style, groom_hair);
@@ -958,6 +970,9 @@ impl Character {
                     // but the shader knows an eye by this and its place in
                     // the texture.
                     surface.skin_hair = Some(SkinHair::PackedMask);
+                    if tag == warp_skin::FACE {
+                        surface.material.albedo = painted_tint.extend(1.).into();
+                    }
                 }
                 let mut remap = vec![u32::MAX; body.len()];
                 for index in &mut indices {
@@ -1029,7 +1044,7 @@ fn shape_seed(person: &Instance) -> u32 {
 /// The sRGB tint that turns `under` into `color`. Light multiplies linear
 /// values: the plain ratio of two sRGB colours made a light person on the
 /// dark painting chalk white and blue.
-fn over(color: Vec3, under: Vec3) -> Vec3 {
+pub(super) fn over(color: Vec3, under: Vec3) -> Vec3 {
     let linear = |c: Vec3| c.to_array().map(srgb_to_linear);
     let (color, under) = (linear(color), linear(under.max(Vec3::splat(0.02))));
     Vec3::from(std::array::from_fn(|i| {

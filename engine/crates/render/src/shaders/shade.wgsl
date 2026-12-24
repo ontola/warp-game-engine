@@ -1478,6 +1478,14 @@ fn solar_disc(direction: vec3<f32>) -> vec3<f32> {
 }
 
 fn visible_background_radiance(direction: vec3<f32>) -> vec3<f32> {
+    // The solar disc and stars are added after the panorama. Backdrop alpha
+    // is the fraction of unoccluded sky at this direction.
+    if light.sh[1].w > 0.0 && direction.y >= 0.0 {
+        let sky = sky_rgba(direction);
+        let visible = clamp(sky.a, 0.0, 1.0);
+        let radiance = sky.rgb * light.sky.x + night_star_radiance(direction) * visible + solar_disc(direction) * visible;
+        return attenuate_background(direction, min(radiance, vec3<f32>(65504.0)));
+    }
     return attenuate_background(direction, min(background_sky(direction) + night_star_radiance(direction) + solar_disc(direction), vec3<f32>(65504.0)));
 }
 
@@ -3152,6 +3160,9 @@ fn sun_through_skin(p: vec3<f32>, plane_n: vec3<f32>, reach: f32, margin: f32, s
 // Millimetres of face across a Warp Human's skin texture, about: its texels
 // are a third of one, and those of its relief two thirds.
 const SKIN_MM: f32 = 680.0;
+// The neck lies small in a corner of it (assets warp_skin `neck_uv`).
+const NECK_MM: vec2<f32> = vec2<f32>(1700.0, 2000.0);
+const NECK_UV: vec2<f32> = vec2<f32>(0.28, 0.122);
 
 fn skin_hash(c: vec2<f32>) -> vec3<f32> {
     var q = vec3<u32>(vec2<u32>(vec2<i32>(c)), 0x9e3779b9u) * vec3<u32>(1597334673u, 3812015801u, 2798796415u);
@@ -3203,13 +3214,13 @@ fn skin_detail(at: vec2<f32>, porous: f32) -> vec3<f32> {
 
 // Where a face texture holds its eyes, and how much of that an eyeball's
 // radius takes (assets warp_skin EYE_PATCH, EYE_SPAN).
-const EYE_CENTRE: vec2<f32> = vec2<f32>(0.914, 0.086);
+fn eye_centre(uv: vec2<f32>) -> vec2<f32> { return select(vec2<f32>(0.914, 0.086), vec2<f32>(0.925, 0.925), uv.y > 0.5); }
 const EYE_HALF: f32 = 0.066;
 const EYE_RADIUS: f32 = 0.066 * 0.94;
 // The iris, in radii of the eyeball.
 const IRIS: f32 = 0.35;
 // Where the texture notes the pupil's radius and the vessels (warp_skin `eye`).
-const EYE_NOTE: vec2<f32> = vec2<f32>(0.914, 0.086) - 0.066 * 0.93;
+const EYE_NOTE: f32 = -0.066 * 0.93;
 
 struct EyeSurface { base: vec3<f32>, n: vec3<f32>, rough: f32, open: f32, mirror: f32 };
 
@@ -3253,7 +3264,8 @@ fn lid_over(q: vec3<f32>, far: f32, size: vec2<u32>) -> bool {
 }
 
 fn eye_corner(v: u32) -> vec3<f32> {
-    let d = (vec2<f32>(vertex_f32(v + 6u), vertex_f32(v + 7u)) - EYE_CENTRE) / EYE_RADIUS * vec2<f32>(1.0, -1.0);
+    let uv = vec2<f32>(vertex_f32(v + 6u), vertex_f32(v + 7u));
+    let d = (uv - eye_centre(uv)) / EYE_RADIUS * vec2<f32>(1.0, -1.0);
     return vec3<f32>(d, sqrt(max(1.0 - dot(d, d), 0.0)));
 }
 
@@ -3278,7 +3290,7 @@ fn eye_axes(e1: vec3<f32>, e2: vec3<f32>, vi: array<u32, 3>) -> mat3x3<f32> {
 fn eye_surface(layer: i32, uv: vec2<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>, axes: mat3x3<f32>, n: vec3<f32>, p: vec3<f32>,
     base: vec3<f32>, size: vec2<u32>) -> EyeSurface {
     // The point of the unit eye, x to its side, y up, z where it looks.
-    let d = (uv - EYE_CENTRE) / EYE_RADIUS * vec2<f32>(1.0, -1.0);
+    let d = (uv - eye_centre(uv)) / EYE_RADIUS * vec2<f32>(1.0, -1.0);
     // Outside its outline lies the wet flesh of the inner corner.
     if dot(d, d) > 1.5 { return EyeSurface(base * 0.85, n, 0.36, 0.55, 0.6); }
     let z = sqrt(max(1.0 - dot(d, d), 0.04));
@@ -3299,10 +3311,10 @@ fn eye_surface(layer: i32, uv: vec2<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>, ax
         let seen = mix(d, hit, 1.0 - smoothstep(0.92, 1.0, r));
         let q = length(seen) / IRIS;
         // A preview too small to hold the note has some colour of the eye there.
-        let noted = textureSampleLevel(albedo, samp, EYE_NOTE, layer, albedo_lod_floor(layer)).rgb;
+        let noted = textureSampleLevel(albedo, samp, eye_centre(uv) + EYE_NOTE, layer, albedo_lod_floor(layer)).rgb;
         let note = select(vec2<f32>(0.30, 0.3), noted.rg, noted.b < 0.004);
         let pupil = note.x;
-        let at = EYE_CENTRE + seen * vec2<f32>(1.0, -1.0) * EYE_RADIUS;
+        let at = eye_centre(uv) + seen * vec2<f32>(1.0, -1.0) * EYE_RADIUS;
         var fine = tex_w(layer, at, duv_x, duv_y).rgb;
         let ray = seen / max(length(seen), 1e-4);
         // Fibres: ridges from the pupil outward that split and wander.
@@ -4313,16 +4325,21 @@ fn object_material(g: FullPixel) -> FullSurface {
                 if gloss < 0.998 { orm.x *= relief.w; }
                 // Open skin of a face with its own map; its lips have creases instead.
                 let bare = smoothstep(0.35, 0.5, gloss) * (1.0 - smoothstep(0.970, 0.985, gloss));
-                let close = bare * (1.0 - smoothstep(0.16, 0.42, max(length(duv_x), length(duv_y)) * SKIN_MM));
+                let neck = all(uv < NECK_UV);
+                let mm = select(vec2<f32>(SKIN_MM), NECK_MM, neck);
+                let close = bare * (1.0 - smoothstep(0.16, 0.42, max(length(duv_x * mm), length(duv_y * mm))));
                 if close > 0.0 {
-                    let fine = skin_detail(uv * SKIN_MM, mix(0.25, 0.9, smoothstep(0.69, 0.84, gloss)));
+                    let fine = skin_detail(uv * mm, mix(0.25, 0.9, smoothstep(0.69, 0.84, gloss)));
                     slope += fine.xy * close;
+                    // Its texels are a millimetre and more: too coarse for the
+                    // skin's fields, which the face's map holds.
+                    if neck { slope += 1.8 * skin_detail(uv * mm / 2.3 + 31.0, 0.5).xy * close; }
                     base *= 1.0 - fine.z * close * vec3<f32>(0.8, 1.05, 1.1);
                     gloss = mix(gloss, max(gloss - 0.35 * fine.z, 0.5), close);
                 }
             }
             nn = perturb(n, slope, frame[0], frame[1]);
-            if FEATURE_SKIN_HAIR && (mat_flags & 0xc0000000u) == 0xc0000000u && all(abs(uv - EYE_CENTRE) < vec2<f32>(EYE_HALF)) {
+            if FEATURE_SKIN_HAIR && (mat_flags & 0xc0000000u) == 0xc0000000u && all(abs(uv - eye_centre(uv)) < vec2<f32>(EYE_HALF)) {
                 let eye = eye_surface(mat_layer, uv, duv_x, duv_y, eye_axes(e1, e2, vi), n, p, base, g.size);
                 base = eye.base;
                 nn = eye.n;
@@ -4662,8 +4679,19 @@ fn finish_material(g: FullPixel, made: FullSurface, car: bool) -> FullSurface {
             // Snow settles on upward faces first, more of them as it grows.
             if snow > 0.0 {
                 let reach = 0.95 - 0.75 * snow;
-                let cover = smoothstep(reach, reach + 0.18, up + (grain - 0.5) * 0.3) * smoothstep(0.0, 0.3, snow);
-                base = mix(base, vec3<f32>(0.82, 0.85, 0.9), cover);
+                var cover = smoothstep(reach, reach + 0.18, up + (grain - 0.5) * 0.3) * smoothstep(0.0, 0.3, snow);
+                var snow_color = vec3<f32>(0.82, 0.85, 0.9);
+                if FEATURE_TERRAIN && (mat_flags & 32770u) == 2u {
+                    // Disturbed shoulders and wet gravel collect less snow.
+                    // Use the terrain's signed distance to the road in metres,
+                    // breaking up the line at drift and clod scales.
+                    let drift = vnoise(p.xz * 0.62);
+                    let edge = g.uv.x + (drift - 0.5) * 1.65 + (grain - 0.5) * 0.86;
+                    let bank = clamp(g.uv.y - 2.0, 0.0, 1.0);
+                    cover *= smoothstep(0.82, 1.83, edge) * (1.0 - 0.92 * bank);
+                    snow_color *= 0.83 + 0.15 * drift + 0.12 * grain;
+                }
+                base = mix(base, snow_color, cover);
                 rough_m = mix(rough_m, 0.62, cover);
                 metal *= 1.0 - cover;
                 coat *= 1.0 - cover;

@@ -7,6 +7,7 @@
 //! runs in a window (`app::run`), headless in real time
 //! (`app::run_headless`) or from a JSON script (`app::script`), and serves
 //! live control over MCP through the `live` crate.
+pub mod ahead;
 pub mod api;
 pub mod cells;
 pub mod config;

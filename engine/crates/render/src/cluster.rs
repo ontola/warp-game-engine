@@ -609,6 +609,22 @@ impl ClusterMesh {
         policy: impl Fn(&Part<'_>) -> SimplificationPolicy,
         locked: Option<&dyn Fn(&Part<'_>, usize) -> bool>,
     ) -> ClusterMesh {
+        // Made ahead (precook), perhaps for a scene with other material
+        // numbers: there a cluster names its part, here the part's material.
+        let sizes: Vec<_> = parts.iter().map(|p| (p.vertices.len(), p.indices.len())).collect();
+        crate::precook::step(&format!("cluster mesh {sizes:?}"), || {
+            let numbered: Vec<Part> = parts.iter().enumerate().map(|(k, p)| Part { material: k as u32, ..*p }).collect();
+            let own = |p: &Part<'_>| &parts[p.material as usize];
+            let locked = locked.map(|f| move |p: &Part<'_>, i: usize| f(own(p), i));
+            Self::build_parts(&numbered, |p| policy(own(p)), locked.as_ref().map(|f| f as _))
+        }).with_materials(|part| parts[part as usize].material)
+    }
+
+    fn build_parts(
+        parts: &[Part],
+        policy: impl Fn(&Part<'_>) -> SimplificationPolicy,
+        locked: Option<&dyn Fn(&Part<'_>, usize) -> bool>,
+    ) -> ClusterMesh {
         let mut out = ClusterMesh::default();
         for part in parts {
             if part.indices.is_empty() {
@@ -810,6 +826,12 @@ impl ClusterMesh {
     /// Triangles at full detail (the DAG's leaves).
     pub fn leaf_triangles(&self) -> usize {
         self.clusters.iter().filter(|c| c.own_error == 0.0).map(|c| c.tri_count as usize).sum()
+    }
+
+    /// This mesh, built with numbers for materials, with `material` of each.
+    pub fn with_materials(mut self, material: impl Fn(u32) -> u32) -> ClusterMesh {
+        for cluster in &mut self.clusters { cluster.material = material(cluster.material); }
+        self
     }
 
     /// Append a coarse whole-mesh replacement level that activates once `error`

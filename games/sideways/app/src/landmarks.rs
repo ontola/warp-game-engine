@@ -10,7 +10,7 @@ use render::{
 };
 use sideways::{
     countryside::Kind,
-    stage::{River, Stage},
+    stage::{RIVER_STEP, River, Stage},
 };
 #[path = "farm.rs"]
 mod farm;
@@ -86,47 +86,123 @@ impl Model {
     }
 }
 
-// The water follows the channel's wet mask and level. The opaque road
-// hides it beneath bridges, while the submerged crown shows through a ford.
-fn stream(stage: &Stage, river: &River, material: u32) -> Primitive {
+// Downstream is increasing station number. Use the local head loss on
+// connected spans only. Flow continues through the level crossing shelf.
+fn section(r: &River, i: usize) -> (Vec3, Vec3, f32) {
+    let up = if i > 0 && r.wet[i - 1] != 0 { i - 1 } else { i };
+    let down = if r.wet.get(i + 1) == Some(&1) { i + 1 } else { i };
+    let d = r.pts[down] - r.pts[up];
+    let side = Vec3::new(-d.y, 0., d.x).normalize_or(Vec3::X);
+    let run = (down - up) as f32 * RIVER_STEP as f32;
+    let grade = (r.levels[up] - r.levels[down]).max(0.) / run.max(0.01);
+    let speed = (1.35 + 10.5 * grade.sqrt()).min(5.);
+    (Vec3::new(r.pts[i].x, r.levels[i], r.pts[i].y), side, speed)
+}
+
+// Keep the full width of every row so the moving surface has no T-junctions.
+// Only the crossing needs fine displacement for tyres and boulders.
+const STREAM_CELLS: usize = 20;
+
+fn stream(
+    stage: &Stage,
+    river: &River,
+    ground: &crate::roadside_crowds::Ground<'_>,
+    material: u32,
+) -> Primitive {
     let mut p = Primitive {
         material,
         ..Default::default()
     };
     let last = river.pts.len() - 1;
-    // Sample the shoulders more closely than the centre. The renderer
-    // interpolates depth across the bed and fades to zero at exposed ends.
-    const ACROSS: [f32; 9] = [-1., -0.86, -0.68, -0.4, 0., 0.4, 0.68, 0.86, 1.];
-    let columns = ACROSS.len() as u32;
-    for (i, q) in river.pts.iter().enumerate() {
-        if river.wet[i] == 0 { continue; }
-        let d = river.pts[(i + 1).min(last)] - river.pts[i.saturating_sub(1)];
-        let side = Vec3::new(-d.y, 0., d.x).normalize_or(Vec3::X);
-        let centre = Vec3::new(q.x, river.levels[i], q.y);
-        let connected = i > 0 && river.wet[i - 1] != 0;
-        let interior = connected && i < last && river.wet[i + 1] != 0;
-        for (col, offset) in ACROSS.into_iter().enumerate() {
-            let at = centre + side * ((river.half as f32 + 0.5) * offset);
-            let mut bed = stage.height(at.x as f64, at.z as f64) as f32;
-            if river.ford && i.abs_diff(last / 2) <= 1 {
-                let road = stage.locate(gdcompat::math::v3(at.x, at.y, at.z), river.cross as i64);
-                bed = bed.max(road.height as f32 - 0.06 * (road.offset.abs() as f32 / stage.widths[river.cross]).min(1.));
-            }
-            let cover = if interior && offset.abs() < 1. { 1. } else { 0. };
-            p.vertices.push(Vertex {
-                pos: at.to_array(),
-                // Water materials carry the local current in the XZ plane.
-                normal: [side.z, 0., -side.x],
-                uv: [at.y - bed, cover],
-            });
-            if col > 0 && connected {
-                let k = p.vertices.len() as u32 - 1;
-                let a = k - columns - 1;
-                p.indices.extend([a, k, k - 1, a, a + 1, k]);
+    let mid = last / 2;
+    for i in 0..last {
+        if river.wet[i] == 0 || river.wet[i + 1] == 0 { continue; }
+        let first = i == 0 || river.wet[i - 1] == 0;
+        let end = i + 1 == last || river.wet[i + 2] == 0;
+        let (a, sa, va) = section(river, i);
+        let (b, sb, vb) = section(river, i + 1);
+        let steps = match i.abs_diff(mid).min((i + 1).abs_diff(mid)) {
+            0..=5 => 10, // 40 cm out to 24 m either side of the road
+            6..=9 => 4,
+            _ => 1,
+        };
+        for row in usize::from(!first)..=steps {
+            let t = row as f32 / steps as f32;
+            let centre = a.lerp(b, t);
+            let side = sa.lerp(sb, t).normalize_or(sa);
+            let speed = va + (vb - va) * t;
+            let along = (if first { t } else { 1. }).min(if end { 1. - t } else { 1. });
+            for col in 0..=STREAM_CELLS {
+                let offset = col as f32 * 2. / STREAM_CELLS as f32 - 1.;
+                let at = centre + side * ((river.half as f32 + 0.5) * offset);
+                let mut bed = ground.height(glam::Vec2::new(at.x, at.z))
+                    .unwrap_or_else(|| stage.height(at.x as f64, at.z as f64) as f32);
+                // Bridges occlude the water. Submerged roads carry their
+                // crown out to the 80 cm shoulder above the terrain bed.
+                if river.ford && i.abs_diff(mid) <= 3 {
+                    let road = stage.locate(gdcompat::math::v3(at.x, at.y, at.z), river.cross as i64);
+                    let width = stage.width_at(road.along) as f32;
+                    let off = road.offset.abs() as f32;
+                    let crown = road.height as f32 - 0.06 * (off / width).min(1.);
+                    bed += (crown - bed).max(0.) * ((width + 0.8 - off) / 0.8).clamp(0., 1.);
+                }
+                let cover = along * ((1. - offset.abs()) / 0.14).min(1.);
+                let flow = speed * (1. - 0.68 * offset * offset);
+                p.vertices.push(Vertex {
+                    pos: at.to_array(),
+                    normal: [side.z * flow, -1., -side.x * flow],
+                    uv: [at.y - bed, cover],
+                });
+                if col > 0 && row > 0 {
+                    let k = p.vertices.len() as u32 - 1;
+                    let prev = k - STREAM_CELLS as u32 - 2;
+                    p.indices.extend([prev, k, k - 1, prev, prev + 1, k]);
+                }
             }
         }
     }
     p
+}
+
+#[test]
+fn current_follows_grade_and_the_ribbon_stops_at_dry_spans() {
+    let mut rng = gdcompat::Pcg::new(1);
+    rng.next_u32();
+    let stage = Stage::generate(&mut rng, 1000. + sideways::stage::RUNOUT);
+    let mut r = stage.rivers.iter().find(|r| r.ford).unwrap().clone();
+    let mid = r.pts.len() / 2;
+    let ground = crate::roadside_crowds::Ground::new(&[], &[], &[]);
+    let columns = STREAM_CELLS + 1;
+    r.wet.fill(1);
+    let all = stream(&stage, &r, &ground, 0);
+    assert!(all.indices.len() / 3 <= 12_000);
+    let centre = |row: &[Vertex]| Vec3::from(row[STREAM_CELLS / 2].pos);
+    let rows: Vec<_> = all.vertices.chunks_exact(columns).collect();
+    let row = rows.len() / 2;
+    let step = centre(rows[row + 1]) - centre(rows[row]);
+    assert!((step.length() - 0.4).abs() < 0.001);
+    let v = rows[row][STREAM_CELLS / 2];
+    let flow = Vec3::from(v.normal).with_y(0.);
+    assert_eq!(v.normal[1], -1.);
+    assert!(flow.dot(step.normalize()) > 1.);
+    assert!(flow.length() > Vec3::from(rows[row][2].normal).with_y(0.).length());
+    assert!(v.uv[0] > 0. && v.uv[1] == 1.);
+    assert!(rows.iter().all(|row| row[0].uv[1] == 0. && row[STREAM_CELLS].uv[1] == 0.));
+    r.levels[mid - 1] += 0.48;
+    r.levels[mid + 1] -= 0.48;
+    let speed = section(&r, mid).2;
+    assert!(speed > flow.length() && speed <= 5.);
+
+    r.wet.fill(0);
+    r.wet[mid - 3..=mid + 3].fill(1);
+    r.wet[mid] = 0;
+    let split = stream(&stage, &r, &ground, 0);
+    let seam = 21 * columns;
+    assert_eq!(split.vertices.len(), seam * 2);
+    assert!(split.vertices[seam - columns..seam + columns].iter().all(|v| v.uv[1] == 0.));
+    assert!(split.indices.chunks_exact(3).all(|tri| {
+        tri.iter().all(|&i| i < seam as u32) || tri.iter().all(|&i| i >= seam as u32)
+    }));
 }
 
 pub(super) fn append(
@@ -159,7 +235,7 @@ pub(super) fn append(
         let water = paint(scene, [0.027, 0.079, 0.074], 0.165);
         scene.set_material_water(water, 0.80);
         for river in &stage.rivers {
-            let surface = stream(stage, river, water);
+            let surface = stream(stage, river, ground, water);
             if surface.indices.is_empty() {
                 continue;
             }

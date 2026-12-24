@@ -22,12 +22,18 @@ mod roadside_model;
 mod landmarks;
 #[path = "../../app/src/outcrops.rs"]
 mod outcrops;
-#[path = "../../app/src/skyline.rs"]
-mod skyline;
+#[path = "../../app/src/seasonal_ground.rs"]
+mod seasonal_ground;
 #[path = "../../app/src/undergrowth.rs"]
 mod undergrowth;
 #[path = "../../app/src/wildflowers.rs"]
 mod wildflowers;
+#[path = "../../app/src/pastures.rs"]
+mod pastures;
+#[path = "../../app/src/rally_identity.rs"]
+mod rally_identity;
+#[path = "../../app/src/rally_sites.rs"]
+mod rally_sites;
 #[path = "../../app/src/rally_furniture.rs"]
 mod rally_furniture;
 #[path = "../../app/src/stage_mesh.rs"]
@@ -269,7 +275,7 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
     step(pause).await;
     let terrain = surface(
         &mut scene,
-        stage.vegetation.land_tint,
+        stage.vegetation.ground_tint(),
         layers[0],
         TERRAIN,
         4.0,
@@ -310,9 +316,11 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
     let mut names = Vec::new();
     let ground = crate::roadside_crowds::Ground::new(&scenery.terrain, &scenery.trees, &scenery.rocks);
     outcrops::append(&mut scene, stage, &ground, terrain, &mut names);
-    let posts = rally_furniture::append(&mut scene, stage, &ground, &mut names);
+    let mut posts = rally_furniture::append(&mut scene, stage, &ground, &mut names);
     landmarks::append(&mut scene, stage, &ground, &mut names);
     let audience = crate::roadside_crowds::Audience::new(&mut scene, stage, &ground);
+    pastures::append(&mut scene, stage, &ground, &mut names);
+    let clearings = rally_sites::append(&mut scene, stage, &ground, &mut names, audience.seats(), &mut posts);
     for line in builder::barrier_lines(stage) {
         let points = line
             .points
@@ -339,7 +347,7 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
     // (card_trees.rs): never closed crowns, open shadows at every distance.
     let (cards, _) = crate::card_trees::add_card_sources(
         &mut scene,
-        stage.vegetation.pine_tint(),
+        stage.vegetation.season,
         &mut names,
         &assets.root.join("assets/trees/cards"),
     )?;
@@ -431,7 +439,8 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
             let (x, z) = (spot.pos.0, spot.pos.2);
             let clearance = sample(&edge, x, z);
             if clearance < 1.1 { continue; }
-            let cut = grass_verge::cutback(stage, glam::Vec2::new(x, z), clearance);
+            let p = glam::Vec2::new(x, z);
+            let cut = grass_verge::cutback(stage, p, clearance).max(clearings.cutback(p));
             // Sparse cards already have gaps. Narrow them rather than
             // removing whole clumps, especially on the mobile preset.
             let width = spot.scale * (1.0 - 0.5 * cut);
@@ -463,10 +472,6 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
         sky.height(),
         sky.pixels().map(|p| p.0).collect(),
     ));
-    let sky_seed = stage.noise_seed as u32;
-    scene.sky_backdrop = Some(Box::new(move |w, h, rgba, angle, horizon, sun| {
-        skyline::paint(sky_seed, w, h, rgba, angle, horizon, sun)
-    }));
 
     step(pause).await;
     let looks = crate::car_look::Looks::bundled()?;
@@ -507,6 +512,7 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
         audience.seats().len(),
         scene.stats()
     ));
+    seasonal_ground::finish(&mut scene, stage, &[terrain, stone, rock_mat]);
     Ok(Built { scene, posts, audience, cars, grass, grass_time: 0.0 })
 }
 

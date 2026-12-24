@@ -40,6 +40,7 @@ mod stadium;
 mod spectators;
 mod music;
 mod view;
+mod precook;
 pub mod web;
 
 /// A line for the log: stderr, or the page's console in a browser.

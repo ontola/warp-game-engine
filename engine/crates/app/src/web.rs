@@ -949,7 +949,9 @@ pub async fn prewarm_with<T>(gpu: &render::Gpu, name: &str, build: impl FnOnce()
     let t = Instant::now();
     wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
     let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    wgpu::webgpu::set_skip_uploads(true);
     drop(build());
+    wgpu::webgpu::set_skip_uploads(false);
     drop(scope.pop());
     wgpu::webgpu::set_prewarm(false); render::frame::set_pipelines_only(false);
     let (all, n) = wgpu::webgpu::prewarm_take();
@@ -979,14 +981,17 @@ impl Behind {
 }
 
 /// [`prewarm_with`] without waiting: `build` runs now with stand-in
-/// pipelines and the browser compiles them while the caller goes on. No
-/// progress is shown. Hold what this returns until the real pipelines are
+/// pipelines and the browser compiles them while the caller goes on. What
+/// `build` uploads is dropped, so it makes a renderer and nothing that
+/// stays. No progress is shown. Hold what this returns until the real pipelines are
 /// made (the browser forgets a cached pipeline with its last user).
 pub fn compile_behind<T>(gpu: &render::Gpu, name: &str, build: impl FnOnce() -> T) -> Behind {
     let t = Instant::now();
     wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
     let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    wgpu::webgpu::set_skip_uploads(true);
     drop(build());
+    wgpu::webgpu::set_skip_uploads(false);
     drop(scope.pop());
     wgpu::webgpu::set_prewarm(false); render::frame::set_pipelines_only(false);
     let (all, n) = wgpu::webgpu::prewarm_take();

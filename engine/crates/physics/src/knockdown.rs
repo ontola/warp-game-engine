@@ -111,6 +111,7 @@ const PROBE: f32 = 0.12;
 
 pub struct Knockdown {
     kinds: Vec<Kind>,
+    oriented: Vec<usize>,
     props: Vec<Prop>,
     grid: HashMap<(i32, i32), Vec<u32>>,
     flying: Vec<u32>,
@@ -125,9 +126,17 @@ fn flat(v: Vec3) -> Vec3 { Vec3::new(v.x, 0.0, v.z) }
 impl Default for Knockdown { fn default() -> Self { Self::new() } }
 
 impl Knockdown {
-    pub fn new() -> Self { Self { kinds: Vec::new(), props: Vec::new(), grid: HashMap::new(), flying: Vec::new(), limit: 48 } }
+    pub fn new() -> Self { Self { kinds: Vec::new(), oriented: Vec::new(), props: Vec::new(), grid: HashMap::new(), flying: Vec::new(), limit: 48 } }
 
     pub fn add_kind(&mut self, kind: Kind) -> usize { self.kinds.push(kind); self.kinds.len() - 1 }
+    /// Use the actual oriented box for thin or wide props. A single contact
+    /// radius would knock them over from the side or miss the outer ends.
+    pub fn add_box_kind(&mut self, kind: Kind) -> usize {
+        let index = self.add_kind(kind);
+        self.oriented.push(index);
+        index
+    }
+
     pub fn kind(&self, index: usize) -> &Kind { &self.kinds[index] }
     /// Change a kind (live tuning); standing props keep their place.
     pub fn set_kind(&mut self, index: usize, kind: Kind) { self.kinds[index] = kind; }
@@ -208,19 +217,29 @@ impl Knockdown {
     /// Knock every standing prop a car's box reaches this tick.
     pub fn strike(&mut self, cars: &[Car]) -> Vec<Strike> {
         let mut out = Vec::new();
+        // Include the furthest corner, even across a spatial grid boundary.
+        let margin = self.oriented.iter().map(|&i| self.kinds[i].half.length()).fold(1.0, f32::max);
         for car in cars {
             let speed = flat(car.velocity).length();
             // Below a walking pace nothing breaks; far above any car's top
             // speed the pose jumped (a relocation), it did not drive there.
             if !(1.2..=120.0).contains(&speed) { continue; }
-            let reach = car.half.length() + 1.0;
+            let reach = car.half.length() + margin;
             let inverse = car.rotation.inverse();
             for id in self.standing_near(car.center, reach) {
                 let p = &self.props[id as usize];
                 let kind = self.kinds[p.kind];
                 let local = inverse * (p.center - car.center);
                 let r = kind.half.x.max(kind.half.z) * 0.8;
-                if local.x.abs() > car.half.x + r || local.z.abs() > car.half.z + r || local.y.abs() > car.half.y + kind.half.y { continue; }
+                if self.oriented.contains(&p.kind) {
+                    use rapier3d::{parry::{query::details::intersection_test_cuboid_cuboid, shape::Cuboid}, prelude::Pose3};
+                    let relative = Pose3::from_parts(crate::to(local), crate::to_q(inverse * p.rotation));
+                    if !intersection_test_cuboid_cuboid(
+                        &relative,
+                        &Cuboid::new(crate::to(car.half)),
+                        &Cuboid::new(crate::to(kind.half)),
+                    ) { continue; }
+                } else if local.x.abs() > car.half.x + r || local.z.abs() > car.half.z + r || local.y.abs() > car.half.y + kind.half.y { continue; }
                 // Momentum exchange along the car's velocity: the prop leaves a
                 // little faster than the bumper, pushed out to the side it was on.
                 let share = car.mass / (car.mass + kind.mass);
@@ -358,6 +377,18 @@ mod tests {
     }
 
     fn cone() -> Kind { Kind { half: Vec3::new(0.19, 0.35, 0.19), mass: 3.5, lift: 0.45, pointed: true, ..Default::default() } }
+
+    #[test]
+    fn long_boards_ignore_a_parallel_pass_but_catch_an_end_on_clip() {
+        let mut k = Knockdown::new();
+        let kind = k.add_box_kind(Kind { half: Vec3::new(1.25, 0.445, 0.23), ..Default::default() });
+        let parallel = k.add(kind, Vec3::new(0.0, 0.0, 1.55), 0.0);
+        let across = k.add(kind, Vec3::new(0.0, 0.0, -2.15), std::f32::consts::FRAC_PI_2);
+        let hits = k.strike(&[car(0., 15.)]);
+        assert!(k.prop(parallel).standing());
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].prop, across);
+    }
 
     #[test]
     fn a_car_throws_a_cone_ahead_and_it_comes_to_rest_on_a_face() {

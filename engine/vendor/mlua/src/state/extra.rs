@@ -93,6 +93,9 @@ pub(crate) struct ExtraData {
     /// Warp: interrupts left before `Lua::set_step_budget` raises its error.
     #[cfg(feature = "luau")]
     pub(super) step_budget: Option<(std::sync::Arc<std::sync::atomic::AtomicU32>, &'static str)>,
+    /// Warp: `Lua::set_slice_due`.
+    #[cfg(feature = "luau")]
+    pub(super) slice_due: Option<fn() -> bool>,
     pub(super) thread_triggers: ThreadTriggers,
     pub(super) thread_event_callback: Option<ThreadEventCallback>,
     pub(super) thread_event_state: *mut ffi::lua_State,
@@ -211,6 +214,8 @@ impl ExtraData {
             interrupt_callback: None,
             #[cfg(feature = "luau")]
             step_budget: None,
+            #[cfg(feature = "luau")]
+            slice_due: None,
             thread_triggers: ThreadTriggers::default(),
             thread_event_callback: None,
             thread_event_state: ptr::null_mut(),

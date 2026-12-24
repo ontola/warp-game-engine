@@ -74,6 +74,14 @@ pub fn prewarm_pending() -> Vec<String> {
     pending
 }
 
+static SKIP_UPLOADS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Warp: while on, new buffers stay empty and queue writes are dropped: for
+/// objects made only to learn which pipelines they ask for, then thrown away.
+pub fn set_skip_uploads(on: bool) { SKIP_UPLOADS.store(on, core::sync::atomic::Ordering::Relaxed); }
+
+pub(crate) fn skip_uploads() -> bool { SKIP_UPLOADS.load(core::sync::atomic::Ordering::Relaxed) }
+
 fn prewarm_on() -> bool { PREWARM.load(core::sync::atomic::Ordering::Relaxed) }
 
 static PREWARM_SERIAL: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
@@ -3219,6 +3227,7 @@ impl dispatch::QueueInterface for WebQueue {
         offset: crate::BufferAddress,
         data: &[u8],
     ) {
+        if skip_uploads() { return; }
         let buffer = buffer.as_webgpu();
         self.inner
             .write_buffer_with_f64_and_u8_slice_and_f64_and_f64(
@@ -3294,6 +3303,7 @@ impl dispatch::QueueInterface for WebQueue {
         data_layout: crate::TexelCopyBufferLayout,
         size: crate::Extent3d,
     ) {
+        if skip_uploads() { return; }
         let mapped_data_layout = webgpu_sys::GpuTexelCopyBufferLayout::new();
         if let Some(bytes_per_row) = data_layout.bytes_per_row {
             mapped_data_layout.set_bytes_per_row(bytes_per_row);

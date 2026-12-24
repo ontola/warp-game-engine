@@ -10,11 +10,25 @@ names are retained for script compatibility.
 
 ## Reading the stage
 
+Each new game draws a route seed and a season. New stages use the next
+route in the stream and choose one of the other three seasons. Every driver
+sees the same landscape. Recovering a car leaves it intact. Replays record
+the chosen season. Seasonal changes affect visibility and scenery, while
+the surface and weather still control tyre grip.
+
+For repeatable play pass `play --seed 73 --season autumn`. The season can
+be `spring`, `summer`, `autumn`, `winter` or `random`. A fixed season lasts
+through stage changes. Shots, scenarios and smoke runs default to summer.
+Press **N** in standalone play or choose **New stage** to get a new map.
+
 The one-kilometre sprint links a fast series of bends and a tighter hillside
 section across a valley. Their order, direction and shape vary by seed.
 Amber chevrons face the approach to sharp turns. The road widens at tight
 apexes and rises just before the chequered finish. Keep the car straight
-over the crest for the landing.
+over the crest for the landing. Red start towers and chequered finish
+towers frame the road. Where space permits, a timing crew's canopy sits
+on short grass beside the line. Look for timber gates and rail fences
+beyond the shoulder in the pastures. Canopies and fences are scenery.
 
 * Launch on rutted gravel. The loose shoulders offer less grip.
 * Look for white edge lines, reflectors and open fields on the wider asphalt lane.
@@ -26,8 +40,9 @@ over the crest for the landing.
   Rolling resistance is higher here. Steel rails mark bridges. Red and
   white poles mark fords, where the earth turns to mud before the tyres hit the water.
   Both approaches rise above the waterline. The wheels and road mesh share
-  the same shallow crossing profile. Look for ripples travelling downstream
-  and short, foaming wakes that spread from the tyres. Fractured stones,
+  the same shallow crossing profile. Water accelerates down steeper reaches,
+  piles up against boulders and carries foam and tyre wakes downstream.
+  The boulders stay clear of the driving shoulder. Fractured stones,
   damp gravel and clumps of rushes follow the waterline. The grass grows shorter and
   sparser near the banks and road shoulders.
 * The outside of a mountain cut has exposed rock layers. Broken slabs
@@ -36,12 +51,12 @@ over the crest for the landing.
   material on both desktop and web. The collision surface stays the same.
   Behind the forested hills, three distant ridges follow the stage seed.
   Their faces catch the sun and high gullies hold snow. They share the HDR
-  sky panorama across views and reflections.
+  panorama or the procedural sky across views and reflections.
 
 Cars can knock down reflector posts, ford poles, chevron signs and flagpoles.
 Each marker tips in the direction of the impact, bounces against the bank
 and stays down for everyone on that stage. Straw bales on the inside of
-tight hairpins and orange cones lining the start fly loose when struck,
+tight hairpins, orange cones and folding boards in front of spectator groups fly loose when struck,
 tumble and land on the bank, with Warp's shared breakable props
 ([`physics::knockdown`](../../engine/docs/physics.md#breakable-props-physicsknockdown-luau-props),
 the same as Donut Patrol's street). These lightweight markers leave the
@@ -121,7 +136,10 @@ chassis and parts the blades at the sides. The grass springs back over
 pausing freezes recovery. All split-screen views share the same trails.
 In the browser, nearby grass tufts bend and recover on the same schedule.
 Woodland ferns and roadside flowers respond to those same footprints.
-In autumn only the yellow flowers remain. In winter the flowers disappear.
+Spring adds pale pink and yellow blooms and blue spikes. Autumn brings
+dry seed heads, copper oaks and golden birches among the conifers.
+In winter, short grass and frost-tipped stems break through patches of
+snow on the ground. The mountain snow line drops and the road stays clear.
 
 The GPU meadow defaults to `SIDEWAYS_MEADOW_PROFILE=windswept`: curved blades,
 yellow-green tips and travelling noise wind. Six segments smoothly morph into

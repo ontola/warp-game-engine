@@ -35,8 +35,13 @@ time, then active pilots by progress, then retired pilots by progress.
 
 ## Road finishes and scenery
 
-The deck keeps one finish throughout the race. City and Forest use wet
-asphalt, Desert and Cell use ceramic tiles, and Ocean uses brushed metal.
+The deck keeps one finish throughout the race. City uses rain-wet asphalt
+that mirrors the screens, Forest dry asphalt (stone aggregate, rough, a few
+damp patches), Desert and Cell ceramic tiles with dust drifted towards the
+shoulders, and Ocean brushed metal. Ship thrust has scoured two darker racing
+lines into every finish. The grandstands take each world's own material:
+graphite in the city, timber in the forest, terracotta in the desert,
+sea-green alloy in the ocean and pale membrane in the cell.
 Each world has its own rail light colour. These finishes are visual only. Boost arrows sit on dark inlays
 and repair strips stay green. The markings follow the same lane bounds
 as the simulation.

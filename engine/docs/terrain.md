@@ -160,7 +160,11 @@ near a lake level widen into a basin. The valley floor blends onto a level
 bench before the bed drops below the waterline. The shoreline follows
 the local relief, deposits and exposed stones. Narrow reaches vary in
 width and bend around gravel bars. Both the CPU and the GPU use this
-profile for the ground and water surface.
+profile for the ground and resting water surface. Swiss riverbeds contain
+fractured boulders, sometimes with a smaller fragment beside them.
+They raise the bed before it fills. Exposed caps suppress the distant
+water film. `Sample::rapids` carries the influence of that bed into the
+wave shader, fading out towards banks and lake basins.
 
 `Sample::current` is a horizontal velocity in metres per second. It runs
 along the river or stream, slows in the shallows and vanishes on dry

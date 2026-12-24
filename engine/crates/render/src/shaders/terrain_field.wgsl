@@ -30,6 +30,7 @@ struct TerrainSample {
     snow: f32,
     // Horizontal current (x, z) in m/s.
     current: vec2<f32>,
+    rapids: f32,
 };
 
 // A game designer's choices for one world (terrain_field.rs Style). 0.5 is
@@ -130,6 +131,39 @@ fn tf_seen(d: f32, w: f32, cut: f32) -> f32 {
     let hw = max(w, cut);
     let e = 0.5 * cut + 0.01;
     return w / hw * tf_smooth(hw + e, hw - e, d);
+}
+
+// Height above the local waterline. The cap meets a few steeper
+// fracture planes, sometimes with a smaller broken piece beside it.
+fn tf_river_stone(p: vec2<f32>, cut: f32) -> f32 {
+    // The full footprint fits within 1.6 radii, at most four cells.
+    let lo = vec2<i32>(floor((p - 2.65) / RIVER_OBSTACLE_CELL));
+    let hi = vec2<i32>(floor((p + 2.65) / RIVER_OBSTACLE_CELL));
+    var top = -2.0;
+    for (var iz = lo.y; iz <= hi.y; iz++) {
+        for (var ix = lo.x; ix <= hi.x; ix++) {
+            let stone = river_obstacle(vec2<i32>(ix, iz));
+            let q = (p - stone.xy) / stone.z;
+            let d2 = dot(q, q);
+            if stone.w == 0.0 || d2 >= 2.56 { continue; }
+            let fracture = tf_grad(ix, iz, 30437u);
+            let axis = fracture / max(length(fracture), 0.001);
+            let u = dot(q, axis);
+            let v = q.y * axis.x - q.x * axis.y;
+            let h = 0.10 + 0.86 * stone.w;
+            let edge = 1.7 * (0.74 - 0.84 * u * u - 1.28 * v * v);
+            let face = min(1.22 - 1.56 * u + 0.38 * v, 1.02 + 1.41 * u + 0.52 * v);
+            let crest = h * (1.0 - 0.46 * abs(v + 0.22 * u) - 0.36 * abs(u + 0.17));
+            var cap = min(min(crest, face), edge);
+            if fracture.y > -0.3 {
+                let chip = vec2<f32>(u - 0.82, v + 0.52);
+                cap = max(cap, 0.52 * h - 2.55 * dot(chip, chip));
+            }
+            let grain = tf_noised(p * 1.25, 30438u).x * 0.22 + tf_noised(p * 3.8, 30439u).x * (0.10 * tf_fade(0.8, cut));
+            top = max(top, min(cap + grain, 2.4 * (1.6 - d2)));
+        }
+    }
+    return top;
 }
 
 fn tf_boulders(x: f32, z: f32, density: f32, cut: f32, seed: u32) -> vec2<f32> {
@@ -527,6 +561,16 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
         water_p = max((y_base - 0.35) - y, 0.0) * min(pond, 1.0);
     }
     y -= 8.0 * basin * basin;
+    // Anchor the stones in the bed before filling it. Keep the centre
+    // and shallow margins in the same field, tapering out on dry land.
+    let rapids = st.glacial * min(st.boulders, 1.0) * (1.0 - bench) * channel * tf_smooth(0.96, 0.52, bank);
+    var cap = 0.0;
+    if rapids > 0.0 {
+        let height = tf_river_stone(vec2<f32>(x, z), cut);
+        y += rapids * max(0.0, river_level + height - y);
+        cap = rapids * tf_smooth(-0.15, 0.04, height);
+        rock = max(rock, cap);
+    }
     let lake = select(0.0, max(river_level - y, 0.0), basin > 0.0);
     let water_r = select(0.0, max(river_level - y, 0.0), ch < ch_w);
     let water_s = select(0.0, max(stream_level - y, 0.0) * notch, stream_line < 1.2 && notch > 0.0);
@@ -537,7 +581,7 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     // At full detail the stones themselves break the surface. A residual
     // layer of the distant film would paint water over their dry caps.
     let river_film = tf_seen(ch, 0.5 * ch_w, cut) * (1.0 - st.glacial * tf_fade(1.0, cut));
-    let film = max(max(st.ditches * flat * tf_seen(ditch, 1.2, cut), streams_here * tf_seen(stream_line, 1.0, cut)), river_film);
+    let film = max(max(st.ditches * flat * tf_seen(ditch, 1.2, cut), streams_here * tf_seen(stream_line, 1.0, cut)), river_film) * (1.0 - cap);
     let wet_far = max((1.0 - rf) * tf_seen(ch, ch_w + 4.5, cut), streams_here * (1.0 - tf_fade(sw, cut)) * tf_seen(stream_line, 4.5, cut));
 
     // Bedrock strata: ledges stick out of steep rock and overhang a little.
@@ -560,6 +604,7 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     o.film = film;
     o.moor = moor;
     o.current = vec2<f32>(0.0);
+    o.rapids = select(0.0, rapids, water_r >= water_s && lake == 0.0);
     if water > 0.0 && lake == 0.0 && bench < 1.0 && water > max(water_d, water_p) {
         // The broad slope estimate holds the alpine mask constant for
         // erosion. Its derivative matters for water running off a massif.

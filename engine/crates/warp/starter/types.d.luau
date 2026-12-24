@@ -185,6 +185,9 @@ declare world: {
 -- Effects advance on the game clock. Bursts and rings use non-solid entities
 -- tagged "fx" and can warm their looks in init.
 declare fx: {
+    -- Sample a water contact at the surface in world metres. Keep the same
+    -- unsigned 32-bit source ID across ticks for a trail. Strength is 0..1.
+    water: (source: number, at: Vec, strength: number) -> (),
     -- Growing Guns fire, smoke, embers, heat distortion and local lights in all views.
     -- Radius is in metres (0 < radius <= 200). This visual effect uses no entity slots.
     warm_explosions: () -> (),
@@ -370,7 +373,8 @@ declare humans: {
 	-- height above feet, forward distance to lip). Hold climb at t=0 to hang.
 	-- board uses t from standing to seated and pitch -1/+1 for the door side.
 	-- shirt/skin tint a person of a `dye = true` pool (a colour; false resets to the look's own)
-	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean?, shirt: (Color | false)?, skin: (Color | false)? }) -> boolean,
+	-- look_at: a point in the world to watch, eyes first and then the head (false: look about again)
+	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean?, shirt: (Color | false)?, skin: (Color | false)?, look_at: (Vec | false)? }) -> boolean,
 	-- A blow along dir (its length the strength, ~1 heavy): the upper body jolts and sways back
 	hit: (id: number, dir: Vec) -> boolean,
 	ragdoll_raycast: (id: number, origin: Vec, dir: Vec, max: number) -> number?,

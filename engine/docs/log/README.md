@@ -20,6 +20,8 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
 - [Warp Humans hands on doors and ledges, 24 December](2026-12-24-warp-humans-hands.md)
+- [Rally ford and Port Meridian water, 24 December](2026-12-24-game-water.md)
+- [River rocks and contact waves, 24 December](2026-12-24-river-rapids.md)
 - [Swiss river currents and lake basins, 24 December](2026-12-24-swiss-water.md)
 - [Swiss cliffs, distant forest and cloud shape, 23 December](2026-12-23-swiss-depth.md)
 - [Crown groups beyond the planted grid, 23 December](2026-12-23-distant-forest.md)
@@ -301,6 +303,10 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Warp Humans middle age and old age, 19 November](2026-11-19-warp-humans-ageing.md)
 - [Warp Humans shine through an afro, 20 November](2026-11-20-warp-humans-scalp-shine.md)
 - [Warp Humans hair shadow, 20 November](2026-11-20-warp-humans-hair-shadow.md)
+- [Warp Humans: the shadow of fair hair, 24 December](2026-12-24-warp-humans-fair-hair-shadow.md)
+- [Warp Humans: make-up, teeth and two eye colours, 24 December](2026-12-24-warp-humans-make-up.md)
+- [Warp Humans: round ears, and lines on old skin, 24 December](2026-12-24-warp-humans-ears-and-lines.md)
+- [Warp Humans: people who look at something, and a softer hairline, 24 December](2026-12-24-warp-humans-gaze.md)
 - [Warp Humans: real faces from photographs, and 23 more controls, 24 December](2026-12-24-warp-humans-likeness.md)
 - [Warp Humans: shape controls, beards in hollows and what the faces cost, 23 December](2026-12-23-warp-humans-features.md)
 - [Warp Humans: controls for a face, after MetaHuman's, 23 December](2026-12-23-warp-humans-look.md)

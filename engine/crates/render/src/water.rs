@@ -5,6 +5,8 @@ use glam::Vec3;
 use std::collections::VecDeque;
 
 const CAPACITY: usize = 32;
+// Header, stroke pairs and a final vec4 for the terrain wave clock.
+pub(crate) const TERRAIN_WORDS: u32 = 2 + 2 * CAPACITY as u32;
 const LIFETIME: f64 = 0.90;
 
 #[derive(Clone, Copy)]
@@ -67,7 +69,7 @@ impl Wakes {
     pub fn is_empty(&self) -> bool { self.segments.is_empty() }
 
     // Two vec4s per stroke. Relative ages preserve precision late in a race.
-    fn pack(&self, now: f64) -> [[f32; 4]; 1 + CAPACITY * 2] {
+    pub(crate) fn pack(&self, now: f64) -> [[f32; 4]; 1 + CAPACITY * 2] {
         let mut data = [[0.; 4]; 1 + CAPACITY * 2];
         let mut n = 0;
         for s in &self.segments {
@@ -85,31 +87,20 @@ impl Wakes {
     }
 }
 
-pub(crate) struct WakeBuffer {
-    pub buffer: wgpu::Buffer,
-    active: bool,
-}
+pub(crate) const MAX_OBSTACLES: usize = 32;
 
-impl WakeBuffer {
-    pub fn new(gpu: &Gpu) -> Self {
-        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("water wakes"),
-            size: (1 + 2 * CAPACITY) as u64 * 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        Self { buffer, active: false }
-    }
-
-    pub fn update(&mut self, gpu: &Gpu, wakes: &Wakes, time: f64) {
-        if !self.active && wakes.is_empty() { return; }
-        let data = wakes.pack(time);
-        let count = data[0][0] as usize;
-        if self.active || count > 0 {
-            gpu.queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&data[..1 + count * 2]));
-        }
-        self.active = count > 0;
-    }
+// One immutable uniform per transparent scene. The shared scene table
+// supplies the moving contacts to every water shader.
+pub(crate) fn obstacles(gpu: &Gpu, rocks: &[[f32; 4]]) -> wgpu::Buffer {
+    use wgpu::util::DeviceExt;
+    let mut data = [[0.0; 4]; 1 + MAX_OBSTACLES];
+    data[0][0] = rocks.len() as f32;
+    data[1..1 + rocks.len()].copy_from_slice(rocks);
+    gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("water obstacles"),
+        contents: bytemuck::cast_slice(&data),
+        usage: wgpu::BufferUsages::UNIFORM,
+    })
 }
 
 #[cfg(test)]

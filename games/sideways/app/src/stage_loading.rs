@@ -262,6 +262,7 @@ fn build(request:Request,gpu:Gpu,progress:Arc<Mutex<Progress>>,cancel:Arc<Atomic
     record("tree_settings",crate::tree_tuning::Baseline::stage_metadata(tree_baseline.as_ref(),request.tree_settings));
     record("visuals_ms",(at.elapsed().as_secs_f64()*1000.0).into());record("visuals_breakdown",serde_json::json!(built.log));
     let at=Instant::now();let mut light=lighting(race.weather);
+    light.snow = race.stage.vegetation.ground_snow();
     let sky=if let Some(sky)=request.sky {sky.apply_scene(&mut built.scene,&mut light);sky.metadata}else{crate::procedural_sky::apply_environment(&mut built.scene,&mut light)?};
     record("sky_ms",(at.elapsed().as_secs_f64()*1000.0).into());
     phase(Phase::Graphics)?;let at=Instant::now();let renderer=Renderer::new(&gpu,&built.scene,&light);
