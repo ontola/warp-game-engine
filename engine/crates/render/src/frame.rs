@@ -4555,12 +4555,7 @@ impl Renderer {
 
     /// Upload all moving surface disturbances once before drawing any views.
     pub fn set_water_wakes(&mut self, gpu: &Gpu, wakes: &crate::water::Wakes, time: f64) {
-        if self.procedural_terrain.is_some() {
-            self.scene_tables.write_water(gpu, wakes, time);
-        }
-        if let Some(pass) = &mut self.transparency {
-            pass.wakes.update(gpu, wakes, time);
-        }
+        self.scene_tables.write_water(gpu, wakes, time);
     }
     pub fn track_stats(&self)->crate::tracks::Stats {self.tracks.stats()}
 

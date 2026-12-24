@@ -1,4 +1,4 @@
-# Terrain water
+# Water
 
 `terrain_fly --arboretum` enables water optics. In Swiss seed 115, **F7**
 jumps to a river and **F8** to a lake. Both shortcuts return to free flight
@@ -67,9 +67,27 @@ ID for a trail. Use the surface height at the contact and energy in
 0..1. Call `Renderer::set_water_wakes` before drawing the views, with
 the interpolated simulation time. Expire old samples and clear on reset.
 Upload the empty list too so the last contact disappears. The terrain
-and transparent meshes share the same 32-segment input. On terrain the
-wave spreads from the contact and drifts with the local current. Overlap
+and transparent meshes share the same 32-segment input. The wave spreads
+from the contact and drifts with the local current. Overlap
 uses the strongest response. The stroke fades out in 0.9 seconds.
+
+### Game water
+
+Sideways uses [blended water meshes](rendering.md) over the actual road
+and stream bed. The surface grid near a crossing has 20 cells across the
+channel and rows every 40 cm. The current runs along connected wet spans,
+slows near the banks and accelerates with the square root of the local
+drop per metre, up to 5 m/s. The renderer moves vertices and shades smaller
+waves with the same current and boulder positions. Wheel contact follows
+the simulation's resting water level.
+
+Donut Patrol shades an opaque sea plane. Its surface shader projects swell
+along the view ray and uses the same wave slopes, breakers and foam as the
+streams. Fine waves fade with the pixel footprint. The plane itself stays
+at y = −3.5 m. The game's `harbor` module supplies hull wash, rotor wash
+and impacts through [`fx.water`](warp-cli.md). The game surface uses
+`water_breaker` for each nearby rock, `water_response` for swell and
+contacts, and `water_waves` for finer detail in the full shading path.
 
 ### Optical detail
 
@@ -96,9 +114,9 @@ objects and missed rays fall back to the environment.
 
 ## Limits
 
-- This applies to procedural terrain. Games with their own water meshes
-  keep their own materials.
-- The bed is implicit. Objects below the surface are hidden, and the
+- The terrain optics setting applies to procedural terrain. Games with
+  their own water meshes keep their own materials.
+- The terrain bed is implicit. Objects below that surface are hidden, and the
   caustics do not detect individual tree shadows.
 - The optical coefficients and wind direction are shared between regions.
   Displacement is visual. Collision uses the resting surface. The response

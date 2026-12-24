@@ -10,6 +10,7 @@ local impacts=require("impacts")
 local corpses=require("corpses")
 local sidearm=require("sidearm")
 local launcher=require("launcher")
+local harbor=require("harbor")
 local cars=require("vehicles")
 local health=require("vehicle_health")
 local traffic=require("traffic")
@@ -339,6 +340,7 @@ end
 
 local function grenadeSweep(state,shot,dir,reach)
 	local target,point,solid=targetOnRay(state,shot.pos,dir,shot.pos,reach,true,nil,shot.aircraft)
+	harbor.crossing(100+shot.owner,shot.pos,point,1)
 	shot.warned=shot.warned or {}
 	warnDrivers(state.fleet,shot.pos,dir,vector.dot(point-shot.pos,dir),target,shot.source or shot.pos,shot.warned)
 	return target,point,solid
@@ -475,6 +477,7 @@ local function mountedShot(state,id,player,seat,input)
 		sound.play("growing_guns_shot",{at=origin,db=-8})
 		local length=vector.dot(point-origin,dir)
 		warnDrivers(state.fleet,origin,dir,length,hit,origin,{})
+		harbor.crossing(id,origin,point,.90)
 		if not hit and not surface then return end
 		-- Keep the cloud on the contact. Start the visibility rays just
 		-- outside it so a floor lights its own side and a wall shields the far side.
@@ -540,7 +543,10 @@ local function shoot(state,id,player,seat,input,dt)
 		local offset=math.max(0,vector.dot((player.tip or seat.pos)-origin,dir))
 		local start=origin+dir*offset
 		warnDrivers(state.fleet,start,dir,vector.dot(endPoint-start,dir),hit,seat.pos,warned)
-		if pellet==1 then tracePoint=endPoint end
+		if pellet==1 then
+			tracePoint=endPoint
+			harbor.crossing(id,start,endPoint,.62)
+		end
 		if side then
 			local offset=vector.dot(side,dir)
 			if offset<lo then lo,left=offset,endPoint end

@@ -321,6 +321,14 @@ keyboard mapping is in `app::input`.
   Call `fx.warm_explosions()` in `init` to upload the selected smoke and draw
   the first blast offscreen during loading. Games supply sounds and gameplay
   responses separately.
+  `fx.water(source, at, strength)` sends a contact to the water shader in
+  every local view. Pass the world position at the waterline in metres and
+  a strength from 0 to 1. Zero has no effect. Use one unsigned 32-bit
+  integer ID per contact, for example one per wheel. Call once for a splash
+  or once per tick with the same ID for a trail. Stop calling when contact
+  ends. The renderer interpolates up to 32 trail segments on the simulation
+  clock. They fade over 0.9 seconds and `world.clear()` removes them.
+  The game supplies the water surface and decides which objects touch it.
   `fx.burst(pos, opts)` throws `count` pieces (default 12
   cubes, 0.12 m) out from `pos`, each at 25 % to 100 % of `speed` (m/s) and
   living 50 % to 100 % of `life` (s), shrinking as they go; `flat` keeps

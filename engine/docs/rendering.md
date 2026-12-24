@@ -104,17 +104,21 @@ and the measurements and dead ends are in the [development log](log/README.md).
   view, lit with the same sun, sky and shadow code as opaque pixels.
   `Scene::set_material_water` uses an untextured tint and two per-vertex
   values. UV.x is signed depth above the bed in metres. UV.y is coverage
-  from zero at an open bank or endpoint to one inside. On a horizontal
-  stream, put the unit downstream direction in the vertex normal's XZ
-  components and set Y to zero. A regular upward normal gives open water.
-  Ripples advect with the current. Grazing angles retain the reflection
-  while the bed stays visible in the shallows.
+  from zero at an open bank or endpoint to one inside. Put the current
+  in the raw vertex normal as `[vx, -1, vz]` in metres per second. A
+  horizontal unit normal gives a default 0.7 m/s drift. An upward normal
+  gives open water. Set `Lighting::time` to interpolated seconds. Use a
+  fine grid where the surface should move, for example 0.4 m at a ford.
+  Register up to 32 static rocks with `Scene::add_water_obstacle` using
+  world coordinates at the waterline and a horizontal radius in metres.
+  Grazing angles retain the reflection while the bed stays visible in
+  the shallows. See [water](water.md) for the wave and contact model.
   For wakes, sample each moving water contact with `water::Wakes::disturb`
   using a stable source ID, the world-space point on the surface, simulation
   time in seconds and energy from zero to one. Expire old samples at each
   tick and clear on stage changes. Call `Renderer::set_water_wakes` once
   per frame at interpolated presentation time. Up to 32 short segments
-  share a single uniform across all views. Each fades within 0.9 seconds.
+  share the scene table across all views. Each fades within 0.9 seconds.
   `Scene::set_material_refraction` adds a `Refraction` (index of
   refraction and thickness: `Refraction::WINDOW` for a 4 mm pane,
   `Refraction::SOLID` for a solid reaching the background). With refraction

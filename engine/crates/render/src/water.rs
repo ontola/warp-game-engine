@@ -87,31 +87,20 @@ impl Wakes {
     }
 }
 
-pub(crate) struct WakeBuffer {
-    pub buffer: wgpu::Buffer,
-    active: bool,
-}
+pub(crate) const MAX_OBSTACLES: usize = 32;
 
-impl WakeBuffer {
-    pub fn new(gpu: &Gpu) -> Self {
-        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("water wakes"),
-            size: (1 + 2 * CAPACITY) as u64 * 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        Self { buffer, active: false }
-    }
-
-    pub fn update(&mut self, gpu: &Gpu, wakes: &Wakes, time: f64) {
-        if !self.active && wakes.is_empty() { return; }
-        let data = wakes.pack(time);
-        let count = data[0][0] as usize;
-        if self.active || count > 0 {
-            gpu.queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&data[..1 + count * 2]));
-        }
-        self.active = count > 0;
-    }
+// One immutable uniform per transparent scene. The shared scene table
+// supplies the moving contacts to every water shader.
+pub(crate) fn obstacles(gpu: &Gpu, rocks: &[[f32; 4]]) -> wgpu::Buffer {
+    use wgpu::util::DeviceExt;
+    let mut data = [[0.0; 4]; 1 + MAX_OBSTACLES];
+    data[0][0] = rocks.len() as f32;
+    data[1..1 + rocks.len()].copy_from_slice(rocks);
+    gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("water obstacles"),
+        contents: bytemuck::cast_slice(&data),
+        usage: wgpu::BufferUsages::UNIFORM,
+    })
 }
 
 #[cfg(test)]

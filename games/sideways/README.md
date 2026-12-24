@@ -40,8 +40,9 @@ beyond the shoulder in the pastures. Canopies and fences are scenery.
   Rolling resistance is higher here. Steel rails mark bridges. Red and
   white poles mark fords, where the earth turns to mud before the tyres hit the water.
   Both approaches rise above the waterline. The wheels and road mesh share
-  the same shallow crossing profile. Look for ripples travelling downstream
-  and short, foaming wakes that spread from the tyres. Fractured stones,
+  the same shallow crossing profile. Water accelerates down steeper reaches,
+  piles up against boulders and carries foam and tyre wakes downstream.
+  The boulders stay clear of the driving shoulder. Fractured stones,
   damp gravel and clumps of rushes follow the waterline. The grass grows shorter and
   sparser near the banks and road shoulders.
 * The outside of a mountain cut has exposed rock layers. Broken slabs
