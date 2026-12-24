@@ -278,7 +278,7 @@ look = { eyes = "#6b7f8c", ring = 0.7, pupil = 0.4, veins = 0.1, redness = 0.4, 
 | `wrinkles` | smooth to deeply lined, with folds beside the mouth |
 | `sag` | firm to hanging |
 | `spots` | even skin to sun spots |
-| `teeth` | the colour of the teeth, which else yellow with age |
+| `teeth` | the colour of the teeth, which else yellow with age; one as yellow as gold (`#c9a04a`) is a rubbed metal |
 | `lipstick`, `eyeshadow`, `blush` | a colour on the lips, the upper lids or the cheeks; nothing when left out |
 | `makeup` | how much of the skin those three cover, from sheer to opaque (0.6) |
 | `eyeliner` | a line along the upper lashes, from none to thick and black |
@@ -709,7 +709,14 @@ shade of it, painted into the face texture. Stubble and a grown beard are up to
 combed out from the middle on the lip and down the face elsewhere, wiry, and
 grey before the head is. Each strand carries how far its root goes with the
 jaw (`jaw_weight`, 8 bits) and its own width (8 bits), so a beard moves with
-speech.
+speech. What stands between a hair of a beard and the light on each of the six
+sides is its own hair, from the grid the hair shades itself by, and the face,
+looked up in depth pictures of the skin (`warp_light::behind_skin`): a
+moustache lies in the shade of the nose.
+
+An eyelid is baked as it shows: the skin that lies folded away over an open eye
+is lit, shaded and painted by where it is with the eye shut
+(`warp_skin::shut_normals`, `warp_light::openness`).
 
 A close face has a mouth behind its lips (`warp_human/mouth.rs`). It is built
 from the open rim of the lips, found again on every head: dark red walls that

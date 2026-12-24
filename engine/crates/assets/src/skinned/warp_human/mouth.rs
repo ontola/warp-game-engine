@@ -25,6 +25,18 @@ pub(super) fn finish(surface: &mut Surface, tag: u32, age: f32, teeth: Option<Ve
     let m = &mut surface.material;
     m.albedo = tint.extend(1.).into();
     m.roughness = roughness;
+    // No enamel is as yellow as gold: that is a metal. Rubbed dull, or its
+    // flat front mirrors nothing but the ground, and as pale as gold is.
+    if let (TEETH, Some(c)) = (tag, teeth) {
+        use crate::skinned::warp_skin::smooth;
+        let c = Vec3::from_array(c.to_array().map(crate::skinned::srgb_to_linear));
+        let most = c.max_element().max(1e-3);
+        let metal = smooth(0.6, 0.8, 1. - c.min_element() / most) * smooth(0.15, 0.35, most);
+        let gold = 0.95 * (c / most).lerp(Vec3::ONE, 0.12);
+        m.albedo = tint.lerp(gold, metal).extend(1.).into();
+        m.metallic = 0.8 * metal;
+        m.roughness += 0.2 * metal;
+    }
 }
 
 pub(super) struct Mouth {

@@ -49,7 +49,9 @@ fn rim(body: &[BodyVertex], eyes: Vec3, left: bool, upper: bool) -> Vec<(Vec3, V
         // The front of the rim: the back of it lies against the eye.
         let score = if upper {
             if n.z < 0.1 || lid.y > -0.002 { continue }
-            -lid.y
+            // What travels furthest, and ends lowest: at the corners all of a
+            // lid travels alike.
+            -lid.y - (p.y + lid.y)
         } else {
             if lid != Vec3::ZERO || n.y < 0.45 || n.z < 0.1 || p.y > 0.001 || p.y < -0.012 { continue }
             n.y * 0.01 + p.z
@@ -73,8 +75,9 @@ fn rim(body: &[BodyVertex], eyes: Vec3, left: bool, upper: bool) -> Vec<(Vec3, V
 
 /// Where the upper lashes stand on the right and the left lid, from the nose
 /// outward, metres from between the eyes.
-pub(super) fn lash_lines(body: &[BodyVertex], eyes: Vec3) -> [Vec<Vec3>; 2] {
-    [false, true].map(|left| rim(body, eyes, left, true).into_iter().map(|(p, _)| p).collect())
+/// And how far they travel when it closes.
+pub(super) fn lash_lines(body: &[BodyVertex], eyes: Vec3) -> [Vec<(Vec3, Vec3)>; 2] {
+    [false, true].map(|left| rim(body, eyes, left, true))
 }
 
 /// Strands of POINTS points as `warp_hair::strands` returns them, and for

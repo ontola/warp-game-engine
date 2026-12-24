@@ -305,6 +305,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Warp Humans hair shadow, 20 November](2026-11-20-warp-humans-hair-shadow.md)
 - [Warp Humans: the shadow of fair hair, 24 December](2026-12-24-warp-humans-fair-hair-shadow.md)
 - [Warp Humans: sculpted face shapes, 24 December](2026-12-24-warp-humans-face-shapes.md)
+- [Warp Humans: shut eyelids, gold teeth and shade on a beard, 24 December](2026-12-24-warp-humans-lids-gold-beard.md)
 - [Warp Humans: make-up, teeth and two eye colours, 24 December](2026-12-24-warp-humans-make-up.md)
 - [Warp Humans: round ears, and lines on old skin, 24 December](2026-12-24-warp-humans-ears-and-lines.md)
 - [Warp Humans: people who look at something, and a softer hairline, 24 December](2026-12-24-warp-humans-gaze.md)

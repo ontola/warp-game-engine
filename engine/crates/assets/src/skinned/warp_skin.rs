@@ -203,12 +203,15 @@ struct Texel {
     /// How far the point travels when the eye closes, metres: most at the
     /// rim of the upper lid.
     lid: f32,
+    travel: Vec3,
     /// How much of its surroundings it sees (`warp_light`).
     open: f32,
+    /// How much of it faces the eye when that is shut, for a lid.
+    inner: f32,
 }
 
 /// Rasterize a band in global UV coordinates, retaining triangle order at overlaps.
-fn unwrap_rows(body: &[BodyVertex], indices: &[u32], eyes: Vec3, size: usize, first: usize, open: &[f32], texels: &mut [Option<Texel>]) {
+fn unwrap_rows(body: &[BodyVertex], indices: &[u32], eyes: Vec3, size: usize, first: usize, open: &[[f32; 2]], texels: &mut [Option<Texel>]) {
     texels.fill(None);
     let end = first + texels.len() / size;
     let s = size as f32;
@@ -247,9 +250,10 @@ fn unwrap_rows(body: &[BodyVertex], indices: &[u32], eyes: Vec3, size: usize, fi
                 let p = v[0].position * w0 + v[1].position * w1 + v[2].position * w2;
                 let n = v[0].normal * w0 + v[1].normal * w1 + v[2].normal * w2;
                 let lid = v[0].lid_closure.length() * w0 + v[1].lid_closure.length() * w1 + v[2].lid_closure.length() * w2;
-                let seen = [0, 1, 2].map(|k| open.get(tri[k] as usize).copied().unwrap_or(1.));
-                let open = (seen[0] * w0 + seen[1] * w1 + seen[2] * w2).clamp(0., 1.);
-                *slot = Some(Texel { p: (p - eyes) * METRES, n: n.normalize_or(Vec3::Z), lid: lid * METRES, open });
+                let travel = (v[0].lid_closure * w0 + v[1].lid_closure * w1 + v[2].lid_closure * w2) * METRES;
+                let seen = [0, 1, 2].map(|k| open.get(tri[k] as usize).copied().unwrap_or([1.; 2]));
+                let [open, inner] = [0, 1].map(|k| (seen[0][k] * w0 + seen[1][k] * w1 + seen[2][k] * w2).clamp(0., 1.));
+                *slot = Some(Texel { p: (p - eyes) * METRES, n: n.normalize_or(Vec3::Z), lid: lid * METRES, travel, open, inner });
             }
         }
     }
@@ -746,6 +750,36 @@ pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: 
         }
         v.position = to;
     }
+    shut_normals(body, indices);
+}
+
+/// Most of an upper lid lies folded away behind the skin while the eye is
+/// open, and faces into the head there. A blink moves it to the front without
+/// turning its normals: give what is out of sight the normal it shows shut.
+fn shut_normals(body: &mut [BodyVertex], indices: &[u32]) {
+    let shut = facing_shut(body, indices);
+    for (v, to) in body.iter_mut().zip(shut).filter(|(v, _)| v.lid_closure != Vec3::ZERO) {
+        // (Not the side that lies on the eye.)
+        let hidden = smooth(0.9, 0.3, v.normal.dot(to)) * smooth(0., 0.3, to.z);
+        v.normal = v.normal.lerp(to, hidden).normalize_or(v.normal);
+    }
+}
+
+/// The normals of the lids with the eyes shut; zero elsewhere.
+fn facing_shut(body: &[BodyVertex], indices: &[u32]) -> Vec<Vec3> {
+    let place = |p: Vec3| (p * 20000.).round().as_ivec3();
+    let mut shut = std::collections::HashMap::new();
+    for t in indices.chunks_exact(3) {
+        let corners = [0, 1, 2].map(|k| &body[t[k] as usize]);
+        if corners.iter().all(|v| v.lid_closure == Vec3::ZERO) {
+            continue;
+        }
+        let [a, b, c] = corners.map(|v| v.position + v.lid_closure);
+        for v in corners {
+            *shut.entry(place(v.position)).or_insert(Vec3::ZERO) += (b - a).cross(c - a);
+        }
+    }
+    body.iter().map(|v| shut.get(&place(v.position)).copied().unwrap_or(Vec3::ZERO).normalize_or_zero()).collect()
 }
 
 /// How much of the face at a texture coordinate is lip. All heads share one
@@ -978,7 +1012,7 @@ struct FacePaint<'a> {
     whiskers: &'a super::warp_beard::Whiskers,
     build: Build,
     /// Where the upper lashes stand, right and left.
-    lashes: [Vec<Vec3>; 2],
+    lashes: [Vec<(Vec3, Vec3)>; 2],
 }
 
 impl FacePaint<'_> {
@@ -989,7 +1023,14 @@ impl FacePaint<'_> {
         let mut points = vec![None; capacity];
         let lid_travel = lid_travel(body, indices, eyes, size, &mut points);
         // Too small to show a crease: the preview goes without.
-        let open = if size > 128 { super::warp_light::openness(body, indices, eyes) } else { Vec::new() };
+        let open = if size > 128 {
+            // (Out is ahead, and to the side where the lid rounds the eye.)
+            let inner = facing_shut(body, indices).into_iter().zip(body)
+                .map(|(n, v)| smooth(0.7, 0.2, n.z.max((n.z + n.x * v.position.x.signum()) * std::f32::consts::FRAC_1_SQRT_2)));
+            super::warp_light::openness(body, indices, eyes).into_iter().zip(inner).map(|(open, inner)| [open, inner]).collect()
+        } else {
+            Vec::new()
+        };
         let mut heights = vec![[0f32; 3]; capacity];
         let mut albedo = RgbaImage::new(size as u32, size as u32);
         let mut normal = RgbaImage::from_pixel(size as u32, size as u32, image::Rgba([128, 128, 255, 255]));
@@ -1032,7 +1073,15 @@ impl FacePaint<'_> {
 
     /// How far a point lies from the line the upper lashes stand on, metres,
     /// and how far along it from the nose, 0 to 1.
-    fn from_lashes(&self, p: Vec3) -> (f32, f32) {
+    fn from_lashes(&self, t: &Texel) -> (f32, f32) {
+        // Over an open eye the lid lies folded up close behind them: along
+        // its skin, that is as far as it shows with the eye shut.
+        let open = self.from_lash_line(t.p, 0.);
+        let shut = self.from_lash_line(t.p + t.travel, 1.);
+        if shut.0 > open.0 { shut } else { open }
+    }
+
+    fn from_lash_line(&self, p: Vec3, shut: f32) -> (f32, f32) {
         let line = &self.lashes[usize::from(p.x > 0.)];
         let mut nearest = (f32::MAX, 0.);
         if p.y.abs() > 0.015 || line.len() < 4 {
@@ -1040,7 +1089,8 @@ impl FacePaint<'_> {
         }
         let ends = (line.len() - 1) as f32;
         for (i, ab) in line.windows(2).enumerate() {
-            let (along, to) = (ab[1] - ab[0], p - ab[0]);
+            let [a, b] = [ab[0], ab[1]].map(|(at, travel)| at + travel * shut);
+            let (along, to) = (b - a, p - a);
             let t = (to.dot(along) / along.length_squared().max(1e-12)).clamp(0., 1.);
             let d = to.distance(along * t);
             if d < nearest.0 {
@@ -1124,9 +1174,6 @@ impl FacePaint<'_> {
             let under = lid_underside(t, lid_travel);
             color *= Vec3::ONE - Vec3::new(0.02, 0.24, 0.24) * wet.max(0.5 * under);
             shine += (1. - shine) * wet;
-            // Lashes: a dark, broken line along the rim of the
-            // upper lid, which travels furthest in a blink.
-            let rim = smooth(0.80, 0.96, t.lid / lid_travel) * (1. - under);
             if traits.makeup {
                 // Follow the moving upper lid and the painted lip pigment.
                 // No extra layer, mesh or per-frame material state.
@@ -1154,7 +1201,7 @@ impl FacePaint<'_> {
             // From the apple of the cheek up towards the ear.
             let along = Vec2::new(at.x.abs() - 47., at.y + 33.).rotate(Vec2::from_angle(-0.45));
             cover(paint.cheeks, 0.55 * (-(along / Vec2::new(19., 11.)).length_squared()).exp());
-            let (from_lashes, outward) = self.from_lashes(t.p);
+            let (from_lashes, outward) = self.from_lashes(t);
             // A drawn line: finest at the nose, along the skin on either side.
             let thick = 0.0008 + 0.0009 * outward + 0.0006 * paint.liner;
             // Under a hooded lid its edge is all that shows.
@@ -1163,6 +1210,9 @@ impl FacePaint<'_> {
             color = color.lerp(Vec3::new(14., 9., 8.), 0.95 * (1.6 * paint.liner).min(1.) * line);
             // Between the roots of the lashes the skin is in their shade.
             color *= 1. - 0.5 * smooth(0.0011, 0.0002, from_lashes);
+            // Their dark, broken line, for an eye too far off to show hairs.
+            // (By how far the lid travels, it covered half of a shut one.)
+            let rim = smooth(0.0016, 0.0006, from_lashes) * (1. - under);
             let lashes = 0.55 + 0.45 * smooth(-0.3, 0.3, noise(Vec3::new(t.p.x / 0.0005, 0., 0.), 1., traits.seed ^ 0x1a5));
             color = color.lerp(Vec3::new(14., 10., 9.), 0.6 * rim * lashes);
         }
@@ -1174,7 +1224,7 @@ impl FacePaint<'_> {
 /// How much of a point is the underside of the upper lid, two millimetres
 /// deep, against the eye.
 fn lid_underside(t: &Texel, lid_travel: f32) -> f32 {
-    smooth(-0.35, -0.65, t.n.y) * smooth(0.08, 0.3, t.lid / lid_travel)
+    smooth(-0.35, -0.65, t.n.y) * smooth(0.08, 0.3, t.lid / lid_travel) * t.inner
 }
 
 /// Tangent-space normal from relief along u and the image rows, using the
