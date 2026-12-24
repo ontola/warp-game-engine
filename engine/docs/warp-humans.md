@@ -42,6 +42,14 @@ decides.
 humans.set(guard, {look_at = humans.head(player)})
 ```
 
+## Standing on something that moves
+
+`humans.set(id, {floor = velocity})` gives the world velocity (m/s) of what
+the feet stand on, such as a car roof. The legs then step only for the
+person's own movement over it, and the reactive lean and landing (`motion`)
+feel only that too. Set it back to `vector.zero` once off. Donut Patrol's
+riders on cars use it with the `balance` pose ([motion](motion.md#balancing)).
+
 ## Seated activities in Luau
 
 After setting a fitted actor's pose to `"sit"`, call

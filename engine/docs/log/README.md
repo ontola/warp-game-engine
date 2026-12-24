@@ -20,6 +20,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
 - [Warp Humans hands on doors and ledges, 24 December](2026-12-24-warp-humans-hands.md)
+- [Donut Patrol: climb onto anything, ride on cars, 24 December](2026-12-24-wta-ride-cars.md)
 - [Rally ford and Port Meridian water, 24 December](2026-12-24-game-water.md)
 - [River rocks and contact waves, 24 December](2026-12-24-river-rapids.md)
 - [Swiss river currents and lake basins, 24 December](2026-12-24-swiss-water.md)
