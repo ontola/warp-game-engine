@@ -1,5 +1,8 @@
 # Warp documentation
 
+What every game has and what is reusable across games (assets, modules,
+generators): [INDEX.md](../../INDEX.md) at the repository root.
+
 Warp is a Rust game engine designed for fast iteration with AI. Everything
 is code and text, visual [editor tools](editor-tools.md) run inside games, every run replays bit for bit,
 and a running game can be inspected and changed by an AI over MCP. It is
