@@ -176,8 +176,17 @@ function A.play(stage, actor, k, seats, turn, looking, push, folded, winner, t, 
 	local lean = s.lean + 0.021 * math.sin(t * 0.81 + k) + 0.09 * peek + 0.077 * p.chin
 		- 0.045 * surprise - 0.039 * hold - (if folded then 0.10 else 0)
 	local tilt = s.tilt * (0.27 + p.smile + 0.78 * doubt - 0.32 * surprise)
+	-- To the music: a light nod for whoever only waits. The one who thinks,
+	-- bets, reads cards or takes a chin rub sits still. No card decides it.
+	local m = music.groove()
+	local idle = if own or looking or push > 0 or p.lift > 0 or p.chin > 0.05 then 0 else 1
+	p.dance = follow(p.dance or 0, idle, 2.5, dt)
+	local sway = m.amount * p.dance * (0.55 + 0.45 * s.grin)
+	local dip = (1 - m.phase) * (1 - m.phase) * sway
+	tilt += 0.03 * sway * math.cos((m.beats + k) * math.pi)
+	lean += 0.012 * dip
 	humans.at_table(actor, t + k * 7.3, room.SEAT_H, {
-		head = v(p.yaw, p.pitch, tilt),
+		head = v(p.yaw, p.pitch + 0.05 * dip, tilt),
 		eyes = v(math.clamp(p.eye - p.yaw, -0.29, 0.29), p.down - p.pitch, 0),
 		lean = lean, smile = p.smile, brow = p.brow, lids = p.lids, smirk = p.smirk, tension = p.tension,
 		reach = touch, pinch = p.lift, push = push, chin = p.chin, stroke = p.stroke or 0,

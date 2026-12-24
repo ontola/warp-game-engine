@@ -793,7 +793,7 @@ mod xr_tests {
         let mut raised = [f32::MIN; 2];
         let mut lowered = [f32::MAX; 2];
         for frame in 0..240 {
-            let pose = person.standing_pose(&seat, frame as f32 / 30., 1., 0., true);
+            let pose = person.standing_pose(&seat, frame as f32 / 30., 1., 0., true, &Default::default());
             guns.spectators[0] = Some(pose);
             assert_eq!(guns.crowd_lift(0, 0.), pose.lift);
             assert_eq!(guns.crowd_lift(0, 0.5), 0.);

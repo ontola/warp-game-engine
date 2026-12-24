@@ -56,6 +56,15 @@ local function show_look(state, p, look: string, pos: vector, rot: vector, size:
 	world.set(id, { pos = pos, rot = rot, size = (size or 1) * F.size(if want == "shown" then p.kind else "bearer") })
 end
 
+-- The armies sway to the music like two choirs, each in its own turn. A
+-- whole army moves as one, so nothing about a hidden figure shows.
+local function sway(state, team: number): (number, number)
+	local much = state.groove and state.groove.amount * (state.show.calm or 0) or 0
+	if much <= 0 then return 0, 0 end
+	local wave = sin(pi * (state.groove.beats + team))
+	return 0.06 * much * max(0, wave), 0.05 * much * wave
+end
+
 local function rest(state, p)
 	local f = state.figs[key(p.id)]
 	if not f then return end
@@ -64,7 +73,8 @@ local function rest(state, p)
 		return
 	end
 	if p.revealed and not state.show.busy then f.open = true end
-	show_look(state, p, if f.open then "shown" else "hidden", B.cell(p.x, p.y), v(0, B.yaw(p.team), 0))
+	local up, roll = sway(state, p.team)
+	show_look(state, p, if f.open then "shown" else "hidden", B.cell(p.x, p.y) + v(0, up, 0), v(0, B.yaw(p.team), roll))
 end
 
 -- Every figure where the rules say, with no film running.
@@ -647,6 +657,10 @@ end
 function M.tick(state, dt: number)
 	local s = state.show
 	local g = state.g
+	-- They stand still to watch a battle.
+	state.groove = music.groove()
+	local calm = if s.busy and s.ev and s.ev.kind == "battle" then 0 else 1
+	s.calm = (s.calm or 0) + (calm - (s.calm or 0)) * (1 - math.exp(-6 * dt))
 	if s.busy then
 		local t = game.time() - s.t0
 		if s.ev.kind == "battle" then

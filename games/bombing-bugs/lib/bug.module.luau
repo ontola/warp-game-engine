@@ -284,7 +284,9 @@ function M.new(index: number)
 
 	-- Hips (well, abdomen) sway, legs kick in turn, eyes roll with the beat.
 	function G.disco(g: number)
-		local b = g * TAU * 1.1
+		-- To the music when there is some, a full sway in two beats.
+		local m = music.groove()
+		local b = if m.amount > 0.5 then m.beats * pi + pi / 2 else g * TAU * 1.1
 		body.rot = vec(0, sin(b * 0.5) * 0.4, sin(b) * 0.22)
 		body.pos = vec(0, abs(sin(b)) * 0.07, 0)
 		for i = 1, 6 do leg(i, max(0.0, sin(b + (i - 1) * 1.05)) * 0.9) end
@@ -477,8 +479,42 @@ function M.new(index: number)
 		end
 	end
 
-	function self.animate(dt: number, moving: boolean, heading: number, alive: boolean)
-		self.phase += dt * (if moving then 18.0 else 2.4)
+	-- To the music (`music.groove`): into the knees on every beat, the weight
+	-- from side to side, and the legs of a walking bug on the beat.
+	local function dance(g: any, moving: boolean, who: number)
+		local a = g.amount
+		if a <= 0 then return end
+		local dip = (1 - g.phase) * (1 - g.phase) * a
+		local side = cos(g.beats * pi + who * pi) * a
+		if moving then
+			body.pos -= vec(0, 0.025 * dip, 0)
+			return
+		end
+		body.pos -= vec(side * 0.03, 0.05 * dip, 0)
+		body.rot = vec(body.rot.x, body.rot.y, body.rot.z + side * 0.09)
+		if self.lay_time < 0 then body.scale = vec(1 + 0.04 * dip, 1 - 0.08 * dip, 1 + 0.04 * dip) end
+		-- Three legs tap while the other three stand.
+		for i, l in self.legs do
+			local tap = if (i % 2 == 0) == (side > 0) then abs(side) else 0
+			l.rot = vec(l.rot.x + tap * 0.25, l.rot.y, l.rot.z)
+		end
+	end
+
+	function self.animate(dt: number, moving: boolean, heading: number, alive: boolean, g: any, who: number)
+		-- A walk is two steps a turn of the phase: to music, the tempo nearest
+		-- to its own pace, so the feet land on the beat.
+		local pace = 18.0
+		if g.amount > 0 then
+			local turns = max(1, math.floor(pace * g.period / TAU + 0.5))
+			pace += (turns * TAU / g.period - pace) * g.amount
+		end
+		self.phase += dt * (if moving then pace else 2.4)
+		if moving and g.amount > 0.5 then
+			-- And in step with it: slide the feet onto the beat, never a jump.
+			local turns = max(1, math.floor(18.0 * g.period / TAU + 0.5))
+			local off = (g.beats * turns * TAU - self.phase + pi) % TAU - pi
+			self.phase += clamp(off, -2.0 * dt, 2.0 * dt)
+		end
 		if not alive then
 			self.hex.visible = false
 			die(dt)
@@ -495,6 +531,10 @@ function M.new(index: number)
 		body.rot = vec(body.rot.x, body.rot.y, sin(ph * 0.5) * (if moving then 0.055 else 0.015))
 		for i, l in self.legs do l.rot = vec(l.rot.x, sin(ph + ((i - 1) % 2) * pi) * (if moving then 0.5 else 0.04), l.rot.z) end
 		for i, w in self.wings do w.rot = vec(w.rot.x, w.rot.y, (if i == 1 then 1 else -1) * (0.15 + sin(ph * 2) * 0.12)) end
+		if not self.gloating then
+			if self.lay_time < 0 then body.scale = ONE end
+			dance(g, moving, who)
+		end
 		lay_step(dt)
 		if self.gloating then gloat(dt) end
 	end

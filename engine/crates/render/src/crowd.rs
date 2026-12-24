@@ -55,7 +55,24 @@ struct GpuSeat { pos_yaw: [f32; 4], params: [f32; 4], meshes: [u32; 4], shape: [
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct Uniform { mood: [f32; 4], ring: [f32; 4], counts: [u32; 4] }
+struct Uniform { mood: [f32; 4], ring: [f32; 4], counts: [u32; 4], beat: [f32; 4] }
+
+/// The music a crowd jumps to ([`Crowd::dance`]). The default is none:
+/// everybody cheers at their own tempo.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Dance {
+    /// Beats so far, whole on a beat.
+    pub beats: f64,
+    /// Seconds from one beat to the next.
+    pub period: f64,
+    /// 0..1, eased by the caller when music starts and stops.
+    pub amount: f64,
+}
+
+impl Dance {
+    // Wrapped at an even count, so f32 keeps the phase and the side.
+    fn uniform(&self) -> [f32; 4] { [self.beats.rem_euclid(64.0) as f32, self.period as f32, self.amount as f32, 0.0] }
+}
 
 /// Where a scene's crowd lives (set by [`Crowd::reserve`]).
 #[derive(Clone, Copy, Debug)]
@@ -76,6 +93,7 @@ pub struct Crowd {
     dirty: Option<(usize, usize)>,
     excitement: f32,
     panic: f32,
+    dance: Dance,
     arm_pivot: f32,
     ring: Vec2,
     stimuli: Vec<Stimulus>,
@@ -101,7 +119,7 @@ impl Crowd {
         }
         scene.crowd = Some(CrowdSpec { first: first as u32, capacity: capacity as u32 });
         Crowd { first, capacity, count: 0, seats: Vec::new(), seats_dirty: true, human_identities: None, ambient_lux: None, positions: Vec::new(), alive: vec![0; capacity], dirty: Some((0, capacity)),
-            physical_poses: false, excitement: 0.0, panic: 0.0, arm_pivot: 0.0, ring: Vec2::ZERO, stimuli: Vec::new(), receipts: VecDeque::new(), hits:Vec::new(), reset_reactions:true, helmet: [0; 2] }
+            physical_poses: false, excitement: 0.0, panic: 0.0, dance: Dance::default(), arm_pivot: 0.0, ring: Vec2::ZERO, stimuli: Vec::new(), receipts: VecDeque::new(), hits:Vec::new(), reset_reactions:true, helmet: [0; 2] }
     }
 
     /// Seat a new crowd (a new level); everyone alive, nobody fleeing.
@@ -200,6 +218,10 @@ impl Crowd {
 
     /// Body language: 0..1 each (the crowd sound's enthusiasm and fear).
     pub fn mood(&mut self, excitement: f32, panic: f32) { self.excitement = excitement.clamp(0.0, 1.0); self.panic = panic.clamp(0.0, 1.0); }
+
+    /// Rigged spectators jump to this from the next flush on.
+    pub fn dance(&mut self, dance: Dance) { self.dance = dance; }
+    pub fn dancing(&self) -> Dance { self.dance }
 
     /// Rotate both arms forward around this local shoulder height. Zero keeps
     /// the legacy translating pose. Arm meshes must share this pivot plane.
@@ -312,7 +334,7 @@ impl Crowd {
             ring: [self.ring.x, self.ring.y, f32::from_bits(self.helmet[0]), f32::from_bits(self.helmet[1])],
             // All reserved seats run: unseated ones are dead and empty out.
             counts: [self.capacity as u32, self.first as u32, u32::from(self.human_identities.is_some()), self.count as u32],
-
+            beat: self.dance.uniform(),
         };
         renderer.update_crowd(gpu, bytemuck::bytes_of(&u), seats, alive)?;
         let crowd=renderer.crowd.as_ref().ok_or("missing scene crowd")?;
@@ -403,7 +425,7 @@ mod tests {
         let module = naga::front::wgsl::parse_str(SHADER).unwrap_or_else(|e| panic!("{}", e.emit_to_string(SHADER)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap();
         assert_eq!(std::mem::size_of::<GpuSeat>(), 64);
-        assert_eq!(std::mem::size_of::<Uniform>(), 48);
+        assert_eq!(std::mem::size_of::<Uniform>(), 64);
         let reaction = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("Reaction")).unwrap().1;
         assert!(matches!(&reaction.inner, naga::TypeInner::Struct { span, .. } if *span == reactions::REACTION_BYTES));
     }

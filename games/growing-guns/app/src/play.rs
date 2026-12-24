@@ -99,6 +99,9 @@ pub struct Gg {
     pub no_kbm: bool,
     /// The mods (cards, rules), hot-reloaded.
     pub(crate) scripts: Option<std::sync::Arc<crate::scripts::Scripts>>,
+    /// The music people play and the crowd's dance to it (looks only).
+    beat: beat::Source,
+    groove: beat::Groove,
     /// A Splitscreen Club party host, when it launched us.
     pub party: Option<crate::party::Party>,
     /// The music volume last applied.
@@ -172,7 +175,7 @@ impl Gg {
         let roster_seed = world.arena.seed;
         vis.hide_own_bodies(&slots);
         Gg { recorder: Default::default(), replay: None, replay_size: [1600, 900], replay_alpha: 1.0, prev: view::Pose::all(&world), stepped: true, xr_gun: None, xr_aim: None, xr_stereo: false, vis, light: view::lighting(),
-            hud: hud::Hud::new(&world), ui: Default::default(), plates: Default::default(), start_seats: Vec::new(), world, session, slots, since_snap: 0.0, since_poll: 0, rebuild: true, settling: 0, ready_due: false, environment_dirty: false, split_hint_left: 0.0, inferno: false, sounds: None, crowd_tx: None, crowd_audible: true, music: None, menus: Vec::new(), pointer: Default::default(), quit: false, no_kbm: false, scripts, party: None, music_db: None, settings_file: None, gn_preview: None, names: Vec::new(), party_colors: Vec::new(), roster_seed, aim_synced: Vec::new(), live: None,
+            hud: hud::Hud::new(&world), ui: Default::default(), plates: Default::default(), start_seats: Vec::new(), world, session, slots, since_snap: 0.0, since_poll: 0, rebuild: true, settling: 0, ready_due: false, environment_dirty: false, split_hint_left: 0.0, inferno: false, sounds: None, crowd_tx: None, crowd_audible: true, music: None, menus: Vec::new(), pointer: Default::default(), quit: false, no_kbm: false, scripts, beat: beat::Source::from_env(), groove: Default::default(), party: None, music_db: None, settings_file: None, gn_preview: None, names: Vec::new(), party_colors: Vec::new(), roster_seed, aim_synced: Vec::new(), live: None,
             sky: crate::sky::Sky::new(crate::sky::SkyChoice::Godot), sky_upload: None, before_blackout: None, light_overrides: Vec::new(), scatter: Default::default(),
             split: false, binding: Vec::new(), connected: Vec::new(), last_pad: None, pad_last: false, joined_now: Vec::new(), player_menu: None, joining: None, saved_name: String::new(), probe_tries: Vec::new(), lan: false, lan_hosts: None, lan_beacon: None, xr_head: None, explosions:crate::explosion_editor::ExplosionEditor::new(), debug: Default::default(), speaker: None }
             .with_split()
@@ -1351,6 +1354,9 @@ impl app::Game for Gg {
         crate::live::frame(self, frame);
         let r = frame.renderer().expect("scene set above");
         let t = web_time::Instant::now();
+        // Drawn frames, not ticks, so the crowd lands on the beat in a pause too.
+        self.groove.step((frame.dt as f64).min(0.1), self.beat.beat(self.party.as_ref().and_then(|p| p.music_beat())));
+        self.vis.stadium.crowd.dance(render::crowd::Dance { beats: self.groove.beats, period: self.groove.period, amount: self.groove.amount });
         self.vis.flush(frame.gpu, r, &self.light)?;
         hitch("vis.flush", t);
         r.update_instances(frame.gpu, self.vis.first_dynamic, self.vis.dynamic())?;

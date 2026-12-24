@@ -120,7 +120,7 @@ function M.add(p: any): any
 	local k = {
 		id = p.id, name = p.name, color = p.color, bot = p.bot,
 		body = Body.new(x, spawn.y, 0.7, 1.8),
-		face = 1, hp = HP, alive = true, down_t = 0.0, invuln = 1.0,
+		place = #keepers, face = 1, hp = HP, alive = true, down_t = 0.0, invuln = 1.0,
 		human = humans.spawn("keeper", { pos = spawn, yaw = 1.2 }),
 		inv = { [Spells.SPARK] = 1, [Spells.BURROW] = 1, [Spells.BOW] = 1 },
 		mana = Spells.MANA, cast_cd = 0.0, aim = { 1, 0 }, draw = 0.0,
@@ -830,6 +830,28 @@ function M.tick(k: any, inp: any, dt: number, hooks: any)
 end
 
 -- Pose the body, the tool and the cursor (in tick, after moving).
+local campfire: vector?
+
+-- Where the party may dance to the music (nil: nowhere now).
+function M.dance_at(at: vector?) campfire = at end
+
+-- A small hop on every beat, turning from side to side, for a Keeper who
+-- stands by the fire with nothing to do. Returns the height and the turn.
+local function dance(k: any): (number, number)
+	local g = music.groove()
+	local b = k.body
+	local idle = campfire and k.alive and b.grounded and k.mode == "play" and abs(b.vx) < 0.5
+		and k.roll <= 0 and not k.stroke and k.swing <= 0 and k.cast_cd <= 0 and k.draw <= 0 and not k.hook and not k.rest
+		and (k.hurt_t or 0) <= 0 and abs(b.x - campfire.x) < 7 and abs(b.y - campfire.y) < 4
+	local want = if idle then 1 else 0
+	k.dancing = (k.dancing or 0) + (want - (k.dancing or 0)) * (1 - math.exp(-(if idle then 3 else 14) * game.dt()))
+	local much = g.amount * k.dancing
+	if much < 0.01 then return 0, 0 end
+	-- Friends side by side turn towards and away from each other.
+	local wave = math.sin(math.pi * (g.beats + (k.place or 0)))
+	return 0.09 * much * abs(wave), 0.38 * much * wave
+end
+
 function M.show(k: any, alpha: number?)
 	local b = k.body
 	if k.human and k.alive then
@@ -857,7 +879,8 @@ function M.show(k: any, alpha: number?)
 		local gripping = k.hook and not k.working
 		local ranged = not gripping and sel0 and sel0.kind == "wand" and k.roll <= 0 and k.mode == "play"
 		if ranged and pose ~= "hit" then pose, t = "aim", 0.5 + 0.5 * k.aim[2] end
-		humans.set(k.human, { pos = v(b.x, b.y, 0), yaw = k.face * 1.25, pose = pose, t = t })
+		local hop, turn = dance(k)
+		humans.set(k.human, { pos = v(b.x, b.y + hop, 0), yaw = k.face * 1.25 + turn, pose = pose, t = t })
 		local hand,grip
 		if k.wslot then
 			local carry = sel0.kind=="item" and not gripping and not k.stroke and k.roll<=0 and k.mode=="play"
