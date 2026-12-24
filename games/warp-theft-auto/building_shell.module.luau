@@ -158,6 +158,7 @@ function shells.damage(s,b,stage,obstacle)
         world.remove(part.id)
     end
     table.clear(a.parts)
+    if b.facade and b.damage==0 then world.set(b.facade,{visible=false}) end
     -- Retire generated geometry in place. Removing even one such mesh
     -- rebuilds the scene for every player during the impact.
     if b.masonry and b.damage==0 then
