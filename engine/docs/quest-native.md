@@ -20,6 +20,12 @@ opens the PC's OpenXR runtime (Virtual Desktop, Quest Link, SteamVR) through
 game draws with the full renderer: `frame` gets no eye targets and returns
 both eyes side by side, which the loop copies into the runtime's images
 (`Present::Copy`); `scale` is the share of the recommended eye size rendered.
+The HUD is one quad. It is locked to the head unless the game returns a place in
+the room for it (`FrameOutput::hud_at`, `warp_xr::Quad`). Lock only a crosshair:
+text that rides with the head sits in the corner of the eye and cannot be read
+(first headset test of Rotorwash). `Quad::ahead` stands a menu in front of the
+player, `PlaySpace::in_room` carries a quad along with a vehicle's seat.
+
 Rotorwash is the first game on it (`games/rotorwash/tools/vr.ps1`).
 
 ## Build and install

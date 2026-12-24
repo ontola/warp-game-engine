@@ -201,10 +201,13 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
         let projection=xr::CompositionLayerProjection::new().space(&stage).views(&projection_views);
         // Keep original menus/cards legible at a comfortable fixed distance.
         // HUD rendering is premultiplied by normal alpha blending onto clear.
-        let quad=xr::CompositionLayerQuad::new().space(&head).eye_visibility(xr::EyeVisibility::BOTH)
+        // A game can also stand the quad still in the room.
+        let quad_at=output.hud_at.unwrap_or_else(||crate::Quad::locked(Pose::default()));
+        let (p,q)=(quad_at.pose.position,quad_at.pose.orientation);
+        let quad=xr::CompositionLayerQuad::new().space(if output.hud_at.is_some(){&stage}else{&head}).eye_visibility(xr::EyeVisibility::BOTH)
             .layer_flags(xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA)
-            .pose(xr::Posef {orientation:xr::Quaternionf{x:0.0,y:0.0,z:0.0,w:1.0},position:xr::Vector3f{x:0.0,y:0.0,z:-crate::HUD_DISTANCE}})
-            .size(xr::Extent2Df{width:crate::HUD_METRES[0],height:crate::HUD_METRES[1]})
+            .pose(xr::Posef {orientation:xr::Quaternionf{x:q.x,y:q.y,z:q.z,w:q.w},position:xr::Vector3f{x:p.x,y:p.y,z:p.z}})
+            .size(xr::Extent2Df{width:quad_at.metres[0],height:quad_at.metres[1]})
             .sub_image(xr::SwapchainSubImage::new().swapchain(&ui).image_array_index(0).image_rect(xr::Rect2Di{offset:xr::Offset2Di{x:0,y:0},extent:xr::Extent2Di{width:HUD[0] as i32,height:HUD[1] as i32}}));
         let tint_views:Vec<_>=views.iter().map(|v|xr::CompositionLayerProjectionView::new().pose(v.pose).fov(v.fov)
             .sub_image(xr::SwapchainSubImage::new().swapchain(&vision).image_array_index(0)

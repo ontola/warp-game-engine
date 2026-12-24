@@ -6,7 +6,7 @@ use glam::{Mat4, Quat, Vec3, Vec4};
 pub mod rig;
 pub mod pointer;
 pub use rig::PlaySpace;
-pub use pointer::{HUD_SIZE, HUD_DISTANCE, HUD_METRES, hud_point};
+pub use pointer::{HUD_SIZE, HUD_DISTANCE, HUD_METRES, hud_point, Quad};
 
 #[cfg(target_os = "android")]
 mod android;
@@ -58,7 +58,14 @@ pub struct Tracking {
     /// Runtime recenter: reset the game-owned tracking origin on this frame.
     pub recentered: bool,
 }
-pub struct FrameOutput { pub color: Option<wgpu::Texture>, pub hud: render::hud::HudDrawList }
+pub struct FrameOutput {
+    pub color: Option<wgpu::Texture>,
+    pub hud: render::hud::HudDrawList,
+    /// Where the HUD's quad stands in the room. `None` locks it to the head:
+    /// fine for a crosshair, but text there can only be read out of the
+    /// corner of the eye. Give menus and instruments a place to stand still.
+    pub hud_at: Option<Quad>,
+}
 pub trait Game {
     /// The application name the OpenXR runtime shows.
     fn name(&self) -> &str { "Warp" }

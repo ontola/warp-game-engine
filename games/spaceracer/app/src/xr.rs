@@ -151,14 +151,14 @@ impl warp_xr::Game for NativeGame {
                 self.profile_sequence += 1;
             }
             self.last_stats = Some(renderer.try_render_eye_targets(gpu, &views, &draw.light, targets)?);
-            return Ok(warp_xr::FrameOutput { color: None, hud: draw.hud });
+            return Ok(warp_xr::FrameOutput { color: None, hud: draw.hud, hud_at: None });
         }
         if self.output.as_ref().is_none_or(|tex| tex.width() != size[0] * 2 || tex.height() != size[1]) {
             self.output = Some(render::Renderer::output_texture(gpu, size[0] * 2, size[1]));
         }
         let output = self.output.as_ref().unwrap();
         renderer.try_render_into(gpu, &views, &draw.light, output)?;
-        Ok(warp_xr::FrameOutput { color: Some(output.clone()), hud: draw.hud })
+        Ok(warp_xr::FrameOutput { color: Some(output.clone()), hud: draw.hud, hud_at: None })
     }
 }
 

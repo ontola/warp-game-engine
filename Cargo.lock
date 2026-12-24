@@ -5183,6 +5183,7 @@ dependencies = [
  "ab_glyph",
  "app",
  "assets",
+ "audio",
  "glam 0.31.1",
  "image",
  "render",

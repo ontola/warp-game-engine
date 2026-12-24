@@ -201,7 +201,9 @@ Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/a
   - Hard-surface modelling kit: rounded boxes, lathes, tubes, lofts, rivets, UVs in metres `app/src/kit.rs` [reusable].
   - Surfaces baked on the CPU with normal and roughness maps: worn paint, webbing, tread plate, and printed panels (labels, fasteners, hazard stripes) packed into sheets `app/src/bake.rs` [reusable].
   - Two attack helicopter cockpits `app/src/art.rs`; seated crew, pointing glove, army lorry, twin AA gun (also as thermal picture) `app/src/models.rs` [reusable].
-  - PC VR with the full renderer (OpenXR via `warp_xr::run_desktop`), sensor picture laid into both eyes as a window at infinity `app/src/xr.rs` [reusable pattern].
+  - PC VR with the full renderer (OpenXR via `warp_xr::run_desktop`), a camera's picture as all a player sees, steered with the head, and flight data standing in the windscreen instead of on the head `app/src/xr.rs` [reusable pattern].
+  - Start menu for headset pointer, pad and keyboard with saved settings `app/src/menu.rs` [reusable pattern].
+- **Sounds** (synth patches in Luau, `sounds/`): APU, turbine, helicopter rotor with blade slap, wind, avionics hum; toggles, keys, levers, contactor, caution, horn; chain gun, shell burst, explosion, flak, hits [reusable].
 
 ### Hollowhearth (`games/hollowhearth`): paper-diorama co-op survival sandbox
 

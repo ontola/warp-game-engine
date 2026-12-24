@@ -20,8 +20,10 @@ mod bake;
 mod displays;
 mod game;
 mod kit;
+mod menu;
 mod models;
 mod rig;
+mod sound;
 mod studio;
 
 use std::path::PathBuf;
@@ -41,6 +43,7 @@ fn main() -> Result<(), String> {
         vr: has("--vr"),
         hot: has("--hot"),
         at_objective: has("--at-objective"),
+        remember: arg("--do").is_none() && arg("--frames").is_none(),
         ai: arg("--ai").is_none_or(|v| v != "off"),
         data: root.join("data"),
         assets: root.join("assets"),
@@ -49,7 +52,7 @@ fn main() -> Result<(), String> {
     if let Some(shots) = arg("--studio") { return studio::run(&opts, &shots, arg("--size").as_deref()); }
     let mut game = game::Rotorwash::new(opts)?;
     // A headset on this PC (Virtual Desktop, Quest Link, SteamVR).
-    if has("--vr") { return game::xr::run(game); }
+    if has("--vr") { game.open_sound(); return game::xr::run(game); }
     // Headless: `--do "wait 2; press pilot battery; look 0 40 -35; frames 8; shot a.png"`.
     if let Some(steps) = arg("--do") {
         let [w, h] = arg("--size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))).unwrap_or([1280, 720]);
@@ -58,7 +61,12 @@ fn main() -> Result<(), String> {
             headless(&mut game, &steps, [w, h])?;
             return game::xr::shot(game, &out, arg("--eye").and_then(|s| s.parse().ok()).unwrap_or(720), 12);
         }
+        // `--wav PATH`: what the player hears meanwhile.
+        if has("--wav") { game.record_sound(); }
         headless(&mut game, &steps, [w, h])?;
+        if let (Some(path), Some((rate, pcm))) = (arg("--wav"), game.tape()) {
+            audio::analysis::write_wav(std::path::Path::new(&path), rate, 2, &pcm).map_err(|e| format!("{path}: {e}"))?;
+        }
         // The headset's frame timed on this GPU, without a headset.
         if let Some(runs) = arg("--vr-bench") {
             let frames = arg("--frames").map(|n| n.parse().map_err(|_| "--frames N")).transpose()?.unwrap_or(600);
@@ -67,6 +75,7 @@ fn main() -> Result<(), String> {
         return Ok(());
     }
     let frames = arg("--frames").map(|n| n.parse().map_err(|_| "--frames N")).transpose()?.unwrap_or(0);
+    if frames == 0 { game.open_sound(); }
     app::run(app::Config { title: "Rotorwash".into(), tick_hz: rotorwash::TICK_HZ, fullscreen: has("--fullscreen"), frames,
         max_render_height: Some(1440), ..Default::default() }, &mut game)
 }

@@ -34,6 +34,8 @@ struct View {
     outside: bool,
 }
 
+use crate::menu::{Choice, Hands, Menu, Settings};
+
 #[path = "xr.rs"]
 pub mod xr;
 
@@ -43,7 +45,7 @@ const KEYS: &[(KeyCode, u32)] = &[
     (KeyCode::KeyQ, Buttons::LEFT), (KeyCode::KeyE, Buttons::RIGHT), (KeyCode::ArrowLeft, Buttons::LEFT), (KeyCode::ArrowRight, Buttons::RIGHT),
     (KeyCode::KeyF, Buttons::NORTH), (KeyCode::Tab, Buttons::SELECT), (KeyCode::KeyV, Buttons::RIGHT_STICK),
     (KeyCode::KeyT, Buttons::WEST), (KeyCode::KeyN, Buttons::LEFT_SHOULDER), (KeyCode::KeyG, Buttons::RIGHT_SHOULDER),
-    (KeyCode::Enter, Buttons::START), (KeyCode::KeyH, Buttons::LEFT_STICK), (KeyCode::Backspace, Buttons::EAST), (KeyCode::KeyX, Buttons::EAST),
+    (KeyCode::Enter, Buttons::START), (KeyCode::Backspace, Buttons::EAST), (KeyCode::KeyX, Buttons::EAST),
 ];
 
 pub struct Options {
@@ -55,18 +57,12 @@ pub struct Options {
     pub hot: bool,
     /// Start in the air near the objective (testing the gun).
     pub at_objective: bool,
+    /// Someone plays: use and keep the settings they chose in the menu.
+    pub remember: bool,
     /// A computer crew member takes any seat no player sits in.
     pub ai: bool,
     pub data: PathBuf,
     pub assets: PathBuf,
-}
-
-/// How much the HUD explains. The paper checklist in the cockpit is always
-/// there; pointing out its next switch is for who asks (H, or a stick press).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Help { Off, Keys, Steps }
-impl Help {
-    fn next(self) -> Self { match self { Help::Keys => Help::Steps, Help::Steps => Help::Off, Help::Off => Help::Keys } }
 }
 
 pub struct Rotorwash {
@@ -89,9 +85,19 @@ pub struct Rotorwash {
     script: SeatInput,
     /// The computer crew, one per seat (used for seats nobody sits in).
     crew: [Crew; 2],
-    help: Help,
-    /// Played in a headset (`--vr`): the help names the controllers.
+    menu: Menu,
+    settings: Settings,
+    /// How long the wreck has been lying there: then the menu comes up.
+    wrecked: f32,
+    /// Played in a headset (`--vr`).
     vr: bool,
+    /// Where a headset looks, in the aircraft.
+    gaze: Option<Vec3>,
+    /// What the crew hears, and the speakers it goes to.
+    pub sounds: Option<crate::sound::Sounds>,
+    speaker: Option<app::sound::Speaker>,
+    /// Headless: the mixer renders along with the ticks into this recording.
+    tape: Option<(audio::synth::Mixer, Vec<f32>)>,
     message: Option<(String, f32)>,
     error: Option<String>,
 }
@@ -151,8 +157,9 @@ impl Rotorwash {
         let base = Vec3::new(site.x, fly.ground(site.x, site.y) - frame.wheels[0].y + 0.02, site.y);
         let plan = Plan::place(&def, base, to_wp1, |x, z| fly.ground(x, z));
         let mut game = Self { world: World::new(cockpit.clone(), plan), fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0,
-            relief: None, relief_building: None, flashes: Vec::new(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], help: Help::Keys, vr: false, message: None, error: None, opts };
+            relief: None, relief_building: None, flashes: Vec::new(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
         game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
+        if game.opts.remember { game.settings = Settings::load(); }
         game.start_sortie();
         let cockpit = Arc::new(game.cockpit.clone());
         let snapshot = Arc::new(game.world.clone());
@@ -198,7 +205,7 @@ impl Rotorwash {
         }
         let plan = Plan::place(&self.def, self.world.plan.base, self.world.plan.base_heading, |x, z| self.fly.ground(x, z));
         let mut world = World::new(self.cockpit.clone(), plan);
-        if self.opts.hot || self.opts.at_objective { world = world.hot(); world.systems.park_brake = false; world.flying = Some(Seat::Pilot); }
+        if self.opts.hot || self.opts.at_objective || self.settings.skip_start_up { world = world.hot(); world.systems.park_brake = false; world.flying = Some(Seat::Pilot); }
         if self.opts.at_objective {
             // Where the AI pilot holds: in sight of the targets.
             let (at, face, y) = rotorwash::crew::find_hold(&world, &FlyGround(&self.fly));
@@ -217,6 +224,65 @@ impl Rotorwash {
         self.flashes.clear();
         self.fx.clear();
         self.crew = [Crew::new(), Crew::new()];
+        self.message = None;
+        self.wrecked = 0.0;
+        if let Some(s) = &mut self.sounds { s.restart(); }
+    }
+
+    /// Play through the default output; a machine without one stays silent.
+    pub fn open_sound(&mut self) {
+        let mut sender = None;
+        match app::sound::open(|rate, channels| {
+            let (tx, mix) = audio::synth::mixer(audio::synth::Layout::for_channels(channels), 96, rate);
+            sender = Some(tx);
+            Box::new(mix)
+        }) {
+            Ok(speaker) => { eprintln!("sound: {} Hz, {} channels, {}", speaker.rate, speaker.channels, speaker.output_name); self.speaker = Some(speaker); }
+            Err(e) => { eprintln!("sound off: {e}"); return; }
+        }
+        self.load_sounds(sender);
+    }
+    /// Headless: record what a player would hear.
+    pub fn record_sound(&mut self) {
+        let (tx, mix) = audio::synth::mixer(audio::synth::Layout::stereo(), 96, audio::SAMPLE_RATE);
+        self.tape = Some((mix, Vec::new()));
+        self.load_sounds(Some(tx));
+    }
+    fn load_sounds(&mut self, tx: Option<audio::synth::SoundSender>) {
+        match tx.ok_or_else(|| "no mixer".to_string()).and_then(|tx| crate::sound::Sounds::new(tx, &self.opts.data.join("../sounds"))) {
+            Ok(mut s) => { s.restart(); self.sounds = Some(s); }
+            Err(e) => self.error = Some(format!("sounds: {e}")),
+        }
+    }
+    /// The recording since `record_sound`: rate and interleaved stereo.
+    pub fn tape(&mut self) -> Option<(u32, Vec<f32>)> { self.tape.take().map(|(_, pcm)| (audio::SAMPLE_RATE as u32, pcm)) }
+
+    /// One tick of the menu: true while the sortie waits behind it.
+    /// `point` is where a headset's controller points on it.
+    fn menu_step(&mut self, c: &Controls, point: Option<[f32; 2]>) -> bool {
+        if let Some(s) = &mut self.sounds { s.quiet(self.menu.is_open()); }
+        if !self.menu.is_open() {
+            let up = c.pressed.has(Buttons::START) || self.wrecked > 3.0;
+            if !up { return false; }
+            self.menu.open();
+            self.wrecked = f32::NEG_INFINITY;
+            return true;
+        }
+        match self.menu.step(c, point, &mut self.settings) {
+            Some(Choice::Restart) => self.start_sortie(),
+            Some(Choice::Seat) => self.swap_seat(0),
+            Some(Choice::Settings) => if self.opts.remember { self.settings.save(); },
+            None => {}
+        }
+        // The press that closed it is not also one in the cockpit.
+        true
+    }
+
+    fn draw_menu(&self, list: &mut HudDrawList) {
+        if !self.menu.is_open() { return; }
+        let hands = if self.vr { Hands::Headset } else if self.views[0].keyboard { Hands::Keyboard } else { Hands::Pad };
+        let note = if self.world.crashed { "You crashed" } else if self.world.progress.phase == Phase::Complete { "Mission complete" } else { "" };
+        self.menu.draw(list, &self.settings, hands, note);
     }
 
     fn seat_input(&mut self, p: usize, c: &Controls) -> (Seat, SeatInput) {
@@ -429,10 +495,6 @@ impl Rotorwash {
         let settled = project(world.gun_point()).is_some_and(|p| (p[0] - c[0]).hypot(p[1] - c[1]) < 30.0 * k);
         let state = if world.gun_cooldown > 0.0 { "FIRING" } else if world.track.is_some() && armed && settled { "LOCKED - SHOOT" } else if world.track.is_some() { "LOCKED" } else { "" };
         if !state.is_empty() { text(list, state.into(), [c[0], c[1] + 124.0 * k], 22.0, if armed { amber } else { green }, TextAlign::Center); }
-        if self.help != Help::Off {
-            let keys = if self.vr { "X head sight   L TRIGGER lock   L GRIP vision   R GRIP zoom" } else { "T head sight   RIGHT CLICK lock   N vision   G zoom   LEFT CLICK fire" };
-            text(list, keys.into(), [c[0], y0 + h - 32.0 * k], 15.0, green, TextAlign::Center);
-        }
     }
 
     fn vision_of(&self, v: &View) -> Vision {
@@ -462,15 +524,16 @@ impl Rotorwash {
 
     /// The switch the current checklist step asks for, if a player sits there.
     fn next_switch(&self) -> Option<usize> {
-        if self.help != Help::Steps { return None; }
+        if !self.settings.rings { return None; }
         let (seat, id) = self.world.next_switch()?;
         self.views.iter().any(|v| v.seat == seat && !v.outside).then(|| self.world.cockpit.find(seat, id)).flatten()
     }
 
-    /// The nose sight's camera.
-    fn tads_camera(&self, alpha: f32) -> (Camera, Vec3) {
+    /// The nose sight's camera. `nudge` turns it on ahead of the simulation
+    /// (azimuth and elevation), for a head that moved since the last tick.
+    fn tads_camera(&self, alpha: f32, nudge: Vec2) -> (Camera, Vec3) {
         let h = rig::aircraft(&self.world, alpha);
-        let tads = self.world.prev_tads.lerp(self.world.tads, alpha);
+        let tads = self.world.prev_tads.lerp(self.world.tads, alpha) + nudge;
         let pos: Vec3 = h.transform_point3(TADS);
         let dir = h.transform_vector3(rotorwash::turret_direction(tads));
         (Camera { pos, target: pos + dir * 1.0e4, fov_y: TADS_FOV[self.world.tads_fov], near: 0.5 }, h.transform_vector3(Vec3::Y))
@@ -486,7 +549,7 @@ impl Rotorwash {
             return (Camera { pos: centre + back, target: centre, fov_y: 55f32.to_radians(), near: 0.1 }, Vec3::Y);
         }
         if v.seat == Seat::Gunner && self.world.sight == Sight::Tads {
-            return self.tads_camera(alpha);
+            return self.tads_camera(alpha, Vec2::ZERO);
         }
         let yaw = v.prev.0 + (v.yaw - v.prev.0) * alpha;
         let pitch = v.prev.1 + (v.pitch - v.prev.1) * alpha;
@@ -499,6 +562,7 @@ impl Rotorwash {
 
     fn events(&mut self) {
         let dt = 1.0 / TICK_HZ;
+        let said = self.message.clone().map(|m| m.0);
         for f in &mut self.flashes { f.age += dt; }
         self.flashes.retain(|f| f.age < 0.4);
         for e in self.world.events.clone() {
@@ -507,12 +571,23 @@ impl Rotorwash {
                 Event::Destroyed { target } => { let p = self.world.plan.targets[target].pos; self.blast(p + Vec3::Y, 7.0, 1.0); self.say("TARGET DESTROYED"); }
                 Event::Hit { pos } => self.flash(pos, 0.8),
                 Event::Waypoint { index } => self.say(&format!("{} PASSED", self.world.plan.waypoints[index].name)),
-                Event::Crash => self.say("CRASHED - ENTER FOR A NEW SORTIE"),
+                Event::Crash => self.say("CRASHED"),
                 Event::Complete => self.say("ALL TARGETS DESTROYED - SORTIE COMPLETE"),
                 _ => {}
             }
         }
         self.burn();
+        if self.world.crashed { self.wrecked += dt; }
+        let radio = self.message.as_ref().is_some_and(|m| said.as_ref() != Some(&m.0));
+        if let (Some(s), Some(v)) = (&mut self.sounds, self.views.first()) {
+            let gaze = if v.outside { Vec3::NEG_Z } else { self.gaze.unwrap_or_else(|| rig::head_dir(v.yaw, v.pitch)) };
+            s.tick(&self.world, v.seat, gaze, v.outside, radio);
+        }
+        if let Some((mix, pcm)) = &mut self.tape {
+            let from = pcm.len();
+            pcm.resize(from + (audio::SAMPLE_RATE / TICK_HZ) as usize * 2, 0.0);
+            mix.render(&mut pcm[from..], 2);
+        }
         if let Some(m) = &mut self.message { m.1 -= dt; if m.1 <= 0.0 { self.message = None; } }
     }
     /// A shell's or a vehicle's explosion, `radius` metres of fireball.
@@ -622,7 +697,7 @@ impl Rotorwash {
         let tads = v.seat == Seat::Gunner && world.sight == Sight::Tads && !v.outside;
         if tads { self.tads_hud(list, rect, cam.fov_y, &project); }
         if !v.outside && !tads {
-            if !self.vr { list.circle(centre, 2.0 * k, [1.0, 1.0, 1.0, 0.8], clip); }
+            list.circle(centre, 2.0 * k, [1.0, 1.0, 1.0, 0.8], clip);
             if let Some(i) = v.hover {
                 let sw = &world.cockpit.switches[i];
                 let look = world.look(i);
@@ -722,18 +797,10 @@ impl Rotorwash {
         // Coaching: the next checklist step, the seat and the controls.
         let role = match v.seat { Seat::Pilot => "PILOT (REAR)", Seat::Gunner => "GUNNER (FRONT)" };
         text(list, role.into(), [x0 + 14.0 * k, y0 + 10.0 * k], 16.0, [230, 230, 230, 220], TextAlign::Left);
-        if self.help != Help::Off && !tads {
-            if let Some(step) = world.progress.current_step().filter(|_| self.help == Help::Steps) {
-                let s = &world.plan.checklist[step];
-                text(list, format!("NEXT: {}", s.text), [x0 + 14.0 * k, y0 + 34.0 * k], 18.0, [255, 200, 90, 240], TextAlign::Left);
-            } else if world.progress.phase == Phase::Transit || world.progress.phase == Phase::Engage {
-                let task = if v.seat == Seat::Gunner { "MASTER ARM + GUN ON, LOOK TO AIM, FIRE" } else { "FLY THE ROUTE ON THE MAP (TSD)" };
-                text(list, task.into(), [x0 + 14.0 * k, y0 + 34.0 * k], 16.0, [255, 200, 90, 240], TextAlign::Left);
+        if self.settings.rings && !tads {
+            if let Some(step) = world.progress.current_step() {
+                text(list, format!("NEXT: {}", world.plan.checklist[step].text), [x0 + 14.0 * k, y0 + 34.0 * k], 18.0, [255, 200, 90, 240], TextAlign::Left);
             }
-            let keys = if self.vr { "POINT + TRIGGER switch  B back  A take controls  L-STICK power/turn  R-STICK tilt  L-STICK PRESS swap seat  X sight  GRIPS vision/zoom" }
-                else if v.keyboard { "MOUSE look  CLICK switch  X back  F take controls  WASD cyclic  SPACE/CTRL collective  Q/E pedals  TAB swap seat  V outside  H help" }
-                else { "L-STICK power/turn  R-STICK tilt (LT held: look)  A switch  B back  Y take controls  RT fire (gunner)" };
-            text(list, keys.into(), [x0 + w * 0.5, y0 + h - 30.0 * k], 14.0, [220, 220, 220, 200], TextAlign::Center);
         }
         if let Some((m, _)) = &self.message { text(list, m.clone(), [centre[0], y0 + h * 0.3], 30.0, [255, 230, 120, 255], TextAlign::Center); }
         if let Some(e) = &self.error { text(list, e.clone(), [x0 + 14.0 * k, y0 + 60.0 * k], 14.0, [255, 120, 100, 255], TextAlign::Left); }
@@ -750,11 +817,19 @@ impl Game for Rotorwash {
     fn quality_policy(&self) -> app::QualityPolicy { app::QualityPolicy { resolution_only: true, ..Default::default() } }
 
     fn tick(&mut self, controls: &[Controls]) {
+        // Anyone opens the menu; whoever holds a stick works it.
+        let mut hands = controls.first().copied().unwrap_or_default();
+        for c in controls.iter().skip(1) {
+            hands.held.0 |= c.held.0;
+            hands.pressed.0 |= c.pressed.0;
+            if hands.mv == [0.0; 2] { hands.mv = c.mv; }
+        }
+        // No pointer here: a click picks the row the keys are on.
+        if hands.pressed.has(Buttons::RIGHT_TRIGGER) && self.menu.is_open() { hands.pressed.0 |= Buttons::SOUTH; }
+        if self.menu_step(&hands, None) { return; }
         let mut inputs = [None; 2];
         for p in 0..self.views.len() {
             let c = controls.get(p).copied().unwrap_or_default();
-            if c.pressed.has(Buttons::LEFT_STICK) { self.help = self.help.next(); }
-            if c.pressed.has(Buttons::START) && (self.world.crashed || self.world.progress.phase == Phase::Complete) { self.start_sortie(); return; }
             // Alone: swap between the seats.
             if c.pressed.has(Buttons::SELECT) && self.views.len() == 1 {
                 self.swap_seat(0);
@@ -766,6 +841,8 @@ impl Game for Rotorwash {
     }
 
     fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> {
+        // Behind the menu nothing moves, so nothing lies between two ticks.
+        if self.menu.is_open() { frame.alpha = 1.0; }
         let alpha = frame.alpha;
         let views: Vec<(Camera, Vec3)> = self.views.iter().map(|v| self.camera(v, alpha)).collect();
         let mut draw = self.draw_scene(frame, &views, self.watch())?;
@@ -774,6 +851,7 @@ impl Game for Rotorwash {
         for (i, v) in self.views.iter().enumerate() {
             self.hud(&mut hud, rects[i], v, &views[i].0, views[i].1);
         }
+        self.draw_menu(&mut hud);
         draw.cameras = views.iter().map(|v| v.0).collect();
         // Night vision and thermal pictures, per view.
         draw.light.view_looks = self.views.iter().map(|v| look(self.vision_of(v))).collect();
@@ -793,13 +871,14 @@ impl Game for Rotorwash {
         let parts: Vec<&str> = cmd.split_whitespace().collect();
         let seat_of = |s: &str| match s { "pilot" => Ok(Seat::Pilot), "gunner" => Ok(Seat::Gunner), _ => Err(format!("seat {s}: pilot or gunner")) };
         match parts.as_slice() {
-            ["help"] => Ok("press SEAT SWITCH | back SEAT SWITCH | fly COLLECTIVE_RATE CYCLIC_X CYCLIC_Y PEDALS SECONDS | look VIEW YAW_DEG PITCH_DEG | tads AZ_DEG EL_DEG | tads target | lock | fire on/off | slew X Y | outside VIEW | seat VIEW SEAT | restart | hot".into()),
+            ["help"] => Ok("press SEAT SWITCH | back SEAT SWITCH | fly POWER_STICK CYCLIC_X CYCLIC_Y PEDALS SECONDS | look VIEW YAW_DEG PITCH_DEG | tads AZ_DEG EL_DEG | tads target | lock | fire on/off | slew X Y | outside VIEW | seat VIEW SEAT | menu [down|pick|back] | restart | hot".into()),
             ["press" | "back", seat, id] => {
                 let seat = seat_of(seat)?;
                 let i = self.world.cockpit.find(seat, id).ok_or(format!("no switch {id} in the {seat:?} seat"))?;
                 let mut input = [SeatInput::default(); 2];
                 if parts[0] == "press" { input[seat.index()].press = Some(i); } else { input[seat.index()].back = Some(i); }
                 self.world.tick(input, &FlyGround(&self.fly));
+                self.events();
                 Ok(format!("{:?}", self.world.events))
             }
             ["look", view, yaw, pitch] => {
@@ -844,6 +923,14 @@ impl Game for Rotorwash {
                 let f = |s: &str| s.parse::<f32>().map(f32::to_radians).map_err(|_| format!("tads: {s} is not a number"));
                 self.world.tads = Vec2::new(f(az)?, f(el)?);
                 self.world.prev_tads = self.world.tads;
+                Ok("ok".into())
+            }
+            // `menu`: open or close it; `menu down|pick|back`: work it.
+            ["menu", rest @ ..] => {
+                let mut c = Controls::default();
+                match rest { [] => c.pressed.0 = Buttons::START, ["down"] => c.held.0 = Buttons::DOWN, ["pick"] => c.pressed.0 = Buttons::SOUTH, ["back"] => c.pressed.0 = Buttons::EAST, _ => return Err("menu [down|pick|back]".into()) }
+                self.menu_step(&Controls::default(), None);
+                self.menu_step(&c, None);
                 Ok("ok".into())
             }
             ["restart"] => { self.start_sortie(); Ok("ok".into()) }
