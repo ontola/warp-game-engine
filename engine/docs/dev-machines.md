@@ -115,6 +115,8 @@ fps is meaningless; use headless GPU pass times instead.
 - Replays: `engine/tools/run-frame-scenario.py` with
   `games/sideways/scenarios`. JPEG previews are the default; full PNG is for
   pixel tests and captures.
+- What a frame costs, per pass and inside the shading passes: `warp costs`
+  ([render costs](render-costs.md)).
 - More tools: [diagnostics](../tools/README.md), [native
   profiling](native-profiling.md), [render suite](render-suite.md).
 

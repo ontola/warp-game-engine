@@ -1,7 +1,7 @@
 //! MCP over Streamable HTTP (one endpoint, POST of JSON-RPC, JSON replies;
 //! no server-initiated stream), with the bearer token, Host and Origin
 //! checks. Runs on its own thread; game work goes through `Shared::jobs`.
-use crate::{files, Answer, Content, Job, Logs, Manifest, Reload, Reply, Request};
+use crate::{files, Answer, COSTS_WAIT, Content, Job, Logs, Manifest, Reload, Reply, Request};
 use http_body_util::{BodyExt, Full, Limited};
 use crate::to_mcp;
 use hyper::body::{Bytes, Incoming};
@@ -283,6 +283,11 @@ async fn call(shared: &Shared, name: &str, args: &Value) -> Reply {
                 Answer::Value(_) | Answer::Work(_) => Err("unexpected answer".into()),
             }
         }
+        "render_costs" => {
+            let samples = args.get("samples").and_then(Value::as_u64).unwrap_or(10).clamp(1, 200) as u32;
+            // The game answers by itself before this, with a result or without.
+            done(shared, Job::Costs { samples }, COSTS_WAIT + GAME_WAIT).await
+        }
         "render_sound" => {
             let name = arg_str(args, "name").ok_or("render_sound needs a sound name (play_sound without a name lists them)")?.to_string();
             let seconds = args.get("seconds").and_then(Value::as_f64).map(|s| (s as f32).clamp(0.05, 30.0));
@@ -349,6 +354,10 @@ pub(crate) fn tools(m: &Manifest) -> Vec<Value> {
     if f.screenshot {
         t.push(("screenshot", "A PNG of the frame being shown now (with HUD).".into(),
             schema(json!({ "max_width": { "type": "integer", "description": "downscale to this width (default 1024)" } }), &[]), true));
+    }
+    if f.costs {
+        t.push(("render_costs", "What drawing the current picture costs the GPU: milliseconds per pass, and inside the shading passes per step (material and textures, sun shadow, sky, reflections, lights, fog and so on). Call it before and after a change to the look or when the game is slow. Measures for some ten seconds while the game goes on; if it needs longer (the first time it compiles shaders) it says so, and calling again returns the result.".into(),
+            schema(json!({ "samples": { "type": "integer", "description": "samples of every shading step (default 10; more takes longer and is less noisy)" } }), &[]), true));
     }
     if f.luau {
         t.push(("run_luau", "Run Luau in the game's script console against the live game and return what it prints and returns.".into(),

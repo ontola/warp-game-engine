@@ -113,6 +113,7 @@ pub mod masonry;
 pub mod slots;
 pub mod particles;
 pub mod shade_features;
+pub mod shade_stages;
 pub mod shaders;
 pub mod atmosphere;
 pub mod sky;
