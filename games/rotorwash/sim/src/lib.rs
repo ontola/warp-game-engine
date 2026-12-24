@@ -1,4 +1,4 @@
-//! Rotorwash: a two-seat attack helicopter for a pilot and a gunner.
+//! Chopper Duo: a two-seat attack helicopter for a pilot and a gunner.
 //!
 //! The crew powers the aircraft up switch by switch, one of them takes the
 //! flight controls, and they fly a route to an objective where the gunner
@@ -104,10 +104,12 @@ pub enum Event {
 
 /// A display page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-pub enum Page { #[default] Eng, Tsd, Flt, Chk }
+pub enum Page { #[default] Eng, Tsd, Flt, Chk,
+    /// The gunner's camera, for the pilot to watch along.
+    Cam }
 impl Page {
-    pub fn next(self) -> Self { match self { Page::Eng => Page::Tsd, Page::Tsd => Page::Flt, Page::Flt => Page::Chk, Page::Chk => Page::Eng } }
-    pub fn named(s: &str) -> Self { match s { "tsd" => Page::Tsd, "flt" => Page::Flt, "chk" => Page::Chk, _ => Page::Eng } }
+    pub fn next(self) -> Self { match self { Page::Eng => Page::Tsd, Page::Tsd => Page::Flt, Page::Flt => Page::Chk, Page::Chk => Page::Cam, Page::Cam => Page::Eng } }
+    pub fn named(s: &str) -> Self { match s { "tsd" => Page::Tsd, "flt" => Page::Flt, "chk" => Page::Chk, "cam" => Page::Cam, _ => Page::Eng } }
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -706,7 +708,11 @@ impl World {
             if self.check(&self.plan.checklist[k].check.clone()) { self.progress.done[k] = true; } else { break; }
         }
         let p = &mut self.progress;
-        if p.phase == Phase::StartUp && !self.on_ground && self.body.pos.y - self.plan.base.y > 3.0 { p.phase = Phase::Transit; }
+        if p.phase == Phase::StartUp && !self.on_ground && self.body.pos.y - self.plan.base.y > 3.0 {
+            p.phase = Phase::Transit;
+            self.show_camera();
+        }
+        let p = &mut self.progress;
         let here = Vec2::new(self.body.pos.x, self.body.pos.z);
         for (i, w) in self.plan.waypoints.iter().enumerate() {
             if !p.reached[i] && here.distance(Vec2::new(w.pos.x, w.pos.z)) < 250.0 {
@@ -740,6 +746,29 @@ impl World {
 
 impl World {
     /// The TADS line of sight in the world.
+    /// In the air the engines run: the pilot's display with their page is free
+    /// for the gunner's camera.
+    pub fn show_camera(&mut self) {
+        for m in &mut self.mfd[Seat::Pilot.index()] { if m.page == Page::Eng { m.page = Page::Cam; } }
+    }
+
+    /// The pilot's display `side` shows the gunner's camera.
+    pub fn camera_on(&self, side: usize) -> bool {
+        let seat = Seat::Pilot.index();
+        self.systems.mfd_on(seat, side) && self.mfd[seat][side].page == Page::Cam
+    }
+
+    /// Where the gunner looks, for the pilot to watch along: angles in the
+    /// body frame between the last two ticks, and the field of view (index
+    /// into [`TADS_FOV`]). That is the sight, or the gun when it follows
+    /// the helmet.
+    pub fn gunner_line(&self, alpha: f32) -> (Vec2, usize) {
+        match self.sight {
+            Sight::Tads => (self.prev_tads.lerp(self.tads, alpha), self.tads_fov),
+            Sight::Head => (self.prev_turret.lerp(self.turret, alpha), 1),
+        }
+    }
+
     pub fn tads_direction(&self) -> Vec3 { self.body.rot * turret_direction(self.tads) }
 }
 
@@ -807,6 +836,8 @@ mod tests {
         assert!(!w.crashed);
         assert_eq!(w.progress.current_step(), None);
         assert_eq!(w.progress.phase, Phase::Transit);
+        assert_eq!(w.mfd[0].map(|m| m.page), [Page::Cam, Page::Tsd], "the gunner's camera comes up for the pilot");
+        assert_eq!(w.gunner_line(1.0), (w.turret, 1), "it follows the gun while the gunner aims by helmet");
     }
 
     #[test]

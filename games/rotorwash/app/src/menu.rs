@@ -144,7 +144,7 @@ impl Menu {
         list.rect(at(panel), [0.012, 0.018, 0.014, 1.0], clip);
         list.rect(at([panel[0], panel[1], panel[2], 4.0]), [1.0, 0.46, 0.09, 1.0], clip);
         let left = panel[0] + 40.0;
-        let title = match self.page { Page::Main => "ROTORWASH", Page::Controls => "CONTROLS", Page::Basics => "FLYING IN SIX STEPS" };
+        let title = match self.page { Page::Main => "CHOPPER DUO", Page::Controls => "CONTROLS", Page::Basics => "FLYING IN SIX STEPS" };
         text(list, title, [left, 88.0], 46.0, ink, FontFace::Title, TextAlign::Left, 700.0);
         match self.page {
             Page::Main => text(list, if note.is_empty() { "The sortie waits for you" } else { note }, [left, 150.0], 24.0, amber, FontFace::Body, TextAlign::Left, 540.0),
@@ -193,13 +193,14 @@ impl Menu {
 fn controls(hands: Hands) -> &'static [(&'static str, &'static str)] {
     match hands {
         Hands::Headset => &[
-            ("Right hand, trigger", "Press the switch you point at"),
-            ("B", "Switch back; in the air: night vision"),
+            ("Finger", "Push a key, throw a switch"),
+            ("Hold a grip", "Take hold: power levers, checklist"),
+            ("Point, trigger", "Press a switch out of reach (B: back)"),
             ("A", "Take the flying controls"),
             ("Left stick", "Up and down: climb and sink. Sideways: turn"),
             ("Right stick", "Tilt the helicopter; it stays tilted"),
-            ("Hold right grip", "Hold the stick: steer finely by hand"),
-            ("Hold left grip", "Hold the power: raise or lower your hand"),
+            ("Right grip, flying", "Hold the stick: steer finely by hand"),
+            ("Left grip, flying", "Hold the power: raise or lower your hand"),
             ("Press left stick", "Change seats"),
             ("X", "Gunner: camera on or off"),
             ("Head, right stick", "Gunner: aim (hold right grip: by hand)"),

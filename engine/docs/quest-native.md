@@ -23,7 +23,7 @@ both eyes side by side, which the loop copies into the runtime's images
 The HUD is one quad. It is locked to the head unless the game returns a place in
 the room for it (`FrameOutput::hud_at`, `warp_xr::Quad`). Lock only a crosshair:
 text that rides with the head sits in the corner of the eye and cannot be read
-(first headset test of Rotorwash). `Quad::ahead` stands a menu in front of the
+(first headset test of Chopper Duo). `Quad::ahead` stands a menu in front of the
 player, `PlaySpace::in_room` carries a quad along with a vehicle's seat.
 
 On the PC a window shows what the left eye sees, HUD included (`mirror.rs`):
@@ -35,7 +35,7 @@ the game there. The loop prepares one frame while the GPU draws the last.
 Do not start the game again and again while the headset is away: that seems to
 keep Virtual Desktop from connecting.
 
-Rotorwash is the first game on it (`games/rotorwash/tools/vr.ps1`).
+Chopper Duo is the first game on it (`games/rotorwash/tools/vr.ps1`).
 
 ## Build and install
 

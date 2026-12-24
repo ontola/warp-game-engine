@@ -84,6 +84,15 @@ fn hx_rgb(uv: vec2<f32>) -> vec3<f32> {
     return warp_srgb_to_linear(vec3<f32>(f32(i & 255u), f32((i >> 8u) & 255u), f32(j & 255u)) / 255.0);
 }
 
+// One corner's packed uv (engine: surface_corner blends the three): the
+// ground's six weights in a and b, a prop's colour in a.
+fn game_corner(kind: u32, uv: vec2<f32>) -> SurfaceCorner {
+    let o = vec4<f32>(0.0);
+    if kind == 1u { return SurfaceCorner(vec4<f32>(hx_fives(uv.x), 0.0), vec4<f32>(hx_fives(uv.y), 0.0), o, o); }
+    if kind == 3u { return SurfaceCorner(vec4<f32>(hx_rgb(uv), 0.0), o, o, o); }
+    return SurfaceCorner(o, o, o, o);
+}
+
 fn hx_lin(c: vec3<f32>) -> vec3<f32> { return warp_srgb_to_linear(c); }
 
 // The facet's own normal, towards the eye.
@@ -196,8 +205,9 @@ fn hx_clouds(p: vec2<f32>, time: f32) -> f32 {
 
 fn hx_ground(s: SurfaceIn) -> SurfaceOut {
     let fw = max(max(length(s.dx), length(s.dy)), 0.0005);
-    let a = hx_fives(s.uv0.x) * s.bary.x + hx_fives(s.uv1.x) * s.bary.y + hx_fives(s.uv2.x) * s.bary.z;
-    let b = hx_fives(s.uv0.y) * s.bary.x + hx_fives(s.uv1.y) * s.bary.y + hx_fives(s.uv2.y) * s.bary.z;
+    let k = surface_corner(s);
+    let a = k.a.xyz;
+    let b = k.b.xyz;
     let up = hx_up(s);
     let p = s.p.xz;
     // Height-blended mix: each material's own relief decides the border,
@@ -293,7 +303,7 @@ fn hx_limewash(uv: vec2<f32>, tint: vec3<f32>, fw: f32) -> WarpMat {
 
 fn hx_props(s: SurfaceIn) -> SurfaceOut {
     let n = hx_facet(s);
-    let col = hx_rgb(s.uv0) * s.bary.x + hx_rgb(s.uv1) * s.bary.y + hx_rgb(s.uv2) * s.bary.z;
+    let col = surface_corner(s).a.rgb;
     let finish = f32(u32(s.uv0.y + 0.5) >> 8u);
     let fw = max(max(length(s.dx), length(s.dy)), 0.0005);
     if finish > 1.5 && finish < 2.5 {

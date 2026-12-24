@@ -33,12 +33,13 @@ struct Lit {tone:vec4<f32>,sky:vec4<f32>,gi_origin:vec4<f32>,gi_dims:vec4<f32>,m
 
 const PI:f32=3.14159265;
 
-struct Out {@builtin(position) pos:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) uv:vec2<f32>,
+// `invariant`: the depth prepass and the shading may come from two modules
+// (forward_corner.wgsl) and must land on the same depth.
+struct Out {@builtin(position) @invariant pos:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) uv:vec2<f32>,
  @location(3) @interpolate(flat) material:u32,@location(4) local:vec3<f32>,@location(5) @interpolate(flat) owner:u32,
  @location(6) @interpolate(flat) root:vec2<f32>};
 
-@vertex fn vs(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) uv:vec2<f32>,
- @location(3) r0:vec4<f32>,@location(4) r1:vec4<f32>,@location(5) r2:vec4<f32>,@location(6) material:u32,@location(7) flags:u32,@location(8) rigid:u32,@location(9) owner:u32)->Out {
+fn vertex(position:vec3<f32>,normal:vec3<f32>,uv:vec2<f32>,r0:vec4<f32>,r1:vec4<f32>,r2:vec4<f32>,material:u32,rigid:u32,owner:u32)->Out {
  var p=vec4<f32>(position,1.0);var bent=normal;var surface_material=material;var tex=uv;
  if rigid>0u {
   let row=rigid-1u+u32(uv.x+0.5)*3u;let a=joints[row];let b=joints[row+1u];let c=joints[row+2u];
@@ -49,6 +50,10 @@ struct Out {@builtin(position) pos:vec4<f32>,@location(0) world:vec3<f32>,@locat
  var out:Out;out.pos=u.vp*vec4<f32>(world,1.0);out.world=world;
  out.normal=vec3<f32>(dot(r0.xyz,bent),dot(r1.xyz,bent),dot(r2.xyz,bent));out.uv=tex;out.material=surface_material;out.local=position;out.owner=owner;out.root=vec2<f32>(r0.w,r2.w);
  return out;
+}
+@vertex fn vs(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) uv:vec2<f32>,
+ @location(3) r0:vec4<f32>,@location(4) r1:vec4<f32>,@location(5) r2:vec4<f32>,@location(6) material:u32,@location(7) flags:u32,@location(8) rigid:u32,@location(9) owner:u32)->Out {
+ return vertex(position,normal,uv,r0,r1,r2,material,rigid,owner);
 }
 
 // One axis of the baked room: probes filtered by the sampler, clamped

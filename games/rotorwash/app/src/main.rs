@@ -1,4 +1,4 @@
-//! Rotorwash: start up a two-seat attack helicopter by hand, lift off and
+//! Chopper Duo: start up a two-seat attack helicopter by hand, lift off and
 //! fly a sortie with a friend over terrain_fly's procedural Alps.
 //!
 //!   cargo run --release -p rotorwash-app                  # pilot (keyboard) and gunner (pad), split screen
@@ -19,6 +19,7 @@ mod art;
 mod bake;
 mod displays;
 mod game;
+mod hands;
 mod kit;
 mod menu;
 mod models;
@@ -76,7 +77,7 @@ fn main() -> Result<(), String> {
     }
     let frames = arg("--frames").map(|n| n.parse().map_err(|_| "--frames N")).transpose()?.unwrap_or(0);
     if frames == 0 { game.open_sound(); }
-    app::run(app::Config { title: "Rotorwash".into(), tick_hz: rotorwash::TICK_HZ, fullscreen: has("--fullscreen"), frames,
+    app::run(app::Config { title: "Chopper Duo".into(), tick_hz: rotorwash::TICK_HZ, fullscreen: has("--fullscreen"), frames,
         max_render_height: Some(1440), ..Default::default() }, &mut game)
 }
 

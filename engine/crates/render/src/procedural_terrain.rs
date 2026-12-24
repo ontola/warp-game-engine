@@ -662,7 +662,9 @@ pub struct Settings {
     /// Cell target multiplier for patches outside every view.
     pub offscreen_factor: f32,
     /// Degrees added around the view cone before a patch counts as outside:
-    /// a small turn does not refine what was just outside.
+    /// a small turn does not refine what was just outside. A magnified view
+    /// gets no more than half its own half angle: 15 degrees round a sight of
+    /// one degree would be 900 times the ground it shows.
     pub cone_margin_deg: f32,
     /// New patches built per frame. A turn that wants more builds them
     /// hidden over the next frames and shows them all at once, so the frame
@@ -705,6 +707,10 @@ pub struct TerrainView {
     /// Cosine of the half angle of a cone around `forward` that holds the
     /// whole view (its corners included).
     pub cos_half_cone: f32,
+    /// Pixels per radian that ground outside the cone and the shadows it
+    /// casts are chosen for: never a magnified view's own, which would
+    /// refine the whole world round what it shows.
+    pub outside_pixels_per_radian: f32,
 }
 
 /// Pixel thresholds count pixels of a view at most this tall. Patches grow
@@ -713,12 +719,27 @@ pub struct TerrainView {
 /// finer than its pixels show; shading stays at full resolution.
 pub const LOD_HEIGHT_PX: u32 = 1440;
 
+/// A magnified view gives up detail to this factor before the others do when
+/// the patch pool is full.
+const MAGNIFIED_FIRST: f32 = 16.0;
+
+/// Tangent of half a 65 degree view's height: views narrower than that magnify.
+const UNMAGNIFIED: f32 = 0.637;
+
 impl TerrainView {
+    /// Every direction from `pos` alike: turning the head then changes
+    /// nothing on the ground. For a headset, where a glance over the shoulder
+    /// takes less time than new ground takes to slide in.
+    pub fn all_round(pos: Vec3, pixels_per_radian: f32) -> Self {
+        TerrainView { pos, pixels_per_radian, outside_pixels_per_radian: pixels_per_radian, forward: Vec3::NEG_Z, cos_half_cone: -1.0 }
+    }
+
     pub fn new(camera: &Camera, width_px: u32, height_px: u32) -> Self {
         let tan_y = (camera.fov_y * 0.5).tan();
         let tan_x = tan_y * width_px as f32 / height_px.max(1) as f32;
         let corner = (tan_x * tan_x + tan_y * tan_y).sqrt();
-        TerrainView { pos: camera.pos, pixels_per_radian: height_px.min(LOD_HEIGHT_PX) as f32 * 0.5 / tan_y,
+        let half_height = height_px.min(LOD_HEIGHT_PX) as f32 * 0.5;
+        TerrainView { pos: camera.pos, pixels_per_radian: half_height / tan_y, outside_pixels_per_radian: half_height / tan_y.max(UNMAGNIFIED),
             forward: (camera.target - camera.pos).normalize_or(Vec3::NEG_Z), cos_half_cone: 1.0 / (1.0 + corner * corner).sqrt() }
     }
 
@@ -732,18 +753,23 @@ impl TerrainView {
         let along = delta.dot(sun);
         if along <= radius { return false; }
         let transverse = ((delta - along * sun).length() - radius).max(0.0);
-        let receiver_pixel = transverse / self.pixels_per_radian;
+        let receiver_pixel = transverse / self.outside_pixels_per_radian;
         let sun_footprint = (along - radius) * crate::terrain_visibility::SUN_RADIUS as f32;
         cell > (settings.cell_pixels * receiver_pixel * lod).max(sun_footprint)
             || error > (settings.error_pixels * receiver_pixel * lod).max(sun_footprint)
     }
+
+    fn magnified(&self) -> bool { self.pixels_per_radian > self.outside_pixels_per_radian }
+
+    /// Radians of a view's cone that a selection covers beyond it.
+    fn margin(&self, most: f32) -> f32 { most.min(self.cos_half_cone.clamp(-1.0, 1.0).acos() * 0.5) }
 
     /// Whether a sphere can be inside the view cone.
     #[cfg(test)]
     fn sees(&self, centre: Vec3, radius: f32) -> bool { self.sees_within(centre, radius, self.cone(0.0)) }
 
     fn cone(&self, margin: f32) -> (f32, f32) {
-        (self.cos_half_cone.clamp(-1.0, 1.0).acos() + margin).min(std::f32::consts::PI).sin_cos()
+        (self.cos_half_cone.clamp(-1.0, 1.0).acos() + self.margin(margin)).min(std::f32::consts::PI).sin_cos()
     }
 
     /// [`Self::sees`] with the cone widened by `margin` radians.
@@ -755,8 +781,8 @@ impl TerrainView {
         let cos_a = to.dot(self.forward) / d;
         let sin_r = (radius / d).min(1.0);
         let cos_r = (1.0 - sin_r * sin_r).sqrt();
-        // cos(cone + r) <= cos_a
-        cos_a >= cos_c * cos_r - sin_c * sin_r
+        // cos(cone + r) <= cos_a, and past half a turn that is everything.
+        cos_r <= -cos_c || cos_a >= cos_c * cos_r - sin_c * sin_r
     }
 }
 
@@ -1007,16 +1033,20 @@ impl Selector {
         let reach = size * 0.75 + 8.0;
         let centre = Vec3::new(x0 + size * 0.5, centre_y, z0 + size * 0.5);
         let radius = (size * size * 0.5 + reach * reach).sqrt();
+        // Too many patches: what a sight magnifies gives way first, so that
+        // zooming does not move the ground all round.
+        let all = if views.iter().any(|(v, _)| v.magnified()) { (self.lod / MAGNIFIED_FIRST).max(1.0) } else { self.lod };
         views.iter().any(|(v, cone)| {
+            let lod = if v.magnified() { self.lod } else { all };
             let dx = (v.pos.x - centre.x).abs() - size * 0.5;
             let dz = (v.pos.z - centre.z).abs() - size * 0.5;
             let dy = (v.pos.y - centre_y).abs() - reach;
             let d = (dx.max(0.0).powi(2) + dz.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt().max(0.05);
             // Out of view, patches only cast shadows: much coarser is fine.
-            let scale = self.lod * if v.sees_within(centre, radius, *cone) { 1.0 } else { self.settings.offscreen_factor };
-            let px = v.pixels_per_radian / d;
+            let (scale, px) = if v.sees_within(centre, radius, *cone) { (1.0, v.pixels_per_radian) } else { (self.settings.offscreen_factor, v.outside_pixels_per_radian) };
+            let (scale, px) = (lod * scale, px / d);
             cell * px > self.settings.cell_pixels * scale || error * px > self.settings.error_pixels * scale
-                || v.shadow_needs_detail(self.sun, centre, radius, cell, error, &self.settings, self.lod)
+                || v.shadow_needs_detail(self.sun, centre, radius, cell, error, &self.settings, all)
         })
     }
 
@@ -1085,9 +1115,11 @@ impl Selector {
 impl ProceduralTerrain {
     /// A selection made for views within the reselect thresholds of these.
     fn still_holds(&self, s: &TerrainSelection, views: &[TerrainView]) -> bool {
-        let cos_turn = self.settings.reselect_deg.to_radians().cos();
+        // A magnified view turns past its margin in far less than a degree.
+        let most = self.settings.cone_margin_deg.to_radians();
+        let cos_turn = |v: &TerrainView| self.settings.reselect_deg.to_radians().min(v.margin(most) * 0.5).cos();
         !self.stale && s.views.len() == views.len() && s.views.iter().zip(views).all(|(a, b)| a.pos.distance(b.pos) <= self.settings.reselect_m
-            && a.forward.dot(b.forward) >= cos_turn && a.pixels_per_radian == b.pixels_per_radian && a.cos_half_cone == b.cos_half_cone)
+            && a.forward.dot(b.forward) >= cos_turn(a) - 1e-7 && a.pixels_per_radian == b.pixels_per_radian && a.cos_half_cone == b.cos_half_cone)
     }
 
     /// The wanted patches (with their stitch masks) for these views; the
@@ -1933,6 +1965,58 @@ mod tests {
         let old = worst(Settings { offscreen_factor: 8.0, cone_margin_deg: 0.0, ..Settings::default() });
         let new = worst(Settings::default());
         assert!(new * 10 <= old * 9, "worst new patches per 30 degree turn: {new}, was {old}");
+    }
+
+    /// A headset over the Alps, and a sight of 0.3, 0.08 or 0.02 radians.
+    fn headset(t: &ProceduralTerrain) -> (TerrainView, impl Fn(f32, f32) -> TerrainView + use<>) {
+        let pos = turn_view(t, 0.0).pos;
+        (TerrainView::all_round(pos, 650.0), move |fov: f32, yaw: f32| TerrainView::new(&Camera { pos, target: pos + Vec3::new(-yaw.sin(), -0.1, -yaw.cos()), fov_y: fov, near: 0.5 }, 512, 400))
+    }
+
+    #[test]
+    fn a_turning_head_leaves_the_ground_alone_in_a_view_all_round() {
+        let mut t = terrain();
+        let (round, _) = headset(&t);
+        t.plan(&[round]);
+        while t.plan(&[round]).stats.pending > 0 {}
+        let near = TerrainView::all_round(round.pos + Vec3::X * 0.1, 650.0);
+        let plan = t.plan(&[near]);
+        assert!(plan.jobs.is_empty() && plan.changed.is_empty());
+        // It holds what a camera would want in every direction.
+        let leaves = t.select(&[round]);
+        for yaw in [0.0f32, 1.5, 3.0, 4.5] {
+            let look = TerrainView { forward: Vec3::new(-yaw.sin(), -0.1, -yaw.cos()).normalize(), cos_half_cone: 0.6, ..round };
+            for n in t.select(&[look]) { assert!(covering(&leaves, n, t.settings.root_level).is_none_or(|c| c == n), "{n:?} is coarser all round"); }
+        }
+    }
+
+    #[test]
+    fn a_magnified_view_refines_what_it_shows_and_nothing_else() {
+        let mut t = terrain();
+        let (round, sight) = headset(&t);
+        let all = t.select(&[round]);
+        for fov in [0.3f32, 0.08, 0.02] {
+            let v = sight(fov, 0.4);
+            let with = t.select(&[round, v]);
+            assert!(with.len() < all.len() * 3, "{} patches, {} without the sight of {fov}", with.len(), all.len());
+            let behind = |n: &Node| { let size = t.size(n.level); let c = Vec3::new((n.ix as f32 + 0.5) * size, v.pos.y, (n.iz as f32 + 0.5) * size) - v.pos; c.dot(v.forward) < -size * 4.0 - 40.0 };
+            let changed = with.difference(&all).filter(|n| behind(n)).count();
+            assert!(changed < 40, "{changed} patches behind a sight of {fov} changed");
+        }
+    }
+
+    #[test]
+    fn a_full_pool_coarsens_the_magnified_view_first() {
+        let mut t = ProceduralTerrain::new(TerrainSpec { first_instance: 0, first_cluster: 0, first_vertex: 0, capacity: 16_000, seed: 1,
+            style: terrain_field::Style::alpine(), constraints: None }, Settings::default());
+        let (round, sight) = headset(&t);
+        let all = t.select(&[round]);
+        assert!(all.len() < 14_000);
+        let views = [round, TerrainView { pixels_per_radian: 60_000.0, ..sight(0.08, 0.4) }];
+        assert!(t.select(&views).len() > 16_000);
+        let fitted = t.select_within_budget(&views);
+        assert!(fitted.len() <= 14_400);
+        for n in &all { assert!(covering(&fitted, *n, t.settings.root_level).is_none_or(|c| c == *n), "{n:?} went coarser for the sight's sake"); }
     }
 
     #[test]

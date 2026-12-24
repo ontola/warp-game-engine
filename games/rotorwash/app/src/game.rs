@@ -7,6 +7,7 @@ use app::{Buttons, Controls, Draw, Frame, Game, KeyCode};
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use render::hud::{FontFace, HudDrawList, TextAlign, TextRun};
 use render::{Camera, Scene};
+use render::procedural_terrain::TerrainView;
 use rotorwash::cockpit::{Cockpit, Kind, Seat};
 use rotorwash::flight::Ground;
 use rotorwash::mission::{Definition, Phase, Plan, TargetKind};
@@ -15,6 +16,12 @@ use rotorwash::{Event, SeatInput, Sight, Vision, World, TADS, TADS_FOV, TICK_HZ}
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
+
+/// Half the height of a Quest 2's view, as a tangent.
+const HEADSET_TAN: f32 = 1.1;
+/// The nose camera's ground is chosen as for a picture this large. More fills
+/// the patch pool: four times magnified shows four times the ground's detail.
+const SIGHT_LOD: [u32; 2] = [512, 400];
 
 /// The ground the simulation flies over: terrain_fly's, pads included.
 struct FlyGround<'a>(&'a Fly);
@@ -254,6 +261,7 @@ impl Rotorwash {
             world.prev = world.body;
             world.on_ground = false;
             world.progress.phase = Phase::Engage;
+            world.show_camera();
             for d in &mut world.progress.done { *d = true; }
             world.controls.collective = world.frame.hover_collective;
             world.centre = 1.0;
@@ -577,11 +585,21 @@ impl Rotorwash {
     /// The nose sight's camera. `nudge` turns it on ahead of the simulation
     /// (azimuth and elevation), for a head that moved since the last tick.
     fn tads_camera(&self, alpha: f32, nudge: Vec2) -> (Camera, Vec3) {
+        self.nose_camera(alpha, self.world.prev_tads.lerp(self.world.tads, alpha) + nudge, self.world.tads_fov)
+    }
+
+    /// What the gunner looks at, for the pilot's display.
+    fn gunner_camera(&self, alpha: f32) -> (Camera, Vec3) {
+        let (line, fov) = self.world.gunner_line(alpha);
+        self.nose_camera(alpha, line, fov)
+    }
+
+    /// The camera in the nose along `line` (azimuth and elevation).
+    fn nose_camera(&self, alpha: f32, line: Vec2, fov: usize) -> (Camera, Vec3) {
         let h = rig::aircraft(&self.world, alpha);
-        let tads = self.world.prev_tads.lerp(self.world.tads, alpha) + nudge;
         let pos: Vec3 = h.transform_point3(TADS);
-        let dir = h.transform_vector3(rotorwash::turret_direction(tads));
-        (Camera { pos, target: pos + dir * 1.0e4, fov_y: TADS_FOV[self.world.tads_fov], near: 0.5 }, h.transform_vector3(Vec3::Y))
+        let dir = h.transform_vector3(rotorwash::turret_direction(line));
+        (Camera { pos, target: pos + dir * 1.0e4, fov_y: TADS_FOV[fov], near: 0.5 }, h.transform_vector3(Vec3::Y))
     }
 
     fn camera(&self, v: &View, alpha: f32) -> (Camera, Vec3) {
@@ -662,6 +680,20 @@ impl Rotorwash {
     fn flash(&mut self, pos: Vec3, size: f32) { if self.flashes.len() >= rig::FLASHES { self.flashes.remove(0); } self.flashes.push(Flash { pos, age: 0.0, size }); }
     fn say(&mut self, s: &str) { self.message = Some((s.into(), 5.0)); }
 
+    /// The ground a headset needs: the same in every direction, so that a
+    /// turning head changes nothing, and ahead of the nose camera what it
+    /// magnifies, one step of its zoom further than it shows.
+    fn headset_terrain(&self, alpha: f32, height: u32) -> Vec<TerrainView> {
+        let pos = rig::aircraft(&self.world, alpha).translation.into();
+        let mut out = vec![TerrainView::all_round(pos, height.min(render::procedural_terrain::LOD_HEIGHT_PX) as f32 * 0.5 / HEADSET_TAN)];
+        if !self.world.systems.ac() { return out; }
+        let human = self.views[0].seat == Seat::Gunner;
+        if !human && !(0..2).any(|side| self.world.camera_on(side)) { return out; }
+        let (line, fov) = if human { (self.world.prev_tads.lerp(self.world.tads, alpha), self.world.tads_fov + 1) } else { self.world.gunner_line(alpha) };
+        for k in 1..=fov.min(TADS_FOV.len() - 1) { out.push(TerrainView::new(&self.nose_camera(alpha, line, k).0, SIGHT_LOD[0], SIGHT_LOD[1])); }
+        out
+    }
+
     /// terrain_fly's scene seen by `views`, the aircraft posed and one
     /// cockpit display redrawn. `watch` says what each view is.
     fn draw_scene(&mut self, frame: &mut Frame, views: &[(Camera, Vec3)], mut watch: rig::Watch) -> Result<Draw, String> {
@@ -670,6 +702,7 @@ impl Rotorwash {
         self.fly.prev = self.fly.pos;
         self.fly.turn = (0.0, 0.0);
         self.fly.views = views.iter().map(|v| v.0).collect();
+        self.fly.terrain_views = if self.vr { self.headset_terrain(frame.alpha, frame.size[1]) } else { Vec::new() };
         let draw = self.fly.draw(frame)?;
         if let Some(extra) = self.fly.extra.take() {
             let built = extra.downcast::<Result<Layout, String>>().map_err(|_| "scene extra is not a rig")?;
@@ -904,7 +937,7 @@ impl Game for Rotorwash {
         Ok(draw)
     }
 
-    fn title(&self) -> Option<String> { Some(format!("Rotorwash - {}", self.world.plan.name)) }
+    fn title(&self) -> Option<String> { Some(format!("Chopper Duo - {}", self.world.plan.name)) }
     fn state(&self) -> Option<String> {
         let mut s = self.world.state_json();
         s["views"] = serde_json::json!(self.views.iter().map(|v| serde_json::json!({"seat": v.seat, "yaw": v.yaw, "pitch": v.pitch,

@@ -1,4 +1,4 @@
-# Rotorwash in a headset on Windows: build, fetch the OpenXR loader once,
+# Chopper Duo in a headset on Windows: build, fetch the OpenXR loader once,
 # start the game on the PC's OpenXR runtime (Virtual Desktop, Quest Link,
 # SteamVR). Start the headset's PC link first.
 #   powershell -ExecutionPolicy Bypass -File games\rotorwash\tools\vr.ps1 [-Hot] [-Scale 0.8]

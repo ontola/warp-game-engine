@@ -120,6 +120,25 @@ The kernels that run `game_surface` (`shade`, `shade_simple`,
 `shade_compact` and the surface kernels) use the game's module when the
 game has its own surface.
 
+### Numbers packed into uvs
+
+A surface that packs colours or weights into a vertex's uv must not unpack
+`s.uv0`, `s.uv1` and `s.uv2` itself: the low tier has only the interpolated
+uv, in which packed numbers are noise. Define
+
+```wgsl
+fn game_corner(kind: u32, uv: vec2<f32>) -> SurfaceCorner {
+    return SurfaceCorner(vec4<f32>(unpack(uv.x), uv.y), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+}
+```
+
+and read `surface_corner(s).a` to `.d`: the three corners unpacked, then
+blended over the triangle. The shade pass does that per pixel, the low tier
+in its vertex stage (`forward_corner.wgsl`). Something that is all or nothing
+(asphalt, sand) becomes a weight of 0 or 1 to compare with a half. Downhill
+Rush, Hexstead and Bombing Bugs do this. A value that is the same on all
+three corners may still be read from `s.uv0`.
+
 ### The warp_ library
 
 Every game surface, on all three tiers, gets `shaders/surface_lib.wgsl` put in

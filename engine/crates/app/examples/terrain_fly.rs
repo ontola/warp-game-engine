@@ -238,6 +238,9 @@ pub(crate) struct Fly {
     pub(crate) extra: Option<Extra>,
     /// Views the terrain refines for; empty: the free-flight camera alone.
     pub(crate) views: Vec<Camera>,
+    /// The same said exactly, for a headset or a magnifying sight; used
+    /// instead of `views` when there are any.
+    pub(crate) terrain_views: Vec<TerrainView>,
 }
 
 impl Fly {
@@ -246,7 +249,7 @@ impl Fly {
             sites: None, sites_building: None,
             building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, patient: false, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
             track: std::env::args().any(|a| a == "--track"), regions: None, town: std::env::args().any(|a| a == "--town"), constraints: None,
-            upscale: Default::default(), pads: Vec::new(), scene_extra: None, extra: None, views: Vec::new() }
+            upscale: Default::default(), pads: Vec::new(), scene_extra: None, extra: None, views: Vec::new(), terrain_views: Vec::new() }
     }
 
     pub(crate) fn new(seed: u32, style: usize, world: World) -> Result<Self, String> {
@@ -703,7 +706,7 @@ impl Game for Fly {
         }
         if let (Some(terrain), Some(renderer)) = (self.terrain.as_mut(), frame.renderer()) {
             let started=web_time::Instant::now();
-            let views: Vec<TerrainView> = if self.views.is_empty() { vec![TerrainView::new(&cam, w, h)] } else { self.views.iter().map(|c| TerrainView::new(c, w, h)).collect() };
+            let views: Vec<TerrainView> = if !self.terrain_views.is_empty() { self.terrain_views.clone() } else if self.views.is_empty() { vec![TerrainView::new(&cam, w, h)] } else { self.views.iter().map(|c| TerrainView::new(c, w, h)).collect() };
             self.stats = terrain.update(frame.gpu, renderer, &views)?;
             self.last_updates=[started.elapsed().as_secs_f64()*1000.0,0.0];
         }
