@@ -763,14 +763,29 @@ fn local_contact_shadow(p:vec3<f32>, normal:vec3<f32>, towards:vec3<f32>, size:v
     return 1.0-occlusion*(1.0-smoothstep(22.0,32.0,dist));
 }
 
+// Bit i: local light i may reach this pixel (local_light_tile).
+var<private> tile_lamps: u32 = 0xffffffffu;
 fn contact_headlight_radiance(p:vec3<f32>,n:vec3<f32>,surface_n:vec3<f32>,v:vec3<f32>,diffuse:vec3<f32>,rough:f32,f0:vec3<f32>,size:vec2<u32>,dist:f32)->vec3<f32> {
     var result=vec3<f32>(0.0);
-    for(var index=0u;index<incident_light_count(p);index++) {
-        if dot(n,incident_light_position(index)-p)<=0.0 {continue;}
-        let sample=incident_light_sample(index,p,surface_n);
+    let spots=min(headlights.count.x,8u);
+    let count=incident_light_count(p);
+    var index=0u;
+    // The lamps that reach this pixel's tile, lowest first.
+    var lamps=tile_lamps;
+    loop {
+        if index>=spots {
+            if lamps==0u {break;}
+            index=spots+firstTrailingBit(lamps);
+            lamps&=lamps-1u;
+        }
+        if index>=count {break;}
+        let at=index;
+        index++;
+        if dot(n,incident_light_position(at)-p)<=0.0 {continue;}
+        let sample=incident_light_sample(at,p,surface_n);
         if all(sample.irradiance==vec3<f32>(0.0)) {continue;}
         var contact=1.0;
-        if index<min(headlights.count.x,8u) {contact=local_contact_shadow(p,surface_n,sample.direction,size,dist);}
+        if at<spots {contact=local_contact_shadow(p,surface_n,sample.direction,size,dist);}
         result+=sample.irradiance*contact*(diffuse*max(dot(n,sample.direction),0.0)+ggx(n,v,sample.direction,rough,f0));
     }
     return result;
@@ -3767,6 +3782,7 @@ struct FullSurface {
 
 @compute @workgroup_size(8, 8)
 fn shade(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) local:u32) {
+    find_tile_lamps(wid, lid, local);
     let g = full_pixel(wid, lid, local);
     if VOXEL_SURFACE && g.voxel { shade_voxel(g.px, g.size, g.dir, g.depth); }
     if !g.ok { return; }
@@ -3880,6 +3896,7 @@ fn shade_full_terms(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invoca
 
 @compute @workgroup_size(8, 8)
 fn shade_full_light_terms(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) local:u32) {
+    find_tile_lamps(wid, lid, local);
     let g = full_pixel(wid, lid, local);
     if !g.ok { return; }
     if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(g.m.tint,vec3<f32>(65504.0)),1.0)); return; }
@@ -3892,6 +3909,7 @@ fn shade_full_light_terms(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_
 
 @compute @workgroup_size(8, 8)
 fn shade_full_light(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) local:u32) {
+    find_tile_lamps(wid, lid, local);
     let g = full_pixel(wid, lid, local);
     if !g.ok { return; }
     if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(g.m.tint,vec3<f32>(65504.0)),1.0)); return; }
@@ -3925,17 +3943,25 @@ fn hidden_by_meadow(at: vec2<u32>, size: vec2<u32>) -> bool {
 }
 
 // The triangle and point under the pixel of workgroup `wid`, thread `lid`.
+// The 8x8 tile a workgroup lights. With sky tiles the dispatch walks the
+// list of tiles with geometry.
+fn shade_tile(wid: vec3<u32>) -> vec2<u32> {
+    if !SKY_TILES { return wid.xy; }
+    let t = shade_scratch.words[shade_scratch.tiles_at + wid.x];
+    let across = (u32(view.size.x) + 7u) / 8u;
+    return vec2<u32>(t % across, t / across);
+}
+// Which lamps `full_light` walks for this tile. First in an entry point,
+// before any return (barriers).
+fn find_tile_lamps(wid: vec3<u32>, lid: vec3<u32>, lane: u32) {
+    if FEATURE_LOCAL_LIGHTS && LIGHT_TILES && headlights.count.y > 0u {
+        tile_lamps = local_light_tile(vec3<u32>(shade_tile(wid) * 8u + lid.xy, 0u), lane);
+    }
+}
 fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
     var out: FullPixel;
     let size = vec2<u32>(view.size.xy);
-    // With sky tiles the dispatch walks the list of tiles with geometry.
-    var tile = wid.xy;
-    if SKY_TILES {
-        let t = shade_scratch.words[shade_scratch.tiles_at + wid.x];
-        let across = (size.x + 7u) / 8u;
-        tile = vec2<u32>(t % across, t / across);
-    }
-    let gid = vec3<u32>(tile * 8u + lid.xy, 0u);
+    let gid = vec3<u32>(shade_tile(wid) * 8u + lid.xy, 0u);
     var hidden=false;
     if SKIP_HIDDEN_MEADOW {
         // All invocations participate in barriers, including edge workgroups.
@@ -5260,7 +5286,7 @@ fn bake_sky_visibility(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 // Low-cost material lighting for the shared low graphics profile.
-// The compact pass's local lights by 8x8 tile (KERN_LIGHT_TILES=0 off):
+// Local lights by 8x8 tile in the compact and full passes (KERN_LIGHT_TILES=0 off):
 // the workgroup bounds its pixels' depth-reconstructed positions, each of
 // the first 32 lanes tests one light's sphere against those bounds, and a
 // pixel then walks only the lights that reach its tile. Without it every

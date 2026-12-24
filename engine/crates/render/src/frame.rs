@@ -9682,7 +9682,7 @@ mod split_unlit_tests {
     fn set(vars: &[(&str, Option<&str>)]) {
         for (k, v) in vars { unsafe { match v { Some(v) => std::env::set_var(k, v), None => std::env::remove_var(k) } } }
     }
-    const SWITCHES: [&str; 8] = ["KERN_COMPACT_SHADE", "KERN_SPLIT_FULL_SHADE", "KERN_SPLIT_UNLIT", "KERN_SPLIT_GAME_SURFACE", "KERN_SHADE_PROFILES", "KERN_SHADE_UNLIT", "KERN_SHADER_DIR", "KERN_SPLIT_CLASSES"];
+    const SWITCHES: [&str; 9] = ["KERN_LIGHT_TILES", "KERN_COMPACT_SHADE", "KERN_SPLIT_FULL_SHADE", "KERN_SPLIT_UNLIT", "KERN_SPLIT_GAME_SURFACE", "KERN_SHADE_PROFILES", "KERN_SHADE_UNLIT", "KERN_SHADER_DIR", "KERN_SPLIT_CLASSES"];
     fn clear() { set(&SWITCHES.map(|k| (k, None))); }
 
     /// A plain scene: a floor and a box; `foliage` adds an alpha-tested
@@ -9732,6 +9732,31 @@ mod split_unlit_tests {
         [ViewRect { cam: Camera { pos: Vec3::new(3.0, 2.5, 5.0), target: Vec3::ZERO, fov_y: 1.0, near: 0.05 }, x: 0, y: 0, w: 96, h: 64 }]
     }
     fn frame(gpu: &Gpu, renderer: &Renderer) -> Vec<u8> { renderer.try_render_views(gpu, &views(), &light(), 96, 64, &[]).unwrap().0 }
+    /// Lamps by tile (KERN_LIGHT_TILES) leave the full shade's picture as it
+    /// was, in one kernel and in both splits.
+    #[test]
+    #[ignore = "exclusive GPU test: sets KERN_LIGHT_TILES, KERN_SPLIT_FULL_SHADE, KERN_SPLIT_CLASSES"]
+    fn lamps_by_tile_draw_the_same_picture() {
+        let gpu = Gpu::new().unwrap();
+        let lamps: Vec<_> = (0..24u32).map(|k| crate::headlights::LocalLight {
+            position: Vec3::new((k % 6) as f32 - 2.5, 0.4, (k / 6) as f32 - 1.5), direction: Vec3::NEG_Y,
+            intensity_cd: Vec3::new(9000.0, 7000.0, 4000.0), range_m: 1.2, inner_cos: -0.8, outer_cos: -1.0, source_radius_m: 0.05, falloff: 2.0,
+        }).collect();
+        for (split, classes) in [("0", "0"), ("1", "1"), ("2", "1")] {
+            let mut pictures = Vec::new();
+            for (tiles, lit) in [("1", true), ("0", true), ("1", false)] {
+                clear();
+                set(&[("KERN_SPLIT_FULL_SHADE", Some(split)), ("KERN_SPLIT_CLASSES", Some(classes)), ("KERN_LIGHT_TILES", Some(tiles))]);
+                let renderer = Renderer::new(&gpu, &mixed_scene(), &light());
+                if lit { renderer.set_local_lights(&lamps).unwrap(); }
+                for _ in 0..3 { frame(&gpu, &renderer); }
+                pictures.push(frame(&gpu, &renderer));
+            }
+            clear();
+            assert!(pictures[0] == pictures[1], "split {split}");
+            assert!(pictures[0] != pictures[2], "the lamps light the scene");
+        }
+    }
     fn unlit_kind(renderer: &Renderer) -> Option<&'static str> {
         let cell = renderer.shade_unlit.lock().unwrap().clone()?;
         cell.get().map(|u| match u { UnlitShade::Whole(..) => "whole", UnlitShade::Split { .. } => "split" })
