@@ -16,7 +16,7 @@ mod tests {
     #[test]
     fn caller_text_controls_models_defaults_and_overrides() {
         let mut sounds=Sounds::parse(VOICES).unwrap();
-        assert_eq!(sounds.ids(),["boxer_four","inline_five","inline_four","inline_six"]);
+        assert_eq!(sounds.ids(),["boxer_four","inline_five","inline_four","inline_six","v6"]);
         assert_eq!(sounds.get("inline_six").unwrap().cylinders,6);
         assert_eq!(sounds.for_car("inline_five").unwrap().cylinders,5);
         assert_eq!(sounds.get("inline_four").unwrap().headers,[0.55,0.58,0.58,0.55]);

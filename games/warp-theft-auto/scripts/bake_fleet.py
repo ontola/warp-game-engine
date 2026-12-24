@@ -16,8 +16,12 @@ RECIPES={"sport":"coupe","wagon":"estate"}
 # Sideways' textured rally bodies on the same chassis (bake_sideways_car.py).
 # Shut lines are measured from the source mesh in its own axle frame.
 TEXTURED={"hatch":dict(id="hatch",source="asti_stradale.glb",doors=(-.75,.285,1.08),belt=.56,
-    bonnet=(-.80,.44),boot=(1.13,.21),glass_from=.555,seat=(.40,.03,-.10))}
+    bonnet=(-.80,.44),boot=(1.13,.21),glass_from=.555,seat=(.40,.03,-.10)),
+    # Sideways' mid-engined MV6: two doors, a short nose and the engine cover behind the cabin.
+    "mv6":dict(id="mv6",source="mv6.glb",doors=(-.72,.57,.57),belt=.62,sill=-.06,
+    bonnet=(-.74,.50),boot=(1.50,.58),glass_from=.63,seat=(.38,.06,.02),axles=[-1.142,1.142,.325,.79])}
 WELD=.0015
+SMOOTH=.035
 PAINTS={"teal":(.018,.17,.22),"ochre":(.68,.28,.046),"pearl":(.81,.76,.61),"vermilion":(.50,.055,.035)}
 SURFACES={
     "glass":((.10,.16,.19),.08,.05),"rubber":((.023,.026,.031),.79,0),
@@ -47,7 +51,7 @@ PARTS_CAR={"chrome":dict(kind="chrome",fade=.05,dust=.1),"rubber":dict(kind="rub
 AXLES=[-1.262,1.262,.331,.759]
 
 
-def materials(paint,burnt=False,body=None):
+def materials(paint,burnt=False,body=None,axles=AXLES):
     result=[]
     for name in MATERIALS:
         rgb,rough,metal=(PAINTS[paint],.27,.52) if name=="paint" else SURFACES[name]
@@ -65,7 +69,7 @@ def materials(paint,burnt=False,body=None):
             car=dict(FINISHES[paint],clearcoat=1,coat_roughness=.03,orange_peel=.3,scratches=.08,swirls=.2,
                 dust=.12,seed=17+list(PAINTS).index(paint)) if name=="paint" else PARTS_CAR.get(name)
             if car and body:
-                extras["warpCar"]=dict(car,body=body,axles=AXLES)
+                extras["warpCar"]=dict(car,body=body,axles=axles)
             mat.update(extras=extras)
         result.append(mat)
     return result
@@ -291,9 +295,11 @@ def decimation(name, shell):
 
 def decimate(points, normals, faces, keep):
     """Quadric edge collapse (fast_simplification) to `keep` of the triangles,
-    open borders fixed. Hard edges are borders (their vertices are split), so
-    each vertex's normal is the area-weighted mean of its new faces, oriented
-    like the nearest source normal."""
+    open borders fixed. Hard edges are borders (their vertices are split). Each
+    new vertex takes the source surface's normal, filtered over SMOOTH metres
+    and over source normals within 60 degrees of its new faces: clear coat
+    mirrors the horizon, so a normal from the coarse faces alone shows every
+    collapsed edge as a wave in that reflection."""
     import numpy as np
     import fast_simplification
     src=np.array(points); srcn=np.array(normals)
@@ -303,11 +309,22 @@ def decimate(points, normals, faces, keep):
     face=np.cross(b-a,c-a)
     acc=np.zeros_like(out)
     for k in range(3): np.add.at(acc,tris[:,k],face)
+    cells={}
+    for i,key in enumerate(map(tuple,np.floor(src/SMOOTH).astype(int))):
+        cells.setdefault(key,[]).append(i)
     verts=[tuple(round(float(x),6) for x in p) for p in out]
     ns=[]
     for p,n in zip(out,acc):
-        ref=srcn[int(np.argmin(((src-p)**2).sum(1)))]
-        n=n if np.dot(n,n)>1e-20 else ref
+        if np.dot(n,n)<=1e-20: n=srcn[int(np.argmin(((src-p)**2).sum(1)))]
+        n=n/np.linalg.norm(n)
+        cx,cy,cz=np.floor(p/SMOOTH).astype(int)
+        near=[i for dx in (-1,0,1) for dy in (-1,0,1) for dz in (-1,0,1) for i in cells.get((cx+dx,cy+dy,cz+dz),())]
+        if near:
+            q=src[near]; m=srcn[near]
+            w=np.exp(-((q-p)**2).sum(1)/(.5*SMOOTH)**2)*(m@n>.5)
+            if w.sum()>1e-6:
+                f=(m*w[:,None]).sum(0)
+                if np.dot(f,f)>1e-12: n=f
         ns.append(norm(tuple(float(x) for x in n)))
     return verts,ns,[tuple(int(i) for i in t) for t in tris]
 
@@ -365,7 +382,7 @@ def bake():
                 if rows: doc[key]=rows
                 else: doc.pop(key,None)
         for paint in PAINTS:
-            finish(materials(paint,body=grime_box(info)),False)
+            finish(materials(paint,body=grime_box(info),axles=source.get("axles",AXLES) if sideways else AXLES),False)
             yield CARS/f"{name}-{paint}.gltf",(json.dumps(doc,separators=(",",":"))+"\n").encode()
         finish(materials("teal",True),True)
         yield CARS/f"{name}-wreck.gltf",(json.dumps(doc,separators=(",",":"))+"\n").encode()
@@ -390,7 +407,7 @@ if __name__=="__main__":
     for path,data in bake():
         if args.check:
             actual=path.read_bytes()
-            if path.suffix!=".bin":actual=actual.replace(b"\r\n",b"\n")
+            if path.suffix in (".gltf",".luau"):actual=actual.replace(b"\r\n",b"\n")
             if data!=actual:raise SystemExit(f"Rebake {path.name}")
         else:
             path.write_bytes(data)

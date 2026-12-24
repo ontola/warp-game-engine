@@ -42,6 +42,17 @@ local hatch = {
     },
 }
 
+-- MV6: a 3.0 l rally V6 behind the seats, short and barely silenced.
+local mv6 = {
+    model = "v6",
+    muffler = {
+        inlet_length = 1.05, inlet_diameter = 0.066,
+        chamber_length = 0.26, chamber_diameter = 0.118,
+        outlet_length = 0.36, outlet_diameter = 0.064,
+        packing = 0.28,
+    },
+}
+
 local function motor(settings, idleRpm, exhaustTrimDb)
     loop()
     local rpm = param("rpm", idleRpm)
@@ -56,4 +67,5 @@ end
 sound("motor_sport", function() return motor(sport, 850, -4) end)
 sound("motor_wagon", function() return motor(wagon, 800, -6) end)
 sound("motor_hatch", function() return motor(hatch, 900, -3) end)
+sound("motor_mv6", function() return motor(mv6, 1000, -5) end)
 return motor(sedan, 900)

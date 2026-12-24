@@ -72,11 +72,12 @@ function models.car(pos, yaw, index, paint, modelId)
 	local body = world.spawn(model, {pos=pos+v(0,.33,0), rot=v(0,yaw,0), tag="vehicle"})
 	local wheels = {}
 	local wheelFinish = catalog.wheelFinish(id,index)
-	for i, offset in OFFSET do
+	local hubs = catalog.wheelOffsets(id)
+	for i, offset in hubs do
 		local wheelModel = charred.wheel(offset.x,false,wheelFinish)
 		wheels[i] = world.spawn(wheelModel, {pos=offset, solid=false, tag="wheel"}, body)
 	end
-	return {kind="car", index=index, modelId=id, bodyStyle=style, wheelFinish=wheelFinish, paint=color, contactProfile=if coachwork[style] then style else models.contactProfile, pos=pos, yaw=yaw, speed=0, body=body, wheels=wheels,
+	return {kind="car", index=index, modelId=id, wheelOffsets=hubs, bodyStyle=style, wheelFinish=wheelFinish, paint=color, contactProfile=if coachwork[style] then style else models.contactProfile, pos=pos, yaw=yaw, speed=0, body=body, wheels=wheels,
 		model=model, damage=damage.new(), native=vehicles.spawn(pos,yaw,modelId), assists=true, rpm=950, gear=1, load=0, slip=0, contact=0, loose=0, soft=0, wet=0, throttle=0}
 end
 
@@ -458,7 +459,7 @@ function models.sync(car)
 	world.set(car.body, {pos=p.pos, rot=p.rot})
 	for j, wheel in car.wheels do
 		local w = p.wheels[j]
-		world.set(wheel, {pos=OFFSET[j]+v(0,w.x,0), rot=v(w.z,w.y,0)})
+		world.set(wheel, {pos=(car.wheelOffsets or OFFSET)[j]+v(0,w.x,0), rot=v(w.z,w.y,0)})
 	end
 end
 

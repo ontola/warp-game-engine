@@ -63,3 +63,17 @@ pipe = 3.0
 roughness = [0.09, 0.035]
 pops = 0.22
 whistle = [1500.0, 7200.0]
+
+# A 90 degree V6 with split crank pins fires evenly, 1-6-5-4-3-2, but each
+# bank has its own manifold: the long-short header pairs give the rasp of a
+# naturally aspirated mid-engined rally V6.
+[models.v6]
+name = "Rally V6"
+cylinders = 6
+firing_order = [1, 6, 5, 4, 3, 2]
+headers = [0.42, 0.71, 0.44, 0.73, 0.46, 0.75]
+pipe = 2.4
+roughness = [0.12, 0.05]
+turbo = false
+pops = 0.30
+whistle = [1500.0, 7200.0]

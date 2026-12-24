@@ -115,6 +115,7 @@ def cook(spec):
     belt, bonnet_end, bonnet_y, boot_start, boot_y = spec["belt"], spec["bonnet"][0], spec["bonnet"][1], spec["boot"][0], spec["boot"][1]
     rear_doors = rear_door > pillar
     lift = spec.get("lift", 0.0)
+    sill = spec.get("sill", -9.0)
     names = ["paint", "glass", "rubber", "chrome", "seat", "headlight", "tail", "amber", "plate"]
     textured = {}
     body = Coachwork()
@@ -141,7 +142,7 @@ def cook(spec):
             # Straight shut lines: cut at every panel boundary near the doors and lids.
             polys = [tri]
             cuts = ((2, bonnet_end), (2, boot_start), (1, bonnet_y), (1, boot_y), (2, front_door), (2, pillar),
-                    (2, rear_door), (1, belt), (0, -.66), (0, .66))
+                    (2, rear_door), (1, belt), (1, sill), (0, -.66), (0, .66))
             for axis, value in cuts:
                 polys = [h for p in polys for h in clip(p, axis, value)]
             for poly in polys:
@@ -153,7 +154,7 @@ def cook(spec):
                     if cabin and abs(x) < .66: pass  # seats and trim stay with the shell
                     elif z < bonnet_end and abs(x) < .66 and y > bonnet_y: part = BONNET
                     elif z > boot_start and abs(x) < .66 and y > boot_y: part = BOOT
-                    elif front_door < z < (rear_door if rear_doors else pillar) and abs(x) > .66 and y < belt:
+                    elif front_door < z < (rear_door if rear_doors else pillar) and abs(x) > .66 and sill < y < belt:
                         part = (LF if x < 0 else RF)+(2 if rear_doors and z > pillar else 0)
                     body.triangle(part, mat, [c[0] for c in corners], [c[1] for c in corners],
                                   None if mat == "paint" else [c[2] for c in corners])
