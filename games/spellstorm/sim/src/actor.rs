@@ -94,6 +94,9 @@ pub struct Actor {
     /// A shieldbearer's tower shield, and how long it is knocked aside.
     pub shield: bool,
     pub open_t: f64,
+    /// A sword cut stops its legs for this long (it still fights): the
+    /// shove shows instead of being walked off at once.
+    pub stagger: f64,
     /// Set by a death; World handles what follows after the current step.
     pub dying: bool,
 }
@@ -158,6 +161,7 @@ impl Actor {
             mods: Mods::default(),
             shield: false,
             open_t: 0.0,
+            stagger: 0.0,
             dying: false,
         }
     }
@@ -200,6 +204,19 @@ impl Actor {
         self.hurt_acc = 0.0;
         self.hurt_t = HURT_TIME;
         self.hurt_dir = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero();
+    }
+
+    /// A sword cut: the jerk and flash of a blow at least `s` strong
+    /// (see `impact`), whatever damage it did, cutting in over a weaker one.
+    pub fn struck(&mut self, dir: Vec3, s: f64) {
+        if !self.alive || (self.hurt_t > HURT_TIME * 0.5 && self.hurt_s >= s) {
+            return;
+        }
+        self.hurt_s = self.hurt_s.max(s);
+        self.hurt_k = (0.4 + 0.9 * self.hurt_s).min(2.0) / self.mass.max(1.0).sqrt();
+        self.hurt_acc = 0.0;
+        self.hurt_t = HURT_TIME;
+        self.hurt_dir = dir;
     }
 
     /// The statuses one element brings, `n` strong. Returns true when it put
@@ -334,6 +351,7 @@ impl Actor {
         self.frozen = (self.frozen - dt).max(0.0);
         self.freeze_guard = (self.freeze_guard - dt).max(0.0);
         self.stun = (self.stun - dt).max(0.0);
+        self.stagger = (self.stagger - dt).max(0.0);
         self.slow = (self.slow - dt).max(0.0);
         self.slick = (self.slick - dt).max(0.0);
         self.flash = (self.flash - dt).max(0.0);

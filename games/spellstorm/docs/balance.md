@@ -138,6 +138,14 @@ pushes no harder than its hardest hit. In bot runs (three wizards, 16 seeds,
 2 minutes) it cost 9% of the kills and 5% of the health lost: a little more
 room, no free damage, so it is not priced.
 
+A sword cut lands harder than its damage says (`World::sword_blow`): its
+own shove (knob `sword_knockback`, divided by mass to the power 1.4, so a
+skeleton goes back about 1.2 m, a brute about 0.2 m and a boss a few
+centimetres; a light one's legs also stop for up to 0.25 s, `stagger`, so
+it doesn't walk the shove off, though it still attacks), the jerk and flash of at least a 0.75 blow, a small camera
+shake and the steel's spark (`Ev::SwordHit`). It tops up like any blow, so a
+flurry of swings can't pin or launch. It changes no damage.
+
 ### Time you cannot shoot is a cost
 
 Bolts are free, so a spell has to beat what you would have done instead.
