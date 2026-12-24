@@ -2,8 +2,10 @@
 -- What carries a player's colour and face on the island: a banner at each
 -- of their villages, the sail of their own ship, and a tall standard on the
 -- beach that rises for whoever is on turn and stands over the winner.
--- Every cloth has a round medallion in the middle. It shows the player's
--- emblem (one shape per seat, so colours are never the only difference).
+-- Every cloth has a round medallion with the player's Splitscreen Club
+-- picture, and under it an emblem (one shape per seat, so colours are never
+-- the only difference).
+local face = require("kit/face")
 local Mk = require("lib/mk")
 local Pool = require("lib/pool")
 local v = vector.create
@@ -40,21 +42,31 @@ local EMBLEMS: { (a: number) -> number } = {
 
 -- ------------------------------------------------------------ cloth
 
--- A cloth of w x h hanging from (0, 0, 0), front to +z, with a pointed foot
--- (`tail` metres), a cream border and the medallion. `belly` blows it out
--- like a sail. Drawn on both sides.
-function F.cloth(m, at: vector, w: number, h: number, tail: number, color: string, seat: number, belly: number?)
-	local full = belly or 0
+-- How a cloth of w x h hangs: its depth and its normal at (x, y).
+local function folds(w: number, h: number, full: number)
 	local function z(x: number, y: number): number
 		local down = -y / h
 		local fold = math.sin(x / w * 11 + 0.6) * 0.022 * w * (0.35 + down) + math.sin(down * 5 + x / w * 3) * 0.02 * w
 		return fold * (if full > 0 then 0.4 else 1) + full * math.cos(x / w * math.pi * 0.9) * math.sin(math.min(down, 1) * math.pi)
 	end
-	local function P(x: number, y: number, lift: number): vector return at + v(x, y, z(x, y) + lift) end
 	local function N(x: number, y: number): vector
 		local e = 0.01 * w
 		return vector.normalize(v(z(x - e, y) - z(x + e, y), z(x, y - e) - z(x, y + e), 2 * e))
 	end
+	return z, N
+end
+
+-- The medallion of a cloth: how far down its middle is, and its radius.
+local function medallion(w: number, h: number, tail: number): (number, number)
+	return -(h - tail * 0.5) * 0.45, w * 0.35
+end
+
+-- A cloth of w x h hanging from (0, 0, 0), front to +z, with a pointed foot
+-- (`tail` metres), a cream border and the medallion. `belly` blows it out
+-- like a sail. Drawn on both sides.
+function F.cloth(m, at: vector, w: number, h: number, tail: number, color: string, seat: number, belly: number?)
+	local z, N = folds(w, h, belly or 0)
+	local function P(x: number, y: number, lift: number): vector return at + v(x, y, z(x, y) + lift) end
 	-- One quad of the cloth, front and back, with the folds' own normals.
 	local function patch(x1: number, y1: number, x2: number, y2: number, x3: number, y3: number, x4: number, y4: number, c: string, lift: number, finish: number)
 		for side = 1, -1, -2 do
@@ -83,9 +95,8 @@ function F.cloth(m, at: vector, w: number, h: number, tail: number, color: strin
 	end
 	sheet(w / 2, 0, 0, CREAM, 0.004 * w)
 	sheet(w * 0.445, -0.04 * w, 0.07 * w, dye(color), 0.014 * w)
-	-- The medallion: a gold rim, a cream field and the seat's emblem.
-	local cy = -(h - tail * 0.5) * 0.47
-	local r = w * 0.335
+	-- The medallion: a gold rim and a cream field behind the picture.
+	local cy, r = medallion(w, h, tail)
 	local function ring(shape: (a: number) -> number, r1: number, r2: number, c: string, lift: number, finish: number, n: number)
 		for k = 0, n - 1 do
 			local a1, a2 = k / n * TAU, (k + 1) / n * TAU
@@ -104,10 +115,75 @@ function F.cloth(m, at: vector, w: number, h: number, tail: number, color: strin
 		end
 	end
 	local function round(_: number): number return 1 end
-	ring(round, r * 0.86, r, GOLD, 0.034 * w, Mk.GLOSSY, 24)
-	ring(round, 0, r * 0.88, CREAM, 0.028 * w, Mk.CLOTH, 24)
-	ring(EMBLEMS[(seat - 1) % #EMBLEMS + 1], 0, r * 0.74, dye(color), 0.042 * w, Mk.CLOTH, 36)
+	ring(round, r * 0.9, r, GOLD, 0.034 * w, Mk.GLOSSY, 24)
+	ring(round, 0, r * 0.92, CREAM, 0.028 * w, Mk.CLOTH, 24)
+	-- The seat's emblem in the foot of the cloth.
+	cy = (cy - r - h) / 2 + 0.01 * w
+	ring(EMBLEMS[(seat - 1) % #EMBLEMS + 1], 0, w * 0.105, CREAM, 0.03 * w, Mk.CLOTH, 36)
 end
+
+-- ------------------------------------------------------------ pictures
+
+-- The player's picture lies on the medallion as a mesh of its own, front
+-- and back, bent like the cloth. Seat i shows picture slot i; the standard
+-- has a slot for itself.
+local GRID = 6
+local STANDARD_SLOT = 7
+
+local function picture(at: vector, w: number, h: number, tail: number, belly: number): buffer
+	local z, N = folds(w, h, belly)
+	local cy, r = medallion(w, h, tail)
+	local size = r * 1.86
+	local one = (GRID + 1) * (GRID + 1) * 32
+	local out = buffer.create(one * 2)
+	for k, side in { 1, -1 } do
+		local data = face.data(function(u: number, q: number): (vector, vector)
+			local x, y = (u - 0.5) * size * side, cy + (0.5 - q) * size
+			return at + v(x, y, z(x, y) + 0.05 * w * side), N(x, y) * side
+		end, GRID, GRID)
+		buffer.copy(out, (k - 1) * one, data)
+	end
+	return out
+end
+
+local function picture_indices(): { number }
+	local flat = face.disc(1, 1) -- the kit's own order of a quad's corners
+	local out = {}
+	for side = 0, 1 do
+		for j = 0, GRID - 1 do
+			for i = 0, GRID - 1 do
+				local a = side * (GRID + 1) * (GRID + 1) + j * (GRID + 1) + i + 1
+				local corner = { a, a + 1, a + GRID + 1, a + GRID + 2 }
+				for _, k in flat.indices do table.insert(out, corner[k]) end
+			end
+		end
+	end
+	return out
+end
+
+-- Slot `slot`'s picture on cloth `id`, which is drawn at `size`.
+local function pin(id: number, slot: number, kind: string, data: buffer, size: number): number
+	local pic = Pool.mesh(`face{slot}{kind}`, data, { face = slot, roughness = 0.85, radius = 40, indices = picture_indices }, { tag = "face" })
+	world.set_parent(pic, id)
+	-- A child does not take its parent's size.
+	world.set(pic, { pos = v(0, 0, 0), size = size })
+	return pic
+end
+
+-- Whose picture a seat shows: a person's own, or a robot in the seat's colour.
+local function who(p, bot: boolean): any
+	return if p.bot or bot or p.id <= 0 then p.color else p.id
+end
+
+-- Put everyone's picture in their slot (`left`: seats a bot took over).
+function F.faces(isl, left)
+	for i, p in isl.g.players do players.show_face(i, who(p, left[tostring(p.id)] == true)) end
+	isl.left = left
+end
+
+-- A village's banner: pole, width and height of the cloth.
+local POLE, WIDTH, HEIGHT = 10.5, 3.8, 5
+local banner_picture, sail_picture
 
 -- A banner on a pole: the cloth hangs in front of it from a crossbar.
 function F.banner(pole: number, w: number, h: number, color: string, seat: number)
@@ -118,7 +194,9 @@ function F.banner(pole: number, w: number, h: number, color: string, seat: numbe
 	local y = pole - w * 0.12
 	m:box(v(0, y, thick * 2), v(w * 1.12, thick * 1.5, thick * 1.5), 0, WOOD, Mk.WOOD)
 	for s = -1, 1, 2 do m:ball(v(s * w * 0.57, y - thick * 0.6, thick * 2), thick * 1.4, 1, GOLD, seat + s, Mk.GLOSSY) end
-	F.cloth(m, v(0, y, thick * 3 + w * 0.04), w, h, w * 0.3, color, seat)
+	local at = v(0, y, thick * 3 + w * 0.04)
+	F.cloth(m, at, w, h, w * 0.3, color, seat)
+	banner_picture = banner_picture or picture(at, w, h, w * 0.3, 0)
 	return m
 end
 
@@ -131,11 +209,12 @@ function F.steps(isl): { () -> () }
 	local out = {}
 	for i, p in isl.g.players do
 		isl.colours[i] = {}
-		table.insert(out, function() isl.colours[i].banner = F.banner(10.5, 3.8, 5, p.color, i):pack_mesh() end)
+		table.insert(out, function() isl.colours[i].banner = F.banner(POLE, WIDTH, HEIGHT, p.color, i):pack_mesh() end)
 		table.insert(out, function()
 			local m = Mk.new()
 			m:box(v(0, 0, -0.1), v(8.6, 0.25, 0.25), 0, WOOD, Mk.WOOD)
 			F.cloth(m, v(0, 0, 0.1), 7.8, 8.4, 0.5, p.color, i, 1.3)
+			sail_picture = sail_picture or picture(v(0, 0, 0.1), 7.8, 8.4, 0.5, 1.3)
 			isl.colours[i].sail = m:pack_mesh()
 		end)
 	end
@@ -147,11 +226,19 @@ end
 function F.village(isl, piece, seat: number, at: vector, town: boolean)
 	local id = Mk.show(isl.colours[seat].banner, { solid = false, tag = "flag" })
 	world.set_parent(id, piece.id)
-	world.set(id, { pos = at, size = if town then 1.35 else 1 })
-	piece.flag = { id = id, at = piece.at + at, phase = (at.x * 3.1 + piece.at.x) % TAU }
+	local size = if town then 1.35 else 1
+	world.set(id, { pos = at, size = size })
+	piece.flag = { id = id, size = size, picture = pin(id, seat, "banner", banner_picture, size), at = piece.at + at, phase = (at.x * 3.1 + piece.at.x) % TAU }
+end
+
+-- A ship's sail, with its picture: { sail, picture }.
+function F.sail(isl, seat: number): (number, number)
+	local id = Mk.show(isl.colours[seat].sail, { solid = false, tag = "flag" })
+	return id, pin(id, seat, "sail", sail_picture, 1)
 end
 
 function F.unhang(piece)
+	Pool.remove(piece.flag.picture)
 	Pool.remove(piece.flag.id)
 	piece.flag = nil
 end
@@ -160,16 +247,39 @@ end
 local STANDARD = 2.3 -- times a village's banner
 local standard: any = nil
 
--- Meshes for a whole game: a banner for each of the 27 villages at most.
-function F.reserve(isl)
+-- Meshes for a whole game: a banner for each of the 27 villages at most, and
+-- pictures for all of a seat's villages and its ship.
+function F.reserve(isl, seats: number, villages: number)
 	local data = isl.colours[1].banner
 	standard = { id = Mk.show(data, { pos = AWAY, size = STANDARD, solid = false, tag = "standard" }), seat = 0, up = 0, at = AWAY }
 	Pool.reserve(Mk.key(data), 28)
+	pin(standard.id, STANDARD_SLOT, "banner", banner_picture, STANDARD)
+	for i = 1, seats do
+		for kind, n in { banner = villages, sail = 1 } do
+			local d = if kind == "banner" then banner_picture else sail_picture
+			-- One made and given back, so the pool knows the kind.
+			if not isl.g.players[i] or kind == "banner" then Pool.remove(pin(standard.id, i, kind, d, 1)) end
+			Pool.reserve(`face{i}{kind}`, n)
+		end
+	end
 end
 
 -- A new island: nobody's standard is up yet.
 function F.lower()
 	if standard then standard.seat, standard.up = 0, 0 end
+end
+
+-- Where the pictures on the banners are: { at, radius } in metres, so the
+-- overlay can leave them free.
+function F.pictures(isl): { { at: vector, r: number } }
+	local cy, r = medallion(WIDTH, HEIGHT, WIDTH * 0.3)
+	local up = POLE - WIDTH * 0.12 + cy
+	local out = {}
+	for _, p in isl.pieces do
+		if p.flag then table.insert(out, { at = p.flag.at + v(0, up * p.flag.size, 0), r = r * p.flag.size }) end
+	end
+	if standard and standard.up == 1 then table.insert(out, { at = standard.at + v(0, up * STANDARD, 0), r = r * STANDARD }) end
+	return out
 end
 
 -- ------------------------------------------------------------ tick
@@ -194,7 +304,11 @@ function F.tick(isl, dt: number, t: number, eye: vector, seat: number, crown: ve
 		s.up = math.max(0, s.up - dt / 0.45)
 		if s.up == 0 then
 			s.seat, s.at = seat, spot
-			if seat > 0 then Pool.redraw(s.id, isl.colours[seat].banner) end
+			if seat > 0 then
+				Pool.redraw(s.id, isl.colours[seat].banner)
+				local p = isl.g.players[seat]
+				players.show_face(STANDARD_SLOT, who(p, (isl.left or {})[tostring(p.id)] == true))
+			end
 		end
 	elseif seat > 0 then
 		s.up = math.min(1, s.up + dt / 0.9)

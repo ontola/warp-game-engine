@@ -121,6 +121,7 @@ local function attach(new_isl, new_show)
 	isl.hints = isl.hints or {}
 	Show.storm_to(show, state.g.storm, true)
 	Flags.lower()
+	Flags.faces(isl, state.left)
 	Life.fleet(isl)
 	Pieces.sync(isl, false)
 	Tv.bind(isl, show)
@@ -140,7 +141,7 @@ local function first_island(at: vector, seed: number)
 	attach(new_isl, new_show)
 	I.reserve(isl)
 	Pieces.reserve()
-	Flags.reserve(isl)
+	Flags.reserve(isl, Life.SEATS, R.LIMIT.hamlet + R.LIMIT.town)
 	Life.reserve(isl)
 	Pool.start()
 end
@@ -456,6 +457,7 @@ local function players_changed()
 			if s.id == p.id then s.name = p.name end
 		end
 	end
+	if isl then Flags.faces(isl, state.left) end
 	broadcast()
 end
 
@@ -463,6 +465,7 @@ end
 -- the next island.
 local function player_left(p)
 	state.left[key(p.id)] = true
+	if isl then Flags.faces(isl, state.left) end
 end
 
 local function player_joined(p)

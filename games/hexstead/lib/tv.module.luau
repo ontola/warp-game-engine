@@ -6,6 +6,7 @@
 -- offers and the market.
 local R = require("lib/rules")
 local Terrain = require("lib/terrain")
+local Flags = require("lib/flags")
 local v = vector.create
 
 local T = {}
@@ -176,6 +177,13 @@ local function tokens(gg, s: number, pid: number?)
 			local r = (world.get(c.id) :: any).size.x * hud_scale(at)
 			table.insert(covered, { sx - r * 0.36, sy - r * 0.5, r * 0.72, r })
 		end
+	end
+	-- Nor over a player's face in a close-up. From afar the numbers win.
+	for _, c in Flags.pictures(isl) do
+		local r = c.r * hud_scale(c.at)
+		if r < 34 * s then continue end
+		local sx, sy = hud.project(c.at, pid)
+		if sx and sy then table.insert(covered, { sx - r, sy - r, r * 2, r * 2 }) end
 	end
 	local taken = {}
 	for _, t in gg.tiles do

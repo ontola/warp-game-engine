@@ -2062,6 +2062,7 @@ fn hexstead_rules_phones_and_next_island() {
     assert!(s["tags"]["card"].is_null() || s["tags"]["card"] == json!(0), "no card is left in the air");
     assert_eq!(s["tags"]["die"], json!(2), "the same two dice serve every island");
     assert_eq!(s["tags"]["standard"], json!(1), "one standard, for whoever is on turn");
+    assert_eq!(s["tags"]["face"], json!(1 + 3), "a picture on the standard and on each of the three ships");
     // A mesh or look made mid-game rebuilds the renderer and stops the
     // picture: a whole game and the next island must do without.
     assert_eq!(g.command_line("lua return debug.census().late").unwrap().trim(), "0", "meshes made after init");
