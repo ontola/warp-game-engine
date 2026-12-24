@@ -527,6 +527,121 @@ fn dr_blend(p: vec3<f32>, jx: vec3<f32>, jy: vec3<f32>, n: vec3<f32>, fw: f32, g
     return DrMat(m.c / sum, m.h / sum, m.r / sum);
 }
 
+// The whole ground for phones (SURFACE_LOW_DETAIL). The paths above cost dozens
+// of noise look-ups and two searches through nine cells per pixel, most of a
+// phone's frame. Here every material draws on the same three look-ups, and
+// bare ground gets one layer of stones from the four nearest cells.
+fn dr_stones_low(at: DrAt, scale: f32, few: f32, fw: f32) -> DrStones {
+    // Centres stay 0.15 of a cell off its walls, so with the reach below only
+    // the four round the point can cover it.
+    let q = at.w * scale - 0.5;
+    let i = floor(q);
+    let f = q - i;
+    var d1 = 9.0;
+    var a = vec2<f32>(9.0);
+    var h = vec2<f32>(0.0);
+    for (var k = 0; k < 4; k++) {
+        let o = vec2<f32>(f32(k & 1), f32(k >> 1u));
+        let r = warp_h22(i + o);
+        let v = f - o - (r - 0.5) * 0.7;
+        // Not quite round, each its own way.
+        let d = dot(v, v) * (1.0 + 0.7 * (r.x - 0.5) * sign(v.x * v.y) + 0.8 * (r.y - 0.5) * sign(v.x - v.y));
+        if d < d1 { d1 = d; a = v; h = r; }
+    }
+    let z = fract(h.x * 7.3 + h.y * 3.1);
+    if z < few { return DrStones(0.0, 0.0, 0.0, 0.0, vec3<f32>(0.0)); }
+    let reach = 0.13 + 0.25 * h.y;
+    let inside = reach - dr_away(a, at.jx * scale, at.jy * scale);
+    let soft = max(fw * scale * 0.7, 0.02);
+    let on = dr_step(-soft * 0.5, soft * 0.5, inside);
+    let top = clamp(inside / reach * 2.2, vec3<f32>(0.0), vec3<f32>(1.0));
+    return DrStones(on.x, top.x, fract(z * 13.1), 1.0 - smoothstep(0.0, 0.16, -inside.x), on * top);
+}
+
+fn dr_blend_low(p: vec3<f32>, jx: vec3<f32>, jy: vec3<f32>, n: vec3<f32>, fw: f32, g: DrGround) -> DrMat {
+    let l = dr_lay(p, jx, jy, n);
+    // Tens of metres, a hand or two, and a finger or two across.
+    let wide = warp_noise(l.w * 0.37 + 31.0);
+    let mid = dr_nf(dr_times(l, vec2<f32>(4.3), vec2<f32>(0.0)), warp_fade(0.12, fw));
+    let fine = dr_nf(dr_times(dr_swap(l), vec2<f32>(12.0), vec2<f32>(3.0)), warp_fade(0.05, fw));
+    let near = warp_fade(0.1, fw);
+    // Hard-edged mottles: smooth noise reads as blur from the race camera.
+    let mottle = mix(vec3<f32>(0.5), dr_step(0.4, 0.58, mid * 0.6 + fine * 0.4), near);
+
+    let edge = wide - 0.5 + (mid.x - 0.5) * 0.6;
+    let grass_w = max(0.0, 1.0 - g.m.x - g.m.y - g.m.z - g.m.w);
+    // Weights in the order grass, soil, rock, snow, then litter.
+    var w = vec4<f32>(grass_w, g.m.y, g.m.x, g.m.z);
+    var lw = g.m.w;
+    let has = step(vec4<f32>(0.01), w);
+    let a = w + (mottle.x - 0.5) * vec4<f32>(0.1, -0.05, 0.12, 0.05) + edge * vec4<f32>(0.4, -0.3, 0.35, -0.25);
+    let la = select(-9.0, lw + edge * 0.25, lw > 0.01);
+    let shown = mix(vec4<f32>(-9.0), a, has);
+    let top = max(max(max(shown.x, shown.y), max(shown.z, shown.w)), la);
+    w = max(shown - top + 0.18, vec4<f32>(0.0));
+    lw = max(la - top + 0.18, 0.0);
+    let sum = max(w.x + w.y + w.z + w.w + lw, 1e-4);
+    w /= sum;
+    lw /= sum;
+
+    let tone = 0.75 + 0.5 * wide;
+    var c = DR_GRASS * mix(vec3<f32>(1.0), vec3<f32>(1.45, 1.2, 0.75), smoothstep(0.45, 0.8, wide) * 0.6) * (tone * (0.58 + 0.5 * mottle.x) * (0.8 + 0.4 * fine.x)) * w.x;
+    var h = (mid * 0.04 + mottle * 0.02) * w.x;
+    var r = 0.92 * w.x + 0.93 * lw;
+    if w.w > 0.0 {
+        c += DR_SNOW * ((0.88 + 0.1 * wide) * (0.95 + 0.08 * mottle.x)) * w.w;
+        h += (mid * 0.02 + mottle * 0.004) * w.w;
+        r += 0.55 * w.w;
+    }
+    if lw > 0.0 {
+        let leaf = (dr_step(0.54, 0.64, fine) - (1.0 - dr_step(0.34, 0.44, fine))) * near;
+        let moss = smoothstep(0.58, 0.68, wide * 0.6 + mid.x * 0.4);
+        c += mix(DR_LITTER * (1.0 + 0.6 * leaf.x), vec3<f32>(0.045, 0.07, 0.022), moss * 0.8) * tone * lw;
+        h += (leaf * 0.008 + mid * 0.02) * lw;
+    }
+    let bare = w.y + w.z;
+    if bare > 0.0 {
+        let strata = sin(dot(p, vec3<f32>(0.56, 3.1, 0.0)) + wide * 9.3) * 0.5 + 0.5;
+        var b = DR_SOIL * (tone * (0.62 + 0.4 * mid.x + 0.3 * fine.x)) * w.y
+            + DR_ROCK * ((0.72 + 0.28 * strata) * (0.62 + 0.34 * mottle.x + 0.38 * fine.x)) * w.z;
+        var bh = (mid * 0.03 + fine * 0.006) * w.y + (mottle * 0.012 + mid * 0.06) * w.z;
+        // Stones gather in drifts and are ridden out of the line.
+        if near > 0.0 && n.y > 0.55 {
+            let sandy = g.sand * w.y / bare;
+            let st = dr_stones_low(l, 3.3, 0.88 - 0.5 * smoothstep(0.4, 0.75, wide) * (1.0 - 0.6 * g.wear) - 0.3 * w.z / bare, fw);
+            b *= 1.0 - 0.45 * st.rim * (1.0 - st.on) * near;
+            b = mix(b, mix(DR_SOIL * 1.7, DR_ROCK, 0.45 + 0.4 * w.z / bare - 0.4 * sandy) * ((0.5 + 0.6 * st.z) * (0.75 + 0.3 * st.top)) * bare, st.on * near);
+            bh += st.lift * (0.022 * near * bare);
+        }
+        // The ridden line: packed, with tyre grooves.
+        if g.wear > 0.0 {
+            b *= 1.0 - 0.18 * g.wear;
+            if g.wear > 0.15 && wide > 0.42 {
+                let groove = dr_n(dr_times(dr_swap(l), vec2<f32>(0.07, 0.9), vec2<f32>(0.0, 47.0)));
+                let deep = (1.0 - dr_step(0.0, 0.1, abs(groove - 0.5))) * (smoothstep(0.15, 0.7, g.wear) * smoothstep(0.42, 0.62, wide) * warp_fade(0.2, fw));
+                b *= 1.0 - 0.3 * deep.x;
+                bh -= deep * 0.05 * bare;
+            }
+        }
+        c += b;
+        h += bh;
+        r += (0.95 - 0.15 * g.wear) * w.y + 0.82 * w.z;
+    }
+    return DrMat(c, h, r);
+}
+
+// Boulders and faces for phones: layers and two sizes of grain on the plane
+// the stone looks most along.
+fn dr_rock_low(p: vec3<f32>, jx: vec3<f32>, jy: vec3<f32>, n: vec3<f32>, fw: f32) -> DrMat {
+    let l = dr_lay(p, jx, jy, n);
+    let mid = dr_nf(dr_times(l, vec2<f32>(2.2), vec2<f32>(0.0)), warp_fade(0.25, fw));
+    let fine = dr_nf(dr_times(dr_swap(l), vec2<f32>(7.0), vec2<f32>(3.0)), warp_fade(0.08, fw));
+    let strata = sin(dot(p, vec3<f32>(0.56, 3.1, 0.0)) + mid.x * 3.0) * 0.5 + 0.5;
+    let lichen = smoothstep(0.62, 0.7, mid.x) * smoothstep(0.35, 0.5, fine.x) * warp_fade(0.08, fw);
+    let c = DR_ROCK * ((0.72 + 0.28 * strata) * (0.62 + 0.5 * mid.x + 0.26 * fine.x));
+    return DrMat(mix(c, vec3<f32>(0.17, 0.17, 0.09), lichen * 0.4), mid * 0.1 + fine * 0.03, 0.82);
+}
+
 // Ice: dark clear water frozen, frosted in drifts, with a dusting of snow
 // and white cracks.
 fn dr_ice(uv: vec2<f32>, tint: vec3<f32>, n: vec3<f32>, fw: f32) -> SurfaceOut {
@@ -574,7 +689,8 @@ fn dr_ground_surface(s: SurfaceIn) -> SurfaceOut {
     let grass_w = max(0.0, 1.0 - g.m.x - g.m.y - g.m.z - g.m.w);
     let plain = DR_GRASS * grass_w + DR_SOIL * g.m.y + DR_ROCK * g.m.x + DR_SNOW * g.m.z + DR_LITTER * g.m.w;
     let tint = clamp(col / max(plain, vec3<f32>(1e-3)), vec3<f32>(0.25), vec3<f32>(3.0));
-    let m = dr_blend(s.p, s.dx, s.dy, n, fw, g);
+    var m: DrMat;
+    if SURFACE_LOW_DETAIL { m = dr_blend_low(s.p, s.dx, s.dy, n, fw, g); } else { m = dr_blend(s.p, s.dx, s.dy, n, fw, g); }
     let bn = warp_bump(n, s.dx, s.dy, m.h.y - m.h.x, m.h.z - m.h.x);
     return SurfaceOut(m.c * tint, bn, m.r, 0.0, vec3<f32>(0.0));
 }
@@ -652,7 +768,8 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         if s.uv0.y > 2.5 {
             // Stone: boulders and rocks.
             let fw = max(max(length(s.dx), length(s.dy)), 1e-4);
-            let r = dr_rock(s.p, s.dx, s.dy, n, fw, 0.0);
+            var r: DrMat;
+            if SURFACE_LOW_DETAIL { r = dr_rock_low(s.p, s.dx, s.dy, n, fw); } else { r = dr_rock(s.p, s.dx, s.dy, n, fw, 0.0); }
             let tint = clamp(col / DR_ROCK, vec3<f32>(0.25), vec3<f32>(3.0));
             return SurfaceOut(r.c * tint, warp_bump(n, s.dx, s.dy, r.h.y - r.h.x, r.h.z - r.h.x), r.r, 0.0, vec3<f32>(0.0));
         }
