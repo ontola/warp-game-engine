@@ -89,11 +89,13 @@ local function place(p,a,pos,pose,t)
 	p.yaw,p.walk.yaw,p.pos,p.speed=yaw,yaw,pos,0
 	p.walk.vel,p.walk.grounded=util.ZERO,false
 	world.place(p.body,pos+hip,yaw)
-	-- Alternate the hands at each half stride. One wrist stays on the
-	-- lip while the other moves past it. Stopping freezes both contacts.
-	local spread=.10-math.abs((a.offset-a.startOffset+.10)%.40-.20)
+	-- The distance moved along the lip, in the actor's frame (+X is the
+	-- actor's left). Warp Humans moves the hands over each other from it,
+	-- so stopping freezes both contacts.
 	p.climbPose={pos=pos,yaw=yaw+math.pi,pose=pose,t=t,
-		grip=v(spread,d.y,vector.dot(d,a.forward)),visible=true}
+		grip=v(a.startOffset-a.offset,d.y,vector.dot(d,a.forward)),
+		-- X: how far the lip sticks out of the wall, 0 for a deep top.
+		support=v(0,0,0),visible=true}
 end
 
 local function release(p,drop)

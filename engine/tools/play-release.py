@@ -100,6 +100,20 @@ NATIVE_TESTS = [
 ]
 
 
+# The CI's parallel smoke jobs (play-release.yml), slowest first. On
+# SwiftShader Sideways and Space Racer take 6 to 16 minutes each (first
+# frame, resume) and all of Chromium took an hour in one job (December 2026).
+# chromium-rest takes every shelf game no other Chromium shard names, so a
+# new game is never left out; firefox (lavapipe, minutes) takes them all.
+SHARDS = {
+    'chromium-sideways': ('chromium', ['sideways']),
+    'chromium-spaceracer': ('chromium', ['spaceracer']),
+    'chromium-spellstorm': ('chromium', ['spellstorm', 'growing-guns']),
+    'chromium-rest': ('chromium', None),
+    'firefox': ('firefox', None),
+}
+
+
 def git(*args):
     return subprocess.run(['git', *args], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
 
@@ -223,20 +237,26 @@ def check(web, sha=None):
     return results, version
 
 
-def browser_smoke(browser='chromium', skip=()):
+def browser_smoke(browser='chromium', skip=(), games=None, tag=None):
+    """play-smoke.cjs in one browser. games: only these (the room first, as
+    always); tag names a shard's own report, shots and shaders."""
     prefix = 'browser' if browser == 'chromium' else browser
-    smoke = OUT / ('smoke.json' if browser == 'chromium' else f'smoke-{browser}.json')
+    tag = tag or ('' if browser == 'chromium' else browser)
+    suffix = f'-{tag}' if tag else ''
+    smoke = OUT / f'smoke{suffix}.json'
     OUT.mkdir(parents=True, exist_ok=True)
     smoke.unlink(missing_ok=True)
-    # SwiftShader draws Growing Guns' first frame in 200 to over 300 s on a CI
-    # runner (the match itself builds in 48 s): wait up to 10 minutes a game.
+    # On SwiftShader a frame of Sideways or Space Racer takes 6 to 9 minutes,
+    # as fast as the CI runner of the day, and the room waits behind the frames
+    # already queued (over 4 minutes on the way back from Sideways): this proves that they draw, not how
+    # fast. Speed is checked on a real GPU (gpu-checks.yml).
     command = ['node', str(ROOT / 'engine/tools/play-smoke.cjs'), str(WEB), '--browser', browser, '--report', str(smoke),
-               '--game-timeout', '600']
-    command += ['--shots', str(OUT / 'shots'), '--shaders', str(OUT / 'wgsl')] if browser == 'chromium' else \
-        ['--shots', str(OUT / f'shots-{browser}'), '--shaders', str(OUT / f'wgsl-{browser}')]
+               '--game-timeout', '1200', '--room-timeout', '900', '--shots', str(OUT / f'shots{suffix}'), '--shaders', str(OUT / f'wgsl{suffix}')]
     if skip:
         library = json.loads((WEB / 'games/library.json').read_text())
-        command += ['--games', ','.join(g['folder'] for g in library if not g.get('web_entry') and g['folder'] not in skip)]
+        games = [g['folder'] for g in library if not g.get('web_entry') and g['folder'] not in skip]
+    if games is not None:
+        command += ['--games', ','.join(games)]
     if not os.environ.get('DISPLAY'):
         command = ['xvfb-run', '-a', '-s', '-screen 0 1280x800x24'] + command
     run = subprocess.run(command, cwd=ROOT)
@@ -257,7 +277,7 @@ def follow_smoke():
     return [{'name': 'follow:' + r['name'], 'ok': r['ok'], 'detail': r['detail'] or ''} for r in json.loads(out.read_text())['results']]
 
 
-def hlsl_check():
+def hlsl_check(dirs=None):
     # The tools must still reject the shader that broke Zen on 26 November.
     tools = ['--naga', os.environ.get('NAGA', 'naga'), '--dxc', os.environ.get('DXC', 'dxc')]
     known_bad = subprocess.run([sys.executable, str(ROOT / 'engine/tools/hlsl-check.py'), str(ROOT / 'engine/tools/hlsl-fixtures')] + tools,
@@ -266,7 +286,7 @@ def hlsl_check():
         return [{'name': 'hlsl', 'ok': False, 'detail': 'naga + DXC did not reject engine/tools/hlsl-fixtures (the 26 Nov Zen shader):\n'
                  + (known_bad.stdout + known_bad.stderr)[-1500:]}]
     report = OUT / 'hlsl.json'
-    dirs = [str(d) for d in (OUT / 'wgsl', OUT / 'wgsl-firefox') if d.is_dir()]
+    dirs = [str(d) for d in (dirs or (OUT / 'wgsl', OUT / 'wgsl-firefox')) if Path(d).is_dir()]
     run = subprocess.run([sys.executable, str(ROOT / 'engine/tools/hlsl-check.py'), *dirs, '--report', str(report),
                           '--naga', os.environ.get('NAGA', 'naga'), '--dxc', os.environ.get('DXC', 'dxc')], cwd=ROOT, capture_output=True, text=True)
     print(run.stdout + run.stderr, flush=True)
@@ -307,6 +327,46 @@ def package(web, release):
     print(f'{archive}: {archive.stat().st_size / 1e6:.1f} MB, sha256 {digest}')
 
 
+def shelf_games(web):
+    return [g['folder'] for g in json.loads((web / 'games/library.json').read_text()) if not g.get('web_entry')]
+
+
+def shard_games(name, web):
+    browser, games = SHARDS[name]
+    if games is not None:
+        return games
+    named = {g for n, (b, gs) in SHARDS.items() if b == browser and gs for g in gs}
+    return [g for g in shelf_games(web) if g not in named]
+
+
+def save_checks(stage, results, **extra):
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / f'checks-{stage}.json').write_text(json.dumps({'stage': stage, 'checks': results, **extra}, indent=1) + '\n')
+    failed = [r['name'] for r in results if not r['ok']]
+    if failed:
+        sys.exit(f'{stage} checks failed: {", ".join(failed)}')
+
+
+def merge_checks(stages, web):
+    """One list from the CI stages, in stage order. A name in several shards
+    (each boots the room first) passes only where it passed in all of them."""
+    merged = {}
+    for stage in stages:
+        for r in stage['checks']:
+            m = merged.setdefault(r['name'], {'name': r['name'], 'ok': True, 'detail': []})
+            m['ok'] &= bool(r['ok'])
+            m['detail'].append(f"[{stage['stage']}] {r['detail']}" if r['detail'] else f"[{stage['stage']}]")
+    results = [{**m, 'detail': '\n'.join(m['detail']) if len(m['detail']) > 1 else m['detail'][0].split('] ', 1)[-1]} for m in merged.values()]
+    have = {r['name'] for r in results}
+    for missing in sorted({s['stage'] for s in stages} ^ {'bundle', 'native', *SHARDS}):
+        results.append({'name': f'stage:{missing}', 'ok': False, 'detail': 'its CI job left no checks'})
+    for game in shelf_games(web):
+        for prefix in ('browser', 'firefox'):
+            if f'{prefix}:{game}' not in have:
+                results.append({'name': f'{prefix}:{game}', 'ok': False, 'detail': 'no smoke job checked it'})
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
@@ -317,6 +377,13 @@ def main():
     b.add_argument('--hlsl', action='store_true', help='with --browser: compile its WGSL through naga HLSL and DXC')
     b.add_argument('--no-build', action='store_true', help='check and package the existing build/web')
     b.add_argument('--branch', default='origin/main', help='the commit must be on this branch (default origin/main)')
+    b.add_argument('--bundle-only', action='store_true',
+                   help='CI: build, check the files and package; the other checks run as native, smoke and finish')
+    n = sub.add_parser('native', help='CI: only the Warp Theft Auto crew tests, against build/web')
+    m = sub.add_parser('smoke', help='CI: one smoke shard against build/web')
+    m.add_argument('--shard', required=True, choices=sorted(SHARDS))
+    f = sub.add_parser('finish', help='CI: merge the stages\' checks, compile the shaders through DXC, write release.json')
+    f.add_argument('--no-hlsl', action='store_true')
     c = sub.add_parser('check', help='only check a built directory')
     c.add_argument('dir', type=Path)
     args = parser.parse_args()
@@ -324,6 +391,32 @@ def main():
     if args.command == 'check':
         results, _ = check(args.dir.resolve())
         sys.exit(0 if all(r['ok'] for r in results) else 1)
+    if args.command == 'native':
+        save_checks('native', native_tests())
+        return
+    if args.command == 'smoke':
+        browser = SHARDS[args.shard][0]
+        results = browser_smoke(browser, games=shard_games(args.shard, WEB), tag=args.shard)
+        if args.shard == 'chromium-rest':
+            results += follow_smoke()
+        save_checks(args.shard, results)
+        return
+    if args.command == 'finish':
+        bundle = json.loads((OUT / 'checks-bundle.json').read_text())
+        stages = [json.loads(p.read_text()) for p in sorted(OUT.glob('checks-*.json'))]
+        stages.sort(key=lambda st: ['bundle', 'native', *SHARDS].index(st['stage']) if st['stage'] in ('bundle', 'native', *SHARDS) else 99)
+        results = merge_checks(stages, WEB)
+        if not args.no_hlsl:
+            results += hlsl_check(sorted(OUT.glob('wgsl-*')))
+        release = {**bundle['release'], 'checks': results, 'passed': all(r['ok'] for r in results)}
+        if os.environ.get('GITHUB_RUN_ID'):
+            release['run_id'] = int(os.environ['GITHUB_RUN_ID'])
+        (OUT / 'release.json').write_text(json.dumps(release, indent=1) + '\n')
+        failed = [r['name'] for r in results if not r['ok']]
+        if failed:
+            sys.exit(f'Release checks failed: {", ".join(failed)}')
+        print(f"{len(results)} checks passed for {release['commit'][:12]}, archive sha256 {release['archive']['sha256']}")
+        return
 
     sha = git('rev-parse', 'HEAD')
     dirty = git('status', '--porcelain', '--untracked-files=no')
@@ -334,6 +427,15 @@ def main():
     if not args.no_build:
         subprocess.run([sys.executable, str(ROOT / 'engine/tools/build-web.py'), '--warp'], cwd=ROOT, check=True)
     results, version = check(WEB, sha)
+    if args.bundle_only:
+        release = {'repository': 'ontola/warp-game-engine', 'commit': sha, 'version': version,
+                   'subject': git('log', '-1', '--format=%s', sha),
+                   'built_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+        if all(r['ok'] for r in results):
+            package(WEB, release)  # the archive is this build, before any check touches build/web
+            (OUT / 'release.json').unlink()  # written again by finish, with every check
+        save_checks('bundle', results, release=release)
+        return
     if args.native_tests:
         results += native_tests()
     browsed = args.browser and all(r['ok'] for r in results)

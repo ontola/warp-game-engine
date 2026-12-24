@@ -189,7 +189,7 @@ mod tests {
             let person = render::humans::Instance::person(seed, Vec3::ZERO, 0., &Default::default());
             let (body, indices) = person.fitted_mesh(false);
             let eyes = super::super::warp_human::eye_midpoint(&body);
-            let brows = Brows::of(&body, eyes, Vec3::splat(0.1));
+            let brows = Brows::of(&body, eyes, Vec3::splat(0.1), 0.5);
             let look = Look { seed: seed as u32, brow: 0.8, lash: 0.3, grey: 0. };
             let (points, rides) = strands(&body, &indices, eyes, 1., &brows, look);
             assert_eq!(points.len(), rides.len());
