@@ -36,6 +36,7 @@
 //! --arboretum flies through the shared game trees. Bake once with
 //! python engine/tools/woodland.py --arboretum --out build/arboretum.
 //! F1 toggles Dev Mode. F12 opens all tree and flight settings.
+//! In the Swiss arboretum with seed 115, F7 visits the river and F8 the lake.
 #[path = "terrain_fly/arboretum.rs"]
 mod arboretum;
 use app::{Buttons, Controls, Draw, Frame, Game, Pointer};
@@ -221,12 +222,16 @@ struct Fly {
 }
 
 impl Fly {
-    fn new(seed: u32, style: usize, world: World) -> Result<Self, String> {
-        let mut fly = Fly { inspector: None, seed, style, pos: Vec3::ZERO, prev: Vec3::ZERO, yaw: 0.6, pitch: -0.15, turn: (0.0, 0.0), speed: 40.0, last_action: "Ready".into(), hug: None, wheel: 0.0,
+    fn unbuilt(seed: u32, style: usize, world: World) -> Self {
+        Fly { inspector: None, seed, style, pos: Vec3::ZERO, prev: Vec3::ZERO, yaw: 0.6, pitch: -0.15, turn: (0.0, 0.0), speed: 40.0, last_action: "Ready".into(), hug: None, wheel: 0.0,
             sites: None, sites_building: None,
             building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
             track: std::env::args().any(|a| a == "--track"), regions: None, town: std::env::args().any(|a| a == "--town"), constraints: None,
-            upscale: Default::default() };
+            upscale: Default::default() }
+    }
+
+    fn new(seed: u32, style: usize, world: World) -> Result<Self, String> {
+        let mut fly = Self::unbuilt(seed, style, world);
         if let Some(name) = std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--regions").map(|w| w[1].clone()) {
             fly.regions = Some(STYLES.iter().position(|n| *n == name).ok_or_else(|| format!("unknown biome {name}; one of {}", STYLES.join(", ")))?);
         }
@@ -264,9 +269,7 @@ impl Fly {
         if let Some(at) = std::env::args().skip_while(|a| a != "--at").nth(1) {
             let at = at.split(',').map(|n| n.parse::<f32>().map_err(|_| "--at X,Z,ABOVE,YAW,PITCH")).collect::<Result<Vec<_>, _>>()?;
             let &[x, z, above, yaw, pitch] = at.as_slice() else { return Err("--at X,Z,ABOVE,YAW,PITCH".into()); };
-            fly.pos = Vec3::new(x, fly.ground(x, z) + above, z);
-            fly.prev = fly.pos;
-            (fly.yaw, fly.pitch) = (yaw, pitch);
+            fly.place_camera([x, z, above, yaw, pitch]);
         }
         fly.rebuild()?;
         Ok(fly)
@@ -387,6 +390,14 @@ impl Fly {
     /// cover what the camera sees.
     fn world_stale(&self) -> bool {self.world!=self.built_world}
 
+    /// A cut, with no interpolation from the previous location or direction.
+    fn place_camera(&mut self, [x, z, above, yaw, pitch]: [f32; 5]) {
+        self.pos = Vec3::new(x, self.ground(x, z) + above, z);
+        self.prev = self.pos;
+        (self.yaw, self.pitch) = (yaw, pitch);
+        self.turn = (0., 0.);
+    }
+
     /// Somewhere new on a spiral out from the origin: high ground with a view.
     fn jump(&mut self) {
         self.jumps += 1;
@@ -480,13 +491,14 @@ impl Game for Fly {
     fn scene_tuning_mut(&mut self) -> Option<&mut app::editor::SceneTuning> { self.inspector.as_mut().map(|t| &mut t.panel) }
     fn editor_shortcut(&self,key:u8)->Option<(&'static str,bool)> {
         if let Some(t) = &self.inspector {
-            return (key == 12).then_some(("Bomen", t.panel.is_open()));
+            if key == 12 { return Some(("Bomen", t.panel.is_open())); }
+            return self.water_view(key).map(|(name, _)| (name, false));
         }
         Some(match key {11=>("Lowland",self.style==1),10=>("Alpine",self.style==2),9=>("Seed",false),8=>("Jump",false),7=>("Hug",self.hug.is_some()),6=>("Biome",false),12=>("Default",self.style==0),_=>return None})
     }
     fn function_key(&mut self, n: u8) -> bool {
         if let Some(t) = &mut self.inspector {
-            if n != 12 { return false; }
+            if n != 12 { return self.jump_to_water(n); }
             t.panel.set_visible(!t.panel.is_open());
             return true;
         }
@@ -673,7 +685,7 @@ impl Game for Fly {
 
         let mut hud = HudDrawList::new(frame.size);
         if !std::env::args().any(|a| a == "--no-hud") {
-            if let Some(t) = &self.inspector { t.hud(&mut hud); }
+            if let Some(t) = &self.inspector { t.hud(&mut hud, self.has_water_views()); }
             else { self.terrain_hud(&mut hud, pos); }
         }
         let mut light = self.light.clone();
@@ -972,7 +984,10 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     light.taa_blend = 0.04;
     light.sharpen = 0.2;
     // Expose for bark and the underside of crowns at eye height.
-    if world.arboretum { light.ev100 = 13.1; }
+    if world.arboretum {
+        light.ev100 = 13.1;
+        light.water = !render::switches::WATER.off();
+    }
     // --light key=value[,key=value]: Lighting::set, for look and TAA tuning.
     // Under a closed rainforest canopy the eye adapts, but not all the way: at
     // the open-sky exposure the understory was near black, and followed in

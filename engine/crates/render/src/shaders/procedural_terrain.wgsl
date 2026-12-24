@@ -40,12 +40,14 @@ var<workgroup> pos: array<vec3<f32>, 121>;
 // (rock, scree, wet, up) and (water, moor, snow) per point.
 var<workgroup> attr: array<vec4<f32>, 121>;
 var<workgroup> attr2: array<vec3<f32>, 121>;
+var<workgroup> flow: array<vec2<f32>, 121>;
 // The old shape at each point while a patch slides into its own.
 var<workgroup> start: array<vec3<f32>, 121>;
 // Its surface (attr, attr2) there: snow, rock and water slide with the
 // shape, or a far slope's snow line jumps when its detail changes.
 var<workgroup> start_attr: array<vec4<f32>, 121>;
 var<workgroup> start_attr2: array<vec3<f32>, 121>;
+var<workgroup> start_flow: array<vec2<f32>, 121>;
 
 fn cell(i: i32, j: i32) -> i32 { return (j + 1) * B + (i + 1); }
 
@@ -97,9 +99,11 @@ fn build(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index)
         // Water too narrow for this patch's cells to carve stays as a thin
         // film over its share of them (terrain_surface.wgsl WATER_FILM).
         attr2[t] = vec3<f32>(max(e.water, 0.04 * e.film), e.moor, e.snow);
+        flow[t] = e.current;
         start[t] = e.pos;
         start_attr[t] = attr[t];
         start_attr2[t] = attr2[t];
+        start_flow[t] = flow[t];
         // Geomorph: a patch that replaces a coarser one starts in that
         // patch's shape (its points at its cut, ours between them on its
         // triangles), one that replaces finer ones at their cut, and slides
@@ -115,6 +119,7 @@ fn build(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index)
                 start[t] = o.pos;
                 start_attr[t] = vec4<f32>(o.rock, o.scree, o.wet, o.up);
                 start_attr2[t] = vec3<f32>(max(o.water, 0.04 * o.film), o.moor, o.snow);
+                start_flow[t] = o.current;
             }
         }
     }
@@ -124,6 +129,7 @@ fn build(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index)
     var p = vec3<f32>(0.0);
     var pa = vec4<f32>(0.0);
     var pb = vec3<f32>(0.0);
+    var pf = vec2<f32>(0.0);
     if t < 121u {
         let i = i32(t % 11u) - 1;
         let j = i32(t / 11u) - 1;
@@ -132,6 +138,7 @@ fn build(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index)
         p = start[t];
         pa = start_attr[t];
         pb = start_attr2[t];
+        pf = start_flow[t];
         if sliding && (job.morph & 3u) == 1u && slides(i, j, job.morph) && (odd_i || odd_j) {
             // The two parent points this one lies between.
             var a = cell(i, j - 1);
@@ -150,6 +157,7 @@ fn build(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index)
             p = 0.5 * (start[a] + start[b]);
             pa = 0.5 * (start_attr[a] + start_attr[b]);
             pb = 0.5 * (start_attr2[a] + start_attr2[b]);
+            pf = 0.5 * (start_flow[a] + start_flow[b]);
         }
     }
     workgroupBarrier();
@@ -158,6 +166,7 @@ fn build(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index)
         pos[t] = mix(p, pos[t], k);
         attr[t] = mix(pa, attr[t], k);
         attr2[t] = mix(pb, attr2[t], k);
+        flow[t] = mix(pf, flow[t], k);
     }
     workgroupBarrier();
     // Odd vertices on a coarser edge sit on that edge's straight segment.
@@ -174,12 +183,14 @@ fn build(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index)
             pos[cell(i, j)] = 0.5 * (pos[a] + pos[b]);
             attr[cell(i, j)] = 0.5 * (attr[a] + attr[b]);
             attr2[cell(i, j)] = 0.5 * (attr2[a] + attr2[b]);
+            flow[cell(i, j)] = 0.5 * (flow[a] + flow[b]);
         } else if odd_n || odd_s {
             let a = cell(i - 1, j);
             let b = cell(i + 1, j);
             pos[cell(i, j)] = 0.5 * (pos[a] + pos[b]);
             attr[cell(i, j)] = 0.5 * (attr[a] + attr[b]);
             attr2[cell(i, j)] = 0.5 * (attr2[a] + attr2[b]);
+            flow[cell(i, j)] = 0.5 * (flow[a] + flow[b]);
         }
     }
     workgroupBarrier();
@@ -203,8 +214,25 @@ fn build(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index)
         // shader unpacks them per corner before blending.
         let a = clamp(attr[c], vec4<f32>(0.0), vec4<f32>(1.0));
         let w = vec3<f32>(clamp(attr2[c].x / 2.55, 0.0, 1.0), clamp(attr2[c].y, 0.0, 1.0), clamp(attr2[c].z, 0.0, 1.0));
-        vertices[v + 6u] = round(a.x * 255.0) + round(a.y * 255.0) * 256.0 + round(a.z * 255.0) * 65536.0;
-        vertices[v + 7u] = round(a.w * 255.0) + round(sqrt(w.x) * 63.0) * 256.0 + round(w.y * 31.0) * 16384.0 + round(w.z * 31.0) * 524288.0;
+        var u = round(a.x * 255.0) + round(a.y * 255.0) * 256.0 + round(a.z * 255.0) * 65536.0;
+        var v2 = round(a.w * 255.0) + round(sqrt(w.x) * 63.0) * 256.0 + round(w.y * 31.0) * 16384.0 + round(w.z * 31.0) * 524288.0;
+        // Moving water only. Keep the 24 material bits in the low bits of
+        // a negative, finite normal float. The next six bits hold one
+        // signed sqrt velocity component (more precision in slow pools).
+        // Decode raw corners before interpolation in both surface shaders.
+        if w.x > 0.0 && dot(flow[c], flow[c]) > 0.0 {
+            // The field's large-scale grade misses some bends. Project the
+            // resolved water slope onto the channel, away from sloping banks.
+            let grade = n.xz / max(n.y, 0.1);
+            let resolved = tf_current(flow[c], grade);
+            let k = smoothstep(0.10, 0.45, attr2[c].x) * (1.0 - smoothstep(0.5, 3.0, s));
+            let velocity = mix(flow[c], resolved, k);
+            let q = vec2<u32>(round(31.0 + sign(velocity) * 31.0 * sqrt(min(abs(velocity) / 6.0, vec2<f32>(1.0)))));
+            u = bitcast<f32>(0xa0000000u + (q.x << 24u) + u32(u));
+            v2 = bitcast<f32>(0xa0000000u + (q.y << 24u) + u32(v2));
+        }
+        vertices[v + 6u] = u;
+        vertices[v + 7u] = v2;
     }
     if t == 0u {
         var lo = pos[cell(0, 0)];
