@@ -30,6 +30,10 @@ const GLASS_AHEAD: Vec3 = Vec3::new(0.0, GLASS_UP, -1.0);
 /// Looking this far (cosine) from the middle of the flight data's quad brings
 /// it along: it covers only part of the view, and the waypoints lie all round.
 const GLASS_REACH: f32 = 0.955;
+/// The nose camera's display is live while they look within this of it
+/// (cosine: 40 degrees, near the edge of a Quest 2's view). The camera costs
+/// 1.3 ms of graphics time in flight on an RTX 5070 Ti, at any size.
+const FEED_REACH: f32 = 0.77;
 /// The flight data's and the sight's quad is this much larger to the eye than
 /// the menu's: it reaches 27 degrees up and down, so that places above the
 /// compass fit on it.
@@ -98,6 +102,8 @@ pub struct VrGame {
     panel: Option<Quad>,
     /// Where the flight data hangs in the aircraft: which way its quad faces.
     glass_at: Vec3,
+    /// The nose camera's picture is being drawn for a display.
+    feeding: bool,
     /// Left and right hand, and what each holds, in the seat's frame.
     palms: [Option<Pose>; 2],
     holds: [Option<Hold>; 2],
@@ -128,7 +134,7 @@ impl VrGame {
         // Snap turn would turn you out of your seat: the right stick flies.
         let mut space = PlaySpace::new(0.0);
         space.snap_degrees = 0.0;
-        Self { game, renderer: None, scene: None, output: None, sight: None, panel: None, glass_at: GLASS_AHEAD, palms: [None; 2], holds: [None; 2], followed: [Vec2::ZERO; 2], open_sight: false, round: None, space, accumulator: 0.0, pending: 0, hand: None, gaze: Vec3::NEG_Z, head_dir: Vec3::NEG_Z, loading: std::time::Instant::now() }
+        Self { game, renderer: None, scene: None, output: None, sight: None, panel: None, glass_at: GLASS_AHEAD, feeding: false, palms: [None; 2], holds: [None; 2], followed: [Vec2::ZERO; 2], open_sight: false, round: None, space, accumulator: 0.0, pending: 0, hand: None, gaze: Vec3::NEG_Z, head_dir: Vec3::NEG_Z, loading: std::time::Instant::now() }
     }
 
     /// The seat the room is carried by: the crew eye on the aircraft.
@@ -444,11 +450,20 @@ impl warp_xr::Game for VrGame {
         let (_, px) = eye_axes(eyes[0].fov, size);
         let window = [(WINDOW[0] * 2.0 * px[0]) as u32 & !1, (WINDOW[1] * 2.0 * px[1]) as u32 & !1];
         let window = [window[0].min(size[0]), window[1].min(size[1])];
-        // The gunner's sight shows live on its display in the cockpit while
-        // they look that way: it is a whole view more to draw. Through it, it
-        // is all there is to draw.
-        let display = (g.world.cockpit.find(Seat::Gunner, "sight")).map(|i| (Vec3::from(g.world.cockpit.switches[i].at) - g.world.eye(Seat::Gunner)).normalize());
-        let feed = view.seat == Seat::Gunner && g.world.systems.ac() && !full && display.is_some_and(|d| self.gaze.dot(d) > 0.82);
+        // The nose camera shows live on the gunner's sight display, and on
+        // the pilot's camera page, while they look that way: it is a whole
+        // view more to draw. Through the sight, it is all there is to draw.
+        let cockpit = &g.world.cockpit;
+        let display = match view.seat {
+            Seat::Gunner => cockpit.find(Seat::Gunner, "sight").map(|i| cockpit.switches[i].at).filter(|_| g.world.systems.ac()),
+            Seat::Pilot => cockpit.displays.iter().find(|d| d.seat == Seat::Pilot && g.world.camera_on(d.side)).map(|d| d.at),
+        };
+        // Once shown it stays a little longer, not to flicker at the edge.
+        let near = if self.feeding { FEED_REACH - 0.05 } else { FEED_REACH };
+        let feed = !full && display.is_some_and(|at| self.gaze.dot((Vec3::from(at) - g.world.eye(view.seat)).normalize()) > near);
+        self.feeding = feed;
+        let g = &self.game;
+        let view = &g.views[0];
         let mut cams: Vec<(Camera, Vec3)> = Vec::new();
         if full && !round {
             let late = turn(self.followed[0] + turn(self.followed[0], self.followed[1]) * alpha, rotorwash::angles(self.gaze));
@@ -468,15 +483,21 @@ impl warp_xr::Game for VrGame {
             }
         } else {
             cams.extend(eyes.iter().map(|e| (e.camera(), e.pose.orientation * Vec3::Y)));
-            if feed { cams.push(g.tads_camera(alpha, Vec2::ZERO)); }
+            if feed { cams.push(if view.seat == Seat::Gunner { g.tads_camera(alpha, Vec2::ZERO) } else { g.gunner_camera(alpha) }); }
         }
         let vision = g.world.vision[view.seat.index()];
         let eye_vision = vision.worn();
         // The display shows what the camera sees, whatever the helmet does.
-        let feed_vision = vision;
+        // The pilot's small picture is thermal unless the gunner chose
+        // otherwise: what matters stands out in it.
+        let feed_vision = match (view.seat, g.world.vision[Seat::Gunner.index()]) {
+            (Seat::Gunner, _) => vision,
+            (Seat::Pilot, Vision::Day) => Vision::Flir,
+            (Seat::Pilot, chosen) => chosen,
+        };
         let (crew, sight) = if full { (0, 0b11) } else { (0b11, if feed { 0b100 } else { 0 }) };
         let flir = if eye_vision.thermal() { crew } else { 0 } | if feed_vision.thermal() { sight } else { 0 };
-        let mut watch = rig::Watch { flir, sight, live: feed, ..Default::default() };
+        let mut watch = rig::Watch { flir, sight, live: feed.then_some(view.seat), ..Default::default() };
         watch.seats[view.seat.index()] = crew;
         watch.hover[0] = view.hover;
         // A closed hand is on the control it holds, not in the air.
@@ -558,13 +579,14 @@ impl warp_xr::Game for VrGame {
         let p = seat.translation;
         renderer.set_lighting_focus(&vec![Vec3::new(p.x, self.game.fly.ground(p.x, p.z).min(p.y), p.z); rects.len()])?;
         // The gunner's two ways of looking share one size: changing costs a frame.
-        let scene_w = size[0] * 2 + if feed || full { picture[0] } else { 0 };
+        let beside = full || display.is_some();
+        let scene_w = size[0] * 2 + if beside { picture[0] } else { 0 };
         if self.scene.as_ref().is_none_or(|s| s.width() != scene_w || s.height() != size[1]) {
             self.scene = Some(render::Renderer::output_texture(gpu, scene_w, size[1]));
         }
         let scene = self.scene.as_ref().unwrap();
         renderer.try_render_into(gpu, &rects, &draw.light, scene)?;
-        if !feed && !full { return Ok(warp_xr::FrameOutput { color: Some(scene.clone()), hud, hud_at }); }
+        if !beside { return Ok(warp_xr::FrameOutput { color: Some(scene.clone()), hud, hud_at }); }
         // Both eyes next to each other: without the display's picture beside
         // them, or with the camera's picture laid into black.
         let window_only = full && !round;

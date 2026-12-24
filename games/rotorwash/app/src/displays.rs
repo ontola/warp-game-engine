@@ -149,18 +149,46 @@ pub fn draw(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, reli
         Page::Tsd => map_page(&mut pen, world, mfd.range, relief),
         Page::Flt => flight_page(&mut pen, world),
         Page::Chk => checklist_page(&mut pen, world),
+        Page::Cam => camera_page(&mut pen, world),
     }
     pen.all();
     // The page's name beside its key, cautions along the bottom.
-    let name = match mfd.page { Page::Eng => "ENG", Page::Tsd => "TSD", Page::Flt => "FLT", Page::Chk => "CHK" };
+    let name = match mfd.page { Page::Eng => "ENG", Page::Tsd => "TSD", Page::Flt => "FLT", Page::Chk => "CHK", Page::Cam => "CAM" };
     pen.boxed(name, [44.0, 30.0], 76.0, 30.0, WHITE);
-    let shown: Vec<_> = sys.cautions.iter().rev().take(2).collect();
+    let shown: Vec<_> = sys.cautions.iter().rev().take(if mfd.page == Page::Cam { 1 } else { 2 }).collect();
     for (k, c) in shown.iter().enumerate() {
         let y = 490.0 - k as f32 * 36.0;
         let colour = if c.warning() { RED } else { AMBER };
         pen.rect([0.0, y - 18.0, S, 36.0], [0.0, 0.0, 0.0, 0.86]);
         pen.text(c.text(), [256.0, y], 26.0, colour, TextAlign::Center);
     }
+}
+
+/// The gunner's camera for the pilot. The live picture (`rig`) covers the
+/// middle while the pilot looks this way; without it, where the gunner looks.
+fn camera_page(pen: &mut Pen, world: &World) {
+    let armed = world.systems.master_arm && world.systems.gun;
+    pen.text("GUNNER", [96.0, 30.0], 30.0, GREEN, TextAlign::Left);
+    pen.text(if armed { format!("GUN {}", world.rounds_left) } else { "SAFE".into() }, [498.0, 30.0], 30.0, if armed { AMBER } else { DIM }, TextAlign::Right);
+    regard(pen, world, Vec2::new(256.0, 256.0), Vec2::new(210.0, 115.0), world.gunner_line(1.0));
+}
+
+/// The nose sight's field of regard: the camera's footprint and the gun's cross.
+fn regard(pen: &mut Pen, world: &World, c: Vec2, r: Vec2, (line, fov): (Vec2, usize)) {
+    let (rx, ry) = (r.x, r.y);
+    pen.frame([c.x - rx, c.y - ry, rx * 2.0, ry * 2.0], 2.0, DIM);
+    let (lo, hi) = rotorwash::ELEVATION_LIMITS;
+    let place = |a: Vec2| c + Vec2::new(a.x / rotorwash::AZIMUTH_LIMIT * rx, (0.5 - (a.y - lo) / (hi - lo)) * 2.0 * ry);
+    let zero = place(Vec2::ZERO);
+    pen.line(Vec2::new(c.x - rx, zero.y), Vec2::new(c.x + rx, zero.y), 1.5, FAINT);
+    pen.line(Vec2::new(c.x, c.y - ry), Vec2::new(c.x, c.y + ry), 1.5, FAINT);
+    let eye = place(line);
+    let half = (rotorwash::TADS_FOV[fov] / rotorwash::AZIMUTH_LIMIT * rx * 0.5).max(7.0);
+    pen.frame([eye.x - half * 1.33, eye.y - half, half * 2.66, half * 2.0], 3.0, GREEN);
+    let g = place(world.turret);
+    let gun = if world.systems.master_arm && world.systems.gun { AMBER } else { DIM };
+    pen.line(g - Vec2::X * 14.0, g + Vec2::X * 14.0, 3.0, gun);
+    pen.line(g - Vec2::Y * 14.0, g + Vec2::Y * 14.0, 3.0, gun);
 }
 
 fn engine_page(pen: &mut Pen, world: &World) {
@@ -428,23 +456,9 @@ pub fn tedac(list: &mut HudDrawList, world: &World) {
     let sys = &world.systems;
     if !sys.ac() { return; }
     let (w, h) = (S, S * art::TEDAC_UV[3]);
-    let c = Vec2::new(w * 0.5, h * 0.46);
-    // The field of regard with the sight's footprint and the gun's cross.
-    let (rx, ry) = (190.0, 104.0);
-    pen.frame([c.x - rx, c.y - ry, rx * 2.0, ry * 2.0], 2.0, DIM);
-    let (lo, hi) = rotorwash::ELEVATION_LIMITS;
-    let place = |a: Vec2| c + Vec2::new(a.x / rotorwash::AZIMUTH_LIMIT * rx, (0.5 - (a.y - lo) / (hi - lo)) * 2.0 * ry);
-    let zero = place(Vec2::ZERO);
-    pen.line(Vec2::new(c.x - rx, zero.y), Vec2::new(c.x + rx, zero.y), 1.5, FAINT);
-    pen.line(Vec2::new(c.x, c.y - ry), Vec2::new(c.x, c.y + ry), 1.5, FAINT);
-    let eye = place(world.tads);
-    let half = (rotorwash::TADS_FOV[world.tads_fov] / rotorwash::AZIMUTH_LIMIT * rx * 0.5).max(7.0);
-    pen.frame([eye.x - half * 1.33, eye.y - half, half * 2.66, half * 2.0], 3.0, GREEN);
-    let g = place(world.turret);
+    regard(&mut pen, world, Vec2::new(w * 0.5, h * 0.46), Vec2::new(190.0, 104.0), (world.tads, world.tads_fov));
     let armed = sys.master_arm && sys.gun;
     let gun = if armed { AMBER } else { DIM };
-    pen.line(g - Vec2::X * 14.0, g + Vec2::X * 14.0, 3.0, gun);
-    pen.line(g - Vec2::Y * 14.0, g + Vec2::Y * 14.0, 3.0, gun);
     let head = world.sight == rotorwash::Sight::Head;
     pen.text(if head { "SIGHT HEAD" } else { "SIGHT TADS" }, [14.0, 26.0], 32.0, GREEN, TextAlign::Left);
     pen.text(world.vision[Seat::Gunner.index()].label(), [498.0, 26.0], 32.0, GREEN, TextAlign::Right);

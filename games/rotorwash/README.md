@@ -117,9 +117,16 @@ for engine 2, generators, APU off, both levers to FLY, wait for NR 100 %, SAS
 on, parking brake off, take the controls and lift off. Doing things out of
 order gives cautions on the screens, never a stuck game.
 
-Then fly the route on the TSD map page (PAGE key cycles ENG, TSD, FLT, CHK; +/-
+Then fly the route on the TSD map page (PAGE key cycles ENG, TSD, FLT, CHK, CAM; +/-
 change the map range): WP1 RIVER, WP2 SADDLE, then OBJ HAWK, where the gunner
 destroys four trucks and two AA guns. The AA guns shoot back.
+
+Once airborne the pilot's engine page makes way for CAM: what the gunner's
+camera sees (thermal, unless the gunner chose otherwise), live in the headset
+while the pilot looks that way, with a cross where the gunner aims. On a
+desktop the page shows only where the gunner looks. It costs 1.3 ms of GPU time
+in flight (RTX 5070 Ti, 2100x2260 an eye, temporal-performance), 256 or 512
+pixels wide alike: a view more is fixed work.
 
 ## Layout
 

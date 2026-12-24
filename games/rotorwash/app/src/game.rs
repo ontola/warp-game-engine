@@ -254,6 +254,7 @@ impl Rotorwash {
             world.prev = world.body;
             world.on_ground = false;
             world.progress.phase = Phase::Engage;
+            world.show_camera();
             for d in &mut world.progress.done { *d = true; }
             world.controls.collective = world.frame.hover_collective;
             world.centre = 1.0;
@@ -577,11 +578,21 @@ impl Rotorwash {
     /// The nose sight's camera. `nudge` turns it on ahead of the simulation
     /// (azimuth and elevation), for a head that moved since the last tick.
     fn tads_camera(&self, alpha: f32, nudge: Vec2) -> (Camera, Vec3) {
+        self.nose_camera(alpha, self.world.prev_tads.lerp(self.world.tads, alpha) + nudge, self.world.tads_fov)
+    }
+
+    /// What the gunner looks at, for the pilot's display.
+    fn gunner_camera(&self, alpha: f32) -> (Camera, Vec3) {
+        let (line, fov) = self.world.gunner_line(alpha);
+        self.nose_camera(alpha, line, fov)
+    }
+
+    /// The camera in the nose along `line` (azimuth and elevation).
+    fn nose_camera(&self, alpha: f32, line: Vec2, fov: usize) -> (Camera, Vec3) {
         let h = rig::aircraft(&self.world, alpha);
-        let tads = self.world.prev_tads.lerp(self.world.tads, alpha) + nudge;
         let pos: Vec3 = h.transform_point3(TADS);
-        let dir = h.transform_vector3(rotorwash::turret_direction(tads));
-        (Camera { pos, target: pos + dir * 1.0e4, fov_y: TADS_FOV[self.world.tads_fov], near: 0.5 }, h.transform_vector3(Vec3::Y))
+        let dir = h.transform_vector3(rotorwash::turret_direction(line));
+        (Camera { pos, target: pos + dir * 1.0e4, fov_y: TADS_FOV[fov], near: 0.5 }, h.transform_vector3(Vec3::Y))
     }
 
     fn camera(&self, v: &View, alpha: f32) -> (Camera, Vec3) {
