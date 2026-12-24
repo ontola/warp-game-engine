@@ -1,0 +1,4 @@
+{"levels": [
+    {"model": "cafe-chair_lod1.glb", "below_px": 96},
+    {"model": "cafe-chair_lod2.glb", "below_px": 40}
+]}

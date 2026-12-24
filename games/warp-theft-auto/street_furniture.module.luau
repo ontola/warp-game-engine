@@ -2,6 +2,7 @@
 -- the street axis) and the pedestrian circuit (8 m). Models share mesh data.
 local furniture = {}
 local sidewalk = require("sidewalk")
+local breakables = require("breakables")
 local v = vector.create
 local LAMP = "assets/street/lamp.glb"
 local BIN = "assets/street/bin.glb"
@@ -14,6 +15,15 @@ local BENCH = "assets/street/bench.glb"
 local METER = "assets/street/meter.glb"
 local NEWSBOX = "assets/street/newsbox.glb"
 local STOP = "assets/street/stop-sign.glb"
+-- Loose props, all of them breakable: roadworks, shop fronts, deliveries.
+local LOOSE = {
+    cone="assets/street/cone.glb", barrier="assets/street/barrier.glb",
+    ["jersey-red"]="assets/street/jersey-red.glb", ["jersey-white"]="assets/street/jersey-white.glb",
+    box="assets/street/box.glb", crate="assets/street/crate.glb",
+    ["crate-oranges"]="assets/street/crate-oranges.glb", ["crate-apples"]="assets/street/crate-apples.glb",
+    wheelie="assets/street/wheelie.glb", ["cafe-table"]="assets/street/cafe-table.glb",
+    ["cafe-chair"]="assets/street/cafe-chair.glb",
+}
 
 local function clearFrontage(city, pos)
     if sidewalk.onDrive(pos.x,pos.z,1.2) then return false end
@@ -50,12 +60,93 @@ local function site(city, curbStart, tangent, step, offset)
 end
 
 -- A small prop at one exact spot, or nothing when the spot is in use.
-local function prop(city, model, pos, direction, solid, tag, gap)
+-- Every one of them can be knocked flying (see breakables.module.luau).
+local function prop(city, model, pos, direction, solid, tag, gap, kind)
     if not clearFrontage(city,pos) or taken(city,pos,gap or 1.2) then return false end
     pos += v(0,sidewalk.at(pos.x,pos.z),0)
-    world.spawn(model,{pos=pos,rot=v(0,math.atan2(direction.x,direction.z),0),solid=solid,tag=tag})
+    local yaw = math.atan2(direction.x,direction.z)
+    local id = world.spawn(model,{pos=pos,rot=v(0,yaw,0),solid=solid,tag=tag})
+    breakables.add(city.breakables,kind or string.sub(tag,8),id,pos,yaw,solid)
     table.insert(city.furnitureSites,pos)
     return true
+end
+
+-- A loose prop with its own small clearance (crates stack, chairs tuck in).
+-- `y` lifts it onto another prop; road props stand on the asphalt.
+local function loose(city, kind, pos, yaw, opts)
+    opts = opts or {}
+    if not opts.road then
+        if not clearFrontage(city,pos) then return false end
+        if not opts.y and taken(city,pos,opts.gap or .55) then return false end
+    end
+    pos = v(pos.x,sidewalk.at(pos.x,pos.z)+(opts.y or 0),pos.z)
+    local solid = opts.solid~=false
+    local id = world.spawn(LOOSE[kind],{pos=pos,rot=v(0,yaw,0),solid=solid,tag="street-"..kind})
+    breakables.add(city.breakables,kind,id,pos,yaw,solid)
+    if not opts.y then table.insert(city.furnitureSites,pos) end
+    return true
+end
+
+-- Roadworks in the kerb lane: a line of water barriers behind cones, a
+-- sawhorse closing each end. Traffic passes beside; a player can plough
+-- straight through.
+local function roadworks(city, start, towardsRoad, tangent, along, length, noise)
+    local function at(r, a) return start-towardsRoad*r+tangent*a end
+    local across = math.atan2(tangent.x,tangent.z)
+    local facing = math.atan2(towardsRoad.x,towardsRoad.z)
+    loose(city,"barrier",at(4.9,along-1.2),facing,{road=true,solid=false})
+    loose(city,"barrier",at(4.9,along+length+1.2),facing,{road=true,solid=false})
+    local n = math.floor(length/1.25)
+    for i=0,n-1 do
+        loose(city,if i%2==0 then "jersey-red" else "jersey-white",at(5.45,along+.62+i*1.25),across,{road=true,solid=false})
+    end
+    for a=0,length,2.4 do
+        loose(city,"cone",at(4.55,along+a),noise(city.seed,math.floor(a*10),math.floor(along*10),17)*6.28,{road=true,solid=false})
+    end
+end
+
+-- In front of a shop: a café terrace, a fruit display, deliveries waiting
+-- to go in, or the building's wheelie bins. Doors face +Z, onto the street.
+local function frontage(city, b, step, noise)
+    local door = b.door
+    local axis = math.ceil((door.z+.01)/step)*step
+    local far = axis-9.1
+    if far-door.z<1.6 then return end
+    local pick = math.floor(noise(city.seed,b.id,7,151)*4)
+    local reach = math.max(2.4,b.w/2-.9)
+    for _,side in {-1,1} do
+        local x = door.x+side*(2.3+noise(city.seed,b.id,side,152)*(reach-2.3))
+        local z = math.min(door.z+1.4,far)
+        local kind = (pick+(if side>0 then 1 else 0))%4
+        if b.kind=="warehouse" then kind=2 end
+        if kind==0 then
+            -- Two tables with a chair either side, along the facade.
+            for k=0,1 do
+                local p = v(x+side*k*1.9,0,math.min(door.z+1.5,far))
+                if loose(city,"cafe-table",p,0,{gap=.9}) then
+                    loose(city,"cafe-chair",p+v(-.62,0,0),-math.pi/2,{y=0})
+                    loose(city,"cafe-chair",p+v(.62,0,0),math.pi/2,{y=0})
+                end
+            end
+        elseif kind==1 then
+            -- Fruit crates two high under the shop window.
+            for k=0,2 do
+                local p = v(x+side*k*.64,0,door.z+.45)
+                local fruit = if (b.id+k)%2==0 then "crate-oranges" else "crate-apples"
+                if loose(city,"crate",p,0,{gap=.3}) then loose(city,fruit,p,0,{y=.30}) end
+            end
+        elseif kind==2 then
+            -- A delivery: boxes on boxes and an empty crate.
+            local p = v(x,0,z)
+            if loose(city,"box",p,noise(city.seed,b.id,1,153)*.6,{gap=.3}) then
+                loose(city,"box",p,noise(city.seed,b.id,2,153)*.8,{y=.36})
+                loose(city,"box",p+v(side*.56,0,.05),noise(city.seed,b.id,3,153),{gap=.1})
+                loose(city,"crate",p+v(-side*.7,0,.1),0,{gap=.1})
+            end
+        else
+            for k=0,1 do loose(city,"wheelie",v(x+side*k*.7,0,door.z+.5),math.pi,{gap=.3}) end
+        end
+    end
 end
 
 local function lamp(city, pos, direction, blockIndex)
@@ -90,7 +181,8 @@ end
 local function bin(city, pos, direction)
     pos += v(0,sidewalk.at(pos.x,pos.z),0)
     local yaw = math.atan2(direction.x,direction.z)
-    world.spawn(BIN,{pos=pos,rot=v(0,yaw,0),solid=true,tag="street-bin"})
+    local id = world.spawn(BIN,{pos=pos,rot=v(0,yaw,0),solid=true,tag="street-bin"})
+    breakables.add(city.breakables,"bin",id,pos,yaw,true)
     table.insert(city.furnitureSites,pos)
 end
 
@@ -156,6 +248,11 @@ function furniture.build(city, step, noise, blockIndex)
                 if (vertical and street==1 and (block==1 or block==2))
                     or (not vertical and street==2 and (block==0 or block==1)) then continue end
 
+                -- About one kerb in six has roadworks in its lane.
+                if streetRing>=1 and noise(city.seed,street,block,141+axis)<.17 then
+                    roadworks(city,start,towardsRoad,tangent,18+8*noise(city.seed,street,block,142+axis),10,noise)
+                end
+
                 local curb = start-towardsRoad*6.9
                 local at = function(along) return curb+tangent*along end
                 -- Right-hand traffic: the lane beside this kerb drives along
@@ -178,7 +275,7 @@ function furniture.build(city, step, noise, blockIndex)
                 -- Side streets stop at the main grid: a sign faces the
                 -- arriving lane on the outer two rings.
                 if streetRing>=2 and (block+phase)%2==1 then
-                    prop(city,STOP,at(nearEnd),-ahead,false,"street-sign")
+                    prop(city,STOP,at(nearEnd),-ahead,false,"street-sign",nil,"stop")
                 end
                 -- Pay-and-display meters on the central rings, a pair per kerb.
                 if streetRing<=1 and (block+phase+axis)%2==0 then
@@ -198,6 +295,9 @@ function furniture.build(city, step, noise, blockIndex)
                 end
             end
         end
+    end
+    for _,b in city.buildings do
+        if b.kind=="hotel" or b.kind=="office" or b.kind=="warehouse" then frontage(city,b,step,noise) end
     end
 end
 

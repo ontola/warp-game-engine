@@ -1,4 +1,5 @@
 -- Shared by shootable cargo and authored story cues.
+local breakables = require("breakables")
 local explosions = {}
 local v = vector.create
 local crateSize = v(1.32,1.25,1.12)
@@ -9,6 +10,7 @@ function explosions.play(pos, radius)
     local scale=math.min(1,radius/2)
     local db=24*math.log10(scale)
     fx.explosion(pos,radius)
+    breakables.blast(nil,pos,radius)
     local size = math.round(math.clamp(radius,2,24))
     sound.play("explosion_bang", {at=pos, radius=size, db=db})
     local rumbleDb = -10 + db*2 + 3*math.clamp((size-6)/18,0,1)
