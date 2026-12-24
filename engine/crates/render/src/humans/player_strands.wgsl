@@ -144,12 +144,15 @@ fn step_hair(i:u32,anchor:vec3f,style:u32) {
         step_hair(i,point.xyz,g.info.z);
     }
     let clip=cam.vp*world;
+    // How far hair reaches from the middle of the head, in this view: in a
+    // close-up the middle can be well out of the picture.
+    let reach=.4*vec2f(length(vec3f(cam.vp[0].x,cam.vp[1].x,cam.vp[2].x)),length(vec3f(cam.vp[0].y,cam.vp[1].y,cam.vp[2].y)));
     var count=0u;
     var share=1.;
     // A sun map (slot 16 and up) takes every head in it, also one hidden
     // from its own player's view.
     let sun=cam.slot>=16u;
-    if owner.count>0u && (sun || (owner.flags & (256u<<cam.slot))==0u) && clip.w>.08 && all(abs(clip.xy)<vec2<f32>(clip.w+.45)) {
+    if owner.count>0u && (sun || (owner.flags & (256u<<cam.slot))==0u) && clip.w>.08 && all(abs(clip.xy)<vec2f(clip.w)+reach) {
         let head_pixels=.24*cam.focal/clip.w;
         let close_bob=select(0.,10240.*smoothstep(130.,280.,head_pixels),g.info.z==1u);
         count=u32(6144.*smoothstep(24.,142.,head_pixels)+close_bob);

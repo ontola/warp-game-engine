@@ -317,17 +317,28 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32, 
     let lined = smooth(0.10, 0.55, traits.lines);
     let late = smooth(0.55, 1.15, traits.lines).powf(1.1) * 1.3;
     let deep = lined * (1. + 1.6 * late);
+    let mut rows = 0.;
     if lined > 0. {
         let a = deep;
-        let wave = p.y + 0.0025 * noise(Vec3::new(p.x, 0., 0.), 0.02, 61);
-        let line = 1. - smooth(0., 0.35, ((wave / 0.0085).fract() - 0.5).abs() * 2.);
-        height -= 0.000_22 * a * line * forehead * smooth(0.06, 0.03, p.x.abs())
-            * (0.5 + 0.5 * noise(p, 0.02, 67));
+        // Lines across the forehead: no two as deep, none straight, each
+        // broken somewhere else, and thinner ones between them.
+        let wave = p.y + 0.0026 * noise(Vec3::new(p.x, 0.4 * p.y, 0.), 0.022, seed ^ 0x3d) + 0.0011 * noise(p, 0.008, seed ^ 0x3e);
+        for (gap, from, depth, width) in [(0.0104, 0., 0.000_50, 0.34), (0.0104, 0.5, 0.000_20, 0.22), (0.0043, 0.2, 0.000_08, 0.35)] {
+            let row = wave / gap + from + 40.;
+            let own = hash(seed ^ (row.floor() as u32).wrapping_mul(0x9e5) ^ (gap * 1e5) as u32);
+            // Each bends its own way too, or they look like ripples in sand.
+            let own_way = 0.16 * noise(Vec3::new(p.x, 0., 0.), 0.015, own ^ 0x3f);
+            let line = 1. - smooth(0., width, (row.fract() - 0.5 + own_way).abs() * 2.);
+            let whole = smooth(-0.25, 0.35, noise(Vec3::new(p.x, 0., 0.), 0.024, own) + 0.9 * unit(own) - 0.35);
+            let line = line * whole * (0.5 + 0.7 * unit(hash(own))) * forehead * smooth(0.066, 0.040, p.x.abs());
+            height -= depth * a * line;
+            rows += depth / 0.000_50 * line;
+        }
         let corner = Vec2::new(p.x.abs() - 0.052, p.y + 0.002);
         let fan = smooth(0.028, 0.006, corner.length()) * smooth(0., 0.006, corner.x);
         let angle = corner.y.atan2(corner.x.max(1e-5));
         let ray = 1. - smooth(0., 0.4, ((angle / 0.32).fract().abs() - 0.5).abs() * 2.);
-        height -= 0.000_18 * a * fan * ray;
+        height -= 0.000_32 * a * fan * ray;
     }
 
     // What age does to the skin itself: folds where the face has moved for
@@ -380,9 +391,26 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32, 
         let slack = noise(Vec3::new(p.x * 0.6, sagging * 1.4, p.z * 0.6), 0.0022, 97);
         let crepe = (1. - smooth(0., 0.45, slack.abs())) * (cheeks + 0.8 * eye + 0.5 * (1. - front)).min(1.);
         height -= 0.000_13 * lined * (1. + 0.6 * late) * crepe * skin;
+        // Old cheeks are creased where decades of smiling folded them, in
+        // arcs round the corners of the mouth, and finer across those. The
+        // arcs are followed over the round of the face.
+        let round = p.x.abs().atan2(p.z + 0.090) * 0.085;
+        let from = Vec2::new(round - 0.014, p.y + 0.072);
+        let (far, way) = (from.length(), from.y.atan2(from.x) * 0.045);
+        let crease = |across: f32, along: f32, size: f32, width: f32, salt: u32| {
+            let bent = noise(p, 0.009, seed ^ salt ^ 0x5a);
+            1. - smooth(0., width, noise(Vec3::new(across + 0.0016 * bent, along, 0.013 * side as f32), size, seed ^ salt).abs())
+        };
+        let where_ = smooth(0.018, 0.032, far) * smooth(0.105, 0.070, far) * smooth(-0.135, -0.110, p.y) * smooth(0.012, -0.012, p.y)
+            * smooth(-0.075, -0.045, p.z) * (1. - lips) * (1. - nose) * skin;
+        let arcs = crease(far, 0.22 * way, 0.0050, 0.20, 0x2a1);
+        let cross = crease(0.30 * far, way, 0.0042, 0.24, 0x2a2);
+        let fine = crease(0.8 * far, 0.35 * way, 0.0019, 0.35, 0x2a3);
+        let patchy = 0.55 + 0.45 * noise(p, 0.016, seed ^ 0x2a4);
+        height -= late * patchy * where_ * (0.000_55 * arcs + 0.000_28 * cross + 0.000_13 * fine);
         // Creases this fine hide little of the sky: shaded like the folds,
         // they made a cobbled street of an old cheek.
-        fold = (fold + 0.12 * crepe * lined).min(1.);
+        fold = (fold + 0.12 * crepe * lined + 0.40 * late.min(1.) * where_ * arcs + 0.30 * late.min(1.) * rows).min(1.);
     }
 
     // Colour. Pores and furrows hold shadow; blood shows unevenly, more on
@@ -616,6 +644,9 @@ fn own_shape(q: Vec3, seed: u32, asked: &super::Features) -> Vec3 {
         let from = Vec3::new(on - 0.077, q.y + 0.026, q.z + 0.070);
         d += Vec3::new(side * 0.10 * from.x, 0.24 * from.y, 0.24 * from.z) * ear * shell;
         d += Vec3::new(side * 0.0110, 0., 0.0030) * ear_out * shell * smooth(-0.066, -0.100, q.z);
+        // The body's lobe ends in a square corner: round it off.
+        let corner = smooth(0.0790, 0.0940, on) * smooth(-0.031, -0.048, q.y) * smooth(-0.072, -0.064, q.y) * smooth(-0.115, -0.108, q.z) * smooth(-0.052, -0.062, q.z);
+        d += Vec3::new(side * -0.0020, 0.0070, 0.) * corner;
         d.y += side * brow * lump(Vec3::new(side * 0.034, 0.022, 0.016), 0.013);
         d.y += side * mouth * lump(Vec3::new(side * 0.025, -0.077, 0.014), 0.016);
         // Lips are as wide as the mouth: both corners move, the middle does not.

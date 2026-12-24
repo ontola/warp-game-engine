@@ -335,6 +335,10 @@ The ends go a little past what a seed draws. Several ends at once add up: a
 square jaw (0.9) with full cheeks looks swollen, so stay near 0.5 when many
 are set. The crowd's shared faces ignore these.
 
+A close head has about 11,000 more triangles than the shared body
+(`warp_round.rs`), so ears and jaws are round. Every close head has the same
+ones, whatever its shape.
+
 ### Body proportions
 
 Weight is a visual control. Extreme weight-to-height ratios saturate to keep
