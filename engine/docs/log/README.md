@@ -301,6 +301,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Warp Humans middle age and old age, 19 November](2026-11-19-warp-humans-ageing.md)
 - [Warp Humans shine through an afro, 20 November](2026-11-20-warp-humans-scalp-shine.md)
 - [Warp Humans hair shadow, 20 November](2026-11-20-warp-humans-hair-shadow.md)
+- [Warp Humans: real faces from photographs, and 23 more controls, 24 December](2026-12-24-warp-humans-likeness.md)
 - [Warp Humans: shape controls, beards in hollows and what the faces cost, 23 December](2026-12-23-warp-humans-features.md)
 - [Warp Humans: controls for a face, after MetaHuman's, 23 December](2026-12-23-warp-humans-look.md)
 - [Warp Humans: what looked fake was partly the light, 23 December](2026-12-23-warp-humans-light.md)

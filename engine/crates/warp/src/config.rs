@@ -351,7 +351,7 @@ mod tests {
         }
         let shape = |fields: &str| GameToml::parse(&format!("[humans.actor]\nfeatures={{ {fields} }}"));
         assert_eq!(shape("lips=-1, nose_tip=0.5").unwrap().humans["actor"].features.unwrap().nose_tip, Some(0.5));
-        for bad in ["lips=1.1", "jaw_width=nan", "ears=0"] {
+        for bad in ["lips=1.1", "jaw_width=nan", "ears=-1.2", "horns=0"] {
             assert!(shape(bad).is_err(), "{bad}");
         }
     }

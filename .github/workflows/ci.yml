@@ -8,6 +8,11 @@ on:
     - cron: '37 2 * * *'
 permissions:
   contents: read
+# A new push to a pull request replaces its older run. Runs on main are
+# never cancelled: the Splitscreen Club preview publishes each green one.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.head_ref || github.run_id }}
+  cancel-in-progress: true
 jobs:
   scope:
     runs-on: ubuntu-latest
@@ -66,6 +71,10 @@ jobs:
           sudo apt-get install -y -q libasound2-dev libudev-dev mesa-vulkan-drivers ffmpeg
           rustup toolchain install stable --profile minimal
           rustup default stable
+      - uses: taiki-e/install-action@v2
+        if: fromJSON(needs.scope.outputs.plan).rust
+        with:
+          tool: cargo-nextest
       - uses: Swatinem/rust-cache@v2
         if: fromJSON(needs.scope.outputs.plan).rust
         with:
@@ -118,6 +127,12 @@ jobs:
           python-version: '3.12'
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
+      # Compiled dependencies of the release build (wgpu, rapier, Luau...);
+      # without them both release builds start cold, about 24 minutes.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-release
+          save-if: ${{ github.event_name == 'push' }}
       - name: Sideways dev launcher
         run: ./games/sideways/tools/test-play-dev.ps1
       - name: Build native Windows game
@@ -195,6 +210,21 @@ jobs:
             build/sideways-windows.zip
             build/release-sha256.txt
           if-no-files-found: error
+  # The one check main requires (a branch rule): every job above passed or
+  # was not needed for this change.
+  passed:
+    name: CI passed
+    needs: [scope, browser-page, tests, native]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          [ "$FAILED" = false ]
 # CI checks native CPU/shader/build/package behavior. GPU quality/performance and
 # physical controllers require the separate local acceptance fixtures.
 # DLSS SDK binaries are optional and are not fetched or redistributed by CI.
