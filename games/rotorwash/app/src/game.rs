@@ -474,6 +474,7 @@ impl Rotorwash {
     pub fn step(&mut self, humans: [Option<SeatInput>; 2]) {
         // `autocrew`: nobody plays, the computer flies and shoots.
         let humans = if self.autocrew { [None; 2] } else { humans };
+        let mut clock = crate::timing::Clock::start();
         let dt = 1.0 / TICK_HZ;
         let ground = Land::new(&self.fly, &self.land, self.world.body.pos);
         let mut inputs = [SeatInput::default(); 2];
@@ -485,10 +486,13 @@ impl Rotorwash {
                 None => SeatInput::default(),
             };
         }
+        clock.lap("computer crew");
         self.world.tick(inputs, &ground);
+        clock.lap("simulation");
         // terrain_fly's clock (clouds, wind) runs at its own 60 Hz.
         if self.world.tick % 2 == 0 { self.fly.ticks += 1; }
         self.events();
+        clock.lap("events and sound");
     }
 
     /// Move player `view` to the other seat; the computer takes the one left.
@@ -842,7 +846,10 @@ impl Rotorwash {
         self.fly.turn = (0.0, 0.0);
         self.fly.views = views.iter().map(|v| v.0).collect();
         self.fly.terrain_views = if self.vr { self.headset_terrain(frame.alpha, frame.size[1]) } else { Vec::new() };
+        let mut clock = crate::timing::Clock::start();
         let draw = self.fly.draw(frame)?;
+        clock.lap("landscape");
+        clock.part("landscape: terrain patches", self.fly.last_updates[0]);
         if let Some(extra) = self.fly.extra.take() {
             let built = extra.downcast::<Result<Layout, String>>().map_err(|_| "scene extra is not a rig")?;
             self.layout = Some((*built)?);
@@ -861,6 +868,7 @@ impl Rotorwash {
         if let (Some(layout), Some(renderer)) = (&mut self.layout, frame.renderer()) {
             let instances = layout.pose(&self.world, alpha, &watch, &self.wrecks, time);
             renderer.update_instances(frame.gpu, layout.first(), &instances)?;
+            clock.lap("aircraft and vehicles");
             renderer.set_camera_up_axes(&views.iter().map(|v| v.1).collect::<Vec<_>>());
             if !self.fx_ready {
                 // Compiled while the scene loads, not in the first hit's frame.
@@ -875,6 +883,7 @@ impl Rotorwash {
             self.fx.flush(frame.gpu, renderer, time)?;
             self.sparks.flush(frame.gpu, renderer, time)?;
             layout.debris.flush(frame.gpu, renderer)?;
+            clock.lap("effects");
             // One display a frame: the next of the seven that has changed.
             if self.screen.is_none() { self.screen = Some(render::screen::Screen::new(frame.gpu)?); }
             for _ in 0..self.screens_shown.len() {
@@ -897,6 +906,7 @@ impl Rotorwash {
                 if let Some(screen) = &mut self.screen { screen.draw(frame.gpu, renderer, layer, back, &list)?; }
                 break;
             }
+            clock.lap("cockpit display");
         }
         Ok(draw)
     }

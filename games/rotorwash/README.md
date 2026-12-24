@@ -182,7 +182,8 @@ separated by `;`.
 `back SEAT SWITCH`, `look VIEW YAW PITCH`, `fly POWER X Y PEDALS
 SECONDS`, `outside VIEW`, `seat VIEW SEAT`, `tads AZ EL`, `tads target`,
 `menu [down|pick|back]`,
-`restart`, `hot`, `autocrew` (the computer takes both seats). `--vr-shot PATH [--eye N]` after `--do` renders both eyes of
+`restart`, `hot`, `autocrew` (the computer takes both seats). With `KERN_CPU_SPANS=1` `--vr-bench`
+also says what each system of the game costs the CPU (`game_cpu_ms`). `--vr-shot PATH [--eye N]` after `--do` renders both eyes of
 the headset path side by side with the HUD's quad where it hangs (desktop GPU, no
 headset). `--wav PATH` records what the player hears during the steps. The picture
 above came from a cold start done entirely by `press` steps.

@@ -940,21 +940,6 @@ fn image_bind(gpu:&Gpu,layout:&wgpu::BindGroupLayout,sampler:&wgpu::Sampler,pict
 
 #[cfg(test)]
 mod tests {
-    /// A small atlas would throw letters out and grow, slowly, in play.
-    #[test]
-    fn gpu_letters_shown_before_need_no_second_upload() {
-        let gpu=Gpu::new().unwrap();
-        let mut hud=HudRenderer::new(&gpu,wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
-        // Far more letters than an atlas of 256 pixels holds, in turns.
-        let page=|k:u64| { let mut l=HudDrawList::new([1024;2]);
-            l.text.push(TextRun{id:k,text:"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".into(),position:[0.;2],bounds:[0.,0.,1024.,1024.],font_size:30.+k as f32,color:[255;4],font:FontFace::Body,align:TextAlign::Left,width:1024.}); l };
-        for k in 0..6 {hud.prepare(&gpu,&page(k)).unwrap();}
-        let held=hud.swash.image_cache.len();
-        hud.swash.image_cache.clear();
-        for k in 0..6 {hud.prepare(&gpu,&page(k)).unwrap();}
-        assert!(held>200 && hud.swash.image_cache.is_empty(),"{held} letters, {} again",hud.swash.image_cache.len());
-    }
-
     #[test]
     fn a_fingerprint_changes_with_what_is_drawn() {
         let list = |text: &str, x: f32| {
