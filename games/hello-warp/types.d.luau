@@ -263,6 +263,9 @@ declare music: {
 	-- play as usual without one. bpm: tempo. beats: a count that is whole right on a beat. phase: its
 	-- fraction, 0 on the beat to 1. period: seconds from one beat to the next. WARP_BEAT=120 is a metronome.
 	beat: () -> { bpm: number, beats: number, phase: number, period: number }?,
+	-- The same made ready to dance to, never nil: amount eases from 0 (stand still) to 1 when a beat is
+	-- found and back when it goes, and beats never jumps or runs backwards. Multiply every movement by amount.
+	groove: () -> { amount: number, beats: number, phase: number, period: number },
 }
 
 declare hud: {

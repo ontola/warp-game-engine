@@ -102,7 +102,9 @@ fn backdrop(s: SurfaceIn) -> vec3<f32> {
     let far = smoothstep(0.5, 1.5, f.x) * (0.6 + 0.4 * f.z);
     // A slow pulse, as if a heart beats somewhere.
     let beat = 0.92 + 0.08 * sin(t * 1.3);
-    return (BD_PLASMA + BD_FAR * far + BD_MEMBRANE * (membrane + nucleus) * beat) * s.scale;
+    // The music's beat (backdrop.luau): the membranes light up a little.
+    let music = 1.0 + 0.4 * s.tint.x;
+    return music * (BD_PLASMA + BD_FAR * far + BD_MEMBRANE * (membrane + nucleus) * beat) * s.scale;
 }
 
 fn game_surface(s: SurfaceIn) -> SurfaceOut {

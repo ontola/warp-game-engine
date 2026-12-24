@@ -1,8 +1,14 @@
-/* A goose's phone: the big Throw button on your turn, the dice, and where everyone is. */
+/* A goose's phone: the Throw button on your turn, the dice, and a map of where everyone is. */
 (() => {
   const $ = id => document.getElementById(id);
   const PIPS = { 1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9] };
-  let state = null, pending = false;
+  let state = null, shown = null, pending = false;
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
   function die(el, n) {
     el.replaceChildren();
     if (!n) return;
@@ -31,6 +37,29 @@
     if (e.freed) t += `. ${s.players[e.freed - 1].name} is free`;
     return t + '.';
   }
+  function draw(s) {
+    const map = $('map');
+    $('players').replaceChildren();
+    s.players.forEach((p, i) => {
+      const turn = i + 1 === s.turn && s.phase === 'play';
+      let mark = map.children[i];
+      if (!mark) map.append(mark = el('span'));
+      mark.className = (p.you ? 'you ' : '') + (turn ? 'turn' : '');
+      mark.style.setProperty('--c', p.color);
+      // Geese on one square stand side by side.
+      const same = s.players.filter(q => q.pos === p.pos), k = same.indexOf(p) - (same.length - 1) / 2;
+      mark.style.left = `calc(${s.trail[p.pos * 2]}% + ${k * 13}px)`;
+      mark.style.top = `${s.trail[p.pos * 2 + 1]}%`;
+      const li = el('li', turn ? 'turn' : ''), who = el('span');
+      li.style.setProperty('--c', p.color);
+      const note = NOTES[p.stuck] || (p.rest ? NOTES.inn : '');
+      who.append(el('b', '', p.name + (p.you ? ' · you' : '')),
+        el('small', p.stuck ? 'stuck' : '', note ? note[0].toUpperCase() + note.slice(1) : p.pos === 63 ? 'Home' : p.pos ? `${63 - p.pos} to go` : 'At the gate'));
+      li.append(el('span', 'dot'), who, el('span', 'where', p.pos));
+      $('players').append(li);
+    });
+    while (map.children.length > s.players.length) map.lastChild.remove();
+  }
   function receive(data) {
     if (data.type === 'error') { $('notice').textContent = data.text; pending = false; return; }
     if (data.type !== 'state') return;
@@ -39,18 +68,14 @@
     $('notice').textContent = '';
     $('reconnecting').hidden = true; $('game').hidden = false;
     const me = data.players[data.you - 1];
-    $('me').replaceChildren();
-    if (me) {
-      const d = document.createElement('span'); d.className = 'dot'; d.style.background = me.color;
-      const n = document.createElement('span'); n.textContent = me.name;
-      $('me').append(d, n);
-    }
+    document.documentElement.style.setProperty('--mine', me ? me.color : '#e8dcc4');
+    $('me').textContent = me ? me.name : 'Watching this game';
     const turn = data.players[data.turn - 1];
     if (data.phase === 'over') {
       const w = data.players[data.winner - 1];
       $('headline').textContent = w?.you ? 'You win!' : `${w?.name} wins!`;
     } else if (data.busy) {
-      $('headline').textContent = 'Look at the TV…';
+      $('headline').textContent = 'Look at the TV';
     } else if (data.yours) {
       $('headline').textContent = 'Your turn!';
     } else if (!me) {
@@ -58,22 +83,15 @@
     } else {
       $('headline').textContent = `${turn.name}'s turn`;
     }
-    $('detail').textContent = words(data);
-    die($('d1'), data.last?.dice[0]); die($('d2'), data.last?.dice[1]);
+    $('status').classList.toggle('yours', !!data.yours);
+    // While the TV plays a throw, the phone does not tell how it ends.
+    if (!data.busy) shown = data;
+    $('detail').textContent = data.busy ? '' : words(data);
+    die($('d1'), shown?.last?.dice[0]); die($('d2'), shown?.last?.dice[1]);
     $('throw').disabled = !data.yours;
     $('throw').hidden = data.phase === 'over' || !me;
     $('again').hidden = data.phase !== 'over';
-    $('players').replaceChildren();
-    data.players.forEach((p, i) => {
-      const li = document.createElement('li');
-      if (i + 1 === data.turn && data.phase === 'play') li.className = 'turn';
-      const d = document.createElement('span'); d.className = 'dot'; d.style.background = p.color;
-      const n = document.createElement('span'); n.textContent = p.name + (p.you ? ' · you' : '');
-      const note = NOTES[p.stuck] || (p.rest ? NOTES.inn : '');
-      if (note) { const s = document.createElement('div'); s.className = 'note'; s.textContent = note; n.append(s); }
-      const w = document.createElement('span'); w.className = 'where'; w.textContent = p.pos;
-      li.append(d, n, w); $('players').append(li);
-    });
+    draw(shown || { ...data, players: data.players.map((p, i) => i + 1 === data.last?.player ? { ...p, pos: data.last.from, stuck: '', rest: 0 } : p) });
     if (data.yours && !was) navigator.vibrate?.([60, 40, 60]);
   }
   const game = GameNight.connect(receive, status => {

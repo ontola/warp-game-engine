@@ -1,7 +1,7 @@
 # The beat of the music
 
 A game can move to the music people play on the host: dance, pulse, shoot on
-the beat. Spellstorm and the Game Room do.
+the beat. [Which games do](#in-the-other-games).
 
 ## Where the beat comes from
 
@@ -38,6 +38,16 @@ end
 `draw` of that frame. The metronome runs on the game's own time, so
 `WARP_BEAT=120 warp script ...` gives the same run every time.
 
+For a dance, use `music.groove()`. It is never nil: `amount` eases from 0 to 1
+when a beat is found and back to 0 when it goes, and its `beats` never jumps.
+Multiply every movement by `amount` and the game is as it was without music:
+
+```lua
+local g = music.groove()
+local dip = g.amount * (1 - g.phase) ^ 2 -- into the knees on the beat
+local side = g.amount * math.cos(g.beats * math.pi) -- left, right
+```
+
 An online guest does not need it: the couch that runs the game reads its own
 host's music.
 
@@ -66,6 +76,32 @@ part of a beat (four beats to an eighth of one). The first shot leaves at
 once, the next ones fall on the beat. Each shot's damage, ammo and enchantment
 use follow the time it waited, so damage a second and damage an element stay
 the same (`sim/tests/tempo.rs`). `spellstorm shot --beat 120` renders it.
+
+## In the other games
+
+Looks only: rules, controls and balance never see the beat, and without music
+nothing differs.
+
+| Game | What moves |
+| --- | --- |
+| Bombing Bugs | a bug that stands still bobs, walking legs fall in time, the winner may dance (`lib/bug`) |
+| Goose Trail | waiting geese sway and nod, the one on the move does not (`lib/show`) |
+| Pocket Aces | players nod very lightly; whoever thinks, looks or bets sits still, so it tells nothing about cards (`lib/acting`) |
+| Hidden Armies | the armies sway in turns, each as a whole; still during a battle (`lib/show`) |
+| Hollowhearth | Keepers dance by the fire, by day with no raid, when they do nothing else (`lib/keepers`) |
+| Neon Siege, Neon Trails | the tissue behind the arena, and the arena's rim and beacons, light up |
+| Growing Guns, Sideways | the crowd jumps and lands on the beat |
+
+A glow that pulses in Luau must go in steps warmed in `init` (`world.warm`):
+looks are told apart to 0.001, and a new one rebuilds the renderer. For a dim
+surface, whose steps would be smaller than that, pass the beat to the game's
+`surface.wgsl` as the entity's colour (Neon Siege's `backdrop.luau`).
+
+A crowd (`render::crowd`) dances with `Crowd::dance(Dance { beats, period,
+amount })` before each flush: everybody jumps every other beat and lands on
+it, half of them on the beats between. Only Warp Human crowds do this, not the
+blocky figures. `humans/standing.rs` mirrors the shader for a player who
+stands in the crowd.
 
 ## In the Game Room
 

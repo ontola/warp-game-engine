@@ -206,6 +206,8 @@ function M.tick(dt,report)
 	local wood,stone=stock[T.LOG] or 0,stock[T.STONE] or 0
 	Props.tick(dt,night,hp,wood,stone)
 	local raid=Raids.status()
+	-- The Keepers dance by the fire while nothing threatens it.
+	Keepers.dance_at(if night or dusk or hp<=0 or raid.count>0 then nil else home)
 	report.home={
 		x=home.x,y=home.y,hp=hp,day=day,dusk=dusk,defended=defended,extinguished=loss,
 		wood=wood,stone=stone,ironbloom=stock[T.IRONBLOOM] or 0,delivered=delivered,

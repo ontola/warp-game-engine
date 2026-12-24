@@ -20,6 +20,7 @@ body = { path = "../../../engine/crates/body" }
 growing-guns.workspace = true
 kern.workspace = true
 render = { path = "../../../engine/crates/render" }
+beat = { path = "../../../engine/crates/beat" }
 assets = { path = "../../../engine/crates/assets" }
 app = { path = "../../../engine/crates/app" }
 audio = { path = "../../../engine/crates/audio", features = ["luau"] }

@@ -10,6 +10,8 @@ struct Uniform {
     // ring centre xz, seats, first instance (as f32 bits: see counts)
     ring: vec4<f32>,
     counts: vec4<u32>,
+    // the music: beats so far, seconds per beat, how much they dance to it
+    beat: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: Uniform;
 @group(0) @binding(1) var<storage, read> seats: array<Seat>;
@@ -31,7 +33,7 @@ fn body_pose(s:Seat,r:Reaction,time:f32,mood:vec2<f32>)->BodyPose {
     // Rigged spectators shift weight in place while watching. Only a cheer
     // lifts them off the step. The hit test uses this same root position.
     if u.counts.z!=0u {
-        let jump=cheer_jump(s.params,time,mood,stride);
+        let jump=cheer_jump(s.params,time,mood,stride,u.beat);
         let origin=s.pos_yaw.xyz+vec3<f32>(disp.x,jump.height*s.params.x,disp.y);
         return BodyPose(origin,up,1.-mood.y*0.22-jump.compression,0.);
     }

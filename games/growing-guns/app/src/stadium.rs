@@ -679,7 +679,7 @@ impl StadiumVisuals {
         let (seat, person) = self.participant_seats.get(player)?;
         let humans = self.crowd.uses_humans();
         let fear = if humans { self.sound.smoothed_fear() } else { self.sound.fear };
-        Some(person.standing_pose(seat, time, self.sound.enthusiasm, fear, humans))
+        Some(person.standing_pose(seat, time, self.sound.enthusiasm, fear, humans, &self.crowd.dancing()))
     }
 
     /// The crowd reacts to this tick's events (Godot CrowdAudio +

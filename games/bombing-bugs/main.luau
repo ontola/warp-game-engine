@@ -208,6 +208,8 @@ local function cut_to_winner()
 	local n = #Bug.GLOATS
 	local style = random.int(1, n)
 	if style == G.gloat_last then style = (style + random.int(0, n - 2)) % n + 1 end
+	-- With music on, the winner mostly dances.
+	if music.groove().amount > 0.5 and random.chance(0.7) then style = table.find(Bug.GLOATS, "disco") or style end
 	if G.force_gloat then style = G.force_gloat end
 	G.gloat_last = style
 	local v = views[G.closeup]
@@ -407,13 +409,14 @@ local function tick(dt: number, input: any)
 	end
 	-- The bugs.
 	local playing = G.phase == "play" or G.phase == "results"
+	local groove = music.groove()
 	for i, v in views do
 		local p = sim.bugs[i]
 		if not p then continue end
 		v.place(garden.world(p.pos))
 		v.cursed = p.curse ~= ""
 		local moving = p.moving and playing and i ~= G.closeup
-		v.animate(dt, moving, if i == G.closeup then 0.0 else p.heading, p.alive)
+		v.animate(dt, moving, if i == G.closeup then 0.0 else p.heading, p.alive, groove, i)
 		v.flush(G.phase ~= "building")
 	end
 	burning()

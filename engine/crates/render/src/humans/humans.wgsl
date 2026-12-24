@@ -239,7 +239,9 @@ fn select_lod(@builtin(global_invocation_id) gid:vec3<u32>) {
 @group(1) @binding(6) var seat_shadow_sampler:sampler_comparison;
 @group(1) @binding(17) var<uniform> headlights:Headlights;
 // First vec4 of the existing crowd pose uniform: time, excitement, fear, pivot.
-@group(1) @binding(19) var<uniform> crowd_mood:vec4<f32>;
+// The crowd's uniform (crowd_pose.wgsl).
+struct CrowdNow { mood:vec4<f32>, ring:vec4<f32>, counts:vec4<u32>, beat:vec4<f32> }
+@group(1) @binding(19) var<uniform> crowd_now:CrowdNow;
 @group(1) @binding(21) var<storage,read> crowd_seats:array<Seat>;
 @group(1) @binding(20) var<storage,read> escapes:array<Reaction>;
 @group(1) @binding(18) var headlight_depth:texture_depth_2d_array;
@@ -259,8 +261,8 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
     if camera.game.x==2. && seat_id>=u32(camera.up.w) {return;}
     if seat_id>=u32(camera.settings.w) {return;}
     var a=actor(seat_id);
-    var clock=crowd_mood.x;
-    var excitement=crowd_mood.y;
+    var clock=crowd_now.mood.x;
+    var excitement=crowd_now.mood.y;
     var fallen=false;
     if camera.physical_poses>0. {
         let contact_pose=actors[physical_base(seat_id)];
@@ -276,7 +278,7 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
     if slot==0xffffffffu {return;}
     // Match the collision pose's height reduction by bending the legs.
     // Keep the size of the skull, torso and limb segments throughout.
-    let crouch=0.22*crowd_mood.z;
+    let crouch=0.22*crowd_now.mood.z;
     let p=a.pos_yaw.xyz+vec3<f32>(0.,(0.75-crouch)*a.size_phase.y,0.);
     var sun=1.;
     if camera.game.w>0. && camera.sun.w>0. {
@@ -305,15 +307,15 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
     let direction=moment/max(dot(energy,vec3<f32>(0.2126,0.7152,0.0722)),1e-5);
     energy=min(energy,vec3<f32>(65504.));
     let escape=escapes[seat_id];
-    let offset=displacement(escape,crowd_mood.x);
-    let speed=select(abs(displacement(escape,crowd_mood.x+1./120.)-offset)*120.,0.,fallen);
+    let offset=displacement(escape,crowd_now.mood.x);
+    let speed=select(abs(displacement(escape,crowd_now.mood.x+1./120.)-offset)*120.,0.,fallen);
     let right=vec2<f32>(cos(a.pos_yaw.w),-sin(a.pos_yaw.w));
     let travel=dot(a.pos_yaw.xz-actors[seat_id].pos_yaw.xz,right)/a.size_phase.x;
-    let alarm=gesture_fear(crowd_mood.z,offset);
+    let alarm=gesture_fear(crowd_now.mood.z,offset);
     let mood=reaction(a,excitement,alarm);
     var joints=spectator_joints(a,clock,excitement,alarm,mood);
-    let stride=min(abs(displacement(escape,crowd_mood.x+0.016)-offset)*24.,1.);
-    let jump=cheer_jump(crowd_seats[seat_id].params,clock,vec2f(excitement,crowd_mood.z),stride);
+    let stride=min(abs(displacement(escape,crowd_now.mood.x+0.016)-offset)*24.,1.);
+    let jump=cheer_jump(crowd_seats[seat_id].params,clock,vec2f(excitement,crowd_now.mood.z),stride,crowd_now.beat);
     joints.x=pack2x16float(max(vec2f(-2.85),unpack2x16float(joints.x)+jump.arm_swing));
     let step_weight=smoothstep(0.12,0.75,speed);
     if step_weight>0. {
@@ -328,7 +330,7 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
         joints.z=0u;
     }
     let legs=spectator_legs(a,clock,joints,travel,speed,crouch+jump.compression,jump.tuck);
-    store_seat(slot,SeatLight(reacting_seat(seat_id,mood),pack2x16float(energy.rg),pack2x16float(vec2<f32>(energy.b,blast_turn_at(escape,crowd_mood.x))),
+    store_seat(slot,SeatLight(reacting_seat(seat_id,mood),pack2x16float(energy.rg),pack2x16float(vec2<f32>(energy.b,blast_turn_at(escape,crowd_now.mood.x))),
         pack4x8snorm(vec4<f32>(direction,sun)),joints,legs),a);
 }
 @group(0) @binding(4) var<storage,read> draw_ids:array<SeatLight>;

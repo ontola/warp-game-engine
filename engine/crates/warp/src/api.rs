@@ -367,6 +367,8 @@ pub struct Core {
     pub fonts: std::collections::BTreeMap<String, FontFace>,
     /// The beat of the host's music this tick or frame (`music.beat`).
     pub beat: Option<beat::Beat>,
+    /// The dance to it (`music.groove`).
+    pub groove: beat::Groove,
 }
 
 impl Core {
@@ -2449,6 +2451,12 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let t = lua.create_table()?;
             for (k, v) in [("bpm", b.bpm), ("beats", b.beats), ("phase", b.phase()), ("period", b.period())] { t.raw_set(k, v)?; }
             Ok(Value::Table(t))
+        })),
+        ("groove", f!(core, move |lua, ()| {
+            let g = lock(&core).groove;
+            let t = lua.create_table()?;
+            for (k, v) in [("amount", g.amount), ("beats", g.beats), ("phase", g.phase()), ("period", g.period)] { t.raw_set(k, v)?; }
+            Ok(t)
         })),
     ])?;
 
