@@ -1,5 +1,6 @@
 //! What a game may ask of a close-up face: its colours, how its skin, hair and
 //! eyes are, and its shape. Whatever it leaves out comes from the seed.
+use super::warp_skin;
 use glam::Vec3;
 
 /// A table of optional colours and amounts: as a game writes it (`$asked`,
@@ -135,7 +136,7 @@ impl Look {
 table! {
     /// `features = { ... }` of a `[humans.NAME]` pool: the shape of a close-up
     /// face, landmark by landmark, from -1 to 1 with 0 the average head.
-    Features from AskedFeatures "AskedFeatures", "features", -1.0 to 1.0, 28;
+    Features from AskedFeatures "AskedFeatures", "features", -1.0 to 1.0, 85;
     colors {}
     amounts {
         /// The whole head: narrow to broad.
@@ -192,10 +193,158 @@ table! {
         ears_out;
         /// Slender to thick.
         neck;
+        /// The same left and right to crooked; 0 is as uneven as most people.
+        asymmetry;
+        /// How far the lids part near the nose, in the
+        /// middle and on the outside.
+        eye_open_inner;
+        eye_open_middle;
+        eye_open_outer;
+        // The rest are sculpted: `render::humans::face_shapes`.
+        /// The head: short to tall.
+        head_length;
+        /// Shallow to deep, front to back.
+        head_depth;
+        /// The back of the head: flat to standing out.
+        head_back;
+        /// Lean to fleshy.
+        face_fat;
+        /// Square to round.
+        face_round;
+        /// Broad below to broad above.
+        face_taper;
+        /// Straight sides to widest at the cheekbones.
+        face_diamond;
+        /// Away from an oval to an oval.
+        face_oval;
+        /// Low to high.
+        forehead_height;
+        /// Flat to bulging.
+        forehead_bulge;
+        /// Hollow to full.
+        temples;
+        /// Outer ends of the brows down to up.
+        brow_angle;
+        /// Set back to standing forward.
+        brow_depth;
+        /// The inner corner down to up.
+        eye_inner;
+        /// The outer corner down to up.
+        eye_outer;
+        /// The inner corner free to covered by a fold.
+        epicanthus;
+        /// Under the eyes: flat to baggy.
+        eye_bags;
+        /// Where a bag ends: low to high.
+        eye_bag_height;
+        /// Where the nose leaves the forehead: deep to straight on.
+        nose_root;
+        /// Narrow to wide, between the eyes and halfway.
+        nose_root_width;
+        nose_middle_width;
+        /// Its whole line: hollow to arched.
+        nose_curve;
+        /// Fine to broad.
+        nose_tip_width;
+        /// Where it meets the lip: low to high.
+        nose_base;
+        /// The strip between the nostrils: up to down.
+        nose_septum;
+        /// Slight to bulky.
+        nose_volume;
+        /// Drawn out to pressed flat.
+        nose_flat;
+        /// The wings: low to raised.
+        nostril_angle;
+        /// The fullest part low to high.
+        cheek_height;
+        /// Beside the nose: flat to full.
+        cheek_inner;
+        /// Low to high on the face.
+        mouth_height;
+        /// Set back to pushed forward.
+        mouth_depth;
+        /// The groove under the nose: flat to deep.
+        philtrum;
+        /// A straight upper lip to a sharp bow.
+        cupids_bow;
+        cupids_bow_width;
+        /// The red of each lip: low to high, and narrow to wide.
+        upper_lip_height;
+        upper_lip_width;
+        lower_lip_height;
+        lower_lip_width;
+        /// None to deep ones beside the mouth.
+        dimples;
+        /// The fold from nose to mouth: soft to deep.
+        laugh_lines;
+        /// The corner of the jaw: soft to sharp.
+        jaw_angle;
+        /// High to low.
+        jaw_drop;
+        /// The lower jaw back to forward.
+        underbite;
+        /// A smooth chin to a cleft one.
+        chin_cleft;
+        /// Blunt to pointed.
+        chin_point;
+        /// Tight to a double chin.
+        double_chin;
+        /// Low to high on the head.
+        ear_height;
+        /// Short to long.
+        ear_length;
+        /// Leaning forward to back.
+        ear_tilt;
+        /// Small to large.
+        ear_lobes;
+        /// The rim: flat to folded out.
+        ear_flap;
+        /// Round to pointed.
+        ear_pointed;
     }
 }
 
 impl Features {
+    /// The sculpted part of a face: what is asked for, and a little of
+    /// everything else from the seed, round what goes with this much androgen
+    /// (0 to 1), when `seeded`.
+    pub(super) fn shape(&self, seed: u32, androgen: f32, seeded: bool) -> render::humans::face_shapes::FaceShape {
+        let asked = self.amounts();
+        render::humans::face_shapes::FaceShape::new(|name| {
+            if let Some((_, Some(a))) = asked.iter().find(|(n, _)| *n == name) {
+                return *a;
+            }
+            if !seeded {
+                return 0.;
+            }
+            // By name, so a shape added later leaves the others as they were.
+            let key = name.bytes().fold(seed ^ 0x5a17, |h, b| warp_skin::hash(h ^ b as u32));
+            let amount = warp_skin::unit(warp_skin::hash(key)) + warp_skin::unit(warp_skin::hash(key ^ 0x55)) - 1.;
+            // Elves only when asked for.
+            let amount = if name == "ear_pointed" { amount.min(0.) } else { amount };
+            // What goes together in a face: drawn apart, a heavy jaw sat under
+            // a fine brow as often as not.
+            let masculine = 2. * androgen - 1.;
+            let middle = match name {
+                "jaw_angle" => 0.40 * masculine,
+                "brow_depth" | "nose_volume" => 0.35 * masculine,
+                "face_fat" | "nose_middle_width" => 0.20 * masculine,
+                "face_taper" | "temples" => -0.20 * masculine,
+                "chin_point" => -0.45 * masculine,
+                "forehead_bulge" | "cheek_height" | "nose_base" => -0.30 * masculine,
+                "upper_lip_height" | "lower_lip_height" => -0.25 * masculine,
+                _ => 0.,
+            };
+            middle + amount * if name.starts_with("uneven_") { 0.5 * self.crooked() } else { 0.45 }
+        })
+    }
+
+    /// How uneven the two sides are, times the usual.
+    pub(super) fn crooked(&self) -> f32 {
+        1. + self.asymmetry.unwrap_or(0.)
+    }
+
     /// `portrait::sculpt`'s traits with what was asked for in their place.
     pub(super) fn traits(&self, mut seeded: [f32; 9]) -> [f32; 9] {
         // How far 1 goes: past what the seed draws, short of a mask.
@@ -212,6 +361,26 @@ impl Features {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_sculpted_shape_has_a_control() {
+        let controls: Vec<_> = Features::default().amounts().iter().map(|(name, _)| *name).collect();
+        for name in render::humans::face_shapes::names() {
+            assert!(name.starts_with("uneven_") || controls.contains(&name), "{name}");
+        }
+    }
+
+    #[test]
+    fn lids_have_room_to_close_from_wide_open() {
+        let wide = Features { eye_size: Some(1.), eye_open_inner: Some(1.), eye_open_middle: Some(1.), eye_open_outer: Some(1.), ..Default::default() };
+        let person = render::humans::Instance::person(7, Vec3::ZERO, 0., &Default::default());
+        let (mut body, indices) = person.fitted_mesh_shaped(false, None, Some(&wide.shape(7, 0., true)));
+        let eyes = super::super::warp_human::eye_midpoint(&body);
+        warp_skin::settle(&mut body, &indices, eyes, 0., 0., 7, &wide);
+        let used = |v: &render::humans::BodyVertex| v.lid_closure.abs().element_sum() / super::super::warp_human::LID_RANGE + 0.5 * v.expression.iter().sum::<f32>();
+        let most = body.iter().map(used).fold(0., f32::max);
+        assert!(most <= 1., "{most}");
+    }
 
     #[test]
     fn a_change_of_look_is_another_texture() {

@@ -6,6 +6,7 @@ mod dna;
 pub use dna::Dna;
 mod anatomy;
 pub use anatomy::Anatomy;
+pub mod face_shapes;
 mod geometry;
 mod standing;
 pub use standing::StandingPose;
