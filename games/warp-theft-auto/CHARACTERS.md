@@ -14,14 +14,26 @@ The recurring friction: Frank makes a small job enormous because he wants the cr
 
 Opening direction: they're assigned to each other against their wishes, possibly on a low-status case after a disciplinary screwup. One option for Frank's screwup: he mistakes a bowling team at an airport for an organized threat. Even after the mix-up is obvious, he cites the matching jackets as evidence of an organized group. Her reason for being assigned, and the exact opening case, are still open.
 
+## The commissioner
+
+The story's commissioner is **not Biscotti**. The build still uses Biscotti for the existing reprimand scene; this is a direction for a replacement, not a change to that scene. No gangster suit, bodyguards, or cat. Picture a stocky, older police chief in uniform, with old-school military bearing and the easy warmth of someone who knows everyone's name. He's dominant, respected, and friendly even when he's dressing you down. Frank hears “Sit down, son” as reassurance. His partner hears an order.
+
 ## The main story
 
-There really may be a conspiracy: senior officers working with organized crime. Frank spots the pattern early, for a mix of good and ridiculous reasons. She sees the same facts and calls it sloppy paperwork. When she has proof she can't explain away, she finally puts her skills to work. He was right about *this one thing*, not about every theory he ever had.
+The commissioner is the villain. His goal is naked power on comic-book scale: as blatant and sinister as blowing up the moon to make the world submit. That is the scale and tone, not a locked plot or a chosen device. Don't shrink it to a budget scandal or make it a stunt for good press. The exact scheme and the chief's name are open.
 
-One clue to try: impounded cars keep getting marked as scrapped just before the duo goes to collect them. Frank notices the same people benefit every time. His partner eventually spots a car she personally impounded, still with her half-eaten sandwich on the back seat. “Fuck. Now we have to do something about it.”
+Frank spots real clues early and gets plenty of other things wrong. He wants the chief's respect so badly that he can't see who's behind them. His partner dismisses the clues at first, but **she is first to realize it's the commissioner**. She doesn't need his approval, and once she knows who's responsible she finally puts her skills to work. At that point they need to act without treating official dispatch as a safe channel. Her history with the chief is still open; a former protégée who took the blame for him is one possibility, not canon.
+
+## Collateral damage
+
+Let the chase be fun and messy. Damage is primarily something the story reacts to, not a score to babysit. The aftermath can be awkward and funny at once: the duo quarrels over some absurdly small detail while everyone else can see the wreckage. Let the joke land on the cops, not on the people they hurt.
+
+Some apparent accidents turn out to have suited the commissioner all along. He plays to Frank's eagerness and then acts outraged at the damage. Not every mishap was planned, and finding out he was manipulated doesn't let Frank off the hook.
+
+**Up in Smoke**, revised story pitch: Frank is primed to expect a dangerous suspect, misreads a harmless gesture and kills the young man. His girlfriend bolts through the gardens in the chaotic foot chase. Later we learn her boyfriend knew too much and that the chief, who publicly reprimanded Frank, fed him the false premise. Give her a role in the later story rather than leaving her as a chase target. One possible ending: Frank helps protect witnesses even if their testimony implicates him. The split between the two players during the chase isn't decided.
 
 ## Co-op writing test
 
-Write for two active players in the same free-roaming story, not a lead and a sidekick. Give each player something useful to notice or do, then let them compare notes. A short optional proof of concept could use the existing shared station pinboard: Frank brings back the repeated paperwork pattern; she brings back proof the car still exists. Keep both clues reachable in solo play and don't assume separate per-seat quest state is already available.
+Write for two active players in the same free-roaming story, not a lead and a sidekick. Both should have something to contribute, but don't assign a fixed role to either player in the chase yet. Test whether a second player adds something to the scene and keep the story legible in solo play. Don't assume separate per-seat quest state is already available.
 
-Still open: her name, why she was disciplined or reassigned, the opening case, the precise corruption scheme and the missions. Don't treat the examples above as requirements or change existing missions on their account.
+Still open: her name and backstory, why they were paired, the opening case, the commissioner's name and exact scheme, and how the story missions divide up in co-op. Don't treat the examples above as requirements or change existing missions on their account.
