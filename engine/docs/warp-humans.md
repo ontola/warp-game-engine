@@ -668,7 +668,9 @@ What makes grown hair read as hair:
 
 Grown hair casts into the sun levels up to 12 m wide: a quarter of its
 strands, drawn a texel wide. The scalp under it gets about a third of the
-sun (its normal map's alpha is 0 there).
+sun (its normal map's alpha is 0 there). The lighter a hair,
+the fewer of them cast: fair and grey hair pass on most of the light they meet,
+by the same rule that shades the hair itself.
 
 Hair on the face (`assets::skinned::warp_beard`) follows from `androgen`, the
 age and the seed: from about the middle of the androgen range up it grows, and

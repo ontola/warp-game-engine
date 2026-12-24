@@ -174,6 +174,12 @@ fn step_hair(i:u32,anchor:vec3f,style:u32) {
     if g.info.z>=3u {springs[i].lag.w=share;}
     arguments[i]=vec4<u32>(count*select(FIBRE_VERTICES,grown_vertices(share),g.info.z==3u),1u,i*VERTICES_PER_HEAD,0u);
 }
+// The colour of a strand: the head's to the power `pigment`, or greyed, in
+// the strand's own shade.
+fn strand_dye(g:Groom,tint:f32,pigment:f32)->vec3f {
+    let grey=floor(tint*.5);
+    return mix(pow(max(g.tint.rgb,vec3f(1.e-4)),vec3f(pigment)),vec3f(.72,.71,.69),grey/8.)*(tint-2.*grey);
+}
 // The share of a head's strands that cast into a sun map.
 const SUN_SHARE:f32=.25;
 // Into a sun map (cam.vp its projection, cam.focal its texels per metre):
@@ -189,8 +195,12 @@ const SUN_SHARE:f32=.25;
     let towards=vec3<f32>(cam.vp[0].z,cam.vp[1].z,cam.vp[2].z);
     let projected=cross(towards,tangent);
     let across=projected*inverseSqrt(max(dot(projected,projected),1.e-12));
+    // Fair hair passes on most of the light it meets (`through`). The map
+    // holds only what stops it: the lighter the hair, the fewer hairs.
+    let dye=strand_dye(g,f.tint,1.);
+    let stops=step(fract(own.hash*61.7),1.-.72*sqrt(clamp(dot(dye,vec3f(.2126,.7152,.0722)),0.,1.)));
     // A lash a texel wide would darken the whole hollow under the eye.
-    let radius=max(f.radius*length(g.fit[1].xyz),.5/cam.focal)*step(1.e-6,dot(tangent,tangent))*select(1.,0.,own.part==2u);
+    let radius=max(f.radius*length(g.fit[1].xyz),.5/cam.focal)*step(1.e-6,dot(tangent,tangent))*select(stops,0.,own.part==2u);
     return cam.vp*vec4<f32>(world.xyz+lag+across*(f.side*radius),1.);
 }
 struct StrandOut {
@@ -243,10 +253,8 @@ fn through(depth:f32,tint:vec3f)->vec3f {
     let radius=f.radius*length(g.fit[1].xyz)*select(1.,mix(1.,select(.31,.67,g.info.z==4u),detail),g.info.z>=4u);
     let filtered=max(radius,.76*pixel);
     let edge=world.xyz+across*(f.side*filtered)+eye*AHEAD;
-    let grey=floor(f.tint*.5);
     // No two hairs of a head hold as much pigment.
-    let natural=pow(max(g.tint.rgb,vec3f(1.e-4)),vec3f(select(1.,.86+.28*own.hash,is_grown)));
-    let dye=mix(natural,vec3f(.72,.71,.69),grey/8.)*(f.tint-2.*grey);
+    let dye=strand_dye(g,f.tint,select(1.,.86+.28*own.hash,is_grown));
     var shade=mix(.66,1.08,smoothstep(0.,.78,lengthwise));
     var within=vec4f(-1.,0.,0.,0.);
     if is_grown {
