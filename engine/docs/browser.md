@@ -385,6 +385,25 @@ three): the room's longest pause went from 4.9 to 0.75 s, the match was built
 in 3.2 instead of 5.4 s and ready in 9.4 instead of 11.7 s. Six or seven
 pauses over 0.1 s are left, the longest about 1.5 s after the first.
 
+Every Luau game gets the same (`warp::ahead`). While its files are read, the
+people of its `humans` pools (`warp::humans::Pool::key`) and all its models
+are made in the workers. After that:
+
+- `init` pauses inside the script (`script::Host::run_slowly`): the step
+  budget's interrupt yields the Luau thread once a slice is used up, and a
+  long engine call can ask for a pause after it (`script::breathe`). The slice
+  is as long as the last pause, 8 to 250 ms, so a slow GPU does not make
+  `init` take minutes.
+- The scene is made one piece at a time (`LuaGame::next_scene_piece`):
+  plants, sky maps, one person, one actor, one street body.
+- The stand-in renderer, which only finds out which pipelines a game needs,
+  uploads nothing (`wgpu::webgpu::set_skip_uploads`).
+
+The test `a_game_made_ahead_is_the_same_game` (warp, `ahead.rs`) checks that
+Warp Theft Auto's scene is byte for byte the one built in a single call.
+On a 4-core cloud machine with a software GPU the longest step on the page went
+from 7.1 s to 0.9 s (the real renderer: skinning buffers and texture mips).
+
 ## Error reports (Sentry)
 
 `lobbies/game-room/host/web/error-report.js` sends the browser

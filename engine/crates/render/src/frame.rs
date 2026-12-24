@@ -2438,6 +2438,26 @@ fn eval_irradiance_up(sh: &[[f32; 4]; 9]) -> f32 {
     c1 * g(8) * (-1.0) + c4 * g(0) - c5 * g(6) + 2.0 * c2 * g(1)
 }
 
+/// No plants, crowds or wind: what the low tier can draw.
+fn plain_meshes(scene: &Scene) -> bool {
+    scene.meadow.is_none() && scene.far_grass.is_none()
+        && scene.voxel_forest.is_none() && scene.foliage_world.is_none()
+        && scene.foliage_representations.is_empty() && scene.foliage_source_groups.is_empty()
+        && scene.part_wind.is_empty() && scene.part_attachments.is_empty()
+        && scene.tree_wind_batches.is_empty() && scene.tree_wind_ranges.is_empty()
+        && scene.aggregate_lod.is_none() && scene.baked_animations.is_none()
+        && scene.procedural_terrain.is_none() && scene.crowd.is_none() && scene.swarm.is_none()
+        && scene.instances.iter().all(|i|i.flags & (crate::scene::FOLIAGE | crate::scene::LIVE_GRASS
+            | crate::scene::WIND_GRASS | crate::scene::PART_WIND)==0)
+}
+
+/// A scene the low tier a host asks for ([`set_force_forward`]) never draws,
+/// so its renderer reads the full shade whatever the host wants.
+pub fn needs_full_tier(scene: &Scene) -> bool {
+    !plain_meshes(scene) || scene.debris.is_some_and(|d| d.capacity > 0)
+        || scene.materials.iter().any(|m| m.flags & crate::scene::TERRAIN != 0)
+}
+
 impl Renderer {
     /// Set independent up axes for split-screen cameras (roll/loops/free flight).
     /// Pass an empty slice to restore the legacy world-up convention.
@@ -2824,15 +2844,7 @@ impl Renderer {
     /// bake on a worker. Headless captures use the full textures at creation.
     pub fn with_generated_streaming(gpu: &Gpu, scene: &Scene, light: &Lighting, stream_generated: bool) -> Renderer {
         let mut startup=crate::startup_profile::Trace::new();
-        let plain_meshes = scene.meadow.is_none() && scene.far_grass.is_none()
-            && scene.voxel_forest.is_none() && scene.foliage_world.is_none()
-            && scene.foliage_representations.is_empty() && scene.foliage_source_groups.is_empty()
-            && scene.part_wind.is_empty() && scene.part_attachments.is_empty()
-            && scene.tree_wind_batches.is_empty() && scene.tree_wind_ranges.is_empty()
-            && scene.aggregate_lod.is_none() && scene.baked_animations.is_none()
-            && scene.procedural_terrain.is_none() && scene.crowd.is_none() && scene.swarm.is_none()
-            && scene.instances.iter().all(|i|i.flags & (crate::scene::FOLIAGE | crate::scene::LIVE_GRASS
-                | crate::scene::WIND_GRASS | crate::scene::PART_WIND)==0);
+        let plain_meshes = plain_meshes(scene);
         // The low tier (KERN_FORWARD=1): the forward renderer with per-pixel
         // light; a game's own minimum profile keeps its vertex light.
         // `auto` (the phone hosts' default) only where the low tier draws the

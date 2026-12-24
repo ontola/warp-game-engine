@@ -195,9 +195,16 @@ pub fn read(scene: &mut Scene, path: &Path) -> Result<Document, String> {
     read_bytes(scene, &bytes, path)
 }
 
-/// [`read`] from the file's bytes (a GLB fetched by a web page): `path`
-/// names it (texture keys, errors) and its directory holds any external
-/// buffers and images (a GLB has none).
+
+/// The files a `.gltf` reads beside itself (buffers, images); none for a GLB.
+pub fn beside(path: &Path) -> Vec<std::path::PathBuf> {
+    if path.extension().and_then(|e| e.to_str()) != Some("gltf") { return Vec::new(); }
+    let Some(json) = vfs::read(path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) else { return Vec::new() };
+    let base = path.parent().unwrap_or(Path::new("."));
+    ["buffers", "images"].into_iter().filter_map(|k| json.get(k)?.as_array().cloned()).flatten()
+        .filter_map(|v| v.get("uri")?.as_str().filter(|u| !u.starts_with("data:")).map(|u| base.join(u.replace("%20", " ")))).collect()
+}
+
 /// What makes two `.gltf` files the same geometry: their nodes, meshes,
 /// accessors, buffer views and buffers (the URIs resolved from the same
 /// folder). Files that differ only in materials, such as one body in several
@@ -216,7 +223,8 @@ pub fn geometry_key(path: &Path) -> Option<String> {
 /// only the cluster descriptors are copied (`Scene::mesh_with_materials`),
 /// for the whole mesh, its named parts and its crush sections.
 pub fn load_variant(scene: &mut Scene, path: &Path, base: &Model) -> Result<Model, String> {
-    let doc = read(scene, path)?;
+    let bytes = vfs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let doc = read_parts(scene, &bytes, path, false)?;
     if doc.materials.len() != base.materials.len() {
         return Err(format!("{}: {} materials, its geometry's first file has {}", path.display(), doc.materials.len(), base.materials.len()));
     }
@@ -229,7 +237,13 @@ pub fn load_variant(scene: &mut Scene, path: &Path, base: &Model) -> Result<Mode
         vertex_parts: base.vertex_parts.clone(), parts })
 }
 
-pub fn read_bytes(scene: &mut Scene, bytes: &[u8], path: &Path) -> Result<Document, String> {
+/// [`read`] from the file's bytes (a GLB fetched by a web page): `path`
+/// names it (texture keys, errors) and its directory holds any external
+/// buffers and images (a GLB has none).
+pub fn read_bytes(scene: &mut Scene, bytes: &[u8], path: &Path) -> Result<Document, String> { read_parts(scene, bytes, path, true) }
+
+/// [`read_bytes`], without its nodes unless `geometry`.
+fn read_parts(scene: &mut Scene, bytes: &[u8], path: &Path, geometry: bool) -> Result<Document, String> {
     let g = ::gltf::Gltf::from_slice_without_validation(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     let base = path.parent().unwrap_or(Path::new("."));
     let mut buffers = Vec::new();
@@ -256,7 +270,8 @@ pub fn read_bytes(scene: &mut Scene, bytes: &[u8], path: &Path) -> Result<Docume
         }
     };
     let image = |index: usize| -> Result<image::RgbaImage, String> {
-        Ok(image::load_from_memory(&image_bytes(index)?).map_err(|e| format!("image {index}: {e}"))?.into_rgba8())
+        let data = image_bytes(index)?;
+        render::precook::step_picture(&format!("image {index} {}", data.len()), || Ok(image::load_from_memory(&data).map_err(|e| format!("image {index}: {e}"))?.into_rgba8()))
     };
     let key = path.display().to_string();
     // Hash each encoded image only once. Independent arrangements of a tree
@@ -347,10 +362,12 @@ pub fn read_bytes(scene: &mut Scene, bytes: &[u8], path: &Path) -> Result<Docume
                         let mr = pbr.metallic_roughness_texture().and_then(|t| t.texture().source()).map(|s| s.index());
                         let ao = m.occlusion_texture().and_then(|t| t.texture().source()).map(|s| s.index());
                         if mr.is_some() || ao.is_some() {
-                            let mr = mr.and_then(|i| image(i).ok());
-                            let ao = ao.and_then(|i| image(i).ok());
-                            let channel = |img: &Option<image::RgbaImage>, c: usize| img.as_ref().map(|i| image::GrayImage::from_fn(i.width(), i.height(), |x, y| image::Luma([i.get_pixel(x, y)[c]])));
-                            scene.textures[l as usize].orm = Some(render::scene::pack_material_map(vec![channel(&ao, 0), channel(&mr, 1), channel(&mr, 2)]));
+                            scene.textures[l as usize].orm = Some(render::precook::step_picture(&format!("material map {ao:?} {mr:?}"), || {
+                                let mr = mr.and_then(|i| image(i).ok());
+                                let ao = ao.and_then(|i| image(i).ok());
+                                let channel = |img: &Option<image::RgbaImage>, c: usize| img.as_ref().map(|i| image::GrayImage::from_fn(i.width(), i.height(), |x, y| image::Luma([i.get_pixel(x, y)[c]])));
+                                Ok(render::scene::pack_material_map(vec![channel(&ao, 0), channel(&mr, 1), channel(&mr, 2)]))
+                            })?);
                         }
                         l
                     }
@@ -410,7 +427,7 @@ pub fn read_bytes(scene: &mut Scene, bytes: &[u8], path: &Path) -> Result<Docume
     }
     let fallback = scene.add_material(Material { tint: [0.8; 3], layer: -1, roughness: 0.8, flags: 0, scale: 1.0, metal: 0.0 });
     // Walk every scene's node tree with accumulated transforms.
-    let mut stack: Vec<(::gltf::Node, Mat4)> = g.default_scene().or_else(|| g.scenes().next())
+    let mut stack: Vec<(::gltf::Node, Mat4)> = g.default_scene().or_else(|| g.scenes().next()).filter(|_| geometry)
         .map(|s| s.nodes().map(|n| (n, Mat4::IDENTITY)).collect()).unwrap_or_default();
     let mut nodes = Vec::new();
     while let Some((node, parent)) = stack.pop() {

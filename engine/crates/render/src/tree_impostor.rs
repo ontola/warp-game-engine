@@ -25,7 +25,7 @@ const SIDE_BANDS: usize = 5;
 /// height. Forward lighting uses a one-pixel error, i.e. about 24 pixels.
 const ERROR: f32 = 1.0 / 24.0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Mode {
     /// Control case for measuring the triangles versus fill trade-off.
     Rectangles,
@@ -219,11 +219,47 @@ pub fn bake(scene: &mut Scene, trees: &[Vec<Part<'_>>], mode: Mode) -> Option<Ve
     if trees.is_empty() || trees.len() > 32 {
         return None;
     }
+    use crate::precook::{step, step_picture, step_pod};
+    let sizes: Vec<_> = trees.iter().flatten().map(|p| (p.vertices.len(), p.indices.len())).collect();
+    // Made ahead, or here at the first step that asks.
+    let mut drawn = None;
+    let mut draw = || drawn.get_or_insert_with(|| draw_trees(scene, trees, mode)).clone();
+    let meshes: Vec<(usize, Vec<u32>, [f32; 4])> = step(&format!("tree cards {sizes:?}"), || draw().map(|(_, m)| m.into_iter().map(|(v, i, s)| (v.len(), i, s)).collect()))?;
+    let vertices = step_pod::<Vertex>("tree card corners", || draw().map(|(_, m)| m.into_iter().flat_map(|(v, ..)| v).collect()).unwrap_or_default());
+    let atlas = step_picture("tree pictures", || draw().map(|(a, _)| a).ok_or_else(String::new)).ok()?;
+    let material = scene.materials.len() as u32;
+    let mut at = 0;
+    let out = meshes.into_iter().map(|(count, indices, sphere)| {
+        at += count;
+        ClusterMesh::build_fixed(&[Part { vertices: &vertices[at - count..at], indices: &indices, material }], sphere)
+    }).collect();
+    let layer = scene.add_image(&format!("{NAME}{}", scene.textures.len()), atlas);
+    scene.add_material(Material {
+        tint: [1.; 3],
+        layer,
+        roughness: 0.95,
+        // Both faces rasterize. The normals describe the whole crown,
+        // so turning them towards the eye with TWO_SIDED would invert
+        // the light across a curved line inside a single projection.
+        flags: MASK,
+        scale: if mode == Mode::Strips {
+            STRIP_SCALE
+        } else {
+            1.
+        },
+        metal: 0.,
+    });
+    Some(out)
+}
+
+/// Each tree's cards: vertices, indices and bounding sphere.
+type Cards = (Vec<Vertex>, Vec<u32>, [f32; 4]);
+
+fn draw_trees(scene: &Scene, trees: &[Vec<Part<'_>>], mode: Mode) -> Option<(RgbaImage, Vec<Cards>)> {
     let layout = Layout::new(trees.len() as u32, mode);
     let width = layout.width;
     let mut atlas = RgbaImage::new(width, width);
     let mut out = Vec::new();
-    let material = scene.materials.len() as u32;
     for (tree, parts) in trees.iter().enumerate() {
         let (lo, hi, root) = bounds(scene, parts)?;
         let center = (hi + lo) * 0.5;
@@ -345,32 +381,9 @@ pub fn bake(scene: &mut Scene, trees: &[Vec<Part<'_>>], mode: Mode) -> Option<Ve
             }
         }
         let sphere = center.extend((hi - center).length()).to_array();
-        out.push(ClusterMesh::build_fixed(
-            &[Part {
-                vertices: &vertices,
-                indices: &indices,
-                material,
-            }],
-            sphere,
-        ));
+        out.push((vertices, indices, sphere));
     }
-    let layer = scene.add_image(&format!("{NAME}{}", scene.textures.len()), atlas);
-    scene.add_material(Material {
-        tint: [1.; 3],
-        layer,
-        roughness: 0.95,
-        // Both faces rasterize. The normals describe the whole crown,
-        // so turning them towards the eye with TWO_SIDED would invert
-        // the light across a curved line inside a single projection.
-        flags: MASK,
-        scale: if mode == Mode::Strips {
-            STRIP_SCALE
-        } else {
-            1.
-        },
-        metal: 0.,
-    });
-    Some(out)
+    Some((atlas, out))
 }
 
 /// Append the terminal cut after any existing levels. The interval above

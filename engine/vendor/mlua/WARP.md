@@ -24,3 +24,7 @@ Warp's own addition (all targets):
   replaces a `set_interrupt` callback that did the same through
   `callback_error_ext` on every interrupt, which cost more than half of the
   time Luau games spent running scripts.
+- `Lua::set_slice_due(fn() -> bool)` (same files): asked by the same
+  interrupt; true yields the running Lua thread, so a host can spread one long
+  call over several frames (`script::Host::run_slowly`). Never yields where
+  Luau cannot (inside a native call or a metamethod).

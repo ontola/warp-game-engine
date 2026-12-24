@@ -19,7 +19,7 @@ pub const MAX_ACTORS: usize = 256;
 pub const MAX_JOINTS: usize = 256;
 pub const MAX_VERTICES: usize = 1_600_000;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Influence {
     pub joints: [u32; 8],
     pub weights: [f32; 8],

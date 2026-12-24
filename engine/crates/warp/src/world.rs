@@ -614,10 +614,12 @@ impl World {
     fn load_model(&mut self, file: &Path) -> Result<assets::gltf::Model, String> {
         let mode = app::graphics::tree_impostors();
         let key = assets::gltf::geometry_key(file);
+        let ahead = crate::ahead::model_key(file, mode);
+        script::breathe();
         let model = match key.as_ref().and_then(|k| self.shared_geometry.get(k)) {
-            Some(base) => assets::gltf::load_variant(&mut self.scene, file, &base.clone())?,
+            Some(base) => render::precook::scope(&ahead, || assets::gltf::load_variant(&mut self.scene, file, base))?,
             None => {
-                let model = assets::gltf::load_with_tree_lod(&mut self.scene, file, mode)?;
+                let model = render::precook::scope(&ahead, || assets::gltf::load_with_tree_lod(&mut self.scene, file, mode))?;
                 if let Some(k) = key { self.shared_geometry.insert(k, model.clone()); }
                 model
             }
