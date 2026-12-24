@@ -99,8 +99,11 @@ pub(super) fn apply(rig: &Rig, body: &Skeleton, palette: &mut [Mat4], ride: Ride
             let j = joint(bone);
             palette[j] = Mat4::from_rotation_translation(q, to - q * start) * palette[j];
         }
-        // Undo what the chain did to the foot, so it points ahead, toes a
-        // touch down.
+        // The foot and toes go with the ankle (each joint is posed on its
+        // own), then lose what the chain did to them, so the foot points
+        // ahead, toes a touch down.
+        let follow = Mat4::from_translation(ankle - f);
+        for b in [foot, toe] { palette[joint(b)] = follow * palette[joint(b)]; }
         let (_, rot, _) = palette[joint(foot)].to_scale_rotation_translation();
         let (_, rest_rot, _) = body.to_rest[foot as usize].to_scale_rotation_translation();
         let level = rest_rot * rot.inverse();
