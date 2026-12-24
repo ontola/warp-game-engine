@@ -18,14 +18,21 @@ now has its own ground (`dr_blend_low`): all materials share three look-ups
 from the four nearest cells. Boulders use two look-ups instead of 3D noise.
 Desktop is unchanged.
 
-Same phone, same APK with only `surface.wgsl` swapped, one run each, three
-minutes of cool-down before the second (battery 41.7 to 43.0 and 40.9 to
-41.2 degrees, thermal status 0):
+Same phone, same APK with only `surface.wgsl` swapped, in the order old, new,
+plain, old, new, with about three minutes of cool-down between runs (battery
+39.8 to 43 degrees, thermal status 0). "Plain" is the new shader with one flat
+colour per material. Every run rides its own random course, so differences of
+a few ms say nothing. GPU, both runs:
 
-| 3D lines | GPU before | GPU after | Frame before | Frame after |
-| --- | --- | --- | --- | --- |
-| 540 | 13.4 ms | 3.9 ms | 20.1 ms | 16.7 ms |
-| 1080 | 37.2 ms | 6.8 ms | 44.9 ms | 16.6 ms (p95 17.4) |
+| 3D lines | GPU old | GPU new | GPU plain | Frame old | Frame new |
+| --- | --- | --- | --- | --- | --- |
+| 540 | 13.4, 14.2 ms | 3.9, 5.0 ms | 4.7 ms | 20.1, 21.7 ms | 16.7, 16.6 ms |
+| 1080 | 37.2, 38.9 ms | 6.8, 8.3 ms | 9.2 ms | 44.9, 46.0 ms | 16.6, 16.8 ms |
+
+So the old pattern was nearly all of the cost, and the new one can't be told
+from a plain ground. In 90 s of free play with adaptive quality it held 60 fps
+at 918 to 1026 lines, with one busy stretch of 21 ms a frame at 864 lines
+(GPU 11.5 to 16.7 ms).
 
 A cold phone ran the old ground 15 to 20% faster than the table (11.2 and
 30.0 ms).

@@ -383,7 +383,7 @@ Both games use [batched masonry](kit.md#kitmasonry) for architectural details.
 - **Downhill Rush:** the Godot game ported to Luau (`games/downhill-rush`):
   playable with bots, all five landscapes; checked on the RTX 5070 Ti
   (10.0 to 11.4 ms GPU at 4K, desert 8.8) and a Xiaomi 15 (low tier, 60 fps at
-  1080 lines, 6.8 ms GPU); not on a Quest; synth sound, recordings being picked.
+  1080 lines, 7 to 8 ms GPU, dips in busy scenes); not on a Quest; synth sound, recordings being picked.
   Its HUD stickers are tilted and animated with `hud.tilt` (any Luau game
   can turn and scale boxes, circles and text).
   Mountains mix seventeen kinds of section (forks, a ridge, one huge ramp,
