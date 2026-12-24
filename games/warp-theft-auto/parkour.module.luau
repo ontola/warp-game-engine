@@ -5,9 +5,9 @@ local facade = require("facade")
 local v, up = vector.create, util.UP
 local hip = up*.85
 local parkour = {}
--- Pose for moving from one hold up to the next. Warp Humans names it
--- "climb_up" once that lands on main; until then the hang pose moves along.
-local CLIMB_UP = "climb"
+-- Pose for moving from one hold up to the next: the leading hand reaches
+-- first, the trailing one leaves late.
+local CLIMB_UP = "climb_up"
 
 local function ease(a,b,x)
 	local k=math.clamp((x-a)/(b-a),0,1)
@@ -139,13 +139,13 @@ local function place(p,a,pos,pose,t,below)
 	p.yaw,p.walk.yaw,p.pos,p.speed=yaw,yaw,pos,0
 	p.walk.vel,p.walk.grounded=util.ZERO,false
 	world.place(p.body,pos+hip,yaw)
-	-- Alternate the hands at each half stride. One wrist stays on the
-	-- lip while the other moves past it. Stopping freezes both contacts.
-	local spread=.10-math.abs((a.offset-a.startOffset+.10)%.40-.20)
-	-- support.x is the lip depth (0 for the flat top of a box), support.y
-	-- how far below the old hold was while moving up to this one.
+	-- The distance moved along the lip, in the actor's frame (+X is the
+	-- actor's left). Warp Humans moves the hands over each other from it,
+	-- so stopping freezes both contacts. support.x is how far the lip
+	-- sticks out of the wall (0 for the deep top of a box), support.y how
+	-- far below the old lip was while moving up to this one.
 	p.climbPose={pos=pos,yaw=yaw+math.pi,pose=pose,t=t,
-		grip=v(spread,d.y,vector.dot(d,a.forward)),
+		grip=v(a.startOffset-a.offset,d.y,vector.dot(d,a.forward)),
 		support=v(if a.hold then a.hold.depth else 0,below or 0,0),visible=true}
 end
 

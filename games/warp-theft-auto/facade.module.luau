@@ -259,7 +259,8 @@ function facade.dress(s,owner,opts)
 				end
 			end
 		end
-		local start = opts.from or if wall.front and opts.front then (opts.ground or fascia) else fascia
+		-- Keep the street doorway (2.5 m) and its lintel clear on the front.
+		local start = opts.from or if wall.front and opts.front then (opts.ground or opts.street+4.2) else fascia
 		for _,y in fill(levels,start,opts.rim.top) do
 			course(s,ctx,wall,y,.14,.2,"band",if style=="warehouse" then METAL else trim)
 		end

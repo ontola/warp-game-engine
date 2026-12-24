@@ -20,8 +20,11 @@ The [motion lab](../../games/motion-lab) exercises both presets, opt-in reactive
 Warp Humans and an optional GPU swarm. The swarm is decorative and follows
 fixed lanes on a horizontal plane. The human response layer runs locally.
 Donut Patrol uses the fitted human rig for jumps, vaults, ledge hangs,
-pull-ups and getting into and out of parked cars. The four traversal poses
-use the existing replicated pose, progress and target fields.
+hand-over-hand traverses, pull-ups and getting into and out of parked cars,
+with the outside hand pulling the door open and shut. Its players and
+patrol officer move their fingers with each action. The five traversal
+poses use the existing replicated pose, progress and target fields.
+Building doors that a hand pushes open are still open.
 
 ## Warp Humans
 
