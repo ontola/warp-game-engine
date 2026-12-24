@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Neural TAA against tree shimmer, 24 December](2026-12-24-neural-taa.md)
 - [Warp Humans hands on doors and ledges, 24 December](2026-12-24-warp-humans-hands.md)
 - [Rally ford and Port Meridian water, 24 December](2026-12-24-game-water.md)
 - [River rocks and contact waves, 24 December](2026-12-24-river-rapids.md)
