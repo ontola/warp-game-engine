@@ -12,6 +12,8 @@
 --   console  the box a row of plates sits on
 --   shield   the glareshield over a panel
 --   tedac    the gunner's sight display between its two handgrips
+--   notes    the paper start-up checklist on its clipboard; done steps
+--            are struck through in pen
 -- `tilt` leans the top away: 0 faces the crew, 90 faces up.
 -- The moulded parts round them (walls, sills, canopy frame, seat) follow
 -- the eye points.
@@ -107,6 +109,9 @@ plate("pilot", PILOT, "BRAKES", -0.355, -0.204, 0.118)
 add("pilot", PILOT, "rotor_brake", "ROTOR", "toggle", -0.400, TOP, -0.200, "Rotor brake: release before the engines turn the rotor")
 add("pilot", PILOT, "park_brake", "PARK", "toggle", -0.310, TOP, -0.200, "Parking brake on the main wheels")
 
+-- The start-up checklist on a board clamped to the right console.
+panel("pilot", PILOT, "notes", 0.130, -0.505, -0.290, 0.180, 0.240, 0.004, 62)
+
 -- Gunner (front seat): the sight display (TEDAC) in the middle between its
 -- two handgrips, a display either side, a side-stick on the right.
 local TEDAC = 14
@@ -128,10 +133,11 @@ end
 local sight, outward = on(0, -0.335, -0.50, TEDAC, 0.12)
 for i, k in {
 	{ "sight", "SIGHT", "Aim the gun with your helmet (HEAD) or the nose camera (TADS)" },
-	{ "vision", "VIDEO", "Picture: day, night vision (green) or thermal" },
+	{ "vision", "VIDEO", "Picture: day, night vision (green), thermal white hot or black hot" },
 	{ "tads_zoom", "FOV", "TADS field of view: wide, medium, narrow, zoom" },
+	{ "tads_lock", "LOCK", "Lock the TADS on the vehicle nearest the crosshair, or let go" },
 } do
-	local x, y, z = sight((i - 2) * 0.062, -0.094, 0.006)
+	local x, y, z = sight((i - 2.5) * 0.050, -0.094, 0.006)
 	add("gunner", GUNNER, k[1], k[2], "key", x, y, z, k[3], outward)
 end
 add("gunner", GUNNER, "ort", "SIGHT GRIP", "grip", 0.180, -0.45, -0.40, "Look through the TADS: the stick (or mouse) moves the sight")
@@ -143,6 +149,7 @@ add("gunner", GUNNER, "gun", "GUN 30 MM", "toggle", -0.290, TOP, -0.371, "Action
 -- Blank covers where nothing is fitted.
 plate("gunner", GUNNER, "COMMS", -0.335, -0.490, 0.090)
 plate("gunner", GUNNER, "STOWAGE", 0.335, -0.440, 0.190)
+panel("gunner", GUNNER, "notes", 0.325, -0.505, -0.350, 0.165, 0.220, 0.004, 55)
 
 return { cockpit = {
 	eyes = { PILOT, GUNNER },

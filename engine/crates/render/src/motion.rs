@@ -466,7 +466,7 @@ mod tests {
                 timestamp_writes:None,occlusion_query_set:None,multiview_mask:None});}
             let out=motion.render(&gpu,&mut encoder,0,view,MotionInputs {opaque_depth:&depth,visibility:&vis,visible:&visible,
                 grass:None,transparency:None,far_grass:None,voxel:None,meadow:None},None).unwrap();
-            motion.finish_frame(&mut encoder);gpu.queue.submit([encoder.finish()]);out
+            motion.finish_frame(&mut encoder);gpu.submit([encoder.finish()]);out
         };
         frame(true);
         topology.write(&gpu,0,0,bytemuck::cast_slice(&triangle(0.5)));
@@ -476,7 +476,7 @@ mod tests {
             let buf=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:None,size:(row*N) as u64,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
             let mut enc=gpu.device.create_command_encoder(&Default::default());
             enc.copy_texture_to_buffer(tex.as_image_copy(),wgpu::TexelCopyBufferInfo {buffer:&buf,layout:wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(row),rows_per_image:Some(N)}},tex.size());
-            gpu.queue.submit([enc.finish()]);buf.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+            gpu.submit([enc.finish()]);buf.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
             let data=buf.slice(..).get_mapped_range().unwrap();
             (0..N).flat_map(|y|{let d=&data;(0..N).map(move |x|d[(y*row+x*bytes) as usize..(y*row+(x+1)*bytes) as usize].to_vec())}).collect::<Vec<_>>()
         };

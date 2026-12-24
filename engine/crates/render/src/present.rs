@@ -96,7 +96,7 @@ impl Presenter {
             wgpu::TexelCopyTextureInfo{texture:&target,mip_level:0,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::All},
             wgpu::TexelCopyBufferInfo{buffer:&readback,layout:wgpu::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(row),rows_per_image:Some(height)}},
             target.size());
-        let submission=gpu.queue.submit([encoder.finish()]);
+        let submission=gpu.submit([encoder.finish()]);
         let (sender,receiver)=std::sync::mpsc::channel();
         readback.slice(..).map_async(wgpu::MapMode::Read,move|result|{let _=sender.send(result);});
         gpu.device.poll(wgpu::PollType::Wait{submission_index:Some(submission),timeout:Some(std::time::Duration::from_secs(5))}).map_err(|e|format!("Screenshot GPU wait: {e:?}"))?;
@@ -213,7 +213,7 @@ impl Presenter {
             pass.draw(0..3, 0..1);
         }
         if layer.is_some() { if let Some(profile) = profile.as_mut() { profile.resolve(&mut encoder)?; } }
-        gpu.queue.submit([encoder.finish()]);
+        gpu.submit([encoder.finish()]);
         Ok(())
     }
 
@@ -312,7 +312,7 @@ impl Presenter {
             hud.render(&mut pass)?;
         }
         if hud.is_some() { if let Some(profile) = profile.as_mut() { profile.resolve(&mut encoder)?; } }
-        gpu.queue.submit([encoder.finish()]);
+        gpu.submit([encoder.finish()]);
         Ok(())
     }
 }

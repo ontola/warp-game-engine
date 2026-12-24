@@ -460,7 +460,7 @@ impl DebrisRenderer {
         let read = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("debris readback"), size: bytes.max(4), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(instances, self.spec.first as u64 * size, &read, 0, bytes);
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         read.slice(..).map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
         gpu.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| format!("{e:?}"))?;

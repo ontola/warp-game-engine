@@ -160,7 +160,7 @@ impl Region {
     /// Blocking readback of the range as words (tests and diagnostics).
     pub fn read(&self,gpu:&Gpu)->Vec<u32> {
         let out=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("region readback"),size:self.size.max(4),usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
-        let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(&self.buffer,self.offset,&out,0,self.size);gpu.queue.submit([enc.finish()]);
+        let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(&self.buffer,self.offset,&out,0,self.size);gpu.submit([enc.finish()]);
         out.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let view=out.slice(..).get_mapped_range().expect("region readback");let words=bytemuck::cast_slice::<u8,u32>(&view).to_vec();drop(view);words
     }
@@ -463,7 +463,7 @@ mod tests {
   let view=|size|crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[size;2]};
   for (camera,shadow) in [(128,1),(1,128),(128,128),(1,1),(128,1)] {
    let mut enc=gpu.device.create_command_encoder(&Default::default());
-   selector.union_consumers_budget(&gpu,&mut enc,&[ConsumerView::camera(view(camera)),ConsumerView::shadow(view(shadow))],1.,8,[100;2],&empty).unwrap();gpu.queue.submit([enc.finish()]);
+   selector.union_consumers_budget(&gpu,&mut enc,&[ConsumerView::camera(view(camera)),ConsumerView::shadow(view(shadow))],1.,8,[100;2],&empty).unwrap();gpu.submit([enc.finish()]);
    let count=read(&gpu,&selector.counters)[0]as usize;let records=selector.records.read(&gpu);let roles=selector.record_consumers.read(&gpu);let roots=selector.demand.read(&gpu);
    for (consumer,size) in [camera,shadow].into_iter().enumerate() {
     let mut cut=records.chunks_exact(4).take(count).zip(&roles).filter(|(_,role)|**role&(256<<consumer)!=0).map(|(r,_)|r[1]).collect::<Vec<_>>();
@@ -473,7 +473,7 @@ mod tests {
    assert_eq!(selector.fallback.read(&gpu),[0]);
   }
   selector.publish_asset_pages(&gpu,&[(1,false,2)]).unwrap();
-  let mut enc=gpu.device.create_command_encoder(&Default::default());selector.union_consumers(&gpu,&mut enc,&[ConsumerView::camera(view(128)),ConsumerView::shadow(view(1))],1.,8,&empty).unwrap();gpu.queue.submit([enc.finish()]);
+  let mut enc=gpu.device.create_command_encoder(&Default::default());selector.union_consumers(&gpu,&mut enc,&[ConsumerView::camera(view(128)),ConsumerView::shadow(view(1))],1.,8,&empty).unwrap();gpu.submit([enc.finish()]);
   let roots=selector.demand.read(&gpu);assert_eq!((roots[2],roots[6]),(1,1),"missing child preserves a complete resident ancestor for each consumer");assert_eq!(read(&gpu,&selector.counters)[0],0);
  }
  #[test]
@@ -499,7 +499,7 @@ mod tests {
    let consumer=ConsumerView::camera(crate::part_wind::AnimationView {view_projection:projection*view,viewport:[128;2]});
    let mut encoder=gpu.device.create_command_encoder(&Default::default());
    selector.union_consumers_budget(&gpu,&mut encoder,&[consumer],1.,8,[32;2],&depth).unwrap();
-   gpu.queue.submit([encoder.finish()]);
+   gpu.submit([encoder.finish()]);
    assert_eq!(read(&gpu,&selector.counters)[0],expected_parts,"camera z={camera_z}, yaw={deg}");
    assert_eq!(selector.fallback.read(&gpu),[0]);
   }
@@ -528,7 +528,7 @@ mod tests {
    gpu.queue.write_buffer(&selector.refiner.state,state+85*4,bytemuck::bytes_of(&source_scale));
    let mut encoder=gpu.device.create_command_encoder(&Default::default());
    selector.union_consumers_budget(&gpu,&mut encoder,&[view],1.,slots,[100;2],&empty).unwrap();
-   gpu.queue.submit([encoder.finish()]);
+   gpu.submit([encoder.finish()]);
    let words=read(&gpu,&selector.refiner.state);
    let cut=&words[(state/4) as usize..];
    assert_eq!(cut[69],sources,"source clusters at scale {source_scale}, slots {slots}");
@@ -557,7 +557,7 @@ mod tests {
    gpu.queue.write_buffer(&selector.refiner.state,crate::foliage_refine::STATE_OFFSET+85*4,bytemuck::bytes_of(&scale));
    let mut encoder=gpu.device.create_command_encoder(&Default::default());
    selector.union_consumers_marked(&gpu,&mut encoder,&[view],1.,8,[100;2],&empty,None,None,band).unwrap();
-   gpu.queue.submit([encoder.finish()]);
+   gpu.submit([encoder.finish()]);
    assert_eq!(read(&gpu,&selector.counters)[0],2);
    let records=selector.records.read(&gpu);
    let mut ids=[records[1],records[5]];ids.sort();ids
@@ -600,7 +600,7 @@ mod tests {
   let view=ConsumerView::camera(crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[128;2]});
   let mut enc=gpu.device.create_command_encoder(&Default::default());
   selector.union_consumers_budget(&gpu,&mut enc,&[view],1.,8,[100;2],&empty).unwrap();
-  gpu.queue.submit([enc.finish()]);
+  gpu.submit([enc.finish()]);
   assert_eq!(read(&gpu,&selector.counters)[0],1);
   assert_eq!(selector.records.read(&gpu)[1],2);
   assert_eq!(selector.fallback.read(&gpu),[0]);
@@ -616,7 +616,7 @@ mod tests {
   let view=|size|crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[size;2]};
   let cut=|slots:u32|{
    let mut enc=gpu.device.create_command_encoder(&Default::default());
-   selector.union_consumers_budget(&gpu,&mut enc,&[ConsumerView::camera(view(128)),ConsumerView::shadow(view(1))],1.,slots,[100;2],&empty).unwrap();gpu.queue.submit([enc.finish()]);
+   selector.union_consumers_budget(&gpu,&mut enc,&[ConsumerView::camera(view(128)),ConsumerView::shadow(view(1))],1.,slots,[100;2],&empty).unwrap();gpu.submit([enc.finish()]);
    let count=read(&gpu,&selector.counters)[0]as usize;let records=selector.records.read(&gpu);let roles=selector.record_consumers.read(&gpu);let roots=selector.demand.read(&gpu);
    let mut camera=records.chunks_exact(4).take(count).zip(&roles).filter(|(_,role)|**role&256!=0).map(|(r,_)|r[1]).collect::<Vec<_>>();
    if roots[2]!=0 {camera.push(0);}camera.sort();
@@ -660,7 +660,7 @@ mod tests {
    gpu.queue.write_buffer(&selector.refiner.state,state_offset+88*4,bytemuck::bytes_of(&512u32));
    let mut enc=gpu.device.create_command_encoder(&Default::default());
    selector.union_consumers_budget(&gpu,&mut enc,&[ConsumerView::camera(view),ConsumerView::shadow(view)],1.,2048,[1024;2],&empty).unwrap();
-   gpu.queue.submit([enc.finish()]);
+   gpu.submit([enc.finish()]);
    let state=read(&gpu,&selector.refiner.state);
    let count=state[0]as usize;
    let state=&state[(state_offset/4) as usize..];
@@ -719,7 +719,7 @@ mod tests {
  fn read(gpu:&Gpu,b:&wgpu::Buffer)->Vec<u32> {
   let out=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("selector test readback"),size:b.size(),usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
   let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(b,0,&out,0,b.size());
-  let submission=gpu.queue.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::sync_channel(1);
+  let submission=gpu.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::sync_channel(1);
   out.slice(..).map_async(wgpu::MapMode::Read,move|r|{let _=tx.send(r);});
   gpu.device.poll(wgpu::PollType::Wait {submission_index:Some(submission),timeout:Some(std::time::Duration::from_secs(30))}).unwrap();rx.recv().unwrap().unwrap();
   let bytes=out.slice(..).get_mapped_range().unwrap();bytes.chunks_exact(4).map(bytemuck::pod_read_unaligned).collect()
@@ -746,7 +746,7 @@ mod tests {
   for visible in [false,true,false,true] {
    let camera=CameraDepth {projection:Mat4::IDENTITY,pyramid:if visible {&clear}else{&blocked}};
    let mut enc=gpu.device.create_command_encoder(&Default::default());
-   selector.union_consumers_budget_depth(&gpu,&mut enc,&views,1.,4,[100;2],&clear,Some(&[camera])).unwrap();gpu.queue.submit([enc.finish()]);
+   selector.union_consumers_budget_depth(&gpu,&mut enc,&views,1.,4,[100;2],&clear,Some(&[camera])).unwrap();gpu.submit([enc.finish()]);
    assert_eq!(read(&gpu,&selector.seed_visibility),[u32::from(visible)]);
    let demand=selector.demand.read(&gpu);assert_eq!(demand[1],512|if visible{256}else{0});
    assert_eq!(selector.fallback.read(&gpu),[0]);
@@ -755,7 +755,7 @@ mod tests {
   let cameras=[CameraDepth {projection:Mat4::IDENTITY,pyramid:&blocked},CameraDepth {projection:Mat4::IDENTITY,pyramid:&clear}];
   let views=[ConsumerView::camera(view),ConsumerView::camera(view),ConsumerView::shadow(view)];
   let mut enc=gpu.device.create_command_encoder(&Default::default());
-  selector.union_consumers_budget_depth(&gpu,&mut enc,&views,1.,4,[100;2],&clear,Some(&cameras)).unwrap();gpu.queue.submit([enc.finish()]);
+  selector.union_consumers_budget_depth(&gpu,&mut enc,&views,1.,4,[100;2],&clear,Some(&cameras)).unwrap();gpu.submit([enc.finish()]);
   assert_eq!(selector.demand.read(&gpu)[1],768);
   let mut enc=gpu.device.create_command_encoder(&Default::default());
   assert!(selector.union_consumers_budget_depth(&gpu,&mut enc,&views,1.,4,[100;2],&clear,Some(&cameras[..1])).is_err());
@@ -764,19 +764,19 @@ mod tests {
   let views_away=[ConsumerView::camera(view),ConsumerView::camera(crate::part_wind::AnimationView {view_projection:away,viewport:[128;2]}),ConsumerView::shadow(view)];
   let cameras_away=[CameraDepth {projection:Mat4::IDENTITY,pyramid:&blocked},CameraDepth {projection:away,pyramid:&clear}];
   let mut enc=gpu.device.create_command_encoder(&Default::default());
-  selector.union_consumers_budget_depth(&gpu,&mut enc,&views_away,1.,4,[100;2],&clear,Some(&cameras_away)).unwrap();gpu.queue.submit([enc.finish()]);
+  selector.union_consumers_budget_depth(&gpu,&mut enc,&views_away,1.,4,[100;2],&clear,Some(&cameras_away)).unwrap();gpu.submit([enc.finish()]);
   assert_eq!(selector.demand.read(&gpu)[1],512);
   let views_four=[ConsumerView::camera(view),ConsumerView::camera(view),views_away[1],ConsumerView::camera(view),ConsumerView::shadow(view)];
   for visible in [true,false] {
    let cameras_four=[CameraDepth {projection:Mat4::IDENTITY,pyramid:&blocked},CameraDepth {projection:Mat4::IDENTITY,pyramid:&blocked},CameraDepth {projection:away,pyramid:&clear},CameraDepth {projection:Mat4::IDENTITY,pyramid:if visible {&clear}else{&blocked}}];
-   let mut enc=gpu.device.create_command_encoder(&Default::default());selector.union_consumers_budget_depth(&gpu,&mut enc,&views_four,1.,4,[100;2],&clear,Some(&cameras_four)).unwrap();gpu.queue.submit([enc.finish()]);
+   let mut enc=gpu.device.create_command_encoder(&Default::default());selector.union_consumers_budget_depth(&gpu,&mut enc,&views_four,1.,4,[100;2],&clear,Some(&cameras_four)).unwrap();gpu.submit([enc.finish()]);
    assert_eq!(selector.demand.read(&gpu)[1],512|if visible {256}else{0});
   }
   // Wind envelope crossing the near plane must fail open, even with full depth.
   trees[0].scale[1]=1.;selector._instances.write(&gpu,0,bytemuck::cast_slice(&trees));
   let mut enc=gpu.device.create_command_encoder(&Default::default());
   let views=[ConsumerView::camera(view),ConsumerView::shadow(view)];
-  selector.union_consumers_budget_depth(&gpu,&mut enc,&views,1.,4,[100;2],&clear,Some(&[CameraDepth {projection:Mat4::IDENTITY,pyramid:&blocked}])).unwrap();gpu.queue.submit([enc.finish()]);
+  selector.union_consumers_budget_depth(&gpu,&mut enc,&views,1.,4,[100;2],&clear,Some(&[CameraDepth {projection:Mat4::IDENTITY,pyramid:&blocked}])).unwrap();gpu.submit([enc.finish()]);
   assert_eq!(selector.demand.read(&gpu)[1],768);
  }
  #[test]
@@ -791,7 +791,7 @@ mod tests {
   let views=[ConsumerView::camera(crate::part_wind::AnimationView {view_projection:Mat4::perspective_infinite_reverse_rh(1.,1.,0.05),viewport:[128;2]})];
   for _ in 0..3 {
    let mut enc=gpu.device.create_command_encoder(&Default::default());
-   selector.union_consumers_budget(&gpu,&mut enc,&views,0.01,2,[201;2],&empty).unwrap();gpu.queue.submit([enc.finish()]);
+   selector.union_consumers_budget(&gpu,&mut enc,&views,0.01,2,[201;2],&empty).unwrap();gpu.submit([enc.finish()]);
    assert_eq!(selector.direct.read(&gpu),[1,2]);assert_eq!(selector.fallback.read(&gpu),[0,0]);
    assert_eq!(read(&gpu,&selector.refiner.state)[(crate::foliage_refine::STATE_OFFSET/4) as usize..].to_vec()[1],201);
   }
@@ -807,7 +807,7 @@ mod tests {
   let selector=Selector::new(&gpu,&nodes,&trees,4,4).unwrap();let empty=depth(&gpu,0.);
   let views=[ConsumerView::camera(crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[128;2]})];
   for _ in 0..3 {
-   let mut enc=gpu.device.create_command_encoder(&Default::default());selector.union_consumers_budget(&gpu,&mut enc,&views,0.01,4,[6;2],&empty).unwrap();gpu.queue.submit([enc.finish()]);
+   let mut enc=gpu.device.create_command_encoder(&Default::default());selector.union_consumers_budget(&gpu,&mut enc,&views,0.01,4,[6;2],&empty).unwrap();gpu.submit([enc.finish()]);
    assert_eq!(selector.direct.read(&gpu),[1,4]);assert_eq!(selector.fallback.read(&gpu),[0,0]);
    let state=read(&gpu,&selector.refiner.state)[(crate::foliage_refine::STATE_OFFSET/4) as usize..].to_vec();assert_eq!(state[1],6);assert_eq!(state[15],0);
   }
@@ -828,7 +828,7 @@ mod tests {
   let views=[ConsumerView::camera(projection),ConsumerView::shadow(projection)];
   for _ in 0..3 {
    let mut enc=gpu.device.create_command_encoder(&Default::default());
-   selector.union_consumers_budget(&gpu,&mut enc,&views,0.01,4,[10;2],&empty).unwrap();gpu.queue.submit([enc.finish()]);
+   selector.union_consumers_budget(&gpu,&mut enc,&views,0.01,4,[10;2],&empty).unwrap();gpu.submit([enc.finish()]);
    assert_eq!(selector.direct.read(&gpu),[2,0],"camera refinement must retry after sibling cut refunds seven splats");
    assert_eq!(selector.fallback.read(&gpu),[0,0]);
    let state=read(&gpu,&selector.refiner.state)[(crate::foliage_refine::STATE_OFFSET/4) as usize..].to_vec();assert_eq!(&state[..3],&[4,7,7]);assert_eq!(state[15],0);
@@ -855,7 +855,7 @@ mod tests {
   let shadow=crate::part_wind::AnimationView {view_projection:Mat4::from_scale(glam::Vec3::new(0.1,1.,1.)),viewport:[128;2]};
   for _ in 0..3 {
    let mut enc=gpu.device.create_command_encoder(&Default::default());
-   selector.union_consumers_budget(&gpu,&mut enc,&[ConsumerView::camera(camera),ConsumerView::shadow(shadow)],0.01,16,[100;2],&empty).unwrap();gpu.queue.submit([enc.finish()]);
+   selector.union_consumers_budget(&gpu,&mut enc,&[ConsumerView::camera(camera),ConsumerView::shadow(shadow)],0.01,16,[100;2],&empty).unwrap();gpu.submit([enc.finish()]);
    let state=read(&gpu,&selector.refiner.state)[(crate::foliage_refine::STATE_OFFSET/4) as usize..].to_vec();assert_eq!(state[15],0,"active queue must fit");assert!(state[29]<=2,"bounded dormant storage");
    let count=read(&gpu,&selector.counters)[0]as usize;
    let mut cut=selector.records.read(&gpu).chunks_exact(4).take(count).map(|r|r[1]).collect::<Vec<_>>();cut.sort();
@@ -881,10 +881,10 @@ mod tests {
   let projection=crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[128;2]};
   let consumers=[ConsumerView::camera(projection),ConsumerView::shadow(projection)];
   let draw=|slots,cap| {
-   let mut enc=gpu.device.create_command_encoder(&Default::default());selector.union_consumers_budget(&gpu,&mut enc,&consumers,0.01,slots,[cap;2],&empty).unwrap();gpu.queue.submit([enc.finish()]);
+   let mut enc=gpu.device.create_command_encoder(&Default::default());selector.union_consumers_budget(&gpu,&mut enc,&consumers,0.01,slots,[cap;2],&empty).unwrap();gpu.submit([enc.finish()]);
    let counters=read(&gpu,&selector.counters);let count=counters[0]as usize;
    let mut cut=selector.records.read(&gpu).chunks_exact(4).take(count).map(|r|r[1]).collect::<Vec<_>>();cut.sort();
-   let mut audit=gpu.device.create_command_encoder(&Default::default());selector.refiner.audit(&gpu,&mut audit,&selector);gpu.queue.submit([audit.finish()]);
+   let mut audit=gpu.device.create_command_encoder(&Default::default());selector.refiner.audit(&gpu,&mut audit,&selector);gpu.submit([audit.finish()]);
    let state=read(&gpu,&selector.refiner.state)[(crate::foliage_refine::STATE_OFFSET/4) as usize..].to_vec();
    let roles=selector.record_consumers.read(&gpu);let records=selector.records.read(&gpu);let demand=selector.demand.read(&gpu);
    let mut consumer_cuts=[Vec::new(),Vec::new()];
@@ -932,7 +932,7 @@ mod tests {
   let selector=Selector::new(&gpu,&nodes,&trees,16,16).unwrap();let empty=depth(&gpu,0.);
   let views=[crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[128;2]};4];
   let draw=|budget| {
-   let mut enc=gpu.device.create_command_encoder(&Default::default());selector.union(&gpu,&mut enc,&views,0.01,budget,&empty).unwrap();gpu.queue.submit([enc.finish()]);
+   let mut enc=gpu.device.create_command_encoder(&Default::default());selector.union(&gpu,&mut enc,&views,0.01,budget,&empty).unwrap();gpu.submit([enc.finish()]);
    let count=read(&gpu,&selector.counters)[0]as usize;
    let mut cut=selector.records.read(&gpu).chunks_exact(4).take(count).map(|r|r[1]).collect::<Vec<_>>();cut.sort();cut
   };
@@ -956,7 +956,7 @@ mod tests {
   let selector=Selector::new(&gpu,&nodes,&trees,4,4).unwrap();selector.set_source_cluster_budget(12).unwrap();
   let empty=depth(&gpu,0.);let projection=crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[128;2]};
   let mut enc=gpu.device.create_command_encoder(&Default::default());
-  selector.union_consumers_budget(&gpu,&mut enc,&[ConsumerView::camera(projection)],0.1,4,[1;2],&empty).unwrap();gpu.queue.submit([enc.finish()]);
+  selector.union_consumers_budget(&gpu,&mut enc,&[ConsumerView::camera(projection)],0.1,4,[1;2],&empty).unwrap();gpu.submit([enc.finish()]);
   let state=read(&gpu,&selector.refiner.state)[(crate::foliage_refine::STATE_OFFSET/4) as usize..].to_vec();assert_eq!(state[15],0);assert_eq!(state[69],12,"10-work intermediate must refund to6; cached other root may use complete6-work endpoint");
   let count=read(&gpu,&selector.counters)[0]as usize;assert_eq!(count,4);
   let mut cut=selector.records.read(&gpu).chunks_exact(4).take(count).map(|r|(r[0],r[1])).collect::<Vec<_>>();cut.sort();
@@ -975,7 +975,7 @@ mod tests {
    selector.set_source_cluster_budget(budget).unwrap();
    let consumers=vec![ConsumerView::camera(projection);views];
    let mut enc=gpu.device.create_command_encoder(&Default::default());
-   selector.union_consumers_budget(&gpu,&mut enc,&consumers,0.1,8,[5;2],&empty).unwrap();gpu.queue.submit([enc.finish()]);
+   selector.union_consumers_budget(&gpu,&mut enc,&consumers,0.1,8,[5;2],&empty).unwrap();gpu.submit([enc.finish()]);
    let count=read(&gpu,&selector.counters)[0]as usize;
    let records=selector.records.read(&gpu);let mut cost=0;
    for r in records.chunks_exact(4).take(count) {cost+=(nodes[r[1]as usize].links[3]>>8)*views as u32;}
@@ -996,7 +996,7 @@ mod tests {
   let projection=crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[128;2]};
   let draw=|pixel_error,slots| {
    let mut enc=gpu.device.create_command_encoder(&Default::default());
-   selector.union_consumers_budget(&gpu,&mut enc,&[ConsumerView::camera(projection)],pixel_error,slots,[5;2],&empty).unwrap();gpu.queue.submit([enc.finish()]);
+   selector.union_consumers_budget(&gpu,&mut enc,&[ConsumerView::camera(projection)],pixel_error,slots,[5;2],&empty).unwrap();gpu.submit([enc.finish()]);
    let count=read(&gpu,&selector.counters)[0]as usize;let state=read(&gpu,&selector.refiner.state)[(crate::foliage_refine::STATE_OFFSET/4) as usize..].to_vec();assert_eq!(state[15],0);assert!(state[0]<=slots && state[1]<=5);
    let mut cut=selector.records.read(&gpu).chunks_exact(4).take(count).map(|r|r[1]).collect::<Vec<_>>();cut.sort();cut
   };
@@ -1021,7 +1021,7 @@ mod tests {
   let mut enc=gpu.device.create_command_encoder(&Default::default());
   // Each intermediate proposal fits alone; only one fits collectively. A
   // retry must reconsider its source cut, not serialize128 expensive bridges.
-  selector.union_consumers_budget(&gpu,&mut enc,&consumers,0.01,512,[131;2],&empty).unwrap();gpu.queue.submit([enc.finish()]);
+  selector.union_consumers_budget(&gpu,&mut enc,&consumers,0.01,512,[131;2],&empty).unwrap();gpu.submit([enc.finish()]);
   let state=read(&gpu,&selector.refiner.state)[(crate::foliage_refine::STATE_OFFSET/4) as usize..].to_vec();assert_eq!(state[15],0);assert!(state[1]<=131);
   let count=read(&gpu,&selector.counters)[0]as usize;
   let mut per_root=vec![Vec::new();128];
@@ -1042,7 +1042,7 @@ mod tests {
   let consumers=[ConsumerView::camera(crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[128;2]})];
   let draw=|slots| {
    let mut enc=gpu.device.create_command_encoder(&Default::default());
-   selector.union_consumers_budget(&gpu,&mut enc,&consumers,0.01,slots,[5;2],&empty).unwrap();gpu.queue.submit([enc.finish()]);
+   selector.union_consumers_budget(&gpu,&mut enc,&consumers,0.01,slots,[5;2],&empty).unwrap();gpu.submit([enc.finish()]);
    let count=read(&gpu,&selector.counters)[0]as usize;let state=read(&gpu,&selector.refiner.state)[(crate::foliage_refine::STATE_OFFSET/4) as usize..].to_vec();
    assert_eq!(state[15],0);assert!(state[0]<=slots && state[1]<=5);
    assert_eq!(selector.fallback.read(&gpu),[0]);
@@ -1064,7 +1064,7 @@ mod tests {
   let consumers=[ConsumerView::camera(crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[128;2]})];
   let draw=|| {
    let mut enc=gpu.device.create_command_encoder(&Default::default());
-   selector.union_consumers_budget(&gpu,&mut enc,&consumers,0.01,4,[5;2],&empty).unwrap();gpu.queue.submit([enc.finish()]);
+   selector.union_consumers_budget(&gpu,&mut enc,&consumers,0.01,4,[5;2],&empty).unwrap();gpu.submit([enc.finish()]);
    let count=read(&gpu,&selector.counters)[0]as usize;
    selector.records.read(&gpu).chunks_exact(4).take(count).map(|r|r[1]).collect::<Vec<_>>()
   };
@@ -1084,9 +1084,9 @@ mod tests {
   let serial=Selector::new(&gpu,&nodes,&trees,1024,1024).unwrap();
   let queued=Selector::with_work_capacity(&gpu,&nodes,&trees,1024,1,193).unwrap();
   let mut enc=gpu.device.create_command_encoder(&Default::default());
-  serial.first(&gpu,&mut enc,Mat4::IDENTITY,Mat4::IDENTITY,[128;2],0.01,false,&empty).unwrap();gpu.queue.submit([enc.finish()]);
+  serial.first(&gpu,&mut enc,Mat4::IDENTITY,Mat4::IDENTITY,[128;2],0.01,false,&empty).unwrap();gpu.submit([enc.finish()]);
   let views=[crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[128;2]}];
-  let mut enc=gpu.device.create_command_encoder(&Default::default());queued.union(&gpu,&mut enc,&views,0.01,1024,&empty).unwrap();gpu.queue.submit([enc.finish()]);
+  let mut enc=gpu.device.create_command_encoder(&Default::default());queued.union(&gpu,&mut enc,&views,0.01,1024,&empty).unwrap();gpu.submit([enc.finish()]);
   let counts=read(&gpu,&queued.counters);assert_eq!(counts[0],193*4);assert_eq!(counts[11],0);
   assert!(queued.fallback.read(&gpu).iter().all(|&f|f==0));
   let cut=|s:&Selector|{let mut r=s.records.read(&gpu).chunks_exact(4).take(772).map(|r|r.to_vec()).collect::<Vec<_>>();r.sort();r};
@@ -1103,7 +1103,7 @@ mod tests {
       (vec![ConsumerView::camera(view(128))],2),
       (vec![ConsumerView::camera(view(1)),ConsumerView::shadow(view(128))],3)] {
    let mut enc=gpu.device.create_command_encoder(&Default::default());
-   selector.union_consumers(&gpu,&mut enc,&views,100.,4,&empty).unwrap();gpu.queue.submit([enc.finish()]);
+   selector.union_consumers(&gpu,&mut enc,&views,100.,4,&empty).unwrap();gpu.submit([enc.finish()]);
    assert_eq!(read(&gpu,&selector.counters)[0],expected);
    assert_eq!(selector.fallback.read(&gpu),[0]);
   }
@@ -1119,7 +1119,7 @@ mod tests {
   let mut consumers=[ConsumerView::camera(at(0.)),ConsumerView::shadow(at(0.)),ConsumerView::shadow(at(4.))];
   for _ in 0..2 {
    let mut enc=gpu.device.create_command_encoder(&Default::default());
-   selector.union_consumers(&gpu,&mut enc,&consumers,0.01,2,&empty).unwrap();gpu.queue.submit([enc.finish()]);
+   selector.union_consumers(&gpu,&mut enc,&consumers,0.01,2,&empty).unwrap();gpu.submit([enc.finish()]);
    let demand=selector.demand.read(&gpu);assert_eq!(demand[1]&768,768);assert_eq!(demand[5]&768,512);assert_eq!(demand[9]&768,0);
    assert_eq!(demand[0],2);assert_eq!(demand[4],0);assert_eq!(demand[8],0);
    assert_eq!(selector.fallback.read(&gpu),[0,0,0]);
@@ -1136,7 +1136,7 @@ mod tests {
   let selector=Selector::with_work_capacity(&gpu,&nodes,&trees,65538,1,32769).unwrap();
   let views=[crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[128;2]}];
   let mut enc=gpu.device.create_command_encoder(&Default::default());
-  selector.union(&gpu,&mut enc,&views,0.01,65538,&empty).unwrap();gpu.queue.submit([enc.finish()]);
+  selector.union(&gpu,&mut enc,&views,0.01,65538,&empty).unwrap();gpu.submit([enc.finish()]);
   let counts=read(&gpu,&selector.counters);assert_eq!(counts[0],65538);assert_eq!(counts[11],0);
   assert!(selector.fallback.read(&gpu).iter().all(|&f|f==0));
   let mut hits=vec![0;32769];
@@ -1157,7 +1157,7 @@ mod tests {
   let serial=Selector::new(&gpu,&nodes,&trees,4096,4096).unwrap();
   let mut enc=gpu.device.create_command_encoder(&Default::default());
   serial.first(&gpu,&mut enc,Mat4::IDENTITY,Mat4::IDENTITY,[128;2],0.01,false,&empty).unwrap();
-  gpu.queue.submit([enc.finish()]);
+  gpu.submit([enc.finish()]);
   let expected=read(&gpu,&serial.counters)[0]as usize;assert_eq!(expected,193*16);
   let mut reference=serial.records.read(&gpu).chunks_exact(4).take(expected).map(|r|r.to_vec()).collect::<Vec<_>>();reference.sort();
   for work_capacity in [4096,193] {
@@ -1167,7 +1167,7 @@ mod tests {
     let coarse=iteration==1;
     let mut enc=gpu.device.create_command_encoder(&Default::default());
     selector.union(&gpu,&mut enc,&views,if coarse{10000.}else{0.01},4096,&empty).unwrap();
-    gpu.queue.submit([enc.finish()]);
+    gpu.submit([enc.finish()]);
     let counts=read(&gpu,&selector.counters);let fallback=selector.fallback.read(&gpu);let direct=selector.direct.read(&gpu);
     let mut actual=selector.records.read(&gpu).chunks_exact(4).take(counts[0]as usize).filter(|r|fallback[r[0]as usize]==0).map(|r|r.to_vec()).collect::<Vec<_>>();actual.sort();
     if coarse {
@@ -1195,7 +1195,7 @@ mod tests {
   for _ in 0..3 {
    let mut enc=gpu.device.create_command_encoder(&Default::default());
    selector.union(&gpu,&mut enc,&views,0.0001,2,&hzb).unwrap();
-   residency.encode(&mut enc);gpu.queue.submit([enc.finish()]);
+   residency.encode(&mut enc);gpu.submit([enc.finish()]);
    let counts=read(&gpu,&selector.counters);let f=selector.fallback.read(&gpu);
    assert_eq!(counts[0],2);assert!(f.iter().all(|&v|v==0));
    let direct=selector.direct.read(&gpu);assert!(direct[..1024].iter().all(|&v|v==91));assert_eq!(direct[1024],0);
@@ -1216,7 +1216,7 @@ mod tests {
    selector.first(&gpu,&mut enc,Mat4::IDENTITY,Mat4::IDENTITY,[128;2],error,history,&blocked).unwrap();
    selector.second(&gpu,&mut enc,if current_blocked {&blocked}else{&empty});
    let residency=crate::foliage_residency::Residency::new(&gpu,&selector,4096).unwrap();
-   residency.encode(&mut enc);gpu.queue.submit([enc.finish()]);
+   residency.encode(&mut enc);gpu.submit([enc.finish()]);
    let c=read(&gpu,&selector.counters);let f=selector.fallback.read(&gpu);let records=selector.records.read(&gpu);
    let slots=read(&gpu,&residency.slots);let mappings=read(&gpu,&residency.request_slots);
    for (r,&slot) in records.chunks_exact(4).take(c[0].min(capacity)as usize).zip(&mappings) {

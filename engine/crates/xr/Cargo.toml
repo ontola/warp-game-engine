@@ -25,6 +25,10 @@ openxr = { version = "0.22", optional = true }
 ash = { version = "0.38", optional = true }
 anyhow = { version = "1", optional = true }
 log = { version = "0.4", optional = true }
+winit = { version = "0.30", optional = true }
+
+[dev-dependencies]
+pollster = "1"
 
 [features]
-desktop = ["dep:openxr", "dep:ash", "dep:anyhow", "dep:log"]
+desktop = ["dep:openxr", "dep:ash", "dep:anyhow", "dep:log", "dep:winit"]

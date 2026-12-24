@@ -84,7 +84,7 @@ impl HudProfiler {
             label: Some("HUD profile final readback"),
         });
         encoder.copy_buffer_to_buffer(&self.resolved, 0, &readback, 0, size);
-        let submitted = gpu.queue.submit([encoder.finish()]);
+        let submitted = gpu.submit([encoder.finish()]);
         let (sender, receiver) = mpsc::channel();
         readback.slice(..).map_async(wgpu::MapMode::Read, move |result| {
             let _ = sender.send(result);

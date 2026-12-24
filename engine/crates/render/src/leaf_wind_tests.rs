@@ -65,7 +65,7 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         assert!(wind.encode(&mut enc, None));
         enc.copy_buffer_to_buffer(wind.buffer(), 0, &history, i as u64 * 16, 16);
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
     }
 
     // Treat each snapshot as an owner. Exercise the same triangle lookup and
@@ -128,7 +128,7 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
         pass.dispatch_workgroups(1, 1, 1);
     }
     enc.copy_buffer_to_buffer(&output, 0, &read, 0, bytes);
-    gpu.queue.submit([enc.finish()]);
+    gpu.submit([enc.finish()]);
     read.slice(..).map_async(wgpu::MapMode::Read, |r| r.unwrap());
     gpu.wait();
     let data = read.slice(..).get_mapped_range().unwrap();

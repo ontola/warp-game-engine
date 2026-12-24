@@ -357,7 +357,7 @@ impl Stream {
                 layer.upload(gpu, albedo, normals, self.encoding);
                 tables.write_layer_map(gpu, layer.layer as usize, crate::material_maps::layer_word(self.material_maps.get(layer.layer as usize).copied().flatten(), 0.0, 0.0));
                 self.remaining.fetch_sub(1, Relaxed);
-                gpu.queue.submit([]);
+                gpu.submit([]);
                 if !wait { break; }
             }
             return;
@@ -373,7 +373,7 @@ impl Stream {
             spent += layer.bytes();
             if wait && spent >= BUDGET {
                 // Blocking capture drains the queue without frame submissions.
-                gpu.queue.submit([]);
+                gpu.submit([]);
                 spent = 0;
             }
             self.remaining.fetch_sub(1, Relaxed);

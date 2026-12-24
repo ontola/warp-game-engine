@@ -252,7 +252,7 @@ fn test_frame_with(gpu: &Gpu, w: u32, h: u32, entry: &str, source: &str) -> Vec<
         pass.set_bind_group(0, &bind, &[]);
         pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
     }
-    gpu.queue.submit([enc.finish()]);
+    gpu.submit([enc.finish()]);
     gpu.read_rgba8(&tex)
 }
 

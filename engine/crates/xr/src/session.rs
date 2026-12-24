@@ -84,13 +84,22 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
     let mut event=xr::EventDataBuffer::new(); let mut last=Instant::now(); let mut recentered=false;
     let profile=std::path::Path::new("xr-profile").exists();
     let mut detail=[0.0f64;5];let mut detail_max=[0.0f64;5];
+    let mut in_flight=std::collections::VecDeque::<wgpu::SubmissionIndex>::new();
     let mut frames=0u64; let mut report=Instant::now(); let mut timings=[0.0f64;6];
+    #[cfg(not(target_os = "android"))]
+    let mut mirror=match present { Present::Copy{..}=>crate::mirror::Mirror::open(game.name(),&bridge.instance,&bridge.adapter,&bridge.gpu), Present::Direct=>None };
+    #[cfg(not(target_os = "android"))]
+    let mut leaving=false;
     while !destroyed && !stop.load(Ordering::Acquire) {
+        // The window beside the headset was closed.
+        #[cfg(not(target_os = "android"))]
+        if !leaving && mirror.as_ref().is_some_and(|m|m.closed()) {if !running {break;} leaving=true;session.request_exit()?;}
         while let Some(event)=instance.poll_event(&mut event)? {
             match event {
                 xr::Event::SessionStateChanged(e)=> {
                     log::info!("OpenXR state {:?}",e.state());
                     focused=e.state()==xr::SessionState::FOCUSED;
+                    game.focus(focused);
                     match e.state() {
                         xr::SessionState::READY=>{
                             session.begin(VIEW)?;running=true;last=Instant::now();
@@ -118,23 +127,31 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
         }
         if destroyed {break;} if !running {std::thread::sleep(Duration::from_millis(20));continue;}
         let frame_start=Instant::now();
-        let state=waiter.wait()?; stream.begin()?;
+        let state=waiter.wait()?;
+        // The CPU works at most one frame ahead of the GPU: the last frame may
+        // still be drawing while this one is prepared, the one before it not.
+        // (Waiting for the last one would put CPU and GPU time end to end.)
+        let pace_start=Instant::now();
+        while in_flight.len()>1 {if let Some(older)=in_flight.pop_front() {bridge.gpu.wait_for(older);}}
+        let paced=pace_start.elapsed();
+        {let _turn=bridge.gpu.queue_turn();stream.begin()?;}
         let now=Instant::now(); let dt=(now-last).as_secs_f32().min(0.1);last=now;
-        if !state.should_render {stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?;continue;}
+        if !state.should_render {let _turn=bridge.gpu.queue_turn();stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?;continue;}
         let (flags,views)=session.locate_views(VIEW,state.predicted_display_time,&stage)?;
         let h=head.locate(&stage,state.predicted_display_time)?;
         let valid=flags.contains(xr::ViewStateFlags::POSITION_VALID|xr::ViewStateFlags::ORIENTATION_VALID)
             && h.location_flags.contains(xr::SpaceLocationFlags::POSITION_VALID|xr::SpaceLocationFlags::ORIENTATION_VALID);
-        if !valid||views.len()!=2 {stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?;continue;}
-        let (controls,turn,aim)=actions.sample(&session,&stage,state.predicted_display_time,focused)?;
+        if !valid||views.len()!=2 {let _turn=bridge.gpu.queue_turn();stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?;continue;}
+        let (controls,turn,aim,hands)=actions.sample(&session,&stage,state.predicted_display_time,focused)?;
         let tracking=Tracking {eyes:std::array::from_fn(|i|Eye {pose:pose(views[i].pose),fov:[views[i].fov.angle_left,views[i].fov.angle_right,views[i].fov.angle_up,views[i].fov.angle_down]}),
-            head:pose(h.pose),aim,controls,turn,focused,recentered:std::mem::take(&mut recentered)};
-        if game.quit() { session.request_exit()?; stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?; continue; }
+            head:pose(h.pose),aim,hands,controls,turn,focused,recentered:std::mem::take(&mut recentered)};
+        if game.quit() { session.request_exit()?; let _turn=bridge.gpu.queue_turn(); stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?; continue; }
         if frames==0 {log::info!("Drawing first native Warp stereo frame");}
         let acquire_start=Instant::now();
-        let color_index=color.acquire_image()?;color.wait_image(xr::Duration::INFINITE)?;
-        let right_index=right.acquire_image()?;right.wait_image(xr::Duration::INFINITE)?;
-        let ui_index=ui.acquire_image()?;ui.wait_image(xr::Duration::INFINITE)?;
+        // The runtime submits to the game's queue: nobody else may meanwhile.
+        let (color_index,right_index,ui_index)={let _turn=bridge.gpu.queue_turn();
+            (color.acquire_image()?,right.acquire_image()?,ui.acquire_image()?)};
+        for chain in [&mut color,&mut right,&mut ui] {chain.wait_image(xr::Duration::INFINITE)?;}
         let draw_start=Instant::now();
         let eyes=[&color_targets.images[color_index as usize],&right_targets.images[right_index as usize]];
         let output=match present {
@@ -159,7 +176,7 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
                     let _pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("eye back to attachment"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{
                         view:&view,depth_slice:None,resolve_target:None,ops:wgpu::Operations{load,store:wgpu::StoreOp::Store}})],..Default::default()});
                 }
-                bridge.gpu.queue.submit([enc.finish()]);
+                bridge.gpu.submit([enc.finish()]);
                 output
             }
         };
@@ -169,7 +186,7 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
         let mut tinted=[false;2];
         for (i,(chain,targets,tints)) in [(&mut vision_bg,&vision_bg_targets,&output.hud.vision_background_tints),(&mut vision,&vision_targets,&output.hud.vision_tints)].into_iter().enumerate() {
             if !tints.is_empty() {
-                let start=Instant::now();let index=chain.acquire_image()?;chain.wait_image(xr::Duration::INFINITE)?;
+                let start=Instant::now();let index={let _turn=bridge.gpu.queue_turn();chain.acquire_image()?};chain.wait_image(xr::Duration::INFINITE)?;
                 overlay_parts[0]+=start.elapsed().as_secs_f64()*1000.;let start=Instant::now();
                 crate::draw_vision(&bridge.gpu,tints,&targets.images[index as usize]);tinted[i]=true;overlay_parts[1]+=start.elapsed().as_secs_f64()*1000.;
             }
@@ -180,9 +197,17 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
             if parts.iter().sum::<f64>()>4. {log::info!("XR detail hitch frame={} hud_prepare/encode/submit/overlay_acquire/submit_ms={:?} text={} vertices={} tints={:?} reshaped={} upload/shape/warm/outline/atlas_ms={:?}",frames,parts,output.hud.text.len(),output.hud.vertices.len(),tinted,hud_stats.reshaped,hud_stats.phase_ms);}
             if frames>0&&frames%120==0 {log::info!("XR detail 120 frames mean={:?} max={:?}",detail.map(|v|v/120.),detail_max);detail.fill(0.);detail_max.fill(0.);}
         }
+        #[cfg(not(target_os = "android"))]
+        if let Some(m)=&mut mirror {
+            let quad=output.hud_at.unwrap_or_else(||crate::Quad::locked(tracking.head));
+            if let Err(e)=m.show(&bridge.gpu,output.color.as_ref(),size,&tracking.eyes[0],&hud,&quad) {log::warn!("window beside the headset: {e}");mirror=None;}
+        }
         let gpu_start=Instant::now();
-        bridge.gpu.wait();
+        // On a PC the runtime orders its work after ours on the shared queue,
+        // so the next frame can be prepared while the GPU draws this one.
+        match present { Present::Copy{..}=>in_flight.push_back(bridge.gpu.submit([])), Present::Direct=>bridge.gpu.wait() }
         let end_start=Instant::now();
+        let turn=bridge.gpu.queue_turn();
         color.release_image()?;right.release_image()?;ui.release_image()?;
         if tinted[0]{vision_bg.release_image()?;}if tinted[1]{vision.release_image()?;}
         let rect=xr::Rect2Di {offset:xr::Offset2Di{x:0,y:0},extent:xr::Extent2Di{width:size[0] as i32,height:size[1] as i32}};
@@ -191,10 +216,13 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
         let projection=xr::CompositionLayerProjection::new().space(&stage).views(&projection_views);
         // Keep original menus/cards legible at a comfortable fixed distance.
         // HUD rendering is premultiplied by normal alpha blending onto clear.
-        let quad=xr::CompositionLayerQuad::new().space(&head).eye_visibility(xr::EyeVisibility::BOTH)
+        // A game can also stand the quad still in the room.
+        let quad_at=output.hud_at.unwrap_or_else(||crate::Quad::locked(Pose::default()));
+        let (p,q)=(quad_at.pose.position,quad_at.pose.orientation);
+        let quad=xr::CompositionLayerQuad::new().space(if output.hud_at.is_some(){&stage}else{&head}).eye_visibility(xr::EyeVisibility::BOTH)
             .layer_flags(xr::CompositionLayerFlags::BLEND_TEXTURE_SOURCE_ALPHA)
-            .pose(xr::Posef {orientation:xr::Quaternionf{x:0.0,y:0.0,z:0.0,w:1.0},position:xr::Vector3f{x:0.0,y:0.0,z:-crate::HUD_DISTANCE}})
-            .size(xr::Extent2Df{width:crate::HUD_METRES[0],height:crate::HUD_METRES[1]})
+            .pose(xr::Posef {orientation:xr::Quaternionf{x:q.x,y:q.y,z:q.z,w:q.w},position:xr::Vector3f{x:p.x,y:p.y,z:p.z}})
+            .size(xr::Extent2Df{width:quad_at.metres[0],height:quad_at.metres[1]})
             .sub_image(xr::SwapchainSubImage::new().swapchain(&ui).image_array_index(0).image_rect(xr::Rect2Di{offset:xr::Offset2Di{x:0,y:0},extent:xr::Extent2Di{width:HUD[0] as i32,height:HUD[1] as i32}}));
         let tint_views:Vec<_>=views.iter().map(|v|xr::CompositionLayerProjectionView::new().pose(v.pose).fov(v.fov)
             .sub_image(xr::SwapchainSubImage::new().swapchain(&vision).image_array_index(0)
@@ -210,7 +238,8 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
             [false,true]=>stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[&projection,&quad,&tint])?,
             [true,true]=>stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[&projection,&bg,&quad,&tint])?,
         }
-        for (total,span) in timings.iter_mut().zip([acquire_start-frame_start,draw_start-acquire_start,hud_start-draw_start,gpu_start-hud_start,end_start-gpu_start,end_start.elapsed()]) { *total+=span.as_secs_f64()*1000.0; }
+        drop(turn);
+        for (total,span) in timings.iter_mut().zip([acquire_start-frame_start-paced,draw_start-acquire_start,hud_start-draw_start,gpu_start-hud_start,end_start-gpu_start+paced,end_start.elapsed()]) { *total+=span.as_secs_f64()*1000.0; }
         frames+=1;
         if frames==1 {log::info!("First native Warp stereo frame submitted");report=Instant::now();timings.fill(0.0);}
         if frames>1 && (frames-1)%30==0 {log::info!("30 frames submitted in {:.2}s ({:.1} fps), focused={}, controller={}, mean ms wait/acquire/game/hud/gpu/end={:?}",report.elapsed().as_secs_f32(),30.0/report.elapsed().as_secs_f32(),focused,tracking.aim.is_some(),timings.map(|t|(t/30.0*100.0).round()/100.0));report=Instant::now();timings.fill(0.0);}

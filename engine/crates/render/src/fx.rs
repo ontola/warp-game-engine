@@ -675,9 +675,21 @@ impl Effects {
     }
 }
 
+/// Maps a pixel's ray in one projection to another projection of the same
+/// view (they differ by the temporal jitter). The camera's position cancels
+/// out, so it is left out before inverting: with it in, kilometres times a
+/// zoomed sight's focal length cost 32-bit floats over ten pixels.
+fn between_projections(to:Mat4,from:Mat4,near:f32)->Mat4 {
+    at_camera(to,near)*at_camera(from,near).inverse()
+}
+
+/// `view_projection` for positions relative to the camera. At the camera
+/// itself an infinite reverse projection gives (0,0,near,0).
+fn at_camera(m:Mat4,near:f32)->Mat4 { Mat4::from_cols(m.x_axis,m.y_axis,m.z_axis,glam::Vec4::new(0.0,0.0,near,0.0)) }
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct Uniform { view_proj: [[f32; 4]; 4], inverse_view_proj: [[f32; 4]; 4], depth_vp: [[f32; 4]; 4], view: [[f32; 4]; 4], camera_near: [f32; 4], size: [f32; 4], clock: [f32; 4], smoke: [f32; 4], depth_from_output: [[f32;4];4], ambient: [f32;4], sunlight: [f32;4], fog: [f32;4], horizon: [f32;4], sun_vp: [[f32;4];4], fog_scattering: [f32;4], sun_direction: [f32;4], sky_mean: [f32;4], sky_volume: [f32;4] }
+struct Uniform { view_proj: [[f32; 4]; 4], ray_from_clip: [[f32; 4]; 4], depth_vp: [[f32; 4]; 4], view: [[f32; 4]; 4], camera_near: [f32; 4], size: [f32; 4], clock: [f32; 4], smoke: [f32; 4], depth_from_output: [[f32;4];4], ambient: [f32;4], sunlight: [f32;4], fog: [f32;4], horizon: [f32;4], sun_vp: [[f32;4];4], fog_scattering: [f32;4], sun_direction: [f32;4], sky_mean: [f32;4], sky_volume: [f32;4] }
 
 // The budget counts full-resolution pixel layers, so approaching a plume or
 // overlapping more plumes lowers raymarch resolution before work is submitted.
@@ -1043,7 +1055,7 @@ impl FxRenderer {
                 });
                 self.render_output(gpu, &mut enc, index, &color, &depth, camera, Mat4::IDENTITY,
                     projection, projection, 1., if minimal { 1. } else { 0. }, &light, Vec3::ONE, Vec3::ONE, 1., None, None)?;
-                gpu.queue.submit([enc.finish()]);
+                gpu.submit([enc.finish()]);
             }
             // Web's first-visible-frame queue callback also covers these earlier submits.
             #[cfg(not(target_arch = "wasm32"))]
@@ -1137,9 +1149,9 @@ impl FxRenderer {
                 t.soft[slot]=Some(SoftTarget{_texture:texture,view,size:small,binds:Default::default()});
             }
         }
-        let depth_from_output=(depth_vp*output_vp.inverse()).to_cols_array_2d();
+        let depth_from_output=between_projections(depth_vp,output_vp,camera.near).to_cols_array_2d();
         let soft_size=t.quality_stats.soft_size;
-        let uniform = Uniform { view_proj: output_vp.to_cols_array_2d(), inverse_view_proj: output_vp.inverse().to_cols_array_2d(), depth_vp: depth_vp.to_cols_array_2d(), view: view.to_cols_array_2d(),
+        let uniform = Uniform { view_proj: output_vp.to_cols_array_2d(), ray_from_clip: at_camera(output_vp,camera.near).inverse().to_cols_array_2d(), depth_vp: depth_vp.to_cols_array_2d(), view: view.to_cols_array_2d(),
             camera_near: camera.pos.extend(camera.near).to_array(), size: [size.0 as f32, size.1 as f32, 1.0 / size.0 as f32, 1.0 / size.1 as f32],
             clock: [self.time, white, exposure, if input.format().is_srgb(){1.0}else{0.0}],
             smoke: [samples,divisor as f32,1.0/soft_size[0] as f32,1.0/soft_size[1] as f32], depth_from_output,
@@ -1259,6 +1271,23 @@ mod tests {
     }
 
     use super::*;
+
+    /// A sight's narrow field far from the world's origin still finds its own
+    /// pixels in the depth buffer (it was off by up to 14 of 720 lines).
+    #[test]
+    fn a_zoomed_view_far_from_the_origin_keeps_its_depth_pixels() {
+        let near=0.5;
+        let projection=|jitter:f32| { let mut p=Mat4::perspective_infinite_reverse_rh(0.02,16.0/9.0,near); p.z_axis.x+=jitter; p };
+        let eye=Vec3::new(-5321.7,1873.3,6210.9);
+        let view=Mat4::look_at_rh(eye,eye+Vec3::new(0.6,-0.15,-0.7),Vec3::Y);
+        let jitter=0.5/1280.0;
+        let m=between_projections(projection(jitter)*view,projection(0.0)*view,near);
+        for (x,y) in [(0.0f32,0.0f32),(0.7,-0.4),(-0.95,0.9)] {
+            let q=m*glam::Vec4::new(x,y,1.0,1.0);
+            let off=[(q.x/q.w-(x-jitter)).abs()*640.0,(q.y/q.w-y).abs()*360.0];
+            assert!(off[0]<0.1 && off[1]<0.1,"{off:?} pixels off at {x},{y}");
+        }
+    }
 
     #[test]
     fn minimum_overlap_keeps_one_fire_and_all_gameplay_warnings_in_both_eyes() {

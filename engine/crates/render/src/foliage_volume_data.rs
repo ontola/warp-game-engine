@@ -984,7 +984,7 @@ mod packed_cell_tests {
             wgpu::BindGroupEntry {binding:0,resource:input.as_entire_binding()},wgpu::BindGroupEntry {binding:1,resource:output.as_entire_binding()}]});
         let mut enc=gpu.device.create_command_encoder(&Default::default());
         {let mut pass=enc.begin_compute_pass(&Default::default());pass.set_pipeline(&pipeline);pass.set_bind_group(0,&bind,&[]);pass.dispatch_workgroups(5,1,1);}
-        enc.copy_buffer_to_buffer(&output,0,&read,0,size);gpu.queue.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+        enc.copy_buffer_to_buffer(&output,0,&read,0,size);gpu.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let bytes=read.slice(..).get_mapped_range().unwrap();
         for (raw,expected) in bytes.chunks_exact(176).zip(&packed) {
             let got:GpuCell=bytemuck::pod_read_unaligned(raw);let expected=expected.decode();
