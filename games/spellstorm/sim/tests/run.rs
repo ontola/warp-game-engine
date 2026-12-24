@@ -870,3 +870,79 @@ fn a_cataclysm_beats_two_of_its_element() {
         assert!(one.0 > one.1 * 0.5, "{}: {:.0} against {:.0} on one", e.name(), one.0, one.1);
     }
 }
+
+/// Joep (24 Dec): a sword cut should land like a hit: it shows (a spark
+/// where the blade met the body, a jerk of the body) and throws a light
+/// monster back a little, a heavy one hardly.
+#[test]
+fn a_sword_cut_lands_and_shoves_light_ones_more() {
+    use spellstorm::wizard::Pad;
+    let mut moved = Vec::new();
+    for kind in ["skeleton", "brute"] {
+        let mut w = World::new(&[Seat::player(0, "Ann")], 3, Settings::default());
+        for _ in 0..10 { w.step(); }
+        w.run.encounters.clear();
+        for e in w.enemies.clone() { let hp = w.a(e).hp; w.take(e, hp + 1.0); }
+        for _ in 0..5 { w.step(); }
+        let id = w.wizards[0];
+        let me = w.pos(id);
+        w.spawn_enemy(spellstorm::enemy::kind(kind), me + glam::Vec3::new(0.0, 0.0, -1.3), false, -1);
+        let e = *w.enemies.last().unwrap();
+        w.am(e).hp = 5000.0;
+        w.am(e).max_hp = 5000.0;
+        w.wiz_mut(id).input.aim = glam::Vec2::new(0.0, -1.0);
+        w.wiz_mut(id).input.held = 1 << Pad::RB;
+        let p0 = w.pos(e);
+        w.step();
+        w.wiz_mut(id).input.held = 0;
+        let hits = w.events.iter().filter(|v| matches!(v, spellstorm::fx::Ev::SwordHit { .. })).count();
+        assert_eq!(hits, 1, "{kind}: one spark for the one cut");
+        let bleeds = w.events.iter().find_map(|v| match v { spellstorm::fx::Ev::SwordHit { bleeds, .. } => Some(*bleeds), _ => None }).unwrap();
+        assert_eq!(bleeds.is_some(), kind == "brute", "{kind}: flesh bleeds, bone doesn't");
+        assert!(w.events.iter().any(|v| matches!(v, spellstorm::fx::Ev::Shake(_))), "{kind}: the camera feels it");
+        assert!(w.a(e).hurt_s >= 0.7, "{kind}: the body jerks like a real blow");
+        assert_eq!(w.a(e).stagger > 0.0, kind == "skeleton", "{kind}: only a light one stops in its tracks");
+        for _ in 0..30 { w.step(); }
+        let d = w.pos(e) - p0;
+        moved.push(-d.z);
+    }
+    assert!(moved[0] > 0.8 && moved[0] < 1.8, "a skeleton goes back a step: {}", moved[0]);
+    assert!(moved[1] < 0.4 * moved[0], "a brute hardly moves: {moved:?}");
+}
+
+/// Joep (24 Dec): the sword should be worth using. A plain cut does well
+/// over what a plain bolt stream does in the second a swing takes, and no
+/// element makes a sword two and a half times another (it was 2.5 bolts a
+/// cut, so a slow earth rock made a sword three times an air gust).
+#[test]
+fn every_sword_is_worth_a_swing() {
+    use spellstorm::wizard::Pad;
+    use spellstorm::El;
+    let mut cuts = Vec::new();
+    for el in [None, Some(El::Fire), Some(El::Frost), Some(El::Water), Some(El::Lightning), Some(El::Earth), Some(El::Air), Some(El::Poison), Some(El::Void)] {
+        let mut w = World::new(&[Seat::player(0, "Ann")], 3, Settings::default());
+        for _ in 0..10 { w.step(); }
+        w.run.encounters.clear();
+        for e in w.enemies.clone() { let hp = w.a(e).hp; w.take(e, hp + 1.0); }
+        for _ in 0..5 { w.step(); }
+        let id = w.wizards[0];
+        if let Some(e) = el { let _ = w.wiz_mut(id).queue.add(e); }
+        let me = w.pos(id);
+        // A dummy that resists nothing and stands still.
+        w.spawn_enemy(spellstorm::enemy::kind("practice_caster"), me + glam::Vec3::new(0.0, 0.0, -1.3), false, -1);
+        let e = *w.enemies.last().unwrap();
+        w.am(e).hp = 5000.0;
+        w.am(e).max_hp = 5000.0;
+        w.wiz_mut(id).input.aim = glam::Vec2::new(0.0, -1.0);
+        w.wiz_mut(id).input.held = 1 << Pad::RB;
+        w.step();
+        w.wiz_mut(id).input.held = 0;
+        for _ in 0..240 { w.am(e).pos = me + glam::Vec3::new(0.0, 0.0, -3.0); w.step(); }
+        cuts.push((el, 5000.0 - w.a(e).hp));
+    }
+    let plain_bolt_dps = 6.0 * spellstorm::balance::PLAIN_BOLT * spellstorm::El::Earth.effect().dmg;
+    assert!(cuts[0].1 > 1.5 * plain_bolt_dps, "a plain cut {:.1} against a plain bolt stream's {plain_bolt_dps:.1} a second", cuts[0].1);
+    let lo = cuts.iter().map(|c| c.1).fold(f64::MAX, f64::min);
+    let hi = cuts.iter().map(|c| c.1).fold(0.0, f64::max);
+    assert!(hi < 2.5 * lo, "cuts by element: {cuts:?}");
+}

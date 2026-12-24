@@ -1767,6 +1767,91 @@ impl Fx {
         }
     }
 
+    /// A sword cut landing (Joep, 24 Dec: make sword hits feel like hits):
+    /// a white-hot pop where steel met the body, a thin slash across it
+    /// along the blade's path, sparks flung on the way the blade went (in
+    /// the element's colour when enchanted, its own bits too), and a short
+    /// light. On a big monster fewer, slower sparks and a heavier pop: it
+    /// reads as a clang, not a spray.
+    fn sword_hit(&mut self, at: Vec3, dir: Vec3, el: Option<El>, power: f32, heavy: bool) {
+        let k = (0.8 + 0.25 * power).min(1.6);
+        let steel = rgba(1.0, 0.93, 0.8, 1.0);
+        let c = el.map_or(steel, |e| lerp_c(el_c(e), steel, 0.35));
+        let dir = if dir.length() > 0.01 { dir } else { Vec3::NEG_Z };
+        // The pop: a hard white core and a wider coloured glow behind it.
+        self.flash(at, steel, 0.55 * k * if heavy { 1.3 } else { 1.0 }, 0.09);
+        self.flash(at, c, 1.1 * k, 0.16);
+        // The slash: across the body, square to the cut, tipped a little
+        // the way a swing comes down.
+        let side = Vec3::new(-dir.z, 0.0, dir.x);
+        let half = (0.55 + 0.1 * power) * if heavy { 1.25 } else { 1.0 };
+        let a = at + side * half + Vec3::Y * 0.22 * half;
+        let b = at - side * half - Vec3::Y * 0.22 * half;
+        self.zap(a, b, steel, 0.05 * k, 0.03, 0.12, 0.11);
+        // Sparks off the steel, thrown on the way the blade went and up.
+        let mut sp = particles(c, 1, 0.3, 0.08);
+        sp.cell = Cell::Ember;
+        sp.glow = 4.0;
+        sp.stretch = 0.06;
+        sp.dir = (dir + Vec3::Y * 0.35).normalize();
+        sp.spread = 55.0;
+        sp.v = if heavy { (2.5, 6.0) } else { (4.0, 9.5) };
+        sp.gravity = Vec3::new(0.0, -9.0, 0.0);
+        sp.damp = (2.5, 4.5);
+        sp.scale = (0.6, 1.4);
+        sp.ramp = Ramp::new(&[rgba(1.0, 1.0, 0.95, 1.0), c, rgba(c[0], c[1] * 0.7, c[2] * 0.5, 0.0)], &[0.0, 0.3, 1.0]);
+        let n = ((if heavy { 12.0 } else { 22.0 }) * k) as u32;
+        self.emit(sp, at, n);
+        if let Some(e) = el {
+            let mut b = bits(e, k);
+            b.amount = (8.0 * k) as u32 + 2;
+            b.dir = sp.dir;
+            b.spread = 70.0;
+            b.v = (2.0 * k, 5.0 * k);
+            self.emit(b, at, b.amount);
+        }
+        self.light_pop(at - Vec3::Y, c, 2.2 * k, 3.5, 0.12);
+    }
+
+    /// Blood off a sword cut on a living body (Joep, 24 Dec): thick drops
+    /// thrown off both ends of the cut along the blade's path, falling in an
+    /// arc, and a fine spray at the wound; lit like the floor, never
+    /// glowing. `kind` is the monster's `bleeds`: red, dark (ghouls, the
+    /// drowned) or bile (bile horrors, toads, shamblers).
+    fn sword_blood(&mut self, at: Vec3, dir: Vec3, kind: &str, heavy: bool) {
+        let (c, end) = match kind {
+            "bile" => (rgba(0.6, 0.75, 0.12, 1.0), rgba(0.3, 0.38, 0.05, 0.0)),
+            "dark" => (rgba(0.42, 0.06, 0.05, 1.0), rgba(0.22, 0.03, 0.02, 0.0)),
+            _ => (rgba(0.75, 0.05, 0.035, 1.0), rgba(0.42, 0.02, 0.015, 0.0)),
+        };
+        let dir = if dir.length() > 0.01 { dir } else { Vec3::NEG_Z };
+        let side = Vec3::new(-dir.z, 0.0, dir.x);
+        let k = if heavy { 1.3 } else { 1.0 };
+        let mut p = particles(c, 1, 0.6, 0.24 * k);
+        style(&mut p, El::Water, false);
+        p.lit = true;
+        p.ramp = Ramp::new(&[c, c, end], &[0.0, 0.7, 1.0]);
+        p.spread = 30.0;
+        p.v = (2.0, 5.0);
+        p.gravity = Vec3::new(0.0, -14.0, 0.0);
+        p.damp = (0.5, 1.2);
+        p.scale = (0.5, 1.4);
+        // Flung off both ends of the cut, along the blade's path and up, so
+        // it shows round the body from the high camera rather than behind it.
+        for s in [side, -side] {
+            p.dir = (s + Vec3::Y * 0.9 - dir * 0.2).normalize();
+            self.emit(p, at, (12.0 * k) as u32);
+        }
+        // A fine spray right at the wound.
+        let mut m = p;
+        m.size = 0.09 * k;
+        m.dir = (Vec3::Y - dir * 0.5).normalize();
+        m.spread = 60.0;
+        m.v = (0.8, 2.5);
+        m.life = 0.45;
+        self.emit(m, at, (10.0 * k) as u32);
+    }
+
     pub fn flash(&mut self, at: Vec3, c: C, size: f32, time: f32) {
         self.glows.push(Glow { at, c, size, age: 0.0, time });
     }
@@ -1952,6 +2037,12 @@ impl Fx {
                     self.gpu_burst(at, r, Vec3::new(1.0, 0.6, 0.2), true);
                 } else {
                     self.smoke(at + Vec3::Y * 0.2, 0.6 + r, [0.16, 0.15, 0.14], 0.5);
+                }
+            }
+            Ev::SwordHit { at, dir, el, power, heavy, bleeds } => {
+                self.sword_hit(at, dir, el, power, heavy);
+                if let Some(b) = bleeds {
+                    self.sword_blood(at, dir, b, heavy);
                 }
             }
             Ev::Shake(a) => self.shake = self.shake.max(a),

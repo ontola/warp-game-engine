@@ -873,7 +873,7 @@ impl World {
     /// Move toward `desired` (a velocity), knockback on top (Actor.drive).
     pub fn drive(&mut self, id: Id, desired: Vec3, dt: f64) {
         let a = self.am(id);
-        let mut desired = if a.can_act() { desired } else { Vec3::ZERO };
+        let mut desired = if a.can_act() && a.stagger <= 0.0 { desired } else { Vec3::ZERO };
         desired.y = 0.0;
         let mut target = desired;
         if a.slick > 0.0 {
