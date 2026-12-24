@@ -159,8 +159,8 @@ pub struct VrGame {
     /// Where the head pointed (azimuth, elevation in the aircraft) at the last
     /// two ticks: what the camera has followed.
     followed: [Vec2; 2],
-    /// Open the camera on the next tick: the gunner's seat was just taken.
-    open_sight: bool,
+    /// The gunner's right hand is closed on the gun's controls.
+    gunning: bool,
     /// The gunner's view all round, turned this far with the stick; `None`
     /// while they look round the cockpit or through a zoomed camera.
     round: Option<f32>,
@@ -187,7 +187,7 @@ impl VrGame {
         // Snap turn would turn you out of your seat: the right stick flies.
         let mut space = PlaySpace::new(0.0);
         space.snap_degrees = 0.0;
-        Self { game, renderer: None, scene: None, output: None, sight: None, panel: None, glass_at: GLASS_AHEAD, feeding: false, palms: [None; 2], holds: [None; 2], grips: [None; 2], tips: [None; 2], fingers: Default::default(), grabs: [None; 2], acts: Default::default(), buzz: [0.0; 2], followed: [Vec2::ZERO; 2], open_sight: false, round: None, space, accumulator: 0.0, pending: 0, gaze: Vec3::NEG_Z, head_dir: Vec3::NEG_Z, loading: std::time::Instant::now(), passes: None }
+        Self { game, renderer: None, scene: None, output: None, sight: None, panel: None, glass_at: GLASS_AHEAD, feeding: false, palms: [None; 2], holds: [None; 2], grips: [None; 2], tips: [None; 2], fingers: Default::default(), grabs: [None; 2], acts: Default::default(), buzz: [0.0; 2], followed: [Vec2::ZERO; 2], gunning: false, round: None, space, accumulator: 0.0, pending: 0, gaze: Vec3::NEG_Z, head_dir: Vec3::NEG_Z, loading: std::time::Instant::now(), passes: None }
     }
 
     /// The seat the room is carried by: the crew eye on the aircraft.
@@ -231,12 +231,12 @@ impl VrGame {
             let was = self.game.world.tads_direction();
             self.round = Some(turn(rotorwash::angles(now), rotorwash::angles(was)).x);
         }
-        if let Some(r) = &mut self.round { *r += c.aim[0] * 1.4 / TICK_HZ; }
+        // Holding the gun, the stick moves the sight and not the view.
+        if let Some(r) = self.round.as_mut().filter(|_| !self.gunning || self.game.world.head_aim) { *r += c.aim[0] * 1.4 / TICK_HZ; }
         let aimed = self.round.is_some().then(|| rotorwash::angles(self.game.world.body.rot.inverse() * self.perch(1.0).transform_vector3(self.head_dir)));
         let g = &mut self.game;
-        if c.pressed.has(Buttons::LEFT_STICK) { g.swap_seat(0); self.open_sight = g.views[0].seat == Seat::Gunner; }
+        if c.pressed.has(Buttons::LEFT_STICK) { g.swap_seat(0); }
         let seat = g.views[0].seat;
-        let tads = seat == Seat::Gunner && g.world.sight == Sight::Tads;
         let flying = g.world.flying == Some(seat);
         // A closed hand holds a control and moves it by hand, for fine work.
         for (i, button) in [Buttons::LEFT_SHOULDER, Buttons::RIGHT_SHOULDER].into_iter().enumerate() {
@@ -262,6 +262,7 @@ impl VrGame {
             };
         }
         let holding = self.holds[1].is_some();
+        self.gunning = holding && seat == Seat::Gunner && !flying && g.world.systems.ac();
         // Looking through the camera, or holding the stick, the hand points at nothing.
         for i in 0..2 {
             let busy = full || self.holds[i].is_some() || self.grabs[i].is_some();
@@ -285,9 +286,9 @@ impl VrGame {
         input.take_controls = seat == Seat::Pilot && !flying && (c.pressed.has(Buttons::SOUTH) || holding && c.pressed.has(Buttons::RIGHT_SHOULDER));
         if input.press.is_none() {
             let find = |id: &str| g.world.cockpit.find(seat, id);
-            let open = std::mem::take(&mut self.open_sight) && !tads && g.world.systems.ac();
-            if c.pressed.has(Buttons::WEST) || open { input.press = find("sight"); }
-            else if c.pressed.has(Buttons::EAST) && hover.is_none() && (full || flying) { input.press = find("vision"); }
+            if c.pressed.has(Buttons::WEST) { input.press = find("sight"); }
+            else if c.pressed.has(Buttons::EAST) && hover.is_none() && (full || flying || self.gunning) { input.press = find("vision"); }
+            else if c.pressed.has(Buttons::NORTH) { input.press = find("head_aim"); }
             else if c.pressed.has(Buttons::RIGHT_STICK) { input.press = find("tads_zoom"); }
         }
         if flying {
@@ -299,25 +300,32 @@ impl VrGame {
                 input.pedals = (input.pedals + twist).clamp(-1.0, 1.0);
             }
             if let Some(h) = left { input.collective = (input.collective + h.power()).clamp(-1.0, 1.0); }
-        } else if tads {
-            input.slew = Vec2::new(c.aim[0], c.aim[1]);
-            input.lock = c.pressed.has(Buttons::LEFT_TRIGGER);
         }
-        // The camera follows the head; a locked target holds it.
+        // The camera follows the head, if they chose so; a lock holds it.
         let now = rotorwash::angles(self.gaze);
         let turned = turn(self.followed[1], now);
         self.followed = [self.followed[1], now];
-        let rate = TADS_FOV[g.world.tads_fov] * 0.9 / TICK_HZ;
-        if let Some(at) = aimed {
-            // Looking all round, the sight goes where the head points.
-            input.slew = if g.world.track.is_none() && !input.lock { turn(g.world.tads, at) / rate } else { Vec2::ZERO };
-        } else if full && g.world.track.is_none() && !input.lock {
-            input.slew += turned * follow / rate;
-            // A closed hand turns it too, as finely as the picture is magnified.
-            if let Some(h) = &self.holds[1] { input.slew += h.moved() * follow * 0.6 / rate; }
+        if seat == Seat::Gunner && !flying {
+            let rate = g.world.slew_rate() / TICK_HZ;
+            input.by_hand = !g.world.head_aim;
+            input.lock = c.pressed.has(Buttons::SOUTH) || c.pressed.has(Buttons::LEFT_TRIGGER);
+            // With the hand closed on the gun, as on the flight controls: the
+            // stick is fast, the wrist fine (as much as the picture is magnified).
+            if self.gunning { input.slew = Vec2::new(c.aim[0], c.aim[1]); }
+            if g.world.locked().is_none() && !input.lock {
+                if let Some(at) = aimed.filter(|_| g.world.head_aim) {
+                    // Looking all round, the sight goes where the head points.
+                    input.slew = turn(g.world.tads, at) / rate;
+                } else {
+                    let follow = if full { follow } else { 1.0 };
+                    if full && g.world.head_aim { input.slew += turned * follow / rate; }
+                    if let Some(h) = self.holds[1].as_ref().filter(|_| self.gunning) { input.slew += h.moved() * follow * 0.6 / rate; }
+                }
+            }
         }
-        // The gun fires on the trigger held while it points at no switch.
-        input.fire = !flying && hover.is_none() && c.held.has(Buttons::RIGHT_TRIGGER);
+        // Weapons fire only from the hand that holds their controls: the
+        // gunner's gun, the pilot's Hellfires. An open hand works switches.
+        input.fire = holding && (self.gunning || flying && seat == Seat::Pilot) && c.held.has(Buttons::RIGHT_TRIGGER);
         input
     }
 
@@ -405,6 +413,8 @@ impl VrGame {
             list.line([c[0] - 9.0, c[1]], [c[0] + 9.0, c[1]], 1.8, [green[0], green[1], green[2], 0.55], clip);
             list.circle([c[0], c[1] - y / 0.8 * r], 4.0, green, clip);
         }
+        super::regard_mark(list, world, [cx, cy + 195.0], 85.0, 1.0, clip);
+        if world.flying == Some(Seat::Pilot) && g.views[0].seat == Seat::Pilot { super::hellfire_mark(list, world, |p| far(p - eye), [cx + side, cy + 150.0], 1.0, clip); }
         // Where to go, on the tape.
         if let Some(wp) = world.plan.waypoints.get(world.progress.waypoint) {
             let way = wp.pos - b.pos;
@@ -507,6 +517,17 @@ impl warp_xr::Game for VrGame {
             let mut humans = [None; 2];
             humans[self.game.views[0].seat.index()] = Some(input);
             self.game.step(humans);
+            let w = &self.game.world;
+            for e in &w.events {
+                let felt = match *e {
+                    rotorwash::Event::Shot { .. } if self.gunning => [0.0, 0.35],
+                    rotorwash::Event::Launch { .. } => [0.6, 0.9],
+                    rotorwash::Event::Destroyed { target } if w.plan.targets[target].pos.distance(w.body.pos) < 1500.0 => [0.45; 2],
+                    rotorwash::Event::Crash => [1.0; 2],
+                    _ => continue,
+                };
+                for (b, f) in self.buzz.iter_mut().zip(felt) { *b = b.max(f); }
+            }
             // Where they are, beside the session's frame rates in the log.
             if self.game.world.tick % (5 * TICK_HZ as u64) == 0 {
                 let (g, w) = (&self.game, &self.game.world);
@@ -518,6 +539,12 @@ impl warp_xr::Game for VrGame {
         // Behind the menu nothing moves, so nothing lies between two ticks.
         let alpha = if self.game.menu.is_open() { 1.0 } else { self.accumulator / tick };
 
+        // The end: black at once, and only the menu after a while.
+        if self.game.world.fatal.is_some() {
+            let mut hud = HudDrawList::new(HUD_SIZE);
+            self.game.draw_menu(&mut hud);
+            return Ok(warp_xr::FrameOutput { color: None, hud, hud_at: self.panel });
+        }
         let g = &self.game;
         let view = &g.views[0];
         let round = self.round.is_some() && self.all_round();
@@ -551,7 +578,7 @@ impl warp_xr::Game for VrGame {
         let mut cams: Vec<(Camera, Vec3)> = Vec::new();
         if full && !round {
             let late = turn(self.followed[0] + turn(self.followed[0], self.followed[1]) * alpha, rotorwash::angles(self.gaze));
-            let nudge = if g.world.track.is_none() { late * self.follow() } else { Vec2::ZERO };
+            let nudge = if g.world.head_aim && g.world.locked().is_none() { late * self.follow() } else { Vec2::ZERO };
             let (mut cam, up) = g.tads_camera(alpha, nudge);
             cam.fov_y = 2.0 * self.half_view().atan();
             // A tilted head tilts the picture back, or the ground would lean with it.
@@ -588,6 +615,11 @@ impl warp_xr::Game for VrGame {
         let flying = g.world.flying == Some(view.seat);
         watch.holds = [self.holds[0].is_some() && flying, self.holds[1].is_some() && flying];
         for i in 0..2 {
+            // The gunner's closed hand is on the sight's grip.
+            if let Some(grip) = cockpit.find(Seat::Gunner, "ort").filter(|_| i == 1 && self.gunning) {
+                watch.fists[1] = Some(Affine3A::from_rotation_translation(Quat::from_rotation_x(-0.12), Vec3::from(cockpit.switches[grip].at)));
+                continue;
+            }
             let (Some(tip), false) = (self.tips[i], watch.holds[i]) else { continue };
             let at = Vec3::from(tip.translation);
             // An OpenXR palm holds a tube along its Z axis; a fist's is upright.
@@ -615,7 +647,8 @@ impl warp_xr::Game for VrGame {
         let mut hud = HudDrawList::new(HUD_SIZE);
         let g = &self.game;
         let view = &g.views[0];
-        let armed = view.seat == Seat::Gunner && g.world.systems.master_arm && g.world.systems.gun && !g.world.crashed;
+        let armed = view.seat == Seat::Gunner && g.world.flying != Some(Seat::Gunner) && g.world.systems.ac() && !g.world.crashed
+            && (self.gunning || g.world.locked().is_some() || g.world.systems.master_arm && g.world.systems.gun);
         let hud_at = if g.menu.is_open() {
             g.draw_menu(&mut hud);
             self.panel
@@ -635,11 +668,19 @@ impl warp_xr::Game for VrGame {
                 quad
             } else { Quad::seen_from(t.head, Vec3::NEG_Z, SIGHT_FAR) }))
         } else if armed {
-            // The gun follows the helmet: its cross is all that rides with it.
+            // Where the gunner aims: with the helmet the cross rides along, by
+            // hand it stands out there on what the gun is turned to.
             let quad = Quad::locked(head);
             let clip = [0.0, 0.0, HUD_SIZE[0] as f32, HUD_SIZE[1] as f32];
             let c = [HUD_SIZE[0] as f32 * 0.5, HUD_SIZE[1] as f32 * 0.5];
-            for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] { hud.line([c[0] + dx * 10.0, c[1] + dy * 10.0], [c[0] + dx * 28.0, c[1] + dy * 28.0], 2.5, [0.35, 1.0, 0.47, 0.92], clip); }
+            let aim = if g.world.steady() { quad.cross(head.position, g.world.sight_point() - head.position) } else { Some(c) };
+            super::regard_mark(&mut hud, &g.world, [c[0], c[1] + 205.0], 95.0, 1.0, clip);
+            if let Some(p) = aim {
+                let green = [0.35, 1.0, 0.47, 0.92];
+                for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] { hud.line([p[0] + dx * 10.0, p[1] + dy * 10.0], [p[0] + dx * 28.0, p[1] + dy * 28.0], 2.5, green, clip); }
+                // Locked on it: a box round it.
+                if g.world.locked().is_some() { for (a, b) in [([-1.0f32, -1.0f32], [1.0f32, -1.0f32]), ([1.0, -1.0], [1.0, 1.0]), ([1.0, 1.0], [-1.0, 1.0]), ([-1.0, 1.0], [-1.0, -1.0])] { hud.line([p[0] + a[0] * 32.0, p[1] + a[1] * 32.0], [p[0] + b[0] * 32.0, p[1] + b[1] * 32.0], 2.0, green, clip); } }
+            }
             if let Some(p) = quad.cross(head.position, g.world.gun_point() - head.position) { hud.ring(p, 14.0, 2.5, [1.0, 0.85, 0.3, 0.95], clip); hud.circle(p, 2.5, [1.0, 0.85, 0.3, 0.95], clip); }
             if g.world.systems.avionics_up() {
                 let looking = quad.pose.orientation.inverse();

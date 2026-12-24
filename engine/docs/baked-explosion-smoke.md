@@ -36,6 +36,11 @@ bake's fade envelope instead of cutting off sparse wisps at a fixed threshold.
 The asset bytes and memory cost are unchanged; longer-lived smoke can increase
 overlap between successive explosions.
 
+The simple and compact shade passes count as a weak device: low explosion budget,
+no baked smoke. A game that shades cheaply for its frame rate on a fast GPU (a PC
+headset) calls `Renderer::set_full_explosions(true)` before
+`prepare_explosions` and keeps both.
+
 For its first 0.6 seconds the plume's core burns: the raymarch adds fire
 emission (the fire billows' heat ramp) weighted by density and by distance
 from the base of the plume, cooling from white-yellow through orange and red
