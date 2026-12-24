@@ -1905,7 +1905,7 @@ fn hidden_armies_rules_and_phones() {
     assert_eq!(after[15], before[0]);
     for id in &ids { g.command_line(&format!(r#"phone {id} {{"action":"ready","ready":true}}"#)).unwrap(); }
     assert_eq!(state(&g)["state"]["g"]["phase"], "play");
-    for _ in 0..200 { g.tick(&idle); }
+    for _ in 0..280 { g.tick(&idle); }
     let view = last(&g, ids[0]);
     assert_eq!(view["yours"], json!(true), "Sun moves first: {}", view["mover"]);
     let other = last(&g, ids[1]);

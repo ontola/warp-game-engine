@@ -34,7 +34,7 @@ cargo run --release -p warp -- run games/goose-trail --players 2
 - `lib/show.module.luau`: the dice throw, hops, goose flights, bridge arc,
   maze spin, skeleton fright, inn/well/prison captions, fireworks, the
   camera and the HUD.
-- `lib/shapes.module.luau`: clay shape helpers, copied from Hidden Armies.
+- `lib/shapes.module.luau`: clay shape helpers.
 - `phone/`: one big Throw button on your turn, the last dice, everyone's
   square. A phone that drops out never holds up the table: that goose
   throws by itself after 12 seconds.
