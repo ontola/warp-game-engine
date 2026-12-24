@@ -46,6 +46,16 @@ pub(super) struct Traits {
     /// 0 dark to 1 fair: fair skin shows redness and freckles more.
     pub fair: f32,
     pub makeup: bool,
+    /// 0 dry and matt to 1 oily.
+    pub shine: f32,
+    /// The dark ring round the iris, 0 to 1; it fades with the years.
+    pub ring: f32,
+    /// The pupil's radius, in radii of the iris.
+    pub pupil: f32,
+    /// Vessels in the white of the eye, 0 to 1.
+    pub veins: f32,
+    /// The iris (sRGB), where it is not the seed's.
+    pub iris: Option<Vec3>,
 }
 
 impl Traits {
@@ -53,7 +63,8 @@ impl Traits {
         let roll = |k: u32| hash(seed ^ k.wrapping_mul(0x9e37_79b9)) as f32 / u32::MAX as f32;
         // Most people have few freckles; a few have many.
         let freckles = (roll(1).powi(3) * (0.35 + 0.65 * fair)).clamp(0., 1.);
-        Self { seed, age: roll(2).powf(1.4), freckles, flush: 0.4 + 0.6 * roll(3), fair, makeup: false }
+        Self { seed, age: roll(2).powf(1.4), freckles, flush: 0.4 + 0.6 * roll(3), fair, makeup: false,
+            shine: 0.25 + 0.5 * roll(4), ring: 0.2 + 0.8 * roll(5), pupil: 0.25 + 0.12 * roll(6), veins: roll(7).powi(2), iris: None }
     }
 
     /// The age in years these traits stand for, and the traits at an age.
@@ -61,7 +72,22 @@ impl Traits {
         18. + 60. * self.age
     }
     pub fn aged(self, years: f32) -> Self {
-        Self { age: ((years - 18.) / 60.).clamp(0., 1.), ..self }
+        let age = ((years - 18.) / 60.).clamp(0., 1.);
+        // An old pupil opens less, and the ring round an old iris pales.
+        Self { age, ring: self.ring * (1. - 0.6 * age), pupil: self.pupil - 0.05 * age, veins: self.veins.max(0.35 * age), ..self }
+    }
+    /// What a game asks for in place of the seed's own.
+    pub fn asked(self, look: &super::Look) -> Self {
+        Self {
+            flush: look.redness.map_or(self.flush, |r| 1.6 * r),
+            freckles: look.freckles.unwrap_or(self.freckles),
+            shine: look.shine.unwrap_or(self.shine),
+            ring: look.ring.unwrap_or(self.ring),
+            pupil: look.pupil.map_or(self.pupil, |p| 0.16 + 0.40 * p),
+            veins: look.veins.unwrap_or(self.veins),
+            iris: look.eyes.map(Vec3::from),
+            ..self
+        }
     }
 }
 
@@ -391,14 +417,17 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32, 
         }
     }
     if traits.freckles > 0.02 {
-        let (d, _, id) = worley(p, 0.0042, seed ^ 83);
         let sun = (0.25 + 0.75 * nose.max(cheeks)).max(0.5 * forehead) * front;
-        let present = unit(id) < traits.freckles * sun * 1.4;
-        if present {
-            let radius = 0.0006 + 0.0010 * unit(hash(id));
-            let spot = 1. - smooth(radius * 0.45, radius, d);
-            let strength = (0.20 + 0.25 * unit(hash(id ^ 7))) * (0.5 + 0.5 * traits.fair);
-            tint *= Vec3::ONE.lerp(Vec3::new(0.80, 0.62, 0.48), spot * strength * skin);
+        // Many freckles are small ones between the others.
+        for (cell, salt, share) in [(0.0042, 83, 1.7 * traits.freckles), (0.0026, 84, 1.6 * (traits.freckles - 0.35))] {
+            let (d, _, id) = worley(p, cell, seed ^ salt);
+            if unit(id) < share * sun {
+                let radius = cell * (0.14 + 0.24 * unit(hash(id)));
+                let spot = 1. - smooth(radius * 0.45, radius, d);
+                // Whoever has many has dark ones too.
+                let strength = ((0.20 + 0.25 * unit(hash(id ^ 7))) * (0.7 + 1.6 * traits.freckles)).min(1.) * (0.5 + 0.5 * traits.fair);
+                tint *= Vec3::ONE.lerp(Vec3::new(0.80, 0.62, 0.48), spot * strength * skin);
+            }
         }
     }
     let (d, _, id) = worley(p, 0.045, seed ^ 89);
@@ -428,7 +457,7 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32, 
     tint *= 1. - 0.18 * smooth(0.05, 0.75, crease.abs()) * lips;
     // Oil gathers on the nose, the forehead and the middle of the cheeks;
     // it lies on the ridges and not in the pores.
-    let oily = 0.42 + 0.40 * nose.max(0.75 * forehead * smooth(0.055, 0.02, p.x.abs())).max(0.45 * cheeks) + 0.10 * patch;
+    let oily = 0.42 + 0.7 * (traits.shine - 0.5) + 0.40 * nose.max(0.75 * forehead * smooth(0.055, 0.02, p.x.abs())).max(0.45 * cheeks) + 0.10 * patch;
     let shine = (oily * (1. - 0.75 * pore - 0.35 * furrow)).clamp(0.05, 1.);
     (height, tint, shine + (1. - shine) * lips, (0.45 * form + 0.20 * deep.min(1.8) * fold).min(0.6))
 }
@@ -667,6 +696,9 @@ impl Brows {
 /// Iris colours (sRGB): brown is by far the most common, and the only one
 /// in dark skin; the lighter ones need fair skin.
 fn iris_color(traits: Traits) -> Vec3 {
+    if let Some(asked) = traits.iris {
+        return asked;
+    }
     let roll = unit(hash(traits.seed ^ 0x1215));
     let shade = 0.8 + 0.4 * unit(hash(traits.seed ^ 0x77));
     let light = smooth(0.35, 0.75, traits.fair);
@@ -695,6 +727,11 @@ fn eye(x: f32, y: f32, traits: Traits) -> Vec3 {
         let blood = 0.5 + 0.5 * noise(Vec3::new(x, y, 0.), 0.03, seed ^ 11);
         return Vec3::new(0.52, 0.30, 0.26).lerp(Vec3::new(0.80, 0.50, 0.44), traits.fair) * (1. - Vec3::new(0.05, 0.22, 0.20) * blood);
     }
+    // The opposite corner tells shade.wgsl how wide the pupil is and how
+    // bloodshot the white (`EYE_NOTE`).
+    if x.max(y) < -0.86 {
+        return Vec3::new(traits.pupil, traits.veins, 0.).map(|v| if v < 0.0031 { 12.92 * v } else { 1.055 * v.powf(1. / 2.4) - 0.055 });
+    }
     // The iris is 0.35 of the eyeball's radius (shade.wgsl `IRIS`): 12 mm.
     let (x, y) = (x / EYE_SPAN, y / EYE_SPAN);
     let r = x.hypot(y) / 0.35;
@@ -704,21 +741,23 @@ fn eye(x: f32, y: f32, traits: Traits) -> Vec3 {
     let fibre = noise(at * 11., 1., seed ^ 3) * 0.6
         + noise(at * 29. + Vec3::new(0., 0., r * 1.5), 1., seed ^ 5) * 0.4;
     let color = iris_color(traits);
-    let pupil = 0.30;
+    let pupil = traits.pupil;
     let t = smooth(pupil, 1., r);
     // Lighter round the pupil (the collarette), darker towards the rim.
     let mut iris = color * (1.10 - 0.45 * t) * (1. + 0.38 * fibre);
-    let collarette = (1. - ((r - 0.48 - 0.04 * fibre) / 0.10).abs()).clamp(0., 1.);
-    iris = iris.lerp(color.lerp(Vec3::new(0.62, 0.50, 0.30), 0.5) * 1.3, 0.35 * collarette);
+    let collarette = (1. - ((r - pupil - 0.18 - 0.04 * fibre) / 0.10).abs()).clamp(0., 1.);
+    // In some eyes it is another colour than the rest.
+    let second = 0.15 + 0.6 * unit(hash(seed ^ 0x2c1)).powi(2);
+    iris = iris.lerp(color.lerp(Vec3::new(0.62, 0.50, 0.30), 0.5) * 1.3, second * collarette);
     iris = iris.lerp(Vec3::splat(0.02), smooth(pupil + 0.03, pupil - 0.03, r));
-    iris = iris.lerp(color * 0.18, smooth(0.80, 1.0, r));
+    iris = iris.lerp(color * (0.45 - 0.35 * traits.ring), smooth(0.90 - 0.20 * traits.ring, 1.0, r));
     // The white: not white. Warmer and pinker towards the corners, with a
     // few fine vessels.
     let p = Vec3::new(x, y, 0.);
     let vessel = 1. - smooth(0.0, 0.10, noise(p * 1.9, 1., seed ^ 9).abs());
     let edge = smooth(1.05, 2.2, r);
     let mut white = Vec3::new(0.65, 0.615, 0.585).lerp(Vec3::new(0.64, 0.44, 0.39), 0.6 * edge);
-    white = white.lerp(Vec3::new(0.72, 0.36, 0.32), 0.22 * vessel * smooth(1.05, 2.0, r));
+    white = white.lerp(Vec3::new(0.72, 0.36, 0.32), (0.10 + 0.40 * traits.veins) * vessel * smooth(1.05, 2.0, r));
     // The rim of the iris is soft: the cornea's edge overlaps the white.
     // The upper lid and its lashes shade the top of the eye.
     let lid = 1. - 0.5 * smooth(0.04, 0.65, -y);
@@ -1091,7 +1130,7 @@ mod tests {
         let eyes = (lo + hi) * 0.5;
         eprintln!("eyes {lo} {hi}; face {face_lo} {face_hi}");
         let base = super::super::warp_human::tile(person.face_tile());
-        let traits = Traits { seed: 7, age: 0.6, freckles: 0.5, flush: 0.8, fair: 0.8, makeup: false };
+        let traits = Traits { seed: 7, age: 0.6, freckles: 0.5, flush: 0.8, fair: 0.8, ..Traits::new(7, 0.8) };
         let start = std::time::Instant::now();
         let maps = face(&body, &indices, eyes, &base, Vec3::new(0.855, 0.659, 0.541), traits, Vec3::splat(0.2), 0.3, &super::super::warp_hair::Cut::styled(1, super::super::warp_hair::Style::SidePart), Brows { color: Vec3::splat(0.1), spans: [(Vec3::splat(1.), Vec3::splat(-1.)); 2] }, &super::super::warp_beard::Whiskers::new(1, 0.9, 40., &super::super::warp_hair::Cut::styled(1, super::super::warp_hair::Style::SidePart), &body, eyes, None), 2048);
         eprintln!("{:?}", start.elapsed());

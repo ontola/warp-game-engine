@@ -147,7 +147,7 @@ fn parse_style(text: &str) -> Result<Style, String> {
         *match k {
             "mountains" => &mut st.mountains, "peaks" => &mut st.peaks, "snow_line" => &mut st.snow_line, "hills" => &mut st.hills,
             "rivers" => &mut st.rivers, "streams" => &mut st.streams, "rocks" => &mut st.rocks, "boulders" => &mut st.boulders,
-            "moor" => &mut st.moor, "grass" => &mut st.grass,
+            "moor" => &mut st.moor, "grass" => &mut st.grass, "glacial" => &mut st.glacial,
             _ => return Err(format!("--style: no field {k}")),
         } = v;
     }
@@ -229,8 +229,11 @@ fn render_shot(gpu: &Gpu, renderer: &Renderer, terrain: &mut ProceduralTerrain, 
                         let k = (j * 9 + i) * 8;
                         let (x0, z0) = (origin[0] + i as f32 * s, origin[1] + j as f32 * s);
                         let c = terrain_field::eval(x0, z0, s, seed, style);
-                        let up = (v[k + 7] as u32 & 255) as f32 / 255.0;
-                        let rock = (v[k + 6] as u32 & 255) as f32 / 255.0;
+                        // Current-bearing vertices store the same 24 material
+                        // bits in the raw float, below the velocity byte.
+                        let material = |x: f32| if x < 0.0 { x.to_bits() & 0xffffff } else { x as u32 };
+                        let up = (material(v[k + 7]) & 255) as f32 / 255.0;
+                        let rock = (material(v[k + 6]) & 255) as f32 / 255.0;
                         total += 1;
                         if (c.up - up).abs() > 0.1 || (c.rock.clamp(0.0, 1.0) - rock).abs() > 0.2 || (c.pos.y - v[k + 1]).abs() > 1.0 {
                             if bad < 8 { eprintln!("mismatch at ({x0}, {z0}) cut {s}: cpu up {} rock {} y {}; gpu up {up} rock {rock} y {}", c.up, c.rock, c.pos.y, v[k + 1]); }

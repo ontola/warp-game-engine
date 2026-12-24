@@ -228,7 +228,7 @@ impl Gore {
 pub(super) fn build_character_gore(scene: &mut Scene, model: &Character, flesh: &[u32], model_idx: usize) -> CharacterGore {
     // Numbered by surface, so the pieces fit any scene; the caps come last.
     let surfaces = model.surface_materials(scene);
-    let pieces = render::precook::step("character gore", || cut_character(model));
+    let pieces = render::precook::step(&format!("character gore {}", model.triangles), || cut_character(model));
     let mut add = |pieces: Vec<CutPiece>, first: usize| pieces.into_iter().map(|(k, mesh, centroid, half)| {
         let cap = flesh[(model_idx + k + first) % flesh.len()];
         let mesh = scene.add_mesh(&mesh.with_materials(|m| surfaces.get(m as usize).copied().unwrap_or(cap)));

@@ -9,7 +9,9 @@
 //! the time differs, never the outcome.
 //!
 //! A scope's key must name everything its steps depend on (seed, slot,
-//! colours, quality). Steps are told apart by their order in the scope.
+//! colours, quality). Steps are taken in order; a step's name should carry
+//! the sizes of its input, so a build that turns out to differ computes
+//! from there instead of taking another mesh.
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::cell::RefCell;
@@ -170,5 +172,9 @@ mod tests {
         keep(&record(|| { scope("t3", || build(0, 0)); })).unwrap();
         let kept = scope("t3", || build(41, 40));
         assert_eq!(postcard::to_allocvec(&kept).unwrap(), postcard::to_allocvec(&plain).unwrap());
+        // Another mesh in the same place is made, not taken.
+        keep(&record(|| { scope("t4", || build(0, 0)); })).unwrap();
+        let one = |material| crate::cluster::ClusterMesh::build(&[crate::cluster::Part { vertices: &cap.vertices, indices: &cap.indices, material }]);
+        assert_eq!(postcard::to_allocvec(&scope("t4", || one(7))).unwrap(), postcard::to_allocvec(&one(7)).unwrap());
     }
 }

@@ -520,7 +520,8 @@ impl ClusterMesh {
     pub fn build(parts: &[Part]) -> ClusterMesh {
         // Made ahead (precook), perhaps for a scene with other material
         // numbers: there a cluster names its part, here the part's material.
-        crate::precook::step("cluster mesh", || {
+        let sizes: Vec<_> = parts.iter().map(|p| (p.vertices.len(), p.indices.len())).collect();
+        crate::precook::step(&format!("cluster mesh {sizes:?}"), || {
             let numbered: Vec<Part> = parts.iter().enumerate().map(|(k, p)| Part { material: k as u32, ..*p }).collect();
             Self::build_with_policy(&numbered, |_| SimplificationPolicy::Geometry)
         }).with_materials(|part| parts[part as usize].material)
