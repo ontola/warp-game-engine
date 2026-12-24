@@ -530,7 +530,7 @@ function M.marks(state, tv_team: number)
 	for i = 1, max(#want, #s.marks) do
 		local w = want[i]
 		if not s.marks[i] then
-			s.marks[i] = world.spawn("cube", { pos = HIDDEN, size = v(0.3, 0.012, 0.3), color = GLOW.bone, emissive = 0.9, surface = false, solid = false, visible = false, tag = "mark" })
+			s.marks[i] = world.spawn("cube", { pos = HIDDEN, size = v(0.3, 0.012, 0.3), color = GLOW.bone, emissive = 2.5, surface = false, solid = false, visible = false, tag = "mark" })
 		end
 		if w then
 			world.set(s.marks[i], { pos = w.pos, size = w.size, color = w.color, visible = true })

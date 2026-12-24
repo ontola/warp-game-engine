@@ -246,7 +246,7 @@ local function init()
 	world.warm("sphere", { color = "#bfe6ff", emissive = 6, surface = false })
 	world.warm("cube", { color = "#bfe6ff", emissive = 6, surface = false })
 	for _, m in { "shard_a", "shard_b", "shard_gold", "shard_silver" } do world.warm(`assets/court/{m}.glb`, {}) end
-	world.warm("cube", { color = "#fff0d0", emissive = 0.9, surface = false })
+	world.warm("cube", { color = "#fff0d0", emissive = 2.5, surface = false })
 	fx.warm_explosions()
 	F.warm()
 	B.build(7)
