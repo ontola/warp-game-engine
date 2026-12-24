@@ -21,7 +21,7 @@ through the TADS, the nose sight: a gyro-steadied camera with four fields of
 view in day colour, night vision or thermal. In the headset the sight display
 always shows its live picture.
 
-![Cold start, MFDs on, lift-off and transit](docs/images/first-sortie.jpg)
+![Pilot on the pad; gunner in flight; the TADS in day colour and thermal](docs/images/first-sortie.jpg)
 
 ```
 cargo run --release -p rotorwash-app -- [--players 1|2] [--seed N] [--hot] [--at-objective] [--ai off]
@@ -36,7 +36,7 @@ of the runtime's recommended eye size that is rendered.
 `--hot` starts with engines running; `--at-objective` starts in a hover over the
 targets (gunner practice).
 
-![Headset path, both eyes: pilot; gunner through the TADS in day colour and thermal](docs/images/vr-stereo.jpg)
+![Headset path, both eyes: pilot; gunner with the live thermal picture on the sight display](docs/images/vr-stereo.jpg)
 
 ## Controls
 

@@ -234,7 +234,9 @@ pub fn shot(game: Rotorwash, path: &str, eye: u32, frames: usize) -> Result<(), 
     let mut tracking = Tracking { eyes, head, aim: Some(aim), controls: Default::default(), turn: 0.0, focused: true, recentered: false };
     let mut out = None;
     let mut shown = 0;
-    for _ in 0..2000 {
+    // A software GPU takes minutes to build the scene.
+    let started = std::time::Instant::now();
+    while started.elapsed().as_secs() < 600 {
         out = vr.frame(&gpu, &tracking, [eye, eye], 1.0 / 90.0, None)?.color;
         tracking.recentered = false;
         if out.is_some() { shown += 1; if shown >= frames.max(1) { break; } } else { std::thread::sleep(std::time::Duration::from_millis(50)); }
