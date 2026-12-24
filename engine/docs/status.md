@@ -130,6 +130,11 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
   is now timed. **Open:** no async cluster/triangle counters yet (they need
   a non-blocking counter readback); not in the browser shell or Sideways'
   own shell; overlay cost not measured on a real GPU yet.
+- **Cost per shading step** (24 December): `warp costs`, a `costs` script
+  step and depth 4 of the F3 tree say what textures, sun shadow, sky,
+  reflections, lights and fog cost inside each shading pass
+  ([guide](render-costs.md)). **Open:** checked on lavapipe only, no real
+  GPU yet; not on the low tier, the portable renderer or in a browser.
 - **Refraction** (8 November): blended materials with a `Refraction`
   bend the opaque scene behind them in screen space
   ([rendering overview](rendering.md)). Meant for thick or solid glass:

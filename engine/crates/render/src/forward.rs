@@ -293,7 +293,7 @@ impl Forward {
         let names:Vec<_>=(0..views.len()).flat_map(|_|["minimum_geometry","minimum_fx","minimum_sprites"]).collect();
         let ranges:Vec<_>=(0..views.len()).map(|i|(i as u32,i*3..i*3+3)).collect();
         let specs=crate::gpu_profile::describe_passes(&names,&ranges,&[]).map_err(|_|"invalid minimum profiling layout")?;
-        let context=crate::gpu_profile::Context{frame_id:self.profile_frame_id.take().unwrap_or(self.sequence),render_sequence:self.sequence,output_size:[views.iter().map(|v|v.w).sum(),views.iter().map(|v|v.h).max().unwrap_or(0)],views:views.len() as u32};
+        let context=crate::gpu_profile::Context{frame_id:self.profile_frame_id.take().unwrap_or(self.sequence),render_sequence:self.sequence,output_size:[views.iter().map(|v|v.w).sum(),views.iter().map(|v|v.h).max().unwrap_or(0)],views:views.len() as u32,stage:None};
         self.profiler.reserve(context,&specs,(views.len()*6) as u32,gpu.queue.get_timestamp_period() as f64)
         }else{None};
         self.sequence+=1;

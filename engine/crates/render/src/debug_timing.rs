@@ -297,7 +297,7 @@ mod tests {
             instrumented_gpu_ms: intervals.iter().filter(|i| i.parent.is_none()).map(|i| i.end_ms - i.start_ms).sum(),
             covered_interval_ms: hi - lo,
             covered_union_ms: interval_union_ms(intervals.iter().map(|i| (i.start_ms, i.end_ms))).unwrap(),
-            intervals, output_size: [1920, 1080], views: 1 }
+            intervals, output_size: [1920, 1080], views: 1, stage: None }
     }
     fn drain(samples: Vec<GpuProfileSample>) -> GpuProfileDrain {
         GpuProfileDrain { samples, enabled: true, supported: true, ..Default::default() }

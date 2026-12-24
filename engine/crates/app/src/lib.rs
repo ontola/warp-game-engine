@@ -43,6 +43,8 @@ pub mod frame_rate;
 pub mod machine;
 pub mod back_chord;
 pub mod bench;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod costs;
 #[cfg(any(target_arch = "wasm32", test))]
 mod room_lighting;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -673,6 +675,7 @@ fn render_info(gpu: &Gpu, renderer: &Renderer, output: [u32; 2]) -> stats::Rende
         views: upscale.views.iter().map(|v| (v.input, v.output)).collect(),
         upscale: upscale.mode.as_str().into(),
         foliage_pages: renderer.foliage_page_stats().map(|p| (p.resident_pages, p.pending_pages, p.allocated_bytes)),
+        shade_stages: renderer.shade_stage_state(),
     }
 }
 
@@ -806,6 +809,7 @@ impl<'g> Headless<'g> {
         if self.stats.open() {
             if !self.profiling { self.profiling = renderer.set_async_gpu_profiling(self.gpu, true).is_ok(); }
             let samples = renderer.drain_gpu_profiles(self.gpu).samples;
+            renderer.set_shade_stages(self.stats.shade_stages());
             self.stats.gpu(&samples);
             self.stats.memory(self.gpu);
             if self.stats.wants_info() { self.stats.set_info(render_info(self.gpu, renderer, self.size)); }
@@ -1303,6 +1307,7 @@ impl Shell<'_> {
         let profile_started = Instant::now();
         let samples = self.debug.profile(&live.gpu, renderer, self.stats.open() || self.cfg.frames > 0 || frame_log::enabled() || self.probe.is_some() || emulate::active());
         let profile_ms = profile_started.elapsed().as_secs_f64() * 1000.0;
+        renderer.set_shade_stages(self.stats.shade_stages());
         if self.stats.open() {
             self.stats.gpu(&samples);
             self.stats.memory(&live.gpu);
