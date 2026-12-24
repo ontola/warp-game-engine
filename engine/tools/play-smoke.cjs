@@ -432,7 +432,9 @@ function colours(png) {
       if (!await backToRoom('back-again-from-' + g.folder, false)) { if (await fresh()) continue; break; }
     }
   }
-  const all = await page.evaluate(() => window.__warpAllGaps || []).catch(() => []);
+  // A page that stopped answering (a game still drawing on the software
+  // GPU) held this for 14 minutes after the last check (December 2026).
+  const all = await within(page.evaluate(() => window.__warpAllGaps || []), 30000).catch(() => []);
   if (all.length) console.log('pauses over 250 ms (s since start, ending): ' + all.map(([end, ms, c]) => `${((end - t0) / 1000).toFixed(1)}:${ms}${c ? 'c' : ''}`).join(' '));
   for (const g of games) if (g.folder !== 'next' && !results.some(r => r.name === g.folder)) results.push({ name: g.folder, ok: false, detail: 'not reached' });
   await takeLog();
@@ -448,7 +450,7 @@ function colours(png) {
     console.log(`${shaders.size} WGSL modules in ${shaderDir}`);
   }
   if (report) fs.writeFileSync(report, JSON.stringify({ url, results, log: log.slice(-400) }, null, 1));
-  await browser.close();
+  await within(browser.close(), 60000).catch(() => {});
   server.close();
   process.exit(results.every(r => r.ok) ? 0 : 1);
 })().catch(e => { console.error(e); process.exit(2); });
