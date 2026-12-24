@@ -352,6 +352,7 @@ fn prepare_builtin(folder: &str, players: usize) {
             // No graphics ahead (Firefox): the game loads, that is all.
             Some((Ok((cfg, copy)), hooks)) if !app::web::graphics_ahead() => { kept = Some((cfg, copy, hooks)); Ok(()) }
             Some((Ok((cfg, mut copy)), hooks)) => {
+                read_shade().await;
                 // The copy's frame with its own hooks (synchronous: the room
                 // does not draw meanwhile), then the room's back.
                 let room = render::take_game_hooks();
@@ -379,10 +380,11 @@ fn prepare_builtin(folder: &str, players: usize) {
                 // Its renderer made now too (scene uploaded, pipelines from
                 // the memo), with its own hooks: Play then only switches.
                 Some((Ok((cfg, mut g)), hooks)) if alive(&next) && !app::web::in_game() && app::web::graphics_ahead() => {
-                    let room = render::take_game_hooks();
-                    render::put_game_hooks(hooks.clone());
-                    let renderer = app::web::draw_ahead(&mut *g, folder);
-                    render::put_game_hooks(room);
+                    let room = std::cell::RefCell::new(None);
+                    let renderer = app::web::draw_ahead(&mut *g, folder, |on| {
+                        if on { *room.borrow_mut() = Some(render::take_game_hooks()); render::put_game_hooks(hooks.clone()); }
+                        else if let Some(room) = room.borrow_mut().take() { render::put_game_hooks(room); }
+                    }).await;
                     game = Some((cfg, g, hooks, renderer));
                 }
                 Some((Ok((cfg, g)), hooks)) => game = Some((cfg, g, hooks, None)),
@@ -451,19 +453,39 @@ pub(crate) async fn load_builtin_warm(folder: &str, players: usize) -> Option<su
     if app::web::prewarm() && app::web::graphics_ahead() {
         match super::builtin::load_seeded(folder, players, seed).await {
             Some(Ok((cfg, mut copy))) => {
+                read_shade().await;
                 let compiling = app::web::prewarm_game(&mut *copy, folder);
                 if super::builtin::keeps_stand_in_game(folder) {
                     copy.gpu_reset();
-                    compiling.await;
+                    let kept = compiling.await;
+                    renderer_ahead(&mut *copy, folder).await;
+                    drop(kept);
                     return Some(Ok((cfg, copy)));
                 }
                 drop(copy);
-                compiling.await;
+                let kept = compiling.await;
+                let mut loaded = super::builtin::load_seeded(folder, players, seed).await;
+                if let Some(Ok((_, game))) = &mut loaded { renderer_ahead(&mut **game, folder).await; }
+                drop(kept);
+                return loaded;
             }
             other => return other,
         }
     }
     super::builtin::load_seeded(folder, players, seed).await
+}
+
+/// The shade text a stand-in frame would otherwise read in one go. A phone's
+/// renderer has no use for it.
+async fn read_shade() {
+    if !app::web::mobile() { app::paced(render::shaders::read_game_free_shade()).await; }
+}
+
+/// The renderer of a game that is about to start, for [`take_renderer`]: its
+/// hooks are in place already.
+async fn renderer_ahead(game: &mut dyn app::Game, folder: &str) {
+    let renderer = app::web::draw_ahead(game, folder, |_| ()).await;
+    AHEAD.with(|a| *a.borrow_mut() = renderer);
 }
 
 /// The game prepared on the page, if it is `folder` for `players`, with

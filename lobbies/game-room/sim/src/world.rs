@@ -158,6 +158,9 @@ pub struct Player {
     pub fire_cd: f64,
     pub last_input: f64,
     pub sleeping: bool,
+    /// Sits on this one of `layout::COUCH_SPOTS`, on a break: nothing moves
+    /// them, and nobody picks them up.
+    pub sitting: Option<usize>,
     pub walk_phase: f64,
     pub land: f64,
     pub spawn: f64,
@@ -370,6 +373,7 @@ impl World {
             fire_cd: 0.0,
             last_input: self.time,
             sleeping: false,
+            sitting: None,
             walk_phase: 0.0,
             land: 0.0,
             spawn: 0.6,
@@ -407,6 +411,35 @@ impl World {
         let p = &mut self.players[i];
         p.held = held;
         p.stick = stick;
+    }
+
+    /// Sits `id` down on the couch for a break, on the free spot nearest to
+    /// them (cushions first), or gets them up again.
+    pub fn sit(&mut self, id: &str, on: bool) {
+        let Some(i) = self.index(id) else { return };
+        if self.players[i].sitting.is_some() == on {
+            return;
+        }
+        if !on {
+            let p = &mut self.players[i];
+            p.sitting = None;
+            p.y = 0.9;
+            p.vy = 5.0;
+            return;
+        }
+        self.drop_item(i, false);
+        self.release(i);
+        let x = self.players[i].x;
+        let near = |spots: std::ops::Range<usize>| {
+            let away = |s: &usize| (layout::COUCH_SPOTS[*s].0 - x).abs();
+            spots
+                .filter(|s| !self.players.iter().any(|p| p.sitting == Some(*s)))
+                .min_by(|a, b| away(a).total_cmp(&away(b)))
+        };
+        let spot = near(0..layout::CUSHIONS)
+            .or_else(|| near(layout::CUSHIONS..layout::COUCH_SPOTS.len()))
+            .unwrap_or(0);
+        self.players[i].sitting = Some(spot);
     }
 
     pub fn step(&mut self) {
@@ -447,6 +480,14 @@ impl World {
             return;
         }
         let p = &mut self.players[i];
+        if let Some(spot) = p.sitting {
+            let (x, feet, _) = layout::COUCH_SPOTS[spot];
+            (p.x, p.y, p.vx, p.vy) = (x, feet, 0.0, 0.0);
+            (p.grounded, p.stun, p.flung) = (true, 0.0, 0.0);
+            p.spawn = (p.spawn - DT).max(0.0);
+            p.cheer = (p.cheer - DT).max(0.0);
+            return;
+        }
         p.flung = (p.flung - DT).max(0.0);
         p.spawn = (p.spawn - DT).max(0.0);
         p.land = (p.land - DT).max(0.0);
@@ -663,6 +704,7 @@ impl World {
             .enumerate()
             .filter(|&(j, o)| {
                 j != i
+                    && o.sitting.is_none()
                     && o.carrying.is_none()
                     && o.carried_by.is_none()
                     && o.spawn <= 0.0
@@ -907,6 +949,9 @@ impl World {
     }
 
     fn knock(&mut self, i: usize, vx: f64, vy: f64, stun: f64) {
+        if self.players[i].sitting.is_some() {
+            return;
+        }
         self.drop_item(i, false);
         if self.players[i].carrying.is_some() {
             self.release(i);

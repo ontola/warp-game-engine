@@ -191,7 +191,7 @@ declare fx: {
     -- Growing Guns fire, smoke, embers, heat distortion and local lights in all views.
     -- Radius is in metres (0 < radius <= 200). This visual effect uses no entity slots.
     warm_explosions: () -> (),
-    explosion: (pos: Vec, radius: number, lightRange: number?, opts: { merge: boolean? }?) -> (),
+    explosion: (pos: Vec, radius: number, lightRange: number?, opts: { merge: boolean?, smoke: number? }?) -> (),
     gib_mist: (pos: Vec, intensity: number) -> (),
     -- One upright flame rooted at pos, in metres and seconds, or one rising smoke puff.
     flame: (pos: Vec, width: number, height: number, life: number) -> (),
@@ -369,12 +369,13 @@ declare humans: {
 	-- hold: grip = right shoulder to wrist, support = right wrist to left wrist (+Z forward, metres before pitch).
 	-- pitch is in radians, positive up. t blends in the head following that pitch.
 	-- Set motion to true for reactive movement, and supply grounded each tick.
+	-- floor: world velocity of what the feet stand on (a moving car), so riding it is not walking.
 	-- grab/climb/vault use t from 0 to 1 and grip = (extra hand half-span,
 	-- height above feet, forward distance to lip). Hold climb at t=0 to hang.
 	-- board uses t from standing to seated and pitch -1/+1 for the door side.
 	-- shirt/skin tint a person of a `dye = true` pool (a colour; false resets to the look's own)
 	-- look_at: a point in the world to watch, eyes first and then the head (false: look about again)
-	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean?, shirt: (Color | false)?, skin: (Color | false)?, look_at: (Vec | false)? }) -> boolean,
+	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean?, floor: Vec?, shirt: (Color | false)?, skin: (Color | false)?, look_at: (Vec | false)? }) -> boolean,
 	-- A blow along dir (its length the strength, ~1 heavy): the upper body jolts and sways back
 	hit: (id: number, dir: Vec) -> boolean,
 	ragdoll_raycast: (id: number, origin: Vec, dir: Vec, max: number) -> number?,

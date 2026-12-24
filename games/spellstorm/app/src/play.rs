@@ -521,6 +521,9 @@ impl app::Game for Spellstorm {
     fn loading(&mut self, percent: u32, step: &str) { if let Some(p) = self.party.as_mut() { p.loading(percent, step); } }
 
     #[cfg(target_arch = "wasm32")]
+    fn first_scene(&self) -> Option<(&render::Scene, render::Lighting)> {
+        (self.prebuilt && !self.built && self.renderer_ahead.is_none() && !self.view.stale(&self.world)).then(|| (&self.view.scene, self.view.light.clone()))
+    }
     fn gpu_reset(&mut self) {
         // The stand-in renderer is gone. Keep the arena and the recordings
         // so the real draw only uploads the scene (draw_inner checks stale).
@@ -823,7 +826,7 @@ impl Spellstorm {
         // Paused, nothing moves: no animation, particle or effect clock runs.
         let dt = if self.world.paused { 0.0 } else { frame.dt };
         if !self.world.paused { self.view.dance = self.beat.dance(frame.alpha); }
-        let posed = self.view.pose(frame.gpu, r, &self.world, dt);
+        let posed = self.view.pose(frame.gpu, r, &self.world, dt, frame.size);
         let mut hud = HudDrawList::new(frame.size);
         // SPELLSTORM_NO_HUD=1: the picture alone (store videos), no HUD,
         // names, hints, banners or level cards.

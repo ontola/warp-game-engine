@@ -2,7 +2,8 @@
 //! Three street-level shots, one PNG per two simulation ticks (30 fps).
 //! `shots` is a comma-separated subset of bench, kiosk, car, the close
 //! views of the hands, kiosk-close and car-close, and door, walking through
-//! an office's glass doors (default: the first three).
+//! an office's glass doors, and ride, standing on a car's roof as it drives
+//! off and brakes (default: the first three).
 use app::{Buttons, Controls, Game, Headless};
 use std::path::{Path, PathBuf};
 use warp::{LuaGame, Overrides};
@@ -192,6 +193,29 @@ fn main() -> Result<(), String> {
         "v(28.4,.12,-10.2),0",
         "pos=v(30.9,1.7,-10.9),target=v(28.3,1.15,-13.4),fov=44",
         &[(52, [0., 0.45], false), (10, STOP, false)],
+    )?;
+    // Vault onto the parked Comet's roof; once the rider stands, the car
+    // drives off by itself, then brakes hard and throws them off.
+    shot(
+        "ride",
+        r#"(function()
+            local f=state.fleet
+            local away=f.vehicles[1]
+            vehicles.relocate(away.native,v(2000,0,0),0)
+            away.pos,away.prevPos=v(2000,0,0),v(2000,0,0)
+            world.set(away.body,{pos=v(2000,.33,0)})
+            local car,p=f.vehicles[2],f.players[1]
+            local on=0
+            car.auto=function(car,dt)
+                if not p.deck and on==0 then return {handbrake=1} end
+                on+=dt
+                if on<1 then return {handbrake=1} elseif on<4 then return {throttle=.55} end
+                return {brake=1}
+            end
+            return v(1.85,.02,21.25),-math.pi/2
+        end)()"#,
+        "pos=state.fleet.vehicles[2].pos+v(-5.2,2.3,4.2),target=state.fleet.vehicles[2].pos+v(0,1.1,-.8),fov=46",
+        &[(4, WALK, false), (6, WALK, true), (205, STOP, false)],
     )?;
     Ok(())
 }

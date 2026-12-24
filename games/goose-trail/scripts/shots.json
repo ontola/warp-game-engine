@@ -1,0 +1,11 @@
+{"size":[1280,720],"steps":[
+ {"cmd":"lua return debug.selftest()"},
+ {"ticks":60},{"capture":"01-start.png"},
+ {"cmd":"lua return debug.throw(3, 2)"},
+ {"ticks":50},{"capture":"02-dice.png"},
+ {"ticks":120},{"capture":"03-fly.png"},
+ {"ticks":200},
+ {"cmd":"lua state.autoplay = true"},
+ {"ticks":3000},{"capture":"04-mid.png"},
+ {"ticks":20000},{"capture":"05-late.png"}
+]}

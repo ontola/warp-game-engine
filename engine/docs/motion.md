@@ -132,6 +132,21 @@ transitions back to the normal controller.
 just far enough to keep its push bar at the walker's palm, so the hand
 opens the door as the walker arrives and lets go once through.
 
+### Balancing
+
+`pose = "balance"` is the walk with the knees giving and the arms going
+out to the sides, elbows bent, the chest a little over the feet; `t` from
+0 to 1 says how hard the footing works. Warp Theft Auto's
+[car_deck](../../games/warp-theft-auto/car_deck.module.luau) uses it for a
+player standing on a car. The rider stands on the car's baked coachwork
+sections (bonnet, windscreen, roof, boot), not its box, and is carried by
+the spot under the soles. The legs follow the car's acceleration up to
+what friction allows (0.62 g on level metal, less on a slope), against the
+wind of the car's speed; beyond that the rider slides. Off the roof's edge
+the skin drops far steeper than the soles hold, so a slide ends over the
+side, the bonnet or the boot. Leaving faster than 4.5 m/s over the road
+makes the rider tumble (ragdoll).
+
 ### Fingers
 
 A full-detail pool with `fingers = true` poses two joints per digit for

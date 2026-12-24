@@ -27,6 +27,7 @@ const start = () => {
   worker.onmessage = ({data}) => {
     const job = worker.job;
     worker.job = null;
+    if (data.crashed && workers.includes(worker)) workers.splice(workers.indexOf(worker), 1)[0].terminate();
     feed();
     if (job) job.done(data.error || null, data.output || null);
   };

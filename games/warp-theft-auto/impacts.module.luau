@@ -6,6 +6,7 @@ local models = require("vehicles")
 local coachwork = require("coachwork_data")
 local corpses = require("corpses")
 local road = require("road_contact")
+local deck = require("car_deck")
 local v = vector.create
 local impacts = {}
 local RADIUS, HEIGHT, FALL_SPEED = .32, 1.70, 2.8
@@ -246,6 +247,18 @@ local function person(pop,p,actor,seat,dt,boxes,grid,resident)
 		return
 	end
 	if p.impact and p.impact.stage=="rise" then advance(pop,p,actor,seat,dt,boxes) end
+	-- Flung off a moving car: the body goes limp with the car's speed.
+	if p.tumble then
+		local vel=p.tumble
+		p.tumble=nil
+		if not p.impact and humans.ragdoll(actor,vel,util.ZERO) then
+			p.impact={stage="down",elapsed=0,home=p.pos}
+			p.externalPose=true
+			if seat then p.speed=0; p.walk.vel=util.ZERO; p.nearby=nil end
+			p.previousFeet=p.pos
+			return
+		end
+	end
 	local before=p.previousFeet or p.pos
 	-- Ordinary walking, sprinting and authored routes stay below this speed.
 	-- A teleported or newly streamed body starts from the new pose at rest.
@@ -254,6 +267,8 @@ local function person(pop,p,actor,seat,dt,boxes,grid,resident)
 	local nearby=nearbyCars(grid,p.pos)
 	for _,box in nearby or EMPTY do
 		if p.exitStep and box.id==p.trafficCar then continue end
+		-- Standing on a car (or just off it) is not being run over by it.
+		if deck.riding(p,box.vehicle) then continue end
 		local t,offset,closing,axis=contact(box,before,p.pos,dt)
 		if t then
 			local hard=closing>=FALL_SPEED

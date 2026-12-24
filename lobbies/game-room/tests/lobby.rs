@@ -689,3 +689,60 @@ fn x_and_the_stick_at_the_jukebox_crossfade() {
     hold(&mut lobby, x_down | game_room_sim::world::BTN_LEFT, 0.0, 240);
     assert_eq!(volumes(&from_lobby).last(), Some(&0), "stops at music only");
 }
+
+/// Joep, 24 December 2026: Y at the couch takes a break; the character stays.
+#[test]
+fn y_at_the_couch_takes_a_break_and_y_comes_back() {
+    let party = |on_break: Value, pad: Value| json!({
+        "players": [{"id": "p0", "name": "Joep", "color": "#e36c76", "skin_color": "#f5e9be", "couch": 0}, {"id": "p1", "name": "Ada", "color": "#38d6ff", "skin_color": "#f5e9be", "couch": 1}],
+        "seats": [{"index": 0, "occupant": {"kind": "local", "player_id": "p0"}, "controller": pad}, {"index": 1, "occupant": {"kind": "local", "player_id": "p1"}, "controller": "pad-b"}],
+        "library": [{"id": "duel", "title": "Duel", "color": "#38d6ff", "min_players": 2}], "playlist": {"entries": [], "current": null}, "on_break": on_break,
+    });
+    let (url, to_lobby, from_lobby) = fake_host(party(json!([]), json!("pad-a")));
+    let config = splitscreen_club::lobby::Config { url, lobby_id: "game-room".into(), token: "secret".into(), links_base: String::new() };
+    let mut lobby = Lobby::connect_with(options(), config).unwrap();
+    run_until(&mut lobby, |l| l.accepts_input() && l.world.player("p0").is_some());
+    let press = |lobby: &mut Lobby, buttons: u32, axis: i32| {
+        for b in [0, buttons, 0] {
+            lobby.controllers_changed(&[json!({"controller": "pad-a", "axes": [axis, 0, 0, 0, 0, 0], "buttons": b})]);
+            for _ in 0..3 { tick(lobby); lobby.update(1.0 / 60.0); }
+        }
+    };
+    let breaks = |from: &mpsc::Receiver<Value>| { std::thread::sleep(Duration::from_millis(80)); from.try_iter().filter(|m| m["type"] == "set_break").collect::<Vec<_>>() };
+    let snapshot = |lobby: &mut Lobby, party: Value| {
+        let want = party["on_break"].as_array().unwrap().len();
+        to_lobby.send(json!({"type": "party_state", "party": party})).unwrap();
+        run_until(lobby, |l| l.host.on_break().len() == want);
+    };
+    let p = lobby.world.player_mut("p0").unwrap();
+    (p.x, p.y) = (game_room_sim::layout::stand_x(6.4), 0.0);
+    for _ in 0..60 { tick(&mut lobby); lobby.update(1.0 / 60.0); }
+    assert_eq!(lobby.prompts["couch"].items[0].1, "Take a break");
+    press(&mut lobby, game_room_sim::world::BTN_Y, 0);
+    assert_eq!(breaks(&from_lobby), vec![json!({"type": "set_break", "player_id": "p0", "on": true})]);
+    assert_eq!(lobby.host.human_count(), 2);
+
+    // The host agrees, and the pad switches itself off meanwhile.
+    snapshot(&mut lobby, party(json!(["p0"]), Value::Null));
+    for _ in 0..(60 * 40) { lobby.update(1.0 / 60.0); }
+    tick(&mut lobby);
+    let p = lobby.world.player("p0").expect("still in the room");
+    assert!(p.sitting.is_some() && !p.sleeping);
+    assert!(from_lobby.try_iter().all(|m| m["type"] != "leave_party"), "a break is no leaving");
+    assert_eq!(lobby.host.human_count(), 1, "games count without them");
+    assert!(!lobby.host.shortfall(&json!({"min_players": 2})).is_empty());
+
+    // The stick doesn't walk them off; Y gets up.
+    snapshot(&mut lobby, party(json!([]), json!("pad-a")));
+    snapshot(&mut lobby, party(json!(["p0"]), json!("pad-a")));
+    press(&mut lobby, 0, 32000);
+    assert_eq!(lobby.world.player("p0").unwrap().y, game_room_sim::layout::COUCH_SPOTS[1].1);
+    press(&mut lobby, game_room_sim::world::BTN_Y, 0);
+    assert_eq!(breaks(&from_lobby).last(), Some(&json!({"type": "set_break", "player_id": "p0", "on": false})));
+    snapshot(&mut lobby, party(json!([]), json!("pad-a")));
+    for _ in 0..60 { tick(&mut lobby); }
+    let p = lobby.world.player("p0").unwrap();
+    assert!(p.sitting.is_none() && p.grounded && p.y > 0.5, "stands on the couch: {}", p.y);
+    // The Start menu has it too, for wherever you stand.
+    assert!(lobby.menu_items("p0").iter().any(|i| i.label == "Take a break"));
+}

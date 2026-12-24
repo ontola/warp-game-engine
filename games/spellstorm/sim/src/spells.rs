@@ -74,6 +74,9 @@ pub struct Bolt {
     pub lead: bool,
     /// How big it looks: a plain spark small, a full queue a fireball.
     pub size: f32,
+    /// A sentry's: it pushes no harder than a spray (STREAM_PUSH), or it
+    /// would shove monsters out of its own reach.
+    pub holds: bool,
 }
 
 impl Bolt {
@@ -128,11 +131,16 @@ impl Bolt {
             worth: 1.0,
             lead,
             size,
+            holds: false,
         }
     }
 
     pub fn worth(self, worth: f64) -> Bolt {
         Bolt { worth, ..self }
+    }
+
+    pub fn holds(self) -> Bolt {
+        Bolt { holds: true, ..self }
     }
 }
 
@@ -474,7 +482,7 @@ impl World {
                 continue;
             }
             let dir = bo.vel.normalize();
-            self.strike(a, &bo.spell, bo.worth, bo.caster, dir);
+            self.bolt_strike(&bo, a, dir);
             let n = (3.0 + 6.0 * bo.size) as u32;
             self.burst(
                 to,
@@ -497,6 +505,25 @@ impl World {
             return;
         }
         self.put(id, bo);
+    }
+
+    fn bolt_strike(&mut self, bo: &Bolt, a: Id, dir: Vec3) {
+        let way = flat(dir).normalize_or_zero();
+        let had = self.a(a).push.dot(way);
+        self.strike(a, &bo.spell, bo.worth, bo.caster, dir);
+        if bo.holds {
+            let most = had.max(STREAM_PUSH * self.mods(bo.caster).push as f32);
+            self.stream_push(a, way, most);
+        }
+    }
+
+    /// Takes off what `a` is pushed along `way` over `most` m/s.
+    pub(crate) fn stream_push(&mut self, a: Id, way: Vec3, most: f32) {
+        let mut ac = self.am(a);
+        let over = ac.push.dot(way) - most;
+        if over > 0.0 {
+            ac.push -= way * over;
+        }
     }
 
     /// What an enchanted bolt's elements do where it hits `a`.
@@ -572,6 +599,10 @@ impl World {
         let mut reach = bo.flight.range as f32;
         let mut hit = None;
         let caster_team = self.team(bo.caster);
+        // The gem is over a metre ahead of the wizard: a monster standing
+        // right against them is behind it, and is hit too.
+        let behind = self.actor(bo.caster).map_or(0.0, |c| flat(from - c.pos).dot(dir).max(0.0));
+        let behind = if bo.holds { 0.0 } else { behind };
         for a in self.living() {
             if a == bo.caster {
                 continue;
@@ -582,7 +613,7 @@ impl World {
             }
             let to = flat(ac.pos - from);
             let along = to.dot(dir);
-            if along > 0.0
+            if along > -behind
                 && along < reach
                 && (to - dir * along).length() < ac.radius + bo.flight.hit as f32 + 0.35
             {
@@ -600,7 +631,7 @@ impl World {
         }
         if let Some(h) = hit {
             to_pt = self.pos(h) + Vec3::Y * 0.9;
-            self.strike(h, &bo.spell, bo.worth, bo.caster, dir);
+            self.bolt_strike(bo, h, dir);
             if !bo.charmed.is_empty() {
                 self.charm_hit(bo, h, to_pt);
             }
@@ -1016,11 +1047,7 @@ impl World {
             // It holds a monster off and walks it back; piling up it threw
             // it out of the stream before the water had done its damage.
             let most = had.max(STREAM_PUSH * strong);
-            let mut ac = self.am(a);
-            let over = ac.push.dot(way) - most;
-            if over > 0.0 {
-                ac.push -= way * over;
-            }
+            self.stream_push(a, way, most);
         }
         s.touch_t -= dt;
         if s.touch_t <= 0.0 {
@@ -1519,7 +1546,7 @@ impl World {
             };
             let dir = to.normalize();
             let at = se.pos + Vec3::Y * 1.65 + dir * 0.5;
-            let bolt = Bolt::new(se.caster, bs, dir, at, Vec::new(), 1.0, true).worth(worth);
+            let bolt = Bolt::new(se.caster, bs, dir, at, Vec::new(), 1.0, true).worth(worth).holds();
             self.fire_bolt(bolt);
         }
         self.put(id, se);
