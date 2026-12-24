@@ -1,0 +1,75 @@
+{
+  "about": "Recorded sounds for Downhill Rush. CC0 only (no attribution required; credits are a courtesy). Cut and checked 24 Dec 2026 on Mancave: level over time, clipping, hum and spectrogram.",
+  "sources": [
+    {
+      "file": "brook_1.ogg",
+      "title": "0112 032412 bubbling brook 1min 96k",
+      "author": "cinningbao",
+      "link": "https://freesound.org/s/365621/",
+      "licence": "CC0-1.0",
+      "mirror": "https://huggingface.co/datasets/MoamenElSayed/freesound-commercial-50k (revision ac5aed8cf1aeb97b26a375f24794d42e15f97163, row 2035)",
+      "source_sha256": "db44766bf106b593f4f1537e5f3fa780eaf7ef7fde013179b60313cc21f91711",
+      "cut_start_s": 6.0,
+      "cut_end_s": 31.0,
+      "processing": "Mono (L+R average), 48 kHz, OGG Vorbis q5, no limiter. High-pass 90 Hz; equal-power 1 s loop crossfade; gain to peak -1 dBFS (RMS -22.6 dB).",
+      "sha256": "073a223ca136c333d381f338cf6e3f3ae57751618f53fef80f0f8a2cf4b1989a",
+      "audible": "A small brook babbling and gurgling over stones, close and steady; no birds, wind or voices."
+    },
+    {
+      "file": "brook_2.ogg",
+      "title": "Trickling Water 5",
+      "author": "Yoyodaman234",
+      "link": "https://freesound.org/s/349076/",
+      "licence": "CC0-1.0",
+      "mirror": "https://huggingface.co/datasets/MoamenElSayed/freesound-commercial-50k (revision ac5aed8cf1aeb97b26a375f24794d42e15f97163, row 1860)",
+      "source_sha256": "79acf3825b2fc863b6d774b4a0bb27e472e48763a3d2503a05789c898ed3502f",
+      "cut_start_s": 3.0,
+      "cut_end_s": 28.0,
+      "processing": "Mono (L+R average), 48 kHz, OGG Vorbis q5, no limiter. High-pass 90 Hz; equal-power 1 s loop crossfade; gain to peak -1 dBFS (RMS -23.5 dB).",
+      "sha256": "1073360a930a7c42d76a1a508e152b08065e7c70cca31982417b418e52fe389d",
+      "audible": "Fine, even trickling of a shallow stream, softer and brighter than brook_1, very steady."
+    },
+    {
+      "file": "brook_3.ogg",
+      "title": "water-trickle",
+      "author": "FractalStudios",
+      "link": "https://freesound.org/s/363120/",
+      "licence": "CC0-1.0",
+      "mirror": "https://commons.wikimedia.org/wiki/File:363120_fractalstudios_water-trickle.wav",
+      "source_sha256": "a431777f2d840f74fcc8a01c0a4c8f0f648095d83ad2c29f9fc9488999e39672",
+      "cut_start_s": 3.0,
+      "cut_end_s": 27.0,
+      "processing": "Mono (L+R average), 48 kHz, OGG Vorbis q5, no limiter. High-pass 110 Hz against wind thumps; equal-power 1 s loop crossfade; gain to peak -1 dBFS (RMS -29.2 dB).",
+      "sha256": "39224d22f85c7117f08d8c3d7b04c414cdd2086cb72fa38947d55c0bfd1c9e56",
+      "audible": "Thin water trickle with separate drips and gurgles, quieter; a few soft low thumps remain."
+    },
+    {
+      "file": "freewheel_1.ogg",
+      "title": "Bike chain",
+      "author": "payattention",
+      "link": "https://freesound.org/s/80996/",
+      "licence": "CC0-1.0",
+      "mirror": "https://huggingface.co/datasets/MoamenElSayed/freesound-commercial-50k (revision ac5aed8cf1aeb97b26a375f24794d42e15f97163, row 573)",
+      "source_sha256": "b47d99476fd9954b6897fc4835fe5b93192b3488b4265132185b7a56110317d3",
+      "cut_start_s": 4.5,
+      "cut_end_s": 8.5,
+      "processing": "Mono (L+R average), 48 kHz, OGG Vorbis q5, no limiter. High-pass 150 Hz, low-pass 6.5 kHz to soften the ticks; 0.25 s loop crossfade; gain to -20 dB RMS (peak -3.6 dBFS).",
+      "sha256": "34c80f80eda70a90bf642811e31eef00c05b65fa649704061ab3ccd07a37a6b2",
+      "audible": "Rear freewheel spinning fast: the pawl ticks blur into a soft, even buzz. Loop for coasting at speed."
+    },
+    {
+      "file": "freewheel_2.ogg",
+      "title": "Bike chain",
+      "author": "payattention",
+      "link": "https://freesound.org/s/80996/",
+      "licence": "CC0-1.0",
+      "mirror": "https://huggingface.co/datasets/MoamenElSayed/freesound-commercial-50k (revision ac5aed8cf1aeb97b26a375f24794d42e15f97163, row 573)",
+      "source_sha256": "b47d99476fd9954b6897fc4835fe5b93192b3488b4265132185b7a56110317d3",
+      "cut_start_s": 10.0,
+      "cut_end_s": 14.2,
+      "processing": "Mono (L+R average), 48 kHz, OGG Vorbis q5, no limiter. High-pass 150 Hz, low-pass 6.5 kHz; 5 ms fades; gain to peak -1 dBFS (RMS -27 dB). One-shot, not a loop.",
+      "sha256": "fca3a38d16c975edbd39be7efe9884c1cf1a6a7d02a22a29319c3e85e662d894",
+      "audible": "The same freewheel slowing down: buzz turns into separate soft tick-tick-ticks that get slower and stop."
+    }
+  ]
+}
