@@ -64,6 +64,7 @@ New round starts one straight away.
 | `lib/rider.module.luau` | A rider: a Warp Human (`[humans.riders]`) in the engine's `cycle` pose, hips, hands and feet put on the saddle, grips and pedals every tick, on a hardtail built of small meshes (knobbly tyres, spokes, fork, cassette) with a helmet; the ragdoll poses the same person after a crash. `LOOK` is how big the rider is drawn, apart from the physics' `SCALE`. |
 | `lib/traffic.module.luau` | Cars, hikers (Warp Humans), people watching at the start, the finish and the big jumps (Warp Humans who wave as riders pass), wildlife, bears, herds that cross and rolling boulders. |
 | `lib/marks.module.luau` | Tyre marks and splats. |
+| `lib/nature.module.luau` | Which animals live in each landscape and when one calls: a songbird repeats its song from one perch, then another takes over. The songs are in `sounds/nature.luau`. |
 | `lib/landing.module.luau` | The ring on the ground under a rider in the air. |
 | `lib/hud.module.luau` | The HUD. |
 | `lib/audio.module.luau` | The sound desk: one mix line per cue. |

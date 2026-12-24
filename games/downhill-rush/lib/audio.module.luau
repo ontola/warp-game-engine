@@ -14,6 +14,7 @@
 -- the picture instead: a crash at the screen's edge is quieter and off to
 -- that side, one in the middle is close.
 
+local Nature = require("lib/nature")
 local abs, min, max = math.abs, math.min, math.max
 local clamp = math.clamp
 local vec = vector.create
@@ -43,6 +44,19 @@ local MIX: { [string]: { db: number, jitter: number?, cooldown: number?, flat: b
 	hiker_hit = { db = -3, jitter = 0.15, cooldown = 0.3 },
 	gate = { db = -4, flat = true },
 	cowbell = { db = -6, jitter = 0.03, cooldown = 1.0, flat = true },
+	-- Birds and beasts, heard from around the riders (lib/nature.module.luau).
+	bird_chaffinch = { db = -13, jitter = 0.03 },
+	bird_tit = { db = -14, jitter = 0.03 },
+	bird_blackbird = { db = -12, jitter = 0.05 },
+	bird_robin = { db = -15, jitter = 0.04 },
+	bird_cuckoo = { db = -15, jitter = 0.03 },
+	woodpecker = { db = -13, jitter = 0.08 },
+	buzzard = { db = -14, jitter = 0.05 },
+	raven = { db = -14, jitter = 0.06 },
+	marmot = { db = -15, jitter = 0.05 },
+	dove = { db = -13, jitter = 0.04 },
+	wren = { db = -17, jitter = 0.06 },
+	owl = { db = -13, jitter = 0.04 },
 	-- The screen.
 	count = { db = -6, flat = true },
 	go = { db = -4, flat = true },
@@ -58,20 +72,24 @@ local MIX: { [string]: { db: number, jitter: number?, cooldown: number?, flat: b
 -- levels each to one loudness). These trims bring every patch to that same
 -- loudness (its loudest 0.4 s at -12 dB, from `warp audio render --json`),
 -- so a MIX line means the same whichever plays.
-local PATCH_TRIM: { [string]: number } = { hop = -0.3, land = -7.3, crash = -7.6, thud = -7.2, ouch = 0.9, knock = -3.1, scrape = -1.5, splash = 4.9, respawn = 1.3, horn = 0.3, car_hit = -6.4, bear = -2.7, bear_hit = -6.7, sheep = 0.0, deer = 8.8, hare = 4.8, hiker = -1.5, hiker_hit = -7.4, gate = -5.3, cowbell = 5.4, count = 2.0, go = 3.3, life = 0.9, out = 3.0, poof = 11.8, join = 0.3, win = 9.2, match = 9.1 }
+local PATCH_TRIM: { [string]: number } = { hop = -0.3, land = -7.3, crash = -7.6, thud = -7.2, ouch = 0.9, knock = -3.1, scrape = -1.5, splash = 4.9, respawn = 1.3, horn = 0.3, car_hit = -6.4, bear = -2.7, bear_hit = -6.7, sheep = 0.0, deer = 8.8, hare = 4.8, hiker = -1.5, hiker_hit = -7.4, gate = -5.3, cowbell = 5.4, count = 2.0, go = 3.3, life = 0.9, out = 3.0, poof = 11.8, join = 0.3, win = 9.2, match = 9.1, bird_chaffinch = -0.2, bird_tit = -0.5, bird_blackbird = -0.7, bird_robin = -0.5, bird_cuckoo = -1.0, woodpecker = 8.1, buzzard = -3.4, raven = 2.1, marmot = -0.4, dove = -0.4, wren = 5.9, owl = -1.7 }
 
--- The bed per landscape: wind, whistle, birds, cicadas.
+-- The bed per landscape: wind, whistle, leaves, cicadas.
 local BEDS: { [string]: { number } } = {
-	alpine = { 0.55, 0.15, 0.8, 0 },
-	forest = { 0.3, 0, 1.2, 0 },
-	autumn = { 0.6, 0.2, 0.5, 0 },
-	desert = { 0.45, 0.1, 0.05, 1 },
-	snow = { 0.9, 0.7, 0, 0 },
+	alpine = { 0.5, 0.15, 0.5, 0 },
+	forest = { 0.2, 0, 1.0, 0 },
+	autumn = { 0.4, 0.2, 0.9, 0 },
+	desert = { 0.45, 0.1, 0, 1 },
+	snow = { 0.9, 0.7, 0.15, 0 },
 }
 -- Beds, for a source at -20 dB RMS; the synth beds are trimmed to that.
 local MASTER_DB = -3 -- Everything, cues and beds.
 local BED_DB, ROLL_DB, CAR_DB = -10 + MASTER_DB, -8 + MASTER_DB, -4 + MASTER_DB
 local RAIN_DB = -15 + MASTER_DB
+local LEAVES_DB, BROOK_DB = -10 + MASTER_DB, -5 + MASTER_DB
+-- Freewheels: a player's own hub is clear, a bot's is in the background.
+local HUB_DB, HUB_BOT_DB = -5 + MASTER_DB, -14 + MASTER_DB
+local LEAVES_TRIM, BROOK_TRIM, HUB_TRIM = 14, 7, 5
 local BED_TRIM, ROLL_TRIM, CAR_TRIM = 18.4, 21.0, -9.5
 
 local function gain_of(db: number): number
@@ -92,6 +110,11 @@ local function new()
 	local car: number? = nil
 	local car_gain = 0.0
 	local biome = "alpine"
+	local leaves: number? = nil
+	local leaves_gain = 0.0
+	local brook: number? = nil
+	local brook_gain = 0.0
+	local hubs: { [number]: { voice: number, gain: number } } = {}
 	local function bed_trim(name: string, trim: number): number
 		return if sound.recorded(name) then 1 else gain_of(trim)
 	end
@@ -127,9 +150,46 @@ local function new()
 		return true
 	end
 
+	local nature = Nature.new(function(name: string, at: vector)
+		local m = MIX[name]
+		local db = m.db + MASTER_DB
+		if not sound.recorded(name) then db += PATCH_TRIM[name] or 0 end
+		sound.play(name, { db = db, pitch = 1 + random.range(-(m.jitter :: number), m.jitter :: number), at = listener + at })
+	end)
+
+	-- A bed that lives while it is wanted: returns its voice and new gain.
+	local function bed_at(name: string, voice: number?, gain: number, want: number, speed: number, pos: vector?): (number?, number)
+		gain += (want - gain) * speed
+		if gain < 0.001 and want <= 0.0 then
+			if voice then sound.stop(voice) end
+			return nil, 0.0
+		end
+		if not voice then return sound.play(name, { gain = gain, at = pos }), gain end
+		sound.set_param(voice, "gain", gain)
+		if pos then sound.move_to(voice, pos) end
+		return voice, gain
+	end
+
+	-- The freewheel of rider `slot`, once a tick: `speed` in m/s while the
+	-- wheel turns and nobody pedals, nil otherwise.
+	function self.hub(slot: number, speed: number?, pos: vector, own: boolean, dt: number)
+		local h = hubs[slot]
+		if not speed and not h then return end
+		local want = if speed then gain_of(if own then HUB_DB else HUB_BOT_DB) * bed_trim("freewheel", HUB_TRIM) * clamp(speed / 5.0, 0.35, 1.0) else 0.0
+		-- The pawls catch at once when the rider pedals again.
+		local voice, gain = bed_at("freewheel", h and h.voice, if h then h.gain else 0.0, want, min(1, dt * (if speed then 14 else 30)), place(pos))
+		if not voice then
+			hubs[slot] = nil
+			return
+		end
+		if speed then sound.set_param(voice, "speed", speed) end
+		if h then h.voice, h.gain = voice, gain else hubs[slot] = { voice = voice, gain = gain } end
+	end
+
 	function self.set_biome(name: string, weather: string?)
 		biome = name
 		raining = weather == "rain"
+		nature.set(name, weather or "clear")
 		hush = if weather == "fog" then 0.45 elseif raining then 0.2 else 1.0
 		if bed then
 			sound.stop(bed)
@@ -140,7 +200,7 @@ local function new()
 	-- Once a tick. `cam` and `focus` are the camera and the point it looks
 	-- at; `tyres` describes the riders on screen (speed, slip, loose, soft,
 	-- wet, coast, count); `car_pos` is the nearest car, if any.
-	function self.update(dt: number, cam: vector, focus: vector, tyres: any, car_pos: vector?)
+	function self.update(dt: number, cam: vector, focus: vector, tyres: any, car_pos: vector?, water: vector?)
 		time += dt
 		centre = focus
 		local to = focus - cam
@@ -154,11 +214,17 @@ local function new()
 				bed = sound.play("ambience." .. biome, { gain = bed_gain })
 			else
 				local b = BEDS[biome] or BEDS.alpine
-				bed = sound.play("ambience", { wind = b[1], whistle = b[2], birds = b[3] * hush, cicadas = b[4] * hush, gain = bed_gain })
+				bed = sound.play("ambience", { wind = b[1], whistle = b[2], birds = 0, cicadas = b[4] * hush, gain = bed_gain })
 			end
 		else
 			sound.set_param(bed, "gain", bed_gain)
 		end
+		-- Leaves, the nearest water, and whoever is calling.
+		local b = BEDS[biome] or BEDS.alpine
+		leaves, leaves_gain = bed_at("leaves", leaves, leaves_gain, b[3] * gain_of(LEAVES_DB - duck * 6) * bed_trim("leaves", LEAVES_TRIM), min(1, dt * 2))
+		local near = if water then clamp(1.0 - vector.magnitude(water - focus) / 38.0, 0, 1) else 0.0
+		brook, brook_gain = bed_at("brook", brook, brook_gain, near * near * gain_of(BROOK_DB - duck * 4) * bed_trim("brook", BROOK_TRIM), min(1, dt * 3), if water then place(water) else nil)
+		nature.update(dt)
 		-- Rain on the ground, under the bed.
 		local rain_want = if raining then gain_of(RAIN_DB - duck * 4) else 0.0
 		rain_gain += (rain_want - rain_gain) * min(1, dt * 2)
@@ -219,9 +285,15 @@ local function new()
 	function self.silence()
 		if rain then sound.stop(rain) end
 		rain, rain_gain = nil, 0
-		for _, h in { bed, roll, car } do
-			if h then sound.stop(h) end
-		end
+		-- Not one table: a nil in it would end the loop early.
+		if bed then sound.stop(bed) end
+		if roll then sound.stop(roll) end
+		if car then sound.stop(car) end
+		if leaves then sound.stop(leaves) end
+		if brook then sound.stop(brook) end
+		for _, h in hubs do sound.stop(h.voice) end
+		table.clear(hubs)
+		leaves, brook, leaves_gain, brook_gain = nil, nil, 0, 0
 		bed, roll, car = nil, nil, nil
 		roll_state.gain, car_gain, bed_gain = 0, 0, 0
 	end

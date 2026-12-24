@@ -756,6 +756,22 @@ local function nearest_car(): vector?
 	return pos
 end
 
+-- The closest stream to the middle of the picture, for the sound of it.
+local water_near: vector? = nil
+local function nearest_water()
+	local c = G.course
+	local best, near = 60.0, nil
+	for _, st in c.streams do
+		if abs(st.s - focus_s) < 70.0 then
+			local x, y, z = c.world(c.stream_line(st, focus_d), focus_d)
+			local at = vec(x, y, z)
+			local far = magnitude(at - cam_target)
+			if far < best then best, near = far, at end
+		end
+	end
+	water_near = near
+end
+
 local function init()
 	mountain = Mountain.new()
 	traffic = Traffic.new()
@@ -877,7 +893,14 @@ local function tick(dt: number, input: any)
 	mountain.update(focus_s, BUILD_BUDGET)
 	marks.update(dt, cam_target)
 	landing.update(G.riders, c, cam_target)
-	audio.update(dt, cam_pos, cam_target, tyres, nearest_car())
+	-- A wheel spins on in the air, so a jump rattles too.
+	for _, r in G.riders do
+		local b = r.bike
+		local free = not (r.out or r.respawn_left > 0.0 or b.crashed) and b.pedaling < 0.1 and b.v > 1.0
+		audio.hub(r.slot, if free then b.v else nil, r.at, r.human ~= nil and r.human ~= false, dt)
+	end
+	if tick_n % 12 == 0 then nearest_water() end
+	audio.update(dt, cam_pos, cam_target, tyres, nearest_car(), water_near)
 	hud_.tick(dt, G)
 	if tick_n % 30 == 0 then
 		for _, r in G.riders do r.keys = r.human and hud.key(r.id, "A") ~= nil end

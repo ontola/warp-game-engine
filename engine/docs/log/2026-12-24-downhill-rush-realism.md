@@ -43,6 +43,11 @@ software Vulkan, no GPU timing).
   `additive` option takes a number, although types.d.luau says boolean.
 - A phone keeps a quarter of each `humans` pool: riders and hikers have
   `reserved = 8`, or bikes ride without riders.
+- Sound: twelve animals sing or call from around the riders, leaves and the
+  nearest stream are beds, and each coasting rider has a `freewheel` voice
+  whose clicks follow the wheel (24 to a turn), also in the air. All synth,
+  levelled with `warp audio render --json`; checked by spectrogram and
+  numbers, not by ear. In a patch, `env` times count from the point before.
 
 ## Measured and open
 
