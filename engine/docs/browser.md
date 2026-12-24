@@ -357,6 +357,34 @@ the worker’s loaded `pkg/browser.js` module. An ordinary play session incurs n
 snapshot serialization. The Sideways browser smoke test uses this to measure
 each car’s speed and position after sending input through the browser.
 
+## Heavy builds beside the room
+
+A page has one thread, so a scene built in one call stops the room for as
+long as it takes. Growing Guns' eight players, their arms and gore, the arena
+and the stadium took 3.4 to 4.2 s on an RTX 5070 Ti machine (23 December
+2026). Two engine parts take such work off the page:
+
+- `app::web_jobs`: jobs by name in background workers, at most four at a
+  time and one fewer than the machine's threads. All but one worker close
+  when the queue is empty.
+- `render::precook`: the build itself runs in the job on a scratch scene and
+  records its heavy steps (`step`: hair, face textures, cluster meshes, cut
+  pieces). The page keeps the bytes and runs the same build, which takes the
+  recorded results. No second code path, no format per game. What was not
+  recorded is computed in place. Wrap the build in `scope` with a key that
+  names all it depends on, and check it like
+  `a_match_made_ahead_is_the_same_match` (games/growing-guns/app/src/precook.rs).
+
+The rest of the build still runs on the page: split it with
+`app::web::yield_to_browser` (`Visuals::build_slowly`). Natively the same jobs
+run on threads just before the build: Growing Guns' match built in 1.8 to
+2.0 s instead of 3.7 to 4.1 s on a 4-core machine.
+
+In Chromium on the RTX 5070 Ti machine (24 December 2026, cold, medians of
+three): the room's longest pause went from 4.9 to 0.75 s, the match was built
+in 3.2 instead of 5.4 s and ready in 9.4 instead of 11.7 s. Six or seven
+pauses over 0.1 s are left, the longest about 1.5 s after the first.
+
 ## Error reports (Sentry)
 
 `lobbies/game-room/host/web/error-report.js` sends the browser

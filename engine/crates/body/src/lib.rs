@@ -129,6 +129,7 @@ impl Bone {
     }
 }
 
+#[derive(Clone)]
 pub struct Clip {
     pub length: f32,
     /// When its blow lands (the hand at its fastest).
@@ -157,6 +158,7 @@ impl Clip {
     }
 }
 
+#[derive(Clone)]
 pub struct Library {
     fps: f32,
     clips: Vec<Clip>,
@@ -166,7 +168,8 @@ pub struct Library {
 impl Library {
     /// The clips every game gets (see the crate docs).
     pub fn builtin() -> Result<Library, String> {
-        Library::parse(include_str!("../assets/ual.json"))
+        static BUILTIN: std::sync::OnceLock<Result<Library, String>> = std::sync::OnceLock::new();
+        BUILTIN.get_or_init(|| Library::parse(include_str!("../assets/ual.json"))).clone()
     }
 
     /// A library in tools/ual_to_json.py's format.

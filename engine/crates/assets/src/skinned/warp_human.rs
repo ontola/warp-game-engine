@@ -664,7 +664,7 @@ impl Character {
             };
             // Hair grown from the seed out of this person's own scalp.
             let eyes_at = eye_midpoint(&body);
-            let (mut grown, mut cords) = warp_hair::strands(&body, &indices, eyes_at, skull, cut);
+            let (mut grown, mut cords): (Vec<[f32; 4]>, Vec<Vec3>) = render::precook::step(&format!("hair {} {}", body.len(), indices.len()), || warp_hair::strands(&body, &indices, eyes_at, skull, cut));
             grown.extend(whiskers.strands(&body, &indices, eyes_at, skull, |[u, v]| {
                 warp_skin::lip(u, v)
             }));
@@ -685,7 +685,7 @@ impl Character {
                 cords.resize(grown.len(), Vec3::INFINITY);
             }
             let (grown, cords, rides) = (warp_hair::scattered(&grown), warp_hair::scattered(&cords), warp_hair::scattered(&rides));
-            let strands = std::sync::Arc::new(warp_hair::packed(&grown, &cords, &rides, jaw_at, eyes_at, skull, &warp_hair::head_triangles(&body, &indices, eyes_at), &cut));
+            let strands = std::sync::Arc::new(render::precook::step_pod(&format!("packed hair {} {}", grown.len(), cords.len()), || warp_hair::packed(&grown, &cords, &rides, jaw_at, eyes_at, skull, &warp_hair::head_triangles(&body, &indices, eyes_at), &cut)));
             FaceRig { strands, first, head, eyes, scale, phase: person.face_phase(), caricature, groom, width: cut.width(), jaw: first + 12 }
         });
         let street_face = (retargeted && !close_face).then(|| {

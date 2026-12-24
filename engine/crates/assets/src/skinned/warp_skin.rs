@@ -919,7 +919,11 @@ pub(super) fn face(
     size: usize,
 ) -> Maps {
     let paint = FacePaint { base, cheek, traits, under_hair, shade, cut, brows, whiskers, build: Build::of(body, eyes) };
-    paint.bake(body, indices, eyes, size, 64)
+    let [albedo, normal] = render::precook::step_images("face", || {
+        let maps = paint.bake(body, indices, eyes, size, 64);
+        [maps.albedo, maps.normal]
+    });
+    Maps { albedo, normal }
 }
 
 struct FacePaint<'a> {

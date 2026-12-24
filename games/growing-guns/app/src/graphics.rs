@@ -7,7 +7,7 @@
 //! an override the game may switch between rounds (`switch`), rebuilding its
 //! visuals.
 use std::sync::{Mutex, OnceLock};
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Graphics {
     pub stadium: bool,
     /// The stadium at its cheapest: plain stone (no masonry panels), block
