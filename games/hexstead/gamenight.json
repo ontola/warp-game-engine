@@ -1,0 +1,33 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
+  "id": "hexstead",
+  "title": "Hexstead",
+  "tagline": "Settle a new hex island every game. The island lives on the TV in 3D, your cards on your phone.",
+  "developer": "Joep Meindertsma",
+  "players": {
+    "min": 1,
+    "max": 6,
+    "best": 4,
+    "play_with": "phone"
+  },
+  "match_minutes": 25,
+  "price": "free",
+  "tags": [
+    "strategy",
+    "trading",
+    "board game",
+    "phone screen",
+    "3d",
+    "warp",
+    "luau"
+  ],
+  "emoji": "🏝️",
+  "color": "#e8c14a",
+  "integration": {
+    "level": "integrated",
+    "protocol": 1
+  },
+  "links": {
+    "source": "https://github.com/joepio/hexstead"
+  }
+}

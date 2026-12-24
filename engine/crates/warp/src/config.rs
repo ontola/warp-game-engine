@@ -63,6 +63,10 @@ pub struct GameToml {
     /// `"phone/index.html"`: a party host serves its folder to the phones of
     /// seated players while the game runs (see `phone` in the Luau API).
     pub companion: Option<String>,
+    /// HUD fonts of the game's own, by name: `fonts = { serif =
+    /// "fonts/Alegreya.ttf" }`, then `hud.text(t, x, y, {font = "serif"})`.
+    /// TrueType or OpenType files in the game folder.
+    pub fonts: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -87,6 +91,25 @@ pub struct TailoringProfile {
     pub beard: Option<assets::skinned::Beard>,
     pub makeup: bool,
     pub haircut: Option<assets::skinned::Haircut>,
+    pub riding: Option<RidingProfile>,
+}
+
+/// Colours of a cyclist's kit (`tailoring = { riding = { ... } }`), sRGB hex.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct RidingProfile {
+    pub gloves: String,
+    pub sleeves: String,
+    pub trousers: String,
+    pub pads: String,
+    pub shoes: String,
+}
+
+impl Default for RidingProfile {
+    fn default() -> Self {
+        let [gloves, sleeves, trousers, pads, shoes] = ["#1b1c1f", "#2a2c31", "#33363c", "#17181a", "#26272b"].map(String::from);
+        RidingProfile { gloves, sleeves, trousers, pads, shoes }
+    }
 }
 
 impl TailoringProfile {
@@ -103,6 +126,12 @@ impl TailoringProfile {
             belly: self.belly, shades: rgb(&self.shades)?, moustache: self.moustache, beard: self.beard,
             makeup: self.makeup,
             haircut: self.haircut,
+            riding: self.riding.as_ref().map(|kit| {
+                let hex = |text: &String| crate::humans::parse_rgb(text).ok_or_else(|| format!("colour {text:?} (\"#rrggbb\")"));
+                Ok::<_, String>(assets::skinned::Riding {
+                    gloves: hex(&kit.gloves)?, sleeves: hex(&kit.sleeves)?, trousers: hex(&kit.trousers)?, pads: hex(&kit.pads)?, shoes: hex(&kit.shoes)?,
+                })
+            }).transpose()?,
         })
     }
 }
@@ -165,7 +194,7 @@ impl Default for HumanPool {
 
 impl Default for GameToml {
     fn default() -> Self {
-        GameToml { title: "Warp game".into(), id: String::new(), storage: false, room_lighting: false, tick_rate: 60.0, players: 1, split: true, bots: 0, min_players: 1, seed: 1, fresh_seed: false, max_entities: 1024, size: [1280, 720], sky: "gradient".into(), steps: 200_000, memory_mb: 64, humans: Default::default(), motion_swarm: None, hdr: None, split_layout: None, gamepad_seats: false, max_people: 4, companion: None }
+        GameToml { title: "Warp game".into(), id: String::new(), storage: false, room_lighting: false, tick_rate: 60.0, players: 1, split: true, bots: 0, min_players: 1, seed: 1, fresh_seed: false, max_entities: 1024, size: [1280, 720], sky: "gradient".into(), steps: 200_000, memory_mb: 64, humans: Default::default(), motion_swarm: None, hdr: None, split_layout: None, gamepad_seats: false, max_people: 4, companion: None, fonts: Default::default() }
     }
 }
 
@@ -266,6 +295,13 @@ impl GameToml {
             let path = Path::new(page);
             if page.is_empty() || path.is_absolute() || path.components().any(|c| !matches!(c, std::path::Component::Normal(_))) || path.parent().is_none_or(|p| p.as_os_str().is_empty()) {
                 return Err(format!("game.toml: companion {page:?}: a page in a folder of the game, such as \"phone/index.html\""));
+            }
+        }
+        for (name, file) in &self.fonts {
+            let path = Path::new(file);
+            let font_file = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"));
+            if name.is_empty() || name == "body" || name == "title" || !font_file || path.is_absolute() || path.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+                return Err(format!("game.toml: fonts.{name} = {file:?}: a name other than body or title, and a .ttf or .otf file in the game folder"));
             }
         }
         if self.bots > 7 { return Err(format!("game.toml: bots {} (0 to 7)", self.bots)); }
@@ -400,6 +436,11 @@ mod tests {
         assert!(GameToml::parse("players = 9").is_err());
         assert!(GameToml::parse("sky = \"dusk\"").is_err());
         assert!(GameToml::parse("max_people = 6").unwrap_err().contains("split = false"));
+        let fonts = GameToml::parse("fonts = { serif = \"fonts/Alegreya.ttf\" }").unwrap();
+        assert_eq!(fonts.fonts["serif"], "fonts/Alegreya.ttf");
+        for bad in ["fonts = { body = \"a.ttf\" }", "fonts = { x = \"../a.ttf\" }", "fonts = { x = \"a.woff2\" }"] {
+            assert!(GameToml::parse(bad).is_err(), "{bad}");
+        }
         let table = GameToml::parse("max_people = 6\nsplit = false\nplayers = 6\ncompanion = \"phone/index.html\"").unwrap();
         assert_eq!((table.max_people, table.players, table.companion.as_deref()), (6, 6, Some("phone/index.html")));
         for page in ["index.html", "../phone/index.html", "/tmp/x.html", "phone/../../x.html"] {

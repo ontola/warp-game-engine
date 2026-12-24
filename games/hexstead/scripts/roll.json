@@ -1,0 +1,2 @@
+{ "size": [1600, 900], "steps": [ {"ticks": 5}, {"cmd": "lua debug.fast(200)"}, {"cmd": "lua state.g.phase = 'roll'"}, {"cmd": "lua state.away = 99"}, {"ticks": 150}, {"bench": 6}, {"capture": "r1.png"},
+ {"ticks": 60}, {"bench": 6}, {"capture": "r2.png"}, {"ticks": 50}, {"bench": 6}, {"capture": "r3.png"} ] }

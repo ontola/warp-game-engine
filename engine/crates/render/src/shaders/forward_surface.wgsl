@@ -20,6 +20,29 @@ fn aux_len()->u32 { return scene_tables[1].y; }
 // The low tier always asks a surface for its cheap version (shade.wgsl's
 // override of the same name, set per scene by shade_features.rs).
 const SURFACE_LOW_DETAIL: bool = true;
+// The engine's moving water under the names the full tiers give a surface
+// (water_motion.wgsl, terrain_surface.wgsl), so one surface.wgsl compiles
+// here too: two waves carried along the current, no contacts and no wakes.
+struct WaterMotion {
+    rise: f32,
+    slope: vec2<f32>,
+    turn: vec2<f32>,
+    foam: f32,
+};
+fn water_response(p: vec3<f32>, velocity: vec2<f32>, depth: f32, time: f32, rock_bed: f32, broken: WaterMotion) -> WaterMotion {
+    return broken;
+}
+fn water_waves(p: vec2<f32>, time: f32, velocity: vec2<f32>, rapids: f32, depth: f32, fw: f32, churn: f32) -> vec3<f32> {
+    // Bounded turns: a phase that grows for an hour would lose its waves.
+    let drift = p - velocity * (fract(time * 0.25) * 4.0 - 2.0);
+    let phase = p - velocity * (fract(time * 0.25 + 0.5) * 4.0 - 2.0);
+    let k = abs(fract(time * 0.25) * 2.0 - 1.0);
+    let a = vec2<f32>(sin(dot(drift, vec2<f32>(2.3, 1.1)) + time * 1.7), sin(dot(drift, vec2<f32>(-1.4, 3.1)) - time * 2.1));
+    let b = vec2<f32>(sin(dot(phase, vec2<f32>(2.3, 1.1)) + time * 1.7), sin(dot(phase, vec2<f32>(-1.4, 3.1)) - time * 2.1));
+    let w = mix(a, b, k) * (1.0 - smoothstep(0.3, 1.2, fw));
+    let foam = clamp(churn + rapids * 0.5 * smoothstep(0.2, 0.9, w.x * w.y), 0.0, 1.0);
+    return vec3<f32>(w * (0.05 + 0.12 * rapids), foam);
+}
 // The sky's irradiance from its nine SH coefficients, as shade.wgsl.
 fn sky_irradiance(n:vec3<f32>)->vec3<f32> {
     let s=lit.sh;

@@ -1,8 +1,9 @@
 --!strict
 -- Hidden Armies: a hidden-rank battle board game for the big screen. Two
--- armies of clay figurines face each other on a table-top field. Your phone
+-- armies of sculpted figures face each other on a stone dais between their
+-- castles. Your phone
 -- shows your own ranks (and is where you set up and move); the TV shows only
--- banners until two pieces meet. Then the camera drops to the table, both
+-- standard bearers until two pieces meet. Then the camera drops between them, both
 -- figures turn face up and fight it out: sparks, dragon fire, wizard bolts,
 -- powder traps. Take the enemy Crown to win.
 --
@@ -14,6 +15,7 @@ local Bot = require("lib/bot")
 local F = require("lib/figures")
 local B = require("lib/board")
 local Show = require("lib/show")
+local Tv = require("lib/tv")
 local rules_test = require("lib/rules_test")
 local v = vector.create
 
@@ -197,6 +199,9 @@ local function new_game()
 		R.place(state.g, t, Bot.layout(roll))
 		state.teams[t].ready = is_bot_team(t)
 	end
+	for _, tag in { "mark", "rubble" } do
+		for _, id in world.find(tag) do world.remove(id) end
+	end
 	state.show = Show.new()
 	state.bot_at = 0
 	state.cursor = { x = 3, y = 1, sel = 0 }
@@ -236,10 +241,14 @@ end
 
 local function init()
 	sky.set("afternoon:clear")
-	post.set({ bloom = 0.25, vignette = 0.28, saturation = 1.08, contrast = 1.04 })
-	world.warm("sphere", { color = "#ffd27a", emissive = 2, surface = false })
-	world.warm("cube", { color = "#ffffff", emissive = 0.6 })
+	light.set({ sun = B.SUN, exposure = 13.65 })
+	post.set({ bloom = 0.3, vignette = 0.34, saturation = 1.08, contrast = 1.14 })
+	world.warm("sphere", { color = "#bfe6ff", emissive = 6, surface = false })
+	world.warm("cube", { color = "#bfe6ff", emissive = 6, surface = false })
+	for _, m in { "shard_a", "shard_b", "shard_gold", "shard_silver" } do world.warm(`assets/court/{m}.glb`, {}) end
+	world.warm("cube", { color = "#fff0d0", emissive = 2.5, surface = false })
 	fx.warm_explosions()
+	F.warm()
 	B.build(7)
 	new_game()
 end
@@ -304,6 +313,10 @@ local function tick(dt: number, input)
 	end
 	local was = state.show.busy
 	Show.tick(state, dt)
+	Show.marks(state, tv_team())
+	local lit = B.burn(game.time(), game.tick())
+	for _, l in Show.lights(state) do table.insert(lit, l) end
+	lights.set(lit)
 	if was and not state.show.busy then
 		if g.phase == "over" and state.over_at == 0 then state.over_at = game.time() end
 		publish()
@@ -378,13 +391,13 @@ end
 return {
 	init = init,
 	tick = tick,
-	draw = function() Show.draw(state, tv_team(), mover) end,
+	draw = function() Tv.draw(state, tv_team(), mover) end,
 	phone_message = phone_message,
 	phone_changed = phone_changed,
 	players_changed = players_changed,
 	controls = { { "move", "Move the cursor (no phone)" }, { "A", "Select, move, ready" }, { "B", "Drop the selection" }, { "Y", "New setup" } },
 	debug = {
-		selftest = rules_test.run, apply = apply, new_game = new_game,
+		selftest = rules_test.run, apply = apply, new_game = new_game, go = begin_if_ready,
 		-- Stage a battle in mid-field for shots: team 1's `a` attacks team 2's `b`.
 		duel = function(a: string, b: string, x: number?)
 			local g = state.g

@@ -51,12 +51,35 @@ fn hud_polygons_validate_and_follow_the_couch_transform() {
     // Only the turned copy lands inside the follower's viewport.
     let items = online::on_screen_items(g.core().hud.clone(), [100, 100]);
     assert!(matches!(items.as_slice(), [HudItem::Tilt { .. }, HudItem::Polygon { .. }]));
-    let wire = online::hud_out(&items[1]);
+    let wire = online::hud_out(&items[1], &Default::default());
     let bytes = postcard::to_allocvec(&wire).unwrap();
-    let copy = online::hud_in(&postcard::from_bytes(&bytes).unwrap());
+    let copy = online::hud_in(&postcard::from_bytes(&bytes).unwrap(), &Default::default());
     let HudItem::Polygon { points, color } = copy else { panic!("expected polygon") };
     assert_eq!(points, [[120., 10.], [140., 10.], [128., 30.]]);
     assert_eq!(color, [0., 1., 0., 1.]);
+}
+
+#[test]
+fn a_followers_hud_font_is_its_own_copy_of_the_hosts() {
+    use render::hud::FontFace;
+    use warp::{api::HudItem, online};
+    let table = |list: &[(&str, u16)]| list.iter().map(|(n, k)| (n.to_string(), FontFace::Custom(*k))).collect::<online::Fonts>();
+    // The host loaded another game's fonts first, so its numbers differ.
+    let host = table(&[("caps", 7), ("serif", 5)]);
+    let follower = table(&[("caps", 0), ("serif", 1)]);
+    let sent = |font: FontFace, to: &online::Fonts| {
+        let item = HudItem::Text { text: "Hi".into(), pos: [0.; 2], size: 20., color: [1.; 4], align: render::hud::TextAlign::Left, width: 0., outline: 0., ink: [0.; 4], font };
+        let bytes = postcard::to_allocvec(&online::hud_out(&item, &host)).unwrap();
+        let HudItem::Text { font, .. } = online::hud_in(&postcard::from_bytes(&bytes).unwrap(), to) else { panic!("expected text") };
+        font
+    };
+    assert_eq!(sent(FontFace::Body, &follower), FontFace::Body);
+    assert_eq!(sent(FontFace::Title, &follower), FontFace::Title);
+    assert_eq!(sent(host["caps"], &follower), follower["caps"]);
+    assert_eq!(sent(host["serif"], &follower), follower["serif"]);
+    // A font either side does not have is the body font, never another one.
+    assert_eq!(sent(host["serif"], &online::Fonts::new()), FontFace::Body);
+    assert_eq!(sent(FontFace::Custom(99), &follower), FontFace::Body);
 }
 
 #[test]
@@ -1882,7 +1905,7 @@ fn hidden_armies_rules_and_phones() {
     assert_eq!(after[15], before[0]);
     for id in &ids { g.command_line(&format!(r#"phone {id} {{"action":"ready","ready":true}}"#)).unwrap(); }
     assert_eq!(state(&g)["state"]["g"]["phase"], "play");
-    for _ in 0..200 { g.tick(&idle); }
+    for _ in 0..280 { g.tick(&idle); }
     let view = last(&g, ids[0]);
     assert_eq!(view["yours"], json!(true), "Sun moves first: {}", view["mover"]);
     let other = last(&g, ids[1]);
@@ -1940,4 +1963,54 @@ fn goose_trail_rules_and_phones() {
     assert_eq!(view["busy"], json!(false));
     assert!(view["players"][0]["pos"].as_u64().unwrap() > 0);
     assert_eq!(state(&g)["errors"], json!([]));
+}
+
+/// Hexstead: the ported rules checks, a phone player's setup move, offers
+/// between players, and a won game that raises a new island.
+#[test]
+fn hexstead_rules_phones_and_next_island() {
+    let dir = repo().join("games/hexstead");
+    let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), ..Default::default() }, None).unwrap();
+    g.echo = false;
+    let out = g.command_line("lua return debug.selftest()").unwrap();
+    let checks: u64 = out.split('\t').next().unwrap().trim().parse().unwrap_or_else(|_| panic!("rules: {out}"));
+    assert!(checks > 100_000, "rules checks: {out}");
+    let idle = [Controls::default(), Controls::default()];
+    g.tick(&idle);
+    let s = state(&g);
+    let seats = s["state"]["g"]["players"].as_array().unwrap().clone();
+    assert_eq!(seats.len(), 3, "a bot fills the table up to three");
+    let first = seats[0]["id"].as_u64().unwrap();
+    g.command_line(&format!("phone {first} on")).unwrap();
+    g.tick(&idle);
+    let last = |g: &LuaGame, id: u64| state(g)["phones"]["last"].as_array().unwrap().iter().rev().find(|m| m["to"] == json!(id)).map(|m| m["data"].clone()).unwrap_or(Value::Null);
+    let view = last(&g, first);
+    assert_eq!(view["t"], json!("view"), "{view}");
+    assert_eq!(view["phase"], json!("setup_hamlet"));
+    assert!(view["players"].as_array().unwrap().iter().all(|p| p.get("hand").is_none()), "nobody else's cards on a phone");
+    // Point at a corner, then found a hamlet there.
+    let spot = view["legal"]["hamlet"][0].as_u64().unwrap();
+    g.command_line(&format!(r#"phone {first} {{"a":"aim","kind":"hamlet","id":{spot}}}"#)).unwrap();
+    g.tick(&idle);
+    assert!(state(&g)["tags"]["hint"].as_u64().unwrap_or(0) > 0, "the TV shows where the phone may build");
+    g.command_line(&format!(r#"phone {first} {{"a":"hamlet","id":{spot}}}"#)).unwrap();
+    g.tick(&idle);
+    let s = state(&g);
+    assert_eq!(s["state"]["g"]["phase"], json!("setup_road"));
+    assert_eq!(s["state"]["g"]["verts"][(spot - 1) as usize]["owner"], json!(1));
+    // A move out of order is refused.
+    g.command_line(&format!(r#"phone {first} {{"a":"roll"}}"#)).unwrap();
+    assert_eq!(state(&g)["state"]["g"]["phase"], json!("setup_road"), "out of turn order: refused");
+    // Bots play on; a won game celebrates, then a new island rises.
+    g.command_line("lua debug.fast(600)").unwrap();
+    g.command_line("lua state.phase = 'over'; state.over = 0").unwrap();
+    for _ in 0..(16 * 60) { g.tick(&idle); }
+    let s = state(&g);
+    assert_eq!(s["state"]["n"], json!(1), "a new island: {}", s["state"]["phase"]);
+    assert_eq!(s["state"]["phase"], json!("play"));
+    assert_eq!(s["state"]["g"]["phase"], json!("setup_hamlet"));
+    assert_eq!(s["errors"], json!([]), "{}", s["errors"]);
+    assert!(s["tags"]["piece"].is_null() || s["tags"]["piece"] == json!(0), "the old island's pieces are gone");
+    assert!(s["tags"]["card"].is_null() || s["tags"]["card"] == json!(0), "no card is left in the air");
+    assert_eq!(s["tags"]["die"], json!(2), "the same two dice serve every island");
 }

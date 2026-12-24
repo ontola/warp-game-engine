@@ -11,6 +11,7 @@
 //! This file holds the wire format and the diff; the transport is the `net`
 //! crate (iroh, QUIC) on native builds.
 use crate::api::{Cam, Core, HudItem};
+use render::hud::FontFace;
 use crate::world::{Entity, Look, Shape, Spawn, Wire};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
@@ -18,7 +19,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Native ALPN and browser signaling protocol. Bump it when the wire format changes.
-pub const PROTOCOL: &str = "warp-couch/6";
+pub const PROTOCOL: &str = "warp-couch/7";
 pub const ALPN: &[u8] = PROTOCOL.as_bytes();
 
 /// Frames a second the host sends; a follower ticks at this rate and
@@ -210,7 +211,8 @@ pub struct WCam { pub pos: [f32; 3], pub target: [f32; 3], pub fov: f32, pub nea
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum WHud {
-    Text { text: String, pos: [f32; 2], size: f32, color: [f32; 4], align: u8, width: f32, outline: f32, ink: [f32; 4] },
+    /// `font`: 0 body, 1 title, 2 and up the game's own (game.toml `fonts`) in name order.
+    Text { text: String, pos: [f32; 2], size: f32, color: [f32; 4], align: u8, width: f32, outline: f32, ink: [f32; 4], font: u16 },
     Box { rect: [f32; 4], color: [f32; 4], radius: f32 },
     Circle { center: [f32; 2], radius: f32, color: [f32; 4] },
     Tilt { pivot: [f32; 2], angle: f32, scale: f32 },
@@ -268,10 +270,32 @@ pub fn same(a: &Entity, b: &Entity) -> bool { pose(a) == pose(b) && head(a) == h
 pub fn cam_out(c: &Cam) -> WCam { WCam { pos: c.pos.to_array(), target: c.target.to_array(), fov: c.fov, near: c.near } }
 pub fn cam_in(c: &WCam) -> Cam { Cam { pos: Vec3::from_array(c.pos), target: Vec3::from_array(c.target), fov: c.fov, near: c.near } }
 
-pub fn hud_out(h: &HudItem) -> WHud {
+/// The game's own fonts by name (`Core::fonts`). `FontFace::Custom` numbers
+/// count every font this process loaded, so they mean nothing on another couch;
+/// the wire carries the position in this table instead.
+pub type Fonts = BTreeMap<String, FontFace>;
+
+fn font_out(font: FontFace, fonts: &Fonts) -> u16 {
+    match font {
+        FontFace::Body => 0,
+        FontFace::Title => 1,
+        FontFace::Custom(_) => fonts.values().position(|f| *f == font).map_or(0, |i| i as u16 + 2),
+    }
+}
+
+/// A position this couch's game does not have reads as the body font.
+fn font_in(font: u16, fonts: &Fonts) -> FontFace {
+    match font {
+        0 => FontFace::Body,
+        1 => FontFace::Title,
+        k => fonts.values().nth(k as usize - 2).copied().unwrap_or(FontFace::Body),
+    }
+}
+
+pub fn hud_out(h: &HudItem, fonts: &Fonts) -> WHud {
     use render::hud::TextAlign;
     match h {
-        HudItem::Text { text, pos, size, color, align, width, outline, ink } => WHud::Text { outline: *outline, ink: *ink, text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { TextAlign::Left => 0, TextAlign::Center => 1, TextAlign::Right => 2 }, width: *width },
+        HudItem::Text { text, pos, size, color, align, width, outline, ink, font } => WHud::Text { font: font_out(*font, fonts), outline: *outline, ink: *ink, text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { TextAlign::Left => 0, TextAlign::Center => 1, TextAlign::Right => 2 }, width: *width },
         HudItem::Box { rect, color, radius } => WHud::Box { rect: *rect, color: *color, radius: *radius },
         HudItem::Polygon { points, color } => WHud::Polygon { points: points.clone(), color: *color },
         HudItem::Circle { center, radius, color } => WHud::Circle { center: *center, radius: *radius, color: *color },
@@ -279,10 +303,10 @@ pub fn hud_out(h: &HudItem) -> WHud {
     }
 }
 
-pub fn hud_in(h: &WHud) -> HudItem {
+pub fn hud_in(h: &WHud, fonts: &Fonts) -> HudItem {
     use render::hud::TextAlign;
     match h {
-        WHud::Text { text, pos, size, color, align, width, outline, ink } => HudItem::Text { outline: *outline, ink: *ink, text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { 1 => TextAlign::Center, 2 => TextAlign::Right, _ => TextAlign::Left }, width: *width },
+        WHud::Text { text, pos, size, color, align, width, outline, ink, font } => HudItem::Text { font: font_in(*font, fonts), outline: *outline, ink: *ink, text: text.clone(), pos: *pos, size: *size, color: *color, align: match align { 1 => TextAlign::Center, 2 => TextAlign::Right, _ => TextAlign::Left }, width: *width },
         WHud::Box { rect, color, radius } => HudItem::Box { rect: *rect, color: *color, radius: *radius },
         WHud::Polygon { points, color } => HudItem::Polygon { points: points.clone(), color: *color },
         WHud::Circle { center, radius, color } => HudItem::Circle { center: *center, radius: *radius, color: *color },

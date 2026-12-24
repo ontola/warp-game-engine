@@ -1,6 +1,6 @@
 const PI:f32=3.14159265;
-// A full head of hair (16384), a beard (14000), brows and lashes (3280).
-const STRAND_LIMIT:u32=33904u;
+// A full head of hair (16384), a beard (14000), brows and lashes (7480).
+const STRAND_LIMIT:u32=37864u;
 // A grown strand is a curve through its ten points, two segments to each
 // span: 19 pairs of edges and the two that join the strips.
 const GROWN_VERTICES:u32=40u;
@@ -75,7 +75,7 @@ fn grown_fibre(vid:u32,first:u32,width:f32,share:f32)->Grown {
         ride=vec3f(unpack4x8snorm(grown[base].w).z,unpack4x8snorm(grown[base+1u].w).z,unpack4x8snorm(grown[base+2u].w).z)*(1.+.6*t);
     }
     // A lash is as thin as a hair of a brow and tapers all the way.
-    let thin=select(1.,.8*(1.-.45*t),part==2u);
+    let thin=select(select(1.,1.1-.6*t,part==1u),.8*(1.-.45*t),part==2u);
     return Grown(Fibre(p,normal,cross(tangent,normal),tangent,tint,side,radius*thin,1.),t,within,hash,free,part,ride);
 }
 // Where the head has a point of grown hair, before the body's own place: a
@@ -326,12 +326,12 @@ fn strand_radiance(v:StrandOut)->vec3f {
         // way, and the highlight breaks into strands.
         tangent=normalize(tangent+n*.16*(v.edge.w-.5));
         // A brow is dry and lies every way: it shines less than combed hair.
-        let sheen=hair_reflection(tangent,n,eye,light.sun_dir.xyz,pigment)*select(1.,.4,v.edge.z>1.5);
+        let sheen=hair_reflection(tangent,n,eye,light.sun_dir.xyz,pigment)*select(1.,.22,v.edge.z>1.5);
         let sun=lux*light.sun_color.rgb;
         let room=vec3f(light.fog_sampling.z);
         // The sky's own reflection off the hairs: all that is seen of
         // black hair in the shade.
-        radiance=(.055*v.within.yzw+pigment*(v.within.yzw+room+.62*across*sun*through(v.within.x,v.color))+sheen*sun*exp(-v.within.x))/PI;
+        radiance=(select(.055,.012,v.edge.z>1.5)*v.within.yzw+pigment*(v.within.yzw+room+.62*across*sun*through(v.within.x,v.color))+sheen*sun*exp(-v.within.x))/PI;
     } else {
         let wrap=(.19+.81*max(0.,dot(n,light.sun_dir.xyz)))*across;
         let ambient=max(light.sh[0].rgb*.282095,vec3<f32>(light.fog_sampling.z));

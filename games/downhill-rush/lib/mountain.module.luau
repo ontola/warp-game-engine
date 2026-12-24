@@ -21,6 +21,66 @@ local TAU = pi * 2
 local UP = vec(0, 1, 0)
 local hex, lightened, darkened, mix, pack = LowPoly.hex, LowPoly.lightened, LowPoly.darkened, LowPoly.mix, LowPoly.pack
 
+-- Trees are Warp Vegetation: grown trees baked to meshes (assets/trees, see
+-- tools/tree_forms.py), six forms per species, placed as entities. Each look
+-- names its species and the height it grows to here (metres, before the
+-- per-tree spread).
+local REAL_TREES: { [string]: { string | number } } = {
+	pine = { "pine-a", 10.95, 9.5 }, fir = { "spruce-a", 12.2, 9.0 }, birch = { "birch-a", 9.77, 8.5 },
+	oak = { "broadleaf-a", 6.2, 7.0 }, autumn = { "broadleaf-a", 6.2, 7.0 },
+	snowfir = { "spruce-a", 12.2, 8.5 }, snowpine = { "pine-a", 10.95, 9.0 },
+}
+local TREE_FORMS = 6
+-- Autumn broadleaves turn gold, orange and red, some are only on their way;
+-- birches go yellow.
+local AUTUMN_LEAVES = { "broadleaf-a-gold", "broadleaf-a-gold", "broadleaf-a-orange", "broadleaf-a-orange", "broadleaf-a-red", "broadleaf-a-olive", "broadleaf-a-olive" }
+local AUTUMN_BIRCH = "birch-a-gold"
+local function tree_model(species: string, form: number): string
+	return `assets/trees/{species}-{form}.gltf`
+end
+-- Rocks, ferns and stumps are scanned Poly Haven models (CC0), baked to a
+-- few thousand triangles by tools/scan_props.py.
+local ROCK_FORMS, FERN_FORMS = 6, 4
+local SCANNED: { string } = {}
+for i = 0, ROCK_FORMS - 1 do
+	table.insert(SCANNED, `assets/props/rock-{i}.glb`)
+	table.insert(SCANNED, `assets/props/sandrock-{i}.glb`)
+end
+for i = 0, FERN_FORMS - 1 do table.insert(SCANNED, `assets/props/fern-{i}.glb`) end
+table.insert(SCANNED, "assets/props/stump-0.glb")
+local SAGUARO_FORMS, BARREL_FORMS, FLOWER_FORMS, TUFT_FORMS, SNAG_FORMS = 4, 3, 4, 4, 3
+for i = 0, SNAG_FORMS - 1 do
+	table.insert(SCANNED, `assets/props/snag-{i}.glb`)
+	table.insert(SCANNED, `assets/props/joshua-{i}.glb`)
+end
+local SWARD_FORMS = 3 -- Squares of meadow grass, with far fewer blades on a phone.
+local SWARD_LOD = if game.phone() then "-low" else ""
+for i = 0, SWARD_FORMS - 1 do
+	table.insert(SCANNED, `assets/props/sward-green{SWARD_LOD}-{i}.glb`)
+	table.insert(SCANNED, `assets/props/sward-dry{SWARD_LOD}-{i}.glb`)
+end
+local BUSH_FORMS = 3 -- Bilberry and young alder at the foot of the trees and along the verge.
+for i = 0, BUSH_FORMS - 1 do
+	table.insert(SCANNED, `assets/props/bush-green{SWARD_LOD}-{i}.glb`)
+	table.insert(SCANNED, `assets/props/bush-russet{SWARD_LOD}-{i}.glb`)
+	table.insert(SCANNED, `assets/props/bush-sage{SWARD_LOD}-{i}.glb`)
+end
+for i = 0, FLOWER_FORMS - 1 do table.insert(SCANNED, `assets/props/flowers-{i}.glb`) end
+for i = 0, TUFT_FORMS - 1 do table.insert(SCANNED, `assets/props/tuft-{i}.glb`) end
+for i = 0, SAGUARO_FORMS - 1 do table.insert(SCANNED, `assets/props/saguaro-{i}.glb`) end
+for i = 0, BARREL_FORMS - 1 do table.insert(SCANNED, `assets/props/barrel-{i}.glb`) end
+
+-- Cars, houses and gates (tools/bake_built.py).
+local PARKED = { `assets/props/car-wagon-teal{SWARD_LOD}.glb`, `assets/props/car-wagon-ochre{SWARD_LOD}.glb` }
+for _, model in PARKED do table.insert(SCANNED, model) end
+for i = 0, 2 do
+	table.insert(SCANNED, `assets/props/chalet-{i}.glb`)
+	table.insert(SCANNED, `assets/props/chalet-snow-{i}.glb`)
+end
+for i = 0, 1 do table.insert(SCANNED, `assets/props/adobe-{i}.glb`) end
+table.insert(SCANNED, "assets/props/gate-start.glb")
+table.insert(SCANNED, "assets/props/gate-finish.glb")
+
 local CHUNK = 30.0
 local ROW = 0.5 -- Fine rows so ledges are as sharp on screen as under the wheels.
 local NROWS = floor(CHUNK / ROW) + 1
@@ -28,7 +88,9 @@ local POOL = 6
 local RADIUS = 140.0 -- Every chunk fits in this, around its own origin.
 local AHEAD, BEHIND = 80.0, 48.0 -- Metres of mountain kept around the camera.
 local PROP_TRIS = 10000
-local WATER_TRIS = 420
+local WATER_TRIS = 1600
+local STREAM_ACROSS = { -1.25, -0.8, -0.3, 0.3, 0.8, 1.25 } -- Strands of a stream, metres from its middle.
+local LAKE_RINGS = { 0.0, 0.35, 0.65, 0.88, 1.0 }
 local EDGE, CORRIDOR, TRACK_HALF, START_LINE = Course.EDGE, Course.CORRIDOR, Course.TRACK_HALF, Course.START_LINE
 local GRASS_S, DIRT_S, ROCK_S, SCREE_S, WATER_S, ICE_S, TRAIL_S, ASPHALT_S = Course.GRASS, Course.DIRT, Course.ROCK, Course.SCREE, Course.WATER, Course.ICE, Course.TRAIL, Course.ASPHALT
 local WOOD_S, ROOF_S = Course.WOOD, Course.ROOF
@@ -36,35 +98,40 @@ local WOOD_S, ROOF_S = Course.WOOD, Course.ROOF
 -- Surface kinds in surface.wgsl.
 local SURFACE_TERRAIN, SURFACE_WATER, SURFACE_PROPS = 1, 2, 3
 
-local PACKED = vec(0.85, 0.63, 0.4)
+local PACKED = vec(0.4, 0.32, 0.25)
 local TRUNK = vec(0.42, 0.3, 0.22)
 local PINES = { vec(0.16, 0.36, 0.25), vec(0.2, 0.42, 0.27), vec(0.13, 0.3, 0.24), vec(0.26, 0.47, 0.27) }
 local AUTUMN = { vec(0.88, 0.56, 0.24), vec(0.93, 0.74, 0.3), vec(0.78, 0.36, 0.22) }
 local GREENS = { vec(0.3, 0.52, 0.2), vec(0.38, 0.58, 0.22), vec(0.26, 0.46, 0.22) }
-local SNOW = vec(0.96, 0.97, 1.0)
+local SNOW = vec(0.86, 0.87, 0.9)
 local ASPHALT = hex("505963")
 local WHITE = vec(1, 1, 1)
-local PLANK = vec(0.5, 0.32, 0.19)
-local ROOFS = { hex("b8493c"), hex("8f4a3a"), hex("5d6b7a"), hex("a8643c") }
-local WALLS = { hex("efe4cf"), hex("e2d3b8"), hex("d9c7a6") }
+local PLANK = vec(0.47, 0.35, 0.24)
+local ROOFS = { hex("6e4a3a"), hex("5f4638"), hex("5a5d60"), hex("70543f") }
+local WALLS = { hex("7a5f47"), hex("6f5844"), hex("84694f") }
 
 -- Ground colours per biome: grass, grass_dark, meadow, dirt, dirt_dark, stone,
 -- cliff, scree, sand, forest_floor, fern.
 local PALETTES: { [string]: { vector } } = {
-	alpine = { vec(0.47, 0.63, 0.28), vec(0.28, 0.46, 0.25), vec(0.74, 0.7, 0.34), vec(0.74, 0.5, 0.31), vec(0.5, 0.33, 0.22),
-		vec(0.6, 0.6, 0.62), vec(0.42, 0.4, 0.4), vec(0.68, 0.64, 0.58), vec(0.7, 0.66, 0.52), vec(0.3, 0.36, 0.2), vec(0.3, 0.55, 0.22) },
-	forest = { vec(0.36, 0.6, 0.26), vec(0.2, 0.42, 0.2), vec(0.55, 0.68, 0.3), vec(0.5, 0.35, 0.24), vec(0.33, 0.23, 0.17),
-		vec(0.58, 0.6, 0.58), vec(0.4, 0.42, 0.4), vec(0.6, 0.6, 0.55), vec(0.65, 0.62, 0.5), vec(0.24, 0.3, 0.16), vec(0.26, 0.52, 0.2) },
-	autumn = { vec(0.6, 0.62, 0.3), vec(0.45, 0.45, 0.22), vec(0.86, 0.6, 0.26), vec(0.62, 0.4, 0.25), vec(0.42, 0.27, 0.18),
-		vec(0.62, 0.6, 0.58), vec(0.44, 0.4, 0.38), vec(0.66, 0.62, 0.55), vec(0.7, 0.64, 0.5), vec(0.5, 0.32, 0.17), vec(0.7, 0.5, 0.2) },
-	desert = { vec(0.88, 0.74, 0.52), vec(0.8, 0.62, 0.42), vec(0.93, 0.82, 0.6), vec(0.78, 0.45, 0.28), vec(0.6, 0.32, 0.2),
-		vec(0.8, 0.58, 0.44), vec(0.62, 0.34, 0.24), vec(0.82, 0.64, 0.48), vec(0.9, 0.8, 0.6), vec(0.72, 0.5, 0.34), vec(0.6, 0.62, 0.3) },
-	snow = { vec(0.93, 0.95, 0.98), vec(0.8, 0.85, 0.93), vec(0.98, 0.98, 1.0), vec(0.76, 0.76, 0.8), vec(0.58, 0.56, 0.6),
-		vec(0.56, 0.58, 0.64), vec(0.36, 0.37, 0.43), vec(0.68, 0.7, 0.76), vec(0.8, 0.86, 0.93), vec(0.86, 0.9, 0.96), vec(0.4, 0.5, 0.42) },
+	alpine = { vec(0.3, 0.38, 0.2), vec(0.24, 0.32, 0.17), vec(0.37, 0.4, 0.21), vec(0.44, 0.37, 0.3), vec(0.36, 0.29, 0.23),
+		vec(0.5, 0.49, 0.47), vec(0.42, 0.41, 0.4), vec(0.52, 0.5, 0.47), vec(0.55, 0.5, 0.42), vec(0.3, 0.26, 0.2), vec(0.27, 0.38, 0.18) },
+	forest = { vec(0.27, 0.37, 0.18), vec(0.2, 0.29, 0.14), vec(0.33, 0.4, 0.2), vec(0.38, 0.3, 0.23), vec(0.3, 0.23, 0.17),
+		vec(0.47, 0.47, 0.45), vec(0.4, 0.4, 0.38), vec(0.5, 0.49, 0.46), vec(0.53, 0.48, 0.4), vec(0.27, 0.22, 0.16), vec(0.24, 0.36, 0.16) },
+	autumn = { vec(0.4, 0.4, 0.22), vec(0.33, 0.32, 0.18), vec(0.5, 0.42, 0.22), vec(0.42, 0.32, 0.22), vec(0.33, 0.24, 0.16),
+		vec(0.5, 0.48, 0.46), vec(0.42, 0.4, 0.38), vec(0.52, 0.5, 0.46), vec(0.55, 0.5, 0.42), vec(0.44, 0.28, 0.14), vec(0.5, 0.38, 0.16) },
+	desert = { vec(0.62, 0.52, 0.38), vec(0.55, 0.44, 0.32), vec(0.68, 0.58, 0.42), vec(0.62, 0.42, 0.28), vec(0.5, 0.32, 0.22),
+		vec(0.62, 0.46, 0.36), vec(0.52, 0.32, 0.24), vec(0.64, 0.5, 0.4), vec(0.72, 0.62, 0.46), vec(0.55, 0.4, 0.28), vec(0.45, 0.46, 0.28) },
+	snow = { vec(0.82, 0.84, 0.88), vec(0.76, 0.79, 0.85), vec(0.85, 0.86, 0.9), vec(0.62, 0.6, 0.6), vec(0.5, 0.47, 0.46),
+		vec(0.52, 0.52, 0.54), vec(0.36, 0.36, 0.38), vec(0.6, 0.6, 0.62), vec(0.8, 0.84, 0.9), vec(0.82, 0.86, 0.92), vec(0.3, 0.38, 0.3) },
 }
 
 local function clamp(x: number, lo: number, hi: number): number
 	return if x < lo then lo elseif x > hi then hi else x
+end
+
+local function smooth01(t: number): number
+	t = clamp(t, 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
 end
 
 -- A steady pseudo-random number for a place, so neighbouring chunks agree.
@@ -117,7 +184,34 @@ local function new()
 			{ data = empty_props, surface = SURFACE_PROPS, roughness = 0.9 },
 		}, { reshape = RADIUS, solid = false, visible = false, pos = vec(0, -2000 - i * 10, 0) })
 		if not id then error(`mountain: {err}`) end
-		slots[i] = { id = id, k = -1, shown = false }
+		slots[i] = { id = id, k = -1, shown = false, trees = {} }
+	end
+	-- Tree entities not in use, per model, hidden.
+	local tree_free: { [string]: { number } } = {}
+	local species_list: { string } = table.clone(AUTUMN_LEAVES)
+	table.insert(species_list, AUTUMN_BIRCH)
+	for _, real in REAL_TREES do table.insert(species_list, real[1] :: string) end
+	for _, species in species_list do
+		for form = 0, TREE_FORMS - 1 do
+			local model = tree_model(species, form)
+			if not tree_free[model] then
+				world.warm(model)
+				tree_free[model] = {}
+			end
+		end
+	end
+	for _, model in SCANNED do
+		world.warm(model)
+		tree_free[model] = {}
+	end
+	-- Work units (see `work`) to move a pooled tree, or to make a new one.
+	local SET_COST, SPAWN_COST = 0.15, 1.5
+	local function release_trees(slot: any)
+		for _, t in slot.trees do
+			world.set(t[2], { visible = false })
+			table.insert(tree_free[t[1]], t[2])
+		end
+		table.clear(slot.trees)
 	end
 
 	local terrain = buffer.create(terrain_bytes)
@@ -137,6 +231,17 @@ local function new()
 
 	local SHADOW = vec(0.1, 0.09, 0.1)
 	local ICE = vec(0.7, 0.82, 0.92)
+	-- What the ground is made of, beside its colour: weights of rock, soil,
+	-- snow and forest litter (grass is the rest) and how worn it is, packed
+	-- for surface.wgsl by `pack_ground`. Set by every vertex_color call.
+	local mat_rock, mat_soil, mat_snow, mat_litter, mat_wear, mat_crisp = 0.0, 0.0, 0.0, 0.0, 0.0, 0
+	local function pack_ground(): number
+		if mat_crisp > 0 then return -mat_crisp end
+		local function q(x: number): number
+			return floor(clamp(x, 0.0, 1.0) * 31.0 + 0.5)
+		end
+		return q(mat_rock) + q(mat_soil) * 32 + q(mat_snow) * 1024 + q(mat_litter) * 32768 + floor(clamp(mat_wear, 0.0, 1.0) * 15.0 + 0.5) * 1048576
+	end
 	local function vertex_color(nr: vector, y: number, s: number, d: number): vector
 		local c = course
 		local n2 = c.noise
@@ -145,32 +250,53 @@ local function new()
 		local slope = sqrt(max(0.0, 1.0 - ny * ny)) / max(ny, 0.05)
 		local kind = c.surface(s, d, slope)
 		local col: vector
+		mat_rock, mat_soil, mat_snow, mat_litter, mat_wear, mat_crisp = 0.0, 0.0, if snow then 1.0 else 0.0, 0.0, 0.0, 0
 		if kind == ASPHALT_S then
+			mat_crisp = 1
 			return ASPHALT
 		elseif kind == WOOD_S then
-			-- Planks across the way: every other row a shade apart.
-			local plank = floor(s / ROW + 0.5) % 2
-			return darkened(lightened(PLANK, plank * 0.1 + hash(floor(s / ROW + 0.5), 3.0) * 0.06), clamp(steep * 0.5, 0.0, 0.3))
+			mat_crisp = 2
+			-- One colour for the whole build: the shader lays the planks.
+			return PLANK
 		elseif kind == ROOF_S then
+			mat_crisp = 3
 			-- Tiles on top, the barn's wall down the sides.
 			if steep > 0.45 then return WALLS[c.seed % #WALLS + 1] end
 			return darkened(if snow then mix(ROOFS[c.seed % #ROOFS + 1], SNOW, 0.75) else ROOFS[c.seed % #ROOFS + 1], (floor(s / ROW + 0.5) % 2) * 0.08)
 		elseif kind == WATER_S then
-			col = SAND
+			-- The bed and the wet margin: dark soaked earth among stones.
+			col = mix(darkened(DIRT_DARK, 0.25), STONE, 0.3)
+			mat_soil, mat_rock, mat_snow = 0.55, 0.45, 0.0
 		elseif kind == ICE_S then
 			col = ICE
+			mat_crisp = 4
 		elseif kind == SCREE_S then
 			col = mix(SCREE, STONE, c.detail(s * 2.0, d * 2.0) * 0.5 + 0.5)
+			mat_rock, mat_soil = 0.55, 0.45
+			if snow then col, mat_snow = mix(col, SNOW, 0.35), 0.4 end
 		elseif kind == DIRT_S then
 			col = mix(DIRT, DIRT_DARK, clamp(n2(s * 6.0, d * 6.0) + 0.3, 0.0, 0.6))
+			mat_soil = 1.0
+			-- Off the ridden line grass creeps over the bare earth in mats.
+			if not snow and not desert then
+				local creep = clamp(n2(s * 3.1 + 830.0, d * 3.1) * 1.5 + 0.38, 0.0, 0.7) * smooth01((abs(d - c.trail_d(s)) - c.trail_half(s) + 0.5) / 3.0)
+				mat_soil = 1.0 - creep
+				col = mix(col, GRASS_DARK, creep)
+			end
+			-- Under snow, dirt is snow with a little earth showing through.
+			if snow then col, mat_soil, mat_snow = mix(col, SNOW, 0.8), 0.3, 0.85 end
 		elseif kind == TRAIL_S then
 			-- Packed dirt, or trodden snow, a shade apart from loose dirt.
 			local worn = clamp(n2(s * 5.0 + 90.0, d * 5.0) + 0.5, 0.0, 1.0)
 			col = mix(if snow then mix(GRASS_DARK, STONE, 0.35) else mix(PACKED, DIRT, 0.35), DIRT_DARK, worn * 0.25)
+			mat_soil, mat_wear = 1.0, 0.6 + worn * 0.4
+			if snow then mat_soil, mat_snow = 0.25, 0.75 end
 		else
 			local patch = n2(s * 0.9 + 400.0, d * 0.9)
 			col = mix(GRASS, GRASS_DARK, clamp(patch * 1.6 + 0.4, 0.0, 1.0))
 			if patch > 0.38 then col = mix(col, MEADOW, 0.6) end
+			-- The desert's open ground is sand and grit, not grass.
+			if desert then mat_soil, mat_wear = 1.0, 0.3 end
 		end
 		-- Steeper ground is darker, so pitches read from straight above.
 		col = darkened(col, clamp(steep * 0.6, 0.0, 0.3))
@@ -184,12 +310,21 @@ local function new()
 			local crag = n2(s * 2.5 + 1200.0, d * 2.5)
 			local floor_col = mix(GRASS_DARK, FOREST_FLOOR, clamp(n2(s * 1.5, d * 1.5) + 0.5, 0.0, 1.0))
 			col = mix(col, darkened(floor_col, clamp(steep * 0.4, 0.0, 0.25)), woods)
-			if crag > 0.15 and wall > 2.0 then col = mix(col, lightened(CLIFF, crag * 0.4), clamp((crag - 0.15) * 5.0, 0.0, 1.0)) end
+			if not snow and not desert then mat_litter = max(mat_litter, woods * (1.0 - mat_soil) * 0.85) end
+			if crag > 0.15 and wall > 2.0 then
+				local k = clamp((crag - 0.15) * 5.0, 0.0, 1.0)
+				col = mix(col, lightened(CLIFF, crag * 0.4), k)
+				mat_rock = max(mat_rock, k)
+			end
 		end
 		if steep > 0.35 and wall < 2.0 then
 			-- Ledges and cliff faces are bare rock, so they read from far above.
-			col = mix(col, CLIFF, clamp((steep - 0.35) * 3.0, 0.0, 1.0))
+			local k = clamp((steep - 0.35) * 3.0, 0.0, 1.0)
+			col = mix(col, CLIFF, k)
+			mat_rock = max(mat_rock, k)
 		end
+		-- Snow slides off steep rock.
+		if snow then mat_snow = min(mat_snow, 1.0 - clamp((steep - 0.45) * 2.5, 0.0, 0.8)) end
 		-- Gorges fall away into shadow.
 		local below = c.base_height(s) - y
 		if below > 3.0 then col = mix(col, SHADOW, clamp((below - 3.0) / 7.0, 0.0, 0.85)) end
@@ -201,6 +336,18 @@ local function new()
 	local rng: any = Rng.new(1)
 
 	local function tree(lp: any, p: vector, look: string)
+		local real = REAL_TREES[look]
+		if real then
+			local grown = (real[3] :: number) / (real[2] :: number) * rng.range(0.8, 1.25)
+			local species = real[1] :: string
+			if look == "autumn" or (look == "oak" and course.biome == "autumn") then
+				species = AUTUMN_LEAVES[rng.int(1, #AUTUMN_LEAVES)]
+			elseif look == "birch" and course.biome == "autumn" then
+				species = AUTUMN_BIRCH
+			end
+			table.insert(job.trees, { tree_model(species, rng.int(0, TREE_FORMS - 1)), p, rng.float() * TAU, grown })
+			return
+		end
 		local scale = rng.range(0.8, 1.35)
 		local axis = normalize(vec(rng.range(-1, 1), 0, rng.range(-1, 1) + 0.001))
 		local by = normalize(UP + cross(axis, UP) * rng.range(0.0, 0.06))
@@ -249,86 +396,34 @@ local function new()
 			local leaf = if course.biome ~= "autumn" then vec(0.58, 0.72, 0.3) else vec(0.95, 0.8, 0.28)
 			lp.blob(p + by * (3.9 * scale), vec(0.9, 1.5, 0.9) * scale, leaf, rng, 3, 6, 0.2)
 		elseif look == "dead" then
-			local wood = vec(0.48, 0.4, 0.34)
-			lp.cone(p - vec(0, 0.3, 0), 0.22 * scale, 0.08 * scale, 3.6 * scale, 5, wood, bx, by, bz, 0, nil, false)
-			for _ = 1, 4 do
-				local a = rng.float() * TAU
-				local from = p + by * (rng.range(1.4, 3.0) * scale)
-				lp.beam(from, from + vec(cos(a) * 1.1, 0.9, sin(a) * 1.1) * scale, 0.09 * scale, wood)
-			end
+			-- A bare silver snag (tools/bake_props.py).
+			table.insert(job.trees, { `assets/props/snag-{rng.int(0, SNAG_FORMS - 1)}.glb`, p, rng.float() * TAU, rng.range(0.9, 1.3) })
 		elseif look == "cactus" then
-			-- Saguaro: a ribbed column with one or two arms bent up.
-			local green = lightened(vec(0.32, 0.55, 0.3), rng.range(-0.05, 0.08))
-			local h = 3.0 * scale
-			lp.cone(p - vec(0, 0.2, 0), 0.32 * scale, 0.28 * scale, h, 8, green, nil, nil, nil, 0.12, nil, false)
-			lp.blob(p + vec(0, h - 0.2, 0), vec(0.28, 0.25, 0.28) * scale, green, rng, 3, 8, 0.0)
-			for _ = 1, rng.int(1, 2) do
-				local a = rng.float() * TAU
-				local side = vec(cos(a), 0, sin(a))
-				local at = p + vec(0, rng.range(1.1, 1.8) * scale, 0)
-				local elbow = at + side * (0.7 * scale)
-				lp.beam(at, elbow, 0.36 * scale, green)
-				lp.beam(elbow, elbow + vec(0, 1.0 * scale, 0), 0.34 * scale, green)
-				lp.blob(elbow + vec(0, 1.0 * scale, 0), vec(0.17, 0.15, 0.17) * scale, green, rng, 2, 6, 0.0)
-			end
+			-- Saguaro: a baked ribbed column with arms (tools/bake_props.py).
+			table.insert(job.trees, { `assets/props/saguaro-{rng.int(0, SAGUARO_FORMS - 1)}.glb`, p, rng.float() * TAU, rng.range(0.55, 0.8) })
 		elseif look == "joshua" then
-			local bark = vec(0.5, 0.42, 0.32)
-			lp.cone(p - vec(0, 0.3, 0), 0.3 * scale, 0.22 * scale, 2.0 * scale, 6, bark, bx, by, bz, 0, nil, false)
-			for k = 0, 2 do
-				local a = TAU * k / 3.0 + rng.float()
-				local top = p + vec(cos(a) * 0.9, 2.9, sin(a) * 0.9) * scale
-				lp.beam(p + vec(0, 1.6 * scale, 0), top, 0.2 * scale, bark)
-				lp.blob(top + vec(0, 0.25, 0) * scale, vec(0.45, 0.4, 0.45) * scale, vec(0.45, 0.55, 0.28), rng, 2, 7, 0.35)
-			end
+			table.insert(job.trees, { `assets/props/joshua-{rng.int(0, SNAG_FORMS - 1)}.glb`, p, rng.float() * TAU, rng.range(1.0, 1.4) })
 		end
 	end
 
 	local function rock(lp: any, p: vector, r: number)
-		local col = lightened(STONE, rng.range(-0.12, 0.08))
-		lp.blob(p + vec(0, r * 0.25, 0), vec(r, r * 0.8, r * rng.range(0.8, 1.2)), col, rng, 3, 6, 0.22)
-		if snow then lp.blob(p + vec(r * 0.1, r * 0.8, 0), vec(r * 0.6, r * 0.22, r * 0.55), SNOW, rng, 2, 7, 0.3) end
+		-- A scanned boulder, turned and tipped a little, bedded in.
+		local model = `assets/props/{if desert then "sandrock" else "rock"}-{rng.int(0, ROCK_FORMS - 1)}.glb`
+		table.insert(job.trees, { model, p, vec(rng.range(-0.12, 0.12), rng.float() * TAU, rng.range(-0.12, 0.12)), r * rng.range(1.0, 1.2) })
 	end
 
 	local L: (s: number, d: number, y: number?) -> vector
 
-	-- A house: walls, a gable roof, a door, a chimney. `yaw` turns it a little
-	-- off the street.
-	local function house(lp: any, p: vector, s: number, yaw: number, k: number)
+	-- A house, `yaw` turns it a little off the street its door looks at.
+	local function house(p: vector, s: number, yaw: number, k: number)
 		local fx, fz = course.forward(s)
 		local ca, sa = cos(yaw), sin(yaw)
-		local bz = vec(fx * ca - fz * sa, 0, fx * sa + fz * ca)
-		local bx = cross(UP, bz)
-		local wall = WALLS[k % #WALLS + 1]
-		if desert then wall = hex("d9a877") end
-		local roof = if snow then mix(ROOFS[k % #ROOFS + 1], SNOW, 0.8) else ROOFS[k % #ROOFS + 1]
-		local w, l, hh, rise = 2.1, 2.3, 2.5, 1.5
-		local base = p - vec(0, 0.8, 0)
-		lp.box(base + vec(0, (hh + 0.8) * 0.5, 0), vec(w * 2, hh + 0.8, l * 2), wall, bx, UP, bz)
-		local top = p + vec(0, hh, 0)
-		local e0, e1 = top - bx * (w + 0.3), top + bx * (w + 0.3)
-		local r0, r1 = top + vec(0, rise, 0) - bz * (l + 0.3), top + vec(0, rise, 0) + bz * (l + 0.3)
-		if desert then
-			-- Flat roofed, with a parapet.
-			lp.box(top + vec(0, 0.15, 0), vec(w * 2 + 0.3, 0.3, l * 2 + 0.3), darkened(wall, 0.12), bx, UP, bz)
-		else
-			lp.quad(e0 - bz * (l + 0.3), e0 + bz * (l + 0.3), r1, r0, roof, top - vec(0, 1, 0))
-			lp.quad(e1 + bz * (l + 0.3), e1 - bz * (l + 0.3), r0, r1, darkened(roof, 0.1), top - vec(0, 1, 0))
-			for side = -1, 1, 2 do
-				local g = top + bz * (side * l)
-				lp.tri(g - bx * w, g + bx * w, g + vec(0, rise, 0), darkened(wall, 0.06), top)
-			end
-			lp.box(top + bx * (w * 0.5) + vec(0, rise * 0.75, 0) + bz * 0.6, vec(0.5, 1.3, 0.5), darkened(wall, 0.25), bx, UP, bz)
-		end
-		-- Door and windows on the street side and the downhill side.
-		local dark = hex("4a3b33")
-		lp.box(p + bz * (l + 0.03) + vec(0, 0.95, 0), vec(0.8, 1.7, 0.06), dark, bx, UP, bz)
-		lp.box(p + bz * (l + 0.03) + bx * 1.25 + vec(0, 1.5, 0), vec(0.6, 0.6, 0.06), hex("8fb6c9"), bx, UP, bz)
-		lp.box(p - bx * (w + 0.03) + vec(0, 1.5, 0), vec(0.06, 0.6, 0.7), hex("8fb6c9"), bx, UP, bz)
-		lp.box(p + bx * (w + 0.03) + vec(0, 1.5, 0), vec(0.06, 0.6, 0.7), hex("8fb6c9"), bx, UP, bz)
+		local model = if desert then `adobe-{k % 2}` elseif snow then `chalet-snow-{k % 3}` else `chalet-{k % 3}`
+		table.insert(job.trees, { `assets/props/{model}.glb`, p, math.atan2(fx * ca - fz * sa, fx * sa + fz * ca), 1.0 })
 	end
 
 	local function hay(lp: any, p: vector)
-		local col = if snow then mix(hex("d9b24c"), SNOW, 0.5) else hex("d9b24c")
+		local col = if snow then mix(hex("a98f55"), SNOW, 0.5) else hex("a98f55")
 		lp.cone(p - vec(0, 0.2, 0), 0.75, 0.75, 1.15, 9, col, nil, nil, nil, 0, nil, true)
 		lp.cone(p + vec(0, 0.55, 0), 0.77, 0.77, 0.12, 9, darkened(col, 0.2), nil, nil, nil, 0, nil, false)
 	end
@@ -504,6 +599,10 @@ local function new()
 
 	-- A fan of long leaves, the bracken that lines every forest trail.
 	local function fern(lp: any, p: vector)
+		if job then
+			table.insert(job.trees, { `assets/props/fern-{rng.int(0, FERN_FORMS - 1)}.glb`, p, rng.float() * TAU, rng.range(1.1, 1.8) })
+			return
+		end
 		local count = rng.int(5, 8)
 		local scale = rng.range(0.7, 1.3)
 		for k = 0, count - 1 do
@@ -518,7 +617,17 @@ local function new()
 		end
 	end
 
+	-- Grass tufts and flower clumps are baked models (tools/bake_props.py),
+	-- set down in little groups.
 	local function tuft(lp: any, p: vector)
+		if job then
+			for _ = 1, rng.int(2, 4) do
+				local q = p + vec(rng.range(-0.5, 0.5), 0, rng.range(-0.5, 0.5))
+				local form = if desert then 3 else rng.int(0, 2)
+				table.insert(job.trees, { `assets/props/tuft-{form}.glb`, q, rng.float() * TAU, rng.range(0.9, 1.6) })
+			end
+			return
+		end
 		local col = lightened(mix(GRASS, MEADOW, rng.float()), 0.05)
 		for _ = 1, 3 do
 			local a = rng.float() * TAU
@@ -529,8 +638,6 @@ local function new()
 		end
 	end
 
-	local FLOWERS = { vec(0.95, 0.9, 0.7), vec(0.95, 0.6, 0.55), vec(0.75, 0.65, 0.95) }
-	local VERGE_FLOWERS = { hex("f5cb56"), hex("df90b0"), hex("c1b2f0"), hex("f7edbf") }
 
 	-- ── One chunk, a slice at a time ────────────────────────────────────────
 
@@ -546,7 +653,7 @@ local function new()
 		slot.k = -1
 		job = {
 			k = k, slot = slot, s0 = s0, s1 = s1, ox = ox, oy = oy, oz = oz,
-			stage = "rows", r = 0, i = 1, s = s0,
+			stage = "rows", r = 0, i = 1, s = s0, trees = {},
 			row = nil, row_y = nil, next_row = nil, next_y = nil,
 		}
 	end
@@ -586,6 +693,7 @@ local function new()
 	local SOFTEN = 1 -- 0 off, 1 a little, 2 wide
 	local raw: { vector }, crisp: { boolean } = table.create(ncols), table.create(ncols)
 	local above: { vector } = table.create(ncols)
+	local ground: { number } = table.create(ncols)
 	local have_above = false
 
 	local function facet_normal(row: { vector }, nxt: { vector }, i: number): vector
@@ -607,6 +715,7 @@ local function new()
 			local kind = c.surface(s, d, sqrt(max(0.0, 1.0 - ny * ny)) / max(ny, 0.05))
 			crisp[i] = kind == ASPHALT_S or kind == WOOD_S or kind == ROOF_S
 			raw[i] = vertex_color(nr, ys[i], s, d)
+			ground[i] = pack_ground()
 			-- The first row of a chunk has no row above it in memory: colour
 			-- that one from the mountain too, so chunks meet without a seam.
 			if SOFTEN > 0 and not have_above then above[i] = vertex_color(nr, ys[i], s - ROW, d) end
@@ -638,7 +747,7 @@ local function new()
 			writef32(terrain, o + 16, nr.y)
 			writef32(terrain, o + 20, nr.z)
 			writef32(terrain, o + 24, pack(col))
-			writef32(terrain, o + 28, 0)
+			writef32(terrain, o + 28, ground[i])
 			o += 32
 		end
 		for i = 1, ncols do above[i] = raw[i] end
@@ -653,27 +762,21 @@ local function new()
 			local ss = s + rng.range(0.0, 4.0)
 			local roll = rng.float()
 			local kind = c.surface(ss, d, 0.2)
-			if not (kind == WATER_S or kind == SCREE_S or kind == TRAIL_S or kind == ASPHALT_S or kind == ICE_S) and lp.room() > 600 then
+			if not (kind == WATER_S or kind == SCREE_S or kind == TRAIL_S or kind == ASPHALT_S or kind == ICE_S or kind == Course.WOOD) and lp.room() > 600 then
 				local p = L(ss, d)
 				if snow then
-					-- Drifts, rocks poking out, bare twigs.
-					if roll < 0.45 then
-						lp.blob(p + vec(0, 0.05, 0), vec(1.0, 0.35, 0.8) * rng.range(0.6, 1.6), SNOW, rng, 2, 7, 0.1)
+					-- Stones poking out, young spruces, dry grass through the crust.
+					if roll < 0.4 then
+						table.insert(job.trees, { `assets/props/rock-{rng.int(0, ROCK_FORMS - 1)}.glb`, p - vec(0, 0.1, 0), vec(rng.range(-0.2, 0.2), rng.float() * TAU, rng.range(-0.2, 0.2)), rng.range(0.2, 0.45) })
 					elseif roll < 0.7 then
-						lp.blob(p + vec(0, 0.1, 0), vec(0.3, 0.2, 0.28), STONE, rng, 2, 5)
-						lp.blob(p + vec(0, 0.26, 0), vec(0.26, 0.08, 0.24), SNOW, rng, 2, 5, 0.0)
+						table.insert(job.trees, { tree_model("spruce-a", rng.int(0, TREE_FORMS - 1)), p, rng.float() * TAU, rng.range(0.1, 0.2) })
 					else
-						local twig = vec(0.38, 0.3, 0.26)
-						for _ = 1, 3 do
-							local a = rng.float() * TAU
-							lp.beam(p, p + vec(cos(a) * 0.3, 0.6, sin(a) * 0.3), 0.04, twig)
-						end
+						table.insert(job.trees, { "assets/props/tuft-3.glb", p, rng.float() * TAU, rng.range(0.8, 1.2) })
 					end
 				elseif desert then
 					-- Dry ground: barrel cacti, dry grass, pale pebbles.
 					if roll < 0.3 then
-						lp.blob(p + vec(0, 0.25, 0), vec(0.3, 0.35, 0.3) * rng.range(0.7, 1.3), vec(0.4, 0.58, 0.32), rng, 3, 8, 0.0)
-						lp.cone(p + vec(0, 0.55, 0), 0.07, 0.0, 0.12, 4, vec(0.95, 0.45, 0.5), nil, nil, nil, 0, nil, false)
+						table.insert(job.trees, { `assets/props/barrel-{rng.int(0, BARREL_FORMS - 1)}.glb`, p, rng.float() * TAU, rng.range(0.8, 1.3) })
 					elseif roll < 0.75 then
 						tuft(lp, p)
 					else
@@ -682,17 +785,79 @@ local function new()
 				elseif roll < 0.25 then
 					fern(lp, p)
 				elseif roll < 0.4 then
-					lp.blob(p + vec(0, 0.25, 0), vec(0.7, 0.5, 0.7) * rng.range(0.7, 1.4), lightened(rng.pick(PINES), 0.1), rng, 2, 5)
+					fern(lp, p)
 				elseif roll < 0.75 then
 					tuft(lp, p)
 				else
-					local flower = rng.pick(FLOWERS)
-					for _ = 1, 3 do
-						local q = p + vec(rng.range(-0.5, 0.5), 0, rng.range(-0.5, 0.5))
-						lp.cone(q, 0.07, 0.0, 0.22, 3, flower, nil, nil, nil, 0, nil, false)
-					end
+					table.insert(job.trees, { `assets/props/flowers-{rng.int(0, FLOWER_FORMS - 1)}.glb`, p, rng.float() * TAU, rng.range(1.0, 1.5) })
 				end
 			end
+		end
+	end
+
+	-- The meadow itself: squares of grass laid on the slope, wherever the
+	-- ground is grass. Thinner up under the trees.
+	local SWARD_STEP = if game.phone() then 2.9 else 2.1
+	local function sward_row(s: number)
+		if snow or desert then return end
+		local c = course
+		local el, er = c.edges(s)
+		local d = max(el - 9.0, -EDGE + 2.0)
+		local last = min(er + 9.0, EDGE - 2.0)
+		while d < last do
+			local ss = s + rng.range(-0.45, 0.45)
+			local dd = d + rng.range(-0.45, 0.45)
+			d += SWARD_STEP
+			local wall = max(dd - er, el - dd)
+			if wall > 0.0 and rng.float() < wall / 11.0 then continue end
+			local kind = c.surface(ss, dd, 0.2)
+			local small = 1.0
+			if kind == DIRT_S then
+				-- Tussocks where the grass creeps over the earth.
+				local creep = c.noise(ss * 3.1 + 830.0, dd * 3.1) * 1.5 + 0.38
+				if creep < 0.3 or abs(dd - c.trail_d(ss)) < c.trail_half(ss) + 1.6 then continue end
+				small = 0.6 + 0.4 * min(creep, 1.0)
+			elseif kind ~= GRASS_S or c.surface(ss, dd - 0.8, 0.2) == TRAIL_S or c.surface(ss, dd + 0.8, 0.2) == TRAIL_S then
+				continue
+			end
+			if c.in_water(ss, dd) or c.in_water(ss - 1.0, dd) or c.in_water(ss + 1.0, dd) then continue end
+			local px, pz = L(ss, dd + 0.6) - L(ss, dd - 0.6), L(ss + 0.6, dd) - L(ss - 0.6, dd)
+			local up = normalize(cross(px, pz))
+			if up.y < 0.0 then up = -up end
+			if up.y < 0.72 then continue end
+			-- A frame standing on the slope, turned at random about it.
+			local a = rng.float() * TAU
+			local z = vec(sin(a), 0, cos(a))
+			z = normalize(z - up * dot(z, up))
+			local x = cross(up, z)
+			local turn = vec(math.asin(clamp(-z.y, -1, 1)), math.atan2(z.x, z.z), math.atan2(x.y, up.y))
+			local dry = c.noise(ss * 0.9 + 400.0, dd * 0.9) + rng.range(-0.15, 0.15) > (if c.biome == "autumn" then 0.0 else 0.38)
+			table.insert(job.trees, { `assets/props/sward-{if dry then "dry" else "green"}{SWARD_LOD}-{rng.int(0, SWARD_FORMS - 1)}.glb`, L(ss, dd), turn, small * rng.range(0.9, 1.25) })
+		end
+	end
+
+	-- Shrubs in thickets: noise says where a thicket is, thinning at its rim.
+	-- Only a look, so they keep clear of the ridden line and stay knee high
+	-- beside it.
+	local BUSH_TRIES = if game.phone() then 4 else 14
+	local function bush_row(s: number)
+		if snow then return end
+		local c = course
+		local el, er = c.edges(s)
+		for _ = 1, BUSH_TRIES do
+			local ss = s + rng.range(-1.0, 1.0)
+			local dd = rng.range(max(el - 7.0, -EDGE + 2.0), min(er + 7.0, EDGE - 2.0))
+			local thick = c.noise(ss * 2.2 + 1210.0, dd * 2.2) + rng.range(-0.15, 0.15)
+			local away = abs(dd - c.trail_d(ss)) - c.trail_half(ss)
+			-- Desert brush stands apart, a plant here and there.
+			if (if desert then rng.float() > 0.3 else thick < 0.02) or away < 1.4 then continue end
+			local kind = c.surface(ss, dd, 0.2)
+			if (kind ~= GRASS_S and kind ~= DIRT_S) or c.in_water(ss, dd) then continue end
+			local gs, gd = c.gradient(ss, dd)
+			if gs * gs + gd * gd > 0.8 * 0.8 then continue end
+			local size = min(0.8 + max(thick, 0.0) * 1.3 + rng.range(-0.1, 0.35), 0.6 + away * 0.22)
+			local hue = if desert then "sage" elseif c.biome == "autumn" and rng.float() < 0.7 then "russet" else "green"
+			table.insert(job.trees, { `assets/props/bush-{hue}{SWARD_LOD}-{rng.int(0, BUSH_FORMS - 1)}.glb`, L(ss, dd), rng.float() * TAU, size })
 		end
 	end
 
@@ -713,16 +878,15 @@ local function new()
 						local dd = d + rng.range(-0.8, 0.8)
 						local p = L(ss, dd)
 						if snow then
-							lp.cone(p, 0.2, 0.0, 0.5, 5, darkened(PINES[2], 0.1), nil, nil, nil, 0, nil, false)
+							table.insert(job.trees, { tree_model("spruce-a", rng.int(0, TREE_FORMS - 1)), p, rng.float() * TAU, rng.range(0.06, 0.12) })
 						elseif desert then
 							tuft(lp, p)
 						elseif k == 0 and c.biome == "forest" then
 							fern(lp, p)
 						else
 							tuft(lp, p)
-							local flower = VERGE_FLOWERS[floor(s / 18.0) % 4 + 1]
-							lp.beam(p, p + vec(0, 0.48, 0), 0.035, FERN)
-							lp.blob(p + vec(0, 0.5, 0), vec(0.18, 0.12, 0.18), flower, rng, 2, 5, 0.05)
+							-- One kind of flower to a stretch of verge, as they grow.
+							table.insert(job.trees, { `assets/props/flowers-{floor(s / 18.0) % FLOWER_FORMS}.glb`, p, rng.float() * TAU, rng.range(1.1, 1.6) })
 						end
 					end
 				end
@@ -762,41 +926,17 @@ local function new()
 		return nil, nil
 	end
 
-	local function parked_car(lp: any, road: any)
+	local function parked_car(road: any)
 		local c = course
 		for side = -1, 1, 2 do
 			local s, d = parking_spot(road, side)
 			if s and d then
-				local body = if floor(road.s) % 2 == 0 then hex("76b9b2") else hex("d78457")
-				local glass, rubber = hex("304756"), hex("293038")
 				local offset = s - c.road_line(road, d)
 				local fwd = normalize(L(c.road_line(road, d + 0.5) + offset, d + 0.5) - L(c.road_line(road, d - 0.5) + offset, d - 0.5))
 				local right = normalize(cross(UP, fwd))
 				local up = normalize(cross(fwd, right))
-				local at = L(s, d)
-				local function P(x: number, y: number, z: number): vector
-					return at + right * x + up * y + fwd * z
-				end
-				local function B(x: number, y: number, z: number, sx: number, sy: number, sz: number, col: vector)
-					lp.box(P(x, y, z), vec(sx, sy, sz), col, right, up, fwd)
-				end
-				B(0, 0.7, 0, 1.75, 0.65, 3.5, body)
-				B(0, 1.22, 0.2, 1.58, 0.65, 2.1, glass)
-				B(0, 1.57, 0.2, 1.68, 0.13, 2.3, hex("eee8d7"))
-				for _, x in { -0.83, 0.83 } do
-					B(x, 1.23, 0.2, 0.08, 0.66, 0.12, body)
-					for _, z in { -1.08, 1.08 } do
-						lp.ring(P(x, 0.4, z), 0.3, 0.1, rubber, 8, right, up, fwd)
-					end
-					B(x * 0.7, 0.8, -1.78, 0.3, 0.18, 0.05, hex("fff1b7"))
-					B(x * 0.7, 0.8, 1.78, 0.3, 0.18, 0.05, hex("c94d46"))
-				end
-				B(0, 0.46, -1.78, 1.77, 0.13, 0.08, hex("c6c7bb"))
-				B(0, 0.46, 1.78, 1.77, 0.13, 0.08, hex("c6c7bb"))
-				-- Luggage on roof rails makes it read as a trailhead support wagon.
-				B(0, 1.73, -0.45, 1.45, 0.07, 0.07, rubber)
-				B(0, 1.73, 0.85, 1.45, 0.07, 0.07, rubber)
-				B(0, 1.91, 0.2, 1.12, 0.28, 1.35, hex("cdab62"))
+				local turn = vec(math.asin(clamp(-fwd.y, -1, 1)), math.atan2(fwd.x, fwd.z), math.atan2(right.y, up.y))
+				table.insert(job.trees, { PARKED[floor(road.s) % 2 + 1], L(s, d), turn, 0.95 })
 				road.parked = { s = s, d = d }
 				return
 			end
@@ -837,29 +977,8 @@ local function new()
 		local left, right = L(s, -w), L(s, w)
 		local top = max(left.y, right.y) + 4.2
 		local wood = lightened(TRUNK, 0.1)
-		lp.beam(left - vec(0, 0.5, 0), vec(left.x, top, left.z), 0.35, wood)
-		lp.beam(right - vec(0, 0.5, 0), vec(right.x, top, right.z), 0.35, wood)
-		local a = vec(left.x, top - 0.2, left.z)
-		local b = vec(right.x, top - 0.2, right.z)
-		local squares = 16
 		local fx, fz = c.forward(s)
-		local fwd = vec(fx, 0, fz)
-		for i = 0, squares - 1 do
-			for j = 0, 1 do
-				local p0 = mix(a, b, i / squares) - vec(0, j * 0.5, 0)
-				local p1 = mix(a, b, (i + 1) / squares) - vec(0, j * 0.5, 0)
-				local col
-				if finish then
-					col = if (i + j) % 2 == 0 then vec(0.97, 0.97, 0.95) else vec(0.15, 0.16, 0.2)
-				else
-					col = if j == 0 then vec(0.95, 0.5, 0.3) else vec(0.98, 0.85, 0.45)
-				end
-				-- Two-sided: the banner is seen from both ends of the run.
-				local drop = vec(0, 0.5, 0)
-				lp.quad(p0, p1, p1 - drop, p0 - drop, col, (p0 + p1) * 0.5 - vec(0, 0.25, 0) + fwd)
-				lp.quad(p0, p1, p1 - drop, p0 - drop, col, (p0 + p1) * 0.5 - vec(0, 0.25, 0) - fwd)
-			end
-		end
+		table.insert(job.trees, { `assets/props/gate-{if finish then "finish" else "start"}.glb`, vec((left.x + right.x) * 0.5, top, (left.z + right.z) * 0.5), math.atan2(fx, fz), 1.0 })
 		-- Bunting along the line near the finish.
 		if finish then
 			for k = 0, 7 do
@@ -878,25 +997,58 @@ local function new()
 	local function waters()
 		local c = course
 		local s0, s1 = job.s0, job.s1
-		-- Streams: a sheet of water sitting in each ditch.
-		water.finish(2)
+		-- Streams: a sheet of water sitting in each ditch, rows every half
+		-- metre and a few strands across. The shader needs its depth and its
+		-- current, a "colour" per corner (see dr_water in surface.wgsl).
+		local function wet(depth: number, vx: number, vz: number): vector
+			return vec(clamp(depth, 0.0, 2.5) / 2.5, clamp(vx / 12.0 + 0.5, 0.0, 1.0), clamp(vz / 12.0 + 0.5, 0.0, 1.0))
+		end
 		for _, st in c.streams do
 			if st.s >= s0 and st.s < s1 then
+				-- The surface at `d`: level over the ditch, never above what
+				-- the ditch holds on its lower bank.
+				local function level_at(d: number): number
+					local mid = c.stream_line(st, d)
+					return c.height(mid, d) + 0.42
+				end
+				local prev, prev_wet = nil, nil
 				local d = -CORRIDOR - 6.0
-				while d < CORRIDOR + 6.0 do
-					local d1 = d + 1.0
-					local c0 = c.stream_line(st, d)
-					local c1 = c.stream_line(st, d1)
-					local y0 = c.height(c0, d) + 0.42
-					local y1 = c.height(c1, d1) + 0.42
-					-- The ditch runs across the fall line, so its lower bank is
-					-- below the water in the middle: each edge dips just under
-					-- its own bank instead of hanging over it.
-					local a0, b0 = min(y0, c.height(c0 - 1.1, d) - 0.04), min(y0, c.height(c0 + 1.1, d) - 0.04)
-					local a1, b1 = min(y1, c.height(c1 - 1.1, d1) - 0.04), min(y1, c.height(c1 + 1.1, d1) - 0.04)
-					water.quad(L(c0 - 1.1, d, a0), L(c0, d, y0), L(c1, d1, y1), L(c1 - 1.1, d1, a1), WHITE)
-					water.quad(L(c0, d, y0), L(c0 + 1.1, d, b0), L(c1 + 1.1, d1, b1), L(c1, d1, y1), WHITE)
-					d = d1
+				while d <= CORRIDOR + 6.0 do
+					local mid = c.stream_line(st, d)
+					local y = level_at(d)
+					-- It runs the way the ditch falls, as fast as the drop drives it.
+					local fall = (level_at(d - 1.0) - level_at(d + 1.0)) * 0.5
+					local speed = min(sqrt(abs(fall)) * 5.0, 5.0) + 0.35
+					local x0, _, z0 = c.world(c.stream_line(st, d - 0.5), d - 0.5)
+					local x1, _, z1 = c.world(c.stream_line(st, d + 0.5), d + 0.5)
+					local run = normalize(vec(x1 - x0, 0, z1 - z0)) * (if fall >= 0.0 then speed else -speed)
+					local row, row_wet = {}, {}
+					for i, o in STREAM_ACROSS do
+						local ground = c.height(mid + o, d)
+						-- The outer strands dip under their own bank, so the
+						-- waterline is where the ground cuts the sheet.
+						local yy = if abs(o) > 1.0 then min(y, ground - 0.05) else y
+						local slow = 1.0 - 0.6 * (o / 1.25) ^ 2
+						row[i] = L(mid + o, d, yy)
+						row_wet[i] = wet(max(yy - ground, 0.0), run.x * slow, run.z * slow)
+					end
+					if prev then
+						water.finish(1)
+						for i = 1, #row - 1 do
+							water.tri3(prev[i], prev[i + 1], row[i + 1], prev_wet[i], prev_wet[i + 1], row_wet[i + 1])
+							water.tri3(prev[i], row[i + 1], row[i], prev_wet[i], row_wet[i + 1], row_wet[i])
+						end
+					end
+					prev, prev_wet = row, row_wet
+					-- Stones washed clean along both banks, none in the ridden line.
+					for side = -1, 1, 2 do
+						if rng.float() < 0.42 and abs(d - c.trail_d(mid)) > c.trail_half(mid) + 0.5 then
+							local ss = mid + side * rng.range(0.85, 1.7)
+							local size = rng.range(0.1, 0.34)
+							table.insert(job.trees, { `assets/props/{if desert then "sandrock" else "rock"}-{rng.int(0, ROCK_FORMS - 1)}.glb`, L(ss, d + rng.range(-0.2, 0.2)) - vec(0, size * 0.25, 0), vec(rng.range(-0.3, 0.3), rng.float() * TAU, rng.range(-0.3, 0.3)), size })
+						end
+					end
+					d += 0.5
 				end
 			end
 		end
@@ -906,21 +1058,26 @@ local function new()
 				local level = c.water_level(sec.cs) + (if frozen then 0.03 else 0.0)
 				local count = 40
 				local centre = L(sec.cs, sec.cd, level)
-				local function shore(a: number): vector
+				local function shore_r(a: number): number
 					-- Walk out from the middle to where the shore is.
 					local r = 0.0
 					while r < 1.6 do
 						if c.lake_q(sec, sec.cs + cos(a) * sec.rs * r, sec.cd + sin(a) * sec.rd * r) > 1.18 then break end
 						r += 0.05
 					end
+					return r
+				end
+				local function shore(a: number): vector
+					local r = shore_r(a)
 					return L(sec.cs + cos(a) * sec.rs * r, sec.cd + sin(a) * sec.rd * r, level)
 				end
 				local prev = shore(0)
 				for k = 1, count do
 					local cur = shore(TAU * k / count)
 					if frozen then
-						-- Clear ice in the middle, frosted towards the shore.
-						props.finish(1)
+						-- Clear ice in the middle, frosted towards the shore
+						-- (the shader's ice: dark clear sheet, frost, cracks).
+						props.finish(4)
 						local deep = lightened(vec(0.55, 0.74, 0.88), rng.range(-0.04, 0.04))
 						local frost = vec(0.86, 0.93, 0.98)
 						local m0, m1 = mix(centre, prev, 0.55), mix(centre, cur, 0.55)
@@ -928,11 +1085,31 @@ local function new()
 						props.tri3(m0, prev, cur, deep, frost, frost)
 						props.tri3(m0, cur, m1, deep, frost, deep)
 					else
-						water.tri(centre, prev, cur, WHITE)
+						-- Rings out from the middle, each corner as deep as the
+						-- bed under it.
+						water.finish(0)
+						local a0, a1 = TAU * (k - 1) / count, TAU * k / count
+						local function ring(a: number, edge: vector, t: number): (vector, vector)
+							local at = mix(centre, edge, t)
+							local reach = magnitude(vec(edge.x - centre.x, 0, edge.z - centre.z)) * t
+							local r = shore_r(a) * t
+							local depth = if reach < 0.01 then level - c.height(sec.cs, sec.cd) else level - c.height(sec.cs + cos(a) * sec.rs * r, sec.cd + sin(a) * sec.rd * r)
+							return at, wet(max(depth, 0.0), 0.0, 0.0)
+						end
+						for j = 0, 3 do
+							local t0, t1 = LAKE_RINGS[j + 1], LAKE_RINGS[j + 2]
+							local p00, w00 = ring(a0, prev, t0)
+							local p01, w01 = ring(a1, cur, t0)
+							local p10, w10 = ring(a0, prev, t1)
+							local p11, w11 = ring(a1, cur, t1)
+							water.tri3(p00, p10, p11, w00, w10, w11)
+							if t0 > 0.0 then water.tri3(p00, p11, p01, w00, w11, w01) end
+						end
 					end
 					prev = cur
 				end
 				if frozen then
+					props.finish(0)
 					-- A few cracks scratched across the sheet.
 					for _ = 1, 5 do
 						local a = rng.float() * TAU
@@ -981,7 +1158,7 @@ local function new()
 					if o.kind == "tree" then
 						tree(props, p, o.look)
 					elseif o.kind == "house" then
-						house(props, p, o.s, o.yaw or 0.0, o.id)
+						house(p, o.s, o.yaw or 0.0, o.id)
 					elseif o.kind == "hay" then
 						hay(props, p)
 					else
@@ -997,7 +1174,7 @@ local function new()
 					if road.s >= j.s0 and road.s < j.s0 + CHUNK then
 						j.road = road
 						j.road_d = road.min_d
-						parked_car(props, road)
+						parked_car(road)
 					end
 				end
 				waters()
@@ -1032,8 +1209,10 @@ local function new()
 					j.stage = "upload"
 				else
 					decorate_row(j.s)
+					sward_row(j.s)
+					bush_row(j.s)
 					j.s += 2.0
-					budget -= 3
+					budget -= 9
 				end
 			elseif stage == "upload" then
 				local slot = j.slot
@@ -1043,13 +1222,49 @@ local function new()
 				world.reshape(slot.id, 2, water.buf)
 				world.reshape(slot.id, 3, props.buf)
 				world.set(slot.id, { pos = vec(j.ox, j.oy, j.oz), visible = true })
+				j.stage = "release"
+				budget -= 5
+			elseif stage == "release" then
+				-- The slot's old trees and props back to their pools, a few
+				-- a tick: a desert chunk holds hundreds.
+				local slot = j.slot
+				local n = #slot.trees
+				if n == 0 then
+					j.stage = "place"
+					j.place = 1
+				else
+					local t = slot.trees[n]
+					slot.trees[n] = nil
+					world.set(t[2], { visible = false })
+					table.insert(tree_free[t[1]], t[2])
+					budget -= SET_COST
+				end
+			elseif stage == "place" then
+				local slot = j.slot
+				local t = j.trees[j.place]
+				if t then
+					j.place += 1
+					local free = tree_free[t[1]]
+					local id = if free and #free > 0 then table.remove(free) else nil
+					local rot = if type(t[3]) == "vector" then t[3] else vec(0, t[3], 0)
+					local at = { pos = vec(j.ox, j.oy, j.oz) + t[2], rot = rot, size = t[4], visible = true }
+					if id then
+						world.set(id, at)
+						budget -= SET_COST
+					else
+						id = world.spawn(t[1], { pos = at.pos, rot = at.rot, size = at.size, solid = false, tag = "tree" })
+						budget -= SPAWN_COST
+					end
+					table.insert(slot.trees, { t[1], id })
+					continue
+				end
 				slot.k = j.k
 				slot.shown = true
 				self.built += 1
 				self.last_props = props.count() / 3
 				self.last_dropped = props.dropped
 				job = nil
-				return budget - 5
+				return budget
 			end
 		end
 		return budget
@@ -1089,6 +1304,7 @@ local function new()
 				world.set(slot.id, { visible = false })
 				slot.shown = false
 			end
+			release_trees(slot)
 		end
 	end
 
@@ -1123,6 +1339,7 @@ local function new()
 					world.set(best.id, { visible = false })
 					best.shown = false
 				end
+				-- Its trees go back to the pools as part of the job.
 				start(want, best)
 			end
 			budget = work(budget)
