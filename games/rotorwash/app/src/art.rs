@@ -23,6 +23,8 @@ pub struct Paints {
     pub cushion: u32,
     pub strap: u32,
     pub rubber: u32,
+    /// The canopy's beams, nearly black so that the eye looks past them.
+    pub frame: u32,
     pub metal: u32,
     pub red: u32,
     pub yellow: u32,
@@ -43,6 +45,7 @@ impl Paints {
             cushion: add(cloth, [0.120, 0.110, 0.088], 0.96, 0.0),
             strap: add(cloth, [0.300, 0.285, 0.205], 0.92, 0.0),
             rubber: add(coat, [0.050, 0.046, 0.039], 0.55, 0.0),
+            frame: add(coat, [0.060, 0.057, 0.050], 0.60, 0.0),
             metal: add(coat, [0.72, 0.72, 0.70], 0.34, 1.0),
             red: add(coat, [0.55, 0.035, 0.022], 0.50, 0.0),
             yellow: add(coat, [0.70, 0.46, 0.035], 0.55, 0.0),
@@ -92,9 +95,9 @@ pub fn cockpit(scene: &mut Scene, m: &Paints, glass: &Glass, cockpit: &Cockpit) 
         let e = cockpit.eye(seat);
         let front = seat == Seat::Gunner;
         shell(scene, &mut press, m, &mut tub, e, front);
-        crew_seat(m, &mut tub, e);
-        canopy(scene, &mut press, m, &mut tub, e, front);
+        crew_seat(m, &mut tub, e, front);
     }
+    canopy(scene, &mut press, m, &mut tub, cockpit.eye(Seat::Pilot), cockpit.eye(Seat::Gunner));
     for p in &cockpit.panels {
         let f = panel_front(p);
         let [w, h, d] = p.size;
@@ -235,7 +238,7 @@ fn dims(e: Vec3, front: bool) -> (f32, f32, f32, f32, f32) {
 }
 
 /// An armoured seat: bucket and wings, quilted cushions, five-point harness.
-fn crew_seat(m: &Paints, tub: &mut Vec<Primitive>, e: Vec3) {
+fn crew_seat(m: &Paints, tub: &mut Vec<Primitive>, e: Vec3, front: bool) {
     let pan = e.y - 0.80;
     let back = e.z + 0.30;
     let w = 0.48;
@@ -261,57 +264,78 @@ fn crew_seat(m: &Paints, tub: &mut Vec<Primitive>, e: Vec3) {
         tub.push(rbox(m.metal, turned(lean, v(s * 0.074, pan + 0.42, back - 0.086)), v(0.056, 0.030, 0.008), 0.003, 2));
     }
     tub.push(lathe(m.metal, &[(0.0, 0.0), (0.034, 0.0), (0.036, 0.008), (0.030, 0.016), (0.0, 0.018)], 24, turned(Quat::from_rotation_x(0.25), v(0.0, pan + 0.048, back - 0.185))));
+    // The pilot looks over the front seat: it ends at the shoulders.
+    if front { return; }
     // Headrest between two struts.
     tub.push(rbox(m.cushion, turned(lean, v(0.0, pan + 0.86, back + 0.125)), v(0.25, 0.17, 0.085), 0.034, 5));
     for s in [-1.0f32, 1.0] { tub.push(rod(m.metal, v(s * 0.08, pan + 0.70, back + 0.115), v(s * 0.08, pan + 0.82, back + 0.135), 0.008)); }
 }
 
-/// The canopy frame: windscreen and door posts, roof rails and bows, all
-/// riveted, with the hand holds the crew pulls itself up by.
-fn canopy(scene: &mut Scene, press: &mut Press, m: &Paints, tub: &mut Vec<Primitive>, e: Vec3, front: bool) {
-    let (half, _, bz, _, sill) = dims(e, front);
-    let roof = e.y + 0.40;
-    let top = half * 0.66;
-    let base = sill + 0.03;
-    let wind = e.z - 0.93;
-    let wind_top = wind + 0.44;
-    let aft = bz - 0.08;
-    let door = (wind_top + aft) * 0.5 - 0.02;
+/// The one canopy over both seats, as on the Apache: from the bow behind the
+/// pilot heavy roof rails run forward over a bow ahead of the pilot and on,
+/// falling, to the gunner's windscreen. Between the seats stands nothing but
+/// the posts at the sides, so the pilot sees the gunner's helmet and out over
+/// it. All riveted, with the hand holds the crew pulls itself up by.
+fn canopy(scene: &mut Scene, press: &mut Press, m: &Paints, tub: &mut Vec<Primitive>, p: Vec3, g: Vec3) {
+    let (half, _, bz, _, sill) = dims(p, false);
+    let (g_half, g_front, g_back, g_floor, g_sill) = dims(g, true);
+    let side = |x: f32, s: f32, y: f32, z: f32| v(s * x, y, z);
     let beam = |tub: &mut Vec<Primitive>, a: Vec3, b: Vec3, w: f32, h: f32, inside: Vec3| {
         let z = (b - a).normalize();
         let up = (inside - z * inside.dot(z)).normalize();
-        tub.push(bar(m.trim, a, b, w, h, up));
-        // A lighter inner flange with its rivets.
+        tub.push(bar(m.frame, a, b, w, h, up));
+        // An inner flange with its rivets.
         let f = up * (h * 0.5 + 0.003);
-        tub.push(bar(m.shell, a + f, b + f, w * 0.62, 0.006, up));
-        rivets(tub, m.trim, a + f * 1.0 + up * 0.003, b + f * 1.0 + up * 0.003, up, 0.080, 0.0042);
+        tub.push(bar(m.panel, a + f, b + f, w * 0.62, 0.006, up));
+        rivets(tub, m.frame, a + f * 1.0 + up * 0.003, b + f * 1.0 + up * 0.003, up, 0.080, 0.0042);
     };
-    for s in [-1.0f32, 1.0] {
-        let inward = v(-s, 0.0, 0.25);
-        beam(tub, v(s * half, base, wind), v(s * top, roof, wind_top), 0.058, 0.040, inward);
-        beam(tub, v(s * half, base, door + 0.05), v(s * top, roof, door), 0.040, 0.030, v(-s, 0.0, 0.0));
-        beam(tub, v(s * half, base, aft + 0.03), v(s * top, roof, aft), 0.060, 0.040, v(-s, 0.0, -0.25));
-        beam(tub, v(s * top, roof, wind_top), v(s * top, roof, aft), 0.050, 0.036, v(-s, -0.7, 0.0));
-        // A grab handle on the windscreen post and the door latch.
-        let (a, b) = (v(s * half, base, wind).lerp(v(s * top, roof, wind_top), 0.52), v(s * half, base, wind).lerp(v(s * top, roof, wind_top), 0.80));
-        let off = v(-s * 0.055, -0.01, 0.045);
+    let hold = |tub: &mut Vec<Primitive>, a: Vec3, b: Vec3, off: Vec3| {
         tub.push(tube(m.rubber, &curve(&[a + off * 0.2, a + off * 0.9, a.lerp(b, 0.2) + off, a.lerp(b, 0.8) + off, b + off * 0.9, b + off * 0.2], 6), 0.0095, 10));
-        tub.push(rbox(m.metal, at(v(s * (half - 0.028), base + 0.052, door + 0.13)), v(0.018, 0.028, 0.12), 0.007, 3));
-        tub.push(tube(if s > 0.0 { m.yellow } else { m.rubber }, &curve(&[v(s * (half - 0.035), base + 0.052, door + 0.09), v(s * (half - 0.066), base + 0.058, door + 0.10), v(s * (half - 0.070), base + 0.060, door + 0.20)], 6), 0.008, 10));
+    };
+    // The bows: behind the pilot, ahead of the pilot, over the gunner's windscreen.
+    let aft = (0.36, p.y + 0.42, bz - 0.06);
+    let mid = (0.37, p.y + 0.25, p.z - 0.92);
+    let fore = (0.29, g.y + 0.31, g.z - 0.46);
+    for s in [-1.0f32, 1.0] {
+        let corner = |(x, y, z): (f32, f32, f32)| side(x, s, y, z);
+        let inward = v(-s, 0.0, 0.0);
+        let roof = v(-s, -0.7, 0.0);
+        // Along the roof, front to back in one line.
+        beam(tub, corner(mid), corner(aft), 0.075, 0.050, roof);
+        beam(tub, corner(fore), corner(mid), 0.046, 0.034, roof);
+        // Down to the sills.
+        beam(tub, side(half, s, sill + 0.03, bz - 0.04), corner(aft), 0.060, 0.040, inward);
+        let foot = side(half, s, sill + 0.03, p.z - 0.72);
+        beam(tub, foot, corner(mid), 0.066, 0.046, v(-s, 0.0, 0.35));
+        let screen = side(g_half, s, g_sill + 0.03, g_front + 0.09);
+        beam(tub, screen, corner(fore), 0.044, 0.034, v(-s, 0.0, 0.25));
+        // The step down from the pilot's sill to the gunner's, closed below.
+        let (high, low) = (side(half + 0.03, s, sill, p.z - 1.0), side(g_half + 0.03, s, g_sill, g_back - 0.02));
+        tub.push(bar(m.olive, low, high, 0.13, 0.075, Vec3::Y));
+        let depth = p.z - 1.0 - g_back + 0.10;
+        tub.push(rbox(m.shell, at(v(s * (half + 0.02), (g_floor + g_sill) * 0.5, g_back + depth * 0.5 - 0.05)), v(0.04, g_sill - g_floor + 0.06, depth), 0.004, 1));
+        // Hand holds on the pilot's roof rail and the gunner's screen post, and the door latches.
+        let (a, b) = (corner(mid), corner(aft));
+        hold(tub, a.lerp(b, 0.22), a.lerp(b, 0.46), v(-s * 0.050, -0.050, 0.0));
+        hold(tub, screen.lerp(corner(fore), 0.50), screen.lerp(corner(fore), 0.80), v(-s * 0.055, -0.01, 0.045));
+        for (x, y, z) in [(half, sill, p.z - 0.10), (g_half, g_sill, g.z - 0.10)] {
+            tub.push(rbox(m.metal, at(v(s * (x - 0.028), y + 0.082, z)), v(0.018, 0.028, 0.12), 0.007, 3));
+            tub.push(tube(if s > 0.0 { m.yellow } else { m.rubber }, &curve(&[v(s * (x - 0.035), y + 0.082, z - 0.04), v(s * (x - 0.066), y + 0.088, z - 0.03), v(s * (x - 0.070), y + 0.090, z + 0.07)], 6), 0.008, 10));
+        }
     }
-    beam(tub, v(-top, roof, wind_top), v(top, roof, wind_top), 0.054, 0.040, v(0.0, -1.0, 0.3));
-    beam(tub, v(-top, roof, aft), v(top, roof, aft), 0.054, 0.040, v(0.0, -1.0, -0.3));
-    beam(tub, v(-half, base, wind), v(half, base, wind), 0.050, 0.036, v(0.0, 1.0, 0.4));
-    // A hand hold across the front bow.
-    let y = roof - 0.028;
-    tub.push(tube(m.rubber, &curve(&[v(-0.13, y, wind_top + 0.02), v(-0.125, y - 0.034, wind_top + 0.045), v(-0.10, y - 0.045, wind_top + 0.055), v(0.10, y - 0.045, wind_top + 0.055), v(0.125, y - 0.034, wind_top + 0.045), v(0.13, y, wind_top + 0.02)], 6), 0.010, 10));
-    // The pilot's bow carries a wet compass; both have a mirror on the left.
-    let mirror = turned(Quat::from_rotation_y(0.35) * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2 - 0.12), v(-top + 0.095, roof - 0.075, wind_top + 0.035));
+    for ((x, y, z), w, inside) in [(aft, 0.060, v(0.0, -1.0, -0.3)), (mid, 0.062, v(0.0, -1.0, 0.3)), (fore, 0.044, v(0.0, -1.0, 0.3))] { beam(tub, v(-x, y, z), v(x, y, z), w, 0.040, inside); }
+    beam(tub, v(-g_half, g_sill + 0.03, g_front + 0.09), v(g_half, g_sill + 0.03, g_front + 0.09), 0.050, 0.036, v(0.0, 1.0, 0.4));
+    // A mirror at the left of the bow, and whose seat it is.
+    let (x, y, z) = mid;
+    let mirror = turned(Quat::from_rotation_y(0.35) * Quat::from_rotation_x(std::f32::consts::FRAC_PI_2 - 0.12), v(-x + 0.075, y - 0.070, z + 0.045));
     tub.push(rbox(m.rubber, mirror, v(0.105, 0.014, 0.050), 0.006, 3));
     let shine = scene.add_material(Material { tint: [0.86, 0.88, 0.90], layer: -1, roughness: 0.06, flags: 0, scale: 1.0, metal: 1.0 });
     tub.push(plate(shine, mirror * at(v(0.0, 0.0075, 0.0)), 0.092, 0.038, [0.0, 0.0, 1.0, 1.0]));
-    let art = press.plate(scene, 0.10, 0.026, |c| { c.ground(FACE); c.fitted(if front { "SEAT 1  CPG" } else { "SEAT 2  PLT" }, 0.0, 0.0, 0.011, 0.088, WHITE); });
-    tub.push(plate(art.material, face(v(0.0, roof + 0.004, wind_top + 0.0245), v(0.0, -0.3, 1.0)), 0.10, 0.026, art.uv));
+    // Beside the middle, where the compass hangs before it.
+    for ((x, y, z), name) in [(mid, "SEAT 2  PLT"), (fore, "SEAT 1  CPG")] {
+        let art = press.plate(scene, 0.10, 0.026, |c| { c.ground(FACE); c.fitted(name, 0.0, 0.0, 0.011, 0.088, WHITE); });
+        tub.push(plate(art.material, face(v(x - 0.09, y + 0.004, z + 0.0345), v(0.0, -0.3, 1.0)), 0.10, 0.026, art.uv));
+    }
 }
 
 /// The box a console's plates sit on: rolled edges, a lit rail either side.

@@ -46,6 +46,8 @@ enum Pose {
     Head(Seat),
     /// The gunner's sight display: the live picture or its page.
     Tedac { live: bool },
+    /// The live picture on the pilot's display `side`, on its camera page.
+    Feed(usize),
     /// The headset player's right hand and its pointing beam.
     Hand,
     Beam,
@@ -192,6 +194,21 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
             let quad = scene.add_mesh(&kit::plate(index, f, w, h, uv).mesh());
             pieces.push(piece(quad, Pose::Tedac { live: on }));
         }
+    }
+    // The same picture on the pilot's displays, between the page's top and
+    // bottom lines, with a cross where the gunner aims.
+    let cross = glow(scene, [0.30, 1.0, 0.42], SCREEN_NITS);
+    for d in cockpit.displays.iter().filter(|d| d.seat == Seat::Pilot) {
+        let t = d.tilt.to_radians();
+        let f = kit::face(Vec3::from(d.at), Vec3::new(0.0, t.sin(), t.cos()));
+        let h = d.size * art::TEDAC_GLASS[1] / art::TEDAC_GLASS[0];
+        let mut parts = vec![kit::plate(live, f * kit::at(Vec3::Y * 0.0008), d.size, h, [0.0, 0.0, 1.0, 1.0])];
+        for (x, z) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+            let size = Vec2::new(x.abs(), z.abs()) * d.size * 0.07 + Vec2::splat(d.size * 0.006);
+            parts.push(kit::plate(cross, f * kit::at(Vec3::new(x, 0.0, z) * d.size * 0.065 + Vec3::Y * 0.0016), size.x, size.y, [0.0, 0.0, 1.0, 1.0]));
+        }
+        let mesh = merged(scene, &parts);
+        pieces.push(piece(mesh, Pose::Feed(d.side)));
     }
 
     // The start-up checklist: paper, lit like everything else, whose pen
@@ -354,7 +371,8 @@ pub struct Watch {
     /// Views out of the nose sight, which the gun would block.
     pub sight: u8,
     /// The live sight picture is rendered (as view 2) for its display.
-    pub live: bool,
+    /// Whose display it is on.
+    pub live: Option<Seat>,
     /// Switches under each player's pointer.
     pub hover: [Option<usize>; 2],
     /// The switch the checklist wants next, for the players' own seats.
@@ -407,7 +425,8 @@ impl Layout {
                     let pitch = d.y.clamp(-1.0, 1.0).asin().clamp(-0.7, 0.6);
                     Some(h * Affine3A::from_translation(world.cockpit.eye(seat)) * Affine3A::from_quat(head(yaw, pitch)))
                 }
-                Pose::Tedac { live } => (live == watch.live).then_some(h),
+                Pose::Tedac { live } => (live == (watch.live == Some(Seat::Gunner))).then_some(h),
+                Pose::Feed(side) => (watch.live == Some(Seat::Pilot) && world.camera_on(side)).then_some(h),
                 Pose::Hand => { hide |= sight_views; watch.hand.map(|(at, _)| h * at) }
                 Pose::Beam => { hide |= sight_views; watch.hand.map(|(at, reach)| h * at * Affine3A::from_scale(Vec3::new(1.0, 1.0, reach))) }
                 Pose::Hover | Pose::Next => {

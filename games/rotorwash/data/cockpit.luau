@@ -19,7 +19,7 @@
 -- the eye points.
 
 local PILOT = { 0, 1.58, -1.22 }
-local GUNNER = { 0, 1.03, -3.20 }
+local GUNNER = { 0, 1.36, -3.20 }
 
 local panels = {}
 local displays = {}
@@ -65,7 +65,7 @@ end
 -- Pilot (rear seat): two big displays under a glareshield with the amber
 -- up-front display between them, consoles either side, centre cyclic.
 panel("pilot", PILOT, "panel", 0, -0.395, -0.66, 0.78, 0.42, 0.07, 18)
-panel("pilot", PILOT, "shield", 0, -0.140, -0.75, 0.80, 0.03, 0.18, 0)
+panel("pilot", PILOT, "shield", 0, -0.165, -0.74, 0.80, 0.03, 0.16, 0)
 local front, forward = on(0, -0.395, -0.66, 18, 0.07)
 local function pilot_front(id: string, label: string, kind: string, dx: number, dy: number, help: string)
 	local x, y, z = front(dx, dy, 0.004)

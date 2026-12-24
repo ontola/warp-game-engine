@@ -1933,6 +1933,26 @@ fn raster_bucket_order(bucketed:bool,large_first:bool,kind:RasterPass)->&'static
     if large_first && matches!(kind,RasterPass::Color) {&[3,2,1,0]} else {&[0,1,2,3]}
 }
 
+/// How many leading views are where they were last frame, so that what is
+/// kept per view still belongs to them. One view and several differ in
+/// how each is drawn: then none.
+fn kept_views(last: &[(u32, u32, u32, u32)], now: &[(u32, u32, u32, u32)]) -> usize {
+    if (last.len() > 1) != (now.len() > 1) { return 0; }
+    last.iter().zip(now).take_while(|(a, b)| a == b).count()
+}
+
+#[cfg(test)]
+#[test]
+fn views_keep_their_history_beside_one_that_comes_and_goes() {
+    let (left, right, feed) = ((0, 0, 100, 90), (100, 0, 100, 90), (200, 0, 32, 24));
+    assert_eq!(kept_views(&[left, right], &[left, right]), 2);
+    assert_eq!(kept_views(&[left, right], &[left, right, feed]), 2);
+    assert_eq!(kept_views(&[left, right, feed], &[left, right]), 2);
+    assert_eq!(kept_views(&[left, right, feed], &[left, right, (200, 0, 64, 48)]), 2);
+    assert_eq!(kept_views(&[left], &[left, right]), 0, "one view is drawn differently");
+    assert_eq!(kept_views(&[left, right], &[(0, 0, 50, 45), right]), 0);
+}
+
 fn resolve_lighting_focus(views:&[ViewRect], requested:&[Vec3])->Result<Vec<Vec3>,String> {
     if !requested.is_empty() && requested.len()!=views.len() {
         return Err(format!("{} lighting receivers for {} views",requested.len(),views.len()));
@@ -6301,10 +6321,12 @@ impl Renderer {
         let motion_on = up.motion.is_some();
         let mode = up.mode;
         let view_layout: Vec<_> = views.iter().map(|v| (v.x, v.y, v.w, v.h)).collect();
-        let layout_changed = up.layout != view_layout;
-        if layout_changed {
-            if let Some(motion) = &up.motion { motion.reset(); }
-            if let Some(portable) = &mut up.portable { portable.reset(); }
+        // Views that stay where they were keep their history when one is added
+        // or leaves behind them (a camera feed that comes and goes).
+        let kept = kept_views(&up.layout, &view_layout);
+        if up.layout != view_layout {
+            if let Some(motion) = &up.motion { motion.keep(kept); }
+            if let Some(portable) = &mut up.portable { portable.keep(kept); }
         }
         let mut upscale_views = Vec::with_capacity(views.len());
         // Integrate subpixel coverage by shifting sample positions. The opacity
@@ -7094,7 +7116,7 @@ impl Renderer {
         if let Some(forest) = &self.voxel_forest { forest.set_view_count(views.len()); }
         if let Some(forest) = &self.foliage_world { forest.set_view_count(views.len()); }
         let mut foliage_planners = self.foliage_planners.lock().unwrap();
-        if layout_changed { foliage_planners.clear(); }
+        foliage_planners.truncate(kept);
         foliage_planners.resize_with(views.len(), Default::default);
         cpu.mark("shadows and prepasses");
         let mut keep = Vec::new(); // per view: targets and textures, alive until the readback
@@ -7814,7 +7836,7 @@ impl Renderer {
                             history_levels: crate::reflection_mips::LEVELS.min(32 - w.max(h).leading_zeros()), hdr: &hdr_v,
                             view_proj: vp, prev_view_proj: prev, camera: cam.pos, proj_scale: proj.y_axis.y, frame: frame as u32,
                             motion: crate::sssr::Motion { visibility: &vis_v, visible: &main.visible, instances: &self.instance_buffer, wind: self.wind.buffer(),
-                                previous: up.motion.as_ref().filter(|m| m.snapshot_valid() && !layout_changed).map(|m| (m.previous_instances(), m.previous_wind())) } }, time);
+                                previous: up.motion.as_ref().filter(|m| m.snapshot_valid() && vi < kept).map(|m| (m.previous_instances(), m.previous_wind())) } }, time);
                     }
                     // People test against the shaded scene and write its opaque depth.
                     // Vegetation seeds private depth from that image, so nearer blades
@@ -8022,7 +8044,7 @@ impl Renderer {
                 let motion = up.motion.as_ref().unwrap().render(gpu, &mut enc, vi,
                     crate::motion::MotionView { key: vi as u64, size: (w, h),
                         inverse_jittered_view_proj: vp.inverse(), view_proj: camera.view_projection,
-                        camera: cam.pos, reset: layout_changed, split: views.len() > 1,
+                        camera: cam.pos, reset: vi >= kept, split: views.len() > 1,
                         grass_detail: self.grass_detail },
                     crate::motion::MotionInputs { opaque_depth: &depth_v, visibility: &vis_v,
                         visible: &main.visible, grass: grass_motion.as_ref(), transparency: glass_motion.as_ref(),
@@ -8128,7 +8150,7 @@ impl Renderer {
                     let time = self.query.as_ref().filter(|_|gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)).map(|(qs, _, _)| { names.push("sky volume"); (qs, timestamp_pair(&mut ts)) });
                     if let Some((qs, i)) = time { enc.write_timestamp(qs, i); }
                     let out = self.sky_volume.render(gpu, &mut enc, settings, crate::sky_volume::ViewInput { index: vi, input: &resolved,
-                        depth: &depth_v, depth_size: (w, h), camera: cam.pos, depth_vp: vp, view_proj: camera.view_projection, light, reset: layout_changed,
+                        depth: &depth_v, depth_size: (w, h), camera: cam.pos, depth_vp: vp, view_proj: camera.view_projection, light, reset: vi >= kept,
                         canopy: (&density_view, &self.density_sampler, &gi_buf) })?;
                     if let Some((qs, i)) = time { enc.write_timestamp(qs, i + 1); }
                     (out.0, Some(out.1))
