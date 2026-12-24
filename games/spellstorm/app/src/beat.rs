@@ -1,9 +1,9 @@
-//! Moving to the music: the engine hears the beat of what this computer
-//! plays (engine/crates/beat), everyone dances to it (anim::Dance) and fast
+//! Moving to the music: the host tells the beat of what people play
+//! (engine/docs/beat.md), everyone dances to it (anim::Dance) and fast
 //! attacks fall on it (spellstorm::tempo). Offline only: online every couch
 //! would have to hear the same beat on the same frame.
 use crate::anim::Dance;
-use ::beat::{Beat, Follower, Listener};
+use ::beat::{Beat, Follower, Source};
 
 /// The setting's values, the default first.
 pub const MODES: [&str; 3] = ["dance and shoot", "dance", "off"];
@@ -12,8 +12,8 @@ pub struct Music {
     mode: usize,
     /// Seconds the beat is shown and shot later: a slow TV wants it earlier.
     offset: f64,
-    /// Opened when someone plays, never in shots and tests.
-    ears: Option<Listener>,
+    /// The host's beat or WARP_BEAT: when someone plays, never in shots and tests.
+    source: Option<Source>,
     /// Shots: a metronome at this tempo in the game's own time, and its clock.
     steady: Option<(f64, f64)>,
     follow: Follower,
@@ -23,12 +23,12 @@ pub struct Music {
 }
 
 impl Default for Music {
-    fn default() -> Music { Music { mode: 0, offset: 0.0, ears: None, steady: None, follow: Follower::default(), amount: 0.0, told: None } }
+    fn default() -> Music { Music { mode: 0, offset: 0.0, source: None, steady: None, follow: Follower::default(), amount: 0.0, told: None } }
 }
 
 impl Music {
-    /// Start hearing what the computer plays (a game someone plays).
-    pub fn listen(&mut self) { if self.ears.is_none() { self.ears = Some(Listener::start()); } }
+    /// Follow the host's music (a game someone plays).
+    pub fn listen(&mut self) { self.source = Some(Source::from_env()); }
 
     /// A metronome instead (`shot --beat 120`).
     pub fn metronome(&mut self, bpm: f64) { self.steady = Some((bpm, 0.0)); }
@@ -54,35 +54,33 @@ impl Music {
         }
     }
 
-    /// One tick on; the beat the world's attacks follow.
-    pub fn tick(&mut self, dt: f64) -> Option<spellstorm::tempo::Beat> {
-        let mut heard = self.ears.as_ref().and_then(|e| e.beat().map(|b| (b, e.now())));
+    /// One tick on, with the host's beat; the beat the world's attacks follow.
+    pub fn tick(&mut self, dt: f64, host: Option<Beat>) -> Option<spellstorm::tempo::Beat> {
+        let mut heard = self.source.as_ref().and_then(|s| s.beat(host));
         if let Some((bpm, t)) = &mut self.steady {
             *t += dt;
-            heard = Some((Beat { bpm: *bpm, at: 0.0 }, *t));
+            heard = Some(Beat { bpm: *bpm, beats: *t * *bpm / 60.0 });
         }
         let heard = heard.filter(|_| self.mode != 2);
-        if let Some(e) = self.ears.as_ref().and_then(|e| e.take_error()) { eprintln!("spellstorm: no beat: {e}"); }
         self.hear(heard, dt);
         let (beats, period) = self.follow.now?;
         (self.mode == 0).then_some(spellstorm::tempo::Beat { beats, period })
     }
 
-    fn hear(&mut self, heard: Option<(Beat, f64)>, dt: f64) {
-        let bpm = heard.map(|(b, _)| b.bpm.round() as i64);
+    fn hear(&mut self, heard: Option<Beat>, dt: f64) {
+        let bpm = heard.map(|b| b.bpm.round() as i64);
         if bpm != self.told {
             // One line per tempo, so a playtest's log tells what was heard.
             if bpm.zip(self.told).is_none_or(|(a, b)| (a - b).abs() > 2) {
-                let (at, why) = self.ears.as_ref().map_or((0.0, ""), |e| (e.now(), e.lost()));
                 match bpm {
-                    Some(b) => eprintln!("spellstorm: {at:.1} s: moving to {b} BPM"),
-                    None if self.mode == 2 => eprintln!("spellstorm: {at:.1} s: moving to the music is off"),
-                    None => eprintln!("spellstorm: {at:.1} s: no beat to move to ({why})"),
+                    Some(b) => eprintln!("{} spellstorm: moving to {b} BPM", app::manners::stamp()),
+                    None if self.mode == 2 => eprintln!("{} spellstorm: moving to the music is off", app::manners::stamp()),
+                    None => eprintln!("{} spellstorm: no beat to move to", app::manners::stamp()),
                 }
                 self.told = bpm;
             }
         }
-        self.follow.step(dt, heard.map(|(b, now)| (b.beats(now - self.offset), b.period())));
+        self.follow.step(dt, heard.map(|b| b.later(-self.offset)));
         let want = if self.follow.now.is_some() { 1.0 } else { 0.0 };
         self.amount += (want - self.amount) * (1.0 - (-3.0 * dt as f32).exp());
         if self.amount < 0.001 { self.amount = 0.0; }
@@ -104,14 +102,13 @@ mod tests {
     #[test]
     fn the_setting_decides_who_follows() {
         let mut m = Music::default();
-        let b = Beat { bpm: 120.0, at: 0.0 };
-        for i in 0..240 { m.hear(Some((b, i as f64 / 60.0)), 1.0 / 60.0); }
+        for i in 0..240 { m.hear(Some(Beat { bpm: 120.0, beats: i as f64 / 30.0 }), 1.0 / 60.0); }
         assert_eq!(m.label(), "Dance and shoot (120 BPM)");
         let d = m.dance(1.0);
         assert!(d.amount > 0.99);
         assert!((d.beats - 239.0 / 30.0).abs() < 0.05, "{}", d.beats);
         assert!(m.set("music_beat", "off") && m.set("beat_offset", "-40") && !m.set("difficulty", "hard"));
-        assert_eq!(m.tick(1.0 / 60.0), None);
+        assert_eq!(m.tick(1.0 / 60.0, None), None);
         assert_eq!(m.label(), "Off");
     }
 }

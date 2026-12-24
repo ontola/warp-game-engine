@@ -1,8 +1,7 @@
 //! The room on the music's beat (Joep, 23 December): everyone dances, the
 //! lamps move and pulse, and the disco ball throws its spots of light. The
-//! engine hears the beat of what this computer plays (engine/docs/beat.md),
-//! so only on Windows. Without a beat the room is exactly as it was.
-use beat::{Beat, Listener};
+//! host tells the beat of what people play (engine/docs/beat.md). Without a beat the room is exactly as it was.
+use beat::{Beat, Source};
 use glam::Vec3;
 use std::f32::consts::{PI, TAU};
 
@@ -99,10 +98,12 @@ impl Default for Step {
     fn default() -> Self { Step { squash: 1.0, tilt: 0.0, x: 0.0, y: 0.0, flip: false, frame: None } }
 }
 
-/// Hears the beat and keeps the room's [`Groove`].
+/// Follows the host's beat and keeps the room's [`Groove`].
 #[derive(Default)]
 pub struct Music {
-    ears: Option<Listener>,
+    /// WARP_BEAT, once the room is on screen.
+    source: Option<Source>,
+    heard: Option<Beat>,
     /// Shots and tests: a metronome in the room's own time, and its clock.
     steady: Option<(f64, f64)>,
     pub groove: Groove,
@@ -111,33 +112,29 @@ pub struct Music {
 }
 
 impl Music {
-    /// A metronome instead of listening (`live-shot --beat 120`).
+    /// A metronome instead of the host's music (`live-shot --beat 120`).
     pub fn metronome(&mut self, bpm: f64) { self.steady = Some((bpm, 0.0)); }
 
-    /// Listen while the room is on screen; behind a game it costs nothing.
-    pub fn listen(&mut self, on: bool) {
-        // Other systems cannot hear what plays (WARP_BEAT still works there,
-        // but a browser has no threads or clock for it).
-        let can = cfg!(windows) || (cfg!(not(target_arch = "wasm32")) && std::env::var_os("WARP_BEAT").is_some());
-        if !on { self.ears = None; } else if self.ears.is_none() && can && self.steady.is_none() { self.ears = Some(Listener::start()); }
+    /// What the host's music is at now; `None` too while the room is hidden.
+    pub fn hear(&mut self, host: Option<Beat>) {
+        self.heard = self.source.get_or_insert_with(Source::from_env).beat(host);
     }
 
     /// One frame on.
     pub fn frame(&mut self, dt: f32) {
         let dt = dt as f64;
-        let mut heard = self.ears.as_ref().and_then(|e| e.beat().map(|b| (b, e.now())));
         if let Some((bpm, t)) = &mut self.steady {
             *t += dt;
-            heard = Some((Beat { bpm: *bpm, at: 0.0 }, *t));
+            self.heard = Some(Beat { bpm: *bpm, beats: *t * *bpm / 60.0 });
         }
-        if let Some(e) = self.ears.as_ref().and_then(|e| e.take_error()) { eprintln!("game-room: no beat: {e}"); }
-        self.tell(heard.map(|(b, _)| b.bpm.round() as i64));
+        let heard = self.heard;
+        self.tell(heard.map(|b| b.bpm.round() as i64));
         let g = &mut self.groove;
         // It keeps counting while it fades out after the music stopped.
         let run = if g.period > 0.0 { dt / g.period } else { 0.0 };
         g.beats += run;
-        if let Some((b, now)) = heard {
-            let off = b.beats(now) - g.beats;
+        if let Some(b) = heard {
+            let off = b.beats - g.beats;
             // Eased onto the heard beat, at most half as fast or slow again:
             // never back in time. Nobody sees a jump before it shows.
             let off = off - off.round();
@@ -154,7 +151,7 @@ impl Music {
         if bpm == self.told || bpm.zip(self.told).is_some_and(|(a, b)| (a - b).abs() <= 2) { return; }
         match bpm {
             Some(b) => eprintln!("game-room: moving to {b} BPM"),
-            None => eprintln!("game-room: no beat to move to ({})", self.ears.as_ref().map_or("not listening", |e| e.lost())),
+            None => eprintln!("game-room: no beat to move to"),
         }
         self.told = bpm;
     }
@@ -226,6 +223,7 @@ mod tests {
         assert!(m.groove.amount > 0.99);
         assert!((last - last.round()).abs() < 0.02, "4 s at 120 BPM is on a beat: {last}");
         m.steady = None;
+        m.heard = None;
         for _ in 0..300 { m.frame(1.0 / 60.0); assert!(m.groove.beats >= last); last = m.groove.beats; }
         assert_eq!(m.groove.amount, 0.0, "it fades out");
     }
