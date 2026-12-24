@@ -330,6 +330,6 @@ kit or engine and update this list.
 - **Sound**: `sounds/*.luau` patches in Growing Guns, Hollowhearth, Donut Patrol, Dead Miles; recorded CC0 sets in Spellstorm (fantasy), SpaceRacer (sci-fi), Growing Guns (crowd), Donut Patrol (panic, guns), Game Room (UI).
 - **Platforming**: `kit/controller` platformer, Relay Keepers `jump`, Game Room `sim`.
 - **Card and table games**: Pocket Aces `rules`, cards and chips generator, phone companion.
-- **Board games with phones**: Hidden Armies `rules` (hidden information per side), `phone/` board grid, `show` battle films; Goose Trail dice (`pieces.die`), spiral track, Throw-button phone page.
+- **Board games with phones**: Hidden Armies `rules` (hidden information per side), `phone/` board grid, `show` battle films; Goose Trail dice (`pieces.die`), spiral track, Throw-button phone page. Hexstead: hex board with phone picker and trading, glossy dice with hollow pips (`die`), painted goods cards (`tools/make_cards.js`), villagers, boats and gulls (`life`).
 - **Modding**: Hollowhearth `lib/mod*`, Growing Guns `mods/`, Spellstorm `mods/`, `engine/docs/mods.md`.
 - **UI**: `lobbies/game-room/DESIGN.md` first, then `kit/ui`.
