@@ -368,6 +368,92 @@ def tuft(i, seed, dry):
     export(f"tuft-{i}")
 
 
+def bark_skin(seed, base, streak):
+    """Bark: vertical fibres and cracks."""
+    rng = np.random.default_rng(seed)
+    h, w = 256, 128
+    col = np.ones((h, w, 3)) * np.array(base)
+    fib = rng.random((1, w)) * 0.35 + 0.8
+    col *= fib[:, :, None]
+    for _ in range(40):
+        x = rng.integers(0, w)
+        y0 = rng.integers(0, h)
+        ln = rng.integers(10, 60)
+        col[y0:y0 + ln, x:x + 2] *= streak
+    return np.clip(col, 0, 1)
+
+
+def branch_paths(rng, start, direction, length, radius, depth, out, up_bias):
+    """Recursive forks: each limb a bent path, two children near its end."""
+    d = np.array(direction, dtype=float)
+    d /= np.linalg.norm(d)
+    pts, rs = [], []
+    p = np.array(start, dtype=float)
+    segs = 5
+    for k in range(segs + 1):
+        t = k / segs
+        pts.append(tuple(p))
+        rs.append(radius * (1 - 0.35 * t))
+        d = d + np.array([rng.uniform(-0.15, 0.15), up_bias, rng.uniform(-0.15, 0.15)])
+        d /= np.linalg.norm(d)
+        p = p + d * length / segs
+    out.append((pts, rs, depth))
+    if depth > 0:
+        for _ in range(2):
+            a = rng.uniform(0, 2 * math.pi)
+            nd = d + np.array([math.cos(a), 0, math.sin(a)]) * rng.uniform(0.6, 1.1)
+            branch_paths(rng, pts[-1], nd, length * rng.uniform(0.55, 0.75), rs[-1] * 0.9, depth - 1, out, up_bias)
+
+
+def joshua(i):
+    clear()
+    rng = random.Random(300 + i)
+    limbs = []
+    branch_paths(rng, (0, -0.3, 0), (0, 1, 0), rng.uniform(1.6, 2.2), 0.2, 2, limbs, 0.18)
+    verts, faces, uvs = [], [], []
+    for pts, rs, _ in limbs:
+        tube(pts, rs, 3, 0.25, None, cap=False, verts=verts, faces=faces, uvs=uvs)
+    bark = material(f"jbark{i}", picture(f"jbark{i}", bark_skin(10 + i, (0.36, 0.3, 0.22), 0.55)), 0.95)
+    mesh("trunk", verts, faces, uvs, bark)
+    # Spiky leaf rosettes at every limb's end: stiff blades in all directions.
+    lv, lf, lu = [], [], []
+    for pts, rs, depth in limbs:
+        if depth != 0:
+            continue
+        c = np.array(pts[-1])
+        for _ in range(70):
+            d = np.array([rng.gauss(0, 1), abs(rng.gauss(0, 1)) * 0.8 + 0.1, rng.gauss(0, 1)])
+            d /= np.linalg.norm(d)
+            side = np.cross(d, [0.3, 1, 0.2])
+            side = side / (np.linalg.norm(side) + 1e-9) * 0.018
+            ln = rng.uniform(0.25, 0.4)
+            j = len(lv)
+            lv += [tuple(c - side), tuple(c + side), tuple(c + d * ln)]
+            lu += [(0, 0), (1, 0), (0.5, 1)]
+            lf.append((j, j + 1, j + 2))
+    h, w = 32, 8
+    ramp = np.linspace(0, 1, h)[::-1, None, None]
+    leaf_img = np.repeat(np.array([0.2, 0.28, 0.12]) * (1 - ramp) + np.array([0.45, 0.48, 0.25]) * ramp, w, axis=1)
+    leaf = material(f"jleaf{i}", picture(f"jleaf{i}", leaf_img), 0.7)
+    leaf.use_backface_culling = False
+    mesh("leaves", lv, lf, lu, leaf)
+    export(f"joshua-{i}")
+
+
+def snag(i):
+    """A dead tree: silver-grey bare limbs."""
+    clear()
+    rng = random.Random(400 + i)
+    limbs = []
+    branch_paths(rng, (0, -0.3, 0), (0, 1, 0), rng.uniform(2.5, 3.5), 0.16, 3, limbs, 0.12)
+    verts, faces, uvs = [], [], []
+    for pts, rs, _ in limbs:
+        tube(pts, rs, 3, 0.15, None, cap=False, verts=verts, faces=faces, uvs=uvs)
+    bark = material(f"snag{i}", picture(f"snag{i}", bark_skin(20 + i, (0.55, 0.52, 0.47), 0.5)), 0.9)
+    mesh("snag", verts, faces, uvs, bark)
+    export(f"snag-{i}")
+
+
 def export(name):
     path = os.path.join(OUT, f"{name}.glb")
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_image_format="JPEG", export_jpeg_quality=88)
@@ -389,6 +475,9 @@ def main():
     for i in range(3):
         tuft(i, 50 + i, False)
     tuft(3, 60, True)
+    for i in range(3):
+        joshua(i)
+        snag(i)
 
 
 if __name__ == "__main__":

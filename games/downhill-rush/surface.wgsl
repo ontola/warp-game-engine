@@ -242,6 +242,17 @@ fn dr_blend(p: vec3<f32>, n: vec3<f32>, fw: f32, g: DrGround) -> DrMat {
     return DrMat(c, h, r);
 }
 
+// Ice: dark clear water frozen, frosted in drifts, with a dusting of snow
+// and white cracks.
+fn dr_ice(uv: vec2<f32>, tint: vec3<f32>, n: vec3<f32>, fw: f32) -> SurfaceOut {
+    let frost = smoothstep(0.35, 0.8, warp_fbm(uv * 0.35, fw * 0.35));
+    let dust = smoothstep(0.55, 0.75, warp_fbm(uv * 1.7 + 9.0, fw * 1.7)) * 0.6;
+    let crack = warp_cracks(uv, 0.7, 0.012, fw, 0.6);
+    var ic = mix(vec3<f32>(0.05, 0.09, 0.12), tint * 0.75, frost);
+    ic = mix(ic, DR_SNOW * 0.85, max(dust, crack * 0.8));
+    return SurfaceOut(ic, n, mix(0.3, 0.6, max(frost, dust)), 0.0, vec3<f32>(0.0));
+}
+
 fn dr_ground_surface(s: SurfaceIn) -> SurfaceOut {
     let facet = dr_facet(s);
     let sn = select(s.n, -s.n, dot(s.n, s.dir) > 0.0);
@@ -263,16 +274,7 @@ fn dr_ground_surface(s: SurfaceIn) -> SurfaceOut {
     if crisp < -0.5 {
         let flat_c = dr_unpack(select(select(s.uv2.x, s.uv1.x, wood_at == 1), s.uv0.x, wood_at == 0));
         let uv = s.p.xz;
-        if crisp < -3.5 {
-            // Ice: dark clear water frozen, frosted in drifts, with a
-            // dusting of snow and white cracks.
-            let frost = smoothstep(0.35, 0.8, warp_fbm(uv * 0.35, fw * 0.35));
-            let dust = smoothstep(0.55, 0.75, warp_fbm(uv * 1.7 + 9.0, fw * 1.7)) * 0.6;
-            let crack = warp_cracks(uv, 0.7, 0.012, fw, 0.6);
-            var ic = mix(vec3<f32>(0.05, 0.09, 0.12), flat_c * 0.75, frost);
-            ic = mix(ic, DR_SNOW * 0.85, max(dust, crack * 0.8));
-            return SurfaceOut(ic, n, mix(0.08, 0.45, max(frost, dust)), 0.0, vec3<f32>(0.0));
-        }
+        if crisp < -3.5 { return dr_ice(uv, flat_c, n, fw); }
         if crisp < -1.5 {
             let wd = warp_wood(vec2<f32>(dot(uv, vec2<f32>(0.0, 1.0)), uv.x), flat_c, fw);
             return SurfaceOut(wd.albedo, n, wd.rough, 0.0, vec3<f32>(0.0));
@@ -319,6 +321,10 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     let n = dr_facet(s);
     let col = dr_unpack(s.uv0.x) * s.bary.x + dr_unpack(s.uv1.x) * s.bary.y + dr_unpack(s.uv2.x) * s.bary.z;
     if s.kind == 3u {
+        if s.uv0.y > 3.5 {
+            let fw = max(max(length(s.dx), length(s.dy)), 1e-4);
+            return dr_ice(s.p.xz, col, n, fw);
+        }
         if s.uv0.y > 2.5 {
             // Stone: boulders and rocks.
             let fw = max(max(length(s.dx), length(s.dy)), 1e-4);

@@ -46,7 +46,11 @@ for i = 0, ROCK_FORMS - 1 do
 end
 for i = 0, FERN_FORMS - 1 do table.insert(SCANNED, `assets/props/fern-{i}.glb`) end
 table.insert(SCANNED, "assets/props/stump-0.glb")
-local SAGUARO_FORMS, BARREL_FORMS, FLOWER_FORMS, TUFT_FORMS = 4, 3, 4, 4
+local SAGUARO_FORMS, BARREL_FORMS, FLOWER_FORMS, TUFT_FORMS, SNAG_FORMS = 4, 3, 4, 4, 3
+for i = 0, SNAG_FORMS - 1 do
+	table.insert(SCANNED, `assets/props/snag-{i}.glb`)
+	table.insert(SCANNED, `assets/props/joshua-{i}.glb`)
+end
 for i = 0, FLOWER_FORMS - 1 do table.insert(SCANNED, `assets/props/flowers-{i}.glb`) end
 for i = 0, TUFT_FORMS - 1 do table.insert(SCANNED, `assets/props/tuft-{i}.glb`) end
 for i = 0, SAGUARO_FORMS - 1 do table.insert(SCANNED, `assets/props/saguaro-{i}.glb`) end
@@ -347,25 +351,13 @@ local function new()
 			local leaf = if course.biome ~= "autumn" then vec(0.58, 0.72, 0.3) else vec(0.95, 0.8, 0.28)
 			lp.blob(p + by * (3.9 * scale), vec(0.9, 1.5, 0.9) * scale, leaf, rng, 3, 6, 0.2)
 		elseif look == "dead" then
-			local wood = vec(0.48, 0.4, 0.34)
-			lp.cone(p - vec(0, 0.3, 0), 0.22 * scale, 0.08 * scale, 3.6 * scale, 5, wood, bx, by, bz, 0, nil, false)
-			for _ = 1, 4 do
-				local a = rng.float() * TAU
-				local from = p + by * (rng.range(1.4, 3.0) * scale)
-				lp.beam(from, from + vec(cos(a) * 1.1, 0.9, sin(a) * 1.1) * scale, 0.09 * scale, wood)
-			end
+			-- A bare silver snag (tools/bake_props.py).
+			table.insert(job.trees, { `assets/props/snag-{rng.int(0, SNAG_FORMS - 1)}.glb`, p, rng.float() * TAU, rng.range(0.9, 1.3) })
 		elseif look == "cactus" then
 			-- Saguaro: a baked ribbed column with arms (tools/bake_props.py).
 			table.insert(job.trees, { `assets/props/saguaro-{rng.int(0, SAGUARO_FORMS - 1)}.glb`, p, rng.float() * TAU, rng.range(0.55, 0.8) })
 		elseif look == "joshua" then
-			local bark = vec(0.5, 0.42, 0.32)
-			lp.cone(p - vec(0, 0.3, 0), 0.3 * scale, 0.22 * scale, 2.0 * scale, 6, bark, bx, by, bz, 0, nil, false)
-			for k = 0, 2 do
-				local a = TAU * k / 3.0 + rng.float()
-				local top = p + vec(cos(a) * 0.9, 2.9, sin(a) * 0.9) * scale
-				lp.beam(p + vec(0, 1.6 * scale, 0), top, 0.2 * scale, bark)
-				lp.blob(top + vec(0, 0.25, 0) * scale, vec(0.45, 0.4, 0.45) * scale, vec(0.45, 0.55, 0.28), rng, 2, 7, 0.35)
-			end
+			table.insert(job.trees, { `assets/props/joshua-{rng.int(0, SNAG_FORMS - 1)}.glb`, p, rng.float() * TAU, rng.range(1.0, 1.4) })
 		end
 	end
 
@@ -756,18 +748,13 @@ local function new()
 			if not (kind == WATER_S or kind == SCREE_S or kind == TRAIL_S or kind == ASPHALT_S or kind == ICE_S) and lp.room() > 600 then
 				local p = L(ss, d)
 				if snow then
-					-- Drifts, rocks poking out, bare twigs.
-					if roll < 0.45 then
-						lp.blob(p + vec(0, 0.05, 0), vec(1.0, 0.35, 0.8) * rng.range(0.6, 1.6), SNOW, rng, 2, 7, 0.1)
+					-- Stones poking out, young spruces, dry grass through the crust.
+					if roll < 0.4 then
+						table.insert(job.trees, { `assets/props/rock-{rng.int(0, ROCK_FORMS - 1)}.glb`, p - vec(0, 0.1, 0), vec(rng.range(-0.2, 0.2), rng.float() * TAU, rng.range(-0.2, 0.2)), rng.range(0.2, 0.45) })
 					elseif roll < 0.7 then
-						lp.blob(p + vec(0, 0.1, 0), vec(0.3, 0.2, 0.28), STONE, rng, 2, 5)
-						lp.blob(p + vec(0, 0.26, 0), vec(0.26, 0.08, 0.24), SNOW, rng, 2, 5, 0.0)
+						table.insert(job.trees, { tree_model("spruce-a", rng.int(0, TREE_FORMS - 1)), p, rng.float() * TAU, rng.range(0.1, 0.2) })
 					else
-						local twig = vec(0.38, 0.3, 0.26)
-						for _ = 1, 3 do
-							local a = rng.float() * TAU
-							lp.beam(p, p + vec(cos(a) * 0.3, 0.6, sin(a) * 0.3), 0.04, twig)
-						end
+						table.insert(job.trees, { "assets/props/tuft-3.glb", p, rng.float() * TAU, rng.range(0.8, 1.2) })
 					end
 				elseif desert then
 					-- Dry ground: barrel cacti, dry grass, pale pebbles.
@@ -808,7 +795,7 @@ local function new()
 						local dd = d + rng.range(-0.8, 0.8)
 						local p = L(ss, dd)
 						if snow then
-							lp.cone(p, 0.2, 0.0, 0.5, 5, darkened(PINES[2], 0.1), nil, nil, nil, 0, nil, false)
+							table.insert(job.trees, { tree_model("spruce-a", rng.int(0, TREE_FORMS - 1)), p, rng.float() * TAU, rng.range(0.06, 0.12) })
 						elseif desert then
 							tuft(lp, p)
 						elseif k == 0 and c.biome == "forest" then
@@ -1013,8 +1000,9 @@ local function new()
 				for k = 1, count do
 					local cur = shore(TAU * k / count)
 					if frozen then
-						-- Clear ice in the middle, frosted towards the shore.
-						props.finish(1)
+						-- Clear ice in the middle, frosted towards the shore
+						-- (the shader's ice: dark clear sheet, frost, cracks).
+						props.finish(4)
 						local deep = lightened(vec(0.55, 0.74, 0.88), rng.range(-0.04, 0.04))
 						local frost = vec(0.86, 0.93, 0.98)
 						local m0, m1 = mix(centre, prev, 0.55), mix(centre, cur, 0.55)
@@ -1027,6 +1015,7 @@ local function new()
 					prev = cur
 				end
 				if frozen then
+					props.finish(0)
 					-- A few cracks scratched across the sheet.
 					for _ = 1, 5 do
 						local a = rng.float() * TAU
