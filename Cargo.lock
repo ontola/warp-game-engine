@@ -5608,6 +5608,7 @@ dependencies = [
  "script",
  "serde",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]
@@ -5617,12 +5618,14 @@ dependencies = [
  "app",
  "assets",
  "audio",
+ "bytemuck",
  "gdcompat",
  "glam 0.31.1",
  "gltf",
  "image",
  "kern",
  "physics",
+ "postcard",
  "render",
  "script",
  "serde",

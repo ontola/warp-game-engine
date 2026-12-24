@@ -937,23 +937,48 @@ fn observe_quality(dt_ms: f64, q: &crate::quality::AdaptiveQuality, busy: bool, 
 /// The page's GPU, once the device is made.
 pub fn gpu() -> Option<render::Gpu> { GPU.with(|g| g.borrow().clone()) }
 
+/// Make something ([`render::slowly`]) while the page keeps drawing: a slice
+/// of `work`, a painted frame, and so on. `switches(true)` runs before and
+/// `switches(false)` after each slice, for what new renderers read from
+/// process-wide switches. A slice lasts as long as the pause before it, so
+/// about half the time each on a slow machine. GPU errors are dropped, as a
+/// browser reports them later than they could be acted on.
+pub async fn slowly<T>(gpu: &render::Gpu, switches: impl Fn(bool), work: impl Future<Output = T>) -> T {
+    let mut work = Box::pin(work);
+    let mut slice = 8.0;
+    loop {
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        switches(true);
+        let done = render::slowly::poll_for(work.as_mut(), slice);
+        switches(false);
+        drop(scope.pop());
+        if let Some(done) = done { return done; }
+        let t = Instant::now();
+        yield_to_browser().await;
+        slice = (t.elapsed().as_secs_f32() * 1000.0).clamp(8.0, 100.0);
+    }
+}
+
+/// The switches of a renderer that only asks for its pipelines, and uploads
+/// nothing.
+fn stand_in(on: bool) {
+    wgpu::webgpu::set_prewarm(on);
+    wgpu::webgpu::set_skip_uploads(on);
+    render::frame::set_pipelines_only(on);
+}
+
 /// Compile the pipelines `build` makes in parallel, while the page keeps
 /// drawing (the room), before a game is switched to: `build` runs once with
 /// stand-in pipelines (see `wgpu::webgpu::set_prewarm`; what it returns is
-/// dropped), then this waits for the browser. Make the real ones right after:
-/// they come from the browser's cache. False when the browser does not do
-/// this ([`prewarm`]); the game's first frame then compiles them.
-pub async fn prewarm_with<T>(gpu: &render::Gpu, name: &str, build: impl FnOnce() -> T) -> Option<wasm_bindgen::JsValue> {
+/// dropped) and `switches`, both as [`slowly`] does, then this waits for the
+/// browser. Make the real ones right after: they come from the browser's
+/// cache. None when the browser does not do this ([`prewarm`]); the game's
+/// first frame then compiles them.
+pub async fn prewarm_with<T>(gpu: &render::Gpu, name: &str, switches: impl Fn(bool), build: impl Future<Output = T>) -> Option<wasm_bindgen::JsValue> {
     if !prewarm() { return None; }
     behind_curtain().await;
     let t = Instant::now();
-    wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
-    let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-    wgpu::webgpu::set_skip_uploads(true);
-    drop(build());
-    wgpu::webgpu::set_skip_uploads(false);
-    drop(scope.pop());
-    wgpu::webgpu::set_prewarm(false); render::frame::set_pipelines_only(false);
+    drop(slowly(gpu, |on| { switches(on); stand_in(on); }, build).await);
     let (all, n) = wgpu::webgpu::prewarm_take();
     log(&format!("{name}: {n} pipelines compiling in parallel (stand-ins made in {:.0} ms)", t.elapsed().as_secs_f32() * 1000.0));
     let _batch = count_compiles(name, n as usize, 0.3);
@@ -987,13 +1012,22 @@ impl Behind {
 /// made (the browser forgets a cached pipeline with its last user).
 pub fn compile_behind<T>(gpu: &render::Gpu, name: &str, build: impl FnOnce() -> T) -> Behind {
     let t = Instant::now();
-    wgpu::webgpu::set_prewarm(true); render::frame::set_pipelines_only(true);
     let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
-    wgpu::webgpu::set_skip_uploads(true);
+    stand_in(true);
     drop(build());
-    wgpu::webgpu::set_skip_uploads(false);
+    stand_in(false);
     drop(scope.pop());
-    wgpu::webgpu::set_prewarm(false); render::frame::set_pipelines_only(false);
+    wait_behind(name, t)
+}
+
+/// [`compile_behind`] with `build` in slices ([`slowly`]).
+pub async fn compile_behind_slowly<T>(gpu: &render::Gpu, name: &str, switches: impl Fn(bool), build: impl Future<Output = T>) -> Behind {
+    let t = Instant::now();
+    drop(slowly(gpu, |on| { switches(on); stand_in(on); }, build).await);
+    wait_behind(name, t)
+}
+
+fn wait_behind(name: &str, t: Instant) -> Behind {
     let (all, n) = wgpu::webgpu::prewarm_take();
     log(&format!("{name}: full renderer compiling in the background, {n} pipelines (stand-ins made in {:.0} ms)", t.elapsed().as_secs_f32() * 1000.0));
     let kept = Rc::new(RefCell::new(None));
@@ -1027,7 +1061,7 @@ pub fn prewarm_game(game: &mut dyn crate::Game, name: &str) -> impl std::future:
         let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut stand_in = None;
         {
-            let mut frame = crate::Frame { gpu: &gpu, size, dt: 0.0, alpha: 0.0, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in };
+            let mut frame = crate::Frame { gpu: &gpu, size, dt: 0.0, alpha: 0.0, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in, made: None };
             render::frame::set_force_compact_shade(game_compact());
             if let Err(e) = game.draw(&mut frame) { log(&format!("{name}: stand-in frame: {e}")); }
         }
@@ -1317,19 +1351,39 @@ pub fn switch_planned(cfg: crate::Config, game: Box<dyn Game>, renderer: Option<
     resume(Parked { cfg, game, renderer, plan: Some(plan) }, keep);
 }
 
-/// Draw `game` once now, off screen, and keep the renderer its frame made
-/// (scene, textures and buffers uploaded; pipelines from wgpu's memo once
+/// Draw `game` once off screen, and keep the renderer its frame uses (scene,
+/// textures and buffers uploaded; pipelines from wgpu's memo once
 /// [`prewarm_game`] compiled them). A host prepares the next game this
 /// way while its room is on screen, then switches with
-/// [`switch_keeping_ahead`]. The game's render hooks must be in place.
-pub fn draw_ahead(game: &mut dyn Game, name: &str) -> Option<Renderer> {
+/// [`switch_planned`]. A game that shows its first scene
+/// ([`Game::first_scene`]) gets the renderer made in slices, so the page
+/// keeps drawing. `hooks(true)` puts the game's render hooks in place and
+/// `hooks(false)` those of what the page draws.
+pub async fn draw_ahead(game: &mut dyn Game, name: &str, hooks: impl Fn(bool)) -> Option<Renderer> {
     let gpu = gpu()?;
     let (size, split, t) = (DRAW_SIZE.get(), game.split(), Instant::now());
+    let made = match game.first_scene() {
+        Some((scene, light)) => Some(slowly(&gpu, |on| {
+            render::frame::set_force_compact_shade(on && game_compact());
+            render::startup_profile::force(on);
+            hooks(on);
+        }, async {
+            let r = Renderer::slowly(&gpu, scene, &light, true).await;
+            render::slowly::pause().await;
+            r.warm_later_pipelines(&gpu);
+            r
+        }).await),
+        None => None,
+    };
+    if made.is_some() { yield_to_browser().await; }
+    let in_slices = made.is_some();
+    hooks(true);
     let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
     let mut renderer = None;
+    let t_frame = Instant::now();
     render::startup_profile::force(true);
     {
-        let mut frame = Frame { gpu: &gpu, size, dt: 0.0, alpha: 0.0, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut renderer };
+        let mut frame = Frame { gpu: &gpu, size, dt: 0.0, alpha: 0.0, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut renderer, made };
         render::frame::set_force_compact_shade(game_compact());
         if let Err(e) = game.draw(&mut frame) { log(&format!("{name}: frame ahead: {e}")); }
         render::frame::set_force_compact_shade(false);
@@ -1337,8 +1391,9 @@ pub fn draw_ahead(game: &mut dyn Game, name: &str) -> Option<Renderer> {
     render::startup_profile::force(false);
     if let Some(p) = renderer.as_ref().and_then(|r| r.startup_profile()) { log(&format!("{name}: renderer ahead {}", p.slowest(10))); }
     drop(scope.pop());
-    if let Some(r) = &renderer { r.warm_later_pipelines(&gpu); }
-    log(&format!("{name}: renderer made ahead in {:.0} ms{}", t.elapsed().as_secs_f32() * 1000.0, if renderer.is_some() { "" } else { " (none: its first frame makes it)" }));
+    if !in_slices && let Some(r) = &renderer { r.warm_later_pipelines(&gpu); }
+    hooks(false);
+    log(&format!("{name}: renderer made ahead in {:.0} ms, its frame {:.0} ms{}", t.elapsed().as_secs_f32() * 1000.0, t_frame.elapsed().as_secs_f32() * 1000.0, if renderer.is_some() { "" } else { " (none: its first frame makes it)" }));
     renderer
 }
 
@@ -1808,7 +1863,7 @@ impl Shell {
         wgpu::webgpu::set_lazy(room_lazy());
                 let scope = live.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
                 let mut stand_in = None;
-                let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in };
+                let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in, made: None };
                 let built = self.game.draw(&mut frame).map(|_| ());
                 // Lazy only for the room's own renderer, made in that draw.
                 wgpu::webgpu::set_lazy(false);
@@ -1866,7 +1921,7 @@ impl Shell {
             render::frame::set_force_forward(false);
             let scope = live.gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
             let mut stand_in = None;
-            let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in };
+            let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: 0.0, scene_worst_ms: 0.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut stand_in, made: None };
             let built = self.game.draw(&mut frame).map(|_| ());
             if let Some(r) = &stand_in { r.warm_later_pipelines(&live.gpu); }
             drop(stand_in);
@@ -1903,7 +1958,7 @@ impl Shell {
         // log line below; a browser has no KERN_STARTUP_PROFILE.
         if fresh { render::startup_profile::force(true); }
         let t_draw = Instant::now();
-        let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: if dt > 0.0 { 1.0 / dt } else { 0.0 }, scene_worst_ms: dt * 1000.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut live.renderer };
+        let mut frame = Frame { gpu: &live.gpu, size, dt, alpha, split, scene_fps: if dt > 0.0 { 1.0 / dt } else { 0.0 }, scene_worst_ms: dt * 1000.0, focused: true, hdr: None, stream_generated_textures: true, renderer: &mut live.renderer, made: None };
         let drawn = self.game.draw(&mut frame);
         // Lazy only for the room's own renderer, made in that draw.
         wgpu::webgpu::set_lazy(false);

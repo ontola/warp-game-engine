@@ -921,8 +921,9 @@ impl Shade {
     const CELL: f32 = 0.004;
 
     /// `points` in metres from the eyes, POINTS per strand; `width` how wide
-    /// a strand is drawn, in metres; `skin` the head's triangles.
-    fn of(points: &[Vec3], skull: &Skull, skin: &[[Vec3; 3]], width: f32) -> Self {
+    /// a strand is drawn, in metres; `skin` the head's triangles, or none
+    /// for the hair alone.
+    fn of(points: &[Vec3], skull: &Skull, skin: Option<&[[Vec3; 3]]>, width: f32) -> Self {
         let (mut lo, mut hi) = (skull.centre - skull.radii, skull.centre + skull.radii);
         for &p in points {
             (lo, hi) = (lo.min(p), hi.max(p));
@@ -956,7 +957,7 @@ impl Shade {
         // in a cheek is open air, and the beard in it is lit.
         let mut front = vec![f32::MIN; nx * ny];
         let mut flanks = [vec![f32::MIN; ny * nz], vec![f32::MIN; ny * nz]];
-        for t in skin {
+        for t in skin.into_iter().flatten() {
             let n = (((t[1] - t[0]).length().max((t[2] - t[0]).length()) / 0.003).ceil() as usize).clamp(1, 12);
             for a in 0..=n {
                 for b in 0..=n - a {
@@ -981,7 +982,7 @@ impl Shade {
                 for x in 0..nx {
                     let p = low + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * Self::CELL;
                     let d = p - skull.centre;
-                    if p.y > -0.16 && d.length() < Skull::read(&skull.solid, d) - 0.006
+                    if skin.is_some() && p.y > -0.16 && d.length() < Skull::read(&skull.solid, d) - 0.006
                         && within(p.z, front[x + nx * y])
                         && within(p.x, flanks[0][y + ny * z])
                         && within(-p.x, flanks[1][y + ny * z])
@@ -1036,7 +1037,24 @@ pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], rides: &[Vec3], jaw: i
     }
     let metres: Vec<Vec3> = points.iter().map(|p| (Vec3::new(p[0] * skull, p[1], p[2] * skull) - eyes) * METRES).collect();
     let head = Skull::of(triangles);
-    let shade = Shade::of(&metres, &head, triangles, 0.00037 * cut.width());
+    let width = 0.00037 * cut.width();
+    let shade = Shade::of(&metres, &head, Some(triangles), width);
+    // The grid is too coarse for a face: a nose is a cell or two across, and
+    // a hollow cheek would be solid. What stands before the hairs of a beard
+    // is looked up in the skin itself, from a little off it.
+    let bearded = |i: usize| (WHISKER..BROW).contains(&points[i][3]);
+    let outward = |m: Vec3| m + (m - head.centre).normalize_or_zero() * 0.005;
+    let beard: Vec<usize> = (0..points.len()).filter(|&i| bearded(i)).collect();
+    let mut before_beard = vec![None; points.len()];
+    if !beard.is_empty() {
+        let hair = Shade::of(&metres, &head, None, width);
+        let at: Vec<Vec3> = beard.iter().map(|&i| outward(metres[i])).collect();
+        for ((&i, &at), skin) in beard.iter().zip(&at).zip(super::warp_light::behind_skin(&at, triangles, DEEPEST)) {
+            // Its hairs are thinner than those the grid counts.
+            let hair = hair.at(at);
+            before_beard[i] = Some(std::array::from_fn(|side| hair[side] * 0.62 + skin[side]));
+        }
+    }
     let snorm = |v: f32| ((v * 2.).clamp(-1., 1.) * 32767.).round() as i32 as u32 & 0xffff;
     // A loc is far denser than the grid can tell: across a cord light goes
     // through a solid cylinder, so each is lit round on its own.
@@ -1055,13 +1073,7 @@ pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], rides: &[Vec3], jaw: i
             let p = [p[0], p[1], p[2], p[3] % WHISKER];
             let grey = (p[3] / GREY).floor();
             let tone = ((p[3] - GREY * grey) * 0.5 * 255.).round() as u32;
-            // The grid is too coarse for the hollows of a face: a beard is read
-            // a little off the skin.
-            let mut d = shade.at(if whisker { m + (m - head.centre).normalize_or_zero() * 0.005 } else { m });
-            // Its hairs are thinner than those the grid counts.
-            if whisker {
-                d = d.map(|d| d * 0.62);
-            }
+            let mut d = before_beard[i].unwrap_or_else(|| if whisker { shade.at(outward(m)).map(|d| d * 0.62) } else { shade.at(m) });
             if let Some(&cord) = cords.get(i).filter(|c| c.is_finite()) {
                 for (side, d) in d.iter_mut().enumerate() {
                     *d += through_cord(cord, side);

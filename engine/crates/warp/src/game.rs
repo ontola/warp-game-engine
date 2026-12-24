@@ -79,7 +79,7 @@ fn fresh_seed(last: u64) -> u64 {
 
 /// A game's full tier while the low one draws it (`app::web::light_first`).
 #[cfg(target_arch = "wasm32")]
-struct FullTier {
+pub(crate) struct FullTier {
     behind: app::web::Behind,
     name: String,
     /// The scene was rebuilt since: it may need other pipelines.
@@ -95,15 +95,27 @@ impl FullTier {
     fn compile(gpu: &render::Gpu, name: &str, scene: &render::Scene, light: &Lighting, explosions: bool) -> Self {
         let tier = render::frame::force_forward();
         render::frame::set_force_forward(false);
-        let behind = app::web::compile_behind(gpu, name, || {
-            let r = render::Renderer::with_generated_streaming(gpu, scene, light, true);
-            r.warm_later_pipelines(gpu);
-            // What the frame that moves to the full tier makes besides.
-            if explosions && let Err(e) = r.prepare_explosions(gpu) { app::web::log(&format!("{name}: explosions on the full tier: {e}")); }
-            r
-        });
+        let behind = app::web::compile_behind(gpu, name, || render::slowly::at_once(Self::stand_in(gpu, name, scene, light, explosions)));
         render::frame::set_force_forward(tier);
-        FullTier { behind, name: name.into(), stale: false, ready: None, drawn: None }
+        Self::new(behind, name)
+    }
+
+    /// [`FullTier::compile`] in slices; `switches` puts in the game's surface
+    /// and the full tier.
+    pub(crate) async fn compile_slowly(gpu: &render::Gpu, name: &str, switches: impl Fn(bool), scene: &render::Scene, light: &Lighting, explosions: bool) -> Self {
+        Self::new(app::web::compile_behind_slowly(gpu, name, switches, Self::stand_in(gpu, name, scene, light, explosions)).await, name)
+    }
+
+    fn new(behind: app::web::Behind, name: &str) -> Self { FullTier { behind, name: name.into(), stale: false, ready: None, drawn: None } }
+
+    async fn stand_in(gpu: &render::Gpu, name: &str, scene: &render::Scene, light: &Lighting, explosions: bool) -> render::Renderer {
+        let r = render::Renderer::slowly(gpu, scene, light, true).await;
+        render::slowly::pause().await;
+        r.warm_later_pipelines(gpu);
+        render::slowly::pause().await;
+        // What the frame that moves to the full tier makes besides.
+        if explosions && let Err(e) = r.prepare_explosions(gpu) { app::web::log(&format!("{name}: explosions on the full tier: {e}")); }
+        r
     }
 }
 
@@ -1381,14 +1393,13 @@ impl LuaGame {
         self.renderer_ahead = Some(renderer);
     }
 
-    /// Start compiling the full tier's pipelines for `scene`, which draws on
-    /// the low tier until they are done ([`full_now`]).
+    /// The full tier's pipelines, compiling for a scene that draws on the low
+    /// tier until they are done ([`full_now`]).
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn compile_full(&mut self, gpu: &render::Gpu, name: &str, scene: &render::Scene, light: &Lighting) {
-        self.surface.install();
-        let explosions = api::lock(&self.core).world.explosions_prepared.is_some();
-        self.full = Some(FullTier::compile(gpu, name, scene, light, explosions));
-    }
+    pub(crate) fn set_full(&mut self, full: FullTier) { self.full = Some(full); }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn prepares_explosions(&self) -> bool { api::lock(&self.core).world.explosions_prepared.is_some() }
 
     fn attach_plants(&mut self) {
         let mut lines = Vec::new();
