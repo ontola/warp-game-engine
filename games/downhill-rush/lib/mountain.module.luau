@@ -40,7 +40,10 @@ end
 -- few thousand triangles by tools/scan_props.py.
 local ROCK_FORMS, FERN_FORMS = 6, 4
 local SCANNED: { string } = {}
-for i = 0, ROCK_FORMS - 1 do table.insert(SCANNED, `assets/props/rock-{i}.glb`) end
+for i = 0, ROCK_FORMS - 1 do
+	table.insert(SCANNED, `assets/props/rock-{i}.glb`)
+	table.insert(SCANNED, `assets/props/sandrock-{i}.glb`)
+end
 for i = 0, FERN_FORMS - 1 do table.insert(SCANNED, `assets/props/fern-{i}.glb`) end
 table.insert(SCANNED, "assets/props/stump-0.glb")
 
@@ -242,6 +245,8 @@ local function new()
 			local patch = n2(s * 0.9 + 400.0, d * 0.9)
 			col = mix(GRASS, GRASS_DARK, clamp(patch * 1.6 + 0.4, 0.0, 1.0))
 			if patch > 0.38 then col = mix(col, MEADOW, 0.6) end
+			-- The desert's open ground is sand and grit, not grass.
+			if desert then mat_soil, mat_wear = 1.0, 0.3 end
 		end
 		-- Steeper ground is darker, so pitches read from straight above.
 		col = darkened(col, clamp(steep * 0.6, 0.0, 0.3))
@@ -255,7 +260,7 @@ local function new()
 			local crag = n2(s * 2.5 + 1200.0, d * 2.5)
 			local floor_col = mix(GRASS_DARK, FOREST_FLOOR, clamp(n2(s * 1.5, d * 1.5) + 0.5, 0.0, 1.0))
 			col = mix(col, darkened(floor_col, clamp(steep * 0.4, 0.0, 0.25)), woods)
-			if not snow then mat_litter = max(mat_litter, woods * (1.0 - mat_soil) * 0.85) end
+			if not snow and not desert then mat_litter = max(mat_litter, woods * (1.0 - mat_soil) * 0.85) end
 			if crag > 0.15 and wall > 2.0 then
 				local k = clamp((crag - 0.15) * 5.0, 0.0, 1.0)
 				col = mix(col, lightened(CLIFF, crag * 0.4), k)
@@ -372,17 +377,9 @@ local function new()
 	end
 
 	local function rock(lp: any, p: vector, r: number)
-		if not desert then
-			-- A scanned boulder, turned and tipped a little, bedded in.
-			local model = `assets/props/rock-{rng.int(0, ROCK_FORMS - 1)}.glb`
-			table.insert(job.trees, { model, p, vec(rng.range(-0.12, 0.12), rng.float() * TAU, rng.range(-0.12, 0.12)), r * rng.range(1.0, 1.2) })
-			return
-		end
-		local col = lightened(STONE, rng.range(-0.12, 0.08))
-		lp.finish(3)
-		lp.blob(p + vec(0, r * 0.25, 0), vec(r, r * 0.8, r * rng.range(0.8, 1.2)), col, rng, 3, 6, 0.22)
-		lp.finish(0)
-		if snow then lp.blob(p + vec(r * 0.1, r * 0.8, 0), vec(r * 0.6, r * 0.22, r * 0.55), SNOW, rng, 2, 7, 0.3) end
+		-- A scanned boulder, turned and tipped a little, bedded in.
+		local model = `assets/props/{if desert then "sandrock" else "rock"}-{rng.int(0, ROCK_FORMS - 1)}.glb`
+		table.insert(job.trees, { model, p, vec(rng.range(-0.12, 0.12), rng.float() * TAU, rng.range(-0.12, 0.12)), r * rng.range(1.0, 1.2) })
 	end
 
 	local L: (s: number, d: number, y: number?) -> vector

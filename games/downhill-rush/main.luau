@@ -159,7 +159,8 @@ local function set_weather(c: any)
 	-- Towards the sun: high over the camera's shoulder by day; at dusk low
 	-- and from the side, so everything throws a long shadow across the slope.
 	local yaw = c.view_heading(Course.START_LINE) + math.rad(if w == "dusk" then 235.0 else 140.0)
-	local pitch = math.rad(if w == "dusk" then 24.0 else 44.0)
+	-- The desert's canyon walls would put half the course in shade, so its sun stands higher.
+	local pitch = math.rad(if w == "dusk" then 24.0 elseif c.biome == "desert" then 56.0 else 44.0)
 	sky.set(SKIES[w])
 	light.reset()
 	lights.clear()

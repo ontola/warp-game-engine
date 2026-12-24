@@ -5,7 +5,7 @@ fewer triangles and the texture maps kept.
     pip install bpy
     python3 games/downhill-rush/tools/scan_props.py
 
-Rocks are scaled so their widest half-width is 1 m (the game sizes them to
+Rocks come grey (the mountains) and as warm sandstone (the desert). They are scaled so their widest half-width is 1 m (the game sizes them to
 an obstacle's radius) and sit a fifth of their height below the origin, so
 they look bedded in on a slope. Ferns keep their real size.
 """
@@ -23,6 +23,7 @@ OUT = os.path.join(GAME, "assets", "props")
 # (source, node prefix, out name, triangle target, normalise)
 JOBS = [
     ("rock_moss_set_01", "rock_moss_set_01_rock", "rock", 2400, True),
+    ("rock_moss_set_01", "rock_moss_set_01_rock", "sandrock", 2400, True),
     ("fern_02", "fern_02_", "fern", 0, False),
     ("tree_stump_01", "tree_stump_01", "stump", 3000, False),
 ]
@@ -34,6 +35,22 @@ def clear():
 
 def tris(obj):
     return sum(len(p.vertices) - 2 for p in obj.data.polygons)
+
+
+def warm_rock():
+    """The desert's rock: the scan's own sandstone, a little redder."""
+    import numpy as np
+
+    for img in bpy.data.images:
+        if "diff" not in img.name:
+            continue
+        px = np.empty(len(img.pixels), dtype=np.float32)
+        img.pixels.foreach_get(px)
+        rgba = px.reshape(-1, 4)
+        lum = rgba[:, :3] @ np.array([0.3, 0.59, 0.11], dtype=np.float32)
+        rgba[:, :3] = (rgba[:, :3] * 0.5 + lum[:, None] * np.array([0.75, 0.5, 0.33], dtype=np.float32)) * 1.3
+        img.pixels.foreach_set(rgba.reshape(-1))
+        img.update()
 
 
 def grey_rock():
@@ -58,6 +75,8 @@ def bake(src, prefix, name, target, normalise):
     bpy.ops.import_scene.gltf(filepath=os.path.join(SRC, src, f"{src}.gltf"))
     if name == "rock":
         grey_rock()
+    if name == "sandrock":
+        warm_rock()
     parts = sorted([o for o in bpy.context.scene.objects if o.type == "MESH" and o.name.startswith(prefix)], key=lambda o: o.name)
     for i, obj in enumerate(parts):
         for o in bpy.context.scene.objects:

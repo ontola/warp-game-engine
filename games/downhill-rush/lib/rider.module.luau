@@ -686,7 +686,7 @@ local function new(index: number)
 					return W(CRANK_AT + vec(side * 0.13, cos(a) * CRANK_R + 0.07, sin(a) * CRANK_R - 0.02))
 				end
 				local function grip_w(side: number): vector
-					return W(HEAD + rot(sx, sy, sz, vec(GRIP.x * side * 0.92, GRIP.y - 0.01, GRIP.z - 0.05)))
+					return W(HEAD + rot(sx, sy, sz, vec(GRIP.x * side * 0.92, GRIP.y - 0.04, GRIP.z + 0.03)))
 				end
 				place_human(origin, yaw, R(POSE[PELVIS]), R(POSE[CHEST]), grip_w(1), grip_w(-1), pedal_at(1), pedal_at(-1))
 			end
