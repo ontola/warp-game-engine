@@ -23,11 +23,16 @@ SPECIES = ["spruce-a", "pine-a", "birch-a", "broadleaf-a"]
 AUTUMN = {
     "gold": ((0.22, 0.13, 0.02), (0.95, 0.72, 0.18)),
     "orange": ((0.25, 0.07, 0.01), (0.98, 0.5, 0.1)),
-    "red": ((0.2, 0.03, 0.02), (0.82, 0.2, 0.08)),
+    "red": ((0.16, 0.03, 0.02), (0.62, 0.17, 0.07)),
+    "olive": ((0.13, 0.12, 0.03), (0.62, 0.6, 0.2)),
 }
 
 
-def autumn_pictures(glb: Path):
+# Which species turn, and to what: birches only go yellow.
+TURNS = {"broadleaf-a": list(AUTUMN), "birch-a": ["gold"]}
+
+
+def autumn_pictures(glb: Path, shades: list[str]):
     import io
 
     from PIL import Image
@@ -41,7 +46,8 @@ def autumn_pictures(glb: Path):
     r, g, b, a = leaf.split()
     lum = Image.merge("RGB", (r, g, b)).convert("L")
     lo_l, hi_l = lum.getextrema()
-    for shade, (dark, light) in AUTUMN.items():
+    for shade in shades:
+        dark, light = AUTUMN[shade]
         ramp = []
         for c in range(3):
             ramp += [int(255 * (dark[c] + (light[c] - dark[c]) * max(0.0, min(1.0, (i - lo_l) / max(1, hi_l - lo_l))))) for i in range(256)]
@@ -75,9 +81,9 @@ def main():
             shutil.copyfile(SOURCE / glb.name, glb)
             for i in range(6):
                 (OUT / f"{name}{suffix}-{i}.gltf").write_bytes(form(glb, i))
-            if name == "broadleaf-a":
-                autumn_pictures(glb)
-                for shade in AUTUMN:
+            if shades := TURNS.get(name):
+                autumn_pictures(glb, shades)
+                for shade in shades:
                     for i in range(6):
                         (OUT / f"{name}-{shade}{suffix}-{i}.gltf").write_bytes(form(glb, i, f"{glb.stem}-{shade}.png"))
 

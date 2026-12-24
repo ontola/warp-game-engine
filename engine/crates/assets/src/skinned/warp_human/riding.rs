@@ -27,7 +27,8 @@ fn piece(material: u32) -> Option<(u32, fn(&BodyVertex) -> f32)> {
             let [wrist, tip] = [ARM_POINTS[2], ARM_POINTS[3]].map(Vec3::from);
             (p - wrist).dot((tip - wrist).normalize()) + 0.012
         })),
-        12 => Some((SLEEVES, |v| v.limb_weights[0] - 0.5)),
+        // From the elbow down, so the shoulders still show the shirt colour.
+        12 => Some((SLEEVES, |v| v.limb_weights[1] - 0.5)),
         14 => Some((PADS, |v| {
             let p = Vec3::new(v.position.x.abs(), v.position.y, v.position.z);
             let knee = Vec3::from(LEG_POINTS[1]) + Vec3::new(0., -0.005, 0.045);
@@ -110,7 +111,7 @@ mod tests {
 
     fn vertex(x: f32, y: f32, on_arm: f32, material: u32) -> BodyVertex {
         BodyVertex {
-            position: Vec3::new(x, y, 0.), normal: Vec3::Z, uv: [x, y], limb_weights: [on_arm, 0., 0., 0.],
+            position: Vec3::new(x, y, 0.), normal: Vec3::Z, uv: [x, y], limb_weights: [1., on_arm, 0., 0.],
             lid_closure: Vec3::ZERO, expression: [0.; 2], head_weight: 0., material,
         }
     }
@@ -129,7 +130,7 @@ mod tests {
             assert!(triangles.chunks_exact(3).all(|t| area(t) > 0.));
             assert!((triangles.chunks_exact(3).map(area).sum::<f32>() - 0.5).abs() < 1e-5);
             for (t, tag) in triangles.chunks_exact(3).zip(tags) {
-                let middle = t.iter().map(|&i| body[i as usize].limb_weights[0]).sum::<f32>() / 3.;
+                let middle = t.iter().map(|&i| body[i as usize].limb_weights[1]).sum::<f32>() / 3.;
                 assert_eq!(tag, (middle > 0.5).then_some(SLEEVES));
             }
         }

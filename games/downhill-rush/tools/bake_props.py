@@ -140,13 +140,13 @@ def cactus_skin(ribs_seen, seed, flower=False):
     v /= h
     u /= w
     rib = 0.5 + 0.5 * np.cos(u * 2 * math.pi)  # one rib across the picture
-    base = np.array([0.24, 0.38, 0.2]) * (0.85 + 0.25 * rng.random())
+    base = np.array([0.31, 0.37, 0.25]) * (0.85 + 0.25 * rng.random())
     col = base[None, None, :] * (0.55 + 0.6 * rib[:, :, None] ** 0.8)
     # Mottling and dusty patches.
     noise = rng.random((h // 16, w // 16))
     noise = np.kron(noise, np.ones((16, 16)))
     col *= (0.9 + 0.2 * noise)[:, :, None]
-    dust = np.clip((v - 0.0) * 0 + noise - 0.6, 0, 1)[:, :, None]
+    dust = np.clip(noise - 0.45, 0, 1)[:, :, None]
     col = col * (1 - dust * 0.5) + np.array([0.55, 0.5, 0.38]) * dust * 0.5
     # Spine clusters (areoles) along the crest every few centimetres.
     for y in range(0, h, 12):
@@ -476,6 +476,7 @@ def bushes():
     kinds = {
         "green": ((0.07, 0.11, 0.04), (0.4, 0.52, 0.18), (0.2, 0.22, 0.42)),
         "russet": ((0.14, 0.05, 0.03), (0.72, 0.3, 0.12), (0.75, 0.62, 0.2)),
+        "sage": ((0.2, 0.18, 0.12), (0.62, 0.6, 0.44), (0.8, 0.66, 0.25)),
     }
     for kind, (dark, light, berry) in kinds.items():
         for i in range(3):
@@ -584,6 +585,12 @@ def main():
         return
     if "bushes" in sys.argv:
         bushes()
+        return
+    if "cacti" in sys.argv:
+        for i in range(4):
+            saguaro(i)
+        for i in range(3):
+            barrel(i)
         return
     swards()
     bushes()

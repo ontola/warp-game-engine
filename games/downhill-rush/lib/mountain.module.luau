@@ -31,8 +31,10 @@ local REAL_TREES: { [string]: { string | number } } = {
 	snowfir = { "spruce-a", 12.2, 8.5 }, snowpine = { "pine-a", 10.95, 9.0 },
 }
 local TREE_FORMS = 6
--- Autumn broadleaves turn gold, orange and red; a few are still green.
-local AUTUMN_LEAVES = { "broadleaf-a-gold", "broadleaf-a-gold", "broadleaf-a-orange", "broadleaf-a-orange", "broadleaf-a-red", "broadleaf-a" }
+-- Autumn broadleaves turn gold, orange and red, some are only on their way;
+-- birches go yellow.
+local AUTUMN_LEAVES = { "broadleaf-a-gold", "broadleaf-a-gold", "broadleaf-a-orange", "broadleaf-a-orange", "broadleaf-a-red", "broadleaf-a-olive", "broadleaf-a-olive" }
+local AUTUMN_BIRCH = "birch-a-gold"
 local function tree_model(species: string, form: number): string
 	return `assets/trees/{species}-{form}.gltf`
 end
@@ -61,6 +63,7 @@ local BUSH_FORMS = 3 -- Bilberry and young alder at the foot of the trees and al
 for i = 0, BUSH_FORMS - 1 do
 	table.insert(SCANNED, `assets/props/bush-green{SWARD_LOD}-{i}.glb`)
 	table.insert(SCANNED, `assets/props/bush-russet{SWARD_LOD}-{i}.glb`)
+	table.insert(SCANNED, `assets/props/bush-sage{SWARD_LOD}-{i}.glb`)
 end
 for i = 0, FLOWER_FORMS - 1 do table.insert(SCANNED, `assets/props/flowers-{i}.glb`) end
 for i = 0, TUFT_FORMS - 1 do table.insert(SCANNED, `assets/props/tuft-{i}.glb`) end
@@ -186,6 +189,7 @@ local function new()
 	-- Tree entities not in use, per model, hidden.
 	local tree_free: { [string]: { number } } = {}
 	local species_list: { string } = table.clone(AUTUMN_LEAVES)
+	table.insert(species_list, AUTUMN_BIRCH)
 	for _, real in REAL_TREES do table.insert(species_list, real[1] :: string) end
 	for _, species in species_list do
 		for form = 0, TREE_FORMS - 1 do
@@ -336,7 +340,11 @@ local function new()
 		if real then
 			local grown = (real[3] :: number) / (real[2] :: number) * rng.range(0.8, 1.25)
 			local species = real[1] :: string
-			if look == "autumn" then species = AUTUMN_LEAVES[rng.int(1, #AUTUMN_LEAVES)] end
+			if look == "autumn" or (look == "oak" and course.biome == "autumn") then
+				species = AUTUMN_LEAVES[rng.int(1, #AUTUMN_LEAVES)]
+			elseif look == "birch" and course.biome == "autumn" then
+				species = AUTUMN_BIRCH
+			end
 			table.insert(job.trees, { tree_model(species, rng.int(0, TREE_FORMS - 1)), p, rng.float() * TAU, grown })
 			return
 		end
@@ -833,7 +841,7 @@ local function new()
 	-- beside it.
 	local BUSH_TRIES = if game.phone() then 4 else 14
 	local function bush_row(s: number)
-		if snow or desert then return end
+		if snow then return end
 		local c = course
 		local el, er = c.edges(s)
 		for _ = 1, BUSH_TRIES do
@@ -841,13 +849,14 @@ local function new()
 			local dd = rng.range(max(el - 7.0, -EDGE + 2.0), min(er + 7.0, EDGE - 2.0))
 			local thick = c.noise(ss * 2.2 + 1210.0, dd * 2.2) + rng.range(-0.15, 0.15)
 			local away = abs(dd - c.trail_d(ss)) - c.trail_half(ss)
-			if thick < 0.02 or away < 1.4 then continue end
+			-- Desert brush stands apart, a plant here and there.
+			if (if desert then rng.float() > 0.3 else thick < 0.02) or away < 1.4 then continue end
 			local kind = c.surface(ss, dd, 0.2)
 			if (kind ~= GRASS_S and kind ~= DIRT_S) or c.in_water(ss, dd) then continue end
 			local gs, gd = c.gradient(ss, dd)
 			if gs * gs + gd * gd > 0.8 * 0.8 then continue end
-			local size = min(0.8 + thick * 1.3 + rng.range(-0.1, 0.35), 0.6 + away * 0.22)
-			local hue = if c.biome == "autumn" and rng.float() < 0.7 then "russet" else "green"
+			local size = min(0.8 + max(thick, 0.0) * 1.3 + rng.range(-0.1, 0.35), 0.6 + away * 0.22)
+			local hue = if desert then "sage" elseif c.biome == "autumn" and rng.float() < 0.7 then "russet" else "green"
 			table.insert(job.trees, { `assets/props/bush-{hue}{SWARD_LOD}-{rng.int(0, BUSH_FORMS - 1)}.glb`, L(ss, dd), rng.float() * TAU, size })
 		end
 	end

@@ -232,7 +232,7 @@ local function pack(lp: any, accent: vector)
 		rows[r], normals[r] = row, nrow
 	end
 	lp.finish(CLOTH)
-	lp.patch(rows, normals, true, function(r, _) return if r == 4 then accent else vec(0.1, 0.105, 0.115) end)
+	lp.patch(rows, normals, true, function(r, _) return if r >= 3 and r <= 5 then accent else vec(0.1, 0.105, 0.115) end)
 end
 
 -- Elliptical rings from waist to neck: (height 0..1, half width, half depth).

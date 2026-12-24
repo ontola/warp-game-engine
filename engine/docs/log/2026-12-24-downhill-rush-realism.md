@@ -61,6 +61,10 @@ software Vulkan, no GPU timing).
   it as `world.mesh` went over the generated geometry budget.
 - `tools/bake_brook.py` takes the steady hiss out of the brook; all beds are
   6 to 12 dB lower than first mixed (Joep: "subtiel en zachtjes").
+- Autumn: every broadleaf turns (gold, orange, red, olive), birches go gold.
+  Desert: sage brush (`bush-sage-*`), greyer cacti. The riding kit's dark
+  sleeves start at the elbow: with whole dark arms the riders got lost from
+  the race camera.
 
 ## Measured and open
 
