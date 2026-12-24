@@ -135,13 +135,15 @@ Open water: `shaders/water_surface.wgsl` is put in front the same way.
 `warp_water(p, dir, sun, time, fw, depth, bed, deep) -> WarpWater`
 (albedo, normal, rough, foam) gives a lake or pond the look of terrain
 water: wind waves of three lengths, light refracted to a bed `depth`
-metres down and absorbed red first, caustics in clear shallows and a
-line of foam at the shore. Draw it on an opaque plane at the water level
+metres down and absorbed red first, caustics in clear shallows, a
+line of foam at the shore, and glitter: patches about a pixel across each
+take one facet of the waves too fine to draw, re-dealt several times a
+second, so the sun's path sparkles in the renderer's own sun highlight. Draw it on an opaque plane at the water level
 and pass the depth over the bed (SpaceRacer's forest lake reads it from
 a texture). Its roughness stays low so the full tier traces the scene's
-reflection. On phones (`SURFACE_LOW_DETAIL`) it keeps two swells and two
-ripple trains and skips the caustics; the low tier then reflects only
-the blurred sky.
+reflection. On phones (`SURFACE_LOW_DETAIL`) it keeps two swells, two ripple
+trains and the glitter, skips the caustics and uses a satin finish,
+since the low tier reflects only the blurred sky.
 
 Hashes, `warp_hIO` takes I numbers and returns O numbers, all in 0..1:
 

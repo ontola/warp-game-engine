@@ -7,8 +7,8 @@
 // foam where the water thins out at the shore. The reflection itself is
 // the renderer's specular: keep `rough` low so it traces the scene.
 //
-// Phones (SURFACE_LOW_DETAIL): two swells and one ripple, no caustics, a
-// straight path to the bed. About a tenth of the work.
+// Phones (SURFACE_LOW_DETAIL): two swells and two ripple trains, no
+// caustics, a straight path to the bed. About a tenth of the work.
 //
 // `p` world metres, `dir` the view ray (camera to point), `fw` the pixel
 // footprint in metres, `depth` metres of water over the bed (<= 0 dry),
@@ -84,7 +84,21 @@ fn warp_water_slope(p: vec2<f32>, time: f32, fw: f32) -> vec2<f32> {
 fn warp_water(p: vec3<f32>, dir: vec3<f32>, sun: vec3<f32>, time: f32, fw: f32, depth: f32, bed: vec3<f32>, deep: vec3<f32>) -> WarpWater {
     // Waves calm where the water is only centimetres deep.
     let calm = smoothstep(0.0, 0.6, depth);
-    let tilt = warp_water_slope(p.xz, time, fw) * (0.25 + 0.75 * calm);
+    var tilt = warp_water_slope(p.xz, time, fw) * (0.25 + 0.75 * calm);
+    // The slope of waves too fine for the pixel (faded out above).
+    let lost = vec3<f32>(smoothstep(0.12, 0.65, fw), smoothstep(0.035, 0.16, fw), smoothstep(0.009, 0.044, fw))
+        * vec3<f32>(0.036, 0.046, 0.031) * 1.6;
+    {
+        // Glitter (one hash, on phones too): give each patch about a pixel across one facet of those
+        // unresolved waves, re-dealt several times a second. Facets that face
+        // the sun flash in the renderer's own (shadowed) sun highlight, so
+        // the sun's path sparkles instead of glowing as one smooth blob.
+        let grain = max(fw * 1.5, 0.03);
+        let cell = floor(p.xz / grain);
+        let beat = floor(time * 7.0 + 7.0 * fract(cell.x * 0.37 + cell.y * 0.61));
+        let facet = warp_water_grad(cell + vec2<f32>(beat * 7.13, beat * 3.71));
+        tilt += facet * (0.55 * length(lost)) * calm;
+    }
     let n = normalize(vec3<f32>(-tilt.x, 1.0, -tilt.y));
     let eta = 1.0 / 1.333;
     let cos_i = clamp(dot(n, -dir), 0.02, 1.0);
@@ -112,13 +126,13 @@ fn warp_water(p: vec3<f32>, dir: vec3<f32>, sun: vec3<f32>, time: f32, fw: f32, 
     // A thin line of foam where the lake laps the shore.
     let lap = 0.5 + 0.5 * sin(time * 1.3 + dot(p.xz, vec2<f32>(0.37, 0.29)));
     // From afar the line widens to what a pixel covers, so it stays seen.
-    let reach = 0.22 + 0.1 * lap + 0.35 * min(fw, 4.0);
+    let reach = 0.22 + 0.1 * lap + 0.08 * min(fw, 2.0);
     let foam = (smoothstep(0.0, 0.05, d) * (1.0 - smoothstep(0.05, reach, d))) * 0.7;
     albedo = mix(albedo, vec3<f32>(0.62, 0.68, 0.66), foam);
     // The low tier reflects only the blurred sky (no scene): a mirror there
     // turns the whole lake into milky sky. A satin finish keeps the water's
     // own colour and a broad sun glint.
-    // Far water is a mirror too (the waves average into a calm surface).
-    let smooth_rough = select(0.03 + 0.03 * smoothstep(0.1, 1.5, fw), 0.28, SURFACE_LOW_DETAIL);
+    // The facets above carry most of that slope; the rest widens the glint.
+    let smooth_rough = select(sqrt(0.0009 + 0.25 * dot(lost, lost)), 0.2, SURFACE_LOW_DETAIL);
     return WarpWater(albedo, n, mix(smooth_rough, 0.6, foam), foam);
 }
