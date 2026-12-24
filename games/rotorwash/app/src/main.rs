@@ -26,6 +26,7 @@ mod models;
 mod rig;
 mod sound;
 mod studio;
+mod timing;
 mod wrecks;
 
 use std::path::PathBuf;
