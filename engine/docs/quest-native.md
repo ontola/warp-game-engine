@@ -11,6 +11,17 @@ It is separate from the earlier [simplified WebXR demo](quest-vr.md).
 Other games can implement `warp_xr::Game`; existing desktop binaries do not
 acquire VR support automatically.
 
+## PC headsets
+
+The same session loop (`engine/crates/xr/src/session.rs`) runs on Windows and
+Linux with the crate's `desktop` feature: `warp_xr::run_desktop(game, scale)`
+opens the PC's OpenXR runtime (Virtual Desktop, Quest Link, SteamVR) through
+`openxr_loader.dll` beside the executable (or `WARP_OPENXR_LOADER`). There the
+game draws with the full renderer: `frame` gets no eye targets and returns
+both eyes side by side, which the loop copies into the runtime's images
+(`Present::Copy`); `scale` is the share of the recommended eye size rendered.
+Rotorwash is the first game on it (`games/rotorwash/tools/vr.ps1`).
+
 ## Build and install
 
 Requires Rust's `aarch64-linux-android` target, `cargo-ndk`, Python 3, Java 17+,

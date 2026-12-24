@@ -1,0 +1,723 @@
+//! The game on the app shell: terrain_fly's world, the simulation, two
+//! helmets (split screen), cockpit pointing and the helmet symbology.
+use crate::displays::{self, Relief};
+use crate::fly::{self, Fly};
+use crate::rig::{self, Flash, Layout};
+use app::{Buttons, Controls, Draw, Frame, Game, KeyCode};
+use glam::{Affine3A, Quat, Vec2, Vec3};
+use render::hud::{FontFace, HudDrawList, TextAlign, TextRun};
+use render::{Camera, Scene};
+use rotorwash::cockpit::{Cockpit, Kind, Seat};
+use rotorwash::flight::Ground;
+use rotorwash::mission::{Definition, Phase, Plan};
+use rotorwash::crew::Crew;
+use rotorwash::{Event, SeatInput, Sight, Vision, World, TADS, TADS_FOV, TICK_HZ};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, channel};
+
+/// The ground the simulation flies over: terrain_fly's, pads included.
+struct FlyGround<'a>(&'a Fly);
+impl Ground for FlyGround<'_> {
+    fn height(&self, x: f32, z: f32) -> f32 { self.0.ground(x, z) }
+}
+
+/// One person at the screen: the seat they sit in and where their helmet looks.
+#[derive(Clone, Copy, Debug)]
+struct View {
+    seat: Seat,
+    yaw: f32,
+    pitch: f32,
+    prev: (f32, f32),
+    hover: Option<usize>,
+    keyboard: bool,
+    outside: bool,
+}
+
+#[path = "xr.rs"]
+pub mod xr;
+
+const KEYS: &[(KeyCode, u32)] = &[
+    (KeyCode::Space, Buttons::UP), (KeyCode::ControlLeft, Buttons::DOWN), (KeyCode::KeyZ, Buttons::DOWN),
+    (KeyCode::ArrowUp, Buttons::UP), (KeyCode::ArrowDown, Buttons::DOWN),
+    (KeyCode::KeyQ, Buttons::LEFT), (KeyCode::KeyE, Buttons::RIGHT), (KeyCode::ArrowLeft, Buttons::LEFT), (KeyCode::ArrowRight, Buttons::RIGHT),
+    (KeyCode::KeyF, Buttons::NORTH), (KeyCode::Tab, Buttons::SELECT), (KeyCode::KeyV, Buttons::RIGHT_STICK),
+    (KeyCode::KeyT, Buttons::WEST), (KeyCode::KeyN, Buttons::LEFT_SHOULDER), (KeyCode::KeyG, Buttons::RIGHT_SHOULDER),
+    (KeyCode::Enter, Buttons::START), (KeyCode::KeyH, Buttons::LEFT_STICK), (KeyCode::Backspace, Buttons::EAST), (KeyCode::KeyX, Buttons::EAST),
+];
+
+pub struct Options {
+    pub seed: u32,
+    pub players: usize,
+    /// Start with the rotor turning (skip the start-up).
+    pub hot: bool,
+    /// Start in the air near the objective (testing the gun).
+    pub at_objective: bool,
+    /// A computer crew member takes any seat no player sits in.
+    pub ai: bool,
+    pub data: PathBuf,
+    pub assets: PathBuf,
+}
+
+pub struct Rotorwash {
+    fly: Fly,
+    world: World,
+    def: Definition,
+    cockpit: Cockpit,
+    opts: Options,
+    views: Vec<View>,
+    layout: Option<Layout>,
+    screen: Option<render::screen::Screen>,
+    screen_turn: usize,
+    relief: Option<Relief>,
+    relief_building: Option<Receiver<Relief>>,
+    flashes: Vec<Flash>,
+    /// The computer crew, one per seat (used for seats nobody sits in).
+    crew: [Crew; 2],
+    help: bool,
+    /// Played in a headset (`--vr`): the help names the controllers.
+    vr: bool,
+    message: Option<(String, f32)>,
+    error: Option<String>,
+}
+
+/// A flat, dry spot near `from`: low slope over `span` metres each way, no water.
+fn flat_site(fly: &Fly, from: Vec2, span: f32) -> Vec2 {
+    let (seed, style) = (fly.seed, fly.style());
+    let flatness = |p: Vec2| {
+        let s = render::terrain_field::eval(p.x, p.y, 0.0, seed, &style);
+        if s.water > 0.0 || s.wet > 0.5 || s.snow > 0.2 { return f32::INFINITY; }
+        let h = |d: Vec2| render::terrain_field::height(p.x + d.x, p.y + d.y, seed, &style);
+        let c = h(Vec2::ZERO);
+        [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y].map(|d| d * span).iter().map(|d| (h(*d) - c).abs()).sum::<f32>()
+    };
+    let mut best = (f32::INFINITY, from);
+    for k in 0..400 {
+        let a = k as f32 * 2.399;
+        let r = 60.0 * (k as f32).sqrt();
+        let p = from + Vec2::new(a.cos(), a.sin()) * r;
+        let f = flatness(p) + r * 0.002;
+        if f < best.0 { best = (f, p); }
+        if best.0 < 1.0 { break; }
+    }
+    best.1
+}
+
+impl Rotorwash {
+    pub fn new(opts: Options) -> Result<Self, String> {
+        let read = |name: &str| std::fs::read_to_string(opts.data.join(name)).map_err(|e| format!("{}: {e}", opts.data.join(name).display()));
+        let cockpit = Cockpit::read(&read("cockpit.luau")?)?;
+        let mut def = Definition::read(&read("mission.luau")?)?;
+        let world = fly::World { trees: true, buildings: false, ..fly::World::default() };
+        let mut fly = Fly::unbuilt(opts.seed, fly::DEFAULT_STYLE, world);
+        let site = flat_site(&fly, Vec2::ZERO, 20.0);
+        let to_wp1 = def.route.first().map_or(0.0, |w| w.bearing).to_radians();
+        fly.pads.push(render::world_constraints::Footprint::rect(site, Vec2::new(70.0, 70.0), -to_wp1, 30.0, None).bare(1.0));
+        // The objective is a camp on a levelled gravel yard, so its vehicles
+        // stand in the open: the flattest spot near where the mission puts it.
+        let (x, z) = Definition::offset(def.objective.bearing, def.objective.distance);
+        let camp = flat_site(&fly, site + Vec2::new(x, z), 60.0);
+        let (mut lo, mut hi) = (Vec2::ZERO, Vec2::ZERO);
+        for t in &def.targets { let q = Vec2::new(t.east, -t.north); lo = lo.min(q); hi = hi.max(q); }
+        fly.pads.push(render::world_constraints::Footprint::rect(camp + (lo + hi) * 0.5, hi - lo + Vec2::splat(36.0), 0.0, 40.0, None).bare(1.0));
+        let camp = camp - site;
+        def.objective.at(camp.x, camp.y);
+        fly.bake_track();
+        let frame = rotorwash::flight::Airframe::default();
+        let base = Vec3::new(site.x, fly.ground(site.x, site.y) - frame.wheels[0].y + 0.02, site.y);
+        let plan = Plan::place(&def, base, to_wp1, |x, z| fly.ground(x, z));
+        let mut game = Self { world: World::new(cockpit.clone(), plan), fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0,
+            relief: None, relief_building: None, flashes: Vec::new(), crew: [Crew::new(), Crew::new()], help: true, vr: false, message: None, error: None, opts };
+        game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
+        game.start_sortie();
+        let cockpit = Arc::new(game.cockpit.clone());
+        let snapshot = Arc::new(game.world.clone());
+        let assets = game.opts.assets.clone();
+        game.fly.scene_extra = Some(Arc::new(move |scene: &mut Scene| -> fly::Extra {
+            let before = scene.vertices.len();
+            let rig = rig::build(scene, &cockpit, &snapshot, &assets);
+            // The forest's geometry cache holds the whole scene's vertices:
+            // make room for the aircraft beside the terrain and the trees.
+            if let Some(forest) = &mut scene.gpu_forest { forest.source_budget.vertices += (scene.vertices.len() - before) as u32; }
+            Box::new(rig)
+        }));
+        game.fly.pos = game.world.body.pos + Vec3::Y * 2.0;
+        game.fly.prev = game.fly.pos;
+        game.fly.rebuild()?;
+        // The map picture, off the frame thread.
+        let (tx, rx) = channel();
+        let (seed, style, track) = (game.fly.seed, game.fly.style(), game.fly.current_track().cloned());
+        let centre = Vec2::new(base.x, base.z);
+        std::thread::spawn(move || {
+            let relief = Relief::build(centre, 7000.0, 256, |x, z| {
+                let s = match &track { Some(w) => w.eval(x, z, 0.0, seed, &style), None => render::terrain_field::eval(x, z, 0.0, seed, &style) };
+                (s.pos.y, s.water, s.rock, s.snow, 0.0)
+            });
+            let _ = tx.send(relief);
+        });
+        game.relief_building = Some(rx);
+        Ok(game)
+    }
+
+    /// Put the crew back on the pad with a cold aircraft (or as the options say).
+    fn start_sortie(&mut self) {
+        // Edited data applies here (live reload at the sortie boundary).
+        let read = |name: &str| std::fs::read_to_string(self.opts.data.join(name)).ok();
+        if let Some(c) = read("cockpit.luau").and_then(|s| Cockpit::read(&s).map_err(|e| self.error = Some(e)).ok()) { self.cockpit = c; }
+        if let Some(d) = read("mission.luau").and_then(|s| Definition::read(&s).map_err(|e| self.error = Some(e)).ok()) {
+            // The camp's ground was levelled when the world was made: it stays there.
+            let (x, z) = Definition::offset(self.def.objective.bearing, self.def.objective.distance);
+            self.def = d;
+            self.def.objective.at(x, z);
+        }
+        let plan = Plan::place(&self.def, self.world.plan.base, self.world.plan.base_heading, |x, z| self.fly.ground(x, z));
+        let mut world = World::new(self.cockpit.clone(), plan);
+        if self.opts.hot || self.opts.at_objective { world = world.hot(); world.systems.park_brake = false; world.flying = Some(Seat::Pilot); }
+        if self.opts.at_objective {
+            // Where the AI pilot holds: in sight of the targets.
+            let (at, face, y) = rotorwash::crew::find_hold(&world, &FlyGround(&self.fly));
+            let d = face - at;
+            world.body = rotorwash::flight::Body::parked(Vec3::new(at.x, y, at.y), -d.x.atan2(-d.y));
+            world.prev = world.body;
+            world.on_ground = false;
+            world.progress.phase = Phase::Engage;
+            for d in &mut world.progress.done { *d = true; }
+            world.controls.collective = world.frame.hover_collective;
+            world.systems.master_arm = true;
+            world.systems.gun = true;
+        }
+        self.world = world;
+        self.flashes.clear();
+        self.crew = [Crew::new(), Crew::new()];
+    }
+
+    fn seat_input(&mut self, p: usize, c: &Controls) -> (Seat, SeatInput) {
+        let v = &mut self.views[p];
+        v.prev = (v.yaw, v.pitch);
+        if c.pressed.has(Buttons::RIGHT_STICK) { v.outside = !v.outside; }
+        let seat = v.seat;
+        // Looking through the TADS, the hand moves the sight, not the head.
+        let tads = seat == Seat::Gunner && self.world.sight == Sight::Tads && !v.outside;
+        if !tads {
+            v.yaw = (v.yaw - c.look[0]).clamp(-2.6, 2.6);
+            v.pitch = (v.pitch + c.look[1]).clamp(-1.25, 1.1);
+        }
+        let eye = self.world.eye(seat);
+        let dir = rig::head_dir(v.yaw, v.pitch);
+        v.hover = if v.outside { None } else { self.world.cockpit.pick(seat, eye, dir) };
+        let flying = self.world.flying == Some(seat);
+        let held = |b: u32| if c.held.has(b) { 1.0 } else { 0.0 };
+        let mut input = SeatInput { look: dir, ..Default::default() };
+        if tads {
+            // Mouse or stick: the same feel as the head at the wide field,
+            // finer as the sight zooms in.
+            let fov = TADS_FOV[self.world.tads_fov] / TADS_FOV[0];
+            input.slew = Vec2::new(c.look[0], c.look[1]) * fov / (TADS_FOV[self.world.tads_fov] * 0.9 / TICK_HZ);
+        }
+        let click = if v.keyboard { c.pressed.has(Buttons::RIGHT_TRIGGER) } else { c.pressed.has(Buttons::SOUTH) };
+        if click { input.press = v.hover; }
+        if c.pressed.has(Buttons::EAST) { input.back = v.hover; }
+        input.take_controls = c.pressed.has(Buttons::NORTH);
+        // Shortcuts for the sight switches: T sight, N vision, G zoom (pad:
+        // X sight; LB vision and RB zoom while someone else flies).
+        let shortcut = |id: &str| self.world.cockpit.find(seat, id);
+        if input.press.is_none() {
+            let pad_free = !v.keyboard && !flying;
+            if c.pressed.has(Buttons::WEST) { input.press = shortcut("sight"); }
+            else if c.pressed.has(Buttons::LEFT_SHOULDER) && (v.keyboard || pad_free) { input.press = shortcut("vision"); }
+            else if c.pressed.has(Buttons::RIGHT_SHOULDER) && (v.keyboard || pad_free) { input.press = shortcut("tads_zoom"); }
+        }
+        input.cyclic = Vec2::new(c.mv[0], c.mv[1]);
+        input.pedals = held(Buttons::RIGHT) - held(Buttons::LEFT) + if v.keyboard || !flying { 0.0 } else { held(Buttons::RIGHT_SHOULDER) - held(Buttons::LEFT_SHOULDER) };
+        input.collective = held(Buttons::UP) - held(Buttons::DOWN) + if v.keyboard || !flying { 0.0 } else { c.triggers[1] - c.triggers[0] };
+        input.fire = if v.keyboard { c.held.has(Buttons::RIGHT_TRIGGER) && v.hover.is_none() } else { !flying && c.triggers[1] > 0.5 };
+        (seat, input)
+    }
+
+    /// One tick with the players' inputs; the computer crew plays the seats
+    /// nobody sits in (unless `--ai off`).
+    pub fn step(&mut self, humans: [Option<SeatInput>; 2]) {
+        let dt = 1.0 / TICK_HZ;
+        let ground = FlyGround(&self.fly);
+        let mut inputs = [SeatInput::default(); 2];
+        for seat in [Seat::Pilot, Seat::Gunner] {
+            let k = seat.index();
+            inputs[k] = match humans[k] {
+                Some(i) => i,
+                None if self.opts.ai => self.crew[k].input(&self.world, seat, &ground, dt),
+                None => SeatInput::default(),
+            };
+        }
+        self.world.tick(inputs, &ground);
+        // terrain_fly's clock (clouds, wind) runs at its own 60 Hz.
+        if self.world.tick % 2 == 0 { self.fly.ticks += 1; }
+        self.events();
+    }
+
+    /// Move player `view` to the other seat; the computer takes the one left.
+    pub fn swap_seat(&mut self, view: usize) {
+        let Some(v) = self.views.get_mut(view) else { return };
+        v.seat = if v.seat == Seat::Pilot { Seat::Gunner } else { Seat::Pilot };
+        let (seat, other) = (v.seat, if v.seat == Seat::Pilot { "GUNNER" } else { "PILOT" });
+        self.crew[seat.index()] = Crew::new();
+        if self.opts.ai && self.views.len() == 1 { self.say(&format!("YOU ARE THE {}  -  AI {other}", if seat == Seat::Pilot { "PILOT" } else { "GUNNER" })); }
+    }
+
+    /// The TADS picture's symbology: the line of sight, its field of view,
+    /// where it points relative to the nose, the laser range and the gun.
+    fn tads_hud(&self, list: &mut HudDrawList, rect: (u32, u32, u32, u32), project: &dyn Fn(Vec3) -> Option<[f32; 2]>) {
+        let (x0, y0, w, h) = (rect.0 as f32, rect.1 as f32, rect.2 as f32, rect.3 as f32);
+        let clip = [x0, y0, w, h];
+        let k = h / 720.0;
+        let world = &self.world;
+        let white = [0.92, 0.95, 0.92, 0.95];
+        let c = [x0 + w * 0.5, y0 + h * 0.5];
+        // Crosshair with a gap.
+        for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+            for (from, to, wide, colour) in [(14.0, 96.0, 4.0, [0.0, 0.0, 0.0, 0.55]), (15.0, 95.0, 2.0, white)] {
+                list.line([c[0] + dx * from * k, c[1] + dy * from * k], [c[0] + dx * to * k, c[1] + dy * to * k], wide * k, colour, clip);
+            }
+        }
+        // Corner brackets: what the next field of view in will show.
+        if let Some(next) = TADS_FOV.get(world.tads_fov + 1) {
+            let r = (next * 0.5).tan() / (TADS_FOV[world.tads_fov] * 0.5).tan() * h * 0.5;
+            for sx in [-1.0f32, 1.0] { for sy in [-1.0f32, 1.0] {
+                let p = [c[0] + sx * r * 4.0 / 3.0, c[1] + sy * r];
+                list.line(p, [p[0] - sx * r * 0.3, p[1]], 2.0 * k, white, clip);
+                list.line(p, [p[0], p[1] - sy * r * 0.3], 2.0 * k, white, clip);
+            } }
+        }
+        // Where the sight looks against the turret's limits.
+        let (bx, by, bw) = (c[0] - 120.0 * k, y0 + h - 60.0 * k, 240.0 * k);
+        list.line([bx, by], [bx + bw, by], 1.5 * k, white, clip);
+        let az = world.tads.x / rotorwash::AZIMUTH_LIMIT * 0.5 + 0.5;
+        list.line([bx + bw * az, by - 8.0 * k], [bx + bw * az, by + 8.0 * k], 3.0 * k, white, clip);
+        let (sx, sy, sh) = (x0 + w - 60.0 * k, c[1] - 90.0 * k, 180.0 * k);
+        list.line([sx, sy], [sx, sy + sh], 1.5 * k, white, clip);
+        let (lo, hi) = rotorwash::ELEVATION_LIMITS;
+        let el = (hi - world.tads.y) / (hi - lo);
+        list.line([sx - 8.0 * k, sy + sh * el], [sx + 8.0 * k, sy + sh * el], 3.0 * k, white, clip);
+        // Laser range: along the line of sight to the ground.
+        let from = world.body.point(TADS);
+        let dir = world.tads_direction();
+        let range = (1..400).map(|i| i as f32 * 20.0).find(|d| { let p = from + dir * *d; p.y <= self.fly.ground(p.x, p.z) });
+        let fov = ["WFOV", "MFOV", "NFOV", "ZOOM"][world.tads_fov];
+        let labels = [
+            (format!("TADS  {fov}  {}", world.vision[1].label()), [x0 + 20.0 * k, y0 + 62.0 * k], TextAlign::Left),
+            (range.map_or("RNG ----".into(), |r| format!("RNG {r:.0}")), [x0 + 20.0 * k, y0 + h - 90.0 * k], TextAlign::Left),
+            (if world.systems.master_arm && world.systems.gun { format!("GUN  {}", world.rounds_left) } else { "SAFE".into() }, [x0 + w - 20.0 * k, y0 + h - 90.0 * k], TextAlign::Right),
+            (if self.vr { "X  HEAD SIGHT   L GRIP  VISION   R GRIP  ZOOM" } else { "T  HEAD SIGHT   N  VISION   G  ZOOM" }.into(), [c[0], y0 + h - 34.0 * k], TextAlign::Center),
+        ];
+        for (i, (t, at, align)) in labels.into_iter().enumerate() {
+            let id = (rect.0 as u64) << 32 | 0xffff_0000 | i as u64;
+            let wide = 700.0 * k;
+            let x = match align { TextAlign::Left => at[0], TextAlign::Center => at[0] - wide * 0.5, TextAlign::Right => at[0] - wide };
+            list.text.push(TextRun { id, text: t, position: [x, at[1]], bounds: clip, font_size: 22.0 * k, color: [235, 240, 235, 240], font: FontFace::Body, align, width: wide });
+            list.outline(id, 2.0 * k, [0, 0, 0, 200]);
+        }
+        // Boxes round the objective's vehicles in the picture, and the gun's line.
+        for t in world.plan.targets.iter().filter(|t| t.alive()) {
+            if let Some(p) = project(t.pos + Vec3::Y * 1.5) {
+                let r = 10.0 * k;
+                for (a, b) in [((-r, -r), (r, -r)), ((r, -r), (r, r)), ((r, r), (-r, r)), ((-r, r), (-r, -r))] {
+                    list.line([p[0] + a.0, p[1] + a.1], [p[0] + b.0, p[1] + b.1], 1.5 * k, [1.0, 1.0, 1.0, 0.7], clip);
+                }
+            }
+        }
+        if world.systems.master_arm && world.systems.gun {
+            if let Some(p) = project(world.body.point(rotorwash::TURRET) + world.gun_direction() * range.unwrap_or(1500.0)) {
+                list.ring(p, 5.0 * k, 1.5 * k, [1.0, 0.85, 0.3, 0.9], clip);
+            }
+        }
+    }
+
+    fn vision_of(&self, v: &View) -> Vision {
+        let vision = self.world.vision[v.seat.index()];
+        if v.outside { Vision::Day } else if v.seat == Seat::Gunner && self.world.sight == Sight::Tads { vision } else { vision.worn() }
+    }
+
+    /// Views that see the thermal picture (bit i: view i).
+    fn flir_mask(&self) -> u8 {
+        self.views.iter().enumerate().filter(|(_, v)| self.vision_of(v) == Vision::Flir).fold(0, |m, (i, _)| m | 1 << i)
+    }
+
+    /// Views looking through the TADS.
+    fn sight_mask(&self) -> u8 {
+        self.views.iter().enumerate().filter(|(_, v)| v.seat == Seat::Gunner && self.world.sight == Sight::Tads && !v.outside).fold(0, |m, (i, _)| m | 1 << i)
+    }
+
+    /// What the split-screen views are, for posing the aircraft.
+    fn watch(&self) -> rig::Watch {
+        let mut w = rig::Watch { flir: self.flir_mask(), sight: self.sight_mask(), ..Default::default() };
+        for (i, v) in self.views.iter().enumerate() {
+            if !v.outside { w.seats[v.seat.index()] |= 1 << i; }
+            w.hover[i.min(1)] = v.hover;
+        }
+        w
+    }
+
+    /// The switch the current checklist step asks for, if a player sits there.
+    fn next_switch(&self) -> Option<usize> {
+        if !self.help { return None; }
+        let (seat, id) = self.world.next_switch()?;
+        self.views.iter().any(|v| v.seat == seat && !v.outside).then(|| self.world.cockpit.find(seat, id)).flatten()
+    }
+
+    /// The nose sight's camera.
+    fn tads_camera(&self, alpha: f32) -> (Camera, Vec3) {
+        let h = rig::aircraft(&self.world, alpha);
+        let tads = self.world.prev_tads.lerp(self.world.tads, alpha);
+        let pos: Vec3 = h.transform_point3(TADS);
+        let dir = h.transform_vector3(rotorwash::turret_direction(tads));
+        (Camera { pos, target: pos + dir * 1.0e4, fov_y: TADS_FOV[self.world.tads_fov], near: 0.5 }, h.transform_vector3(Vec3::Y))
+    }
+
+    fn camera(&self, v: &View, alpha: f32) -> (Camera, Vec3) {
+        let h = rig::aircraft(&self.world, alpha);
+        let (_, rot, _) = h.to_scale_rotation_translation();
+        if v.outside {
+            let centre = h.translation.into();
+            let far: f32 = std::env::var("RW_CHASE").ok().and_then(|s| s.parse().ok()).unwrap_or(24.0);
+            let back = Quat::from_rotation_y(rot.to_euler(glam::EulerRot::YXZ).0 + v.yaw) * Vec3::new(0.0, far * 0.25, far);
+            return (Camera { pos: centre + back, target: centre, fov_y: 55f32.to_radians(), near: 0.1 }, Vec3::Y);
+        }
+        if v.seat == Seat::Gunner && self.world.sight == Sight::Tads {
+            return self.tads_camera(alpha);
+        }
+        let yaw = v.prev.0 + (v.yaw - v.prev.0) * alpha;
+        let pitch = v.prev.1 + (v.pitch - v.prev.1) * alpha;
+        let head = rot * rig::head(yaw, pitch);
+        let pos: Vec3 = h.transform_point3(self.world.eye(v.seat));
+        let dir = head * Vec3::NEG_Z;
+        let fov = if self.views.len() > 1 { 52f32 } else { 70f32 };
+        (Camera { pos, target: pos + dir * 1.0e4, fov_y: fov.to_radians(), near: 0.03 }, head * Vec3::Y)
+    }
+
+    fn events(&mut self) {
+        let dt = 1.0 / TICK_HZ;
+        for f in &mut self.flashes { f.age += dt; }
+        self.flashes.retain(|f| f.age < 0.4);
+        for e in self.world.events.clone() {
+            match e {
+                Event::Impact { pos, hit } => self.flash(pos, if hit { 3.0 } else { 1.6 }),
+                Event::Destroyed { target } => { let p = self.world.plan.targets[target].pos; self.flash(p + Vec3::Y, 7.0); self.say("TARGET DESTROYED"); }
+                Event::Hit { pos } => self.flash(pos, 0.8),
+                Event::Waypoint { index } => self.say(&format!("{} PASSED", self.world.plan.waypoints[index].name)),
+                Event::Crash => self.say("CRASHED - ENTER FOR A NEW SORTIE"),
+                Event::Complete => self.say("ALL TARGETS DESTROYED - SORTIE COMPLETE"),
+                _ => {}
+            }
+        }
+        if let Some(m) = &mut self.message { m.1 -= dt; if m.1 <= 0.0 { self.message = None; } }
+    }
+    fn flash(&mut self, pos: Vec3, size: f32) { if self.flashes.len() >= rig::FLASHES { self.flashes.remove(0); } self.flashes.push(Flash { pos, age: 0.0, size }); }
+    fn say(&mut self, s: &str) { self.message = Some((s.into(), 5.0)); }
+
+    /// terrain_fly's scene seen by `views`, the aircraft posed and one
+    /// cockpit display redrawn. `watch` says what each view is.
+    fn draw_scene(&mut self, frame: &mut Frame, views: &[(Camera, Vec3)], mut watch: rig::Watch) -> Result<Draw, String> {
+        let alpha = frame.alpha;
+        self.fly.pos = views[0].0.pos;
+        self.fly.prev = self.fly.pos;
+        self.fly.turn = (0.0, 0.0);
+        self.fly.views = views.iter().map(|v| v.0).collect();
+        let draw = self.fly.draw(frame)?;
+        if let Some(extra) = self.fly.extra.take() {
+            let built = extra.downcast::<Result<Layout, String>>().map_err(|_| "scene extra is not a rig")?;
+            self.layout = Some((*built)?);
+        }
+        if let Some(rx) = &self.relief_building { if let Ok(r) = rx.try_recv() { self.relief = Some(r); self.relief_building = None; } }
+        let time = self.world.tick as f32 / TICK_HZ;
+        // The crew's heads: players look where they look, the computer at its job.
+        watch.gaze = [Vec3::NEG_Z, rotorwash::turret_direction(self.world.turret)];
+        for v in &self.views { if v.seat == Seat::Pilot { watch.gaze[0] = rig::head_dir(v.yaw, v.pitch); } }
+        watch.next = self.next_switch();
+        if let (Some(layout), Some(renderer)) = (&self.layout, frame.renderer()) {
+            let instances = layout.pose(&self.world, alpha, &watch, &self.flashes, time);
+            renderer.update_instances(frame.gpu, layout.first(), &instances)?;
+            renderer.set_camera_up_axes(&views.iter().map(|v| v.1).collect::<Vec<_>>());
+            // One display a frame.
+            if self.screen.is_none() { self.screen = Some(render::screen::Screen::new(frame.gpu)?); }
+            let k = self.screen_turn % 6;
+            self.screen_turn += 1;
+            let mut list = HudDrawList::new([render::screen::SIZE; 2]);
+            let (layer, back) = match k {
+                4 => { displays::aux(&mut list, &self.world); (layout.aux, [0.004, 0.004, 0.004, 1.0]) }
+                5 => { displays::tedac(&mut list, &self.world); (layout.tedac, [0.0, 0.012, 0.004, 1.0]) }
+                _ => {
+                    let (seat, side) = (Seat::from_index(k / 2), k % 2);
+                    displays::draw(&mut list, &self.world, seat, side, self.relief.as_ref());
+                    (layout.screens[seat.index()][side], [0.0, 0.012, 0.006, 1.0])
+                }
+            };
+            if let Some(screen) = &mut self.screen { screen.draw(frame.gpu, renderer, layer, back, &list)?; }
+        }
+        Ok(draw)
+    }
+
+    fn hud(&self, list: &mut HudDrawList, rect: (u32, u32, u32, u32), v: &View, cam: &Camera, up: Vec3) {
+        let (x0, y0, w, h) = (rect.0 as f32, rect.1 as f32, rect.2 as f32, rect.3 as f32);
+        let clip = [x0, y0, w, h];
+        let k = h / 720.0;
+        let mut id = (rect.0 as u64) << 32 | (rect.1 as u64) << 16;
+        let mut text = |list: &mut HudDrawList, s: String, at: [f32; 2], size: f32, colour: [u8; 4], align: TextAlign| {
+            id += 1;
+            let wide = 900.0 * k;
+            let x = match align { TextAlign::Left => at[0], TextAlign::Center => at[0] - wide * 0.5, TextAlign::Right => at[0] - wide };
+            list.text.push(TextRun { id, text: s, position: [x, at[1]], bounds: clip, font_size: size * k, color: colour, font: FontFace::Body, align, width: wide });
+            list.outline(id, 2.0 * k, [0, 0, 0, 200]);
+        };
+        let green = [90u8, 255, 120, 235];
+        let centre = [x0 + w * 0.5, y0 + h * 0.5];
+        // Project a world point into this view.
+        let fwd = (cam.target - cam.pos).normalize();
+        let right = fwd.cross(up).normalize();
+        let cam_up = right.cross(fwd);
+        let f = h * 0.5 / (cam.fov_y * 0.5).tan();
+        let project = |p: Vec3| -> Option<[f32; 2]> {
+            let d = p - cam.pos;
+            let z = d.dot(fwd);
+            (z > 0.5).then(|| [centre[0] + d.dot(right) / z * f, centre[1] - d.dot(cam_up) / z * f])
+        };
+        let world = &self.world;
+        let tads = v.seat == Seat::Gunner && world.sight == Sight::Tads && !v.outside;
+        if tads { self.tads_hud(list, rect, &project); }
+        if !v.outside && !tads {
+            if !self.vr { list.circle(centre, 2.0 * k, [1.0, 1.0, 1.0, 0.8], clip); }
+            if let Some(i) = v.hover {
+                let sw = &world.cockpit.switches[i];
+                let look = world.look(i);
+                let state = match sw.kind {
+                    Kind::Lever => ["OFF", "IDLE", "FLY"][look.position as usize].to_string(),
+                    Kind::Toggle | Kind::Guarded => format!("{}{}", if look.position > 0.5 { "ON" } else { "OFF" }, if sw.kind == Kind::Guarded && !look.guard_open { " (GUARD CLOSED)" } else { "" }),
+                    Kind::Grip => if world.flying == Some(v.seat) { "YOU HAVE CONTROLS".into() } else { "PRESS TO TAKE CONTROLS".into() },
+                    _ => String::new(),
+                };
+                text(list, format!("{}  {}", sw.label, state), [centre[0], centre[1] + 18.0 * k], 22.0, [255, 255, 255, 255], TextAlign::Center);
+                text(list, sw.help.clone(), [centre[0], centre[1] + 44.0 * k], 16.0, [210, 220, 210, 230], TextAlign::Center);
+            }
+        }
+        // Helmet symbology once the avionics are up.
+        if world.systems.avionics_up() && !v.outside && !tads {
+            // As in the real helmet: one colour, heading over the top, power
+            // and speed left, height right, and lines that follow the world.
+            let b = &world.body;
+            let line = [0.35, 1.0, 0.47, 0.92];
+            let (cx, cy) = (centre[0], centre[1]);
+            let wide = (h * 0.40).min(w * 0.40);
+            // Heading tape: 10 degree ticks, a caret where the head looks.
+            let heading = b.heading().to_degrees();
+            let ty = y0 + 62.0 * k;
+            let px = wide / 60.0;
+            for tick in ((heading - 60.0) / 10.0).ceil() as i32..=((heading + 60.0) / 10.0).floor() as i32 {
+                let deg = tick * 10;
+                let x = cx + (deg as f32 - heading) * px;
+                let long = deg.rem_euclid(30) == 0;
+                list.line([x, ty], [x, ty - if long { 12.0 } else { 7.0 } * k], 2.0 * k, line, clip);
+                if long && (x - cx).abs() > 40.0 * k {
+                    let name = match deg.rem_euclid(360) { 0 => "N".to_string(), 90 => "E".into(), 180 => "S".into(), 270 => "W".into(), d => format!("{:02}", d / 10) };
+                    text(list, name, [x, ty - 34.0 * k], 17.0, green, TextAlign::Center);
+                }
+            }
+            list.line([cx - wide, ty], [cx + wide, ty], 2.0 * k, line, clip);
+            text(list, format!("{:03.0}", heading.rem_euclid(360.0)), [cx, ty - 42.0 * k], 26.0, green, TextAlign::Center);
+            let bearing = |d: Vec3| d.x.atan2(-d.z).to_degrees();
+            let apart = |deg: f32| (deg - heading + 180.0).rem_euclid(360.0) - 180.0;
+            let mark = |list: &mut HudDrawList, deg: f32, colour: [f32; 4]| {
+                let x = cx + apart(deg).clamp(-60.0, 60.0) * px;
+                list.triangle([[x, ty + 2.0 * k], [x - 7.0 * k, ty + 14.0 * k], [x + 7.0 * k, ty + 14.0 * k]], colour, clip);
+            };
+            mark(list, bearing(fwd), line);
+            // Torque, rotor speed and airspeed on the left.
+            let left = cx - wide;
+            let tq = world.systems.engines.iter().map(|e| e.torque).sum::<f32>() * 50.0;
+            let nr = world.systems.nr * 100.0;
+            text(list, format!("{tq:.0}%"), [left, y0 + h * 0.24], 24.0, if tq > 110.0 { [255, 70, 50, 255] } else { green }, TextAlign::Center);
+            if !(95.0..=105.0).contains(&nr) { text(list, format!("NR {nr:.0}"), [left, y0 + h * 0.24 + 28.0 * k], 20.0, [255, 190, 60, 255], TextAlign::Center); }
+            text(list, format!("{:.0}", b.vel.length() * 1.944), [left, cy - 16.0 * k], 30.0, green, TextAlign::Center);
+            // Height above the ground and the climb rate's tape on the right.
+            let right_x = cx + wide;
+            let agl = (b.pos.y - self.fly.ground(b.pos.x, b.pos.z) + world.frame.wheels[0].y).max(0.0) * 3.281;
+            text(list, format!("{agl:.0}"), [right_x, cy - 16.0 * k], 30.0, green, TextAlign::Center);
+            let (vx, half) = (right_x + 46.0 * k, 90.0 * k);
+            for t in -2..=2 { let y = cy + t as f32 * half * 0.5; list.line([vx, y], [vx + if t == 0 { 14.0 } else { 9.0 } * k, y], 2.0 * k, line, clip); }
+            let climb = (b.vel.y * 196.85 / 1000.0).clamp(-1.0, 1.0);
+            let y = cy - climb * half;
+            list.triangle([[vx - 2.0 * k, y], [vx - 13.0 * k, y - 7.0 * k], [vx - 13.0 * k, y + 7.0 * k]], line, clip);
+            // The horizon ahead, level with the world, broken in the middle.
+            let ahead = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or(Vec3::NEG_Z);
+            let across = ahead.cross(Vec3::Y);
+            for (from, to) in [(-0.34f32, -0.09f32), (0.09, 0.34)] {
+                if let (Some(p), Some(q)) = (project(cam.pos + (ahead + across * from) * 1.0e4), project(cam.pos + (ahead + across * to) * 1.0e4)) { list.line(p, q, 2.0 * k, line, clip); }
+            }
+            // The line of sight, and the velocity vector: a ring with wings.
+            for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+                list.line([cx + dx * 9.0 * k, cy + dy * 9.0 * k], [cx + dx * 24.0 * k, cy + dy * 24.0 * k], 2.0 * k, line, clip);
+            }
+            if b.vel.length() > 3.0 { if let Some(p) = project(cam.pos + b.vel.normalize() * 1000.0) {
+                list.ring(p, 8.0 * k, 2.0 * k, line, clip);
+                for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, -1.0)] { list.line([p[0] + dx * 8.0 * k, p[1] + dy * 8.0 * k], [p[0] + dx * 19.0 * k, p[1] + dy * 19.0 * k], 2.0 * k, line, clip); }
+            } }
+            // Where to go: a home plate on the waypoint and its mark on the tape.
+            if let Some(wp) = world.plan.waypoints.get(world.progress.waypoint) {
+                let cue = [1.0, 0.45, 0.92, 0.95];
+                mark(list, bearing(wp.pos - b.pos), cue);
+                if let Some(p) = project(wp.pos + Vec3::Y * 30.0) {
+                    let r = 11.0 * k;
+                    let plate = [[-r, -r], [r, -r], [r, r * 0.4], [0.0, r * 1.5], [-r, r * 0.4]].map(|q| [p[0] + q[0], p[1] + q[1]]);
+                    for i in 0..5 { list.line(plate[i], plate[(i + 1) % 5], 2.0 * k, cue, clip); }
+                    text(list, format!("{} {:.1} KM", wp.name, (wp.pos - b.pos).length() / 1000.0), [p[0], p[1] - 34.0 * k], 17.0, [255, 125, 235, 240], TextAlign::Center);
+                }
+            }
+            if v.seat == Seat::Gunner && world.systems.master_arm && world.systems.gun {
+                let dir = world.gun_direction();
+                if let Some(p) = project(world.body.point(rotorwash::TURRET) + dir * 800.0) {
+                    list.line([p[0] - 14.0 * k, p[1]], [p[0] + 14.0 * k, p[1]], 2.0 * k, [1.0, 0.9, 0.3, 0.95], clip);
+                    list.line([p[0], p[1] - 14.0 * k], [p[0], p[1] + 14.0 * k], 2.0 * k, [1.0, 0.9, 0.3, 0.95], clip);
+                }
+                text(list, format!("GUN {}", world.rounds_left), [x0 + w * 0.5, y0 + h - 70.0 * k], 18.0, [255, 230, 80, 240], TextAlign::Center);
+                for t in world.plan.targets.iter().filter(|t| t.alive()) {
+                    if (t.pos - b.pos).length() < 2500.0 { if let Some(p) = project(t.pos + Vec3::Y * 1.5) { list.ring(p, 6.0 * k, 1.5 * k, [1.0, 0.3, 0.2, 0.8], clip); } }
+                }
+            }
+        }
+        // Coaching: the next checklist step, the seat and the controls.
+        let role = match v.seat { Seat::Pilot => "PILOT (REAR)", Seat::Gunner => "GUNNER (FRONT)" };
+        text(list, role.into(), [x0 + 14.0 * k, y0 + 10.0 * k], 16.0, [230, 230, 230, 220], TextAlign::Left);
+        if self.help {
+            if let Some(step) = world.progress.current_step() {
+                let s = &world.plan.checklist[step];
+                text(list, format!("NEXT: {}", s.text), [x0 + 14.0 * k, y0 + 34.0 * k], 18.0, [255, 200, 90, 240], TextAlign::Left);
+            } else if world.progress.phase == Phase::Transit || world.progress.phase == Phase::Engage {
+                let task = if v.seat == Seat::Gunner { "MASTER ARM + GUN ON, LOOK TO AIM, FIRE" } else { "FLY THE ROUTE ON THE MAP (TSD)" };
+                text(list, task.into(), [x0 + 14.0 * k, y0 + 34.0 * k], 16.0, [255, 200, 90, 240], TextAlign::Left);
+            }
+            let keys = if self.vr { "POINT + TRIGGER switch  B back  A take controls  L-STICK cyclic  R-STICK collective/pedals  L-STICK PRESS swap seat  X sight  GRIPS vision/zoom" }
+                else if v.keyboard { "MOUSE look  CLICK switch  X back  F take controls  WASD cyclic  SPACE/CTRL collective  Q/E pedals  TAB swap seat  V outside  H help" }
+                else { "R-STICK look  A switch  B back  Y take controls  L-STICK cyclic  RT/LT collective  LB/RB pedals  RT fire (gunner)" };
+            if !tads { text(list, keys.into(), [x0 + w * 0.5, y0 + h - 30.0 * k], 14.0, [220, 220, 220, 200], TextAlign::Center); }
+        }
+        if let Some((m, _)) = &self.message { text(list, m.clone(), [centre[0], y0 + h * 0.3], 30.0, [255, 230, 120, 255], TextAlign::Center); }
+        if let Some(e) = &self.error { text(list, e.clone(), [x0 + 14.0 * k, y0 + 60.0 * k], 14.0, [255, 120, 100, 255], TextAlign::Left); }
+    }
+}
+
+impl Game for Rotorwash {
+    fn local_players(&self) -> usize { self.views.len() }
+    fn key_layout(&self) -> Option<&'static [(KeyCode, u32)]> { Some(KEYS) }
+    fn devices(&mut self, devices: &[(app::Device, Controls)]) {
+        let keyboard = devices.iter().any(|d| matches!(d.0, app::Device::Keyboard));
+        for (i, v) in self.views.iter_mut().enumerate() { v.keyboard = keyboard && i == 0; }
+    }
+    fn quality_policy(&self) -> app::QualityPolicy { app::QualityPolicy { resolution_only: true, ..Default::default() } }
+
+    fn tick(&mut self, controls: &[Controls]) {
+        let mut inputs = [None; 2];
+        for p in 0..self.views.len() {
+            let c = controls.get(p).copied().unwrap_or_default();
+            if c.pressed.has(Buttons::LEFT_STICK) { self.help = !self.help; }
+            if c.pressed.has(Buttons::START) && (self.world.crashed || self.world.progress.phase == Phase::Complete) { self.start_sortie(); return; }
+            // Alone: swap between the seats.
+            if c.pressed.has(Buttons::SELECT) && self.views.len() == 1 {
+                self.swap_seat(0);
+            }
+            let (seat, input) = self.seat_input(p, &c);
+            inputs[seat.index()] = Some(input);
+        }
+        self.step(inputs);
+    }
+
+    fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> {
+        let alpha = frame.alpha;
+        let views: Vec<(Camera, Vec3)> = self.views.iter().map(|v| self.camera(v, alpha)).collect();
+        let mut draw = self.draw_scene(frame, &views, self.watch())?;
+        let rects = render::split_rects_with(views.len(), frame.size[0], frame.size[1], self.split());
+        let mut hud = HudDrawList::new(frame.size);
+        for (i, v) in self.views.iter().enumerate() {
+            self.hud(&mut hud, rects[i], v, &views[i].0, views[i].1);
+        }
+        draw.cameras = views.iter().map(|v| v.0).collect();
+        // Night vision and thermal pictures, per view.
+        draw.light.view_looks = self.views.iter().map(|v| look(self.vision_of(v))).collect();
+        draw.hud = hud;
+        Ok(draw)
+    }
+
+    fn title(&self) -> Option<String> { Some(format!("Rotorwash - {}", self.world.plan.name)) }
+    fn state(&self) -> Option<String> {
+        let mut s = self.world.state_json();
+        s["views"] = serde_json::json!(self.views.iter().map(|v| serde_json::json!({"seat": v.seat, "yaw": v.yaw, "pitch": v.pitch,
+            "hover": v.hover.map(|i| self.world.cockpit.switches[i].id.clone()), "outside": v.outside})).collect::<Vec<_>>());
+        Some(s.to_string())
+    }
+
+    fn command(&mut self, cmd: &str) -> Result<String, String> {
+        let parts: Vec<&str> = cmd.split_whitespace().collect();
+        let seat_of = |s: &str| match s { "pilot" => Ok(Seat::Pilot), "gunner" => Ok(Seat::Gunner), _ => Err(format!("seat {s}: pilot or gunner")) };
+        match parts.as_slice() {
+            ["help"] => Ok("press SEAT SWITCH | back SEAT SWITCH | fly COLLECTIVE_RATE CYCLIC_X CYCLIC_Y PEDALS SECONDS | look VIEW YAW_DEG PITCH_DEG | tads AZ_DEG EL_DEG | tads target | outside VIEW | seat VIEW SEAT | restart | hot".into()),
+            ["press" | "back", seat, id] => {
+                let seat = seat_of(seat)?;
+                let i = self.world.cockpit.find(seat, id).ok_or(format!("no switch {id} in the {seat:?} seat"))?;
+                let mut input = [SeatInput::default(); 2];
+                if parts[0] == "press" { input[seat.index()].press = Some(i); } else { input[seat.index()].back = Some(i); }
+                self.world.tick(input, &FlyGround(&self.fly));
+                Ok(format!("{:?}", self.world.events))
+            }
+            ["look", view, yaw, pitch] => {
+                let v = self.views.get_mut(view.parse::<usize>().map_err(|_| "view")?).ok_or("no such view")?;
+                v.yaw = yaw.parse::<f32>().map_err(|_| "yaw")?.to_radians();
+                v.pitch = pitch.parse::<f32>().map_err(|_| "pitch")?.to_radians();
+                v.prev = (v.yaw, v.pitch);
+                Ok("ok".into())
+            }
+            ["outside", view] => { let v = self.views.get_mut(view.parse::<usize>().map_err(|_| "view")?).ok_or("no such view")?; v.outside = !v.outside; Ok("ok".into()) }
+            ["seat", view, seat] => { let seat = seat_of(seat)?; self.views.get_mut(view.parse::<usize>().map_err(|_| "view")?).ok_or("no such view")?.seat = seat; Ok("ok".into()) }
+            ["fly", collective, x, y, pedals, seconds] => {
+                // Hold the controls of whoever flies (the pilot if nobody does).
+                let f = |s: &str| s.parse::<f32>().map_err(|_| format!("fly: {s} is not a number"));
+                let mut input = [SeatInput::default(); 2];
+                let seat = self.world.flying.unwrap_or(Seat::Pilot);
+                if self.world.flying.is_none() { self.world.flying = Some(seat); }
+                let i = &mut input[seat.index()];
+                i.collective = f(collective)?; i.cyclic = Vec2::new(f(x)?, f(y)?); i.pedals = f(pedals)?;
+                for (k, v) in self.views.iter().enumerate() { if v.seat != seat { input[v.seat.index()].look = rig::head_dir(v.yaw, v.pitch); } let _ = k; }
+                for _ in 0..(f(seconds)? * TICK_HZ) as usize { self.world.tick(input, &FlyGround(&self.fly)); if self.world.tick % 2 == 0 { self.fly.ticks += 1; } self.events(); }
+                Ok(self.world.state_json().to_string())
+            }
+            ["tads", "target"] => {
+                // Point the sight at the nearest live vehicle.
+                let w = &self.world;
+                let from = w.body.point(TADS);
+                let t = w.plan.targets.iter().filter(|t| t.alive()).min_by(|a, b| (a.pos - from).length().total_cmp(&(b.pos - from).length())).ok_or("no targets left")?;
+                self.world.tads = rotorwash::angles(w.body.rot.inverse() * (t.pos + Vec3::Y - from));
+                self.world.prev_tads = self.world.tads;
+                Ok(format!("{:?}", self.world.tads))
+            }
+            ["tads", az, el] => {
+                let f = |s: &str| s.parse::<f32>().map(f32::to_radians).map_err(|_| format!("tads: {s} is not a number"));
+                self.world.tads = Vec2::new(f(az)?, f(el)?);
+                self.world.prev_tads = self.world.tads;
+                Ok("ok".into())
+            }
+            ["restart"] => { self.start_sortie(); Ok("ok".into()) }
+            ["hot"] => { self.opts.hot = true; self.start_sortie(); Ok("ok".into()) }
+            _ => Err(format!("unknown command {cmd}; try help")),
+        }
+    }
+
+    fn debug(&self) -> (Vec<render::debug_ui::DebugMenu>, Vec<render::debug_ui::DebugControl>) { self.fly.debug() }
+    fn debug_action(&mut self, action: render::debug_ui::DebugAction) { self.fly.debug_action(action) }
+    fn debug_stats(&self) -> Vec<(String, String)> { self.fly.debug_stats() }
+}
+
+/// The tone change for a crew member's picture: intensified night vision is
+/// green and grainy and brighter; the thermal picture is grey, hard and
+/// shows the vehicles' heat (the rig draws them hot in those views).
+pub fn look(vision: Vision) -> render::ViewLook {
+    match vision {
+        Vision::Day => render::ViewLook::default(),
+        Vision::Nvg => render::ViewLook { exposure: 5.0, saturation: 0.0, grain: 0.45, tint: [0.32, 1.0, 0.42], contrast: 1.15 },
+        Vision::Flir => render::ViewLook { exposure: 1.15, saturation: 0.0, grain: 0.16, tint: [0.96, 0.98, 1.0], contrast: 1.12 },
+    }
+}

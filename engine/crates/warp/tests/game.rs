@@ -51,12 +51,35 @@ fn hud_polygons_validate_and_follow_the_couch_transform() {
     // Only the turned copy lands inside the follower's viewport.
     let items = online::on_screen_items(g.core().hud.clone(), [100, 100]);
     assert!(matches!(items.as_slice(), [HudItem::Tilt { .. }, HudItem::Polygon { .. }]));
-    let wire = online::hud_out(&items[1]);
+    let wire = online::hud_out(&items[1], &Default::default());
     let bytes = postcard::to_allocvec(&wire).unwrap();
-    let copy = online::hud_in(&postcard::from_bytes(&bytes).unwrap());
+    let copy = online::hud_in(&postcard::from_bytes(&bytes).unwrap(), &Default::default());
     let HudItem::Polygon { points, color } = copy else { panic!("expected polygon") };
     assert_eq!(points, [[120., 10.], [140., 10.], [128., 30.]]);
     assert_eq!(color, [0., 1., 0., 1.]);
+}
+
+#[test]
+fn a_followers_hud_font_is_its_own_copy_of_the_hosts() {
+    use render::hud::FontFace;
+    use warp::{api::HudItem, online};
+    let table = |list: &[(&str, u16)]| list.iter().map(|(n, k)| (n.to_string(), FontFace::Custom(*k))).collect::<online::Fonts>();
+    // The host loaded another game's fonts first, so its numbers differ.
+    let host = table(&[("caps", 7), ("serif", 5)]);
+    let follower = table(&[("caps", 0), ("serif", 1)]);
+    let sent = |font: FontFace, to: &online::Fonts| {
+        let item = HudItem::Text { text: "Hi".into(), pos: [0.; 2], size: 20., color: [1.; 4], align: render::hud::TextAlign::Left, width: 0., outline: 0., ink: [0.; 4], font };
+        let bytes = postcard::to_allocvec(&online::hud_out(&item, &host)).unwrap();
+        let HudItem::Text { font, .. } = online::hud_in(&postcard::from_bytes(&bytes).unwrap(), to) else { panic!("expected text") };
+        font
+    };
+    assert_eq!(sent(FontFace::Body, &follower), FontFace::Body);
+    assert_eq!(sent(FontFace::Title, &follower), FontFace::Title);
+    assert_eq!(sent(host["caps"], &follower), follower["caps"]);
+    assert_eq!(sent(host["serif"], &follower), follower["serif"]);
+    // A font either side does not have is the body font, never another one.
+    assert_eq!(sent(host["serif"], &online::Fonts::new()), FontFace::Body);
+    assert_eq!(sent(FontFace::Custom(99), &follower), FontFace::Body);
 }
 
 #[test]
@@ -1882,7 +1905,7 @@ fn hidden_armies_rules_and_phones() {
     assert_eq!(after[15], before[0]);
     for id in &ids { g.command_line(&format!(r#"phone {id} {{"action":"ready","ready":true}}"#)).unwrap(); }
     assert_eq!(state(&g)["state"]["g"]["phase"], "play");
-    for _ in 0..200 { g.tick(&idle); }
+    for _ in 0..280 { g.tick(&idle); }
     let view = last(&g, ids[0]);
     assert_eq!(view["yours"], json!(true), "Sun moves first: {}", view["mover"]);
     let other = last(&g, ids[1]);

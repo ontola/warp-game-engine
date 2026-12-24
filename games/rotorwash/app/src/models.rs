@@ -1,0 +1,193 @@
+//! The people and the enemy: a crew member in helmet and flight suit, the
+//! gloved hand of a player in a headset, the objective's lorries and guns.
+use crate::kit::*;
+use glam::{Affine3A, Quat, Vec3};
+use render::primitives::Primitive;
+
+fn v(x: f32, y: f32, z: f32) -> Vec3 { Vec3::new(x, y, z) }
+
+/// The crew's materials.
+#[derive(Clone, Copy)]
+pub struct Kit { pub suit: u32, pub vest: u32, pub glove: u32, pub helmet: u32, pub visor: u32, pub rubber: u32, pub skin: u32 }
+
+/// A limb of circular sections through `pts` with the radii `r`.
+fn limb(material: u32, pts: &[Vec3], r: &[f32]) -> Primitive {
+    let path = curve(pts, 8);
+    let mut p = tube(material, &path, 1.0, 14);
+    // `tube` gives one radius; scale each ring about its centre.
+    for (i, ring) in p.vertices.chunks_mut(15).enumerate() {
+        let t = i as f32 / (path.len() - 1) as f32 * (r.len() - 1) as f32;
+        let k = (t as usize).min(r.len() - 2);
+        let rad = r[k] + (r[k + 1] - r[k]) * (t - k as f32);
+        for q in ring { q.pos = (path[i] + (Vec3::from(q.pos) - path[i]) * rad).to_array(); }
+    }
+    p
+}
+
+/// A seated crew member without the head, in the seat's frame (the eye at
+/// the origin); the hands rest at `left` and `right`.
+pub fn crew_body(m: &Kit, left: Vec3, right: Vec3) -> Vec<Primitive> {
+    let mut out = vec![
+        loft(m.suit, &[ring(0.0, -0.80, 0.13, 0.17, 0.13, 2.6), ring(0.0, -0.70, 0.14, 0.18, 0.13, 2.6), ring(0.0, -0.50, 0.15, 0.17, 0.12, 2.5), ring(0.0, -0.34, 0.15, 0.20, 0.125, 2.5),
+            ring(0.0, -0.24, 0.15, 0.195, 0.11, 2.3), ring(0.0, -0.18, 0.14, 0.12, 0.085, 2.1), ring(0.0, -0.13, 0.12, 0.062, 0.062, 2.0), ring(0.0, -0.06, 0.09, 0.058, 0.060, 2.0)], 28, Affine3A::IDENTITY),
+        // The survival vest over it.
+        loft(m.vest, &[ring(0.0, -0.66, 0.135, 0.186, 0.142, 2.8), ring(0.0, -0.50, 0.145, 0.182, 0.140, 2.8), ring(0.0, -0.34, 0.145, 0.196, 0.146, 2.8), ring(0.0, -0.27, 0.145, 0.160, 0.128, 2.6)], 28, Affine3A::IDENTITY),
+    ];
+    for s in [-1.0f32, 1.0] {
+        let hand = if s < 0.0 { left } else { right };
+        let shoulder = v(s * 0.185, -0.255, 0.15);
+        let elbow = shoulder.lerp(hand, 0.5) + v(s * 0.075, -0.115, 0.05);
+        out.push(limb(m.suit, &[shoulder - Vec3::X * s * 0.05, shoulder, elbow, hand - (hand - elbow).normalize() * 0.05], &[0.060, 0.070, 0.050, 0.036]));
+        out.push(limb(m.glove, &[hand - (hand - elbow).normalize() * 0.075, hand - (hand - elbow).normalize() * 0.03, hand + v(0.0, 0.0, -0.012)], &[0.040, 0.038, 0.034]));
+        out.push(loft(m.glove, &[ring(0.0, -0.045, 0.0, 0.026, 0.032, 2.6), ring(0.0, 0.0, 0.0, 0.033, 0.040, 2.8), ring(0.0, 0.040, 0.0, 0.028, 0.034, 2.6)], 16, at(hand)));
+        out.push(limb(m.suit, &[v(s * 0.09, -0.76, 0.10), v(s * 0.13, -0.70, -0.12), v(s * 0.15, -0.69, -0.36), v(s * 0.15, -0.84, -0.52), v(s * 0.15, -0.99, -0.62)], &[0.085, 0.088, 0.072, 0.060, 0.050]));
+        out.push(rbox(m.rubber, at(v(s * 0.15, -1.03, -0.68)), v(0.095, 0.085, 0.26), 0.032, 4));
+        // Vest pouches.
+        out.push(rbox(m.vest, at(v(s * 0.10, -0.44, -0.012)), v(0.105, 0.125, 0.045), 0.014, 3));
+        out.push(rbox(m.vest, at(v(s * 0.095, -0.585, -0.010)), v(0.115, 0.095, 0.050), 0.014, 3));
+    }
+    out
+}
+
+/// The helmeted head, turning about the origin (the neck's top is below).
+pub fn crew_head(m: &Kit) -> Vec<Primitive> {
+    let c = v(0.0, 0.02, 0.06);
+    let mut out = vec![
+        // Shell, lower at the back and over the ears.
+        loft(m.helmet, &[ring(0.0, -0.105, 0.030, 0.105, 0.085, 2.4), ring(0.0, -0.09, 0.026, 0.123, 0.104, 2.4), ring(0.0, -0.05, 0.018, 0.133, 0.126, 2.4), ring(0.0, 0.0, 0.005, 0.135, 0.142, 2.3),
+            ring(0.0, 0.05, 0.0, 0.128, 0.142, 2.2), ring(0.0, 0.09, 0.0, 0.108, 0.124, 2.1), ring(0.0, 0.118, 0.003, 0.075, 0.090, 2.0), ring(0.0, 0.132, 0.005, 0.034, 0.042, 2.0)], 36, at(c)),
+        // Face and the dark visor in front of it.
+        loft(m.skin, &[ring(0.0, -0.135, -0.055, 0.040, 0.035, 2.2), ring(0.0, -0.110, -0.058, 0.058, 0.055, 2.2), ring(0.0, -0.05, -0.060, 0.066, 0.066, 2.2)], 20, at(c)),
+        loft(m.visor, &[ring(0.0, -0.062, -0.050, 0.094, 0.102, 2.3), ring(0.0, -0.050, -0.048, 0.106, 0.112, 2.3), ring(0.0, -0.010, -0.040, 0.116, 0.117, 2.3), ring(0.0, 0.040, -0.028, 0.114, 0.119, 2.3), ring(0.0, 0.050, -0.022, 0.102, 0.112, 2.3)], 32, at(c)),
+        // The visor's cover over the brow and its centre track.
+        loft(m.helmet, &[ring(0.0, 0.034, -0.024, 0.120, 0.125, 2.3), ring(0.0, 0.046, -0.022, 0.124, 0.127, 2.3), ring(0.0, 0.080, -0.012, 0.112, 0.122, 2.2), ring(0.0, 0.108, -0.004, 0.082, 0.098, 2.1)], 32, at(c)),
+        tube(m.rubber, &curve(&[c + v(0.0, 0.052, -0.150), c + v(0.0, 0.100, -0.112), c + v(0.0, 0.138, 0.0), c + v(0.0, 0.112, 0.090)], 8), 0.009, 8),
+        // The boom microphone.
+        tube(m.rubber, &curve(&[c + v(-0.118, -0.070, -0.02), c + v(-0.100, -0.105, -0.085), c + v(-0.040, -0.112, -0.128), c + v(-0.012, -0.108, -0.130)], 8), 0.0045, 8),
+        // The monocle on its arm at the right eye.
+        rod(m.rubber, c + v(0.112, -0.055, -0.045), c + v(0.090, -0.045, -0.150), 0.011),
+        rbox(m.visor, turned(Quat::from_rotation_y(0.25), c + v(0.052, -0.038, -0.168)), v(0.046, 0.040, 0.005), 0.002, 1),
+        rod(m.rubber, c + v(0.090, -0.045, -0.150), c + v(0.050, -0.040, -0.164), 0.0065),
+    ];
+    for s in [-1.0f32, 1.0] {
+        out.push(lathe(m.helmet, &[(0.046, 0.0), (0.044, 0.012), (0.034, 0.018), (0.0, 0.019)], 24, turned(Quat::from_rotation_arc(Vec3::Y, Vec3::X * s), c + v(s * 0.122, -0.045, 0.012))));
+    }
+    out
+}
+
+/// A right-hand glove pointing along -Z with its fingertip at the origin.
+pub fn glove(m: &Kit) -> Vec<Primitive> {
+    let knuckle = v(-0.006, -0.012, 0.088);
+    let mut out = vec![
+        limb(m.glove, &[v(0.0, 0.0, 0.006), v(0.0, 0.001, 0.030), v(-0.002, -0.003, 0.060), knuckle], &[0.0066, 0.0085, 0.0098, 0.0115]),
+        loft(m.glove, &[ring(0.0, 0.0, 0.0, 0.030, 0.012, 2.6), ring(0.0, 0.020, 0.0, 0.040, 0.0165, 2.8), ring(0.0, 0.055, 0.002, 0.040, 0.019, 2.8), ring(0.0, 0.090, 0.002, 0.030, 0.021, 2.4), ring(0.0, 0.105, 0.002, 0.028, 0.022, 2.2)], 24,
+            turned(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), v(0.020, -0.018, 0.075))),
+        // The cuff and a bit of sleeve.
+        loft(m.suit, &[ring(0.0, 0.0, 0.0, 0.033, 0.028, 2.0), ring(0.0, 0.02, 0.0, 0.040, 0.036, 2.0), ring(0.0, 0.13, 0.004, 0.047, 0.044, 2.0), ring(0.0, 0.14, 0.004, 0.036, 0.034, 2.0)], 22,
+            turned(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), v(0.020, -0.022, 0.172))),
+        rbox(m.vest, at(v(0.020, 0.0035, 0.165)), v(0.050, 0.006, 0.020), 0.002, 2),
+        // The thumb lies along the side.
+        limb(m.glove, &[v(-0.016, -0.026, 0.125), v(-0.030, -0.030, 0.095), v(-0.024, -0.034, 0.062), v(-0.012, -0.036, 0.048)], &[0.014, 0.0135, 0.0110, 0.0085]),
+    ];
+    // Three curled fingers.
+    for k in 0..3 {
+        let x = 0.015 + k as f32 * 0.0185;
+        let l = [1.0, 0.95, 0.82][k];
+        out.push(limb(m.glove, &[v(x, -0.012, 0.088), v(x, -0.008, 0.088 - 0.036 * l), v(x - 0.001, -0.030, 0.088 - 0.046 * l), v(x - 0.003, -0.046, 0.088 - 0.022 * l), v(x - 0.004, -0.040, 0.088)], &[0.0115, 0.0105, 0.0098, 0.0092, 0.0080]));
+    }
+    out
+}
+
+/// What a vehicle is painted with; the thermal sight's copy has the same
+/// shape with glowing materials: engine and tyres hot, canvas cool.
+#[derive(Clone, Copy)]
+pub struct Livery { pub body: u32, pub canvas: u32, pub glass: u32, pub tyre: u32, pub metal: u32, pub engine: u32 }
+
+fn wheel(m: &Livery, out: &mut Vec<Primitive>, c: Vec3, r: f32, w: f32) {
+    let side = c.x.signum();
+    let xf = turned(Quat::from_rotation_arc(Vec3::Y, Vec3::X * side), c - Vec3::X * side * w * 0.5);
+    out.push(lathe(m.tyre, &[(r * 0.55, 0.0), (r * 0.92, 0.0), (r, w * 0.18), (r, w * 0.82), (r * 0.92, w), (r * 0.60, w), (r * 0.56, w * 0.85)], 24, xf));
+    out.push(lathe(m.body, &[(r * 0.57, w * 0.80), (r * 0.45, w * 0.70), (r * 0.25, w * 0.72), (r * 0.20, w * 0.95), (0.0, w * 0.97)], 18, xf));
+    // Tread blocks.
+    for k in 0..18 {
+        out.push(rbox(m.tyre, at(c) * turned(Quat::from_rotation_x(k as f32 / 18.0 * std::f32::consts::TAU), Vec3::ZERO) * at(v(if k % 2 == 0 { w * 0.2 } else { -w * 0.2 }, r, 0.0)), v(w * 0.5, 0.045, 0.09), 0.01, 1));
+    }
+}
+
+/// A six-wheeled army lorry, cab towards -Z, wheels on y = 0.
+pub fn truck(m: &Livery) -> Vec<Primitive> {
+    let mut out = Vec::new();
+    for x in [-0.42f32, 0.42] { out.push(rbox(m.metal, at(v(x, 0.82, 0.1)), v(0.12, 0.20, 6.6), 0.02, 1)); }
+    for z in [-2.35f32, 1.25, 2.45] {
+        for x in [-0.98f32, 0.98] { wheel(m, &mut out, v(x, 0.56, z), 0.56, 0.36); }
+        out.push(rod(m.metal, v(-0.9, 0.56, z), v(0.9, 0.56, z), 0.09));
+        out.push(lathe(m.metal, &[(0.0, -0.20), (0.17, -0.14), (0.20, 0.0), (0.17, 0.14), (0.0, 0.20)], 16, at(v(0.0, 0.56, z))));
+    }
+    // Bonnet, grille, wings, bumper, lamps.
+    out.push(loft(m.engine, &[ring(0.0, 0.0, 0.0, 0.60, 0.38, 5.0), ring(0.0, 0.2, 0.0, 0.62, 0.42, 5.0), ring(0.0, 1.05, 0.0, 0.70, 0.46, 5.0)], 28, turned(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), v(0.0, 1.30, -3.32))));
+    for k in 0..9 { out.push(rbox(m.metal, at(v(-0.44 + k as f32 * 0.11, 1.28, -3.34)), v(0.035, 0.52, 0.05), 0.01, 1)); }
+    for s in [-1.0f32, 1.0] {
+        out.push(rbox(m.body, at(v(s * 0.92, 1.20, -2.45)), v(0.50, 0.08, 1.35), 0.035, 1));
+        out.push(rbox(m.body, turned(Quat::from_rotation_x(-0.95), v(s * 0.92, 1.04, -3.22)), v(0.50, 0.06, 0.45), 0.025, 1));
+        out.push(lathe(m.glass, &[(0.13, 0.0), (0.13, 0.05), (0.0, 0.07)], 18, turned(Quat::from_rotation_arc(Vec3::Y, Vec3::NEG_Z), v(s * 0.82, 1.08, -3.42))));
+        out.push(rbox(m.body, at(v(s * 1.0, 0.72, -1.40)), v(0.36, 0.06, 0.60), 0.02, 1));
+        out.push(rbox(m.metal, at(v(s * 1.02, 0.78, 0.0)), v(0.40, 0.50, 0.85), 0.06, 1));
+        // Mirrors.
+        out.push(rod(m.metal, v(s * 1.06, 1.75, -2.12), v(s * 1.34, 1.95, -2.18), 0.016));
+        out.push(rbox(m.metal, at(v(s * 1.36, 1.92, -2.18)), v(0.05, 0.34, 0.20), 0.02, 1));
+    }
+    out.push(rbox(m.metal, at(v(0.0, 0.72, -3.52)), v(2.25, 0.24, 0.14), 0.04, 1));
+    // The cab with its split windscreen, doors and roof.
+    out.push(rbox(m.body, at(v(0.0, 1.38, -1.52)), v(2.14, 0.98, 1.30), 0.08, 1));
+    out.push(rbox(m.glass, turned(Quat::from_rotation_x(0.10), v(0.0, 2.10, -1.52)), v(1.94, 0.56, 1.14), 0.06, 1));
+    out.push(rbox(m.body, at(v(0.0, 2.44, -1.48)), v(2.10, 0.13, 1.34), 0.055, 1));
+    for (x, z) in [(-0.98f32, -2.10f32), (0.0, -2.12), (0.98, -2.10), (-0.99, -1.32), (0.99, -1.32), (-0.98, -0.92), (0.98, -0.92)] { out.push(rbox(m.body, at(v(x, 2.12, z)), v(0.085, 0.60, 0.085), 0.02, 1)); }
+    out.push(tube(m.metal, &curve(&[v(1.02, 0.85, -0.80), v(1.12, 1.4, -0.72), v(1.12, 2.55, -0.72), v(1.12, 2.72, -0.62)], 6), 0.065, 12));
+    // The bed: planked sides, bows under the canvas, tailgate.
+    out.push(rbox(m.body, at(v(0.0, 1.10, 1.55)), v(2.34, 0.14, 4.35), 0.03, 1));
+    for s in [-1.0f32, 1.0] {
+        for k in 0..3 { out.push(rbox(m.body, at(v(s * 1.15, 1.28 + k as f32 * 0.20, 1.55)), v(0.05, 0.175, 4.32), 0.015, 1)); }
+        for k in 0..6 { out.push(rbox(m.metal, at(v(s * 1.185, 1.48, -0.45 + k as f32 * 0.80)), v(0.05, 0.66, 0.07), 0.015, 1)); }
+    }
+    out.push(rbox(m.body, at(v(0.0, 1.48, 3.72)), v(2.30, 0.62, 0.06), 0.02, 1));
+    // Canvas sagging between five bows.
+    let bed: Vec<Ring> = (0..=24).map(|k| { let t = k as f32 / 24.0; let sag = 0.045 * (t * 5.0 * std::f32::consts::PI).sin().powi(2); ring(0.0, t * 4.22, 0.0, 1.17 - sag * 0.6, 0.72 - sag, 5.0) }).collect();
+    out.push(loft(m.canvas, &bed, 36, turned(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), v(0.0, 2.28, -0.56))));
+    out.push(lathe(m.tyre, &[(0.28, 0.0), (0.50, 0.0), (0.54, 0.07), (0.54, 0.24), (0.50, 0.32), (0.28, 0.32)], 20, turned(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), v(0.0, 1.55, -0.55))));
+    out
+}
+
+/// A twin anti-aircraft gun on a two-wheeled carriage, muzzles towards -Z.
+pub fn gun(m: &Livery) -> Vec<Primitive> {
+    let mut out = vec![
+        rbox(m.body, at(v(0.0, 0.42, 0.0)), v(1.05, 0.22, 1.7), 0.06, 3),
+        lathe(m.body, &[(0.0, 0.0), (0.62, 0.0), (0.62, 0.10), (0.44, 0.20), (0.40, 0.42), (0.0, 0.42)], 28, at(v(0.0, 0.52, 0.0))),
+        rbox(m.engine, at(v(0.0, 1.30, 0.10)), v(0.44, 0.40, 0.90), 0.05, 3),
+        // The gunner's seat and sight, ammunition boxes.
+        rbox(m.canvas, at(v(-0.52, 1.02, 0.62)), v(0.38, 0.10, 0.36), 0.04, 3),
+        rbox(m.canvas, turned(Quat::from_rotation_x(0.2), v(-0.52, 1.28, 0.82)), v(0.38, 0.46, 0.08), 0.035, 3),
+        rod(m.metal, v(-0.42, 1.40, 0.30), v(-0.42, 1.72, 0.12), 0.025),
+        lathe(m.metal, &[(0.10, 0.0), (0.12, 0.0), (0.12, 0.02), (0.10, 0.02)], 20, turned(Quat::from_rotation_x(-1.2), v(-0.42, 1.76, 0.10))),
+    ];
+    let up = Quat::from_rotation_x(0.62);
+    for s in [-1.0f32, 1.0] {
+        // A stepped barrel with a cooling jacket and flash hider.
+        out.push(lathe(m.metal, &[(0.0, 0.0), (0.085, 0.0), (0.085, 0.55), (0.055, 0.62), (0.048, 1.75), (0.042, 1.78), (0.042, 1.95), (0.075, 2.12), (0.060, 2.12), (0.0, 2.05)], 18,
+            turned(up * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), v(s * 0.21, 1.38, -0.12))));
+        out.push(rbox(m.body, at(v(s * 0.46, 1.32, 0.05)), v(0.30, 0.36, 0.52), 0.03, 1));
+        out.push(rbox(m.body, turned(Quat::from_rotation_y(s * 0.28) * Quat::from_rotation_x(0.12), v(s * 0.72, 1.42, -0.42)), v(0.72, 0.82, 0.03), 0.012, 1));
+        wheel(m, &mut out, v(s * 0.92, 0.42, 0.55), 0.42, 0.24);
+        // Outriggers down on their pads.
+        out.push(bar(m.body, v(s * 0.35, 0.40, -0.55), v(s * 1.35, 0.14, -1.35), 0.10, 0.12, Vec3::Y));
+        out.push(lathe(m.metal, &[(0.0, 0.0), (0.20, 0.0), (0.20, 0.04), (0.05, 0.09), (0.05, 0.22), (0.0, 0.22)], 18, at(v(s * 1.35, 0.0, -1.35))));
+    }
+    out.push(bar(m.body, v(0.0, 0.42, 0.6), v(0.0, 0.18, 2.4), 0.12, 0.14, Vec3::Y));
+    // Sandbags round the front.
+    for k in 0..11 {
+        for row in 0..2 {
+            let a = -1.25 + (k as f32 + row as f32 * 0.5) * 0.25;
+            out.push(rbox(m.canvas, turned(Quat::from_rotation_y(-a), v(a.sin() * 2.15, 0.13 + row as f32 * 0.20, -a.cos() * 2.15)), v(0.56, 0.22, 0.34), 0.10, 1));
+        }
+    }
+    out
+}

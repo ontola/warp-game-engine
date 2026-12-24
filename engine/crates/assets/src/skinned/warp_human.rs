@@ -298,6 +298,8 @@ impl Character {
         // A self-satisfied squint that still allows a complete blink.
         let squint = f32::from(face.caricature) / 255. * (0.08 + 0.21 * mood.greeting.clamp(0., 1.));
         let closure = closure + (1. - closure) * squint;
+        // A close-up head has its eyes open as it stands (warp_lid).
+        let closure = (closure + super::warp_lid::OPEN) / (1. + super::warp_lid::OPEN);
         for (i, pivot) in face.eyes.into_iter().enumerate() {
             palette[face.first+i] = head * Mat4::from_rotation_translation(gaze, pivot - gaze*pivot);
         }

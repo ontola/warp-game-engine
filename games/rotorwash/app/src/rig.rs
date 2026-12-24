@@ -1,0 +1,482 @@
+//! Everything of the aircraft and the objective that moves: built into each
+//! terrain scene before its renderer exists ([`build`]), then posed every
+//! frame from the simulation ([`Rig::pose`]) by rewriting one reserved block
+//! of scene instances.
+use glam::{Affine3A, Quat, Vec2, Vec3};
+use crate::art::{self, Paints};
+use crate::{kit, models};
+use render::cluster::{ClusterMesh, Part};
+use render::primitives::{self, Primitive};
+use render::scene::{GpuInstance, Material, MeshRef, Scene, BLEND, EMISSIVE, LIVE_SCREEN, TWO_SIDED};
+use rotorwash::cockpit::{Cockpit, Kind, Seat};
+use rotorwash::flight::MODEL_SCALE;
+use rotorwash::mission::TargetKind;
+use rotorwash::World;
+use std::path::Path;
+
+pub const ROUNDS: usize = 64;
+pub const FLASHES: usize = 24;
+
+/// Which simulation value a piece follows.
+#[derive(Clone, Copy, Debug)]
+enum Pose {
+    /// Fixed in the body frame.
+    Body,
+    Rotor,
+    Tail,
+    Turret,
+    Barrel,
+    /// Moving part of switch `i` (lever, cap, guard).
+    Switch(usize),
+    Guard(usize),
+    Cyclic(Seat),
+    Collective(Seat),
+    Pedal(Seat, f32),
+    Target(usize),
+    /// The same vehicle as the thermal sight sees it: hot, in thermal views only.
+    HotTarget(usize),
+    Round(usize),
+    Flash(usize),
+    Strobe(Vec3),
+    /// The blades blurred into a disc, main and tail, once they turn fast.
+    RotorBlur,
+    TailBlur,
+    /// A crew member's body and their turning head, for everyone else.
+    Crew(Seat),
+    Head(Seat),
+    /// The gunner's sight display: the live picture or its page.
+    Tedac { live: bool },
+    /// The headset player's right hand and its pointing beam.
+    Hand,
+    Beam,
+    /// Rings round the switch pointed at and the next one on the checklist.
+    Hover,
+    Next,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Piece {
+    mesh: usize,
+    /// Mesh while lit or destroyed.
+    alt: Option<usize>,
+    pose: Pose,
+    /// Placement in its parent's frame (scale included).
+    local: Affine3A,
+    /// Hidden from camera views (bit i: view i), still casts shadows.
+    hide: u8,
+    shadow: bool,
+}
+
+/// What the scene build hands back for posing.
+pub struct Layout {
+    first: usize,
+    pieces: Vec<Piece>,
+    meshes: Vec<MeshRef>,
+    /// Screen texture layers of the four displays: [seat][side].
+    pub screens: [[i32; 2]; 2],
+    /// The up-front display and standby gauges, and the sight's page.
+    pub aux: i32,
+    pub tedac: i32,
+    /// Which pieces are the crew-view and outside-view airframes.
+    crew_body: usize,
+    outside_body: usize,
+    /// The cockpits' own parts: only for views from a seat.
+    inside: std::ops::Range<usize>,
+}
+
+fn copy(m: &MeshRef) -> MeshRef { MeshRef { first_cluster: m.first_cluster, cluster_count: m.cluster_count, sphere: m.sphere } }
+
+fn material(scene: &mut Scene, tint: [f32; 3], roughness: f32, metal: f32, flags: u32, scale: f32) -> u32 {
+    scene.add_material(Material { tint, layer: -1, roughness, flags, scale, metal })
+}
+
+fn merged(scene: &mut Scene, parts: &[Primitive]) -> usize {
+    if std::env::var_os("RW_COUNT").is_some() { eprintln!("mesh: {} parts, {} triangles, {} vertices", parts.len(), parts.iter().map(|p| p.indices.len() / 3).sum::<usize>(), parts.iter().map(|p| p.vertices.len()).sum::<usize>()); }
+    let parts: Vec<Part> = parts.iter().map(|p| p.part()).collect();
+    scene.add_mesh(&ClusterMesh::build(&parts))
+}
+
+fn piece(mesh: usize, pose: Pose) -> Piece { Piece { mesh, alt: None, pose, local: Affine3A::IDENTITY, hide: 0, shadow: false } }
+
+/// Rotor speed (of 100 %) above which the eye sees a disc, not blades.
+const BLUR: f32 = 0.45;
+
+/// Add the aircraft, its two cockpits and the objective's vehicles to `scene`.
+pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path) -> Result<Layout, String> {
+    let paints = Paints::new(scene);
+    let m = &paints;
+    let glow = |scene: &mut Scene, tint: [f32; 3], nits: f32| material(scene, tint, 0.5, 0.0, EMISSIVE, nits);
+    let strobe = glow(scene, [1.0, 0.15, 0.1], 60_000.0);
+    let tracer = glow(scene, [1.0, 0.6, 0.25], 60_000.0);
+    let enemy_tracer = glow(scene, [1.0, 0.25, 0.15], 60_000.0);
+    let flash = glow(scene, [1.0, 0.55, 0.2], 40_000.0);
+    let mut pieces = Vec::new();
+    let s = Affine3A::from_scale(Vec3::splat(MODEL_SCALE));
+
+    // Airframe: one copy with the canopy cut away for the crew's views, the
+    // whole model for anyone else (the outside camera) and for shadows.
+    let doc = assets::gltf::read(scene, &assets.join("apache/body.gltf"))?;
+    let mut all = Vec::new();
+    let mut cut = Vec::new();
+    for prim in doc.nodes.iter().flat_map(|n| &n.primitives) {
+        let mut kept = Vec::new();
+        for t in prim.indices.chunks_exact(3) {
+            let c = t.iter().map(|&k| Vec3::from(prim.vertices[k as usize].pos)).sum::<Vec3>() / 3.0 * MODEL_SCALE;
+            // Cut every triangle with a corner in a cockpit (the model's
+            // fuselage sides there are big flat panes) and its centre too.
+            let corner = t.iter().any(|&k| cockpit.canopy.iter().any(|b| b.contains(Vec3::from(prim.vertices[k as usize].pos) * MODEL_SCALE)));
+            if !corner && !cockpit.canopy.iter().any(|b| b.contains(c)) { kept.extend_from_slice(t); }
+        }
+        all.push(Primitive { vertices: prim.vertices.clone(), indices: prim.indices.clone(), material: prim.material });
+        cut.push(Primitive { vertices: prim.vertices.clone(), indices: kept, material: prim.material });
+    }
+    let outside = merged(scene, &all);
+    let crew = merged(scene, &cut);
+    let crew_body = pieces.len();
+    pieces.push(Piece { mesh: crew, alt: None, pose: Pose::Body, local: s, hide: 0, shadow: false });
+    let outside_body = pieces.len();
+    pieces.push(Piece { mesh: outside, alt: None, pose: Pose::Body, local: s, hide: 0, shadow: true });
+    let rotor = assets::gltf::load(scene, &assets.join("apache/rotor.gltf"))?.mesh;
+    pieces.push(Piece { mesh: rotor, alt: None, pose: Pose::Rotor, local: s, hide: 0, shadow: true });
+    let tail = assets::gltf::load(scene, &assets.join("apache/tail-rotor.gltf"))?.mesh;
+    pieces.push(Piece { mesh: tail, alt: None, pose: Pose::Tail, local: s, hide: 0, shadow: true });
+    let sphere = scene.add_mesh(&primitives::sphere(m.panel, 14, 22).mesh());
+    pieces.push(Piece { mesh: sphere, alt: None, pose: Pose::Turret, local: Affine3A::from_scale(Vec3::new(0.40, 0.36, 0.44)), hide: 0, shadow: true });
+    // The chain gun's barrel: receiver, tube and a slotted muzzle.
+    let barrel = scene.add_mesh(&kit::lathe(m.metal, &[(0.0, 0.0), (0.09, 0.0), (0.09, 0.55), (0.055, 0.62), (0.040, 0.70), (0.036, 1.60), (0.062, 1.62), (0.062, 1.80), (0.030, 1.80), (0.026, 1.60)], 18,
+        kit::turned(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), Vec3::Z * -0.10)).mesh());
+    pieces.push(Piece { shadow: true, ..piece(barrel, Pose::Barrel) });
+    // Anti-collision strobes: tail fin top and belly.
+    let dot = scene.add_mesh(&primitives::sphere(strobe, 6, 8).mesh());
+    for at in [Vec3::new(0.0, 0.62 * MODEL_SCALE, 4.6 * MODEL_SCALE), Vec3::new(0.0, -0.82 * MODEL_SCALE, 0.3)] {
+        pieces.push(Piece { mesh: dot, alt: None, pose: Pose::Strobe(at), local: Affine3A::from_scale(Vec3::splat(0.09)), hide: 0, shadow: false });
+    }
+
+    // The turning rotors as thin veils, darker where the blades are thick.
+    let veil = material(scene, [0.03, 0.032, 0.03], 0.9, 0.0, BLEND | TWO_SIDED, 1.0);
+    scene.set_material_blend(veil, 0.09, true);
+    let radius = world.frame.rotor_radius;
+    let disc = scene.add_mesh(&ring_disc(veil, radius * 0.10, radius).mesh());
+    pieces.push(piece(disc, Pose::RotorBlur));
+    let disc = scene.add_mesh(&ring_disc(veil, 0.12, 1.30).mesh());
+    pieces.push(piece(disc, Pose::TailBlur));
+
+    let inside = pieces.len();
+    // Displays: a glowing texture layer each, and one for the small gauges.
+    let screen = |scene: &mut Scene, name: &str| {
+        let layer = scene.add_screen_texture(name);
+        let mat = Material { tint: [1.0; 3], layer, roughness: 0.22, flags: EMISSIVE, scale: SCREEN_NITS, metal: 0.0 };
+        (layer, scene.add_material(mat))
+    };
+    let mut screens = [[0; 2]; 2];
+    for d in &cockpit.displays {
+        let (layer, index) = screen(scene, &format!("mfd-{:?}-{}", d.seat, d.side));
+        screens[d.seat.index()][d.side] = layer;
+        let t = d.tilt.to_radians();
+        let f = kit::face(Vec3::from(d.at), Vec3::new(0.0, t.sin(), t.cos()));
+        let quad = scene.add_mesh(&kit::plate(index, f, d.size, d.size, [0.0, 0.0, 1.0, 1.0]).mesh());
+        pieces.push(piece(quad, Pose::Body));
+    }
+    let (aux, aux_material) = screen(scene, "cockpit-aux");
+    let (tedac, tedac_material) = screen(scene, "tedac");
+    let live = scene.add_live_screen_texture("tedac-live", 2, art::TEDAC_GLASS[0] / art::TEDAC_GLASS[1])?;
+    let live = scene.add_material(Material { tint: [1.0; 3], layer: live, roughness: 0.22, flags: EMISSIVE | LIVE_SCREEN, scale: SCREEN_NITS, metal: 0.0 });
+    if let Some(p) = cockpit.panels.iter().find(|p| p.style == "tedac") {
+        let f = art::panel_front(p) * kit::at(Vec3::new(0.0, 0.0008, -0.018));
+        let [w, h] = art::TEDAC_GLASS;
+        for (index, uv, on) in [(tedac_material, art::TEDAC_UV, false), (live, [0.0, 0.0, 1.0, 1.0], true)] {
+            let quad = scene.add_mesh(&kit::plate(index, f, w, h, uv).mesh());
+            pieces.push(piece(quad, Pose::Tedac { live: on }));
+        }
+    }
+
+    // The cockpits' fixed parts, then what moves on them.
+    let made = art::cockpit(scene, m, &art::Glass { aux: aux_material }, cockpit);
+    let tub = merged(scene, &made.tub);
+    pieces.push(Piece { shadow: true, ..piece(tub, Pose::Body) });
+    let guard = merged(scene, &art::guard(m));
+    for (i, (cap, lit)) in made.caps.iter().enumerate() {
+        if cap.is_empty() { continue; }
+        let mesh = merged(scene, cap);
+        let alt = lit.as_ref().map(|l| merged(scene, l));
+        pieces.push(Piece { alt, ..piece(mesh, Pose::Switch(i)) });
+        if cockpit.switches[i].kind == Kind::Guarded { pieces.push(piece(guard, Pose::Guard(i))); }
+    }
+    let lever = merged(scene, &art::collective(m));
+    let pedal = merged(scene, &art::pedal(m));
+    for seat in [Seat::Pilot, Seat::Gunner] {
+        let stick = merged(scene, &art::cyclic(m, cyclic_length(cockpit, seat)));
+        pieces.push(Piece { shadow: true, ..piece(stick, Pose::Cyclic(seat)) });
+        pieces.push(Piece { shadow: true, ..piece(lever, Pose::Collective(seat)) });
+        for side in [-1.0f32, 1.0] { pieces.push(piece(pedal, Pose::Pedal(seat, side))); }
+    }
+    // Guides: a ring round the switch under the pointer and the next step's.
+    for (pose, colour) in [(Pose::Hover, [0.55, 1.0, 0.65]), (Pose::Next, [1.0, 0.62, 0.10])] {
+        let mat = glow(scene, colour, SCREEN_NITS * 0.8);
+        let ring: Vec<Vec3> = (0..=40).map(|k| { let (s, c) = (k as f32 / 40.0 * std::f32::consts::TAU).sin_cos(); Vec3::new(c, 0.0, s) }).collect();
+        let mesh = scene.add_mesh(&kit::tube(mat, &ring, 0.045, 6).mesh());
+        pieces.push(piece(mesh, pose));
+    }
+
+    // The crew, and the hand of a player in a headset.
+    let kit_of = |scene: &mut Scene, m: &Paints| {
+        let cloth = scene.materials[m.strap as usize].layer;
+        let coat = scene.materials[m.shell as usize].layer;
+        let mut add = |layer: i32, tint: [f32; 3], roughness: f32| scene.add_material(Material { tint, layer, roughness, flags: 0, scale: 1.0, metal: 0.0 });
+        models::Kit { suit: add(cloth, [0.150, 0.190, 0.115], 0.95), vest: add(cloth, [0.085, 0.095, 0.060], 0.95), glove: add(cloth, [0.105, 0.110, 0.088], 0.90),
+            helmet: add(coat, [0.250, 0.225, 0.110], 0.45), visor: add(-1, [0.012, 0.011, 0.014], 0.07), rubber: m.rubber, skin: add(-1, [0.52, 0.33, 0.24], 0.6) }
+    };
+    let gear = kit_of(scene, m);
+    let head = merged(scene, &models::crew_head(&gear));
+    for seat in [Seat::Pilot, Seat::Gunner] {
+        let e = cockpit.eye(seat);
+        let right = cockpit.find(seat, "cyclic").map_or(Vec3::new(0.15, -0.5, -0.35), |i| Vec3::from(cockpit.switches[i].at) - e);
+        let left = COLLECTIVE + Vec3::new(0.0, 0.08, -0.34);
+        let body = merged(scene, &models::crew_body(&gear, left, right));
+        pieces.push(Piece { shadow: true, ..piece(body, Pose::Crew(seat)) });
+        pieces.push(Piece { shadow: true, ..piece(head, Pose::Head(seat)) });
+    }
+    let hand = merged(scene, &models::glove(&gear));
+    pieces.push(piece(hand, Pose::Hand));
+    let ray = glow(scene, [0.45, 1.0, 0.60], SCREEN_NITS * 0.5);
+    let beam = scene.add_mesh(&kit::rod(ray, Vec3::ZERO, Vec3::NEG_Z, 0.0011).mesh());
+    pieces.push(piece(beam, Pose::Beam));
+
+    let inside = inside..pieces.len();
+    // The objective's vehicles: painted, burnt out, and as the thermal sight
+    // sees them (engine and tyres hottest, canvas near the air's warmth).
+    let coat = scene.materials[m.shell as usize].layer;
+    let cloth = scene.materials[m.strap as usize].layer;
+    let mut livery = |layer: [i32; 2], c: [[f32; 3]; 6], flags: u32, nits: [f32; 6]| {
+        let mut add = |k: usize, layer: i32, roughness: f32| scene.add_material(Material { tint: c[k], layer, roughness, flags, scale: nits[k], metal: 0.0 });
+        models::Livery { body: add(0, layer[0], 0.85), canvas: add(1, layer[1], 0.95), glass: add(2, -1, 0.12), tyre: add(3, layer[0], 0.95), metal: add(4, layer[0], 0.6), engine: add(5, layer[0], 0.85) }
+    };
+    let painted = livery([coat, cloth], [[0.34, 0.27, 0.16], [0.36, 0.33, 0.22], [0.02, 0.025, 0.03], [0.035, 0.034, 0.032], [0.10, 0.095, 0.085], [0.34, 0.27, 0.16]], 0, [1.0; 6]);
+    let burnt = livery([coat, cloth], [[0.045, 0.036, 0.030], [0.030, 0.026, 0.022], [0.01; 3], [0.02; 3], [0.09, 0.055, 0.035], [0.035, 0.030, 0.026]], 0, [1.0; 6]);
+    let hot = livery([-1, -1], [[1.0; 3]; 6], EMISSIVE, [7_500.0, 5_000.0, 4_000.0, 11_000.0, 10_000.0, 22_000.0]);
+    let burning = livery([-1, -1], [[1.0; 3]; 6], EMISSIVE, [20_000.0, 15_000.0, 12_000.0, 26_000.0, 22_000.0, 30_000.0]);
+    type Shape = fn(&models::Livery) -> Vec<Primitive>;
+    let sets = [models::truck as Shape, models::gun as Shape].map(|shape| [painted, burnt, hot, burning].map(|l| merged(scene, &shape(&l))));
+    for (k, t) in world.plan.targets.iter().enumerate() {
+        let [ok, dead, hot, burning] = sets[match t.kind { TargetKind::Truck => 0, TargetKind::Aa => 1 }];
+        pieces.push(Piece { alt: Some(dead), shadow: true, ..piece(ok, Pose::Target(k)) });
+        pieces.push(Piece { alt: Some(burning), ..piece(hot, Pose::HotTarget(k)) });
+    }
+    // Tracers and impact flashes.
+    let tracer = scene.add_mesh(&primitives::cube(tracer).mesh());
+    let enemy = scene.add_mesh(&primitives::cube(enemy_tracer).mesh());
+    for k in 0..ROUNDS { pieces.push(Piece { alt: Some(enemy), ..piece(tracer, Pose::Round(k)) }); }
+    let flash = scene.add_mesh(&primitives::sphere(flash, 8, 12).mesh());
+    for k in 0..FLASHES { pieces.push(piece(flash, Pose::Flash(k))); }
+
+    let first = render::slots::Slots::reserve(scene, pieces.len()).first;
+    let meshes = scene.meshes.iter().map(copy).collect();
+    Ok(Layout { first, pieces, meshes, screens, aux, tedac, crew_body, outside_body, inside })
+}
+
+/// How far a plate's surface stands above the console, metres.
+const PLATE: f32 = 0.0055;
+/// How bright the displays glow, nits.
+const SCREEN_NITS: f32 = 100.0;
+/// The collective's pivot from the eye.
+const COLLECTIVE: Vec3 = Vec3::new(-0.205, -0.70, 0.12);
+
+/// A flat ring in the XZ plane, `inner` to `outer`, seen from both sides.
+fn ring_disc(material: u32, inner: f32, outer: f32) -> Primitive {
+    let mut p = Primitive { material, ..Default::default() };
+    for k in 0..=72u32 {
+        let (s, c) = (k as f32 / 72.0 * std::f32::consts::TAU).sin_cos();
+        for r in [inner, outer] { p.vertices.push(render::cluster::Vertex { pos: [c * r, 0.0, s * r], normal: [0.0, 1.0, 0.0], uv: [0.0; 2] }); }
+        if k < 72 { let a = k * 2; p.indices.extend([a, a + 1, a + 2, a + 2, a + 1, a + 3]); }
+    }
+    p.along_normals()
+}
+
+/// Where a seat's cyclic stands on the floor (or the console, for a side-stick).
+fn cyclic_base(cockpit: &Cockpit, seat: Seat) -> Vec3 {
+    let grip = cockpit.find(seat, "cyclic").map_or(cockpit.eye(seat) + Vec3::new(0.0, -0.48, -0.37), |i| Vec3::from(cockpit.switches[i].at));
+    grip - Vec3::Y * cyclic_length(cockpit, seat)
+}
+
+/// A centre stick reaches up from the floor; one off to the side is a
+/// short side-stick on the console.
+fn cyclic_length(cockpit: &Cockpit, seat: Seat) -> f32 {
+    let grip = cockpit.find(seat, "cyclic").map_or(Vec3::ZERO, |i| Vec3::from(cockpit.switches[i].at));
+    if (grip.x - cockpit.eye(seat).x).abs() > 0.15 { 0.12 } else { 0.40 }
+}
+
+/// A flash: where, how old (seconds), how big.
+#[derive(Clone, Copy, Debug)]
+pub struct Flash { pub pos: Vec3, pub age: f32, pub size: f32 }
+
+/// The world transform of the aircraft drawn between its last two ticks.
+pub fn aircraft(world: &World, alpha: f32) -> Affine3A {
+    let (a, b) = (&world.prev, &world.body);
+    Affine3A::from_rotation_translation(a.rot.slerp(b.rot, alpha), a.pos.lerp(b.pos, alpha))
+}
+
+fn lerp_angle(a: f32, b: f32, t: f32) -> f32 {
+    let d = (b - a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI;
+    a + d * t
+}
+
+/// Who looks through which camera this frame (bit i: view i), and what
+/// the players point at.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Watch {
+    /// Views from each seat's helmet.
+    pub seats: [u8; 2],
+    /// Views that see the thermal picture: vehicles are drawn hot there.
+    pub flir: u8,
+    /// Views out of the nose sight, which the gun would block.
+    pub sight: u8,
+    /// The live sight picture is rendered (as view 2) for its display.
+    pub live: bool,
+    /// Switches under each player's pointer.
+    pub hover: [Option<usize>; 2],
+    /// The switch the checklist wants next, for the players' own seats.
+    pub next: Option<usize>,
+    /// A headset player's hand in the body frame, and how far it points.
+    pub hand: Option<(Affine3A, f32)>,
+    /// Where the heads look (body frame).
+    pub gaze: [Vec3; 2],
+}
+
+impl Layout {
+    /// Instances for this frame.
+    pub fn pose(&self, world: &World, alpha: f32, watch: &Watch, flashes: &[Flash], time: f32) -> Vec<GpuInstance> {
+        let crew_views = watch.seats[0] | watch.seats[1];
+        let (flir_views, sight_views) = (watch.flir, watch.sight);
+        let mut hovers = watch.hover.iter().flatten();
+        let blurred = world.systems.nr > BLUR;
+        let h = aircraft(world, alpha);
+        let rotor = lerp_angle(world.prev_rotor[0], world.rotor_azimuth, alpha);
+        let tail = lerp_angle(world.prev_rotor[1], world.tail_azimuth, alpha);
+        let turret = world.prev_turret.lerp(world.turret, alpha);
+        let c = &world.controls;
+        let empty = GpuInstance { rows: [[0.0; 4]; 3], sphere: [0.0; 4], first_cluster: 0, cluster_count: 0, scale: 0.0, flags: 0 };
+        let mut out = Vec::with_capacity(self.pieces.len());
+        for (k, p) in self.pieces.iter().enumerate() {
+            let mut mesh = p.mesh;
+            let mut hide = p.hide;
+            if k == self.crew_body { hide = !crew_views; }
+            // The nose sight looks out past the airframe, not through it.
+            if k == self.outside_body { hide = crew_views | sight_views; }
+            // The model's own windows are closed panes: no cockpit behind them.
+            if self.inside.contains(&k) { hide |= !crew_views; }
+            if matches!(p.pose, Pose::Turret | Pose::Barrel) { hide |= sight_views; }
+            // Fast blades are a blur: only their shadows stay sharp-edged.
+            if blurred && matches!(p.pose, Pose::Rotor | Pose::Tail) { hide = u8::MAX; }
+            let xf = match p.pose {
+                Pose::Body => Some(h * p.local),
+                Pose::RotorBlur => blurred.then(|| h * Affine3A::from_translation(world.frame.hub)),
+                Pose::TailBlur => blurred.then(|| h * Affine3A::from_rotation_translation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), Vec3::new(-0.22, 1.21, 4.25) * MODEL_SCALE)),
+                Pose::Crew(seat) => { hide |= watch.seats[seat.index()] | sight_views; Some(h * Affine3A::from_translation(world.cockpit.eye(seat))) }
+                Pose::Head(seat) => {
+                    hide |= watch.seats[seat.index()] | sight_views;
+                    let d = watch.gaze[seat.index()];
+                    // A neck turns less than the eyes look.
+                    let yaw = (-d.x).atan2(-d.z).clamp(-1.4, 1.4);
+                    let pitch = d.y.clamp(-1.0, 1.0).asin().clamp(-0.7, 0.6);
+                    Some(h * Affine3A::from_translation(world.cockpit.eye(seat)) * Affine3A::from_quat(head(yaw, pitch)))
+                }
+                Pose::Tedac { live } => (live == watch.live).then_some(h),
+                Pose::Hand => { hide |= sight_views; watch.hand.map(|(at, _)| h * at) }
+                Pose::Beam => { hide |= sight_views; watch.hand.map(|(at, reach)| h * at * Affine3A::from_scale(Vec3::new(1.0, 1.0, reach))) }
+                Pose::Hover | Pose::Next => {
+                    hide |= sight_views;
+                    let i = if matches!(p.pose, Pose::Hover) { hovers.next().copied() } else { watch.next.filter(|n| !watch.hover.contains(&Some(*n))) };
+                    i.map(|i| {
+                        let sw = &world.cockpit.switches[i];
+                        let r = match sw.kind { Kind::Lever => 0.030, Kind::Grip => 0.052, Kind::Key => 0.017, Kind::Guarded => 0.038, _ => 0.028 };
+                        let pulse = if matches!(p.pose, Pose::Next) { 1.0 + 0.14 * (time * 5.0).sin() } else { 1.0 };
+                        let lift = if sw.kind == Kind::Grip { 0.0 } else { 0.008 };
+                        h * kit::face(Vec3::from(sw.at) + Vec3::from(sw.face).normalize() * lift, Vec3::from(sw.face)) * Affine3A::from_scale(Vec3::splat(r * pulse))
+                    })
+                }
+                Pose::Rotor => Some(h * Affine3A::from_rotation_translation(Quat::from_rotation_y(-rotor), world.frame.hub) * p.local),
+                Pose::Tail => Some(h * Affine3A::from_rotation_translation(Quat::from_rotation_x(tail), Vec3::new(-0.22, 1.21, 4.25) * MODEL_SCALE) * p.local),
+                Pose::Turret => Some(h * Affine3A::from_rotation_translation(Quat::from_rotation_y(-turret.x), rotorwash::TURRET) * p.local),
+                Pose::Barrel => Some(h * Affine3A::from_rotation_translation(Quat::from_rotation_y(-turret.x) * Quat::from_rotation_x(turret.y), rotorwash::TURRET) * p.local),
+                Pose::Strobe(at) => {
+                    let on = world.systems.anti_collision && world.systems.dc() && (world.tick % 120) < 8;
+                    on.then(|| h * Affine3A::from_translation(at) * p.local)
+                }
+                Pose::Switch(i) => {
+                    let sw = &world.cockpit.switches[i];
+                    let look = world.look(i);
+                    if look.lit { if let Some(alt) = p.alt { mesh = alt; } }
+                    let face = Vec3::from(sw.face).normalize();
+                    let at = kit::face(Vec3::from(sw.at), face);
+                    let on_plate = |y: f32| Affine3A::from_translation(Vec3::Y * y);
+                    let local = match sw.kind {
+                        // The bat thrown up the panel (on) or down it (off).
+                        Kind::Toggle | Kind::Guarded => at * on_plate(PLATE) * Affine3A::from_rotation_x(if look.position > 0.5 { -0.42 } else { 0.42 }),
+                        Kind::Button | Kind::Key => {
+                            let depth = if look.pressed < 0.15 { 0.0035 } else { 0.0 };
+                            at * on_plate(if sw.kind == Kind::Button { PLATE * 0.5 } else { 0.0 } - depth)
+                        }
+                        // Turning about the axle under the quadrant.
+                        Kind::Lever => at * on_plate(-art::LEVER) * Affine3A::from_rotation_x((1.0 - look.position) * 0.46) * on_plate(art::LEVER),
+                        Kind::Grip => Affine3A::IDENTITY,
+                    };
+                    Some(h * local * p.local)
+                }
+                Pose::Guard(i) => {
+                    let sw = &world.cockpit.switches[i];
+                    let face = Vec3::from(sw.face).normalize();
+                    let open = if world.look(i).guard_open { -1.75 } else { 0.0 };
+                    let hinge = Affine3A::from_translation(Vec3::new(0.0, PLATE, -0.027));
+                    Some(h * kit::face(Vec3::from(sw.at), face) * hinge * Affine3A::from_rotation_x(open))
+                }
+                Pose::Cyclic(seat) => {
+                    let base = cyclic_base(&world.cockpit, seat);
+                    let lean = Quat::from_rotation_x(-c.cyclic.y * 0.22) * Quat::from_rotation_z(-c.cyclic.x * 0.22);
+                    Some(h * Affine3A::from_rotation_translation(lean, base) * p.local)
+                }
+                Pose::Collective(seat) => {
+                    let pivot = world.cockpit.eye(seat) + COLLECTIVE;
+                    let raise = Quat::from_rotation_x(c.collective * 0.35);
+                    Some(h * Affine3A::from_rotation_translation(raise, pivot) * p.local)
+                }
+                Pose::Pedal(seat, side) => {
+                    let push = c.pedals * side * 0.04;
+                    let at = world.cockpit.eye(seat) + Vec3::new(side * 0.16, -0.95, -0.85 + push);
+                    Some(h * Affine3A::from_translation(at) * p.local)
+                }
+                Pose::Target(k) | Pose::HotTarget(k) => {
+                    let t = &world.plan.targets[k];
+                    hide |= if matches!(p.pose, Pose::HotTarget(_)) { !flir_views } else { flir_views };
+                    if !t.alive() { if let Some(alt) = p.alt { mesh = alt; } }
+                    Some(Affine3A::from_rotation_translation(Quat::from_rotation_y(-t.heading), t.pos) * p.local)
+                }
+                Pose::Round(k) => world.rounds.get(k).map(|r| {
+                    if r.enemy { if let Some(alt) = p.alt { mesh = alt; } }
+                    let dir = r.vel.normalize_or_zero();
+                    let len = (r.vel.length() / 60.0).min(14.0);
+                    Affine3A::from_scale_rotation_translation(Vec3::new(0.06, 0.06, len), Quat::from_rotation_arc(Vec3::Z, dir), r.pos - dir * len * 0.5)
+                }),
+                Pose::Flash(k) => flashes.get(k).map(|f| {
+                    let t = (f.age / 0.35).clamp(0.0, 1.0);
+                    let size = f.size * (0.4 + 1.2 * t) * (1.0 - t * t);
+                    Affine3A::from_scale_rotation_translation(Vec3::splat(size.max(0.001)), Quat::from_rotation_y(time * 3.0 + k as f32), f.pos)
+                }),
+            };
+            let Some(xf) = xf else { out.push(empty); continue; };
+            let mut flags = if p.shadow { 0 } else { render::scene::NO_SHADOW };
+            flags |= u32::from(hide) << render::scene::HIDE_IN_VIEW_SHIFT;
+            out.push(Scene::instance(&self.meshes[mesh], xf, flags));
+        }
+        out
+    }
+
+    pub fn first(&self) -> usize { self.first }
+}
+
+/// Body-frame direction a helmet looks with `yaw` (left positive) and `pitch`.
+pub fn head(yaw: f32, pitch: f32) -> Quat { Quat::from_rotation_y(yaw) * Quat::from_rotation_x(pitch) }
+
+pub fn head_dir(yaw: f32, pitch: f32) -> Vec3 { head(yaw, pitch) * Vec3::NEG_Z }
+
+#[allow(dead_code)]
+pub fn flat(v: Vec3) -> Vec2 { Vec2::new(v.x, v.z) }

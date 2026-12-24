@@ -72,7 +72,7 @@ impl Actions {
         let controls=Controls {mv, aim:aim_stick, triggers, held:Buttons(held),pressed:Buttons(held & !self.previous),..Default::default()};
         self.previous=held;
         let aim=if self.aim.is_active(session,path)? { let loc=self.space.locate(base,time)?;
-            loc.location_flags.contains(xr::SpaceLocationFlags::POSITION_VALID|xr::SpaceLocationFlags::ORIENTATION_VALID).then(||crate::android::pose(loc.pose))
+            loc.location_flags.contains(xr::SpaceLocationFlags::POSITION_VALID|xr::SpaceLocationFlags::ORIENTATION_VALID).then(||crate::session::pose(loc.pose))
         } else {None};
         Ok((controls,vec(&self.turn)?[0],aim))
     }

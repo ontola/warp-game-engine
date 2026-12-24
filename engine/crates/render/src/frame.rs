@@ -902,6 +902,7 @@ struct ToneUniform {
     sun: [f32; 4], // view UV, angular footprint in UV-y, exposed flare strength
     sun_tint: [f32; 4],
     hdr: [f32; 4], // display headroom (1 or less: no HDR copy), knee, per-neighbour forest weight
+    tint: [f32; 4], // per-view colour factor after the look (ViewLook::tint), extra contrast in w
 }
 
 /// Project a direction (w=0), so camera translation cannot move the distant sun.
@@ -1081,8 +1082,13 @@ pub struct ViewLook {
     pub saturation: f32,
     /// Film grain added to the frame's, 0..1.
     pub grain: f32,
+    /// Colour factor on the finished picture (night vision green: grey
+    /// with saturation 0, then this tint). White keeps the colours.
+    pub tint: [f32; 3],
+    /// Factor on the frame's contrast (a thermal sight's hard contrast).
+    pub contrast: f32,
 }
-impl Default for ViewLook { fn default() -> Self { Self { exposure: 1.0, saturation: 1.0, grain: 0.0 } } }
+impl Default for ViewLook { fn default() -> Self { Self { exposure: 1.0, saturation: 1.0, grain: 0.0, tint: [1.0; 3], contrast: 1.0 } } }
 
 impl Lighting {
     fn terrain_shadow_sun(&self) -> Option<Vec3> {
@@ -7398,7 +7404,7 @@ impl Renderer {
             let look = light.view_looks.get(vi).copied().unwrap_or_default();
             // Native automatic forests mix splats and virtual mesh branches in the main ID buffer.
             let forest_weight = if self.spatial_vegetation_aa && self.voxel_surface && !taa_on && !dlss_on { 0.125 } else { 0.0 };
-            let tone_buf = self.view_uniform(gpu, vi, 3, "tone", bytemuck::bytes_of(&ToneUniform { exposure: exposure * look.exposure, contrast: light.contrast, saturation: light.saturation * look.saturation, sharpen: if taa_on { light.sharpen } else { 0.0 }, offset: [view.x, view.y], bloom_strength:if bloom_on {bloom_strength}else{0.0},screen:u32::from(bloom_on&&debug_options.bloom_screen), vignette: light.vignette, grain: (light.grain + look.grain).min(1.0), aberration: light.aberration, time: light.time, sun: solar, sun_tint: [light.sun_color.x, light.sun_color.y, light.sun_color.z, 0.0], hdr: [hdr_headroom, crate::hdr::KNEE, forest_weight, 0.0] }));
+            let tone_buf = self.view_uniform(gpu, vi, 3, "tone", bytemuck::bytes_of(&ToneUniform { exposure: exposure * look.exposure, contrast: light.contrast, saturation: light.saturation * look.saturation, sharpen: if taa_on { light.sharpen } else { 0.0 }, offset: [view.x, view.y], bloom_strength:if bloom_on {bloom_strength}else{0.0},screen:u32::from(bloom_on&&debug_options.bloom_screen), vignette: light.vignette, grain: (light.grain + look.grain).min(1.0), aberration: light.aberration, time: light.time, sun: solar, sun_tint: [light.sun_color.x, light.sun_color.y, light.sun_color.z, 0.0], hdr: [hdr_headroom, crate::hdr::KNEE, forest_weight, 0.0], tint: [look.tint[0], look.tint[1], look.tint[2], look.contrast] }));
             cpu.mark("view setup");
             if self.occlusion.enabled {
                 if let Some(selector)=&self.source_replacement {
@@ -9363,7 +9369,7 @@ mod solar_effect_tests {
         let src=include_str!("shaders/tonemap.wgsl");
         let module=naga::front::wgsl::parse_str(src).unwrap_or_else(|e|panic!("{}",e.emit_to_string(src)));
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::all()).validate(&module).unwrap();
-        assert_eq!(std::mem::size_of::<ToneUniform>(),96);
+        assert_eq!(std::mem::size_of::<ToneUniform>(),112);
     }
 }
 

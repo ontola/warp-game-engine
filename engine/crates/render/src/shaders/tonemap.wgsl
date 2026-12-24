@@ -17,6 +17,7 @@ struct Tone {
     sun: vec4<f32>, // UV, radius in vertical UV, exposed optical strength
     sun_tint: vec4<f32>,
     hdr: vec4<f32>, // display headroom over SDR white (1 or less: no HDR copy), knee, per-neighbour forest weight, unused
+    tint: vec4<f32>, // this view's colour factor (night vision green), extra contrast factor in w
 };
 
 @group(0) @binding(0) var hdr: texture_2d<f32>;
@@ -139,8 +140,8 @@ fn display(px: vec2<i32>) -> vec3<f32> {
     // Look: a touch of contrast and saturation around mid grey.
     let luma = dot(v, vec3<f32>(0.2126, 0.7152, 0.0722));
     v = mix(vec3<f32>(luma), v, tone.saturation);
-    v = clamp((v - 0.5) * tone.contrast + 0.5, vec3<f32>(0.0), vec3<f32>(1.0));
-    var out = clamp(agx_eotf(v), vec3<f32>(0.0), vec3<f32>(1.0));
+    v = clamp((v - 0.5) * tone.contrast * tone.tint.w + 0.5, vec3<f32>(0.0), vec3<f32>(1.0));
+    var out = clamp(agx_eotf(v) * tone.tint.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
     if tone.screen!=0u {
         // Godot: tonemap the glow on its own, screen it over the image in sRGB.
         let g = srgb(clamp(agx_eotf(agx(glow)), vec3<f32>(0.0), vec3<f32>(1.0)));

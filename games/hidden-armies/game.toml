@@ -1,5 +1,5 @@
 # Hidden Armies: a hidden-rank battle board game for the big screen. Two
-# armies of clay figurines on a table-top field; your phone shows your own
+# armies of sculpted figures on a stone dais between two castles; your phone shows your own
 # ranks and is where you set up and move. Battles play out on the TV.
 title = "Hidden Armies"
 id = "hidden-armies"
@@ -17,3 +17,6 @@ companion = "phone/index.html"
 max_entities = 1200
 steps = 8000000
 memory_mb = 192
+# Cinzel for names and titles, Alegreya Sans for the rest (SIL Open Font
+# License, fonts/OFL-*.txt); the phone page uses the same two.
+fonts = { crest = "fonts/Cinzel-Bold.ttf", plain = "fonts/AlegreyaSans-Bold.ttf" }

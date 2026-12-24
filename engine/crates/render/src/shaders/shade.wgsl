@@ -1046,7 +1046,7 @@ fn environment(r: vec3<f32>, rough: f32, bounce: vec3<f32>) -> vec3<f32> {
     } else if rough <= 0.05 {
         sky = min(sky_radiance(r), vec3<f32>(gi.params.z));
     } else {
-        sky = mix(min(sky_radiance(r), vec3<f32>(gi.params.z)), sky_irradiance(r) / PI, smoothstep(0.05, 0.55, rough));
+        sky = mix(min(sky_radiance(r), vec3<f32>(gi.params.z)), sky_irradiance(r) / PI, max(smoothstep(0.05, 0.55, rough), 1.6 * horizon_blur));
     }
     return mix(ground, sky, sky_weight);
 }
@@ -3218,49 +3218,57 @@ fn eye_centre(uv: vec2<f32>) -> vec2<f32> { return select(vec2<f32>(0.914, 0.086
 const EYE_HALF: f32 = 0.066;
 const EYE_RADIUS: f32 = 0.066 * 0.94;
 // The iris, in radii of the eyeball.
-const IRIS: f32 = 0.35;
+const IRIS: f32 = 0.30;
 // Where the texture notes the pupil's radius and the vessels (warp_skin `eye`).
 const EYE_NOTE: f32 = -0.066 * 0.93;
 
 struct EyeSurface { base: vec3<f32>, n: vec3<f32>, rough: f32, open: f32, mirror: f32 };
 
+// The eyeball, metres.
+const EYE_BALL: f32 = 0.0127;
+
 // x: how much of what surrounds it a point of the eye sees past the lids:
 // they stand a millimetre or two in front of it, at the depth the picture
 // has. y: metres up from the edge of the lower lid.
-fn eye_open(p: vec3<f32>, up: vec3<f32>, size: vec2<u32>) -> vec2<f32> {
-    let far = distance(p, view.cam.xyz);
-    var shut = 0.0;
-    var above = 1.0;
-    for (var side = 0; side < 2; side++) {
-        let towards = up * select(-1.0, 1.0, side == 0);
-        // To the first of six steps a lid stands over, then halves to its edge.
-        var clear = 0.0;
-        var under = 0.0;
-        for (var i = 1; i <= 6; i++) {
-            under = 0.0009 * f32(i);
-            if lid_over(p + towards * under, far, size) { break; }
-            clear = under;
-        }
-        if clear == under { continue; }
-        for (var i = 0; i < 4; i++) {
-            let mid = 0.5 * (clear + under);
-            if lid_over(p + towards * mid, far, size) { under = mid; } else { clear = mid; }
-        }
-        shut = max(shut, select(0.45, 1.0, side == 0) * (1.0 - under / 0.0054));
-        if side == 1 { above = under; }
-    }
-    return vec2<f32>(1.0 - 0.72 * shut, above);
+fn eye_open(p: vec3<f32>, centre: vec3<f32>, up: vec3<f32>, size: vec2<u32>) -> vec2<f32> {
+    let above = lid_edge(p, centre, up, size);
+    let below = lid_edge(p, centre, -up, size);
+    // The upper lid and its lashes shade more, most of it right below them.
+    let near = max(1.0 - above / LID_REACH, 0.0);
+    let shut = max(0.60 * near + 0.35 * near * near * near, 0.40 * max(1.0 - below / LID_REACH, 0.0));
+    return vec2<f32>(1.0 - shut, below);
 }
 
-// Whether the picture has something 0.25 to 16 mm in front of the eye there.
-fn lid_over(q: vec3<f32>, far: f32, size: vec2<u32>) -> bool {
+const LID_REACH: f32 = 0.0054;
+
+// Metres from a point of the eye to where a lid stands over it that way, at
+// most LID_REACH.
+fn lid_edge(p: vec3<f32>, centre: vec3<f32>, towards: vec3<f32>, size: vec2<u32>) -> f32 {
+    // To the first of six steps a lid stands over, then halves to its edge.
+    var clear = 0.0;
+    var under = LID_REACH;
+    for (var i = 1; i <= 6; i++) {
+        let step = LID_REACH / 6.0 * f32(i);
+        if lid_over(p + towards * step, centre, size) { under = step; break; }
+        clear = step;
+    }
+    for (var i = 0; i < 4; i++) {
+        let mid = 0.5 * (clear + under);
+        if lid_over(p + towards * mid, centre, size) { under = mid; } else { clear = mid; }
+    }
+    return under;
+}
+
+// Whether the picture has something there that stands off the eyeball: the
+// ball itself comes nearer too on the way up or down.
+fn lid_over(q: vec3<f32>, centre: vec3<f32>, size: vec2<u32>) -> bool {
     let clip = view.view_proj * vec4<f32>(q, 1.0);
     let px = vec2<i32>((clip.xy / clip.w * vec2<f32>(0.5, -0.5) + 0.5) * vec2<f32>(size));
     if any(px < vec2<i32>(0)) || any(px >= vec2<i32>(size)) { return false; }
     let ndc = (vec2<f32>(px) + 0.5) / vec2<f32>(size) * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
     let hit = view.inv_view_proj * vec4<f32>(ndc, textureLoad(depth_tex, px, 0), 1.0);
-    let gap = far - distance(hit.xyz / hit.w, view.cam.xyz);
-    return gap > 0.00025 && gap < 0.016;
+    let off = distance(hit.xyz / hit.w, centre) - EYE_BALL;
+    return off > 0.0004 && off < 0.016;
 }
 
 fn eye_corner(v: u32) -> vec3<f32> {
@@ -3292,7 +3300,7 @@ fn eye_surface(layer: i32, uv: vec2<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>, ax
     // The point of the unit eye, x to its side, y up, z where it looks.
     let d = (uv - eye_centre(uv)) / EYE_RADIUS * vec2<f32>(1.0, -1.0);
     // Outside its outline lies the wet flesh of the inner corner.
-    if dot(d, d) > 1.5 { return EyeSurface(base * 0.85, n, 0.36, 0.55, 0.6); }
+    if dot(d, d) > 1.5 { return EyeSurface(base * 0.6, n, 0.36, 0.55, 0.6); }
     let z = sqrt(max(1.0 - dot(d, d), 0.04));
     let r = length(d) / IRIS;
     let pixel = max(length(duv_x), length(duv_y)) / (EYE_RADIUS * IRIS);
@@ -3307,7 +3315,7 @@ fn eye_surface(layer: i32, uv: vec2<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>, ax
     if close > 0.0 {
         let v = safe_normalize(view.cam.xyz - p);
         let into = refract(-vec3<f32>(dot(v, x), dot(v, y), dot(v, look)), normalize(local_n), 1.0 / 1.336);
-        let hit = d + into.xy * max(z - 0.88, 0.0) / max(-into.z, 0.3);
+        let hit = d + into.xy * max(z - 0.905, 0.0) / max(-into.z, 0.3);
         let seen = mix(d, hit, 1.0 - smoothstep(0.92, 1.0, r));
         let q = length(seen) / IRIS;
         // A preview too small to hold the note has some colour of the eye there.
@@ -3334,9 +3342,10 @@ fn eye_surface(layer: i32, uv: vec2<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>, ax
         fine *= mix(vec3<f32>(1.0), vec3<f32>(0.86, 0.42, 0.36), red);
         color = mix(base, fine, close);
     }
-    let lids = eye_open(p, y, size);
+    let lids = eye_open(p, p - axes * vec3<f32>(d, z) * EYE_BALL, y, size);
     // Towards its corners the eye turns in under the lids.
-    let open = mix(0.8, lids.x, close) * (1.0 - 0.5 * smoothstep(0.36, 0.74, abs(d.x)));
+    // From further off the upper lid's shade is where it mostly lies.
+    let open = mix(0.36 + 0.5 * smoothstep(0.42, 0.05, d.y), pow(lids.x, 1.35), close) * (1.0 - 0.5 * smoothstep(0.36, 0.74, abs(d.x)));
     // Tears stand along the lower lid and curve up to it: a thin line there
     // mirrors the sky.
     let tear = close * (1.0 - smoothstep(0.00025, 0.00045, lids.y));
@@ -3348,8 +3357,12 @@ fn eye_surface(layer: i32, uv: vec2<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>, ax
     let rise = dot(gleam, y) + 0.05 * (vnoise(d * vec2<f32>(26.0, 3.0) + 5.0) - 0.5);
     let face = smoothstep(0.75, 0.30, rise) * smoothstep(-0.75, -0.35, rise) * smoothstep(-0.1, 0.35, dot(gleam, look));
     // Water mirrors 2.5% where the plain material has 4%.
-    let mirror = 0.62 * mix(0.12, 1.0, max(face, 0.8 * tear));
-    return EyeSurface(color * mix(open, 1.0, 0.25), wet_n, mix(0.17, 0.09, cornea), open, mirror);
+    // Right under the upper lid neither sky nor sun gets to it.
+    let lidded = mix(1.0, smoothstep(0.20, 0.75, lids.x), close * (1.0 - tear));
+    let mirror = 0.62 * lidded * mix(0.12, 1.0, max(face, 0.8 * tear));
+    // The white is no whiter than teeth.
+    let white = smoothstep(1.0, 1.15, r);
+    return EyeSurface(color * mix(1.0, 0.80, white) * mix(open, 1.0, 0.15), wet_n, mix(0.17, 0.09, cornea), open, mirror);
 }
 
 // Kajiya-Kay strand highlight around tangent t, normalised so that its
@@ -4345,7 +4358,6 @@ fn object_material(g: FullPixel) -> FullSurface {
                 nn = eye.n;
                 orm = vec3<f32>(orm.x * eye.open, eye.rough / max(m.roughness, 1e-3), orm.z);
                 gloss = eye.mirror;
-                horizon_blur = 0.45;
             }
         }
     }
@@ -4736,6 +4748,8 @@ fn light_point(g: FullPixel, s: FullSurface) -> LightPoint {
     var skin_rough = SKIN_ROUGHNESS;
     // An eye has the alpha of a plain material; its gloss is what it mirrors.
     let eye = (m.flags & 0xc0000000u) == 0xc0000000u && tex_alpha > 0.75;
+    // (Here, since the light may be a pass of its own.)
+    if eye { horizon_blur = 0.45; }
     if FEATURE_SKIN_HAIR && (m.flags & 0x40000000u) != 0u && gloss < 0.998 && !eye {
         open_skin = min(gloss * 2.0, 1.0);
         let oil = max(gloss * 2.0 - 1.0, 0.0);
@@ -4939,6 +4953,12 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
         // edge field separately affects incident sun; headlights, bounce,
         // environment reflection, emission and fog are unchanged.
         var ambient=(sky_irradiance(n)*sky_vis*meadow_ground_sky*meadow_edge.x+bounce*(1.0-sky_vis))*ao*contact.x;
+        // The sun on the lids, the nose and the cheek lights the eye between
+        // them, and the white passes some on from its lit side.
+        if horizon_blur > 0.0 {
+            let around = vec3<f32>(0.08, 0.050, 0.038) + 0.12 * smoothstep(-0.9, 0.3, dot(n, l));
+            ambient += light.sun_color.rgb * light.sun_dir.w * far_shadow * around * occlusion;
+        }
         let spec_contact=mix(contact.y,contact.x,smoothstep(0.08,0.6,rough));
         var env=mix(bounce/PI,environment(refl,rough,bounce),reflection_vis)*spec_contact;
         // Inside an indoor irradiance volume its probes replace sky and bounce.
@@ -4971,7 +4991,10 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
         if SHADE_PROBE == 9u { textureStore(out_hdr,px,vec4<f32>(min(diffuse*ambient+env,vec3<f32>(65504.0)),1.0)); return; }
         // Traced reflections replace the environment where they hit. Under
         // a clear coat only the coat traces (below): it shows the reflection.
-        let stochastic = sssr_on() && coat <= 0.0 && rough < gi.trace.y;
+        // (Not in an eye: what the picture holds round it is its own face,
+        // which `eye_surface` already leaves out of what it mirrors.)
+        let traces = horizon_blur == 0.0;
+        let stochastic = traces && sssr_on() && coat <= 0.0 && rough < gi.trace.y;
         // Reflection probes where a box holds the point: the room's live
         // capture, box-projected, at the roughness's mip, with the specular
         // occlusion; screen-space reflections replace it where they hit.
@@ -4984,7 +5007,7 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
             let local = mix(probe.rgb * spec_contact, ambient / PI, broad);
             env = mix(env, local, probe.a);
         }
-        if coat <= 0.0 && rough < gi.trace.y && !stochastic {
+        if traces && coat <= 0.0 && rough < gi.trace.y && !stochastic {
             let traced = traced_reflection(p, visibility_n, refl, rough, px, size, dist);
             env = mix(env, traced.rgb, traced.a);
         }

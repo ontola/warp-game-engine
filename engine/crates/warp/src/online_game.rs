@@ -203,9 +203,9 @@ impl LuaGame {
             let cams = r.players.iter().filter_map(|id| c.roster.iter().find(|p| p.id == *id))
                 .map(|p| online::cam_out(&if c.shared_view { shared.unwrap_or(p.cam) } else { p.cam })).collect();
             let mut f = r.base.diff(&c, c.tick);
+            f.hud = r.base.hud(hud.iter().map(|h| online::hud_out(h, &c.fonts)).collect());
             drop(c);
             f.cams = cams;
-            f.hud = r.base.hud(hud.iter().map(online::hud_out).collect());
             f.sounds = sounds.clone();
             let (a, b, hb) = (online::wire_size(&f.full) + online::wire_size(&f.looks) + online::wire_size(&f.wires), online::wire_size(&f.poses), online::wire_size(&f.hud));
             let msg = Down::Frame(f);
@@ -295,7 +295,7 @@ impl LuaGame {
                         c.humans.tick(online::send_every(self.cfg.tick_rate) as f32 / self.cfg.tick_rate);
                         let viewers: Vec<usize> = c.roster.iter().enumerate().filter(|(_, p)| !p.bot).map(|(i, _)| i).collect();
                         for (k, cam) in fr.cams.iter().enumerate() { if let Some(&i) = viewers.get(k) { c.roster[i].cam = online::cam_in(cam); } }
-                        if let Some(patch) = &fr.hud { patch.apply(&mut f.wire_hud); f.hud = f.wire_hud.iter().map(online::hud_in).collect(); }
+                        if let Some(patch) = &fr.hud { patch.apply(&mut f.wire_hud); f.hud = f.wire_hud.iter().map(|h| online::hud_in(h, &c.fonts)).collect(); }
                         for s in &fr.sounds { let tick = c.tick; let _ = c.sounds.play(&s.name, &s.params, s.at, s.db, s.pitch, tick); }
                     }
                 }
