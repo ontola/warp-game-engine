@@ -850,6 +850,27 @@ pub struct Scene {
 }
 
 impl Scene {
+    /// What the scene holds, by name, as plain bytes: for a test that two
+    /// ways to build one give the same scene.
+    pub fn contents(&self) -> Vec<(String, Vec<u8>)> {
+        let mut all: Vec<(String, Vec<u8>)> = vec![
+            ("vertices".into(), bytemuck::cast_slice(&self.vertices).to_vec()),
+            ("cluster verts".into(), bytemuck::cast_slice(&self.cluster_verts).to_vec()),
+            ("tris".into(), bytemuck::cast_slice(&self.tris).to_vec()),
+            ("clusters".into(), bytemuck::cast_slice(&self.clusters).to_vec()),
+            ("materials".into(), bytemuck::cast_slice(&self.materials).to_vec()),
+            ("instances".into(), bytemuck::cast_slice(&self.instances).to_vec()),
+            ("aux".into(), bytemuck::cast_slice(&self.aux).to_vec()),
+            ("sky".into(), self.sky.as_ref().map(|s| bytemuck::cast_slice(&s.2).to_vec()).unwrap_or_default()),
+        ];
+        for t in &self.textures {
+            let maps = [Some(&t.rgba), t.normal.as_ref(), t.orm.as_ref()];
+            all.push((t.name.clone(), maps.into_iter().flat_map(|i| i.map(|i| i.as_raw().clone()).unwrap_or_default()).collect()));
+        }
+        all.extend(self.skinning.actors.iter().enumerate().map(|(i, a)| (format!("actor {i}"), format!("{:?}", a.influences).into_bytes())));
+        all
+    }
+
     /// Exact immutable mesh buffers and reserved array sizes, for rewinding
     /// runtime state on the same renderer. This does not compare textures or
     /// dynamic instance/material/auxiliary values; those still need restoring.
