@@ -210,6 +210,21 @@ jobs:
             build/sideways-windows.zip
             build/release-sha256.txt
           if-no-files-found: error
+  # The one check main requires (a branch rule): every job above passed or
+  # was not needed for this change.
+  passed:
+    name: CI passed
+    needs: [scope, browser-page, tests, native]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          [ "$FAILED" = false ]
 # CI checks native CPU/shader/build/package behavior. GPU quality/performance and
 # physical controllers require the separate local acceptance fixtures.
 # DLSS SDK binaries are optional and are not fetched or redistributed by CI.
