@@ -12,11 +12,16 @@ local LEAF=WIDTH/2-.03
 local OPEN=1.42
 local NEAR,FAR=34,46
 local FRAME="#3b3d3c"
+local GLASS={color="#8e9b95",roughness=.055,glass=.064}
+local RAIL={color=FRAME,metal=.8,roughness=.35}
+local BAR={color="#b08d57",metal=1,roughness=.3}
 -- How far in front of and behind the doorway someone counts.
 local REACH=1.45
 
 function doors.new(city)
 	local s={doors={}}
+	-- Leaves come and go as players walk: their meshes are made once here.
+	for _,look in {GLASS,RAIL,BAR} do world.warm("cube",look) end
 	for _,b in city.buildings do
 		-- Lane houses and shuttered shops have their own fronts.
 		if b.structure and b.door and not b.shutter then
@@ -26,20 +31,23 @@ function doors.new(city)
 	return s
 end
 
+-- Four entities a leaf, all sharing warmed cube meshes: the glass, bronze
+-- patch rails at top and bottom (a frameless leaf) and one push bar through
+-- the glass, standing proud of both faces.
+
+local function cube(look,o,parent)
+	for k,x in look do o[k]=x end
+	o.solid,o.tag=false,"scenery"
+	return world.spawn("cube",o,parent)
+end
+
 local function spawn(d,side)
-	local panel=world.spawn("cube",{pos=d.door,size=v(LEAF-.1,HEIGHT-.16,.024),
-		color="#8e9b95",roughness=.055,glass=.064,solid=false,tag="scenery"})
-	-- A bronze frame, and a push bar near the free edge on both faces.
-	local parts={}
-	for _,p in {{0,HEIGHT/2-.04,LEAF,.08},{0,-HEIGHT/2+.06,LEAF,.12},
-		{-side*(LEAF/2-.03),0,.06,HEIGHT},{side*(LEAF/2-.03),0,.06,HEIGHT}} do
-		table.insert(parts,world.spawn("cube",{pos=v(p[1],p[2],0),size=v(p[3],p[4],.05),
-			color=FRAME,metal=.8,roughness=.35,solid=false,tag="scenery"},panel))
-	end
-	for _,face in {-1,1} do
-		table.insert(parts,world.spawn("cube",{pos=v(-side*(LEAF/2-.32),-.1,face*.06),size=v(.035,.62,.035),
-			color="#b08d57",metal=1,roughness=.3,solid=false,tag="scenery"},panel))
-	end
+	local panel=cube(GLASS,{pos=d.door,size=v(LEAF-.02,HEIGHT-.1,.024)})
+	local parts={
+		cube(RAIL,{pos=v(0,HEIGHT/2-.06,0),size=v(LEAF,.12,.05)},panel),
+		cube(RAIL,{pos=v(0,-HEIGHT/2+.09,0),size=v(LEAF,.18,.05)},panel),
+		cube(BAR,{pos=v(-side*(LEAF/2-.32),-.1,0),size=v(.035,.62,.155)},panel),
+	}
 	return {side=side,panel=panel,parts=parts,angle=0,sign=0}
 end
 
