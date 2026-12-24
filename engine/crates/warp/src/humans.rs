@@ -298,7 +298,7 @@ pub const JOINT_NAMES: &[(&str, Bone)] = &[("head", Bone::Head), ("neck", Bone::
     ("hand_l", Bone::HandL), ("hand_r", Bone::HandR), ("knee_l", Bone::CalfL), ("knee_r", Bone::CalfR), ("foot_l", Bone::FootL), ("foot_r", Bone::FootR)];
 
 /// The poses a game can ask for (`humans.set(id, {pose = ...})`).
-pub const POSES: &[&str] = &["walk", "idle", "sit", "crouch", "feed", "rise", "wave", "reach", "raise", "strike", "aim", "hold", "shove", "attack", "punch", "jab", "hit", "hit_head", "dead", "down", "cast", "roll", "grab", "climb", "climb_up", "vault", "board", "pat"];
+pub const POSES: &[&str] = &["walk", "idle", "sit", "crouch", "feed", "rise", "wave", "reach", "raise", "strike", "aim", "hold", "shove", "attack", "punch", "jab", "hit", "hit_head", "dead", "down", "cast", "roll", "grab", "climb", "climb_up", "vault", "board", "pat", "push"];
 
 pub(crate) fn is_traversal(name: &str) -> bool {
     matches!(name, "grab" | "climb" | "climb_up" | "vault" | "board")
@@ -1921,6 +1921,10 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
             let neck = at(Bone::Neck, palette);
             turn(palette, &[rig.joint[Bone::Neck as usize], rig.joint[Bone::Head as usize]],
                 neck, Quat::from_rotation_x(-angle * weight));
+        }
+        "push" if t > 0. => {
+            let target = p.prev_hold.grip.lerp(p.hold.grip, alpha) / p.size;
+            hands::push(rig, body, palette, target, t);
         }
         "hold" => {
             let angle = p.prev_hold.pitch + (p.hold.pitch - p.prev_hold.pitch) * alpha;

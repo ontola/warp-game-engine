@@ -24,7 +24,8 @@ hand-over-hand traverses, pull-ups and getting into and out of parked cars,
 with the outside hand pulling the door open and shut. Its players and
 patrol officer move their fingers with each action. The five traversal
 poses use the existing replicated pose, progress and target fields.
-Building doors that a hand pushes open are still open.
+Glass doors in the street entrances open as the player's palm pushes them
+(`push` pose).
 
 ## Warp Humans
 

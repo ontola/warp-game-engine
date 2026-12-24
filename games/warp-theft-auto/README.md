@@ -150,7 +150,7 @@ The front seats follow the chassis as it leans. The officers bend their knees to
 
 To reproduce the bench, ledge and car tour with the same seed and camera angles, run `cargo run --locked -p warp --example wta_climb -- build/wta-climb`. It saves a 30 fps sequence of PNG images.
 
-Walk through the entrance under the lit strip to enter any office, hotel or dock warehouse. The ground floors have reception desks, conference areas, hotel suites or freight racks. You can walk back out through the same doorway.
+Walk through the entrance under the lit strip to enter any office, hotel or dock warehouse. Its glass double doors swing away from you as your hand pushes the bar, and close behind you. The ground floors have reception desks, conference areas, hotel suites or freight racks. You can walk back out through the same doors.
 
 Each of the twelve traffic cars has a seated Warp Human driver. You can see and hit the driver through the windows. A metal door or pillar can stop the shot. Taking a slow car makes its driver step out and run. Trapped drivers also try to get out when their escape stalls or the car catches fire.
 

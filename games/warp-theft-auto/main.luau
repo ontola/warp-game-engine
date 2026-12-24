@@ -28,6 +28,7 @@ local officer = require("officer")
 local cruiser = require("cruiser")
 local station = require("station")
 local breakables = require("breakables")
+local doors = require("doors")
 
 local function join(player)
 	mobility.join(state.fleet, player.id)
@@ -61,6 +62,7 @@ local function init()
 	cruiser.warm(state.fleet)
 	if fresh then state.fleet.waitingDriverCar=nil end
 	state.interiors = interiors.new(state.city.buildings)
+	state.doors = doors.new(state.city)
 	traffic.add(state.fleet)
 	for _, player in players.list() do join(player) end
 	if fresh then
@@ -121,6 +123,7 @@ local function tick(dt, input)
 	cinematic.tick(state,movie,dt)
 	director.tick(state,dt)
 	state.population.scene = if movie and not movie.done then movie else nil
+	doors.tick(state.doors, state.city, state.fleet.players, state.population, dt)
 	population.tick(state.population, state.city, state.fleet.players, dt, state.clock.hour, state.interiors)
 	room.animatePets(state.interiors,state.population,dt)
 	interiors.shadows(state.interiors,state.city,state.population,state.fleet.players)
