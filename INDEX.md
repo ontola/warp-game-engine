@@ -211,7 +211,7 @@ All art is Warp primitives; 9 synth patches `sounds/*.luau`.
 
 ### Downhill Rush (`games/downhill-rush`): one-screen downhill BMX, 1-4 plus bots
 
-- **Assets**: no models, all procedural low poly. Synth patches `sounds/world|bike|ui.luau`; `sounds/brief.json` for the sound picker.
+- **Assets**: baked props in `assets/props/` with `-low` versions for phones: chalets, adobe houses, race gates, cars (`tools/bake_built.py`), grass, shrubs, sheep, cactus (`tools/bake_props.py`), scanned rocks and ferns (`tools/scan_props.py`) [reusable]. Synth patches `sounds/world|bike|ui.luau`, and `sounds/nature.luau` with birds, insects, wind and brook per landscape [reusable]; `sounds/brief.json` for the sound picker.
 - **Logic** (`lib/`): `course` (analytic mountain with sections: fork, ridge, ramp, village) [reusable], `mountain` (30 m chunk streaming from a fixed mesh pool) [reusable], `bike` (rider physics, 15-point stick ragdoll) [reusable], `rider` (16-piece rider), `bot` (scores a fan of lines), `traffic` (cars, hikers, wildlife), `hud` (sticker style), `audio` (per-cue level, pitch variance, cooldown) [reusable], `lowpoly` (flat-shaded mesh builder, colour in uv) [reusable], `marks`, `landing`, `rng` [reusable].
 - Realistic revamp uses engine vegetation, scanned rocks and Warp Human riders (see the game README).
 
