@@ -9,8 +9,9 @@ tick_rate = 60
 seed = 1948
 fresh_seed = true
 sky = "afternoon:clear"
-# Retain room-streaming headroom for 72 additional poles and four shop displays.
-max_entities = 2892
+# Retain room-streaming headroom for 72 additional poles and four shop displays,
+# plus 751 breakable street props (new cones, barriers, crates, café sets).
+max_entities = 3456
 steps = 3600000
 memory_mb = 96
 

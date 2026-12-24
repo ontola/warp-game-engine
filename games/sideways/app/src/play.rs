@@ -1481,10 +1481,8 @@ impl App {
         }
         g.renderer.set_wind(&g.gpu,&self.ambient_clock.wind(self.args.nature))?;
         g.renderer.set_animation_time(self.ambient_clock.seconds)?;
-        if self.built.scene.meadow.is_some() {
-            g.renderer.set_meadow_pressure(&g.gpu, self.race.frame as f64 / 120.0,
-                &visuals::meadow_footprints(&self.race, &poses, false))?;
-        }
+        self.built.press_plants(&g.gpu, &g.renderer, self.race.frame as f64 / 120.0,
+            &visuals::meadow_footprints(&self.race, &poses, false))?;
         let wheel_alpha = if self.scenario.is_some() || self.paused || !running { 1.0 } else { self.accumulator * 120.0 };
         self.built.posts.draw(&mut self.built.scene, &g.gpu, &g.renderer, wheel_alpha as f32)?;
         self.built.audience.animate_at(&g.gpu, &g.renderer, render_light.time, poses.iter().map(|p| p.pos), wheel_alpha as f32)?;
@@ -1722,7 +1720,7 @@ impl App {
                 render::write_png(Path::new(path), size.width, size.height, &g.gpu.read_rgba8(target))?;
                 if self.args.feedback {
                     let png=Path::new(path);
-                    let mut meta=serde_json::json!({"capture":{"size":[size.width,size.height],"png":png},
+                    let mut meta=serde_json::json!({"seed":self.args.seed,"capture":{"size":[size.width,size.height],"png":png},
                         "drive":self.recorder.capture(&self.race,self.args.biome.as_deref())});
                     crate::drive_capture::save_visibility(png,&mut meta,capture_stats.as_ref().unwrap(),&self.built)?;
                     std::fs::write(png.with_extension("json"),serde_json::to_vec(&meta).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;

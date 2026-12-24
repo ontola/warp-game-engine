@@ -52,7 +52,9 @@ a bonus. After the hearing, the player takes a seat in Port Donuts. The
 
 [Sideways roadside spectators](roadside-crowds.md) use Warp Humans by default on desktop and web. Groups at the gates and along the course share a pool of up to 256 people across all views. They cheer as cars approach. Roadside crowds preload the face mesh and use it above 56 internal pixels per person. Grass can hide people and water behind it.
 
-Sideways cars can knock over roadside markers and [spectators](roadside-crowds.md#vehicle-contact). The falling spectators use the shared Rapier human joint limits. The road and water meet on both banks of the shallow fords.
+Sideways cars can knock over roadside markers and [spectators](roadside-crowds.md#vehicle-contact). The falling spectators use the shared Rapier human joint limits. Native and browser races blend worn road surfaces and shorten grass at the verge. The terrain material shades exposed beds of rock on steep cuts and damp gravel at the waterline. Streams have a local current, stones and rushes along the banks, and short wakes from moving wheel contacts.
+
+Sideways uses the HDR sky backdrop for distant mountain ranges. The nearer wooded hills remain geometry. Woodland ferns and patches of seasonal flowers bend under passing cars in both native and browser races.
 
 [Tyre sound](audio.md#tyre-sound) in Sideways and Warp Theft Auto uses the shared contact and slip telemetry. The pitch changes with speed and traction. Loose surfaces add a low gravel rumble and wet surfaces damp the rubber squeal.
 
@@ -186,11 +188,12 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
   (step 2), [world overrides](world-overrides.md) (step 3, CPU only).
 - Ditches, streams and rivers keep their share of water at every LOD
   (`Sample::film`); ditches are also drawn per pixel up close.
-- [Water optics](water.md) (8 November): opt-in refraction (bed through
-  absorbing water, Fresnel, caustics) on top of the traced reflections
-  (`Lighting::water`, `KERN_WATER=1`, F10 Light menu). **Open:** checked on
-  lavapipe only; not timed or checked on the Mac or the RTX 5070 Ti before
-  it can become the default; water colour is not a style setting yet.
+- Swiss valleys have glacial lakes and irregular riverbanks. The arboretum
+  enables [water optics](water.md) by default, including wind ripples,
+  slope-dependent currents, whitewater, refraction and caustics. F7 and
+  F8 visit the river and lake in Swiss seed 115. Other games opt in with
+  `Lighting::water` or `KERN_WATER=1`. Mac validation and a choice of water
+  colour per region remain open.
 - `terrain_fly --town` builds buildings (`GeometryCategory::Structures`) on
   zoned plots.
 - **Next:** step 4, hierarchical GPU placement (with a GPU id table for

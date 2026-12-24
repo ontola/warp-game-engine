@@ -152,6 +152,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     #[derive(Deserialize)]
     struct Capture {
+        #[serde(default)]
+        seed: u64,
         drive: Tape,
     }
     let capture: Capture = serde_json::from_slice(&fs::read(&args[0]).map_err(|e| e.to_string())?)
@@ -187,6 +189,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         &looks,
     )?;
     let mut traffic = crate::roadside_hits::Traffic::new(&race);
+    let mut wheels = crate::wheel_effects::WheelEffects::new(capture.seed);
     let mut trees = tape.runs[0].trees;
     let baseline =
         tree_tuning::Baseline::prepare_optional_stage(&mut built.scene, &mut race.phys, trees)?;
@@ -222,6 +225,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
             race.step_with_inputs(&mut timings, &run.controls);
             if gpu.is_some() {
                 traffic.advance(&race, &mut built.posts, &mut built.audience);
+                // Include one second of pre-roll for the surface wake.
+                // Long replays need no particle history from the starting grid.
+                if tape.end - race.frame <= WINDOW + 120 {
+                    wheels.step(&race);
+                }
             }
             if tape.end - race.frame >= WINDOW {
                 continue;
@@ -253,11 +261,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     built.audience.prepare(&built.scene, gpu, renderer)?;
                 }
                 built.posts.draw(&mut built.scene, gpu, renderer, 1.)?;
+                wheels.upload(gpu, renderer, 1.)?;
                 built.audience.animate(gpu, renderer, light.time, poses.iter().map(|p| p.pos))?;
-                if built.scene.meadow.is_some() {
-                    renderer.set_meadow_pressure(gpu, race.frame as f64 / 120.,
-                        &visuals::meadow_footprints(&race, &poses, false))?;
-                }
+                built.press_plants(gpu, renderer, race.frame as f64 / 120.,
+                    &visuals::meadow_footprints(&race, &poses, false))?;
                 if let Some(range) = dirty {
                     renderer.update_instances(gpu, range.start, &built.scene.instances[range])?;
                 }

@@ -295,7 +295,7 @@ impl Inspector {
     pub fn direction(&self) -> Vec2 {
         Vec2::from_angle((self.panel.value(HEADING) as f32).to_radians())
     }
-    pub fn hud(&self, hud: &mut render::hud::HudDrawList) {
+    pub fn hud(&self, hud: &mut render::hud::HudDrawList, water_views: bool) {
         use render::hud::{FontFace, TextAlign, TextRun};
         let p = &self.panel;
         if p.is_open() {
@@ -305,19 +305,61 @@ impl Inspector {
         let unit = (h / 1080.).clamp(0.75, 2.);
         hud.text.push(TextRun {
             id: 1,
-            text: "F1  Menu".into(),
+            text: if water_views {
+                "F1  Menu     F7  Rivier     F8  Meer"
+            } else {
+                "F1  Menu"
+            }
+            .into(),
             position: [18. * unit, 16. * unit],
             bounds: [0., 0., w, h],
             font_size: 17. * unit,
             color: [250, 250, 245, 220],
             font: FontFace::Body,
             align: TextAlign::Left,
-            width: 110. * unit,
+            width: (w - 36. * unit).max(0.),
         });
     }
 }
 
+// Same poses as --at (x, z, metres above the surface, yaw, pitch).
+const RIVER: [f32; 5] = [472., 1760., 3.8, 2.39, -0.16];
+const LAKE: [f32; 5] = [-772., 208., 2.3, -0.376, -0.095];
+
 impl Fly {
+    pub(super) fn has_water_views(&self) -> bool {
+        self.seed == 115
+            && super::STYLES[self.style] == "swiss"
+            && self.shown == (self.seed, self.style)
+    }
+
+    pub(super) fn water_view(&self, key: u8) -> Option<(&'static str, [f32; 5])> {
+        if !self.has_water_views() {
+            return None;
+        }
+        match key {
+            7 => Some(("Rivier", RIVER)),
+            8 => Some(("Meer", LAKE)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn jump_to_water(&mut self, key: u8) -> bool {
+        let Some((_, pose)) = self.water_view(key) else {
+            return false;
+        };
+        let Some(t) = &mut self.inspector else {
+            return false;
+        };
+        // The comparison layouts only draw trees at home. Ground tracking
+        // would replace the viewpoint's height again on the next tick.
+        t.panel.set_value(LAYOUT, 0.);
+        t.panel.set_value(FOLLOW, 0.);
+        self.tree_controls();
+        self.place_camera(pose);
+        true
+    }
+
     pub(super) fn tree_home(&mut self) {
         let Some(t) = &self.inspector else { return };
         let s = Selection::read(&t.panel);
@@ -916,7 +958,60 @@ impl Stand {
 
 #[cfg(test)]
 mod tests {
+    use super::super::{DEFAULT_STYLE, World};
     use super::*;
+    use app::Game;
+
+    fn demo(seed: u32, style: usize) -> Fly {
+        let world = World {
+            arboretum: true,
+            trees: false,
+            ..World::default()
+        };
+        let mut fly = Fly::unbuilt(seed, style, world);
+        fly.inspector = Some(Inspector::new(0.4));
+        fly
+    }
+
+    #[test]
+    fn water_shortcuts_leave_other_worlds_untouched() {
+        for (seed, style) in [(114, DEFAULT_STYLE), (115, 2)] {
+            let mut fly = demo(seed, style);
+            for key in [7, 8] {
+                assert_eq!(fly.editor_shortcut(key), None);
+                assert!(!fly.function_key(key));
+            }
+            assert_eq!(fly.pos, Vec3::ZERO);
+            assert_eq!((fly.seed, fly.style), (seed, style));
+            assert!(fly.building.is_none());
+        }
+    }
+
+    #[test]
+    fn water_shortcuts_frame_a_flowing_river_and_a_still_lake() {
+        let mut fly = demo(115, DEFAULT_STYLE);
+        assert!(!fly.function_key(4));
+        for (key, name) in [(7, "Rivier"), (8, "Meer")] {
+            assert_eq!(fly.editor_shortcut(key), Some((name, false)));
+            fly.turn = (0.25, 0.1);
+            fly.inspector.as_mut().unwrap().panel.set_value(FOLLOW, 1.);
+            assert!(fly.function_key(key));
+            assert_eq!(fly.prev, fly.pos);
+            assert_eq!(fly.turn, (0., 0.));
+            assert!(fly.hug.is_none());
+            // March the centre ray to the first terrain surface.
+            let style = fly.style();
+            let hit = (1..=600)
+                .find_map(|i| {
+                    let p = fly.pos + fly.forward() * (i as f32 * 0.25);
+                    let s = terrain_field::eval(p.x, p.z, 0.02, fly.seed, &style);
+                    (p.y <= s.pos.y).then_some(s)
+                })
+                .expect("water in the centre of the frame");
+            assert!(hit.water > 0.1, "{name}");
+            assert_eq!(hit.current.length() > 0., key == 7, "{name}");
+        }
+    }
 
     #[test]
     fn growth_reuses_each_seed_and_detail_changes_only_the_cut() {

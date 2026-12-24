@@ -230,6 +230,68 @@ a crooked smile and an arched brow). It works with or without a suit.
 The fitter reads one byte per shared profile at load time. The character
 keeps its existing mesh topology, expression weights and animation rig.
 
+### Colours, skin and eyes of a face
+
+`look` pins what the seed otherwise decides about a close-up face. Amounts run
+from 0 to 1, colours are sRGB hex, and whatever is left out stays seeded.
+
+```toml
+[humans.reception]
+count = 1
+skin = "#cb9579"
+look = { eyes = "#6b7f8c", ring = 0.7, pupil = 0.4, veins = 0.1, redness = 0.4, freckles = 0.6, shine = 0.3, hair = "#8a4a24" }
+```
+
+| Key | What it sets |
+| --- | --- |
+| `eyes` | the iris |
+| `ring` | the dark ring round the iris, from none to broad and black |
+| `pupil` | from a pinhole to wide open |
+| `veins` | blood vessels in the white of the eye |
+| `redness` | blood on cheeks, nose and ears |
+| `freckles` | how many and how dark |
+| `shine` | from dry and matt to oily skin |
+| `hair` | hair, brows and beard, before age greys them |
+
+`skin` and `hair` are the colour of the material, not of a photograph: fair
+skin is about `#cb9579`, and much lighter than `#d8a58c` turns to chalk in the
+sun. Shape, age, haircut and beard have their own keys (`features`, `age`,
+`tailoring`). Every person of the pool gets the look, so give someone in
+particular a pool of their own. The crowd's shared faces ignore it.
+
+### Shape of a face
+
+`features` pins the shape of a close-up face, one trait at a time. Every value
+runs from -1 to 1 with 0 the middle, and whatever is left out stays seeded.
+
+```toml
+[humans.reception]
+count = 1
+features = { nose_length = 0.5, nose_width = -0.6, jaw_width = -0.7, cheekbones = 0.8, lips = -0.5 }
+```
+
+| Key | From -1 to 1 |
+| --- | --- |
+| `nose_width` | narrow to broad |
+| `nose_length` | short to standing far out |
+| `nose_tip` | hanging to turned up |
+| `nose_bridge` | dipped to humped |
+| `jaw_width` | narrow to square |
+| `chin_length` | short to long |
+| `chin_out` | receding to jutting |
+| `cheekbones` | flat to pronounced |
+| `cheeks` | hollow to full |
+| `lips` | thin to full |
+| `mouth_width` | small to wide |
+| `eye_spacing` | close together to far apart |
+| `eye_tilt` | outer corners down to up |
+| `brow_height` | low to high |
+| `brow_ridge` | smooth to heavy |
+
+The ends go a little past what a seed draws. Several ends at once add up: a
+square jaw (0.9) with full cheeks looks swollen, so stay near 0.5 when many
+are set. The crowd's shared faces ignore these.
+
 ### Body proportions
 
 Weight is a visual control. Extreme weight-to-height ratios saturate to keep

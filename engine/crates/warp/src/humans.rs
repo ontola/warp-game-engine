@@ -813,7 +813,7 @@ impl Pool {
         let all = self.skeletons.get_or_init(|| (0..self.cfg.variety.max(1)).filter_map(|k| {
             let person = self.person(name, k);
             let mut skeleton = rig.skeleton_of(&person).ok()?;
-            skeleton.chin = Character::warp_human_chin(&person);
+            skeleton.chin = Character::warp_human_chin(&person, &self.cfg.features.unwrap_or_default());
             if let Some(profile) = self.anatomy(name, k) {
                 let (soft, muscle) = profile.composition(&person);
                 let [waist, hips, ..] = profile.contour();
@@ -1109,6 +1109,8 @@ impl Humans {
             if let Some(profile) = pool.anatomy(name, k) {
                 style.get_or_insert_with(Default::default).anatomy = Some(profile);
             }
+            if pool.cfg.look.is_some() { style.get_or_insert_with(Default::default).look = pool.cfg.look; }
+            if pool.cfg.features.is_some() { style.get_or_insert_with(Default::default).features = pool.cfg.features; }
             let fingers = pool.cfg.fingers && !street;
             let mut model = rig.character.warp_human_styled(
                 &person,

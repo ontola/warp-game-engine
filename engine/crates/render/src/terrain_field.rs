@@ -42,6 +42,8 @@ pub struct Sample {
     /// Height of the tors this ground can raise (metres), wherever the
     /// sample itself falls: the LOD refines tor ground before they blur.
     pub tors: f32,
+    /// Horizontal current (x, z) in m/s. Zero on dry land and still water.
+    pub current: Vec2,
 }
 
 impl Sample {
@@ -109,13 +111,14 @@ pub struct Style {
     /// open ground, 1 a closed canopy nearly everywhere a tree can grow
     /// (rainforest). forest_field::site reads it.
     pub forest_cover: f32,
-    pub _pad: f32,
+    /// Glacial lakes, winding river channels and their stony banks.
+    pub glacial: f32,
 }
 
 impl Default for Style {
     fn default() -> Self {
         Style { mountains: 0.5, peaks: 0.5, snow_line: 1500.0, hills: 1.0, rivers: 0.5, streams: 0.5, rocks: 0.5, boulders: 1.0, moor: 0.5, grass: 1.0,
-            dunes: 0.0, ditches: 0.0, ponds: 0.0, forest_slopes: 0.0, forest_cover: 0.0, _pad: 0.0 }
+            dunes: 0.0, ditches: 0.0, ponds: 0.0, forest_slopes: 0.0, forest_cover: 0.0, glacial: 0.0 }
     }
 }
 
@@ -127,7 +130,7 @@ impl Style {
     /// Swiss valleys: rolling green pasture low down, rugged rock and snow
     /// high up, with the peaks reaching into the clouds.
     pub fn swiss() -> Self {
-        Style { mountains: 0.6, peaks: 1.0, snow_line: 1750.0, hills: 1.3, rivers: 0.5, streams: 0.8, rocks: 0.9, moor: 0.05, forest_slopes: 1.0, ..Style::default() }
+        Style { mountains: 0.6, peaks: 1.0, snow_line: 1750.0, hills: 1.3, rivers: 0.5, streams: 0.8, rocks: 0.9, moor: 0.05, forest_slopes: 1.0, glacial: 1.0, ..Style::default() }
     }
     /// A style by name: default, lowland, alpine or swiss.
     pub fn named(name: &str) -> Option<Self> {
@@ -195,6 +198,15 @@ fn line(n: Vec3, freq: f32) -> f32 {
     (n.x.abs() / g).min(1000.0)
 }
 
+// Project the fall onto the channel. The square-root law keeps gentle
+// reaches flowing while the fastest rapids approach a terminal speed.
+fn current(axis: Vec2, downhill: Vec2) -> Vec2 {
+    let tangent = axis / axis.length().max(1e-6);
+    let grade = tangent.dot(downhill);
+    let speed = (0.35 + 7.0 * grade.abs().sqrt()).min(5.8);
+    tangent * (speed * sign(grade >= 0.0))
+}
+
 fn rotate(q: Vec2) -> Vec2 { Vec2::new(1.6 * q.x - 1.2 * q.y, 1.2 * q.x + 1.6 * q.y) }
 
 fn mix(a: f32, b: f32, t: f32) -> f32 { a * (1.0 - t) + b * t }
@@ -251,13 +263,18 @@ fn sign(c: bool) -> f32 { if c { 1.0 } else { -1.0 } }
 pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     let sd = |k: u32| seed.wrapping_add(k);
     let p = Vec2::new(x, z) / BASE;
-    let region = noised(p * 0.25 + Vec2::new(3.1, 7.7), sd(1)).x + 0.5 * noised(p * 0.5 + Vec2::new(1.3, 2.9), sd(1)).x;
-    let alpine = smooth(0.0, 0.45, noised(p * 0.15 + Vec2::new(8.3, 1.9), sd(18)).x + 0.3 * region + 0.8 * (st.peaks - 0.5))
-        * smooth(0.0, 0.1, st.peaks);
+    let region_a = noised(p * 0.25 + Vec2::new(3.1, 7.7), sd(1));
+    let region_b = noised(p * 0.5 + Vec2::new(1.3, 2.9), sd(1));
+    let region = region_a.x + 0.5 * region_b.x;
+    let massif = noised(p * 0.15 + Vec2::new(8.3, 1.9), sd(18));
+    let alpine_mask = massif.x + 0.3 * region + 0.8 * (st.peaks - 0.5);
+    let alpine = smooth(0.0, 0.45, alpine_mask) * smooth(0.0, 0.1, st.peaks);
     let mountains = smooth(-0.1, 0.45, region + 1.2 * (st.mountains - 0.5)).max(alpine);
     let bedrock = smooth(-0.1, 0.3, noised(p * 0.6 + Vec2::new(5.5, 0.4), sd(2)).x);
     let moor = smooth(-0.2, 0.25, noised(p * 0.9 + Vec2::new(2.2, 8.1), sd(6)).x + 1.2 * (st.moor - 0.5));
-    let warp = Vec2::new(noised(p * 1.5 + Vec2::new(5.2, 1.3), sd(3)).x, noised(p * 1.5 + Vec2::new(1.7, 9.2), sd(3)).x);
+    let warp_x = noised(p * 1.5 + Vec2::new(5.2, 1.3), sd(3));
+    let warp_z = noised(p * 1.5 + Vec2::new(1.7, 9.2), sd(3));
+    let warp = Vec2::new(warp_x.x, warp_z.x);
     let mut q = p + warp * 0.12;
 
     let river_n = noised(p * 0.7 + warp * 0.3 + Vec2::new(9.1, 4.4), sd(4));
@@ -323,7 +340,8 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     let big = noised(p * 0.5 + Vec2::new(4.4, 7.3), sd(21));
     let fold = (big.x * big.x + 0.01).sqrt();
     let fu = ((0.55 - fold) / 0.45).clamp(0.0, 1.0);
-    let uplift = alpine * (300.0 + 700.0 * rs * rs * (3.0 - 2.0 * rs) + 800.0 * fu * fu * (3.0 - 2.0 * fu));
+    let rise = 300.0 + 700.0 * rs * rs * (3.0 - 2.0 * rs) + 800.0 * fu * fu * (3.0 - 2.0 * fu);
+    let uplift = alpine * rise;
     let duplift = Vec2::new(big.y, big.z) * (-alpine * 800.0 * 6.0 * fu * (1.0 - fu) / 0.45 * big.x / fold * (0.5 / BASE))
         + drs * (alpine * 700.0 * 6.0 * rs * (1.0 - rs));
     let mut y = h * amp + uplift;
@@ -347,7 +365,7 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
 
     // High troughs keep only the broadest shapes, so their floors run level.
     let gl = mix2(low_slope, low_slope1, alpine) * (amp / BASE);
-    let floor_y = (mix(low, low1, alpine) - 0.1) * amp + uplift
+    let mut floor_y = (mix(low, low1, alpine) - 0.1) * amp + uplift
         // rn flips sign on the centre line, so extrapolate by the true
         // distance there: a faded river must not step the floor.
         - river_on * rl.min(600.0) * (gl.x * rn.x + gl.y * rn.y);
@@ -358,16 +376,50 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     let wall = mix(50.0 + 2.0 * relief, 200.0 + 1.4 * relief, alpine);
     let rt = ((river - floor_w) / wall).clamp(0.0, 1.0);
     let ru = 1.0 - rt;
-    let rv = mix(rt * rt * (3.0 - 2.0 * rt), 1.0 - ru * ru * ru, alpine);
+    let mut rv = mix(rt * rt * (3.0 - 2.0 * rt), 1.0 - ru * ru * ru, alpine);
     // The floor is flat: no slope where rt is clamped at 0.
     let drv = if rt > 0.0 { mix(6.0 * rt * ru, 3.0 * ru * ru, alpine) / wall } else { 0.0 };
-    y = floor_y + (y - floor_y) * rv;
-    g = g * rv + rn * (relief * drv);
-    let meander = noised(p * 9.0 + warp, sd(13)).x * 0.7 * floor_w;
+    let bend = noised(p * 9.0 + warp, sd(13));
+    let meander = bend.x * 0.7 * floor_w;
     // Across the river by the true signed distance, so the channel has no
     // seam where the sign flips on a faded river.
-    let ch = (rl.min(600.0) * sign(river_n.x >= 0.0) - meander).abs() + 1000.0 * (1.0 - river_on);
-    let ch_w = 3.5 + 0.02 * relief;
+    let offset = rl.min(600.0) * sign(river_n.x >= 0.0) - meander;
+    let inactive = 1000.0 * (1.0 - river_on);
+    let trough = offset.abs() + inactive;
+    // Glacial basins widen the gentler reaches of an existing valley.
+    // Both the inlet and the outlet ease onto the same horizontal bench.
+    // The shallow lip can wander inside it without changing water level.
+    let mut bench = 0.0;
+    let mut basin = 0.0;
+    if st.glacial > 0.0 && trough < 180.0 {
+        let stage = ((floor_y - 112.3) / 340.0 + 0.5).floor() * 340.0 + 112.3;
+        let rise = (floor_y - stage) / 9.0;
+        let side = trough / 92.0;
+        let grade = (gl + duplift).length();
+        let rim = st.glacial - side * side - rise * rise - 2.5 * smooth(0.16, 0.35, grade);
+        bench = smooth(-1.6, -0.15, rim) * smooth(0.0, 0.3, st.glacial);
+        floor_y = mix(floor_y, stage, bench);
+        rv *= 1.0 - bench;
+        if rim > -0.15 && st.glacial >= 0.3 {
+            let shore = noised(p * 17.0 + warp, sd(28)).x;
+            basin = (rim + 0.32 * shore + 0.15 * bend.x).max(0.0) * smooth(-0.15, 0.1, rim) * smooth(0.3, 0.6, st.glacial);
+        }
+    }
+    y = floor_y + (y - floor_y) * rv;
+    g = g * rv + rn * (relief * drv * (1.0 - bench));
+    // Alternate gravel bars and wider pools independently of the large
+    // valley bend. Their short turns must also steer the current.
+    // Filter the variation at distance but keep the mean channel width.
+    let mut turn = Vec3::ZERO;
+    let mut width = 1.0 + 0.5 * st.glacial;
+    if st.glacial > 0.0 && trough < 180.0 {
+        let detail = st.glacial * fade(24.0, cut) * smooth(180.0, 90.0, trough);
+        turn = noised(p * 86.0 + warp, sd(29)) * (5.2 * detail);
+        let bar = noised(p * 92.0 + warp, sd(30)).x;
+        width += detail * (1.15 * bar);
+    }
+    let ch_w = (3.5 + 0.02 * relief) * width;
+    let ch = (offset - turn.x).abs() + inactive;
     let rb = smooth(0.0, ch_w, ch);
     let channel = fade(1.6, cut);
     y = mix(y, y.min(floor_y - 1.3 * (1.0 - rb * rb)), channel * (1.0 - rb));
@@ -456,6 +508,20 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     let boulder_density = (0.02 + 0.45 * tor_foot + 0.2 * crag + 0.3 * smooth(5.0, 1.0, stream) + 0.25 * smooth(ch_w + 3.0, ch_w, ch)).clamp(0.0, 0.6);
     let (bh, bc) = boulders(x, z, (boulder_density * st.boulders).min(0.8), cut, seed);
     y += bh;
+    // Deposits break up a cut bank. Keep the centre open, with the
+    // occasional higher stone emerging through shallow water.
+    let bank = ch / ch_w;
+    let gravel = (1.0 - bench) * smooth(0.12, 0.50, bank) * smooth(1.5, 0.8, bank);
+    let beach = smooth(0.0, 0.15, basin) * smooth(0.60, 0.34, basin);
+    let shore = st.glacial * gravel.max(beach) * fade(8.0, cut);
+    if shore > 0.0 {
+        let bar = noised(p * 240.0 + warp, sd(31)).x;
+        let shingle = noised(p * 530.0, sd(32)).x * fade(4.0, cut);
+        let outcrop = smooth(0.05, 0.42, bar + 0.28 * shingle);
+        let (stone, cap) = boulders(2.1 * x, 2.1 * z, (0.76 * st.boulders).min(0.9), 2.1 * cut, sd(53));
+        y += shore * (0.50 * outcrop + 0.24 * shingle + (1.15 * stone - bh).max(0.0) - 0.055);
+        rock = rock.max(shore * (0.75 * outcrop).max(cap));
+    }
 
     let rough = 0.15 + 0.85 * rock;
     // The smooth ground, before its fine relief: still water stands level on it.
@@ -515,13 +581,18 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
         y -= pond * 1.6;
         water_p = ((y_base - 0.35) - y).max(0.0) * pond.min(1.0);
     }
+    y -= 8.0 * basin * basin;
+    let lake = if basin > 0.0 { (river_level - y).max(0.0) } else { 0.0 };
     let water_r = if ch < ch_w { (river_level - y).max(0.0) } else { 0.0 };
     let water_s = if stream_line < 1.2 && notch > 0.0 { (stream_level - y).max(0.0) * notch } else { 0.0 };
-    let water = (water_r.max(water_s) * channel).max(water_d).max(water_p);
+    let water = (water_r.max(water_s) * channel).max(water_d).max(water_p).max(lake);
     // The water a fine mesh would hold, as a share of each cell: ditches,
     // stream beds and the river's channel (half-widths where the carved
     // beds hold water). Wet banks narrower than the cell blend the same way.
-    let film = (st.ditches * flat * seen(ditch, 1.2, cut)).max(streams_here * seen(stream_line, 1.0, cut)).max(seen(ch, 0.5 * ch_w, cut));
+    // At full detail the stones themselves break the surface. A residual
+    // layer of the distant film would paint water over their dry caps.
+    let river_film = seen(ch, 0.5 * ch_w, cut) * (1.0 - st.glacial * fade(1.0, cut));
+    let film = (st.ditches * flat * seen(ditch, 1.2, cut)).max(streams_here * seen(stream_line, 1.0, cut)).max(river_film);
     let wet_far = ((1.0 - rf) * seen(ch, ch_w + 4.5, cut)).max(streams_here * (1.0 - fade(sw, cut)) * seen(stream_line, 4.5, cut));
 
     let mut pos = Vec3::new(x, y + water, z);
@@ -537,8 +608,32 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     // only sheer walls stay bare.
     let snow = smooth(st.snow_line - 150.0, st.snow_line + 150.0, y + 120.0 * noised(p * 12.0, sd(19)).x)
         * smooth(0.5, 0.7, up0) * smooth(0.35, 0.55, up);
-    let wet = smooth(8.0, 1.0, near_wet).max(wet_d).max(smooth(0.0, 0.3, water_p)).max(wet_far);
-    Sample { pos, up, rock, scree: scree.clamp(0.0, 1.0), wet, water, film, moor, snow, amp, tors: tor_amp }
+    let wet = smooth(8.0, 1.0, near_wet).max(wet_d).max(smooth(0.0, 0.3, water_p)).max(wet_far).max(smooth(0.0, 0.2, basin));
+    let mut flow = Vec2::ZERO;
+    if water > 0.0 && lake == 0.0 && bench < 1.0 && water > water_d.max(water_p) {
+        // The broad slope estimate holds the alpine mask constant for
+        // erosion. Its derivative matters for water running off a massif.
+        let t = (alpine_mask / 0.45).clamp(0.0, 1.0);
+        let region_grad = Vec2::new(region_a.y + region_b.y, region_a.z + region_b.z) * 0.25;
+        let mask_grad = Vec2::new(massif.y, massif.z) * 0.15 + region_grad * 0.3;
+        let runoff = mask_grad * (6.0 * t * (1.0 - t) * smooth(0.0, 0.1, st.peaks) * rise / (0.45 * BASE));
+        // Differentiate the bent centre lines through the domain warp.
+        // The channel is tangent to a contour of signed bank distance.
+        let wx = Vec2::new(warp_x.y, warp_x.z);
+        let wz = Vec2::new(warp_z.y, warp_z.z);
+        let mut bank_normal = sn * 2.1 + (wx * sn.x + wz * sn.y) * 0.9;
+        let mut fall = -(g0 + runoff);
+        if water_r >= water_s {
+            let r = Vec2::new(river_n.y, river_n.z);
+            let valley = (r * 0.7 + (wx * r.x + wz * r.y) * 0.45) / (r.length() * 0.7 + BASE * 1e-6);
+            let curve = Vec2::new(bend.y, bend.z) * 9.0 + (wx * bend.y + wz * bend.z) * 1.5;
+            let turn_grad = Vec2::new(turn.y, turn.z) * 86.0 + (wx * turn.y + wz * turn.z) * 1.5;
+            bank_normal = valley - curve * (0.7 * floor_w / BASE) - turn_grad / BASE;
+            fall = -(gl + duplift + runoff);
+        }
+        flow = current(Vec2::new(-bank_normal.y, bank_normal.x), fall) * mix(0.55, 1.0, smooth(0.0, 0.42, water));
+    }
+    Sample { pos, up, rock, scree: scree.clamp(0.0, 1.0), wet, water, film, moor, snow, amp, tors: tor_amp, current: flow }
 }
 
 /// Ground height under world (x, z) at full detail, for physics. The strata
@@ -567,7 +662,43 @@ mod tests {
             let a = eval(x, z, 0.0, 7, &Style::default());
             assert_eq!(a, eval(x, z, 0.0, 7, &Style::default()));
             assert!(a.pos.is_finite() && a.pos.y.abs() < MAX_ABS_HEIGHT, "{a:?}");
+            assert!(a.current.is_finite() && a.current.length() <= 6.0);
+            if a.water == 0.0 { assert_eq!(a.current, Vec2::ZERO); }
             assert!((a.pos.x - x).abs() <= MAX_PUSH && (a.pos.z - z).abs() <= MAX_PUSH);
+        }
+    }
+
+    #[test]
+    fn swiss_lake_stays_level_and_still_at_distance() {
+        let st = Style::swiss();
+        // A 210 m by 110 m crossing of the basin, including the old river bed.
+        for cut in [0.0, 0.5, 2.0, 8.0, 32.0] {
+            for z in (60..=170).step_by(10) {
+                for x in (-880..=-670).step_by(10) {
+                    let s = eval(x as f32, z as f32, cut, 115, &st);
+                    assert!(s.water > 2.0 && (s.pos.y - 112.0).abs() < 0.001, "cut {cut}, {s:?}");
+                    assert_eq!(s.current, Vec2::ZERO);
+                }
+            }
+        }
+        assert_eq!(eval(1136.0, -113.0, 0.0, 115, &st).water, 0.0);
+    }
+
+    #[test]
+    fn swiss_current_follows_the_channel_and_accelerates_down_steeper_reaches() {
+        let at = |p: Vec2| eval(p.x, p.y, 0.25, 115, &Style::swiss());
+        // A tributary followed by three reaches of increasing grade.
+        let mut last = (0.0, 0.0);
+        for (x, z) in [(688.0, -500.0), (908.0, 875.0), (472.0, 1760.0), (-1550.0, -500.0)] {
+            let p = Vec2::new(x, z);
+            let v = at(p).current;
+            let d = 2.0 * v.normalize();
+            let (a, b) = (at(p - d), at(p + d));
+            let grade = (a.pos.y - b.pos.y) / 4.0;
+            assert!(a.water > 0.2 && b.water > 0.2);
+            assert!(a.current.dot(v) > 0.0 && b.current.dot(v) > 0.0);
+            assert!(grade > last.0 && v.length() > last.1, "({x}, {z}) grade {grade}, flow {v:?}");
+            last = (grade, v.length());
         }
     }
 
@@ -653,8 +784,8 @@ mod tests {
         assert!(raised > 0);
     }
 
-    /// The biome terms (dunes, ditches, ponds) on CPU and GPU: heights and
-    /// water agree at nearly every point (the last float bits may flip a
+    /// The biome terms (dunes, ditches, ponds, glacial valleys) on CPU and GPU:
+    /// heights, water and flow agree at nearly every point (last bits may flip a
     /// threshold), at full detail and at a coarse cut.
     #[test]
     fn biome_shapes_match_on_gpu() {
@@ -668,23 +799,33 @@ struct Params { seed: u32, cut: f32, pad0: u32, pad1: u32, style: TerrainStyle }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if gid.x >= arrayLength(&points) { return; }
     let s = terrain_eval(points[gid.x].x, points[gid.x].y, params.cut, params.seed, params.style);
-    out[gid.x] = vec4<f32>(s.pos.y, s.water, s.wet, s.film);
+    out[2u * gid.x] = vec4<f32>(s.pos.y, s.water, s.wet, s.film);
+    out[2u * gid.x + 1u] = vec4<f32>(s.current, 0.0, 0.0);
 }"#);
         let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(shader.into()) });
         let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module,
             entry_point: Some("main"), compilation_options: Default::default(), cache: None });
         let points: Vec<[f32; 2]> = (0..4096).map(|i| [(i % 64) as f32 * 13.7 - 400.0, (i / 64) as f32 * 11.3 - 300.0]).collect();
+        // The F7 rapids and the F8 lake, including both shorelines.
+        let swiss: Vec<[f32; 2]> = (0..4096).map(|i| {
+            let x = (i % 64) as f32;
+            let z = ((i / 64) % 32) as f32;
+            if i < 2048 { [456.0 + x * 0.5, 1744.0 + z] }
+            else { [-1024.0 + x * 10.0, -40.0 + z * 12.0] }
+        }).collect();
         let styles = [Style { dunes: 1.0, rivers: 0.0, streams: 0.0, mountains: 0.3, ..Style::default() },
             Style { ditches: 1.0, mountains: 0.0, peaks: 0.0, hills: 0.04, ..Style::default() },
             Style { ditches: 1.0, rivers: 1.0, streams: 0.9, mountains: 0.0, peaks: 0.0, hills: 0.04, ..Style::default() },
-            Style { ponds: 1.0, mountains: 0.1, peaks: 0.0, hills: 0.5, ..Style::default() }];
+            Style { ponds: 1.0, mountains: 0.1, peaks: 0.0, hills: 0.5, ..Style::default() },
+            Style::swiss()];
         for (k, style) in styles.iter().enumerate() {
+            let (seed, points) = if style.glacial > 0.0 { (115u32, &swiss) } else { (7u32, &points) };
             for cut in [0.5f32, 8.0] {
-                let mut params = bytemuck::bytes_of(&[7u32, cut.to_bits(), 0, 0]).to_vec();
+                let mut params = bytemuck::bytes_of(&[seed, cut.to_bits(), 0, 0]).to_vec();
                 params.extend_from_slice(bytemuck::bytes_of(style));
                 let params = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: &params, usage: wgpu::BufferUsages::UNIFORM });
-                let input = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(&points), usage: wgpu::BufferUsages::STORAGE });
-                let size = (points.len() * 16) as u64;
+                let input = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::cast_slice(points), usage: wgpu::BufferUsages::STORAGE });
+                let size = (points.len() * 32) as u64;
                 let output = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
                 let read = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
                 let bind = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipeline.get_bind_group_layout(0), entries: &[
@@ -702,16 +843,20 @@ struct Params { seed: u32, cut: f32, pad0: u32, pad1: u32, style: TerrainStyle }
                 gpu.queue.submit([enc.finish()]);
                 read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
                 let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-                let got: Vec<[f32; 4]> = bytemuck::cast_slice(&read.slice(..).get_mapped_range().unwrap()).to_vec();
-                let (mut agree, mut wet) = (0, 0);
+                let got: Vec<[f32; 8]> = bytemuck::cast_slice(&read.slice(..).get_mapped_range().unwrap()).to_vec();
+                let (mut agree, mut wet, mut flowing) = (0, 0, 0);
                 for (p, g) in points.iter().zip(&got) {
-                    let c = eval(p[0], p[1], cut, 7, style);
-                    if (g[0] - c.pos.y).abs() < 0.05 && (g[1] - c.water).abs() < 0.05 && (g[2] - c.wet).abs() < 0.02 && (g[3] - c.film).abs() < 0.02 { agree += 1; }
+                    let c = eval(p[0], p[1], cut, seed, style);
+                    let velocity = Vec2::new(g[4], g[5]);
+                    if (g[0] - c.pos.y).abs() < 0.05 && (g[1] - c.water).abs() < 0.05 && (g[2] - c.wet).abs() < 0.02
+                        && (g[3] - c.film).abs() < 0.02 && velocity.distance(c.current) < 0.05 { agree += 1; }
                     if c.water > 0.01 { wet += 1; }
+                    if velocity.length() > 0.1 { flowing += 1; }
                 }
                 assert!(agree * 100 >= points.len() * 99, "style {k} cut {cut}: {agree} of {} agree", points.len());
                 // The shapes are there: dunes raise the ground, ditches and ponds hold water.
                 if k > 0 && cut < 1.0 { assert!(wet > 20, "style {k}: {wet} wet points"); }
+                if style.glacial > 0.0 && cut < 1.0 { assert!(flowing > 100, "only {flowing} points in the rapids"); }
             }
         }
     }

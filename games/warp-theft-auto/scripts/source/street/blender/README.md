@@ -67,5 +67,11 @@ LOD collapses UV seams and the baked textures smear at a distance.
 | shelter | Shattered glass pane at Reisterstown Metro station bus shelter, Baltimore MD.jpg | CC0 |
 | shelter | Bus Shelter-1120114, Wainuiomata, Wellington, New Zealand.jpg | CC0 |
 
+The breakable props (`cone`, `barrier`, `jersey` red and white, `box`,
+`crate` empty and with oranges or apples, `wheelie`, `cafe` table and
+chair) were built from standard sizes in one round, without a photo
+comparison yet. Their detail manifests use 96 px and 40 px until
+`lod_gate` has measured them. `propkit.bake_levels` is their shared main.
+
 The photos are only looked at while modelling; none of their pixels are in
 the models or this repository.
