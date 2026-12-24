@@ -8,6 +8,7 @@ local facade = {}
 local v = vector.create
 
 local CELL = 8
+local UP = v(0,1,0)
 -- Highest lip a hanging climber reaches from the hold below, and the
 -- spacing the gap filler keeps under it.
 facade.REACH = 2.1
@@ -68,8 +69,9 @@ local FACES = {
 	{v(0,0,1),v(-1,0,0),v(0,1,0)}, {v(0,0,-1),v(1,0,0),v(0,1,0)},
 }
 
--- An axis-aligned box, centre and half size in world metres.
-local function cuboid(m,color,c,h,roughness,metal)
+-- A box, centre and half size in world metres. `ax` optionally turns it:
+-- the world directions of its local x, y and z.
+local function cuboid(m,color,c,h,roughness,metal,ax)
 	local p = part(m,color,roughness,metal)
 	c -= m.origin
 	if (p.n+24)*32 > buffer.len(p.data) then
@@ -79,12 +81,14 @@ local function cuboid(m,color,c,h,roughness,metal)
 	end
 	for _,f in FACES do
 		local n,s,t = f[1],f[2],f[3]
+		local nw = if ax then ax[1]*n.x+ax[2]*n.y+ax[3]*n.z else n
 		local base = p.n
 		for _,q in {{-1,-1},{1,-1},{1,1},{-1,1}} do
-			local o = c+(n+s*q[1]+t*q[2])*h
+			local l = (n+s*q[1]+t*q[2])*h
+			local o = if ax then c+ax[1]*l.x+ax[2]*l.y+ax[3]*l.z else c+l
 			local at = p.n*32
 			buffer.writef32(p.data,at,o.x); buffer.writef32(p.data,at+4,o.y); buffer.writef32(p.data,at+8,o.z)
-			buffer.writef32(p.data,at+12,n.x); buffer.writef32(p.data,at+16,n.y); buffer.writef32(p.data,at+20,n.z)
+			buffer.writef32(p.data,at+12,nw.x); buffer.writef32(p.data,at+16,nw.y); buffer.writef32(p.data,at+20,nw.z)
 			buffer.writef32(p.data,at+24,0); buffer.writef32(p.data,at+28,0)
 			p.n += 1
 		end
@@ -100,7 +104,7 @@ end
 
 local function register(s,owner,a,b,out,depth,kind)
 	-- The building is named by id: the city state has no cycles.
-	local h = {a=a, b=b, out=out, depth=depth, kind=kind, building=owner.id,
+	local h = {a=a, b=b, out=out, depth=depth, kind=kind, building=owner and owner.id,
 		mid=(a+b)*.5, half=vector.magnitude(b-a)*.5}
 	if h.half < .45 then return end
 	local x0,x1 = math.floor(math.min(a.x,b.x)/CELL),math.floor(math.max(a.x,b.x)/CELL)
@@ -115,6 +119,9 @@ local function register(s,owner,a,b,out,depth,kind)
 	end
 	s.holds.count += 1
 	return h
+end
+facade.register = function(s,a,b,out,depth,kind,owner)
+	return register(s,owner,a,b,out,depth,kind)
 end
 
 -- Every live hold whose cell lies within `radius` of `pos`.
@@ -139,6 +146,7 @@ function facade.near(s,pos,radius)
 end
 
 function facade.live(h,s)
+	if h and h.building==nil then return true end
 	local b = h and s and s.buildings[h.building]
 	return b ~= nil and b.damage==0
 end
@@ -154,16 +162,45 @@ local function walls(w,d)
 	}
 end
 
+-- The outer walls of a kit/footprint plan, facing away from its centre.
+-- A wall whose normal faces +Z is the street front.
+function facade.polygon(plan)
+	local c, n = v(0,0,0), 0
+	for _,e in plan.edges do c += e.a+e.b; n += 2 end
+	c /= n
+	local list = {}
+	for _,e in plan.edges do
+		if e.other ~= nil then continue end
+		local mid = (e.a+e.b)*.5
+		local normal = e.normal
+		if vector.dot(normal,mid-c) < 0 then normal = -normal end
+		local along = vector.cross(UP,normal)
+		table.insert(list,{centre=v(mid.x,0,mid.z), n=normal, along=along, half=e.length/2, front=normal.z>.9})
+	end
+	return list
+end
+
+-- The four walls of a box turned by `yaw` about its centre (x,z), as
+-- Old Town lots are placed: local +Z first, then +X, -Z, -X.
+function facade.turned(x,z,w,d,yaw)
+	local c,sn = math.cos(yaw),math.sin(yaw)
+	local function dir(lx,lz) return v(c*lx+sn*lz,0,-sn*lx+c*lz) end
+	local list = {}
+	for _,q in {{0,1,d/2,w/2},{1,0,w/2,d/2},{0,-1,d/2,w/2},{-1,0,w/2,d/2}} do
+		local n = dir(q[1],q[2])
+		table.insert(list,{centre=v(x,0,z)+n*q[3], n=n, along=vector.cross(UP,n), half=q[4], localN=v(q[1],0,q[2])})
+	end
+	return list
+end
+
 -- A lip along one wall from `u0` to `u1` (metres from the wall centre),
 -- its top at world height `top`. Draws it and registers the hold.
 local function lip(s,ctx,wall,u0,u1,top,height,depth,kind,color,grab)
-	local o = ctx.origin
-	local centre = v(o.x,0,o.z)+wall.n*wall.off
+	local centre = wall.centre or ctx.origin+wall.n*wall.off
 	local mid = (u0+u1)/2
 	local c = centre+wall.along*mid+wall.n*(depth/2)+v(0,top-height/2,0)
-	local ext = wall.along*((u1-u0)/2)+wall.n*(depth/2)+v(0,height/2,0)
-	ext = v(math.abs(ext.x),ext.y,math.abs(ext.z))
-	cuboid(ctx.mesh,color,c,ext,if color==METAL then .45 else .84,if color==METAL then .6 else 0)
+	cuboid(ctx.mesh,color,c,v((u1-u0)/2,height/2,depth/2),if color==METAL then .45 else .84,
+		if color==METAL then .6 else 0,{wall.along,UP,wall.n})
 	if grab ~= false then
 		local edge = centre+wall.n*depth+v(0,top,0)
 		register(s,ctx.owner,edge+wall.along*u0,edge+wall.along*u1,wall.n,depth,kind)
@@ -201,11 +238,14 @@ end
 --   ground  top of the ground floor (cornice), nil for none
 --   rim     {top=, overhang=} of the roof parapet slab
 --   front   skip the street face below the cornice (shopfronts)
+--   walls   optional wall list (facade.polygon) instead of the x,z,w,d box;
+--           the window rows then become continuous courses
 function facade.dress(s,owner,opts)
 	local ctx = {owner=owner, origin=v(opts.x,0,opts.z), mesh=meshOf(owner,opts.x,opts.z)}
 	local style = opts.style
 	local trim = opts.trim or TRIM
-	for _,wall in walls(opts.w,opts.d) do
+	local continuous = opts.walls ~= nil
+	for _,wall in opts.walls or walls(opts.w,opts.d) do
 		local levels = {}
 		local fascia = opts.street+2.5
 		-- A stone or steel string course above the ground-floor openings.
@@ -218,7 +258,7 @@ function facade.dress(s,owner,opts)
 		end
 		local win = WINDOWS[style]
 		if win then
-			local mid = ctx.origin+wall.n*wall.off
+			local mid = wall.centre or ctx.origin+wall.n*wall.off
 			local offset = windowOffset(style,mid.x,mid.z)
 			-- World coordinate across the wall: x on z-facing walls, z on x-facing walls.
 			local acrossX = math.abs(wall.n.z) > .5
@@ -226,7 +266,18 @@ function facade.dress(s,owner,opts)
 			for n=first,math.floor(opts.top/3.1) do
 				local cy = (n+.53)*3.1
 				local bottom,head = cy-win.halfH,cy+win.halfH
-				if style=="hotel" then
+				if style=="hotel" and continuous then
+					-- Oblique and curved walls skew the painted panes: run
+					-- the sill and hood as string courses instead.
+					if bottom>=opts.base+.25 and bottom<=opts.top-1 then
+						course(s,ctx,wall,bottom,.11,.17,"sill",trim)
+						table.insert(levels,bottom)
+					end
+					if head>=opts.base+.5 and head+.16<=opts.top-.3 then
+						course(s,ctx,wall,head+.16,.13,.15,"hood",trim)
+						table.insert(levels,head+.16)
+					end
+				elseif style=="hotel" then
 					local sill = bottom>=opts.base+.25 and bottom<=opts.top-1
 					local hood = head>=opts.base+.5 and head+.16<=opts.top-.3
 					local centreT = if acrossX then mid.x else mid.z
@@ -265,10 +316,83 @@ function facade.dress(s,owner,opts)
 			course(s,ctx,wall,y,.14,.2,"band",if style=="warehouse" then METAL else trim)
 		end
 		-- The parapet slab is solid already; its outer top edge is the last hold.
-		local o = ctx.origin+wall.n*(wall.off+opts.rim.overhang)
+		local o = (wall.centre or ctx.origin+wall.n*wall.off)+wall.n*opts.rim.overhang
 		local half = wall.half+opts.rim.overhang-.2
 		register(s,owner,o+wall.along*-half+v(0,opts.rim.top,0),o+wall.along*half+v(0,opts.rim.top,0),wall.n,
 			opts.rim.depth or .4,"parapet")
+	end
+end
+
+-- An Old Town lot: a box turned by lot.yaw whose windows, string course
+-- and roof old_town_art.module.luau draws. The holds and the 3D sills and
+-- hoods follow the same bays and heights, so keep the two in step.
+function facade.lot(s,owner,lot)
+	local ctx = {owner=owner, origin=v(lot.x,0,lot.z), mesh=meshOf(owner,lot.x,lot.z)}
+	local floors = math.round((lot.top-lot.y-4.2)/3.1)
+	local lane = v(-lot.side,0,0)
+	local quarter = lot.quarter ~= nil
+	local y = lot.y
+	for _,wall in facade.turned(lot.x,lot.z,lot.w,lot.d,lot.yaw) do
+		local n = wall.localN
+		local entrance = if lot.index==1 then n.z>.5 else vector.dot(n,lane)>.5
+		local detail = n.z>.5 or vector.dot(n,lane)>.5
+		local count = if (if quarter then entrance else detail) then 3 else 2
+		local width = wall.half*2
+		local plain = quarter and not entrance
+		local levels = {}
+		-- The string course over the ground floor, and a plain course
+		-- where an inn's shopfront ground floor has no windows to hold.
+		course(s,ctx,wall,y+4.22,.18,.18,"band",TRIM)
+		table.insert(levels,y+4.22)
+		if lot.index==1 and not entrance then
+			course(s,ctx,wall,y+2.5,.16,.2,"band",TRIM)
+			table.insert(levels,y+2.5)
+		end
+		for i=1,count do
+			local u = width*((i-.5)/count-.5)
+			if lot.index~=1 and not (entrance and i==2) then
+				-- Ground-floor window hood, the first hold from the lane.
+				local top = y+(if plain then 3.0 else 2.96)
+				lip(s,ctx,wall,u-.72,u+.72,top,.12,.15,"hood",TRIM)
+				table.insert(levels,top)
+			end
+			for level=1,floors do
+				local p = y+4.2+(level-1)*3.1
+				local terrace = not quarter and vector.dot(n,lane)>.5 and i==2 and level==1
+				if terrace then
+					-- The balcony rail art draws in front of this window.
+					register(s,owner,wall.centre+wall.along*(u-1.15)+wall.n*.75+v(0,p+1.15,0),
+						wall.centre+wall.along*(u+1.15)+wall.n*.75+v(0,p+1.15,0),wall.n,.75,"rail")
+					table.insert(levels,p+1.15)
+				else
+					lip(s,ctx,wall,u-.76,u+.76,p+(if plain then .70 else .77),.1,.17,"sill",TRIM)
+					table.insert(levels,p+(if plain then .70 else .77))
+				end
+				lip(s,ctx,wall,u-.72,u+.72,p+(if plain then 2.62 else 2.60),.12,.15,"hood",TRIM)
+				table.insert(levels,p+(if plain then 2.62 else 2.60))
+			end
+		end
+		if quarter and entrance and lot.quarter=="harbor" then
+			register(s,owner,wall.centre+wall.along*-1.06+wall.n*.45+v(0,y+5.31,0),
+				wall.centre+wall.along*1.06+wall.n*.45+v(0,y+5.31,0),wall.n,.46,"rail")
+		end
+		-- The roof edge: the gutter along a pitched roof's eaves, the
+		-- coping of a terrace parapet. Gable ends have nothing to hold.
+		local top
+		if lot.rise then
+			if math.abs(n.x)>.5 then top = lot.top+.07 end
+		else
+			top = lot.top+(if quarter then .8 else .865)
+		end
+		if top then
+			local out = if lot.rise then .32 else .1
+			local half = wall.half-.2
+			local o = wall.centre+wall.n*out+v(0,top,0)
+			register(s,owner,o-wall.along*half,o+wall.along*half,wall.n,out,"parapet")
+			for _,fy in fill(levels,y+2.5,top) do
+				course(s,ctx,wall,fy,.14,.2,"band",TRIM)
+			end
+		end
 	end
 end
 
@@ -287,6 +411,11 @@ function facade.roof(owner,opts,seed,keep)
 	end
 	local function free(x,z,w,d)
 		if math.abs(x-opts.x)+w/2 > opts.w/2-.6 or math.abs(z-opts.z)+d/2 > opts.d/2-.6 then return false end
+		if opts.inside then
+			for _,q in {{-1,-1},{1,-1},{1,1},{-1,1}} do
+				if not opts.inside(x+q[1]*(w/2+.6),z+q[2]*(d/2+.6)) then return false end
+			end
+		end
 		for _,k in keep do
 			if math.abs(x-k.x) < (w+k.w)/2+.5 and math.abs(z-k.z) < (d+k.d)/2+.5 then return false end
 		end

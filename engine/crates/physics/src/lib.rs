@@ -8,6 +8,7 @@ use kern::collide::YawBox;
 use rapier3d::glamx;
 use rapier3d::prelude::*;
 
+pub mod knockdown;
 pub mod ragdoll;
 pub mod vehicle;
 pub mod terrain;

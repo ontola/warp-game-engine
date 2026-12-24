@@ -119,7 +119,9 @@ local function find(p,dir,city)
 	-- Facade holds are lips on a wall: catch them, never vault them.
 	for _,h in facade.near(city,p.pos,2) do
 		local rise=h.mid.y-p.takeoff
-		if rise<1.2 or rise>2.69 or h.mid.y-p.pos.y<1.38 then continue end
+		-- A lip on a wall leaves the arms free to reach a little higher
+		-- than the top of a box they must also clear.
+		if rise<1.2 or rise>3.0 or h.mid.y-p.pos.y<1.38 then continue end
 		if vector.dot(-h.out,dir)<.68 then continue end
 		local a=holdAt(h,p.pos)
 		if math.abs(vector.dot(p.pos-h.mid,a.right))>h.half-.2 then continue end
