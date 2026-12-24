@@ -9737,62 +9737,76 @@ mod split_unlit_tests {
         cell.get().map(|u| match u { UnlitShade::Whole(..) => "whole", UnlitShade::Split { .. } => "split" })
     }
     /// The steps of the shading passes are timed beside the picture and never
-    /// change it: the same frames with and without, for every kernel layout.
+    /// change it: the same frames with and without, and every step of
+    /// `passes` gets its turn. One test per way to light a frame, each a
+    /// process of its own (they set environment switches) and minutes long on
+    /// a software GPU, which compiles every kernel once per step.
+    fn steps_leave_the_picture_alone(switches: &[(&str, Option<&str>)], passes: &[&str]) {
+        use crate::shade_stages::StageState;
+        clear();
+        set(switches);
+        let gpu = Gpu::new().unwrap();
+        if !gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY) { eprintln!("no timestamps on this device"); clear(); return; }
+        let renderer = Renderer::new(&gpu, &mixed_scene(), &light());
+        if renderer.shade_unlit_wanted() { until_unlit(&gpu, &renderer); }
+        let draw = || { renderer.reset_capture_sampling(); frame(&gpu, &renderer) };
+        for _ in 0..4 { draw(); }
+        let want = draw();
+        assert_eq!(draw(), want, "the scene is steady");
+        renderer.set_async_gpu_profiling(&gpu, true).unwrap();
+        renderer.set_shade_stages(1);
+        let mut waited = 0;
+        let steps = loop {
+            assert!(draw() == want, "while the kernels compile");
+            match renderer.shade_stage_state() {
+                StageState::Ready(n) => break n,
+                StageState::Compiling(..) if waited < 6000 => { waited += 1; std::thread::sleep(std::time::Duration::from_millis(20)); }
+                state => panic!("{state:?} after {waited} waits"),
+            }
+        };
+        renderer.drain_gpu_profiles(&gpu);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..steps * 3 {
+            assert!(draw() == want, "a measured step changed the picture");
+            gpu.wait();
+            for sample in renderer.drain_gpu_profiles(&gpu).samples {
+                assert!(sample.gpu_ms.iter().all(|p| p.0 != crate::shade_stages::PASS));
+                if let Some((id, _)) = sample.stage { seen.insert(id); }
+            }
+        }
+        assert_eq!(seen.len(), steps as usize, "every step gets its turn: {seen:?}");
+        let mut measured: Vec<&str> = seen.iter().map(|id| id.pass).collect();
+        measured.dedup();
+        assert_eq!(measured, passes, "{switches:?}");
+        renderer.set_shade_stages(0);
+        frame(&gpu, &renderer);
+        assert_eq!(renderer.shade_stage_state(), StageState::Off);
+        clear();
+    }
     #[test]
     #[ignore = "exclusive: sets environment switches and compiles every kernel per step"]
-    fn measured_shading_steps_leave_the_picture_alone() {
-        use crate::shade_stages::StageState;
-        // One kernel per class (terrain, the rest), the split with and
-        // without its terms pass, the frames without local lights, and the
-        // compact shade. With the passes each measures.
-        let cases: [(&[(&str, Option<&str>)], &[&str]); 5] = [
-            (&[("KERN_SPLIT_CLASSES", Some("0")), ("KERN_SHADE_UNLIT", Some("0"))], &["shade", "shade terrain"]),
-            (&[("KERN_SPLIT_CLASSES", Some("1")), ("KERN_SHADE_UNLIT", Some("0"))], &["shade", "shade surface", "shade terms", "shade terrain surface"]),
-            (&[("KERN_SPLIT_CLASSES", Some("1")), ("KERN_SHADE_UNLIT", Some("0")), ("KERN_SPLIT_FULL_SHADE", Some("1"))], &["shade", "shade surface", "shade terrain surface"]),
-            (&[("KERN_SPLIT_CLASSES", Some("0"))], &["shade", "shade terrain"]),
-            (&[("KERN_COMPACT_SHADE", Some("1"))], &["shade"]),
-        ];
-        for (switches, passes) in cases {
-            clear();
-            set(switches);
-            let gpu = Gpu::new().unwrap();
-            if !gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY) { eprintln!("no timestamps on this device"); clear(); return; }
-            let renderer = Renderer::new(&gpu, &mixed_scene(), &light());
-            if renderer.shade_unlit_wanted() { until_unlit(&gpu, &renderer); }
-            let draw = || { renderer.reset_capture_sampling(); frame(&gpu, &renderer) };
-            for _ in 0..4 { draw(); }
-            let want = draw();
-            assert_eq!(draw(), want, "the scene is steady");
-            renderer.set_async_gpu_profiling(&gpu, true).unwrap();
-            renderer.set_shade_stages(1);
-            let mut waited = 0;
-            let steps = loop {
-                assert!(draw() == want, "while the kernels compile");
-                match renderer.shade_stage_state() {
-                    StageState::Ready(n) => break n,
-                    StageState::Compiling(..) if waited < 6000 => { waited += 1; std::thread::sleep(std::time::Duration::from_millis(20)); }
-                    state => panic!("{state:?} after {waited} waits"),
-                }
-            };
-            renderer.drain_gpu_profiles(&gpu);
-            let mut seen = std::collections::BTreeSet::new();
-            for _ in 0..steps * 3 {
-                assert!(draw() == want, "a measured step changed the picture");
-                gpu.wait();
-                for sample in renderer.drain_gpu_profiles(&gpu).samples {
-                    assert!(sample.gpu_ms.iter().all(|p| p.0 != crate::shade_stages::PASS));
-                    if let Some((id, _)) = sample.stage { seen.insert(id); }
-                }
-            }
-            assert_eq!(seen.len(), steps as usize, "every step gets its turn: {seen:?}");
-            let mut measured: Vec<&str> = seen.iter().map(|id| id.pass).collect();
-            measured.dedup();
-            assert_eq!(measured, passes, "{switches:?}");
-            renderer.set_shade_stages(0);
-            frame(&gpu, &renderer);
-            assert_eq!(renderer.shade_stage_state(), StageState::Off);
-        }
-        clear();
+    fn measured_steps_classes() {
+        steps_leave_the_picture_alone(&[("KERN_SPLIT_CLASSES", Some("0")), ("KERN_SHADE_UNLIT", Some("0"))], &["shade", "shade terrain"]);
+    }
+    #[test]
+    #[ignore = "exclusive: sets environment switches and compiles every kernel per step"]
+    fn measured_steps_split_with_terms() {
+        steps_leave_the_picture_alone(&[("KERN_SPLIT_CLASSES", Some("1")), ("KERN_SHADE_UNLIT", Some("0"))], &["shade", "shade surface", "shade terms", "shade terrain surface"]);
+    }
+    #[test]
+    #[ignore = "exclusive: sets environment switches and compiles every kernel per step"]
+    fn measured_steps_split() {
+        steps_leave_the_picture_alone(&[("KERN_SPLIT_CLASSES", Some("1")), ("KERN_SHADE_UNLIT", Some("0")), ("KERN_SPLIT_FULL_SHADE", Some("1"))], &["shade", "shade surface", "shade terrain surface"]);
+    }
+    #[test]
+    #[ignore = "exclusive: sets environment switches and compiles every kernel per step"]
+    fn measured_steps_without_lights() {
+        steps_leave_the_picture_alone(&[("KERN_SPLIT_CLASSES", Some("0"))], &["shade", "shade terrain"]);
+    }
+    #[test]
+    #[ignore = "exclusive: sets environment switches and compiles every kernel per step"]
+    fn measured_steps_compact() {
+        steps_leave_the_picture_alone(&[("KERN_COMPACT_SHADE", Some("1"))], &["shade"]);
     }
 
     /// Frames until the pipelines without local lights (a thread) are in:
