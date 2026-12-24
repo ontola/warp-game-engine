@@ -52,12 +52,16 @@ WebGPU minimum of 8 storage buffers per shader stage so it can get there.
 | --- | --- | --- |
 | [Sideways](games/sideways/README.md) | Gravel rally for up to four players | Rust |
 | [Growing Guns](games/growing-guns/README.md) | Arena shooter ported from Godot, with a Quest build | Rust |
-| Spellstorm | Co-op wizard roguelite (port in progress) | Rust + Luau mods |
+| [Spellstorm](games/spellstorm/docs/visuals.md) | Co-op wizard roguelite | Rust + Luau mods |
 | [SpaceRacer](games/spaceracer/README.md) | Native development port of the racer | Rust + Luau rules |
 | [Donut Patrol](games/warp-theft-auto/README.md) | Chase bank robbers, confiscate cars and answer to the Commissioner in a split-screen police comedy for one to four players | Luau + Rust vehicle physics |
 | [Dead Miles](games/dead-miles/README.md) | Co-op zombie walk east, by night | Luau |
 | [Neon Siege](games/neon-siege/README.md), [Neon Trails](games/neon-trails/README.md), [Stack Together](games/stack-together/README.md) | Party games ported from LÖVE | Luau |
 | [Downhill Rush](games/downhill-rush/README.md) | Everyone races bikes down the same procedural mountain on one screen; last one on screen wins (ported from Godot) | Luau |
+| [Hollowhearth](games/hollowhearth/README.md) | Co-op survival sandbox in a paper diorama | Luau |
+| [Relay Keepers](games/relay-keepers/README.md) | Two-player shared-screen platformer | Luau |
+| [Bombing Bugs](games/bombing-bugs/README.md) | Bomberman with clay insects | Luau |
+| [Pocket Aces](games/pocket-aces/README.md), [Hidden Armies](games/hidden-armies/README.md), [Goose Trail](games/goose-trail/README.md) | Table games on the TV with phones as private hands | Luau |
 | [Painted Meadow](games/painted-meadow/README.md) | Stylised walk with its own lighting and finish shaders | Luau |
 | [Pine Lab](games/pine-lab/README.md) | Jeffrey pines regrown live as growth rules change | Luau |
 | [Human Lab](games/human-lab/README.md) | Warp Humans up close: a row of people and fixed portrait cameras | Luau |
@@ -91,6 +95,8 @@ behind `KERN_*` variables, listed with their defaults in
   [making a game in Rust](engine/docs/making-a-game.md).
 - [Development log](engine/docs/log/README.md): dated experiments and
   measurements. [`website/`](website/README.md) builds the docs into a site.
+- [INDEX.md](INDEX.md): what every game has and what is reusable.
+- [Known traps](engine/docs/known-traps.md): odd errors by symptom.
 - Agents: read [AGENTS.md](AGENTS.md).
 
 ## Layout
