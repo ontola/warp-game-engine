@@ -244,8 +244,9 @@ local function new()
 			if steep > 0.45 then return WALLS[c.seed % #WALLS + 1] end
 			return darkened(if snow then mix(ROOFS[c.seed % #ROOFS + 1], SNOW, 0.75) else ROOFS[c.seed % #ROOFS + 1], (floor(s / ROW + 0.5) % 2) * 0.08)
 		elseif kind == WATER_S then
-			col = SAND
-			mat_soil, mat_snow = 1.0, 0.0
+			-- The bed and the wet margin: dark soaked earth among stones.
+			col = mix(darkened(DIRT_DARK, 0.25), STONE, 0.3)
+			mat_soil, mat_rock, mat_snow = 0.55, 0.45, 0.0
 		elseif kind == ICE_S then
 			col = ICE
 			mat_crisp = 4
@@ -1063,6 +1064,14 @@ local function new()
 						end
 					end
 					prev, prev_wet = row, row_wet
+					-- Stones washed clean along both banks, none in the ridden line.
+					for side = -1, 1, 2 do
+						if rng.float() < 0.42 and abs(d - c.trail_d(mid)) > c.trail_half(mid) + 0.5 then
+							local ss = mid + side * rng.range(0.85, 1.7)
+							local size = rng.range(0.1, 0.34)
+							table.insert(job.trees, { `assets/props/{if desert then "sandrock" else "rock"}-{rng.int(0, ROCK_FORMS - 1)}.glb`, L(ss, d + rng.range(-0.2, 0.2)) - vec(0, size * 0.25, 0), vec(rng.range(-0.3, 0.3), rng.float() * TAU, rng.range(-0.3, 0.3)), size })
+						end
+					end
 					d += 0.5
 				end
 			end
