@@ -46,6 +46,9 @@ for i = 0, ROCK_FORMS - 1 do
 end
 for i = 0, FERN_FORMS - 1 do table.insert(SCANNED, `assets/props/fern-{i}.glb`) end
 table.insert(SCANNED, "assets/props/stump-0.glb")
+local SAGUARO_FORMS, BARREL_FORMS = 4, 3
+for i = 0, SAGUARO_FORMS - 1 do table.insert(SCANNED, `assets/props/saguaro-{i}.glb`) end
+for i = 0, BARREL_FORMS - 1 do table.insert(SCANNED, `assets/props/barrel-{i}.glb`) end
 
 local CHUNK = 30.0
 local ROW = 0.5 -- Fine rows so ledges are as sharp on screen as under the wheels.
@@ -350,20 +353,8 @@ local function new()
 				lp.beam(from, from + vec(cos(a) * 1.1, 0.9, sin(a) * 1.1) * scale, 0.09 * scale, wood)
 			end
 		elseif look == "cactus" then
-			-- Saguaro: a ribbed column with one or two arms bent up.
-			local green = lightened(vec(0.32, 0.55, 0.3), rng.range(-0.05, 0.08))
-			local h = 3.0 * scale
-			lp.cone(p - vec(0, 0.2, 0), 0.32 * scale, 0.28 * scale, h, 8, green, nil, nil, nil, 0.12, nil, false)
-			lp.blob(p + vec(0, h - 0.2, 0), vec(0.28, 0.25, 0.28) * scale, green, rng, 3, 8, 0.0)
-			for _ = 1, rng.int(1, 2) do
-				local a = rng.float() * TAU
-				local side = vec(cos(a), 0, sin(a))
-				local at = p + vec(0, rng.range(1.1, 1.8) * scale, 0)
-				local elbow = at + side * (0.7 * scale)
-				lp.beam(at, elbow, 0.36 * scale, green)
-				lp.beam(elbow, elbow + vec(0, 1.0 * scale, 0), 0.34 * scale, green)
-				lp.blob(elbow + vec(0, 1.0 * scale, 0), vec(0.17, 0.15, 0.17) * scale, green, rng, 2, 6, 0.0)
-			end
+			-- Saguaro: a baked ribbed column with arms (tools/bake_props.py).
+			table.insert(job.trees, { `assets/props/saguaro-{rng.int(0, SAGUARO_FORMS - 1)}.glb`, p, rng.float() * TAU, rng.range(0.55, 0.8) })
 		elseif look == "joshua" then
 			local bark = vec(0.5, 0.42, 0.32)
 			lp.cone(p - vec(0, 0.3, 0), 0.3 * scale, 0.22 * scale, 2.0 * scale, 6, bark, bx, by, bz, 0, nil, false)
@@ -771,8 +762,7 @@ local function new()
 				elseif desert then
 					-- Dry ground: barrel cacti, dry grass, pale pebbles.
 					if roll < 0.3 then
-						lp.blob(p + vec(0, 0.25, 0), vec(0.3, 0.35, 0.3) * rng.range(0.7, 1.3), vec(0.4, 0.58, 0.32), rng, 3, 8, 0.0)
-						lp.cone(p + vec(0, 0.55, 0), 0.07, 0.0, 0.12, 4, vec(0.95, 0.45, 0.5), nil, nil, nil, 0, nil, false)
+						table.insert(job.trees, { `assets/props/barrel-{rng.int(0, BARREL_FORMS - 1)}.glb`, p, rng.float() * TAU, rng.range(0.8, 1.3) })
 					elseif roll < 0.75 then
 						tuft(lp, p)
 					else

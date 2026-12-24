@@ -1,0 +1,289 @@
+"""Grow Downhill Rush's desert plants and its sheep as small smooth models
+with their own pictures, in place of the low-poly ones built in Luau.
+
+    pip install bpy numpy
+    python3 games/downhill-rush/tools/bake_props.py
+
+Writes assets/props/saguaro-N.glb (a ribbed column with arms), barrel-N.glb
+(a squat ribbed barrel cactus with a ring of flowers) and sheep.glb (a woolly
+body, dark face and legs). Sizes are real metres; +Z is the sheep's tail, so
+its nose points -Z like the game's other animals.
+"""
+
+import math
+import os
+import random
+import sys
+
+import bpy
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+OUT = os.path.join(os.path.dirname(HERE), "assets", "props")
+TMP = "/tmp/dr-bake"
+
+
+def clear():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def picture(name, rgb):
+    """An image from a float array (h, w, 3) in 0..1 sRGB, packed."""
+    h, w, _ = rgb.shape
+    img = bpy.data.images.new(name, w, h, alpha=False)
+    px = np.ones((h, w, 4), dtype=np.float32)
+    px[:, :, :3] = np.clip(rgb, 0, 1)
+    img.pixels.foreach_set(px.reshape(-1))
+    os.makedirs(TMP, exist_ok=True)
+    img.filepath_raw = os.path.join(TMP, f"{name}.png")
+    img.file_format = "PNG"
+    img.save()
+    return img
+
+
+def material(name, img, rough):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    bsdf = m.node_tree.nodes["Principled BSDF"]
+    tex = m.node_tree.nodes.new("ShaderNodeTexImage")
+    tex.image = img
+    m.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = rough
+    bsdf.inputs["Metallic"].default_value = 0.0
+    return m
+
+
+def mesh(name, verts, faces, uvs, mat):
+    """verts in game space (Y up); Blender is Z up, so swap on the way in."""
+    me = bpy.data.meshes.new(name)
+    me.from_pydata([(x, -z, y) for x, y, z in verts], [], faces)
+    me.update()
+    layer = me.uv_layers.new(name="UVMap")
+    for poly in me.polygons:
+        for li, vi in zip(poly.loop_indices, poly.vertices):
+            layer.data[li].uv = uvs[vi]
+    for p in me.polygons:
+        p.use_smooth = True
+    me.materials.append(mat)
+    obj = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(obj)
+    return obj
+
+
+def tube(path, radius, ribs, depth, rng, cap=True, verts=None, faces=None, uvs=None, v0=0.0):
+    """A ribbed tube along `path` (points, Y up), radius per point, rounded
+    top. Appends to verts/faces/uvs; u runs around (one rib per 1/ribs),
+    v along the length in metres / 2."""
+    n = ribs * 4
+    start = len(verts)
+    rings = []
+    length = v0
+    for i, p in enumerate(path):
+        a = np.array(path[max(i - 1, 0)])
+        b = np.array(path[min(i + 1, len(path) - 1)])
+        t = b - a
+        t = t / (np.linalg.norm(t) + 1e-9)
+        up = np.array([0.0, 0.0, 1.0]) if abs(t[1]) > 0.9 else np.array([0.0, 1.0, 0.0])
+        u = np.cross(t, up)
+        u /= np.linalg.norm(u)
+        w = np.cross(t, u)
+        if i > 0:
+            length += np.linalg.norm(np.array(p) - np.array(path[i - 1]))
+        ring = []
+        for k in range(n + 1):
+            ang = 2 * math.pi * k / n
+            crest = 0.5 + 0.5 * math.cos(ang * ribs)
+            r = radius[i] * (1.0 - depth + depth * crest ** 0.6)
+            q = np.array(p) + (u * math.cos(ang) + w * math.sin(ang)) * r
+            ring.append(len(verts))
+            verts.append(tuple(q))
+            uvs.append((k / n * ribs, length / 2.0))
+        rings.append(ring)
+    for i in range(len(rings) - 1):
+        for k in range(n):
+            a, b, c, d = rings[i][k], rings[i][k + 1], rings[i + 1][k + 1], rings[i + 1][k]
+            faces.append((a, b, c, d))
+    if cap:
+        # A rounded crown: rings shrinking to a point.
+        p = np.array(path[-1])
+        t = p - np.array(path[-2])
+        t /= np.linalg.norm(t)
+        last = rings[-1]
+        r0 = radius[-1]
+        for j, f in enumerate([0.92, 0.75, 0.5, 0.22]):
+            lift = r0 * math.sqrt(1 - f * f)
+            ring = []
+            for k in range(n + 1):
+                base = np.array(verts[last[k]]) if j == 0 else None
+                vk = np.array(verts[rings[-1][k]])
+                q = p + (vk - p) * f + t * lift
+                ring.append(len(verts))
+                verts.append(tuple(q))
+                uvs.append((k / n * ribs, (length + lift) / 2.0))
+            prev = rings[-1]
+            for k in range(n):
+                faces.append((prev[k], prev[k + 1], ring[k + 1], ring[k]))
+            rings.append(ring)
+        tip = len(verts)
+        verts.append(tuple(p + t * r0))
+        uvs.append((0.5, (length + r0) / 2.0))
+        for k in range(n):
+            faces.append((rings[-1][k], rings[-1][k + 1], tip))
+    return start
+
+
+def cactus_skin(ribs_seen, seed, flower=False):
+    """Green with dark grooves, pale crests with spine clusters."""
+    rng = np.random.default_rng(seed)
+    h, w = 512, 256
+    v, u = np.mgrid[0:h, 0:w].astype(np.float64)
+    v /= h
+    u /= w
+    rib = 0.5 + 0.5 * np.cos(u * 2 * math.pi)  # one rib across the picture
+    base = np.array([0.24, 0.38, 0.2]) * (0.85 + 0.25 * rng.random())
+    col = base[None, None, :] * (0.55 + 0.6 * rib[:, :, None] ** 0.8)
+    # Mottling and dusty patches.
+    noise = rng.random((h // 16, w // 16))
+    noise = np.kron(noise, np.ones((16, 16)))
+    col *= (0.9 + 0.2 * noise)[:, :, None]
+    dust = np.clip((v - 0.0) * 0 + noise - 0.6, 0, 1)[:, :, None]
+    col = col * (1 - dust * 0.5) + np.array([0.55, 0.5, 0.38]) * dust * 0.5
+    # Spine clusters (areoles) along the crest every few centimetres.
+    for y in range(0, h, 12):
+        cx, cy = w // 2 + rng.integers(-3, 4), y + rng.integers(-2, 3)
+        yy, xx = np.ogrid[-6:7, -6:7]
+        spot = np.exp(-(xx ** 2 + yy ** 2) / 6.0)
+        y0, y1 = max(cy - 6, 0), min(cy + 7, h)
+        sl = spot[(y0 - cy + 6):(y1 - cy + 6), :]
+        col[y0:y1, cx - 6:cx + 7] = col[y0:y1, cx - 6:cx + 7] * (1 - sl[:, :, None] * 0.8) + np.array([0.85, 0.8, 0.65]) * sl[:, :, None] * 0.8
+    if flower:
+        col[h - 40:, :] = col[h - 40:, :] * 0.4 + np.array([0.9, 0.25, 0.35]) * 0.6
+    return col
+
+
+def saguaro(i):
+    clear()
+    rng = random.Random(100 + i)
+    ribs = 12
+    verts, faces, uvs = [], [], []
+    h = rng.uniform(4.2, 6.0)
+    trunk = [(0, -0.4 + h * k / 7, 0) for k in range(8)]
+    rad = [0.3 + 0.02 * (7 - k) / 7 for k in range(8)]
+    tube(trunk, rad, ribs, 0.12, rng, verts=verts, faces=faces, uvs=uvs)
+    for a in range(rng.choice([1, 2, 2, 3])):
+        ang = rng.uniform(0, 2 * math.pi)
+        d = np.array([math.cos(ang), 0, math.sin(ang)])
+        y0 = rng.uniform(1.6, h * 0.55)
+        out = rng.uniform(0.45, 0.75)
+        up = rng.uniform(0.9, 1.9)
+        pts, rs = [], []
+        for k in range(9):
+            t = k / 8
+            if t < 0.45:
+                s = t / 0.45
+                p = d * (0.15 + out * s) + np.array([0, y0 + 0.15 * s * s, 0])
+            else:
+                s = (t - 0.45) / 0.55
+                bend = math.sin(s * math.pi / 2)
+                p = d * (0.15 + out + 0.12 * bend) + np.array([0, y0 + 0.15 + up * s + 0.1 * bend, 0])
+            pts.append(tuple(p))
+            rs.append(0.19 - 0.02 * t)
+        tube(pts, rs, ribs - 2, 0.12, rng, verts=verts, faces=faces, uvs=uvs)
+    img = picture(f"saguaro{i}", cactus_skin(ribs, 7 + i))
+    mesh(f"saguaro-{i}", verts, faces, uvs, material("saguaro", img, 0.72))
+    export(f"saguaro-{i}")
+
+
+def barrel(i):
+    clear()
+    rng = random.Random(200 + i)
+    verts, faces, uvs = [], [], []
+    r = rng.uniform(0.28, 0.42)
+    h = r * rng.uniform(1.1, 1.8)
+    path = [(0, -0.1 + h * k / 5, 0) for k in range(6)]
+    rad = [r * (0.85 + 0.15 * math.sin(math.pi * (k / 5 * 0.8 + 0.1))) for k in range(6)]
+    tube(path, rad, 16, 0.14, rng, verts=verts, faces=faces, uvs=uvs)
+    img = picture(f"barrel{i}", cactus_skin(16, 30 + i, flower=True))
+    mesh(f"barrel-{i}", verts, faces, uvs, material("barrel", img, 0.7))
+    export(f"barrel-{i}")
+
+
+def blobby(center, radius, seg, rings, lumps, rng, verts, faces, uvs, v_scale=1.0):
+    """An ellipsoid with lumps (wool), smooth."""
+    start = len(verts)
+    cx, cy, cz = center
+    for j in range(rings + 1):
+        th = math.pi * j / rings
+        for k in range(seg + 1):
+            ph = 2 * math.pi * k / seg
+            n = np.array([math.sin(th) * math.cos(ph), math.cos(th), math.sin(th) * math.sin(ph)])
+            bump = 1.0
+            for (lc, lr, la) in lumps:
+                bump += la * math.exp(-np.sum((n - lc) ** 2) / lr)
+            verts.append((cx + n[0] * radius[0] * bump, cy + n[1] * radius[1] * bump, cz + n[2] * radius[2] * bump))
+            uvs.append((k / seg, j / rings * v_scale))
+    for j in range(rings):
+        for k in range(seg):
+            a = start + j * (seg + 1) + k
+            b = a + 1
+            c = a + seg + 2
+            d = a + seg + 1
+            faces.append((a, d, c, b))
+
+
+def sheep():
+    clear()
+    rng = np.random.default_rng(5)
+    # Wool: cream curls on a grey-cream base. Face/legs: near-black.
+    h, w = 256, 512
+    wool = np.array([0.82, 0.77, 0.66])[None, None, :] * np.ones((h, w, 3))
+    for _ in range(2600):
+        y, x = rng.integers(0, h), rng.integers(0, w)
+        rr = rng.integers(3, 7)
+        yy, xx = np.ogrid[-rr:rr + 1, -rr:rr + 1]
+        ring = np.exp(-((np.sqrt(xx ** 2 + yy ** 2) - rr * 0.6) ** 2) / 1.5)
+        y0, y1, x0, x1 = max(y - rr, 0), min(y + rr + 1, h), max(x - rr, 0), min(x + rr + 1, w)
+        sl = ring[(y0 - y + rr):(y1 - y + rr), (x0 - x + rr):(x1 - x + rr)]
+        wool[y0:y1, x0:x1] *= (1 - 0.22 * sl)[:, :, None]
+    dirt = np.linspace(0, 1, h)[:, None, None] ** 3
+    wool = wool * (1 - dirt * 0.35) + np.array([0.4, 0.33, 0.24]) * dirt * 0.35
+    wool_m = material("wool", picture("wool", wool), 0.98)
+    dark = np.array([0.08, 0.07, 0.065])[None, None, :] * (0.85 + 0.3 * rng.random((64, 64, 1)))
+    dark_m = material("face", picture("face", dark), 0.7)
+
+    verts, faces, uvs = [], [], []
+    lumps = [(np.array(v) / np.linalg.norm(v), 0.08, 0.06) for v in rng.normal(size=(40, 3))]
+    blobby((0, 0.68, 0.02), (0.36, 0.33, 0.55), 28, 18, lumps, rng, verts, faces, uvs)
+    # A woolly crown over the forehead.
+    blobby((0, 0.86, -0.5), (0.14, 0.12, 0.13), 14, 10, lumps[:10], rng, verts, faces, uvs)
+    mesh("wool", verts, faces, uvs, wool_m)
+
+    verts, faces, uvs = [], [], []
+    blobby((0, 0.78, -0.66), (0.11, 0.13, 0.19), 16, 12, [], rng, verts, faces, uvs)  # head
+    for x in (-1, 1):
+        blobby((x * 0.15, 0.85, -0.6), (0.09, 0.035, 0.05), 10, 6, [], rng, verts, faces, uvs)  # ears
+        for z in (-1, 1):
+            leg = [(x * 0.17, 0.02, z * 0.3), (x * 0.17, 0.45, z * 0.3)]
+            tube(leg, [0.045, 0.05], 3, 0.0, None, cap=False, verts=verts, faces=faces, uvs=uvs)
+    mesh("face", verts, faces, uvs, dark_m)
+    export("sheep")
+
+
+def export(name):
+    path = os.path.join(OUT, f"{name}.glb")
+    bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_image_format="JPEG", export_jpeg_quality=88)
+    n = sum(len(p.vertices) - 2 for o in bpy.context.scene.objects if o.type == "MESH" for p in o.data.polygons)
+    print(f"{path}: {n} triangles")
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    for i in range(4):
+        saguaro(i)
+    for i in range(3):
+        barrel(i)
+    sheep()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

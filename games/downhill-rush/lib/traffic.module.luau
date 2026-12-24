@@ -74,6 +74,13 @@ local function new()
 	local bear_pool = pool(BEARS, BEAR_ROOM, 2.6, 1)
 	local hiker_pool = pool(HIKERS, HIKER_ROOM, 2.4, RIDER_SCALE * 0.9)
 	local animal_pool = pool(ANIMALS, ANIMAL_ROOM, 2.4, 1)
+	-- Sheep are a baked model (tools/bake_props.py); the slot draws through
+	-- it instead of its low-poly mesh while the mountain has sheep.
+	world.warm("assets/props/sheep.glb")
+	for i, slot in animal_pool do
+		slot.mesh_id = slot.id
+		slot.sheep_id = world.spawn("assets/props/sheep.glb", { pos = HIDDEN + vec(i * 4, 0, -40), size = 1.15, solid = false, visible = false, tag = "sheep" })
+	end
 	local boulder_pool = pool(BOULDERS, BOULDER_ROOM, 2.4, 1)
 	-- Hikers and the people watching are Warp Humans ([humans.hikers] and
 	-- [humans.fans] in game.toml), a little larger than life like the riders.
@@ -185,6 +192,12 @@ local function new()
 	end
 
 	local function animal_mesh(slot: any, kind: string, snow: boolean)
+		local want = if kind == "sheep" and slot.sheep_id then slot.sheep_id else slot.mesh_id
+		if slot.id ~= want then
+			world.set(slot.id, { visible = false, pos = HIDDEN })
+			slot.id, slot.shown = want, false
+		end
+		if want == slot.sheep_id then return end
 		local dark = hex("403a35")
 		local coat = if kind == "sheep" then hex("ede4cd") else hex("b78552")
 		if kind == "hare" then coat = if snow then hex("ebe7da") else hex("b9a48a") end
