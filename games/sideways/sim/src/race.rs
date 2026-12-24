@@ -2,6 +2,7 @@
 //! racing, recovery when lost or stuck, finish, results, the next stage.
 //! Implements `kern::Sim`, so every engine tool works on it.
 
+use kern::slowly;
 use crate::ai::RallyAi;
 use crate::builder;
 use crate::car::{Car, Ground};
@@ -144,10 +145,10 @@ pub struct StageScenery {
 
 /// Colliders for a whole stage, inserted in the same cell order on every host.
 pub fn build_colliders(stage: &Stage) -> (Physics, usize, usize) {
-    build_colliders_for_scene(stage, None)
+    slowly::at_once(build_colliders_for_scene(stage, None))
 }
 
-fn build_colliders_for_scene(stage: &Stage, mut scenery: Option<&mut StageScenery>) -> (Physics, usize, usize) {
+async fn build_colliders_for_scene(stage: &Stage, mut scenery: Option<&mut StageScenery>) -> (Physics, usize, usize) {
     let mut phys = Physics::new();
     let cells = builder::chunk_cells(stage);
     let mut trees = 0;
@@ -168,6 +169,7 @@ fn build_colliders_for_scene(stage: &Stage, mut scenery: Option<&mut StageScener
     #[cfg(target_arch = "wasm32")]
     for &cell in &cells {
         insert(builder::terrain_chunk(stage, cell));
+        slowly::pause().await;
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -186,6 +188,7 @@ fn build_colliders_for_scene(stage: &Stage, mut scenery: Option<&mut StageScener
         });
         for chunk in chunks.into_iter().flatten() {
             insert(chunk);
+            slowly::pause().await;
         }
     }
     phys.add_road(&builder::road(stage));
@@ -204,15 +207,20 @@ impl Race {
     }
 
     pub fn from_stage_stream(rng: Pcg, settings: Settings, cars: Cars, frame: u64, previous_round: u32) -> Race {
-        Self::init(rng, settings, cars, frame, previous_round, None)
+        slowly::at_once(Self::init(rng, settings, cars, frame, previous_round, None))
     }
 
     /// Race with stage placements for a renderer that shares the collision build.
     pub fn with_scenery(seed: u64, settings: Settings, cars: Cars) -> Self {
-        Self::init(Pcg::new(seed), settings, cars, 0, 0, Some(StageScenery::default()))
+        slowly::at_once(Self::with_scenery_slowly(seed, settings, cars))
     }
 
-    fn init(rng: Pcg, settings: Settings, cars: Cars, frame: u64, previous_round: u32, scenery: Option<StageScenery>) -> Self {
+    /// [`Race::with_scenery`] with pauses (`kern::slowly`): the same race.
+    pub async fn with_scenery_slowly(seed: u64, settings: Settings, cars: Cars) -> Self {
+        Self::init(Pcg::new(seed), settings, cars, 0, 0, Some(StageScenery::default())).await
+    }
+
+    async fn init(rng: Pcg, settings: Settings, cars: Cars, frame: u64, previous_round: u32, scenery: Option<StageScenery>) -> Self {
         let empty = Stage::generate(&mut Pcg::new(0), 10.0);
         let mut race = Race {
             settings,
@@ -234,7 +242,7 @@ impl Race {
             stats: Stats::default(),
             events: vec![],
         };
-        race.new_stage(&mut Timings::default());
+        race.new_stage_slowly(&mut Timings::default()).await;
         race
     }
 
@@ -242,7 +250,9 @@ impl Race {
         self.events.push(format!("[{:>6}] {s}", self.frame));
     }
 
-    pub fn new_stage(&mut self, timings: &mut Timings) {
+    pub fn new_stage(&mut self, timings: &mut Timings) { slowly::at_once(self.new_stage_slowly(timings)); }
+
+    async fn new_stage_slowly(&mut self, timings: &mut Timings) {
         self.stage_origin = Some((self.rng, self.settings.clone(), self.frame));
         self.round += 1;
         self.stats.stages += 1;
@@ -265,7 +275,11 @@ impl Race {
             scene.trees.clear();
             scene.rocks.clear();
         }
-        let (phys, chunks, trees) = timings.span("colliders", || build_colliders_for_scene(stage, self.scenery.as_mut()));
+        slowly::pause().await;
+        let (started, waited) = (web_time::Instant::now(), slowly::waited());
+        let (phys, chunks, trees) = build_colliders_for_scene(stage, self.scenery.as_mut()).await;
+        timings.add("colliders", (started.elapsed().saturating_sub(slowly::waited() - waited)).as_nanos());
+        slowly::pause().await;
         self.phys = phys;
         let ledges: Vec<String> = (1..self.stage.ledges.len())
             .filter(|&k| self.stage.ledges[k] != 0.0 && self.stage.ledges[k - 1] == 0.0)

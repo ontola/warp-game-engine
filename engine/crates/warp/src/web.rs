@@ -329,47 +329,48 @@ pub async fn prepare_graphics(name: &str, game: &mut crate::LuaGame, wanted: Opt
         // scene the low tier can't draw gets the full tier from here.
         let light_first = app::web::light_first();
         let tier = render::frame::force_forward();
-        if !(light_first || tier) || render::frame::needs_full_tier(&scene) {
-            render::shaders::read_game_free_shade();
-            app::web::yield_to_browser().await;
-            if interrupted() { game.restore_scene(scene); return Ok(None); }
-        } else {
+        if (light_first || tier) && !render::frame::needs_full_tier(&scene) {
             crate::ahead::cuts_in_workers(name, &scene).await;
             app::web::yield_to_browser().await;
             if interrupted() { game.restore_scene(scene); return Ok(None); }
         }
-        let kept = app::web::prewarm_with(&gpu, name, || {
-            if interrupted() { return None; }
-            game.surface_ahead();
-            render::frame::set_force_compact_shade(compact);
-            render::frame::set_force_forward(light_first || tier);
-            let r = render::Renderer::with_generated_streaming(&gpu, &scene, &light, true);
+        // Each renderer is made in slices, the page drawing in between
+        // (app::web::slowly): the game's surface and these switches go in for
+        // each. A surface.wgsl error comes later, on the device's handler;
+        // others are dropped (Warp Theft Auto's "meadow aggregate draw"
+        // layout wants 18 sampled textures in the vertex stage, over a
+        // 16-texture device's limit).
+        let game = std::cell::RefCell::new(&mut *game);
+        let switches = |low: bool| {
+            let game = &game;
+            move |on: bool| {
+                if on { game.borrow_mut().surface_ahead(); }
+                render::frame::set_force_compact_shade(on && compact);
+                render::frame::set_force_forward(if on { low } else { tier });
+            }
+        };
+        let kept = app::web::prewarm_with(&gpu, name, switches(light_first || tier), async {
+            let r = render::Renderer::slowly(&gpu, &scene, &light, true).await;
+            render::slowly::pause().await;
             r.warm_later_pipelines(&gpu);
-            render::frame::set_force_compact_shade(false);
-            render::frame::set_force_forward(tier);
-            Some(r)
+            r
         }).await;
         app::web::yield_to_browser().await;
-        if interrupted() { game.restore_scene(scene); return Ok(None); }
-        game.surface_ahead();
+        if interrupted() { game.borrow_mut().restore_scene(scene); return Ok(None); }
         let t2 = web_time::Instant::now();
-        render::startup_profile::force(true);
-        // In an error scope, as the first frame made it with a surface.wgsl
-        // (game.rs `self.surface.apply(|| render::validated(..))`): a browser
-        // answers the scope later, so its errors are dropped there too.
-        // Warp Theft Auto's "meadow aggregate draw" layout wants 18 sampled
-        // textures in the vertex stage, over a 16-texture device's limit.
-        render::frame::set_force_compact_shade(compact);
-        render::frame::set_force_forward(light_first || tier);
-        let renderer = render::validated(&gpu, || render::Renderer::with_generated_streaming(&gpu, &scene, &light, true));
-        render::frame::set_force_compact_shade(false);
-        render::frame::set_force_forward(tier);
-        render::startup_profile::force(false);
-        let renderer = renderer?;
+        let renderer = app::web::slowly(&gpu, |on| {
+            switches(light_first || tier)(on);
+            render::startup_profile::force(on);
+        }, render::Renderer::slowly(&gpu, &scene, &light, true)).await;
         drop(kept);
-        if let Some(p) = renderer.startup_profile() { app::web::log(&format!("{name}: renderer made ahead in {:.0} ms: {}", t2.elapsed().as_secs_f32() * 1000.0, p.slowest(6))); }
-        if light_first && renderer.low_tier() { game.compile_full(&gpu, name, &scene, &light); }
-        game.set_renderer_ahead(renderer, scene);
+        if let Some(p) = renderer.startup_profile() { app::web::log(&format!("{name}: renderer made ahead in {:.0} ms ({:.0} ms of work): {}", t2.elapsed().as_secs_f32() * 1000.0, p.total_cpu_ms, p.slowest(6))); }
+        if light_first && renderer.low_tier() {
+            app::web::yield_to_browser().await;
+            let explosions = game.borrow().prepares_explosions();
+            let full = crate::game::FullTier::compile_slowly(&gpu, name, switches(false), &scene, &light, explosions).await;
+            game.borrow_mut().set_full(full);
+        }
+        game.borrow_mut().set_renderer_ahead(renderer, scene);
         app::web::prepared();
     }
     let cfg = app::Config { title: game.cfg.title.clone(), size: game.cfg.size, tick_hz: game.cfg.tick_rate, keyboard: true, pointer: false, ..Default::default() };

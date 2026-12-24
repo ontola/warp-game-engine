@@ -306,22 +306,28 @@ pub(crate) struct Tables {
     pub overrides: std::collections::HashMap<String, std::collections::BTreeSet<String>>,
 }
 
-/// What a renderer needs to know of the game-free shade text, once per
-/// process: read it now, at a moment of the caller's choosing (~0.25 s in a
-/// browser).
-pub fn read_game_free_shade() { tables(&game_free_shade_source()); }
-
 /// Both tables of `source`, parsed once per text (a few texts are kept: the
 /// game-free one, which every game shares, and a game's). A module that
 /// does not parse or validate gives empty tables: nothing is made from the
 /// game-free module and no constant is left out.
-pub(crate) fn tables(source: &str) -> std::sync::Arc<Tables> {
+pub(crate) fn tables(source: &str) -> std::sync::Arc<Tables> { crate::slowly::at_once(tables_slowly(source)) }
+
+/// What a renderer needs to know of the game-free shade text, once per
+/// process and with pauses ([`crate::slowly`]): about 0.25 s in a browser.
+pub async fn read_game_free_shade() { tables_slowly(&game_free_shade_source()).await; }
+
+async fn tables_slowly(source: &str) -> std::sync::Arc<Tables> {
     static CACHE: std::sync::Mutex<Vec<(u64, String, std::sync::Arc<Tables>)>> = std::sync::Mutex::new(Vec::new());
     let hash = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); source.hash(&mut h); h.finish() };
     if let Some((_, _, t)) = CACHE.lock().unwrap().iter().find(|(h, text, _)| *h == hash && text == source) { return t.clone(); }
-    let table = std::sync::Arc::new(naga::front::wgsl::parse_str(source).ok().filter(|module| {
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(module).is_ok()
-    }).map(|m| Tables { hooks: reach_table(&m), overrides: override_table(&m) }).unwrap_or_default());
+    let module = naga::front::wgsl::parse_str(source).ok();
+    crate::slowly::pause().await;
+    let module = module.filter(|module| naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(module).is_ok());
+    crate::slowly::pause().await;
+    let table = std::sync::Arc::new(match module {
+        Some(m) => Tables { hooks: reach_table(&m), overrides: override_table(&m).await },
+        None => Tables::default(),
+    });
     let mut cache = CACHE.lock().unwrap();
     if cache.len() >= 4 { cache.remove(0); }
     cache.push((hash, source.to_owned(), table.clone()));
@@ -336,7 +342,7 @@ pub(crate) fn tables(source: &str) -> std::sync::Arc<Tables> {
 /// array sizes and types and in workgroup sizes. Any other override cannot
 /// change the pipeline, so leaving it out (its default) is exact.
 /// `module` must be valid (compaction may panic otherwise).
-fn override_table(module: &naga::Module) -> std::collections::HashMap<String, std::collections::BTreeSet<String>> {
+async fn override_table(module: &naga::Module) -> std::collections::HashMap<String, std::collections::BTreeSet<String>> {
     let mut out: std::collections::HashMap<String, std::collections::BTreeSet<String>> = Default::default();
     let mut bare = module.clone();
     bare.entry_points.clear();
@@ -345,6 +351,7 @@ fn override_table(module: &naga::Module) -> std::collections::HashMap<String, st
         one.entry_points.push(entry.clone());
         naga::compact::compact(&mut one, naga::compact::KeepUnused::No);
         out.entry(entry.name.clone()).or_default().extend(one.overrides.iter().filter_map(|(_, o)| o.name.clone()));
+        crate::slowly::pause().await;
     }
     out
 }
@@ -1024,7 +1031,7 @@ mod game_free {
     fn split_kernels_read_no_light_feature_beyond_the_table() {
         const LIGHTS: [&str; 2] = ["FEATURE_LOCAL_LIGHTS", "FEATURE_CLUSTERED_LIGHTS"];
         let free = Snapshot::read(None).unwrap().shade_game_free();
-        let base = override_table(&naga::front::wgsl::parse_str(&free).unwrap());
+        let base = crate::slowly::at_once(override_table(&naga::front::wgsl::parse_str(&free).unwrap()));
         let reads = |t: &std::collections::HashMap<String, std::collections::BTreeSet<String>>, entry: &str|
             LIGHTS.iter().filter(|c| t[entry].contains(**c)).map(|c| c.to_string()).collect::<Vec<_>>();
         assert_eq!(reads(&base, "shade_full_surface"), Vec::<String>::new(), "the surface kernel serves frames with and without lights");
@@ -1039,7 +1046,7 @@ mod game_free {
             let s = surface.map_or_else(|| Snapshot::read(None).unwrap(), |surface| with_surface(&surface));
             let text = s.lighting(lighting.as_deref()).shade;
             let module = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}: {}", game.display(), e.emit_to_string(&text)));
-            let own = override_table(&module);
+            let own = crate::slowly::at_once(override_table(&module));
             for entry in ["shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
                 assert_eq!(reads(&own, entry), reads(&base, entry), "{} {entry}", game.display());
             }

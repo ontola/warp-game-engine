@@ -16,6 +16,7 @@ mod card_trees;
 #[path = "../../app/src/chase_camera.rs"]
 mod chase_camera;
 mod controls;
+pub mod ahead;
 #[path = "../../app/src/driving_controls.rs"]
 mod driving_controls;
 #[path = "../../app/src/exhaust_fx.rs"]
@@ -174,7 +175,11 @@ struct Driving {
 }
 
 impl Driving {
-    fn new(seats: usize, seed: u64) -> Result<Self, String> {
+    #[cfg(test)]
+    fn new(seats: usize, seed: u64) -> Result<Self, String> { kern::slowly::at_once(Self::slowly(seats, seed)) }
+
+    /// With pauses (`kern::slowly`).
+    async fn slowly(seats: usize, seed: u64) -> Result<Self, String> {
         let settings = Settings {
             bots: seats,
             rivals: usize::from(seats == 1),
@@ -182,7 +187,7 @@ impl Driving {
             weather: Some("clear".to_owned()),
             ..Default::default()
         };
-        let mut race = Race::with_scenery(seed, settings, Cars::parse(DEFAULT_CARS)?);
+        let mut race = Race::with_scenery_slowly(seed, settings, Cars::parse(DEFAULT_CARS)?).await;
         thin_trees(&mut race);
         let current: Vec<_> = (0..race.players.len()).map(|i| pose(&race, i)).collect();
         let mut wheels = wheel_effects::WheelEffects::new(seed);
@@ -465,6 +470,10 @@ impl Game for RallyGame {
     fn take_back(&mut self) -> bool {
         std::mem::take(&mut self.back)
     }
+    fn first_scene(&self) -> Option<(&render::Scene, Lighting)> {
+        let (round, built) = self.built.as_ref()?;
+        (*round == self.d().race.round).then(|| (&built.scene, stage_light(self.d().race.frame.saturating_sub(1) as f64 / f64::from(HZ))))
+    }
     fn gpu_reset(&mut self) {
         self.built = None;
     }
@@ -500,11 +509,7 @@ impl Game for RallyGame {
         let order: Vec<usize> = seats_order.iter().map(|&s| d.humans[s]).collect();
         let cameras = d.cameras(&poses, &order, alpha);
         let seconds = (d.race.frame.saturating_sub(1) as f64 + f64::from(alpha)) / f64::from(HZ);
-        let light = Lighting {
-            time: seconds as f32,
-            taa: 1.0,
-            ..Default::default()
-        };
+        let light = stage_light(seconds);
         let stage_changed = self.built.as_ref().is_none_or(|(r, _)| *r != d.race.round);
         self.smooth = Some(if stage_changed || frame.dt > SMOOTH_DT {
             0
@@ -571,6 +576,8 @@ impl Game for RallyGame {
     }
 }
 
+fn stage_light(seconds: f64) -> Lighting { Lighting { time: seconds as f32, taa: 1.0, ..Default::default() } }
+
 /// Load in the same shell and GPU device as the room or another built-in game.
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Game>), String> {
@@ -584,9 +591,14 @@ pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Gam
     let spare = SPARE
         .with(|s| s.borrow_mut().take())
         .filter(|(n, s, _, _)| *n == seats && *s == seed);
+    #[cfg(target_arch = "wasm32")]
+    let ahead = spare.is_none().then(|| ahead::Ahead::start(&assets, seats));
     let (driving, spare_built) = match spare {
         Some((_, _, driving, built)) => (driving, built),
-        None => (Driving::new(seats, seed)?, None),
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        None => (app::paced(Driving::slowly(seats, seed)).await?, None),
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        None => (Driving::slowly(seats, seed).await?, None),
     };
     // Which step of loading holds the page (Joep: the room never freezes).
     app::web::log(&format!(
@@ -613,10 +625,13 @@ pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Gam
     let poses: Vec<_> = driving.current.clone();
     let built = match spare_built.filter(|(round, _)| *round == driving.race.round) {
         Some(built) => Some(built),
-        None => Some((
-            driving.race.round,
-            scene::build_async(&driving.race, &assets, &poses).await?,
-        )),
+        None => {
+            #[cfg(target_arch = "wasm32")]
+            if let Some(ahead) = ahead { app::paced(ahead.finish()).await; }
+            let built = scene::build_async(&driving.race, &assets, &poses).await;
+            render::precook::forget("sideways/");
+            Some((driving.race.round, built?))
+        }
     };
     let game = RallyGame {
         driving: Some(driving),

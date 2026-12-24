@@ -49,6 +49,9 @@ pub fn keep(recorded: &[u8]) -> Result<(), String> {
 /// Forget what no scope took whose key starts with `prefix`.
 pub fn forget(prefix: &str) { KEPT.lock().unwrap().retain(|key, _| !key.starts_with(prefix)); }
 
+/// Whether something is kept whose key starts with `prefix`.
+pub fn left(prefix: &str) -> bool { KEPT.lock().unwrap().keys().any(|key| key.starts_with(prefix)) }
+
 /// `f`, with its [`step`]s recorded, or taken from what was kept for `key`.
 pub fn scope<R>(key: &str, f: impl FnOnce() -> R) -> R {
     let mode = if RECORDING.with_borrow(|r| r.is_some()) { Some(Mode::Record(Default::default())) }
@@ -136,6 +139,18 @@ pub fn step_picture(what: &str, make: impl FnOnce() -> Result<image::RgbaImage, 
         Some(i) => Ok(i),
         None => image::RgbaImage::from_raw(w, h, bytes.0).ok_or_else(|| "a recorded picture has another size".into()),
     }
+}
+
+/// [`step`] for pictures that may be missing or not decode.
+pub fn step_pictures(what: &str, make: impl FnOnce() -> Result<Vec<Option<image::RgbaImage>>, String>) -> Result<Vec<Option<image::RgbaImage>>, String> {
+    let mut made = None;
+    let kept: Result<Vec<Option<(u32, u32, Bytes)>>, String> = step(what, || {
+        let pictures = made.insert(make()?);
+        Ok(pictures.iter().map(|i| i.as_ref().map(|i| (i.width(), i.height(), Bytes(if recording() { i.as_raw().clone() } else { Vec::new() })))).collect())
+    });
+    let kept = kept?;
+    if let Some(made) = made { return Ok(made); }
+    kept.into_iter().map(|p| p.map(|(w, h, b)| image::RgbaImage::from_raw(w, h, b.0).ok_or_else(|| "a recorded picture has another size".to_string())).transpose()).collect()
 }
 
 /// Whether [`record`] is running on this thread.

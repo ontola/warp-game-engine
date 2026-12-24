@@ -42,7 +42,14 @@ pub(crate) fn native_terrain_normal(s: &Stage, p: Vec3) -> Vec3 {
     }
 }
 
+#[allow(dead_code)] // The browser build pauses between the two.
 pub fn road_mesh(s: &Stage, material: u32) -> ClusterMesh {
+    let (verts, idx) = road_surface(s);
+    road_clusters(&verts, &idx, material)
+}
+
+/// The road's vertices and triangles.
+pub fn road_surface(s: &Stage) -> (Vec<Vertex>, Vec<u32>) {
     let r = builder::road(s);
     let cols = r.cols;
     let rows = r.rows;
@@ -102,6 +109,10 @@ pub fn road_mesh(s: &Stage, material: u32) -> ClusterMesh {
         // anyway, but keep it consistent with the terrain.
         idx.extend_from_slice(&[t[0], t[2], t[1]]);
     }
+    (verts, idx)
+}
+
+pub fn road_clusters(verts: &[Vertex], idx: &[u32], material: u32) -> ClusterMesh {
     // Terrain already locks the native roadside corridor. Preserve the full
     // joining shoulder here too, in every camera and shadow cut. Position-only
     // simplification could otherwise bridge tens of metres between seam
@@ -109,8 +120,8 @@ pub fn road_mesh(s: &Stage, material: u32) -> ClusterMesh {
     // The road interior remains eligible for its existing CLOD simplification.
     ClusterMesh::build_with_constraints(
         &[Part {
-            vertices: &verts,
-            indices: &idx,
+            vertices: verts,
+            indices: idx,
             material,
         }],
         |_| render::cluster::SimplificationPolicy::Geometry,

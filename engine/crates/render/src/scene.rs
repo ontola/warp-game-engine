@@ -478,8 +478,28 @@ pub fn sibling_map(albedo: &std::path::Path, kinds: &[&str]) -> Option<std::path
     kinds.iter().flat_map(|k| ["jpg", "png"].map(|e| albedo.with_file_name(format!("{prefix}_{k}{suffix}.{e}")))).find(|p| crate::files::exists(p))
 }
 
-/// Decode an albedo with its sibling normal and material maps.
+/// The files [`Scene::add_texture`] reads for `albedo`: itself and the maps
+/// beside it.
+pub fn texture_files(albedo: &std::path::Path) -> Vec<std::path::PathBuf> {
+    std::iter::once(albedo.to_path_buf()).chain(["normal", "nor_gl", "orm", "arm", "ao", "occlusion", "rough", "roughness", "metal", "metallic", "metalness"]
+        .iter().filter_map(|kind| sibling_map(albedo, &[kind]))).collect()
+}
+
+/// Decode an albedo with its sibling normal and material maps, or take them
+/// from [`crate::precook`] where [`decode_texture_ahead`] ran.
 fn decode_texture(path: &std::path::Path, encoding: NormalEncoding) -> Result<TextureSource, String> {
+    crate::precook::scope(&format!("texture/{}/{encoding:?}", path.display()), || {
+        let mut maps = crate::precook::step_pictures("maps", || decode_maps(path, encoding).map(|t| vec![Some(t.rgba), t.normal, t.orm]))?.into_iter();
+        let mut next = || maps.next().flatten();
+        Ok(TextureSource { name: path.display().to_string(), rgba: next().ok_or("a texture without colour")?, normal: next(), orm: next() })
+    })
+}
+
+/// Inside [`crate::precook::record`]: what [`Scene::add_texture_with_normal_encoding`]
+/// will decode for `path`.
+pub fn decode_texture_ahead(path: &std::path::Path, encoding: NormalEncoding) { let _ = decode_texture(path, encoding); }
+
+fn decode_maps(path: &std::path::Path, encoding: NormalEncoding) -> Result<TextureSource, String> {
     // The normal map sits beside the albedo: x_albedo.jpg, x_normal.jpg
     // (or .png), or Poly Haven's x_diff_1k.jpg, x_nor_gl_1k.jpg.
     let normal_path = sibling_map(path, &["normal", "nor_gl"]);
