@@ -17,6 +17,12 @@ local GREEN = "#7f9c52"
 P.HAMLET_R = 6.2
 P.TOWN_R = 8.4
 
+-- A player's colour as painted roofs and paving show it: the pure colour
+-- washes out in full sun.
+local function paint(color: string): string
+	return Mk.mix(color, "#2a1008", 0.3)
+end
+
 local function corner_xz(g, id: number): (number, number)
 	local c = g.verts[id]
 	return c.x * HEX, c.y * HEX
@@ -71,6 +77,7 @@ local function plinth(m, r: number, color: string)
 end
 
 function P.hamlet(isl, id: number, color: string)
+	color = paint(color)
 	local g = isl.g
 	local x, z = corner_xz(g, id)
 	local y = top(isl, x, z, P.HAMLET_R)
@@ -88,6 +95,7 @@ function P.hamlet(isl, id: number, color: string)
 end
 
 function P.town(isl, id: number, color: string)
+	color = paint(color)
 	local g = isl.g
 	local x, z = corner_xz(g, id)
 	local y = top(isl, x, z, P.TOWN_R)
@@ -114,9 +122,31 @@ function P.town(isl, id: number, color: string)
 	return m, v(x, y, z)
 end
 
+local ROAD_W = 1.9 -- half a road's width
+
+-- Points along the middle of road `id`'s surface, corner to corner.
+function P.road_points(isl, id: number): { vector }
+	local e = isl.g.edges[id]
+	local ax, az = corner_xz(isl.g, e.a)
+	local bx, bz = corner_xz(isl.g, e.b)
+	local dir = vector.normalize(v(bx - ax, 0, bz - az))
+	local side = v(dir.z, 0, -dir.x) * ROAD_W
+	local out = {}
+	local n = 20
+	for k = 0, n do
+		local t = k / n
+		local x, z = ax + (bx - ax) * t, az + (bz - az) * t
+		local h = math.max(Terrain.height(isl.t, x, z), Terrain.height(isl.t, x + side.x, z + side.z), Terrain.height(isl.t, x - side.x, z - side.z), 0.3)
+		-- Slightly arched along its length, so it reads as a raised causeway.
+		table.insert(out, v(x, h + 0.35 + math.sin(t * math.pi) * 0.15, z))
+	end
+	return out
+end
+
 -- A road along side `id`: a cobbled ribbon in the owner's colour that
 -- follows the ground between the two villages' plinths.
 function P.road(isl, id: number, color: string)
+	color = paint(color)
 	local g = isl.g
 	local e = g.edges[id]
 	local ax, az = corner_xz(g, e.a)
@@ -124,23 +154,17 @@ function P.road(isl, id: number, color: string)
 	local mid = v((ax + bx) / 2, 0, (az + bz) / 2)
 	local dir = vector.normalize(v(bx - ax, 0, bz - az))
 	local side = v(dir.z, 0, -dir.x)
-	local len = vector.magnitude(v(bx - ax, 0, bz - az))
 	local m = Mk.new()
-	local w = 1.9
+	local w = ROAD_W
 	local top_c = Mk.mix(color, "#d9ccb0", 0.22)
 	local side_c = Mk.mix(color, "#3a2a20", 0.45)
-	local n = 16
-	local t0, t1 = 0.1, 0.9
+	-- From plinth to plinth: the first and last tenth lie under them.
+	local points = P.road_points(isl, id)
 	local prev_l, prev_r
-	for k = 0, n do
-		local t = t0 + (t1 - t0) * k / n
-		local c = v(ax + (bx - ax) * t, 0, az + (bz - az) * t)
-		local h = math.max(Terrain.height(isl.t, c.x, c.z), Terrain.height(isl.t, c.x + side.x * w, c.z + side.z * w),
-			Terrain.height(isl.t, c.x - side.x * w, c.z - side.z * w), 0.3)
-		-- Slightly arched along its length, so it reads as a raised causeway.
-		local y = h + 0.35 + math.sin((k / n) * math.pi) * 0.15
-		local l = c + side * w + v(0, y, 0) - mid
-		local r = c - side * w + v(0, y, 0) - mid
+	for k = 3, #points - 2 do
+		local c = points[k]
+		local l = c + side * w - mid
+		local r = c - side * w - mid
 		if prev_l then
 			m:quad(prev_l, prev_r, r, l, top_c, Mk.TILES)
 			-- Skirts down into the ground.
@@ -149,7 +173,6 @@ function P.road(isl, id: number, color: string)
 		end
 		prev_l, prev_r = l, r
 	end
-	local _ = len
 	return m, mid
 end
 

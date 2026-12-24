@@ -1,8 +1,5 @@
 # Warp documentation
 
-What every game has and what is reusable across games (assets, modules,
-generators): [INDEX.md](../../INDEX.md) at the repository root.
-
 Warp is a Rust game engine designed for fast iteration with AI. Everything
 is code and text, visual [editor tools](editor-tools.md) run inside games, every run replays bit for bit,
 and a running game can be inspected and changed by an AI over MCP. It is
@@ -10,13 +7,13 @@ made for couch games with up to four players on one screen. Its focus so
 far is procedural outdoor worlds, with headless rendering, scripted
 playtests and hot-reloaded Luau.
 
-Games on it: [Sideways](../../games/sideways/README.md), a gravel rally
-game, and [Growing Guns](../../games/growing-guns/README.md), an arena
-shooter. [SpaceRacer](../../games/spaceracer/README.md) has a playable native
-development port with Luau rules. Spellstorm, a co-op wizard roguelite, and
-Splitscreen Club's Game Room lobby are being ported. The `warp` executable runs
-games made only of Luau scripts and sound patches, such as
-[Hello Warp](../../games/hello-warp/README.md), with no Rust.
+The games on it, what each contains and what another game can reuse are in
+[INDEX.md](../../INDEX.md). Larger ones: [Sideways](../../games/sideways/README.md)
+(rally, Rust), [Growing Guns](../../games/growing-guns/README.md) (arena
+shooter, Rust), [SpaceRacer](../../games/spaceracer/README.md) (Rust with Luau
+rules), [Donut Patrol](../../games/warp-theft-auto/README.md) (co-op police
+sandbox, Luau) and [Hello Warp](../../games/hello-warp/README.md) (the smallest
+Luau game).
 
 Start with the overview, then build and run something. [Status](status.md)
 says what works now and what is still open.
@@ -36,19 +33,26 @@ and session notes are in the [development log](log/README.md).
 | [Status](status.md) | What is the default, what is opt-in and what is open, per area. |
 | [Workspace and crates](workspace.md) | The repository layout, the engine crates, the game packages and the build profiles. |
 | [Building and running](building-and-running.md) | Checks and tests, running the games, software rendering, scripted playtests, golden images, environment variables. |
+| [Cloud, Mancave and captures](dev-machines.md) | Setting up the cloud container, a preview command per game, rules for shared machines, measuring, playtesters' F4 and F12 captures. |
+| [Known traps](known-traps.md) | Odd errors, pictures and red tests by symptom, with the fix. Search it before you debug. |
 | [Running in a browser](browser.md) | terrain_fly built for wasm32 and WebGPU: building it, what a browser needs, how that build differs, what is open. |
+| [Native Android host](android-host.md) | The Splitscreen Club host on an Android phone without a browser. |
 | [Releasing splitscreen.club/play/](play-release.md) | The only way /play/ changes: release candidates from main, the release checks (two-seat Apache), promote-play.py on the host, previews under /playtests/. |
 | [Store preview clips](store-previews.md) | A game's five-second store clip from a recipe in its folder, rendered on the GPU and published through the API with a publishing key. |
 | [Parenting and attachment points](parenting.md) | Luau entities, native model sockets and posed instance groups. |
 | [Loading progress and load times](loading-progress.md) | How a game's loading bar is measured per step (renderer sections included, cold and warm apart) and how load times reach Sentry. |
 | [Play time and fps per hardware](play-stats.md) | What every Splitscreen Club session reports about itself (play and pause time, frames, slow frames, the machine) and where it is read. |
 | [Making a game](making-a-game.md) | The `app::Game` trait, the loop, building a scene, costs and gotchas. Starts from the `hello` example. |
+| [Game integration](game-api.md) | Joining and leaving players, rosters per round, and results for games on the `app` shell. |
 | [The game kit](kit.md) | `require("kit/...")` in any Luau game: controllers (platformer, walker, third person, kart), camera rigs, HUD, round flow, bots, timers. Templates built on it (`warp new --template`). |
+| [Procedural buildings in Luau](building.md) | Walls, stairs and floors from a floor plan with `kit/building`. |
+| [Savegames, profiles and settings](storage.md) | `storage = true`, the save schema and its versions. |
 | [Games in Luau: the warp executable](warp-cli.md) | `warp new`, `run`, `script`, `serve`, `check`: a game of Luau scripts, sound patches and glTF assets with hot reload and live MCP control. The Luau game API. |
 | [Luau or Rust](luau-or-rust.md) | Where game code goes: rules and content in Luau, loops over many things in Rust, per-pixel and per-instance work on the GPU. What a crossing costs, the patterns to copy, moving code across. |
 | [Players' mods](mods.md) | Mods players switch on and off while playing: the `WARP_MODS` folder, `+<id>/` module names, `unload()`. |
 | [Scripting and modding](scripting.md) | The Luau host: sandbox, hot reload, step budget. Growing Guns' mod API as the worked example. |
 | [Audio](audio.md) | Engine sound synthesis, effects playback, and the procedural synth with its surround mixer. |
+| [The beat of the music](beat.md) | Moving a game to the music people play on the host. |
 | [Live control over MCP](live-control.md) | Change a running game with Claude, ChatGPT or an in-game assistant: setup, tools, security. |
 | [Networking](networking.md) | Host and clients over iroh, and Growing Guns' host-authoritative play. |
 | [Online couches](online.md) | Every Luau game online: a host runs it, other couches follow (`warp run --host`, `--join`, `warp nettest`). |
@@ -57,6 +61,8 @@ and session notes are in the [development log](log/README.md).
 | [Rendering overview](rendering.md) | Clusters, occlusion, visibility buffer, lighting, content systems, and where performance stands. |
 | [Graphics tiers](graphics-tiers.md) | Ultra, Standard and Mobile: what the low tier (forward, tile GPUs) draws, its material primitives and their cost, and how to check a game on it. |
 | [Materials and textures](materials.md) | Material maps, wet/snow/moss weathering, a game's own surfaces, BC7 compression and texture streaming. |
+| [Shared shaders across games](shared-shade-plan.md) | Plan and progress: how games share compiled shade kernels with the room. |
+| [Splitting the full shade pass](shade-split-plan.md) | Plan and progress: the split light and surface kernels. |
 | [Renderer switches](renderer-switches.md) | Every `KERN_*` variable the renderer reads, its default, and which are experiments. |
 | [Procedural terrain](terrain.md) | The height function and its GPU copy, LOD patches, water, constraints, forest field and placement. |
 | [Terrain regions](terrain-regions.md) | Several kinds of land in one world. |

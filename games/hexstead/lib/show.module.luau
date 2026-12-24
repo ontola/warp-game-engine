@@ -1,10 +1,12 @@
 --!strict
 -- What happens on the island, shown big: two giant dice tumble onto the
--- beach, goods fly from the fields to the villages that earn them, the
+-- beach, cards rise from the fields and fly to the villages that earn them, the
 -- storm cloud drifts to its field with rain and lightning, and festivals
 -- and wins end in fireworks.
 local Terrain = require("lib/terrain")
 local Mk = require("lib/mk")
+local Die = require("lib/die")
+local Decor = require("lib/decor")
 local v = vector.create
 
 local S = {}
@@ -25,90 +27,36 @@ local UP = {
 	[3] = v(-math.pi / 2, 0, 0), [4] = v(math.pi / 2, 0, 0),
 }
 
--- One die: a cube with rounded edges and corners, 1 m across, smooth
--- normals (surface.wgsl kind 4 paints the pips from the local position).
-local die_parts: any = nil
-local function die_mesh()
-	if die_parts then return die_parts end
-	local N, R = 7, 0.12
-	local verts = {}
-	local function at(face: number, i: number, j: number): (vector, vector)
-		local u, w = -0.5 + i / N, -0.5 + j / N
-		local p = if face == 1 then v(0.5, u, w) elseif face == 2 then v(-0.5, w, u) elseif face == 3 then v(w, 0.5, u)
-			elseif face == 4 then v(u, -0.5, w) elseif face == 5 then v(u, w, 0.5) else v(w, u, -0.5)
-		local q = vector.clamp(p, v(-0.5 + R, -0.5 + R, -0.5 + R), v(0.5 - R, 0.5 - R, 0.5 - R))
-		local n = vector.normalize(p - q)
-		return q + n * R, n
-	end
-	local tris = {}
-	for face = 1, 6 do
-		for j = 0, N - 1 do
-			for i = 0, N - 1 do
-				local a, na = at(face, i, j)
-				local b, nb = at(face, i + 1, j)
-				local c, nc = at(face, i + 1, j + 1)
-				local d, nd = at(face, i, j + 1)
-				-- Wind each triangle to face outwards.
-				local function tri(p1, n1, p2, n2, p3, n3)
-					if vector.dot(vector.cross(p2 - p1, p3 - p1), n1 + n2 + n3) < 0 then p2, n2, p3, n3 = p3, n3, p2, n2 end
-					table.insert(tris, { p1, n1, p2, n2, p3, n3 })
-				end
-				tri(a, na, b, nb, c, nc)
-				tri(a, na, c, nc, d, nd)
-			end
-		end
-	end
-	local buf = buffer.create(#tris * 3 * 32)
-	local o = 0
-	for _, t in tris do
-		for k = 0, 2 do
-			local p, n = t[k * 2 + 1], t[k * 2 + 2]
-			buffer.writef32(buf, o, p.x); buffer.writef32(buf, o + 4, p.y); buffer.writef32(buf, o + 8, p.z)
-			buffer.writef32(buf, o + 12, n.x); buffer.writef32(buf, o + 16, n.y); buffer.writef32(buf, o + 20, n.z)
-			buffer.writef32(buf, o + 24, 0); buffer.writef32(buf, o + 28, 0)
-			o += 32
-		end
-	end
-	die_parts = { { data = buf, surface = 4, roughness = 0.25 } }
-	return die_parts
+-- The two dice stay in the scene for the whole game (hidden between
+-- islands), so a throw never adds a mesh.
+local dice: { number } = {}
+function S.init()
+	if dice[1] then return end
+	for res in GOODS do world.warm(`assets/cards/{res}.glb`) end
+	for k = 1, 2 do dice[k] = Die.spawn(DIE) end
 end
 
 function S.new(isl)
-	local fx_state: any = { isl = isl, dice = {}, fly = {}, rain = 0, bolts = {}, fireworks = {}, roll = nil, cloud = nil }
+	local fx_state: any = { isl = isl, fly = {}, rain = 0, bolts = {}, fireworks = {}, roll = nil, cloud = nil }
 	return fx_state
 end
 
--- Where the dice land: on the beach in front of the island (towards +z,
--- where the camera usually looks from), or at `spot`.
+-- Where the dice land: on the spit of sand in front of the island.
 function S.dice_spot(isl): vector
-	if isl.dice_spot then return isl.dice_spot end
-	-- The front tile nearest the middle, then down its slope onto the sand.
-	local best, at = -math.huge, v(0, 0, 0)
-	for _, t in isl.g.tiles do
-		local x, z = t.x * HEX, t.y * HEX
-		local score = z - math.abs(x) * 0.6
-		if score > best then best, at = score, v(x, 0, z) end
-	end
-	local z = at.z + HEX * 0.8
-	while z < at.z + HEX * 2.5 and Terrain.height(isl.t, at.x, z) > Terrain.BASE * 0.55 do z += 1 end
-	z += DIE * 0.6
-	isl.dice_spot = isl.at + v(at.x, math.max(Terrain.height(isl.t, at.x, z), 0.2), z)
-	return isl.dice_spot
+	return isl.at + v(isl.t.spit.x, Terrain.SPIT, isl.t.spit.z)
 end
 
 -- Throw the dice: they land showing `d1` and `d2` after S.ROLL_TIME.
 function S.roll(st, d1: number, d2: number, seed: number)
 	local isl = st.isl
 	local land = S.dice_spot(isl)
-	for k, id in st.dice do world.remove(id) end
-	st.dice = {}
 	local throws = {}
 	for k, n in { d1, d2 } do
 		local side = (k - 1.5) * DIE * 1.6
 		local final = land + v(side, DIE / 2, (k - 1.5) * 1.2)
 		local start = final + v(-side * 0.6 - 14, 26, -30)
-		local id = world.mesh(die_mesh(), { pos = start, size = DIE, solid = false, tag = "die" }) :: number
-		table.insert(st.dice, id)
+		local id = dice[k]
+		world.set(id, { pos = start, visible = true })
 		local spin = v(7 + (seed % 5), 4 + k * 2, 9 - (seed % 3)) * (if k == 1 then 1 else -1)
 		table.insert(throws, { id = id, start = start, final = final, up = UP[n], spin = spin, yaw = (seed * 0.37 + k) % (math.pi * 2) })
 	end
@@ -152,41 +100,68 @@ end
 
 -- ------------------------------------------------------------ harvest
 
--- Goods fly from each producing field to the village that earns them.
+-- Every producing field deals its card to each village that earns it: the
+-- card rises out of the field, turns its face to the table, hangs there a
+-- moment and flies to the village.
+local RISE, HOLD, FLY = 0.5, 0.75, 0.85 -- seconds
+local CARD = 15 -- metres tall while it hangs over the field
+local TILT = math.rad(52) -- leans back to face the camera above the table
+
 function S.harvest(st, got)
 	local isl = st.isl
 	local g = isl.g
 	local delay = 0
+	local dealt: { [number]: number } = {} -- cards already over each field
 	for _, item in got do
+		Decor.excite(isl, item.tile)
 		local t = g.tiles[item.tile]
 		local c = g.verts[item.vert]
 		local from = isl.at + v(t.x * HEX, math.max(Terrain.height(isl.t, t.x * HEX, t.y * HEX), 0) + 3, t.y * HEX)
-		local to = isl.at + v(c.x * HEX, math.max(Terrain.height(isl.t, c.x * HEX, c.y * HEX), 0.4) + 2.5, c.y * HEX)
-		for n = 1, item.count do
-			local id = world.spawn("cube", { pos = from, size = 1.4, color = GOODS[item.res] or "#ffffff", emissive = 0.35, solid = false, tag = "good" })
-			table.insert(st.fly, { id = id, from = from + v((n - 1) * 1.6, 0, 0), to = to, t = -delay - (n - 1) * 0.15, res = item.res, color = GOODS[item.res] })
+		local to = isl.at + v(c.x * HEX, math.max(Terrain.height(isl.t, c.x * HEX, c.y * HEX), 0.4) + 5, c.y * HEX)
+		for _ = 1, item.count do
+			local n = dealt[item.tile] or 0
+			dealt[item.tile] = n + 1
+			-- Side by side, each a little in front of the last.
+			local over = from + v((n % 2 * 2 - 1) * math.ceil(n / 2) * CARD * 0.55, 15, n * 0.6)
+			local id = world.spawn(`assets/cards/{item.res}.glb`, { pos = from, size = 0.1, solid = false, visible = false, tag = "card" })
+			table.insert(st.fly, { id = id, from = from, over = over, to = to, t = -delay, color = GOODS[item.res] })
+			delay += 0.14
 		end
-		delay += 0.12
 		fx.particles(from, { preset = "dust", count = 18, radius = 4, color = GOODS[item.res] })
 	end
+end
+
+local function ease(u: number): number
+	return u * u * (3 - 2 * u)
 end
 
 local function fly_tick(st, dt: number)
 	local keep = {}
 	for _, f in st.fly do
+		local before = f.t
 		f.t += dt
 		if f.t < 0 then
 			table.insert(keep, f)
 			continue
 		end
-		local u = math.min(f.t / 1.1, 1)
-		local e = u * u * (3 - 2 * u)
-		local pos = lerp(f.from, f.to, e) + v(0, math.sin(u * math.pi) * 14, 0)
-		world.set(f.id, { pos = pos, rot = v(u * 6, u * 9, 0) })
+		if before <= 0 then sound.play("pop", { db = -16 }) end
+		if f.t < RISE + HOLD then
+			local u = math.min(f.t / RISE, 1)
+			-- Overshoots a little, as if flicked up.
+			local up = 1 + 2.2 * (u - 1) ^ 3 + 1.2 * (u - 1) ^ 2
+			world.set(f.id, { visible = true, pos = lerp(f.from, f.over, up) + v(0, math.sin(f.t * 3) * 0.3, 0),
+				rot = v(TILT - (1 - ease(u)) * math.pi, 0, 0), size = CARD * (0.15 + 0.85 * ease(u)) })
+			table.insert(keep, f)
+			continue
+		end
+		local u = math.min((f.t - RISE - HOLD) / FLY, 1)
+		local e = u * u
+		world.set(f.id, { pos = lerp(f.over, f.to, e) + v(0, math.sin(u * math.pi) * 7, 0),
+			rot = v(TILT + u * 0.4, u * u * math.pi * 2, 0), size = CARD * (1 - 0.82 * e) })
 		if u >= 1 then
 			world.remove(f.id)
-			fx.burst(f.to, { color = f.color, emissive = 1.5, count = 10, speed = 5, life = 0.5, size = 0.35 })
-			sound.play("pop", { db = -12 })
+			fx.burst(f.to, { color = f.color, emissive = 1.5, count = 14, speed = 6, life = 0.6, size = 0.4 })
+			sound.play("pop", { db = -11 })
 		else
 			table.insert(keep, f)
 		end
@@ -205,14 +180,14 @@ local function cloud(seed: number, at: vector): number
 		return x / 2147483647
 	end
 	local root = world.spawn("cube", { pos = at, size = 0.01, visible = false, solid = false, tag = "storm" })
-	for k = 1, 22 do
-		local base = k <= 9
+	for k = 1, 46 do
+		local base = k <= 16
 		local a = r() * math.pi * 2
 		local d = r() * (if base then 11 else 8)
-		local s = if base then 9 + r() * 6 else 7 + r() * 6
-		local y = if base then -1 - r() else 1 + r() * 3.5
+		local s = if base then 7 + r() * 4 else 4.5 + r() * 4.5
+		local y = if base then -1 - r() else 0.5 + (1 - d / 8) * 4.5 + r() * 1.5
 		local c = if base then Mk.mix("#3a404c", "#555c6a", r()) else Mk.mix("#7a8290", "#b9c0ca", r())
-		world.spawn("sphere", { pos = v(math.cos(a) * d, y, math.sin(a) * d * 0.8), size = v(s, s * (if base then 0.45 else 0.7), s),
+		world.spawn("sphere", { pos = v(math.cos(a) * d, y, math.sin(a) * d * 0.8), size = v(s, s * (if base then 0.55 else 0.85), s),
 			color = c, roughness = 1, solid = false, tag = "storm" }, root)
 	end
 	return root
@@ -326,11 +301,11 @@ function S.tick(st, dt: number, t: number)
 end
 
 function S.remove(st)
-	for _, id in st.dice do world.remove(id) end
+	for _, id in dice do world.set(id, { visible = false }) end
 	for _, f in st.fly do world.remove(f.id) end
 	for _, b in st.bolts do world.remove(b.id) end
 	if st.cloud then world.remove(st.cloud.id) end
-	st.dice, st.fly, st.bolts, st.cloud, st.fireworks = {}, {}, {}, nil, {}
+	st.fly, st.bolts, st.cloud, st.fireworks = {}, {}, nil, {}
 end
 
 return S

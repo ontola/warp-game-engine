@@ -6,7 +6,7 @@
 (function () {
   const S = 100; // board units to SVG units
   const RES = ["timber", "clay", "wool", "grain", "ore"];
-  const icon = (res) => `<img class="ico" src="art/${res}.png" alt="">`;
+  const icon = (res) => `<img class="ico" src="art/${res}.svg" alt="${LABEL[res]}">`;
   const LABEL = { timber: "Timber", clay: "Clay", wool: "Wool", grain: "Grain", ore: "Ore" };
   const FIELD = { timber: "#527f34", clay: "#c97b4c", wool: "#a2cf5c", grain: "#e2b04a", ore: "#8f8ba3" };
   const BUILDS = [
@@ -202,7 +202,7 @@
         render();
       });
       const cost = Object.entries(view.cost[b.kind]).map(([res, n]) => `<span>${icon(res)}${n}</span>`).join("");
-      node.innerHTML = `<img class="pic" src="art/${b.kind}.png" alt=""><span class="text"><b>${b.name}</b><small>${b.what}</small><span class="cost">${cost}</span></span>`;
+      node.innerHTML = `<img class="pic" src="art/${b.kind}.webp" alt=""><span class="text"><b>${b.name}</b><small>${b.what}</small><span class="cost">${cost}</span></span>`;
       list.appendChild(node);
     }
     body.appendChild(list);
@@ -277,7 +277,7 @@
       const x = t.x * S, y = t.y * S;
       svg("polygon", { points: hexPoints(x, y, 96), fill: t.res ? FIELD[t.res] : "#5fb3c9", stroke: "#3a2a1c", "stroke-opacity": 0.25, "stroke-width": 3 }, el);
       if (t.res) {
-        svg("image", { href: `art/${t.res}.png`, x: x - 42, y: y - 86, width: 84, height: 84 }, el);
+        svg("image", { href: `art/${t.res}.svg`, x: x - 33, y: y - 78, width: 66, height: 66 }, el);
         svg("circle", { cx: x, cy: y + 16, r: 28, fill: "#f8f1dc" }, el);
         const num = svg("text", { x, y: y + 28, "text-anchor": "middle", class: "tile-num", fill: t.num === 6 || t.num === 8 ? "#b8291e" : "#1f1a16" }, el);
         num.textContent = t.num;
@@ -375,10 +375,12 @@
     for (const res of RES) {
       const n = view.you.hand[res] || 0;
       const card = document.createElement("div");
-      card.className = "card" + (n === 0 ? " zero" : "");
+      // Two or more of a kind lie as a small stack.
+      card.className = "card" + (n === 0 ? " zero" : n > 2 ? " stack3" : n > 1 ? " stack2" : "");
+      card.setAttribute("aria-label", `${n} ${LABEL[res]}`);
       if (lastHand && n > (lastHand[res] || 0)) card.classList.add("bump");
       card.style.setProperty("--res", FIELD[res]);
-      card.innerHTML = `<img class="pic" src="art/${res}.png" alt=""><div class="count">${n}</div><div class="label">${LABEL[res]}</div>`;
+      card.innerHTML = `<img class="face" src="art/${res}.webp" alt=""><div class="count">${n}</div>`;
       hand.appendChild(card);
     }
     setTimeout(() => {

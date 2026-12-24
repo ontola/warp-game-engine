@@ -12,6 +12,7 @@ local I = {}
 local HEX = Terrain.HEX
 local STEP = 1.5 -- ground grid spacing, metres
 local CHUNK = 64 -- grid cells per chunk side
+local HORIZON = 14000 -- how far the sea runs, metres
 local MARGIN = 46 -- metres of coast and sea floor around the outer fields
 
 -- Board units (rules x, y) to world (x, z) on an island centred at `at`.
@@ -91,7 +92,7 @@ local function sea_axis(lo: number, hi: number): { number }
 	local x = lo - 6
 	local stepv = 30
 	local far = {}
-	while x > -2600 do
+	while x > -HORIZON do
 		table.insert(far, 1, x)
 		x -= stepv
 		stepv *= 1.3
@@ -104,7 +105,7 @@ local function sea_axis(lo: number, hi: number): { number }
 	end
 	stepv = 30
 	x = hi
-	while x < 2600 do
+	while x < HORIZON do
 		table.insert(out, x)
 		x += stepv
 		stepv *= 1.3
@@ -123,7 +124,7 @@ local function sea(isl)
 		for i = 1, nx do
 			local x, z = xs[i], zs[j]
 			local far = math.max(math.abs(x), math.abs(z))
-			local depth = if far > 420 then 14 + far * 0.01 else -Terrain.height(t, x, z)
+			local depth = if far > 420 then math.min(14 + far * 0.01, 40) else -Terrain.height(t, x, z)
 			buffer.writef32(buf, o, x); buffer.writef32(buf, o + 4, 0); buffer.writef32(buf, o + 8, z)
 			buffer.writef32(buf, o + 12, 0); buffer.writef32(buf, o + 16, 1); buffer.writef32(buf, o + 20, 0)
 			buffer.writef32(buf, o + 24, depth); buffer.writef32(buf, o + 28, 0)

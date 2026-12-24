@@ -11,6 +11,8 @@ Terrain.HEX = 24
 Terrain.BASE = 3.0
 -- The lake's water stands this far below the fields.
 Terrain.LAKE_DROP = 1.1
+-- Height of the sand where the dice land.
+Terrain.SPIT = 0.9
 local HEX = Terrain.HEX
 local SQRT3 = math.sqrt(3)
 local INNER = HEX * SQRT3 / 2
@@ -102,7 +104,14 @@ function Terrain.new(tiles, seed: number)
 		local cx, cz = Terrain.center(t.q, t.r)
 		table.insert(list, { cx = cx, cz = cz })
 	end
-	return { by = by, tiles = list, seed = seed % 100000 }
+	-- A flat spit of sand in front of the island's nearest field (towards
+	-- +z, where the camera looks from): the dice land there.
+	local spit, best = { x = 0, z = 0 }, -math.huge
+	for _, t in list do
+		local score = t.cz - math.abs(t.cx) * 0.6
+		if score > best then best, spit = score, { x = t.cx, z = t.cz + HEX + 11 } end
+	end
+	return { by = by, tiles = list, seed = seed % 100000, spit = spit }
 end
 
 -- The field's own relief at a point `inner` metres inside its border.
@@ -130,14 +139,18 @@ local function relief(t, x: number, z: number, inner: number, seed: number): (nu
 		local wx = x + (noise(x * 0.03, z * 0.03, seed + 130) - 0.5) * 18
 		local wz = z + (noise(x * 0.03, z * 0.03, seed + 131) - 0.5) * 18
 		local ridged = 0
-		local amp, f = 1, 0.035
+		local amp, f = 1, 0.05
 		for o = 1, 4 do
 			ridged += (1 - math.abs(noise(wx * f, wz * f, seed + 120 + o * 7 + t.id) * 2 - 1)) ^ 2 * amp
 			amp *= 0.5
 			f *= 2.1
 		end
 		ridged /= 1.875
-		local h = 30 * m ^ 1.1 * (0.5 + 0.7 * ridged) + 5 * m * (fbm(x * 0.15, z * 0.15, seed + 160, 3) - 0.45)
+		-- Ridges cut deep half way up, so peaks and shoulders stand apart
+		-- instead of one smooth cone.
+		local cut = m * (1 - 0.35 * m)
+		local h = 34 * m ^ 1.25 * (0.42 + 0.3 * m) + 34 * cut * (ridged - 0.42) + 7 * m * (fbm(x * 0.15, z * 0.15, seed + 160, 3) - 0.45)
+		h = math.max(h, 0)
 		local rock = smoothstep(0.03, 0.25, m) * (0.6 + 0.4 * ridged)
 		return h, math.clamp(rock * 1.3, 0, 1)
 	elseif res == "" then
@@ -200,6 +213,8 @@ function Terrain.sample(isl, x: number, z: number): (number, number, number, num
 		end
 		local round = 10 - 14 * math.log(math.max(far, 1e-30)) + wobble
 		h = base * (1 - smoothstep(0, 13, d)) - 2.5 * smoothstep(9, 30, round) - 10 * smoothstep(25, 95, round)
+		local sx, sz = x - isl.spit.x, z - isl.spit.z
+		h += (Terrain.SPIT - h) * (1 - smoothstep(8, 16, math.sqrt(sx * sx * 0.45 + sz * sz) + wobble * 0.55)) * smoothstep(0, 6, coast)
 		-- The coast carries on the look of the field it borders until the
 		-- sand takes over, so the island's edge has no seam.
 		if total < 0.01 then

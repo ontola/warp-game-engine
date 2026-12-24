@@ -112,7 +112,7 @@ function D.cottage(m, at: vector, w: number, d: number, h: number, yaw: number, 
 	m:box(at + Mk.turn(v(w * 0.3, h, -d * 0.1), yaw), v(0.6, d * 0.55 + 0.9, 0.6), yaw, "#8a7a6a")
 end
 
-local function windmill(isl, x: number, z: number, yaw: number)
+local function windmill(isl, tile, x: number, z: number, yaw: number)
 	local y = Terrain.height(isl.t, x, z)
 	local m = Mk.new()
 	m:cylinder(v(0, -0.5, 0), 3.2, 2.1, 10.5, 10, WALL, Mk.PLASTER)
@@ -134,7 +134,7 @@ local function windmill(isl, x: number, z: number, yaw: number)
 	local id = s:spawn({ pos = isl.at + hub, rot = v(0, yaw, 0) })
 	if id then
 		table.insert(isl.ids, id)
-		table.insert(isl.spinners, { id = id, yaw = yaw, speed = 0.6 + (x % 1) * 0.1 })
+		table.insert(isl.spinners, { id = id, yaw = yaw, a = 0, tile = tile.id, speed = 0.6 + (x % 1) * 0.1 })
 	end
 end
 
@@ -183,7 +183,7 @@ local function mine(isl, x: number, z: number, yaw: number)
 	spawn(isl, m, v(x, y, z))
 end
 
-local function boat(m, at: vector, yaw: number, len: number, sail: boolean)
+function D.boat(m, at: vector, yaw: number, len: number, sail: boolean, cloth: string?)
 	local hw = len * 0.2
 	local function P(x: number, y: number, z: number) return at + Mk.turn(v(x, y, z), yaw) end
 	local bow, stern = P(0, 0.6, len / 2), P(0, 0.6, -len / 2)
@@ -197,7 +197,14 @@ local function boat(m, at: vector, yaw: number, len: number, sail: boolean)
 	m:tri(stern, l1, r1, "#c8b08a", Mk.WOOD)
 	if sail then
 		m:box(P(0, 0.6, len * 0.05), v(0.15, len * 0.9, 0.15), yaw, "#4a3828")
-		m:tri(P(0, 1.2, len * 0.1), P(0, len * 0.95, len * 0.08), P(0, 1.2, -len * 0.38), "#f4efe2")
+		-- Both sides of a mainsail and a jib.
+		local a, b, c = P(0, 1.2, len * 0.03), P(0, len * 0.95, len * 0.04), P(len * 0.07, 1.2, -len * 0.42)
+		local d, e, f = P(0, 1.0, len * 0.46), P(0, len * 0.82, len * 0.07), P(len * 0.06, 1.1, len * 0.1)
+		local color = cloth or "#f4efe2"
+		m:tri(a, b, c, color)
+		m:tri(a, c, b, color)
+		m:tri(d, e, f, "#f4efe2")
+		m:tri(d, f, e, "#f4efe2")
 	end
 end
 
@@ -232,7 +239,7 @@ local function pasture(isl, tile, r)
 		local body = world.spawn("sphere", { pos = isl.at + v(x, Terrain.height(isl.t, x, z) + 0.6, z), size = v(0.95, 0.8, 1.45), color = "#eee8da", roughness = 1, solid = false })
 		local head = world.spawn("sphere", { pos = v(0, 0.2, 0.75), size = v(0.38, 0.42, 0.5), color = "#2a2522", solid = false }, body)
 		table.insert(isl.ids, body)
-		table.insert(isl.sheep, { id = body, head = head, x = x, z = z, yaw = r() * 6.28, home = v(cx, 0, cz), t = r() * 10 })
+		table.insert(isl.sheep, { id = body, head = head, x = x, z = z, yaw = r() * 6.28, home = v(cx, 0, cz), tile = tile.id, t = r() * 10 })
 	end
 	-- A stone sheepfold.
 	local m = Mk.new()
@@ -249,7 +256,7 @@ end
 local function farm(isl, tile, r)
 	local cx, cz = Terrain.center(tile.q, tile.r)
 	local a = side_dir(r)
-	windmill(isl, cx + math.cos(a) * 8, cz + math.sin(a) * 8, a + math.pi / 2)
+	windmill(isl, tile, cx + math.cos(a) * 8, cz + math.sin(a) * 8, a + math.pi / 2)
 	farmstead(isl, cx - math.cos(a) * 6, cz - math.sin(a) * 6, a + 0.3, r)
 	-- A few trees along the field edges.
 	for _ = 1, 4 do
@@ -280,7 +287,7 @@ local function lake_field(isl, tile, r)
 	local cx, cz = Terrain.center(tile.q, tile.r)
 	local level = Terrain.BASE - Terrain.LAKE_DROP
 	local m = Mk.new()
-	boat(m, v(0, 0, 0), r() * 6, 4.5, false)
+	D.boat(m, v(0, 0, 0), r() * 6, 4.5, false)
 	spawn(isl, m, v(cx + 3, level - 0.15, cz - 2))
 	-- Reeds and birches round the shore.
 	local reeds = Mk.new()
@@ -321,7 +328,7 @@ local function harbour(isl, g, h, r)
 	for k = 0, 2 do
 		m:box(start + out * (15 + k * 1.3) + Mk.turn(v(-0.6 + (k % 2) * 1.2, 1.05, 0), yaw), v(1.1, 1.0, 1.1), yaw + k * 0.3, color, Mk.WOOD)
 	end
-	boat(m, start + out * 13 + Mk.turn(v(3.6, 0, 0), yaw) + v(0, 0.05, 0), yaw + 0.08, 7, true)
+	D.boat(m, start + out * 13 + Mk.turn(v(3.6, 0, 0), yaw) + v(0, 0.05, 0), yaw + 0.08, 7, true)
 	spawn(isl, m, v(0, 0, 0))
 	h.label_at = isl.at + start + out * 16 + v(0, 4, 0)
 end
@@ -343,11 +350,26 @@ function D.steps(isl)
 	return out
 end
 
+-- A field that just gave goods shows it for a moment: its sheep hop and
+-- its windmill races.
+function D.excite(isl, tile: number)
+	isl.excited = isl.excited or {}
+	isl.excited[tile] = 2.6
+end
+
 -- Sheep graze and drift, the windmills turn, the kilns smoke.
 function D.tick(isl, dt: number, t: number)
 	if not isl.sheep then return end
 	local tick = game.tick()
+	local excited = isl.excited or {}
+	for id, left in excited do excited[id] = if left > dt then left - dt else nil end
 	for k, s in isl.sheep do
+		local joy = excited[s.tile]
+		if joy then
+			local y = Terrain.height(isl.t, s.x, s.z)
+			world.place(s.id, isl.at + v(s.x, y + 0.62 + math.abs(math.sin(joy * 7 + k)) * math.min(joy, 1) * 2.2, s.z), s.yaw)
+			continue
+		end
 		if (k + tick) % 4 ~= 0 then continue end
 		s.t += dt * 4
 		-- Mostly grazing; now and then a few steps.
@@ -365,7 +387,8 @@ function D.tick(isl, dt: number, t: number)
 		world.set(s.head, { pos = v(0, if walk then 0.25 else -0.05, 0.75) })
 	end
 	for _, sp in isl.spinners do
-		world.set(sp.id, { rot = v(0, sp.yaw, t * sp.speed) })
+		sp.a += dt * sp.speed * (1 + 5 * math.min(excited[sp.tile] or 0, 1))
+		world.set(sp.id, { rot = v(0, sp.yaw, sp.a) })
 	end
 	if tick % 40 == 0 then
 		for _, p in isl.smokers do fx.exhaust_smoke(p, 1.4) end

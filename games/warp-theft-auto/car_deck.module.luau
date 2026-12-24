@@ -228,7 +228,8 @@ function deck.find(p,dir,vehicles)
 		local ey=section(s,edge.z)
 		local rise=toWorld(car,v(edge.x,ey,edge.z)).y-p.takeoff
 		if rise<.42 or rise>1.75 then continue end
-		local rank=gap-.15*rise
+		-- Prefer the lower step: a bonnet or boot before the roof.
+		local rank=gap+.6*rise
 		if rank>=score then continue end
 		best,score={car=car,kind="vault",fromL=l,edgeL=v(edge.x,ey,edge.z),toL=v(to.x,ty+.012,to.z),
 			dirL=dl,elapsed=0,from=p.pos},rank
@@ -246,14 +247,17 @@ function deck.vault(p,a,dt)
 	local car=a.car
 	if not shape(car) then p.climb,p.climbPose=nil,nil; return false end
 	a.elapsed+=dt
-	local t=math.min(1,a.elapsed/.74)
+	local t=math.min(1,a.elapsed/1.05)
 	local from,edge,to=a.fromL,a.edgeL,a.toL
-	local delay=.22*ease(.8,1.45,edge.y-from.y)
-	local u=ease(delay,1,t)
-	local pos=from+(to-from)*u
-	local apex=math.max(edge.y+.05,to.y+.06)
-	local y=if t<.5 then from.y+(apex-from.y)*ease(0,.5-delay*.5,t) else apex+(to.y-apex)*ease(.5+delay*.5,1,t)
-	local feet=toWorld(car,v(pos.x,y,pos.z))
+	-- Step up to the edge, put both hands and a knee on it, then rise
+	-- onto it: the feet only leave the ground once the knee is up.
+	local close=edge-a.dirL*.32
+	close=v(close.x,from.y,close.z)
+	local flat=from+(close-from)*ease(0,.22,t)
+	flat+=(to-close)*ease(.42,.97,t)
+	local high=math.clamp(((edge.y-from.y)-.9)/.5,0,1)
+	local y=from.y+(to.y-from.y)*ease(.24-.14*high,.82,t)
+	local feet=toWorld(car,v(flat.x,y,flat.z))
 	local hands=toWorld(car,edge)
 	local forward=util.flat(direction(car,a.dirL))
 	local yaw=util.yaw_to(forward)
@@ -261,8 +265,9 @@ function deck.vault(p,a,dt)
 	p.walk.vel,p.walk.grounded=util.ZERO,false
 	world.place(p.body,feet+hip,yaw)
 	local d=hands-feet
-	p.climbPose={pos=feet,yaw=yaw+math.pi,pose="vault",t=t,grip=v(0,d.y,vector.dot(d,forward)),
-		support=util.ZERO,visible=true}
+	local ground=toWorld(car,from).y-feet.y
+	p.climbPose={pos=feet,yaw=yaw+math.pi,pose="mount",t=t,grip=v(0,d.y,vector.dot(d,forward)),
+		support=v(0,ground,0),visible=true}
 	if t<1 then return false end
 	p.climb,p.climbPose,p.inAir,p.takeoff=nil,nil,nil,nil
 	p.landTime=.3
