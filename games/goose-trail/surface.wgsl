@@ -138,7 +138,7 @@ fn gt_ground(s: SurfaceIn, fw: f32, d: f32) -> SurfaceOut {
     let gx = (warp_fbm((q + vec2<f32>(e, 0.0)) * 6.0, fw * 6.0) - h0) / e;
     let gz = (warp_fbm((q + vec2<f32>(0.0, e)) * 6.0, fw * 6.0) - h0) / e;
     let n = warp_tilt(normalize(s.n), vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), gx, gz, 0.045);
-    return SurfaceOut(col, n, mix(0.92, 0.35, wet), 0.0, vec3<f32>(0.0));
+    return SurfaceOut(col, n, mix(0.92, 0.70, wet), 0.0, vec3<f32>(0.0));
 }
 
 fn gt_lake(s: SurfaceIn, fw: f32, depth: f32) -> SurfaceOut {
@@ -147,9 +147,9 @@ fn gt_lake(s: SurfaceIn, fw: f32, depth: f32) -> SurfaceOut {
     let stones = warp_cells(s.p.xz * 5.0);
     let bed = mix(vec3<f32>(0.110, 0.092, 0.058), vec3<f32>(0.150, 0.135, 0.100), mid) * (0.75 + 0.5 * mix(0.5, stones.z, warp_fade(0.2, fw)));
     let w = warp_water(s.p, normalize(s.dir), light.sun_dir.xyz, s.time, fw, depth, bed, vec3<f32>(0.010, 0.050, 0.058));
-    // A lake this calm laps: a pale line of foam, and ripples over the
-    // shallows that scatter the sun instead of mirroring it.
-    return SurfaceOut(w.albedo * (1.0 - 0.86 * w.foam), w.normal, max(w.rough, mix(0.45, 0.0, smoothstep(0.0, 0.7, depth))), 0.0, vec3<f32>(0.0));
+    // A lake this calm laps: a pale line of foam, and at the edge the
+    // film of water is too thin and broken to mirror the sun.
+    return SurfaceOut(w.albedo * (1.0 - 0.86 * w.foam), w.normal, mix(0.92, w.rough, smoothstep(0.02, 0.10, depth)), 0.0, vec3<f32>(0.0));
 }
 
 fn gt_mountain(s: SurfaceIn, fw: f32) -> SurfaceOut {

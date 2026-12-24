@@ -108,7 +108,7 @@ end
 
 local function init()
 	sky.set("afternoon:clear")
-	light.set({ sun = T.SUN, exposure = 13.65, fog_start = 26, fog_end = 190, fog_density = 0.0045 })
+	light.set({ sun = T.SUN, exposure = 13.65, fog_start = 26, fog_end = 190, fog_density = 0.0020 })
 	post.set({ bloom = 0.3, vignette = 0.28, saturation = 1.08, contrast = 1.12 })
 	T.build(11)
 	P.warm()
