@@ -8,7 +8,8 @@ permissions:
   contents: read
 jobs:
   webxr:
-    runs-on: ubuntu-latest
+    # Playwright 1.56 has no Chromium for the Ubuntu 26.04 of ubuntu-latest.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
