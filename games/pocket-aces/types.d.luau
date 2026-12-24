@@ -344,7 +344,8 @@ declare motion: {
 }
 
 declare humans: {
-	spawn: (pool: string, opts: { pos: Vec?, yaw: number?, look: number?, resident: number? }?) -> number?,
+	-- scale: the person's size, 0.25 to 4 (1 = their own height)
+	spawn: (pool: string, opts: { pos: Vec?, yaw: number?, look: number?, resident: number?, scale: number? }?) -> number?,
 	-- tired 0..1: bent over, out of breath, over any pose; coil -1..1: wound up for a heavy blow (1), swung through (< 0)
 	-- hold: grip = right shoulder to wrist, support = right wrist to left wrist (+Z forward, metres before pitch).
 	-- pitch is in radians, positive up. t blends in the head following that pitch.
@@ -353,8 +354,10 @@ declare humans: {
 	-- grab/climb/vault use t from 0 to 1 and grip = (extra hand half-span,
 	-- height above feet, forward distance to lip). Hold climb at t=0 to hang.
 	-- board uses t from standing to seated and pitch -1/+1 for the door side.
+	-- cycle rides a bike: ride puts pelvis, chest, both hands and both feet, in the
+	-- person's own space (+X left, +Y up, +Z ahead, metres from pos); the body follows by IK.
 	-- shirt/skin tint a person of a `dye = true` pool (a colour; false resets to the look's own)
-	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean?, floor: Vec?, shirt: (Color | false)?, skin: (Color | false)? }) -> boolean,
+	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean?, floor: Vec?, ride: { pelvis: Vec?, chest: Vec?, hand_l: Vec?, hand_r: Vec?, foot_l: Vec?, foot_r: Vec? }?, shirt: (Color | false)?, skin: (Color | false)? }) -> boolean,
 	-- A blow along dir (its length the strength, ~1 heavy): the upper body jolts and sways back
 	hit: (id: number, dir: Vec) -> boolean,
 	ragdoll_raycast: (id: number, origin: Vec, dir: Vec, max: number) -> number?,

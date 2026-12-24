@@ -3,11 +3,12 @@
 -- `world.reshape` takes (32 bytes a vertex: position, normal, uv). Every
 -- triangle has its own colour, or one per corner: the colour rides in uv.x
 -- as 8-bit r, g and b packed into one number, and surface.wgsl unpacks it.
--- uv.y picks the finish (0 matte, 1 glossy, 2 water).
+-- uv.y picks the finish (0 matte, 1 glossy, 2 water; 5 to 8 are smooth:
+-- cloth, paint, metal, rubber, for `pipe`, `lathe` and `patch`).
 --
 -- Positions are vectors in the mesh's own space.
 
-local floor, sin, cos, sqrt, abs, pi = math.floor, math.sin, math.cos, math.sqrt, math.abs, math.pi
+local floor, sin, cos, sqrt, abs, min, max, pi = math.floor, math.sin, math.cos, math.sqrt, math.abs, math.min, math.max, math.pi
 local vec = vector.create
 local cross, dot, normalize, magnitude = vector.cross, vector.dot, vector.normalize, vector.magnitude
 local writef32 = buffer.writef32
@@ -237,6 +238,108 @@ local function new(max_tris: number)
 		end
 	end
 
+	-- A triangle with a normal per corner, for smooth shapes.
+	local function smooth(a: vector, b: vector, c: vector, na: vector, nb: vector, nc: vector, col: vector)
+		local face = cross(b - a, c - a)
+		if dot(face, face) < 1e-14 then return end
+		if n + 3 > limit then
+			self.dropped += 1
+			return
+		end
+		if dot(face, na + nb + nc) < 0 then
+			b, c, nb, nc = c, b, nc, nb
+		end
+		local k = pack(col)
+		put(a, na, k)
+		put(b, nb, k)
+		put(c, nc, k)
+	end
+
+	-- A smooth grid of points `rows[r][i]` with `normals[r][i]`; `closed`
+	-- joins the last column to the first. `colour(r, i)` paints a cell.
+	local function patch(rows: { { vector } }, normals: { { vector } }, closed: boolean, colour: (number, number) -> vector)
+		for r = 1, #rows - 1 do
+			local p, q, np, nq = rows[r], rows[r + 1], normals[r], normals[r + 1]
+			for i = 1, if closed then #p else #p - 1 do
+				local k = i % #p + 1
+				local c = colour(r, i)
+				smooth(p[i], p[k], q[k], np[i], np[k], nq[k], c)
+				smooth(p[i], q[k], q[i], np[i], nq[k], nq[i], c)
+			end
+		end
+	end
+
+	-- A round tube through `path`, bent smoothly. `radii` holds one radius
+	-- per point (or one for all); `flat` squashes it across X.
+	local function pipe(path: { vector }, radii: number | { number }, segments: number, col: vector, flat: number?)
+		local rows, normals = {}, {}
+		local side: vector? = nil
+		local squash = flat or 1.0
+		for i, p in path do
+			local along = normalize(path[min(i + 1, #path)] - path[max(i - 1, 1)])
+			local ref = side or (if abs(along.x) < 0.9 then X else Y)
+			local u = normalize(ref - along * dot(ref, along))
+			local v = cross(along, u)
+			side = u
+			local r = if type(radii) == "table" then radii[i] else radii
+			local row, nrow = table.create(segments), table.create(segments)
+			for k = 0, segments - 1 do
+				local a = TAU * k / segments
+				local ca, sa = cos(a), sin(a)
+				row[k + 1] = p + u * (ca * r * squash) + v * (sa * r)
+				nrow[k + 1] = normalize(u * (ca / squash) + v * sa)
+			end
+			rows[i], normals[i] = row, nrow
+		end
+		patch(rows, normals, true, function() return col end)
+		-- Ends.
+		for e = 1, #path, max(#path - 1, 1) do
+			local out = normalize(path[e] - path[if e == 1 then 2 else e - 1])
+			for k = 2, segments - 1 do smooth(rows[e][1], rows[e][k], rows[e][k + 1], out, out, out, col) end
+		end
+	end
+
+	-- `profile` (points as {along the axis, radius}) turned about `axis`
+	-- through `centre`; its corners stay sharp when `sharp`.
+	local function lathe(centre: vector, axis: vector, profile: { { number } }, segments: number, col: vector, sharp: boolean?)
+		local u = normalize(cross(axis, if abs(axis.y) < 0.9 then Y else X))
+		local v = cross(axis, u)
+		local function slope(i: number): (number, number)
+			local a, b = profile[max(i, 1)], profile[min(i + 1, #profile)]
+			local da, dr = b[1] - a[1], b[2] - a[2]
+			local l = sqrt(da * da + dr * dr)
+			if l < 1e-9 then return 0, 1 end
+			return -dr / l, da / l
+		end
+		local function row(q: { number }, na: number, nr: number): ({ vector }, { vector })
+			local points, normals = table.create(segments), table.create(segments)
+			for k = 0, segments - 1 do
+				local a = TAU * k / segments
+				local d = u * cos(a) + v * sin(a)
+				points[k + 1], normals[k + 1] = centre + axis * q[1] + d * q[2], normalize(axis * na + d * nr)
+			end
+			return points, normals
+		end
+		for i = 1, #profile - 1 do
+			local a0, r0 = slope(i)
+			local a1, r1 = a0, r0
+			if not sharp then
+				if i > 1 then
+					local a, r = slope(i - 1)
+					a0, r0 = a0 + a, r0 + r
+				end
+				if i < #profile - 1 then
+					local a, r = slope(i + 1)
+					a1, r1 = a1 + a, r1 + r
+				end
+			end
+			local p, np = row(profile[i], a0, r0)
+			local q, nq = row(profile[i + 1], a1, r1)
+			patch({ p, q }, { np, nq }, true, function() return col end)
+		end
+	end
+
+	self.pipe, self.lathe, self.patch, self.smooth = pipe, lathe, patch, smooth
 	self.tri, self.tri3, self.quad, self.cone, self.box, self.beam, self.blob, self.ring, self.dome = tri, tri3, quad, cone, box, beam, blob, ring, dome
 	function self.finish(f: number)
 		finish = f

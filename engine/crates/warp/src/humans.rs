@@ -23,6 +23,7 @@ use std::sync::OnceLock;
 
 mod board;
 mod climb;
+pub(crate) mod cycle;
 mod hands;
 mod motion;
 
@@ -298,10 +299,10 @@ pub const JOINT_NAMES: &[(&str, Bone)] = &[("head", Bone::Head), ("neck", Bone::
     ("hand_l", Bone::HandL), ("hand_r", Bone::HandR), ("knee_l", Bone::CalfL), ("knee_r", Bone::CalfR), ("foot_l", Bone::FootL), ("foot_r", Bone::FootR)];
 
 /// The poses a game can ask for (`humans.set(id, {pose = ...})`).
-pub const POSES: &[&str] = &["walk", "idle", "sit", "crouch", "feed", "rise", "wave", "reach", "raise", "strike", "aim", "hold", "shove", "attack", "punch", "jab", "hit", "hit_head", "dead", "down", "cast", "roll", "grab", "climb", "climb_up", "vault", "mount", "board", "pat", "push", "balance"];
+pub const POSES: &[&str] = &["walk", "idle", "sit", "crouch", "feed", "rise", "wave", "reach", "raise", "strike", "aim", "hold", "shove", "attack", "punch", "jab", "hit", "hit_head", "dead", "down", "cast", "roll", "grab", "climb", "climb_up", "vault", "mount", "board", "pat", "push", "cycle", "balance"];
 
 pub(crate) fn is_traversal(name: &str) -> bool {
-    matches!(name, "grab" | "climb" | "climb_up" | "vault" | "mount" | "board")
+    matches!(name, "grab" | "climb" | "climb_up" | "vault" | "mount" | "board" | "cycle")
 }
 
 // Metres per left-to-left cycle on the reference skeleton.
@@ -512,6 +513,9 @@ pub struct Person {
     pub pose: String,
     pub hold: Hold,
     prev_hold: Hold,
+    /// Where a cyclist's hips, chest, hands and feet go (`pose = "cycle"`).
+    pub ride: cycle::Ride,
+    prev_ride: cycle::Ride,
     seated: Option<Seated>,
     prev_seated: Option<Seated>,
     /// Progress through the pose, 0..1 (an attack's swing, a fall).
@@ -961,7 +965,7 @@ impl Pool {
 impl Person {
     /// A person standing at the origin in `gait`, for baking poses.
     fn posed(pool: &str, slot: usize, gait: Gait) -> Self {
-        Person { dye: [None; 2], pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, floor: Vec3::ZERO, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), prev_gaze: Gaze::default(), gaze: Gaze::default(), mood: FaceMood::default(), prev_age: 0., age: 0.0, fresh: false }
+        Person { dye: [None; 2], pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, floor: Vec3::ZERO, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), ride: cycle::Ride::default(), prev_ride: cycle::Ride::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), prev_gaze: Gaze::default(), gaze: Gaze::default(), mood: FaceMood::default(), prev_age: 0., age: 0.0, fresh: false }
     }
 }
 
@@ -1016,8 +1020,14 @@ impl Humans {
         let id = self.next;
         self.next += 1;
         let age = (hash(id as u64, 7) % 1000) as f32 * 0.01;
-        self.people.insert(id, Person { dye: [None; 2], pool: pool.to_string(), slot, look, size, resident, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, floor: Vec3::ZERO, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), prev_gaze: Gaze::default(), gaze: Gaze::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
+        self.people.insert(id, Person { dye: [None; 2], pool: pool.to_string(), slot, look, size, resident, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, floor: Vec3::ZERO, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), ride: cycle::Ride::default(), prev_ride: cycle::Ride::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), prev_gaze: Gaze::default(), gaze: Gaze::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
         Ok(Some(id))
+    }
+
+    /// Draw a person larger or smaller than their fitted body (joints and
+    /// limp physics follow): a game whose figures are bigger than life.
+    pub fn scale(&mut self, id: u32, k: f32) {
+        if let Some(p) = self.people.get_mut(&id) { p.size *= k; }
     }
 
     pub fn remove(&mut self, id: u32) -> bool {
@@ -1088,6 +1098,7 @@ impl Humans {
             p.prev_yaw = p.yaw;
             p.prev_t = p.t;
             p.prev_hold = p.hold;
+            p.prev_ride = p.ride;
             p.prev_seated = p.seated;
             p.prev_tired = p.tired;
             p.prev_coil = p.coil;
@@ -1523,7 +1534,7 @@ impl Humans {
                 let pos = online::unmm(w.pos);
                 let yaw = online::unangle(w.yaw);
                 let age = (hash(*id as u64, 7) % 1000) as f32 * 0.01;
-                self.people.insert(*id, Person { dye: [None; 2], pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, floor: Vec3::ZERO, response: Default::default(), from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), prev_gaze: Gaze::default(), gaze: Gaze::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
+                self.people.insert(*id, Person { dye: [None; 2], pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, floor: Vec3::ZERO, response: Default::default(), from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), ride: cycle::Ride::default(), prev_ride: cycle::Ride::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), prev_gaze: Gaze::default(), gaze: Gaze::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
                 self.next = self.next.max(id + 1);
             }
             let p = self.people.get_mut(id).unwrap();
@@ -1855,6 +1866,8 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
         for (bone, _) in JOINTS { palette[rig.joint[bone as usize]] = body.to_rest[bone as usize]; }
         if p.pose == "board" {
             board::apply(rig, body, palette, t, p.hold.pitch, board_door(p, alpha));
+        } else if p.pose == "cycle" {
+            cycle::apply(rig, body, palette, p.prev_ride.lerp(p.ride, alpha), p.size);
         } else {
             let edge = p.prev_hold.grip.lerp(p.hold.grip, alpha) / p.size;
             let lip = p.prev_hold.support.lerp(p.hold.support, alpha) / p.size;

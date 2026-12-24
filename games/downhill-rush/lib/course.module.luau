@@ -1099,6 +1099,21 @@ local function new(p_seed: number, p_length: number?, p_difficulty: number?, p_b
 		return (height(s + e, d) - height(s - e, d)) / (2 * e), (height(s, d + e) - height(s, d - e)) / (2 * e)
 	end
 
+	-- The height of the water surface over (s, d), nil where it is dry.
+	local function water_top(s: number, d: number): number?
+		local e = near_at(s)
+		if not e then return nil end
+		if e.lake and water_depth(s, d) > 0.0 then return water_level(s) end
+		local sts = e.streams
+		if sts then
+			for _, st in sts do
+				local mid = stream_line(st, d)
+				if abs(s - mid) < 1.25 then return height(mid, d) + 0.42 end
+			end
+		end
+		return nil
+	end
+
 	local function in_water(s: number, d: number): boolean
 		local e = near_at(s)
 		if not e then return false end
@@ -1629,7 +1644,7 @@ local function new(p_seed: number, p_length: number?, p_difficulty: number?, p_b
 		centre = function(s: number): (number, number) return sample(cx, s), sample(cz, s) end,
 		trail_d = trail_d, trail_half = trail_half, on_trail = on_trail, on_path = on_path,
 		section_at = section_at, road_at = road_at, road_line = road_line, on_road = on_road,
-		water_level = water_level, water_depth = water_depth, in_chasm = in_chasm, on_ice = on_ice, in_water = in_water,
+		water_level = water_level, water_depth = water_depth, in_chasm = in_chasm, on_ice = on_ice, in_water = in_water, water_top = water_top,
 		lake_calm = lake_calm, lake_q = lake_q, stream_line = stream_line,
 		band_ahead = band_ahead, band_edge_s = band_edge_s, chasm_center_s = chasm_center_s, chasm_half = chasm_half,
 		gully_line = gully_line, gully_fade = gully_fade,

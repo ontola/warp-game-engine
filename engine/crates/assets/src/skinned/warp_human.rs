@@ -11,6 +11,8 @@ mod mouth;
 pub(super) use fingers::Fingers;
 mod portrait;
 mod contour;
+mod riding;
+pub use riding::Riding;
 mod sleeve;
 mod suit;
 
@@ -41,6 +43,8 @@ pub struct Tailoring {
     pub makeup: bool,
     /// A named strand cut for close-up faces. Overrides the seeded groom.
     pub haircut: Option<Haircut>,
+    /// Gloves, sleeves and knee pads of a cyclist over the usual clothes.
+    pub riding: Option<Riding>,
 }
 
 /// A fitted street actor owns only its material records. All actors continue
@@ -374,6 +378,7 @@ impl Character {
         let mut tags = Vec::with_capacity(originals.len());
         let mut ends = Vec::with_capacity(originals.len());
         let suited = self.surfaces.iter().any(|s| s.material.name == "warp-human-30");
+        let riding = riding::worn(self.surfaces.iter().filter_map(|s| s.material.name.strip_prefix("warp-human-")?.parse().ok()));
         let mut end = scene.skinning.actors[actor.actor].first_vertex;
         for (surface, original) in self.surfaces.iter().zip(originals) {
             let material = scene.materials[original as usize];
@@ -381,7 +386,8 @@ impl Character {
             let tag = surface.material.name.strip_prefix("warp-human-").and_then(|t| t.parse().ok()).unwrap_or(0);
             // Pooled street actors can still change their skin and hair. Keep
             // the fitted suit, matching trousers and dress shoes together.
-            tags.push(if suited && matches!(tag, 3 | 12 | 14 | 17) { 0 } else { tag });
+            let fixed = suited && matches!(tag, 3 | 12 | 14 | 17) || riding && matches!(tag, 3 | 14 | 17);
+            tags.push(if fixed { 0 } else { tag });
             end += surface.vertices.len() as u32;
             ends.push(end);
         }
@@ -729,6 +735,9 @@ impl Character {
         if person.garment().top == render::humans::Top::Pullover {
             sleeve::ease(&mut body[..base_len.0], &indices[..base_len.1], suited);
         }
+        // The face bake below reads the uncut triangles.
+        let kit = style.and_then(|s| s.riding).filter(|_| !suited);
+        let (worn, seams) = if kit.is_some() { riding::cut(&mut body, &indices) } else { (indices.clone(), vec![None; indices.len() / 3]) };
         let skin = |i: usize, v: &BodyVertex| {
             let inner = i.checked_sub(base_len.0).and_then(|i| inner.get(i)).copied();
             let p = v.position;
@@ -852,7 +861,7 @@ impl Character {
             )
         };
         let mut groups = BTreeMap::<u32, Vec<u32>>::new();
-        for tri in indices.chunks_exact(3) {
+        for (tri, seam) in worn.chunks_exact(3).zip(seams) {
             let a = &body[tri[0] as usize];
             // The street hair shell catches unoccluded highlights. Close
             // heads use the shaded scalp under both CPU and GPU strands.
@@ -863,7 +872,9 @@ impl Character {
             if close_face && a.material == 6 && (tri[0] as usize) < base_len.0 {
                 continue;
             }
-            let tag = if close_face && a.material == 4 && warp_skin::neck([0, 1, 2].map(|i| &body[tri[i] as usize])) {
+            let tag = if let Some(piece) = seam {
+                piece
+            } else if close_face && a.material == 4 && warp_skin::neck([0, 1, 2].map(|i| &body[tri[i] as usize])) {
                 warp_skin::FACE
             } else if a.material == 3
                 && tri
@@ -878,7 +889,7 @@ impl Character {
             };
             groups.entry(tag).or_default().extend(tri);
             // Reuse the shirt's skin weights for the small area carrying the print.
-            if !suited && a.material == 12 && person.chest_print() != 0 {
+            if !suited && kit.is_none() && a.material == 12 && person.chest_print() != 0 {
                 let points = [0, 1, 2].map(|k| body[tri[k] as usize].position);
                 let lo = points[0].min(points[1]).min(points[2]);
                 let hi = points[0].max(points[1]).max(points[2]);
@@ -961,6 +972,8 @@ impl Character {
                         face_style::finish(&mut surface, tag, style, groom_hair);
                     } else if suited {
                         suit::finish(&mut surface, tag, style, person);
+                    } else if let Some(kit) = &kit {
+                        riding::finish(&mut surface, tag, kit);
                     }
                 }
                 if let (Some((name, albedo, normal, generate)), warp_skin::FACE | 6) = (&own_skin, tag) {

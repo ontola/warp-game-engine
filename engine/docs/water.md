@@ -91,7 +91,9 @@ streams. Fine waves fade with the pixel footprint. The plane itself stays
 at y = −3.5 m. The game's `harbor` module supplies hull wash, rotor wash
 and impacts through [`fx.water`](warp-cli.md). The game surface uses
 `water_breaker` for each nearby rock, `water_response` for swell and
-contacts, and `water_waves` for finer detail in the full shading path.
+contacts, and `water_waves` for finer detail in the full shading path. The
+low tier (`forward_surface.wgsl`) has cheap versions of both under the same
+names, without contacts, so one surface compiles on every tier.
 
 ### Optical detail
 

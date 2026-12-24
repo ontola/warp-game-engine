@@ -87,6 +87,25 @@ pub struct TailoringProfile {
     pub beard: Option<assets::skinned::Beard>,
     pub makeup: bool,
     pub haircut: Option<assets::skinned::Haircut>,
+    pub riding: Option<RidingProfile>,
+}
+
+/// Colours of a cyclist's kit (`tailoring = { riding = { ... } }`), sRGB hex.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields, default)]
+pub struct RidingProfile {
+    pub gloves: String,
+    pub sleeves: String,
+    pub trousers: String,
+    pub pads: String,
+    pub shoes: String,
+}
+
+impl Default for RidingProfile {
+    fn default() -> Self {
+        let [gloves, sleeves, trousers, pads, shoes] = ["#1b1c1f", "#2a2c31", "#33363c", "#17181a", "#26272b"].map(String::from);
+        RidingProfile { gloves, sleeves, trousers, pads, shoes }
+    }
 }
 
 impl TailoringProfile {
@@ -103,6 +122,12 @@ impl TailoringProfile {
             belly: self.belly, shades: rgb(&self.shades)?, moustache: self.moustache, beard: self.beard,
             makeup: self.makeup,
             haircut: self.haircut,
+            riding: self.riding.as_ref().map(|kit| {
+                let hex = |text: &String| crate::humans::parse_rgb(text).ok_or_else(|| format!("colour {text:?} (\"#rrggbb\")"));
+                Ok::<_, String>(assets::skinned::Riding {
+                    gloves: hex(&kit.gloves)?, sleeves: hex(&kit.sleeves)?, trousers: hex(&kit.trousers)?, pads: hex(&kit.pads)?, shoes: hex(&kit.shoes)?,
+                })
+            }).transpose()?,
         })
     }
 }
