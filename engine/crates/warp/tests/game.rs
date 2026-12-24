@@ -1974,4 +1974,6 @@ fn hexstead_rules_phones_and_next_island() {
     assert_eq!(s["state"]["g"]["phase"], json!("setup_hamlet"));
     assert_eq!(s["errors"], json!([]), "{}", s["errors"]);
     assert!(s["tags"]["piece"].is_null() || s["tags"]["piece"] == json!(0), "the old island's pieces are gone");
+    assert!(s["tags"]["card"].is_null() || s["tags"]["card"] == json!(0), "no card is left in the air");
+    assert_eq!(s["tags"]["die"], json!(2), "the same two dice serve every island");
 }

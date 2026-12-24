@@ -15,6 +15,7 @@ local I = require("lib/island")
 local Decor = require("lib/decor")
 local Pieces = require("lib/pieces")
 local Show = require("lib/show")
+local Life = require("lib/life")
 local Tv = require("lib/tv")
 local rules_test = require("lib/rules_test")
 local v = vector.create
@@ -23,7 +24,7 @@ local AWAY_GRACE = 15 -- seconds before a bot plays for a player without phone
 local OFFER_SECONDS = 25 -- an offer nobody answers is taken back
 local NEXT_ISLAND = 14 -- seconds of celebration before a new island
 local BOT_NAMES = { "Bramble", "Cobble", "Thistle", "Juniper", "Marigold" }
-local FAR = 7000 -- the next island rises this far away, out of sight
+local FAR = 30000 -- metres to where the next island is built, its sea out of sight
 
 local SETTINGS = {
 	{ key = "bot_seconds", label = "Seconds a bot thinks", kind = "number", default = 1.1, min = 0.2, max = 4 },
@@ -327,6 +328,8 @@ end
 
 local function init()
 	Decor.warm()
+	Show.init()
+	Life.init()
 	state.base_seed = random.int(1, 2000000000)
 	state.n = 0
 	state.left = {}
@@ -347,6 +350,8 @@ local function tick(dt: number, input)
 	local t = game.time()
 	if not isl then
 		-- After a reload: build the island of the game in progress.
+		Show.init()
+		Life.init()
 		local new_isl, new_show = build_now(state.g, v(0, 0, 0), state.g.seed)
 		attach(new_isl, new_show)
 	end
@@ -354,6 +359,7 @@ local function tick(dt: number, input)
 	Pieces.tick(isl, dt)
 	Pieces.tick_targets(isl, t)
 	Show.tick(show, dt, t)
+	Life.tick(isl, dt, t)
 	if state.pending_roll and Show.dice_still(show) >= 0 then
 		local ev = state.pending_roll
 		state.pending_roll = nil
@@ -481,6 +487,67 @@ local function dice(a: number, b: number)
 	return { at.x, at.y, at.z }
 end
 
+-- Frame the best example of a field or piece (pictures for the cards,
+-- scripts/card-*.json).
+local function portrait(what: string)
+	local gg = state.g
+	local at, best = nil, -math.huge
+	local function try(p: vector, score: number)
+		if score > best then at, best = p, score end
+	end
+	if what == "road" then
+		for _, e in gg.edges do
+			if e.owner ~= 0 then
+				local a, b = corner_world(e.a), corner_world(e.b)
+				-- One in the open, with no village, forest or farm beside it.
+				local clutter = 0
+				for _, id in { e.a, e.b } do
+					if gg.verts[id].owner ~= 0 then clutter += 1 end
+				end
+				for _, id in e.tiles do
+					local res = gg.tiles[id].res
+					if res == "timber" or res == "grain" then clutter += 2 end
+				end
+				try((a + b) * 0.5, -clutter * 100 + math.abs(a.x - b.x))
+			end
+		end
+	elseif what == "hamlet" or what == "town" or what == "festival" then
+		for _, c in gg.verts do
+			if c.owner ~= 0 and c.kind == (if what == "hamlet" then "hamlet" else "town") then
+				local woods = 0
+				for _, id in c.tiles do
+					if gg.tiles[id].res == "timber" then woods += 1 end
+				end
+				try(corner_world(c.id), corner_world(c.id).z - woods * 60)
+			end
+		end
+		if what == "festival" and at then Show.fireworks(show, { at }, "#ff8a5a", 6) end
+	else
+		for _, t in gg.tiles do
+			if t.res == what then try(I.world(isl, t.x, t.y), t.y - math.abs(t.x) * 0.3) end
+		end
+	end
+	if not at then return "none" end
+	local p = v(at.x, 3, at.z)
+	local d = ({ road = 26, hamlet = 27, town = 34, festival = 62, ore = 62, grain = 50, wool = 34, timber = 46 })[what] or 40
+	local aim = p + v(0, ({ ore = 13, town = 5, festival = 17, timber = 6, hamlet = 2 })[what] or 2, 0)
+	Tv.fixed = { p + v(d * 0.35, d * (if what == "ore" or what == "festival" then 0.4 elseif what == "road" then 0.95 else 0.62), d), aim }
+	return "ok"
+end
+
+-- Every village gets a card from each of its fields (pictures).
+local function harvest()
+	local got = {}
+	for _, c in state.g.verts do
+		for _, id in c.tiles do
+			if c.owner ~= 0 and state.g.tiles[id].res ~= "" and #got < 9 then
+				table.insert(got, { tile = id, vert = c.id, count = 1, res = state.g.tiles[id].res })
+			end
+		end
+	end
+	Show.harvest(show, got)
+end
+
 local function new_island()
 	if state.phase ~= "over" then
 		state.phase = "over"
@@ -500,5 +567,5 @@ return {
 	settings = SETTINGS,
 	options = OPTIONS,
 	controls = { { "phone", "Your cards and moves are on your phone" }, { "A", "No phone: let a bot play your turn now" } },
-	debug = { dice = dice, census = census, fast = fast, look = look, selftest = rules_test.run, new_island = new_island, act = act },
+	debug = { dice = dice, census = census, fast = fast, look = look, selftest = rules_test.run, new_island = new_island, act = act, portrait = portrait, harvest = harvest, dolphins = Life.dolphins, bare = Tv.bare },
 }

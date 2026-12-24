@@ -158,9 +158,26 @@ local function phase_text(gg): string
 	return ""
 end
 
+-- Screen pixels a metre takes at world point `at`.
+local function hud_scale(at: vector): number
+	local _, sh = hud.size()
+	return sh / (2 * math.tan(math.rad(cam.fov) / 2) * math.max(vector.magnitude(at - cam.pos), 1))
+end
+
 local function tokens(gg, s: number, pid: number?)
 	if not pid then return end
 	local eye = cam.pos
+	-- Nothing on top of the cards that hang over the fields.
+	for _, c in show.fly do
+		if c.t < 0 then continue end
+		local at = (world.get(c.id) :: any).pos
+		local sx, sy = hud.project(at, pid)
+		if sx and sy then
+			local r = (world.get(c.id) :: any).size.x * hud_scale(at)
+			table.insert(covered, { sx - r * 0.36, sy - r * 0.5, r * 0.72, r })
+		end
+	end
+	local taken = {}
 	for _, t in gg.tiles do
 		if t.res == "" then continue end
 		local x, z = t.x * HEX, t.y * HEX
@@ -169,6 +186,7 @@ local function tokens(gg, s: number, pid: number?)
 		if not sx or not sy then continue end
 		local r = math.clamp(5000 / vector.magnitude(p - eye), 11, 36) * s
 		if not free(sx, sy, r * 1.3) then continue end
+		table.insert(taken, { sx - r, sy - r, r * 2, r * 2 })
 		local hot = number_flash.n == t.num and number_flash.t < 3.5
 		if hot then hud.circle(sx, sy, r * (1.3 + 0.08 * math.sin(number_flash.t * 10)), "#ffe9a0") end
 		hud.circle(sx + 1.5 * s, sy + 3 * s, r, "#00000045")
@@ -183,6 +201,7 @@ local function tokens(gg, s: number, pid: number?)
 			hud.circle(sx + (k - (pips + 1) / 2) * r * 0.2, sy + r * 0.55, r * 0.065, ink)
 		end
 	end
+	for _, c in taken do table.insert(covered, c) end
 	-- Harbour tags: small paper labels by the piers.
 	for _, h in gg.harbours do
 		if not h.label_at then continue end
@@ -208,8 +227,12 @@ local function bundle_text(b): string
 	return table.concat(parts, " and ")
 end
 
+-- Hide the overlay (pictures for the cards, tools/make_cards.py).
+local hidden = false
+function T.bare(on: boolean) hidden = on end
+
 function T.draw(st, pid: number?, bot_plays, connected, grace: number)
-	if not isl then return end
+	if not isl or hidden then return end
 	local gg = st.g
 	local sw, sh = hud.size()
 	local s = math.min(sh / 1080, sw / 1700)

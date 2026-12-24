@@ -11,7 +11,8 @@ fresh_seed = true
 sky = "morning:clear"
 companion = "phone/index.html"
 max_entities = 6000
-steps = 20000000
+# The first island is built in one go in init (15 to 25 million steps).
+steps = 80000000
 memory_mb = 256
 # The Godot game's lettering: Alegreya for text, Alegreya SC for names and
 # titles (SIL Open Font License, fonts/OFL.txt).

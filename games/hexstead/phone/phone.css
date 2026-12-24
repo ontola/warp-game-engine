@@ -28,7 +28,7 @@ body {
 button { font: inherit; color: inherit; border: 0; cursor: pointer; }
 [hidden] { display: none !important; }
 b, strong, h2 { font-family: "Alegreya SC", Georgia, serif; font-weight: 700; }
-.ico { width: 1.6em; height: 1.6em; vertical-align: -0.5em; margin: 0 -0.1em; }
+.ico { width: 1.35em; height: 1.35em; vertical-align: -0.32em; margin: 0 0.05em; }
 
 .bar {
   display: flex; align-items: center; gap: 10px;
@@ -77,22 +77,33 @@ h1 { font-family: "Alegreya SC", Georgia, serif; font-size: 30px; line-height: 1
 @keyframes glow { from { opacity: 0.75; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .target.chosen { animation: none; } }
 
-/* Your hand: five illustrated cards, always at the bottom. */
+/* Your hand: five illustrated cards fanned at the bottom, each with how many
+   you hold on a wax seal. */
 .hand {
-  display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;
-  padding: 8px 10px calc(10px + env(safe-area-inset-bottom, 0));
+  display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px;
+  padding: 16px 12px calc(12px + env(safe-area-inset-bottom, 0));
   max-width: 560px; width: 100%; margin: 0 auto;
 }
-.card {
-  position: relative; background: var(--paper); border: 3px solid var(--frame); border-radius: 10px;
-  padding: 3px 3px 4px; text-align: center; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.25);
-  transition: transform 0.2s;
+.card { position: relative; aspect-ratio: 5 / 7; border-radius: 8%; transition: transform 0.25s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.card:nth-child(1) { transform: translateY(7px) rotate(-5deg); }
+.card:nth-child(2) { transform: translateY(1px) rotate(-2.5deg); }
+.card:nth-child(4) { transform: translateY(1px) rotate(2.5deg); }
+.card:nth-child(5) { transform: translateY(7px) rotate(5deg); }
+.card .face { position: relative; width: 100%; height: 100%; display: block; border-radius: 9% / 6.5%; box-shadow: 0 5px 12px rgba(0, 0, 0, 0.45); }
+.card.stack2::before, .card.stack3::before, .card.stack3::after {
+  content: ""; position: absolute; inset: 0; border-radius: 9% / 6.5%; background: var(--paper-2); border: 2px solid var(--res);
+  transform: translate(3px, -4px) rotate(3deg); box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
 }
-.card.zero { opacity: 0.45; filter: saturate(0.4); }
-.card.bump { transform: translateY(-10px) rotate(-2deg); }
-.card .pic { width: 100%; aspect-ratio: 1; object-fit: contain; display: block; margin: 0 0 -6px; }
-.card .count { font-family: "Alegreya SC", serif; font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
-.card .label { font-size: 11px; color: var(--muted); }
+.card.stack3::after { transform: translate(-3px, -5px) rotate(-3deg); z-index: -1; }
+.card.stack3, .card.stack2 { isolation: isolate; }
+.card .count {
+  position: absolute; right: -5px; bottom: -6px; min-width: 30px; height: 30px; padding: 0 6px; border-radius: 15px;
+  background: radial-gradient(circle at 38% 30%, #d24a34, #9a2015 75%); color: #fff3dc; border: 2px solid #6e130c;
+  font: 700 20px/25px "Alegreya SC", serif; text-align: center; box-shadow: 0 2px 5px rgba(0, 0, 0, 0.45);
+}
+.card.zero .face { filter: saturate(0.25) brightness(0.72); }
+.card.zero .count { display: none; }
+.card.bump { transform: translateY(-20px) scale(1.12); z-index: 2; }
 
 .wide { width: 100%; }
 .row { display: flex; gap: 10px; }
@@ -111,7 +122,7 @@ h1 { font-family: "Alegreya SC", Georgia, serif; font-size: 30px; line-height: 1
   background: var(--paper); border: 3px solid var(--frame); border-radius: 12px; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.25);
   padding: 6px 8px; text-align: left; display: flex; align-items: center; gap: 6px;
 }
-.build .pic { width: 64px; height: 64px; flex: none; }
+.build .pic { width: 72px; height: 72px; flex: none; border-radius: 9px; border: 2px solid var(--frame); }
 .build .text { display: grid; gap: 1px; min-width: 0; }
 .build b { font-size: 17px; }
 .build small { color: var(--muted); font-size: 13px; }
