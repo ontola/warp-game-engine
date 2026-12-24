@@ -230,7 +230,9 @@ fn all_lots_change_roofs_and_contacts_with_four_active_rooms_in_budget() {
             for i,b in {t.hotel,t.office,t.other,t.warehouse} do testPlace(i,b,0,3) end
             function checkBudget()
                 t.peak = math.max(t.peak,world.count())
-                assert(t.peak<=world.capacity() and t.peak<=2304, "entity budget: "..t.peak)
+                -- 2304 plus the facade meshes and rooftop solids (one mesh and up
+                -- to six solids a building), which game.toml's max_entities also covers.
+                assert(t.peak<=world.capacity() and t.peak<=2544, "entity budget: "..t.peak)
                 assert(#state.district.fx.events<=4)
             end
             function checkLot(b,stage)
