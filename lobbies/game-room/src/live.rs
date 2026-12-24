@@ -915,7 +915,8 @@ impl Game for Lobby {
             self.since_paint = 1.0;
         }
         self.update(delta);
-        self.music.listen(self.display_active != Some(false));
+        let shown = self.display_active != Some(false);
+        self.music.hear(self.client.as_ref().filter(|_| shown).and_then(|c| c.music_beat()));
         self.music.frame(delta);
         self.mood.groove = self.music.groove;
         let glows = self.place_actors(frame.alpha, delta);

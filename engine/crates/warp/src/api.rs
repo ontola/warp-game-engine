@@ -365,6 +365,8 @@ pub struct Core {
     pub settings: Vec<(String, serde_json::Value)>,
     /// The game's own HUD fonts by name (game.toml `fonts`).
     pub fonts: std::collections::BTreeMap<String, FontFace>,
+    /// The beat of the host's music this tick or frame (`music.beat`).
+    pub beat: Option<beat::Beat>,
 }
 
 impl Core {
@@ -2419,6 +2421,15 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             sim(&c, "game.log")?;
             if c.requests.logs.len() < 8 { c.requests.logs.push(text.chars().take(120).collect()); }
             Ok(())
+        })),
+    ])?;
+
+    table("music", vec![
+        ("beat", f!(core, move |lua, ()| {
+            let Some(b) = lock(&core).beat else { return Ok(Value::Nil) };
+            let t = lua.create_table()?;
+            for (k, v) in [("bpm", b.bpm), ("beats", b.beats), ("phase", b.phase()), ("period", b.period())] { t.raw_set(k, v)?; }
+            Ok(Value::Table(t))
         })),
     ])?;
 

@@ -1607,6 +1607,10 @@ pub struct Renderer {
     part_wind: Option<crate::part_wind::PartWindRenderer>,
     gpu_forest: Option<(crate::foliage_runtime::Runtime,u32)>,
     forest_snapshot_frozen: std::sync::atomic::AtomicBool,
+    /// Diagnostic projection jitter override (temporal capture references).
+    debug_jitter: std::sync::Mutex<Option<[f32; 2]>>,
+    /// Armed flag and the copies of an armed frame (temporal_capture.rs).
+    temporal_capture: std::sync::Mutex<(bool, Option<crate::temporal_capture::Capture>)>,
     foliage_seed_depth:Option<FoliageSeedDepth>,
     part_wind_lod: bool,
     aggregate_lod: Option<crate::aggregate_lod::Selector>,
@@ -3927,6 +3931,8 @@ impl Renderer {
             foliage_seed_depth:gpu_forest.as_ref().map(|_|FoliageSeedDepth {pyramid:crate::depth_pyramid::DepthPyramid::new(gpu),targets:Default::default()}),
             gpu_forest,
             forest_snapshot_frozen: Default::default(),
+            debug_jitter: Default::default(),
+            temporal_capture: Default::default(),
             part_wind_lod: scene.part_wind_lod,
             aggregate_lod,
             aggregate_lod_enabled: std::sync::atomic::AtomicBool::new(true),
@@ -4889,6 +4895,19 @@ impl Renderer {
 
     /// Hold the last published forest (cut, poses and owners) during an offline
     /// camera replay, so geometry changes can be isolated from disocclusion.
+    /// Diagnostic: use this projection jitter (render pixels, as frame.rs
+    /// `jx, jy`) instead of the mode's Halton sequence, also without TAA.
+    pub fn set_debug_jitter(&self, jitter: Option<[f32; 2]>) { *self.debug_jitter.lock().unwrap() = jitter; }
+    /// Diagnostic: copy the next frame's first-view temporal inputs and output.
+    pub fn arm_temporal_capture(&self) { self.temporal_capture.lock().unwrap().0 = true; }
+    /// The copies of the last armed frame, once it was submitted.
+    /// Returns the frame's jitter, exposure and images.
+    pub fn take_temporal_capture(&self, gpu: &Gpu) -> Result<Option<([f32; 2], f32, Vec<crate::temporal_capture::Image>)>, String> {
+        let Some(capture) = self.temporal_capture.lock().unwrap().1.take() else { return Ok(None) };
+        let (jitter, exposure) = (capture.jitter, capture.exposure);
+        Ok(Some((jitter, exposure, capture.read(gpu)?)))
+    }
+
     pub fn freeze_forest_snapshot(&self, frozen: bool) {
         self.forest_snapshot_frozen.store(frozen, std::sync::atomic::Ordering::Relaxed);
     }
@@ -6263,7 +6282,10 @@ impl Renderer {
         // reflections instead of TAA's history (the portable upscaler and
         // DLSS keep no such history yet: reflections stay off there).
         let plain_history = !taa_on && !dlss_on;
-        let (jx, jy) = if dlss_on { halton(frame % 32 + 1) } else if taa_on { halton(frame % 16 + 1) } else { (0.0, 0.0) };
+        let (jx, jy) = if let Some([x, y]) = *self.debug_jitter.lock().unwrap() { (x, y) }
+            else if dlss_on { halton(frame % 32 + 1) } else if taa_on { halton(frame % 16 + 1) } else { (0.0, 0.0) };
+        let mut capture = std::mem::take(&mut self.temporal_capture.lock().unwrap().0)
+            .then(|| crate::temporal_capture::Capture { jitter: [jx, jy], ..Default::default() });
         let cut = light.alpha_cut;
 
         // Anchor lighting to physical receivers. A look direction changes the
@@ -8010,6 +8032,17 @@ impl Renderer {
                 }
                 hdr.clone()
             };
+            if vi == 0 && let Some(c) = capture.as_mut() {
+                c.exposure = exposure;
+                c.copy(gpu, &mut enc, "color", &hdr)?;
+                if let Some(motion) = motion_output.as_ref() {
+                    c.copy(gpu, &mut enc, "depth", &motion.depth)?;
+                    c.copy(gpu, &mut enc, "motion", &motion.vectors)?;
+                    c.copy(gpu, &mut enc, "bias", &motion.bias)?;
+                }
+                c.copy(gpu, &mut enc, "resolved", &resolved)?;
+                self.temporal_capture.lock().unwrap().1 = capture.take();
+            }
             cpu.mark("view temporal");
             // Compose after temporal reconstruction into a separate output.
             // Never write heat/smoke back into TAA or DLSS history.

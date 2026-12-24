@@ -62,6 +62,7 @@ pub struct Lobby {
     pub party: Value,
     pub active: bool,
     pub connected: bool,
+    music: Option<crate::music::Heard>,
     outgoing: Option<Sender<Value>>,
     incoming: Option<Receiver<Incoming>>,
     retry_at: Option<Instant>,
@@ -74,7 +75,7 @@ impl Lobby {
     pub fn connect_from_env(lobby_id: &str) -> Self { Self::connect(Config::from_env(lobby_id)) }
 
     pub fn connect(config: Config) -> Self {
-        let mut lobby = Self { config, party: json!({}), active: false, connected: false, outgoing: None, incoming: None, retry_at: None, ready_due: false, starting: true };
+        let mut lobby = Self { config, party: json!({}), active: false, connected: false, music: None, outgoing: None, incoming: None, retry_at: None, ready_due: false, starting: true };
         lobby.open();
         lobby
     }
@@ -83,7 +84,7 @@ impl Lobby {
         let (outgoing, send_rx) = mpsc::channel();
         let (recv_tx, incoming) = mpsc::channel();
         let url = self.config.url.clone();
-        let mut hello = json!({"type":"hello", "role":"lobby", "game":self.config.lobby_id});
+        let mut hello = json!({"type":"hello", "role":"lobby", "game":self.config.lobby_id, "music_beat":true});
         if !self.config.token.is_empty() { hello["token"] = json!(self.config.token); }
         let spawned = std::thread::Builder::new().name("splitscreen-club-lobby".into()).spawn(move || {
             if !url.starts_with("ws://") { let _ = recv_tx.send(Incoming::Disconnected("Splitscreen Club requires a ws:// host address".into())); return; }
@@ -95,6 +96,9 @@ impl Lobby {
         if spawned.is_ok() { self.outgoing = Some(outgoing); self.incoming = Some(incoming); self.retry_at = None; }
         else { self.retry_at = Some(Instant::now() + RETRY); }
     }
+
+    /// The beat of the host's music now ([`crate::State::music_beat`]).
+    pub fn music_beat(&self) -> Option<beat::Beat> { self.music.filter(|_| self.connected).map(|m| m.now()) }
 
     /// Call once per frame. Reconnects after a failure.
     pub fn poll(&mut self) -> Vec<Event> {
@@ -142,10 +146,12 @@ impl Lobby {
         match message["type"].as_str().unwrap_or_default() {
             "welcome" => {
                 self.connected = true;
+                self.music = None;
                 self.party = message.get("party").cloned().unwrap_or_else(|| json!({}));
                 self.ready_due = true;
                 vec![Event::Connected, Event::Party]
             }
+            "music_beat" => { self.music = crate::music::Heard::from(&message); vec![] }
             "party_state" => { self.party = message.get("party").cloned().unwrap_or_else(|| json!({})); vec![Event::Party] }
             "lobby_focus" => { self.active = message["active"].as_bool().unwrap_or(false); vec![Event::Focus(self.active)] }
             "controller_frame" => vec![Event::Controllers(message["controllers"].as_array().cloned().unwrap_or_default())],
@@ -313,7 +319,7 @@ mod tests {
         wait(&mut lobby, |l| l.poll().contains(&Event::Rejected("no".into())));
         drop(lobby);
         let (hello, ready, command) = server.join().unwrap();
-        assert_eq!(hello, json!({"type":"hello","role":"lobby","game":"warp-room","token":"t"}));
+        assert_eq!(hello, json!({"type":"hello","role":"lobby","game":"warp-room","music_beat":true,"token":"t"}));
         assert_eq!(ready, json!({"type":"lobby_ready"}));
         assert_eq!(command, json!({"type":"remove_playlist_entry","expected":{"current":1,"queued":2},"index":0}));
     }
@@ -338,7 +344,7 @@ mod tests {
             requests
         });
         let lobby = Lobby { config: Config { url: "ws://x".into(), lobby_id: "l".into(), token: String::new(), links_base: base },
-            party: json!({}), active: false, connected: false, outgoing: None, incoming: None, retry_at: None, ready_due: false, starting: false };
+            party: json!({}), active: false, connected: false, music: None, outgoing: None, incoming: None, retry_at: None, ready_due: false, starting: false };
         assert_eq!(lobby.player_links().unwrap(), json!({"room":{}}));
         assert_eq!(serde_json::from_slice::<Value>(&http(&lobby.config.links_base, "GET", "/x", &[]).unwrap()).unwrap(), json!({"a":1}));
         assert!(lobby.room_pickup("p/../1", "me", true).unwrap_err().contains("409"));

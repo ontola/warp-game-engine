@@ -1,53 +1,62 @@
 # The beat of the music
 
-`engine/crates/beat` tells a game the tempo and the phase of whatever music
-plays on the computer, so that things can move and fire on it. Spellstorm is
-the first game that uses it.
+A game can move to the music people play on the host: dance, pulse, shoot on
+the beat. Spellstorm and the Game Room do.
 
 ## Where the beat comes from
 
-From the sound itself:
+From Splitscreen Club. The host listens once to what the computer plays, without the lobby and
+the games it started, finds tempo and phase, and tells
+every game and lobby (`music_beat` in the
+[protocol](https://splitscreen.club/docs/protocol#the-beat-of-the-music)). The
+listening itself lives in the host's repository, in `crates/gamenight-beat`.
+Windows hosts only; elsewhere, on older hosts and without a host there is no
+beat. No music service gives it: Spotify's audio analysis is deprecated and
+restricted, and its [developer policy](https://developer.spotify.com/policy)
+says "Do not create a game".
 
-- The host's jukebox reads the operating system's media session: title,
-  artist, playing. Windows has a position there too, but no tempo.
-- Spotify's Web API marks its audio analysis (tempo and beats) deprecated and
-  restricted, and its [developer policy](https://developer.spotify.com/policy)
-  says "Do not create a game". A tempo alone would not say where the beat
-  falls either.
+[Move to the music](https://splitscreen.club/docs/music) has the advice that
+holds for every engine: ease in and out, land on the beat, expect half or
+double tempo, offer an off switch and an offset for a slow TV.
 
-`Listener::start()` records on a thread everything Windows plays except this
-game's own process (process loopback, Windows 10 2004 and later), so any music
-app works and the game's own explosions do not count. Another app that makes
-noise, such as a voice call, is heard as well. The sound is analysed in memory
-and never stored or sent. On other systems it reports an error once and there
-is no beat.
+`WARP_BEAT=120` is a metronome instead, also without a host, and
+`WARP_BEAT=off` moves to nothing. `GAMENIGHT_BEAT` does the same for the host
+and so for every game at once.
 
-`Tracker` turns samples into a `Beat { bpm, at }`: onsets per frequency band,
-their autocorrelation for the tempo (70 to 180 BPM), then a fold of the last
-ten seconds at that tempo for the phase. It takes 5 to 7 seconds for most
-songs, holds on through fills and breaks of about 12 seconds, and lets go after
-0.7 s of silence. Tempo can come out at half or double of what a person would
-tap, but does not switch between them within a song.
+## In Luau
 
-`Follower` gives a count of beats that only runs forward, easing corrections in.
+```lua
+local function draw()
+    local b = music.beat()
+    local hop = if b then math.abs(math.sin(b.phase * math.pi)) else 0 -- on the ground on the beat
+end
+```
 
-## Using it in a game
+`music.beat()` is nil without a beat, else `{ bpm, beats, phase, period }`:
+`beats` is a count that is whole right on a beat, `phase` its fraction and
+`period` the seconds between beats. In `tick` it is the beat of that tick, in
+`draw` of that frame. The metronome runs on the game's own time, so
+`WARP_BEAT=120 warp script ...` gives the same run every time.
 
-- The app asks the listener each tick and hands the count to the simulation as
-  input. A simulation never reads it itself: that would break replays.
+An online guest does not need it: the couch that runs the game reads its own
+host's music.
+
+## In Rust
+
+- `client.state.music_beat()` (a game) or `lobby.music_beat()` (a lobby) of
+  `splitscreen-club` is the beat now as a [`beat::Beat`](../crates/beat/src/lib.rs),
+  and `beat::Source::from_env()` puts `WARP_BEAT` in front of it.
+- `beat::Follower` turns that into a count that only runs forward, easing
+  corrections in.
+- The app asks each tick and hands the count to the simulation as input. A
+  simulation never reads it itself: that would break replays.
 - No beat must play exactly as before.
-- Online every couch must see the same beat on the same frame, which is not
-  built: Spellstorm turns its beat off online.
-- Offer an off switch and an offset in milliseconds, for a TV that is late.
-
-`WARP_BEAT=120` is a metronome instead of listening, `WARP_BEAT=off` hears
-nothing (both only where the game listens; Spellstorm's `shot` has `--beat`).
-`cargo run --release -p beat --example listen` prints what it hears;
-with `-` it reads 48 kHz mono f32 samples from stdin.
+- With rollback every couch must see the same beat on the same frame, which is
+  not built: Spellstorm turns its beat off online.
 
 ## In Spellstorm
 
-`app/src/beat.rs` owns the listener and the settings *Move to the music*
+`app/src/beat.rs` follows the host's beat and owns the settings *Move to the music*
 (dance and shoot, dance, off) and *Beat later or earlier*. `anim::Dance` bends
 knees and sways hips. Monsters bounce and rock, a little while they wind up an
 attack; steps, wing flaps and hovering keep to the beat too (`body::on_beat`),
@@ -60,8 +69,7 @@ the same (`sim/tests/tempo.rs`). `spellstorm shot --beat 120` renders it.
 
 ## In the Game Room
 
-`lobbies/game-room/src/beat.rs` listens while the room is on screen, not while
-a game is. `Groove::step` moves the sprites (five moves, eight beats each,
+`lobbies/game-room/src/beat.rs` follows the beat while the room is on screen. `Groove::step` moves the sprites (five moves, eight beats each,
 every fourth time the whole room does the same one), `RoomBuild::pose` swings
 and pulses the lamps, and `beat::spots` lays the disco ball's spots of light on
 the walls and floor as additive quads, so they cost no lights. No beat: no

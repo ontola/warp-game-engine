@@ -200,6 +200,8 @@ pub struct LuaGame {
     lens_open: std::cell::Cell<bool>,
     /// A window shell reported startup ([`app::Game::loading`]).
     windowed: bool,
+    /// `WARP_BEAT`: a metronome or nothing instead of the host's beat.
+    pub beat_override: Option<beat::Override>,
     /// Ticks seen, for the file checks (the game's own tick stops while paused).
     polls: u64,
     /// Notices edits to the game's files off the tick (started on the first check).
@@ -391,6 +393,7 @@ impl LuaGame {
             phone_last: Vec::new(),
             settings: Vec::new(),
             fonts: Self::fonts(dir, &cfg)?,
+            beat: None,
         }));
         let shared = core.clone();
         let mut host = Host::new(Limits { memory: cfg.memory_mb << 20, steps: cfg.steps }, move |lua, base| api::register(lua, base, shared))?;
@@ -398,7 +401,7 @@ impl LuaGame {
         if single.is_none() { host.enable_libraries(); }
         crate::kit::install(&mut host);
         let mut g = LuaGame { dir: dir.to_path_buf(), single: single.clone(), seed: cfg.seed, fresh, cfg, host, core, inited: BTreeSet::new(), light: Lighting::default(), applied_sky: None, sky_upload: None, renderer_ahead: None, daylight: None, daylight_ahead: None,
-            log: VecDeque::new(), live: None, live_logs: None, default_sky, echo: true, party: None, pad_seats: Vec::new(), menu: None, menu_stick: 0.0, running_for: 0, ready_due: false, lens_open: Default::default(), windowed: false, polls: 0,
+            log: VecDeque::new(), live: None, live_logs: None, default_sky, echo: true, party: None, pad_seats: Vec::new(), menu: None, menu_stick: 0.0, running_for: 0, ready_due: false, lens_open: Default::default(), windowed: false, beat_override: beat::Override::from_env(), polls: 0,
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))] watch: None,
             next_id: 1, quit: false, back: false, page_seats: 0, surface: GameSurface::new(dir), trial: None, editor_pages: Default::default(),
             #[cfg(target_arch = "wasm32")] web_audio: None,
@@ -805,6 +808,15 @@ impl LuaGame {
             for (n, i) in api::couch_order(&c.roster).into_iter().enumerate() { order.raw_set(n + 1, api::player_table(&lua, &c.roster[i])?)?; }
             Ok(mlua::MultiValue::from_vec(vec![Value::Table(order)]))
         });
+    }
+
+    /// The beat for the scripts now, `alpha` of the way to the next tick: the
+    /// host's, or `WARP_BEAT`'s metronome in the game's own time.
+    fn keep_beat(&mut self, alpha: f32) {
+        let host = self.party.as_ref().and_then(|p| p.music_beat());
+        let mut c = self.core();
+        let time = (c.tick as f64 + alpha as f64) / c.tick_rate as f64;
+        c.beat = match self.beat_override { Some(o) => o.beat(time), None => host };
     }
 
     /// Splitscreen Club's lifecycle. None without a party; Some(None) while the
@@ -1857,6 +1869,7 @@ impl Game for LuaGame {
             Some(None) => { self.send_requests(); return; }
             Some(Some(c)) => c,
         };
+        self.keep_beat(0.0);
         let controls = self.online_controls(controls);
         if self.menu_tick(&controls) { return; }
         // Built with the memory cap lifted: under it mlua guards every field it
@@ -1910,6 +1923,7 @@ impl Game for LuaGame {
             c.hud.clear();
             c.phase = Phase::Draw;
         }
+        self.keep_beat(frame.alpha);
         // With the start menu open a game may draw under its items (its
         // `menu(y)` hook, y where the free space starts) instead of its HUD.
         if self.is_following() {
