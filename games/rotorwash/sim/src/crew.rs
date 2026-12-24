@@ -145,7 +145,8 @@ impl Crew {
 }
 
 fn visible(ground: &dyn Ground, from: Vec3, to: Vec3) -> bool {
-    (1..24).all(|s| { let p = from.lerp(to, s as f32 / 24.0); p.y > ground.height(p.x, p.z) + 0.5 })
+    // Shells scatter: a line that only just clears a rise puts them into it.
+    (1..24).all(|s| { let p = from.lerp(to, s as f32 / 24.0); p.y > ground.height(p.x, p.z) + 0.5 + (p.distance(to) * 0.008).min(3.0) })
 }
 
 /// Whether the gunner has something to shoot at: a live vehicle in clear
@@ -229,7 +230,7 @@ pub fn find_hold(world: &World, ground: &dyn Ground, from: Vec2, face: Vec2) -> 
             let a = k as f32 / 24.0 * std::f32::consts::TAU;
             let at = face + Vec2::new(a.cos(), a.sin()) * r;
             let y = need(at);
-            let cost = price(at, y) + way(at) + 0.08 * (r - STANDOFF).max(0.0);
+            let cost = price(at, y) + way(at) + 0.25 * (r - STANDOFF).max(0.0);
             if cost < best.0 { best = (cost, at, y); }
         }
     }
@@ -265,13 +266,17 @@ fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, input: &mu
     let here = Vec2::new(b.pos.x, b.pos.z);
     let below = ground.height(b.pos.x, b.pos.z);
     let agl = b.pos.y - below - 1.95;
-    let (mut to, want_agl, face) = destination(world);
+    // Once it knows where to hold it goes there, whatever ring it skipped.
+    let (mut to, want_agl, face) = if hold.is_some() { destination_for(world, usize::MAX) } else { destination(world) };
     let hold = hold.filter(|_| face.is_some());
     if let Some((at, _)) = hold { to = at; }
     // Slide from side to side over the hold point.
-    if let Some(f) = face.filter(|_| here.distance(to) < WEAVE * 3.0) {
+    // Both the slide and the height kept there come in gradually: a switch
+    // at some distance would send it to and fro across it.
+    let there = 1.0 - crate::flight::smooth(WEAVE * 2.0, WEAVE * 8.0, here.distance(to));
+    if let Some(f) = face {
         let phase = world.tick as f32 / crate::TICK_HZ / WEAVE_SECONDS * std::f32::consts::TAU;
-        to += (f - to).normalize_or(Vec2::NEG_Y).perp() * WEAVE * phase.sin();
+        to += (f - to).normalize_or(Vec2::NEG_Y).perp() * WEAVE * there * phase.sin();
     }
     let off = to - here;
     let dist = off.length();
@@ -290,7 +295,7 @@ fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, input: &mu
     // Through the rings on the way; near the hold as high as the sight line
     // to the targets needs, and that height it keeps.
     let want_alt = match (hold, world.plan.waypoints.get(world.progress.waypoint)) {
-        (Some((at, alt)), _) if here.distance(at) < 800.0 => alt.max(if here.distance(at) < 3.0 * WEAVE { below } else { floor } + 1.95 + 35.0),
+        (Some((at, alt)), _) if here.distance(at) < 800.0 => alt.max(floor + (below - floor) * there + 1.95 + 35.0),
         (None, Some(ring)) if face.is_none() => ring.pos.y.max(floor + 1.95 + CLEARANCE),
         _ => floor + 1.95 + want_agl,
     };
