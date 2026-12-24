@@ -14,6 +14,12 @@ mod roadside_model;
 mod landmarks;
 #[path = "outcrops.rs"]
 mod outcrops;
+#[path = "skyline.rs"]
+mod skyline;
+#[path = "undergrowth.rs"]
+mod undergrowth;
+#[path = "wildflowers.rs"]
+mod wildflowers;
 #[path = "rally_furniture.rs"]
 mod rally_furniture;
 #[path = "stage_mesh.rs"]
@@ -27,6 +33,7 @@ pub struct Built {
     pub scene: Scene,
     pub posts: crate::roadside_hits::Posts,
     pub audience: crate::roadside_crowds::Audience,
+    pub plants: render::meadow::TuftPressure,
     /// What each mesh id is, for picking.
     pub mesh_names: Vec<String>,
     pub log: Vec<String>,
@@ -53,6 +60,17 @@ pub struct DynamicCar {
 }
 
 impl Built {
+    pub fn press_plants(&mut self, gpu: &render::Gpu, renderer: &render::Renderer,
+        seconds: f64, contacts: &[render::meadow::Footprint]) -> Result<(), String> {
+        if self.scene.meadow.is_some() {
+            renderer.set_meadow_pressure(gpu, seconds, contacts)?;
+        }
+        for range in self.plants.update(&mut self.scene, seconds, contacts)? {
+            renderer.update_instances(gpu, range.start, &self.scene.instances[range.clone()])?;
+        }
+        Ok(())
+    }
+
     pub fn update_ground_cover(&mut self, cameras: &[Vec3]) -> Option<std::ops::Range<usize>> {
         self.live_ground_cover.as_mut()?.update(&mut self.scene, cameras)
     }
@@ -445,6 +463,10 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     // Terrain layers, in the order shade.wgsl blends them.
     let (t0, gravel, trunk_a, trunk_b, bark, crown) = (layers[0], layers[5], layers[7], layers[8], layers[9], layers[10]);
     scene.load_sky(&r.join("assets/sky/sky_2k.hdr"))?;
+    let sky_seed = stage.noise_seed as u32;
+    scene.sky_backdrop = Some(Box::new(move |w,h,rgba,angle,horizon,sun| {
+        skyline::paint(sky_seed,w,h,rgba,angle,horizon,sun)
+    }));
     let m = |tint: [f32; 3], layer: i32, flags: u32, scale: f32| Material { tint, layer, roughness: 0.9, flags, scale, metal: 0.0 };
     // A biome's ground colour (--biome), relative to Sideways' own.
     let terrain_mat = scene.add_material(m(stage.vegetation.land_tint, t0, TERRAIN, 4.0));
@@ -643,6 +665,17 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     // stage_builder.gd's steel: Color(0.62, 0.64, 0.66) (sRGB), metallic 0.7, roughness 0.42.
     let steel_mat = scene.add_material(Material { tint: [0.342, 0.368, 0.392], layer: -1, roughness: 0.42, flags: 0, scale: 1.0, metal: 0.7 });
     let ground = crate::roadside_crowds::Ground::new(&chunks, &[], &[]);
+    let first = scene.instances.len();
+    if meadow_field || ground_cover || live_cover {
+        undergrowth::append(&mut scene, stage, &ground, &mut mesh_names);
+        wildflowers::append(&mut scene, stage, &ground, &mut mesh_names);
+    }
+    let range = first..scene.instances.len();
+    let plants = render::meadow::TuftPressure::new(&scene, range.clone());
+    if !range.is_empty() {
+        log.push(format!("flexible plants: {} rooted clumps", range.len()));
+        scene.dynamic_instances.push(range);
+    }
     outcrops::append(&mut scene, stage, &ground, terrain_mat, &mut mesh_names);
     let posts = rally_furniture::append(&mut scene, stage, &ground, &mut mesh_names);
     landmarks::append(&mut scene, stage, &ground, &mut mesh_names);
@@ -683,7 +716,7 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
         scene.set_instance_categories(first..scene.instances.len(), GeometryCategory::Cars);
     }
     log.push(scene.stats());
-    Ok(Built { scene, posts, audience, mesh_names, log, cars: dynamic_cars, car_slots, live_ground_cover, procedural_grass, tree_source, tree_pool })
+    Ok(Built { scene, plants, posts, audience, mesh_names, log, cars: dynamic_cars, car_slots, live_ground_cover, procedural_grass, tree_source, tree_pool })
 }
 
 #[cfg(test)]

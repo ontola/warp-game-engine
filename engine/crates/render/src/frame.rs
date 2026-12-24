@@ -2288,7 +2288,7 @@ fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&image::
 fn scene_environment(gpu: &Gpu, scene: &Scene, light: &Lighting) -> (wgpu::Texture, [[f32;4];9], Vec3, f32, f32, f32) {
         // Sky: turn the HDRI so its sun sits where our sun is, scale it so
         // its diffuse light matches `sky_lux`.
-        let (sw, shh, spx) = scene.sky.clone().unwrap_or((2, 1, vec![[0.5, 0.6, 0.8, 1.0]; 2]));
+        let (sw, shh, mut spx) = scene.sky.clone().unwrap_or((2, 1, vec![[0.5, 0.6, 0.8, 1.0]; 2]));
         let (mut bx, mut by, mut bv) = (0, 0, 0.0f32);
         for y in 0..shh / 2 {
             for x in 0..sw {
@@ -2318,6 +2318,13 @@ fn scene_environment(gpu: &Gpu, scene: &Scene, light: &Lighting) -> (wgpu::Textu
         for c in sky_sh.iter_mut() {
             for k in 0..3 {
                 c[k] *= sky_scale;
+            }
+        }
+        // A distant backdrop belongs in the visible and reflected sky,
+        // without changing sun alignment, skylight exposure or diffuse SH.
+        if !scene.sky_physical && scene.sky.is_some() {
+            if let Some(paint) = &scene.sky_backdrop {
+                paint(sw, shh, &mut spx, rotation, raw_horizon, light.sun_dir);
             }
         }
         let sky_tex = gpu.device.create_texture_with_data(

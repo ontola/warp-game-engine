@@ -1,0 +1,4 @@
+{"levels": [
+    {"model": "box_lod1.glb", "below_px": 96},
+    {"model": "box_lod2.glb", "below_px": 40}
+]}

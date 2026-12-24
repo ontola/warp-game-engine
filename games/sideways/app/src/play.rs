@@ -1481,10 +1481,8 @@ impl App {
         }
         g.renderer.set_wind(&g.gpu,&self.ambient_clock.wind(self.args.nature))?;
         g.renderer.set_animation_time(self.ambient_clock.seconds)?;
-        if self.built.scene.meadow.is_some() {
-            g.renderer.set_meadow_pressure(&g.gpu, self.race.frame as f64 / 120.0,
-                &visuals::meadow_footprints(&self.race, &poses, false))?;
-        }
+        self.built.press_plants(&g.gpu, &g.renderer, self.race.frame as f64 / 120.0,
+            &visuals::meadow_footprints(&self.race, &poses, false))?;
         let wheel_alpha = if self.scenario.is_some() || self.paused || !running { 1.0 } else { self.accumulator * 120.0 };
         self.built.posts.draw(&mut self.built.scene, &g.gpu, &g.renderer, wheel_alpha as f32)?;
         self.built.audience.animate_at(&g.gpu, &g.renderer, render_light.time, poses.iter().map(|p| p.pos), wheel_alpha as f32)?;

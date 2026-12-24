@@ -309,6 +309,13 @@ next draw on the same grid.
   with ozone absorption on a spherical planet, supplying both the
   background and SH9 sky lighting. No clouds, moon or visible sun disc.
   See [atmosphere](atmosphere.md).
+- Games using an HDR panorama can set `Scene::sky_backdrop` to paint a
+  distant horizon into the upload copy. The callback receives linear
+  pixels, sky rotation, horizon colour and world sun direction. It runs
+  after sun alignment, exposure and diffuse SH integration, so it affects
+  the background and reflections while preserving the original lighting.
+  Physical skies bypass this step. Sideways uses it for the furthest
+  ridges, where camera translation has negligible parallax.
 - Indoor light: `irradiance_volume` probes (an ambient cube per grid
   point) reserved with `Scene::reserve_irradiance_volume` and filled with
   `Renderer::set_irradiance_volume`. Inside the grid they replace sky light
