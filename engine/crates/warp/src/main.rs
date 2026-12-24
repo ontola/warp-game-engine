@@ -5,6 +5,7 @@
 //!   warp                          (a packaged game: runs the `game` folder next to the executable)
 //!   warp run DIR [--players N] [--bots N] [--live [PORT]] [--sky SKY] [--seed N] [--size WxH] [--fullscreen] [--frames N]
 //!   warp script DIR FILE.json --out OUT [--players N] [--sky SKY] [--seed N]
+//!   warp costs DIR [--size WxH] [--ticks N] [--cmd COMMAND] [--samples N] [--json FILE] [--players N] [--sky SKY] [--seed N]
 //!   warp serve DIR [--live [PORT]] [--seconds T] [--size WxH] [--sky SKY] [--seed N]
 //!   warp check DIR [--ticks N]
 //!   warp audio render FILE.luau [options] | check FILES | units
@@ -28,6 +29,9 @@ const USAGE: &str = "warp: run a game made of Luau scripts, synth patches and as
       a packaged game: runs the game folder next to warp.exe (how Splitscreen Club starts it)
   warp script DIR FILE.json --out OUT [--players N] [--sky SKY] [--seed N]
       a headless scripted playtest (app::script format); exits 1 on a failed check
+  warp costs DIR [--size WxH] [--ticks N] [--cmd COMMAND] [--samples N] [--json FILE] [--players N] [--sky SKY] [--seed N]
+      what a frame costs the GPU per pass, and inside the shading passes per step: textures, sun shadow,
+      reflections, fog and so on (engine/docs/render-costs.md). Needs a real GPU for real numbers.
   warp serve DIR [--live [PORT]] [--seconds T] [--size WxH]
       headless in real time with live control (default port 7878)
   warp check DIR [--ticks N]
@@ -111,6 +115,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         }
         Some("run") => play(&args),
         Some("script") => script(&args),
+        Some("costs") => costs(&args),
         Some("serve") => serve(&args),
         Some("check") => check(&args),
         Some("nettest") => nettest(&args),
@@ -226,6 +231,26 @@ fn script(args: &[String]) -> Result<(), String> {
     let hz = game.cfg.tick_rate;
     let failed = app::script::run_file(&mut game, &gpu, hz, Path::new(file), Path::new(&out), Some(Box::new(mix)))?;
     if failed > 0 { return Err(format!("{failed} check(s) failed")); }
+    Ok(())
+}
+
+/// Play the game idle to a moment, then measure what drawing it costs.
+fn costs(args: &[String]) -> Result<(), String> {
+    use app::Game;
+    let dir = dir(args)?;
+    let size = size(args, [1920, 1080])?;
+    let mut game = load_game(&dir, args, None, false)?;
+    let gpu = render::Gpu::new()?;
+    let mut headless = app::Headless::new(&gpu, size, game.cfg.tick_rate)?;
+    let idle = |game: &mut LuaGame, n: u32| for _ in 0..n { let players = game.local_players(); game.tick(&vec![app::Controls::default(); players]); };
+    idle(&mut game, 1);
+    if let Some(command) = value(args, "--cmd") { println!("{}", game.script_command(&command)?); }
+    idle(&mut game, parse(args, "--ticks")?.unwrap_or(120));
+    let report = app::costs::measure(&mut headless, &mut game, parse(args, "--samples")?.unwrap_or(50))?;
+    print!("{}", report.table());
+    if let Some(file) = value(args, "--json") {
+        std::fs::write(&file, serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?).map_err(|e| format!("{file}: {e}"))?;
+    }
     Ok(())
 }
 

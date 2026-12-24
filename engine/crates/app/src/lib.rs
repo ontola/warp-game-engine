@@ -43,6 +43,8 @@ pub mod frame_rate;
 pub mod machine;
 pub mod back_chord;
 pub mod bench;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod costs;
 #[cfg(any(target_arch = "wasm32", test))]
 mod room_lighting;
 #[cfg(any(target_arch = "wasm32", test))]
@@ -287,6 +289,13 @@ pub trait Game {
     fn wants_capture(&self) -> bool { false }
     /// The frame asked for by [`Game::wants_capture`], RGBA8, top row first.
     fn captured(&mut self, size: [u32; 2], rgba: Vec<u8>) { let _ = (size, rgba); }
+    /// The game wants to know what its picture costs (the MCP tool
+    /// `render_costs`): with how many samples of every shading step. The
+    /// shell measures while the game goes on, calls
+    /// [`Game::costs_progress`] meanwhile and [`Game::costs`] at the end.
+    fn wants_costs(&self) -> Option<u32> { None }
+    fn costs_progress(&mut self, status: String) { let _ = status; }
+    fn costs(&mut self, report: Result<costs::Report, String>) { let _ = report; }
     /// Attach a gameplay replay beside an F4 screenshot. Called only on
     /// explicit capture, with its path and the interpolation phase shown.
     fn feedback_replay(&mut self, _path: &std::path::Path, _alpha: f32) -> Result<Option<serde_json::Value>, String> { Ok(None) }
@@ -673,6 +682,7 @@ fn render_info(gpu: &Gpu, renderer: &Renderer, output: [u32; 2]) -> stats::Rende
         views: upscale.views.iter().map(|v| (v.input, v.output)).collect(),
         upscale: upscale.mode.as_str().into(),
         foliage_pages: renderer.foliage_page_stats().map(|p| (p.resident_pages, p.pending_pages, p.allocated_bytes)),
+        shade_stages: renderer.shade_stage_state(),
     }
 }
 
@@ -806,6 +816,7 @@ impl<'g> Headless<'g> {
         if self.stats.open() {
             if !self.profiling { self.profiling = renderer.set_async_gpu_profiling(self.gpu, true).is_ok(); }
             let samples = renderer.drain_gpu_profiles(self.gpu).samples;
+            renderer.set_shade_stages(self.stats.shade_stages());
             self.stats.gpu(&samples);
             self.stats.memory(self.gpu);
             if self.stats.wants_info() { self.stats.set_info(render_info(self.gpu, renderer, self.size)); }
@@ -885,6 +896,7 @@ pub fn run_headless(cfg: &Config, game: &mut dyn Game, gpu: &Gpu, seconds: f32) 
     let step = std::time::Duration::from_secs_f32(1.0 / cfg.tick_hz);
     let start = Instant::now();
     let mut headless = None;
+    let mut costs: Option<costs::Run> = None;
     let mut due = start;
     loop {
         if seconds > 0.0 && start.elapsed().as_secs_f32() >= seconds { return Ok(()); }
@@ -894,6 +906,19 @@ pub fn run_headless(cfg: &Config, game: &mut dyn Game, gpu: &Gpu, seconds: f32) 
             let h = headless.as_mut().unwrap();
             let rgba = h.frame(game)?;
             game.captured(h.size, rgba);
+        }
+        if let Some(rounds) = game.wants_costs() {
+            if headless.is_none() { headless = Some(Headless::new(gpu, cfg.size, cfg.tick_hz)?); }
+            let h = headless.as_mut().unwrap();
+            let run = costs.get_or_insert_with(|| costs::Run::new(rounds));
+            match costs::frame(h, game, run).transpose() {
+                None => game.costs_progress(run.status()),
+                Some(report) => {
+                    costs = None;
+                    if let Some(r) = h.renderer() { r.set_shade_stages(0); let _ = r.set_async_gpu_profiling(gpu, false); }
+                    game.costs(report);
+                }
+            }
         }
         due += step;
         match due.checked_duration_since(Instant::now()) {
@@ -1008,6 +1033,8 @@ struct Shell<'g> {
     cfg: Config,
     /// The F3 stats overlay.
     stats: stats::Stats,
+    /// What the picture costs, being measured ([`Game::wants_costs`]).
+    costs: Option<costs::Run>,
     game: &'g mut dyn Game,
     devices: Devices,
     live: Option<Live>,
@@ -1100,7 +1127,7 @@ pub fn run(cfg: Config, game: &mut dyn Game) -> Result<(), String> {
     println!("{}: {} local players, {} gamepads", cfg.title, game.local_players(), devices.pad_count());
     let stats=stats::Stats::from_env();
     let dev_mode=debug.open() || stats.open() || game.editor_windows_open();
-    let mut shell = Shell { stats, dev_mode, dev_bar:Default::default(), bar_press:false, devices, cfg, game, live: None, window: None, screen: Screen::Normal, manners: manners::Manners::new(), focused: true, acc: 0.0, last: Instant::now(), last_frame_end: Instant::now(), hidden_drawn: None, mouse_events: 0, mouse_delta: [0.0; 2], mouse_peak: 0.0, cursor_events: 0, windows: Default::default(), cursor_position:None, pointer_owner:None, pressed_mouse_buttons:0, hidden_layout:None, started: Instant::now(), frames: 0, screenshot: false, crop_requested: false, crop: None, picker: None, feedback_writer: None, shift_down: false, toast: None, fps: 0.0, rate: FrameRate::new(), debug, quality, screen_refresh_hz: None, last_scene: Instant::now(), probe: None, probed: None, emulator: Default::default(), scene_frames: 0, loop_frames: 0, stats_at: Instant::now(), error: None, modifiers: ModifiersState::empty(), composing: false, ime: false, zero_size: false, rebuilt: None, occluded: false, ticked_ahead: false };
+    let mut shell = Shell { stats, costs: None, dev_mode, dev_bar:Default::default(), bar_press:false, devices, cfg, game, live: None, window: None, screen: Screen::Normal, manners: manners::Manners::new(), focused: true, acc: 0.0, last: Instant::now(), last_frame_end: Instant::now(), hidden_drawn: None, mouse_events: 0, mouse_delta: [0.0; 2], mouse_peak: 0.0, cursor_events: 0, windows: Default::default(), cursor_position:None, pointer_owner:None, pressed_mouse_buttons:0, hidden_layout:None, started: Instant::now(), frames: 0, screenshot: false, crop_requested: false, crop: None, picker: None, feedback_writer: None, shift_down: false, toast: None, fps: 0.0, rate: FrameRate::new(), debug, quality, screen_refresh_hz: None, last_scene: Instant::now(), probe: None, probed: None, emulator: Default::default(), scene_frames: 0, loop_frames: 0, stats_at: Instant::now(), error: None, modifiers: ModifiersState::empty(), composing: false, ime: false, zero_size: false, rebuilt: None, occluded: false, ticked_ahead: false };
     let events = EventLoop::new().map_err(|e| e.to_string())?;
     events.run_app(&mut shell).map_err(|e| e.to_string())?;
     shell.error.map_or(Ok(()), Err)
@@ -1301,8 +1328,15 @@ impl Shell<'_> {
         };
         self.debug.sync_options(renderer, debug_options);
         let profile_started = Instant::now();
-        let samples = self.debug.profile(&live.gpu, renderer, self.stats.open() || self.cfg.frames > 0 || frame_log::enabled() || self.probe.is_some() || emulate::active());
+        let samples = self.debug.profile(&live.gpu, renderer, self.stats.open() || self.cfg.frames > 0 || frame_log::enabled() || self.probe.is_some() || emulate::active() || self.costs.is_some());
         let profile_ms = profile_started.elapsed().as_secs_f64() * 1000.0;
+        renderer.set_shade_stages(self.costs.as_ref().map_or(self.stats.shade_stages(), costs::Run::every));
+        if let Some(run) = &mut self.costs {
+            match run.step(&live.gpu, renderer, size, &samples) {
+                None => self.game.costs_progress(run.status()),
+                Some(report) => { self.costs = None; self.game.costs(report); }
+            }
+        } else if let Some(rounds) = self.game.wants_costs() { self.costs = Some(costs::Run::new(rounds)); }
         if self.stats.open() {
             self.stats.gpu(&samples);
             self.stats.memory(&live.gpu);

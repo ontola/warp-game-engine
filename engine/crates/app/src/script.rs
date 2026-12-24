@@ -30,7 +30,10 @@
 //! `bench: N` then draws N frames of the current state (no ticks) and reports
 //! median and p95 CPU game/render/HUD/present ms, the serialized GPU wait and
 //! the HUD's vertex count; `bench_height` caps the 3D picture as a window
-//! does (1440), leaving the HUD at full size.
+//! does (1440), leaving the HUD at full size. `costs: N` measures what the
+//! current scene costs the GPU per pass and per step inside the shading
+//! passes ([`crate::costs`]; 50 is a good N), as JSON on the step's line and
+//! as a table on stderr.
 //!
 //! Text and devices: `clipboard` sets the (in-process) clipboard, `text`
 //! types a string and `keys` sends editing keys (`Backspace`, `Enter`,
@@ -79,6 +82,9 @@ pub struct Step {
     pub capture: Option<String>,
     pub bench: Option<u32>,
     pub bench_height: Option<u32>,
+    /// GPU time per pass and per step inside the shading passes of the scene
+    /// as it stands, this many samples of each ([`crate::costs`]).
+    pub costs: Option<u32>,
     /// Draw one frame through the measuring path and report the renderer's
     /// counters: clusters and triangles drawn for the cameras and for each
     /// sun map (what a shadow pass costs, on any machine).
@@ -304,6 +310,12 @@ fn run_steps(game: &mut dyn Game, mut headless: Option<&mut Headless>, script: &
                 "present_ms": stat(present_ms), "gpu_wait_ms": stat(wait_ms), "wall_ms": stat(wall_ms), "hud_vertices": vertices.0, "hud_text_runs": vertices.1 });
             // What the GPU forest selected in the last frame (slots, cut scale, limits).
             if let Ok(Some(d)) = headless.forest_diagnostics() { line["bench"]["forest"] = serde_json::to_value(&d).unwrap_or_default(); }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(n) = step.costs.filter(|n| *n > 0) {
+            let report = crate::costs::measure(headless.as_deref_mut().ok_or("costs needs a renderer")?, game, n)?;
+            eprintln!("{}", report.table());
+            line["costs"] = serde_json::to_value(&report).map_err(|e| e.to_string())?;
         }
         if step.measure {
             let headless = headless.as_deref_mut().ok_or("measure needs a renderer")?;

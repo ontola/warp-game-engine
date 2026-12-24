@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub struct GgLive {
-    live: live::Live,
+    pub(crate) live: live::Live,
     synth: Synth,
 }
 
@@ -71,7 +71,7 @@ pub fn start(game: &dyn app::Game, args: &Args, party: bool) -> Result<Option<Gg
             if shaders.is_some() { "edit WGSL in `shaders/`, then `reload_shaders` (a write reloads too)." } else { "start the game with KERN_SHADER_DIR=engine/crates/render/src/shaders to edit shaders live." }),
         tools: available,
         roots,
-        features: Features { state: true, screenshot: true, luau: true, shaders: shaders.is_some(), sound: true },
+        features: Features { state: true, screenshot: true, luau: true, shaders: shaders.is_some(), sound: true, costs: true },
     };
     let live = live::start(cfg, manifest)?;
     Ok(Some(GgLive { live, synth: Synth { fallback: None, dir: sounds, plays: 0 } }))

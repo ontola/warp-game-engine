@@ -83,6 +83,7 @@ and session notes are in the [development log](log/README.md).
 | [Live render debug panel](debug-ui.md) | F10: render and light switches, LOD, GPU pass times. |
 | [Stats overlay](stats-overlay.md) | F3: frame cost while playing, a nested GPU tree, CPU spans, memory, game lines. |
 | [Render suite](render-suite.md) | One fixed world from fixed cameras: per-pass GPU times, counters, memory and pictures, with diffs between runs. |
+| [Render costs](render-costs.md) | `warp costs`: GPU time per pass and per step inside the shading passes (textures, sun shadow, reflections, fog). |
 | [Native profiling](native-profiling.md) | No-readback headless CPU/GPU samples and per-frame reports. |
 | [Native Quest VR](quest-native.md) | Android/OpenXR with the Warp renderer and the full Growing Guns app; build, controls and validation limits. |
 | [Standalone Quest VR demo](quest-vr.md) | WebXR shell, local Rust/Wasm Growing Guns demo, Touch controls. |
