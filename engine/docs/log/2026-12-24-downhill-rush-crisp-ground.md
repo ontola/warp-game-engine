@@ -47,4 +47,20 @@ All of it is in "shade surface" (2.5 to 3.2 ms before, 3.7 to 4.3 ms after at
 4K). The bump looked the whole ground up two more times, a pixel to either
 side. It now takes those heights from the first look-up: noise with its own
 slope, cells with their own centres. Pebbles and gravel became one layer. The
-picture kept its look; this version has not been timed yet.
+picture kept its look. Timed again as 444ee40f, 600 frames per landscape, mean
+of two interleaved runs, GPU frame and ground pass, median:
+
+| | 4K main | 4K now | 4K ground main | 4K ground now | 1080p main | 1080p now |
+| --- | --- | --- | --- | --- | --- | --- |
+| desert | 8.84 ms | 8.75 ms | 2.44 ms | 2.34 ms | 3.20 ms | 3.23 ms |
+| autumn | 11.61 ms | 11.44 ms | 3.07 ms | 2.88 ms | 4.88 ms | 4.82 ms |
+| alpine | 10.63 ms | 10.39 ms | 2.85 ms | 2.68 ms | 4.22 ms | 4.19 ms |
+| snow | 10.49 ms | 10.04 ms | 2.96 ms | 2.63 ms | 4.19 ms | 4.09 ms |
+| forest | 11.46 ms | 11.20 ms | 3.18 ms | 2.98 ms | 4.80 ms | 4.76 ms |
+
+So the sharper ground costs no more than the blurry one did. 60 s of desert at
+4K after a warm start: longest frame 17.7 ms.
+
+The low tier on the same card at 1080p: 0.62 ms GPU in the desert, 0.83 ms in
+the forest, 1.05 GB of GPU memory, 2.5 ms of CPU per tick. No phone or Quest
+has run it yet. There the tick and the memory look tighter than the GPU.
