@@ -127,7 +127,7 @@ mod tests {
     use crate::Eye;
     fn tracking(head: Pose, turn: f32) -> Tracking {
         let eye = Eye { pose: head, fov: [-0.8, 0.8, 0.8, -0.8] };
-        Tracking { eyes: [eye; 2], head, aim: None, hands: [None; 2], controls: Default::default(), turn, focused: true, recentered: false }
+        Tracking { eyes: [eye; 2], head, aim: None, left_aim: None, hands: [None; 2], controls: Default::default(), turn, focused: true, recentered: false }
     }
 
     #[test]

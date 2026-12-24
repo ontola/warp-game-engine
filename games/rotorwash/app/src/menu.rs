@@ -193,13 +193,14 @@ impl Menu {
 fn controls(hands: Hands) -> &'static [(&'static str, &'static str)] {
     match hands {
         Hands::Headset => &[
-            ("Right hand, trigger", "Press the switch you point at"),
-            ("B", "Switch back; in the air: night vision"),
+            ("Finger", "Push a key, throw a switch"),
+            ("Hold a grip", "Take hold: power levers, checklist"),
+            ("Point, trigger", "Press a switch out of reach (B: back)"),
             ("A", "Take the flying controls"),
             ("Left stick", "Up and down: climb and sink. Sideways: turn"),
             ("Right stick", "Tilt the helicopter; it stays tilted"),
-            ("Hold right grip", "Hold the stick: steer finely by hand"),
-            ("Hold left grip", "Hold the power: raise or lower your hand"),
+            ("Right grip, flying", "Hold the stick: steer finely by hand"),
+            ("Left grip, flying", "Hold the power: raise or lower your hand"),
             ("Press left stick", "Change seats"),
             ("X", "Gunner: camera on or off"),
             ("Head, right stick", "Gunner: aim (hold right grip: by hand)"),
