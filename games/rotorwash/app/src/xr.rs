@@ -99,6 +99,34 @@ impl Hold {
     }
 }
 
+/// GPU milliseconds per pass, summed over the frames since the last line.
+#[derive(Default)]
+struct PassTimes { on: bool, frames: u32, whole: f64, worst: f64, passes: std::collections::BTreeMap<&'static str, f64> }
+
+impl PassTimes {
+    fn collect(&mut self, gpu: &render::Gpu, renderer: &render::Renderer) {
+        // A GPU without timestamps answers with an error: then there is no line.
+        if !self.on { self.on = true; let _ = renderer.set_async_gpu_profiling(gpu, true); }
+        for sample in renderer.drain_gpu_profiles(gpu).samples {
+            self.frames += 1;
+            self.whole += sample.covered_union_ms;
+            self.worst = self.worst.max(sample.covered_union_ms);
+            for (name, ms) in sample.gpu_ms { *self.passes.entry(name).or_default() += ms; }
+        }
+    }
+
+    /// Mean of the whole frame and of every pass from 0.1 ms, the largest first.
+    fn line(&mut self) -> Option<String> {
+        let t = std::mem::replace(self, Self { on: self.on, ..Self::default() });
+        if t.frames == 0 { return None; }
+        let mean = |ms: f64| ms / t.frames as f64;
+        let mut passes: Vec<_> = t.passes.iter().map(|(name, ms)| (*name, mean(*ms))).filter(|p| p.1 >= 0.1).collect();
+        passes.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let list: Vec<String> = passes.iter().map(|(name, ms)| format!("{name} {ms:.2}")).collect();
+        Some(format!("GPU ms: mean {:.2}, worst {:.2} over {} frames: {}", mean(t.whole), t.worst, t.frames, list.join(", ")))
+    }
+}
+
 pub struct VrGame {
     game: Rotorwash,
     renderer: Option<render::Renderer>,
@@ -145,6 +173,8 @@ pub struct VrGame {
     head_dir: Vec3,
     /// When the scene started building.
     loading: std::time::Instant,
+    /// In a headset session: the GPU's time per pass since the last log line.
+    passes: Option<PassTimes>,
 }
 
 impl VrGame {
@@ -157,7 +187,7 @@ impl VrGame {
         // Snap turn would turn you out of your seat: the right stick flies.
         let mut space = PlaySpace::new(0.0);
         space.snap_degrees = 0.0;
-        Self { game, renderer: None, scene: None, output: None, sight: None, panel: None, glass_at: GLASS_AHEAD, feeding: false, palms: [None; 2], holds: [None; 2], grips: [None; 2], tips: [None; 2], fingers: Default::default(), grabs: [None; 2], acts: Default::default(), buzz: [0.0; 2], followed: [Vec2::ZERO; 2], open_sight: false, round: None, space, accumulator: 0.0, pending: 0, gaze: Vec3::NEG_Z, head_dir: Vec3::NEG_Z, loading: std::time::Instant::now() }
+        Self { game, renderer: None, scene: None, output: None, sight: None, panel: None, glass_at: GLASS_AHEAD, feeding: false, palms: [None; 2], holds: [None; 2], grips: [None; 2], tips: [None; 2], fingers: Default::default(), grabs: [None; 2], acts: Default::default(), buzz: [0.0; 2], followed: [Vec2::ZERO; 2], open_sight: false, round: None, space, accumulator: 0.0, pending: 0, gaze: Vec3::NEG_Z, head_dir: Vec3::NEG_Z, loading: std::time::Instant::now(), passes: None }
     }
 
     /// The seat the room is carried by: the crew eye on the aircraft.
@@ -482,6 +512,7 @@ impl warp_xr::Game for VrGame {
                 let (g, w) = (&self.game, &self.game.world);
                 eprintln!("{:?} seat, sight {:?} zoom {}, {:?}, {:.0} m up, {:.0} m/s, flown by {:?}, damage {:.2}, camera feed {}, ground {} patches at x{:.2}", g.views[0].seat, w.sight, w.tads_fov, w.progress.phase,
                     w.body.pos.y - g.fly.ground(w.body.pos.x, w.body.pos.z), w.body.vel.length(), w.flying, w.damage, self.feeding, g.fly.stats.patches, g.fly.stats.lod_scale);
+                if let Some(line) = self.passes.as_mut().and_then(PassTimes::line) { eprintln!("{line}"); }
             }
         }
         // Behind the menu nothing moves, so nothing lies between two ticks.
@@ -633,6 +664,7 @@ impl warp_xr::Game for VrGame {
         hud.optics.clear();
 
         let renderer = self.renderer.as_ref().ok_or("no renderer")?;
+        if let Some(p) = &mut self.passes { p.collect(gpu, renderer); }
         renderer.set_camera_up_axes(&cams.iter().map(|c| c.1).collect::<Vec<_>>());
         if full && !round { renderer.set_camera_projections(&[]); } else { renderer.set_camera_projections(&eyes.map(Eye::projection)); }
         let mut rects: Vec<render::ViewRect> = if full && !round { (0..2).map(|i| render::ViewRect { cam: cams[i].0, x: i as u32 * window[0], y: 0, w: window[0], h: window[1] }).collect() } else { eyes.iter().enumerate().map(|(i, e)| render::ViewRect { cam: e.camera(), x: i as u32 * size[0], y: 0, w: size[0], h: size[1] }).collect() };
@@ -715,7 +747,9 @@ pub fn run(mut game: Rotorwash) -> Result<(), String> {
     lighter_trees();
     if let Ok(mode) = std::env::var("RW_XR_UPSCALE") { game.fly.upscale = mode.parse()?; }
     let scale = std::env::var("RW_XR_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(0.8);
-    warp_xr::run_desktop(VrGame::new(game), scale)
+    let mut vr = VrGame::new(game);
+    vr.passes = Some(PassTimes::default());
+    warp_xr::run_desktop(vr, scale)
 }
 
 /// What one `--vr-bench` run draws: eye size and reconstruction, written
@@ -775,6 +809,7 @@ pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
             let done = start.elapsed().as_secs_f64() * 1000.0;
             let drain = vr.renderer.as_ref().ok_or("the renderer went away")?.drain_gpu_profiles(&gpu);
             if i < WARMUP { continue; }
+            if i == WARMUP { let _ = vr.renderer.as_ref().and_then(|r| r.cpu_spans()); }
             cpu.push(encoded);
             whole.push(done);
             if encoded > 1000.0 / 90.0 { late += 1; }
@@ -791,6 +826,8 @@ pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
             "seat": format!("{:?}", vr.game.views[0].seat), "frames": frames, "gpu": gpu.info.name,
             "cpu_ms": app::profile::distribution(&cpu), "cpu_frames_over_11_1_ms": late,
             "gpu_ms": app::profile::distribution(&busy), "serialized_ms": app::profile::distribution(&whole),
+            // Where the frame call's time went, with KERN_CPU_SPANS=1.
+            "cpu_span_mean_ms": vr.renderer.as_ref().and_then(|r| r.cpu_spans()).map(|(spans, _)| spans),
             "gpu_pass_mean_ms": top }));
     }
     Ok(())

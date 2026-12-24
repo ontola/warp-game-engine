@@ -5435,6 +5435,14 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
         } else {
             if SHADE_PROBE != 7u { base*=textureSampleLevel(albedo,samp,uv,m.layer,max(log2(max(distance(p,view.cam.xyz)*0.03,1.0))+ALBEDO_LOD_BIAS,lod_floor)).rgb; }
         }}
+    if terrain_lighting && (m.flags & 513u) == 512u {
+        // Needles shade each other inside a brush, as in the full pass
+        // (`light_point`, `full_light`): the sky a little, the sun more.
+        let brush_sun = mix(NEEDLE_BRUSH_OWN, 1.0, select(0.0, clamp(m.metal, 0.0, 1.0), m.layer == -1));
+        let brush_sky = 0.25 + 0.75 * sqrt(brush_sun);
+        base *= brush_sky;
+        sun_vis *= brush_sun / brush_sky;
+    }
     if split { return SimpleSurface(true, pack_surface(base, sun_vis, n, surface_emit)); }
     light_simple_surface(px, p, n, dir, base, sun_vis, surface_emit, m, inst.flags, vis.x, cl.material, tile_lights);
     return SimpleSurface();
