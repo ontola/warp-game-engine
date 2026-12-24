@@ -41,7 +41,12 @@ damp patches), Desert and Cell ceramic tiles with dust drifted towards the
 shoulders, and Ocean brushed metal. Ship thrust has scoured two darker racing
 lines into every finish. The grandstands take each world's own material:
 graphite in the city, timber in the forest, terracotta in the desert,
-sea-green alloy in the ocean and pale membrane in the cell.
+sea-green alloy in the ocean and pale membrane in the cell, each under its
+own roof: timber rafters, sail panels, a swell of wave plates, membrane
+domes and the flat neon roof in the city. The forest lake is the engine's
+blended water (`Scene::set_material_water`, as Sideways' streams) with the
+depth over the lake bed per vertex, so the shallows show the bed and the
+shore fades out.
 Each world has its own rail light colour. These finishes are visual only. Boost arrows sit on dark inlays
 and repair strips stay green. The markings follow the same lane bounds
 as the simulation.

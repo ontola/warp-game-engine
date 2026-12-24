@@ -379,14 +379,6 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
         let rim=pow(1.0-abs(dot(s.n,-s.dir)),3.0);
         o.albedo=vec3<f32>(.015,.07,.08);o.rough=.08;o.metal=.25;
         o.emission=vec3<f32>(.25,.75,.85)*rim*220.0;
-    } else if s.kind==3u { // Water: coherent swell and fine wind ripples.
-        let a=s.p.x*0.055+s.p.z*0.032+s.time*0.65;let b=s.p.z*0.17-s.p.x*0.08-s.time*0.8;
-        let fine=sin(s.p.x*0.8+s.p.z*1.2+s.time*1.1)*(1.0-smoothstep(0.25,1.0,fp));
-        let dx=0.018*cos(a)+0.009*cos(b)+fine*0.005;let dz=0.015*sin(a)+0.011*sin(b)-fine*0.004;
-        o.normal=normalize(vec3<f32>(dx,1.0,dz));
-        let shore=textureSampleLevel(albedo,samp,clamp(s.p.xz/7680.0+0.5,vec2<f32>(0.001),vec2<f32>(0.999)),3,0.0).r;
-        var foam=smoothstep(0.88,0.99,shore)*(1.0-smoothstep(0.99,1.0,shore));foam*=smoothstep(0.03,0.35,sin(a)+cos(b)+sin(s.time*0.65+shore*28.0)*0.4);
-        o.albedo=mix(mix(vec3<f32>(0.004,0.022,0.027),vec3<f32>(0.025,0.095,0.068),shore*shore),vec3<f32>(0.36,0.45,0.39),foam*0.35);o.rough=0.16+foam*0.15;o.metal=0.0;
     } else if s.kind==4u {
         o.albedo=sr_sandstone(s.p,s.n,1.0-smoothstep(0.3,1.5,fp)).rgb;o.rough=0.86;o.metal=0.0;
     } else if s.kind==5u {

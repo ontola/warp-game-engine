@@ -428,33 +428,29 @@ impl Stage {
         };
         stage_terrain::mesh(scene, &landscape, ground_mat);
         if race.biome == "forest" {
-            let shore = image::RgbaImage::from_fn(256, 256, |x, z| {
-                let h = landscape.height(
-                    x as f32 / 255. * 7680. - 3840.,
-                    z as f32 / 255. * 7680. - 3840.,
-                );
-                let v = ((-(water - h).max(0.) / 14.).exp() * 255.) as u8;
-                image::Rgba([v, v, v, 255])
-            });
-            scene.add_image("spaceracer-shore", shore);
-        }
-        if race.biome == "forest" {
-            let m = surface(scene, 3, [0.008, 0.065, 0.09], 0.16, 1.);
-            let mut p = Primitive {
-                material: m,
-                ..Default::default()
+            // The engine's blended water (Scene::set_material_water), as in
+            // Sideways' streams: wind chop and foam from water_waves, and
+            // the depth over the bed in UV.x, so shallows show the lake bed
+            // and the shore fades out instead of cutting off.
+            let m = material(scene, [0.027, 0.079, 0.074], 0.165, 0.);
+            scene.set_material_water(m, 0.8);
+            let mut p = Primitive { material: m, ..Default::default() };
+            const STEP: f32 = 40.;
+            const HALF: i32 = 150; // 12 km across, past the terrain's edge
+            let depth = |x: f32, z: f32| {
+                if x.abs() > 3840. || z.abs() > 3840. { 60. } else { water - landscape.height(x, z) }
             };
-            quad(
-                &mut p,
-                [
-                    Vec3::new(-6000., water, -6000.),
-                    Vec3::new(6000., water, -6000.),
-                    Vec3::new(6000., water, 6000.),
-                    Vec3::new(-6000., water, 6000.),
-                ],
-                [Vec3::Y; 4],
-                [[0.; 2]; 4],
-            );
+            for i in -HALF..HALF {
+                for j in -HALF..HALF {
+                    let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)]
+                        .map(|(a, b)| Vec3::new(a as f32 * STEP, water, b as f32 * STEP));
+                    let d = corners.map(|c| depth(c.x, c.z));
+                    if d.iter().all(|&d| d < 0.) {
+                        continue;
+                    }
+                    quad(&mut p, corners, [Vec3::Y; 4], d.map(|d| [d, 1.]));
+                }
+            }
             let mesh = scene.add_mesh(&p.mesh());
             scene.add_instance(mesh, Affine3A::IDENTITY);
         }
