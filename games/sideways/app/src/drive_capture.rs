@@ -263,10 +263,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 built.posts.draw(&mut built.scene, gpu, renderer, 1.)?;
                 wheels.upload(gpu, renderer, 1.)?;
                 built.audience.animate(gpu, renderer, light.time, poses.iter().map(|p| p.pos))?;
-                if built.scene.meadow.is_some() {
-                    renderer.set_meadow_pressure(gpu, race.frame as f64 / 120.,
-                        &visuals::meadow_footprints(&race, &poses, false))?;
-                }
+                built.press_plants(gpu, renderer, race.frame as f64 / 120.,
+                    &visuals::meadow_footprints(&race, &poses, false))?;
                 if let Some(range) = dirty {
                     renderer.update_instances(gpu, range.start, &built.scene.instances[range])?;
                 }
