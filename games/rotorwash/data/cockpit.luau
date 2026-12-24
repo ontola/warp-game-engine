@@ -12,6 +12,8 @@
 --   console  the box a row of plates sits on
 --   shield   the glareshield over a panel
 --   tedac    the gunner's sight display between its two handgrips
+--   notes    the paper start-up checklist on its clipboard; done steps
+--            are struck through in pen
 -- `tilt` leans the top away: 0 faces the crew, 90 faces up.
 -- The moulded parts round them (walls, sills, canopy frame, seat) follow
 -- the eye points.
@@ -107,6 +109,9 @@ plate("pilot", PILOT, "BRAKES", -0.355, -0.204, 0.118)
 add("pilot", PILOT, "rotor_brake", "ROTOR", "toggle", -0.400, TOP, -0.200, "Rotor brake: release before the engines turn the rotor")
 add("pilot", PILOT, "park_brake", "PARK", "toggle", -0.310, TOP, -0.200, "Parking brake on the main wheels")
 
+-- The start-up checklist on a board clamped to the right console.
+panel("pilot", PILOT, "notes", 0.130, -0.505, -0.290, 0.180, 0.240, 0.004, 62)
+
 -- Gunner (front seat): the sight display (TEDAC) in the middle between its
 -- two handgrips, a display either side, a side-stick on the right.
 local TEDAC = 14
@@ -144,6 +149,7 @@ add("gunner", GUNNER, "gun", "GUN 30 MM", "toggle", -0.290, TOP, -0.371, "Action
 -- Blank covers where nothing is fitted.
 plate("gunner", GUNNER, "COMMS", -0.335, -0.490, 0.090)
 plate("gunner", GUNNER, "STOWAGE", 0.335, -0.440, 0.190)
+panel("gunner", GUNNER, "notes", 0.325, -0.505, -0.350, 0.165, 0.220, 0.004, 55)
 
 return { cockpit = {
 	eyes = { PILOT, GUNNER },

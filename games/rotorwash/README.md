@@ -15,8 +15,9 @@ Tab (in the headset: left stick press) swaps seats.
 The cockpit is modelled after photographs of the AH-64's, simplified to what
 you can use: the pilot behind two big displays with an up-front caution display
 and standby gauges, the gunner in front behind the sight display between its
-two handgrips. Every switch has its printed label, and a ring pulses round the
-one the checklist wants next. The gunner aims with the head (helmet sight) or
+two handgrips. Every switch has its printed label. The start-up
+checklist is a sheet of paper on a clipboard, and each finished step is struck
+through in pen. The gunner aims with the head (helmet sight) or
 through the TADS, the nose sight: a gyro-steadied camera with four fields of
 view in day colour, night vision or thermal. In the headset the sight display
 always shows its live picture.
@@ -74,7 +75,8 @@ frames a second as numbered PNGs) for gunnery clips.
 
 ## Cold start (mission "Ridge Watch")
 
-The HUD shows the next checklist step; the pilot's CHK page on an MFD lists all
+Stuck? H (right stick press in VR) adds the next step in words and a ring
+round its switch; both are off by default. The pilot's CHK page on an MFD lists all
 of them. In order: battery, anti-collision light, boost pump, APU (lift the
 guard, then the switch, wait for 100 %), MFDs, rotor brake off, engine 1 start
 then its power lever to IDLE at NG 12 %+ (too early is a hot start), the same

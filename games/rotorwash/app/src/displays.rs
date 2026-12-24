@@ -326,6 +326,44 @@ fn checklist_page(pen: &mut Pen, world: &World) {
     }
 }
 
+/// What a clean sheet is painted with.
+pub const PAPER: [f32; 4] = [0.93, 0.91, 0.83, 1.0];
+
+/// The start-up checklist on paper: printed once, each finished step struck
+/// through in pen. 384 by 512 units of the layer.
+pub fn paper(list: &mut HudDrawList, world: &World) {
+    const INK: [f32; 4] = [0.10, 0.10, 0.11, 1.0];
+    const GREY: [f32; 4] = [0.42, 0.41, 0.38, 1.0];
+    const PEN: [f32; 4] = [0.08, 0.14, 0.55, 1.0];
+    const W: f32 = 384.0;
+    let mut pen = Pen::new(list);
+    pen.text("START-UP", [20.0, 34.0], 28.0, INK, TextAlign::Left);
+    pen.text("L / R: CONSOLE", [W - 20.0, 36.0], 15.0, GREY, TextAlign::Right);
+    pen.rect([18.0, 54.0, W - 36.0, 2.5], INK);
+    let steps = &world.plan.checklist;
+    let extra = steps.iter().filter(|s| s.text.contains(". ")).count() as f32;
+    let row = (440.0 / (steps.len() as f32 + extra * 0.72)).min(30.0);
+    let mut y = 60.0 + row * 0.6;
+    for (i, step) in steps.iter().enumerate() {
+        let (what, more) = step.text.split_once(". ").unwrap_or((&step.text, ""));
+        let (name, action) = what.split_once(" - ").unwrap_or((what, ""));
+        let size = row * 0.86;
+        pen.text(step.side.clone(), [24.0, y], size * 0.8, GREY, TextAlign::Center);
+        pen.text(name, [40.0, y], size, INK, TextAlign::Left);
+        pen.text(action, [W - 18.0, y], size, INK, TextAlign::Right);
+        let top = y;
+        if !more.is_empty() { y += row * 0.72; pen.text(more, [W - 18.0, y], size * 0.72, INK, TextAlign::Right); }
+        if world.progress.done[i] {
+            // One quick stroke by hand: never quite level, never quite straight.
+            let wild = |k: usize| ((i * 7 + k * 13) as f32 * 1.7).sin();
+            let (a, b) = (Vec2::new(32.0 + wild(0) * 5.0, top + wild(1) * 3.0), Vec2::new(W - 16.0 + wild(2) * 6.0, top + wild(3) * 3.5));
+            let at = |t: f32| a.lerp(b, t) + Vec2::Y * ((t * 3.1 + i as f32).sin() * 1.6);
+            for k in 0..12 { pen.line(at(k as f32 / 12.0), at((k + 1) as f32 / 12.0), 2.6, PEN); }
+        }
+        y += row;
+    }
+}
+
 /// The up-front display (the layer's top strip) and the standby gauges.
 pub fn aux(list: &mut HudDrawList, world: &World) {
     let mut pen = Pen::new(list);

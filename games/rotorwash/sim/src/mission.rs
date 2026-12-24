@@ -5,7 +5,13 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Step { pub text: String, pub check: String, #[serde(default)] pub seat: String }
+pub struct Step {
+    pub text: String,
+    pub check: String,
+    #[serde(default)] pub seat: String,
+    /// The console its switch is on, `L` or `R`, printed on the paper checklist.
+    #[serde(default)] pub side: String,
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Place { pub name: String, pub bearing: f32, pub distance: f32, #[serde(default)] pub radius: f32 }

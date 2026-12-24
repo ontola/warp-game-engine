@@ -106,6 +106,7 @@ pub fn cockpit(scene: &mut Scene, m: &Paints, glass: &Glass, cockpit: &Cockpit) 
                 let art = press.plate(scene, w - 0.003, h - 0.003, |c| plate_art(c, p, cockpit));
                 tub.push(plate(art.material, local(&f, 0.0, 0.0056, 0.0), w - 0.003, h - 0.003, art.uv));
             }
+            "notes" => clipboard(m, &mut tub, p),
             "tedac" => tedac(scene, &mut press, m, &mut tub, p),
             _ => {
                 tub.push(rbox(m.panel, local(&f, 0.0, -d * 0.5, 0.0), v(w, d, h), 0.014, 3));
@@ -441,6 +442,27 @@ fn instruments(scene: &mut Scene, press: &mut Press, m: &Paints, glass: &Glass, 
         c.fitted("TAIL 04 117", 0.0, 0.012, 0.0085, 0.08, WHITE * 0.8);
     });
     tub.push(plate(art.material, local(f, -0.325, 0.0012, 0.075), 0.092, 0.062, art.uv));
+}
+
+/// The paper checklist's sheet on its board: width, height and where on its
+/// texture layer it is drawn (three quarters as wide as high).
+pub fn sheet(p: &Panel) -> (Affine3A, f32, f32, [f32; 4]) {
+    let [w, h, _] = p.size;
+    (local(&panel_front(p), 0.0, 0.0010, 0.006), w - 0.014, h - 0.026, [0.0, 0.0, 0.75, 1.0])
+}
+
+/// A clipboard with a spring clip, on a short clamped arm.
+fn clipboard(m: &Paints, tub: &mut Vec<Primitive>, p: &Panel) {
+    let f = panel_front(p);
+    let [w, h, d] = p.size;
+    tub.push(rbox(m.panel, local(&f, 0.0, -d * 0.5, 0.0), v(w, d, h), 0.0018, 2));
+    let top = -h * 0.5 + 0.012;
+    tub.push(rbox(m.metal, local(&f, 0.0, 0.0030, top), v(w * 0.46, 0.005, 0.020), 0.0020, 2));
+    tub.push(rod(m.metal, f.transform_point3(v(-w * 0.20, 0.0062, top - 0.004)), f.transform_point3(v(w * 0.20, 0.0062, top - 0.004)), 0.0030));
+    // The arm: from the middle of the back down to the console beside it.
+    let back = f.transform_point3(v(0.0, -d, 0.02));
+    let foot = back + v(0.085, -0.10, 0.0);
+    tub.push(tube(m.metal, &curve(&[back, back - f.transform_vector3(Vec3::Y) * 0.035, foot + Vec3::Y * 0.04, foot], 8), 0.0060, 10));
 }
 
 /// The gunner's sight display: a deep hooded housing with keys below the

@@ -51,7 +51,7 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
         }
         for _ in 0..400 { world.tick(Default::default(), &Flat); }
         let h_xf = rig::aircraft(&world, 1.0);
-        let mut watch = Watch { gaze: [Vec3::NEG_Z; 2], next: world.next_switch().and_then(|(s, id)| world.cockpit.find(s, id)), ..Default::default() };
+        let mut watch = Watch { gaze: [Vec3::NEG_Z; 2], ..Default::default() };
         let (cam, up) = match parts[0] {
             "pilot" | "gunner" => {
                 let seat = if parts[0] == "pilot" { Seat::Pilot } else { Seat::Gunner };
@@ -79,11 +79,12 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
         tick += 0.35;
         renderer.update_instances(&gpu, layout.first(), &layout.pose(&world, 1.0, &watch, &[], tick))?;
         renderer.set_camera_up_axes(&[up]);
-        for k in 0..6 {
+        for k in 0..7 {
             let mut list = HudDrawList::new([render::screen::SIZE; 2]);
             let (layer, back) = match k {
                 4 => { displays::aux(&mut list, &world); (layout.aux, [0.004, 0.004, 0.004, 1.0]) }
                 5 => { displays::tedac(&mut list, &world); (layout.tedac, [0.0, 0.012, 0.004, 1.0]) }
+                6 => { displays::paper(&mut list, &world); (layout.paper, displays::PAPER) }
                 _ => { displays::draw(&mut list, &world, Seat::from_index(k / 2), k % 2, Some(&relief)); (layout.screens[k / 2][k % 2], [0.0, 0.012, 0.006, 1.0]) }
             };
             screen.draw(&gpu, &renderer, layer, back, &list)?;

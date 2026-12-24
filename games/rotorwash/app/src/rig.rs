@@ -77,6 +77,8 @@ pub struct Layout {
     /// The up-front display and standby gauges, and the sight's page.
     pub aux: i32,
     pub tedac: i32,
+    /// The paper checklist.
+    pub paper: i32,
     /// Which pieces are the crew-view and outside-view airframes.
     crew_body: usize,
     outside_body: usize,
@@ -190,6 +192,16 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
         }
     }
 
+    // The start-up checklist: paper, lit like everything else, whose pen
+    // strokes are drawn into its layer.
+    let paper = scene.add_screen_texture("checklist");
+    let sheet = scene.add_material(Material { tint: [0.80, 0.78, 0.70], layer: paper, roughness: 0.92, flags: 0, scale: 1.0, metal: 0.0 });
+    for p in cockpit.panels.iter().filter(|p| p.style == "notes") {
+        let (at, w, h, uv) = art::sheet(p);
+        let quad = scene.add_mesh(&kit::plate(sheet, at, w, h, uv).mesh());
+        pieces.push(piece(quad, Pose::Body));
+    }
+
     // The cockpits' fixed parts, then what moves on them.
     let made = art::cockpit(scene, m, &art::Glass { aux: aux_material }, cockpit);
     let tub = merged(scene, &made.tub);
@@ -271,7 +283,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
 
     let first = render::slots::Slots::reserve(scene, pieces.len()).first;
     let meshes = scene.meshes.iter().map(copy).collect();
-    Ok(Layout { first, pieces, meshes, screens, aux, tedac, crew_body, outside_body, inside })
+    Ok(Layout { first, pieces, meshes, screens, aux, tedac, paper, crew_body, outside_body, inside })
 }
 
 /// How far a plate's surface stands above the console, metres.

@@ -59,6 +59,14 @@ pub struct Options {
     pub assets: PathBuf,
 }
 
+/// How much the HUD explains. The paper checklist in the cockpit is always
+/// there; pointing out its next switch is for who asks (H, or a stick press).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Help { Off, Keys, Steps }
+impl Help {
+    fn next(self) -> Self { match self { Help::Keys => Help::Steps, Help::Steps => Help::Off, Help::Off => Help::Keys } }
+}
+
 pub struct Rotorwash {
     fly: Fly,
     world: World,
@@ -79,7 +87,7 @@ pub struct Rotorwash {
     script: SeatInput,
     /// The computer crew, one per seat (used for seats nobody sits in).
     crew: [Crew; 2],
-    help: bool,
+    help: Help,
     /// Played in a headset (`--vr`): the help names the controllers.
     vr: bool,
     message: Option<(String, f32)>,
@@ -141,7 +149,7 @@ impl Rotorwash {
         let base = Vec3::new(site.x, fly.ground(site.x, site.y) - frame.wheels[0].y + 0.02, site.y);
         let plan = Plan::place(&def, base, to_wp1, |x, z| fly.ground(x, z));
         let mut game = Self { world: World::new(cockpit.clone(), plan), fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0,
-            relief: None, relief_building: None, flashes: Vec::new(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], help: true, vr: false, message: None, error: None, opts };
+            relief: None, relief_building: None, flashes: Vec::new(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], help: Help::Keys, vr: false, message: None, error: None, opts };
         game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
         game.start_sortie();
         let cockpit = Arc::new(game.cockpit.clone());
@@ -416,7 +424,7 @@ impl Rotorwash {
         let settled = project(world.gun_point()).is_some_and(|p| (p[0] - c[0]).hypot(p[1] - c[1]) < 30.0 * k);
         let state = if world.gun_cooldown > 0.0 { "FIRING" } else if world.track.is_some() && armed && settled { "LOCKED - SHOOT" } else if world.track.is_some() { "LOCKED" } else { "" };
         if !state.is_empty() { text(list, state.into(), [c[0], c[1] + 124.0 * k], 22.0, if armed { amber } else { green }, TextAlign::Center); }
-        if self.help {
+        if self.help != Help::Off {
             let keys = if self.vr { "X head sight   L TRIGGER lock   L GRIP vision   R GRIP zoom" } else { "T head sight   RIGHT CLICK lock   N vision   G zoom   LEFT CLICK fire" };
             text(list, keys.into(), [c[0], y0 + h - 32.0 * k], 15.0, green, TextAlign::Center);
         }
@@ -449,7 +457,7 @@ impl Rotorwash {
 
     /// The switch the current checklist step asks for, if a player sits there.
     fn next_switch(&self) -> Option<usize> {
-        if !self.help { return None; }
+        if self.help != Help::Steps { return None; }
         let (seat, id) = self.world.next_switch()?;
         self.views.iter().any(|v| v.seat == seat && !v.outside).then(|| self.world.cockpit.find(seat, id)).flatten()
     }
@@ -563,12 +571,13 @@ impl Rotorwash {
             self.fx.flush(frame.gpu, renderer, time)?;
             // One display a frame.
             if self.screen.is_none() { self.screen = Some(render::screen::Screen::new(frame.gpu)?); }
-            let k = self.screen_turn % 6;
+            let k = self.screen_turn % 7;
             self.screen_turn += 1;
             let mut list = HudDrawList::new([render::screen::SIZE; 2]);
             let (layer, back) = match k {
                 4 => { displays::aux(&mut list, &self.world); (layout.aux, [0.004, 0.004, 0.004, 1.0]) }
                 5 => { displays::tedac(&mut list, &self.world); (layout.tedac, [0.0, 0.012, 0.004, 1.0]) }
+                6 => { displays::paper(&mut list, &self.world); (layout.paper, displays::PAPER) }
                 _ => {
                     let (seat, side) = (Seat::from_index(k / 2), k % 2);
                     displays::draw(&mut list, &self.world, seat, side, self.relief.as_ref());
@@ -708,8 +717,8 @@ impl Rotorwash {
         // Coaching: the next checklist step, the seat and the controls.
         let role = match v.seat { Seat::Pilot => "PILOT (REAR)", Seat::Gunner => "GUNNER (FRONT)" };
         text(list, role.into(), [x0 + 14.0 * k, y0 + 10.0 * k], 16.0, [230, 230, 230, 220], TextAlign::Left);
-        if self.help && !tads {
-            if let Some(step) = world.progress.current_step() {
+        if self.help != Help::Off && !tads {
+            if let Some(step) = world.progress.current_step().filter(|_| self.help == Help::Steps) {
                 let s = &world.plan.checklist[step];
                 text(list, format!("NEXT: {}", s.text), [x0 + 14.0 * k, y0 + 34.0 * k], 18.0, [255, 200, 90, 240], TextAlign::Left);
             } else if world.progress.phase == Phase::Transit || world.progress.phase == Phase::Engage {
@@ -739,7 +748,7 @@ impl Game for Rotorwash {
         let mut inputs = [None; 2];
         for p in 0..self.views.len() {
             let c = controls.get(p).copied().unwrap_or_default();
-            if c.pressed.has(Buttons::LEFT_STICK) { self.help = !self.help; }
+            if c.pressed.has(Buttons::LEFT_STICK) { self.help = self.help.next(); }
             if c.pressed.has(Buttons::START) && (self.world.crashed || self.world.progress.phase == Phase::Complete) { self.start_sortie(); return; }
             // Alone: swap between the seats.
             if c.pressed.has(Buttons::SELECT) && self.views.len() == 1 {

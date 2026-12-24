@@ -3,23 +3,24 @@
 -- forward operating base; the game puts them on the terrain.
 -- Live reload: edits apply when a new sortie starts.
 -- The objective moves to the flattest spot near its place, on a levelled yard.
+-- `side` prints the console a switch is on (L or R) on the paper checklist.
 -- `check` names a condition the simulation knows (mission.rs CHECKS).
 
 local checklist = {
-	{ text = "BATT - ON", check = "battery", seat = "pilot" },
-	{ text = "ANTI COL - ON", check = "anti_collision", seat = "pilot" },
-	{ text = "BOOST PUMP - ON", check = "boost_pump", seat = "pilot" },
-	{ text = "APU - LIFT GUARD, ON. WAIT FOR APU ON", check = "apu_running", seat = "pilot" },
+	{ text = "BATT - ON", check = "battery", side = "R", seat = "pilot" },
+	{ text = "ANTI COL - ON", check = "anti_collision", side = "R", seat = "pilot" },
+	{ text = "BOOST PUMP - ON", check = "boost_pump", side = "R", seat = "pilot" },
+	{ text = "APU - LIFT GUARD, ON. WAIT FOR APU ON", check = "apu_running", side = "R", seat = "pilot" },
 	{ text = "MFDs - ON (BOTH SEATS)", check = "mfds", seat = "both" },
-	{ text = "ROTOR BRAKE - OFF", check = "rotor_brake_off", seat = "pilot" },
-	{ text = "START 1 - PRESS. PWR 1 TO IDLE ABOVE 20 % NG", check = "eng1_idle", seat = "pilot" },
-	{ text = "START 2 - PRESS. PWR 2 TO IDLE ABOVE 20 % NG", check = "eng2_idle", seat = "pilot" },
-	{ text = "GEN 1 AND GEN 2 - ON", check = "gens", seat = "pilot" },
-	{ text = "APU - OFF", check = "apu_off", seat = "pilot" },
-	{ text = "PWR 1 AND PWR 2 - FLY", check = "levers_fly", seat = "pilot" },
+	{ text = "ROTOR BRAKE - OFF", check = "rotor_brake_off", side = "L", seat = "pilot" },
+	{ text = "START 1 - PRESS. PWR 1 TO IDLE ABOVE 20 % NG", check = "eng1_idle", side = "L", seat = "pilot" },
+	{ text = "START 2 - PRESS. PWR 2 TO IDLE ABOVE 20 % NG", check = "eng2_idle", side = "L", seat = "pilot" },
+	{ text = "GEN 1 AND GEN 2 - ON", check = "gens", side = "R", seat = "pilot" },
+	{ text = "APU - OFF", check = "apu_off", side = "R", seat = "pilot" },
+	{ text = "PWR 1 AND PWR 2 - FLY", check = "levers_fly", side = "L", seat = "pilot" },
 	{ text = "ROTOR - 100 % NR", check = "nr_100", seat = "pilot" },
-	{ text = "SAS - ON", check = "sas", seat = "pilot" },
-	{ text = "PARK BRAKE - OFF", check = "park_brake_off", seat = "pilot" },
+	{ text = "SAS - ON", check = "sas", side = "R", seat = "pilot" },
+	{ text = "PARK BRAKE - OFF", check = "park_brake_off", side = "L", seat = "pilot" },
 	{ text = "CYCLIC - TAKE THE CONTROLS", check = "controls", seat = "pilot" },
 	{ text = "COLLECTIVE UP - LIFT OFF", check = "airborne", seat = "pilot" },
 }

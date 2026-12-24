@@ -38,7 +38,7 @@ pub struct VrGame {
 impl VrGame {
     pub fn new(mut game: Rotorwash) -> Self {
         game.vr = true;
-        game.help = true;
+        game.help = Help::Keys;
         // Snap turn would turn you out of your seat: the right stick flies.
         let mut space = PlaySpace::new(0.0);
         space.snap_degrees = 0.0;
@@ -53,7 +53,7 @@ impl VrGame {
 
     fn input(&mut self, c: &Controls) -> Option<SeatInput> {
         let g = &mut self.game;
-        if c.pressed.has(Buttons::RIGHT_STICK) { g.help = !g.help; }
+        if c.pressed.has(Buttons::RIGHT_STICK) { g.help = g.help.next(); }
         if c.pressed.has(Buttons::START) && (g.world.crashed || g.world.progress.phase == Phase::Complete) { g.start_sortie(); return None; }
         if c.pressed.has(Buttons::LEFT_STICK) { g.swap_seat(0); }
         let seat = g.views[0].seat;
