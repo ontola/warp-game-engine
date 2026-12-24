@@ -1,14 +1,31 @@
 -- Downhill Rush: the bikes and their riders. Recordings in samples.lock
 -- replace these patches by name; the patches are what plays without them.
 
--- Every tyre on screen as one bed: rolling, sliding, loose ground, and the
--- freewheel's ratchet when nobody pedals. The game sets the parameters.
+-- Every tyre on screen as one bed: rolling, sliding, loose ground. The game
+-- sets the parameters.
 sound("roll", function()
   loop()
   local speed = param("speed", 0)
   local road = tyres(speed, param("slip", 0), param("contact", 1), param("loose", 0.6), param("soft", 0.2), param("wet", 0))
-  local ratchet = bandpass(dust(clamp(speed * 9, 0, 120), 1), 3400, 3) * param("coast", 0) * 0.35
-  return (road * 0.5 + ratchet) * param("gain", 1) * adsr(0.08, 0.1, 1, 0.2)
+  return road * 0.5 * param("gain", 1) * adsr(0.08, 0.1, 1, 0.2)
+end)
+
+-- The freewheel when a rider stops pedalling: the hub's pawls click over the
+-- ratchet, TEETH to a turn of the wheel, so it is a slow tick-tick at a
+-- crawl and a zipping rattle at speed.
+sound("freewheel", function()
+  loop()
+  local TEETH, ROUND = 18, 2.1 -- metres round the tyre
+  local rate = clamp(param("speed", 6), 0.3, 25) * (TEETH / ROUND) * (1 + wander(2) * 0.012)
+  -- Seconds since the last click, from a saw that wraps at each tooth. A
+  -- greased pawl drops softly: the tap swells over a millisecond, no snap.
+  local since = (saw(rate) * 0.5 + 0.5) / rate
+  local tap = lowpass(noise(), 5200) * expr("s * 1400 * exp(1 - s * 1400)", { s = since })
+  -- The pawls are not all alike, and the wheel is not quite true.
+  local uneven = 0.75 + sine(rate * 0.5) * 0.14 + sine(rate / TEETH) * 0.12
+  local pawl = bandpass(tap * uneven, 2600 * rand(0.94, 1.06), 1.4)
+  local shell = bandpass(tap * uneven, 1150, 2.2) -- the hub shell, a hollow little tock
+  return lowpass(pawl * 0.55 + shell * 0.9, 4200) * 0.8 * param("gain", 1) * adsr(0.06, 0.05, 1, 0.08)
 end)
 
 -- A bunny hop: the tyres let go and the frame springs up.

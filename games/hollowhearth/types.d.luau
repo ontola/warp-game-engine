@@ -320,7 +320,8 @@ declare vehicles: {
 }
 
 declare humans: {
-	spawn: (pool: string, opts: { pos: Vec?, yaw: number?, look: number?, resident: number? }?) -> number?,
+	-- scale: the person's size, 0.25 to 4 (1 = their own height)
+	spawn: (pool: string, opts: { pos: Vec?, yaw: number?, look: number?, resident: number?, scale: number? }?) -> number?,
 	-- tired 0..1: bent over, out of breath, over any pose; coil -1..1: wound up for a heavy blow (1), swung through (< 0)
 	-- hold: grip = right shoulder to wrist, support = right wrist to left wrist (+Z forward, metres before pitch).
 	-- pitch is in radians, positive up. t blends in the head following that pitch.

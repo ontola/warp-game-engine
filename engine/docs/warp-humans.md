@@ -221,6 +221,15 @@ hairstyle and the resulting facial soft tissue weight, so
 same-seed variants can coexist. Only street heads draw the simplified
 hair shell.
 
+### Riding kit
+
+`tailoring = { riding = {} }` dresses a fitted person as a cyclist: gloves to
+the wrist, sleeves and knee pads in their own colours, cut cleanly into the
+usual shirt and trousers. The body of the jersey keeps the shirt colour, so a
+`dye` pool still shows who is who. `gloves`, `sleeves`, `trousers`, `pads` and
+`shoes` take sRGB hex; all are dark by default. There is no chest print, and
+`suit` wins if both are set. Downhill Rush's riders wear it.
+
 ### Fitted formalwear
 
 The optional `tailoring` table in a `[humans.NAME]` profile adds formalwear
