@@ -823,7 +823,7 @@ impl Spellstorm {
         // Paused, nothing moves: no animation, particle or effect clock runs.
         let dt = if self.world.paused { 0.0 } else { frame.dt };
         if !self.world.paused { self.view.dance = self.beat.dance(frame.alpha); }
-        let posed = self.view.pose(frame.gpu, r, &self.world, dt);
+        let posed = self.view.pose(frame.gpu, r, &self.world, dt, frame.size);
         let mut hud = HudDrawList::new(frame.size);
         // SPELLSTORM_NO_HUD=1: the picture alone (store videos), no HUD,
         // names, hints, banners or level cards.

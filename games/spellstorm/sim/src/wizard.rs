@@ -42,6 +42,8 @@ pub fn swing_reach() -> f32 {
     crate::knobs::swing_reach() as f32
 }
 pub const SWING_ARC: f32 = 1.3;
+/// The most a cut's element shoves a light monster, m/s (about 1.8 m).
+pub const SWORD_PUSH: f32 = 9.0;
 pub const NOVA_HOLD: f64 = 0.45;
 /// R3 held this long shakes the staff empty; a tap enchants it.
 pub const SHAKE_HOLD: f64 = 0.4;
@@ -243,6 +245,8 @@ pub struct Wizard {
     /// swing, each monster at most once (Joep, 20 Dec: it went through
     /// monsters that walked into it mid-swing without a hit).
     pub swung: Vec<Id>,
+    /// Whom this swing's lightning jumped to already.
+    pub jumped: Vec<Id>,
     /// This swing is an enchanted one (its late cuts hit with the enchant).
     pub swing_enchanted: bool,
     /// The beam a void-enchanted staff shoots while fed.
@@ -389,6 +393,24 @@ impl Wizard {
     /// What one bolt carries: every loaded element, a little stronger for
     /// each copy, split across the mix.
     pub fn bolt_spell(&self) -> BoltSpell {
+        self.loaded_spell(self.mods().bolt)
+    }
+
+    /// Puts the enchantment `s` on the sword, its store full.
+    pub fn lay_enchant(&mut self, s: Spell) {
+        self.enchant_end();
+        self.enchant_time = s.n.duration;
+        // A Runed Staff doubles the store with the time: shot up, an
+        // enchantment never lasts its time.
+        self.enchant_store = b::enchant_store(&s) * self.mods().enchant_time;
+        self.enchant_full = self.enchant_store;
+        let n: u32 = s.counts.iter().map(|c| c.1 as u32).sum();
+        self.enchant_power = n.min(queue::SIZE as u32) as f64 / queue::SIZE as f64;
+        self.enchant = Some(Box::new(s));
+    }
+
+    /// The loaded elements at `mult` times a bolt's strength.
+    fn loaded_spell(&self, mult: f64) -> BoltSpell {
         if self.queue.is_empty() {
             return BoltSpell::default();
         }
@@ -400,7 +422,7 @@ impl Wizard {
             }
         }
         let front = self.queue.slots[0];
-        let scales = b::bolt_scales(&counts, front, self.mods().bolt);
+        let scales = b::bolt_scales(&counts, front, mult);
         BoltSpell {
             counts,
             primary: Some(front),
@@ -850,6 +872,11 @@ impl World {
             scales: b::bolt_scales(&en.counts, primary, b::ENCHANT_BOLT),
         };
         let spend = b::enchant_shot(&en, &s.scales) * worth;
+        // A Keen Gem is on top of what the store pays for.
+        let keen = w.mods().bolt;
+        for sc in s.scales.iter_mut() {
+            sc.1 *= keen;
+        }
         if primary == El::Void {
             // Void on the staff shoots a beam, not balls (Joep, 20 Dec):
             // each shot keeps it burning a little longer, at the bolts'
@@ -928,47 +955,20 @@ impl World {
         w.used |= used::SWING;
         w.swing_cd = SWING_COOLDOWN + crate::knobs::swing_recover() * w.mods().swing;
         let at = self.pos(id);
-        let touch = w.bolt_spell();
         let enchanted = w.enchant_time > 0.0 && w.enchant.is_some();
         let power = if enchanted { w.enchant.as_ref().map_or(1.0, |e| enchant_power(&e.counts)) } else { 1.0 };
         let el = if enchanted { w.enchant.as_ref().and_then(|e| e.primary) } else { None };
         self.sound_power(at, "swing", el, power);
         self.count("swings");
         w.swung.clear();
+        w.jumped.clear();
         w.swing_enchanted = enchanted;
+        w.swing_dir = w.aim_dir;
         if enchanted {
             self.enchanted_swing(id, w);
         }
-        let pos = self.pos(id);
-        let whet = self.mods(id).sword;
-        let mut first_hit = None;
-        for a in self.living_enemies() {
-            let (ap, ar) = {
-                let ac = self.a(a);
-                (ac.pos, ac.radius)
-            };
-            let to = flat(ap - pos);
-            if to.length() > swing_reach() + ar
-                || signed_angle(w.aim_dir, to).abs() > SWING_ARC + ar.atan2(to.length().max(0.1))
-            {
-                continue;
-            }
-            first_hit.get_or_insert(ap);
-            w.swung.push(a);
-            self.hit_plain(a, 0.4 * whet, Some(id), to.normalize_or_zero(), 1.0);
-            if !enchanted {
-                self.strike(a, &touch, b::sword_touch(&touch) * whet, id, to.normalize_or_zero());
-            }
-            self.sword_blow(a, to.normalize_or_zero(), power, el.or(touch.primary));
-            w.add_mana(b::MANA_PER_SWING);
-        }
-        if first_hit.is_some() {
-            self.shake(if enchanted { 0.2 } else { 0.14 });
-        }
-        // One meaty hit per swing that connects, however many it cuts.
-        if let Some(hp) = first_hit {
-            self.sound_power(hp, "sword_hit", el, power);
-        }
+        let pos = at;
+        self.sword_sweep(id, w);
         // The sword smashes what stands in the arc too.
         let cut = if enchanted {
             w.enchant_reach()
@@ -985,7 +985,6 @@ impl World {
                 self.damage_prop(i, 4.0, w.aim_dir, None);
             }
         }
-        w.swing_dir = w.aim_dir;
         self.deflect_sweep(id, w);
         let sc = w.bolt_el.map(fx::el_c).unwrap_or(fx::rgb(1.0, 0.85, 0.5));
         let ep = w.enchant.as_ref().and_then(|e| e.primary);
@@ -1038,19 +1037,33 @@ impl World {
         self.ev(Ev::SwordHit { at, dir: way, el, power, heavy, bleeds });
     }
 
-    /// The rest of a swing: a monster that comes into the arc while the
-    /// blade still sweeps is cut too, once (its first tick is melee's).
+    /// The blade against whoever is in the arc now, each monster once a
+    /// swing: at the press, and on every tick it still sweeps for what
+    /// comes into it.
     fn sword_sweep(&mut self, id: Id, w: &mut Wizard) {
         let pos = self.pos(id);
         let ench = if w.swing_enchanted { w.enchant.clone() } else { None };
         let (reach, wide) = if ench.is_some() { (w.enchant_reach(), 0.2) } else { (swing_reach(), 0.0) };
-        let whet = self.mods(id).sword;
-        let touch = w.bolt_spell();
-        let mut cut = None;
-        // One meaty hit sound per swing (melee's, if it already cut).
+        // One meaty hit, and its mana, for a swing that connects, however
+        // many it cuts.
         let had = !w.swung.is_empty();
+        let mut first = None;
+        // What it lands: the bolts it stands for, whoever's they are.
+        let blade = match &ench {
+            Some(s) => BoltSpell { counts: s.counts.clone(), primary: s.primary, scales: b::enchant_cut(s) },
+            None => {
+                let mut t = w.loaded_spell(1.0);
+                if t.primary.is_some() {
+                    t.scales = b::sword_scales(&t.scales, t.primary);
+                }
+                t
+            }
+        };
+        let power = ench.as_ref().map_or(1.0, |e| enchant_power(&e.counts));
+        let bs = ench.as_ref().map(|s| bases(&s.counts)).unwrap_or_default();
+        let whet = self.mods(id).sword;
         for a in self.living_enemies() {
-            if w.swung.contains(&a) {
+            if w.swung.contains(&a) || !self.alive(a) {
                 continue;
             }
             let (ap, ar) = {
@@ -1062,30 +1075,50 @@ impl World {
                 continue;
             }
             w.swung.push(a);
-            cut.get_or_insert(ap);
+            first.get_or_insert(ap);
             let dir = to.normalize_or_zero();
-            match &ench {
-                Some(s) => {
-                    let mix = crate::world::mix_of(&s.counts);
-                    self.hit(a, &mix, b::ENCHANT_SWING, Some(id), dir, 1.0);
-                }
-                None => {
-                    self.hit_plain(a, 0.4 * whet, Some(id), dir, 1.0);
-                    self.strike(a, &touch, b::sword_touch(&touch) * whet, id, dir);
-                    w.add_mana(b::MANA_PER_SWING);
-                }
+            self.hit_plain(a, b::SWORD_PLAIN * whet, Some(id), dir, 1.0);
+            let mult = if blade.primary.is_none() { b::SWORD_STREAM * b::flight(None).rate } else { 1.0 };
+            // Seconds of wind or water in one cut would throw it across the
+            // room: it goes no faster than SWORD_PUSH, a heavy one less.
+            let most = self.a(a).push.dot(dir).max(SWORD_PUSH / self.a(a).mass.max(1.0) as f32 * self.mods(id).push as f32);
+            self.strike(a, &blade, mult * whet, id, dir);
+            self.stream_push(a, dir, most);
+            self.sword_blow(a, dir, power, blade.primary);
+            if ench.is_some() {
+                self.sword_charm(id, &mut w.jumped, a, &bs, dir);
             }
-            let power = ench.as_ref().map_or(1.0, |e| enchant_power(&e.counts));
-            let el = ench.as_ref().and_then(|e| e.primary).or(touch.primary);
-            self.sword_blow(a, dir, power, el);
         }
-        if cut.is_some() && !had {
-            self.shake(if ench.is_some() { 0.2 } else { 0.14 });
+        let Some(at) = first.filter(|_| !had) else { return };
+        w.add_mana(b::MANA_PER_SWING);
+        self.shake(if ench.is_some() { 0.2 } else { 0.14 });
+        self.sound_power(at, "sword_hit", ench.and_then(|e| e.primary), power);
+    }
+
+    /// What an enchanted cut's elements do to `a` besides hurting.
+    fn sword_charm(&mut self, id: Id, jumped: &mut Vec<Id>, a: Id, bs: &[El], dir: Vec3) {
+        {
+            let mut ac = self.am(a);
+            if bs.contains(&El::Earth) {
+                ac.stun = ac.stun.max(0.8);
+            }
+            if bs.contains(&El::Air) || bs.contains(&El::Water) {
+                let m = ac.mass.max(1.0) as f32;
+                ac.push += dir * if bs.contains(&El::Air) { 13.0 } else { 8.0 } / m;
+            }
         }
-        if let Some(at) = cut.filter(|_| !had) {
-            let power = ench.as_ref().map_or(1.0, |e| enchant_power(&e.counts));
-            let el = ench.as_ref().and_then(|e| e.primary);
-            self.sound_power(at, "sword_hit", el, power);
+        if !bs.contains(&El::Lightning) {
+            return;
+        }
+        // The hit jumps on to whoever stands near, each once a swing.
+        for o in self.living_enemies() {
+            if o == a || jumped.contains(&o) || self.pos(o).distance(self.pos(a)) >= 3.0 {
+                continue;
+            }
+            jumped.push(o);
+            self.hit(o, &[(El::Lightning, 1.0)], b::SWORD_JUMP, Some(id), dir, 1.0);
+            let at = self.pos(o) + Vec3::Y;
+            self.burst(at, fx::el_c(El::Lightning), 8, 5.0, 0.15, Some(El::Lightning));
         }
     }
 
@@ -1122,6 +1155,7 @@ impl World {
     /// The enchanted swing: the blade of elements lands on everything it
     /// sweeps through, and each element adds its trick.
     fn enchanted_swing(&mut self, id: Id, w: &mut Wizard) {
+        // The cuts themselves are sword_sweep's.
         let s = w.enchant.clone().unwrap();
         let bs = bases(&s.counts);
         let reach = w.enchant_reach();
@@ -1137,53 +1171,9 @@ impl World {
                 }
             }
         }
-        let mix = crate::world::mix_of(&s.counts);
-        let mut hits = 0;
-        for a in self.living_enemies() {
-            let (ap, ar) = {
-                let ac = self.a(a);
-                (ac.pos, ac.radius)
-            };
-            let to = flat(ap - pos);
-            let ang = signed_angle(w.aim_dir, to).abs();
-            if to.length() > reach + ar || ang > SWING_ARC + 0.2 + ar.atan2(to.length().max(0.1)) {
-                continue;
-            }
-            hits += 1;
-            w.swung.push(a);
-            let dir = to.normalize_or_zero();
-            self.hit(a, &mix, b::ENCHANT_SWING, Some(id), dir, 1.0);
-            self.sword_blow(a, dir, enchant_power(&s.counts), s.primary);
-            {
-                let mut ac = self.am(a);
-                if bs.contains(&El::Earth) {
-                    ac.stun = ac.stun.max(0.8);
-                }
-                if bs.contains(&El::Air) || bs.contains(&El::Water) {
-                    ac.push += dir * if bs.contains(&El::Air) { 13.0 } else { 8.0 };
-                }
-            }
-            if bs.contains(&El::Lightning) {
-                // The hit jumps on to whoever stands near.
-                for o in self.living_enemies() {
-                    if o != a && self.pos(o).distance(self.pos(a)) < 3.0 {
-                        self.hit(o, &[(El::Lightning, 1.0)], 1.2, Some(id), dir, 1.0);
-                        let at = self.pos(o) + Vec3::Y;
-                        self.burst(
-                            at,
-                            fx::el_c(El::Lightning),
-                            8,
-                            5.0,
-                            0.15,
-                            Some(El::Lightning),
-                        );
-                    }
-                }
-            }
-        }
         if bs.contains(&El::Fire) {
             let at = self.level.clamp_inside(pos + w.aim_dir * 2.2);
-            let f = self.add_field(at, El::Fire, 1.3, 3.0, Some(id));
+            let f = self.add_field(at, El::Fire, 1.3, b::SWORD_FLAMES, Some(id));
             self.field_mut(f).friendly = true;
         }
         if bs.contains(&El::Frost) {
@@ -1202,9 +1192,6 @@ impl World {
             range: 6.0,
             time: 0.2,
         });
-        if hits > 0 {
-            self.shake(0.15);
-        }
     }
 
     /// A dodge roll the way you walk, untouchable at its start.
@@ -1548,15 +1535,9 @@ impl World {
 
     /// An enchantment lays the queue on your sword for a while.
     fn enchant(&mut self, id: Id, w: &mut Wizard, s: Spell) {
-        w.enchant_end();
-        w.enchant_time = s.n.duration;
-        w.enchant_store = b::enchant_store(&s);
-        w.enchant_full = w.enchant_store;
-        let n: u32 = s.counts.iter().map(|c| c.1 as u32).sum();
-        w.enchant_power = n.min(queue::SIZE as u32) as f64 / queue::SIZE as f64;
         let at = self.pos(id) + Vec3::new(-0.36, 1.28, 0.24);
         self.burst(at, crate::spells::color(&s), 20, 4.0, 0.2, s.primary);
-        w.enchant = Some(Box::new(s));
+        w.lay_enchant(s);
     }
 
     /// A burst of the empty queue: a stomp that shoves whoever stands near.

@@ -8,6 +8,13 @@ Start with [engine/docs/README.md](engine/docs/README.md) (the docs index),
 [engine/docs/overview.md](engine/docs/overview.md) and
 [engine/docs/status.md](engine/docs/status.md) (what works now, what is open).
 
+**Before you make an asset, a generator or game logic, read
+[INDEX.md](INDEX.md)**: what every game has (models, sounds, modules, tools),
+what is already shared in the kit and engine, and what another game can take.
+When you add, share or move something reusable, update its line in INDEX.md in
+the same commit (`engine/tools/test_index.py` checks every game, kit library
+and template is listed).
+
 One Rust workspace, with Cargo.toml and Cargo.lock at the repository root.
 
 ## Publishing splitscreen.club/play/
