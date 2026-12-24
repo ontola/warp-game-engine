@@ -1,0 +1,7 @@
+# CI runs the tests with cargo-nextest (.github/scripts/ci_scope.py): every
+# test in its own process, all binaries side by side.
+[profile.default]
+# Name tests still running after a minute; the job's own timeout stops them.
+slow-timeout = { period = "60s" }
+# Each test's output only when it fails, and every failure again at the end.
+failure-output = "immediate-final"

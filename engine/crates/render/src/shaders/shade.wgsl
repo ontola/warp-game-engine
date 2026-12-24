@@ -4144,6 +4144,26 @@ fn driven_ground(p: vec3<f32>, ground: vec3<f32>, ground_rough: f32) -> vec4<f32
     return vec4<f32>(base, rough_m);
 }
 
+// Road rows describe two-metre intervals. Integrate the three nearest
+// intervals with a quadratic B-spline, so the two materials have equal
+// weight at the grip change and narrow patches stay continuous too.
+fn road_layers(i: u32) -> vec3<f32> {
+    let id = vec3<u32>(aux_word(i));
+    // Earth, asphalt, mud. Gravel fills the remainder.
+    return select(vec3<f32>(0.0), vec3<f32>(1.0), id == vec3<u32>(3u, 5u, 6u));
+}
+
+fn road_blend(along: f32) -> vec3<f32> {
+    let last = max(aux_len(), 1u) - 1u;
+    let row = max(along * 0.5, 0.0);
+    let i = u32(row);
+    let t = fract(row);
+    let prev = 0.5 * (1.0 - t) * (1.0 - t);
+    let next = 0.5 * t * t;
+    return road_layers(min(max(i, 1u) - 1u, last)) * prev + road_layers(min(i, last)) * (1.0 - prev - next)
+        + road_layers(min(i + 1u, last)) * next;
+}
+
 // Everything but terrain: textures, roads, procedural surfaces,
 // game_surface, cars, wounds, weathering.
 fn object_material(g: FullPixel) -> FullSurface {
@@ -4167,70 +4187,83 @@ fn object_material(g: FullPixel) -> FullSurface {
     // (0 where hair stands over it, the scalp of a head of grown hair).
     var gloss = 1.0;
     if (mat_flags & 4u) != 0u {
-        // Road (src/shaders/road.gdshader): uv = (across -1..1, metres
-        // along); aux holds the surface per 2 m row (3 earth, 5 asphalt, 6 mud).
-        var wuv = p.xz;
-        let rows = aux_len();
-        let row = u32(clamp(floor(uv.y / 2.0), 0.0, f32(max(rows, 1u) - 1u)));
-        let surf = select(0u, aux_word(row), rows > 0u);
+        // Road UVs are signed lane fraction across and metres along. All
+        // aggregate stays at fixed world scales, even at eroded boundaries.
+        let wuv = p.xz;
         let a = abs(uv.x);
-        let firm = 1.0 - smoothstep(0.85, 1.05, a);
-        let earth = select(0.0, 1.0, surf == 3u) * firm;
-        let muddy = select(0.0, 1.0, surf == 6u) * firm;
-        let asphalt = select(0.0, 1.0, surf == 5u) * firm;
-        let road_wet = mix(light.fog.w, max(light.fog.w, 0.55), muddy);
-        let rut = exp(-pow((a - 0.25) / 0.085, 2.0));
-        let ridge = max(exp(-pow(uv.x / 0.07, 2.0)), exp(-pow((a - 0.8) / 0.08, 2.0)));
-        let edge = smoothstep(0.62, 0.95, a + (vnoise(wuv / 2.0) - 0.5) * 0.25);
-        let shoulder = smoothstep(1.0, 1.2, a);
-        let aggregate = mix(2.6, 0.65, asphalt);
-        var gr = tex_xz(mat_layer, wuv / aggregate, aggregate).rgb;
-        let g2 = tex_xz(mat_layer, wuv / 11.0, 11.0).rgb;
-        gr = mix(gr, g2, 0.3);
+        let bank = vnoise(wuv / 2.0) - 0.5;
+        let mottle = vnoise(wuv / 1.1) - 0.5;
+        let drift = vnoise(wuv / 7.0) - 0.5;
         let far_d = smoothstep(10.0, 45.0, dist);
-        gr = mix(gr, tex(mat_layer, wuv / 2.6, 9.0).rgb, far_d * 0.7);
+        let smear = vnoise(vec2<f32>(uv.x * 70.0, uv.y * 0.6)) * 0.6 + vnoise(vec2<f32>(uv.x * 140.0, uv.y * 1.3)) * 0.4;
+        let streak = (smear - 0.5) * (1.0 - far_d);
+        let edge = smoothstep(0.62, 0.95, a + bank * 0.25);
+        let shoulder = smoothstep(1.0, 1.2, a);
+        let aggregate = tex_xz(mat_layer, wuv / 2.6, 2.6).rgb;
+        let g2 = tex_xz(mat_layer, wuv / 11.0, 11.0).rgb;
+        let fines = tex(mat_layer, wuv / 2.6, 9.0).rgb;
+        let gr = mix(mix(aggregate, g2, 0.3), fines, far_d * 0.7);
         let lo = tex_xz(mat_layer + 1, wuv / 2.2, 2.2).rgb;
+        // Wheel trails pull loose stones across the join. Keep the same
+        // broken edge in colour, paint, wetness and normal-map relief.
+        let chips = clamp((aggregate.g - fines.g) * 3.2, -0.5, 0.5);
+        let layers = road_blend(uv.y + bank * 2.8 + mottle * 1.5 + streak * 1.7 + chips * 0.85);
+        let firm = 1.0 - smoothstep(0.83, 1.03, a + bank * 0.12 + mottle * 0.08 + chips * 0.08);
+        let earth = layers.x * firm;
+        let muddy = layers.z * firm;
+        let asphalt = layers.y * firm;
+        let road_wet = mix(light.fog.w, max(light.fog.w, 0.55), muddy);
+        let wheel = abs(uv.x + drift * 0.055);
+        let wheel_dx = (wheel - 0.25) / (0.085 + streak * 0.038);
+        let rut = exp(-wheel_dx * wheel_dx);
+        let bank_dx = (a - 0.8) / 0.08;
+        let ridge = exp(-min(wheel * wheel / 0.0049, bank_dx * bank_dx));
+        let worn = rut * (0.8 + 0.4 * streak);
         var c = gr * vec3<f32>(0.66, 0.62, 0.56);
         c = mix(c, c * 0.72, rut * 0.75);
         c = mix(c, mix(gr * vec3<f32>(0.7, 0.66, 0.6), lo * 0.8, 0.5), edge);
         c = mix(c, lo * 0.7, shoulder);
         c = mix(c, mix(gr, lo, 0.3) * vec3<f32>(0.78, 0.74, 0.68), ridge * 0.6);
-        c *= 0.9 + 0.2 * vnoise(wuv / 7.0);
+        c *= 1.0 + 0.2 * drift;
         // Vegetation is real ground cover. Painting green into the road's
         // centre produced flat green streaks with neither blades nor shadows.
         c *= 0.85 + 0.3 * smoothstep(0.3, 0.7, vnoise(wuv / 23.0 + 4.0));
-        let smear = vnoise(vec2<f32>(uv.x * 70.0, uv.y * 0.6)) * 0.6 + vnoise(vec2<f32>(uv.x * 140.0, uv.y * 1.3)) * 0.4;
-        let worn = clamp(rut * (0.65 + 0.35 * smear), 0.0, 1.0);
-        let fines = tex(mat_layer, wuv / 2.6, 6.0).rgb * vec3<f32>(0.66, 0.6, 0.52);
-        var mud = mix(fines, lo * vec3<f32>(0.5, 0.44, 0.36), 0.35) * (0.82 + 0.3 * smear);
+        var mud = mix(fines * vec3<f32>(0.66, 0.6, 0.52), lo * vec3<f32>(0.5, 0.44, 0.36), 0.35) * (0.97 + 0.3 * streak);
         mud *= mix(1.0, 0.7, road_wet);
         c = mix(c, mud, worn * 0.85);
         c *= mix(1.0, 0.62, road_wet);
         var earth_col = mix(g2 * vec3<f32>(0.55, 0.40, 0.26), lo * vec3<f32>(0.65, 0.50, 0.35), 0.4);
         // Compacted tyres expose darker earth. At wet crossings the ruts
         // hold water even in clear weather.
-        earth_col *= (0.82 + 0.36 * smear) * mix(1.0, 0.65, road_wet);
+        earth_col *= (1.0 + 0.36 * streak) * mix(1.0, 0.65, road_wet);
         earth_col *= (1.0 - 0.32 * worn) * (1.0 - muddy * (0.34 + 0.24 * worn));
-        c = mix(c, earth_col, max(earth, muddy * 0.8));
-        var asphalt_col = vec3<f32>(0.065, 0.068, 0.070) * (0.65 + 0.7 * dot(gr, vec3<f32>(0.333333)));
-        asphalt_col *= mix(1.0, 0.88, worn) * mix(1.0, 0.7, light.fog.w);
+        let soil = earth + muddy * 0.9;
+        c = c * (1.0 - soil - asphalt) + earth_col * soil;
         if asphalt > 0.0 {
-            // Weathered edge lines follow the actual lane width. Integrate
-            // coverage across a pixel to keep thin paint stable in split view.
+            let grit = tex_xz(mat_layer, wuv / 0.65, 0.65).g - fines.g;
+            let wear = smoothstep(0.34, 0.76, 0.5 + mottle * 0.52 + streak + grit * 1.8);
+            var sealed = vec3<f32>(0.055, 0.058, 0.060) * (1.0 + grit * 1.3 + chips * 0.16 + drift * 0.24);
+            sealed *= (1.0 - 0.21 * worn) * (1.0 - light.fog.w * 0.3);
+            // Loose, warm dust works inward over the edge of the seal.
+            sealed = mix(sealed, gr * vec3<f32>(0.55, 0.49, 0.40), edge * (0.08 + 0.47 * wear));
+            // Integrate chipped paint across a pixel for split views.
             let px = max(abs(duv_x.x) + abs(duv_y.x), 0.003);
             let dx = a - 0.77;
-            let line = clamp((min(dx + px * 0.5, 0.015) - max(dx - px * 0.5, -0.015)) / px, 0.0, 1.0);
-            let paint = vec3<f32>(0.36, 0.35, 0.31) * (0.76 + 0.24 * smear) * (1.0 - light.fog.w * 0.35);
-            asphalt_col = mix(asphalt_col, paint, line * smoothstep(0.13, 0.44, smear));
+            let width = 0.016 - 0.006 * wear;
+            let line = clamp((min(dx + px * 0.5, width) - max(dx - px * 0.5, -width)) / px, 0.0, 1.0);
+            let paint = vec3<f32>(0.36, 0.35, 0.31) * (1.0 - light.fog.w * 0.35);
+            sealed = mix(sealed, paint, line * (1.0 - 0.88 * wear) * smoothstep(0.52, 0.95, asphalt));
+            c += sealed * asphalt;
         }
-        c = mix(c, asphalt_col, asphalt);
         base = c * m.tint;
+        let pool = muddy * smoothstep(0.22, 0.78, worn + mottle * 0.62 + streak * 0.3);
+        orm.y = (1.0 - asphalt * 0.20 - worn * 0.095) * (1.0 - 0.38 * road_wet * firm) * (1.0 - 0.58 * pool);
         // Gravel relief, fading with distance; mud and asphalt are smoother.
-        var rn = mix(nrm_xz(mat_layer, wuv / aggregate, aggregate), nrm_xz(mat_layer, wuv / 11.0, 11.0), 0.3);
+        var rn = mix(nrm_xz(mat_layer, wuv / 2.6, 2.6), nrm_xz(mat_layer, wuv / 11.0, 11.0), 0.3);
         rn = mix(rn, nrm_xz(mat_layer + 1, wuv / 2.2, 2.2), max(edge, shoulder));
-        rn *= (1.0 - far_d * 0.6) * (1.0 - worn * 0.7) * (1.0 - asphalt * 0.6) * (1.0 - max(earth, muddy) * 0.4);
+        rn *= (1.0 - far_d * 0.6) * (1.0 - worn * 0.7) * (1.0 - asphalt * 0.6) * (1.0 - soil * 0.4) * (1.0 - pool * 0.7);
         nn = perturb_xz(n, rn);
-        let join_noise = (vnoise(wuv / 1.1) - 0.5) * 0.08 * (1.0 - smoothstep(1.0, 1.2, a));
+        let join_noise = mottle * 0.08 * (1.0 - smoothstep(1.0, 1.2, a));
         let join = smoothstep(0.82, 1.22, a + join_noise);
         if join > 0.0 {
             let mapping = terrain_mapping(p);
@@ -4392,9 +4425,14 @@ fn terrain_material(g: FullPixel) -> FullSurface {
         let wuv = p.xz;
         let mapping = terrain_mapping(p);
         // uv.y=1+macro-up separates broad geology from micro-relief normals.
+        // On lowland soil the optional 2..3 extension marks wet sediment.
         // The zero legacy encoding falls back to the old authored normal.
         let up = select(n.y, clamp(uv.y - 1.0, 0.0, 1.0), uv.y >= 1.0);
-        let m_rock = smoothstep(0.72, 0.5, up + (fbm(wuv / 3.0) - 0.5) * 0.15);
+        let footprint = max(length(fp.dx), length(fp.dy));
+        let fine_soil = 1. - smoothstep(0.026, 0.18, footprint);
+        let bank = clamp(uv.y - 2., 0., 1.);
+        let erosion = rock_noise_gradient(wuv * 0.67, 3729u);
+        let m_rock = 1. - smoothstep(0.51, 0.76, up + erosion.x * 0.067);
         var c = vec3<f32>(0.0);
         // A fully exposed rock face has no soil contribution. Reusing the
         // terrain material must not also sample four invisible soil layers.
@@ -4404,11 +4442,16 @@ fn terrain_material(g: FullPixel) -> FullSurface {
             let verge = terrain_layer(mat_layer + 2, wuv, 2.6, mapping) * vec3<f32>(0.68, 0.94, 0.70);
             let ground = terrain_layer(mat_layer + 3, wuv, 3.0, mapping) * vec3<f32>(0.85, 0.8, 0.75);
             let road_d = clamp(uv.x / 14.0, 0.0, 1.0);
-            let m_needles = smoothstep(0.48, 0.62, fbm(wuv / 11.0 + 7.0));
+            let cover_patch = fbm(wuv / 11.0 + 7.0);
+            let m_needles = smoothstep(0.48, 0.62, cover_patch);
             // Grass on the verge, thinning into the wood, patchy in clearings.
             let m_verge = clamp((1.0 - smoothstep(6.0, 24.0, uv.x)) * 0.85 + smoothstep(0.55, 0.8, fbm(wuv / 23.0 + 3.0)) * 0.5, 0.0, 1.0);
             var m_bare = 1.0 - smoothstep(0.03, 0.12, road_d + (fbm(wuv / 2.5) - 0.5) * 0.12);
-            m_bare = max(m_bare, smoothstep(0.82, 0.62, up) * 0.8);
+            // Patches of exposed sandy soil on the drier shoulders dissolve
+            // into scattered needles and moss in sheltered hollows.
+            let fall = (1. - smoothstep(0.65, 0.96, up)) * 0.78;
+            let scuff = smoothstep(0.38, 0.93, erosion.x + (cover_patch - 0.5) * 0.93);
+            m_bare = max(m_bare, max(fall, scuff * (0.25 + 0.34 * m_verge)));
             c = mix(moss, needles, m_needles);
             c = mix(c, verge, m_verge);
             c = mix(c, ground, m_bare);
@@ -4461,6 +4504,22 @@ fn terrain_material(g: FullPixel) -> FullSurface {
                 meadow_substrate.control.y, grassy * (1.0 - m_rock));
             c = canopy.albedo;
             nn = canopy.normal;
+            let heath = clamp(cover_patch + erosion.x * 0.22, 0., 1.);
+            c *= mix(vec3f(0.60, 0.75, 0.63), vec3f(1.23, 1.07, 0.85), heath);
+            // Fine, irregular grit in the scree. Analytic derivatives give
+            // the aggregate relief without a second texture or any parallax.
+            if fine_soil > 0. {
+                let grain = rock_noise_gradient(wuv * 8.3 + erosion.yz * 0.22, 994u);
+                let grit = fine_soil * (0.25 + 0.42 * m_bare + 0.33 * bank);
+                c *= 1. + grit * (grain.x * 0.28 + 0.23 * smoothstep(0.52, 0.88, grain.x));
+                nn = perturb_xz(nn, -grain.yz * (grit * 0.085));
+            }
+            if bank > 0. {
+                let wet = smoothstep(0., 0.68, bank * (1. + erosion.x * 0.37));
+                let gravel = mix(ground * vec3f(0.78, 0.68, 0.55), ground * vec3f(0.38, 0.38, 0.36), wet);
+                c = mix(c, gravel, smoothstep(0., 0.39, bank + bank * erosion.x * 0.65));
+                rough_m = mix(rough_m, 0.46, wet);
+            }
         }
         if m_rock > 0.0 {
             var tw = pow(abs(n), vec3<f32>(4.0));
@@ -4469,9 +4528,15 @@ fn terrain_material(g: FullPixel) -> FullSurface {
             let rl = mat_layer + 4;
             let sampled = rock_surface(rl, p, n, tw);
             var rock = sampled.color * vec3<f32>(0.62, 0.63, 0.62);
-            // Restrained continuous weathering, never alternating rock types
-            // or green soil patches caused by a detailed face pointing up.
-            rock *= 0.94 + 0.12 * fbm(rp / 31.0 + 11.0);
+            // Tilted beds cross the entire rock face, even when individual
+            // facets turn a corner. Darken weathered seams at their own scale.
+            let fold = rock_noise_gradient(rp * 0.23, 188u).x;
+            let height = p.y + dot(p.xz, vec2f(0.091, -0.126)) + fold * 0.36;
+            let layers = rock_noise_gradient(vec2f(dot(p.xz, vec2f(0.14, 0.19)), height * 0.83), 611u).x;
+            let seam = (1. - smoothstep(0.03, 0.18, abs(layers))) * (1. - smoothstep(0.07, 0.34, footprint));
+            let stain = smoothstep(-0.74, 0.78, layers + fold * 0.46);
+            rock *= mix(vec3f(0.57, 0.66, 0.74), vec3f(1.15, 1.02, 0.85), stain)
+                * (0.98 + 0.13 * erosion.x - seam * 0.33);
             c = mix(c, rock, m_rock);
             nn = safe_normalize(mix(nn, sampled.normal, m_rock));
         }

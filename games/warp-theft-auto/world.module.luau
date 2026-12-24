@@ -4,6 +4,7 @@ local room = require("room")
 local roof = require("tower_roof")
 local refuge = require("refuge")
 local furniture = require("street_furniture")
+local breakables = require("breakables")
 local cape = require("west-cape")
 local sidewalk = require("sidewalk")
 local shells = require("building_shell")
@@ -739,6 +740,7 @@ function city.build(seed,data,baked)
         table.insert(s.gripAreas,{pos=cut.pos,width=cut.width,depth=cut.depth,yaw=cut.yaw or 0,grip="asphalt"})
     end
     avenue(s,slabs)
+    s.breakables = breakables.new()
     furniture.build(s,STEP,noise,city.block_index)
     for i,pos in ipairs(s.plantSites) do
         local phase = (seed % 283 + i * 173) % 283

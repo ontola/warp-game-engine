@@ -61,17 +61,31 @@ on:
       commit:
         description: 'Commit on main to build (default: the head of main)'
         required: false
+      dry_run:
+        description: 'Test this workflow on the chosen branch: any commit, never published'
+        type: boolean
+        default: false
 permissions:
   contents: write
+# bundle builds and packages the Game Room once; native and the smoke shards
+# (engine/tools/play-release.py SHARDS) check that bundle side by side, each
+# on its own runner; release merges their checks, compiles the shaders
+# through DXC and publishes. Chromium in one job took an hour (December 2026).
+env:
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.dry_run == 'true' }}
 jobs:
-  release:
-    # Finish the required checks and coalesce queued pushes. The next build
-    # can start as soon as we publish, while advisory WebKit runs separately.
+  bundle:
+    # Coalesce queued pushes: one build at a time, the newest waiting one
+    # next. The checks and publication of a build run beside the next build.
     concurrency:
-      group: play-release-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.commit || 'main' }}
+      group: play-release-${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.dry_run == 'true' && github.ref || github.event.inputs.commit) || 'main' }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 60
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
+      tag: ${{ steps.commit.outputs.tag }}
+      found: ${{ steps.exists.outputs.found }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -82,7 +96,9 @@ jobs:
         run: |
           git fetch -q origin main
           sha=$(git rev-parse HEAD)
-          git merge-base --is-ancestor "$sha" origin/main || { echo "$sha is not on main"; exit 1; }
+          if [ "$DRY_RUN" != true ]; then
+            git merge-base --is-ancestor "$sha" origin/main || { echo "$sha is not on main"; exit 1; }
+          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "tag=play-${sha:0:12}" >> "$GITHUB_OUTPUT"
           echo "bindgen=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')" >> "$GITHUB_OUTPUT"
@@ -90,7 +106,9 @@ jobs:
         id: exists
         env:
           GH_TOKEN: ${{ github.token }}
-        run: echo "found=$(gh release view '${{ steps.commit.outputs.tag }}' >/dev/null 2>&1 && echo true || echo false)" >> "$GITHUB_OUTPUT"
+        run: |
+          if [ "$DRY_RUN" = true ]; then echo found=false >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "found=$(gh release view '${{ steps.commit.outputs.tag }}' >/dev/null 2>&1 && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - name: Test production promotion and rollback
         # A manual rebuild can target an older commit without the units.
         if: github.event_name == 'push'
@@ -100,11 +118,11 @@ jobs:
           python3 -m unittest discover -s engine/tools/host -p 'test_*.py'
           bash -n engine/tools/host/install-play-sync.sh
           systemd-analyze verify engine/tools/host/gamenight-play-sync.{service,timer}
-      - name: Toolchain (wasm32, Luau's C++ library, sound and pads for the native tests)
+      - name: Toolchain (wasm32 and Luau's C++ library)
         if: steps.exists.outputs.found == 'false'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q clang lld llvm wasi-libc libc++-dev-wasm32 libclang-rt-dev-wasm32 libasound2-dev libudev-dev python3-pil xvfb mesa-vulkan-drivers zstd
+          sudo apt-get install -y -q clang lld llvm wasi-libc libc++-dev-wasm32 libclang-rt-dev-wasm32 libasound2-dev libudev-dev python3-pil zstd
           rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
           rustup default stable
       - if: steps.exists.outputs.found == 'false'
@@ -116,50 +134,148 @@ jobs:
         with:
           shared-key: play-release
           save-if: ${{ github.event_name == 'push' }}
-      - name: Browser smoke test tools (Playwright Chromium and Firefox, naga-cli, DXC)
-        if: steps.exists.outputs.found == 'false'
-        run: |
-          npm install --no-save --no-package-lock playwright@1.63.0
-          npx playwright install --with-deps chromium firefox
-          naga=$(grep -A1 '^name = "naga"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
-          cargo install naga-cli --version "$naga" --locked
-          mkdir -p "$RUNNER_TEMP/dxc"
-          curl -fsSL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505/linux_dxc_2025_05_24.x86_64.tar.gz | tar xz -C "$RUNNER_TEMP/dxc"
-          echo "DXC=$RUNNER_TEMP/dxc/bin/dxc" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/dxc/lib" >> "$GITHUB_ENV"
       - name: Fetch edited recordings on trusted main
         if: steps.exists.outputs.found == 'false' && github.ref == 'refs/heads/main' && hashFiles('.github/actions/fetch-recordings/action.yml') != '' && vars.WARP_RECORDINGS_S3_BUCKET != ''
         uses: ./.github/actions/fetch-recordings
         with:
           access-key: ${{ secrets.WARP_RECORDINGS_S3_ACCESS_KEY }}
           secret-key: ${{ secrets.WARP_RECORDINGS_S3_SECRET_KEY }}
-      - name: Build and check
+      - name: Build, check the files and package
         if: steps.exists.outputs.found == 'false'
-        run: python3 engine/tools/play-release.py build --native-tests --browser --hlsl --firefox
-      - name: Bundle for the WebKit job
+        run: python3 engine/tools/play-release.py build --bundle-only $([ "$DRY_RUN" = true ] && echo --branch HEAD)
+      # Also what gpu-checks.yml tests.
+      - name: Bundle for the checks
         if: always() && steps.exists.outputs.found == 'false' && hashFiles('build/web/index.html') != ''
         uses: actions/upload-artifact@v4
         with:
           name: warp-web
           path: build/web
           retention-days: 3
+      - if: always() && steps.exists.outputs.found == 'false'
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks-bundle
+          path: |
+            build/play-release/checks-*.json
+            build/play-release/warp-web.tar.gz
+            build/play-release/warp-web.tar.gz.sha256
+          if-no-files-found: ignore
+          retention-days: 3
+  # The Warp Theft Auto crew tests, natively against the bundle's game.
+  native:
+    needs: bundle
+    if: needs.bundle.outputs.found == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bundle.outputs.sha }}
+      - name: Toolchain, sound and pad headers
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang lld libasound2-dev libudev-dev mesa-vulkan-drivers
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: play-release-native
+          save-if: ${{ github.event_name == 'push' }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: warp-web
+          path: build/web
+      - name: Crew tests
+        run: python3 engine/tools/play-release.py native
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks-native
+          path: build/play-release/checks-*.json
+          if-no-files-found: ignore
+          retention-days: 3
+  # The room and every game in Chromium (SwiftShader) and Firefox
+  # (lavapipe), split so no runner waits on another's slow game.
+  smoke:
+    needs: bundle
+    if: needs.bundle.outputs.found == 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [chromium-sideways, chromium-spaceracer, chromium-spellstorm, chromium-rest, firefox]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bundle.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: warp-web
+          path: build/web
+      - name: Playwright
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb mesa-vulkan-drivers
+          npm install --no-save --no-package-lock playwright@1.63.0
+          npx playwright install --with-deps ${{ startsWith(matrix.shard, 'firefox') && 'firefox' || 'chromium' }}
+      - name: Smoke test
+        run: python3 engine/tools/play-release.py smoke --shard ${{ matrix.shard }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks-${{ matrix.shard }}
+          path: |
+            build/play-release/checks-*.json
+            build/play-release/smoke-*.json
+            build/play-release/follow.json
+            build/play-release/shots-*
+            build/play-release/wgsl-*
+          if-no-files-found: ignore
+          retention-days: 3
+  release:
+    needs: [bundle, native, smoke]
+    if: always() && needs.bundle.result == 'success' && needs.bundle.outputs.found == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bundle.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: checks-*
+          path: build/play-release
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: warp-web
+          path: build/web
+      - name: naga-cli and DXC
+        run: |
+          naga=$(grep -A1 '^name = "naga"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
+          cargo install naga-cli --version "$naga" --locked
+          mkdir -p "$RUNNER_TEMP/dxc"
+          curl -fsSL https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.8.2505/linux_dxc_2025_05_24.x86_64.tar.gz | tar xz -C "$RUNNER_TEMP/dxc"
+          echo "DXC=$RUNNER_TEMP/dxc/bin/dxc" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/dxc/lib" >> "$GITHUB_ENV"
+      - name: Merge the checks and compile the shaders
+        run: python3 engine/tools/play-release.py finish
       - name: Smoke test screenshots and reports
-        if: always() && steps.exists.outputs.found == 'false'
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: play-smoke
           path: |
-            build/play-release/shots
-            build/play-release/smoke.json
+            build/play-release/shots-*
+            build/play-release/smoke-*.json
             build/play-release/follow.json
-            build/play-release/shots-firefox
-            build/play-release/smoke-firefox.json
             build/play-release/hlsl.json
-            build/play-release/wgsl
-            build/play-release/wgsl-firefox
+            build/play-release/release.json
+            build/play-release/wgsl-*
           if-no-files-found: ignore
       - name: Check report
-        if: always() && steps.exists.outputs.found == 'false'
+        if: always()
         run: |
           [ -f build/play-release/release.json ] || exit 0
           python3 - >> "$GITHUB_STEP_SUMMARY" <<'EOF'
@@ -169,13 +285,13 @@ jobs:
           for c in r['checks']:
               print(f"- {'ok' if c['ok'] else '**FAIL**'} `{c['name']}`: {(c['detail'].splitlines() or [''])[0]}")
           EOF
-      # The host verifies this exact step name to exclude skipped reruns.
+      # The host verifies this exact job and step name to exclude skipped reruns.
       - name: Publish the candidate
-        if: steps.exists.outputs.found == 'false'
+        if: env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha=${{ steps.commit.outputs.sha }}
+          sha=${{ needs.bundle.outputs.sha }}
           subject=$(git log -1 --format=%s "$sha")
           cat > notes.md <<EOF
           /play/ release candidate for \`$sha\` ($subject).
@@ -183,58 +299,13 @@ jobs:
           All release checks passed (release.json). The production timer selects
           successful main pushes. [Check the live version](https://splitscreen.club/play/version.json).
           EOF
-          gh release create '${{ steps.commit.outputs.tag }}' --prerelease --target "$sha" \
+          gh release create '${{ needs.bundle.outputs.tag }}' --prerelease --target "$sha" \
             --title "/play/ ${sha:0:12}" --notes-file notes.md \
             build/play-release/warp-web.tar.gz build/play-release/warp-web.tar.gz.sha256 build/play-release/release.json
       - name: Keep the newest 15 candidates
-        if: steps.exists.outputs.found == 'false'
+        if: env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release list --limit 200 --json tagName,createdAt --jq '[.[] | select(.tagName | startswith("play-"))] | sort_by(.createdAt) | reverse | .[15:] | .[].tagName' |
             while read -r tag; do gh release delete "$tag" --yes --cleanup-tag || true; done
-  # Safari's engine on a Mac (Playwright's WebKit has WebGPU on Metal; on
-  # Linux it has none): the room and every game, as the Chromium and Firefox
-  # checks. Not blocking yet: it reports, the candidate is published without
-  # it. It becomes a required check once it has passed reliably.
-  webkit:
-    needs: release
-    if: always() && (needs.release.result == 'success' || needs.release.result == 'failure')
-    runs-on: macos-26
-    timeout-minutes: 60
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.inputs.commit || github.sha }}
-      - uses: actions/download-artifact@v4
-        id: bundle
-        continue-on-error: true
-        with:
-          name: warp-web
-          path: build/web
-      - name: WebKit smoke test
-        if: steps.bundle.outcome == 'success'
-        run: |
-          npm install --no-save --no-package-lock playwright@1.63.0
-          npx playwright install webkit
-          node engine/tools/play-smoke.cjs build/web --browser webkit --game-timeout 600 --report build/smoke-webkit.json --shots build/shots-webkit
-      - name: Report
-        if: always() && steps.bundle.outcome == 'success'
-        run: |
-          [ -f build/smoke-webkit.json ] || exit 0
-          python3 - >> "$GITHUB_STEP_SUMMARY" <<'EOF'
-          import json
-          r = json.load(open('build/smoke-webkit.json'))
-          print('### WebKit (Safari engine, macOS) smoke test, not blocking yet\n')
-          for c in r['results']:
-              print(f"- {'ok' if c['ok'] else '**FAIL**'} `webkit:{c['name']}`: {(c['detail'] or '').splitlines()[0] if c['detail'] else ''}")
-          EOF
-      - if: always() && steps.bundle.outcome == 'success'
-        uses: actions/upload-artifact@v4
-        with:
-          name: play-smoke-webkit
-          path: |
-            build/smoke-webkit.json
-            build/shots-webkit
-          if-no-files-found: ignore

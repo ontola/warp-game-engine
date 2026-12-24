@@ -1,0 +1,4 @@
+{"levels": [
+    {"model": "cone_lod1.glb", "below_px": 96},
+    {"model": "cone_lod2.glb", "below_px": 40}
+]}

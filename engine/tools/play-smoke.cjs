@@ -410,10 +410,10 @@ function colours(png) {
       const resumeFrom = log.length;
       await within(page.evaluate(name => window.warp.switch_game(name), g.folder), 30000).catch(e => problems.push('resume: ' + e.message));
       // 20 s, but on the software GPU no shorter than the game's own first
-      // frame took (at most 4 minutes): SwiftShader is still drawing
+      // frame took (at most 15 minutes): SwiftShader is still drawing
       // Sideways' last frames, a minute each, when the room asks it back
       // (resumed after 44 s here, December 2026). A real GPU (gpu-checks.yml) keeps 20 s.
-      const resumeMs = hardware ? 20000 : Math.max(20000, Math.min(240000, r.ms || 0));
+      const resumeMs = hardware ? 20000 : Math.max(20000, Math.min(900000, r.ms || 0));
       let back = { error: `${r.title} did not come back within ${Math.round(resumeMs / 1000)} s (title "${roomTitle}" stayed)` };
       for (const end = Date.now() + resumeMs; Date.now() < end && !problems.length;) {
         const [title, playing] = await page.evaluate(() => [[...document.querySelectorAll("canvas[alt]")].map(c => c.getAttribute("alt")).join("|"), document.documentElement.getAttribute("data-playing")]).catch(() => ['', null]);
@@ -432,7 +432,9 @@ function colours(png) {
       if (!await backToRoom('back-again-from-' + g.folder, false)) { if (await fresh()) continue; break; }
     }
   }
-  const all = await page.evaluate(() => window.__warpAllGaps || []).catch(() => []);
+  // A page that stopped answering (a game still drawing on the software
+  // GPU) held this for 14 minutes after the last check (December 2026).
+  const all = await within(page.evaluate(() => window.__warpAllGaps || []), 30000).catch(() => []);
   if (all.length) console.log('pauses over 250 ms (s since start, ending): ' + all.map(([end, ms, c]) => `${((end - t0) / 1000).toFixed(1)}:${ms}${c ? 'c' : ''}`).join(' '));
   for (const g of games) if (g.folder !== 'next' && !results.some(r => r.name === g.folder)) results.push({ name: g.folder, ok: false, detail: 'not reached' });
   await takeLog();
@@ -448,7 +450,7 @@ function colours(png) {
     console.log(`${shaders.size} WGSL modules in ${shaderDir}`);
   }
   if (report) fs.writeFileSync(report, JSON.stringify({ url, results, log: log.slice(-400) }, null, 1));
-  await browser.close();
+  await within(browser.close(), 60000).catch(() => {});
   server.close();
   process.exit(results.every(r => r.ok) ? 0 : 1);
 })().catch(e => { console.error(e); process.exit(2); });

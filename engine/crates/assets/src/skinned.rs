@@ -17,7 +17,7 @@ mod warp_hair;
 mod warp_look;
 mod warp_human;
 pub use warp_beard::Beard;
-pub use warp_look::Look;
+pub use warp_look::{Features, Look};
 pub use warp_hair::Style as Haircut;
 pub use warp_human::{FaceMood, StreetMaterials, Tailoring};
 mod warp_skin;

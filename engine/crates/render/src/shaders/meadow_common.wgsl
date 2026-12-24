@@ -48,12 +48,19 @@ fn meadow_road_plane_safe(fraction:vec2<f32>,terrain_cell:f32,anchor_radius:f32)
     }
     return min(min(edge.x,edge.y),edge.z)*terrain_cell>=anchor_radius+0.0001;
 }
+// This pair of half-float NaNs cannot encode a finite road gradient.
+// In thinned patches the clearance word holds the retained blade fraction.
+const MEADOW_THINNED:u32=0xffffffffu;
 // All vertices and source LODs of a blade share one unanimated anchor. A
 // rejected blade is absent from depth, colour and motion alike. Zero gradient
 // is the explicit whole-patch fallback; neither camera nor time affects this
 // habitat decision, and the slight edge irregularity is never alpha dither.
 fn meadow_road_anchor_allowed(packed_gradient:u32,usable_clearance:f32,
     anchor_offset:vec2<f32>,world_anchor:vec2<f32>,seed:u32)->bool {
+    if packed_gradient==0u {return true;}
+    if packed_gradient==MEADOW_THINNED {
+        return meadow_random(vec2<i32>(floor(world_anchor*64.0)),227u,seed)<usable_clearance;
+    }
     let gradient=unpack2x16float(packed_gradient);
     if dot(gradient,gradient)==0.0 {return true;}
     let anchor_key=vec2<i32>(floor(world_anchor*64.0));

@@ -1,0 +1,194 @@
+{
+  "size": [
+    1280,
+    720
+  ],
+  "steps": [
+    {
+      "ticks": 35
+    },
+    {
+      "cmd": "lua local b=state.city.breakables; local n,up=0,0; for _,i in b.items do n+=1 end; state.probe={entities=world.count(), capacity=world.capacity(), props=n}",
+      "ticks": 1
+    },
+    {
+      "expect": "/state/probe/props",
+      "min": 400
+    },
+    {
+      "press": [
+        "NORTH"
+      ],
+      "ticks": 1
+    },
+    {
+      "expect": "/state/fleet/players/0/mode",
+      "equals": "drive"
+    },
+    {
+      "note": "Put the car 30 m before the first roadworks, in the kerb lane, aimed along it.",
+      "cmd": "lua local pick; for _,i in state.city.breakables.items do if i.name=='jersey-red' then pick=i break end end; local t=vector.create(math.sin(pick.yaw),0,math.cos(pick.yaw)); local p=pick.pos; if math.abs(t.z)>.5 then local ax=math.round(p.x/56)*56; p=vector.create(p.x+math.sign(ax-p.x)*.3,0,p.z) else local az=math.round(p.z/56)*56; p=vector.create(p.x,0,p.z+math.sign(az-p.z)*.3) end; local car=state.fleet.vehicles[state.fleet.players[1].vehicle]; vehicles.relocate(car.native,p-t*34,math.atan2(-t.x,-t.z)); state.probe.zone=p",
+      "ticks": 2
+    },
+    {
+      "ticks": 190,
+      "mv": [
+        0,
+        1
+      ]
+    },
+    {
+      "ticks": 10,
+      "mv": [
+        0,
+        1
+      ],
+      "capture": "approach.png"
+    },
+    {
+      "ticks": 7,
+      "mv": [
+        0,
+        1
+      ],
+      "capture": "impact0.png"
+    },
+    {
+      "ticks": 7,
+      "mv": [
+        0,
+        1
+      ],
+      "capture": "impact1.png"
+    },
+    {
+      "ticks": 7,
+      "mv": [
+        0,
+        1
+      ],
+      "capture": "impact2.png"
+    },
+    {
+      "ticks": 7,
+      "mv": [
+        0,
+        1
+      ],
+      "capture": "impact3.png"
+    },
+    {
+      "ticks": 7,
+      "mv": [
+        0,
+        1
+      ],
+      "capture": "impact4.png"
+    },
+    {
+      "ticks": 7,
+      "mv": [
+        0,
+        1
+      ],
+      "capture": "impact5.png"
+    },
+    {
+      "ticks": 30,
+      "capture": "after.png"
+    },
+    {
+      "cmd": "lua local n=0; for _,i in state.city.breakables.items do if not i.standing then n+=1 end end; state.probe.down=n",
+      "ticks": 1
+    },
+    {
+      "expect": "/state/probe/down",
+      "min": 4
+    },
+    {
+      "until": "/state/fleet/players/0/speed",
+      "max": 0.4,
+      "max_ticks": 300,
+      "hold": [
+        "SOUTH",
+        "LEFT_TRIGGER"
+      ]
+    },
+    {
+      "note": "Then along a shop front: a caf\u00e9 terrace and fruit crates, driving at it from across the street.",
+      "cmd": "lua local pick; for _,i in state.city.breakables.items do if i.name=='cafe-table' then local n=0; for _,k in state.city.breakables.items do if (k.name=='crate-oranges' or k.name=='crate-apples') and math.abs(k.pos.z-i.pos.z)<2 and math.abs(k.pos.x-i.pos.x)<14 then n+=1 end end; if n>0 then pick=i break end end end; pick=pick or (function() for _,i in state.city.breakables.items do if i.name=='cafe-table' then return i end end end)(); local car=state.fleet.vehicles[state.fleet.players[1].vehicle]; vehicles.relocate(car.native,vector.create(pick.pos.x+.6,0,pick.pos.z+20),0); state.probe.cafe=pick.pos",
+      "ticks": 2
+    },
+    {
+      "ticks": 168,
+      "mv": [
+        0,
+        1
+      ]
+    },
+    {
+      "ticks": 4,
+      "mv": [
+        0,
+        1
+      ],
+      "capture": "cafe0.png"
+    },
+    {
+      "ticks": 5,
+      "mv": [
+        0,
+        1
+      ],
+      "capture": "cafe1.png"
+    },
+    {
+      "ticks": 5,
+      "mv": [
+        0,
+        1
+      ],
+      "capture": "cafe2.png"
+    },
+    {
+      "ticks": 5,
+      "mv": [
+        0,
+        1
+      ],
+      "capture": "cafe3.png"
+    },
+    {
+      "ticks": 5,
+      "mv": [
+        0,
+        1
+      ],
+      "capture": "cafe4.png"
+    },
+    {
+      "ticks": 5,
+      "mv": [
+        0,
+        1
+      ],
+      "capture": "cafe5.png"
+    },
+    {
+      "ticks": 30,
+      "capture": "cafe-after.png"
+    },
+    {
+      "cmd": "lua local n=0; for _,i in state.city.breakables.items do if not i.standing then n+=1 end end; state.probe.down=n",
+      "ticks": 1
+    },
+    {
+      "expect": "/state/probe/down",
+      "min": 16
+    },
+    {
+      "expect": "/errors",
+      "equals": []
+    }
+  ]
+}

@@ -20,8 +20,11 @@ The [motion lab](../../games/motion-lab) exercises both presets, opt-in reactive
 Warp Humans and an optional GPU swarm. The swarm is decorative and follows
 fixed lanes on a horizontal plane. The human response layer runs locally.
 Donut Patrol uses the fitted human rig for jumps, vaults, ledge hangs,
-pull-ups and getting into and out of parked cars. The four traversal poses
-use the existing replicated pose, progress and target fields.
+hand-over-hand traverses, pull-ups and getting into and out of parked cars,
+with the outside hand pulling the door open and shut. Its players and
+patrol officer move their fingers with each action. The five traversal
+poses use the existing replicated pose, progress and target fields.
+Building doors that a hand pushes open are still open.
 
 ## Warp Humans
 
@@ -49,7 +52,9 @@ a bonus. After the hearing, the player takes a seat in Port Donuts. The
 
 [Sideways roadside spectators](roadside-crowds.md) use Warp Humans by default on desktop and web. Groups at the gates and along the course share a pool of up to 256 people across all views. They cheer as cars approach. Roadside crowds preload the face mesh and use it above 56 internal pixels per person. Grass can hide people and water behind it.
 
-Sideways cars can knock over roadside markers and [spectators](roadside-crowds.md#vehicle-contact). The falling spectators use the shared Rapier human joint limits. The road and water meet on both banks of the shallow fords.
+Sideways cars can knock over roadside markers and [spectators](roadside-crowds.md#vehicle-contact). The falling spectators use the shared Rapier human joint limits. Native and browser races blend worn road surfaces and shorten grass at the verge. The terrain material shades exposed beds of rock on steep cuts and damp gravel at the waterline. Streams have a local current, stones and rushes along the banks, and short wakes from moving wheel contacts.
+
+Sideways uses the HDR sky backdrop for distant mountain ranges. The nearer wooded hills remain geometry. Woodland ferns and patches of seasonal flowers bend under passing cars in both native and browser races.
 
 [Tyre sound](audio.md#tyre-sound) in Sideways and Warp Theft Auto uses the shared contact and slip telemetry. The pitch changes with speed and traction. Loose surfaces add a low gravel rumble and wet surfaces damp the rubber squeal.
 

@@ -415,9 +415,11 @@ pub struct MeadowField {
     pub cell: f32,
     pub width: u32,
     pub height: u32,
-    /// Terrain grid points [height, signed road clearance, valid (0/1), certified road-plane radius].
+    /// Terrain grid points [height, signed road clearance, valid (0/1), support].
     /// A positive radius certifies a lower bound for clearance across each triangle of this cell
     /// plus that radius beyond its edges. Zero uses the ordinary within-triangle test.
+    /// Negative support is an optional cutback mask (-0.8 removes 80% of
+    /// blade growth). Cut areas always use the ordinary clearance test.
     /// Interpolate the native triangles split at local x+z <= 1; never
     /// bilinear interpolation across that diagonal or through invalid holes.
     pub samples: Vec<[f32; 4]>,
