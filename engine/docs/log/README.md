@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Downhill Rush made realistic, 24 December](2026-12-24-downhill-rush-realism.md)
 - [Swiss cliffs, distant forest and cloud shape, 23 December](2026-12-23-swiss-depth.md)
 - [Crown groups beyond the planted grid, 23 December](2026-12-23-distant-forest.md)
 - [Swiss ridges and vegetation in the F4 views, 23 December](2026-12-23-swiss-ridges.md)
