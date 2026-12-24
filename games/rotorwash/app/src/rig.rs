@@ -36,6 +36,8 @@ enum Pose {
     Target(usize, usize),
     /// The same vehicle as the thermal sight sees it: hot, in thermal views only.
     HotTarget(usize, usize),
+    /// The burnt ground round it once it is gone.
+    Scorch(usize),
     Round(usize),
     /// Side `.1` of the `.0`th ring ahead on the route.
     Ring(usize, usize),
@@ -322,6 +324,8 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
             pieces.push(Piece { alt: Some(burning[i]), ..piece(hot[i], Pose::HotTarget(k, i)) });
         }
     }
+    let scorch = { let mut p = Primitive { material: burnt.canvas, ..Default::default() }; scorch(&mut p); scene.add_mesh(&p.mesh()) };
+    for k in 0..world.plan.targets.len() { pieces.push(piece(scorch, Pose::Scorch(k))); }
     // Tracers and impact flashes.
     let tracer = scene.add_mesh(&primitives::cube(tracer).mesh());
     let enemy = scene.add_mesh(&primitives::cube(enemy_tracer).mesh());
@@ -392,6 +396,18 @@ fn cyclic_base(cockpit: &Cockpit, seat: Seat) -> Vec3 {
 fn cyclic_length(cockpit: &Cockpit, seat: Seat) -> f32 {
     let grip = cockpit.find(seat, "cyclic").map_or(Vec3::ZERO, |i| Vec3::from(cockpit.switches[i].at));
     if (grip.x - cockpit.eye(seat).x).abs() > 0.15 { 0.12 } else { 0.40 }
+}
+
+/// Ground burnt black in tongues, some seven metres round.
+fn scorch(p: &mut Primitive) {
+    const N: u32 = 64;
+    p.vertices.push(render::cluster::Vertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], uv: [0.5; 2] });
+    for i in 0..N {
+        let a = i as f32 / N as f32 * std::f32::consts::TAU;
+        let r = 5.2 + 0.9 * (a * 5.0).sin() + 0.8 * (a * 11.0 + 1.0).sin() + if i % 2 == 0 { 0.9 } else { -0.5 } * (0.6 + 0.4 * (a * 7.0).cos());
+        p.vertices.push(render::cluster::Vertex { pos: [a.cos() * r, 0.0, a.sin() * r], normal: [0.0, 1.0, 0.0], uv: [a.cos(), a.sin()] });
+        p.indices.extend([0, (i + 1) % N + 1, i + 1]);
+    }
 }
 
 /// The middle and half height of the parts a kind of vehicle comes apart in.
@@ -587,6 +603,8 @@ impl Layout {
                         Affine3A::from_scale_rotation_translation(Vec3::new(wide, wide, side), Quat::from_rotation_arc(Vec3::Z, Vec3::Y * c - across * s), at + (across * c + Vec3::Y * s) * RING_RADIUS)
                     })
                 }
+                // Clear of the ground by more than its coarser patches are off.
+                Pose::Scorch(k) => Some(&world.plan.targets[k]).filter(|t| !t.alive()).map(|t| Affine3A::from_scale_rotation_translation(Vec3::new(1.0, 1.0, 1.0) * (t.dead * 12.0).clamp(0.05, 1.0), Quat::from_rotation_y(k as f32 * 2.1), t.pos + Vec3::Y * 0.05)),
                 Pose::Missile(k) | Pose::Flame(k) => world.missiles.get(k).map(|r| {
                     let dir = r.vel.normalize_or(Vec3::NEG_Z);
                     let at = Affine3A::from_rotation_translation(Quat::from_rotation_arc(Vec3::NEG_Z, dir), r.prev.lerp(r.pos, alpha));

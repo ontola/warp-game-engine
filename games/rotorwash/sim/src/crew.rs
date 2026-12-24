@@ -269,7 +269,7 @@ fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, input: &mu
     // Through the rings on the way; near the hold as high as the sight line
     // to the targets needs, and that height it keeps.
     let want_alt = match (hold, world.plan.waypoints.get(world.progress.waypoint)) {
-        (Some((at, alt)), _) if here.distance(at) < 800.0 => alt.max(floor + 1.95 + 35.0),
+        (Some((at, alt)), _) if here.distance(at) < 800.0 => alt.max(if here.distance(at) < 3.0 * WEAVE { below } else { floor } + 1.95 + 35.0),
         (None, Some(ring)) if face.is_none() => ring.pos.y.max(floor + 1.95 + CLEARANCE),
         _ => floor + 1.95 + want_agl,
     };

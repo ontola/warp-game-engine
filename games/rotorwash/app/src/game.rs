@@ -5,7 +5,7 @@ use crate::fly::{self, Fly};
 use crate::rig::{self, Layout};
 use crate::wrecks::Wrecks;
 use app::{Buttons, Controls, Draw, Frame, Game, KeyCode};
-use glam::{Affine3A, Quat, Vec2, Vec3};
+use glam::{Affine3A, Quat, Vec2, Vec3, Vec4};
 use render::hud::{FontFace, HudDrawList, TextAlign, TextRun};
 use render::debris::BurstSpec;
 use render::gpu_particles::{Emitter, GpuParticles};
@@ -22,6 +22,8 @@ use std::sync::mpsc::{Receiver, channel};
 
 /// Half the height of a Quest 2's view, as a tangent.
 const HEADSET_TAN: f32 = 1.1;
+/// What leans the smoke, m/s.
+const WIND: Vec3 = Vec3::new(2.2, 0.0, 1.3);
 /// Particles alive at once, of all kinds.
 const SPARKS: u32 = 65_536;
 /// The objective's ground is as fine as seen from this high above it, from
@@ -339,6 +341,7 @@ impl Rotorwash {
         let parts = &self.parts;
         self.wrecks = Wrecks::new(&self.world.plan.targets, |kind| parts[match kind { TargetKind::Truck => 0, TargetKind::Aa => 1 }].clone());
         self.sparks.clear();
+        self.sparks.set_wind(WIND);
         self.sparks.set_floor(self.world.plan.objective.y);
         if let Some(l) = &mut self.layout { l.debris.clear(); }
         self.fx.clear();
@@ -804,13 +807,13 @@ impl Rotorwash {
                 self.blast(p, 5.0, 0.5, 50.0);
                 self.sparks.emit(time, &Emitter { position: p, count: 260, spread: 0.5, speed: [15.0, 45.0], life: [0.6, 1.8], ..Emitter::burning() });
             }
-            if beat % 12 == 0 { self.fx.flame(time, t.pos + at(beat / 12) + Vec3::Y * 0.6, 1.7, 5.0, 0.7); }
+            if beat % 10 == 0 { self.fx.flame(time, t.pos + at(beat / 10) * 1.6 + Vec3::Y * 0.4, 2.4, 6.0, 0.75); }
             if beat % 30 == 0 { self.sparks.emit(time, &Emitter { position: t.pos + Vec3::Y * 1.5, radius: 1.2, count: 24, duration: 0.25, ..Emitter::embers() }); }
-            // A column leaning with the wind, wider and thinner on its way up.
-            if beat % 45 == 0 {
-                let step = (beat / 45 % 4) as f32;
-                let lean = Vec3::new(2.0, 7.0, 1.1) * step;
-                self.fx.smoke_cloud(time, t.pos + Vec3::Y * 2.0 + lean, 4.0 + 2.4 * step, Vec3::splat(0.04 + 0.02 * step), 1.3 - 0.2 * step);
+            // A black column that leans with the wind, wider and thinner on
+            // its way up, to be seen from across the valley.
+            if beat % 6 == 0 {
+                self.sparks.emit(time, &Emitter { position: t.pos + Vec3::Y * 1.8, radius: 1.1, count: 2, spread: 0.16, speed: [5.0, 7.5], life: [9.0, 15.0], size: [3.0, 16.0],
+                    color: [Vec4::new(0.012, 0.011, 0.010, 0.62), Vec4::new(0.05, 0.05, 0.052, 0.0)], gravity: -0.35, drag: 0.10, turbulence: 0.8, bounce: 0.0, ..Emitter::dust() });
             }
         }
     }

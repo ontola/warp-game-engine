@@ -843,7 +843,8 @@ fn fx_smoke(in: V) -> @location(0) vec4<f32> {
         // The G channel is baked light transmittance through this same frame.
         // It provides self-shadowed form; it does not sample world shadows.
         var radiance = ambient_light + direct_light * pow(field.g, 1.3 * retirement);
-        let glow = smoke_incandescence(point, bake_time, density);
+        // `extra.z`: cold smoke, not a blast's.
+        let glow = smoke_incandescence(point, bake_time, density) * (1.0 - p.extra.z);
         if glow > 0.0 { radiance += fire_glow(glow) * u.clock.y; }
         weighted_dist += transmission * alpha * (full_entry + (f32(k) + 0.5) * step);
         color += transmission * alpha * radiance;

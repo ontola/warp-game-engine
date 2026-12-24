@@ -41,6 +41,10 @@ no baked smoke. A game that shades cheaply for its frame rate on a fast GPU (a P
 headset) calls `Renderer::set_full_explosions(true)` before
 `prepare_explosions` and keeps both.
 
+`Effects::smoke_cloud` uses the same volume cold: no fire in its core. For a lasting
+column over a wreck, GPU particles (`Emitter::dust`, dark, large, long-lived) are
+continuous and cheaper than a stack of clouds.
+
 For its first 0.6 seconds the plume's core burns: the raymarch adds fire
 emission (the fire billows' heat ramp) weighted by density and by distance
 from the base of the plume, cooling from white-yellow through orange and red
