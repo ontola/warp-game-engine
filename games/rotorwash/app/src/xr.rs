@@ -150,6 +150,10 @@ pub struct VrGame {
 impl VrGame {
     pub fn new(mut game: Rotorwash) -> Self {
         game.vr = true;
+        // The ground is as fine in every direction, which a window's is not:
+        // a little coarser it fits the pool, and stays put.
+        game.fly.terrain_settings.cell_pixels = 36.0;
+        game.fly.terrain_settings.error_pixels = 2.25;
         // Snap turn would turn you out of your seat: the right stick flies.
         let mut space = PlaySpace::new(0.0);
         space.snap_degrees = 0.0;
@@ -476,8 +480,8 @@ impl warp_xr::Game for VrGame {
             // Where they are, beside the session's frame rates in the log.
             if self.game.world.tick % (5 * TICK_HZ as u64) == 0 {
                 let (g, w) = (&self.game, &self.game.world);
-                eprintln!("{:?} seat, sight {:?} zoom {}, {:?}, {:.0} m up, {:.0} m/s, flown by {:?}, damage {:.2}", g.views[0].seat, w.sight, w.tads_fov, w.progress.phase,
-                    w.body.pos.y - g.fly.ground(w.body.pos.x, w.body.pos.z), w.body.vel.length(), w.flying, w.damage);
+                eprintln!("{:?} seat, sight {:?} zoom {}, {:?}, {:.0} m up, {:.0} m/s, flown by {:?}, damage {:.2}, camera feed {}, ground {} patches at x{:.2}", g.views[0].seat, w.sight, w.tads_fov, w.progress.phase,
+                    w.body.pos.y - g.fly.ground(w.body.pos.x, w.body.pos.z), w.body.vel.length(), w.flying, w.damage, self.feeding, g.fly.stats.patches, g.fly.stats.lod_scale);
             }
         }
         // Behind the menu nothing moves, so nothing lies between two ticks.
