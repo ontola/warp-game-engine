@@ -88,6 +88,15 @@ and the measurements and dead ends are in the [development log](log/README.md).
   electrical arcs and tracers; it also leaves exhaust/particle composition sharp.
   The default order is unchanged for other games.
 
+- **Layered terrain.** The five-layer terrain material uses UV.x for
+  distance from the road edge in metres. UV.y runs from 1 to 2 for
+  rock and soil (one plus the up component of the broad terrain normal).
+  Leave it at zero to use the vertex normal. On level ground, extending
+  the value from 2 to 3 adds damp gravel and darkens the bed toward
+  saturation. The game samples water levels while building terrain, so
+  the shoreline needs no separate decal. World-space erosion, bedding
+  and fine grit share their coordinates across chunk boundaries.
+
 - **Blended surfaces and refraction.** Materials given
   `Scene::set_material_blend` (glass, decals) or `set_material_additive`
   skip the visibility buffer and draw afterwards in a small forward pass
@@ -95,8 +104,17 @@ and the measurements and dead ends are in the [development log](log/README.md).
   view, lit with the same sun, sky and shadow code as opaque pixels.
   `Scene::set_material_water` uses an untextured tint and two per-vertex
   values. UV.x is signed depth above the bed in metres. UV.y is coverage
-  from zero at an open bank or endpoint to one inside. Short waves change
-  the reflection over time. The bed stays visible through shallow water.
+  from zero at an open bank or endpoint to one inside. On a horizontal
+  stream, put the unit downstream direction in the vertex normal's XZ
+  components and set Y to zero. A regular upward normal gives open water.
+  Ripples advect with the current. Grazing angles retain the reflection
+  while the bed stays visible in the shallows.
+  For wakes, sample each moving water contact with `water::Wakes::disturb`
+  using a stable source ID, the world-space point on the surface, simulation
+  time in seconds and energy from zero to one. Expire old samples at each
+  tick and clear on stage changes. Call `Renderer::set_water_wakes` once
+  per frame at interpolated presentation time. Up to 32 short segments
+  share a single uniform across all views. Each fades within 0.9 seconds.
   `Scene::set_material_refraction` adds a `Refraction` (index of
   refraction and thickness: `Refraction::WINDOW` for a 4 mm pane,
   `Refraction::SOLID` for a solid reaching the background). With refraction

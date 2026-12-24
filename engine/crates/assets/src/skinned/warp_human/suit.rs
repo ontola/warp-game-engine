@@ -509,6 +509,8 @@ mod tests {
                 makeup: false,
                 haircut: None,
                 anatomy: None,
+                look: None,
+                features: None,
                 caricature: 0,
             },
             Tailoring {

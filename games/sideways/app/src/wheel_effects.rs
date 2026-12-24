@@ -41,6 +41,7 @@ pub struct WheelEffects {
     previous: [Option<Pose>; CARS],
     particles: wheel_fx::Emitter,
     tracks: track_marks::Emitter,
+    wakes: render::water::Wakes,
     births: Vec<Birth>,
     marks: Vec<Stamp>,
     contacts: Vec<wheel_fx::Contact>,
@@ -67,6 +68,7 @@ impl WheelEffects {
     fn with_enabled(seed: u64, enabled: bool) -> Self {
         Self { enabled, seed, last: None, previous: [None; CARS],
             particles: wheel_fx::Emitter::new(seed), tracks: track_marks::Emitter::new(),
+            wakes: render::water::Wakes::default(),
             births: Vec::with_capacity(BIRTH_CAPACITY), marks: Vec::new(), contacts: Vec::with_capacity(WHEELS),
             reset_pending: true, presented_time: 0.0, emitted: [0; 8], by_surface: [0; 8], marks_created: 0,
             births_expired: 0, births_dropped: 0, marks_dropped: 0, stale_contacts: 0,
@@ -109,7 +111,8 @@ impl WheelEffects {
                     race.stage.surface_near(gdcompat::math::v3(point.x,point.y,point.z), wheel.road_hint).0
                 } else { c.surface };
                 c.surface = contact_surface(dry, point.y, level);
-                if c.surface == Surface::Water && level.is_finite() { input.water[wi] = Some(level as f32); }
+                // Surface ripples start in shallower water than the spray.
+                if level.is_finite() && level > point.y as f64 + 0.015 { input.water[wi] = Some(level as f32); }
                 input.contacts.push(c);
             }
             input
@@ -124,6 +127,7 @@ impl WheelEffects {
         if !continuous {
             self.particles.reset(hash(self.seed ^ (tick.round as u64).rotate_left(17)));
             self.tracks.reset(); self.births.clear(); self.marks.clear(); self.contacts.clear();
+            self.wakes.clear();
             self.previous = [None; CARS]; self.reset_pending = true; self.presented_time = 0.0;
         }
         self.last = Some(tick);
@@ -147,6 +151,15 @@ impl WheelEffects {
             }
         }
         if !continuous { return; }
+        let seconds = tick.frame as f64 / HZ;
+        self.wakes.expire(seconds);
+        for c in &self.contacts {
+            let Some(level) = water[c.id as usize] else { continue };
+            let speed = c.forward_speed.hypot(c.lateral_speed).max(c.slide * 0.35);
+            let depth = (level - c.point[1]).max(0.);
+            let energy = ((speed - 0.25) / 10.).clamp(0., 1.).sqrt() * (depth / 0.10).min(1.);
+            self.wakes.disturb(c.id as u32, Vec3::from_array(c.point).with_y(level), seconds, energy);
+        }
         let births = self.particles.tick(tick.frame, &self.contacts, wetness);
         for spawn in births {
             let kind = kind(spawn.kind);
@@ -206,6 +219,7 @@ impl WheelEffects {
             self.marks.drain(..count); self.marks_uploaded += count as u64;
         }
         let time = self.presentation_time(alpha);
+        renderer.set_water_wakes(gpu, &self.wakes, time);
         let due = self.births.partition_point(|b| b.birth_time <= time);
         renderer.update_wheel_particles(gpu, time, &self.births[..due])?;
         self.births_uploaded += due as u64;
@@ -220,6 +234,7 @@ impl WheelEffects {
             "lateral_speed": c.lateral_speed, "tread_speed": c.tread_speed, "load": c.load, "slide": c.slide
         })).collect();
         serde_json::json!({"enabled":self.enabled,"mode":"fixed_tick_shared_wheel_contacts","tick":self.last.map(|t|t.frame),
+            "wake_segments":self.wakes.len(),
             "round":self.last.map(|t|t.round),"simulation_time":self.simulation_time(),"cars_limit":CARS,"wheel_limit":WHEELS,
             "birth_capacity":BIRTH_CAPACITY,"mark_queue_capacity":MARK_CAPACITY,"births_queued":self.births.len(),"marks_queued":self.marks.len(),
             "born_total":self.emitted.iter().sum::<u64>(),"born_by_kind":{"stone":self.emitted[0],"soil":self.emitted[1],"grass":self.emitted[2],
@@ -305,6 +320,27 @@ mod tests {
         fx.observe(tick(100),&inputs(100,1),0.0);assert!(fx.take_reset());
     }
     #[test]
+    fn wakes_start_in_the_shallows_and_clear_on_dry_ground_or_stage_cuts() {
+        let mut fx = WheelEffects::with_enabled(1, true);
+        fx.observe(tick(0), &inputs(0, 1), 0.);
+        let mut shallow = inputs(1, 1);
+        shallow[0].water[1] = Some(0.04);
+        fx.observe(tick(1), &shallow, 0.);
+        assert_eq!(fx.wakes.len(), 1);
+        assert_eq!(fx.emitted[6], 0);
+        for i in 2..115 {
+            fx.observe(tick(i), &inputs(i, 1), 0.);
+        }
+        assert!(fx.wakes.is_empty());
+        let mut wet = inputs(115, 1);
+        wet[0].water[0] = Some(0.1);
+        fx.observe(tick(115), &wet, 0.);
+        assert_eq!(fx.wakes.len(), 1);
+        fx.observe(Tick { round: 2, ..tick(116) }, &wet, 0.);
+        assert!(fx.wakes.is_empty());
+    }
+
+    #[test]
     fn per_contact_water_and_com_velocity_are_physical() {
         assert_eq!(contact_surface(Surface::Grass,0.0,0.5),Surface::Water);
         assert_eq!(contact_surface(Surface::Grass,0.6,0.5),Surface::Grass);
@@ -314,6 +350,7 @@ mod tests {
         assert_eq!(velocity,Vec3::new(3.0,0.0,-2.0));
         let mut fx=WheelEffects::with_enabled(1,true);
         for t in 0..120 {let mut i=inputs(t,1);i[0].contacts[0].surface=Surface::Water;i[0].water[0]=Some(0.5);fx.observe(tick(t),&i,0.0);}
+        assert!(!fx.wakes.is_empty());
         let water:Vec<_>=fx.births.iter().filter(|b|b.kind==Kind::WaterDrop).collect();assert!(!water.is_empty());
         assert!(water.iter().all(|b|b.position.y>=0.5+b.radius));assert!(fx.emitted[0]>0&&fx.emitted[6]>0);
     }

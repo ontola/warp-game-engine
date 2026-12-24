@@ -91,6 +91,7 @@ impl Transparency {
 }
 
 pub(crate) struct Transparency {
+    pub(crate) wakes: crate::water::WakeBuffer,
     pipelines: Pipelines,
     /// Kept to rebuild both native and DLSS pipelines when source changes.
     layout: wgpu::PipelineLayout,
@@ -535,10 +536,16 @@ impl Transparency {
             gpu.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("transparent triangles"),
-                    entries: &[0, 1].map(|binding| wgpu::BindGroupLayoutEntry {
+                    entries: &[0, 1, 2].map(|binding| wgpu::BindGroupLayoutEntry {
                         binding,
-                        visibility: all,
-                        ty: read_buffer,
+                        visibility: if binding == 2 { wgpu::ShaderStages::FRAGMENT } else { all },
+                        ty: if binding == 2 {
+                            wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: None,
+                            }
+                        } else { read_buffer },
                         count: None,
                     }),
                 });
@@ -580,6 +587,7 @@ impl Transparency {
         let pipelines = pipelines(gpu, &layout, &source, refraction.as_ref().map(|r| &r.front_layout), room_reflections);
         let draws = geometry.upload(gpu);
         Some(Self {
+            wakes: crate::water::WakeBuffer::new(gpu),
             pipelines,
             layout,
             source,
@@ -654,6 +662,10 @@ impl Transparency {
                     wgpu::BindGroupEntry {
                         binding: 1,
                         resource: buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: self.wakes.buffer.as_entire_binding(),
                     },
                 ],
             });
