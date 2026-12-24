@@ -642,6 +642,8 @@ local function direct(state, dt: number)
 		c.target = lerp(c.target, target, k)
 		c.fov = lerp(c.fov, fov, k)
 	end
+	-- A fixed shot for pictures: state.look = {pos, target, fov} from the console.
+	if state.look then c.pos, c.target, c.fov, stop = state.look.pos, state.look.target, state.look.fov, 0 end
 	-- Blows and blasts jolt the picture, not the camera's own path.
 	local j = s.shake * math.exp(-(t - s.shake_at) * 7)
 	local jolt = v(sin(t * 71) * j, sin(t * 83 + 1) * j, sin(t * 67 + 2) * j)

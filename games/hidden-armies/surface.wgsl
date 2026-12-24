@@ -170,17 +170,46 @@ fn ha_ground(s: SurfaceIn, fw: f32) -> SurfaceOut {
     return SurfaceOut(col, n, mix(0.95, 0.78, court * (1.0 - gap)), 0.0, vec3<f32>(0.0));
 }
 
+fn ha_crag(a: vec2<f32>, y: f32, fw: f32) -> f32 {
+    let p = vec2<f32>(a.x, a.y + y * 0.8) * 0.19;
+    let r = 1.0 - abs(warp_fbm(p, fw * 0.19) * 2.0 - 1.0);
+    let f = 1.0 - abs(mix(0.5, warp_noise(vec2<f32>(p.x - p.y, p.x * 0.7 + p.y) * 4.3 + y * 0.2), warp_fade(1.2, fw)) * 2.0 - 1.0);
+    return r * 0.7 + f * 0.3;
+}
+
 fn ha_mountain(s: SurfaceIn, fw: f32) -> SurfaceOut {
-    let n = normalize(s.n);
+    // Crags and gullies the mesh is too coarse for, down to a few metres.
     let q = s.p;
+    let a = vec2<f32>(q.x + q.z * 0.35, q.z - q.x * 0.35);
+    let e = max(fw, 0.35);
+    let h0 = ha_crag(a, q.y, fw);
+    let gx = (ha_crag(a + vec2<f32>(e, -0.35 * e), q.y, fw) - h0) / e;
+    let gz = (ha_crag(a + vec2<f32>(0.35 * e, e), q.y, fw) - h0) / e;
+    let gy = (ha_crag(a, q.y + e, fw) - h0) / e;
+    // The mesh is coarse: along a crest its smooth normal, and the crags on
+    // it, may point away from the eye, which would draw a black rim.
+    let d = normalize(s.dir);
+    let flat_ = normalize(normalize(s.n) - d * max(dot(normalize(s.n), d) + 0.08, 0.0));
+    let g = vec3<f32>(gx, gy, gz);
+    let t = normalize(flat_ - (g - flat_ * dot(g, flat_)) * 1.9);
+    let n = normalize(t - d * max(dot(t, d) + 0.05, 0.0));
     let rough = warp_fbm(vec2<f32>(q.x + q.z, q.y * 2.2) * 0.22, fw * 0.3);
-    let strata = warp_noise(vec2<f32>(q.y * 0.9 + rough * 3.0, (q.x - q.z) * 0.03));
-    var col = mix(vec3<f32>(0.082, 0.078, 0.078), vec3<f32>(0.205, 0.188, 0.170), rough) * (0.75 + 0.5 * strata);
-    let wood = (1.0 - smoothstep(4.0, 13.0, q.y + (rough - 0.5) * 9.0)) * smoothstep(0.45, 0.75, n.y);
-    col = mix(col, vec3<f32>(0.030, 0.042, 0.018) * (0.6 + rough), wood);
-    let snow = smoothstep(16.0, 25.0, q.y + (rough - 0.5) * 12.0) * smoothstep(0.48, 0.72, n.y + (rough - 0.5) * 0.35);
-    col = mix(col, vec3<f32>(0.70, 0.74, 0.80), snow);
-    return SurfaceOut(col, n, 0.92, 0.0, vec3<f32>(0.0));
+    // Beds of rock, slightly tilted, one paler than the next.
+    let bed = q.y * 0.55 + (q.x + q.z) * 0.045 + rough * 2.2;
+    let strata = mix(0.5, warp_noise(vec2<f32>(bed, (q.x - q.z) * 0.03)), warp_fade(2.0, fw));
+    var col = mix(vec3<f32>(0.070, 0.066, 0.068), vec3<f32>(0.225, 0.205, 0.182), rough * 0.55 + h0 * 0.55) * (0.62 + 0.76 * strata);
+    // Below the tree line stands forest: crowns as cells, thinning upward.
+    let line = q.y + (rough - 0.5) * 9.0;
+    let crown = warp_cells(vec2<f32>(q.x + q.y * 0.4, q.z + q.y * 0.4) * 0.95);
+    let stand = (1.0 - smoothstep(6.0, 17.0, line)) * smoothstep(0.30, 0.55, flat_.y);
+    let tree = smoothstep(0.02, 0.12, stand - 0.75 * crown.z);
+    let turf = (1.0 - smoothstep(9.0, 20.0, line)) * smoothstep(0.45, 0.75, n.y);
+    col = mix(col, vec3<f32>(0.066, 0.078, 0.028) * (0.7 + 0.6 * rough), turf * 0.8);
+    col = mix(col, vec3<f32>(0.014, 0.026, 0.013) * (0.5 + 1.3 * mix(0.5, smoothstep(0.0, 0.5, crown.y), warp_fade(1.05, fw))), tree);
+    // Snow keeps to the ledges and gullies; steep rock stays bare.
+    let snow = smoothstep(17.0, 25.0, q.y + (rough - 0.5) * 12.0) * smoothstep(0.44, 0.66, mix(n.y, flat_.y, 0.45) + (h0 - 0.5) * 0.22);
+    col = mix(col, vec3<f32>(0.68, 0.73, 0.80), snow);
+    return SurfaceOut(col, normalize(mix(n, flat_, snow * 0.55)), mix(0.95, 0.80, snow), 0.0, vec3<f32>(0.0));
 }
 
 fn game_surface(s: SurfaceIn) -> SurfaceOut {

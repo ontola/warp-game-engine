@@ -5,8 +5,8 @@
 //  1 knit (the player's colour)  2 entity's own colour   3 lake (uv.x depth)
 //  4 carved stone   5 ground (uv.x distance to the path)  6 mountain
 //  7 gold   8 bronze   9 timber   10 roof tile (uv: one per tile)
-// 11 plaster   12 hedge   13 pale slab   14 goose slab   15 lit window
-// 16 iron   17 bone   18 marble
+// 11 plaster   12 hedge twigs   13 pale slab   14 goose slab   15 lit window
+// 16 iron   17 bone   18 marble   19 hedge leaf (uv: id, along)
 
 struct SurfaceIn {
     kind: u32,
@@ -152,18 +152,46 @@ fn gt_lake(s: SurfaceIn, fw: f32, depth: f32) -> SurfaceOut {
     return SurfaceOut(w.albedo * (1.0 - 0.86 * w.foam), w.normal, mix(0.92, w.rough, smoothstep(0.02, 0.10, depth)), 0.0, vec3<f32>(0.0));
 }
 
-fn gt_mountain(s: SurfaceIn, fw: f32) -> SurfaceOut {
+fn gt_crag(a: vec2<f32>, y: f32, fw: f32) -> f32 {
+    let p = vec2<f32>(a.x, a.y + y * 0.8) * 0.19;
+    let r = 1.0 - abs(warp_fbm(p, fw * 0.19) * 2.0 - 1.0);
+    let f = 1.0 - abs(mix(0.5, warp_noise(vec2<f32>(p.x - p.y, p.x * 0.7 + p.y) * 4.3 + y * 0.2), warp_fade(1.2, fw)) * 2.0 - 1.0);
+    return r * 0.7 + f * 0.3;
+}
 
-    let n = normalize(s.n);
+fn gt_mountain(s: SurfaceIn, fw: f32) -> SurfaceOut {
+    // Crags and gullies the mesh is too coarse for, down to a few metres.
     let q = s.p;
+    let a = vec2<f32>(q.x + q.z * 0.35, q.z - q.x * 0.35);
+    let e = max(fw, 0.35);
+    let h0 = gt_crag(a, q.y, fw);
+    let gx = (gt_crag(a + vec2<f32>(e, -0.35 * e), q.y, fw) - h0) / e;
+    let gz = (gt_crag(a + vec2<f32>(0.35 * e, e), q.y, fw) - h0) / e;
+    let gy = (gt_crag(a, q.y + e, fw) - h0) / e;
+    // The mesh is coarse: along a crest its smooth normal, and the crags on
+    // it, may point away from the eye, which would draw a black rim.
+    let d = normalize(s.dir);
+    let flat_ = normalize(normalize(s.n) - d * max(dot(normalize(s.n), d) + 0.08, 0.0));
+    let g = vec3<f32>(gx, gy, gz);
+    let t = normalize(flat_ - (g - flat_ * dot(g, flat_)) * 1.9);
+    let n = normalize(t - d * max(dot(t, d) + 0.05, 0.0));
     let rough = warp_fbm(vec2<f32>(q.x + q.z, q.y * 2.2) * 0.22, fw * 0.3);
-    let strata = warp_noise(vec2<f32>(q.y * 0.9 + rough * 3.0, (q.x - q.z) * 0.03));
-    var col = mix(vec3<f32>(0.082, 0.078, 0.078), vec3<f32>(0.205, 0.188, 0.170), rough) * (0.75 + 0.5 * strata);
-    let wood = (1.0 - smoothstep(4.0, 13.0, q.y + (rough - 0.5) * 9.0)) * smoothstep(0.45, 0.75, n.y);
-    col = mix(col, vec3<f32>(0.030, 0.042, 0.018) * (0.6 + rough), wood);
-    let snow = smoothstep(16.0, 25.0, q.y + (rough - 0.5) * 12.0) * smoothstep(0.48, 0.72, n.y + (rough - 0.5) * 0.35);
-    col = mix(col, vec3<f32>(0.70, 0.74, 0.80), snow);
-    return SurfaceOut(col, n, 0.92, 0.0, vec3<f32>(0.0));
+    // Beds of rock, slightly tilted, one paler than the next.
+    let bed = q.y * 0.55 + (q.x + q.z) * 0.045 + rough * 2.2;
+    let strata = mix(0.5, warp_noise(vec2<f32>(bed, (q.x - q.z) * 0.03)), warp_fade(2.0, fw));
+    var col = mix(vec3<f32>(0.070, 0.066, 0.068), vec3<f32>(0.225, 0.205, 0.182), rough * 0.55 + h0 * 0.55) * (0.62 + 0.76 * strata);
+    // Below the tree line stands forest: crowns as cells, thinning upward.
+    let line = q.y + (rough - 0.5) * 9.0;
+    let crown = warp_cells(vec2<f32>(q.x + q.y * 0.4, q.z + q.y * 0.4) * 0.95);
+    let stand = (1.0 - smoothstep(6.0, 17.0, line)) * smoothstep(0.30, 0.55, flat_.y);
+    let tree = smoothstep(0.02, 0.12, stand - 0.75 * crown.z);
+    let turf = (1.0 - smoothstep(9.0, 20.0, line)) * smoothstep(0.45, 0.75, n.y);
+    col = mix(col, vec3<f32>(0.066, 0.078, 0.028) * (0.7 + 0.6 * rough), turf * 0.8);
+    col = mix(col, vec3<f32>(0.014, 0.026, 0.013) * (0.5 + 1.3 * mix(0.5, smoothstep(0.0, 0.5, crown.y), warp_fade(1.05, fw))), tree);
+    // Snow keeps to the ledges and gullies; steep rock stays bare.
+    let snow = smoothstep(17.0, 25.0, q.y + (rough - 0.5) * 12.0) * smoothstep(0.44, 0.66, mix(n.y, flat_.y, 0.45) + (h0 - 0.5) * 0.22);
+    col = mix(col, vec3<f32>(0.68, 0.73, 0.80), snow);
+    return SurfaceOut(col, normalize(mix(n, flat_, snow * 0.55)), mix(0.95, 0.80, snow), 0.0, vec3<f32>(0.0));
 }
 
 fn game_surface(s: SurfaceIn) -> SurfaceOut {
@@ -178,7 +206,10 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         case 5u: { return gt_ground(s, fw, uv.x); }
         case 6u: { return gt_mountain(s, fw); }
         case 7u, 8u: {
-            let g = warp_noise3(s.local * 34.0) * 0.6 + warp_noise3(s.local * 9.0) * 0.4;
+            // Beaten and rubbed: noise turned between octaves, so no grid shows.
+            let q = s.local;
+            let r = vec3<f32>(q.x * 0.8 + q.z * 0.6, q.y + 0.35 * q.x, q.z * 0.8 - q.x * 0.6);
+            let g = warp_noise3(q * 5.3) * 0.40 + warp_noise3(r * 13.0) * 0.32 + mix(0.5, warp_noise3(q.zxy * 37.0 + r * 9.0), warp_fade(0.03, fw)) * 0.28;
             let c = select(vec3<f32>(0.42, 0.25, 0.11), vec3<f32>(0.93, 0.60, 0.21), s.kind == 7u);
             return SurfaceOut(mix(c * 0.50, c, smoothstep(0.25, 0.60, g)), n, mix(0.50, 0.24, g), 1.0, none);
         }
@@ -207,17 +238,18 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
             return SurfaceOut(c, gt_bump_n(n, q, fw, 0.5), 0.94, 0.0, none);
         }
         case 12u: {
-            // Leaves: small cells, each turned its own way to the light.
-            let q = gt_uv(s.p, s.n) * 21.0;
-            let c = warp_cells(q);
-            let k = warp_fade(0.06, fw);
-            let gap = mix(0.6, smoothstep(0.02, 0.35, c.y), k);
-            let id = mix(0.5, c.z, k);
-            let big = warp_noise3(s.p * 2.6);
-            var col = mix(vec3<f32>(0.022, 0.050, 0.010), vec3<f32>(0.090, 0.150, 0.028), id * 0.7 + big * 0.3) * (0.25 + 0.95 * gap);
-            col *= 0.45 + 0.55 * smoothstep(0.0, 0.5, s.p.y);
-            let tilt = (warp_h23(vec2<f32>(c.z * 97.0, 3.0)) - vec3<f32>(0.5)) * 0.9 * k;
-            return SurfaceOut(col, normalize(n + tilt), 0.62, 0.0, none);
+            // The hollow behind the leaves of kind 19: hardly any light comes
+            // back from between them, and no sheen (a dark metal has none).
+            return SurfaceOut(vec3<f32>(0.050, 0.085, 0.022), n, 1.0, 1.0, none);
+        }
+        case 19u: {
+            // Box leaves (uv: a number per leaf, the way along it): the
+            // young ones paler, darker down where the light does not come.
+            let young = smoothstep(0.72, 1.0, uv.x) * smoothstep(0.25, 0.7, s.p.y);
+            var col = mix(vec3<f32>(0.070, 0.150, 0.026), vec3<f32>(0.135, 0.245, 0.046), fract(uv.x * 7.0));
+            col = mix(col, vec3<f32>(0.270, 0.390, 0.085), young * 0.8);
+            col *= (0.72 + 0.45 * uv.y) * (0.45 + 0.55 * smoothstep(0.0, 0.5, s.p.y)) * (0.8 + 0.4 * warp_noise3(s.p * 2.6));
+            return SurfaceOut(col, n, 0.78, 0.0, none);
         }
         case 13u: { return gt_slab(s, fw, false); }
         case 14u: { return gt_slab(s, fw, true); }

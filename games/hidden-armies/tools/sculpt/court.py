@@ -275,7 +275,7 @@ def land():
     """Court paving to meadow, then a ring of peaks; the castles stand at y = +-13."""
     reset(); g = kind_mat('ground'); m = kind_mat('mountain'); out = []
     def gh(x, y):
-        d = max(abs(x) / 11.5, abs(y) / 15.0); far = max(0, math.hypot(x, y) - 16)
+        d = max(abs(x) / 19.5, abs(y) / 16.0); far = max(0, math.hypot(x, y) - 24)
         return (0 if d < 1 else 0.6 * noise.noise(Vector((x * 0.09, y * 0.09, 3))) * min(1, (d - 1) * 2)) + 0.045 * far * (0.5 + noise.noise(Vector((x * 0.035, y * 0.035, 9)))) - 0.02
     rs = np.concatenate([np.linspace(0, 16, 24), np.geomspace(17, 74, 26)]); n = 120
     V = [(r * math.cos(TAU * k / n), r * math.sin(TAU * k / n), gh(r * math.cos(TAU * k / n), r * math.sin(TAU * k / n))) for r in rs for k in range(n)]

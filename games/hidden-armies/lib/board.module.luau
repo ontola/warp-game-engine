@@ -34,7 +34,30 @@ local function put(name: string, pos: vector, yaw: number?, size: number?): numb
 	return world.spawn(name, { pos = pos, rot = vec(0, yaw or 0, 0), size = size or 1, solid = false, tag = "scenery" })
 end
 
+-- Grass over the flat land either side of the court, denser away from its
+-- broken edge, with wild flowers in drifts.
+local function meadow()
+	local patches, cut = {}, {}
+	for _, s in { -1, 1 } do
+		table.insert(patches, { pos = vec(s * 13.6, -0.02, 0), width = 10.6, depth = 27 })
+		-- The court's stones run out unevenly.
+		for i = 0, 8 do
+			local w = 1.3 + 1.2 * math.abs(sin(i * 2.7 + s))
+			table.insert(cut, { pos = vec(s * (8.2 + w / 2 - 0.2), 0, -12 + i * 3), width = w, depth = 1.6 + math.abs(sin(i * 4.1 + s)), yaw = sin(i * 3.3) * 0.5 })
+		end
+	end
+	grass.set({ patches = patches, cutouts = cut, seed = 5, growth = 0.36, distance = 50 })
+	for i = 1, if game.phone() then 50 else 180 do
+		local d = i % 16
+		local s = if d % 2 == 0 then 1 else -1
+		local b, w = i * 2.399963, 1.6 * math.sqrt((i * 0.754878) % 1)
+		local p = vec(s * (10.6 + 6.5 * ((d * 0.618) % 1)) + cos(b) * w, -0.04, -11.5 + 23 * ((d * 0.7548) % 1) + sin(b) * w)
+		put(`assets/court/flowers-{(d + (if i % 5 == 0 then 1 else 0)) % 4}.glb`, p, b * 3, 0.46 + 0.2 * math.abs(sin(i * 5.3)))
+	end
+end
+
 function M.build(seed: number)
+	meadow()
 	put("assets/court/board.glb", vec(0, 0, 0))
 	put("assets/court/ground.glb", vec(0, 0, 0))
 	put("assets/court/peaks.glb", vec(0, 0, 0))
