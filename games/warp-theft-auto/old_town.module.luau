@@ -10,6 +10,7 @@ local square = require("old_town_square")
 local plan = require("old_town_plan")
 local belfry = require("old_town_belfry")
 local pave = require("old_town_paving")
+local facade = require("facade")
 local town = {}
 local v = vector.create
 local Y = v(0,1,0)
@@ -71,6 +72,7 @@ local function house(s,owner,lot,obstacle)
 			shells.part(owner,proxy,r)
 		end
 	end
+	facade.lot(s,owner,lot)
 	for _,mesh in art.house(lot) do
 		world.set(mesh,{pos=v(lot.x,0,lot.z),rot=v(0,lot.yaw,0)})
 		table.insert(owner.masonry,mesh)
@@ -131,6 +133,7 @@ local function districtRow(s,y,name,ix,iz,side,row,groundFloor,obstacle,lotSeed)
 		if (i+side+iz)%4~=0 then lot.rise = 1.12+.09*(seed%4) end
 		house(s,owner,lot,obstacle)
 	end
+	facade.finish(owner)
 end
 
 function town.build(s,ix,iz,x,y,z,groundFloor,obstacle,lotSeed)
@@ -173,10 +176,11 @@ function town.build(s,ix,iz,x,y,z,groundFloor,obstacle,lotSeed)
 			if index~=3 or side<0 then lot.rise = 1.18+.105*(seed%3) end
 			house(s,owner,lot,obstacle)
 		end
+		facade.finish(owner)
 	end
 	washing(t,t.houses[2],t.houses[5])
 	square.build(s,x,y,z,obstacle)
-	belfry.build(s,56,y,112,obstacle)
+	belfry.build(s,56,y,112,obstacle,facade)
 	pave.build(y)
 end
 

@@ -267,8 +267,17 @@ local function office(s,x,z,ix,iz,seed)
     local use=architecture.program(city.district(x,z),"office",ix,iz,nil,noise(seed,ix,iz,71))
     local lobby = groundFloor(s,"office",x,z,w+6,d+4,LIMESTONE,29,lotSeed(seed,ix,iz,61),use)
     if ix==1 and iz==-1 then
-        architecture.tower(s,lobby,"flatiron",w,d,h,tone,OFFICE)
+        local plan=architecture.tower(s,lobby,"flatiron",w,d,h,tone,OFFICE)
         shells.trim(lobby,sign(x,BLOCK_Y+3.44,z+d/2+2.16,6.0,1.20,"#24616a",1))
+        local base=BLOCK_Y+GROUND_HEIGHT
+        local rim={top=base+h+.4,overhang=0,depth=.4}
+        dress(s,lobby,{
+            {style="lobby",x=x,z=z,w=w+6,d=d+4,base=BLOCK_Y,top=base,street=BLOCK_Y,front=true,
+                rim={top=base,overhang=0,depth=1}},
+            {style="office",walls=facade.polygon(plan),x=x,z=z,base=base,top=base+h,street=BLOCK_Y,
+                fascia=false,from=base,rim=rim},
+        },{{salt=7,keep={},opts={style="office",x=x,z=z,w=w,d=d,rim=rim,
+            inside=function(px,pz) return architecture.touches(plan,px,pz,0) end}}})
         return
     end
     local tower
@@ -338,9 +347,18 @@ local function hotel(s,x,z,ix,iz,seed)
         end
         if ix==-1 and iz==1 and side<0 then
             h=math.max(12.4,h)
-            architecture.tower(s,b,"deco",w,d,h-GROUND_HEIGHT,tone,HOTEL)
+            local plan=architecture.tower(s,b,"deco",w,d,h-GROUND_HEIGHT,tone,HOTEL)
             shells.part(b,obstacle(s,u,BLOCK_Y+h+1.93,z-2,w*.67,3.06,d*.54,tone,HOTEL))
             shells.part(b,obstacle(s,u,BLOCK_Y+h+3.63,z-2,w*.7,.34,d*.56,LIMESTONE))
+            local base=BLOCK_Y+GROUND_HEIGHT
+            local rim={top=BLOCK_Y+h+.4,overhang=0,depth=.4}
+            dress(s,b,{
+                {style="lobby",x=u,z=center,w=w,d=b.d,base=BLOCK_Y,top=base,street=BLOCK_Y,front=true,
+                    rim={top=base,overhang=0,depth=.3}},
+                {style="hotel",walls=facade.polygon(plan),x=u,z=center,base=base,top=BLOCK_Y+h,street=BLOCK_Y,
+                    fascia=false,from=base,rim=rim},
+            },{{salt=11,keep={{x=u,z=z-2,w=w*.7,d=d*.56}},opts={style="hotel",x=u,z=center,w=w,d=d,rim=rim,
+                inside=function(px,pz) return architecture.touches(plan,px,pz,0) end}}})
         else
             shells.body(b,tone,HOTEL,obstacle(s,u,BLOCK_Y+(h+GROUND_HEIGHT)/2,center,w,h-GROUND_HEIGHT,b.d,tone,HOTEL))
             shells.part(b,obstacle(s,u,BLOCK_Y+h+.2,center,w+.5,.4,b.d+(if home then 0 else .55),LIMESTONE))
