@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [What every large game costs, and what came out of it, 24 December](2026-12-24-render-costs-all-games.md)
 - [Voxel forest against baked card trees, 24 December](2026-12-24-forest-voxels-or-cards.md)
 - [Downhill Rush: ground that is sharp from the race camera, 24 December](2026-12-24-downhill-rush-crisp-ground.md)
 - [Downhill Rush made realistic, 24 December](2026-12-24-downhill-rush-realism.md)

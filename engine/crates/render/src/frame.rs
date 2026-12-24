@@ -290,14 +290,11 @@ fn split_full_shade_mode() -> u32 {
 
 /// KERN_SPLIT_CLASSES: the full split also in scenes with terrain, grass,
 /// tracks, a meadow or cars, the terrain's surface in a kernel of its own.
-/// Default on in a browser, where load time is the point (Sideways waited
-/// 19 of its 25 s for one kernel that holds everything, RTX 5070 Ti,
-/// 22 December 2026); off natively, where the GPU time is the same
-/// (Sideways 13.6 against 13.9 ms at 1440p, shade-split-plan.md).
-fn split_classes() -> bool {
-    let sw = &crate::switches::SPLIT_CLASSES;
-    if sw.on() { true } else if sw.off() { false } else { cfg!(target_arch = "wasm32") }
-}
+/// On: in a browser for load time (Sideways waited 19 of its 25 s for one
+/// kernel that holds everything, RTX 5070 Ti, 22 December 2026), natively
+/// for GPU time too (Donut Patrol, four players in 4K on that card: 1.9 to
+/// 2.2 ms less a frame, 24 December 2026). 0: one kernel in those scenes.
+fn split_classes() -> bool { !crate::switches::SPLIT_CLASSES.off() }
 
 /// The browser has no environment: `?split_shade=0|1|2` there sets
 /// [`split_full_shade_mode`] through this (app::web), to measure whether
