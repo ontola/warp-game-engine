@@ -103,7 +103,7 @@ Packages `sideways` (sim), `cli` (bin `sideways`), `gdcompat`, `sideways-web`. C
 
 - **Assets**
   - Cars `assets/cars/{asti_stradale,mv6,toyama_xr}.glb` (CC BY 4.0, attribution), paints in `data/car_materials.luau`, specs in `data/cars.luau`. Donut Patrol already reuses them. [reusable]
-  - Trees: 8 card trees `assets/trees/cards/*.glb` (made by `games/bake_woodland.py`), fir `.kmesh`, bark/twig/impostor textures. [reusable]
+  - Trees: 8 card trees `assets/trees/cards/*.glb` (made by `games/bake_woodland.py`; planted as a streaming forest by `engine/crates/app/examples/terrain_fly/card_forest.rs`), fir `.kmesh`, bark/twig/impostor textures. [reusable]
   - Props `assets/props/` fern, mossy rocks, stump (Poly Haven CC0). Ground PBR `assets/textures/*.jpg` (23, CC0). Grass clump atlas `assets/grass/` (CC0). HDR sky `assets/sky/sky_2k.hdr` (CC0). [reusable]
 - **Logic**
   - Handling re-exports `physics::vehicle` [shared]; handling bench `sim/src/bench.rs`; pure-pursuit racing bot `sim/src/ai.rs` [reusable].

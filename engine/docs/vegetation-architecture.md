@@ -517,6 +517,29 @@ Run `cargo run --locked -p assets --example tree_strips -- OUT_DIR` to
 compare the phone geometry, full boxes and fitted strips in a fixed view.
 The example forces one representation at a time for the whole hillside.
 
+### The streaming forest as baked cards
+
+`KERN_FOREST_CARDS=1` draws the forest of `terrain_fly` (and of Rotorwash,
+which embeds it) with the woodland models Sideways ships, on exactly the spots
+the GPU forest plants (`terrain_fly/card_forest.rs`). A tree is 680 to 1800
+triangles near, 109 to 190 further off, then a strip of at most 24. They are
+ordinary instances in `render::slots`: no voxels, branch selection or paging
+exist in such a scene. A worker replants the slots as the camera moves, trees
+that stay keep their slot. Trees stand within 1200 m; past that the terrain
+paints the forest from the same strip atlas (`tree_impostor::canopy`,
+`procedural_terrain::canopy_forest_sites`), and `StripFade` lets the strips
+dissolve on exactly the pixels the painted crowns take over.
+
+Shrubs have no card model yet and are left out. A scene with `--grass` still
+uses the GPU forest for both.
+
+Needles are finer than a texel a few metres away. The usual cutout mips scale
+alpha until as many texels pass as at full size, which fills the dense middle
+of a spray and drops its fringe: needles turn into broad flat leaves. Layers
+in `Scene::halftone_layers` get mips of whole texels instead, spread by error
+diffusion so that every spot keeps its own cover (`texture_mips.rs`). Only the
+card forest asks for it so far; the baked trees of other games can.
+
 ### Wind on baked trees
 
 The full renderer layers three movements on a registered tree.

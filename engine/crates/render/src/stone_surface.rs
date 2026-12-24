@@ -399,14 +399,14 @@ mod tests {
             size: crate::frame::TEXTURE_SIZE,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             fill: [255; 4],
-            preserve_alpha: true,
+            cutout: crate::texture_cache::Cutout::Balanced,
             linear_cutout_rgb: true,
         };
         let normal_settings = crate::texture_cache::Settings {
             size: 1024, // frame::NORMAL_SIZE; the array constant is private.
             format: wgpu::TextureFormat::Rgba8Unorm,
             fill: [128, 128, 255, 255],
-            preserve_alpha: false,
+            cutout: crate::texture_cache::Cutout::No,
             linear_cutout_rgb: true,
         };
         let (mips, _) =
