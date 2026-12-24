@@ -1220,6 +1220,10 @@ impl Game for Racer {
                     max: glam::Vec3::new(at.x + 700., level + 220., at.y + 700.),
                 }
             }).collect();
+            // The forest's light does not change: capture a box once, when
+            // it moves (about 1.5 ms on a 5070 Ti that frame), never again
+            // in place (the default re-captures one probe every frame).
+            renderer.set_reflection_probe_interval(u32::MAX);
             renderer.set_reflection_probes(&boxes)?;
         }
         if let Some(done) = self.loading_progress() {
