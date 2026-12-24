@@ -1,0 +1,14 @@
+Real helicopter recordings, for comparing Rotorwash's own sound with. Reference
+only: the game does not play them. All are CC0 1.0 (public domain), checked on
+each Freesound page on 24 December 2026. Fetched through the Hugging Face
+mirror MoamenElSayed/freesound-commercial-50k, cut and encoded as Ogg Vorbis.
+
+File                       Title | Author | Link | Cut (seconds of the original)
+cockpit-in-flight.ogg      Helicopter blades | C-V | https://freesound.org/people/C-V/sounds/528542/ | 4-29
+startup-turbine.ogg        eurocopter b2 | joly1 | https://freesound.org/people/joly1/sounds/81454/ | 14-54
+takeoff-close.ogg          eurocopter b2 | joly1 | https://freesound.org/people/joly1/sounds/81454/ | 96-136
+hover-close.ogg            G36-19-Helicopter Constant Hover | craigsmith | https://freesound.org/people/craigsmith/sounds/438602/ | 3-28
+blackhawk-flyby.ogg        Blackhawk fly by - Bayocean | nvisiblesound | https://freesound.org/people/nvisiblesound/sounds/571438/ | 2-24
+transport-blade-slap.ogg   helicopter big2 | deleted_user_229898 | https://freesound.org/people/deleted_user_229898/sounds/71488/ | 0-20
+
+Licence of every file: https://creativecommons.org/publicdomain/zero/1.0/
