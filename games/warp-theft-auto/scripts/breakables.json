@@ -98,7 +98,7 @@
       "capture": "after.png"
     },
     {
-      "cmd": "lua local n=0; for _,i in state.city.breakables.items do if not i.standing then n+=1 end end; state.probe.down=n",
+      "cmd": "lua local n=0; for _,i in state.city.breakables.items do if not props.standing(i.id) then n+=1 end end; state.probe.down=n",
       "ticks": 1
     },
     {
@@ -179,7 +179,7 @@
       "capture": "cafe-after.png"
     },
     {
-      "cmd": "lua local n=0; for _,i in state.city.breakables.items do if not i.standing then n+=1 end end; state.probe.down=n",
+      "cmd": "lua local n=0; for _,i in state.city.breakables.items do if not props.standing(i.id) then n+=1 end end; state.probe.down=n",
       "ticks": 1
     },
     {

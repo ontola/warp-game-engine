@@ -1,7 +1,8 @@
 //! cargo run --locked -p warp --example wta_climb -- <frames-directory> [game-directory] [shots]
 //! Three street-level shots, one PNG per two simulation ticks (30 fps).
-//! `shots` is a comma-separated subset of bench, kiosk, car and the close
-//! views of the hands, kiosk-close and car-close (default: the first three).
+//! `shots` is a comma-separated subset of bench, kiosk, car, the close
+//! views of the hands, kiosk-close and car-close, and door, walking through
+//! an office's glass doors (default: the first three).
 use app::{Buttons, Controls, Game, Headless};
 use std::path::{Path, PathBuf};
 use warp::{LuaGame, Overrides};
@@ -59,6 +60,7 @@ fn main() -> Result<(), String> {
             world.place(p.body,pos+v(0,.85,0),yaw)
             p.pos,p.yaw,p.view,p.pitch=pos,yaw,yaw,0
             p.walk.yaw,p.walk.vel=yaw,v(0,0,0)
+            p.holstered=true
             p.cam:snap()
         "#
         ))?;
@@ -184,6 +186,12 @@ fn main() -> Result<(), String> {
             (12, STOP, true),
             (28, STOP, false),
         ],
+    )?;
+    shot(
+        "door",
+        "v(28.4,.12,-10.2),0",
+        "pos=v(30.9,1.7,-10.9),target=v(28.3,1.15,-13.4),fov=44",
+        &[(52, [0., 0.45], false), (10, STOP, false)],
     )?;
     Ok(())
 }

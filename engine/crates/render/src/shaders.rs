@@ -304,6 +304,11 @@ pub(crate) struct Tables {
     pub overrides: std::collections::HashMap<String, std::collections::BTreeSet<String>>,
 }
 
+/// What a renderer needs to know of the game-free shade text, once per
+/// process: read it now, at a moment of the caller's choosing (~0.25 s in a
+/// browser).
+pub fn read_game_free_shade() { tables(&game_free_shade_source()); }
+
 /// Both tables of `source`, parsed once per text (a few texts are kept: the
 /// game-free one, which every game shares, and a game's). A module that
 /// does not parse or validate gives empty tables: nothing is made from the

@@ -29,6 +29,10 @@ Change, which only matters on wasm32 (the WebGPU backend):
   A pipeline equal to one still compiling waits for that one instead of
   being asked for again (`memo_async`).
 
+- `wgpu::webgpu::set_skip_uploads(true)` (Warp addition): buffer and texture
+  writes and initial buffer contents go nowhere, for a renderer built only to
+  learn its pipelines.
+
 - `wgpu::webgpu::set_shader_salt(n)` (Warp addition): renames every WGSL
   entry point to `NAME_wsN` and asks pipelines for that name, so the
   browser's shader caches miss (`?shader_salt=N` in the browser host).

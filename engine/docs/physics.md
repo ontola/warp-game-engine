@@ -228,6 +228,40 @@ Growing Guns uses it on the presentation side (`app/src/view/`): corpses
 that tumble, ragdolls and gibs. Its deterministic gameplay stays on
 `kern::collide`.
 
+## Breakable props (`physics::knockdown`, Luau `props`)
+
+Cones, barriers, crates, bins and other roadside props that a car knocks
+flying. Not rigid bodies: each prop is a box (`Kind`: half extents, mass,
+`give`, `lift`, `tall`, `pointed`) standing on its foot until a car's box
+reaches it or a blast does. Then it leaves a little faster than the bumper
+(momentum exchange with the car's mass), tumbles, bounces off walls and the
+ground, and settles on the box face nearest to its tumble (a `pointed` cone
+never on its top). `give` is the momentum a bolted prop (hydrant, bollard,
+bench) takes out of the car before it lets go. Every `Strike` reports the
+impulse on the car; the game decides whether to apply it.
+
+```rust
+use physics::knockdown::{Car, Flat, Kind, Knockdown};
+let mut k = Knockdown::new();
+let cone = k.add_kind(Kind { half: Vec3::new(0.19, 0.35, 0.19), mass: 3.5, lift: 0.45, pointed: true, ..Default::default() });
+let id = k.add(cone, foot, yaw);
+let strikes = k.strike(&cars);          // after the cars moved this tick
+let moved = k.step(dt, &Flat(0.0));     // or your own `Ground` (floor, walls)
+let (foot, rotation) = k.pose(id);
+```
+
+Luau games get it as `props` (the fleet's cars are read for them):
+`props.kind(name, {half, mass, give, lift, tall, pointed})`,
+`props.add(entity, kind)` (the entity's position is the foot),
+`props.step(dt, {floor=function(x,z), walls=tag})` once a tick after
+`vehicles.step`, returning strikes `{id, kind, point, speed, strength, car,
+impulse}` for sounds and effects (it applies the impulses to the cars unless
+`push=false`), `props.blast(pos, radius)`, `props.restore_away(points,
+seconds, radius, max)` to put props back out of sight, `props.count()` and
+`props.standing(entity)`. Donut Patrol's street (`breakables.module.luau`)
+uses it with 751 props; Sideways' hay bales and start cones use the Rust
+module directly and leave the race physics alone.
+
 ## Not there yet
 
 - A collision layer for simple games beyond boxes: no meshes or

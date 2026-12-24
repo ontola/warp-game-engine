@@ -10,7 +10,7 @@ local function inEarshot(pos, seats, range)
 	return false
 end
 
-local idleRpm = {motor_sport=850, motor_wagon=800}
+local idleRpm = {motor_sport=850, motor_wagon=800, motor_hatch=900, motor_mv6=1000, motor_van=750}
 
 -- Car voices stay attached to their emitters across every listener's view.
 function ambience.tick(fleet)

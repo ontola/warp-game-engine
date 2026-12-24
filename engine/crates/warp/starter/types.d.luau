@@ -373,7 +373,8 @@ declare humans: {
 	-- cycle rides a bike: ride puts pelvis, chest, both hands and both feet, in the
 	-- person's own space (+X left, +Y up, +Z ahead, metres from pos); the body follows by IK.
 	-- shirt/skin tint a person of a `dye = true` pool (a colour; false resets to the look's own)
-	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean?, ride: { pelvis: Vec?, chest: Vec?, hand_l: Vec?, hand_r: Vec?, foot_l: Vec?, foot_r: Vec? }?, shirt: (Color | false)?, skin: (Color | false)? }) -> boolean,
+	-- look_at: a point in the world to watch, eyes first and then the head (false: look about again)
+	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean?, ride: { pelvis: Vec?, chest: Vec?, hand_l: Vec?, hand_r: Vec?, foot_l: Vec?, foot_r: Vec? }?, shirt: (Color | false)?, skin: (Color | false)?, look_at: (Vec | false)? }) -> boolean,
 	-- A blow along dir (its length the strength, ~1 heavy): the upper body jolts and sways back
 	hit: (id: number, dir: Vec) -> boolean,
 	ragdoll_raycast: (id: number, origin: Vec, dir: Vec, max: number) -> number?,

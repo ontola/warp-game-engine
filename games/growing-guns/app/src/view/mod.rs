@@ -83,6 +83,33 @@ fn omni(p: Vec3, cd: Vec3, range: f32) -> LocalLight {
     LocalLight { position: p, direction: Vec3::NEG_Y, intensity_cd: cd, range_m: range, inner_cos: -0.99, outer_cos: -1.0, source_radius_m: 0.15, falloff: 2.0 }
 }
 
+// The builds whose heavy steps can be made ahead (crate::precook).
+fn reserve_arena(scene: &mut Scene, splats: crate::blood::Splats) -> ArenaView {
+    render::precook::scope(&crate::precook::shared_key("arena"), || ArenaView::reserve(scene, splats))
+}
+fn reserve_stadium(scene: &mut Scene, splats: crate::blood::Splats) -> StadiumVisuals {
+    render::precook::scope(&crate::precook::shared_key("stadium"), || StadiumVisuals::reserve(scene, splats))
+}
+fn reserve_guns(scene: &mut Scene, drawn: usize) -> Guns {
+    render::precook::scope(&crate::precook::shared_key("guns"), || Guns::reserve(scene, drawn))
+}
+
+/// The job for what all players share, on a scene of its own.
+pub(crate) fn cook_shared(scene: &mut Scene, drawn: usize) {
+    let splats = crate::blood::Splats::new(scene);
+    reserve_arena(scene, splats);
+    reserve_stadium(scene, splats);
+    reserve_guns(scene, drawn);
+}
+
+/// The job for one player: body, first-person arms and gore.
+pub(crate) fn cook_player(scene: &mut Scene, seed: u64, slot: usize, profile: crate::party::PlayerColors) {
+    if slot < 8 { pov_arms::Arms::reserve(scene, seed, slot, profile); }
+    let Ok(model) = characters::cook_player(seed, slot, profile) else { return };
+    if crate::graphics::get().rigid_characters { return; }
+    render::precook::scope(&crate::precook::player_key("gore", seed, slot, profile), || gore::build_character_gore(scene, &model, &[0; 3], slot));
+}
+
 /// Scene plus the instance ranges the frame loop rewrites.
 pub struct Visuals {
     pub scene: Scene,
@@ -121,6 +148,35 @@ impl Visuals {
     }
 
     pub(crate) fn build_roster(world: &World, seed: u64, colors: &[crate::party::PlayerColors]) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::precook::here(Self::drawn(world), seed, colors);
+        let v = Self::build_here(world, seed, colors, None);
+        render::precook::forget("growing-guns/");
+        v
+    }
+
+    /// Players the scene has room for. Coop waves add players as they come;
+    /// versus reserves all 8 seats up front so players joining or bot counts
+    /// changing never rebuild the GPU renderer.
+    pub(crate) fn drawn(world: &World) -> usize { world.players.len().max(if world.coop { COOP_VIEW_PLAYERS } else { 8 }) }
+
+    /// [`Self::build_roster`] in a browser: the heavy steps in background
+    /// workers, the rest in pieces with a frame of the page in between.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) async fn build_slowly(world: &World, seed: u64, colors: &[crate::party::PlayerColors], pause: impl AsyncFn()) -> Self {
+        let drawn = Self::drawn(world);
+        crate::precook::in_workers(drawn, seed, colors).await;
+        let g = crate::graphics::get();
+        let fitted = if g.characters || g.rigid_characters { characters::fit_roster_slowly(seed, drawn, colors, &pause).await.ok() } else { None };
+        let v = Self::build_here(world, seed, colors, fitted);
+        render::precook::forget("growing-guns/");
+        pause().await;
+        v
+    }
+
+    /// [`Self::build_roster`] on this thread, but for what `render::precook`
+    /// kept and the players already `fitted`.
+    pub(crate) fn build_here(world: &World, seed: u64, colors: &[crate::party::PlayerColors], fitted: Option<Vec<assets::skinned::Character>>) -> Self {
         let mut scene = Scene::default();
         scene.graphics.minimal_forward=crate::graphics::get().minimal_forward;
         scene.graphics.stone_detail=crate::graphics::get().stone_detail;
@@ -133,21 +189,19 @@ impl Visuals {
         // Static range first, then the dynamic one; the order is the scene's
         // instance order.
         let splats=crate::blood::Splats::new(&mut scene);
-        let arena = ArenaView::reserve(&mut scene,splats);
+        let arena = reserve_arena(&mut scene,splats);
         let fx = EffectsView::reserve(&mut scene, world.arena.seed);
         let mut players = PlayersView::reserve_corpses(&mut scene);
         let phys = Physics::new(Vec3::new(0.0, -20.0, 0.0), growing_guns::TICK_HZ as f32);
-        let stadium = StadiumVisuals::reserve(&mut scene,splats);
+        let stadium = reserve_stadium(&mut scene,splats);
         let first_dynamic = scene.instances.len();
-        // Coop waves add players as they come; versus reserves all 8 seats up front
-        // so players joining or bot counts changing never rebuild the GPU renderer.
-        let drawn = world.players.len().max(if world.coop { COOP_VIEW_PLAYERS } else { 8 });
-        players.reserve_dynamic(&mut scene, drawn, seed, colors);
-        let mut guns = Guns::reserve(&mut scene, drawn);
+        let drawn = Self::drawn(world);
+        players.reserve_dynamic(&mut scene, drawn, seed, colors, fitted);
+        let mut guns = reserve_guns(&mut scene, drawn);
         guns.reserve_arms(&mut scene, seed, colors);
         let things = things::Things::reserve(&mut scene);
         // Gore lives in the dynamic range too: uploaded with it every frame.
-        players.reserve_gore(&mut scene, world.arena.seed, stadium.cut_meshes());
+        players.reserve_gore(&mut scene, world.arena.seed, seed, colors, stadium.cut_meshes());
         // Shared geometry cache, reserved after all game-owned aux data.
         if crate::graphics::get().sky_occlusion && std::env::var("GG_SKY_OCCLUSION").as_deref() != Ok("0") {
             scene.reserve_irradiance_volume(render::irradiance_volume::Grid {

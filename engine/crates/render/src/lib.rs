@@ -103,6 +103,7 @@ pub mod vegetation_style;
 pub mod vegetation_quality;
 pub mod biome;
 pub mod noise_field;
+pub mod precook;
 pub mod stone_surface;
 pub mod primitives;
 pub mod quarried_block;
@@ -364,6 +365,7 @@ mod shader_tests {
     }
 }
 
+pub mod fixed_cuts;
 mod forward;
 pub mod portable;
 pub mod switches;

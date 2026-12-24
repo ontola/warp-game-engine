@@ -260,6 +260,8 @@ impl Fleet {
     }
 
     pub fn count(&self) -> usize { self.cars.len() }
+    /// Every car's id, in order.
+    pub fn ids(&self) -> impl Iterator<Item = u32> + '_ { self.cars.keys().copied() }
 
     /// Presentation geometry for all vehicles, including parked cars and
     /// wheels without enough slip to emit debris. Never steps the solver.

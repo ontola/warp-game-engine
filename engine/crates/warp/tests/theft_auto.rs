@@ -233,6 +233,45 @@ fn sport_door_hinges_and_closes_on_both_entry_and_exit() {
 }
 
 #[test]
+fn an_office_door_turns_with_the_palm_and_closes_behind_the_walker() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let mut game = LuaGame::load(&dir, &Overrides { seed: Some(1948), players: Some(1), ..Default::default() }, None).unwrap();
+    for _ in 0..30 { game.tick(&[Controls::default()]); }
+    game.luau(r#"
+        local d
+        for _,x in state.doors.doors do if x.id==35 then d=x end end
+        assert(d and math.abs(d.door.x-28)<.01, "office 35 keeps its street door")
+        state.testDoor=d
+        local p=state.fleet.players[1]
+        local pos=vector.create(28.4,.12,-10.2)
+        world.place(p.body,pos+vector.create(0,.85,0),0)
+        p.pos,p.yaw,p.view,p.walk.yaw,p.walk.vel,p.holstered=pos,0,0,0,vector.create(0,0,0),true
+    "#).unwrap();
+    let mut widest: f32 = 0.;
+    let mut pushed = false;
+    for i in 0..200 {
+        let mv = if i < 170 { [0., 0.6] } else { [0., 0.] };
+        game.tick(&[Controls { mv, ..Default::default() }]);
+        assert!(game.errors().is_empty(), "{:?}", game.errors());
+        let out = game.luau(r#"
+            local d,p=state.testDoor,state.fleet.players[1]
+            -- The walker's half opens inward; the other leaf stays shut.
+            assert(math.abs(d.leaves[1].angle)<1e-3 and d.leaves[2].angle<=0)
+            return -d.leaves[2].angle, p.doorPush~=nil and p.doorPush.t>.5
+        "#).unwrap();
+        let mut parts = out.split('\t');
+        widest = widest.max(parts.next().unwrap().parse().unwrap());
+        pushed |= parts.next().unwrap() == "true";
+    }
+    assert!(pushed && widest > 1.3, "pushed {pushed}, widest {widest}");
+    for _ in 0..120 { game.tick(&[Controls::default()]); }
+    game.luau(r#"
+        assert(math.abs(state.testDoor.leaves[2].angle)<1e-3, "the closer shuts it")
+        assert(state.fleet.players[1].pos.z< -14, "walked inside")
+    "#).unwrap();
+}
+
+#[test]
 fn shared_car_then_helicopter_with_an_abrupt_pilot_departure() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
     let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), seed: Some(1948), ..Default::default() }, None).unwrap();

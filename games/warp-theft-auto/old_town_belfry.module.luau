@@ -85,8 +85,51 @@ local function roof(p,n,t)
 	end
 end
 
-function belfry.build(s,x,y,z,obstacle)
+-- Stone ledges a climber can hold, from the piers to the eaves. The solid
+-- tower is 6.14 m wide; the brick stages draw narrower (2.89 and 2.67 m
+-- from the centre), so each ledge spans from the brick to the solid face.
+local function ledges(s,p,facade)
+	local SOLID = 3.07
+	for _,n in {X,Z,-X,-Z} do
+		local t = v(n.z,0,-n.x)
+		local function ledge(u0,u1,top,back,out,kind)
+			local len,depth = u1-u0,SOLID+out-back
+			local c = p+t*((u0+u1)*.5)+n*(back+depth*.5)+Y*(top-.06)
+			local sx,sz = if n.x~=0 then depth else len, if n.x~=0 then len else depth
+			M.block(c,sx,.12,sz,light)
+			local edge = p+n*(SOLID+out)+Y*top
+			facade.register(s,edge+t*u0,edge+t*u1,n,depth,kind)
+		end
+		-- On the outer faces of the two piers of this side: the lintel band
+		-- and a course below the loggia cornice.
+		for _,side in {-1,1} do
+			local u0,u1 = if side<0 then -3.14 else 1.94,if side<0 then -1.94 else 3.14
+			for _,top in {2.84,4.04} do
+				local c = p+t*((u0+u1)*.5)+n*3.135+Y*(top-.06)
+				M.block(c+n*.04,if n.x~=0 then .1 else 1.2,.12,if n.x~=0 then 1.2 else .1,light)
+				local edge = p+n*3.215+Y*top
+				facade.register(s,edge+t*u0,edge+t*u1,n,.08,"band")
+			end
+		end
+		facade.register(s,p+n*3.26+Y*5.30-t*3.1,p+n*3.26+Y*5.30+t*3.1,n,.19,"cornice")
+		ledge(-2.75,2.75,7.15,2.89,.13,"band")
+		-- Beside the clock dial (radius 1.67) and the upper arches the
+		-- ledges keep to the corners.
+		for _,side in {-1,1} do
+			local u0,u1 = if side<0 then -3.0 else 1.85,if side<0 then -1.85 else 3.0
+			ledge(u0,u1,9.0,2.89,.13,"band")
+			ledge(u0,u1,10.6,2.89,.13,"band")
+			ledge(u0,u1,13.65,2.67,.13,"band")
+			ledge(u0,u1,15.25,2.67,.13,"band")
+		end
+		ledge(-2.75,2.75,12.03,2.89,.13,"band")
+		facade.register(s,p+n*3.16+Y*16.86-t*2.9,p+n*3.16+Y*16.86+t*2.9,n,.09,"parapet")
+	end
+end
+
+function belfry.build(s,x,y,z,obstacle,facade)
 	local p = v(x,y,z)
+	if facade then ledges(s,p,facade) end
 	local function solid(at,width,lo,hi)
 		obstacle(s,at.x,y+(lo+hi)*.5,at.z,width,hi-lo,width,brick,nil,{visible=false})
 	end

@@ -330,8 +330,15 @@ local function updateAvatars(pop, seats)
 		elseif model and not seat.impact then
 			-- Combat places the held prop and both wrists together for a walking player.
 			local armed=seat.mode=="walk" and not seat.bot and not seat.holstered
+			local push=not armed and not seat.seatedPos and seat.mode=="walk" and seat.doorPush
 			humans.set(model,{pos=seat.seatedPos or seat.pos,yaw=seat.seatedYaw or (if armed then nil else seat.yaw+math.pi),
-				pose=if seat.seatedPos then "sit" elseif not armed then "walk" else nil,visible=seat.mode=="walk" or seat.seatedPos~=nil})
+				pose=if seat.seatedPos then "sit" elseif push then "push" elseif not armed then "walk" else nil,visible=seat.mode=="walk" or seat.seatedPos~=nil})
+			if push then
+				-- A palm on the door leaf (doors.module), in the actor's frame.
+				local yaw=seat.yaw+math.pi
+				local d=push.point-seat.pos
+				humans.set(model,{grip=vector.create(d.x*math.cos(yaw)-d.z*math.sin(yaw),d.y,d.x*math.sin(yaw)+d.z*math.cos(yaw)),t=push.t})
+			end
 		end
 		officer.update(pop,seat,model)
 		if not seat.bot then

@@ -299,7 +299,7 @@ pub const JOINT_NAMES: &[(&str, Bone)] = &[("head", Bone::Head), ("neck", Bone::
     ("hand_l", Bone::HandL), ("hand_r", Bone::HandR), ("knee_l", Bone::CalfL), ("knee_r", Bone::CalfR), ("foot_l", Bone::FootL), ("foot_r", Bone::FootR)];
 
 /// The poses a game can ask for (`humans.set(id, {pose = ...})`).
-pub const POSES: &[&str] = &["walk", "idle", "sit", "crouch", "feed", "rise", "wave", "reach", "raise", "strike", "aim", "hold", "shove", "attack", "punch", "jab", "hit", "hit_head", "dead", "down", "cast", "roll", "grab", "climb", "climb_up", "vault", "board", "pat", "cycle"];
+pub const POSES: &[&str] = &["walk", "idle", "sit", "crouch", "feed", "rise", "wave", "reach", "raise", "strike", "aim", "hold", "shove", "attack", "punch", "jab", "hit", "hit_head", "dead", "down", "cast", "roll", "grab", "climb", "climb_up", "vault", "board", "pat", "push", "cycle"];
 
 pub(crate) fn is_traversal(name: &str) -> bool {
     matches!(name, "grab" | "climb" | "climb_up" | "vault" | "board" | "cycle")
@@ -535,12 +535,71 @@ pub struct Person {
     /// Optional dialogue envelope, consumed by react in this simulation tick.
     pub(crate) voice: Option<f32>,
     prev_mood: FaceMood,
+    prev_gaze: Gaze,
+    pub(crate) gaze: Gaze,
     mood: FaceMood,
     prev_age: f32,
     /// Seconds alive (idle sway, the zombie lurch).
     age: f32,
     /// Moved since the last tick.
     fresh: bool,
+}
+
+/// Metres from the feet to the eyes of someone of average height: enough to
+/// say where the head turns, the eyes are aimed from where they are.
+const EYES: f32 = 1.65;
+
+/// What someone watches. The eyes jump to it, the head follows more slowly
+/// and only part of the way.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Gaze {
+    /// The point in the world a game asks them to look at.
+    pub wanted: Option<Vec3>,
+    /// Where the eyes are on their way to it.
+    target: Vec3,
+    /// How much of the gaze is on it, 0 to 1.
+    weight: f32,
+    /// The head's turn to the left and down, radians.
+    head: Vec2,
+}
+
+impl Gaze {
+    fn lerp(self, to: Self, alpha: f32) -> Self {
+        // Before anything was watched there is no point to come from.
+        let from = if self.weight > 0. { self.target } else { to.target };
+        Self { wanted: to.wanted, target: from.lerp(to.target, alpha), weight: self.weight + (to.weight - self.weight) * alpha, head: self.head.lerp(to.head, alpha) }
+    }
+
+    fn step(&mut self, eyes: Vec3, yaw: f32, dt: f32) {
+        let ease = |tau: f32| 1. - (-dt / tau).exp();
+        if let Some(wanted) = self.wanted {
+            self.target = if self.weight > 0. { self.target.lerp(wanted, ease(0.03)) } else { wanted };
+        }
+        let to = Quat::from_rotation_y(-yaw) * (self.target - eyes);
+        let side = to.x.atan2(to.z);
+        let down = -to.y.atan2(to.x.hypot(to.z));
+        // Nobody looks at what is behind them without turning round.
+        let seen = if self.wanted.is_some() { 1. - ramp(1.5, 2.1, side.abs()) } else { 0. };
+        self.weight += (seen - self.weight) * ease(0.07);
+        // Small turns are left to the eyes.
+        let turn = |angle: f32, share: f32, most: f32| angle.signum() * ((angle.abs() - 0.10).max(0.) * share).min(most);
+        let head = Vec2::new(turn(side, 0.8, 1.05), turn(down, 0.6, 0.45)) * seen;
+        self.head = self.head.lerp(head, ease(0.16));
+        if self.wanted.is_none() && self.weight < 1e-3 && self.head.length() < 1e-3 {
+            *self = Self::default();
+        }
+    }
+
+    /// `FaceMood::focus` for a target in the body's own space, from where the
+    /// posed head has the eyes.
+    fn eyes(self, target: Vec3, rig: &Rig, body: &Skeleton, palette: &[Mat4]) -> Vec3 {
+        let head = palette[rig.joint[Bone::Head as usize]];
+        let h = body.stature();
+        let from = head.transform_point3(body.rest(Bone::Head) + Vec3::new(0., 0.026, 0.050) * h);
+        let to = head.to_scale_rotation_translation().1.normalize().inverse() * (target - from);
+        // A little of the restless wandering of the eyes stays.
+        Vec3::new(to.x.atan2(to.z), -to.y.atan2(to.x.hypot(to.z)), 0.94 * self.weight)
+    }
 }
 
 impl Person {
@@ -698,6 +757,42 @@ struct Pool {
     looks: Vec<render::humans::Instance>,
 }
 
+/// A distant resident: its mesh and, per frame, its positions and normals.
+type StreetFrames = (assets::skinned::FarMesh, Vec<(Vec<Vec3>, Vec<Vec3>)>);
+
+/// How many different people a pool really fits. A browser fitted each one on
+/// its one page thread before the first frame (25 people took 150 s in Dead
+/// Miles): fewer there.
+pub(crate) fn fitted_variety(c: &HumanPool) -> usize {
+    if cfg!(target_arch = "wasm32") && c.distant == 0 { c.variety.min(BROWSER_VARIETY) } else { c.variety }.max(1)
+}
+
+/// Fit person `k` of `cfg`'s pool `name`, for a recording
+/// ([`crate::ahead`]).
+pub(crate) fn fit_ahead(cfg: &HumanPool, name: &str, k: usize) -> Result<(), String> {
+    let mut people = Humans::new(&BTreeMap::from([(name.to_string(), cfg.clone())]));
+    let pool = people.pools.get_mut(name).ok_or("no such pool")?;
+    let model = pool.fit(name, k)?;
+    if cfg.distant > 0 {
+        // Only this body's own model is needed.
+        render::precook::scope(&pool.key("street", name, k), || {
+            render::precook::step(&format!("street frames {}", model.vertex_count()), || Rig::shared().map(|rig| pool.street_frames(rig, &model, name, k)).expect("the shared rig"));
+        });
+    }
+    Ok(())
+}
+
+/// People halfway into the scene.
+struct Attaching {
+    first_instance: usize,
+    palettes: Vec<Vec<Mat4>>,
+    /// Every actor is in.
+    standing: bool,
+    /// Pools whose crowd is in, and the street bodies of the next one.
+    crowds: usize,
+    bodies: Vec<StreetFrames>,
+}
+
 #[derive(Default)]
 pub struct Humans {
     pools: BTreeMap<String, Pool>,
@@ -705,6 +800,10 @@ pub struct Humans {
     next: u32,
     /// Actors are in the scene (fitted and added once a renderer is wanted).
     attached: bool,
+    /// Between two pieces of joining the scene ([`Humans::attach_next`]).
+    attaching: Option<Attaching>,
+    /// What [`Humans::attach`] has to say.
+    note: Option<String>,
     palettes: Vec<Vec<Mat4>>,
     /// The first actor's skinning index (0 unless the scene had others).
     first_actor: usize,
@@ -793,11 +892,42 @@ impl Pool {
         self.person(name, k + 733).body_scale() / source
     }
 
+    /// Person `k` fitted. Its heavy steps may have been made ahead
+    /// ([`crate::ahead`]).
+    fn fit(&self, name: &str, k: usize) -> Result<Character, String> {
+        let rig = Rig::shared()?;
+        let skin = self.cfg.skin.as_deref().and_then(parse_rgb);
+        let street = self.cfg.distant > 0;
+        let person = if street { self.street_look(name, k) } else { self.person(name, k) };
+        let mut style = self.cfg.tailoring.as_ref().map(|p| p.resolve()).transpose()?;
+        if let Some(profile) = self.anatomy(name, k) {
+            style.get_or_insert_with(Default::default).anatomy = Some(profile);
+        }
+        if self.cfg.look.is_some() { style.get_or_insert_with(Default::default).look = self.cfg.look; }
+        if self.cfg.features.is_some() { style.get_or_insert_with(Default::default).features = self.cfg.features; }
+        let fingers = self.cfg.fingers && !street;
+        let mut model = render::precook::scope(&self.key("person", name, k), || {
+            rig.character.warp_human_styled(&person, skin, None, self.cfg.gripping && !fingers, !street, style.as_ref())
+        })?;
+        if fingers { model.articulate_fingers(person.body_scale().y)?; }
+        Ok(model)
+    }
+
+    /// A precook scope: everything person `k` is made from.
+    fn key(&self, what: &str, name: &str, k: usize) -> String { format!("{what}/{name}/{k}/{:?}", self.cfg) }
+
+    /// [`Pool::street_frames`], perhaps made ahead.
+    fn street(&self, rig: &Rig, name: &str, body: usize) -> StreetFrames {
+        render::precook::scope(&self.key("street", name, body), || {
+            let model = &self.models[body % self.models.len()];
+            render::precook::step(&format!("street frames {}", model.vertex_count()), || self.street_frames(rig, model, name, body))
+        })
+    }
+
     /// The distant resident of `body`: that body's own fitted model cut to
     /// about `STREET_TRIANGLES`, posed on its own skeleton by the same
     /// walking, jogging and sprinting captures as its fitted counterpart.
-    fn street_frames(&self, rig: &Rig, name: &str, body: usize) -> (assets::skinned::FarMesh, Vec<(Vec<Vec3>, Vec<Vec3>)>) {
-        let model = &self.models[body % self.models.len()];
+    fn street_frames(&self, rig: &Rig, model: &Character, name: &str, body: usize) -> StreetFrames {
         let far = model.far_mesh(STREET_TRIANGLES, street_channel, Some((3, &[0, 1, 2])));
         let skeleton = self.skeleton(rig, name, body);
         let mut palette = vec![Mat4::IDENTITY; model.joint_count];
@@ -832,7 +962,7 @@ impl Pool {
 impl Person {
     /// A person standing at the origin in `gait`, for baking poses.
     fn posed(pool: &str, slot: usize, gait: Gait) -> Self {
-        Person { dye: [None; 2], pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), ride: cycle::Ride::default(), prev_ride: cycle::Ride::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: 0., age: 0.0, fresh: false }
+        Person { dye: [None; 2], pool: pool.to_string(), slot, look: slot, size: Vec3::ONE, resident: None, pos: Vec3::ZERO, yaw: 0.0, visible: true, prev_pos: Vec3::ZERO, prev_yaw: 0.0, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), ride: cycle::Ride::default(), prev_ride: cycle::Ride::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), prev_gaze: Gaze::default(), gaze: Gaze::default(), mood: FaceMood::default(), prev_age: 0., age: 0.0, fresh: false }
     }
 }
 
@@ -843,9 +973,7 @@ impl Humans {
     }
 
     pub fn new(cfg: &BTreeMap<String, HumanPool>) -> Self {
-        // A browser fits each person on its one page thread before the
-        // first frame (25 people took 150 s in Dead Miles): fewer there.
-        let fitted = |c: &HumanPool| HumanPool { variety: if cfg!(target_arch = "wasm32") && c.distant == 0 { c.variety.min(BROWSER_VARIETY) } else { c.variety }, ..c.clone() };
+        let fitted = |c: &HumanPool| HumanPool { variety: fitted_variety(c), ..c.clone() };
         let pools = cfg.iter().map(|(name, c)| (name.clone(), Pool { zombie: c.style == "zombie", cfg: fitted(c), models: Vec::new(), skeletons: OnceLock::new(), actors: Vec::new(), used: vec![false; c.count], cap: c.count, distant: Default::default(), wardrobe: Vec::new(), looks: Vec::new() })).collect();
         let mut humans = Self { pools, next: 1, ..Default::default() };
         for (name, pool) in &mut humans.pools {
@@ -889,7 +1017,7 @@ impl Humans {
         let id = self.next;
         self.next += 1;
         let age = (hash(id as u64, 7) % 1000) as f32 * 0.01;
-        self.people.insert(id, Person { dye: [None; 2], pool: pool.to_string(), slot, look, size, resident, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), ride: cycle::Ride::default(), prev_ride: cycle::Ride::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
+        self.people.insert(id, Person { dye: [None; 2], pool: pool.to_string(), slot, look, size, resident, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: gait, to: gait, pose: "walk".into(), hold: Hold::default(), prev_hold: Hold::default(), ride: cycle::Ride::default(), prev_ride: cycle::Ride::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), prev_gaze: Gaze::default(), gaze: Gaze::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
         Ok(Some(id))
     }
 
@@ -1024,6 +1152,8 @@ impl Humans {
             p.jolt_v += (-p.jolt * 140.0 - p.jolt_v * 11.0) * dt;
             p.jolt = (p.jolt + p.jolt_v * dt).clamp(Vec2::splat(-0.9), Vec2::splat(0.9));
             p.react(dt);
+            p.prev_gaze = p.gaze;
+            p.gaze.step(p.pos + Vec3::Y * EYES * p.size.y, p.yaw, dt);
             p.prev_age = p.age;
             p.age += dt;
             p.fresh = false;
@@ -1112,32 +1242,20 @@ impl Humans {
         for (name, pool) in &mut self.pools {
             let k = pool.models.len();
             if k >= pool.cfg.variety.max(1) { continue; }
-            let rig = Rig::shared()?;
-            let skin = pool.cfg.skin.as_deref().and_then(parse_rgb);
-            let street = pool.cfg.distant > 0;
-            let person = if street { pool.street_look(name, k) } else { pool.person(name, k) };
-            let mut style = pool.cfg.tailoring.as_ref().map(|p| p.resolve()).transpose()?;
-            if let Some(profile) = pool.anatomy(name, k) {
-                style.get_or_insert_with(Default::default).anatomy = Some(profile);
-            }
-            if pool.cfg.look.is_some() { style.get_or_insert_with(Default::default).look = pool.cfg.look; }
-            if pool.cfg.features.is_some() { style.get_or_insert_with(Default::default).features = pool.cfg.features; }
-            let fingers = pool.cfg.fingers && !street;
-            let mut model = rig.character.warp_human_styled(
-                &person,
-                skin,
-                None,
-                pool.cfg.gripping && !fingers,
-                !street,
-                style.as_ref(),
-            )?;
-            if fingers {
-                model.articulate_fingers(person.body_scale().y)?;
-            }
+            let model = pool.fit(name, k)?;
             pool.models.push(model);
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Everyone not fitted yet, on the machine's threads.
+    fn fit_all(&mut self) -> Result<(), String> {
+        let missing: Vec<(&String, usize)> = self.pools.iter()
+            .flat_map(|(name, pool)| (pool.models.len()..pool.cfg.variety.max(1)).map(move |k| (name, k))).collect();
+        let fitted = render::par::map(missing.len(), |i| { let (name, k) = missing[i]; (name.clone(), self.pools[name].fit(name, k)) });
+        for (name, model) in fitted { self.pools.get_mut(&name).expect("a pool").models.push(model?); }
+        Ok(())
     }
 
     /// Fit the people and add every actor to `scene` (once; again after the
@@ -1146,11 +1264,30 @@ impl Humans {
     /// answer then says so.
     pub fn attach(&mut self, scene: &mut Scene, budget: u64) -> Result<Option<String>, String> {
         if self.pools.is_empty() { return Ok(None); }
-        let rig = Rig::shared()?;
+        self.fit_all()?;
+        while self.attach_next(scene, budget)? {}
+        Ok(self.note.take())
+    }
+
+    /// The next piece of [`Humans::attach`] (one person fitted, one actor
+    /// added, one street body), so a page can draw in between; false once
+    /// everyone is in `scene`. Call with the same scene until then.
+    pub(crate) fn attach_next(&mut self, scene: &mut Scene, budget: u64) -> Result<bool, String> {
+        if self.pools.is_empty() || self.attached || self.fit_next()? { return Ok(!self.pools.is_empty() && !self.attached); }
+        let mut now = match self.attaching.take() {
+            Some(now) => now,
+            None => self.start_attaching(scene, budget)?,
+        };
+        let more = self.attach_piece(scene, &mut now)?;
+        if more { self.attaching = Some(now); } else {
+            self.palettes = now.palettes;
+            self.attached = true;
+        }
+        Ok(more)
+    }
+
+    fn start_attaching(&mut self, scene: &Scene, budget: u64) -> Result<Attaching, String> {
         self.first_actor = scene.skinning.actors.len();
-        let first_instance = scene.instances.len();
-        let mut palettes = Vec::new();
-        while self.fit_next()? {}
         // What every slot would cost, against what the device holds.
         let bytes = |n: usize| (n * render::skinning::VERTEX_BYTES) as u64;
         let taken: u64 = scene.skinning.actors.iter().map(|a| bytes(a.influences.len())).sum();
@@ -1196,39 +1333,49 @@ impl Humans {
                 note = Some(format!("humans: {name} cut to {} of {} slots to fit {} MB and {actors_free} actors", pool.cap, pool.cfg.count, room >> 20));
             }
         }
+        self.note = note;
         for pool in self.pools.values_mut() {
             pool.actors.clear();
             pool.wardrobe.clear();
-            for k in 0..pool.cap {
-                let model = &pool.models[k % pool.models.len()];
-                // Falls and reaches go outside the walking bounds.
-                let handle = model.add_actor_with_bounds(scene, model_transform(HIDDEN, 0.0), model.min.min(Vec3::new(-2.2, -0.3, -2.2)), model.max.max(Vec3::new(2.2, 2.4, 2.2)))?;
-                if pool.cfg.distant > 0 || pool.cfg.dye { pool.wardrobe.push((model.street_materials(scene, handle), None)); }
-                pool.actors.push(handle);
-                palettes.push(vec![Mat4::IDENTITY; model.joint_count]);
-            }
         }
-        let end = scene.instances.len();
-        if end > first_instance { scene.dynamic_instances.push(first_instance..end); }
-        for (name, pool) in &mut self.pools {
-            if pool.cfg.distant == 0 {
-                // Dyed people keep their fitted look; only the colours change.
-                if pool.cfg.dye { pool.looks = (0..pool.look_count()).map(|i| pool.person(name, i)).collect(); }
-                continue;
-            }
+        Ok(Attaching { first_instance: scene.instances.len(), palettes: Vec::new(), standing: false, crowds: 0, bodies: Vec::new() })
+    }
+
+    fn attach_piece(&mut self, scene: &mut Scene, now: &mut Attaching) -> Result<bool, String> {
+        let rig = Rig::shared()?;
+        if let Some(pool) = self.pools.values_mut().find(|p| p.actors.len() < p.cap) {
+            let model = &pool.models[pool.actors.len() % pool.models.len()];
+            // Falls and reaches go outside the walking bounds.
+            let handle = model.add_actor_with_bounds(scene, model_transform(HIDDEN, 0.0), model.min.min(Vec3::new(-2.2, -0.3, -2.2)), model.max.max(Vec3::new(2.2, 2.4, 2.2)))?;
+            if pool.cfg.distant > 0 || pool.cfg.dye { pool.wardrobe.push((model.street_materials(scene, handle), None)); }
+            pool.actors.push(handle);
+            now.palettes.push(vec![Mat4::IDENTITY; model.joint_count]);
+            return Ok(true);
+        }
+        if !now.standing {
+            now.standing = true;
+            let end = scene.instances.len();
+            if end > now.first_instance { scene.dynamic_instances.push(now.first_instance..end); }
+        }
+        let Some((name, pool)) = self.pools.iter_mut().nth(now.crowds) else { return Ok(false) };
+        if pool.cfg.distant == 0 {
+            // Dyed people keep their fitted look; only the colours change.
+            if pool.cfg.dye { pool.looks = (0..pool.look_count()).map(|i| pool.person(name, i)).collect(); }
+        } else if now.bodies.len() < pool.cfg.variety.max(1) {
+            now.bodies.push(pool.street(rig, name, now.bodies.len()));
+            return Ok(true);
+        } else {
             pool.looks = (0..pool.look_count()).map(|i| pool.street_look(name, i)).collect();
-            let bodies: Vec<_> = (0..pool.cfg.variety.max(1)).map(|b| pool.street_frames(rig, name, b)).collect();
             let style = pool.cfg.tailoring.as_ref().map(|p| p.resolve()).transpose()?.unwrap_or_default();
-            pool.distant.attach(scene, pool.cfg.distant, &pool.looks, &style, pool.cfg.skin.as_deref().and_then(parse_rgb), &bodies);
+            pool.distant.attach(scene, pool.cfg.distant, &pool.looks, &style, pool.cfg.skin.as_deref().and_then(parse_rgb), &std::mem::take(&mut now.bodies));
         }
-        self.palettes = palettes;
-        self.attached = true;
-        Ok(note)
+        now.crowds += 1;
+        Ok(true)
     }
 
     #[cfg(test)]
     pub(crate) fn street_frames_for_test(&self, pool: &str, body: usize) -> (assets::skinned::FarMesh, Vec<(Vec<Vec3>, Vec<Vec3>)>) {
-        self.pools[pool].street_frames(Rig::shared().unwrap(), pool, body)
+        self.pools[pool].street(Rig::shared().unwrap(), pool, body)
     }
 
     pub fn attached(&self) -> bool { self.attached }
@@ -1239,7 +1386,7 @@ impl Humans {
     pub fn set_error(&mut self, e: Option<String>) { self.error = e; }
 
     /// The scene was rebuilt without the actors: add them again.
-    pub fn detach(&mut self) { self.attached = false; self.error = None; }
+    pub fn detach(&mut self) { self.attached = false; self.attaching = None; self.error = None; }
 
     /// Pose everyone `alpha` of the way from the last tick to this one and
     /// move their actors; then the palettes go to the renderer.
@@ -1277,7 +1424,12 @@ impl Humans {
             let limp = doll_pose(rig, &self.dolls, &self.mirrored_dolls, *id, alpha, &mut self.palettes[k]);
             if limp.is_none() { pose(rig, pool.skeleton(rig, &p.pool, p.slot), p, pool.zombie, alpha, &mut self.palettes[k]); }
             let age = p.prev_age + (p.age - p.prev_age) * alpha;
-            let mood = p.face_mood(alpha);
+            let mut mood = p.face_mood(alpha);
+            let gaze = p.prev_gaze.lerp(p.gaze, alpha);
+            if mood.focus.z == 0. && gaze.weight > 0. && limp.is_none() {
+                let place = model_transform(pos, yaw) * Affine3A::from_scale(p.size);
+                mood.focus = gaze.eyes(place.inverse().transform_point3(gaze.target), rig, pool.skeleton(rig, &p.pool, p.slot), &self.palettes[k]);
+            }
             model.pose_face_mood(&mut self.palettes[k], age, mood);
             if pool.cfg.fingers && pool.cfg.distant == 0 {
                 let seat = p
@@ -1378,7 +1530,7 @@ impl Humans {
                 let pos = online::unmm(w.pos);
                 let yaw = online::unangle(w.yaw);
                 let age = (hash(*id as u64, 7) % 1000) as f32 * 0.01;
-                self.people.insert(*id, Person { dye: [None; 2], pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), ride: cycle::Ride::default(), prev_ride: cycle::Ride::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
+                self.people.insert(*id, Person { dye: [None; 2], pool: w.pool.clone(), slot, look: 0, size: Vec3::ONE, resident: None, pos, yaw, visible: true, prev_pos: pos, prev_yaw: yaw, legs: 0.0, prev_legs: 0.0, motion: false, grounded: true, response: Default::default(), from: Gait::default(), to: Gait::default(), pose: String::new(), hold: Hold::default(), prev_hold: Hold::default(), ride: cycle::Ride::default(), prev_ride: cycle::Ride::default(), seated: None, prev_seated: None, t: 0.0, prev_t: 0.0, tired: 0.0, prev_tired: 0.0, coil: 0.0, prev_coil: 0.0, jolt: Vec2::ZERO, prev_jolt: Vec2::ZERO, jolt_v: Vec2::ZERO, voice: None, prev_mood: FaceMood::default(), prev_gaze: Gaze::default(), gaze: Gaze::default(), mood: FaceMood::default(), prev_age: age, age, fresh: true });
                 self.next = self.next.max(id + 1);
             }
             let p = self.people.get_mut(id).unwrap();
@@ -1791,6 +1943,7 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
         let neck = at(Bone::Neck, palette);
         let mut glance = (age * 0.23 + own).sin() * (age * 0.071 + own * 0.6).sin();
         if p.pose == "pat" { glance *= 1. - ramp(0., 1., t); }
+        glance *= 1. - p.prev_gaze.lerp(p.gaze, alpha).weight;
         turn(palette, &[rig.joint[Bone::Neck as usize], rig.joint[Bone::Head as usize]], neck, Quat::from_rotation_y(still * 0.22 * glance * (1. - greeting)) * Quat::from_rotation_x(still * (0.012 * breath - 0.064 * greeting)) * Quat::from_rotation_z(-0.09 * greeting));
         for left in [true, false] {
             let side = if left { 1.0 } else { -1.0 };
@@ -1935,6 +2088,10 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
             turn(palette, &[rig.joint[Bone::Neck as usize], rig.joint[Bone::Head as usize]],
                 neck, Quat::from_rotation_x(-angle * weight));
         }
+        "push" if t > 0. => {
+            let target = p.prev_hold.grip.lerp(p.hold.grip, alpha) / p.size;
+            hands::push(rig, body, palette, target, t);
+        }
         "hold" => {
             let angle = p.prev_hold.pitch + (p.hold.pitch - p.prev_hold.pitch) * alpha;
             let grip = p.prev_hold.grip.lerp(p.hold.grip, alpha);
@@ -1967,6 +2124,14 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
         }
         _ => {}
     }
+    // Watching something: the neck and the head each take half of the turn.
+    let gaze = p.prev_gaze.lerp(p.gaze, alpha);
+    if gaze.head != Vec2::ZERO && !lying && p.seated.is_none() {
+        let half = Quat::from_rotation_y(0.5 * gaze.head.x) * Quat::from_rotation_x(0.5 * gaze.head.y);
+        let [neck, head] = [Bone::Neck, Bone::Head].map(|b| rig.joint[b as usize]);
+        turn(palette, &[neck, head], at(Bone::Neck, palette), half);
+        turn(palette, &[head], at(Bone::Head, palette), half);
+    }
 }
 
 #[cfg(test)]
@@ -1987,7 +2152,7 @@ mod tests {
         let mut street = Humans::new(&BTreeMap::from([("local".into(), cfg)]));
         assert!(street.fit_next().unwrap());
         let pool = &street.pools["local"];
-        let (far, frames) = pool.street_frames(Rig::shared().unwrap(), "local", 0);
+        let (far, frames) = pool.street(Rig::shared().unwrap(), "local", 0);
         assert!(!frames.is_empty() && !far.indices.is_empty());
         assert!(frames.iter().all(|(p, n)| p.len() == far.positions.len() && p.iter().chain(n).all(|v| v.is_finite())));
         eprintln!("{} street triangles, {} cached poses", far.indices.len()/3, frames.len());
@@ -2014,6 +2179,28 @@ mod tests {
         assert_eq!(h.pools["guest"].models.len(), 2);
         assert_eq!(h.pools["host"].models.len(), 1);
         assert_eq!(scene.skinning.actors.len(), 3);
+    }
+
+    #[test]
+    fn eyes_reach_a_target_before_the_head_and_let_go_of_it() {
+        let eyes = Vec3::new(0., EYES, 0.);
+        for (hz, yaw) in [(30, 0.), (120, 0.), (60, 2.5)] {
+            // A metre to the left, a metre ahead: 45 degrees.
+            let target = eyes + Quat::from_rotation_y(yaw) * Vec3::new(1., 0., 1.);
+            let mut gaze = Gaze { wanted: Some(target), ..Default::default() };
+            let run = |gaze: &mut Gaze, seconds: f32| for _ in 0..(seconds * hz as f32) as u32 { gaze.step(eyes, yaw, 1. / hz as f32); };
+            run(&mut gaze, 0.1);
+            assert!(gaze.weight > 0.6 && gaze.head.x < 0.35, "{gaze:?}");
+            run(&mut gaze, 2.);
+            assert!(gaze.weight > 0.99 && (0.5..0.6).contains(&gaze.head.x) && gaze.head.y.abs() < 1e-3, "{gaze:?}");
+            // Behind them there is nothing to see.
+            gaze.wanted = Some(eyes - Quat::from_rotation_y(yaw) * Vec3::Z);
+            run(&mut gaze, 2.);
+            assert!(gaze.weight < 0.01 && gaze.head.length() < 0.01, "{gaze:?}");
+            gaze.wanted = None;
+            run(&mut gaze, 3.);
+            assert_eq!((gaze.weight, gaze.head), (0., Vec2::ZERO));
+        }
     }
 
     #[test]

@@ -106,15 +106,42 @@ pub(crate) struct Forward {
 }
 /// The low tier's default LOD error, metres (`KERN_FORWARD_ERROR_M`).
 pub const COARSE_ERROR_M: f32 = 0.1;
-/// `list` (triangles into `vertices`) simplified to at most `error` metres,
-/// borders kept so parts of one mesh stay closed. Indices stay global.
-fn simplify_fixed(vertices:&[crate::cluster::Vertex],list:&[u32],error:f32)->Vec<u32> {
-    let mut local=HashMap::new();let mut global=Vec::new();
-    let remapped:Vec<u32>=list.iter().map(|&g|*local.entry(g).or_insert_with(||{global.push(g);global.len()as u32-1})).collect();
-    let positions:Vec<[f32;3]>=global.iter().map(|&g|vertices[g as usize].pos).collect();
-    let Ok(adapter)=meshopt::VertexDataAdapter::new(bytemuck::cast_slice(&positions),12,0) else {return list.to_vec()};
-    meshopt::simplify(&remapped,&adapter,0,error,meshopt::SimplifyOptions::LockBorder|meshopt::SimplifyOptions::ErrorAbsolute,None)
-        .into_iter().map(|i|global[i as usize]).collect()
+/// The error of the finest cut a scene is drawn with.
+fn base_error(scene:&Scene)->f32 {
+    if scene.graphics.forward_lit {0.0} else {crate::switches::FORWARD_ERROR_M.parse::<f32>().filter(|e|*e>=0.0).unwrap_or(COARSE_ERROR_M)}
+}
+fn mesh_clusters<'a>(scene:&'a Scene,mesh:&crate::scene::MeshRef)->&'a [crate::cluster::GpuCluster] {
+    &scene.clusters[mesh.first_cluster as usize..(mesh.first_cluster+mesh.cluster_count)as usize]
+}
+fn terminal_cut(scene:&Scene,clusters:&[crate::cluster::GpuCluster])->Option<f32> {
+    clusters.iter().find(|c| {
+        c.parent_error == f32::MAX && c.own_error > 0.0
+            && crate::tree_impostor::is_material(scene, c.material)
+    }).map(|c| c.own_error)
+}
+/// The triangles of `clusters` at `level`, per material.
+fn cluster_cut(scene:&Scene,clusters:&[crate::cluster::GpuCluster],level:f32)->BTreeMap<u32,Vec<u32>> {
+    let mut by_material:BTreeMap<u32,Vec<u32>>=BTreeMap::new();
+    for c in clusters {
+        if !(c.own_error<=level && c.parent_error>level) {continue;}
+        let out=by_material.entry(c.material).or_default();
+        for &tri in &scene.tris[c.first_tri as usize..(c.first_tri+c.tri_count)as usize] {
+            for t in 0..3 {out.push(scene.cluster_verts[c.first_vert as usize+((tri>>(t*8))&255)as usize]);}
+        }
+    }
+    by_material
+}
+/// Fixed meshes (skinned characters, build_fixed) have no LOD DAG: their
+/// finest triangles, and the errors of the coarser levels to simplify them
+/// to (indices only, so the same vertices still skin). Dead Miles drew
+/// nineteen 30k-triangle Warp Humans at full detail on a Tab S9+
+/// (10 December 2026). None for a mesh with a DAG.
+pub(crate) fn fixed_mesh(scene:&Scene,mesh:&crate::scene::MeshRef,lit:bool)->Option<(BTreeMap<u32,Vec<u32>>,Vec<f32>)> {
+    let clusters=mesh_clusters(scene,mesh);
+    if !clusters.iter().all(|c|c.parent_error==f32::MAX) {return None;}
+    let mut levels=lod_cuts(base_error(scene),terminal_cut(scene,clusters),lit);
+    let finest=cluster_cut(scene,clusters,levels.next()?);
+    Some((finest,levels.collect()))
 }
 impl Forward {
     pub fn new(gpu:&Gpu,scene:&Scene,materials:&wgpu::Buffer,lit:Option<LitInputs>)->Self {
@@ -125,40 +152,33 @@ impl Forward {
         // DAG's roots: those drop thin detail (Spellstorm's fence bars) and
         // tore holes in Space Racer's road (Tab S9+, 10 December 2026).
         // Any error threshold is a crack-free cut (cluster.rs tests).
-        let error=if scene.graphics.forward_lit {0.0} else {crate::switches::FORWARD_ERROR_M.parse::<f32>().filter(|e|*e>=0.0).unwrap_or(COARSE_ERROR_M)};
+        let error=base_error(scene);
+        // A stand-in that only asks for the pipelines never draws them.
+        let one_level=crate::frame::pipelines_only();
+        #[cfg(not(target_arch="wasm32"))]
+        if !one_level && crate::par::workers()>1 {
+            let jobs=crate::fixed_cuts::jobs(scene);
+            for made in crate::par::map(jobs.len(),|i|crate::fixed_cuts::work(&jobs[i])).into_iter().flatten() {let _=crate::fixed_cuts::keep(&made);}
+        }
         let mut triangles=0usize;let mut per_mesh=Vec::new();
         // Phones (Dead Miles on a Tab S9+, 10 December 2026): one finest cut
         // for every owner drew 36k-triangle bodies at any distance. Coarser
         // cuts per mesh, picked per owner by distance (`render`).
         for mesh in &scene.meshes {
             let before=triangles;
-            let clusters=&scene.clusters[mesh.first_cluster as usize..(mesh.first_cluster+mesh.cluster_count)as usize];
-            // Fixed meshes (skinned characters, build_fixed) have no LOD DAG:
-            // their coarser levels are simplified here, indices only, so the
-            // same vertices still skin. Dead Miles drew nineteen 30k-triangle
-            // Warp Humans at full detail on a Tab S9+ (10 December 2026).
-            let fixed=clusters.iter().all(|c|c.parent_error==f32::MAX);
-            let terminal = clusters.iter().find(|c| {
-                c.parent_error == f32::MAX && c.own_error > 0.0
-                    && crate::tree_impostor::is_material(scene, c.material)
-            }).map(|c| c.own_error);
+            let clusters=mesh_clusters(scene,mesh);
+            let terminal=terminal_cut(scene,clusters);
             let mut lods:Vec<(f32,Vec<Part>)>=Vec::new();let mut last=usize::MAX;
-            let mut finest:BTreeMap<u32,Vec<u32>>=BTreeMap::new();
-            for (k,level) in lod_cuts(error, terminal, lit.is_some()).enumerate() {
-                let mut by_material:BTreeMap<u32,Vec<u32>>=BTreeMap::new();let mut count=0usize;
-                if fixed && k>0 {
-                    for (&material,list) in &finest {let out=simplify_fixed(&scene.vertices,list,level);count+=out.len()/3;by_material.insert(material,out);}
-                } else {
-                    for c in clusters {
-                        if !(c.own_error<=level && c.parent_error>level) {continue;}
-                        count+=c.tri_count as usize;
-                        let out=by_material.entry(c.material).or_default();
-                        for &tri in &scene.tris[c.first_tri as usize..(c.first_tri+c.tri_count)as usize] {
-                            for t in 0..3 {out.push(scene.cluster_verts[c.first_vert as usize+((tri>>(t*8))&255)as usize]);}
-                        }
-                    }
-                }
-                if k==0 {triangles+=count;if fixed {finest=by_material.clone();}}
+            let fixed=if one_level {None} else {fixed_mesh(scene,mesh,lit.is_some())};
+            let fixed:Option<Vec<(u32,Vec<Vec<u32>>)>>=fixed.map(|(finest,errors)|finest.iter()
+                .map(|(&material,list)|(material,crate::fixed_cuts::List::new(&scene.vertices,list).cuts(&errors))).collect());
+            for (k,level) in lod_cuts(error, terminal, lit.is_some()).take(if one_level {1} else {usize::MAX}).enumerate() {
+                let by_material:BTreeMap<u32,Vec<u32>>=match &fixed {
+                    Some(cuts) if k>0 => cuts.iter().map(|(material,cuts)|(*material,cuts[k-1].clone())).collect(),
+                    _ => cluster_cut(scene,clusters,level),
+                };
+                let count=by_material.values().map(|list|list.len()/3).sum::<usize>();
+                if k==0 {triangles+=count;}
                 // The authored strips reduce transparent area even when
                 // the triangle count alone would disqualify the cut.
                 if k>0 && terminal != Some(level) && count*10>=last*9 {continue;}
@@ -170,6 +190,8 @@ impl Forward {
             per_mesh.push((triangles-before,meshes.len()));
             ranges.insert((mesh.first_cluster,mesh.cluster_count),meshes.len());meshes.push(Mesh{lods});
         }
+        #[cfg(not(target_arch="wasm32"))]
+        crate::fixed_cuts::forget();
         eprintln!("low tier: {triangles} mesh triangles at a {error} m LOD cut");
         if crate::switches::FORWARD_ERROR_M.get().is_some() {per_mesh.sort();per_mesh.reverse();eprintln!("  largest meshes (triangles, mesh): {:?}",&per_mesh[..per_mesh.len().min(8)]);}
         // Characters go after the scene's vertices, outside the cluster data.

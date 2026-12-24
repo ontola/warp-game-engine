@@ -894,6 +894,12 @@ impl Lua {
             let extra = crate::state::extra::ExtraData::get(state);
             let Some((budget, message)) = &(*extra).step_budget else { return };
             if budget.fetch_sub(1, Ordering::Relaxed) != 0 {
+                // Warp: a call run in slices lets go here, where it can.
+                if let Some(due) = (*extra).slice_due {
+                    if due() && ffi::lua_isyieldable(state) != 0 {
+                        ffi::lua_yield(state, 0);
+                    }
+                }
                 return;
             }
             budget.store(0, Ordering::Relaxed);
@@ -907,6 +913,14 @@ impl Lua {
             (*lua.extra.get()).step_budget = Some((budget, message));
             (*ffi::lua_callbacks(lua.main_state())).interrupt = Some(budget_proc);
         }
+    }
+
+    /// Warp: with a step budget set, ask `due` at every interrupt whether the
+    /// running coroutine should yield. `None` stops asking.
+    #[cfg(any(feature = "luau", doc))]
+    pub fn set_slice_due(&self, due: Option<fn() -> bool>) {
+        let lua = self.lock();
+        unsafe { (*lua.extra.get()).slice_due = due };
     }
 
     /// Removes any interrupt function previously set by `set_interrupt`.
