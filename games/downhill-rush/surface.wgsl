@@ -254,10 +254,14 @@ fn dr_ground_surface(s: SurfaceIn) -> SurfaceOut {
     // Built surfaces (asphalt, planks, roofs, ice) keep their colour.
     let big = select(select(2, 1, s.bary.y >= s.bary.z), 0, s.bary.x >= max(s.bary.y, s.bary.z));
     let corner_v = array<f32, 3>(s.uv0.y, s.uv1.y, s.uv2.y);
-    let crisp = corner_v[big];
+    // A kicker's planks run right down to the ground: a triangle that
+    // touches wood is all wood, so its sides don't end in grass teeth.
+    var crisp = corner_v[big];
+    var wood_at = big;
+    for (var i = 0; i < 3; i++) { if corner_v[i] < -1.5 && corner_v[i] > -2.5 { crisp = corner_v[i]; wood_at = i; } }
     let fw = max(max(length(s.dx), length(s.dy)), 1e-4);
     if crisp < -0.5 {
-        let flat_c = dr_unpack(select(select(s.uv2.x, s.uv1.x, big == 1), s.uv0.x, big == 0));
+        let flat_c = dr_unpack(select(select(s.uv2.x, s.uv1.x, wood_at == 1), s.uv0.x, wood_at == 0));
         let uv = s.p.xz;
         if crisp < -3.5 {
             // Ice: dark clear water frozen, frosted in drifts, with a

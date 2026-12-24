@@ -46,7 +46,9 @@ for i = 0, ROCK_FORMS - 1 do
 end
 for i = 0, FERN_FORMS - 1 do table.insert(SCANNED, `assets/props/fern-{i}.glb`) end
 table.insert(SCANNED, "assets/props/stump-0.glb")
-local SAGUARO_FORMS, BARREL_FORMS = 4, 3
+local SAGUARO_FORMS, BARREL_FORMS, FLOWER_FORMS, TUFT_FORMS = 4, 3, 4, 4
+for i = 0, FLOWER_FORMS - 1 do table.insert(SCANNED, `assets/props/flowers-{i}.glb`) end
+for i = 0, TUFT_FORMS - 1 do table.insert(SCANNED, `assets/props/tuft-{i}.glb`) end
 for i = 0, SAGUARO_FORMS - 1 do table.insert(SCANNED, `assets/props/saguaro-{i}.glb`) end
 for i = 0, BARREL_FORMS - 1 do table.insert(SCANNED, `assets/props/barrel-{i}.glb`) end
 
@@ -606,7 +608,17 @@ local function new()
 		end
 	end
 
+	-- Grass tufts and flower clumps are baked models (tools/bake_props.py),
+	-- set down in little groups.
 	local function tuft(lp: any, p: vector)
+		if job then
+			for _ = 1, rng.int(2, 4) do
+				local q = p + vec(rng.range(-0.5, 0.5), 0, rng.range(-0.5, 0.5))
+				local form = if desert then 3 else rng.int(0, 2)
+				table.insert(job.trees, { `assets/props/tuft-{form}.glb`, q, rng.float() * TAU, rng.range(0.9, 1.6) })
+			end
+			return
+		end
 		local col = lightened(mix(GRASS, MEADOW, rng.float()), 0.05)
 		for _ = 1, 3 do
 			local a = rng.float() * TAU
@@ -617,8 +629,6 @@ local function new()
 		end
 	end
 
-	local FLOWERS = { vec(0.95, 0.9, 0.7), vec(0.95, 0.6, 0.55), vec(0.75, 0.65, 0.95) }
-	local VERGE_FLOWERS = { hex("f5cb56"), hex("df90b0"), hex("c1b2f0"), hex("f7edbf") }
 
 	-- ── One chunk, a slice at a time ────────────────────────────────────────
 
@@ -775,11 +785,7 @@ local function new()
 				elseif roll < 0.75 then
 					tuft(lp, p)
 				else
-					local flower = rng.pick(FLOWERS)
-					for _ = 1, 3 do
-						local q = p + vec(rng.range(-0.5, 0.5), 0, rng.range(-0.5, 0.5))
-						lp.cone(q, 0.07, 0.0, 0.22, 3, flower, nil, nil, nil, 0, nil, false)
-					end
+					table.insert(job.trees, { `assets/props/flowers-{rng.int(0, FLOWER_FORMS - 1)}.glb`, p, rng.float() * TAU, rng.range(1.0, 1.5) })
 				end
 			end
 		end
@@ -809,9 +815,8 @@ local function new()
 							fern(lp, p)
 						else
 							tuft(lp, p)
-							local flower = VERGE_FLOWERS[floor(s / 18.0) % 4 + 1]
-							lp.beam(p, p + vec(0, 0.48, 0), 0.035, FERN)
-							lp.blob(p + vec(0, 0.5, 0), vec(0.18, 0.12, 0.18), flower, rng, 2, 5, 0.05)
+							-- One kind of flower to a stretch of verge, as they grow.
+							table.insert(job.trees, { `assets/props/flowers-{floor(s / 18.0) % FLOWER_FORMS}.glb`, p, rng.float() * TAU, rng.range(1.1, 1.6) })
 						end
 					end
 				end

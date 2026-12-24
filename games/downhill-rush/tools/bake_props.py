@@ -269,6 +269,105 @@ def sheep():
     export("sheep")
 
 
+def flat(name, rgb, rough):
+    """A material of one colour (a tiny picture, so every part is alike)."""
+    return material(name, picture(name, np.ones((4, 4, 3)) * np.array(rgb)), rough)
+
+
+def flowers(i, petal, centre, seed):
+    """A clump of meadow flowers: thin bent stems, a few leaves, flat
+    heads of petals cupped upward."""
+    clear()
+    rng = random.Random(seed)
+    stem_m = flat(f"stem{i}", (0.16, 0.3, 0.08), 0.8)
+    petal_m = flat(f"petal{i}", petal, 0.6)
+    centre_m = flat(f"centre{i}", centre, 0.7)
+    sv, sf, su = [], [], []
+    pv, pf, pu = [], [], []
+    cv, cf, cu = [], [], []
+    for k in range(rng.randint(6, 10)):
+        a = rng.uniform(0, 2 * math.pi)
+        r = rng.uniform(0.0, 0.22)
+        base = np.array([math.cos(a) * r, -0.02, math.sin(a) * r])
+        lean = np.array([rng.uniform(-0.12, 0.12), 0, rng.uniform(-0.12, 0.12)])
+        h = rng.uniform(0.28, 0.5)
+        pts = [tuple(base + lean * (t * t) + np.array([0, h * t, 0])) for t in np.linspace(0, 1, 4)]
+        tube(pts, [0.006, 0.0055, 0.005, 0.0045], 2, 0.0, None, cap=False, verts=sv, faces=sf, uvs=su)
+        # A leaf low on the stem.
+        lb = np.array(pts[1]) * 0.6 + np.array(pts[0]) * 0.4
+        ld = np.array([math.cos(a + 1.3), 0.5, math.sin(a + 1.3)]) * 0.12
+        side = np.cross(ld, [0, 1, 0])
+        side = side / (np.linalg.norm(side) + 1e-9) * 0.018
+        j = len(sv)
+        sv += [tuple(lb), tuple(lb + ld * 0.5 + side), tuple(lb + ld), tuple(lb + ld * 0.5 - side)]
+        su += [(0, 0)] * 4
+        sf.append((j, j + 1, j + 2, j + 3))
+        # The head: petals around a centre.
+        top = np.array(pts[-1])
+        n = rng.choice([8, 10, 12])
+        pr = rng.uniform(0.028, 0.045)
+        c0 = len(cv)
+        cv.append(tuple(top + [0, 0.008, 0]))
+        cu.append((0, 0))
+        for q in range(n):
+            ang = 2 * math.pi * q / n
+            cv.append(tuple(top + [math.cos(ang) * pr * 0.3, 0.004, math.sin(ang) * pr * 0.3]))
+            cu.append((0, 0))
+        for q in range(n):
+            cf.append((c0, c0 + 1 + q, c0 + 1 + (q + 1) % n))
+        for q in range(n):
+            ang = 2 * math.pi * (q + 0.5) / n
+            d = np.array([math.cos(ang), 0, math.sin(ang)])
+            w = np.cross(d, [0, 1, 0]) * pr * 0.22
+            j = len(pv)
+            inner = top + d * pr * 0.25
+            outer = top + d * pr + np.array([0, pr * 0.25, 0])
+            pv += [tuple(inner), tuple(inner * 0.5 + outer * 0.5 + w), tuple(outer), tuple(inner * 0.5 + outer * 0.5 - w)]
+            pu += [(0, 0)] * 4
+            pf.append((j, j + 1, j + 2, j + 3))
+    mesh("stems", sv, sf, su, stem_m)
+    mesh("petals", pv, pf, pu, petal_m)
+    mesh("centres", cv, cf, cu, centre_m)
+    for o in bpy.context.scene.objects:
+        if o.type == "MESH":
+            o.data.materials[0].use_backface_culling = False
+    export(f"flowers-{i}")
+
+
+def tuft(i, seed, dry):
+    """A tuft of grass: thin tapering blades bent outward."""
+    clear()
+    rng = random.Random(seed)
+    col = (0.32, 0.36, 0.14) if dry else (0.13, 0.25, 0.06)
+    tip = (0.62, 0.58, 0.32) if dry else (0.3, 0.42, 0.12)
+    h, w = 64, 8
+    ramp = np.linspace(0, 1, h)[::-1, None, None]
+    img = np.array(col) * (1 - ramp) + np.array(tip) * ramp
+    img = np.repeat(img, w, axis=1)
+    m = material(f"blade{i}", picture(f"blade{i}", img), 0.85)
+    verts, faces, uvs = [], [], []
+    for k in range(rng.randint(18, 28)):
+        a = rng.uniform(0, 2 * math.pi)
+        r = rng.uniform(0, 0.08)
+        base = np.array([math.cos(a) * r, -0.02, math.sin(a) * r])
+        out = np.array([math.cos(a), 0, math.sin(a)]) * rng.uniform(0.05, 0.22)
+        hh = rng.uniform(0.22, 0.5)
+        side = np.array([-math.sin(a), 0, math.cos(a)]) * rng.uniform(0.006, 0.011)
+        j = len(verts)
+        segs = 4
+        for q in range(segs + 1):
+            t = q / segs
+            c = base + out * t * t + np.array([0, hh * (t - 0.25 * t * t), 0])
+            wv = side * (1 - t)
+            verts += [tuple(c - wv), tuple(c + wv)]
+            uvs += [(0, t), (1, t)]
+        for q in range(segs):
+            faces.append((j + 2 * q, j + 2 * q + 1, j + 2 * q + 3, j + 2 * q + 2))
+    mesh("blades", verts, faces, uvs, m)
+    m.use_backface_culling = False
+    export(f"tuft-{i}")
+
+
 def export(name):
     path = os.path.join(OUT, f"{name}.glb")
     bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", export_image_format="JPEG", export_jpeg_quality=88)
@@ -283,6 +382,13 @@ def main():
     for i in range(3):
         barrel(i)
     sheep()
+    flowers(0, (0.92, 0.92, 0.88), (0.9, 0.7, 0.1), 1)   # daisies
+    flowers(1, (0.95, 0.78, 0.1), (0.8, 0.55, 0.05), 2)  # buttercups
+    flowers(2, (0.55, 0.42, 0.85), (0.9, 0.85, 0.5), 3)  # harebells
+    flowers(3, (0.9, 0.45, 0.55), (0.95, 0.85, 0.4), 4)  # campion
+    for i in range(3):
+        tuft(i, 50 + i, False)
+    tuft(3, 60, True)
 
 
 if __name__ == "__main__":
