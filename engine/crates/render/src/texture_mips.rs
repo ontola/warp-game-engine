@@ -1,9 +1,9 @@
 //! Existing image processing, unchanged; shared by cache misses and CPU parity tests.
 use crate::cutout_mips;
-use crate::texture_cache::Settings;
+use crate::texture_cache::{Cutout, Settings};
 pub(crate) fn build(src:Option<&image::RgbaImage>, settings:Settings, enabled:bool, layer:usize)
     -> (Vec<image::RgbaImage>,crate::startup_profile::TextureLayerProfile) {
-    let Settings{size,format,fill,preserve_alpha,linear_cutout_rgb}=settings;
+    let Settings{size,format,fill,cutout:kind,linear_cutout_rgb}=settings;
     let mips=size.ilog2()+1;
         let start=enabled.then(web_time::Instant::now);
         let mut timing=crate::startup_profile::TextureLayerProfile{layer,source_size:src.map_or([0,0],|s|[s.width(),s.height()]),..Default::default()};
@@ -15,11 +15,12 @@ pub(crate) fn build(src:Option<&image::RgbaImage>, settings:Settings, enabled:bo
         let mut img = if src.dimensions() == (size, size) { src.clone() } else { resize(src, size) };
         timing.base_resize_ms=crate::startup_profile::elapsed(start);
         let alpha_start=enabled.then(web_time::Instant::now);
-        let cutout = preserve_alpha && img.pixels().any(|p| p[3] < 250);
+        let cutout = kind != Cutout::No && img.pixels().any(|p| p[3] < 250);
         let target = coverage(&img, 1.0);
         timing.alpha_analysis_ms=crate::startup_profile::elapsed(alpha_start);
         let copy_start=enabled.then(web_time::Instant::now);
         let mut out = vec![img.clone()];
+        let mut cover = (cutout && kind == Cutout::Halftone).then(|| Cover::of(&img));
         timing.chain_copy_ms=crate::startup_profile::elapsed(copy_start);
         for mip in 1..mips {
             let resize_start=enabled.then(web_time::Instant::now);
@@ -27,7 +28,10 @@ pub(crate) fn build(src:Option<&image::RgbaImage>, settings:Settings, enabled:bo
             img = resize(&img, s);
             timing.mip_resize_ms+=crate::startup_profile::elapsed(resize_start);
             let coverage_start=enabled.then(web_time::Instant::now);
-            if cutout {
+            if let Some(cover) = &mut cover {
+                *cover = cover.half();
+                cover.halftone(&mut img);
+            } else if cutout {
                 preserve_coverage(&mut img, target);
             }
             timing.coverage_ms+=crate::startup_profile::elapsed(coverage_start);
@@ -106,6 +110,53 @@ fn double(img: &image::RgbaImage) -> image::RgbaImage {
     image::RgbaImage::from_raw(ow as u32, oh as u32, out).unwrap()
 }
 
+/// The share of each texel a cutout covers, averaged down the mips.
+struct Cover { size: usize, share: Vec<f32> }
+
+impl Cover {
+    fn of(img: &image::RgbaImage) -> Self {
+        Self { size: img.width() as usize, share: img.pixels().map(|p| if p[3] >= 128 { 1.0 } else { 0.0 }).collect() }
+    }
+
+    fn half(&self) -> Self {
+        let size = (self.size / 2).max(1);
+        let step = self.size / size;
+        let share = (0..size * size).map(|i| {
+            let (x, y) = (i % size * step, i / size * step);
+            (0..step * step).map(|k| self.share[(y + k / step) * self.size + x + k % step]).sum::<f32>() / (step * step) as f32
+        }).collect();
+        Self { size, share }
+    }
+
+    /// Whole texels, as many as the share asks for around each spot, by
+    /// diffusing what rounding loses to the neighbours (Floyd and Steinberg,
+    /// every other row back). Needles finer than a texel then stay a loose
+    /// texture. One threshold on the averaged alpha rounds a spray off into
+    /// a closed leaf: its dense middle fills up and its fringe disappears.
+    fn halftone(&self, img: &mut image::RgbaImage) {
+        let n = self.size;
+        let mut error = vec![0.0f32; n * n];
+        for y in 0..n {
+            let back = y % 2 == 1;
+            for k in 0..n {
+                let x = if back { n - 1 - k } else { k };
+                let share = self.share[y * n + x];
+                // Nothing leaves the spray: atlas gaps stay empty.
+                if share <= 0.0 { img.get_pixel_mut(x as u32, y as u32)[3] = 0; continue; }
+                let want = share + error[y * n + x];
+                let on = want >= 0.5;
+                img.get_pixel_mut(x as u32, y as u32)[3] = if on { 255 } else { 0 };
+                let lost = want - f32::from(on);
+                let ahead = if back { -1 } else { 1 };
+                for (dx, dy, w) in [(ahead, 0, 7.0), (-ahead, 1, 3.0), (0, 1, 5.0), (ahead, 1, 1.0)] {
+                    let (x, y) = (x as i32 + dx, y + dy);
+                    if x >= 0 && (x as usize) < n && y < n { error[y * n + x as usize] += lost * w / 16.0; }
+                }
+            }
+        }
+    }
+}
+
 /// Fraction of texels that pass a 0.5 alpha test with alpha scaled by `k`.
 fn coverage(img: &image::RgbaImage, k: f32) -> f32 {
     let n = img.pixels().filter(|p| p[3] as f32 * k >= 127.5).count();
@@ -133,6 +184,35 @@ fn preserve_coverage(img: &mut image::RgbaImage, target: f32) {
 #[cfg(test)]
 mod fast_resize_tests {
     use super::*;
+
+    /// A spray with a dense middle and a loose fringe. Balanced mips fill the
+    /// first and drop the second; halftoned ones keep both near their cover.
+    #[test]
+    fn halftone_keeps_the_cover_of_dense_and_loose_parts() {
+        let noise = |x: u32, y: u32| (x.wrapping_mul(0x9e37_79b9) ^ y.wrapping_mul(0x85eb_ca6b)).wrapping_mul(0x7feb_352d) >> 24;
+        let share = |x: u32| if x < 128 { 0.7 } else { 0.2 };
+        let src = image::RgbaImage::from_fn(256, 256, |x, y| {
+            let on = y < 128 && (noise(x, y) as f32) < share(x) * 256.0;
+            image::Rgba([40, 90, 30, if on { 255 } else { 0 }])
+        });
+        let settings = |cutout| Settings { size: 256, format: wgpu::TextureFormat::Rgba8UnormSrgb, fill: [255; 4], cutout, linear_cutout_rgb: false };
+        let cover = |img: &image::RgbaImage, x0: u32| {
+            let half = img.width() / 2;
+            (0..half * half).filter(|i| img.get_pixel(x0 * half + i % half, i / half)[3] >= 128).count() as f32 / (half * half) as f32
+        };
+        let (loose, _) = build(Some(&src), settings(Cutout::Halftone), false, 0);
+        let (balanced, _) = build(Some(&src), settings(Cutout::Balanced), false, 0);
+        for mip in 1..5 {
+            for side in 0..2 {
+                let (got, want) = (cover(&loose[mip], side), cover(&src, side));
+                assert!((got - want).abs() < 0.06, "mip {mip} side {side}: {got} of {want}");
+            }
+            let half = loose[mip].height() / 2;
+            assert!(loose[mip].enumerate_pixels().all(|(_, y, p)| y < half || p[3] == 0), "leaves outside the spray");
+        }
+        assert!(cover(&balanced[3], 0) > 0.85 && cover(&balanced[3], 1) < 0.05, "the balanced mips no longer show the fault");
+    }
+
     #[test]
     fn half_and_double_keep_a_flat_colour_and_the_average() {
         let flat = image::RgbaImage::from_pixel(8, 8, image::Rgba([10, 200, 30, 255]));

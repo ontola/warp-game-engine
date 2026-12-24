@@ -14,12 +14,23 @@ const ALGORITHM_VERSION:u32=1;
 const MAX_TARGET_SIZE:u32=4096;
 static TEMP_SERIAL:AtomicU64=AtomicU64::new(0);
 
+/// What alpha means to a layer's mips.
+#[derive(Clone,Copy,Debug,PartialEq,Eq,Hash)]
+pub(crate) enum Cutout {
+    /// Opacity, or no meaning at all: plain averages.
+    No,
+    /// An alpha-tested cutout, scaled so each mip passes as many texels.
+    Balanced,
+    /// Leaves and needles finer than a texel (`Scene::halftone_layers`).
+    Halftone,
+}
+
 #[derive(Clone,Copy)]
 pub(crate) struct Settings {
     pub size:u32,
     pub format:wgpu::TextureFormat,
     pub fill:[u8;4],
-    pub preserve_alpha:bool,
+    pub cutout:Cutout,
     pub linear_cutout_rgb:bool,
 }
 impl Settings {
@@ -159,7 +170,7 @@ pub(crate) fn generated_key(name:&str,preview:&RgbaImage,preview_normal:Option<&
         }
     }
     h.update(settings.size.to_le_bytes());h.update([settings.format_code().unwrap_or(0)]);
-    h.update(settings.fill);h.update([settings.preserve_alpha as u8,settings.linear_cutout_rgb as u8]);
+    h.update(settings.fill);h.update([settings.cutout as u8,settings.linear_cutout_rgb as u8]);
     Some(Key(h.finalize().into()))
 }
 
@@ -181,7 +192,7 @@ fn algorithm_fingerprint()->&'static [u8;32] {
 fn key(source:Option<&RgbaImage>,settings:Settings,algorithm:&[u8;32])->Key {
     let mut h=Sha256::new();h.update(b"warp-processed-texture-mips");h.update(algorithm);
     h.update(settings.size.to_le_bytes());h.update([settings.format_code().unwrap_or(0)]);
-    h.update(settings.fill);h.update([settings.preserve_alpha as u8,settings.linear_cutout_rgb as u8]);
+    h.update(settings.fill);h.update([settings.cutout as u8,settings.linear_cutout_rgb as u8]);
     if let Some(source)=source {
         h.update([1]);h.update(source.width().to_le_bytes());h.update(source.height().to_le_bytes());h.update(source.as_raw());
     } else {h.update([0]);}
@@ -252,14 +263,14 @@ mod tests {
         fs::create_dir(&p).unwrap();Self(p)
     }}
     impl Drop for TestDir {fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
-    fn settings()->Settings {Settings{size:16,format:wgpu::TextureFormat::Rgba8UnormSrgb,fill:[255;4],preserve_alpha:true,linear_cutout_rgb:true}}
+    fn settings()->Settings {Settings{size:16,format:wgpu::TextureFormat::Rgba8UnormSrgb,fill:[255;4],cutout:Cutout::Balanced,linear_cutout_rgb:true}}
     fn source()->RgbaImage {RgbaImage::from_fn(9,7,|x,y|image::Rgba([(x*27)as u8,(y*37)as u8,93,if x%3==0{0}else{(y*41)as u8}]))}
     #[test]
     fn texture_cache_real_processing_hit_is_byte_exact_for_all_modes() {
         let dir=TestDir::new();let cache=Cache{directory:Some(dir.0.clone())};let src=source();
         for source in [Some(&src),None] {for format in [wgpu::TextureFormat::Rgba8Unorm, wgpu::TextureFormat::Rgba8UnormSrgb] {
-            for preserve_alpha in [false,true] {for linear_cutout_rgb in [false,true] {
-                let settings=Settings{format,preserve_alpha,linear_cutout_rgb,..settings()};
+            for cutout in [Cutout::No,Cutout::Balanced,Cutout::Halftone] {for linear_cutout_rgb in [false,true] {
+                let settings=Settings{format,cutout,linear_cutout_rgb,..settings()};
                 let mut stats=TextureCacheProfile::default();let (hit,key)=cache.load(source,settings,true,&mut stats);assert!(hit.is_none());
                 let (original,_)=crate::frame::texture_mips::build(source,settings,false,0);
                 cache.store(key.unwrap(),settings,&original,true,&mut stats);
@@ -274,7 +285,7 @@ mod tests {
         let mut changed=src.clone();changed.as_mut()[0]^=1;
         assert_ne!(original,key(Some(&changed),s,algorithm_fingerprint()));
         let reshaped=RgbaImage::from_raw(7,9,src.as_raw().clone()).unwrap();assert_ne!(original,key(Some(&reshaped),s,algorithm_fingerprint()));
-        for other in [Settings{size:8,..s},Settings{format:wgpu::TextureFormat::Rgba8Unorm,..s},Settings{fill:[0;4],..s},Settings{preserve_alpha:false,..s},Settings{linear_cutout_rgb:false,..s}] {
+        for other in [Settings{size:8,..s},Settings{format:wgpu::TextureFormat::Rgba8Unorm,..s},Settings{fill:[0;4],..s},Settings{cutout:Cutout::No,..s},Settings{cutout:Cutout::Halftone,..s},Settings{linear_cutout_rgb:false,..s}] {
             assert_ne!(original,key(Some(&src),other,algorithm_fingerprint()));
         }
         assert_ne!(original,key(Some(&src),s,&[19;32]));assert_ne!(original,key(None,s,algorithm_fingerprint()));

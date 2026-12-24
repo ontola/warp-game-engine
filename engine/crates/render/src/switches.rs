@@ -69,6 +69,7 @@ pub const FAR_SUN_SHADOW: Switch = Switch::new("KERN_FAR_SUN_SHADOW");
 pub const FAR_TREE_SHADOWS: Switch = Switch::new("KERN_FAR_TREE_SHADOWS");
 pub const FAR_TREE_SHADOW_FROM: Switch = Switch::new("KERN_FAR_TREE_SHADOW_FROM");
 pub const FAR_TREE_SHADOW_MIN_M: Switch = Switch::new("KERN_FAR_TREE_SHADOW_MIN_M");
+pub const FOREST_CARDS: Switch = Switch::new("KERN_FOREST_CARDS");
 pub const FOLIAGE_CUT: Switch = Switch::new("KERN_FOLIAGE_CUT");
 pub const FOLIAGE_OCCLUDERS: Switch = Switch::new("KERN_FOLIAGE_OCCLUDERS");
 pub const FOLIAGE_SUN_LOD: Switch = Switch::new("KERN_FOLIAGE_SUN_LOD");
@@ -251,6 +252,7 @@ pub const ALL: &[&Switch] = &[
     &FAR_TREE_SHADOWS,
     &FAR_TREE_SHADOW_FROM,
     &FAR_TREE_SHADOW_MIN_M,
+    &FOREST_CARDS,
     &FOLIAGE_CUT,
     &FOLIAGE_OCCLUDERS,
     &FOLIAGE_SUN_LOD,

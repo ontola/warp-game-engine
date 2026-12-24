@@ -2,7 +2,7 @@
 //! existing coverage-preserving chain; colour never uses its boosted alpha.
 use image::{Rgba, Rgba32FImage, RgbaImage, imageops::{resize, FilterType}};
 
-fn linear(s: u8) -> f32 {
+pub(crate) fn linear(s: u8) -> f32 {
     let s = s as f32 / 255.0;
     if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
 }
