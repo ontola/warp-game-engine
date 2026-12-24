@@ -196,7 +196,7 @@ pub(super) fn apply(
             // A moving hand comes off the lip and back a little.
             Vec3::new(
                 side * 0.245 + x,
-                edge.y + 0.025 + 0.035 * lip.thin() + 0.075 * lift - drop,
+                edge.y + 0.012 + 0.035 * lip.thin() + 0.075 * lift - drop,
                 edge.z - 0.047 - (0.04 + 0.08 * up as u8 as f32) * lift,
             )
         };

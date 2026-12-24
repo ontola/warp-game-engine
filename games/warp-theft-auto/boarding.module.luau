@@ -174,7 +174,9 @@ function boarding.pose(a,car,dt)
 	end
 	local pos=foot+(seat-foot)*ease(.31,.82,q)
 	a.heading=util.turn_towards(a.heading,heading,11*dt)
-	swing(a,car,ease(.04,.32,q)*(1-ease(.72,.99,q)))
+	-- The hand eases the door out to about a third while it can hold the
+	-- handle, then lets it swing open. Closing reverses the two.
+	swing(a,car,(.38*ease(.04,.25,q)+.62*ease(.22,.36,q))*(1-ease(.72,.99,q)))
 	return {pos=pos,yaw=a.heading,pose=pose,t=t,pitch=a.side,visible=true},point.x,outward,back
 end
 

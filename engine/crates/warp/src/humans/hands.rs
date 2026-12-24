@@ -51,10 +51,10 @@ const HOOK: Hand = [
 /// Palm pressed on a flat top with the pads following it over the edge.
 const LEDGE: Hand = [
     d(0.05, 0.10, -0.20),
-    d(0.18, 0.30, 0.10),
-    d(0.20, 0.32, 0.03),
-    d(0.22, 0.34, -0.05),
-    d(0.26, 0.36, -0.12),
+    d(0.30, 0.35, 0.10),
+    d(0.32, 0.36, 0.03),
+    d(0.34, 0.38, -0.05),
+    d(0.38, 0.40, -0.12),
 ];
 /// Hooked over a narrow sill: bent at the knuckles so the pads press on
 /// its top, the thumb under the edge.
