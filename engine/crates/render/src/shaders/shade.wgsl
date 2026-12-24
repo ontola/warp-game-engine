@@ -3206,13 +3206,13 @@ fn skin_detail(at: vec2<f32>, porous: f32) -> vec3<f32> {
 
 // Where a face texture holds its eyes, and how much of that an eyeball's
 // radius takes (assets warp_skin EYE_PATCH, EYE_SPAN).
-const EYE_CENTRE: vec2<f32> = vec2<f32>(0.914, 0.086);
+fn eye_centre(uv: vec2<f32>) -> vec2<f32> { return select(vec2<f32>(0.914, 0.086), vec2<f32>(0.925, 0.925), uv.y > 0.5); }
 const EYE_HALF: f32 = 0.066;
 const EYE_RADIUS: f32 = 0.066 * 0.94;
 // The iris, in radii of the eyeball.
 const IRIS: f32 = 0.35;
 // Where the texture notes the pupil's radius and the vessels (warp_skin `eye`).
-const EYE_NOTE: vec2<f32> = vec2<f32>(0.914, 0.086) - 0.066 * 0.93;
+const EYE_NOTE: f32 = -0.066 * 0.93;
 
 struct EyeSurface { base: vec3<f32>, n: vec3<f32>, rough: f32, open: f32, mirror: f32 };
 
@@ -3256,7 +3256,8 @@ fn lid_over(q: vec3<f32>, far: f32, size: vec2<u32>) -> bool {
 }
 
 fn eye_corner(v: u32) -> vec3<f32> {
-    let d = (vec2<f32>(vertex_f32(v + 6u), vertex_f32(v + 7u)) - EYE_CENTRE) / EYE_RADIUS * vec2<f32>(1.0, -1.0);
+    let uv = vec2<f32>(vertex_f32(v + 6u), vertex_f32(v + 7u));
+    let d = (uv - eye_centre(uv)) / EYE_RADIUS * vec2<f32>(1.0, -1.0);
     return vec3<f32>(d, sqrt(max(1.0 - dot(d, d), 0.0)));
 }
 
@@ -3281,7 +3282,7 @@ fn eye_axes(e1: vec3<f32>, e2: vec3<f32>, vi: array<u32, 3>) -> mat3x3<f32> {
 fn eye_surface(layer: i32, uv: vec2<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>, axes: mat3x3<f32>, n: vec3<f32>, p: vec3<f32>,
     base: vec3<f32>, size: vec2<u32>) -> EyeSurface {
     // The point of the unit eye, x to its side, y up, z where it looks.
-    let d = (uv - EYE_CENTRE) / EYE_RADIUS * vec2<f32>(1.0, -1.0);
+    let d = (uv - eye_centre(uv)) / EYE_RADIUS * vec2<f32>(1.0, -1.0);
     // Outside its outline lies the wet flesh of the inner corner.
     if dot(d, d) > 1.5 { return EyeSurface(base * 0.85, n, 0.36, 0.55, 0.6); }
     let z = sqrt(max(1.0 - dot(d, d), 0.04));
@@ -3302,10 +3303,10 @@ fn eye_surface(layer: i32, uv: vec2<f32>, duv_x: vec2<f32>, duv_y: vec2<f32>, ax
         let seen = mix(d, hit, 1.0 - smoothstep(0.92, 1.0, r));
         let q = length(seen) / IRIS;
         // A preview too small to hold the note has some colour of the eye there.
-        let noted = textureSampleLevel(albedo, samp, EYE_NOTE, layer, albedo_lod_floor(layer)).rgb;
+        let noted = textureSampleLevel(albedo, samp, eye_centre(uv) + EYE_NOTE, layer, albedo_lod_floor(layer)).rgb;
         let note = select(vec2<f32>(0.30, 0.3), noted.rg, noted.b < 0.004);
         let pupil = note.x;
-        let at = EYE_CENTRE + seen * vec2<f32>(1.0, -1.0) * EYE_RADIUS;
+        let at = eye_centre(uv) + seen * vec2<f32>(1.0, -1.0) * EYE_RADIUS;
         var fine = tex_w(layer, at, duv_x, duv_y).rgb;
         let ray = seen / max(length(seen), 1e-4);
         // Fibres: ridges from the pupil outward that split and wander.
@@ -4330,7 +4331,7 @@ fn object_material(g: FullPixel) -> FullSurface {
                 }
             }
             nn = perturb(n, slope, frame[0], frame[1]);
-            if FEATURE_SKIN_HAIR && (mat_flags & 0xc0000000u) == 0xc0000000u && all(abs(uv - EYE_CENTRE) < vec2<f32>(EYE_HALF)) {
+            if FEATURE_SKIN_HAIR && (mat_flags & 0xc0000000u) == 0xc0000000u && all(abs(uv - eye_centre(uv)) < vec2<f32>(EYE_HALF)) {
                 let eye = eye_surface(mat_layer, uv, duv_x, duv_y, eye_axes(e1, e2, vi), n, p, base, g.size);
                 base = eye.base;
                 nn = eye.n;

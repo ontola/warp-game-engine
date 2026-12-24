@@ -70,12 +70,20 @@ fn color(name: &str, text: &str) -> Result<[f32; 3], String> {
 
 table! {
     /// `look = { ... }` of a `[humans.NAME]` pool. Amounts run from 0 to 1.
-    Look from AskedLook "AskedLook", "look", 0.0 to 1.0, 16;
+    Look from AskedLook "AskedLook", "look", 0.0 to 1.0, 18;
     colors {
         /// The iris, sRGB.
         eyes;
+        /// The person's left iris, where the two differ.
+        left_eye;
         /// Hair, brows and beard, sRGB, before age greys them.
         hair;
+        /// Paint on the lips, on the upper lids and on the cheeks.
+        lipstick;
+        eyeshadow;
+        blush;
+        /// Instead of the seed's, which yellow with the years.
+        teeth;
     }
     amounts {
         /// The dark ring round the iris: none to broad and black.
@@ -109,6 +117,11 @@ table! {
         beard_length;
         /// The skin over the whole face: even to blotched and spotted by the sun.
         spots;
+        /// How much of the skin lipstick, eyeshadow and blush cover: 0.6 unless
+        /// asked.
+        makeup;
+        /// A dark line along the upper lashes.
+        eyeliner;
     }
 }
 
