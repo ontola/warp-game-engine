@@ -161,6 +161,32 @@ local function fit_camera()
 	camera.set(1, { pos = target + vector.create(0, 32, 18) * distance, target = target, fov = 50 })
 end
 
+-- The rim and its lights glow up on every beat of the music. The glow goes
+-- in steps, each warmed at the start: a look nobody has seen yet would
+-- rebuild the renderer.
+local RIM_STEPS = 8
+local function rim_glow(step) return 0.05 * (1 + 1.2 * step / RIM_STEPS) end
+local function warm_rim()
+	for step = 0, RIM_STEPS do
+		for _, color in { "#2f7fff", "#7fd0ff" } do
+			world.warm("cube", { color = color, emissive = rim_glow(step) })
+		end
+	end
+end
+
+-- 1 on a beat, dying out before the next; 0 without music.
+local function pulse()
+	local g = music.groove()
+	return g.amount * (1 - g.phase) ^ 2
+end
+
+local function light_rim(beat)
+	local step = math.floor(beat * RIM_STEPS + 0.5)
+	if step == (state.rim_step or 0) then return end
+	state.rim_step = step
+	for _, id in state.rim or {} do world.set(id, { emissive = rim_glow(step) }) end
+end
+
 local function init()
 	-- A dark glass deck floating in space, a glowing rim with running
 	-- lights, beacons on the corners and a faint grid every 8 cells.
@@ -168,15 +194,18 @@ local function init()
 	for _, side in { -1, 1 } do
 		world.spawn("cube", { pos = vector.create(side * (W / 2 + 0.7), 0.05, 0), size = vector.create(0.4, 0.6, H + 1.8), color = "#0b1220", roughness = 0.35, metal = 0.6, tag = "arena" })
 		world.spawn("cube", { pos = vector.create(0, 0.05, side * (H / 2 + 0.7)), size = vector.create(W + 1.8, 0.6, 0.4), color = "#0b1220", roughness = 0.35, metal = 0.6, tag = "arena" })
-		world.spawn("cube", { pos = vector.create(side * (W / 2 + 0.5), 0.36, 0), size = vector.create(0.06, 0.04, H + 1.1), color = "#2f7fff", emissive = 0.05, solid = false, tag = "arena" })
-		world.spawn("cube", { pos = vector.create(0, 0.36, side * (H / 2 + 0.5)), size = vector.create(W + 1.1, 0.04, 0.06), color = "#2f7fff", emissive = 0.05, solid = false, tag = "arena" })
+		world.spawn("cube", { pos = vector.create(side * (W / 2 + 0.5), 0.36, 0), size = vector.create(0.06, 0.04, H + 1.1), color = "#2f7fff", emissive = 0.05, solid = false, tag = "rim" })
+		world.spawn("cube", { pos = vector.create(0, 0.36, side * (H / 2 + 0.5)), size = vector.create(W + 1.1, 0.04, 0.06), color = "#2f7fff", emissive = 0.05, solid = false, tag = "rim" })
 		for x = 2, W - 1, 4 do
-			world.spawn("cube", { pos = vector.create(x - W / 2, 0.38, side * (H / 2 + 0.7)), size = vector.create(0.14, 0.06, 0.14), color = "#7fd0ff", emissive = 0.05, solid = false, tag = "arena" })
+			world.spawn("cube", { pos = vector.create(x - W / 2, 0.38, side * (H / 2 + 0.7)), size = vector.create(0.14, 0.06, 0.14), color = "#7fd0ff", emissive = 0.05, solid = false, tag = "rim" })
 		end
 		for y = 2, H - 1, 4 do
-			world.spawn("cube", { pos = vector.create(side * (W / 2 + 0.7), 0.38, y - H / 2), size = vector.create(0.14, 0.06, 0.14), color = "#7fd0ff", emissive = 0.05, solid = false, tag = "arena" })
+			world.spawn("cube", { pos = vector.create(side * (W / 2 + 0.7), 0.38, y - H / 2), size = vector.create(0.14, 0.06, 0.14), color = "#7fd0ff", emissive = 0.05, solid = false, tag = "rim" })
 		end
 	end
+	state.rim, state.rim_step = {}, 0
+	for _, id in world.find("rim") do table.insert(state.rim, id) end
+	warm_rim()
 	state.beacons = {}
 	for _, cx in { -1, 1 } do
 		for _, cz in { -1, 1 } do
@@ -305,6 +334,8 @@ end
 -- Light: a lamp over every rider's head, crash flashes and the beacons.
 local function light_up(dt)
 	local lamps = {}
+	local beat = pulse()
+	light_rim(beat)
 	for i = #state.flashes, 1, -1 do
 		local f = state.flashes[i]
 		f.ttl -= dt
@@ -313,7 +344,7 @@ local function light_up(dt)
 	for _, r in state.riders do
 		if r.alive then table.insert(lamps, { pos = at(r.x, r.y, 1), color = r.color, intensity = 300, range = 6 }) end
 	end
-	for _, b in state.beacons do table.insert(lamps, { pos = b, color = "#2f7fff", intensity = 200, range = 6 }) end
+	for _, b in state.beacons do table.insert(lamps, { pos = b, color = "#2f7fff", intensity = 200 * (1 + 1.5 * beat), range = 6 }) end
 	lights.set(lamps)
 end
 

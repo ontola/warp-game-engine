@@ -9,7 +9,7 @@ mod falls;
 use glam::{Vec2, Vec3};
 use render::{
     Gpu, Renderer, Scene,
-    crowd::{Crowd, Seat},
+    crowd::{Crowd, Dance, Seat},
 };
 use sideways::stage::Stage;
 use std::sync::{Arc, Mutex};
@@ -289,6 +289,14 @@ impl Audience {
         self.animate_at(gpu, renderer, seconds, cars, 1.)
     }
 
+    /// The music the fans jump to.
+    pub(crate) fn dance(&self, dance: Dance) {
+        if let Some(pool) = &self.0 {
+            pool.crowd.lock().unwrap_or_else(|e| e.into_inner()).dance(dance);
+            pool.falls.lock().unwrap_or_else(|e| e.into_inner()).dance = dance;
+        }
+    }
+
     pub(crate) fn animate_at(
         &self,
         gpu: &Gpu,
@@ -440,7 +448,7 @@ mod tests {
         let far = p + Vec3::Y * 200.;
         assert!(excitement(seats, [far]) < excitement(seats, [far, p]));
         assert_eq!(excitement(seats, [far, p]), excitement(seats, [p, far]));
-        let sample = |time| first.standing_pose(&seats[0], time, 1., 0., true).wrists;
+        let sample = |time| first.standing_pose(&seats[0], time, 1., 0., true, &Default::default()).wrists;
         assert_ne!(sample(0.), sample(0.35));
     }
 }

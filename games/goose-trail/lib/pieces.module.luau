@@ -28,6 +28,11 @@ local function body(c, col: vector)
 	-- Body, tail, chest.
 	c.ball(vec(0, 0.27, 0.03), vec(0.28, 0.24, 0.38), WHITE, 0.08, 14)
 	c.ball(vec(0, 0.31, 0.2), vec(0.12, 0.1, 0.12), WHITE, 0.08, 8, vec(-0.6, 0, 0))
+end
+
+-- Neck, head, scarf and cap: a piece of its own, so it can nod from the shoulders.
+M.NECK = vec(0, 0.32, -0.1)
+local function head(c, col: vector)
 	-- Neck and head.
 	c.rod(vec(0, 0.32, -0.1), vec(0, 0.47, -0.13), 0.05, WHITE, 0.08, 8)
 	c.rod(vec(0, 0.47, -0.13), vec(0, 0.55, -0.11), 0.045, WHITE, 0.08, 8)
@@ -52,22 +57,32 @@ local function wing(c, side: number)
 	c.ball(vec(0.06 * side, 0, 0.02), vec(0.09, 0.05, 0.22), hex("ece6d8"), 0.06, 8)
 end
 
--- A goose for a player colour. Returns { body = id, left = id, right = id }.
+-- A goose for a player colour. Returns { body = id, left = id, right = id, head = id }.
 function M.goose(col: vector)
 	local b = S.mesh(2000, function(c) body(c, col) end, { tag = "goose" })
 	local l = S.mesh(300, function(c) wing(c, -1) end, { tag = "goose" })
 	local r = S.mesh(300, function(c) wing(c, 1) end, { tag = "goose" })
+	local h = S.mesh(2000, function(c) head(c, col) end, { tag = "goose" })
 	world.set_parent(l, b)
 	world.set_parent(r, b)
+	world.set_parent(h, b)
 	world.set(l, { pos = vec(-0.12, 0.3, 0.02) })
 	world.set(r, { pos = vec(0.12, 0.3, 0.02) })
-	return { body = b, left = l, right = r }
+	return { body = b, left = l, right = r, head = h }
 end
 
 -- Wing roll: 0 folded, 1 raised.
 function M.flap(g, up: number)
 	world.set(g.left, { rot = vec(0, 0, -up * 1.2) })
 	world.set(g.right, { rot = vec(0, 0, up * 1.2) })
+end
+
+-- Nod forward by `pitch`, round the root of the neck.
+function M.nod(g, pitch: number)
+	local n = M.NECK
+	local c, k = cos(pitch), -sin(pitch)
+	-- The mesh is modelled round the goose's feet: the neck's root stays put.
+	world.set(g.head, { pos = n - vec(0, n.y * c - n.z * k, n.y * k + n.z * c), rot = vec(-pitch, 0, 0) })
 end
 
 M.DIE = 0.55 -- edge length

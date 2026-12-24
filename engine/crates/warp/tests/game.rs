@@ -1941,3 +1941,22 @@ fn goose_trail_rules_and_phones() {
     assert!(view["players"][0]["pos"].as_u64().unwrap() > 0);
     assert_eq!(state(&g)["errors"], json!([]));
 }
+
+#[test]
+fn a_groove_eases_in_with_the_music_and_is_zero_without() {
+    let dir = folder("groove");
+    write(&dir.join("main.luau"), "return { tick = function() state.g = music.groove() end }");
+    let mut g = game(&dir);
+    g.beat_override = None;
+    ticks(&mut g, 5, Controls::default());
+    assert_eq!(state(&g)["state"]["g"]["amount"], json!(0));
+    g.beat_override = Some(beat::Override::Metronome(120.0));
+    ticks(&mut g, 1, Controls::default());
+    let first = state(&g)["state"]["g"]["amount"].as_f64().unwrap();
+    ticks(&mut g, 180, Controls::default());
+    let on = state(&g)["state"]["g"]["amount"].as_f64().unwrap();
+    assert!(first > 0.0 && first < 0.1 && on > 0.99, "{first} {on}");
+    g.beat_override = Some(beat::Override::Off);
+    ticks(&mut g, 200, Controls::default());
+    assert_eq!(state(&g)["state"]["g"]["amount"], json!(0));
+}

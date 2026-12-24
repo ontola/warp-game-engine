@@ -1,7 +1,7 @@
 //! CPU sampling for characters standing amongst GPU spectators. The stationary
 //! pose follows crowd_pose.wgsl and humans.wgsl, using the same seat and clock.
 use super::Instance;
-use crate::crowd::Seat;
+use crate::crowd::{Dance, Seat};
 use glam::{Affine3A, Quat, Vec3};
 
 #[derive(Clone, Copy)]
@@ -42,17 +42,33 @@ struct CheerJump {
 }
 
 // Match the GPU's cheer_jump for a player on a stationary seat.
-fn cheer_jump(seat: &Seat, time: f32, excitement: f32, fear: f32) -> CheerJump {
+fn cheer_jump(seat: &Seat, time: f32, excitement: f32, fear: f32, dance: &Dance) -> CheerJump {
     let energy = smooth(0.05, 0.90, excitement);
-    let strength = (seat.hop * (0.55 + 0.45 * energy) + 0.07 * energy) * (1. - fear);
-    let peak = 0.32 * strength;
-    let flight = (8. * peak * seat.scale / 9.81).sqrt().max(0.05);
+    let cheer = seat.hop * (0.55 + 0.45 * energy) + 0.07 * energy;
+    let amount = (dance.amount as f32).clamp(0., 1.);
+    let own = cheer * (1. - fear) * (1. - amount);
     let period = 2.0 - 0.86 * seat.tempo;
-    let t = (time / period + seat.phase).rem_euclid(1.) * period - 0.24;
+    let free = jump_at((time / period + seat.phase).rem_euclid(1.) * period - 0.24,
+        (8. * 0.32 * own * seat.scale / 9.81).sqrt().max(0.05), 0.30, own);
+    if amount <= 0. { return free; }
+    let bounce = (cheer + 0.05) * (1. - fear) * amount;
+    let cycle = 2. * (dance.period as f32).max(0.25);
+    let flight = (8. * 0.32 * bounce * seat.scale / 9.81).sqrt().clamp(0.05, cycle - 0.36);
+    let side = ((seat.phase * 13.7).rem_euclid(1.) * 2.).floor();
+    let late = ((seat.phase * 29.3).rem_euclid(1.) - 0.5) * 0.07;
+    let beats = dance.beats.rem_euclid(64.) as f32;
+    let t = ((beats + side) * 0.5 + (flight - late + 0.24) / cycle).rem_euclid(1.) * cycle - 0.24;
+    let on = jump_at(t, flight, (cycle - 0.24 - flight).min(0.30), bounce);
+    CheerJump { height: free.height + on.height, compression: free.compression + on.compression,
+        tuck: free.tuck + on.tuck, arm_swing: free.arm_swing + on.arm_swing }
+}
+
+fn jump_at(t: f32, flight: f32, settled: f32, strength: f32) -> CheerJump {
+    let peak = 0.32 * strength;
     let arc = (t / flight).clamp(0., 1.);
     let air = 4. * arc * (1. - arc);
     let load = smooth(-0.24, -0.10, t) * (1. - smooth(-0.10, 0., t));
-    let landing = smooth(0., 0.09, t - flight) * (1. - smooth(0.09, 0.30, t - flight));
+    let landing = smooth(0., 0.09, t - flight) * (1. - smooth(0.09, settled, t - flight));
     let reach = smooth(-0.10, 0.09, t) * (1. - smooth(0.28 * flight, flight + 0.16, t));
     CheerJump {
         height: peak * air,
@@ -70,25 +86,27 @@ impl Instance {
         excitement: f32,
         fear: f32,
         humans: bool,
+        dance: &Dance,
     ) -> StandingPose {
-        self.sample_pose(seat, time, excitement, fear, humans, false)
+        self.sample_pose(seat, time, excitement, fear, humans, false, dance)
     }
 
     /// Joint landmarks for the instant a spectator leaves the cheering
     /// animation. Include the individual enthusiasm, stance and elbow
     /// rotation used by the anatomical shader.
-    pub fn contact_pose(&self, seat: &Seat, time: f32, excitement: f32) -> StandingPose {
-        self.sample_pose(seat, time, excitement, 0., true, true)
+    pub fn contact_pose(&self, seat: &Seat, time: f32, excitement: f32, dance: &Dance) -> StandingPose {
+        self.sample_pose(seat, time, excitement, 0., true, true, dance)
     }
 
-    fn sample_pose(&self, seat: &Seat, time: f32, excitement: f32, fear: f32, humans: bool, contact: bool) -> StandingPose {
+    #[allow(clippy::too_many_arguments)]
+    fn sample_pose(&self, seat: &Seat, time: f32, excitement: f32, fear: f32, humans: bool, contact: bool, dance: &Dance) -> StandingPose {
         let t = time * (1.4 + seat.tempo * 2.2) + seat.phase * 6.2832;
         let up = t
             .sin()
             .max(0.)
             .max((t * 1.93 + 1.7).sin().max(0.) * excitement);
         let hop = (seat.hop + excitement * 0.22) * (1. + excitement * 0.8) * (1. - fear);
-        let jump = if humans { cheer_jump(seat, time, excitement, fear) } else { CheerJump::default() };
+        let jump = if humans { cheer_jump(seat, time, excitement, fear, dance) } else { CheerJump::default() };
         let lift = (if humans { jump.height } else { up * hop * 0.4 }) * seat.scale;
         let seed = self.size_phase[2];
         let tempo = self.size_phase[3];
@@ -212,5 +230,32 @@ impl Instance {
             knee_bend,
             pelvis,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_music_people_land_on_the_beat_and_without_it_nothing_changes() {
+        let seat = |phase, hop| Seat { pos: Vec3::ZERO, yaw: 0., scale: 1.75, width: 1., phase, tempo: 0.4, hop, body: 0, arms: 0 };
+        for (bpm, hop, phase) in [(70., 0.4, 0.31), (120., 0.4, 0.77), (175., 0.4, 0.12), (120., 0.03, 0.5)] {
+            let s = seat(phase, hop);
+            let period = 60. / bpm;
+            let height = |beats: f64| cheer_jump(&s, 9.3, 0.8, 0., &Dance { beats, period, amount: 1. }).height;
+            let mut landings = Vec::new();
+            for i in 1..8000 {
+                let (was, now) = (height((i - 1) as f64 / 1000.), height(i as f64 / 1000.));
+                assert!((now - was).abs() < 0.01, "a jump in the picture at {bpm} bpm");
+                if was > 0. && now == 0. { landings.push(i as f64 / 1000.); }
+            }
+            assert_eq!(landings.len(), 4, "every other beat");
+            for l in landings { assert!((l - l.round()).abs() * period < 0.04, "{bpm} bpm lands at {l}"); }
+        }
+        let s = seat(0.3, 0.2);
+        let none = cheer_jump(&s, 4.2, 0.8, 0., &Dance::default());
+        let silent = cheer_jump(&s, 4.2, 0.8, 0., &Dance { beats: 5.5, period: 0.5, amount: 0. });
+        assert_eq!((none.height, none.arm_swing), (silent.height, silent.arm_swing));
     }
 }

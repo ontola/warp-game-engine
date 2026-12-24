@@ -42,6 +42,7 @@ fn repeated_gunfire_preserves_positions_and_deaths_across_draws() {
         mood: [time, 0., 0., 0.],
         ring: [0.; 4],
         counts: [n as u32, 0, 1, n as u32],
+        beat: [0.; 4],
     };
     let alive = vec![1; n];
     crowd

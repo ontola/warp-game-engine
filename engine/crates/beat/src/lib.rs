@@ -83,6 +83,38 @@ impl Follower {
     }
 }
 
+/// A dance to the music: it swells in when a beat is found, only runs
+/// forward, and counts on while it fades out after the music stopped.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Groove {
+    /// Beats so far, whole on a beat.
+    pub beats: f64,
+    /// Seconds from one beat to the next.
+    pub period: f64,
+    /// How much of it there is, 0 to 1. At 0 nothing may move.
+    pub amount: f64,
+}
+
+impl Groove {
+    /// `dt` seconds on; `target` is the beat now.
+    pub fn step(&mut self, dt: f64, target: Option<Beat>) {
+        let mut f = Follower { now: (self.amount > 0.0).then_some((self.beats, self.period)) };
+        // Without music it goes on at the tempo it had.
+        let run = if self.period > 0.0 { dt / self.period } else { 0.0 };
+        (self.beats, self.period) = f.step(dt, target).unwrap_or((self.beats + run, self.period));
+        let want = if target.is_some() { 1.0 } else { 0.0 };
+        self.amount += (want - self.amount) * (1.0 - (-3.0 * dt).exp());
+        if want == 0.0 && self.amount < 0.004 { *self = Groove::default(); }
+    }
+
+    /// The same dance `seconds` later, for a frame between two ticks.
+    pub fn later(&self, seconds: f64) -> Groove {
+        Groove { beats: self.beats + if self.period > 0.0 { seconds / self.period } else { 0.0 }, ..*self }
+    }
+
+    pub fn phase(&self) -> f64 { self.beats.rem_euclid(1.0) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -101,6 +133,23 @@ mod tests {
         let off = last - (3.65 + 4.0 / 0.5);
         assert!((off - off.round()).abs() < 0.01, "{off}");
         assert_eq!(f.step(0.1, None), None);
+    }
+
+    #[test]
+    fn a_groove_swells_in_and_fades_out_without_a_jump() {
+        let mut g = Groove::default();
+        g.step(0.1, None);
+        assert_eq!(g, Groove::default());
+        let mut last = g;
+        for i in 0..600 {
+            let t = i as f64 / 60.0;
+            g.step(1.0 / 60.0, (i < 240).then_some(Beat { bpm: 120.0, beats: 7.0 + t / 0.5 }));
+            assert!(i == 0 || g.amount == 0.0 || g.beats > last.beats, "forward at {i}");
+            assert!((g.amount - last.amount).abs() < 0.06);
+            if i == 239 { assert!(g.amount > 0.99 && { let off = g.beats - (7.0 + t / 0.5); (off - off.round()).abs() < 1e-6 }); }
+            last = g;
+        }
+        assert_eq!(g, Groove::default(), "it ends");
     }
 
     #[test]

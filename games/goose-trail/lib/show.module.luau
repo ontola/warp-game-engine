@@ -265,8 +265,17 @@ end
 
 -- ------------------------------------------------------------ tick
 
-local function place(g, pos: vector, yaw: number, flap: number, tilt: vector)
-	world.set(g.body, { pos = pos, rot = v(tilt.x, yaw, tilt.z), size = M.SCALE })
+-- `dance` 0..1: how much of the groove this goose shows.
+local function place(g, pos: vector, yaw: number, flap: number, tilt: vector, dance: number, i: number)
+	local m = music.groove()
+	local a = m.amount * dance
+	if a > 0 then
+		-- From foot to foot, neighbours the other way; the head nods on the beat.
+		tilt += v(0, 0, cos((m.beats + i) * pi) * 0.09 * a)
+	end
+	local dip = (1 - m.phase) * (1 - m.phase) * a
+	P.nod(g, dip * 0.28)
+	world.set(g.body, { pos = pos, rot = v(tilt.x, yaw, tilt.z), size = M.SCALE * (1 - 0.03 * dip) })
 	P.flap(g, flap)
 end
 
@@ -326,7 +335,7 @@ function M.tick(state, dt: number)
 		dice(state, t)
 		moving = s.ev.player
 		local pos, yaw, flap, tilt = film(state, t)
-		place(state.geese[moving], pos, yaw, flap, tilt)
+		place(state.geese[moving], pos, yaw, flap, tilt, 0, moving)
 		if t >= s.len then
 			s.busy = false
 			s.dice_at = game.time()
@@ -342,7 +351,7 @@ function M.tick(state, dt: number)
 				bob = math.abs(sin(game.time() * 4)) * 0.06
 			end
 			local yaw = yaw_of(T.dir(p.pos))
-			place(state.geese[i], M.rest_spot(state, i, p.pos) + v(0, bob, 0), yaw, 0, tilt)
+			place(state.geese[i], M.rest_spot(state, i, p.pos) + v(0, bob, 0), yaw, 0, tilt, if p.stuck == "" then 1 else 0.4, i)
 		end
 	end
 	-- Dice lie a while after the throw, then go.

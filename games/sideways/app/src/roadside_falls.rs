@@ -8,7 +8,7 @@ use physics::{
     ragdoll::{Ragdoll, Segment, human},
 };
 use render::{
-    crowd::Seat,
+    crowd::{Dance, Seat},
     humans::{Instance, PhysicalPose},
 };
 use sideways::physics::Physics as Road;
@@ -23,6 +23,8 @@ pub(super) struct Falls {
     pub(super) resting: Vec<(usize, PhysicalPose)>,
     uploaded: usize,
     draw: Vec<(usize, PhysicalPose)>,
+    /// The music they were jumping to when a car hits them.
+    pub(super) dance: Dance,
 }
 
 struct World {
@@ -88,6 +90,7 @@ impl Falls {
             resting: Vec::new(),
             uploaded: 0,
             draw: Vec::new(),
+            dance: Dance::default(),
         }
     }
 
@@ -121,7 +124,7 @@ impl Falls {
             }
             let time = (seconds - (1. - hit.fraction) / HZ).max(0.);
             let person = Instance::spectator(seed, id, seat);
-            if world.strike(id, &person, seat, hit, time) {
+            if world.strike(id, &person, seat, hit, time, &self.dance) {
                 self.struck[id] = true;
                 hits += 1;
             }
@@ -158,10 +161,10 @@ impl World {
         }
     }
 
-    fn strike(&mut self, id: usize, person: &Instance, seat: &Seat, hit: Hit, time: f32) -> bool {
+    fn strike(&mut self, id: usize, person: &Instance, seat: &Seat, hit: Hit, time: f32, dance: &Dance) -> bool {
         let used = self.moving.iter().fold(0u32, |bits, f| bits | f.bit);
         let bit = 1u32 << used.trailing_ones();
-        let (origin, parts, frames) = skeleton(person, seat, time);
+        let (origin, parts, frames) = skeleton(person, seat, time, dance);
         let hips = parts[0].anchor;
         // Transfer the normal component. A glancing wing strike carries
         // much less energy than a square hit. Continuing contacts with
@@ -293,8 +296,8 @@ impl World {
 /// Match the standing spectator's pose in world space. Keep the same
 /// T-pose reference axes as the articulated fitted humans. The capsules
 /// start at the shoulder and knee angles captured on this particular tick.
-fn skeleton(person: &Instance, seat: &Seat, time: f32) -> (Vec3, [Segment; 11], [Quat; 11]) {
-    let pose = person.contact_pose(seat, time, 1.);
+fn skeleton(person: &Instance, seat: &Seat, time: f32, dance: &Dance) -> (Vec3, [Segment; 11], [Quat; 11]) {
+    let pose = person.contact_pose(seat, time, 1., dance);
     let origin = seat.pos + Vec3::Y * pose.lift;
     let yaw = Quat::from_rotation_y(seat.yaw);
     let at = |v: Vec3| origin + yaw * (person.body_scale() * v);
@@ -414,7 +417,7 @@ mod tests {
                 ..seat()
             };
             let person = Instance::spectator(17, i, &seat);
-            let (origin, parts, frames) = skeleton(&person, &seat, i as f32 * 0.41);
+            let (origin, parts, frames) = skeleton(&person, &seat, i as f32 * 0.41, &Dance::default());
             assert!(origin.is_finite());
             assert!(parts[0].parent.is_none());
             for (j, part) in parts.iter().enumerate().skip(1) {

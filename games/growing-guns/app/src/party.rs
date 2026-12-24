@@ -166,6 +166,9 @@ impl Party {
 
     pub fn running(&self) -> bool { self.host.running() }
 
+    /// The beat of the host's music now.
+    pub fn music_beat(&self) -> Option<beat::Beat> { self.host.client.state.music_beat() }
+
     /// Where each seated person (local slot) sits on the couch, 0 leftmost.
     pub fn couch(&self) -> Vec<Option<i64>> { self.seats.iter().map(|s| s.couch).collect() }
 

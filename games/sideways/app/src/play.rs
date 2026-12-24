@@ -403,7 +403,7 @@ struct App {
     rendered: u64, presented: u64, initial_positions: Vec<[f32; 3]>, controls: Vec<Control>,
     yaw: [f32; 4], far: [bool; 4], error: Option<String>, exit_reason: String,
     orbit_active: [bool; 4], camera_rest: [crate::chase_camera::RestAnchor; 4],
-    host: Option<Client>, seats: Vec<Seat>, view_order: Vec<usize>, pending_settings: serde_json::Value,
+    host: Option<Client>, music: beat::Source, groove: beat::Groove, seats: Vec<Seat>, view_order: Vec<usize>, pending_settings: serde_json::Value,
     active_settings: serde_json::Value, input_edges: [(i8,bool);4], look: [[f32;2];4], finished_round: u32,
     resume_fullscreen: Option<Fullscreen>,
     /// Under a host: minimise on pause and take the screen back on start,
@@ -1293,6 +1293,10 @@ impl App {
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f64().min(0.25);
         self.last_frame = now;
+        if !self.paused {
+            let heard=self.host.as_ref().and_then(|h|h.state.music_beat());
+            self.groove.step(dt,self.music.beat(heard));
+        }
         if self.focused {self.debug.tick(dt,[self.args.size.0,self.args.size.1]);}
         self.debug_sky_requests(now);
         if self.debug.take_tree_source().is_some() {
@@ -1501,6 +1505,8 @@ impl App {
             &visuals::meadow_footprints(&self.race, &poses, false))?;
         let wheel_alpha = if self.scenario.is_some() || self.paused || !running { 1.0 } else { self.accumulator * 120.0 };
         self.built.posts.draw(&mut self.built.scene, &g.gpu, &g.renderer, wheel_alpha as f32)?;
+        // The fans jump to the music people play; the race never hears it.
+        self.built.audience.dance(render::crowd::Dance {beats:self.groove.beats,period:self.groove.period,amount:self.groove.amount});
         self.built.audience.animate_at(&g.gpu, &g.renderer, render_light.time, poses.iter().map(|p| p.pos), wheel_alpha as f32)?;
         let headlight_indices:Vec<_>=if self.view_order.is_empty(){(0..views.len()).collect()}else{self.view_order.iter().copied().take(views.len()).collect()};
         let headlights=if self.debug.options.headlights_enabled {crate::car_headlights::from_poses(&poses,&headlight_indices,&render_light)}else{vec![]};
@@ -2115,7 +2121,7 @@ pub fn run(raw:&[String])->i32{
     let built_for=stage_key(&race);
     let input = Input::new(a.shared_keyboard && host.is_none());
     let traffic=crate::roadside_hits::Traffic::new(&race);
-    let mut app=App{traffic,built_for,debug,hidden_editor:None,stats:app::stats::Stats::from_env(),hidden_stats:None,dev_bar:Default::default(),stats_frame_at:None,shift_down:false,alt_down:false,upscale_error:None,gpu_profile,frame_profile,scenario,startup_timing,requested_output_size:[a.size.0,a.size.1],args:a,race,built,light,exhaust,wheel_effects,sky_metadata,sky_controls,pause_menu:Default::default(),input,window:None,graphics:None,startup:None,last_startup:serde_json::Value::Null,focused:true,paused:start_paused,last_frame:now,started:now,last_title:now,last_trace:now,accumulator:0.0,ambient_clock,rendered:0,presented:0,initial_positions:poses.iter().map(|p|p.pos.to_array()).collect(),controls:vec![],yaw:[0.0;4],far:[false;4],orbit_active:[false;4],camera_rest,error:None,exit_reason:String::new(),host,seats,view_order,pending_settings:settings.clone(),active_settings:settings,input_edges:[(0,false);4],look:[[0.0;2];4],finished_round:0,resume_fullscreen,manners:Default::default(),hud_stats:serde_json::Value::Null,hud_samples:vec![],recorder:Default::default(),point_picker:None,feedback_writer:None,feedback_requested_at:None,cursor:None,screenshot_pending:false,screenshot_toast:None,live_edit:crate::car_look::LiveEdit::new(looks),sound:None,sound_failed:false,loading:None,tree_baseline,tree_loading:None,tree_loading_settings:tree_settings,last_tree_load:serde_json::Value::Null,last_stage_load:serde_json::Value::Null,loading_error:None,cached_picture:None,outputs:[None,None],deferred_host:vec![],ready_due:None,warm_frames:0,smoke_stage_requested:false,quality:None};
+    let mut app=App{traffic,built_for,debug,hidden_editor:None,stats:app::stats::Stats::from_env(),hidden_stats:None,dev_bar:Default::default(),stats_frame_at:None,shift_down:false,alt_down:false,upscale_error:None,gpu_profile,frame_profile,scenario,startup_timing,requested_output_size:[a.size.0,a.size.1],args:a,race,built,light,exhaust,wheel_effects,sky_metadata,sky_controls,pause_menu:Default::default(),input,window:None,graphics:None,startup:None,last_startup:serde_json::Value::Null,focused:true,paused:start_paused,last_frame:now,started:now,last_title:now,last_trace:now,accumulator:0.0,ambient_clock,rendered:0,presented:0,initial_positions:poses.iter().map(|p|p.pos.to_array()).collect(),controls:vec![],yaw:[0.0;4],far:[false;4],orbit_active:[false;4],camera_rest,error:None,exit_reason:String::new(),host,music:beat::Source::from_env(),groove:Default::default(),seats,view_order,pending_settings:settings.clone(),active_settings:settings,input_edges:[(0,false);4],look:[[0.0;2];4],finished_round:0,resume_fullscreen,manners:Default::default(),hud_stats:serde_json::Value::Null,hud_samples:vec![],recorder:Default::default(),point_picker:None,feedback_writer:None,feedback_requested_at:None,cursor:None,screenshot_pending:false,screenshot_toast:None,live_edit:crate::car_look::LiveEdit::new(looks),sound:None,sound_failed:false,loading:None,tree_baseline,tree_loading:None,tree_loading_settings:tree_settings,last_tree_load:serde_json::Value::Null,last_stage_load:serde_json::Value::Null,loading_error:None,cached_picture:None,outputs:[None,None],deferred_host:vec![],ready_due:None,warm_frames:0,smoke_stage_requested:false,quality:None};
     app.startup_timing.mark("host_input_application_setup");
     let events=match EventLoop::new(){Ok(e)=>e,Err(e)=>{eprintln!("play event loop: {e}");return 1;}};
     app.startup_timing.mark("event_loop_creation");
