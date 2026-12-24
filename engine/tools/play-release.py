@@ -246,10 +246,11 @@ def browser_smoke(browser='chromium', skip=(), games=None, tag=None):
     smoke = OUT / f'smoke{suffix}.json'
     OUT.mkdir(parents=True, exist_ok=True)
     smoke.unlink(missing_ok=True)
-    # SwiftShader draws Growing Guns' first frame in 200 to over 300 s on a CI
-    # runner (the match itself builds in 48 s): wait up to 10 minutes a game.
+    # On SwiftShader a frame of Sideways or Space Racer takes 6 to 9 minutes,
+    # as fast as the CI runner of the day: this proves that they draw, not how
+    # fast. Speed is checked on a real GPU (gpu-checks.yml).
     command = ['node', str(ROOT / 'engine/tools/play-smoke.cjs'), str(WEB), '--browser', browser, '--report', str(smoke),
-               '--game-timeout', '600', '--shots', str(OUT / f'shots{suffix}'), '--shaders', str(OUT / f'wgsl{suffix}')]
+               '--game-timeout', '1200', '--shots', str(OUT / f'shots{suffix}'), '--shaders', str(OUT / f'wgsl{suffix}')]
     if skip:
         library = json.loads((WEB / 'games/library.json').read_text())
         games = [g['folder'] for g in library if not g.get('web_entry') and g['folder'] not in skip]
