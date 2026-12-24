@@ -36,6 +36,7 @@ knobs! {
     monster_speed;
     blood_share;
     hit_knockback;
+    sword_knockback;
     burn_dose;
     burn_time;
     burn_cap;

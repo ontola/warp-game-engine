@@ -19,7 +19,7 @@ pub const MANA_PER_SWING: f64 = 3.0;
 pub const MANA_PER_DEFLECT: f64 = 3.0;
 
 pub const BOLT_DPS: f64 = 12.0;
-pub const PLAIN_BOLT: f64 = 0.12;
+pub const PLAIN_BOLT: f64 = 0.08;
 
 /// How a bolt flies: shots a second, speed, reach, thrown in an arc, how
 /// wide it hits, and whether it is a spark that jumps to the first in line.
@@ -98,8 +98,22 @@ pub const POISON_CREDIT: f64 = PATIENCE / (PATIENCE + POISON_TIME);
 pub const RANGE_EVEN: f64 = 14.0;
 pub const RANGE_WEIGHT: f64 = 0.2;
 pub const ENCHANT_BOLT: f64 = 2.5;
-pub const ENCHANT_SWING: f64 = 0.6;
+/// A sword cut on each monster: a plain hit of this much of an earth hit...
+pub const SWORD_PLAIN: f64 = 0.4;
+/// ...and this many seconds of the bolt stream the staff would shoot now
+/// (loaded, or enchanted at ENCHANT_BOLT). In seconds, not shots, so no
+/// element makes a much better sword than another.
+pub const SWORD_STREAM: f64 = 1.0;
+/// How many monsters a cut is expected to land on.
 pub const SWING_TARGETS: f64 = 2.0;
+/// The patch of flames an enchanted cut leaves, and how much of its life a
+/// monster is expected to stand in it.
+pub const SWORD_FLAMES: f64 = 3.0;
+pub const SWORD_FLAMES_UPTIME: f64 = 0.5;
+/// The jump of a lightning sword, in lightning hits.
+pub const SWORD_JUMP: f64 = 1.2;
+/// How much of its element a patch on the ground does a second.
+pub const FIELD_RATE: f64 = 0.55;
 pub const ENCHANT_TIME: f64 = 20.0;
 pub const SENTRY_UPTIME: f64 = 0.6;
 
@@ -475,24 +489,49 @@ pub fn enchant_shot(s: &Spell, scales: &[(El, f64)]) -> f64 {
     w
 }
 
-/// What one enchanted swing is worth.
+/// How hard each element of a sword cut hits: SWORD_STREAM seconds of a
+/// stream of these bolts, `front` setting their pace.
+pub fn sword_scales(bolt: &[(El, f64)], front: Option<El>) -> Vec<(El, f64)> {
+    let shots = SWORD_STREAM * flight(front).rate;
+    bolt.iter().map(|&(e, k)| (e, k * shots)).collect()
+}
+
+/// The element part of an enchanted cut on one monster.
+pub fn enchant_cut(s: &Spell) -> Vec<(El, f64)> {
+    let front = s.primary.unwrap_or(Fire);
+    sword_scales(&bolt_scales(&s.counts, front, ENCHANT_BOLT), Some(front))
+}
+
+/// What one unit of `e`'s hit at once is worth on one monster, `n` strong.
+fn blow_worth(e: El, n: f64) -> f64 {
+    let eff = e.effect();
+    eff.dmg * n
+        + utility(&eff, n)
+        + BURN_CAP.min(BURN_DOSE * eff.burn * n) * BURN_CREDIT
+        + POISON_CAP.min(POISON_DOSE * eff.poison * n) * POISON_CREDIT
+        + FREEZE_WORTH * (eff.chill * n / 3.0).min(1.0).floor()
+}
+
+/// What one enchanted swing is worth: its element part and its tricks (the
+/// flames, the jump), on the monsters it is expected to cut. The plain part
+/// is free, like an unenchanted cut's.
 pub fn enchant_swing(s: &Spell) -> f64 {
+    let cut = enchant_cut(s);
+    let has = |b: El| cut.iter().any(|c| c.0.contains(b));
+    let wet = cut.iter().any(|c| c.0.effect().wet > 0.0);
     let mut w = 0.0;
-    for &(e, c) in &s.counts {
-        let eff = e.effect();
-        let n = c as f64 * ENCHANT_SWING;
-        w += eff.dmg * n;
-        w += utility(&eff, n);
-        w += BURN_CAP.min(BURN_DOSE * eff.burn * n) * BURN_CREDIT;
-        w += POISON_CAP.min(POISON_DOSE * eff.poison * n) * POISON_CREDIT;
-        w += FREEZE_WORTH * (eff.chill * n / 3.0).min(1.0).floor();
-    }
-    if s.counts.iter().any(|c| c.0.effect().wet > 0.0) {
-        for &(e, c) in &s.counts {
-            if e.effect().shock > 0.0 {
-                w += e.effect().dmg * c as f64 * ENCHANT_SWING;
-            }
+    for &(e, n) in &cut {
+        w += blow_worth(e, n);
+        // Shock hits a wet monster twice as hard.
+        if wet && e.effect().shock > 0.0 {
+            w += e.effect().dmg * n;
         }
+    }
+    if has(Fire) {
+        w += blow_worth(Fire, FIELD_RATE * SWORD_FLAMES * SWORD_FLAMES_UPTIME);
+    }
+    if has(Lightning) {
+        w += blow_worth(Lightning, SWORD_JUMP) * CROWD;
     }
     w * credited(SWING_TARGETS)
 }

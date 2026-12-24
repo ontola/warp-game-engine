@@ -161,6 +161,13 @@ fn run() -> Result<(), String> {
             lobby.visit.pick = 7;
             lobby.sync_visit();
         }
+        // `--break N`: a host that knows breaks, the last N players on one.
+        if let Some(n) = arg("--break").and_then(|v| v.parse::<usize>().ok()) {
+            let mut party = lobby.host.party.clone();
+            let ids: Vec<String> = lobby.world.players.iter().rev().take(n).map(|p| p.id.clone()).collect();
+            party["on_break"] = serde_json::json!(ids);
+            lobby.set_party(party);
+        }
         let ticks = numf("--ticks", 180.0) as u32;
         // `--beat BPM`: music plays, everyone dances (`--at-beat N`: the shot
         // is N beats in, after `--ticks`).

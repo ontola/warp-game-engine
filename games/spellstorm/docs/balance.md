@@ -96,9 +96,9 @@ only what runs on after counts less.
   a dose of 100 is credited 44.
 
 The budget pays for credited damage, so the longer an effect lasts, the more
-it really deals per mana. Poison lasts longest and is the strongest element:
-`tests/balance_test.gd` prints real damage per mana for spells led by each
-element and fails when poison is not on top (poison 1.34, fire 1.24).
+it really deals per mana. Poison lasts longest and is the strongest element
+(see "What spells do in play"; `balance_band` holds it on top per credited
+damage).
 
 ### How many monsters a shape hits
 
@@ -138,6 +138,14 @@ pushes no harder than its hardest hit. In bot runs (three wizards, 16 seeds,
 2 minutes) it cost 9% of the kills and 5% of the health lost: a little more
 room, no free damage, so it is not priced.
 
+A sword cut lands harder than its damage says (`World::sword_blow`): its
+own shove (knob `sword_knockback`, divided by mass to the power 1.4, so a
+skeleton goes back about 1.2 m, a brute about 0.2 m and a boss a few
+centimetres; a light one's legs also stop for up to 0.25 s, `stagger`, so
+it doesn't walk the shove off, though it still attacks), the jerk and flash of at least a 0.75 blow, a small camera
+shake and the steel's spark (`Ev::SwordHit`). It tops up like any blow, so a
+flurry of swings can't pin or launch. It changes no damage.
+
 ### Time you cannot shoot is a cost
 
 Bolts are free, so a spell has to beat what you would have done instead.
@@ -152,7 +160,9 @@ length, and the sum knows it.
 A spray pushes a monster to at most 4.5 m/s (`STREAM_PUSH`), about what a
 ghoul walks: it stands in the stream and takes all of it. Without that limit
 the water jet pushed monsters out of its own reach and landed under half of
-its damage. Bursts, bolts and the wave still throw.
+its damage. A sentry's bolts have the same limit (`Bolt::holds`): a wind
+sentry would otherwise clear its own range and shoot at nothing. Bursts, the
+wizard's own bolts and the wave still throw.
 
 ### Hard spells earn a little more
 
@@ -172,7 +182,7 @@ already count as harder to land (`skill`).
 
 `Grammar` builds every spell's size, range and duration as before. Then
 `Balance.fit()` scales the spell's `rate`, which is the strength of each hit,
-so its worth / (price × 5) lands exactly on its target.
+so its gain / (price × `DMG_PER_MANA`) lands exactly on its target.
 
 Shapes and elements keep their character: a flamethrower still burns, a
 boulder still shoves and a frost nova still freezes. They just cannot be
@@ -206,34 +216,48 @@ into hit, burn, poison, freeze, utility.
 
 `cargo run --release -p spellstorm --example spell_damage` casts every pure
 spell at one monster and at a pack of five that walk at you, and counts what
-really lands. 23 December 2026, one monster / the pack:
+really lands. 24 December 2026, one monster / the pack:
 
-| | cast (18 mana) | cast x2 (36) | burst x2 | cataclysm (55) |
-|---|---|---|---|---|
-| Poison | 328 / 391 | 556 / 980 | 245 / 1150 | 437 / 1716 (was 0 / 25) |
-| Fire | 290 / 704 | 474 / 1636 | 207 / 964 | 424 / 2092 (was 120 / 584) |
-| Void | 211 / 166 | 412 / 368 | 167 / 739 | 354 / 1495 (was 43 / 167) |
-| Earth | 183 / 183 | 393 / 393 | 158 / 697 | 280 / 1368 (was 77 / 348) |
-| Frost | 171 / 360 | 318 / 676 | 154 / 687 | 312 / 1314 (was 5 / 21) |
-| Lightning | 147 / 283 | 294 / 606 | 143 / 627 | 319 / 928 (was 218 / 617) |
-| Water | 121 / 277 (was 24 / 78) | 232 / 599 (was 33 / 132) | 118 / 522 (was 48 / 192) | 211 / 1022 (was 5 / 17) |
-| Air | 110 / 224 (was 9 / 34) | 217 / 520 (was 12 / 46) | 112 / 505 (was 33 / 134) | 277 / 848 (was 9 / 11) |
+| | cast (18 mana) | cast x2 (36) | burst x2 (36) | trap (18) | sentry (65) | cataclysm (55) |
+|---|---|---|---|---|---|---|
+| Poison | 328 / 391 | 556 / 980 | 245 / 1150 | 264 / 973 | 1186 / 1851 | 437 / 1716 |
+| Fire | 290 / 704 | 474 / 1636 | 207 / 964 | 218 / 790 | 1172 / 1645 | 424 / 2092 |
+| Void | 211 / 166 | 412 / 368 | 167 / 739 | 128 / 580 | 973 / 932 | 354 / 1495 |
+| Earth | 183 / 183 | 393 / 393 | 158 / 697 | 126 / 515 | 916 / 875 | 280 / 1368 |
+| Frost | 171 / 360 | 318 / 676 | 154 / 687 | 125 / 493 | 467 / 910 | 312 / 1314 |
+| Lightning | 147 / 283 | 294 / 606 | 143 / 627 | 114 / 461 | 723 / 798 | 319 / 928 |
+| Water | 121 / 277 | 232 / 599 | 118 / 522 | 94 / 410 | 687 / 642 | 211 / 1022 |
+| Air | 110 / 224 | 217 / 520 | 112 / 505 | 89 / 389 | 649 / 604 | 277 / 848 |
+
+A sentry is worth about 600 on paper. Most do more, because their burn and
+poison keep piling up on one monster; the frost one does less on one.
 
 ## Enchantments: a store you shoot up
 
-An enchantment (RS) is priced like a spell: loading plus 8 mana an element.
+An enchantment (RS) is priced like a spell: loading plus 13 mana an element.
 It turns that into a **store of damage** of price × 9 × its target
 (`enchant_store`). Every enchanted bolt and every enchanted swing spends what
 it is worth from the store (`enchant_shot`, `enchant_swing`), counted the
-same way as everything else. When the store is spent the sword is steel
+same way as everything else, tricks included: the flames a fire sword leaves
+(`SWORD_FLAMES`) and the jump of a lightning one (`SWORD_JUMP`, to each
+monster near once a swing). The plain part of a cut is free, like an
+unenchanted one's. When the store is spent the sword is steel
 again; it also ends after 20 seconds. So it is a short, strong buff: an
 enchanted bolt hits 2.5 times as hard as a loaded one (`ENCHANT_BOLT`), and
-the harder you shoot, the faster it is gone. As it runs low, the element
+the harder you shoot, the faster it is gone. An enchanted cut is a loaded
+cut (see "The sword") at that same 2.5. Tomes come on top of what the store
+pays for: Keen Gem on the bolts, Whetstone and Quicksilver Grip on the cuts,
+and Runed Staff doubles the store as well as the time. As it runs low, the element
 draws back to the sword's edges.
 
-`tests/balance_test.gd` prints how long a few enchantments last while you
-only shoot, and how many swings they are, and fails when one lasts under 2
-seconds or past the time limit.
+`sim/tests/spells.rs` `enchantments` works out how long a few enchantments
+last while you only shoot, and how many swings they are, and fails when one
+lasts under 2 seconds, past the time limit, or under 1.5 swings.
+`an_enchanted_sword_beats_a_loaded_one` and `sword_and_enchantment_tomes_work`
+(tests/run.rs) hold the rest. `cargo run --release -p spellstorm --example
+free_attacks` plays them all: one fire enchantment (store 162) does about 220
+with bolts and 320 with the sword on one monster, a frost one about 100 with
+either; on three monsters a sword does about three times that.
 
 **Sentries** (planting a full queue of three) are fitted like the rest, but
 cost a fixed 50 mana plus loading (`SENTRY_COST`), so they are the big plant.
@@ -263,8 +287,11 @@ a fire spark. Loading an element (5 mana) gives 2.25 seconds of its bolts
 (`AMMO_TIME`): 14 fire bolts, 3 rocks. In a mixed queue the front element sets
 how the bolt flies; every element in it keeps its own worth a second.
 
-A plain bolt (empty queue) does 0.12 of an earth hit, 11.5 damage a second:
-weak on purpose, so loading is worth it. It has no element, and neither have
+A plain bolt (empty queue) does 0.08 of an earth hit (`PLAIN_BOLT`), 7.7
+damage a second: weak on purpose, so loading is worth it. In play it does
+about 7, as much as loaded frost, air or steam (6 to 7), whose budget goes
+largely to freezing, slowing and shoving; every other element does more.
+It has no element, and neither have
 the bare sword swing and the stomp (`hit_plain`): no monster is weak to them
 or resists them, so they never show a critical (Joep, 23 Dec: they did on
 skeletons, who are weak to earth). They do still break a frozen monster's ice
@@ -274,7 +301,8 @@ for double damage.
 
 **Souls.** Every monster that dies drops blue mana shards worth
 **0.15 mana per point of its health** (`SOUL_MANA_PER_HP`). A 40 HP ghoul
-gives 6 mana, a 240 HP brute 36, and a boss caps at 10 shards. Walk over
+gives 6 mana, a 240 HP brute 36. A big one drops at most 10 shards, each
+worth more. Walk over
 them to take them; close by, they drift to you. A wizard with full mana
 leaves them for the others. They fade after 14 seconds.
 
@@ -282,7 +310,11 @@ Besides souls:
 
 - regen of 3 mana a second, so an empty wizard is never stuck for long
   (`MANA_REGEN`);
-- 3 mana for a staff hit, and 3 for a deflected bullet.
+- 3 mana for a sword swing that cuts anything, however many
+  (`MANA_PER_SWING`), and 3 for a deflected bullet;
+- full mana while no monster is within 25 m of any wizard
+  (`mods/base/calm_mana.luau`), so a fight starts with a full bar: 50 at
+  first, 100 once a wizard knows everything (`STAGE_MANA`).
 
 Bolts no longer give mana. Going in for the souls is the risk that pays for
 your spells.
@@ -290,17 +322,43 @@ your spells.
 ### The loop in numbers
 
 A pack of about 600 HP of monsters drops about 90 mana. Spending it all on
-spells at 5 damage per mana kills about 450 HP. Bolts and the staff have to
-do the rest, so the souls of one fight pay for most, but not all, of the
-spells in the next.
+spells at 9 damage per mana kills about 800 HP on paper; in play a cast does
+6 to 18 a mana on one monster and more on a pack (the table above). Bolts and
+the sword do the rest.
 
-## The staff swing
+## The sword
 
-RB swings the staff in an arc of ±75° and 2.6 m (`SWING_ARC`,
-`SWING_REACH`). It knocks enemy bullets back at twice their power. You
-cannot shoot or cast during the swing (0.34 s). After it, the staff needs
-0.7 s to recover (`SWING_RECOVER`): the gem goes dark and flashes when it is
-ready again.
+RB swings the sword in an arc of ±75° and 1.7 m (`SWING_ARC`, knob
+`swing_reach`). It knocks enemy bullets back at twice their power. You
+cannot shoot or cast during the swing (0.34 s, `SWING_COOLDOWN`). After it,
+the sword needs 0.7 s to recover (knob `swing_recover`): the gem goes dark
+and flashes when it is ready again. A swing every 1.04 s at most.
+
+A cut lands on every monster in the arc, once each: a plain hit
+(`SWORD_PLAIN`, 0.4 of an earth hit, 6.4 damage) plus `SWORD_STREAM` (1)
+second of the loaded bolt stream (`sword_scales`): what the staff would have
+shot in the second a swing takes. In seconds rather than shots, so every
+element's sword is worth about the same. What `free_attacks` measures, damage
+a second on one monster in reach:
+
+| Loaded | bolts | sword | both held |
+|---|---|---|---|
+| nothing | 7 | 13 | 18 |
+| Fire | 14 | 21 | 30 |
+| Earth | 15 | 20 | 34 |
+| Frost | 6 | 14 | 19 |
+| Poison | 23 | 29 | 40 |
+
+A swing blocks the staff for only a third of its cycle, so the sword comes
+mostly on top of the bolts; three monsters in the arc take three times as
+much. That is the pay for standing in reach. The mana comes once a swing, so
+a pack in reach is no mana spring. A cut's element shoves to at most 9 m/s
+(`SWORD_PUSH`, divided by mass). Whetstone and Quicksilver Grip multiply the
+cut; Keen Gem is for bolts only.
+
+In bot runs (three wizards, 600 seeds, 2 minutes) the strength of the sword
+makes no measurable difference: bots hardly use it. So its numbers come from
+the sums above and from play, not from bots.
 
 ## Tomes
 
@@ -335,23 +393,26 @@ but no tome may be one you would never take because it costs too much.
 
 The yardstick is one fight of about 40 s for one wizard:
 
-- **mana in:** regen 3/s = 120, souls about 90, so about 210 mana;
-- **damage out:** spells at about 5 damage per mana in play = about 1050,
-  bolts 12/s at 60% uptime = about 290. Spells are about 80% of what you
-  deal, bolts about 20%;
+- **mana in:** a full bar at the start = 100, regen 3/s = 120, souls about 90, so
+  about 310 mana;
+- **damage out:** spells at 9 damage per mana = about 2790, bolts 12/s at
+  60% uptime = about 290. Spells are about 91% of what you deal, bolts about
+  9%;
 - **staying alive:** 100 health.
+
+Soul Jar, Deep Well, Lodestone and Keen Gem fall short of the aim below.
 
 Every tome aims at **+15% to +25% of what a wizard deals, or +20% to +30%
 of how much they can take**, for the wizard who plays to it:
 
 | Tome | What it buys in the yardstick | About |
 |---|---|---|
-| Moon Font, regen x1.5 | +60 mana a fight | +23% damage |
-| Soul Jar, souls x1.5 | +45 mana a fight | +17% |
-| Lodestone, souls x1.2, far pull | +18 mana, souls you would miss | +10%, comfort |
-| Miser's Ledger, cost x0.8 | +25% spells for the same mana | +20% |
-| Deep Well, +40 max mana | a bigger opener every fight | +15% |
-| Keen Gem, bolts x1.8 | bolts are 20% of your damage | +16% |
+| Moon Font, regen x1.5 | +60 mana a fight | +18% damage |
+| Soul Jar, souls x1.5 | +45 mana a fight | +13% |
+| Lodestone, souls x1.2, far pull | +18 mana, souls you would miss | +5%, comfort |
+| Miser's Ledger, cost x0.8 | +25% spells for the same mana | +23% |
+| Deep Well, +40 max mana | a bigger opener every fight | +12% |
+| Keen Gem, bolts x1.8 | bolts are 9% of your damage; enchanted bolts too | +8%, more if you enchant |
 | Element family tomes, x1.4 | half your spells, usually | +15% to +20% |
 | One element and its fusion, x1.5 | a third of your spells | +15%, more if you build on it |
 | Tomb Dust, poison x1.6 | poison is the strongest element | +15% to +25% |
@@ -361,7 +422,7 @@ of how much they can take**, for the wizard who plays to it:
 | Thick Hide +30, Iron Skin x0.8 | | +30% / +25% health |
 | Wayfarer's Charm, +20 health, speed x1.15 | | +20% health, easier dodging |
 | Ram's Horn, push x2, take 10% less | monsters kept off you | +11% health, control |
-| Whetstone, sword x2; Quicksilver Grip | the staff swing and its 3 mana a hit | for swing players |
+| Whetstone, sword x2; Quicksilver Grip | the sword, enchanted or not | for sword players |
 | Red Chalice, blood heals x2 | | more healing, no healing spells |
 
 A downside buys a bigger number than the same tome without one (Glass

@@ -52,3 +52,27 @@ once. Scene fps swung between 26 and 85 in the first 20 s.
 
 Open: GPU timing on Mancave and Quest, play by a person, sound recordings,
 the cold shade compile freezing the first launch.
+
+## Playtest round 2 (Joep, 2026-12-10 evening)
+
+"Te veel rook, de stenen zien er gek uit, gras moet tot de rand."
+
+- **Smoke.** Each cell of a bomb's cross was a full explosion with a full
+  plume: a 3.4 m baked smoke cloud per cell that hung for 4.6 s and hid
+  rows of rocks and bugs. `fx.explosion` takes `smoke` (0 to 1) now,
+  plumbed through `render::blast::Blast::smoke` into the effects: fewer
+  billows, or a smaller baked plume that clears sooner. The centre of the
+  cross gets 0.3, the arms none.
+- **Rocks.** Not lighting: `Clay.rings` summed the two triangles of each
+  quad with opposite windings, so the smooth normals were partly cancelled
+  garbage and the flip-outwards test turned some inwards. That drew dark
+  dents on rocks and folded facets on the mounds (an overhead sun showed
+  the same patches). Both triangles now wind the same way; rocks and
+  mounds shade smooth like the Godot ones. The same fix applies to every
+  ring shape (bank, balls, rods).
+- **Grass.** Blades start right at the bank's crest instead of 0.4 m past
+  it, clump density is per screen instead of per metre (about 6,000 blades
+  for every garden size), the garden is planted for the camera of its own
+  size (it used the camera of the round before) and out to a 21:9 screen,
+  so a window that goes fullscreen on a wider screen still has grass at
+  its sides.

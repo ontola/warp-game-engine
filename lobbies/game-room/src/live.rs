@@ -461,6 +461,7 @@ impl Lobby {
             // Ease towards the depth of the surface below (couch, shelf).
             let mut target = layout::depth_at(p.x, p.y) as f32;
             if let Some(d) = carrier_depth { target = d + 0.06; }
+            if let Some(spot) = p.sitting { target = layout::COUCH_SPOTS[spot].2 as f32; }
             actor.depth += (target - actor.depth) * (1.0 - (-delta * 12.0).exp());
             let depth = actor.depth + (actor.order % 8) as f32 * 0.03;
             let x = actor.prev[0] + (p.x - actor.prev[0]) * alpha as f64;
@@ -468,7 +469,7 @@ impl Lobby {
             let mut frame = frame_name(&p, self.time);
             // To the beat, unless they are busy, asleep or in the air.
             let still = p.vx.abs() <= 0.4;
-            let dances = p.grounded && !p.sleeping && p.stun <= 0.0 && p.carried_by.is_none();
+            let dances = p.grounded && p.sitting.is_none() && !p.sleeping && p.stun <= 0.0 && p.carried_by.is_none();
             let want = if !dances { 0.0 } else if still { 1.0 } else { 0.4 };
             actor.dance += (want - actor.dance) * (1.0 - (-delta * 8.0).exp());
             let free = frame.starts_with("idle");
@@ -536,6 +537,7 @@ impl Lobby {
 
 /// view.gd `_frame`: which sheet frame a player shows.
 fn frame_name(p: &world::Player, time: f32) -> String {
+    if p.sitting.is_some() { return "sit".into(); }
     if p.sleeping { return "sleep".into(); }
     if p.cheer > 0.0 { return "cheer".into(); }
     if p.punch > 0.08 { return "throw".into(); }

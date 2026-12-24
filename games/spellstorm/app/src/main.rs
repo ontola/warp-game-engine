@@ -205,6 +205,15 @@ fn run() -> Result<(), String> {
                 std::fs::create_dir_all(d).map_err(|e| format!("{d}: {e}"))?;
             }
             let walkers = if flag("--walk") { numf("--humans", 1.0) as usize } else { 0 };
+            // --swing [--swing-after N]: the first wizard swings its sword
+            // at the nearest monster once one is in reach (from N ticks
+            // on, default --ticks), and the picture is taken
+            // SPELLSTORM_SWING_TICKS (default 3) ticks after the cut.
+            let swing = flag("--swing");
+            let swing_after = numf("--swing-after", ticks as f32) as u32;
+            let swing_ticks: u32 = std::env::var("SPELLSTORM_SWING_TICKS").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+            let mut swung_at: Option<u32> = None;
+            let ticks = if swing { swing_after + 600 } else { ticks };
             let mut seq_n = 0u32;
             let mut cameras = Vec::new();
             for t in 0..ticks * if until_swing { 20 } else { 1 } {
@@ -250,6 +259,27 @@ fn run() -> Result<(), String> {
                     let at = game.world.staff_tip(id) + dir * 0.1;
                     game.world.fire_bolt(spellstorm::spells::Bolt::new(id, bs, dir, at, Vec::new(), 1.0, true));
                 }
+                if swing {
+                    let w = &mut game.world;
+                    let id = w.wizards[0];
+                    if swung_at.is_some_and(|s| t == s + 1) {
+                        w.wiz_mut(id).input.held = 0;
+                    }
+                    if swung_at.is_some_and(|s| t >= s + 1 + swing_ticks) {
+                        break;
+                    }
+                    if swung_at.is_none() && t >= swing_after {
+                        let me = w.pos(id);
+                        let near = w.enemies.iter().copied().filter(|&e| w.alive(e)).map(|e| (e, w.pos(e))).min_by(|a, b| a.1.distance(me).total_cmp(&b.1.distance(me)));
+                        if let Some((e, p)) = near && p.distance(me) < spellstorm::wizard::swing_reach() + w.a(e).radius - 0.2 {
+                            let d = p - me;
+                            let mut wz = w.wiz_mut(id);
+                            wz.input.aim = glam::Vec2::new(d.x, d.z).normalize_or_zero();
+                            wz.input.held = 1 << spellstorm::wizard::Pad::RB;
+                            swung_at = Some(t);
+                        }
+                    }
+                }
                 // --walk: the first wizards stroll in a circle (a look at the gait).
                 if walkers > 0 {
                     let k = t as f32 / 60.0;
@@ -290,7 +320,7 @@ fn run() -> Result<(), String> {
                         // Every tick moves the bodies one tick on; a captured
                         // frame poses its own.
                         let r = shot.renderer().ok_or("no renderer")?;
-                        game.view.pose(&gpu, r, &game.world, 1.0 / 60.0)?;
+                        game.view.pose(&gpu, r, &game.world, 1.0 / 60.0, [w, h])?;
                     }
                     continue;
                 }
@@ -299,7 +329,7 @@ fn run() -> Result<(), String> {
                         shot.frame(&mut game)?;
                     } else {
                         let r = shot.renderer().ok_or("no renderer")?;
-                        game.view.pose(&gpu, r, &game.world, 4.0 / 60.0)?;
+                        game.view.pose(&gpu, r, &game.world, 4.0 / 60.0, [w, h])?;
                     }
                 }
             }

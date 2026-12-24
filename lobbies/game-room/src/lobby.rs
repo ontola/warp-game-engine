@@ -222,8 +222,10 @@ impl Lobby {
                 self.menus.remove(&id);
             }
         }
+        let on_break = self.host.on_break();
         for p in self.profiles.clone() {
-            if walkers.contains(&p.id) || self.phones.contains(&p.id) || remote.contains(&p.id) { self.lost_since.remove(&p.id); }
+            // On a break the seat waits, also for a pad that switched itself off.
+            if on_break.contains(&p.id) || walkers.contains(&p.id) || self.phones.contains(&p.id) || remote.contains(&p.id) { self.lost_since.remove(&p.id); }
             else { self.lost_since.entry(p.id.clone()).or_insert(self.time); }
         }
         let known: Vec<String> = self.profiles.iter().map(|p| p.id.clone()).collect();
@@ -239,6 +241,8 @@ impl Lobby {
         for (i, id) in known.iter().enumerate() {
             if walkers.contains(id) || remote.contains(id) { self.world.ensure_player(id, *slots.get(id).unwrap_or(&i)); }
         }
+        let ids: Vec<String> = self.world.players.iter().map(|p| p.id.clone()).collect();
+        for id in ids { self.world.sit(&id, on_break.contains(&id)); }
         self.update_sleep();
         let shelf = self.host.shelf_games().len();
         if shelf > 0 { self.host.shelf_offset %= shelf; }
@@ -251,7 +255,7 @@ impl Lobby {
         let time = self.world.time;
         for p in &mut self.world.players {
             let quiet = time - p.last_input > 1.0;
-            p.sleeping = (sleeping.contains(&p.id) && quiet) || self.lost_since.contains_key(&p.id);
+            p.sleeping = p.sitting.is_none() && ((sleeping.contains(&p.id) && quiet) || self.lost_since.contains_key(&p.id));
         }
     }
 
@@ -381,6 +385,12 @@ impl Lobby {
         if self.catalog_open() {
             self.catalog_input(Some(id), pressed, stick);
             self.world.set_input(id, 0, [0.0; 2]);
+            return;
+        }
+        // On a break: Y gets up, nothing else does anything.
+        if self.world.player(id).is_some_and(|p| p.sitting.is_some()) {
+            self.world.set_input(id, 0, [0.0; 2]);
+            if pressed & BTN_Y != 0 { self.use_station(id, false); }
             return;
         }
         if pressed & BTN_B != 0 {
@@ -687,6 +697,7 @@ impl Lobby {
             }
             "music" => self.command(json!({"type": "media_control", "action": station.action})),
             "privacy" => self.set_public(!self.host.public),
+            "couch" => if let Some(id) = id { self.set_break(id, station.action == "break"); },
             // A pad spells the code with the stick, and a keyboard here types it.
             "visit" => {
                 let Some(id) = id else { self.open_visit(None); return };
@@ -739,6 +750,15 @@ impl Lobby {
         self.celebrate_as(id, &station.id);
     }
 
+    /// Sit down on the couch or get up again (Joep, 24 December 2026): the
+    /// games go on without this player, who keeps character, profile and
+    /// controller. The host answers with `on_break`, which seats them.
+    fn set_break(&mut self, id: &str, on: bool) {
+        self.command(json!({"type": "set_break", "player_id": id, "on": on}));
+        let name = self.name(id);
+        self.toast(if on { format!("{name} takes a break. The others can play on.") } else { format!("{name} is back in the game.") }, GREEN);
+    }
+
     fn celebrate_as(&mut self, id: Option<&str>, station: &str) {
         match id {
             Some(id) => self.celebrate(id, station),
@@ -774,6 +794,7 @@ impl Lobby {
         else if !self.host.shelf_games().is_empty() { items.insert(1, MenuItem::new("Show all games", "catalog")); }
         // Hosts that predate couch positions don't send them.
         if self.profile(id).is_some_and(|p| p.couch.is_some()) { items.insert(1, MenuItem::new("Couch position", "couch")); }
+        if self.host.has_breaks() { items.insert(1, MenuItem::new(if self.host.on_break().iter().any(|p| p == id) { "Back in the game" } else { "Take a break" }, "break")); }
         if !self.host.update_ready().is_empty() { items.insert(0, MenuItem::new("Update Splitscreen Club now", "update")); }
         if self.host.is_linked(id) { items.insert(1, MenuItem::new("Unlink my phone profile", "unlink")); }
         if self.profiles.len() > 1 { items.push(MenuItem::new("Remove a player", "remove_page")); }
@@ -843,6 +864,7 @@ impl Lobby {
             if other == id || self.profile(&other).is_none() { continue; }
             let mut label = short(&self.name(&other), 18);
             if self.bench.contains(&other) { label += if self.phones.contains(&other) { "  (phone)" } else { "  (no controller)" }; }
+            else if self.world.player(&other).is_some_and(|p| p.sitting.is_some()) { label += "  (on a break)"; }
             else if self.lost_since.contains_key(&other) { label += "  (no controller)"; }
             else if self.world.player(&other).is_some_and(|p| p.sleeping) { label += "  (away)"; }
             items.push(MenuItem { player: other.clone(), name: self.name(&other), ..MenuItem::new(&label, "remove") });
@@ -896,6 +918,7 @@ impl Lobby {
         let set_confirm = |lobby: &mut Lobby| if let Some(m) = lobby.menus.get_mut(id) { m.confirm = true; };
         match item.action.as_str() {
             "close" => { self.menus.remove(id); }
+            "break" => { self.menus.remove(id); let on = !self.host.on_break().iter().any(|p| p == id); self.set_break(id, on); }
             "catalog" => { self.menus.remove(id); self.open_catalog(); }
             // A pad spells the code; the mouse and keyboard players type it.
             "visit" => {
@@ -1060,6 +1083,8 @@ impl Lobby {
         let mut occupied: HashMap<String, Station> = HashMap::new();
         // Per prompt: whether everyone standing there plays on the keyboard.
         let mut keys: HashMap<String, bool> = HashMap::new();
+        // Someone at the couch who isn't sitting yet: it offers them a break.
+        let mut newcomer = false;
         // And on which keys: one layout, or None when the halves are mixed.
         let mut halves: HashMap<String, Option<u8>> = HashMap::new();
         let ids: Vec<String> = self.world.players.iter().map(|p| p.id.clone()).collect();
@@ -1069,6 +1094,7 @@ impl Lobby {
         for id in &ids {
             if self.menus.contains_key(id) { continue; }
             if let Some(station) = self.station_for(id) {
+                newcomer |= station.action == "break";
                 let k = keys.entry(crate::mouse::prompt_name(&station).to_string()).or_insert(true);
                 *k = *k && (self.on_keyboard(id) || no_pads);
                 let half = self.keyboard_half(id).unwrap_or(0);
@@ -1134,6 +1160,7 @@ impl Lobby {
         let exit = if mouse_only.as_deref() == Some("exit") { if self.mouse_quit_armed() { "Click again to quit" } else { "Quit Splitscreen Club" } }
             else if self.last_one_out() { if self.mouse_quit_armed() { "Press again to quit" } else { "Quit Splitscreen Club" } } else { "Leave" };
         self.set_prompt("exit", &[("Y", exit, true)], true, occupied.contains_key("exit"));
+        self.set_prompt("couch", &[("Y", if newcomer { "Take a break" } else { "Back in the game" }, true)], true, occupied.contains_key("couch"));
         // Over the JOIN sign, for whoever stands on the ledge under it.
         self.set_prompt("visit", &[("Y", "Enter a code", true)], true, occupied.contains_key("visit") && !self.visit.open);
         let keyed_join = matches!(self.join_with, crate::live::JoinWith::Key(_));
