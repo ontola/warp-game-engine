@@ -61,7 +61,7 @@ pub fn crew_head(m: &Kit) -> Vec<Primitive> {
         loft(m.visor, &[ring(0.0, -0.062, -0.050, 0.094, 0.102, 2.3), ring(0.0, -0.050, -0.048, 0.106, 0.112, 2.3), ring(0.0, -0.010, -0.040, 0.116, 0.117, 2.3), ring(0.0, 0.040, -0.028, 0.114, 0.119, 2.3), ring(0.0, 0.050, -0.022, 0.102, 0.112, 2.3)], 32, at(c)),
         // The visor's cover over the brow and its centre track.
         loft(m.helmet, &[ring(0.0, 0.034, -0.024, 0.120, 0.125, 2.3), ring(0.0, 0.046, -0.022, 0.124, 0.127, 2.3), ring(0.0, 0.080, -0.012, 0.112, 0.122, 2.2), ring(0.0, 0.108, -0.004, 0.082, 0.098, 2.1)], 32, at(c)),
-        tube(m.rubber, &curve(&[c + v(0.0, 0.052, -0.150), c + v(0.0, 0.100, -0.112), c + v(0.0, 0.138, 0.0), c + v(0.0, 0.112, 0.090)], 8), 0.009, 8),
+        tube(m.rubber, &curve(&[c + v(0.0, 0.052, -0.150), c + v(0.0, 0.100, -0.112), c + v(0.0, 0.128, 0.0), c + v(0.0, 0.106, 0.085)], 8), 0.009, 8),
         // The boom microphone.
         tube(m.rubber, &curve(&[c + v(-0.118, -0.070, -0.02), c + v(-0.100, -0.105, -0.085), c + v(-0.040, -0.112, -0.128), c + v(-0.012, -0.108, -0.130)], 8), 0.0045, 8),
         // The monocle on its arm at the right eye.
@@ -75,8 +75,10 @@ pub fn crew_head(m: &Kit) -> Vec<Primitive> {
     out
 }
 
-/// A right-hand glove pointing along -Z with its fingertip at the origin.
-pub fn glove(m: &Kit) -> Vec<Primitive> {
+/// A glove pointing along -Z with its fingertip at the origin, `side` 1 for
+/// the right hand and -1 for the left.
+pub fn glove(m: &Kit, side: f32) -> Vec<Primitive> {
+    let v = |x: f32, y: f32, z: f32| v(side * x, y, z);
     let knuckle = v(-0.006, -0.012, 0.088);
     let mut out = vec![
         limb(m.glove, &[v(0.0, 0.0, 0.006), v(0.0, 0.001, 0.030), v(-0.002, -0.003, 0.060), knuckle], &[0.0066, 0.0085, 0.0098, 0.0115]),

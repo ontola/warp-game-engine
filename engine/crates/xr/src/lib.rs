@@ -56,6 +56,8 @@ pub fn projection(fov: [f32; 4], near: f32) -> Mat4 {
 #[derive(Clone, Debug)]
 pub struct Tracking {
     pub eyes: [Eye; 2], pub head: Pose, pub aim: Option<Pose>,
+    /// Where the left hand points; `aim` is the right hand's.
+    pub left_aim: Option<Pose>,
     /// The left and right hand themselves (OpenXR's grip pose), for a game in
     /// which they hold and turn things.
     pub hands: [Option<Pose>; 2],
@@ -82,6 +84,9 @@ pub trait Game {
     /// The player put the headset on (or came back to the game), or took it
     /// off: `frame` may stop being called, so silence the game here.
     fn focus(&mut self, _on: bool) {}
+    /// How hard to shake the left and right controller now (0 to 1), asked
+    /// once after each frame: a short tick for a switch under the finger.
+    fn vibration(&mut self) -> [f32; 2] { [0.0; 2] }
     /// Draw directly into supplied per-eye attachments, or return side-by-side RGBA8 for diagnostics.
     fn frame(&mut self, gpu: &render::Gpu, tracking: &Tracking, eye_size: [u32; 2], dt: f32, targets: Option<&[&wgpu::Texture]>) -> Result<FrameOutput, String>;
 }

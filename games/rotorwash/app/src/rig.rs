@@ -46,9 +46,15 @@ enum Pose {
     Head(Seat),
     /// The gunner's sight display: the live picture or its page.
     Tedac { live: bool },
-    /// The headset player's right hand and its pointing beam.
-    Hand,
+    /// The live picture on the pilot's display `side`, on its camera page.
+    Feed(usize),
+    /// The headset player's left (0) or right (1) hand with its finger out,
+    /// or closed, and the right one's pointing beam.
+    Hand(usize),
+    Fist(usize),
     Beam,
+    /// A seat's paper checklist, on its board or in a hand.
+    Paper(Seat),
     /// Their left (0) or right (1) hand round the power lever or the stick.
     Holding(Seat, usize),
     /// Rings round the switch pointed at and the next one on the checklist.
@@ -193,15 +199,30 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
             pieces.push(piece(quad, Pose::Tedac { live: on }));
         }
     }
+    // The same picture on the pilot's displays, between the page's top and
+    // bottom lines, with a cross where the gunner aims.
+    let cross = glow(scene, [0.30, 1.0, 0.42], SCREEN_NITS);
+    for d in cockpit.displays.iter().filter(|d| d.seat == Seat::Pilot) {
+        let t = d.tilt.to_radians();
+        let f = kit::face(Vec3::from(d.at), Vec3::new(0.0, t.sin(), t.cos()));
+        let h = d.size * art::TEDAC_GLASS[1] / art::TEDAC_GLASS[0];
+        let mut parts = vec![kit::plate(live, f * kit::at(Vec3::Y * 0.0008), d.size, h, [0.0, 0.0, 1.0, 1.0])];
+        for (x, z) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+            let size = Vec2::new(x.abs(), z.abs()) * d.size * 0.07 + Vec2::splat(d.size * 0.006);
+            parts.push(kit::plate(cross, f * kit::at(Vec3::new(x, 0.0, z) * d.size * 0.065 + Vec3::Y * 0.0016), size.x, size.y, [0.0, 0.0, 1.0, 1.0]));
+        }
+        let mesh = merged(scene, &parts);
+        pieces.push(piece(mesh, Pose::Feed(d.side)));
+    }
 
     // The start-up checklist: paper, lit like everything else, whose pen
     // strokes are drawn into its layer.
     let paper = scene.add_screen_texture("checklist");
-    let sheet = scene.add_material(Material { tint: [0.80, 0.78, 0.70], layer: paper, roughness: 0.92, flags: 0, scale: 1.0, metal: 0.0 });
+    let sheet = scene.add_material(Material { tint: [0.80, 0.78, 0.70], layer: paper, roughness: 0.92, flags: TWO_SIDED, scale: 1.0, metal: 0.0 });
     for p in cockpit.panels.iter().filter(|p| p.style == "notes") {
         let (at, w, h, uv) = art::sheet(p);
         let quad = scene.add_mesh(&kit::plate(sheet, at, w, h, uv).mesh());
-        pieces.push(piece(quad, Pose::Body));
+        pieces.push(piece(quad, Pose::Paper(p.seat)));
     }
 
     // The cockpits' fixed parts, then what moves on them.
@@ -250,14 +271,19 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
         pieces.push(Piece { shadow: true, ..piece(body, Pose::Crew(seat)) });
         pieces.push(Piece { shadow: true, ..piece(head, Pose::Head(seat)) });
     }
-    let hand = merged(scene, &models::glove(&gear));
-    pieces.push(piece(hand, Pose::Hand));
+    for side in [0, 1] {
+        let hand = merged(scene, &models::glove(&gear, side as f32 * 2.0 - 1.0));
+        pieces.push(piece(hand, Pose::Hand(side)));
+    }
     let ray = glow(scene, [0.45, 1.0, 0.60], SCREEN_NITS * 0.5);
     let beam = scene.add_mesh(&kit::rod(ray, Vec3::ZERO, Vec3::NEG_Z, 0.0011).mesh());
     pieces.push(piece(beam, Pose::Beam));
     let right = merged(scene, &models::fist(&gear, 1.0, [Vec3::new(0.034, -0.014, 0.062), Vec3::new(0.052, -0.050, 0.170), Vec3::new(0.078, -0.095, 0.300)]));
     // Round the lever's grip, which lies forward: the arm comes along it from behind.
     let left = merged(scene, &models::fist(&gear, -1.0, [Vec3::new(-0.034, -0.052, 0.034), Vec3::new(-0.050, -0.165, 0.062), Vec3::new(-0.065, -0.290, 0.105)]));
+    let upright = merged(scene, &models::fist(&gear, -1.0, [Vec3::new(-0.034, -0.014, 0.062), Vec3::new(-0.052, -0.050, 0.170), Vec3::new(-0.078, -0.095, 0.300)]));
+    pieces.push(piece(upright, Pose::Fist(0)));
+    pieces.push(piece(right, Pose::Fist(1)));
     for seat in [Seat::Pilot, Seat::Gunner] {
         let grip = Affine3A::from_rotation_translation(Quat::from_rotation_x(-0.12), Vec3::Y * cyclic_length(cockpit, seat));
         pieces.push(Piece { local: grip, ..piece(right, Pose::Holding(seat, 1)) });
@@ -354,17 +380,43 @@ pub struct Watch {
     /// Views out of the nose sight, which the gun would block.
     pub sight: u8,
     /// The live sight picture is rendered (as view 2) for its display.
-    pub live: bool,
+    /// Whose display it is on.
+    pub live: Option<Seat>,
     /// Switches under each player's pointer.
     pub hover: [Option<usize>; 2],
     /// The switch the checklist wants next, for the players' own seats.
     pub next: Option<usize>,
-    /// A headset player's hand in the body frame, and how far it points.
-    pub hand: Option<(Affine3A, f32)>,
+    /// A headset player's left and right hand in the body frame, a finger
+    /// out, and how far the right one points at something.
+    pub hands: [Option<Affine3A>; 2],
+    pub beam: Option<f32>,
+    /// The same hands closed round something, upright in each frame.
+    pub fists: [Option<Affine3A>; 2],
+    /// Whose checklist is in a hand, and how far that moved it.
+    pub paper: Option<(Seat, Affine3A)>,
     /// The headset player's left and right hand hold the flight controls.
     pub holds: [bool; 2],
     /// Where the heads look (body frame).
     pub gaze: [Vec3; 2],
+}
+
+/// Where the moving part of switch `i` stands, body frame.
+pub fn thrown(world: &World, i: usize) -> Affine3A {
+    let (sw, look) = (&world.cockpit.switches[i], world.look(i));
+    let face = Vec3::from(sw.face).normalize();
+    let at = kit::face(Vec3::from(sw.at), face);
+    let on_plate = |y: f32| Affine3A::from_translation(Vec3::Y * y);
+    match sw.kind {
+        // The bat thrown up the panel (on) or down it (off).
+        Kind::Toggle | Kind::Guarded => at * on_plate(PLATE) * Affine3A::from_rotation_x(if look.position > 0.5 { -0.42 } else { 0.42 }),
+        Kind::Button | Kind::Key => {
+            let depth = if look.pressed < 0.15 { 0.0035 } else { 0.0 };
+            at * on_plate(if sw.kind == Kind::Button { PLATE * 0.5 } else { 0.0 } - depth)
+        }
+        // Turning about the axle under the quadrant.
+        Kind::Lever => at * on_plate(-art::LEVER) * Affine3A::from_rotation_x((1.0 - look.position) * 0.46) * on_plate(art::LEVER),
+        Kind::Grip => Affine3A::IDENTITY,
+    }
 }
 
 impl Layout {
@@ -407,9 +459,12 @@ impl Layout {
                     let pitch = d.y.clamp(-1.0, 1.0).asin().clamp(-0.7, 0.6);
                     Some(h * Affine3A::from_translation(world.cockpit.eye(seat)) * Affine3A::from_quat(head(yaw, pitch)))
                 }
-                Pose::Tedac { live } => (live == watch.live).then_some(h),
-                Pose::Hand => { hide |= sight_views; watch.hand.map(|(at, _)| h * at) }
-                Pose::Beam => { hide |= sight_views; watch.hand.map(|(at, reach)| h * at * Affine3A::from_scale(Vec3::new(1.0, 1.0, reach))) }
+                Pose::Tedac { live } => (live == (watch.live == Some(Seat::Gunner))).then_some(h),
+                Pose::Feed(side) => (watch.live == Some(Seat::Pilot) && world.camera_on(side)).then_some(h),
+                Pose::Hand(side) => { hide |= sight_views; watch.hands[side].map(|at| h * at) }
+                Pose::Fist(side) => { hide |= sight_views; watch.fists[side].map(|at| h * at) }
+                Pose::Paper(seat) => Some(match watch.paper { Some((whose, moved)) if whose == seat => h * moved, _ => h }),
+                Pose::Beam => { hide |= sight_views; watch.hands[1].zip(watch.beam).map(|(at, reach)| h * at * Affine3A::from_scale(Vec3::new(1.0, 1.0, reach))) }
                 Pose::Hover | Pose::Next => {
                     hide |= sight_views;
                     let i = if matches!(p.pose, Pose::Hover) { hovers.next().copied() } else { watch.next.filter(|n| !watch.hover.contains(&Some(*n))) };
@@ -430,24 +485,8 @@ impl Layout {
                     on.then(|| h * Affine3A::from_translation(at) * p.local)
                 }
                 Pose::Switch(i) => {
-                    let sw = &world.cockpit.switches[i];
-                    let look = world.look(i);
-                    if look.lit { if let Some(alt) = p.alt { mesh = alt; } }
-                    let face = Vec3::from(sw.face).normalize();
-                    let at = kit::face(Vec3::from(sw.at), face);
-                    let on_plate = |y: f32| Affine3A::from_translation(Vec3::Y * y);
-                    let local = match sw.kind {
-                        // The bat thrown up the panel (on) or down it (off).
-                        Kind::Toggle | Kind::Guarded => at * on_plate(PLATE) * Affine3A::from_rotation_x(if look.position > 0.5 { -0.42 } else { 0.42 }),
-                        Kind::Button | Kind::Key => {
-                            let depth = if look.pressed < 0.15 { 0.0035 } else { 0.0 };
-                            at * on_plate(if sw.kind == Kind::Button { PLATE * 0.5 } else { 0.0 } - depth)
-                        }
-                        // Turning about the axle under the quadrant.
-                        Kind::Lever => at * on_plate(-art::LEVER) * Affine3A::from_rotation_x((1.0 - look.position) * 0.46) * on_plate(art::LEVER),
-                        Kind::Grip => Affine3A::IDENTITY,
-                    };
-                    Some(h * local * p.local)
+                    if world.look(i).lit { if let Some(alt) = p.alt { mesh = alt; } }
+                    Some(h * thrown(world, i) * p.local)
                 }
                 Pose::Guard(i) => {
                     let sw = &world.cockpit.switches[i];

@@ -33,6 +33,15 @@ it can climb over what stands there; at the objective it slides from side to
 side in sight of the vehicles. Damage wears off after five seconds out of the
 fire.
 
+In the headset the hands work the cockpit: a fingertip pushes keys and throws
+switches the way it pushes them, a grip held on a power lever moves it through
+its gates (forward is more), a grip held on the checklist takes the paper off
+its board to read it, and a grip held on a switch flips it. The controller
+ticks at a touch and at the click. Out of reach the right hand still points,
+and the trigger presses. In the air, with the controls in hand, the consoles'
+switches and levers answer the pointer only, so that a resting hand never stops
+an engine; the grips then hold the stick and the power, as before.
+
 Start (the Quest's menu button, Enter) opens the menu: resume, restart, change
 seats, skip the start-up from now on, the ring round the next switch, the
 controls and six steps to fly. The sortie stands still behind it. All the
@@ -117,9 +126,16 @@ for engine 2, generators, APU off, both levers to FLY, wait for NR 100 %, SAS
 on, parking brake off, take the controls and lift off. Doing things out of
 order gives cautions on the screens, never a stuck game.
 
-Then fly the route on the TSD map page (PAGE key cycles ENG, TSD, FLT, CHK; +/-
+Then fly the route on the TSD map page (PAGE key cycles ENG, TSD, FLT, CHK, CAM; +/-
 change the map range): WP1 RIVER, WP2 SADDLE, then OBJ HAWK, where the gunner
 destroys four trucks and two AA guns. The AA guns shoot back.
+
+Once airborne the pilot's engine page makes way for CAM: what the gunner's
+camera sees (thermal, unless the gunner chose otherwise), live in the headset
+while the pilot looks that way, with a cross where the gunner aims. On a
+desktop the page shows only where the gunner looks. It costs 1.3 ms of GPU time
+in flight (RTX 5070 Ti, 2100x2260 an eye, temporal-performance), 256 or 512
+pixels wide alike: a view more is fixed work.
 
 ## Layout
 

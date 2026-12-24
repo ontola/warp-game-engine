@@ -242,6 +242,9 @@ empty_metadata:empty(gpu,wgpu::TextureFormat::Rg32Uint,8),
         history.views.clear();
     }
 
+    /// Forget the views from `count` on; the others are where they were.
+    pub(crate) fn keep(&self,count:usize) {self.history.lock().unwrap().views.truncate(count);}
+
     /// Read-only transforms from the previous rendered frame, including empty
     /// branch proxies and all source primitive attachments. Consumers must
     /// reject history on reset/first frame; the buffer is initialized only by
