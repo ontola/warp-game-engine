@@ -1,6 +1,7 @@
 //! Distant alpine relief in the sky panorama. The closer, forested hills
 //! remain world geometry. Elevations here are angles, in radians.
 use glam::Vec3;
+use sideways::vegetation::Season;
 use std::f32::consts::{PI, TAU};
 
 fn smooth(t: f32) -> f32 {
@@ -59,6 +60,7 @@ fn crest(seed: u32, turns: f32, layer: usize) -> f32 {
 /// the inverse of sky_dir_uv in surface_fog.wgsl. All views share this sky.
 pub(super) fn paint(
     seed: u32,
+    season: Season,
     width: u32,
     height: u32,
     pixels: &mut [[f32; 4]],
@@ -74,6 +76,14 @@ pub(super) fn paint(
     let dy = PI / h as f32;
     let sun = sun_dir.normalize_or_zero();
     let daylight = smooth((sun.y + 0.04) / 0.21);
+    // At altitude snow lingers well into spring. Lowering the threshold
+    // exposes individual shelves and gullies, leaving steep walls bare.
+    let (forest, snowline, mist) = match season {
+        Season::Spring => (Vec3::new(0.10, 0.21, 0.12), 0.165, Vec3::new(0.90, 1.02, 1.09)),
+        Season::Summer => (Vec3::new(0.080, 0.144, 0.139), 0.224, Vec3::new(0.90, 0.99, 1.08)),
+        Season::Autumn => (Vec3::new(0.23, 0.122, 0.065), 0.208, Vec3::new(1.05, 0.98, 0.92)),
+        Season::Winter => (Vec3::new(0.12, 0.16, 0.21), 0.030, Vec3::new(0.86, 0.99, 1.16)),
+    };
     for x in 0..w {
         let turns = (x as f32 + 0.5) / w as f32 - 0.5 - rotation / TAU;
         let (sin, cos) = (turns * TAU).sin_cos();
@@ -91,7 +101,7 @@ pub(super) fn paint(
         // influence of the HDR sun and bright clouds on shaded stone.
         let sky = Vec3::from_slice(&pixels[h * 35 / 100 * w + x]).min(horizon * 1.65);
         let air = horizon.lerp(sky, 0.17)
-            * Vec3::new(0.90, 0.99, 1.08)
+            * mist
             * (0.94 + 0.18 * ray.dot(sun).max(0.0) * daylight);
         for y in start..end {
             let elevation = PI * 0.5 - (y as f32 + 0.5) * dy;
@@ -128,11 +138,10 @@ pub(super) fn paint(
                 let recess = 0.88 - 0.13 * fold.x - 0.095 * gully.x + 0.08 * detail * rock.x;
                 let treeline =
                     smooth((elevation + 0.034 * fold.x + 0.012 * gully.x - 0.080) * 12.0);
-                let stone =
-                    Vec3::new(0.080, 0.144, 0.139).lerp(Vec3::new(0.25, 0.262, 0.28), treeline);
+                let stone = forest.lerp(Vec3::new(0.25, 0.262, 0.28), treeline);
                 // Snow lingers on high shelves and in gullies, with exposed
                 // buttresses interrupting the snowline.
-                let snow = smooth((elevation - 0.224 + 0.045 * gully.x + 0.022 * rock.x) * 17.0)
+                let snow = smooth((elevation - snowline + 0.045 * gully.x + 0.022 * rock.x) * 17.0)
                     * smooth((normal.y - 0.47) * 3.7);
                 let rock_light = stone.lerp(Vec3::new(0.71, 0.76, 0.81), snow)
                     * (Vec3::new(0.48, 0.58, 0.72) + Vec3::new(1.36, 1.16, 0.94) * light);
@@ -176,11 +185,33 @@ mod tests {
     }
 
     #[test]
+    fn seasons_change_the_snowline_but_preserve_the_silhouette_and_open_sky() {
+        let render = |season| {
+            let mut pixels = vec![[1.; 4]; 256 * 128];
+            paint(37, season, 256, 128, &mut pixels, 0., Vec3::ONE, Vec3::Y);
+            pixels
+        };
+        let summer = render(Season::Summer);
+        let mut extra_snow = 0;
+        for season in [Season::Spring, Season::Autumn, Season::Winter] {
+            let other = render(season);
+            assert_ne!(other, summer);
+            for (a, b) in summer.iter().zip(&other) {
+                assert_eq!(a[3], b[3]);
+                if a[3] == 1.0 { assert_eq!(a, b); }
+                if season == Season::Winter && b[2] > a[2] + 0.1 { extra_snow += 1; }
+            }
+        }
+        assert!(extra_snow > 100);
+    }
+
+    #[test]
     fn ridge_wraps_and_tracks_world_azimuth() {
         let render = |rotation| {
             let mut pixels = vec![[1.0; 4]; 512 * 256];
             paint(
                 37,
+                Season::Summer,
                 512,
                 256,
                 &mut pixels,

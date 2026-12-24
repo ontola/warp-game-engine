@@ -113,12 +113,27 @@ impl Vegetation {
         std::array::from_fn(|i| t[i] * self.land_tint[i])
     }
     fn season_grass_tint(self) -> [f32; 3] {
-        match self.season { Season::Spring=>[0.90,1.08,0.83], Season::Summer=>[1.0;3],
-            Season::Autumn=>[1.12,0.91,0.65], Season::Winter=>[0.88,0.82,0.66] }
+        match self.season { Season::Spring=>[0.90,1.29,0.87], Season::Summer=>[1.0;3],
+            Season::Autumn=>[1.74,0.78,0.50], Season::Winter=>[1.68,1.08,2.52] }
+    }
+    /// Linear tint of the soil exposed between clumps. The biome retains
+    /// its own mineral colour under the seasonal change.
+    pub fn ground_tint(self) -> [f32; 3] {
+        let tint = match self.season {
+            Season::Spring => [0.94, 1.24, 0.91],
+            Season::Summer => return self.land_tint,
+            Season::Autumn => [1.50, 0.87, 0.64],
+            Season::Winter => [0.88, 0.91, 1.23],
+        };
+        std::array::from_fn(|i| tint[i] * self.land_tint[i])
+    }
+    /// Static snow on upward-facing ground, purely visual.
+    pub fn ground_snow(self) -> f32 {
+        if self.season == Season::Winter { 0.31 } else { 0.0 }
     }
     pub fn grass_scale(self) -> f32 {
         let season = match self.season { Season::Spring=>0.85, Season::Summer=>1.0,
-            Season::Autumn=>0.80, Season::Winter=>0.55 };
+            Season::Autumn=>0.80, Season::Winter=>0.36 };
         (0.35 + 0.65 * self.growth) * season
     }
 }
@@ -130,6 +145,19 @@ mod tests {
         let v=Vegetation::default();
         assert_eq!(v.tree_scale(-17.3, 891.5),[1.0;2]);
         assert_eq!(v.grass_scale(),1.0); assert_eq!(v.pine_tint(),[1.0;3]); assert_eq!(v.grass_tint(),[1.0;3]);
+    }
+    #[test] fn seasonal_ground_preserves_biome_and_summer() {
+        let summer = Vegetation { land_tint: [0.75, 0.67, 1.2], ..Default::default() };
+        assert_eq!(summer.ground_tint(), summer.land_tint);
+        assert_eq!(summer.grass_tint(), summer.land_tint);
+        let season = |season| Vegetation { season, ..summer };
+        assert!(season(Season::Spring).ground_tint()[1] > summer.land_tint[1]);
+        assert!(season(Season::Autumn).ground_tint()[0] > summer.land_tint[0]);
+        for s in [Season::Spring, Season::Summer, Season::Autumn] {
+            assert_eq!(season(s).ground_snow(), 0.0);
+        }
+        assert!(season(Season::Winter).ground_snow() > 0.0);
+        assert!(season(Season::Winter).grass_scale() < season(Season::Autumn).grass_scale());
     }
     #[test] fn identity_is_stable_and_growth_is_monotonic() {
         for i in 0..32 {

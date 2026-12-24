@@ -5,6 +5,11 @@ the bank alarm goes off. His partner takes the second seat. Together they
 share a cork board at the station, a ticket book and a growing stack of complaints.
 The package keeps the original `warp-theft-auto` ID so existing links still work.
 
+At East Docks, look for waves breaking around the harbour rocks and against
+the piers. The moored ferry stirs the surface along its hull. Flying low
+over the bay or shooting into the sea also disturbs the water. These
+effects leave the driving and flight boundaries intact.
+
 For the planned duo and co-op story, see [Characters and story concept](CHARACTERS.md).
 See also [three mission pitches](#mission-pitches) for future cases.
 

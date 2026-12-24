@@ -21,6 +21,8 @@ current defaults, in [renderer switches](../renderer-switches.md).
   in the same commit. The log is not a substitute for that.
 - [Downhill Rush made realistic, 24 December](2026-12-24-downhill-rush-realism.md)
 - [Warp Humans hands on doors and ledges, 24 December](2026-12-24-warp-humans-hands.md)
+- [Rally ford and Port Meridian water, 24 December](2026-12-24-game-water.md)
+- [River rocks and contact waves, 24 December](2026-12-24-river-rapids.md)
 - [Swiss river currents and lake basins, 24 December](2026-12-24-swiss-water.md)
 - [Swiss cliffs, distant forest and cloud shape, 23 December](2026-12-23-swiss-depth.md)
 - [Crown groups beyond the planted grid, 23 December](2026-12-23-distant-forest.md)

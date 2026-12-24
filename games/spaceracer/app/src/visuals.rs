@@ -161,6 +161,7 @@ fn road(scene: &mut Scene, race: &Race) {
     let finish = match race.biome.as_str() {
         "desert" | "cell" => 26, // ceramic
         "ocean" => 27,          // brushed metal
+        "city" => 28,           // rain-wet asphalt
         _ => 0,                 // asphalt
     };
     let deck = surface(scene, finish, paint, 0.35, brightness);

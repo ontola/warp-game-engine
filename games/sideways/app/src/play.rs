@@ -30,6 +30,7 @@ struct Args {
     land: Option<sideways::stage::Land>,
     upscale: render::upscale::UpscaleMode,
     nature: crate::nature::Nature,
+    shuffle_seasons: bool,
     gpu_profile: Option<String>, gpu_warmup: usize, frame_profile:Option<String>,
     seed: u64, km: f64, views: usize, size: (u32, u32), weather: String,
     feedback: bool,
@@ -262,7 +263,16 @@ fn args(args: &[String]) -> Result<Args, String> {
     let biome=value("--biome").or_else(||std::env::var("SIDEWAYS_BIOME").ok());
     let land=match biome.as_ref() {Some(b)=>Some(crate::biome_land::land(&b)?),None=>None};
     let hud=match opt("--hud","on").as_str(){"on"=>true,"off"=>false,_=>return Err("hud must be on or off".into())};
-    Ok(Args { feedback, shared_keyboard, biome, land, upscale:crate::upscale::parse(args)?,nature:crate::nature::Nature::parse(args)?,gpu_profile,gpu_warmup,frame_profile,seed: parse("--seed", "1")?, km, views, size: (size[0], size[1]), weather: opt("--weather", "clear"), smoke_next_stage, smoke_frames, smoke_ticks: parse("--smoke-ticks", "0")?, capture: value("--capture"), state_out: value("--state-out"), trace: value("--state-trace"), fullscreen: app::startup::fullscreen(args), hud,hud_profile,hud_warmup,autoplay:args.iter().any(|a|a=="--autoplay"),
+    let diagnostic = smoke_frames > 0 || args.iter().any(|a| matches!(a.as_str(), "--scenario" | "--smoke-ticks"));
+    let seed = if args.iter().any(|a| a == "--seed") {
+        value("--seed").ok_or("--seed requires a value")?.parse().map_err(|_| "invalid --seed")?
+    } else if diagnostic { 1 } else {
+        // Choose once before preparing the map, including a launcher preload.
+        use std::hash::{BuildHasher, RandomState};
+        RandomState::new().hash_one(std::process::id()) % 1_000_000_000 + 1
+    };
+    let (nature, shuffle_seasons) = crate::nature::Nature::parse_options(args, Some(!diagnostic))?;
+    Ok(Args { feedback, shared_keyboard, biome, land, upscale:crate::upscale::parse(args)?,nature,shuffle_seasons,gpu_profile,gpu_warmup,frame_profile,seed, km, views, size: (size[0], size[1]), weather: opt("--weather", "clear"), smoke_next_stage, smoke_frames, smoke_ticks: parse("--smoke-ticks", "0")?, capture: value("--capture"), state_out: value("--state-out"), trace: value("--state-trace"), fullscreen: app::startup::fullscreen(args), hud,hud_profile,hud_warmup,autoplay:args.iter().any(|a|a=="--autoplay"),
         debug_ui:args.iter().any(|a|a=="--debug-ui"),debug_ui_script:value("--debug-ui-script"),
         start_paused:args.iter().any(|a|a=="--start-paused"),
         // Hidden smoke runs stay silent unless asked.
@@ -278,7 +288,7 @@ fn stage_key(race: &Race) -> Option<serde_json::Value> {
 }
 
 fn race(a: &Args) -> Race {
-    let settings = Settings { vegetation:a.nature.vegetation, stage_km: a.km, bots: a.views, rivals: 0, weather: Some(a.weather.clone()), land: a.land.clone(), ..Default::default() };
+    let settings = Settings { vegetation:a.nature.vegetation, shuffle_seasons:a.shuffle_seasons, stage_km: a.km, bots: a.views, rivals: 0, weather: Some(a.weather.clone()), land: a.land.clone(), ..Default::default() };
     Race::new(a.seed, settings, sideways::spec::Cars::load(None).expect("bundled car specifications"))
 }
 
@@ -503,7 +513,7 @@ impl App {
         }).collect();
         let mut snapshot = serde_json::json!({
             "schema": 1, "mode": "play", "hidden": self.args.smoke_frames > 0, "race_frame": self.race.frame,
-            "nature":self.ambient_clock.metadata(self.args.nature),
+            "nature":self.ambient_clock.metadata(crate::nature::Nature { vegetation:self.race.stage.vegetation, ..self.args.nature }),
             "upscale":self.graphics.as_ref().map(|g|crate::upscale::metadata(self.args.upscale,&g.renderer.upscale_status())),
             "upscale_requested":self.args.upscale.as_str(),
             "upscale_error":self.upscale_error,
@@ -526,6 +536,9 @@ impl App {
             "view_rects": render::split_rects(self.args.views, self.args.size.0, self.args.size.1),
             "hud": self.args.hud, "hud_stats": self.hud_stats,
         });
+        snapshot["seed"]=self.args.seed.into();
+        snapshot["route"]=self.race.stage.noise_seed.into();
+        snapshot["season"]=serde_json::json!(self.race.stage.vegetation.season);
         snapshot["engine_debug"]=self.debug.metadata();
         snapshot["stage_loading"]=self.loading.as_ref().map(|l|l.metadata()).unwrap_or(serde_json::Value::Null);
         snapshot["tree_loading"]=self.tree_loading.as_ref().map(|l|l.metadata()).unwrap_or(serde_json::Value::Null);
@@ -614,6 +627,7 @@ impl App {
         let tree_report=crate::tree_tuning::Baseline::stage_metadata(baseline.as_ref(),tree_settings);self.tree_baseline=baseline;
         for line in &self.built.log { eprintln!("scene rebuild: {line}"); }
         self.light = lighting(self.race.weather);
+        self.light.snow = self.race.stage.vegetation.ground_snow();
         self.sky_metadata = match self.sky_controls.restore(&mut self.built.scene,&mut self.light) {
             Some(metadata)=>metadata,
             None=>crate::procedural_sky::apply_environment(&mut self.built.scene, &mut self.light)?,
@@ -687,7 +701,9 @@ impl App {
     fn poll_sky_update(&mut self,now:Instant) {
         let Some(prepared)=self.sky_controls.poll(now) else{return;};
         let mut light=self.light.clone();prepared.settings.apply_presentation(&mut light);
-        let result=if let Some(g)=&mut self.graphics {g.renderer.update_sky(&g.gpu,&prepared.sky,&mut light)}else{Ok(())};
+        let result=if let Some(g)=&mut self.graphics {
+            g.renderer.update_sky_with_backdrop(&g.gpu,&prepared.sky,&mut light,self.built.scene.sky_backdrop.as_ref())
+        }else{Ok(())};
         match result {
             Ok(())=>{
                 prepared.apply_scene(&mut self.built.scene,&mut light);
@@ -872,7 +888,7 @@ impl App {
                 let header=serde_json::json!({"kind":"header","schema":1,"adapter":startup.gpu.info.name,"backend":format!("{:?}",startup.gpu.info.backend),
                     "seed":self.args.seed,"km":self.args.km,"views":self.args.views,"output_size":[startup.config.width,startup.config.height],"warmup_frames":self.args.gpu_warmup,
                     "upscale":crate::upscale::metadata(self.args.upscale,&ready.renderer.upscale_status()),
-                    "nature":self.ambient_clock.metadata(self.args.nature),"autoplay":self.args.autoplay&&self.host.is_none(),"sky":self.sky_metadata,
+                    "nature":self.ambient_clock.metadata(crate::nature::Nature { vegetation:self.race.stage.vegetation, ..self.args.nature }),"autoplay":self.args.autoplay&&self.host.is_none(),"sky":self.sky_metadata,
                     "grass_detail_profile":self.built.scene.grass_detail.label(),"ground_cover_streaming":grass_stream_metadata(&self.built),
                     "taa":self.light.taa,"lod_pixels":self.light.lod_pixels,"far_grass":self.built.scene.far_grass.is_some(),"foliage_constructor_flags":foliage_variant_flags(),
                     "voxel_forest":self.built.scene.voxel_forest.is_some(),"initial_instances":self.built.scene.instances.len(),
@@ -1203,7 +1219,7 @@ impl App {
             let previous=scenario.applied_section.and_then(|i|scenario.skies[i].as_ref());
             if !previous.is_some_and(|p|Arc::ptr_eq(&p.sky,&prepared.sky)&&p.settings==prepared.settings) {
                 let g=self.graphics.as_mut().ok_or("scenario GPU not ready")?;
-                g.renderer.update_sky(&g.gpu,&prepared.sky,&mut self.light)?;
+                g.renderer.update_sky_with_backdrop(&g.gpu,&prepared.sky,&mut self.light,self.built.scene.sky_backdrop.as_ref())?;
                 prepared.apply_scene(&mut self.built.scene,&mut self.light);self.sky_metadata=prepared.metadata.clone();
                 self.sky_controls.accepted(prepared.clone());
             }
@@ -1579,7 +1595,7 @@ impl App {
             let mut sample=serde_json::json!({"kind":"frame","rendered_frame":self.rendered,"race_frame":self.race.frame,"race_clock":self.race.clock,
                 "round":self.race.round,"phase":self.race.phase,"paused":self.paused,"weather":self.race.weather,
                 "stage_noise_seed":self.race.stage.noise_seed,"stage_detail_seed":self.race.stage.detail_seed,
-                "nature":self.ambient_clock.metadata(self.args.nature),"output_size":[size.width,size.height],"sky":self.sky_metadata,
+                "nature":self.ambient_clock.metadata(crate::nature::Nature { vegetation:self.race.stage.vegetation, ..self.args.nature }),"output_size":[size.width,size.height],"sky":self.sky_metadata,
                 "crowds":crate::roadside_crowds::metadata(&self.built.scene),
                 "grass_detail_profile":self.built.scene.grass_detail.label(),"ground_cover_streaming":grass_stream_metadata(&self.built),
                 "upscale":crate::upscale::metadata(self.args.upscale,&stats.upscale),
@@ -1726,7 +1742,7 @@ impl App {
                     std::fs::write(png.with_extension("json"),serde_json::to_vec(&meta).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
                 }
                 if let Some(stats)=&capture_stats {
-                    let metrics=serde_json::json!({"schema":1,"capture":path,"output_size":[size.width,size.height],"views":views.len(),"upscale":crate::upscale::metadata(self.args.upscale,&stats.upscale),"gpu_pass_ms":stats.gpu_ms,"timings_available":!stats.gpu_ms.is_empty(),"scope":"same-frame scene passes; excludes HUD, presentation and CPU; not gameplay FPS","triangles":stats.triangles,"clusters":stats.clusters,"submitted_vertices":stats.submitted_vertices,"shadow_submitted_vertices":stats.shadow_submitted_vertices,"early_grass_rejects":stats.early_grass_rejects,"cluster_buckets":stats.cluster_buckets,"early_grass_cull":stats.early_grass_cull,"nature":self.ambient_clock.metadata(self.args.nature),"grass_detail_profile":self.built.scene.grass_detail.label(),"ground_cover_streaming":grass_stream_metadata(&self.built),"canopy_updated_levels":stats.canopy_updated_levels,"canopy_pitch_m":stats.canopy_pitch_m,"camera_sun_visibility":stats.camera_sun_visibility});
+                    let metrics=serde_json::json!({"schema":1,"capture":path,"output_size":[size.width,size.height],"views":views.len(),"upscale":crate::upscale::metadata(self.args.upscale,&stats.upscale),"gpu_pass_ms":stats.gpu_ms,"timings_available":!stats.gpu_ms.is_empty(),"scope":"same-frame scene passes; excludes HUD, presentation and CPU; not gameplay FPS","triangles":stats.triangles,"clusters":stats.clusters,"submitted_vertices":stats.submitted_vertices,"shadow_submitted_vertices":stats.shadow_submitted_vertices,"early_grass_rejects":stats.early_grass_rejects,"cluster_buckets":stats.cluster_buckets,"early_grass_cull":stats.early_grass_cull,"nature":self.ambient_clock.metadata(crate::nature::Nature { vegetation:self.race.stage.vegetation, ..self.args.nature }),"grass_detail_profile":self.built.scene.grass_detail.label(),"ground_cover_streaming":grass_stream_metadata(&self.built),"canopy_updated_levels":stats.canopy_updated_levels,"canopy_pitch_m":stats.canopy_pitch_m,"camera_sun_visibility":stats.camera_sun_visibility});
                     std::fs::write(format!("{path}.metrics.json"),serde_json::to_vec_pretty(&metrics).unwrap()).map_err(|e|format!("capture metrics: {e}"))?;
                 }
             }
@@ -2077,6 +2093,7 @@ pub fn run(raw:&[String])->i32{
     startup_timing.mark("initial_scene_cpu");
     for line in &built.log { eprintln!("scene initial: {line}"); }
     let mut light=lighting(race.weather);
+    light.snow = race.stage.vegetation.ground_snow();
     let mut sky_metadata=match crate::procedural_sky::apply_environment(&mut built.scene,&mut light){Ok(metadata)=>metadata,Err(e)=>{eprintln!("play sky: {e}");return 1;}};
     startup_timing.mark("environment_sky");
     let mut scenario=match scenario_config.map(scenario::Runtime::prepare).transpose(){Ok(value)=>value,Err(error)=>{eprintln!("scenario: {error}");return 2;}};
@@ -2159,6 +2176,21 @@ mod meadow_pressure_tests {
 mod frame_profile_args_tests {
     use super::*;
     fn parse(values:&[&str])->Result<Args,String>{args(&values.iter().map(|v|(*v).to_owned()).collect::<Vec<_>>())}
+    #[test]
+    fn live_maps_shuffle_but_season_overrides_and_diagnostics_are_stable() {
+        let live = parse(&[]).unwrap();
+        assert!(live.shuffle_seasons && (1..=1_000_000_000).contains(&live.seed));
+        let fixed = parse(&["--seed","12","--season","autumn"]).unwrap();
+        assert!(!fixed.shuffle_seasons);
+        assert_eq!(fixed.seed, 12);
+        assert_eq!(fixed.nature.vegetation.season, sideways::vegetation::Season::Autumn);
+        assert!(parse(&["--seed"]).is_err());
+        let smoke = parse(&["--smoke-render","3"]).unwrap();
+        assert!(!smoke.shuffle_seasons);
+        assert_eq!(smoke.seed, 1);
+        assert!(parse(&["--smoke-render","3","--season","random"]).unwrap().shuffle_seasons);
+    }
+
     #[test]
     fn shared_keyboard_defaults_to_two_views_and_still_allows_more_players() {
         assert_eq!(parse(&[]).unwrap().views, 1);

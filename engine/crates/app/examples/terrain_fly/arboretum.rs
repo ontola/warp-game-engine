@@ -2,6 +2,8 @@
 //! of species or age only rebinds the resident meshes at stable planting sites.
 #[path = "arboretum/grass.rs"]
 mod grass;
+#[path = "arboretum/stones.rs"]
+mod stones;
 #[path = "arboretum/understory.rs"]
 mod understory;
 use super::{Fly, Frame, Scene, Vec2, Vec3, terrain_field};
@@ -123,6 +125,7 @@ pub fn data() -> PathBuf {
 pub struct Inspector {
     pub panel: SceneTuning,
     stand: Option<(Stand, Scene)>,
+    stones: stones::Throws,
     layout: usize,
 }
 impl Inspector {
@@ -150,6 +153,7 @@ impl Inspector {
         Self {
             panel,
             stand: None,
+            stones: stones::Throws::default(),
             layout: 0,
         }
     }
@@ -215,10 +219,11 @@ impl Inspector {
         self.stand = Some((stand, bindings));
     }
 
-    pub fn update(&mut self, frame: &mut Frame, pos: Vec3) -> Result<(), String> {
+    pub fn update(&mut self, frame: &mut Frame, pos: Vec3, time: f32) -> Result<(), String> {
         let Some((stand, scene)) = &mut self.stand else {
             return Ok(());
         };
+        self.stones.draw(frame, scene, &mut stand.stones, time)?;
         let centre = Vec2::new(pos.x, pos.z);
         let state = Selection::read(&self.panel);
         let density = |index| {
@@ -306,7 +311,7 @@ impl Inspector {
         hud.text.push(TextRun {
             id: 1,
             text: if water_views {
-                "F1  Menu     F7  Rivier     F8  Meer"
+                "F1  Menu     F7  Rivier     F8  Meer     R  Steen gooien"
             } else {
                 "F1  Menu"
             }
@@ -327,6 +332,25 @@ const RIVER: [f32; 5] = [472., 1760., 3.8, 2.39, -0.16];
 const LAKE: [f32; 5] = [-772., 208., 2.3, -0.376, -0.095];
 
 impl Fly {
+    pub(super) fn throw_stone(&mut self) {
+        if self.shown != (self.seed, self.style) {
+            return;
+        }
+        let (style, seed, forward) = (self.style(), self.seed, self.forward());
+        let world = self.current_track().cloned();
+        if let Some(inspector) = &mut self.inspector
+            && !inspector.panel.is_open()
+        {
+            let time = self.ticks.saturating_sub(1) as f32 / super::TICK_HZ;
+            inspector
+                .stones
+                .throw(self.pos, forward, time, |p| match &world {
+                    Some(w) => w.eval(p.x, p.z, 0.02, seed, &style),
+                    None => terrain_field::eval(p.x, p.z, 0.02, seed, &style),
+                });
+        }
+    }
+
     pub(super) fn has_water_views(&self) -> bool {
         self.seed == 115
             && super::STYLES[self.style] == "swiss"
@@ -559,6 +583,7 @@ impl TreeSlots {
 }
 
 pub struct Stand {
+    stones: stones::Meshes,
     grass: grass::Grass,
     understory: understory::Understory,
     low: bool,
@@ -720,6 +745,7 @@ impl Stand {
         let trees = TreeSlots::new(scene, capacity);
         let strip_handover = procedural_terrain::StripHandover::new(scene, ground);
         Ok(Self {
+            stones: stones::Meshes::load(scene, ground),
             low,
             forest_styles,
             crowns,

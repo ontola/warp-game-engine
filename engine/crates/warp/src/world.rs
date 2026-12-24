@@ -372,6 +372,11 @@ pub struct World {
     pub added: Vec<String>,
     dir: PathBuf,
     fx: Fx,
+    /// Once the scene uses fx.water, its surface clock also runs between contacts.
+    pub(crate) water_active: bool,
+    pub(crate) water_wakes: render::water::Wakes,
+    /// Survives world.clear() so the next draw can remove the last visible wake.
+    water_drawn: bool,
     /// Renderer-owned particle drawing, shared by every seat, outside entity slots.
     pub explosions: Option<render::fx::Effects>,
     pub(crate) baked_explosion_smoke: bool,
@@ -437,7 +442,7 @@ impl World {
         let m = scene.add_material(material(&Look::default()));
         let cube = scene.add_mesh(&primitives::cube(m).mesh());
         let slots = Slots::reserve(&mut scene, max_entities);
-        let mut w = World { fleet: None, props: Default::default(), entities: BTreeMap::new(), next: 1, scene, slots, materials: HashMap::new(), meshes: HashMap::new(), models: HashMap::new(), shared_geometry: HashMap::new(), geometry: Default::default(), dents: Default::default(), warmed: BTreeMap::new(), rebuild: true, added: Vec::new(), dir: dir.to_path_buf(), fx: Fx::default(), explosions: None, baked_explosion_smoke: false, explosion_budget: render::fx::ExplosionBudget::LOW, sparks: None, draws_gpu_particles: true, explosions_prepared: None, lens_prepared: None, debris_live: false };
+        let mut w = World { fleet: None, props: Default::default(), entities: BTreeMap::new(), next: 1, scene, slots, materials: HashMap::new(), meshes: HashMap::new(), models: HashMap::new(), shared_geometry: HashMap::new(), geometry: Default::default(), dents: Default::default(), warmed: BTreeMap::new(), rebuild: true, added: Vec::new(), dir: dir.to_path_buf(), fx: Fx::default(), water_active: false, water_wakes: Default::default(), water_drawn: false, explosions: None, baked_explosion_smoke: false, explosion_budget: render::fx::ExplosionBudget::LOW, sparks: None, draws_gpu_particles: true, explosions_prepared: None, lens_prepared: None, debris_live: false };
         w.materials.insert(Look::default().key(), m);
         w.meshes.insert((0, m), cube);
         w
@@ -853,8 +858,19 @@ impl World {
         let ids: Vec<u32> = self.entities.keys().copied().collect();
         for id in ids { self.remove(id); }
         self.fx = Fx::default();
+        self.water_active = false;
+        self.water_wakes.clear();
         if let Some(explosions) = &mut self.explosions { explosions.clear(); }
         if let Some(sparks) = &mut self.sparks { sparks.clear(); }
+    }
+
+    /// Upload active trails each frame, then one empty header when they end.
+    pub(crate) fn water_for_draw(&mut self, time: f64) -> Option<&render::water::Wakes> {
+        self.water_wakes.expire(time);
+        let active = !self.water_wakes.is_empty();
+        let upload = active || self.water_drawn;
+        self.water_drawn = active;
+        upload.then_some(&self.water_wakes)
     }
 
     /// Add a shape and look's mesh now (in `init`), so spawning it later

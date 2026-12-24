@@ -1025,7 +1025,7 @@ mod tests {
     out[0] = vec4<f32>(s.pos, wc_clearance(1.0, 2.0) + wc_zone(1.0, 2.0, 0u) + wc_zoning(1.0, 2.0).y);
 }"#;
         for source in [format!("{}\n{}\n{}", terrain_field::WGSL, wgsl(0, 3), entry),
-            format!("{}\n{}\n{}", terrain_field::WGSL, wgsl(0, 4), include_str!("shaders/procedural_terrain.wgsl"))] {
+            format!("{}\n{}\n{}", terrain_field::WGSL, wgsl(0, 4), crate::procedural_terrain::SHADER)] {
             let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module)
                 .unwrap_or_else(|e| panic!("{e:?}"));

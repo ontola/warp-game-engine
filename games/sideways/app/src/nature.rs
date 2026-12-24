@@ -12,18 +12,26 @@ impl Default for Nature {
 
 impl Nature {
     pub fn parse(args: &[String]) -> Result<Self, String> {
+        Self::parse_options(args, None).map(|(nature, _)| nature)
+    }
+    /// Live play can draw a season. Shots and diagnostic runs remain reproducible.
+    pub fn parse_options(args: &[String], live_shuffle: Option<bool>) -> Result<(Self, bool), String> {
         let value = |key: &str| -> Result<Option<&str>, String> {
             args.iter().position(|s| s == key).map(|i| args.get(i+1).map(String::as_str)
                 .filter(|s| !s.starts_with("--")).ok_or_else(|| format!("{key} requires a value"))).transpose()
         };
         let growth=value("--growth")?.unwrap_or("1").parse().map_err(|_|"invalid growth")?;
         let seed=value("--vegetation-seed")?.unwrap_or("0").parse().map_err(|_|"invalid vegetation seed")?;
-        let season=value("--season")?.unwrap_or("summer").parse()?;
+        let (season, shuffle) = match value("--season")? {
+            None => (Default::default(), live_shuffle.unwrap_or(false)),
+            Some("random") if live_shuffle.is_some() => (Default::default(), true),
+            Some(name) => (name.parse()?, false),
+        };
         let wind_strength=value("--wind")?.unwrap_or("0.3").parse::<f32>().map_err(|_|"invalid wind")?;
         if !wind_strength.is_finite() || !(0.0..=1.0).contains(&wind_strength) { return Err("wind must be finite and in 0..=1".into()); }
         let wind_time=value("--wind-time")?.map(|s|s.parse::<f64>().map_err(|_|"invalid wind time")).transpose()?;
         if wind_time.is_some_and(|t| !t.is_finite() || !(0.0..=1.0e9).contains(&t)) { return Err("wind time must be finite and in 0..=1e9 seconds".into()); }
-        Ok(Self { vegetation: sideways::vegetation::Vegetation::new(seed,growth,season)?, wind_strength, wind_time })
+        Ok((Self { vegetation: sideways::vegetation::Vegetation::new(seed,growth,season)?, wind_strength, wind_time }, shuffle))
     }
     pub fn wind(self, simulation_seconds: f64) -> render::wind::WindState {
         render::wind::WindState { time_seconds:self.wind_time.unwrap_or(simulation_seconds), strength:self.wind_strength, ..Default::default() }
@@ -34,7 +42,7 @@ impl Nature {
             "pine_tint_linear":self.vegetation.pine_tint(),"grass_tint_linear":self.vegetation.grass_tint(),"grass_scale":self.vegetation.grass_scale(),
             "wind":{"time_seconds":w.time_seconds,"time_source":if self.wind_time.is_some(){"fixed"}else{"simulation_ticks_120hz"},
                 "strength":w.strength,"direction_xz":w.direction.to_array(),"tree_shear":w.tree_shear,"grass_shear":w.grass_shear},
-            "limits":["Growth is authored size at stage construction, not branch growth or a biological simulation.","Pines remain evergreen; winter grass is dormant, without snow accumulation.","Packed experimental voxel tree owners remain wind-disabled; canopy extinction uses mean rest poses."]})
+            "limits":["Growth is authored size at stage construction, not branch growth or a biological simulation.","Winter snow on ground and stone is visual only.","Packed experimental voxel tree owners remain wind-disabled; canopy extinction uses mean rest poses."]})
     }
 }
 

@@ -91,7 +91,7 @@ impl Transparency {
 }
 
 pub(crate) struct Transparency {
-    pub(crate) wakes: crate::water::WakeBuffer,
+    obstacles: wgpu::Buffer,
     pipelines: Pipelines,
     /// Kept to rebuild both native and DLSS pipelines when source changes.
     layout: wgpu::PipelineLayout,
@@ -538,7 +538,7 @@ impl Transparency {
                     label: Some("transparent triangles"),
                     entries: &[0, 1, 2].map(|binding| wgpu::BindGroupLayoutEntry {
                         binding,
-                        visibility: if binding == 2 { wgpu::ShaderStages::FRAGMENT } else { all },
+                        visibility: all,
                         ty: if binding == 2 {
                             wgpu::BindingType::Buffer {
                                 ty: wgpu::BufferBindingType::Uniform,
@@ -587,7 +587,7 @@ impl Transparency {
         let pipelines = pipelines(gpu, &layout, &source, refraction.as_ref().map(|r| &r.front_layout), room_reflections);
         let draws = geometry.upload(gpu);
         Some(Self {
-            wakes: crate::water::WakeBuffer::new(gpu),
+            obstacles: crate::water::obstacles(gpu, &scene.water_obstacles),
             pipelines,
             layout,
             source,
@@ -665,7 +665,7 @@ impl Transparency {
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
-                        resource: self.wakes.buffer.as_entire_binding(),
+                        resource: self.obstacles.as_entire_binding(),
                     },
                 ],
             });

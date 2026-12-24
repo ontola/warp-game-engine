@@ -1478,6 +1478,14 @@ fn solar_disc(direction: vec3<f32>) -> vec3<f32> {
 }
 
 fn visible_background_radiance(direction: vec3<f32>) -> vec3<f32> {
+    // The solar disc and stars are added after the panorama. Backdrop alpha
+    // is the fraction of unoccluded sky at this direction.
+    if light.sh[1].w > 0.0 && direction.y >= 0.0 {
+        let sky = sky_rgba(direction);
+        let visible = clamp(sky.a, 0.0, 1.0);
+        let radiance = sky.rgb * light.sky.x + night_star_radiance(direction) * visible + solar_disc(direction) * visible;
+        return attenuate_background(direction, min(radiance, vec3<f32>(65504.0)));
+    }
     return attenuate_background(direction, min(background_sky(direction) + night_star_radiance(direction) + solar_disc(direction), vec3<f32>(65504.0)));
 }
 
@@ -4671,8 +4679,19 @@ fn finish_material(g: FullPixel, made: FullSurface, car: bool) -> FullSurface {
             // Snow settles on upward faces first, more of them as it grows.
             if snow > 0.0 {
                 let reach = 0.95 - 0.75 * snow;
-                let cover = smoothstep(reach, reach + 0.18, up + (grain - 0.5) * 0.3) * smoothstep(0.0, 0.3, snow);
-                base = mix(base, vec3<f32>(0.82, 0.85, 0.9), cover);
+                var cover = smoothstep(reach, reach + 0.18, up + (grain - 0.5) * 0.3) * smoothstep(0.0, 0.3, snow);
+                var snow_color = vec3<f32>(0.82, 0.85, 0.9);
+                if FEATURE_TERRAIN && (mat_flags & 32770u) == 2u {
+                    // Disturbed shoulders and wet gravel collect less snow.
+                    // Use the terrain's signed distance to the road in metres,
+                    // breaking up the line at drift and clod scales.
+                    let drift = vnoise(p.xz * 0.62);
+                    let edge = g.uv.x + (drift - 0.5) * 1.65 + (grain - 0.5) * 0.86;
+                    let bank = clamp(g.uv.y - 2.0, 0.0, 1.0);
+                    cover *= smoothstep(0.82, 1.83, edge) * (1.0 - 0.92 * bank);
+                    snow_color *= 0.83 + 0.15 * drift + 0.12 * grain;
+                }
+                base = mix(base, snow_color, cover);
                 rough_m = mix(rough_m, 0.62, cover);
                 metal *= 1.0 - cover;
                 coat *= 1.0 - cover;
