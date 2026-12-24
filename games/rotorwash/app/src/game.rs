@@ -117,10 +117,10 @@ pub fn sticks_fly(input: &mut SeatInput, left: [f32; 2], right: [f32; 2]) {
 /// The route ahead, over everything: a home plate on each waypoint still to
 /// come, the one to fly to brightest and with its name and distance. That one
 /// is never lost: outside `reach` (pixels either side of `centre`) an arrow at
-/// the edge points to it. `project` gives a place's pixel, if it is ahead, and
-/// `aside` which way it lies on the screen.
+/// the edge points the way to turn. `project` gives a place's pixel, if it is
+/// ahead, and `aside` how far it lies right, up and ahead.
 #[allow(clippy::too_many_arguments)]
-pub fn waypoint_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, aside: impl Fn(Vec3) -> [f32; 2],
+pub fn waypoint_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, aside: impl Fn(Vec3) -> Vec3,
     eye: Vec3, centre: [f32; 2], reach: [f32; 2], k: f32, clip: [f32; 4]) {
     let next = world.progress.waypoint;
     for (i, wp) in world.plan.waypoints.iter().enumerate().skip(next) {
@@ -141,7 +141,8 @@ pub fn waypoint_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Ve
             for j in 0..5 { list.line(plate[j], plate[(j + 1) % 5], 1.6 * k, colour, clip); }
             label(list, if active { format!("{} {km:.1} KM", wp.name) } else { wp.name.clone() }, p[0], p[1] - r - 24.0 * k);
         } else if active {
-            let d = Vec2::from(aside(at)).normalize_or(Vec2::X);
+            let d = aside(at);
+            let d = Vec2::new(d.x.atan2(d.z), -d.y.atan2(d.x.hypot(d.z))).normalize_or(Vec2::X);
             // From the middle to the edge of the ellipse, that way.
             let edge = Vec2::from(centre) + d * (1.0 / (d.x / reach[0]).hypot(d.y / reach[1]));
             let across = d.perp() * 9.0 * k;
@@ -758,7 +759,7 @@ impl Rotorwash {
         if world.systems.avionics_up() && !v.outside {
             let side = fwd.cross(up).normalize_or(Vec3::X);
             let above = side.cross(fwd);
-            waypoint_marks(list, world, &project, |p| [(p - cam.pos).dot(side), -(p - cam.pos).dot(above)], cam.pos, centre, [w * 0.40, h * 0.36], k, clip);
+            waypoint_marks(list, world, &project, |p| { let d = p - cam.pos; Vec3::new(d.dot(side), d.dot(above), d.dot(fwd)) }, cam.pos, centre, [w * 0.40, h * 0.36], k, clip);
         }
         // Helmet symbology once the avionics are up.
         if world.systems.avionics_up() && !v.outside && !tads {
@@ -1019,6 +1020,20 @@ mod tests {
         sticks_fly(&mut input[0], left, right);
         for _ in 0..(2.0 * TICK_HZ) as usize { w.tick(input, &g); }
         w
+    }
+
+    #[test]
+    fn a_waypoint_behind_points_the_way_to_turn() {
+        let mut w = World::on_flat(0.0);
+        let at = w.plan.waypoints[0].pos;
+        w.progress.waypoint = 0;
+        // Behind the right shoulder and a little above.
+        let eye = at + Vec3::new(-30.0, 10.0, -200.0);
+        let mut list = HudDrawList::new([1280, 720]);
+        waypoint_marks(&mut list, &w, |_| None, |p| { let d = p - eye; Vec3::new(d.x, d.y, -d.z) }, eye, [640.0, 360.0], [400.0, 200.0], 1.0, [0.0, 0.0, 1280.0, 720.0]);
+        let tip = list.vertices[0].position;
+        assert!(tip[0] > 1000.0 && (tip[1] - 360.0).abs() < 40.0, "{tip:?}");
+        assert!(list.text[0].text.contains("KM"));
     }
 
     #[test]

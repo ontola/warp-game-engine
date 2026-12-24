@@ -202,7 +202,7 @@ impl VrGame {
         // the edge of the quad an arrow points there, below the numbers.
         if world.systems.avionics_up() {
             let looking = quad.pose.orientation.inverse();
-            super::waypoint_marks(list, world, |p| far(p - eye), |p| { let d = looking * (p - eye); [d.x, -d.y] },
+            super::waypoint_marks(list, world, |p| far(p - eye), |p| { let d = looking * (p - eye); Vec3::new(d.x, d.y, -d.z) },
                 eye, [clip[2] * 0.5, clip[3] * 0.62], [clip[2] * 0.40, clip[3] * 0.30], 1.7, clip);
         }
         // The nose: the rest is laid out round where it points, if that is on the quad.
@@ -444,7 +444,7 @@ impl warp_xr::Game for VrGame {
             if let Some(p) = quad.cross(head.position, g.world.gun_point() - head.position) { hud.ring(p, 14.0, 2.5, [1.0, 0.85, 0.3, 0.95], clip); hud.circle(p, 2.5, [1.0, 0.85, 0.3, 0.95], clip); }
             if g.world.systems.avionics_up() {
                 let looking = quad.pose.orientation.inverse();
-                super::waypoint_marks(&mut hud, &g.world, |p| quad.cross(head.position, p - head.position), |p| { let d = looking * (p - head.position); [d.x, -d.y] },
+                super::waypoint_marks(&mut hud, &g.world, |p| quad.cross(head.position, p - head.position), |p| { let d = looking * (p - head.position); Vec3::new(d.x, d.y, -d.z) },
                     head.position, c, [c[0] * 0.72, c[1] * 0.68], 1.7, clip);
             }
             None
