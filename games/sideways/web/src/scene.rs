@@ -7,16 +7,21 @@ use render::scene::{ALPHA_TEST, GeometryCategory, Material, ROAD, TERRAIN, TRIPL
 use render::{Gpu, Renderer, Scene};
 use sideways::builder::{self, Chunk, N};
 use sideways::race::Race;
+use sideways::stage::Stage;
 use std::{collections::HashMap, path::PathBuf};
 
 #[path = "../../app/src/car_model.rs"]
 mod car_model;
 #[path = "../../app/src/grass_clump.rs"]
 mod grass_clump;
+#[path = "../../app/src/grass_verge.rs"]
+mod grass_verge;
 #[path = "../../app/src/roadside_model.rs"]
 mod roadside_model;
 #[path = "../../app/src/landmarks.rs"]
 mod landmarks;
+#[path = "../../app/src/outcrops.rs"]
+mod outcrops;
 #[path = "../../app/src/rally_furniture.rs"]
 mod rally_furniture;
 #[path = "../../app/src/stage_mesh.rs"]
@@ -142,13 +147,13 @@ fn add_mesh(scene: &mut Scene, mesh: ClusterMesh, category: GeometryCategory) {
 
 /// Each chunk uses the same 2 m vertices and triangle diagonal as the collision heightfield.
 /// The heightfield halo also gives neighboring chunks identical edge normals.
-fn ground(chunk: &Chunk, field: &render::scene::Heightfield, material: u32) -> ClusterMesh {
+fn ground(stage: &Stage, chunk: &Chunk, field: &render::scene::Heightfield, material: u32) -> ClusterMesh {
     let (src, triangles) = chunk.triangles();
     let x0 = ((chunk.x0 as f32 - field.origin[0]) / field.cell).round() as i32;
     let z0 = ((chunk.z0 as f32 - field.origin[1]) / field.cell).round() as i32;
     let mut lo = Vec3::splat(f32::INFINITY);
     let mut hi = Vec3::splat(f32::NEG_INFINITY);
-    let vertices = src
+    let mut vertices = src
         .iter()
         .enumerate()
         .map(|(i, p)| {
@@ -177,6 +182,7 @@ fn ground(chunk: &Chunk, field: &render::scene::Heightfield, material: u32) -> C
             }
         })
         .collect::<Vec<_>>();
+    landmarks::mark_riverbed(stage, &mut vertices);
     let indices = triangles
         .into_iter()
         .flat_map(|[a, b, c]| [a, c, b])
@@ -275,7 +281,7 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
     scene.heightfield = stage_mesh::heightfield(&scenery.terrain);
     scene.terrain_visibility_complete = true;
     for chunk in &scenery.terrain {
-        let mesh = ground(chunk, &scene.heightfield, terrain);
+        let mesh = ground(stage, chunk, &scene.heightfield, terrain);
         add_mesh(&mut scene, mesh, GeometryCategory::Terrain);
     }
     add_mesh(
@@ -297,8 +303,9 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
     });
     let mut names = Vec::new();
     let ground = crate::roadside_crowds::Ground::new(&scenery.terrain, &scenery.trees, &scenery.rocks);
+    outcrops::append(&mut scene, stage, &ground, terrain, &mut names);
     let posts = rally_furniture::append(&mut scene, stage, &ground, &mut names);
-    landmarks::append(&mut scene, stage, &mut names);
+    landmarks::append(&mut scene, stage, &ground, &mut names);
     let audience = crate::roadside_crowds::Audience::new(&mut scene, stage, &ground);
     drop(ground);
     for line in builder::barrier_lines(stage) {
@@ -374,36 +381,59 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
     }
     step(pause).await;
     let tuft = assets.texture(&mut scene, "grass/tuft.png")?;
-    let grass = scene.add_material(Material {
-        tint: stage.vegetation.grass_tint(),
-        layer: tuft,
-        roughness: 0.85,
-        metal: 0.0,
-        flags: ALPHA_TEST | TWO_SIDED | render::scene::GRASS,
-        scale: 1.0,
+    let clumps = [Vec3::ONE, Vec3::new(1.16, 1.04, 0.88)].map(|color| {
+        let material = scene.add_material(Material {
+            tint: (Vec3::from(stage.vegetation.grass_tint()) * color).to_array(),
+            layer: tuft,
+            roughness: 0.85,
+            metal: 0.0,
+            flags: ALPHA_TEST | TWO_SIDED | render::scene::GRASS,
+            scale: 1.0,
+        });
+        scene.add_mesh(&grass_clump::mesh(material))
     });
-    let clump = scene.add_mesh(&grass_clump::mesh(grass));
     let first_tuft = scene.instances.len();
     // Native tuft footprints are sampled in course order. Bound the total GPU
     // instance list regardless of stage size, with the same distribution for every seat.
     let count: usize = scenery.terrain.iter().map(|chunk| chunk.grass.len()).sum();
     let stride = count.div_ceil(if light() { 5_000 } else { 12_000 }).max(1);
-    for spot in scenery
-        .terrain
-        .iter()
-        .flat_map(|chunk| &chunk.grass)
-        .step_by(stride)
-    {
-        let size = Vec3::new(spot.scale, spot.scale_y, spot.scale) * stage.vegetation.grass_scale();
-        let xf = Affine3A::from_scale_rotation_translation(
-            size,
-            Quat::from_rotation_y(spot.yaw),
-            Vec3::new(spot.pos.0, spot.pos.1, spot.pos.2),
-        );
-        scene.add_classified_instance(clump, xf, GeometryCategory::Grass);
-        scene.mark_no_shadow();
-        scene.instances.last_mut().unwrap().flags |= render::scene::WIND_GRASS;
+    let mut next = 0;
+    for chunk in &scenery.terrain {
+        if next >= chunk.grass.len() {
+            next -= chunk.grass.len();
+            continue;
+        }
+        let origin = glam::Vec2::new(chunk.x0 as f32, chunk.z0 as f32);
+        let mut edge = chunk.road_d.clone();
+        grass_verge::banks(stage, origin, N as u32, N as u32, |i, d| edge[i] = edge[i].min(d));
+        let sample = |grid: &[f32], x: f32, z: f32| {
+            builder::terrain_triangle_height(x - origin.x, z - origin.y, &mut |i, j| {
+                grid[(j as usize).min(N - 1) * N + (i as usize).min(N - 1)]
+            })
+        };
+        while let Some(spot) = chunk.grass.get(next) {
+            next += stride;
+            let (x, z) = (spot.pos.0, spot.pos.2);
+            let clearance = sample(&edge, x, z);
+            if clearance < 1.1 { continue; }
+            let cut = grass_verge::cutback(stage, glam::Vec2::new(x, z), clearance);
+            // Sparse cards already have gaps. Narrow them rather than
+            // removing whole clumps, especially on the mobile preset.
+            let width = spot.scale * (1.0 - 0.5 * cut);
+            let size = Vec3::new(width, spot.scale_y * (1.0 - cut), width) * stage.vegetation.grass_scale();
+            let xf = Affine3A::from_scale_rotation_translation(
+                size,
+                Quat::from_rotation_y(spot.yaw),
+                Vec3::new(x, sample(&chunk.heights, x, z) - 0.012, z),
+            );
+            scene.add_classified_instance(clumps[usize::from(cut > 0.42)], xf, GeometryCategory::Grass);
+            scene.mark_no_shadow();
+            scene.instances.last_mut().unwrap().flags |= render::scene::WIND_GRASS;
+        }
+        next -= chunk.grass.len();
     }
+    #[cfg(target_arch = "wasm32")]
+    let planted_tufts = scene.instances.len() - first_tuft;
     let grass = render::meadow::TuftPressure::new(&scene, first_tuft..scene.instances.len());
     // Preserve the HDR radiance while bounding the resident CPU and GPU sky
     // at 512x256. The original 2048x1024 RGBA32F panorama alone is 32 MiB.
@@ -452,7 +482,7 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
     app::web::log(&format!(
         "Sideways stage: {} card trees, {} grass tufts, {} terrain chunks, {} cars, {} Warp Humans. {}",
         planted,
-        count.div_ceil(stride),
+        planted_tufts,
         scenery.terrain.len(),
         cars.len(),
         audience.seats().len(),

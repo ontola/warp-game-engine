@@ -123,6 +123,7 @@ pub mod volumetric;
 pub mod sky_volume;
 pub mod exhaust;
 pub mod wheel_particles;
+pub mod water;
 pub mod tracks;
 pub mod foliage_voxel;
 pub mod far_trees;

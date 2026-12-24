@@ -12,6 +12,8 @@ use std::path::PathBuf;
 mod roadside_model;
 #[path = "landmarks.rs"]
 mod landmarks;
+#[path = "outcrops.rs"]
+mod outcrops;
 #[path = "rally_furniture.rs"]
 mod rally_furniture;
 #[path = "stage_mesh.rs"]
@@ -473,8 +475,10 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
         let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
         let per = chunks.len().div_ceil(threads);
         let handles: Vec<_> = chunks.chunks(per).map(|part| s.spawn(move || part.iter().map(|c| {
-            if adaptive_cliff {chunk_geometry_tessellation::<true>(c,|x,z|stage.height(x,z)as f32)}
-            else {chunk_geometry(c,|x,z|stage.height(x,z)as f32)}
+            let mut mesh = if adaptive_cliff {chunk_geometry_tessellation::<true>(c,|x,z|stage.height(x,z)as f32)}
+            else {chunk_geometry(c,|x,z|stage.height(x,z)as f32)};
+            landmarks::mark_riverbed(stage, &mut mesh.0);
+            mesh
         }).collect::<Vec<_>>())).collect();
         handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
     });
@@ -639,8 +643,9 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     // stage_builder.gd's steel: Color(0.62, 0.64, 0.66) (sRGB), metallic 0.7, roughness 0.42.
     let steel_mat = scene.add_material(Material { tint: [0.342, 0.368, 0.392], layer: -1, roughness: 0.42, flags: 0, scale: 1.0, metal: 0.7 });
     let ground = crate::roadside_crowds::Ground::new(&chunks, &[], &[]);
+    outcrops::append(&mut scene, stage, &ground, terrain_mat, &mut mesh_names);
     let posts = rally_furniture::append(&mut scene, stage, &ground, &mut mesh_names);
-    landmarks::append(&mut scene, stage, &mut mesh_names);
+    landmarks::append(&mut scene, stage, &ground, &mut mesh_names);
     for line in builder::barrier_lines(stage) {
         let pts: Vec<Vec3> = line.points.iter().map(|p| Vec3::new(p.x, p.y, p.z)).collect();
         let mesh = if line.rail { rail_mesh(&pts, steel_mat) } else { wall_mesh(&pts, stone_mat) };

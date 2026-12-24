@@ -28,6 +28,8 @@ struct TerrainSample {
     moor: f32,
     // 0..1 lying snow.
     snow: f32,
+    // Horizontal current (x, z) in m/s.
+    current: vec2<f32>,
 };
 
 // A game designer's choices for one world (terrain_field.rs Style). 0.5 is
@@ -48,7 +50,7 @@ struct TerrainStyle {
     ponds: f32,
     forest_slopes: f32,
     forest_cover: f32,
-    pad2: f32,
+    glacial: f32,
 };
 
 const TF_BASE: f32 = 2048.0;
@@ -105,6 +107,15 @@ fn tf_fade(size: f32, cut: f32) -> f32 {
 fn tf_line(n: vec3<f32>, freq: f32) -> f32 {
     let g = sqrt(n.y * n.y + n.z * n.z) * (freq / TF_BASE) + 1e-6;
     return min(abs(n.x) / g, 1000.0);
+}
+
+// Project the fall onto the channel. The square-root law keeps gentle
+// reaches flowing while the fastest rapids approach a terminal speed.
+fn tf_current(axis: vec2<f32>, downhill: vec2<f32>) -> vec2<f32> {
+    let tangent = axis / max(length(axis), 1e-6);
+    let grade = dot(tangent, downhill);
+    let speed = min(0.35 + 7.0 * sqrt(abs(grade)), 5.8);
+    return tangent * (speed * select(-1.0, 1.0, grade >= 0.0));
 }
 
 fn tf_rotate(q: vec2<f32>) -> vec2<f32> {
@@ -168,13 +179,18 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     let p = vec2<f32>(x, z) / TF_BASE;
     // Regions, kilometres across: lowland or mountain, soil or bedrock, and
     // high massifs whose peaks rise kilometres above the valleys.
-    let region = tf_noised(p * 0.25 + vec2<f32>(3.1, 7.7), seed + 1u).x + 0.5 * tf_noised(p * 0.5 + vec2<f32>(1.3, 2.9), seed + 1u).x;
-    let alpine = tf_smooth(0.0, 0.45, tf_noised(p * 0.15 + vec2<f32>(8.3, 1.9), seed + 18u).x + 0.3 * region + 0.8 * (st.peaks - 0.5))
-        * tf_smooth(0.0, 0.1, st.peaks);
+    let region_a = tf_noised(p * 0.25 + vec2<f32>(3.1, 7.7), seed + 1u);
+    let region_b = tf_noised(p * 0.5 + vec2<f32>(1.3, 2.9), seed + 1u);
+    let region = region_a.x + 0.5 * region_b.x;
+    let massif = tf_noised(p * 0.15 + vec2<f32>(8.3, 1.9), seed + 18u);
+    let alpine_mask = massif.x + 0.3 * region + 0.8 * (st.peaks - 0.5);
+    let alpine = tf_smooth(0.0, 0.45, alpine_mask) * tf_smooth(0.0, 0.1, st.peaks);
     let mountains = max(tf_smooth(-0.1, 0.45, region + 1.2 * (st.mountains - 0.5)), alpine);
     let bedrock = tf_smooth(-0.1, 0.3, tf_noised(p * 0.6 + vec2<f32>(5.5, 0.4), seed + 2u).x);
     let moor = tf_smooth(-0.2, 0.25, tf_noised(p * 0.9 + vec2<f32>(2.2, 8.1), seed + 6u).x + 1.2 * (st.moor - 0.5));
-    let warp = vec2<f32>(tf_noised(p * 1.5 + vec2<f32>(5.2, 1.3), seed + 3u).x, tf_noised(p * 1.5 + vec2<f32>(1.7, 9.2), seed + 3u).x);
+    let warp_x = tf_noised(p * 1.5 + vec2<f32>(5.2, 1.3), seed + 3u);
+    let warp_z = tf_noised(p * 1.5 + vec2<f32>(1.7, 9.2), seed + 3u);
+    let warp = vec2<f32>(warp_x.x, warp_z.x);
     var q = p + warp * 0.12;
 
     // Rivers (about 3 km apart) run on a flat valley floor, level across,
@@ -253,7 +269,8 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     let big = tf_noised(p * 0.5 + vec2<f32>(4.4, 7.3), seed + 21u);
     let fold = sqrt(big.x * big.x + 0.01);
     let fu = clamp((0.55 - fold) / 0.45, 0.0, 1.0);
-    let uplift = alpine * (300.0 + 700.0 * rs * rs * (3.0 - 2.0 * rs) + 800.0 * fu * fu * (3.0 - 2.0 * fu));
+    let rise = 300.0 + 700.0 * rs * rs * (3.0 - 2.0 * rs) + 800.0 * fu * fu * (3.0 - 2.0 * fu);
+    let uplift = alpine * rise;
     let duplift = big.yz * (-alpine * 800.0 * 6.0 * fu * (1.0 - fu) / 0.45 * big.x / fold * (0.5 / TF_BASE))
         + drs * (alpine * 700.0 * 6.0 * rs * (1.0 - rs));
     var y = h * amp + uplift;
@@ -278,7 +295,7 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
 
     // High troughs keep only the broadest shapes, so their floors run level.
     let gl = mix(low_slope, low_slope1, alpine) * (amp / TF_BASE);
-    let floor_y = (mix(low, low1, alpine) - 0.1) * amp + uplift
+    var floor_y = (mix(low, low1, alpine) - 0.1) * amp + uplift
         // rn flips sign on the centre line, so extrapolate by the true
         // distance there: a faded river must not step the floor.
         - river_on * min(rl, 600.0) * (gl.x * rn.x + gl.y * rn.y);
@@ -289,16 +306,50 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     let wall = mix(50.0 + 2.0 * relief, 200.0 + 1.4 * relief, alpine);
     let rt = clamp((river - floor_w) / wall, 0.0, 1.0);
     let ru = 1.0 - rt;
-    let rv = mix(rt * rt * (3.0 - 2.0 * rt), 1.0 - ru * ru * ru, alpine);
+    var rv = mix(rt * rt * (3.0 - 2.0 * rt), 1.0 - ru * ru * ru, alpine);
     // The floor is flat: no slope where rt is clamped at 0.
     let drv = select(0.0, mix(6.0 * rt * ru, 3.0 * ru * ru, alpine) / wall, rt > 0.0);
-    y = floor_y + (y - floor_y) * rv;
-    g = g * rv + rn * (relief * drv);
-    let meander = tf_noised(p * 9.0 + warp, seed + 13u).x * 0.7 * floor_w;
+    let bend = tf_noised(p * 9.0 + warp, seed + 13u);
+    let meander = bend.x * 0.7 * floor_w;
     // Across the river by the true signed distance, so the channel has no
     // seam where the sign flips on a faded river.
-    let ch = abs(min(rl, 600.0) * select(-1.0, 1.0, river_n.x >= 0.0) - meander) + 1000.0 * (1.0 - river_on);
-    let ch_w = 3.5 + 0.02 * relief;
+    let offset = min(rl, 600.0) * select(-1.0, 1.0, river_n.x >= 0.0) - meander;
+    let inactive = 1000.0 * (1.0 - river_on);
+    let trough = abs(offset) + inactive;
+    // Glacial basins widen the gentler reaches of an existing valley.
+    // Both the inlet and the outlet ease onto the same horizontal bench.
+    // The shallow lip can wander inside it without changing water level.
+    var bench = 0.0;
+    var basin = 0.0;
+    if st.glacial > 0.0 && trough < 180.0 {
+        let stage = floor((floor_y - 112.3) / 340.0 + 0.5) * 340.0 + 112.3;
+        let rise = (floor_y - stage) / 9.0;
+        let side = trough / 92.0;
+        let grade = length(gl + duplift);
+        let rim = st.glacial - side * side - rise * rise - 2.5 * tf_smooth(0.16, 0.35, grade);
+        bench = tf_smooth(-1.6, -0.15, rim) * tf_smooth(0.0, 0.3, st.glacial);
+        floor_y = mix(floor_y, stage, bench);
+        rv *= 1.0 - bench;
+        if rim > -0.15 && st.glacial >= 0.3 {
+            let shore = tf_noised(p * 17.0 + warp, seed + 28u).x;
+            basin = max(0.0, rim + 0.32 * shore + 0.15 * bend.x) * tf_smooth(-0.15, 0.1, rim) * tf_smooth(0.3, 0.6, st.glacial);
+        }
+    }
+    y = floor_y + (y - floor_y) * rv;
+    g = g * rv + rn * (relief * drv * (1.0 - bench));
+    // Alternate gravel bars and wider pools independently of the large
+    // valley bend. Their short turns must also steer the current.
+    // Filter the variation at distance but keep the mean channel width.
+    var turn = vec3<f32>(0.0);
+    var width = 1.0 + 0.5 * st.glacial;
+    if st.glacial > 0.0 && trough < 180.0 {
+        let detail = st.glacial * tf_fade(24.0, cut) * tf_smooth(180.0, 90.0, trough);
+        turn = tf_noised(p * 86.0 + warp, seed + 29u) * (5.2 * detail);
+        let bar = tf_noised(p * 92.0 + warp, seed + 30u).x;
+        width += detail * (1.15 * bar);
+    }
+    let ch_w = (3.5 + 0.02 * relief) * width;
+    let ch = abs(offset - turn.x) + inactive;
     let rb = tf_smooth(0.0, ch_w, ch);
     let channel = tf_fade(1.6, cut);
     y = mix(y, min(y, floor_y - 1.3 * (1.0 - rb * rb)), channel * (1.0 - rb));
@@ -399,6 +450,20 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     let boulder_density = clamp(0.02 + 0.45 * tor_foot + 0.2 * crag + 0.3 * tf_smooth(5.0, 1.0, stream) + 0.25 * tf_smooth(ch_w + 3.0, ch_w, ch), 0.0, 0.6);
     let bo = tf_boulders(x, z, min(boulder_density * st.boulders, 0.8), cut, seed);
     y += bo.x;
+    // Deposits break up a cut bank. Keep the centre open, with the
+    // occasional higher stone emerging through shallow water.
+    let bank = ch / ch_w;
+    let gravel = (1.0 - bench) * tf_smooth(0.12, 0.50, bank) * tf_smooth(1.5, 0.8, bank);
+    let beach = tf_smooth(0.0, 0.15, basin) * tf_smooth(0.60, 0.34, basin);
+    let shore = st.glacial * max(gravel, beach) * tf_fade(8.0, cut);
+    if shore > 0.0 {
+        let bar = tf_noised(p * 240.0 + warp, seed + 31u).x;
+        let shingle = tf_noised(p * 530.0, seed + 32u).x * tf_fade(4.0, cut);
+        let outcrop = tf_smooth(0.05, 0.42, bar + 0.28 * shingle);
+        let stone = tf_boulders(2.1 * x, 2.1 * z, min(0.76 * st.boulders, 0.9), 2.1 * cut, seed + 53u);
+        y += shore * (0.50 * outcrop + 0.24 * shingle + max(1.15 * stone.x - bo.x, 0.0) - 0.055);
+        rock = max(rock, shore * max(0.75 * outcrop, stone.y));
+    }
 
     // Fine relief, far rougher on rock; calm on valley floors.
     let rough = 0.15 + 0.85 * rock;
@@ -461,13 +526,18 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
         y -= pond * 1.6;
         water_p = max((y_base - 0.35) - y, 0.0) * min(pond, 1.0);
     }
+    y -= 8.0 * basin * basin;
+    let lake = select(0.0, max(river_level - y, 0.0), basin > 0.0);
     let water_r = select(0.0, max(river_level - y, 0.0), ch < ch_w);
     let water_s = select(0.0, max(stream_level - y, 0.0) * notch, stream_line < 1.2 && notch > 0.0);
-    let water = max(max(max(water_r, water_s) * channel, water_d), water_p);
+    let water = max(max(max(max(water_r, water_s) * channel, water_d), water_p), lake);
     // The water a fine mesh would hold, as a share of each cell: ditches,
     // stream beds and the river's channel (half-widths where the carved
     // beds hold water). Wet banks narrower than the cell blend the same way.
-    let film = max(max(st.ditches * flat * tf_seen(ditch, 1.2, cut), streams_here * tf_seen(stream_line, 1.0, cut)), tf_seen(ch, 0.5 * ch_w, cut));
+    // At full detail the stones themselves break the surface. A residual
+    // layer of the distant film would paint water over their dry caps.
+    let river_film = tf_seen(ch, 0.5 * ch_w, cut) * (1.0 - st.glacial * tf_fade(1.0, cut));
+    let film = max(max(st.ditches * flat * tf_seen(ditch, 1.2, cut), streams_here * tf_seen(stream_line, 1.0, cut)), river_film);
     let wet_far = max((1.0 - rf) * tf_seen(ch, ch_w + 4.5, cut), streams_here * (1.0 - tf_fade(sw, cut)) * tf_seen(stream_line, 4.5, cut));
 
     // Bedrock strata: ledges stick out of steep rock and overhang a little.
@@ -485,10 +555,34 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
     o.up = up;
     o.rock = rock;
     o.scree = clamp(scree, 0.0, 1.0);
-    o.wet = max(max(max(tf_smooth(8.0, 1.0, near_wet), wet_d), tf_smooth(0.0, 0.3, water_p)), wet_far);
+    o.wet = max(max(max(max(tf_smooth(8.0, 1.0, near_wet), wet_d), tf_smooth(0.0, 0.3, water_p)), wet_far), tf_smooth(0.0, 0.2, basin));
     o.water = water;
     o.film = film;
     o.moor = moor;
+    o.current = vec2<f32>(0.0);
+    if water > 0.0 && lake == 0.0 && bench < 1.0 && water > max(water_d, water_p) {
+        // The broad slope estimate holds the alpine mask constant for
+        // erosion. Its derivative matters for water running off a massif.
+        let t = clamp(alpine_mask / 0.45, 0.0, 1.0);
+        let region_grad = (region_a.yz + region_b.yz) * 0.25;
+        let mask_grad = massif.yz * 0.15 + region_grad * 0.3;
+        let runoff = mask_grad * (6.0 * t * (1.0 - t) * tf_smooth(0.0, 0.1, st.peaks) * rise / (0.45 * TF_BASE));
+        // Differentiate the bent centre lines through the domain warp.
+        // The channel is tangent to a contour of signed bank distance.
+        let wx = warp_x.yz;
+        let wz = warp_z.yz;
+        var bank_normal = sn * 2.1 + (wx * sn.x + wz * sn.y) * 0.9;
+        var fall = -(g0 + runoff);
+        if water_r >= water_s {
+            let r = river_n.yz;
+            let valley = (r * 0.7 + (wx * r.x + wz * r.y) * 0.45) / (length(r) * 0.7 + TF_BASE * 1e-6);
+            let curve = bend.yz * 9.0 + (wx * bend.y + wz * bend.z) * 1.5;
+            let turn_grad = turn.yz * 86.0 + (wx * turn.y + wz * turn.z) * 1.5;
+            bank_normal = valley - curve * (0.7 * floor_w / TF_BASE) - turn_grad / TF_BASE;
+            fall = -(gl + duplift + runoff);
+        }
+        o.current = tf_current(vec2<f32>(-bank_normal.y, bank_normal.x), fall) * mix(0.55, 1.0, tf_smooth(0.0, 0.42, water));
+    }
     // Snow lies above the snow line on all but steep faces, in drifts.
     // Snow follows the broad slope, so ledges and steps do not stripe it;
     // only sheer walls stay bare.

@@ -14,6 +14,51 @@ use sideways::{
 };
 use std::f32::consts::FRAC_PI_2;
 
+#[path = "riverbanks.rs"]
+mod riverbanks;
+
+/// Extend the lowland material ramp beyond horizontal soil into saturated
+/// sediment. The channel query uses the same wet spans as wheel contacts.
+/// Only change material coordinates, keeping the native bed and its normals.
+pub(super) fn mark_riverbed(stage: &Stage, vertices: &mut [Vertex]) {
+    if stage.rivers.is_empty() {
+        return;
+    }
+    for v in vertices {
+        if v.uv[1] < 1.74 {
+            continue;
+        }
+        let [x, y, z] = v.pos;
+        let level = stage.water_level(x as f64, z as f64) as f32;
+        let moisture = ((level + 0.75 - y) / 0.92).clamp(0., 1.);
+        v.uv[1] += moisture;
+    }
+}
+
+#[test]
+fn wet_sediment_follows_water_level_without_moving_the_bed() {
+    let mut rng = gdcompat::Pcg::new(1);
+    rng.next_u32();
+    let stage = Stage::generate(&mut rng, 1000. + sideways::stage::RUNOUT);
+    let r = stage.rivers.iter().find(|r| r.ford).unwrap();
+    let p = r.pts[r.pts.len() / 2];
+    let level = stage.water_level(p.x as f64, p.y as f64) as f32;
+    assert!(level.is_finite());
+    let mut bed = [-0.5, 0., 0.4, 1.0].map(|h| Vertex {
+        pos: [p.x, level + h, p.y],
+        normal: [0., 1., 0.],
+        uv: [4., 2.],
+    });
+    let source = bed;
+    mark_riverbed(&stage, &mut bed);
+    assert_eq!(bed[0].uv[1], 3.);
+    assert_eq!(bed[3].uv[1], 2.);
+    assert!(bed.windows(2).all(|pair| pair[0].uv[1] > pair[1].uv[1]));
+    for (a, b) in bed.iter().zip(source) {
+        assert_eq!((a.pos, a.normal, a.uv[0]), (b.pos, b.normal, b.uv[0]));
+    }
+}
+
 fn paint(scene: &mut Scene, tint: [f32; 3], roughness: f32) -> u32 {
     scene.add_material(Material {
         tint,
@@ -209,7 +254,8 @@ fn stream(stage: &Stage, river: &River, material: u32) -> Primitive {
             let cover = if interior && offset.abs() < 1. { 1. } else { 0. };
             p.vertices.push(Vertex {
                 pos: at.to_array(),
-                normal: Vec3::Y.to_array(),
+                // Water materials carry the local current in the XZ plane.
+                normal: [side.z, 0., -side.x],
                 uv: [at.y - bed, cover],
             });
             if col > 0 && connected {
@@ -222,7 +268,12 @@ fn stream(stage: &Stage, river: &River, material: u32) -> Primitive {
     p
 }
 
-pub(super) fn append(scene: &mut Scene, stage: &Stage, names: &mut Vec<String>) {
+pub(super) fn append(
+    scene: &mut Scene,
+    stage: &Stage,
+    ground: &crate::roadside_crowds::Ground<'_>,
+    names: &mut Vec<String>,
+) {
     for kind in [Kind::Barn, Kind::Hay, Kind::Timber] {
         let mut sites = stage.landmarks.iter().filter(|l| l.kind == kind).peekable();
         if sites.peek().is_none() {
@@ -243,8 +294,9 @@ pub(super) fn append(scene: &mut Scene, stage: &Stage, names: &mut Vec<String>) 
         }
     }
     if !stage.rivers.is_empty() {
-        let water = paint(scene, [0.042, 0.105, 0.105], 0.19);
-        scene.set_material_water(water, 0.72);
+        riverbanks::append(scene, stage, ground, names);
+        let water = paint(scene, [0.027, 0.079, 0.074], 0.165);
+        scene.set_material_water(water, 0.80);
         for river in &stage.rivers {
             let surface = stream(stage, river, water);
             if surface.indices.is_empty() {
