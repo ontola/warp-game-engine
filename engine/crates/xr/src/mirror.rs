@@ -22,18 +22,23 @@ struct Out { @builtin(position) at: vec4f, @location(0) uv: vec2f };
 @fragment fn fs(in: Out) -> @location(0) vec4f { return textureSample(picture, smooth_, in.uv); }
 ";
 
+type Made = Result<(Arc<Window>, wgpu::Surface<'static>), String>;
 /// The window lives on its own thread: dragging it stops that thread's
 /// events, never the headset's frames.
-struct Host { title: String, ready: mpsc::Sender<Arc<Window>>, window: Option<Arc<Window>>, closed: Arc<AtomicBool> }
+/// The surface is made there too: Windows gives a window's handle to no other.
+struct Host { title: String, instance: wgpu::Instance, ready: mpsc::Sender<Made>, window: Option<Arc<Window>>, closed: Arc<AtomicBool> }
 impl ApplicationHandler for Host {
     fn resumed(&mut self, events: &ActiveEventLoop) {
         if self.window.is_some() { return; }
         // Not in front of what the player had open.
         let attributes = Window::default_attributes().with_title(&self.title).with_active(false).with_inner_size(winit::dpi::LogicalSize::new(960.0, 720.0));
-        match events.create_window(attributes) {
-            Ok(w) => { let w = Arc::new(w); let _ = self.ready.send(w.clone()); self.window = Some(w); }
-            Err(e) => { log::warn!("no window beside the headset: {e}"); events.exit(); }
-        }
+        let made = events.create_window(attributes).map_err(|e| e.to_string()).and_then(|w| {
+            let w = Arc::new(w);
+            self.window = Some(w.clone());
+            Ok((w.clone(), self.instance.create_surface(w).map_err(|e| e.to_string())?))
+        });
+        if made.is_err() { self.window = None; events.exit(); }
+        let _ = self.ready.send(made);
     }
     fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         if matches!(event, WindowEvent::CloseRequested) && !self.closed.swap(true, Ordering::AcqRel) {
@@ -58,7 +63,7 @@ impl Mirror {
         if std::env::var("WARP_OPENXR_MIRROR").is_ok_and(|v| v == "0") { return None; }
         let (ready, windows) = mpsc::channel();
         let closed = Arc::new(AtomicBool::new(false));
-        let mut host = Host { title: title.into(), ready, window: None, closed: closed.clone() };
+        let mut host = Host { title: title.into(), instance: instance.clone(), ready, window: None, closed: closed.clone() };
         std::thread::Builder::new().name("headset window".into()).spawn(move || {
             let mut builder = EventLoop::builder();
             #[cfg(windows)] { use winit::platform::windows::EventLoopBuilderExtWindows; builder.with_any_thread(true); }
@@ -68,13 +73,12 @@ impl Mirror {
             }
             if let Err(e) = builder.build().and_then(|events| events.run_app(&mut host)) { log::warn!("no window beside the headset: {e}"); }
         }).ok()?;
-        let window = windows.recv_timeout(std::time::Duration::from_secs(5)).ok()?;
-        match Self::on(window, closed, instance, adapter, gpu) { Ok(m) => Some(m), Err(e) => { log::warn!("no picture beside the headset: {e}"); None } }
+        let made = windows.recv_timeout(std::time::Duration::from_secs(5)).ok()?;
+        match made.and_then(|(window, surface)| Self::on(window, surface, closed, adapter, gpu)) { Ok(m) => Some(m), Err(e) => { log::warn!("no picture beside the headset: {e}"); None } }
     }
 
-    fn on(window: Arc<Window>, closed: Arc<AtomicBool>, instance: &wgpu::Instance, adapter: &wgpu::Adapter, gpu: &Gpu) -> Result<Self, String> {
+    fn on(window: Arc<Window>, surface: wgpu::Surface<'static>, closed: Arc<AtomicBool>, adapter: &wgpu::Adapter, gpu: &Gpu) -> Result<Self, String> {
         let device = &gpu.device;
-        let surface = instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
         let caps = surface.get_capabilities(adapter);
         // The pictures hold display values already: no second encoding.
         let format = *caps.formats.iter().find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm)).ok_or("the screen takes no plain 8-bit picture")?;
