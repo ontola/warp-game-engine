@@ -70,7 +70,7 @@ New round starts one straight away.
 | `lib/lowpoly.module.luau` | Flat-shaded triangle soup written into buffers, colour per vertex. |
 | `surface.wgsl` | The game's shader: the ground as five materials (grass, soil with pebbles, rock with loose stones and cracked faces, snow, forest floor) blended by height from weights in each vertex, bump from three samples, water. |
 | `assets/trees` | Warp Vegetation trees (spruce, pine, birch, broadleaf, and the broadleaf in three autumn shades), one glTF per form, written by `tools/tree_forms.py`. |
-| `assets/props` | Scanned boulders and ferns (Poly Haven `rock_moss_set_01`, `fern_02`, `tree_stump_01`, CC0, shipped with Sideways), baked to a few thousand triangles and greyed by `tools/scan_props.py` (`pip install bpy`). |
+| `assets/props` | Scanned boulders and ferns (Poly Haven `rock_moss_set_01`, `fern_02`, `tree_stump_01`, CC0, shipped with Sideways), baked to a few thousand triangles and greyed by `tools/scan_props.py` (`pip install bpy`). Meadow grass, shrubs, flowers, cacti and sheep come from `tools/bake_props.py`; `-low` ones are for phones. |
 | `sounds/*.luau` | Synth patches, the fallback for every cue. |
 
 Everything is in mountain space (`s`, `d`) until it is drawn. Nothing is ever

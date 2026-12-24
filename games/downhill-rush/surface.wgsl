@@ -359,12 +359,14 @@ fn dr_blend_h(p: vec3<f32>, n: vec3<f32>, fw: f32, wear: f32, k: array<f32, 5>) 
 // Ice: dark clear water frozen, frosted in drifts, with a dusting of snow
 // and white cracks.
 fn dr_ice(uv: vec2<f32>, tint: vec3<f32>, n: vec3<f32>, fw: f32) -> SurfaceOut {
-    let frost = smoothstep(0.35, 0.8, warp_fbm(uv * 0.35, fw * 0.35));
-    let dust = smoothstep(0.55, 0.75, warp_fbm(uv * 1.7 + 9.0, fw * 1.7)) * 0.6;
-    let crack = warp_cracks(uv, 0.7, 0.012, fw, 0.6);
-    var ic = mix(vec3<f32>(0.05, 0.09, 0.12), tint * 0.75, frost);
-    ic = mix(ic, DR_SNOW * 0.85, max(dust, crack * 0.8));
-    return SurfaceOut(ic, n, mix(0.3, 0.6, max(frost, dust)), 0.0, vec3<f32>(0.0));
+    let frost = smoothstep(0.4, 0.85, warp_fbm(uv * 0.35, fw * 0.35));
+    let dust = smoothstep(0.58, 0.76, warp_fbm(uv * 1.7 + 9.0, fw * 1.7)) * 0.55;
+    let crack = max(warp_cracks(uv, 0.7, 0.012, fw, 0.6), warp_cracks(uv + 40.0, 0.16, 0.02, fw, 0.5));
+    // Deep blue-green where it is clear, milky where it is frosted. The
+    // sheen is broad: a mirror here only throws the sun in the eyes.
+    var ic = mix(vec3<f32>(0.035, 0.1, 0.13), tint * vec3<f32>(0.3, 0.38, 0.42), frost);
+    ic = mix(ic, DR_SNOW * 0.7, max(dust, crack * 0.75));
+    return SurfaceOut(ic, n, mix(0.62, 0.8, max(frost, dust)), 0.0, vec3<f32>(0.0));
 }
 
 fn dr_ground_surface(s: SurfaceIn) -> SurfaceOut {

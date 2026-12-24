@@ -26,11 +26,28 @@ software Vulkan, no GPU timing).
 - Light: sun from 58 to 44 degrees, a light vignette; dark clear water;
   snow palette darker (it washed out) with wind ridges; frosted ice.
 
-## Not done / measured
+## Later rounds (24 December)
 
-- Switching landscape rebuilds the renderer synchronously, also on main
-  (3.9 s there, 7 s with the new models, both on lavapipe). It happens
-  behind the title card but is a freeze under the never-freeze rule.
-- No Mancave GPU timing yet. Each rider is now a Warp Human (8 riders,
-  8 hikers, 18 people watching at most).
-- Sheep, flowers, grass tufts and the wooden kickers are still low poly.
+- Bikes: each wheel has its own height on the ground (`stand` in
+  `lib/rider.module.luau`), so the bike tilts with the slope along and
+  across; in the air it eases to the physics line.
+- Water: streams and lakes are fine strands and rings shaded with the
+  engine's `water_waves` (currents, foam) over a refracted pebble bed;
+  wheels call `fx.water` for wakes. Phones take a simpler branch.
+- Meadow grass (`sward-*`), shrubs (`bush-*`) and washed stones on stream
+  banks, all baked by `tools/bake_props.py`; phones load `-low` versions
+  with a sixth of the blades and leaves.
+- Ground: tyre grooves along the ridden line, tussocks, wandering edges.
+  Kickers are planked across. Ice is rough and dark; it glared before.
+- Dust and spray are GPU particles (`fx.particles`) in place of cubes. Its
+  `additive` option takes a number, although types.d.luau says boolean.
+- A phone keeps a quarter of each `humans` pool: riders and hikers have
+  `reserved = 8`, or bikes ride without riders.
+
+## Measured and open
+
+- Mancave (RTX 5070 Ti), first round after optimising, before the grass,
+  water and shrubs: 8.5 to 10.3 ms GPU at 4K, 2.9 to 4.1 ms at 1080p
+  (main 5.5 and 1.9). The later rounds are not timed yet.
+- Not run on a real phone, only with `WARP_PHONE=1`.
+- Cars, houses and the start gate are still low poly.
