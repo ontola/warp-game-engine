@@ -28,6 +28,9 @@ pub(super) struct Look {
 /// One edge of an eyelid from the nose outward: where it is and how far it
 /// travels when the eye closes, metres.
 fn rim(body: &[BodyVertex], eyes: Vec3, left: bool, upper: bool) -> Vec<(Vec3, Vec3)> {
+    if upper {
+        return super::warp_lid::edge(body, eyes, left);
+    }
     let lids: Vec<(Vec3, Vec3, Vec3)> = body
         .iter()
         .filter(|v| v.material == FACE && (v.position.x > eyes.x) == left)
@@ -47,15 +50,10 @@ fn rim(body: &[BodyVertex], eyes: Vec3, left: bool, upper: bool) -> Vec<(Vec3, V
     for &(p, lid, n) in &lids {
         let bin = (p.x.abs() - lo) / (hi - lo) * BINS as f32;
         // The front of the rim: the back of it lies against the eye.
-        let score = if upper {
-            if n.z < 0.1 || lid.y > -0.002 { continue }
-            // What travels furthest, and ends lowest: at the corners all of a
-            // lid travels alike.
-            -lid.y - (p.y + lid.y)
-        } else {
-            if lid != Vec3::ZERO || n.y < 0.45 || n.z < 0.1 || p.y > 0.001 || p.y < -0.012 { continue }
-            n.y * 0.01 + p.z
-        };
+        if lid != Vec3::ZERO || n.y < 0.45 || n.z < 0.1 || p.y > 0.001 || p.y < -0.012 {
+            continue;
+        }
+        let score = n.y * 0.01 + p.z;
         if (0. ..=BINS as f32).contains(&bin) {
             let slot = &mut best[(bin as usize).min(BINS - 1)];
             if slot.is_none_or(|b| score > b.0) {
