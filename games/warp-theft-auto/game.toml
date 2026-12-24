@@ -10,8 +10,9 @@ seed = 1948
 fresh_seed = true
 sky = "afternoon:clear"
 # Retain room-streaming headroom for 72 additional poles and four shop displays,
-# plus one facade mesh and a few rooftop solids per building.
-max_entities = 3092
+# plus 751 breakable street props (new cones, barriers, crates, café sets)
+# and one facade mesh and a few rooftop solids per building.
+max_entities = 3656
 steps = 3600000
 memory_mb = 96
 

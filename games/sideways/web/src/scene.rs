@@ -22,6 +22,12 @@ mod roadside_model;
 mod landmarks;
 #[path = "../../app/src/outcrops.rs"]
 mod outcrops;
+#[path = "../../app/src/skyline.rs"]
+mod skyline;
+#[path = "../../app/src/undergrowth.rs"]
+mod undergrowth;
+#[path = "../../app/src/wildflowers.rs"]
+mod wildflowers;
 #[path = "../../app/src/rally_furniture.rs"]
 mod rally_furniture;
 #[path = "../../app/src/stage_mesh.rs"]
@@ -307,7 +313,6 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
     let posts = rally_furniture::append(&mut scene, stage, &ground, &mut names);
     landmarks::append(&mut scene, stage, &ground, &mut names);
     let audience = crate::roadside_crowds::Audience::new(&mut scene, stage, &ground);
-    drop(ground);
     for line in builder::barrier_lines(stage) {
         let points = line
             .points
@@ -393,6 +398,16 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
         scene.add_mesh(&grass_clump::mesh(material))
     });
     let first_tuft = scene.instances.len();
+    if stage.land.as_ref().is_none_or(|land| land.grass >= 0.05) {
+        undergrowth::append(&mut scene, stage, &ground, &mut names);
+        wildflowers::append(&mut scene, stage, &ground, &mut names);
+    }
+    drop(ground);
+    if first_tuft < scene.instances.len() {
+        scene.dynamic_instances.push(first_tuft..scene.instances.len());
+    }
+    #[cfg(target_arch = "wasm32")]
+    let first_grass = scene.instances.len();
     // Native tuft footprints are sampled in course order. Bound the total GPU
     // instance list regardless of stage size, with the same distribution for every seat.
     let count: usize = scenery.terrain.iter().map(|chunk| chunk.grass.len()).sum();
@@ -433,7 +448,7 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
         next -= chunk.grass.len();
     }
     #[cfg(target_arch = "wasm32")]
-    let planted_tufts = scene.instances.len() - first_tuft;
+    let planted_tufts = scene.instances.len() - first_grass;
     let grass = render::meadow::TuftPressure::new(&scene, first_tuft..scene.instances.len());
     // Preserve the HDR radiance while bounding the resident CPU and GPU sky
     // at 512x256. The original 2048x1024 RGBA32F panorama alone is 32 MiB.
@@ -448,6 +463,10 @@ async fn build_steps(race: &Race, assets: &SceneAssets, poses: &[CarPose], pause
         sky.height(),
         sky.pixels().map(|p| p.0).collect(),
     ));
+    let sky_seed = stage.noise_seed as u32;
+    scene.sky_backdrop = Some(Box::new(move |w, h, rgba, angle, horizon, sun| {
+        skyline::paint(sky_seed, w, h, rgba, angle, horizon, sun)
+    }));
 
     step(pause).await;
     let looks = crate::car_look::Looks::bundled()?;

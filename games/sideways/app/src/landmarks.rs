@@ -5,14 +5,16 @@ use glam::{Affine3A, Quat, Vec3};
 use render::{
     Scene,
     cluster::Vertex,
-    primitives::{self, Primitive},
+    primitives::Primitive,
     scene::Material,
 };
 use sideways::{
     countryside::Kind,
     stage::{River, Stage},
 };
-use std::f32::consts::FRAC_PI_2;
+#[path = "farm.rs"]
+mod farm;
+use farm::{bale, barn, timber};
 
 #[path = "riverbanks.rs"]
 mod riverbanks;
@@ -82,147 +84,6 @@ impl Model {
         p.indices
             .extend(shape.indices.into_iter().map(|i| i + base));
     }
-
-    fn roll(&mut self, mat: u32, radius: f32, length: f32, rot: Quat, at: Vec3) {
-        self.rotated(
-            primitives::cylinder(mat, radius, radius, 16),
-            Vec3::new(1., length, 1.),
-            rot,
-            at,
-        );
-    }
-}
-
-// Falun-red siding, white corner boards and a dark standing-seam roof.
-// The foundation goes below the lowest permitted corner on sloping sites.
-fn barn(scene: &mut Scene) -> Model {
-    let siding = paint(scene, [0.37, 0.041, 0.021], 0.85);
-    let red = paint(scene, [0.205, 0.020, 0.014], 0.86);
-    let trim = paint(scene, [0.88, 0.83, 0.68], 0.73);
-    let slate = paint(scene, [0.052, 0.064, 0.072], 0.47);
-    let glass = paint(scene, [0.021, 0.046, 0.068], 0.18);
-    let stone = paint(scene, [0.19, 0.17, 0.14], 0.95);
-    let mut m = Model::default();
-    let size = Kind::Barn.size();
-    m.block(stone, [0., -0.58, 0.], [size.x + 0.08, 1.58, size.z + 0.08]);
-    m.block(siding, [0., 2.2, 0.], [size.x, 4.0, size.z]);
-    for i in -12..=12 {
-        m.block(red, [i as f32 * 0.35, 2.2, 3.01], [0.043, 4.0, 0.04]);
-    }
-    // Both gables. The long wall with sliding doors looks onto the road.
-    for sign in [-1.0, 1.0] {
-        let gable = m.paint(siding);
-        let start = gable.vertices.len() as u32;
-        for (z, y) in [(-3. * sign, 4.2), (0., 6.15), (3. * sign, 4.2)] {
-            gable.vertices.push(Vertex {
-                pos: [sign * 4.5, y, z],
-                normal: [sign, 0., 0.],
-                uv: [0.; 2],
-            });
-        }
-        gable.indices.extend([start, start + 1, start + 2]);
-        m.block(trim, [4.51 * sign, 4.15, 0.], [0.12, 0.15, 6.12]);
-        m.block(trim, [4.52 * sign, 4.94, 0.], [0.12, 0.9, 0.94]);
-        m.block(glass, [4.59 * sign, 4.94, 0.], [0.04, 0.69, 0.70]);
-        m.block(trim, [4.62 * sign, 4.94, 0.], [0.06, 0.73, 0.06]);
-        for i in -7..=7 {
-            m.block(red, [4.51 * sign, 2.2, i as f32 * 0.36], [0.04, 4.0, 0.043]);
-        }
-        for z in [-1.4, 1.4] {
-            m.block(trim, [4.55 * sign, 2.42, z], [0.10, 1.40, 1.16]);
-            m.block(glass, [4.61 * sign, 2.42, z], [0.045, 1.18, 0.96]);
-            m.block(trim, [4.64 * sign, 2.42, z], [0.055, 1.20, 0.055]);
-            m.block(trim, [4.64 * sign, 2.42, z], [0.055, 0.055, 1.0]);
-        }
-        for z in [-2.96, 2.96] {
-            m.block(trim, [sign * 4.45, 2.2, z], [0.18, 4.08, 0.19]);
-        }
-        let pitch = Quat::from_rotation_x(sign * 0.65f32.atan());
-        let roof = Vec3::new(0., 5.11, sign * 1.63);
-        m.rotated(
-            primitives::cube(slate),
-            Vec3::new(9.82, 0.17, 4.03),
-            pitch,
-            roof,
-        );
-        for x in [-4.89, 4.89] {
-            m.rotated(
-                primitives::cube(trim),
-                Vec3::new(0.14, 0.24, 4.08),
-                pitch,
-                roof + Vec3::X * x,
-            );
-        }
-        m.block(trim, [0., 4.0, sign * 3.3], [9.84, 0.16, 0.13]);
-        // White frames, window mullions and diagonal door bracing.
-        let x = sign * 3.08;
-        m.block(trim, [x, 2.33, 3.06], [1.38, 1.55, 0.12]);
-        m.block(glass, [x, 2.33, 3.13], [1.14, 1.30, 0.05]);
-        m.block(trim, [x, 2.33, 3.17], [0.055, 1.36, 0.05]);
-        m.block(trim, [x, 2.33, 3.17], [1.19, 0.055, 0.05]);
-        m.block(red, [sign * 0.85, 1.83, 3.06], [1.66, 3.26, 0.09]);
-        m.rotated(
-            primitives::cube(trim),
-            Vec3::new(0.12, 3.52, 0.06),
-            Quat::from_rotation_z(-sign * 0.47),
-            Vec3::new(sign * 0.85, 1.83, 3.14),
-        );
-        m.block(trim, [sign * 1.68, 1.87, 3.16], [0.15, 3.35, 0.13]);
-    }
-    m.block(trim, [0., 1.83, 3.17], [0.1, 3.3, 0.1]);
-    m.block(trim, [0., 3.55, 3.17], [3.58, 0.2, 0.16]);
-    m.block(slate, [0., 6.17, 0.], [9.95, 0.14, 0.31]);
-    m
-}
-
-fn bale(scene: &mut Scene) -> Model {
-    let straw = paint(scene, [0.63, 0.39, 0.105], 0.97);
-    let twine = paint(scene, [0.32, 0.18, 0.062], 1.0);
-    let cut = paint(scene, [0.78, 0.55, 0.21], 0.97);
-    let mut m = Model::default();
-    let size = Kind::Hay.size();
-    let rot = Quat::from_rotation_x(FRAC_PI_2);
-    let at = Vec3::Y * 0.72;
-    m.roll(straw, size.x * 0.5, size.z, rot, at);
-    for z in [-0.56, 0.56] {
-        m.roll(twine, 0.806, 0.043, rot, at + Vec3::Z * z);
-    }
-    for (r, depth, colour) in [
-        (0.75, 1.81, cut),
-        (0.54, 1.82, straw),
-        (0.34, 1.83, cut),
-        (0.12, 1.84, straw),
-    ] {
-        m.roll(colour, r, depth, rot, at);
-    }
-    m
-}
-
-fn timber(scene: &mut Scene) -> Model {
-    let bark = scene.add_material(Material {
-        tint: [0.18, 0.094, 0.043],
-        layer: render::scene::BARK_LAYER,
-        roughness: 0.9,
-        flags: 0,
-        scale: 0.18,
-        metal: 0.0,
-    });
-    let cut = paint(scene, [0.72, 0.46, 0.21], 0.93);
-    let mut m = Model::default();
-    let rot = Quat::from_rotation_z(FRAC_PI_2);
-    for level in 0..4 {
-        for row in 0..5 - level {
-            let at = Vec3::new(
-                0.,
-                0.14 + level as f32 * 0.39,
-                (2.0 - row as f32 - 0.5 * level as f32) * 0.46,
-            );
-            let len = Kind::Timber.size().x - ((level + row * 3) % 5) as f32 * 0.081;
-            m.roll(bark, 0.228, len, rot, at);
-            m.roll(cut, 0.195, len + 0.018, rot, at);
-        }
-    }
-    m
 }
 
 // The water follows the channel's wet mask and level. The opaque road

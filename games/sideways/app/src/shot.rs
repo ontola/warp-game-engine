@@ -193,8 +193,11 @@ pub fn prepare(a: &ShotArgs) -> Result<Setup, String> {
         built.audience.step(&sweeps, &race.phys, tick as f32 / 120.);
     }
     built.posts.pose(&mut built.scene, 1.);
-    if built.scene.meadow.is_some() {
+    if built.scene.meadow.is_some() || a.ground_cover {
         meadow_history.push((race.frame as f64 / 120.0, visuals::meadow_footprints(&race, &poses, a.lineup > 0)));
+    }
+    for (seconds, footprints) in &meadow_history {
+        built.plants.update(&mut built.scene, *seconds, footprints)?;
     }
     log.extend(built.log.iter().map(|l| format!("  {l}")));
     log.push(format!("scene: {:.0} ms", t.ms()));

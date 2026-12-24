@@ -20,6 +20,8 @@ over the crest for the landing.
 * Look for white edge lines, reflectors and open fields on the wider asphalt lane.
   The tarmac is smoother and grips best in the dry. Wet weather cuts that
   advantage. Red barns and hay bales stand on level ground in the clearings.
+  Look for cross-braced doors, planked siding, rolls of straw bound with
+  twine and patches of wildflowers along the verge.
 * The narrower dirt tracks run through woodland past stacks of cut timber.
   Rolling resistance is higher here. Steel rails mark bridges. Red and
   white poles mark fords, where the earth turns to mud before the tyres hit the water.
@@ -32,6 +34,9 @@ over the crest for the landing.
   rise above the crest and loose stone collects at the foot of the cut.
   These details stay outside the driving shoulder and use the terrain
   material on both desktop and web. The collision surface stays the same.
+  Behind the forested hills, three distant ridges follow the stage seed.
+  Their faces catch the sun and high gullies hold snow. They share the HDR
+  sky panorama across views and reflections.
 
 Cars can knock down reflector posts, ford poles, chevron signs and flagpoles.
 Each marker tips in the direction of the impact, bounces against the bank
@@ -111,6 +116,8 @@ chassis and parts the blades at the sides. The grass springs back over
 1.25 seconds of simulation time. A stopped car keeps its footprint and
 pausing freezes recovery. All split-screen views share the same trails.
 In the browser, nearby grass tufts bend and recover on the same schedule.
+Woodland ferns and roadside flowers respond to those same footprints.
+In autumn only the yellow flowers remain. In winter the flowers disappear.
 
 The GPU meadow defaults to `SIDEWAYS_MEADOW_PROFILE=windswept`: curved blades,
 yellow-green tips and travelling noise wind. Six segments smoothly morph into
