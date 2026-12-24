@@ -870,3 +870,40 @@ fn a_cataclysm_beats_two_of_its_element() {
         assert!(one.0 > one.1 * 0.5, "{}: {:.0} against {:.0} on one", e.name(), one.0, one.1);
     }
 }
+
+/// Joep (24 Dec): a sword cut should land like a hit: it shows (a spark
+/// where the blade met the body, a jerk of the body) and throws a light
+/// monster back a little, a heavy one hardly.
+#[test]
+fn a_sword_cut_lands_and_shoves_light_ones_more() {
+    use spellstorm::wizard::Pad;
+    let mut moved = Vec::new();
+    for kind in ["skeleton", "brute"] {
+        let mut w = World::new(&[Seat::player(0, "Ann")], 3, Settings::default());
+        for _ in 0..10 { w.step(); }
+        w.run.encounters.clear();
+        for e in w.enemies.clone() { let hp = w.a(e).hp; w.take(e, hp + 1.0); }
+        for _ in 0..5 { w.step(); }
+        let id = w.wizards[0];
+        let me = w.pos(id);
+        w.spawn_enemy(spellstorm::enemy::kind(kind), me + glam::Vec3::new(0.0, 0.0, -1.3), false, -1);
+        let e = *w.enemies.last().unwrap();
+        w.am(e).hp = 5000.0;
+        w.am(e).max_hp = 5000.0;
+        w.wiz_mut(id).input.aim = glam::Vec2::new(0.0, -1.0);
+        w.wiz_mut(id).input.held = 1 << Pad::RB;
+        let p0 = w.pos(e);
+        w.step();
+        w.wiz_mut(id).input.held = 0;
+        let hits = w.events.iter().filter(|v| matches!(v, spellstorm::fx::Ev::SwordHit { .. })).count();
+        assert_eq!(hits, 1, "{kind}: one spark for the one cut");
+        assert!(w.events.iter().any(|v| matches!(v, spellstorm::fx::Ev::Shake(_))), "{kind}: the camera feels it");
+        assert!(w.a(e).hurt_s >= 0.7, "{kind}: the body jerks like a real blow");
+        assert_eq!(w.a(e).stagger > 0.0, kind == "skeleton", "{kind}: only a light one stops in its tracks");
+        for _ in 0..30 { w.step(); }
+        let d = w.pos(e) - p0;
+        moved.push(-d.z);
+    }
+    assert!(moved[0] > 0.8 && moved[0] < 1.8, "a skeleton goes back a step: {}", moved[0]);
+    assert!(moved[1] < 0.4 * moved[0], "a brute hardly moves: {moved:?}");
+}

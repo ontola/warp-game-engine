@@ -184,6 +184,17 @@ pub enum Ev {
         r: f32,
         mark: bool,
     },
+    /// A sword cut landing at `at` (the near side of the body), the blade
+    /// going `dir`: the steel's spark, streaks flung on the way it cut, the
+    /// element's colour if enchanted. `heavy`: a big monster (more of a
+    /// clang, less spray). `power` the enchant's, 1 plain.
+    SwordHit {
+        at: Vec3,
+        dir: Vec3,
+        el: Option<El>,
+        power: f32,
+        heavy: bool,
+    },
     /// Camera shake.
     Shake(f32),
     /// A summoning circle where a monster is about to stand.

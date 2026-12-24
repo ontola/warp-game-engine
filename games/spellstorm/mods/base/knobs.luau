@@ -25,6 +25,7 @@ local KNOBS = {
 	monster_speed = 1, -- Scales monster walking speed.
 	blood_share = 1, -- With more players, how much more blood monsters and jars spill: 1 gives each player about the solo amount, 0 the same as solo.
 	hit_knockback = 6, -- How far a hit throws a monster for the damage it did (40 damage on a light one: about 0.8 m at 6; heavy ones less); 0: only an element's own push.
+	sword_knockback = 6, -- How hard a sword cut shoves a monster back, as speed: about 1.2 m on a light one at 6, a brute (mass 3.5) about 0.2 m, a boss hardly at all; it tops up, so swings don't add.
 	burn_dose = 28, -- Fire a full helping of the fire element puts on a monster, as damage still to come; it adds up.
 	burn_time = 2.5, -- How fast fire burns out: a monster loses 1/this of its fire a second, as damage (smaller: harder and shorter).
 	burn_cap = 120, -- The most fire one monster can carry.

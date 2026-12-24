@@ -959,7 +959,11 @@ impl World {
             if !enchanted {
                 self.strike(a, &touch, 2.5 * whet, id, to.normalize_or_zero());
             }
+            self.sword_blow(a, to.normalize_or_zero(), power, el.or(touch.primary));
             w.add_mana(b::MANA_PER_SWING);
+        }
+        if first_hit.is_some() {
+            self.shake(if enchanted { 0.2 } else { 0.14 });
         }
         // One meaty hit per swing that connects, however many it cuts.
         if let Some(hp) = first_hit {
@@ -1000,6 +1004,39 @@ impl World {
         }
     }
 
+    /// A sword cut landing on `a`, `dir` the way from the wizard
+    /// to it (Joep, 24 Dec: sword hits should feel like hits). A light
+    /// monster is knocked back a good step, a heavy one barely and a boss
+    /// hardly at all (the shove goes as mass^-1.4); the body jerks and
+    /// flashes at least as hard as a middling blow; and the view gets the
+    /// steel's own spark where the blade met it. Like any blow the shove
+    /// tops up to its strength instead of adding, so a flurry of swings
+    /// can't launch anything. `power` is the enchant's (1 plain).
+    fn sword_blow(&mut self, a: Id, dir: Vec3, power: f32, el: Option<El>) {
+        let way = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero();
+        let (at, heavy) = {
+            let mut ac = self.am(a);
+            if !ac.alive {
+                return;
+            }
+            let m = ac.mass.max(0.5);
+            let want = (crate::knobs::sword_knockback() * (0.8 + 0.2 * power as f64) / m.powf(1.4)) as f32;
+            let have = ac.push.dot(way);
+            ac.push += way * (want - have).max(0.0);
+            // A light one is stopped in its tracks a moment; a heavy one
+            // walks on (it would walk the shove off otherwise: a charging
+            // skeleton is about as fast as the shove).
+            if !ac.wizard {
+                ac.stagger = ac.stagger.max(0.25 * (1.0 - (m - 1.0) / 2.0).clamp(0.0, 1.0));
+            }
+            ac.struck(way, 0.75 + 0.15 * (power as f64 - 1.0));
+            // Where the blade met it: its near side, at the height of the cut.
+            let at = ac.pos - way * ac.radius * 0.8 + Vec3::Y * (0.9 * ac.radius.max(0.6) / 0.6).min(1.6);
+            (at, m >= 3.0)
+        };
+        self.ev(Ev::SwordHit { at, dir: way, el, power, heavy });
+    }
+
     /// The rest of a swing: a monster that comes into the arc while the
     /// blade still sweeps is cut too, once (its first tick is melee's).
     fn sword_sweep(&mut self, id: Id, w: &mut Wizard) {
@@ -1037,6 +1074,12 @@ impl World {
                     w.add_mana(b::MANA_PER_SWING);
                 }
             }
+            let power = ench.as_ref().map_or(1.0, |e| enchant_power(&e.counts));
+            let el = ench.as_ref().and_then(|e| e.primary).or(touch.primary);
+            self.sword_blow(a, dir, power, el);
+        }
+        if cut.is_some() && !had {
+            self.shake(if ench.is_some() { 0.2 } else { 0.14 });
         }
         if let Some(at) = cut.filter(|_| !had) {
             let power = ench.as_ref().map_or(1.0, |e| enchant_power(&e.counts));
@@ -1109,6 +1152,7 @@ impl World {
             w.swung.push(a);
             let dir = to.normalize_or_zero();
             self.hit(a, &mix, b::ENCHANT_SWING, Some(id), dir, 1.0);
+            self.sword_blow(a, dir, enchant_power(&s.counts), s.primary);
             {
                 let mut ac = self.am(a);
                 if bs.contains(&El::Earth) {

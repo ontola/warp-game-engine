@@ -23,7 +23,11 @@ own way:
 A staff bolt carries core and body at its head and sheds its secondary and
 residue behind, so it draws its own trail. An impact (`Fx::impact`) is a
 flash, the secondary thrown back off the spot, a puff of residue and a short
-ground mark. A crash (`Fx::crash`, novas and thrown spells) adds the
+ground mark. A sword cut (`Fx::sword_hit`) is its own impact: a white-hot
+pop on the near side of the body, a thin slash across it along the blade's
+path, sparks flung the way the blade went (tinted, plus the element's
+secondary, when enchanted) and a short light; on a big monster fewer, slower
+sparks and a bigger pop. A crash (`Fx::crash`, novas and thrown spells) adds the
 element's set piece (blast, smoke volumes, shards flung out flat), then the
 secondary over the whole splash and a lasting mark.
 
