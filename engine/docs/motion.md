@@ -123,13 +123,23 @@ comes back within reach. The examples in
 along the approach, swing the door slowly while it is held and handle
 transitions back to the normal controller.
 
+### Pushing a door
+
+`pose = "push"` keeps the walk and puts one palm flat on a surface at
+`grip` (actor frame, metres from the feet), fingers up, with `t` from 0 to
+1 as the weight. A positive `grip.x` uses the left hand. Warp Theft Auto's
+[doors](../../games/warp-theft-auto/doors.module.luau) turn each glass leaf
+just far enough to keep its push bar at the walker's palm, so the hand
+opens the door as the walker arrives and lets go once through.
+
 ### Fingers
 
 A full-detail pool with `fingers = true` poses two joints per digit for
 what the hands are doing: loose at rest, wrapped round a grip for `hold`
 and a driver's wheel, a fist for `punch` and `jab`, open for `pat`,
 `shove` and `wave`, flat on a lip or hooked over a narrow sill while
-climbing, and hooked round the door handle while boarding. The shapes
+climbing, hooked round the door handle while boarding, and open on a
+door being pushed. The shapes
 blend with the same weights that move the wrists. Warp Theft Auto's
 players and the patrol officer use it.
 

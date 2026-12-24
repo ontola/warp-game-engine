@@ -36,9 +36,20 @@ of each stride, the other in the second, each lifting 7.5 cm off the lip.
 A unit test checks that a hand with zero lift does not move in world terms
 and that both hands are never off the lip at once.
 
+## Building doors
+
+Added the same night (`doors.module.luau`): glass double-acting leaves in
+the 2.8 m street doorways of ground floors, spawned within 34 m of a
+player. The first version opened the leaf from a distance curve; it was
+already fully open before the hand arrived, so the palm only met it from
+the side. Now each leaf turns by asin((0.55 m - distance ahead) / 1.06 m),
+which keeps the push bar 55 cm in front of the walker's feet, and a closer
+returns it at 1.7 rad/s. `wta_climb ... door` shows it. Picture: project
+file `humans-animation/glazen-deur.jpg`. An armed player (aiming) keeps
+both hands on the weapon and the leaf opens without a hand.
+
 ## Open
 
-- Building entrances are open doorways; there is no door leaf to push yet.
 - The hook shape on the door is generic; a flap handle and a pull bar look
   the same.
 - Not timed on Mancave; the extra cost is 20 finger joints on five actors.

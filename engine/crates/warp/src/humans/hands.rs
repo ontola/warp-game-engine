@@ -2,7 +2,7 @@
 //! hands are doing (resting, wrapped round a grip, hooked on a handle,
 //! pressed flat on a lip) and the shapes blend with the same weights that
 //! move the wrists, so a hand closes as it arrives and opens as it leaves.
-use super::{Person, SeatedActivity, climb::{Lip, climb_up}, ramp};
+use super::{Bone::*, Mat4, Person, Quat, Rig, SeatedActivity, Skeleton, climb::{Body, Lip, climb_up}, ramp};
 use glam::Vec3;
 
 /// Right then left, thumb to little finger: knuckle flexion, distal
@@ -90,6 +90,10 @@ pub(super) fn shape(p: &Person, alpha: f32, door: f32) -> Digits {
         "punch" | "jab" => both(mix(RELAXED, FIST, ramp(0., 0.2, t))),
         "pat" | "shove" => both(mix(RELAXED, OPEN, ramp(0., 0.6, t))),
         "wave" => both(OPEN),
+        "push" => {
+            let open = mix(RELAXED, OPEN, ramp(0., 0.6, t));
+            if p.hold.grip.x > 0. { [RELAXED, open] } else { [open, RELAXED] }
+        }
         "grab" | "climb" | "climb_up" => {
             // The palms meet the lip as the reach ends and leave it as
             // the knees come over (release times from `climb::apply`).
@@ -128,4 +132,29 @@ pub(super) fn shape(p: &Person, alpha: f32, door: f32) -> Digits {
 pub(super) fn limp() -> Digits {
     let h = mix(RELAXED, OPEN, 0.5);
     [h, h]
+}
+
+/// A palm flat on a door or wall at `target` (actor frame, metres from the
+/// feet) while the legs keep walking: the hand on that side reaches it with
+/// the fingers up and the palm facing away, `weight` 0 to 1.
+pub(super) fn push(rig: &Rig, skeleton: &Skeleton, palette: &mut [Mat4], target: Vec3, weight: f32) {
+    let left = target.x > 0.;
+    let side = if left { 1. } else { -1. };
+    let arm = if left { [UpperArmL, LowerArmL, HandL] } else { [UpperArmR, LowerArmR, HandR] };
+    let mut actor = Body { rig, skeleton, palette };
+    let shoulder = actor.at(arm[0]);
+    // The surface faces the actor along the horizontal reach.
+    let away = (target - shoulder).with_y(0.).normalize_or(Vec3::Z);
+    let up = Vec3::Y;
+    // The wrist sits below the palm's centre and just off the surface.
+    let hand = shoulder.distance(actor.at(arm[1])) * 0.22;
+    let wrist = target - up * hand - away * 0.03;
+    actor.limb(arm, wrist, Vec3::new(side * 0.8, -0.5, -0.3), weight);
+    let palm = Quat::from_mat3(&glam::Mat3::from_cols(up, -away, up.cross(-away)))
+        * render::humans::hand_frame(left).inverse();
+    let i = actor.joint(arm[2]);
+    let start = actor.palette[i].to_scale_rotation_translation().1.normalize();
+    let q = start.slerp(palm, weight);
+    let at = actor.at(arm[2]);
+    actor.palette[i] = Mat4::from_rotation_translation(q, at - q * skeleton.rest(arm[2]));
 }
