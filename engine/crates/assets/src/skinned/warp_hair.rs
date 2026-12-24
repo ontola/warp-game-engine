@@ -1091,7 +1091,8 @@ pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], rides: &[Vec3], jaw: i
                 (0, (jaw(Vec3::from_slice(&points[i / POINTS * POINTS]) * Vec3::new(skull, 1., skull)) * 255.).round() as u32)
             };
             // Drawn as wide as the hair of the head, or as straight hair is.
-            let thin = if kind >= BROW { 0.55 } else { 0.62 };
+            // A hair of a brow is half as thick as one of the head.
+            let thin = if kind >= LASH { 0.55 } else if kind >= BROW { 0.28 } else { 0.62 };
             let fine = if whisker {
                 thin / cut.width()
             } else {

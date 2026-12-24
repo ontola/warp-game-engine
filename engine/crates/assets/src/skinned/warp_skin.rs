@@ -91,7 +91,7 @@ impl Traits {
         let freckles = (roll(1).powi(3) * (0.35 + 0.65 * fair)).clamp(0., 1.);
         let age = roll(2).powf(1.4);
         Self { seed, age, lines: age, sag: age, spots: None, brows: 0.12 + 0.6 * roll(8), freckles, flush: 0.4 + 0.6 * roll(3), fair, makeup: false,
-            shine: 0.25 + 0.5 * roll(4), ring: 0.2 + 0.8 * roll(5), pupil: 0.25 + 0.12 * roll(6), veins: roll(7).powi(2), iris: None, left_iris: None, paint: Paint::default() }
+            shine: 0.25 + 0.5 * roll(4), ring: 0.2 + 0.8 * roll(5), pupil: 0.31 + 0.13 * roll(6), veins: roll(7).powi(2), iris: None, left_iris: None, paint: Paint::default() }
     }
 
     /// The age in years these traits stand for, and the traits at an age.
@@ -721,7 +721,7 @@ pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: 
     // Eyes open along the way they close: the lid goes up over the ball, and
     // has that much further to come down.
     let wide = 0.08 + asked.eye_size.map_or_else(|| 0.22 * (unit(hash(seed ^ 0x42e)) - 0.5), |e| 0.34 * e);
-    let moved: Vec<Vec3> = moved.into_iter().zip(body.iter_mut()).map(|(p, v)| {
+    let mut moved: Vec<Vec3> = moved.into_iter().zip(body.iter_mut()).map(|(p, v)| {
         let x = ((p - eyes).x * METRES).abs() / build.wide;
         // Each a share of the lid, together never more than one.
         let parts = [(parted[0], 0.023), (parted[1], 0.032), (parted[2], 0.041)];
@@ -733,6 +733,7 @@ pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: 
         v.lid_closure += up;
         p - up
     }).collect();
+    super::warp_lid::form(body, &mut moved, eyes, seed, age, asked);
     // Smooth normals of the surface before and after, shared by vertices
     // at one place (the mesh is split along UV seams).
     let place = |p: Vec3| (p * 20000.).round().as_ivec3();
@@ -928,9 +929,9 @@ fn eye(x: f32, y: f32, left: bool, traits: Traits) -> Vec3 {
     if x.max(y) < -0.86 {
         return Vec3::new(traits.pupil, traits.veins, 0.).map(|v| if v < 0.0031 { 12.92 * v } else { 1.055 * v.powf(1. / 2.4) - 0.055 });
     }
-    // The iris is 0.35 of the eyeball's radius (shade.wgsl `IRIS`): 12 mm.
+    // The iris is 0.30 of the eyeball's radius (shade.wgsl `IRIS`): 12 mm.
     let (x, y) = (x / EYE_SPAN, y / EYE_SPAN);
-    let r = x.hypot(y) / 0.35;
+    let r = x.hypot(y) / 0.30;
     let angle = y.atan2(x);
     let at = Vec3::new(angle.cos(), angle.sin(), 0.);
     // Fibres run from the pupil outward, in two layers.
