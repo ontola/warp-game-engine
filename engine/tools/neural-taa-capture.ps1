@@ -11,7 +11,9 @@ param(
     [int]$Samples = 64,
     [string[]]$Only = @()
 )
-$ErrorActionPreference = "Stop"
+# Not "Stop": Windows PowerShell 5.1 would turn the exe's stderr into a fatal
+# error. Failures are caught by the exit code below.
+$ErrorActionPreference = "Continue"
 $world = @("--style", "alpine", "--regions", "polder", "--town", "--seed", "1", "--size", $Size, "--dump-warm", "30", "--no-hud")
 $clips = [ordered]@{
     "forest_pan"  = @("--at", "0,1150,1.7,0,-0.05", "--pan", "0.3")
