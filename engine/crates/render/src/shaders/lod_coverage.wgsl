@@ -14,10 +14,15 @@ fn strip_rank(seed: vec2<u32>) -> f32 {
     h = (h ^ (h >> 15u)) * 0x846ca68bu;
     return f32((h ^ (h >> 16u)) >> 8u) / 16777216.0;
 }
-fn strip_discards(pixel: vec2<f32>, root: vec2<f32>, centre: vec2<f32>, start: f32, end: f32) -> bool {
+fn strip_discards(pixel: vec2<f32>, root: vec2<f32>, centre: vec2<f32>, start: f32, end: f32, paired: bool) -> bool {
     let share = 1.0 - smoothstep(start, end, distance(root, centre));
     if share >= 1.0 { return false; }
     if share <= 0.0 { return true; }
+    // Beside the painted stand of pair_camera_forest: the complement of the
+    // rank far_forest gives this camera pixel.
+    if paired {
+        return fract(52.9829189 * fract(dot(floor(pixel), vec2<f32>(0.06711056, 0.00583715)))) < 1.0 - share;
+    }
     let seed = bitcast<vec2<u32>>(root);
     let tree = strip_rank(seed);
     let sample = strip_rank(seed ^ vec2<u32>(pixel));

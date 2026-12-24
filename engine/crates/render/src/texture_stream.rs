@@ -140,7 +140,7 @@ impl PictureBake {
     /// Mips (an alpha-tested cutout's) and compression. Never cached on
     /// disk: these are people's pictures.
     pub fn bake(self, picture: &RgbaImage) -> BakedPicture {
-        let settings = crate::texture_cache::Settings { size: self.size, format: wgpu::TextureFormat::Rgba8UnormSrgb, fill: [255; 4], preserve_alpha: true,
+        let settings = crate::texture_cache::Settings { size: self.size, format: wgpu::TextureFormat::Rgba8UnormSrgb, fill: [255; 4], cutout: crate::texture_cache::Cutout::Balanced,
             linear_cutout_rgb: !cfg!(target_arch = "wasm32") };
         let (chain, _) = crate::frame::texture_mips::build(Some(picture), settings, false, 0);
         let levels = match self.encoding {
@@ -405,7 +405,7 @@ mod tests {
         let material = image([211, 10, 0, 255]);
         let settings = crate::texture_cache::Settings {
             size: 4, format: wgpu::TextureFormat::Rgba8Unorm, fill: [255; 4],
-            preserve_alpha: false, linear_cutout_rgb: false,
+            cutout: crate::texture_cache::Cutout::No, linear_cutout_rgb: false,
         };
         let job = |layer, source| Job { array_layer: layer, settings, source, key: None };
         let layer = |generate, a, n| LayerJobs {

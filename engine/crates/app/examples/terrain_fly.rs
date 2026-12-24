@@ -40,6 +40,8 @@
 //! R throws a stone. With --dump, --throw-at N presses R on tick N after warmup.
 #[path = "terrain_fly/arboretum.rs"]
 mod arboretum;
+#[path = "terrain_fly/card_forest.rs"]
+mod card_forest;
 use app::{Buttons, Controls, Draw, Frame, Game, Pointer};
 use glam::{Vec2, Vec3};
 use render::debug_ui::{DebugAction, DebugControl, DebugMenu, DebugValue};
@@ -110,6 +112,7 @@ struct GrassCells {
     placements: render::placement::CellCache<usize, Option<WorldRoot>>,
 }
 struct ForestArea {
+    cards: Option<(card_forest::CardForest, procedural_terrain::StripFade)>,
     stand: Option<arboretum::Stand>,
     centre: Vec3,
     grass: GrassCells,
@@ -118,6 +121,8 @@ struct ForestArea {
 
 enum ForestUpdate {
     Replace(Vec3, GrassCells, Result<render::foliage_runtime::PreparedPopulation, String>),
+    /// The card forest's: planted on the worker, uploaded on the frame.
+    Cards(Vec3, Box<card_forest::CardForest>, Result<(), String>),
     Grow,
 }
 
@@ -146,6 +151,9 @@ pub(crate) struct World {
     /// Buildings on the zoned plots of a constrained world. A game that
     /// embeds this demo with its own pads turns them off.
     pub(crate) buildings: bool,
+    /// Baked card trees instead of the GPU forest (KERN_FOREST_CARDS=1),
+    /// where there is no meadow.
+    pub(crate) cards: bool,
 }
 
 // Debug menu ids (app::debug::GAME_IDS and up).
@@ -202,6 +210,8 @@ pub(crate) struct Fly {
     pub(crate) grass_cells:GrassCells,
     pub(crate) forest_building: Option<Receiver<ForestUpdate>>,
     pub(crate) sites: Option<procedural_terrain::RecipeSites>,
+    cards: Option<card_forest::CardForest>,
+    card_fade: Option<procedural_terrain::StripFade>,
     pub(crate) sites_building: Option<Receiver<procedural_terrain::RecipeSites>>,
     pub(crate) forest_material:Option<(usize,Material)>,
     pub(crate) sun_building:Option<Receiver<(Vec3,render::scene::Heightfield,Vec<f32>)>>,
@@ -246,7 +256,7 @@ pub(crate) struct Fly {
 impl Fly {
     pub(crate) fn unbuilt(seed: u32, style: usize, world: World) -> Self {
         Fly { inspector: None, seed, style, pos: Vec3::ZERO, prev: Vec3::ZERO, yaw: 0.6, pitch: -0.15, turn: (0.0, 0.0), speed: 40.0, last_action: "Ready".into(), hug: None, wheel: 0.0,
-            sites: None, sites_building: None,
+            sites: None, cards: None, card_fade: None, sites_building: None,
             building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, patient: false, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
             track: std::env::args().any(|a| a == "--track"), regions: None, town: std::env::args().any(|a| a == "--town"), constraints: None,
             upscale: Default::default(), pads: Vec::new(), scene_extra: None, extra: None, views: Vec::new(), terrain_views: Vec::new() }
@@ -569,7 +579,7 @@ impl Game for Fly {
         };
         if let Some(built) = ready {
             self.building = None;
-            let (prebuilt, scene, light, pool, area, extra) = built??;
+            let (prebuilt, mut scene, light, pool, area, extra) = built??;
             self.extra = extra;
             let world_at = Some(area.centre);
             self.sites = area.sites;
@@ -582,6 +592,8 @@ impl Game for Fly {
                 Some((renderer, terrain)) => { frame.set_renderer(renderer); self.terrain = Some(terrain); }
                 None => { frame.set_scene(&scene, &light); self.terrain = Some(ProceduralTerrain::new(pool, self.terrain_settings)); }
             }
+            (self.cards, self.card_fade) = area.cards.unzip();
+            if let Some(cards) = &mut self.cards { cards.install(&mut scene); }
             // Patch choice on its own thread: 2 to 5 ms a frame over mountains.
             if let Some(terrain) = &mut self.terrain { terrain.select_in_background(); }
             if let (Some(t), Some(stand)) = (&mut self.inspector, area.stand) {
@@ -625,6 +637,13 @@ impl Game for Fly {
                     // pool than the valley below. Keep drawing during the
                     // rebuild and reserve for the new population there.
                     ForestUpdate::Grow => self.rebuild()?,
+                    ForestUpdate::Cards(centre, mut cards, planted) => {
+                        planted?;
+                        cards.flush(frame.gpu, frame.renderer().ok_or("forest streaming has no renderer")?)?;
+                        self.cards = Some(*cards);
+                        self.forest_at = Some(centre);
+                        self.forest_building = None;
+                    }
                     ForestUpdate::Replace(centre, grass, roots) => {
                         let renderer = frame.renderer().ok_or("forest streaming has no renderer")?;
                         let started = web_time::Instant::now();
@@ -644,16 +663,20 @@ impl Game for Fly {
             }
             if self.building.is_none() && self.forest_building.is_none() && self.forest_at.is_none_or(|p|(p-self.pos).with_y(0.).length()>self.built_world.recentre()) {
                 let Some(renderer)=frame.renderer() else {return Err("forest streaming has no renderer".into());};
-                let preparation=renderer.gpu_forest_population_seed()?;
+                let mut cards = self.cards.take();
+                let preparation = if cards.is_some() { None } else { Some(renderer.gpu_forest_population_seed()?) };
                 let (tx,rx)=channel();let (seed,style,centre)=(self.seed,self.style(),self.pos);
                 let biome=environment(self.style).biome;let world=World {tree_density:self.world.tree_density/0.6*biome.tree_density,..self.world};let track=self.current_track().cloned();let lands=self.lands();
                 let mut grass = std::mem::take(&mut self.grass_cells);
                 background(move || {
                     let roots = forest(seed, &style, &lands, centre, world, track.as_ref(), &mut grass);
-                    let update = if roots.len() > preparation.capacity() {
-                        ForestUpdate::Grow
-                    } else {
-                        ForestUpdate::Replace(centre, grass, preparation.prepare(&roots))
+                    let update = match (cards.take(), preparation) {
+                        (Some(mut cards), _) if cards.fits(&roots) => {
+                            let planted = cards.replant(&roots);
+                            ForestUpdate::Cards(centre, Box::new(cards), planted)
+                        }
+                        (None, Some(seed)) if roots.len() <= seed.capacity() => ForestUpdate::Replace(centre, grass, seed.prepare(&roots)),
+                        _ => ForestUpdate::Grow,
                     };
                     let _ = tx.send(update);
                 });
@@ -685,6 +708,7 @@ impl Game for Fly {
                 && let Some(runtime) = renderer.gpu_forest_runtime() {
                 runtime.set_variant_fade_camera(pos.to_array());
             }
+            if let Some(fade) = &mut self.card_fade { card_forest::follow(fade, frame.gpu, renderer, pos)?; }
             // A rebuilt renderer starts native: apply the mode to each one.
             if let Err(e)=renderer.set_upscale(frame.gpu,self.upscale) {
                 self.last_action=format!("upscaling {} unavailable: {e}",self.upscale.as_str());
@@ -830,7 +854,11 @@ impl Default for World {
     // frame and left 15-40 px voxel discs at 40-100 m (Joep: 'te grote
     // balletjes'); doubling makes them ~1.8x smaller for ~2 ms GPU at 1440p,
     // ~3 at 4K. The 2^24 splat store binds next.
-    fn default() -> Self { World { arboretum: false, grass: false, trees: true, tree_density: 0.6, tree_radius: 2500.0, branch_slots: 65536, buildings: true } }
+    fn default() -> Self {
+        let cards = card_forest::wanted();
+        World { arboretum: false, grass: false, trees: true, tree_density: 0.6, tree_radius: if cards { card_forest::RADIUS } else { 2500.0 },
+            branch_slots: 65536, buildings: true, cards }
+    }
 }
 
 /// Terrain textures, the patch pool, the sky, and grass and trees around
@@ -916,10 +944,15 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     scene.add_texture_with_normal_encoding(&root.join("gravel_ground_01_albedo.jpg"), render::scene::NormalEncoding::SrgbTransferred)?;
     scene.add_texture(&root.join("mossy_rock_albedo.jpg"))?;
     let material = scene.add_material(Material { tint: [1.0; 3], layer: t0, roughness: 0.9, flags: TERRAIN | SURFACE, scale: 4.0, metal: 0.0 });
+    let mut cards = None;
     if world.trees || world.grass {
         scene.spatial_vegetation_aa = true;
         let roots = forest(seed, &style, lands, centre, world, track.as_ref(), &mut grass);
-        recipe_spruces(&mut scene, lands, palette.meadow_dry_season, world, &roots, world.branch_slots)?;
+        if world.card_trees() {
+            cards = Some(card_forest::CardForest::load(&mut scene, lands, &roots, &assets.join("trees/cards"))?);
+        } else {
+            recipe_spruces(&mut scene, lands, palette.meadow_dry_season, world, &roots, world.branch_slots)?;
+        }
     }
     // Beyond the trees the terrain draws the same forest as colour, out to
     // the horizon.
@@ -966,7 +999,13 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
         procedural_terrain::pair_camera_forest(&mut scene, material, grown());
         // A single recipe flora has a known variant order and one set of
         // weights. Region mixtures and ditch rows use their own placement.
-        if let [biome] = lands.biomes.as_slice() && !grown() && !biome.flora.tree_rows {
+        if let ([biome], Some(cards)) = (lands.biomes.as_slice(), &cards) {
+            let weights: Vec<_> = biome.flora.trees.iter().map(|t| t.1).filter(|w| *w > 0.).collect();
+            if !biome.flora.tree_rows && let Some(trees) = cards.canopy(&weights) {
+                sites = procedural_terrain::canopy_forest_sites(&mut scene, material, &trees,
+                    biome.flora.tree_scale, Vec2::new(centre.x, centre.z), track.clone());
+            }
+        } else if let [biome] = lands.biomes.as_slice() && !grown() && !biome.flora.tree_rows {
             let plants = cooked_flora(lands)?;
             let canopy = biome.flora.trees.iter().filter(|(_, w)| *w > 0.)
                 .zip(plants).map(|((_, w), plant)| Some((plant.proxy()?, *w)))
@@ -977,6 +1016,8 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
             }
         }
     }
+    let (start, end) = world.tree_band();
+    let cards = cards.map(|cards| (cards, procedural_terrain::StripFade::new(&mut scene, [centre.x, centre.z], start, end)));
     // The --track road: the land bends to it, and its pixels draw gravel.
     if let Some(w) = track.clone() {
         // A game that brings its own pads (Fly::pads) builds its own scene.
@@ -1038,7 +1079,7 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     for kv in std::env::args().collect::<Vec<_>>().windows(2).filter(|w| w[0] == "--light").flat_map(|w| w[1].split(',').map(String::from).collect::<Vec<_>>()) {
         if let Err(e) = light.set(&kv) { eprintln!("--light {kv}: {e}"); }
     }
-    Ok((scene, light, pool, ForestArea { centre, grass, stand, sites }))
+    Ok((scene, light, pool, ForestArea { centre, grass, stand, sites, cards }))
 }
 
 /// The renderer for `scene`, built on the scene thread: the swap then
@@ -1256,6 +1297,8 @@ fn shrub_variants(lands: &render::biome::Lands, grown: bool) -> Vec<bool> {
 }
 
 impl World {
+    /// The meadow's cells still need the GPU forest, which then draws both.
+    fn card_trees(self) -> bool { self.cards && self.trees && !self.grass && camera_forest() && !grown() }
     fn recentre(self) -> f32 { if self.grass { GRASS_RECENTRE } else { TREES_RECENTRE } }
     // Let the worker finish after crossing the streaming threshold. Spend
     // the outer part of large discs on this guard to bound root residency.

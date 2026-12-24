@@ -13,6 +13,7 @@
 //! ```
 use crate::cluster::{GpuCluster, Vertex};
 use crate::scene::{GeometryCategory, GpuInstance, Material, Scene, INSTANCE_CATEGORY_SHIFT};
+use crate::tree_impostor::Canopy;
 use crate::{forest_field, terrain_field, vegetation_style, world_constraints, Camera, Gpu, Renderer};
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
@@ -405,29 +406,47 @@ pub fn recipe_forest_sites(
     let params = scene.materials[first + 2];
     if params.flags != 2 || params.tint[2] != 0. || params.roughness != 0. || params.tint[1] <= 0.
         || !scale.is_finite() || scale <= 0. { return None; }
-    let (plants, weights): (Vec<_>, Vec<_>) = trees.iter().copied().unzip();
-    let cuts = species_thresholds(&weights)?;
+    let plants: Vec<_> = trees.iter().map(|t| t.0).collect();
+    species_thresholds(&trees.iter().map(|t| t.1).collect::<Vec<_>>())?;
     let masks = forest_field::projection::bake(scene, &plants)?;
+    let canopy: Vec<_> = masks.into_iter().zip(trees).map(|(mask, &(asset, weight))| {
+        let measured = forest_field::ForestStyle::default().measured(&[asset]);
+        let [r, g, b, _] = measured.needles;
+        (Canopy { mask, colour: Vec3::new(r, g, b), area: measured.crown[1] * forest_field::CELL * forest_field::CELL, height: measured.far[3] }, weight)
+    }).collect();
+    canopy_forest_sites(scene, ground, &canopy, scale, centre, constraints)
+}
+
+/// [`recipe_forest_sites`] for trees measured elsewhere, such as baked card
+/// trees (`tree_impostor::canopy`), in the placement's species order.
+pub fn canopy_forest_sites(
+    scene: &mut Scene, ground: u32, trees: &[(Canopy, f32)], scale: f32,
+    centre: glam::Vec2, constraints: Option<Arc<world_constraints::World>>,
+) -> Option<RecipeSites> {
+    let first = style_block(scene, ground);
+    let params = scene.materials[first + 2];
+    if params.flags != 2 || params.tint[2] != 0. || params.roughness != 0. || params.tint[1] <= 0.
+        || !scale.is_finite() || scale <= 0. { return None; }
+    let weights: Vec<_> = trees.iter().map(|t| t.1).collect();
+    let cuts = species_thresholds(&weights)?;
     let mut radius = 0.0_f32;
     let mut height = 0.0_f32;
     let mut mean = Vec3::ZERO;
     let mut area = 0.;
     let mut mean_height = 0.;
     let total: f32 = weights.iter().sum();
-    let forms: Vec<_> = masks.into_iter().zip(trees).map(|(mut p, &(asset, weight))| {
+    let forms: Vec<_> = trees.iter().map(|&(tree, weight)| {
+        let mut p = tree.mask;
         p.centre *= scale;
         p.size *= scale;
         let edge = p.centre.abs() + 0.5 * p.size;
         radius = radius.max(edge.x.max(edge.z));
         height = height.max(edge.y);
-        let measured = forest_field::ForestStyle::default().measured(&[asset]);
-        let [r, g, b, _] = measured.needles;
-        let colour = Vec3::new(r, g, b);
         let share = weight / total;
-        area += share * measured.crown[1] * scale * scale;
-        mean_height += share * measured.far[3] * scale;
-        mean += share * colour;
-        (p, Some(colour))
+        area += share * tree.area / (forest_field::CELL * forest_field::CELL) * scale * scale;
+        mean_height += share * tree.height * scale;
+        mean += share * tree.colour;
+        (p, Some(tree.colour))
     }).collect();
     // Keep the landscape's palette. Apply the relative species colours
     // about that mean and use the measured dimensions for subpixel crowns.
@@ -445,6 +464,42 @@ pub fn recipe_forest_sites(
     scene.materials.resize(table + 1 + forms.len() * 2, Material::zeroed());
     write_projections(scene, table + 1, &forms);
     Some(sites)
+}
+
+/// The far edge of a stand of baked trees in the ordinary raster path. Their
+/// strips dissolve into the forest the terrain paints, on the same pixels
+/// it leaves open (lod_coverage.wgsl strip_discards), while the camera moves.
+/// Trees nearer than `start_m` never fade.
+#[derive(Clone, Copy, Debug)]
+pub struct StripFade {
+    index: usize,
+    material: Material,
+}
+
+impl StripFade {
+    /// After pair_camera_forest, with the band given to far_forest_handover.
+    /// Links every strip atlas in the scene.
+    pub fn new(scene: &mut Scene, centre: [f32; 2], start_m: f32, end_m: f32) -> Self {
+        let index = scene.materials.len();
+        assert!((3..1 << 24).contains(&index));
+        for i in 0..index {
+            if scene.materials[i].scale == crate::tree_impostor::STRIP_SCALE && crate::tree_impostor::is_material(scene, i as u32) {
+                scene.materials[i].scale = -(index as f32);
+            }
+        }
+        // Read as the terrain's FarForest parameters: flags 2 is its per-pixel pairing.
+        let material = Material { tint: [start_m, 0., centre[0]], roughness: centre[1], scale: end_m, layer: -1, flags: 2, metal: 0. };
+        scene.materials.push(material);
+        Self { index, material }
+    }
+
+    /// The material to upload once the camera is at `centre` (x, z).
+    pub fn move_to(&mut self, centre: [f32; 2]) -> Option<(usize, Material)> {
+        if [self.material.tint[2], self.material.roughness] == centre { return None; }
+        self.material.tint[2] = centre[0];
+        self.material.roughness = centre[1];
+        Some((self.index, self.material))
+    }
 }
 
 /// Link this stand's strip atlases to the same handover as the terrain.

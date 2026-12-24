@@ -529,14 +529,14 @@ const GROVE_BIT: u64 = 1 << 63;
 
 // Motion vectors and temporal history follow the instance slot. Preserve
 // overlapping sites and recycle only the slots of trees that left the disc.
-struct TreeSlots {
-    pool: Slots,
+pub(super) struct TreeSlots {
+    pub(super) pool: Slots,
     owners: BTreeMap<u64, (SlotId, bool)>,
     arrivals: Vec<(u64, usize, Affine3A)>,
 }
 
 impl TreeSlots {
-    fn new(scene: &mut Scene, capacity: usize) -> Self {
+    pub(super) fn new(scene: &mut Scene, capacity: usize) -> Self {
         Self {
             pool: Slots::reserve(scene, capacity),
             owners: BTreeMap::new(),
@@ -544,7 +544,7 @@ impl TreeSlots {
         }
     }
 
-    fn plant(
+    pub(super) fn plant(
         &mut self,
         scene: &mut Scene,
         id: u64,
@@ -562,7 +562,7 @@ impl TreeSlots {
         }
     }
 
-    fn finish(&mut self, scene: &mut Scene) -> Result<(), String> {
+    pub(super) fn finish(&mut self, scene: &mut Scene) -> Result<(), String> {
         // Release before allocating so a full pool can move in any direction.
         self.owners.retain(|_, (slot, seen)| {
             if std::mem::take(seen) {
@@ -575,7 +575,7 @@ impl TreeSlots {
             let slot = self
                 .pool
                 .add(scene, mesh, xf)
-                .ok_or("Arboretum tree capacity exceeded")?;
+                .ok_or("Tree capacity exceeded")?;
             self.owners.insert(id, (slot, false));
         }
         Ok(())

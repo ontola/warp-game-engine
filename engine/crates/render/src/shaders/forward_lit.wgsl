@@ -268,7 +268,7 @@ fn shade(in:Out)->vec4<f32> {
   if is_tree_strip(m.flags,m.scale) {
    if m.scale < -2.0 {
     let band=materials[u32(-m.scale)];
-    if strip_discards(in.pos.xy,in.root,vec2<f32>(band.tint.z,band.roughness),band.tint.x,band.scale) {discard;}
+    if strip_discards(in.pos.xy,in.root,vec2<f32>(band.tint.z,band.roughness),band.tint.x,band.scale,(band.flags&2u)!=0u) {discard;}
    }
    cutoff=tree_strip_cutoff(p_dx,p_dy,u.camera.xyz-in.world,false);
   }
