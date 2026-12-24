@@ -179,7 +179,7 @@ local function phone_message(p, data)
 			phone.send(p.id, { type = "error", text = err })
 			return
 		end
-	elseif data.action == "again" and state.g.phase == "over" then
+	elseif data.action == "again" and state.g.phase == "over" and not state.show.busy then
 		new_game()
 		return
 	end

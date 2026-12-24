@@ -4907,8 +4907,6 @@ impl Renderer {
         *self.terrain_shadow_sun.lock().unwrap()
     }
 
-    /// Hold the last published forest (cut, poses and owners) during an offline
-    /// camera replay, so geometry changes can be isolated from disocclusion.
     /// Diagnostic: use this projection jitter (render pixels, as frame.rs
     /// `jx, jy`) instead of the mode's Halton sequence, also without TAA.
     pub fn set_debug_jitter(&self, jitter: Option<[f32; 2]>) { *self.debug_jitter.lock().unwrap() = jitter; }
@@ -4922,6 +4920,8 @@ impl Renderer {
         Ok(Some((jitter, exposure, capture.read(gpu)?)))
     }
 
+    /// Hold the last published forest (cut, poses and owners) during an offline
+    /// camera replay, so geometry changes can be isolated from disocclusion.
     pub fn freeze_forest_snapshot(&self, frozen: bool) {
         self.forest_snapshot_frozen.store(frozen, std::sync::atomic::Ordering::Relaxed);
     }
