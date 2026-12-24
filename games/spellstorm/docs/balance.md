@@ -96,9 +96,8 @@ only what runs on after counts less.
   a dose of 100 is credited 44.
 
 The budget pays for credited damage, so the longer an effect lasts, the more
-it really deals per mana. Poison lasts longest and is the strongest element:
-`tests/balance_test.gd` prints real damage per mana for spells led by each
-element and fails when poison is not on top (poison 1.34, fire 1.24).
+it really deals per mana. Poison lasts longest and is the strongest element
+(see "What spells do in play"; no test holds it on top).
 
 ### How many monsters a shape hits
 
@@ -180,7 +179,7 @@ already count as harder to land (`skill`).
 
 `Grammar` builds every spell's size, range and duration as before. Then
 `Balance.fit()` scales the spell's `rate`, which is the strength of each hit,
-so its worth / (price × 5) lands exactly on its target.
+so its gain / (price × `DMG_PER_MANA`) lands exactly on its target.
 
 Shapes and elements keep their character: a flamethrower still burns, a
 boulder still shoves and a frost nova still freezes. They just cannot be
@@ -229,7 +228,7 @@ really lands. 23 December 2026, one monster / the pack:
 
 ## Enchantments: a store you shoot up
 
-An enchantment (RS) is priced like a spell: loading plus 8 mana an element.
+An enchantment (RS) is priced like a spell: loading plus 13 mana an element.
 It turns that into a **store of damage** of price × 9 × its target
 (`enchant_store`). Every enchanted bolt and every enchanted swing spends what
 it is worth from the store (`enchant_shot`, `enchant_swing`), counted the
@@ -239,9 +238,9 @@ enchanted bolt hits 2.5 times as hard as a loaded one (`ENCHANT_BOLT`), and
 the harder you shoot, the faster it is gone. As it runs low, the element
 draws back to the sword's edges.
 
-`tests/balance_test.gd` prints how long a few enchantments last while you
-only shoot, and how many swings they are, and fails when one lasts under 2
-seconds or past the time limit.
+`sim/tests/spells.rs` `enchantments` works out how long a few enchantments
+last while you only shoot, and how many swings they are, and fails when one
+lasts under 2 seconds, past the time limit, or under 1.5 swings.
 
 **Sentries** (planting a full queue of three) are fitted like the rest, but
 cost a fixed 50 mana plus loading (`SENTRY_COST`), so they are the big plant.
@@ -290,7 +289,8 @@ Besides souls:
 
 - regen of 3 mana a second, so an empty wizard is never stuck for long
   (`MANA_REGEN`);
-- 3 mana for a staff hit, and 3 for a deflected bullet.
+- 3 mana for each monster a sword cut lands on, and 3 for a deflected
+  bullet.
 
 Bolts no longer give mana. Going in for the souls is the risk that pays for
 your spells.
@@ -298,17 +298,28 @@ your spells.
 ### The loop in numbers
 
 A pack of about 600 HP of monsters drops about 90 mana. Spending it all on
-spells at 5 damage per mana kills about 450 HP. Bolts and the staff have to
+spells at 9 damage per mana kills about 800 HP on paper; in play a cast does
+6 to 18 a mana on one monster and more on a pack (the table above). Bolts and the staff have to
 do the rest, so the souls of one fight pay for most, but not all, of the
 spells in the next.
 
-## The staff swing
+## The sword
 
-RB swings the staff in an arc of ±75° and 2.6 m (`SWING_ARC`,
-`SWING_REACH`). It knocks enemy bullets back at twice their power. You
-cannot shoot or cast during the swing (0.34 s). After it, the staff needs
-0.7 s to recover (`SWING_RECOVER`): the gem goes dark and flashes when it is
-ready again.
+RB swings the sword in an arc of ±75° and 1.7 m (`SWING_ARC`, knob
+`swing_reach`). It knocks enemy bullets back at twice their power. You
+cannot shoot or cast during the swing (0.34 s, `SWING_COOLDOWN`). After it,
+the sword needs 0.7 s to recover (knob `swing_recover`): the gem goes dark
+and flashes when it is ready again. A swing every 1.04 s at most.
+
+A plain cut lands on every monster in the arc, once each: a plain hit (0.4
+of an earth hit, 6.4 damage) plus `SWORD_STREAM` (1.25) seconds of the
+loaded bolt stream (`sword_touch`), in seconds rather than shots so every
+element's sword is worth about the same. With an empty queue a cut does
+about 21, loaded about 15 to 25 plus the element's status: close to twice
+what the bolts do a second, for standing in reach, and 3 mana a monster on
+top. Whetstone and Quicksilver Grip multiply it, and so does Keen Gem (the
+cut carries the bolt). Until 24 Dec 2026 it was 2.5 shots: a cut did 9 to
+31 by element and a plain one 11, no more than a plain bolt from afar.
 
 ## Tomes
 
@@ -344,9 +355,9 @@ but no tome may be one you would never take because it costs too much.
 The yardstick is one fight of about 40 s for one wizard:
 
 - **mana in:** regen 3/s = 120, souls about 90, so about 210 mana;
-- **damage out:** spells at about 5 damage per mana in play = about 1050,
-  bolts 12/s at 60% uptime = about 290. Spells are about 80% of what you
-  deal, bolts about 20%;
+- **damage out:** spells at 9 damage per mana = about 1890, bolts 12/s at
+  60% uptime = about 290. Spells are about 87% of what you deal, bolts about
+  13%;
 - **staying alive:** 100 health.
 
 Every tome aims at **+15% to +25% of what a wizard deals, or +20% to +30%
@@ -354,12 +365,12 @@ of how much they can take**, for the wizard who plays to it:
 
 | Tome | What it buys in the yardstick | About |
 |---|---|---|
-| Moon Font, regen x1.5 | +60 mana a fight | +23% damage |
-| Soul Jar, souls x1.5 | +45 mana a fight | +17% |
-| Lodestone, souls x1.2, far pull | +18 mana, souls you would miss | +10%, comfort |
-| Miser's Ledger, cost x0.8 | +25% spells for the same mana | +20% |
-| Deep Well, +40 max mana | a bigger opener every fight | +15% |
-| Keen Gem, bolts x1.8 | bolts are 20% of your damage | +16% |
+| Moon Font, regen x1.5 | +60 mana a fight | +25% damage |
+| Soul Jar, souls x1.5 | +45 mana a fight | +19% |
+| Lodestone, souls x1.2, far pull | +18 mana, souls you would miss | +7%, comfort |
+| Miser's Ledger, cost x0.8 | +25% spells for the same mana | +22% |
+| Deep Well, +40 max mana | a bigger opener every fight | +17% |
+| Keen Gem, bolts x1.8 | bolts are 13% of your damage; sword cuts too | +11%, more for sword players |
 | Element family tomes, x1.4 | half your spells, usually | +15% to +20% |
 | One element and its fusion, x1.5 | a third of your spells | +15%, more if you build on it |
 | Tomb Dust, poison x1.6 | poison is the strongest element | +15% to +25% |
