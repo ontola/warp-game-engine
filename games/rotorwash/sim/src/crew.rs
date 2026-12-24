@@ -27,6 +27,10 @@ const WEAVE_SECONDS: f32 = 50.0;
 const KEEP_OFF: f32 = 350.0;
 /// How far ahead it looks for ground in the way, metres, and how high it
 /// wants to pass over that.
+/// How far it hangs from an anti-aircraft gun, metres.
+const KEEP_CLEAR: f32 = 550.0;
+/// How long the pilot waits before looking for a better place, seconds.
+const BLIND: f32 = 6.0;
 const LOOKOUT: f32 = 1000.0;
 const CLEARANCE: f32 = 28.0;
 /// The climb it plans with, metres a second.
@@ -41,6 +45,8 @@ pub struct Crew {
     pause: f32,
     /// Pilot: where to hold to engage and at what altitude, found once.
     hold: Option<(Vec2, f32)>,
+    /// Pilot: seconds at the hold with nothing for the gunner to shoot at.
+    blind: f32,
 }
 
 impl Crew {
@@ -52,7 +58,7 @@ impl Crew {
         let mut input = SeatInput { look: Vec3::NEG_Z, ..Default::default() };
         if world.crashed { return input; }
         match seat {
-            Seat::Pilot => self.pilot(world, ground, &mut input),
+            Seat::Pilot => self.pilot(world, ground, dt, &mut input),
             Seat::Gunner => self.gunner(world, ground, dt, &mut input),
         }
         input
@@ -66,7 +72,7 @@ impl Crew {
         }
     }
 
-    fn pilot(&mut self, world: &World, ground: &dyn Ground, input: &mut SeatInput) {
+    fn pilot(&mut self, world: &World, ground: &dyn Ground, dt: f32, input: &mut SeatInput) {
         let s = &world.systems;
         let me = Seat::Pilot;
         // An engine that failed to start: lever back to OFF, then try again.
@@ -88,8 +94,20 @@ impl Crew {
         }
         if world.flying == Some(me) && s.nr > 0.9 && !s.rotor_brake {
             if destination(world).2.is_some() && self.hold.is_none() {
-                let (at, _, alt) = find_hold(world, ground, Vec2::new(world.body.pos.x, world.body.pos.z));
+                let (at, _, alt) = find_hold(world, ground, Vec2::new(world.body.pos.x, world.body.pos.z), quarry(world));
                 self.hold = Some((at, alt));
+            }
+            // What is left hides from here: go and look at the nearest.
+            if let Some((at, _)) = self.hold {
+                let here = Vec2::new(world.body.pos.x, world.body.pos.z);
+                let idle = here.distance(at) < WEAVE * 3.0 && !in_the_gunners_arc(world, ground);
+                self.blind = if idle { self.blind + dt } else { 0.0 };
+                let left = world.plan.targets.iter().filter(|t| t.alive()).map(|t| Vec2::new(t.pos.x, t.pos.z)).min_by(|a, b| a.distance(here).total_cmp(&b.distance(here)));
+                if let Some(prey) = left.filter(|_| self.blind > BLIND) {
+                    self.blind = 0.0;
+                    let (at, _, alt) = find_hold(world, ground, here, prey);
+                    self.hold = Some((at, alt));
+                }
             }
             fly(world, ground, self.hold, input);
         }
@@ -148,7 +166,7 @@ fn wrap(a: f32) -> f32 { (a + std::f32::consts::PI).rem_euclid(std::f32::consts:
 fn destination(world: &World) -> (Vec2, f32, Option<Vec2>) { destination_for(world, world.progress.waypoint) }
 
 /// The middle of the vehicles still standing, or the objective.
-fn quarry(world: &World) -> Vec2 {
+pub fn quarry(world: &World) -> Vec2 {
     let (sum, n) = world.plan.targets.iter().filter(|t| t.alive()).fold((Vec2::ZERO, 0.0), |(s, n), t| (s + Vec2::new(t.pos.x, t.pos.z), n + 1.0));
     if n > 0.0 { sum / n } else { Vec2::new(world.plan.objective.x, world.plan.objective.z) }
 }
@@ -175,13 +193,13 @@ pub fn hold_point(world: &World) -> (Vec2, Vec2) {
 }
 
 /// Where to hold to engage: the default hold point if the targets can be
-/// seen from low down there, else the spot round the objective (400 to
+/// seen from low down there, else the spot round them (400 to
 /// 1200 m out) that sees them from the least height, on the side it comes
-/// `from`: the way there never leads over the targets. The sight line clears
-/// the ground by 20 m. Returns the point, the objective and the altitude.
-pub fn find_hold(world: &World, ground: &dyn Ground, from: Vec2) -> (Vec2, Vec2, f32) {
-    let (hold, face) = hold_point(world);
-    let obj = world.plan.objective;
+/// `from`: the way there never leads over the targets, whose middle is `face`. The sight line clears
+/// the ground by 20 m. Returns the point, `face` and the altitude.
+pub fn find_hold(world: &World, ground: &dyn Ground, from: Vec2, face: Vec2) -> (Vec2, Vec2, f32) {
+    let (hold, _) = hold_point(world);
+    let obj = Vec3::new(face.x, ground.height(face.x, face.y), face.y);
     let low = |at: Vec2| ground.height(at.x, at.y) + 1.95 + 50.0;
     let need = |at: Vec2| {
         let mut y = low(at);
@@ -196,7 +214,10 @@ pub fn find_hold(world: &World, ground: &dyn Ground, from: Vec2) -> (Vec2, Vec2,
     };
     // Low over the ground, and not looking down so steeply that the gunner
     // would have to aim through their own instrument panel (about 9 degrees).
-    let price = |at: Vec2, y: f32| (y - low(at)) + 2.0 * (y - obj.y - 0.15 * at.distance(face)).max(0.0);
+    // Nor close to an anti-aircraft gun that still fires.
+    let guns: Vec<Vec2> = world.plan.targets.iter().filter(|t| t.alive() && t.kind == crate::mission::TargetKind::Aa).map(|t| Vec2::new(t.pos.x, t.pos.z)).collect();
+    let near = |at: Vec2| guns.iter().map(|g| (KEEP_CLEAR - g.distance(at)).max(0.0)).fold(0.0, f32::max);
+    let price = |at: Vec2, y: f32| near(at) + (y - low(at)) + 2.0 * (y - obj.y - 0.15 * at.distance(face)).max(0.0);
     let way = |at: Vec2| {
         let leg = at - from;
         let t = ((face - from).dot(leg) / leg.length_squared().max(1.0)).clamp(0.0, 1.0);

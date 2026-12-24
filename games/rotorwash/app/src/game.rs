@@ -98,6 +98,8 @@ pub struct Rotorwash {
     parts: [Vec<(Vec3, f32)>; 2],
     /// Sparks, dirt and burning bits, on the graphics card.
     sparks: GpuParticles,
+    /// Both seats to the computer, for checks.
+    autocrew: bool,
     /// Seconds since one of the gunner's rounds hit a vehicle.
     since_hit: f32,
     /// Explosions, thrown dust, and the wrecks' fire and smoke.
@@ -273,7 +275,7 @@ impl Rotorwash {
         let base = Vec3::new(site.x, fly.ground(site.x, site.y) - frame.wheels[0].y + 0.02, site.y);
         let plan = Plan::place(&def, base, heading, |x, z| fly.ground(x, z));
         let mut game = Self { world: World::new(cockpit.clone(), plan), fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0,
-            relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: [TargetKind::Truck, TargetKind::Aa].map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), since_hit: 9.0, fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
+            relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: [TargetKind::Truck, TargetKind::Aa].map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), since_hit: 9.0, autocrew: false, fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
         game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
         if game.opts.remember { game.settings = Settings::load(); }
         game.start_sortie();
@@ -326,7 +328,7 @@ impl Rotorwash {
             // Where the AI pilot holds, in sight of the targets when
             // coming from the last ring.
             let from = world.plan.waypoints.iter().rev().nth(1).map_or(world.plan.base, |w| w.pos);
-            let (at, face, y) = rotorwash::crew::find_hold(&world, &FlyGround(&self.fly), Vec2::new(from.x, from.z));
+            let (at, face, y) = rotorwash::crew::find_hold(&world, &FlyGround(&self.fly), Vec2::new(from.x, from.z), rotorwash::crew::quarry(&world));
             let d = face - at;
             world.body = rotorwash::flight::Body::parked(Vec3::new(at.x, y, at.y), -d.x.atan2(-d.y));
             world.prev = world.body;
@@ -1061,6 +1063,8 @@ impl Game for Rotorwash {
             let (seat, input) = self.seat_input(p, &c);
             inputs[seat.index()] = Some(input);
         }
+        // `autocrew`: nobody plays, the computer flies and shoots.
+        if self.autocrew { inputs = [None; 2]; }
         self.step(inputs);
     }
 
@@ -1101,7 +1105,7 @@ impl Game for Rotorwash {
         let parts: Vec<&str> = cmd.split_whitespace().collect();
         let seat_of = |s: &str| match s { "pilot" => Ok(Seat::Pilot), "gunner" => Ok(Seat::Gunner), _ => Err(format!("seat {s}: pilot or gunner")) };
         match parts.as_slice() {
-            ["help"] => Ok("press SEAT SWITCH | back SEAT SWITCH | fly POWER_STICK CYCLIC_X CYCLIC_Y PEDALS SECONDS | look VIEW YAW_DEG PITCH_DEG | tads AZ_DEG EL_DEG | tads target | lock | fire on/off | destroy TARGET | slew X Y | outside VIEW | seat VIEW SEAT | menu [down|pick|back] | restart | hot".into()),
+            ["help"] => Ok("press SEAT SWITCH | back SEAT SWITCH | fly POWER_STICK CYCLIC_X CYCLIC_Y PEDALS SECONDS | look VIEW YAW_DEG PITCH_DEG | tads AZ_DEG EL_DEG | tads target | lock | fire on/off | destroy TARGET | slew X Y | outside VIEW | seat VIEW SEAT | menu [down|pick|back] | restart | hot | autocrew".into()),
             ["press" | "back", seat, id] => {
                 let seat = seat_of(seat)?;
                 let i = self.world.cockpit.find(seat, id).ok_or(format!("no switch {id} in the {seat:?} seat"))?;
@@ -1172,6 +1176,7 @@ impl Game for Rotorwash {
                 Ok("ok".into())
             }
             ["restart"] => { self.start_sortie(); Ok("ok".into()) }
+            ["autocrew"] => { self.autocrew = true; Ok("ok".into()) }
             ["hot"] => { self.opts.hot = true; self.start_sortie(); Ok("ok".into()) }
             _ => Err(format!("unknown command {cmd}; try help")),
         }

@@ -546,7 +546,10 @@ impl World {
         if self.crashed { self.systems.nr = (self.systems.nr - dt * 0.5).max(0.0); }
 
         // Flight.
-        let drive = Drive { nr: self.systems.nr, sas: self.systems.sas && self.systems.dc(), wheel_brakes: self.systems.park_brake, on_wheels: self.on_ground };
+        // Feet stay on the wheel brakes while the power is down and the stick
+        // is centred, or it creeps off the pad.
+        let resting = self.on_ground && self.controls.collective < self.frame.hover_collective * 0.5 && self.controls.cyclic.length() < 0.05;
+        let drive = Drive { nr: self.systems.nr, sas: self.systems.sas && self.systems.dc(), wheel_brakes: self.systems.park_brake || resting, on_wheels: self.on_ground };
         let sub = dt / SUBSTEPS as f32;
         let mut down = 0;
         for _ in 0..SUBSTEPS {
