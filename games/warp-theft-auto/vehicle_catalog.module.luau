@@ -54,10 +54,24 @@ catalog.models = {
             boxes={{1.89,.62,3.78,0,.37,.03},{1.48,.68,1.95,0,1.02,.03}},
         },
     },
+    van = {
+        -- Porter Van: a tall minibus on a long wheelbase, rear drive and a lazy 2.4 l four.
+        name="Porter Van", wheelFinish="wagon", motorSound="motor_van", handling={
+            wheelbase=2.86, track=1.60,
+            mass=1880, inertia={3300,3700,980}, cg={0,.34,.05}, tyre_grip_scale=.96,
+            drive={0,1}, diff_preload={0,20},
+            spring={46000,52000}, bump={3900,4200}, rebound={5600,6000},
+            arb={12000,6000}, brake={2150,1600}, max_steer_deg=36,
+            idle_rpm=750, limit_rpm=5000, upshift_rpm=4400, downshift_rpm=1700,
+            engine_inertia=.26, torque={{750,140},{1500,185},{2500,205},{3500,198},{4500,165},{5200,0}},
+            gears={3.6,3.9,2.25,1.45,1.0,.82}, final=4.3, shift_time=.22, drag=.68,
+            boxes={{1.86,.68,4.56,0,.26,0},{1.80,1.0,3.70,0,1.11,.40}},
+        },
+    },
 }
 
 local starters = {"sedan", "sport", "wagon", "sedan"}
-local street = {"wagon", "sedan", "hatch", "sport", "sedan", "wagon", "mv6", "hatch", "sedan", "sport"}
+local street = {"wagon", "sedan", "van", "hatch", "sport", "sedan", "wagon", "mv6", "hatch", "van", "sedan", "sport"}
 function catalog.streetModel(index,seed)
     if starters[index] then return starters[index] end
     -- No RNG draws: model selection cannot perturb seeded traffic, people or paint.

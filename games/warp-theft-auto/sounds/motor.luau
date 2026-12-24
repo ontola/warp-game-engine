@@ -53,6 +53,17 @@ local mv6 = {
     },
 }
 
+-- Porter Van: a low-revving 2.4 l four under the seats, a long, heavily packed system.
+local van = {
+    model = "inline_four",
+    muffler = {
+        inlet_length = 2.30, inlet_diameter = 0.050,
+        chamber_length = 0.66, chamber_diameter = 0.190,
+        outlet_length = 0.90, outlet_diameter = 0.047,
+        packing = 0.92,
+    },
+}
+
 local function motor(settings, idleRpm, exhaustTrimDb)
     loop()
     local rpm = param("rpm", idleRpm)
@@ -68,4 +79,5 @@ sound("motor_sport", function() return motor(sport, 850, -4) end)
 sound("motor_wagon", function() return motor(wagon, 800, -6) end)
 sound("motor_hatch", function() return motor(hatch, 900, -3) end)
 sound("motor_mv6", function() return motor(mv6, 1000, -5) end)
+sound("motor_van", function() return motor(van, 750, -7) end)
 return motor(sedan, 900)
