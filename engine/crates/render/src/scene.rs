@@ -654,6 +654,7 @@ impl GameStyle {
 
 /// Paint a distant landscape into the uploaded HDR panorama. Receives width,
 /// height, linear RGBA, azimuth offset in radians, horizon RGB and world sun.
+/// Write composited RGB and the fraction of open sky in alpha (1 = clear).
 /// Applied after light integration. The source sky remains unmodified.
 pub type SkyBackdrop = Box<dyn Fn(u32, u32, &mut [[f32; 4]], f32, Vec3, Vec3) + Send + Sync>;
 
@@ -695,6 +696,8 @@ pub struct Scene {
     /// `Renderer::set_car_materials` replaces them without a rebuild.
     pub car_materials: Vec<GpuCarMaterial>,
     pub blended_materials: HashMap<u32, BlendMaterial>,
+    /// Fixed waterline centres (xyz) and radii in metres. See add_water_obstacle.
+    pub water_obstacles: Vec<[f32; 4]>,
     pub grass_ranges: Vec<crate::grass::GrassRange>,
     /// GPU-generated ground cover: terrain/settings/recipes once, no CPU tuft stream.
     pub meadow: Option<crate::meadow_data::MeadowField>,
@@ -834,8 +837,8 @@ pub struct Scene {
     pub noise: Option<crate::noise_field::NoiseField>,
     /// Equirectangular HDR sky, linear RGB.
     pub sky: Option<(u32, u32, Vec<[f32; 4]>)>,
-    /// Optional visual horizon for image-based skies. Physical skies use
-    /// their calibrated radiance and atmosphere tables directly.
+    /// Optional visual horizon for HDR panoramas and baked atmospheres.
+    /// Pass this to Renderer::update_sky_with_backdrop for live changes.
     pub sky_backdrop: Option<SkyBackdrop>,
     /// Absolute, sun-disc-free radiance with its solar state supplied by the
     /// atmosphere bake. Bypass HDRI brightest-pixel rotation and lux rescaling.
@@ -1058,13 +1061,22 @@ impl Scene {
 
     /// A rippled water surface with an untextured tint. Supply depth above
     /// the bed in UV.x and coverage (0 at open edges, 1 inside) in UV.y.
-    /// For horizontal water, a horizontal normal supplies the downstream
-    /// direction instead. Upward normals give stationary open water.
+    /// Use [vx, -1, vz] as the raw vertex normal for a current in metres
+    /// per second. Horizontal unit normals retain the default 0.7 m/s drift.
+    /// Upward normals give stationary open water.
     pub fn set_material_water(&mut self, material: u32, alpha: f32) {
         self.set_material_blend(material, alpha, true);
         let blend = self.blended_materials.get_mut(&material).unwrap();
         blend.water = true;
         blend.refraction = None;
+    }
+
+    /// Register one of up to 32 fixed obstacles for blended water at scene construction.
+    /// Supply its world-space waterline centre and radius, not the bed contact.
+    pub fn add_water_obstacle(&mut self, centre: [f32; 3], radius: f32) {
+        assert!(self.water_obstacles.len() < crate::water::MAX_OBSTACLES);
+        assert!(centre.iter().all(|v| v.is_finite()) && radius.is_finite() && radius > 0.);
+        self.water_obstacles.push([centre[0], centre[1], centre[2], radius]);
     }
 
     /// Refract the opaque scene behind this blended material (see

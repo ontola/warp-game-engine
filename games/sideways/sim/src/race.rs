@@ -53,6 +53,9 @@ impl Control {
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
 pub struct Settings {
     pub vegetation: crate::vegetation::Vegetation,
+    /// Live play only. Replays store the resolved season in vegetation.
+    #[serde(skip)]
+    pub shuffle_seasons: bool,
     pub stage_km: f64,
     pub rivals: usize,
     pub contact: bool,
@@ -68,9 +71,23 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { vegetation: Default::default(), stage_km: 3.0, rivals: 1, contact: true, weather: None, manual: false, bots: 1, start_at: 0.0, land: None }
+        Settings { vegetation: Default::default(), shuffle_seasons: false, stage_km: 3.0, rivals: 1, contact: true, weather: None, manual: false, bots: 1, start_at: 0.0, land: None }
     }
 }
+
+/// Use a separate stream so changing the season cannot move the route,
+/// change the weather draw or affect the AI. Avoid back-to-back duplicates.
+fn draw_season(route: Pcg, last: Option<crate::vegetation::Season>) -> crate::vegetation::Season {
+    use crate::vegetation::Season::*;
+    let choices = [Spring, Summer, Autumn, Winter];
+    let mut draw = Pcg::new(route.stream_state() ^ 0x7365_6173_6f6e_7321);
+    let count = choices.len() - usize::from(last.is_some());
+    choices.into_iter().filter(|&s| Some(s) != last)
+        .nth(draw.next_u32() as usize % count).unwrap()
+}
+
+/// The season of the first stage of a race with `shuffle_seasons`.
+pub fn first_season(seed: u64) -> crate::vegetation::Season { draw_season(Pcg::new(seed), None) }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Player {
@@ -253,7 +270,13 @@ impl Race {
     pub fn new_stage(&mut self, timings: &mut Timings) { slowly::at_once(self.new_stage_slowly(timings)); }
 
     async fn new_stage_slowly(&mut self, timings: &mut Timings) {
-        self.stage_origin = Some((self.rng, self.settings.clone(), self.frame));
+        if self.settings.shuffle_seasons {
+            let last = (self.round > 0).then_some(self.settings.vegetation.season);
+            self.settings.vegetation.season = draw_season(self.rng, last);
+        }
+        let mut captured = self.settings.clone();
+        captured.shuffle_seasons = false;
+        self.stage_origin = Some((self.rng, captured, self.frame));
         self.round += 1;
         self.stats.stages += 1;
         let (w, wet) = WEATHERS[(self.rng.next_u32() % 4) as usize];
@@ -618,6 +641,32 @@ mod human_control_tests {
     fn control_rejects_nonfinite_and_clamps_device_ranges() {
         assert_eq!(Control { throttle: f64::NAN, brake: f64::INFINITY, steer: -4.0, handbrake: 3.0, shift: -9, recover: true }.sanitized(),
             Control { throttle: 0.0, brake: 0.0, steer: -1.0, handbrake: 1.0, shift: -1, recover: true });
+    }
+
+    #[test]
+    fn shuffled_seasons_cover_the_year_without_changing_the_route_or_replays() {
+        use crate::vegetation::Season::*;
+        for season in [Spring, Summer, Autumn, Winter] {
+            assert!((0..64).any(|s| draw_season(Pcg::new(s), None) == season));
+            assert!((0..64).all(|s| draw_season(Pcg::new(s), Some(season)) != season));
+        }
+        let cars = Cars::load(None).unwrap();
+        let fixed = Settings { stage_km: 0.2, ..Settings::default() };
+        let mut a = Race::new(73, fixed.clone(), cars.clone());
+        let mut b = Race::new(73, Settings { shuffle_seasons: true, ..fixed }, cars.clone());
+        let first = b.stage.vegetation.season;
+        assert_eq!(a.rng, b.rng);
+        for race in [&mut a, &mut b] { race.new_stage(&mut Timings::default()); }
+        assert_eq!(a.stage.vegetation.season, Summer);
+        assert_ne!(b.stage.vegetation.season, first);
+        assert_eq!(a.rng, b.rng);
+        assert_eq!(a.stage.noise_seed, b.stage.noise_seed);
+        assert_eq!(a.stage.detail_seed, b.stage.detail_seed);
+        let (stream, resolved, frame) = b.stage_origin.clone().unwrap();
+        assert!(!resolved.shuffle_seasons);
+        let replay = Race::from_stage_stream(stream, resolved, cars, frame, 1);
+        assert_eq!(b.stage.vegetation, replay.stage.vegetation);
+        assert_eq!(b.rng, replay.rng);
     }
 
     #[test]

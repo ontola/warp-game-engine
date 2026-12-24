@@ -1,6 +1,7 @@
 -- Port Meridian. Streets, sidewalk loops and collision all use metres in the
 -- same coordinate system. Buildings and civic landmarks are generated once.
 local room = require("room")
+local sea = require("harbor")
 local roof = require("tower_roof")
 local refuge = require("refuge")
 local furniture = require("street_furniture")
@@ -656,9 +657,10 @@ local function avenue(s,slabs)
 end
 
 local function harbor()
+    sea.breakwater()
     -- Two dockside gantries break the eastern silhouette above the sheds.
     for _,z in {-114,108} do
-        box(181,-1.65,z,12,3.3,19,"#819190")
+        box(181,-2.1,z,12,4.2,19,"#819190")
         for _,x in {176.8,184.8} do
             for _,j in {-1,1} do box(x,8.1,z+6*j,.72,16.2,.8,"#cd7049") end
         end
@@ -687,7 +689,7 @@ local function mooredFerry()
         world.spawn("cube",{pos=v(x,y,z),size=v(w,h,d),color=color,surface=surface,
             tag="scenery",solid=false},root)
     end
-    part(0,-.55,0,11,2.3,50,"#3f5962")
+    part(0,-1.85,0,11,4.9,50,"#3f5962")
     part(0,.68,0,10.8,.34,49,"#c0aa86")
     for i=0,3 do
         part(-2.35,2.1,-15+i*6,3.6,2.6,5.4,CONTAINERS[1+i],CONTAINER)

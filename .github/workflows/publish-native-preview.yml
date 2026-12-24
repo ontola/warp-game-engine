@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ontola/splitscreen-club
-          ref: 3dcb76d6dc4258cc1dce63e761833deda59afba2
+          ref: 2fef97475351eba79f740cb436d105cbc3739769
           sparse-checkout: /scripts/gamenight-publish.py
           sparse-checkout-cone-mode: false
           persist-credentials: false

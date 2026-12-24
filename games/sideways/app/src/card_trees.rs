@@ -1,7 +1,9 @@
 //! Sideways' forest: the Warp Vegetation card tier, one shared cluster
 //! hierarchy per grown specimen for both native road placements and the background.
+use render::tree_impostor::Mode;
 use assets::woodland;
 use sideways::stage::Stage;
+use sideways::vegetation::Season;
 use glam::Vec3;
 use render::{
     Scene,
@@ -92,18 +94,51 @@ const CARD_MODELS: [&str; 4] = ["spruce-a", "pine-a", "birch-a", "broadleaf-a"];
 /// phone-tier cards of the same tree.
 const CARD_HANDOFF: f32 = 0.02;
 
+/// Linear multipliers for the four different atlas colours. The six forms
+/// come in pairs from sheltered to open. Stagger the pair so neighbouring
+/// trees change colour at different rates. The card baker grades the inner
+/// sprays at 0.52, the middle at 0.76 and the exposed tips at 1.0.
+fn leaf_tint(season: Season, species: &str, form: usize, shade: f32) -> [f32; 3] {
+    use Season::*;
+    let exposure = [0.30, 0.0, 0.71, 0.24, 1.0, 0.59][form];
+    let tips = ((shade - 0.52) / 0.48).clamp(0.0, 1.0);
+    let (inner, outer) = match (season, species) {
+        (Spring, "spruce") => ([0.94, 1.04, 1.03], [1.58, 1.46, 1.10]),
+        (Spring, "pine") => ([0.92, 1.04, 0.96], [1.38, 1.32, 0.85]),
+        (Spring, "birch") => ([1.04, 1.18, 0.81], [1.76, 1.53, 0.73]),
+        (Spring, "broadleaf") => ([0.88, 1.15, 0.88], [1.60, 1.61, 0.70]),
+        // Golden birch and copper oak, interspersed with dark green needles.
+        (Autumn, "spruce") => ([0.77, 0.84, 0.94], [1.01, 0.98, 1.10]),
+        (Autumn, "pine") => ([0.84, 0.86, 0.78], [1.10, 0.99, 0.83]),
+        (Autumn, "birch") => ([1.46, 1.02, 0.48], [3.90, 0.77, 0.26]),
+        (Autumn, "broadleaf") => ([1.63, 0.84, 0.73], [4.42, 0.34, 0.43]),
+        // Frost catches the outer sprays. Keep the centre of a pine dark.
+        (Winter, "spruce") => ([0.62, 0.69, 1.56], [2.38, 1.74, 5.37]),
+        (Winter, "pine") => ([0.60, 0.67, 1.16], [1.65, 1.16, 2.64]),
+        (Winter, "birch") => ([0.55, 0.34, 1.65], [2.22, 1.33, 6.38]),
+        (Winter, "broadleaf") => ([0.78, 0.45, 2.12], [2.76, 1.60, 7.45]),
+        _ => return [1.0; 3],
+    };
+    let t = match season {
+        Autumn => 0.70 * exposure + 0.30 * tips,
+        Winter => 0.26 * exposure + 0.74 * tips,
+        _ => 0.46 * exposure + 0.54 * tips,
+    };
+    std::array::from_fn(|i| inner[i] + (outer[i] - inner[i]) * t)
+}
+
 fn card_tier(
     scene: &mut Scene,
     path: &std::path::Path,
     height: f32,
-    tint: [f32; 3],
+    species: &str,
+    season: Season,
 ) -> Result<Vec<Vec<assets::gltf::Primitive>>, String> {
-    let first = scene.materials.len();
     let mut forms = woodland::read(scene, path)?;
     if forms.len() != woodland::VARIANTS {
         return Err(format!("{}: expected {} tree forms, got {}", path.display(), woodland::VARIANTS, forms.len()));
     }
-    for prims in &mut forms {
+    for (form, prims) in forms.iter_mut().enumerate() {
         // Scale each asymmetric crown from the baked root, including the
         // phone tier whose bounds can extend further below the soil.
         let top = prims.iter().flat_map(|p| &p.vertices).map(|v| v.pos[1]).fold(0.0, f32::max);
@@ -114,12 +149,17 @@ fn card_tier(
         for v in prims.iter_mut().flat_map(|p| &mut p.vertices) {
             v.pos = v.pos.map(|x| x * scale);
         }
-    }
-    // Forms share a palette. Apply the stage tint once per leaf material.
-    for m in &mut scene.materials[first..] {
-        if m.flags & THIN_FOLIAGE != 0 {
-            for (channel, factor) in m.tint.iter_mut().zip(tint) {
-                *channel *= factor;
+        // All six forms share their source palette. Give each its own
+        // leaf colours before baking distant projections, reusing the atlas
+        // and wind map. Summer keeps even the original material indices.
+        if season != Season::Summer {
+            for part in prims {
+                let mut m = scene.materials[part.material as usize];
+                if m.flags & THIN_FOLIAGE != 0 {
+                    let tint = leaf_tint(season, species, form, m.tint[0]);
+                    m.tint = std::array::from_fn(|i| m.tint[i] * tint[i]);
+                    part.material = scene.add_material(m);
+                }
             }
         }
     }
@@ -145,12 +185,12 @@ type Tier = Vec<Vec<assets::gltf::Primitive>>;
 
 /// The near and far cards of one species and its last strips, or their heavy
 /// steps from `render::precook` where [`species_ahead`] ran.
-fn species(scene: &mut Scene, id: &str, model: &str, tint: [f32; 3], dir: &std::path::Path) -> Result<(Tier, Tier, Vec<Option<ClusterMesh>>), String> {
+fn species(scene: &mut Scene, id: &str, model: &str, season: Season, mode: Option<Mode>, dir: &std::path::Path) -> Result<(Tier, Tier, Vec<Option<ClusterMesh>>), String> {
     let height = crate::plant_species::find(id)?.recipe.height;
-    render::precook::scope(&format!("sideways/trees/{model}"), || {
-        let near = card_tier(scene, &dir.join(format!("{model}.glb")), height, tint)?;
-        let far = card_tier(scene, &dir.join(format!("{model}-low.glb")), height, tint)?;
-        let terminals = woodland::terminal_lods(scene, &far, app::graphics::tree_impostors());
+    render::precook::scope(&format!("sideways/trees/{model}/{season:?}/{mode:?}"), || {
+        let near = card_tier(scene, &dir.join(format!("{model}.glb")), height, id, season)?;
+        let far = card_tier(scene, &dir.join(format!("{model}-low.glb")), height, id, season)?;
+        let terminals = woodland::terminal_lods(scene, &far, mode);
         Ok((near, far, terminals))
     })
 }
@@ -158,8 +198,8 @@ fn species(scene: &mut Scene, id: &str, model: &str, tint: [f32; 3], dir: &std::
 /// Inside `render::precook::record`: the work of species `k` in
 /// [`add_card_sources`].
 #[allow(dead_code)] // The browser build's.
-pub fn species_ahead(k: usize, dir: &std::path::Path) -> Result<(), String> {
-    species(&mut Scene::default(), TREE_IDS[k], CARD_MODELS[k], [1.0; 3], dir).map(|_| ())
+pub fn species_ahead(k: usize, season: Season, mode: Option<Mode>, dir: &std::path::Path) -> Result<(), String> {
+    species(&mut Scene::default(), TREE_IDS[k], CARD_MODELS[k], season, mode, dir).map(|_| ())
 }
 
 /// The files of species `k`.
@@ -170,15 +210,20 @@ pub fn species_files(k: usize, dir: &std::path::Path) -> [std::path::PathBuf; 2]
 
 pub fn add_card_sources(
     scene: &mut Scene,
-    tint: [f32; 3],
+    season: Season,
     mesh_names: &mut Vec<String>,
     dir: &std::path::Path,
 ) -> Result<(Vec<usize>, Value), String> {
+    card_sources(scene, season, app::graphics::tree_impostors(), mesh_names, dir)
+}
+
+/// [`add_card_sources`] with the last strips `mode` asks for.
+pub(crate) fn card_sources(scene: &mut Scene, season: Season, mode: Option<Mode>, mesh_names: &mut Vec<String>, dir: &std::path::Path) -> Result<(Vec<usize>, Value), String> {
     let mut ids = Vec::with_capacity(CARD_MESHES);
     let mut sources = Vec::with_capacity(CARD_MESHES);
     for (id, model) in TREE_IDS.into_iter().zip(CARD_MODELS) {
         let height = crate::plant_species::find(id)?.recipe.height;
-        let (near, far, terminals) = species(scene, id, model, tint, dir)?;
+        let (near, far, terminals) = species(scene, id, model, season, mode, dir)?;
         let handoff = height * CARD_HANDOFF;
         for (form, ((near, far), terminal)) in near.iter().zip(&far).zip(terminals).enumerate() {
             let near = fixed(near, height);
@@ -209,6 +254,44 @@ mod tests {
     use render::scene::{ALPHA_TEST, BARK_LAYER, TWO_SIDED};
 
     #[test]
+    fn species_keep_distinct_seasonal_colours_in_sun_and_shade() {
+        use Season::*;
+        // Approximate linear RGB of the opaque texels in each source atlas.
+        // Judge the resulting leaves, since their source greens differ.
+        for (species, rgb) in [
+            ("spruce", [0.074, 0.126, 0.044]),
+            ("pine", [0.115, 0.211, 0.094]),
+            ("birch", [0.169, 0.307, 0.070]),
+            ("broadleaf", [0.105, 0.200, 0.046]),
+        ] {
+            for shade in [0.52, 0.76, 1.0] {
+                let mut autumn = Vec::new();
+                for form in 0..woodland::VARIANTS {
+                    let colour = |season| {
+                        let tint = leaf_tint(season, species, form, shade);
+                        Vec3::from_array(rgb) * Vec3::from_array(tint)
+                    };
+                    assert_eq!(colour(Summer), Vec3::from_array(rgb));
+                    assert!(colour(Spring).y > colour(Summer).y);
+                    assert!(colour(Winter).z > colour(Winter).x);
+                    let fall = colour(Autumn);
+                    if matches!(species, "pine" | "spruce") {
+                        assert!(fall.y > fall.x);
+                    } else {
+                        assert!(fall.x > fall.z * 2.0);
+                    }
+                    assert!(!autumn.contains(&fall));
+                    autumn.push(fall);
+                }
+                assert!(autumn[4].x > autumn[1].x);
+                if species == "broadleaf" {
+                    assert!(autumn[4].x > 3.0 * autumn[4].y);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn tree_form_follows_the_grove_without_changing_species() {
         let mut used = [false; CARD_MESHES];
         for i in -2000..2000 {
@@ -228,9 +311,9 @@ mod tests {
         let height = crate::plant_species::find("pine").unwrap().recipe.height;
         for name in ["pine-a.glb", "pine-a-low.glb"] {
             let mut scene = Scene::default();
-            let forms = card_tier(&mut scene, &dir.join(name), height, [0.5, 1.0, 1.0]).unwrap();
+            let forms = card_tier(&mut scene, &dir.join(name), height, "pine", Season::Spring).unwrap();
             assert_eq!(scene.textures.len(), 1, "all forms of {name} share one atlas");
-            for parts in forms {
+            for (form, parts) in forms.into_iter().enumerate() {
                 let top = parts.iter().flat_map(|p| &p.vertices).map(|v| v.pos[1]).fold(0.0, f32::max);
                 assert!((top - height).abs() < 1e-4);
                 let mut ring = Vec::new();
@@ -240,7 +323,10 @@ mod tests {
                         assert!(material.tint[0] > 0.0, "leaf tint changed the wood");
                         ring.extend(part.vertices.iter().filter(|v| v.pos[1] == 0.0).map(|v| Vec3::from_array(v.pos)));
                     } else {
-                        assert_eq!(material.tint[0], 0.5 * material.tint[1], "apply tint once");
+                        assert!([0.52, 0.76, 1.0].into_iter().any(|shade| {
+                            let tint = leaf_tint(Season::Spring, "pine", form, shade);
+                            material.tint == tint.map(|v| v * shade)
+                        }), "apply tint once");
                     }
                 }
                 assert!(ring.len() >= 3, "{name} has no trunk at ground level");
@@ -255,7 +341,7 @@ mod tests {
         let mut scene = Scene::default();
         let mut names = Vec::new();
         let dir = sideways::game_assets::root().join("assets/trees/cards");
-        let (ids, source) = add_card_sources(&mut scene, [1.0; 3], &mut names, &dir).unwrap();
+        let (ids, source) = add_card_sources(&mut scene, Season::Summer, &mut names, &dir).unwrap();
         assert_eq!(ids.len(), CARD_MESHES);
         assert_eq!(scene.tree_wind_meshes, ids);
         assert_eq!(source["sources"].as_array().unwrap().len(), ids.len());

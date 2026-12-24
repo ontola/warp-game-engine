@@ -18,11 +18,14 @@ pub(crate) enum Loose {
     Bale,
     /// A 70 cm traffic cone lining the start.
     Cone,
+    /// A folding rally board, graphics facing local +Z.
+    Board,
 }
 
 impl Loose {
     fn kind(self) -> knockdown::Kind {
         match self {
+            Self::Board => knockdown::Kind { half: Vec3::new(1.25, 0.445, 0.23), mass: 9.0, give: 0.0, lift: 0.24, tall: false, pointed: false },
             Self::Bale => knockdown::Kind { half: Vec3::new(0.6, 0.23, 0.25), mass: 22.0, give: 0.0, lift: 0.3, tall: false, pointed: false },
             Self::Cone => knockdown::Kind { half: Vec3::new(0.18, 0.35, 0.18), mass: 3.5, give: 0.0, lift: 0.45, tall: false, pointed: true },
         }
@@ -206,7 +209,10 @@ impl Posts {
         let kind = match self.kinds.iter().find(|(l, _)| *l == loose) {
             Some(&(_, k)) => k,
             None => {
-                let k = self.knockdown.add_kind(loose.kind());
+                let k = match loose {
+                    Loose::Board => self.knockdown.add_box_kind(loose.kind()),
+                    Loose::Cone | Loose::Bale => self.knockdown.add_kind(loose.kind()),
+                };
                 self.kinds.push((loose, k));
                 k
             }

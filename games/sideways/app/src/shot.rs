@@ -202,6 +202,7 @@ pub fn prepare(a: &ShotArgs) -> Result<Setup, String> {
     log.extend(built.log.iter().map(|l| format!("  {l}")));
     log.push(format!("scene: {:.0} ms", t.ms()));
     let mut light = Lighting::default();
+    light.snow = race.stage.vegetation.ground_snow();
     light.time = race.frame as f32 / 120.0;
     light.lod_pixels = a.lod_pixels;
     match race.weather {

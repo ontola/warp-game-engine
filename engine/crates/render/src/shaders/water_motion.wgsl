@@ -26,51 +26,55 @@ fn field_rapids(uv: vec2<f32>) -> f32 {
 // Deflect the incident current around the shoulders. The upstream pillow
 // stays against the rock. Two shear lines peel away and feed alternating
 // crests in the lee. Phase is local to a rock, never camera-relative.
-fn water_break(p: vec2<f32>, axis: vec2<f32>, time: f32) -> WaterMotion {
+fn water_breaker(p: vec2<f32>, axis: vec2<f32>, time: f32, b: vec4<f32>, result: ptr<function, WaterMotion>) {
     let side = vec2<f32>(-axis.y, axis.x);
+    let delta = p - b.xy;
+    let d2 = dot(delta, delta);
+    if b.w <= 0.0 || d2 > 42.25 { return; }
+    let r = b.z;
+    let x = dot(delta, axis) / r;
+    let y = dot(delta, side) / r;
+    if x < -1.9 || x > 6.0 || abs(y) > 2.6 { return; }
+    let d = sqrt(d2 + 0.001) / r;
+    let radial = delta / (r * d);
+    let across = abs(y);
+    let near = 1.0 - smoothstep(0.94, 1.82, d);
+    let front = 1.0 - smoothstep(-0.74, 0.55, x);
+    let lee = smoothstep(0.0, 1.15, x) * (1.0 - smoothstep(1.25, 6.0, x))
+        * (1.0 - smoothstep(20.0, 42.25, d2));
+    let phase = time * (4.8 + 2.3 * b.w) + r * 21.0;
+    let curl = sin(phase - 3.9 * x + 0.8 * sin(phase * 0.73 - y));
+    let band = across - (0.90 + 0.22 * x) - 0.20 * curl * sign(y) * lee;
+    let shear = (1.0 - smoothstep(0.05, 0.50, abs(band))) * smoothstep(0.0, 0.65, x)
+        * (1.0 - smoothstep(0.8, 3.5, x));
+    let wake = lee * (1.0 - smoothstep(0.34, 1.1 + 0.15 * x, abs(y - 0.31 * curl)));
+    let pulse = sin(phase * 1.8 - 7.0 * x + 1.6 * y);
+    let lip = d - 1.03 + 0.06 * pulse;
+    let bow = front * exp(-12.0 * lip * lip);
+    let ridge = shear * (0.78 + 0.22 * pulse);
+    let k = 0.5 + 0.5 * b.w;
+    (*result).rise += k * (0.14 * bow + 0.074 * ridge + wake * (0.056 * pulse - 0.032));
+    (*result).slope += k * (-3.36 * lip * bow * radial - 0.28 * ridge * side * clamp(band * 5.0, -1.0, 1.0)
+        - 0.38 * wake * cos(phase * 1.8 - 7.0 * x + 1.6 * y) * axis);
+    (*result).turn += k * (near * (0.67 * side * clamp(-x * y * 1.7, -1.0, 1.0)
+        + axis * (0.56 * across - 0.65 * front)) + wake * (0.42 * curl * side - 0.56 * axis));
+    (*result).foam = max((*result).foam, k * (near * (0.43 + 0.42 * front) + 0.51 * bow +
+        ridge * 0.73 + wake * (0.68 + 0.25 * pulse)));
+}
+
+fn water_break(p: vec2<f32>, axis: vec2<f32>, time: f32) -> WaterMotion {
     var m: WaterMotion;
     let centre = vec2<i32>(floor(p / RIVER_OBSTACLE_CELL));
     for (var j = -1; j <= 1; j++) {
         for (var i = -1; i <= 1; i++) {
             let b = river_obstacle(centre + vec2<i32>(i, j));
-            let delta = p - b.xy;
-            let d2 = dot(delta, delta);
-            if b.w <= 0.0 || d2 > 42.25 { continue; }
-            let r = b.z;
-            let x = dot(delta, axis) / r;
-            let y = dot(delta, side) / r;
-            if x < -1.9 || x > 6.0 || abs(y) > 2.6 { continue; }
-            let d = sqrt(d2 + 0.001) / r;
-            let radial = delta / (r * d);
-            let across = abs(y);
-            let near = 1.0 - smoothstep(0.94, 1.82, d);
-            let front = 1.0 - smoothstep(-0.74, 0.55, x);
-            let lee = smoothstep(0.0, 1.15, x) * (1.0 - smoothstep(1.25, 6.0, x))
-                * (1.0 - smoothstep(20.0, 42.25, d2));
-            let phase = time * (4.8 + 2.3 * b.w) + r * 21.0;
-            let curl = sin(phase - 3.9 * x + 0.8 * sin(phase * 0.73 - y));
-            let band = across - (0.90 + 0.22 * x) - 0.20 * curl * sign(y) * lee;
-            let shear = (1.0 - smoothstep(0.05, 0.50, abs(band))) * smoothstep(0.0, 0.65, x)
-                * (1.0 - smoothstep(0.8, 3.5, x));
-            let wake = lee * (1.0 - smoothstep(0.34, 1.1 + 0.15 * x, abs(y - 0.31 * curl)));
-            let pulse = sin(phase * 1.8 - 7.0 * x + 1.6 * y);
-            let lip = d - 1.03 + 0.06 * pulse;
-            let bow = front * exp(-12.0 * lip * lip);
-            let ridge = shear * (0.78 + 0.22 * pulse);
-            let k = 0.5 + 0.5 * b.w;
-            m.rise += k * (0.14 * bow + 0.074 * ridge + wake * (0.056 * pulse - 0.032));
-            m.slope += k * (-3.36 * lip * bow * radial - 0.28 * ridge * side * clamp(band * 5.0, -1.0, 1.0)
-                - 0.38 * wake * cos(phase * 1.8 - 7.0 * x + 1.6 * y) * axis);
-            m.turn += k * (near * (0.67 * side * clamp(-x * y * 1.7, -1.0, 1.0)
-                + axis * (0.56 * across - 0.65 * front)) + wake * (0.42 * curl * side - 0.56 * axis));
-            m.foam = max(m.foam, k * (near * (0.43 + 0.42 * front) + 0.51 * bow +
-                ridge * 0.73 + wake * (0.68 + 0.25 * pulse)));
+            water_breaker(p, axis, time, b, &m);
         }
     }
     return m;
 }
 
-// The same contact segments as transparent water. Advect both ends by
+// All surfaces read one contact list. Advect both ends by
 // their individual ages, then find the closest point on that moving line.
 // Keep the strongest stroke so many samples don't amplify one impact.
 fn water_contact(p: vec3<f32>, velocity: vec2<f32>) -> vec4<f32> {
@@ -110,17 +114,20 @@ fn water_contact(p: vec3<f32>, velocity: vec2<f32>) -> vec4<f32> {
 
 fn water_motion(p: vec3<f32>, velocity: vec2<f32>, depth: f32, time: f32, rock_bed: f32) -> WaterMotion {
     let speed = length(velocity);
+    var broken: WaterMotion;
+    if speed > 0.25 && rock_bed > 0.0 {
+        broken = water_break(p.xz, velocity / speed, time);
+    }
+    return water_response(p, velocity, depth, time, rock_bed, broken);
+}
+
+// The obstacle field may come from the terrain, an authored channel or a harbour.
+fn water_response(p: vec3<f32>, velocity: vec2<f32>, depth: f32, time: f32, rock_bed: f32, broken: WaterMotion) -> WaterMotion {
+    let speed = length(velocity);
     let power = smoothstep(0.4, 4.5, speed);
     let wet = smoothstep(0.025, 0.27, depth);
-    var m: WaterMotion;
-    if speed > 0.25 && rock_bed > 0.0 {
-        m = water_break(p.xz, velocity / speed, time);
-        let k = rock_bed * smoothstep(0.25, 1.4, speed) * (0.32 + 0.8 * power);
-        m.turn *= k;
-        m.rise *= k;
-        m.slope *= k;
-        m.foam *= k;
-    }
+    let k = rock_bed * smoothstep(0.25, 1.4, speed) * (0.32 + 0.8 * power);
+    var m = WaterMotion(broken.rise * k, broken.slope * k, broken.turn * k, broken.foam * k);
     // Long wind waves across pools, and shorter swells carried down
     // rapids. Restart the advected noise at zero weight to limit shear.
     let a = vec2<f32>(1.31, 0.86);

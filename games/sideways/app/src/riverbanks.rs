@@ -8,7 +8,7 @@ use render::{
     Scene,
     cluster::Vertex,
     primitives,
-    scene::{Material, THIN_FOLIAGE, TWO_SIDED},
+    scene::{Material, ROCK, THIN_FOLIAGE, TWO_SIDED},
 };
 use sideways::stage::{RIVER_STEP, River, Stage};
 use std::f32::consts::TAU;
@@ -386,12 +386,91 @@ fn placement_rng(stage: &Stage, river: &River) -> Pcg {
     Pcg::new(((stage.detail_seed as u32 as u64) << 32) | river.cross as u64)
 }
 
+struct ChannelRock {
+    centre: Vec3, // waterline
+    depth: f32,
+    radius: f32,
+}
+
+// Only decorate the finely sampled reach near each crossing. Use a
+// separate stream so changing the gravel never moves a hydraulic obstacle.
+fn channel_rocks(stage: &Stage, ground: &Ground<'_>) -> Vec<ChannelRock> {
+    let mut rocks: Vec<ChannelRock> = Vec::new();
+    for r in &stage.rivers {
+        let mut rng = placement_rng(stage, r);
+        for way in [-1., 1.] {
+            let mut distance = rng.randf_range_f32(6.6, 8.5);
+            let mut count = 0;
+            while distance <= 24. && count < 3 {
+                let station = (r.pts.len() / 2) as f32 + way * distance / RIVER_STEP as f32;
+                distance += rng.randf_range_f32(0.7, 1.4);
+                let i = station.floor() as usize;
+                if r.wet[i] == 0 || r.wet[i + 1] == 0 {
+                    continue;
+                }
+                let [a, b] = [r.pts[i], r.pts[i + 1]].map(|p| Vec2::new(p.x, p.y));
+                let across = (b - a).normalize().perp();
+                let offset = rng.randf_range_f32(-0.54, 0.54) * r.half as f32;
+                let p = a.lerp(b, station.fract()) + across * offset;
+                let Some(bed) = ground.height(p) else { continue };
+                let level = stage.water_level(p.x as f64, p.y as f64) as f32;
+                if level - bed < 0.18 || !ground.clear(p) {
+                    continue;
+                }
+                let radius = rng.randf_range_f32(0.48, 0.96);
+                let road = stage.locate(v3(p.x, bed, p.y), -1);
+                // Allow for the entire tilted stone plus the 80 cm shoulder,
+                // including where the channel bends back towards another road.
+                if road.index < 0 || road.offset.abs() < stage.width_at(road.along) + 1.3 + 1.5 * radius as f64 {
+                    continue;
+                }
+                if rocks.iter().any(|r| p.distance_squared(Vec2::new(r.centre.x, r.centre.z)) < 36.) {
+                    continue;
+                }
+                rocks.push(ChannelRock { centre: Vec3::new(p.x, level, p.y), depth: level - bed, radius });
+                count += 1;
+                distance += rng.randf_range_f32(5.5, 8.5);
+            }
+        }
+    }
+    rocks
+}
+
+fn add_boulders(scene: &mut Scene, stage: &Stage, ground: &Ground<'_>, names: &mut Vec<String>) {
+    let mut rng = Pcg::new(stage.detail_seed as u32 as u64 ^ 0x7d16_a2c9);
+    for rock in channel_rocks(stage, ground) {
+        let r = rock.radius;
+        let shade = rng.randf_range_f32(0.11, 0.22);
+        let mat = scene.add_material(Material {
+            tint: [shade, shade * 0.97, shade * rng.randf_range_f32(0.83, 1.05)],
+            layer: -1,
+            flags: ROCK,
+            scale: 0.08,
+            roughness: 0.52,
+            metal: 0.,
+        });
+        let bevel = rng.randf_range_f32(0.27, 0.46);
+        let block = primitives::hewn_block(mat, 6, bevel, 0.057, rng.next_u32());
+        let mesh = scene.add_mesh(&block.mesh());
+        let cap = r * rng.randf_range_f32(0.46, 0.95);
+        let foot = rock.depth + 0.42;
+        let scale = Vec3::new(2.26 * r, cap + foot, 1.93 * r);
+        let rot = Quat::from_rotation_y(TAU * rng.randf())
+            * Quat::from_rotation_z(rng.randf_range_f32(-0.26, 0.26));
+        let at = rock.centre - rot * Vec3::Y * ((foot - cap) * 0.5);
+        scene.add_instance(mesh, Affine3A::from_scale_rotation_translation(scale, rot, at));
+        scene.add_water_obstacle(rock.centre.to_array(), r);
+        names.push("river boulder".into());
+    }
+}
+
 pub(super) fn append(
     scene: &mut Scene,
     stage: &Stage,
     ground: &Ground<'_>,
     names: &mut Vec<String>,
 ) {
+    add_boulders(scene, stage, ground, names);
     let colors = Palette::new(scene);
     for river in &stage.rivers {
         let mut rng = placement_rng(stage, river);
@@ -438,6 +517,22 @@ mod tests {
                 }
             }
             let ground = Ground::new(&chunks, &[], &[]);
+            let boulders = channel_rocks(&stage, &ground);
+            assert!(boulders.len() <= stage.rivers.len() * 6);
+            if seed == 1 {
+                assert!(boulders.len() >= 2, "the 480 m ford should show the current splitting");
+            }
+            for (i, rock) in boulders.iter().enumerate() {
+                let [x, y, z] = rock.centre.to_array();
+                let p = Vec2::new(x, z);
+                assert_eq!(y, stage.water_level(x as f64, z as f64) as f32);
+                assert!(y > ground.height(p).unwrap() + 0.17);
+                let road = stage.locate(v3(x, y, z), -1);
+                assert!(road.offset.abs() > stage.width_at(road.along) + 0.8 + rock.radius as f64);
+                for other in &boulders[..i] {
+                    assert!(p.distance(Vec2::new(other.centre.x, other.centre.z)) >= 6.);
+                }
+            }
             let colors = Palette::new(&mut Scene::default());
             let mut rng = placement_rng(&stage, r);
             for way in [-1., 1.] {

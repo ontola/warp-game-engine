@@ -184,6 +184,7 @@ impl Driving {
             bots: seats,
             rivals: usize::from(seats == 1),
             stage_km: 1.0,
+            shuffle_seasons: true,
             weather: Some("clear".to_owned()),
             ..Default::default()
         };
@@ -472,7 +473,7 @@ impl Game for RallyGame {
     }
     fn first_scene(&self) -> Option<(&render::Scene, Lighting)> {
         let (round, built) = self.built.as_ref()?;
-        (*round == self.d().race.round).then(|| (&built.scene, stage_light(self.d().race.frame.saturating_sub(1) as f64 / f64::from(HZ))))
+        (*round == self.d().race.round).then(|| (&built.scene, stage_light(self.d().race.frame.saturating_sub(1) as f64 / f64::from(HZ), &self.d().race.stage)))
     }
     fn gpu_reset(&mut self) {
         self.built = None;
@@ -485,6 +486,7 @@ impl Game for RallyGame {
             "finished":p.finished,"penalty":p.penalty
         })).collect();
         Some(json!({"game":"sideways","tick":race.frame,"phase":race.phase,"clock":race.clock,"round":race.round,
+            "seed":self.seed,"route":race.stage.noise_seed,"season":race.stage.vegetation.season,
             "crowds":self.built.as_ref().map(|(_, b)| roadside_crowds::metadata(&b.scene)),
             "seats":self.d().humans.len(),"finish":race.stage.finish,"paused":self.menu.is_some(),"cars":cars}).to_string())
     }
@@ -509,7 +511,7 @@ impl Game for RallyGame {
         let order: Vec<usize> = seats_order.iter().map(|&s| d.humans[s]).collect();
         let cameras = d.cameras(&poses, &order, alpha);
         let seconds = (d.race.frame.saturating_sub(1) as f64 + f64::from(alpha)) / f64::from(HZ);
-        let light = stage_light(seconds);
+        let light = stage_light(seconds, &d.race.stage);
         let stage_changed = self.built.as_ref().is_none_or(|(r, _)| *r != d.race.round);
         self.smooth = Some(if stage_changed || frame.dt > SMOOTH_DT {
             0
@@ -576,7 +578,9 @@ impl Game for RallyGame {
     }
 }
 
-fn stage_light(seconds: f64) -> Lighting { Lighting { time: seconds as f32, taa: 1.0, ..Default::default() } }
+fn stage_light(seconds: f64, stage: &sideways::stage::Stage) -> Lighting {
+    Lighting { time: seconds as f32, snow: stage.vegetation.ground_snow(), taa: 1.0, ..Default::default() }
+}
 
 /// Load in the same shell and GPU device as the room or another built-in game.
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
@@ -592,7 +596,7 @@ pub async fn load(players: usize, seed: u64) -> Result<(app::Config, Box<dyn Gam
         .with(|s| s.borrow_mut().take())
         .filter(|(n, s, _, _)| *n == seats && *s == seed);
     #[cfg(target_arch = "wasm32")]
-    let ahead = spare.is_none().then(|| ahead::Ahead::start(&assets, seats));
+    let ahead = spare.is_none().then(|| ahead::Ahead::start(&assets, seats, seed));
     let (driving, spare_built) = match spare {
         Some((_, _, driving, built)) => (driving, built),
         #[cfg(any(target_arch = "wasm32", target_os = "android"))]

@@ -14,12 +14,18 @@ mod roadside_model;
 mod landmarks;
 #[path = "outcrops.rs"]
 mod outcrops;
-#[path = "skyline.rs"]
-mod skyline;
+#[path = "seasonal_ground.rs"]
+mod seasonal_ground;
 #[path = "undergrowth.rs"]
 mod undergrowth;
 #[path = "wildflowers.rs"]
 mod wildflowers;
+#[path = "pastures.rs"]
+mod pastures;
+#[path = "rally_identity.rs"]
+mod rally_identity;
+#[path = "rally_sites.rs"]
+mod rally_sites;
 #[path = "rally_furniture.rs"]
 mod rally_furniture;
 #[path = "stage_mesh.rs"]
@@ -463,13 +469,9 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     // Terrain layers, in the order shade.wgsl blends them.
     let (t0, gravel, trunk_a, trunk_b, bark, crown) = (layers[0], layers[5], layers[7], layers[8], layers[9], layers[10]);
     scene.load_sky(&r.join("assets/sky/sky_2k.hdr"))?;
-    let sky_seed = stage.noise_seed as u32;
-    scene.sky_backdrop = Some(Box::new(move |w,h,rgba,angle,horizon,sun| {
-        skyline::paint(sky_seed,w,h,rgba,angle,horizon,sun)
-    }));
     let m = |tint: [f32; 3], layer: i32, flags: u32, scale: f32| Material { tint, layer, roughness: 0.9, flags, scale, metal: 0.0 };
     // A biome's ground colour (--biome), relative to Sideways' own.
-    let terrain_mat = scene.add_material(m(stage.vegetation.land_tint, t0, TERRAIN, 4.0));
+    let terrain_mat = scene.add_material(m(stage.vegetation.ground_tint(), t0, TERRAIN, 4.0));
     let road_mat = scene.add_material(m([1.9, 1.85, 1.8], gravel, ROAD, 3.0));
     let trunk_a_mat = scene.add_material(m([1.0, 1.0, 1.0], trunk_a, 0, 1.0));
     let trunk_b_mat = scene.add_material(m([1.0, 1.0, 1.0], trunk_b, 0, 1.0));
@@ -570,7 +572,7 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
             (metadata, Some(pool))
         }
         Mode::Cards => {
-            let (meshes, metadata) = crate::plant_population::card_trees::add_card_sources(&mut scene, pine_tint, &mut mesh_names, &r.join("assets/trees/cards"))?;
+            let (meshes, metadata) = crate::plant_population::card_trees::add_card_sources(&mut scene, stage.vegetation.season, &mut mesh_names, &r.join("assets/trees/cards"))?;
             tree_meshes = meshes;
             (metadata, None)
         }
@@ -677,7 +679,7 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
         scene.dynamic_instances.push(range);
     }
     outcrops::append(&mut scene, stage, &ground, terrain_mat, &mut mesh_names);
-    let posts = rally_furniture::append(&mut scene, stage, &ground, &mut mesh_names);
+    let mut posts = rally_furniture::append(&mut scene, stage, &ground, &mut mesh_names);
     landmarks::append(&mut scene, stage, &ground, &mut mesh_names);
     for line in builder::barrier_lines(stage) {
         let pts: Vec<Vec3> = line.points.iter().map(|p| Vec3::new(p.x, p.y, p.z)).collect();
@@ -688,6 +690,8 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     }
     // Animated world actors precede the contiguous CPU-updated car range.
     let audience = crate::roadside_crowds::Audience::new(&mut scene, stage, &ground);
+    pastures::append(&mut scene, stage, &ground, &mut mesh_names);
+    rally_sites::append(&mut scene, stage, &ground, &mut mesh_names, audience.seats(), &mut posts);
     log.push(format!("roadside spectators: {} Warp Humans", audience.seats().len()));
     let mut car_textures = std::collections::HashMap::new();
     let mut dynamic_cars = Vec::new();
@@ -715,6 +719,7 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
         // Label every body, glass and wheel instance, including the fallback car.
         scene.set_instance_categories(first..scene.instances.len(), GeometryCategory::Cars);
     }
+    seasonal_ground::finish(&mut scene, stage, &[terrain_mat, stone_mat]);
     log.push(scene.stats());
     Ok(Built { scene, plants, posts, audience, mesh_names, log, cars: dynamic_cars, car_slots, live_ground_cover, procedural_grass, tree_source, tree_pool })
 }

@@ -1497,7 +1497,13 @@ impl LuaGame {
         l.vignette = p.vignette;
         l.grain = p.grain;
         l.aberration = p.aberration;
-        l.time = if l.sky_volume.is_some() || self.cfg.motion_swarm.is_some() { c.render_time(alpha) as f32 } else { c.tick as f32 / c.tick_rate };
+        // Surface waves and their contacts must use the same clock, including
+        // frames between contacts when only the background swell is visible.
+        l.time = if l.sky_volume.is_some() || self.cfg.motion_swarm.is_some() || c.world.water_active {
+            c.render_time(alpha) as f32
+        } else {
+            c.tick as f32 / c.tick_rate
+        };
         l
     }
 
@@ -2004,6 +2010,10 @@ impl Game for LuaGame {
             && let Some(r) = frame.renderer_mut() {
             r.update_daylight(gpu, cycle);
         }
+        let render_time = c.render_time(frame.alpha);
+        if let Some(wakes) = c.world.water_for_draw(render_time) {
+            frame.renderer_mut().ok_or("no renderer")?.set_water_wakes(gpu, wakes, render_time);
+        }
         let r = frame.renderer().ok_or("no renderer")?;
         // Authored detail levels follow this frame's cameras.
         let level_views: Vec<crate::world::LevelView> = c.roster.iter()
@@ -2014,13 +2024,13 @@ impl Game for LuaGame {
         c.world.flush_at(frame.gpu, r, frame.alpha)?;
         if c.world.scene.meadow.is_some() {
             let contacts = c.world.vehicle_footprints(&level_views, frame.alpha);
-            r.set_meadow_pressure(gpu, c.render_time(frame.alpha), &contacts)?;
+            r.set_meadow_pressure(gpu, render_time, &contacts)?;
         }
         let sway = !c.world.scene.tree_wind_meshes.is_empty() && !r.low_tier();
         if sway || c.world.scene.meadow.is_some() {
             // Share the meadow gust and interpolated clock across all seats.
             let wind = render::wind::WindState {
-                time_seconds: c.render_time(frame.alpha), strength: 0.35, tree_shear: 0.045, ..Default::default()
+                time_seconds: render_time, strength: 0.35, tree_shear: 0.045, ..Default::default()
             };
             if sway { r.set_wind(gpu, &wind)?; } else { r.set_meadow_wind(&wind)?; }
         }
@@ -2038,7 +2048,7 @@ impl Game for LuaGame {
             r.prepare_depth_of_field(frame.gpu);
             c.world.lens_prepared = Some(true);
         }
-        let blast_time = c.render_time(frame.alpha) as f32;
+        let blast_time = render_time as f32;
         let blast_lights = if let Some(explosions) = &mut c.world.explosions {
             if rebuild { explosions.renderer_replaced(); }
             explosions.flush(frame.gpu, r, blast_time)?;
@@ -2164,5 +2174,48 @@ impl live::SoundHook for LuaGame {
         check_params(&patch, params)?;
         let opts = audio::cli::Opts { set: params.to_vec(), seconds, ..Default::default() };
         Ok(Box::new(move || audio::cli::report(&patch, &opts).map(|t| vec![live::Content::Text(t)])))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn water_contacts_follow_the_render_clock_and_clear_once() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates/platformer");
+        let mut game = LuaGame::load(&path, &Overrides::default(), None).unwrap();
+        game.luau(r#"
+            local p = vector.create(4, -3.5, 6)
+            assert(not pcall(fx.water, -1, p, 1))
+            assert(not pcall(fx.water, 1.5, p, 1))
+            assert(not pcall(fx.water, 1, p, 0/0))
+            assert(not pcall(fx.water, 1, vector.create(0/0, 0, 0), 1))
+            fx.water(2, p, 0)
+            fx.water(1, p, 0.6)
+        "#).unwrap();
+        game.tick(&[Controls::default()]);
+        game.luau("fx.water(1, vector.create(4.4, -3.5, 6), 0.8)").unwrap();
+        let mid = game.core().render_time(0.5);
+        assert!(mid > 0.0);
+        assert_eq!(game.lighting(0.5).time, mid as f32);
+        {
+            let mut c = game.core();
+            assert_eq!(c.world.water_for_draw(mid).unwrap().len(), 1);
+            assert!(c.world.water_for_draw(mid + 1.0).unwrap().is_empty());
+            assert!(c.world.water_for_draw(mid + 1.0).is_none());
+            c.phase = Phase::Draw;
+        }
+        assert_eq!(game.lighting(0.5).time, mid as f32);
+        let hit = "fx.water(1, vector.create(4, -3.5, 6), 1)";
+        assert!(game.luau(hit).unwrap_err().contains("draw"));
+        game.core().phase = Phase::Sim;
+        game.luau(hit).unwrap();
+        let now = game.core().render_time(1.0);
+        assert_eq!(game.core().world.water_for_draw(now).unwrap().len(), 1);
+        game.luau("world.clear()").unwrap();
+        assert!(!game.core().world.water_active);
+        assert!(game.core().world.water_for_draw(now).unwrap().is_empty());
+        assert!(game.core().world.water_for_draw(now).is_none());
     }
 }
