@@ -54,6 +54,7 @@ uses `promote-play.py auto` to install verified main pushes. Check the public
 | `engine/tools/` | Python diagnostics: frame budgets, hitches, scenario replay. |
 | `games/sideways/` | The rally game: `sim` (simulation), `app` (renderer integration, the `cli` package builds the `sideways` executable), `determinism` (`gdcompat`: deterministic math/RNG, not Godot), assets, scenarios, tools. |
 | `games/growing-guns/`, `games/spellstorm/` | Rust games with `sim` and `app` crates. Growing Guns is a port of the Godot game (github.com/ontola/growing-guns); its README's status tables say how far the port is: update them in the same commit as any change a player would notice (a test checks modifiers, settings, knobs and the card count). |
+| `games/rotorwash/` | Two-seat helicopter sim on `terrain_fly` (embedded as a module): `sim` (flight, systems, cockpit, mission), `app`, cockpit and mission in `data/*.luau`. |
 | `games/hello-warp/`, `neon-siege/`, `neon-trails/`, `stack-together/`, `downhill-rush/`, `bombing-bugs/` | Luau games run by `warp run games/NAME` (no Rust). |
 | `lobbies/game-room/` | Splitscreen Club's lobby game. Its [DESIGN.md](lobbies/game-room/DESIGN.md) is the UI design guide for all club chrome (browser host, lobby HUD, catalog, overlays, engine start menu): read it before drawing any UI. |
 | `website/` | Static site generator for the engine's site. |

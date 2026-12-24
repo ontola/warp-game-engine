@@ -1,0 +1,19 @@
+[package]
+name = "rotorwash-app"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rotorwash"
+path = "src/main.rs"
+
+[dependencies]
+rotorwash = { path = "../sim" }
+app = { path = "../../../engine/crates/app" }
+render = { path = "../../../engine/crates/render" }
+assets = { path = "../../../engine/crates/assets" }
+glam = "0.31"
+serde_json.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+web-time = "1.1"

@@ -1,0 +1,595 @@
+//! Rotorwash: a two-seat attack helicopter for a pilot and a gunner.
+//!
+//! The crew powers the aircraft up switch by switch, one of them takes the
+//! flight controls, and they fly a route to an objective where the gunner
+//! works the nose gun. Deterministic fixed ticks ([`TICK_HZ`]); the app feeds
+//! one [`SeatInput`] per seat and draws [`World`].
+pub mod cockpit;
+pub mod flight;
+pub mod mission;
+pub mod systems;
+
+use cockpit::{Cockpit, Kind, Seat};
+use flight::{Airframe, Body, Controls, Drive, Ground};
+use glam::{Vec2, Vec3};
+use mission::{Phase, Plan, Progress, TargetKind};
+use serde::Serialize;
+use systems::{EngineState, Lever, Systems};
+
+pub const TICK_HZ: f32 = 120.0;
+pub const SUBSTEPS: usize = 4;
+pub const COCKPIT_SOURCE: &str = include_str!("../../data/cockpit.luau");
+pub const MISSION_SOURCE: &str = include_str!("../../data/mission.luau");
+
+/// One crew member's input for a tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SeatInput {
+    /// A switch pressed (forward / on) this tick.
+    pub press: Option<usize>,
+    /// A switch moved back (lever back, guard closed) this tick.
+    pub back: Option<usize>,
+    /// Cyclic deflection wanted, x right, y forward.
+    pub cyclic: Vec2,
+    /// Collective lever speed, -1 (down) to 1 (up).
+    pub collective: f32,
+    pub pedals: f32,
+    /// Take the controls, or hand them over (the cyclic grip does the same).
+    pub take_controls: bool,
+    /// Where the helmet looks, body frame (the gun follows the gunner's).
+    pub look: Vec3,
+    pub fire: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub enum Event {
+    Click { seat: usize, switch: usize },
+    Refused { seat: usize, switch: usize },
+    Shot { pos: Vec3 },
+    Impact { pos: Vec3, hit: bool },
+    Destroyed { target: usize },
+    EnemyShot { target: usize },
+    Hit { pos: Vec3 },
+    Waypoint { index: usize },
+    Crash,
+    Complete,
+}
+
+/// A display page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum Page { #[default] Eng, Tsd, Flt, Chk }
+impl Page {
+    pub fn next(self) -> Self { match self { Page::Eng => Page::Tsd, Page::Tsd => Page::Flt, Page::Flt => Page::Chk, Page::Chk => Page::Eng } }
+    pub fn named(s: &str) -> Self { match s { "tsd" => Page::Tsd, "flt" => Page::Flt, "chk" => Page::Chk, _ => Page::Eng } }
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Mfd { pub page: Page, /// Map half-width in metres.
+    pub range: f32 }
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Round { pub pos: Vec3, pub vel: Vec3, pub age: f32, pub enemy: bool }
+
+/// The gun turret under the nose, body frame.
+pub const TURRET: Vec3 = Vec3::new(0.0, -0.48 * flight::MODEL_SCALE, -2.08 * flight::MODEL_SCALE);
+const GUN_SPEED: f32 = 805.0;
+const GUN_INTERVAL: f32 = 0.1;
+
+/// What a switch looks like now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct SwitchLook {
+    /// 0 off / back, 1 on; levers 0, 1, 2.
+    pub position: f32,
+    pub guard_open: bool,
+    /// Its lamp is lit.
+    pub lit: bool,
+    /// Seconds since it was pressed (button travel).
+    pub pressed: f32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct World {
+    #[serde(skip)]
+    pub frame: Airframe,
+    pub body: Body,
+    #[serde(skip)]
+    pub prev: Body,
+    pub controls: Controls,
+    pub systems: Systems,
+    #[serde(skip)]
+    pub cockpit: Cockpit,
+    #[serde(skip)]
+    pub guards: Vec<bool>,
+    #[serde(skip)]
+    pub since_press: Vec<f32>,
+    /// The seat flying the aircraft.
+    pub flying: Option<Seat>,
+    pub mfd: [[Mfd; 2]; 2],
+    pub plan: Plan,
+    pub progress: Progress,
+    /// Gun azimuth (positive right) and elevation, radians.
+    pub turret: Vec2,
+    #[serde(skip)]
+    pub prev_turret: Vec2,
+    pub gun_cooldown: f32,
+    pub rounds_left: u32,
+    #[serde(skip)]
+    pub rounds: Vec<Round>,
+    pub damage: f32,
+    pub crashed: bool,
+    pub on_ground: bool,
+    pub rotor_azimuth: f32,
+    pub tail_azimuth: f32,
+    #[serde(skip)]
+    pub prev_rotor: [f32; 2],
+    pub tick: u64,
+    #[serde(skip)]
+    pub events: Vec<Event>,
+    #[serde(skip)]
+    enemy_cooldown: Vec<f32>,
+    rng: u64,
+}
+
+fn lever_value(l: Lever) -> f32 { l.index() as f32 }
+
+impl World {
+    pub fn new(cockpit: Cockpit, plan: Plan) -> Self {
+        let frame = Airframe::default();
+        let body = Body::parked(plan.base, -plan.base_heading);
+        let n = cockpit.switches.len();
+        let page = |seat: Seat, side: usize| cockpit.displays.iter().find(|d| d.seat == seat && d.side == side).map_or(Page::Eng, |d| Page::named(&d.page));
+        let mfd = [[Mfd { page: page(Seat::Pilot, 0), range: 2500.0 }, Mfd { page: page(Seat::Pilot, 1), range: 2500.0 }],
+            [Mfd { page: page(Seat::Gunner, 0), range: 2500.0 }, Mfd { page: page(Seat::Gunner, 1), range: 2500.0 }]];
+        let progress = Progress::new(&plan);
+        let targets = plan.targets.len();
+        Self { frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
+            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, gun_cooldown: 0.0, rounds_left: 1200, rounds: Vec::new(), damage: 0.0,
+            crashed: false, on_ground: true, rotor_azimuth: 0.0, tail_azimuth: 0.0, prev_rotor: [0.0; 2], tick: 0, events: Vec::new(),
+            enemy_cooldown: vec![3.0; targets], rng: 0x9e37_79b9_7f4a_7c15 }
+    }
+
+    /// The shipped cockpit and mission on flat ground at the origin (tests).
+    pub fn on_flat(height: f32) -> Self {
+        let cockpit = Cockpit::read(COCKPIT_SOURCE).expect("cockpit.luau");
+        let def = mission::Definition::read(MISSION_SOURCE).expect("mission.luau");
+        let frame = Airframe::default();
+        let plan = Plan::place(&def, Vec3::new(0.0, height - frame.wheels[0].y, 0.0), 0.0, |_, _| height);
+        Self::new(cockpit, plan)
+    }
+
+    /// Ready to lift off: everything on, rotor at 100 %.
+    pub fn hot(mut self) -> Self {
+        self.systems = Systems::running();
+        for seat in [Seat::Pilot, Seat::Gunner] {
+            for (i, s) in self.cockpit.switches.iter().enumerate() {
+                if s.seat == seat && s.kind == Kind::Guarded && s.id == "apu" { self.guards[i] = true; }
+            }
+        }
+        self
+    }
+
+    fn random(&mut self) -> f32 {
+        self.rng ^= self.rng << 13;
+        self.rng ^= self.rng >> 7;
+        self.rng ^= self.rng << 17;
+        (self.rng >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    pub fn eye(&self, seat: Seat) -> Vec3 { self.cockpit.eye(seat) }
+
+    /// How switch `i` should be drawn.
+    pub fn look(&self, i: usize) -> SwitchLook {
+        let s = &self.cockpit.switches[i];
+        let sys = &self.systems;
+        let seat = s.seat.index();
+        let on = |b: bool| if b { 1.0 } else { 0.0 };
+        let dc = sys.dc();
+        let position = match s.id.as_str() {
+            "battery" => on(sys.battery), "boost_pump" => on(sys.boost_pump), "apu" => on(sys.apu_switch), "rotor_brake" => on(sys.rotor_brake),
+            "gen1" => on(sys.gens[0]), "gen2" => on(sys.gens[1]), "sas" => on(sys.sas), "anti_collision" => on(sys.anti_collision),
+            "nav_lights" => on(sys.nav_lights), "park_brake" => on(sys.park_brake), "master_arm" => on(sys.master_arm), "gun" => on(sys.gun),
+            "mfd_l" => on(sys.mfd[seat][0]), "mfd_r" => on(sys.mfd[seat][1]),
+            "lever1" => lever_value(sys.levers[0]), "lever2" => lever_value(sys.levers[1]),
+            "cyclic" => on(self.flying == Some(s.seat)),
+            _ => 0.0,
+        };
+        let lit = dc && match s.id.as_str() {
+            "master_caution" => sys.master_caution && (self.tick / 30).is_multiple_of(2),
+            "eng1_start" => sys.engines[0].state == EngineState::Cranking,
+            "eng2_start" => sys.engines[1].state == EngineState::Cranking,
+            "apu" => sys.apu_running(),
+            "master_arm" => sys.master_arm,
+            "gun" => sys.gun && sys.master_arm,
+            _ => false,
+        };
+        SwitchLook { position, guard_open: self.guards[i], lit, pressed: self.since_press[i] }
+    }
+
+    /// Apply a crew member's hand on a switch. Returns whether it moved.
+    fn operate(&mut self, seat: Seat, i: usize, forward: bool) -> bool {
+        let Some(s) = self.cockpit.switches.get(i).cloned() else { return false };
+        if s.seat != seat { return false; }
+        self.since_press[i] = 0.0;
+        let sys = &mut self.systems;
+        let si = seat.index();
+        if s.kind == Kind::Guarded {
+            if !forward { self.guards[i] = false; return true; }
+            if !self.guards[i] { self.guards[i] = true; return true; }
+        }
+        let flip = |b: &mut bool| { *b = if forward { !*b } else { false }; };
+        match s.id.as_str() {
+            "battery" => flip(&mut sys.battery),
+            "boost_pump" => flip(&mut sys.boost_pump),
+            "apu" => flip(&mut sys.apu_switch),
+            "rotor_brake" => { sys.rotor_brake = if forward { !sys.rotor_brake } else { true }; }
+            "gen1" => flip(&mut sys.gens[0]),
+            "gen2" => flip(&mut sys.gens[1]),
+            "sas" => flip(&mut sys.sas),
+            "anti_collision" => flip(&mut sys.anti_collision),
+            "nav_lights" => flip(&mut sys.nav_lights),
+            "park_brake" => { sys.park_brake = if forward { !sys.park_brake } else { true }; }
+            "master_arm" => flip(&mut sys.master_arm),
+            "gun" => flip(&mut sys.gun),
+            "mfd_l" => flip(&mut sys.mfd[si][0]),
+            "mfd_r" => flip(&mut sys.mfd[si][1]),
+            "eng1_start" => sys.start(0),
+            "eng2_start" => sys.start(1),
+            "master_caution" => sys.acknowledge(),
+            "lever1" | "lever2" => {
+                let e = if s.id == "lever1" { 0 } else { 1 };
+                let l = if forward { sys.levers[e].up() } else { sys.levers[e].down() };
+                sys.set_lever(e, l);
+            }
+            "cyclic" => self.take_controls(seat),
+            id if id.starts_with("mfd_") => {
+                let side = if id.starts_with("mfd_l") { 0 } else { 1 };
+                if !self.systems.mfd_on(si, side) { return false; }
+                let m = &mut self.mfd[si][side];
+                if id.ends_with("_page") { m.page = if forward { m.page.next() } else { Page::Eng }; }
+                else if id.ends_with("_zoom_in") { m.range = (m.range / 1.6).max(400.0); }
+                else if id.ends_with("_zoom_out") { m.range = (m.range * 1.6).min(16_000.0); }
+                else if id.ends_with("_waypoint") {
+                    let n = self.plan.waypoints.len().max(1);
+                    self.progress.waypoint = (self.progress.waypoint + if forward { 1 } else { n - 1 }) % n;
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn take_controls(&mut self, seat: Seat) {
+        self.flying = if self.flying == Some(seat) { None } else { Some(seat) };
+    }
+
+    fn check(&self, name: &str) -> bool {
+        let s = &self.systems;
+        let lit = |i: usize| s.engines[i].state == EngineState::Running && s.levers[i] != Lever::Off;
+        match name {
+            "battery" => s.battery,
+            "anti_collision" => s.anti_collision,
+            "boost_pump" => s.boost_pump,
+            "apu_running" => s.apu_running(),
+            "mfds" => s.avionics_up() && s.mfd.iter().all(|m| m[0] && m[1]),
+            "rotor_brake_off" => !s.rotor_brake,
+            "eng1_idle" => lit(0),
+            "eng2_idle" => lit(1),
+            "gens" => s.gens[0] && s.gens[1],
+            "apu_off" => !s.apu_switch,
+            "levers_fly" => s.levers.iter().all(|l| *l == Lever::Fly),
+            "nr_100" => s.nr > 0.97,
+            "sas" => s.sas,
+            "park_brake_off" => !s.park_brake,
+            "controls" => self.flying.is_some(),
+            "airborne" => !self.on_ground && self.body.pos.y - self.plan.base.y > 3.0,
+            _ => false,
+        }
+    }
+
+    /// One fixed tick: crew input for the pilot (0) and the gunner (1).
+    pub fn tick(&mut self, input: [SeatInput; 2], ground: &dyn Ground) {
+        let dt = 1.0 / TICK_HZ;
+        self.tick += 1;
+        self.events.clear();
+        self.prev = self.body;
+        self.prev_turret = self.turret;
+        self.prev_rotor = [self.rotor_azimuth, self.tail_azimuth];
+        for t in &mut self.since_press { *t += dt; }
+
+        // Hands on switches.
+        for (si, inp) in input.iter().enumerate() {
+            let seat = Seat::from_index(si);
+            if self.crashed { break; }
+            for (i, forward) in [(inp.press, true), (inp.back, false)].into_iter().filter_map(|(p, f)| p.map(|p| (p, f))) {
+                if self.operate(seat, i, forward) { self.events.push(Event::Click { seat: si, switch: i }); }
+                else { self.events.push(Event::Refused { seat: si, switch: i }); }
+            }
+            if inp.take_controls { self.take_controls(seat); }
+        }
+
+        // Flight controls follow whoever has them; released ones centre.
+        let dead = self.crashed;
+        let (want_cyclic, want_pedals, collective_rate) = match self.flying {
+            Some(seat) if !dead => { let i = input[seat.index()]; (i.cyclic.clamp_length_max(1.0), i.pedals.clamp(-1.0, 1.0), i.collective.clamp(-1.0, 1.0)) }
+            _ => (Vec2::ZERO, 0.0, 0.0),
+        };
+        let c = &mut self.controls;
+        let toward = |x: f32, t: f32, rate: f32| x + (t - x).clamp(-rate * dt, rate * dt);
+        c.cyclic = Vec2::new(toward(c.cyclic.x, want_cyclic.x, 4.0), toward(c.cyclic.y, want_cyclic.y, 4.0));
+        c.pedals = toward(c.pedals, want_pedals, 4.0);
+        c.collective = (c.collective + collective_rate * 0.42 * dt).clamp(0.0, 1.0);
+
+        self.systems.step(dt, self.controls.collective, !self.on_ground);
+        if self.crashed { self.systems.nr = (self.systems.nr - dt * 0.5).max(0.0); }
+
+        // Flight.
+        let drive = Drive { nr: self.systems.nr, sas: self.systems.sas && self.systems.dc(), wheel_brakes: self.systems.park_brake };
+        let sub = dt / SUBSTEPS as f32;
+        let mut down = 0;
+        for _ in 0..SUBSTEPS {
+            let contact = flight::step(&self.frame, &mut self.body, &self.controls, drive, ground, sub);
+            down = down.max(contact.wheels_down);
+            if !self.crashed && (contact.struck || contact.impact > 7.5) {
+                self.crashed = true;
+                self.events.push(Event::Crash);
+                self.progress.phase = Phase::Failed;
+            }
+        }
+        self.on_ground = down > 0;
+        let spin = std::f32::consts::TAU * self.frame.rotor_hz * self.systems.nr * dt;
+        self.rotor_azimuth = (self.rotor_azimuth + spin) % std::f32::consts::TAU;
+        self.tail_azimuth = (self.tail_azimuth + spin * 4.6) % std::f32::consts::TAU;
+
+        self.gun(input[1], ground, dt);
+        self.enemies(ground, dt);
+        self.mission(dt);
+    }
+
+    fn gun(&mut self, gunner: SeatInput, ground: &dyn Ground, dt: f32) {
+        // The turret slews after the gunner's helmet within its limits.
+        let look = if gunner.look.length_squared() > 0.0 { gunner.look.normalize() } else { Vec3::NEG_Z };
+        let want = Vec2::new(look.x.atan2(-look.z).clamp(-1.9, 1.9), look.y.clamp(-1.0, 1.0).asin().clamp(-1.05, 0.19));
+        let armed = self.systems.master_arm && self.systems.gun && self.systems.ac() && !self.crashed;
+        let target = if armed { want } else { Vec2::new(0.0, -0.05) };
+        let slew = 2.1 * dt;
+        self.turret += (target - self.turret).clamp(Vec2::splat(-slew), Vec2::splat(slew));
+        self.gun_cooldown = (self.gun_cooldown - dt).max(0.0);
+        let on_target = (want - self.turret).length() < 0.08;
+        if armed && gunner.fire && on_target && self.gun_cooldown == 0.0 && self.rounds_left > 0 && !self.on_ground {
+            self.gun_cooldown = GUN_INTERVAL;
+            self.rounds_left -= 1;
+            let dir = self.gun_direction();
+            let spread = Vec3::new(self.random() - 0.5, self.random() - 0.5, self.random() - 0.5) * 0.006;
+            let muzzle = self.body.point(TURRET) + dir * 1.6;
+            self.rounds.push(Round { pos: muzzle, vel: self.body.vel + (dir + spread).normalize() * GUN_SPEED, age: 0.0, enemy: false });
+            self.events.push(Event::Shot { pos: muzzle });
+        }
+        // Rounds fly ballistically until they meet the ground.
+        let mut i = 0;
+        while i < self.rounds.len() {
+            let r = &mut self.rounds[i];
+            let before = r.pos;
+            r.vel.y -= flight::GRAVITY * dt;
+            r.pos += r.vel * dt;
+            r.age += dt;
+            let h = ground.height(r.pos.x, r.pos.z);
+            let enemy = r.enemy;
+            if r.pos.y <= h || r.age > 6.0 {
+                let pos = if r.pos.y <= h { let hb = ground.height(before.x, before.z); let t = ((before.y - hb) / ((before.y - hb) - (r.pos.y - h))).clamp(0.0, 1.0); before.lerp(r.pos, t) } else { r.pos };
+                self.rounds.swap_remove(i);
+                if !enemy { self.impact(pos); }
+                continue;
+            }
+            if enemy && (r.pos - self.body.pos).length() < 4.5 {
+                let pos = r.pos;
+                self.rounds.swap_remove(i);
+                self.damage += 0.035;
+                self.events.push(Event::Hit { pos });
+                if self.damage >= 1.0 && !self.crashed {
+                    self.crashed = true;
+                    self.progress.phase = Phase::Failed;
+                    self.events.push(Event::Crash);
+                }
+                continue;
+            }
+            i += 1;
+        }
+    }
+
+    /// The gun barrel's direction in the world.
+    pub fn gun_direction(&self) -> Vec3 { self.body.rot * turret_direction(self.turret) }
+
+    fn impact(&mut self, pos: Vec3) {
+        let mut hit = false;
+        for (k, t) in self.plan.targets.iter_mut().enumerate() {
+            if !t.alive() { continue; }
+            let d = (t.pos - pos).length();
+            if d < 5.0 {
+                t.health -= 0.34 * (1.0 - d / 5.0) + 0.08;
+                hit = true;
+                if !t.alive() { self.events.push(Event::Destroyed { target: k }); }
+            }
+        }
+        self.events.push(Event::Impact { pos, hit });
+    }
+
+    fn enemies(&mut self, ground: &dyn Ground, dt: f32) {
+        if self.crashed { return; }
+        let me = self.body.pos;
+        for k in 0..self.plan.targets.len() {
+            let t = &self.plan.targets[k];
+            if t.kind != TargetKind::Aa || !t.alive() { continue; }
+            let from = t.pos + Vec3::Y * 2.0;
+            let range = (me - from).length();
+            if range > 1600.0 || self.on_ground { continue; }
+            // Line of sight over the terrain.
+            let clear = (1..16).all(|s| { let p = from.lerp(me, s as f32 / 16.0); p.y > ground.height(p.x, p.z) });
+            self.enemy_cooldown[k] -= dt;
+            if !clear || self.enemy_cooldown[k] > 0.0 { continue; }
+            self.enemy_cooldown[k] = 0.09 + if self.tick % 240 < 120 { 0.0 } else { 2.0 };
+            // Lead the target, with a spread that tightens as it closes.
+            let flight_time = range / 900.0;
+            let aim = me + self.body.vel * flight_time + Vec3::Y * 0.5 * flight::GRAVITY * flight_time * flight_time;
+            let spread = 0.012 + range / 1600.0 * 0.02;
+            let jitter = Vec3::new(self.random() - 0.5, self.random() - 0.5, self.random() - 0.5) * 2.0 * spread;
+            let dir = ((aim - from).normalize() + jitter).normalize();
+            self.rounds.push(Round { pos: from, vel: dir * 900.0, age: 0.0, enemy: true });
+            self.events.push(Event::EnemyShot { target: k });
+        }
+    }
+
+    fn mission(&mut self, dt: f32) {
+        let p = &mut self.progress;
+        if matches!(p.phase, Phase::Complete | Phase::Failed) { return; }
+        p.seconds += dt;
+        // Checklist steps latch in order.
+        while let Some(k) = self.progress.current_step() {
+            if self.check(&self.plan.checklist[k].check.clone()) { self.progress.done[k] = true; } else { break; }
+        }
+        let p = &mut self.progress;
+        if p.phase == Phase::StartUp && !self.on_ground && self.body.pos.y - self.plan.base.y > 3.0 { p.phase = Phase::Transit; }
+        let here = Vec2::new(self.body.pos.x, self.body.pos.z);
+        for (i, w) in self.plan.waypoints.iter().enumerate() {
+            if !p.reached[i] && here.distance(Vec2::new(w.pos.x, w.pos.z)) < 250.0 {
+                p.reached[i] = true;
+                self.events.push(Event::Waypoint { index: i });
+                if p.waypoint == i && i + 1 < self.plan.waypoints.len() { p.waypoint = i + 1; }
+            }
+        }
+        let obj = Vec2::new(self.plan.objective.x, self.plan.objective.z);
+        if p.phase == Phase::Transit && here.distance(obj) < self.plan.objective_radius + 1200.0 { p.phase = Phase::Engage; }
+        if p.phase == Phase::Engage && self.plan.targets.iter().all(|t| !t.alive()) {
+            p.phase = Phase::Complete;
+            self.events.push(Event::Complete);
+        }
+    }
+
+    pub fn state_json(&self) -> serde_json::Value {
+        let b = &self.body;
+        serde_json::json!({
+            "tick": self.tick, "phase": self.progress.phase, "flying": self.flying, "crashed": self.crashed, "on_ground": self.on_ground,
+            "pos": b.pos.to_array(), "heading_deg": b.heading().to_degrees(), "pitch_deg": b.pitch().to_degrees(), "bank_deg": b.bank().to_degrees(),
+            "speed": b.vel.length(), "vertical_speed": b.vel.y, "nr": self.systems.nr, "collective": self.controls.collective,
+            "engines": self.systems.engines, "levers": self.systems.levers, "apu": self.systems.apu,
+            "cautions": self.systems.cautions.iter().map(|c| c.text()).collect::<Vec<_>>(),
+            "step": self.progress.current_step().map(|k| self.plan.checklist[k].text.clone()),
+            "waypoint": self.progress.waypoint, "targets_left": self.plan.targets.iter().filter(|t| t.alive()).count(),
+            "damage": self.damage, "rounds": self.rounds_left,
+        })
+    }
+}
+
+/// Barrel direction in the body frame for a turret azimuth and elevation.
+pub fn turret_direction(t: Vec2) -> Vec3 {
+    Vec3::new(t.x.sin() * t.y.cos(), t.y.sin(), -t.x.cos() * t.y.cos())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flight::Flat;
+
+    fn press(w: &mut World, seat: Seat, id: &str, g: &dyn Ground) {
+        let i = w.cockpit.find(seat, id).unwrap_or_else(|| panic!("no {id}"));
+        let mut input = [SeatInput::default(); 2];
+        input[seat.index()].press = Some(i);
+        w.tick(input, g);
+    }
+    fn wait(w: &mut World, seconds: f32, input: [SeatInput; 2], g: &dyn Ground) { for _ in 0..(seconds * TICK_HZ) as usize { w.tick(input, g); } }
+
+    /// The checklist from mission.luau, switch by switch, ends in a hover.
+    #[test]
+    fn a_crew_starts_up_by_the_checklist_and_lifts_off() {
+        let g = Flat(100.0);
+        let mut w = World::on_flat(100.0);
+        let idle = [SeatInput::default(); 2];
+        wait(&mut w, 2.0, idle, &g);
+        assert!(w.on_ground && !w.crashed);
+        let p = Seat::Pilot;
+        for id in ["battery", "anti_collision", "boost_pump", "apu", "apu"] { press(&mut w, p, id, &g); }
+        wait(&mut w, 12.0, idle, &g);
+        for id in ["mfd_l", "mfd_r"] { press(&mut w, p, id, &g); press(&mut w, Seat::Gunner, id, &g); }
+        press(&mut w, p, "rotor_brake", &g);
+        for (start, lever) in [("eng1_start", "lever1"), ("eng2_start", "lever2")] {
+            press(&mut w, p, start, &g);
+            wait(&mut w, 7.0, idle, &g);
+            press(&mut w, p, lever, &g);
+            wait(&mut w, 14.0, idle, &g);
+        }
+        for id in ["gen1", "gen2", "apu", "lever1", "lever2"] { press(&mut w, p, id, &g); }
+        wait(&mut w, 12.0, idle, &g);
+        for id in ["sas", "park_brake", "cyclic"] { press(&mut w, p, id, &g); }
+        assert_eq!(w.progress.current_step().map(|k| w.plan.checklist[k].check.as_str()), Some("airborne"), "{}", w.state_json());
+        let mut up = idle;
+        up[0].collective = 1.0;
+        wait(&mut w, 2.5, up, &g);
+        wait(&mut w, 3.0, idle, &g);
+        assert!(!w.on_ground, "{}", w.state_json());
+        assert!(!w.crashed);
+        assert_eq!(w.progress.current_step(), None);
+        assert_eq!(w.progress.phase, Phase::Transit);
+    }
+
+    #[test]
+    fn nothing_happens_without_the_battery() {
+        let g = Flat(0.0);
+        let mut w = World::on_flat(0.0);
+        for id in ["apu", "apu", "eng1_start"] { press(&mut w, Seat::Pilot, id, &g); }
+        wait(&mut w, 5.0, [SeatInput::default(); 2], &g);
+        assert_eq!(w.systems.apu, 0.0);
+        assert_eq!(w.systems.engines[0].state, EngineState::Off);
+        assert!(w.systems.cautions.is_empty(), "dark cockpit shows no cautions");
+    }
+
+    #[test]
+    fn the_gunner_cannot_touch_the_pilots_switches() {
+        let g = Flat(0.0);
+        let mut w = World::on_flat(0.0);
+        let i = w.cockpit.find(Seat::Pilot, "battery").unwrap();
+        let mut input = [SeatInput::default(); 2];
+        input[1].press = Some(i);
+        w.tick(input, &g);
+        assert!(!w.systems.battery);
+        assert!(matches!(w.events[..], [Event::Refused { seat: 1, .. }]));
+    }
+
+    #[test]
+    fn the_gunner_hits_a_truck_from_a_hover() {
+        let g = Flat(0.0);
+        let mut w = World::on_flat(0.0).hot();
+        let truck = w.plan.targets.iter().position(|t| t.kind == TargetKind::Truck).unwrap();
+        let tp = w.plan.targets[truck].pos;
+        // Hover 600 m away, 80 m up, nose towards the truck.
+        let from = tp + Vec3::new(0.0, 80.0, 600.0);
+        w.body = Body::parked(from, 0.0);
+        w.on_ground = false;
+        w.systems.master_arm = true;
+        w.systems.gun = true;
+        w.flying = Some(Seat::Pilot);
+        w.controls.collective = w.frame.hover_collective;
+        let mut hits = 0;
+        for _ in 0..(6.0 * TICK_HZ) as usize {
+            // Aim with gravity drop: look a little above the truck.
+            let range = (tp - w.body.point(TURRET)).length();
+            let drop = 0.5 * flight::GRAVITY * (range / GUN_SPEED).powi(2);
+            let aim = w.body.rot.inverse() * ((tp + Vec3::Y * (drop + 1.0)) - w.body.point(TURRET)).normalize();
+            let mut input = [SeatInput::default(); 2];
+            input[1].look = aim;
+            input[1].fire = true;
+            w.tick(input, &g);
+            hits += w.events.iter().filter(|e| matches!(e, Event::Impact { hit: true, .. })).count();
+        }
+        assert!(hits > 0, "no hits; {}", w.state_json());
+        assert!(!w.plan.targets[truck].alive());
+    }
+
+    #[test]
+    fn landing_too_hard_is_a_crash() {
+        let g = Flat(0.0);
+        let mut w = World::on_flat(0.0);
+        w.body.pos.y = 40.0;
+        w.body.vel.y = -14.0;
+        wait(&mut w, 3.0, [SeatInput::default(); 2], &g);
+        assert!(w.crashed);
+        assert_eq!(w.progress.phase, Phase::Failed);
+    }
+}
