@@ -9,8 +9,9 @@ tick_rate = 60
 seed = 1948
 fresh_seed = true
 sky = "afternoon:clear"
-# Retain room-streaming headroom for 72 additional poles and four shop displays.
-max_entities = 2892
+# Retain room-streaming headroom for 72 additional poles and four shop displays,
+# plus 751 breakable street props (new cones, barriers, crates, café sets).
+max_entities = 3456
 steps = 3600000
 memory_mb = 96
 
@@ -18,7 +19,7 @@ memory_mb = 96
 # Officer Frank Glaze and the night shift share a uniform, a tailor and
 # the familiar Warp Humans skeleton. Body zero always belongs to Frank.
 anatomy = {volume=0.81, breadth=0.42, taper=0.4, fullness=0.25}
-gripping = true
+fingers = true
 count = 3
 reserved = 3
 variety = 3
@@ -41,7 +42,7 @@ seed = 404
 count = 1
 reserved = 1
 variety = 1
-gripping = true
+fingers = true
 seed = 118
 height = [1.69, 1.69]
 weight = [61, 61]
@@ -63,8 +64,9 @@ anatomy = {structure=-0.57, breadth=0.29, relief=0.29, fullness=0.71, eyes=0.57,
 count = 1
 reserved = 1
 variety = 1
-# An open hand for the shoulder tap. This same officer drives the car.
-gripping = false
+# Fingers move with each action: an open hand for the shoulder tap,
+# a grip on the wheel and a hook on the door handle.
+fingers = true
 seed = 841
 height = [1.81,1.81]
 weight = [88,88]

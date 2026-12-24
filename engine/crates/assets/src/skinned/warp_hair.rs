@@ -171,23 +171,61 @@ impl Cut {
         } else if years > 50. && !coily && matches!(style, Style::Crop | Style::Fringe) && roll(27) < 0.6 {
             style = if roll(28) < 0.6 { Style::SidePart } else { Style::SweptBack };
         }
-        let cut = Self { coil: f32::from(coily), recede, thin, grey, full, ..Self::styled(seed, style) };
-        if !coily {
-            return cut;
-        }
+        let cut = Self { recede, thin, grey, full, ..Self::styled(seed, style) };
+        if coily { cut.coiled(style) } else { cut }
+    }
+
+    /// The same cut of tightly coiled hair.
+    fn coiled(self, style: Style) -> Self {
         // Coiled hair is not combed flat or aside: it stands, and a short
         // cut of it is shorter than the same cut of straight hair.
-        let top = if style == Style::Crop { 0.55 * cut.top } else { cut.top };
-        Self { top, taper: cut.taper.min(top), lift: 0.9, sweep: 0., part: 0., bangs: 0., wave: 0., ..cut }
+        let top = if style == Style::Crop { 0.55 * self.top } else { self.top };
+        Self { coil: 1., top, taper: self.taper.min(top), lift: 0.9, sweep: 0., part: 0., bangs: 0., wave: 0., ..self }
     }
 
     /// Change the cut, keeping this person's age-dependent hairline,
     /// thinning, density and greying at the temples.
     pub fn restyled(self, style: Style) -> Self {
-        Self {
+        let cut = Self {
             coil: f32::from(style == Style::Afro),
             recede: self.recede, thin: self.thin, full: self.full, grey: self.grey,
             ..Self::styled(self.seed, style)
+        };
+        // Cut short, hair keeps its own coils; combed or grown long it was
+        // straightened.
+        if self.coil > 0.5 && matches!(style, Style::Buzz | Style::Crop) { cut.coiled(style) } else { cut }
+    }
+
+    /// What a game asks for in place of the seed's own.
+    pub fn asked(self, look: &super::Look) -> Self {
+        let mut cut = self;
+        if let Some(curl) = look.curl {
+            if curl >= 0.7 {
+                if cut.coil < 0.5 && !cut.locs {
+                    // Worn longer than a crop, coils make an afro.
+                    cut = cut.coiled(Style::Afro);
+                }
+            } else {
+                if cut.coil > 0.5 {
+                    cut = Self { coil: 0., lift: 0.35, mess: 0.5, sweep: 0.2, ..cut };
+                }
+                cut.wave = 0.020 * curl;
+                cut.pitch = 25. + 60. * curl;
+            }
+        }
+        if let Some(length) = look.hair_length {
+            let times = 8f32.powf(length - 0.5);
+            cut.top *= times;
+            cut.taper *= times;
+            if cut.hem > UNCUT {
+                cut.hem -= 0.16 * (length - 0.5);
+            }
+        }
+        Self {
+            grey: look.grey.unwrap_or(cut.grey),
+            recede: look.hairline.map_or(cut.recede, |r| 0.055 * r),
+            thin: look.thinning.unwrap_or(cut.thin),
+            ..cut
         }
     }
 
@@ -869,8 +907,8 @@ impl Shade {
     const CELL: f32 = 0.004;
 
     /// `points` in metres from the eyes, POINTS per strand; `width` how wide
-    /// a strand is drawn, in metres.
-    fn of(points: &[Vec3], skull: &Skull, width: f32) -> Self {
+    /// a strand is drawn, in metres; `skin` the head's triangles.
+    fn of(points: &[Vec3], skull: &Skull, skin: &[[Vec3; 3]], width: f32) -> Self {
         let (mut lo, mut hi) = (skull.centre - skull.radii, skull.centre + skull.radii);
         for &p in points {
             (lo, hi) = (lo.min(p), hi.max(p));
@@ -898,13 +936,42 @@ impl Shade {
             }
         }
         // The head itself lets nothing through, its jaw and neck neither: a
-        // beard is dark when the sun is behind the head.
+        // beard is dark when the sun is behind the head. Seen from its middle
+        // a jaw is all grazing, so the head is also cut to what the skin
+        // reaches to the front and to both sides: a hollow under the lip or
+        // in a cheek is open air, and the beard in it is lit.
+        let mut front = vec![f32::MIN; nx * ny];
+        let mut flanks = [vec![f32::MIN; ny * nz], vec![f32::MIN; ny * nz]];
+        for t in skin {
+            let n = (((t[1] - t[0]).length().max((t[2] - t[0]).length()) / 0.003).ceil() as usize).clamp(1, 12);
+            for a in 0..=n {
+                for b in 0..=n - a {
+                    let (u, v) = (a as f32 / n as f32, b as f32 / n as f32);
+                    let p = t[0] * (1. - u - v) + t[1] * u + t[2] * v;
+                    let c = ((p - low) / Self::CELL).floor();
+                    if c.min_element() < 0. || c.x as usize >= nx || c.y as usize >= ny || c.z as usize >= nz {
+                        continue;
+                    }
+                    let (x, y, z) = (c.x as usize, c.y as usize, c.z as usize);
+                    front[x + nx * y] = front[x + nx * y].max(p.z);
+                    for (flank, out) in flanks.iter_mut().zip([p.x, -p.x]) {
+                        flank[y + ny * z] = flank[y + ny * z].max(out);
+                    }
+                }
+            }
+        }
+        // No skin there says nothing: the open neck.
+        let within = |out: f32, skin: f32| skin == f32::MIN || out < skin - 0.006;
         for z in 0..nz {
             for y in 0..ny {
                 for x in 0..nx {
                     let p = low + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * Self::CELL;
                     let d = p - skull.centre;
-                    if p.y > -0.16 && d.length() < Skull::read(&skull.solid, d) - 0.006 {
+                    if p.y > -0.16 && d.length() < Skull::read(&skull.solid, d) - 0.006
+                        && within(p.z, front[x + nx * y])
+                        && within(p.x, flanks[0][y + ny * z])
+                        && within(-p.x, flanks[1][y + ny * z])
+                    {
                         fog[at(x, y, z)] += 400.;
                     }
                 }
@@ -955,7 +1022,7 @@ pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], rides: &[Vec3], jaw: i
     }
     let metres: Vec<Vec3> = points.iter().map(|p| (Vec3::new(p[0] * skull, p[1], p[2] * skull) - eyes) * METRES).collect();
     let head = Skull::of(triangles);
-    let shade = Shade::of(&metres, &head, 0.00037 * cut.width());
+    let shade = Shade::of(&metres, &head, triangles, 0.00037 * cut.width());
     let snorm = |v: f32| ((v * 2.).clamp(-1., 1.) * 32767.).round() as i32 as u32 & 0xffff;
     // A loc is far denser than the grid can tell: across a cord light goes
     // through a solid cylinder, so each is lit round on its own.

@@ -39,6 +39,14 @@ pub(super) struct Traits {
     pub seed: u32,
     /// 0 young adult to 1 old: deeper lines, rougher relief, more spots.
     pub age: f32,
+    /// How lined the skin is and how far the face has come down, as `age`
+    /// makes them unless a game asks otherwise.
+    pub lines: f32,
+    pub sag: f32,
+    /// Sun spots, 0 to 1, where they are not the age's.
+    pub spots: Option<f32>,
+    /// How thick the brows are, 0 to 1.
+    pub brows: f32,
     /// 0 none to 1 heavily freckled.
     pub freckles: f32,
     /// How unevenly red the skin is (cheeks, nose, ears).
@@ -46,6 +54,16 @@ pub(super) struct Traits {
     /// 0 dark to 1 fair: fair skin shows redness and freckles more.
     pub fair: f32,
     pub makeup: bool,
+    /// 0 dry and matt to 1 oily.
+    pub shine: f32,
+    /// The dark ring round the iris, 0 to 1; it fades with the years.
+    pub ring: f32,
+    /// The pupil's radius, in radii of the iris.
+    pub pupil: f32,
+    /// Vessels in the white of the eye, 0 to 1.
+    pub veins: f32,
+    /// The iris (sRGB), where it is not the seed's.
+    pub iris: Option<Vec3>,
 }
 
 impl Traits {
@@ -53,7 +71,9 @@ impl Traits {
         let roll = |k: u32| hash(seed ^ k.wrapping_mul(0x9e37_79b9)) as f32 / u32::MAX as f32;
         // Most people have few freckles; a few have many.
         let freckles = (roll(1).powi(3) * (0.35 + 0.65 * fair)).clamp(0., 1.);
-        Self { seed, age: roll(2).powf(1.4), freckles, flush: 0.4 + 0.6 * roll(3), fair, makeup: false }
+        let age = roll(2).powf(1.4);
+        Self { seed, age, lines: age, sag: age, spots: None, brows: 0.12 + 0.6 * roll(8), freckles, flush: 0.4 + 0.6 * roll(3), fair, makeup: false,
+            shine: 0.25 + 0.5 * roll(4), ring: 0.2 + 0.8 * roll(5), pupil: 0.25 + 0.12 * roll(6), veins: roll(7).powi(2), iris: None }
     }
 
     /// The age in years these traits stand for, and the traits at an age.
@@ -61,7 +81,26 @@ impl Traits {
         18. + 60. * self.age
     }
     pub fn aged(self, years: f32) -> Self {
-        Self { age: ((years - 18.) / 60.).clamp(0., 1.), ..self }
+        let age = ((years - 18.) / 60.).clamp(0., 1.);
+        // An old pupil opens less, and the ring round an old iris pales.
+        Self { age, lines: age, sag: age, ring: self.ring * (1. - 0.6 * age), pupil: self.pupil - 0.05 * age, veins: self.veins.max(0.35 * age), ..self }
+    }
+    /// What a game asks for in place of the seed's own.
+    pub fn asked(self, look: &super::Look) -> Self {
+        Self {
+            flush: look.redness.map_or(self.flush, |r| 1.6 * r),
+            freckles: look.freckles.unwrap_or(self.freckles),
+            shine: look.shine.unwrap_or(self.shine),
+            ring: look.ring.unwrap_or(self.ring),
+            pupil: look.pupil.map_or(self.pupil, |p| 0.16 + 0.40 * p),
+            veins: look.veins.unwrap_or(self.veins),
+            iris: look.eyes.map(Vec3::from),
+            lines: look.wrinkles.map_or(self.lines, |w| 1.15 * w.powf(0.7)),
+            sag: look.sag.unwrap_or(self.sag),
+            spots: look.spots,
+            brows: look.brows.unwrap_or(self.brows),
+            ..self
+        }
     }
 }
 
@@ -275,8 +314,8 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32, 
     // Expression lines that age leaves: across the forehead, fanning from
     // the outer eye corners.
     // A face is lined by fifty; after that the lines only get deeper.
-    let lined = smooth(0.10, 0.55, traits.age);
-    let late = smooth(0.55, 1.0, traits.age).powf(1.3);
+    let lined = smooth(0.10, 0.55, traits.lines);
+    let late = smooth(0.55, 1.15, traits.lines).powf(1.1) * 1.3;
     let deep = lined * (1. + 1.6 * late);
     if lined > 0. {
         let a = deep;
@@ -391,14 +430,17 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32, 
         }
     }
     if traits.freckles > 0.02 {
-        let (d, _, id) = worley(p, 0.0042, seed ^ 83);
         let sun = (0.25 + 0.75 * nose.max(cheeks)).max(0.5 * forehead) * front;
-        let present = unit(id) < traits.freckles * sun * 1.4;
-        if present {
-            let radius = 0.0006 + 0.0010 * unit(hash(id));
-            let spot = 1. - smooth(radius * 0.45, radius, d);
-            let strength = (0.20 + 0.25 * unit(hash(id ^ 7))) * (0.5 + 0.5 * traits.fair);
-            tint *= Vec3::ONE.lerp(Vec3::new(0.80, 0.62, 0.48), spot * strength * skin);
+        // Many freckles are small ones between the others.
+        for (cell, salt, share) in [(0.0042, 83, 1.7 * traits.freckles), (0.0026, 84, 1.6 * (traits.freckles - 0.35))] {
+            let (d, _, id) = worley(p, cell, seed ^ salt);
+            if unit(id) < share * sun {
+                let radius = cell * (0.14 + 0.24 * unit(hash(id)));
+                let spot = 1. - smooth(radius * 0.45, radius, d);
+                // Whoever has many has dark ones too.
+                let strength = ((0.20 + 0.25 * unit(hash(id ^ 7))) * (0.7 + 1.6 * traits.freckles)).min(1.) * (0.5 + 0.5 * traits.fair);
+                tint *= Vec3::ONE.lerp(Vec3::new(0.80, 0.62, 0.48), spot * strength * skin);
+            }
         }
     }
     let (d, _, id) = worley(p, 0.045, seed ^ 89);
@@ -409,26 +451,27 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32, 
         height += 0.000_12 * spot * skin;
     }
     // Folds hold shadow.
-    tint *= 1. - 0.06 * deep.min(1.8) * fold;
-    if old > 0. {
+    tint *= 1. - (0.06 * deep.min(1.8) + 0.05 * late) * fold;
+    let spotted = traits.spots.map_or(old, |s| 2.2 * s);
+    if old.max(spotted) > 0. {
         // Old lips lose their red.
         tint *= Vec3::ONE.lerp(Vec3::new(0.95, 1.07, 1.07), 0.7 * old * lips);
         // Age spots: flat brown patches a few millimetres across, on the
         // temples, cheeks and forehead.
         let (d, _, id) = worley(p, 0.013, seed ^ 101);
         let sun = (cheeks.max(forehead) * front).max(0.7 * smooth(0.045, 0.065, p.x.abs()) * smooth(-0.02, 0.05, p.y));
-        if unit(id) < 0.55 * old * sun {
+        if unit(id) < 0.55 * spotted * sun {
             let radius = 0.0012 + 0.0026 * unit(hash(id));
             let edge = radius * (0.8 + 0.3 * noise(p, 0.0015, id));
             let spot = 1. - smooth(edge * 0.6, edge, d);
-            tint *= Vec3::ONE.lerp(Vec3::new(0.78, 0.66, 0.56), spot * (0.25 + 0.3 * unit(hash(id ^ 3))) * (0.5 + 0.5 * traits.fair) * skin);
+            tint *= Vec3::ONE.lerp(Vec3::new(0.78, 0.66, 0.56), spot * (0.25 + 0.4 * traits.spots.unwrap_or(0.) + 0.3 * unit(hash(id ^ 3))) * (0.5 + 0.5 * traits.fair) * skin);
         }
     }
     // Lips: darker in the creases.
     tint *= 1. - 0.18 * smooth(0.05, 0.75, crease.abs()) * lips;
     // Oil gathers on the nose, the forehead and the middle of the cheeks;
     // it lies on the ridges and not in the pores.
-    let oily = 0.42 + 0.40 * nose.max(0.75 * forehead * smooth(0.055, 0.02, p.x.abs())).max(0.45 * cheeks) + 0.10 * patch;
+    let oily = 0.42 + 0.7 * (traits.shine - 0.5) + 0.40 * nose.max(0.75 * forehead * smooth(0.055, 0.02, p.x.abs())).max(0.45 * cheeks) + 0.10 * patch;
     let shine = (oily * (1. - 0.75 * pore - 0.35 * furrow)).clamp(0.05, 1.);
     (height, tint, shine + (1. - shine) * lips, (0.45 * form + 0.20 * deep.min(1.8) * fold).min(0.6))
 }
@@ -495,12 +538,38 @@ fn sag(q: Vec3, old: f32) -> Vec3 {
     Vec3::new(d.x * side, d.y, d.z) * old
 }
 
+/// The fold from the wing of the nose past the corner of the mouth: the cheek
+/// hangs over it from the outside. In metres at `q`, for `deep` 0 to 1.
+fn overhang(q: Vec3, deep: f32) -> Vec3 {
+    let at = Vec2::new(q.x.abs(), q.y);
+    let line = [Vec2::new(0.0175, -0.033), Vec2::new(0.0270, -0.053), Vec2::new(0.0345, -0.074), Vec2::new(0.0350, -0.092)];
+    let mut near = (f32::MAX, 0f32);
+    for w in line.windows(2) {
+        let d = segment(at, w[0], w[1]);
+        if d < near.0 {
+            // Positive on the cheek's side.
+            near = (d, (w[1] - w[0]).perp_dot(at - w[0]).signum());
+        }
+    }
+    let across = near.0 * near.1;
+    let bump = |middle: f32, reach: f32| (-((across - middle) / reach).powi(2)).exp();
+    let front = smooth(-0.020, 0.004, q.z) * smooth(-0.112, -0.088, q.y);
+    Vec3::new(0., -0.0006 * bump(0.007, 0.006), 0.0024 * bump(0.0070, 0.0060) - 0.0016 * bump(-0.0005, 0.0032)) * deep * front
+}
+
 /// Where this face differs from the blended heads, in metres at `q` of the
 /// reference head. No face is the same left and right: the nose stands a little to one side, the jaw and the
 /// mouth off the middle, one brow higher and one cheek fuller.
-fn own_shape(q: Vec3, seed: u32) -> Vec3 {
+fn own_shape(q: Vec3, seed: u32, asked: &super::Features) -> Vec3 {
     let lump = |centre: Vec3, reach: f32| (-(q.distance_squared(centre)) / (reach * reach)).exp();
     let amount = |k: u32| unit(hash(seed ^ k)) + unit(hash(seed ^ k ^ 0x55)) - 1.;
+    // A little past what the seed draws.
+    let ask = |asked: Option<f32>, k: u32| asked.map_or_else(|| amount(k), |a| 1.5 * a);
+    // What no seed drew before stays closer to the average.
+    let mild = |asked: Option<f32>, k: u32| asked.unwrap_or_else(|| 0.6 * amount(k));
+    // Small parts need a longer reach to show from where a camera stands.
+    let far = |asked: Option<f32>, k: u32| mild(asked.map(|a| 1.6 * a), k);
+    let oval = |centre: Vec3, reach: Vec3| (-((q - centre) / reach).length_squared()).exp();
     let mut d = Vec3::ZERO;
     d.x += 0.0030 * amount(0x401) * lump(Vec3::new(0., -0.036, 0.034), 0.022);
     d.x += 0.0034 * amount(0x402) * lump(Vec3::new(0., -0.108, 0.010), 0.036);
@@ -510,13 +579,47 @@ fn own_shape(q: Vec3, seed: u32) -> Vec3 {
     let full = 0.0034 * amount(0x406);
     // And what is this person's own: how far the nose stands out, where its
     // tip lies, a hump or a dip on its bridge, the brow, the cheeks, the chin.
-    d += Vec3::new(0., 0.0045 * amount(0x411), 0.0050 * amount(0x412)) * lump(Vec3::new(0., -0.037, 0.036), 0.017);
-    d.z += 0.0034 * amount(0x413) * lump(Vec3::new(0., -0.013, 0.024), 0.012);
-    d += Vec3::new(0., 0.0070 * amount(0x414), 0.0060 * amount(0x415)) * lump(Vec3::new(0., -0.112, 0.010), 0.026);
-    let (ridge, hollow) = (0.0034 * amount(0x416), 0.0045 * amount(0x417));
+    d += Vec3::new(0., 0.0045 * ask(asked.nose_tip, 0x411), 0.0050 * ask(asked.nose_length, 0x412)) * lump(Vec3::new(0., -0.037, 0.036), 0.017);
+    d.z += 0.0034 * ask(asked.nose_bridge, 0x413) * lump(Vec3::new(0., -0.013, 0.024), 0.012);
+    d += Vec3::new(0., -0.0070 * asked.chin_length.map_or_else(|| -amount(0x414), |l| 0.4 * l), 0.0060 * ask(asked.chin_out, 0x415)) * lump(Vec3::new(0., -0.112, 0.010), 0.026);
+    // (Full cheeks on a wide jaw look like mumps, so out is less than in.)
+    let cheeks = ask(asked.cheeks.map(|a| if a > 0. { 0.65 * a } else { a }), 0x417);
+    let (ridge, hollow) = (0.0034 * ask(asked.brow_ridge, 0x416), 0.0045 * cheeks);
+    // The whole head, ears and all. The neck and the eyeballs stay, and so do
+    // the corners of the eyes, or a narrow head would cut into the ball.
+    let beside = 1. - oval(Vec3::new(0.032f32.copysign(q.x), 0., q.z), Vec3::new(0.028, 0.015, 1.));
+    d.x += 0.085 * q.x * mild(asked.face_width, 0x421) * beside * smooth(0.010, 0.045, q.x.abs()) * smooth(-0.150, -0.095, q.y) * smooth(0.115, 0.050, q.y);
+    d.z += 0.0075 * mild(asked.forehead, 0x422) * oval(Vec3::new(0., 0.062, -0.004), Vec3::new(0.060, 0.032, 0.040));
+    // The lower nose slides along the face, and the wings with it.
+    d.y -= 0.0060 * mild(asked.nose_height, 0x423) * oval(Vec3::new(0., -0.040, 0.026), Vec3::new(0.024, 0.017, 0.030));
+    let (upper, lower) = (far(asked.upper_lip, 0x424), mild(asked.lower_lip, 0x425));
+    d += Vec3::new(0., 0.0022, 0.0022) * upper * oval(Vec3::new(0., -0.0665, 0.026), Vec3::new(0.018, 0.0050, 0.022));
+    d += Vec3::new(0., -0.0026, 0.0024) * lower * oval(Vec3::new(0., -0.0800, 0.026), Vec3::new(0.017, 0.0060, 0.022));
+    d.x += 0.30 * q.x * mild(asked.chin_width, 0x426) * oval(Vec3::new(0., -0.110, 0.008), Vec3::new(0.040, 0.020, 0.030));
+    // The neck round its own middle, out before the shoulders.
+    let neck = 0.13 * far(asked.neck, 0x427) * smooth(-0.125, -0.160, q.y) * smooth(-0.245, -0.195, q.y);
+    d += Vec3::new(q.x, 0., q.z + 0.065) * neck;
+    let (open, hood) = (mild(asked.eye_size, 0x428), far(asked.eyelids, 0x429));
+    let (corners, nostrils) = (mild(asked.mouth_corners, 0x42a), far(asked.nostrils, 0x42b));
+    let (ear, ear_out) = (mild(asked.ears, 0x42c), mild(asked.ears_out, 0x42d));
     for side in [-1f32, 1.] {
+        // The lower lid; the upper one opens along its own travel (settle).
+        d.y -= 0.0012 * (0.45 + open) * oval(Vec3::new(side * 0.032, -0.0060, 0.010), Vec3::new(0.013, 0.0045, 0.020));
+        // The fold over the upper lid hangs or draws back into a crease.
+        let fold = oval(Vec3::new(side * 0.034, 0.0105, 0.012), Vec3::new(0.016, 0.0055, 0.020)) * smooth(0.0035, 0.0075, q.y);
+        d += Vec3::new(0., -0.0030, 0.0016) * hood * fold;
+        d.y += 0.0042 * corners * oval(Vec3::new(side * 0.025, -0.0745, 0.012), Vec3::new(0.011, 0.012, 0.020));
+        d += Vec3::new(side * 0.0046, 0.0006, 0.0010) * nostrils * oval(Vec3::new(side * 0.0165, -0.0420, 0.012), Vec3::new(0.0080, 0.0085, 0.012));
+        // An ear stands on the head at its front edge and turns about it.
+        let on = side * q.x;
+        let shell = smooth(0.0765, 0.0850, on) * smooth(0.020, 0.008, q.y) * smooth(-0.068, -0.056, q.y) * smooth(-0.115, -0.108, q.z) * smooth(-0.052, -0.066, q.z);
+        let from = Vec3::new(on - 0.077, q.y + 0.026, q.z + 0.070);
+        d += Vec3::new(side * 0.10 * from.x, 0.24 * from.y, 0.24 * from.z) * ear * shell;
+        d += Vec3::new(side * 0.0110, 0., 0.0030) * ear_out * shell * smooth(-0.066, -0.100, q.z);
         d.y += side * brow * lump(Vec3::new(side * 0.034, 0.022, 0.016), 0.013);
         d.y += side * mouth * lump(Vec3::new(side * 0.025, -0.077, 0.014), 0.016);
+        // Lips are as wide as the mouth: both corners move, the middle does not.
+        d.x += side * 0.0065 * asked.mouth_width.unwrap_or(0.) * lump(Vec3::new(side * 0.026, -0.077, 0.014), 0.017);
         d.z += ridge * lump(Vec3::new(side * 0.026, 0.019, 0.018), 0.015);
         d += Vec3::new(side * 0.8, 0., 0.5) * hollow * lump(Vec3::new(side * 0.050, -0.062, 0.000), 0.024);
         d += Vec3::new(side * 0.8, 0., 0.6) * side * full * lump(Vec3::new(side * 0.046, -0.050, 0.004), 0.028);
@@ -526,15 +629,16 @@ fn own_shape(q: Vec3, seed: u32) -> Vec3 {
 
 /// How far `own_shape` moves the chin where a right hand rests on it, in the
 /// body's units.
-pub(super) fn own_chin(seed: u32) -> Vec3 {
-    own_shape(Vec3::new(-0.012, -0.110, 0.012), seed) / METRES
+pub(super) fn own_chin(seed: u32, asked: &super::Features) -> Vec3 {
+    own_shape(Vec3::new(-0.012, -0.110, 0.012), seed, asked) / METRES
 }
 
 /// Give a fitted body's head its own shape, move it to its age (0
 /// young adult to 1 old, as `Traits::age`) and turn its normals with the surface.
-pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: f32, seed: u32) {
+pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: f32, lines: f32, seed: u32, asked: &super::Features) {
     // A little by fifty, most of it after.
     let old = 0.4 * smooth(0.25, 0.55, age) + 1.8 * smooth(0.55, 1.0, age).powf(1.3);
+    let deep = 0.35 * smooth(0.15, 0.55, lines) + 0.65 * smooth(0.5, 1.1, lines);
     let build = Build::of(body, eyes);
     // The eyes stay; everything else near the head moves with the skin.
     let moved: Vec<Vec3> = body
@@ -544,9 +648,17 @@ pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: 
             if v.material == 6 || p.y < -0.26 {
                 return v.position;
             }
-            v.position + (sag(build.reference(p), old) + own_shape(build.reference(p), seed)) * Vec3::new(build.wide, build.long, build.long) / METRES
+            v.position + (sag(build.reference(p), old) + overhang(build.reference(p), deep) + own_shape(build.reference(p), seed, asked)) * Vec3::new(build.wide, build.long, build.long) / METRES
         })
         .collect();
+    // Eyes open along the way they close: the lid goes up over the ball, and
+    // has that much further to come down.
+    let wide = 0.16 + asked.eye_size.map_or_else(|| 0.22 * (unit(hash(seed ^ 0x42e)) - 0.5), |e| 0.34 * e);
+    let moved: Vec<Vec3> = moved.into_iter().zip(body.iter_mut()).map(|(p, v)| {
+        let up = v.lid_closure * wide;
+        v.lid_closure += up;
+        p - up
+    }).collect();
     // Smooth normals of the surface before and after, shared by vertices
     // at one place (the mesh is split along UV seams).
     let place = |p: Vec3| (p * 20000.).round().as_ivec3();
@@ -615,12 +727,14 @@ pub(super) const EYE_FLESH: f32 = 0.93;
 pub(super) struct Brows {
     /// The texture's colour for a brow hair (the face's tint multiplies it).
     pub color: Vec3,
+    /// Thin and sparse (0) to bushy (1).
+    pub thick: f32,
     /// The box of the right and the left brow, metres from the eye midpoint.
     pub spans: [(Vec3, Vec3); 2],
 }
 
 impl Brows {
-    pub fn of(body: &[BodyVertex], eyes: Vec3, color: Vec3) -> Self {
+    pub fn of(body: &[BodyVertex], eyes: Vec3, color: Vec3, thick: f32) -> Self {
         let spans = [false, true].map(|left| {
             let mut lo = Vec3::splat(f32::MAX);
             let mut hi = Vec3::splat(f32::MIN);
@@ -630,7 +744,7 @@ impl Brows {
             }
             (lo, hi)
         });
-        Self { color, spans }
+        Self { color, thick, spans }
     }
 
     /// Where `p` lies in its brow: from the nose (0) to the tail (1), from
@@ -647,9 +761,9 @@ impl Brows {
         }
         let h = hi.y - lo.y;
         let middle = lo.y + h * (0.40 + 0.25 * smooth(0., 0.65, u) - 0.35 * smooth(0.65, 1., u));
-        let half = (h * 0.5).max(0.0045) * (1. - 0.5 * u.clamp(0., 1.));
+        let half = (h * 0.5).max(0.0045) * (0.62 + 0.76 * self.thick) * (1. - 0.5 * u.clamp(0., 1.));
         let off = (p.y - middle) / half.max(1e-4);
-        let body = smooth(1., 0.45, off.abs()) * smooth(-0.06, 0.06, u) * smooth(1.06, 0.82, u);
+        let body = smooth(1., 0.45, off.abs()) * smooth(-0.06, 0.06, u) * smooth(1.06, 0.82, u) * (0.45 + 1.1 * self.thick).min(1.);
         (body > 0.).then_some((u, off, body))
     }
 
@@ -667,6 +781,9 @@ impl Brows {
 /// Iris colours (sRGB): brown is by far the most common, and the only one
 /// in dark skin; the lighter ones need fair skin.
 fn iris_color(traits: Traits) -> Vec3 {
+    if let Some(asked) = traits.iris {
+        return asked;
+    }
     let roll = unit(hash(traits.seed ^ 0x1215));
     let shade = 0.8 + 0.4 * unit(hash(traits.seed ^ 0x77));
     let light = smooth(0.35, 0.75, traits.fair);
@@ -695,6 +812,11 @@ fn eye(x: f32, y: f32, traits: Traits) -> Vec3 {
         let blood = 0.5 + 0.5 * noise(Vec3::new(x, y, 0.), 0.03, seed ^ 11);
         return Vec3::new(0.52, 0.30, 0.26).lerp(Vec3::new(0.80, 0.50, 0.44), traits.fair) * (1. - Vec3::new(0.05, 0.22, 0.20) * blood);
     }
+    // The opposite corner tells shade.wgsl how wide the pupil is and how
+    // bloodshot the white (`EYE_NOTE`).
+    if x.max(y) < -0.86 {
+        return Vec3::new(traits.pupil, traits.veins, 0.).map(|v| if v < 0.0031 { 12.92 * v } else { 1.055 * v.powf(1. / 2.4) - 0.055 });
+    }
     // The iris is 0.35 of the eyeball's radius (shade.wgsl `IRIS`): 12 mm.
     let (x, y) = (x / EYE_SPAN, y / EYE_SPAN);
     let r = x.hypot(y) / 0.35;
@@ -704,21 +826,23 @@ fn eye(x: f32, y: f32, traits: Traits) -> Vec3 {
     let fibre = noise(at * 11., 1., seed ^ 3) * 0.6
         + noise(at * 29. + Vec3::new(0., 0., r * 1.5), 1., seed ^ 5) * 0.4;
     let color = iris_color(traits);
-    let pupil = 0.30;
+    let pupil = traits.pupil;
     let t = smooth(pupil, 1., r);
     // Lighter round the pupil (the collarette), darker towards the rim.
     let mut iris = color * (1.10 - 0.45 * t) * (1. + 0.38 * fibre);
-    let collarette = (1. - ((r - 0.48 - 0.04 * fibre) / 0.10).abs()).clamp(0., 1.);
-    iris = iris.lerp(color.lerp(Vec3::new(0.62, 0.50, 0.30), 0.5) * 1.3, 0.35 * collarette);
+    let collarette = (1. - ((r - pupil - 0.18 - 0.04 * fibre) / 0.10).abs()).clamp(0., 1.);
+    // In some eyes it is another colour than the rest.
+    let second = 0.15 + 0.6 * unit(hash(seed ^ 0x2c1)).powi(2);
+    iris = iris.lerp(color.lerp(Vec3::new(0.62, 0.50, 0.30), 0.5) * 1.3, second * collarette);
     iris = iris.lerp(Vec3::splat(0.02), smooth(pupil + 0.03, pupil - 0.03, r));
-    iris = iris.lerp(color * 0.18, smooth(0.80, 1.0, r));
+    iris = iris.lerp(color * (0.45 - 0.35 * traits.ring), smooth(0.90 - 0.20 * traits.ring, 1.0, r));
     // The white: not white. Warmer and pinker towards the corners, with a
     // few fine vessels.
     let p = Vec3::new(x, y, 0.);
     let vessel = 1. - smooth(0.0, 0.10, noise(p * 1.9, 1., seed ^ 9).abs());
     let edge = smooth(1.05, 2.2, r);
     let mut white = Vec3::new(0.65, 0.615, 0.585).lerp(Vec3::new(0.64, 0.44, 0.39), 0.6 * edge);
-    white = white.lerp(Vec3::new(0.72, 0.36, 0.32), 0.22 * vessel * smooth(1.05, 2.0, r));
+    white = white.lerp(Vec3::new(0.72, 0.36, 0.32), (0.10 + 0.40 * traits.veins) * vessel * smooth(1.05, 2.0, r));
     // The rim of the iris is soft: the cornea's edge overlaps the white.
     // The upper lid and its lashes shade the top of the eye.
     let lid = 1. - 0.5 * smooth(0.04, 0.65, -y);
@@ -1046,7 +1170,7 @@ mod tests {
         let base = super::super::warp_human::tile(0);
         let cheek = Vec3::new(0.855, 0.659, 0.541);
         let cut = super::super::warp_hair::Cut::styled(1, super::super::warp_hair::Style::SidePart);
-        let brows = Brows { color: Vec3::splat(0.1), spans: [(Vec3::splat(1.), Vec3::splat(-1.)); 2] };
+        let brows = Brows { color: Vec3::splat(0.1), thick: 0.5, spans: [(Vec3::splat(1.), Vec3::splat(-1.)); 2] };
         let whiskers = super::super::warp_beard::Whiskers::new(1, 0.9, 40., &cut, &body, eyes, None);
         let paint = FacePaint {
             base: &base, cheek, traits: Traits::new(1, 0.8), under_hair: Vec3::splat(0.2),
@@ -1087,9 +1211,9 @@ mod tests {
         let eyes = (lo + hi) * 0.5;
         eprintln!("eyes {lo} {hi}; face {face_lo} {face_hi}");
         let base = super::super::warp_human::tile(person.face_tile());
-        let traits = Traits { seed: 7, age: 0.6, freckles: 0.5, flush: 0.8, fair: 0.8, makeup: false };
+        let traits = Traits { seed: 7, age: 0.6, freckles: 0.5, flush: 0.8, fair: 0.8, ..Traits::new(7, 0.8) };
         let start = std::time::Instant::now();
-        let maps = face(&body, &indices, eyes, &base, Vec3::new(0.855, 0.659, 0.541), traits, Vec3::splat(0.2), 0.3, &super::super::warp_hair::Cut::styled(1, super::super::warp_hair::Style::SidePart), Brows { color: Vec3::splat(0.1), spans: [(Vec3::splat(1.), Vec3::splat(-1.)); 2] }, &super::super::warp_beard::Whiskers::new(1, 0.9, 40., &super::super::warp_hair::Cut::styled(1, super::super::warp_hair::Style::SidePart), &body, eyes, None), 2048);
+        let maps = face(&body, &indices, eyes, &base, Vec3::new(0.855, 0.659, 0.541), traits, Vec3::splat(0.2), 0.3, &super::super::warp_hair::Cut::styled(1, super::super::warp_hair::Style::SidePart), Brows { color: Vec3::splat(0.1), thick: 0.5, spans: [(Vec3::splat(1.), Vec3::splat(-1.)); 2] }, &super::super::warp_beard::Whiskers::new(1, 0.9, 40., &super::super::warp_hair::Cut::styled(1, super::super::warp_hair::Style::SidePart), &body, eyes, None), 2048);
         eprintln!("{:?}", start.elapsed());
         let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../build/human-skin");
         std::fs::create_dir_all(&out).unwrap();

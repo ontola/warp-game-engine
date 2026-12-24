@@ -632,6 +632,11 @@ impl GameStyle {
     }
 }
 
+/// Paint a distant landscape into the uploaded HDR panorama. Receives width,
+/// height, linear RGBA, azimuth offset in radians, horizon RGB and world sun.
+/// Applied after light integration. The source sky remains unmodified.
+pub type SkyBackdrop = Box<dyn Fn(u32, u32, &mut [[f32; 4]], f32, Vec3, Vec3) + Send + Sync>;
+
 #[derive(Default)]
 pub struct Scene {
     pub style: GameStyle,
@@ -809,6 +814,9 @@ pub struct Scene {
     pub noise: Option<crate::noise_field::NoiseField>,
     /// Equirectangular HDR sky, linear RGB.
     pub sky: Option<(u32, u32, Vec<[f32; 4]>)>,
+    /// Optional visual horizon for image-based skies. Physical skies use
+    /// their calibrated radiance and atmosphere tables directly.
+    pub sky_backdrop: Option<SkyBackdrop>,
     /// Absolute, sun-disc-free radiance with its solar state supplied by the
     /// atmosphere bake. Bypass HDRI brightest-pixel rotation and lux rescaling.
     pub sky_physical: bool,
@@ -1030,6 +1038,8 @@ impl Scene {
 
     /// A rippled water surface with an untextured tint. Supply depth above
     /// the bed in UV.x and coverage (0 at open edges, 1 inside) in UV.y.
+    /// For horizontal water, a horizontal normal supplies the downstream
+    /// direction instead. Upward normals give stationary open water.
     pub fn set_material_water(&mut self, material: u32, alpha: f32) {
         self.set_material_blend(material, alpha, true);
         let blend = self.blended_materials.get_mut(&material).unwrap();

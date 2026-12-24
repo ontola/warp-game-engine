@@ -89,6 +89,16 @@ impl Whiskers {
         Self { seed, kind, growth, length, grey: (1.5 * cut.grey).min(1.), coil: cut.coil, color: Vec3::splat(0.1), build, mouth: mouth(body, eyes, build) }
     }
 
+    /// What a game asks for in place of the seed's own.
+    pub fn asked(&mut self, look: &super::Look) {
+        if let Some(length) = look.beard_length.filter(|_| self.grown()) {
+            self.length = 0.003 * 16f32.powf(length);
+        }
+        if look.grey.is_some() {
+            self.grey = look.grey.unwrap_or_default();
+        }
+    }
+
     /// `p` on the reference head, its mouth where that one's is.
     fn reference(&self, p: Vec3) -> Vec3 {
         let q = self.build.reference(p);

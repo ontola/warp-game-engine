@@ -24,6 +24,7 @@ use std::sync::OnceLock;
 mod board;
 mod climb;
 pub(crate) mod cycle;
+mod hands;
 mod motion;
 
 /// Share (per mille) of each pool's optional slots on phones; see `attach`.
@@ -298,10 +299,10 @@ pub const JOINT_NAMES: &[(&str, Bone)] = &[("head", Bone::Head), ("neck", Bone::
     ("hand_l", Bone::HandL), ("hand_r", Bone::HandR), ("knee_l", Bone::CalfL), ("knee_r", Bone::CalfR), ("foot_l", Bone::FootL), ("foot_r", Bone::FootR)];
 
 /// The poses a game can ask for (`humans.set(id, {pose = ...})`).
-pub const POSES: &[&str] = &["walk", "idle", "sit", "crouch", "feed", "rise", "wave", "reach", "raise", "strike", "aim", "hold", "shove", "attack", "punch", "jab", "hit", "hit_head", "dead", "down", "cast", "roll", "grab", "climb", "vault", "board", "pat", "cycle"];
+pub const POSES: &[&str] = &["walk", "idle", "sit", "crouch", "feed", "rise", "wave", "reach", "raise", "strike", "aim", "hold", "shove", "attack", "punch", "jab", "hit", "hit_head", "dead", "down", "cast", "roll", "grab", "climb", "climb_up", "vault", "board", "pat", "cycle"];
 
 pub(crate) fn is_traversal(name: &str) -> bool {
-    matches!(name, "grab" | "climb" | "vault" | "board" | "cycle")
+    matches!(name, "grab" | "climb" | "climb_up" | "vault" | "board" | "cycle")
 }
 
 // Metres per left-to-left cycle on the reference skeleton.
@@ -816,7 +817,7 @@ impl Pool {
         let all = self.skeletons.get_or_init(|| (0..self.cfg.variety.max(1)).filter_map(|k| {
             let person = self.person(name, k);
             let mut skeleton = rig.skeleton_of(&person).ok()?;
-            skeleton.chin = Character::warp_human_chin(&person);
+            skeleton.chin = Character::warp_human_chin(&person, &self.cfg.features.unwrap_or_default());
             if let Some(profile) = self.anatomy(name, k) {
                 let (soft, muscle) = profile.composition(&person);
                 let [waist, hips, ..] = profile.contour();
@@ -1119,6 +1120,8 @@ impl Humans {
             if let Some(profile) = pool.anatomy(name, k) {
                 style.get_or_insert_with(Default::default).anatomy = Some(profile);
             }
+            if pool.cfg.look.is_some() { style.get_or_insert_with(Default::default).look = pool.cfg.look; }
+            if pool.cfg.features.is_some() { style.get_or_insert_with(Default::default).features = pool.cfg.features; }
             let fingers = pool.cfg.fingers && !street;
             let mut model = rig.character.warp_human_styled(
                 &person,
@@ -1280,11 +1283,18 @@ impl Humans {
                 let seat = p
                     .seated
                     .filter(|s| s.activity == SeatedActivity::Table && limp.is_none());
-                let angles = seat.map_or([[Vec3::ZERO; 5]; 2], |s| {
-                    let s = s.sample(p.prev_seated, alpha);
-                    s.table
-                        .fingers(s.seconds, pool.skeleton(rig, &p.pool, p.slot).stature())
-                });
+                let angles = if limp.is_some() {
+                    hands::limp()
+                } else {
+                    let door = if p.pose == "board" {
+                        board::grip(rig, pool.skeleton(rig, &p.pool, p.slot), &self.palettes[k], p.hold.pitch, board_door(p, alpha))
+                    } else { 0. };
+                    seat.map_or_else(|| hands::shape(p, alpha, door), |s| {
+                        let s = s.sample(p.prev_seated, alpha);
+                        s.table
+                            .fingers(s.seconds, pool.skeleton(rig, &p.pool, p.slot).stature())
+                    })
+                };
                 model.pose_fingers(&mut self.palettes[k], angles);
             }
             let h = pool.actors[p.slot];
@@ -1685,18 +1695,27 @@ fn seated_idle(rig: &Rig, body: &Skeleton, p: &Person, s: Seated, palette: &mut 
     body.arms.orient_support(palette, support * rig.palms[1]);
 }
 
+/// The door handle and hold the game supplies with the boarding pose.
+fn board_door(p: &Person, alpha: f32) -> board::Door {
+    board::Door {
+        handle: p.prev_hold.grip.lerp(p.hold.grip, alpha) / p.size,
+        weight: (p.prev_hold.support.x + (p.hold.support.x - p.prev_hold.support.x) * alpha).clamp(0., 1.),
+    }
+}
+
 fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palette: &mut [Mat4]) {
     let g = p.from.lerp(p.to, alpha);
     let t = (p.prev_t + (p.t - p.prev_t) * alpha).clamp(0.0, 1.0);
     if is_traversal(&p.pose) {
         for (bone, _) in JOINTS { palette[rig.joint[bone as usize]] = body.to_rest[bone as usize]; }
         if p.pose == "board" {
-            board::apply(rig, body, palette, t, p.hold.pitch);
+            board::apply(rig, body, palette, t, p.hold.pitch, board_door(p, alpha));
         } else if p.pose == "cycle" {
             cycle::apply(rig, body, palette, p.prev_ride.lerp(p.ride, alpha), p.size);
         } else {
             let edge = p.prev_hold.grip.lerp(p.hold.grip, alpha) / p.size;
-            climb::apply(rig, body, palette, &p.pose, t, edge);
+            let lip = p.prev_hold.support.lerp(p.hold.support, alpha) / p.size;
+            climb::apply(rig, body, palette, &p.pose, t, edge, climb::Lip { depth: lip.x, below: lip.y });
         }
         return;
     }

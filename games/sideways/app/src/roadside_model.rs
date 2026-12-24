@@ -4,6 +4,33 @@ use render::{
     primitives::{self, Primitive},
 };
 
+/// Plant groups arrive in route order. Sample across the whole population so
+/// long stages keep their last kilometre and every camera sees the same roots.
+pub(super) fn thin_plantings<T>(items: &mut Vec<T>, budget: usize) {
+    let total = items.len();
+    if total <= budget {
+        return;
+    }
+    let mut counter = total / 2;
+    items.retain(|_| {
+        counter += budget;
+        if counter < total {
+            return false;
+        }
+        counter -= total;
+        true
+    });
+}
+
+#[test]
+fn limited_plantings_reach_the_finish_without_overrunning_the_budget() {
+    let mut items: Vec<_> = (0..2107).collect();
+    thin_plantings(&mut items, 840);
+    assert_eq!(items.len(), 840);
+    assert!(items[0] <= 2 && items[839] >= 2104);
+    assert!(items.windows(2).all(|p| (2..=3).contains(&(p[1] - p[0]))));
+}
+
 /// One primitive per paint, even on the chequered towers. The markings are
 /// cut to shape in the mesh, so these signs need no texture layers.
 #[derive(Default)]

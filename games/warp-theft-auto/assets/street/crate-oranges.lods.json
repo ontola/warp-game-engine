@@ -1,0 +1,4 @@
+{"levels": [
+    {"model": "crate-oranges_lod1.glb", "below_px": 96},
+    {"model": "crate-oranges_lod2.glb", "below_px": 40}
+]}
