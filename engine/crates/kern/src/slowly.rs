@@ -17,6 +17,9 @@ thread_local! {
 /// How long [`pause`] has waited on this thread, altogether.
 pub fn waited() -> Duration { WAITED.get() }
 
+/// What is left of the running slice; `None` for work made at once.
+pub fn left() -> Option<Duration> { UNTIL.get().map(|t| t.saturating_duration_since(Instant::now())) }
+
 /// Stop here if the slice is used up.
 pub async fn pause() {
     let now = Instant::now();
@@ -43,6 +46,14 @@ pub fn poll_for<T>(work: Pin<&mut impl Future<Output = T>>, ms: f32) -> Option<T
     match done { Poll::Ready(v) => Some(v), Poll::Pending => None }
 }
 
+/// All of `work` in the shortest slices, and how many: for a test that the
+/// result does not depend on where it stopped.
+pub fn in_slices<T>(work: impl Future<Output = T>) -> (T, usize) {
+    let mut work = Box::pin(work);
+    let mut slices = 1;
+    loop { match poll_for(work.as_mut(), 0.0) { Some(v) => return (v, slices), None => slices += 1 } }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -51,13 +62,8 @@ mod tests {
     fn work_in_slices_gives_what_it_gives_at_once() {
         async fn sum() -> u32 { let mut s = 0; for i in 0..5 { s += i; pause().await; } s }
         assert_eq!(at_once(sum()), 10);
-        let mut work = std::pin::pin!(sum());
-        let mut slices = 1;
-        let done = loop {
-            // Work made at once inside a slice does not stop.
-            assert_eq!(at_once(sum()), 10);
-            match poll_for(work.as_mut(), 0.0) { Some(v) => break v, None => slices += 1 }
-        };
-        assert_eq!((done, slices), (10, 6));
+        assert_eq!(in_slices(sum()), (10, 6));
+        // Work made at once inside a slice does not stop.
+        assert_eq!(in_slices(async { at_once(sum()) }), (10, 1));
     }
 }

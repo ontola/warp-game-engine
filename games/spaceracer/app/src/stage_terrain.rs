@@ -179,7 +179,7 @@ pub fn generate(race: &Race) -> Arc<Landscape> {
     })
 }
 use glam::Vec3Swizzles;
-pub fn mesh(scene: &mut Scene, t: &Landscape, material: u32) {
+pub async fn mesh(scene: &mut Scene, t: &Landscape, material: u32) {
     for cz in (0..t.cells).step_by(16) {
         for cx in (0..t.cells).step_by(16) {
             let mut p = Primitive {
@@ -219,6 +219,7 @@ pub fn mesh(scene: &mut Scene, t: &Landscape, material: u32) {
             }
             let m = scene.add_mesh(&p.mesh());
             scene.add_instance(m, glam::Affine3A::IDENTITY);
+            render::slowly::pause().await;
         }
     }
 }

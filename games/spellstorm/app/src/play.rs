@@ -115,9 +115,12 @@ impl Spellstorm {
         if self.prebuilt { self.renderer_ahead = Some(renderer); }
     }
 
-    pub fn prepare(&mut self) -> Result<(), String> {
+    pub fn prepare(&mut self) -> Result<(), String> { kern::slowly::at_once(self.prepare_slowly()) }
+
+    /// [`Spellstorm::prepare`] with pauses (`kern::slowly`).
+    pub async fn prepare_slowly(&mut self) -> Result<(), String> {
         if !self.built && !self.prebuilt {
-            self.view.build(&self.world)?;
+            self.view.build_slowly(&self.world).await?;
             self.prebuilt = true;
         }
         Ok(())
@@ -153,6 +156,11 @@ impl Spellstorm {
     /// Under a party the host seats everyone (`prepare`); until then the
     /// bots play hidden.
     pub fn with_party(kits: Kits, humans: usize, bots: usize, seed: u64, party: Option<Party>) -> Spellstorm {
+        kern::slowly::at_once(Self::slowly(kits, humans, bots, seed, party))
+    }
+
+    /// [`Spellstorm::with_party`] with pauses (`kern::slowly`).
+    pub async fn slowly(kits: Kits, humans: usize, bots: usize, seed: u64, party: Option<Party>) -> Spellstorm {
         let humans = if party.is_some() { 0 } else { humans };
         let bots = if party.is_some() { bots.max(1) } else { bots };
         let mut seats: Vec<Seat> = (0..humans).map(|i| Seat::player(i, NAMES[i % NAMES.len()])).collect();
@@ -170,7 +178,9 @@ impl Spellstorm {
             Ok(_) => {}
             Err(e) => eprintln!("mods: {e} (the built-in Rust rules play)"),
         }
+        kern::slowly::pause().await;
         let world = World::new(&seats, seed, Settings::default());
+        kern::slowly::pause().await;
         let mut hud = crate::hud::Hud::default();
         hud.level(&world);
         let mut menu = crate::menu::Menu::new(party.is_none());
@@ -855,4 +865,25 @@ enum Loading {
     /// Built: black until two frames in a row come within 200 ms (a slow
     /// phone's frames are 70 ms; the stall after a new scene is seconds).
     Settling { at: Instant, built: Instant, last: Instant, smooth: u8, first: Option<f32> },
+}
+
+#[cfg(test)]
+mod slices {
+    use super::*;
+
+    /// A page builds the arena in slices while the room draws.
+    #[test]
+    fn an_arena_built_in_slices_is_the_same_arena() {
+        let mut plain = Spellstorm::with_party(Kits::load(None).unwrap(), 2, 0, 7, None);
+        plain.prepare().unwrap();
+        let (sliced, slices) = kern::slowly::in_slices(async {
+            let mut game = Spellstorm::slowly(Kits::load_slowly(None).await.unwrap(), 2, 0, 7, None).await;
+            game.prepare_slowly().await.unwrap();
+            game
+        });
+        assert!(slices > 100, "{slices} slices");
+        let (a, b) = (plain.view.scene.contents(), sliced.view.scene.contents());
+        assert_eq!(a.len(), b.len());
+        for (a, b) in a.iter().zip(&b) { assert!(a == b, "{} differs", a.0); }
+    }
 }
