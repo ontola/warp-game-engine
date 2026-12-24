@@ -1,3 +1,4 @@
+use super::face_shapes::FaceShape;
 use super::Far;
 use crate::primitives::{self, Primitive};
 use bytemuck::{Pod, Zeroable};
@@ -418,10 +419,25 @@ impl super::Instance {
     }
 
     pub fn fitted_mesh_with_anatomy(&self, gripping: bool, anatomy: Option<super::Anatomy>) -> (Vec<BodyVertex>, Vec<u32>) {
+        self.fitted_mesh_shaped(gripping, anatomy, None)
+    }
+
+    /// Where a shape moves the point of the face nearest to `at`, measured in
+    /// bind coordinates from the middle between the eyes.
+    pub fn shaped_point(shape: &FaceShape, at: Vec3) -> Vec3 {
+        let mesh = anatomical_body();
+        let eyes = mesh.vertices.iter().filter(|v| v.material & 31 == 6).map(|v| Vec3::from(v.pos));
+        let (lo, hi) = eyes.fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        let at = (lo + hi) * 0.5 + at;
+        let near = mesh.vertices.iter().enumerate().filter(|(_, v)| v.material & 31 == 11)
+            .min_by(|(_, a), (_, b)| Vec3::from(a.pos).distance_squared(at).total_cmp(&Vec3::from(b.pos).distance_squared(at)));
+        near.map_or(Vec3::ZERO, |(i, _)| shape.of(i))
+    }
+
+    pub fn fitted_mesh_shaped(&self, gripping: bool, anatomy: Option<super::Anatomy>, shape: Option<&FaceShape>) -> (Vec<BodyVertex>, Vec<u32>) {
         let garment = self.garment();
         let hands = [hand_frame(false), hand_frame(true)];
-        static BODY: std::sync::OnceLock<Mesh> = std::sync::OnceLock::new();
-        let mesh = BODY.get_or_init(Mesh::anatomical);
+        let mesh = anatomical_body();
         let hair = 20 + self.hair_mesh();
         let weights = anatomy.map_or_else(|| self.head_weights(), |p| p.weights(self.head_weights()));
         let regions = self.regional_breadths();
@@ -443,6 +459,9 @@ impl super::Instance {
             for (morph, weight) in v.morphs.iter().zip(weights) {
                 let d = Vec3::new(morph[0] as f32, morph[1] as f32, morph[2] as f32);
                 p += d * (0.055 / 127.0 * weight);
+            }
+            if let Some(shape) = shape {
+                p += shape.of(i);
             }
             if material == 14 && p.y < 0.18 {
                 let cuff = (1. - ((p.y - 0.071) / 0.095).abs()).clamp(0., 1.);
@@ -544,6 +563,11 @@ impl super::Instance {
             .collect();
         (vertices, indices)
     }
+}
+
+fn anatomical_body() -> &'static Mesh {
+    static BODY: std::sync::OnceLock<Mesh> = std::sync::OnceLock::new();
+    BODY.get_or_init(Mesh::anatomical)
 }
 
 pub(super) fn stand() -> Mesh {

@@ -690,6 +690,9 @@ impl Game for Racer {
     /// A new renderer: the next frame uploads the scene and everything the
     /// game sends a renderer once (the browser page drew this game into a
     /// stand-in first, to compile its pipelines, and keeps it).
+    fn first_scene(&self) -> Option<(&render::Scene, render::Lighting)> {
+        (!self.visuals.uploaded && self.renderer_ahead.is_none()).then(|| (&self.visuals.scene, self.visuals.light(&self.race)))
+    }
     fn gpu_reset(&mut self) {
         self.visuals.uploaded = false;
         self.visuals.jets.resend();
@@ -1211,6 +1214,26 @@ impl Game for Racer {
             }
         }
         renderer.set_camera_up_axes(&app::in_view_order(&ups, &couch));
+        // The lake's reflections: a live probe per view just above the water
+        // near the camera, moved in 120 m steps so it recaptures only after
+        // the camera has gone that far. Its box reaches 4 km, so it reads as
+        // the far surroundings. The forest has no screen-space reflections
+        // (visuals.rs), so the probe's picture never meets a sharper one.
+        if let Some(level) = self.visuals.stage.lake {
+            let boxes: Vec<_> = cams.iter().map(|c| {
+                let at = (glam::Vec2::new(c.pos.x, c.pos.z) / 120.).round() * 120.;
+                render::reflection_probes::ProbeBox {
+                    capture: glam::Vec3::new(at.x, level + 12., at.y),
+                    min: glam::Vec3::new(at.x - 4000., level - 2., at.y - 4000.),
+                    max: glam::Vec3::new(at.x + 4000., level + 1500., at.y + 4000.),
+                }
+            }).collect();
+            // The forest's light does not change: capture a box once, when
+            // it moves (about 1.5 ms on a 5070 Ti that frame), never again
+            // in place (the default re-captures one probe every frame).
+            renderer.set_reflection_probe_interval(u32::MAX);
+            renderer.set_reflection_probes(&boxes)?;
+        }
         if let Some(done) = self.loading_progress() {
             menu_view::loading(&mut hud, frame.size.map(|x| x as f32 / ui_scale), done);
         } else if let Some(row) = self.menu {

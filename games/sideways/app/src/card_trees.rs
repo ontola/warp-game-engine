@@ -1,5 +1,6 @@
 //! Sideways' forest: the Warp Vegetation card tier, one shared cluster
 //! hierarchy per grown specimen for both native road placements and the background.
+use render::tree_impostor::Mode;
 use assets::woodland;
 use sideways::stage::Stage;
 use sideways::vegetation::Season;
@@ -180,19 +181,49 @@ fn fixed(prims: &[assets::gltf::Primitive], height: f32) -> ClusterMesh {
     ClusterMesh::build_fixed(&parts, [center.x, center.y, center.z, radius])
 }
 
+type Tier = Vec<Vec<assets::gltf::Primitive>>;
+
+/// The near and far cards of one species and its last strips, or their heavy
+/// steps from `render::precook` where [`species_ahead`] ran.
+fn species(scene: &mut Scene, id: &str, model: &str, season: Season, mode: Option<Mode>, dir: &std::path::Path) -> Result<(Tier, Tier, Vec<Option<ClusterMesh>>), String> {
+    let height = crate::plant_species::find(id)?.recipe.height;
+    render::precook::scope(&format!("sideways/trees/{model}/{season:?}/{mode:?}"), || {
+        let near = card_tier(scene, &dir.join(format!("{model}.glb")), height, id, season)?;
+        let far = card_tier(scene, &dir.join(format!("{model}-low.glb")), height, id, season)?;
+        let terminals = woodland::terminal_lods(scene, &far, mode);
+        Ok((near, far, terminals))
+    })
+}
+
+/// Inside `render::precook::record`: the work of species `k` in
+/// [`add_card_sources`].
+#[allow(dead_code)] // The browser build's.
+pub fn species_ahead(k: usize, season: Season, mode: Option<Mode>, dir: &std::path::Path) -> Result<(), String> {
+    species(&mut Scene::default(), TREE_IDS[k], CARD_MODELS[k], season, mode, dir).map(|_| ())
+}
+
+/// The files of species `k`.
+#[allow(dead_code)]
+pub fn species_files(k: usize, dir: &std::path::Path) -> [std::path::PathBuf; 2] {
+    [dir.join(format!("{}.glb", CARD_MODELS[k])), dir.join(format!("{}-low.glb", CARD_MODELS[k]))]
+}
+
 pub fn add_card_sources(
     scene: &mut Scene,
     season: Season,
     mesh_names: &mut Vec<String>,
     dir: &std::path::Path,
 ) -> Result<(Vec<usize>, Value), String> {
+    card_sources(scene, season, app::graphics::tree_impostors(), mesh_names, dir)
+}
+
+/// [`add_card_sources`] with the last strips `mode` asks for.
+pub(crate) fn card_sources(scene: &mut Scene, season: Season, mode: Option<Mode>, mesh_names: &mut Vec<String>, dir: &std::path::Path) -> Result<(Vec<usize>, Value), String> {
     let mut ids = Vec::with_capacity(CARD_MESHES);
     let mut sources = Vec::with_capacity(CARD_MESHES);
     for (id, model) in TREE_IDS.into_iter().zip(CARD_MODELS) {
         let height = crate::plant_species::find(id)?.recipe.height;
-        let near = card_tier(scene, &dir.join(format!("{model}.glb")), height, id, season)?;
-        let far = card_tier(scene, &dir.join(format!("{model}-low.glb")), height, id, season)?;
-        let terminals = woodland::terminal_lods(scene, &far, app::graphics::tree_impostors());
+        let (near, far, terminals) = species(scene, id, model, season, mode, dir)?;
         let handoff = height * CARD_HANDOFF;
         for (form, ((near, far), terminal)) in near.iter().zip(&far).zip(terminals).enumerate() {
             let near = fixed(near, height);

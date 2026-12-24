@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#1c3a2a">
+  <title>Goose Trail</title>
+  <link rel="stylesheet" href="phone.css">
+</head>
+<body>
+<main>
+  <header><div class="brand">Goose Trail</div><span id="me" class="me"></span></header>
+  <section id="reconnecting" role="status"><h2>Joining the trail</h2><p>Your goose will appear here.</p></section>
+  <div id="game" hidden>
+    <section id="status" aria-live="polite">
+      <h2 id="headline"></h2>
+      <p id="detail"></p>
+    </section>
+    <div id="dice" aria-hidden="true"><span class="die" id="d1"></span><span class="die" id="d2"></span></div>
+    <button id="throw" type="button" disabled>Throw!</button>
+    <button id="again" type="button" hidden>Play again</button>
+    <div id="notice" role="status"></div>
+    <ol id="players" aria-label="The geese"></ol>
+  </div>
+</main>
+<script src="/assets/companion.js"></script><script src="phone.js"></script>
+</body>
+</html>

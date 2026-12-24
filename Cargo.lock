@@ -402,10 +402,6 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 [[package]]
 name = "beat"
 version = "0.1.0"
-dependencies = [
- "windows",
- "windows-core",
-]
 
 [[package]]
 name = "bit-set"
@@ -5638,6 +5634,7 @@ dependencies = [
  "script",
  "serde",
  "serde_json",
+ "web-time",
 ]
 
 [[package]]
@@ -5647,12 +5644,14 @@ dependencies = [
  "app",
  "assets",
  "audio",
+ "bytemuck",
  "gdcompat",
  "glam 0.31.1",
  "gltf",
  "image",
  "kern",
  "physics",
+ "postcard",
  "render",
  "script",
  "serde",
@@ -5983,6 +5982,7 @@ dependencies = [
 name = "splitscreen-club"
 version = "0.1.0"
 dependencies = [
+ "beat",
  "getrandom 0.3.4",
  "serde_json",
  "tungstenite",
@@ -6810,6 +6810,7 @@ dependencies = [
  "assets",
  "audio",
  "base64 0.22.1",
+ "beat",
  "body",
  "bytemuck",
  "directories",

@@ -42,6 +42,14 @@ decides.
 humans.set(guard, {look_at = humans.head(player)})
 ```
 
+## Standing on something that moves
+
+`humans.set(id, {floor = velocity})` gives the world velocity (m/s) of what
+the feet stand on, such as a car roof. The legs then step only for the
+person's own movement over it, and the reactive lean and landing (`motion`)
+feel only that too. Set it back to `vector.zero` once off. Donut Patrol's
+riders on cars use it with the `balance` pose ([motion](motion.md#balancing)).
+
 ## Seated activities in Luau
 
 After setting a fitted actor's pose to `"sit"`, call
@@ -278,7 +286,7 @@ look = { eyes = "#6b7f8c", ring = 0.7, pupil = 0.4, veins = 0.1, redness = 0.4, 
 | `wrinkles` | smooth to deeply lined, with folds beside the mouth |
 | `sag` | firm to hanging |
 | `spots` | even skin to sun spots |
-| `teeth` | the colour of the teeth, which else yellow with age |
+| `teeth` | the colour of the teeth, which else yellow with age; one as yellow as gold (`#c9a04a`) is a rubbed metal |
 | `lipstick`, `eyeshadow`, `blush` | a colour on the lips, the upper lids or the cheeks; nothing when left out |
 | `makeup` | how much of the skin those three cover, from sheer to opaque (0.6) |
 | `eyeliner` | a line along the upper lashes, from none to thick and black |
@@ -333,6 +341,32 @@ features = { nose_length = 0.5, nose_width = -0.6, jaw_width = -0.7, cheekbones 
 | `ears` | small to large |
 | `ears_out` | flat against the head to standing out |
 | `neck` | slender to thick |
+| `eye_open_inner`, `eye_open_middle`, `eye_open_outer` | how far the lids part there, on top of `eye_size` |
+| `asymmetry` | the same left and right to crooked; 0 is as uneven as most people |
+
+The rest are sculpted shapes from MakeHuman (`face-shapes.bin`), which
+move every point they touch the way a modeller did it:
+
+| Part | Keys, from -1 to 1 |
+| --- | --- |
+| Head | `head_length` short to tall, `head_depth` shallow to deep, `head_back` flat to standing out |
+| Outline | `face_fat` lean to fleshy, `face_round` square to round, `face_taper` broad below to broad above, `face_diamond` straight sides to widest at the cheekbones, `face_oval` away from an oval to an oval |
+| Forehead | `forehead_height` low to high, `forehead_bulge` flat to bulging, `temples` hollow to full |
+| Brows | `brow_angle` outer ends down to up, `brow_depth` set back to forward |
+| Eye corners | `eye_inner`, `eye_outer` down to up, `epicanthus` free to covered by a fold |
+| Under the eye | `eye_bags` flat to baggy, `eye_bag_height` low to high |
+| Nose, side view | `nose_root` deep to straight on from the forehead, `nose_curve` hollow to arched, `nose_flat` drawn out to pressed flat, `nose_base` low to high, `nose_septum` strip between the nostrils up to down |
+| Nose, front view | `nose_root_width`, `nose_middle_width`, `nose_tip_width` narrow to wide, `nose_volume` slight to bulky, `nostril_angle` wings low to raised |
+| Cheeks | `cheek_height` fullest part low to high, `cheek_inner` beside the nose flat to full, `laugh_lines` soft to deep, `dimples` |
+| Mouth | `mouth_height` low to high, `mouth_depth` back to forward, `philtrum` flat to deep, `cupids_bow` straight to a sharp bow, `cupids_bow_width` |
+| Lips | `upper_lip_height`, `lower_lip_height`, `upper_lip_width`, `lower_lip_width` |
+| Jaw and chin | `jaw_angle` soft to sharp, `jaw_drop` high to low, `underbite` lower jaw back to forward, `chin_point` blunt to pointed, `chin_cleft`, `double_chin` |
+| Ears | `ear_height` low to high on the head, `ear_length`, `ear_tilt` forward to back, `ear_lobes` small to large, `ear_flap` rim flat to folded out, `ear_pointed` round to pointed |
+
+A seed draws up to half of each of these as well, and sets one side of the face
+a little against the other. Some go with `androgen`: a low one gives a softer
+jaw, a pointed chin, a rounder forehead, fuller lips and a slighter nose, a high
+one the reverse.
 
 To follow a photograph, first try a dozen seeds with the same `features`:
 what the seed keeps (the blend of heads under it) decides more of a likeness
@@ -683,16 +717,24 @@ shade of it, painted into the face texture. Stubble and a grown beard are up to
 combed out from the middle on the lip and down the face elsewhere, wiry, and
 grey before the head is. Each strand carries how far its root goes with the
 jaw (`jaw_weight`, 8 bits) and its own width (8 bits), so a beard moves with
-speech.
+speech. What stands between a hair of a beard and the light on each of the six
+sides is its own hair, from the grid the hair shades itself by, and the face,
+looked up in depth pictures of the skin (`warp_light::behind_skin`): a
+moustache lies in the shade of the nose.
+
+An eyelid is baked as it shows: the skin that lies folded away over an open eye
+is lit, shaded and painted by where it is with the eye shut
+(`warp_skin::shut_normals`, `warp_light::openness`).
 
 A close face has a mouth behind its lips (`warp_human/mouth.rs`). It is built
 from the open rim of the lips, found again on every head: dark red walls that
 start at the rim, a dark throat, two arches of single rounded teeth and a
 tongue, all darker than in life because no light in the renderer knows it is
 indoors. The pocket the hm08 head has there is taken out. In speech
-(`Mouth::jaw`) the upper lip and upper teeth stay, the lower lip, lower teeth,
-tongue and chin drop, and at the corners the skin stretches between them; a
-point belongs to the lip it is nearest to over the skin. Teeth yellow with age.
+(`Mouth::jaw`) the middle of the upper lip and the upper teeth stay, the lower
+lip, lower teeth, tongue and whole chin drop, and the corners go almost half
+the way, so that the mouth opens round; near the slit a point belongs to the
+lip it is nearest to over the skin, well below it all goes with the jaw. Teeth yellow with age.
 Street faces have no mouth: their jaw weight is a plain ramp down the face.
 
 A fitted person grows their own hair from the seed (`assets::skinned::warp_hair`). Up to 16,384 strands of ten points root on the scalp of their own head, inside a hairline that thins out toward the forehead, drops at the temples to a sideburn, runs close over the ear and down behind it to the nape. The seed picks a cut (`warp_hair::Style`): buzz, tousled crop, side part, swept back, fringe, afro, curtains, bob, shoulder length and long, and on request waves or locs. Short cuts are by far the most common; one person in nine has hair to the ears or longer and one in fifty has long hair. Most people with dark skin have tightly coiled hair: it grows in tufts a few millimetres across whose hairs wind together as one spiral, stands straight off the round of the head, kinks its own way as it grows and does not hang, and is worn as a buzz, a short cut with tapered sides or an afro. Ten points hold two or three turns of such a spiral, so of coiled hair longer than 2 cm each strand is drawn over one 2 cm stretch at its own depth: together they fill an afro with coils from the scalp to its surface. Within 2 cm of the hairline every strand is drawn from the skin instead, so the edge of the hair is coils growing out of the forehead and not a bare strip under the mass. Grown long the coils are up to 1.6 times larger and looser and the stretch as much longer, and coiled strands are drawn 1.8 times as wide (`Cut::width`, the groom's `weights.y`): the same strands have a far larger volume to fill, and at the width of straight hair the head showed through. Where coiled hair meets an ear or the neck it ends. It is darker than straight hair of the same seed. Short cuts are tapered: a few millimetres at the hairline over the ears and at the nape, growing to the length on top toward the crown, and longer hair that lies over shorter hair is cut to blend with it, so nothing hangs over the ears or the neck. Long cuts are cut to a hem, with or without bangs across the forehead; the ends are thinned over a few centimetres, locks end in points and fall in towards the neck (a bob is cut straighter). Curtains are layered instead: hair of one length, so it ends higher the nearer the parting it grows. Within a cut the seed sets the lengths, the parting, how far the front is swept back, lift, how tousled the locks lie, and wave. Each strand is combed away from the parting (next to it, back along it) or, in a cut worn forward, out of a whorl at the back of the crown. On top of the head it lies where the comb left it and settles onto the head after a few centimetres; where the head falls away it hangs under its weight. Long hair that leaves the head on top is pressed back onto it. It is cut where it would come down over the face; beside the face it hangs free. A strand is laid in steps of a few millimetres and stored as ten points, closer together where it bends over the head than where it hangs straight. It rests on the person's own head: how far the skin reaches from the head's middle is measured in 64 by 32 directions, ears included, so hair hangs over the ears and does not sink into the scalp; near its root a strand rises over an ear on a slope, so short hair beside the ear does not stand out. Neighbouring strands share length and bend, so hair lies in locks. The strands are stored once per person in `Scene::hair_strands` and drawn by the strand renderer as style 3: ribbons along a smooth curve through the ten points (two segments to a span), read from the buffer instead of grown from the shared guide field, fading in between 4 and 16 head pixels. A head under 330 pixels high draws a share of its strands (down to an eighth), each as much wider, so a strand stays about half a pixel wide and the hair as dense; under 200 pixels also without the curve between the points. The strands are stored in an order in which every first so many lie all over the head. Fitted people draw no groom shell; the scalp under the hair is tinted toward the hair colour (darker under dark hair, which lets little light through), lit as hair, and shows no sheen: its normal map's alpha is 0 where hair longer than a buzz stands over it, so it reflects neither sun nor sky. All of this builds up with depth behind the hairline (`Cut::under`, over the first 3 cm): at the line itself the skin is in plain view and is plain skin. The crowd keeps the cooked grooms. A fitted person's eyebrows and lashes are strands too (`warp_brow`): up to 1500 hairs a brow inside the span of the brow card (which is not drawn for them), up at the nose, outward along the arch and down at the tail, and 100 lashes on each upper and 40 on each lower lid, rooted on the rim measured from the mesh. A brow rides the brow bones and a lash the lid bones, its tip further than its root, so it turns down in a blink. They are drawn soft only, without the solid pass of the hair on the head: single dark hairs on bright skin showed its hard pixels. The texture holds the shade under them. A person has an age in years: the seed draws one (18 to 78, the young the most) unless the caller gives it (`warp_human_person`'s `age`, `age = [low, high]` in a Luau game's `[humans.NAME]` pool). A face is lined by fifty: forehead lines, crow's feet, the folds (from the nose round the mouth, down from its corners, under the eyes, between the brows) and fine slack creasing on the cheeks come in between the mid twenties and fifty, and from the mid fifties they deepen to more than twice that at eighty, with a lower edge to the bag under the eye and fine lines down into the upper lip. Age also moves the face (`warp_skin::settle`), a little by fifty and most of it after: the cheeks come down and hollow, the lower cheek hangs over the jaw beside the chin, the skin under the chin sinks and loose skin hangs forward on the throat, the brow and the upper lid come down, bags stand out under the eyes, the corners of the mouth turn down, the temples hollow and the tip of the nose drops, up to 15 mm at eighty, placed by the head's own width and length. Age spots and paler lips come with old age. From the mid thirties the hair greys, first at the temples. A strand stands for many hairs, so grey mixes into every strand's colour in eight steps (stored in its shade as 2 per step) and varies in streaks a few centimetres across, never as single white strands among dark ones; the brows follow later. Everyone's hair gets sparser from the mid forties (a quarter to more than half of the strands are gone at eighty-five); in six of ten people the hairline goes back, furthest above the temples, and in half the crown thins towards bald; thin hair is mostly worn as a buzz, and the tousled and fringed cuts become rare past fifty. The body below the neck and its posture do not age, and there are no children. `games/human-lab/scripts/hair.json` captures face, crown, back and profile of all eight people.

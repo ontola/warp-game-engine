@@ -90,6 +90,8 @@ pub(super) fn shape(p: &Person, alpha: f32, door: f32) -> Digits {
         "punch" | "jab" => both(mix(RELAXED, FIST, ramp(0., 0.2, t))),
         "pat" | "shove" => both(mix(RELAXED, OPEN, ramp(0., 0.6, t))),
         "wave" => both(OPEN),
+        // Spread to catch the balance.
+        "balance" => both(mix(RELAXED, OPEN, ramp(0.3, 0.8, t))),
         "push" => {
             let open = mix(RELAXED, OPEN, ramp(0., 0.6, t));
             if p.hold.grip.x > 0. { [RELAXED, open] } else { [open, RELAXED] }
@@ -116,6 +118,7 @@ pub(super) fn shape(p: &Person, alpha: f32, door: f32) -> Digits {
             let plant = ramp(0., 0.27, t) * (1. - ramp(0.4, 0.72, t));
             [mix(RELAXED, OPEN, plant), mix(RELAXED, LEDGE, plant)]
         }
+        "mount" => both(mix(RELAXED, OPEN, ramp(0., 0.22, t) * (1. - ramp(0.66, 0.92, t)))),
         "board" => {
             let hook = mix(RELAXED, HOOK, ramp(0.35, 0.9, door));
             // The outside hand holds the door: the left one on the

@@ -257,6 +257,14 @@ declare sound: {
 	recorded: (name: string) -> boolean,
 }
 
+-- The music people play on the host (Splitscreen Club hears it), to dance, pulse or shoot to.
+declare music: {
+	-- Where the music is now, or nil: no music, no steady beat, or a host that cannot hear it. Always
+	-- play as usual without one. bpm: tempo. beats: a count that is whole right on a beat. phase: its
+	-- fraction, 0 on the beat to 1. period: seconds from one beat to the next. WARP_BEAT=120 is a metronome.
+	beat: () -> { bpm: number, beats: number, phase: number, period: number }?,
+}
+
 declare hud: {
 	-- Text in pixels from the top left, drawn this frame (call from draw).
 	text: (text: any, x: number, y: number, opts: { size: number?, color: Color?, align: ("left" | "center" | "right")?, width: number?, outline: number?, outline_color: Color? }?) -> (), -- outline: a stroke of that many pixels round the letters (default colour black). align lines the text up in a box from x, `width` wide; without a width the box runs from x to the screen's right edge, so "center" does NOT centre on x: to centre on x pass x - w / 2 and width = w (right-align at x: x - w, width w)
@@ -369,12 +377,13 @@ declare humans: {
 	-- hold: grip = right shoulder to wrist, support = right wrist to left wrist (+Z forward, metres before pitch).
 	-- pitch is in radians, positive up. t blends in the head following that pitch.
 	-- Set motion to true for reactive movement, and supply grounded each tick.
+	-- floor: world velocity of what the feet stand on (a moving car), so riding it is not walking.
 	-- grab/climb/vault use t from 0 to 1 and grip = (extra hand half-span,
 	-- height above feet, forward distance to lip). Hold climb at t=0 to hang.
 	-- board uses t from standing to seated and pitch -1/+1 for the door side.
 	-- shirt/skin tint a person of a `dye = true` pool (a colour; false resets to the look's own)
 	-- look_at: a point in the world to watch, eyes first and then the head (false: look about again)
-	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean?, shirt: (Color | false)?, skin: (Color | false)?, look_at: (Vec | false)? }) -> boolean,
+	set: (id: number, opts: { pos: Vec?, yaw: number?, pose: string?, t: number?, tired: number?, coil: number?, visible: boolean?, grip: Vec?, support: Vec?, pitch: number?, motion: boolean?, grounded: boolean?, floor: Vec?, shirt: (Color | false)?, skin: (Color | false)?, look_at: (Vec | false)? }) -> boolean,
 	-- A blow along dir (its length the strength, ~1 heavy): the upper body jolts and sways back
 	hit: (id: number, dir: Vec) -> boolean,
 	ragdoll_raycast: (id: number, origin: Vec, dir: Vec, max: number) -> number?,

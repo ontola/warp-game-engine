@@ -73,6 +73,23 @@ pub fn depth_at(x: f64, y: f64) -> f64 {
     best
 }
 
+/// The couch: in front of it (or on it) Y sits down for a break.
+pub const COUCH: (f64, f64) = (5.0, 7.9);
+/// Where people on a break sit: the x, the height of their feet and their
+/// depth. The three cushions first (legs over the front edge), then the
+/// back of the couch, between their heads.
+pub const COUCH_SPOTS: [(f64, f64, f64); 8] = [
+    (5.4, 0.5, -1.08),
+    (6.45, 0.5, -1.08),
+    (7.5, 0.5, -1.08),
+    (5.92, 1.25, -1.9),
+    (6.98, 1.25, -1.9),
+    (4.9, 1.25, -1.9),
+    (8.0, 1.25, -1.9),
+    (6.45, 1.25, -1.9),
+];
+pub const CUSHIONS: usize = 3;
+
 pub const SPAWN_X: [f64; 8] = [-3.0, -1.0, 1.0, 3.0, -5.0, 5.0, -2.0, 2.0];
 
 /// Stations: the player stands in [x0, x1] on the floor and presses Y.

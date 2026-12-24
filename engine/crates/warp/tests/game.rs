@@ -1829,3 +1829,115 @@ fn pocket_aces_rules_and_phones() {
     assert_ne!(s["state"]["g"]["revision"], rev, "an away phone's turn passes after 20 s");
     assert_eq!(s["errors"], json!([]), "{s}");
 }
+
+#[test]
+fn a_game_moves_to_the_music_and_plays_on_without() {
+    let dir = folder("music");
+    write(&dir.join("main.luau"), "return { tick = function() local b = music.beat() state.b = if b then { bpm = b.bpm, beats = b.beats, phase = b.phase, period = b.period } else 'none' end }");
+    let mut g = game(&dir);
+    g.beat_override = None;
+    ticks(&mut g, 1, Controls::default());
+    assert_eq!(state(&g)["state"]["b"], "none", "no host, no music");
+    g.beat_override = Some(beat::Override::Metronome(120.0));
+    ticks(&mut g, 45, Controls::default());
+    // The 46th tick runs at 0.75 s of game time.
+    assert_eq!(state(&g)["state"]["b"], json!({"bpm": 120, "beats": 1.5, "phase": 0.5, "period": 0.5}));
+}
+
+/// Hidden Armies: the rules checks, private phone views (no enemy ranks
+/// before a battle), the setup handshake and a move from a phone.
+#[test]
+fn hidden_armies_rules_and_phones() {
+    let dir = repo().join("games/hidden-armies");
+    let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), ..Default::default() }, None).unwrap();
+    g.echo = false;
+    let out = g.command_line("lua return debug.selftest()").unwrap();
+    let checks: u64 = out.split('\t').next().unwrap().trim().parse().unwrap_or_else(|_| panic!("rules: {out}"));
+    assert!(checks > 2000, "rules checks: {out}");
+    let idle = [Controls::default(), Controls::default()];
+    for _ in 0..10 { g.tick(&idle); }
+    let last = |g: &LuaGame, id: u64| state(g)["phones"]["last"].as_array().unwrap().iter().rev()
+        .find(|m| m["to"] == json!(id)).map(|m| m["data"].clone()).unwrap_or(Value::Null);
+    let ids: Vec<u64> = state(&g)["players"].as_array().unwrap().iter().map(|p| p["id"].as_u64().unwrap()).collect();
+    assert_eq!(ids.len(), 2);
+    for id in &ids { g.command_line(&format!("phone {id} on")).unwrap(); }
+    g.tick(&idle);
+    for id in &ids {
+        let view = last(&g, *id);
+        assert_eq!(view["phase"], "setup");
+        let team = view["you"]["team"].as_u64().unwrap();
+        let board = view["board"].as_array().unwrap();
+        assert_eq!(board.len(), 32);
+        for p in board {
+            let mine = p["team"].as_u64() == Some(team);
+            assert_eq!(p["kind"].is_string(), mine, "only own ranks: {p}");
+        }
+        assert_eq!(view["layout"].as_array().unwrap().len(), 16);
+    }
+    // A swap in setup changes that phone's layout.
+    let before = last(&g, ids[0])["layout"].clone();
+    g.command_line(&format!(r#"phone {} {{"action":"swap","a":1,"b":16}}"#, ids[0])).unwrap();
+    let after = last(&g, ids[0])["layout"].clone();
+    assert_eq!(after[0], before[15]);
+    assert_eq!(after[15], before[0]);
+    for id in &ids { g.command_line(&format!(r#"phone {id} {{"action":"ready","ready":true}}"#)).unwrap(); }
+    assert_eq!(state(&g)["state"]["g"]["phase"], "play");
+    for _ in 0..200 { g.tick(&idle); }
+    let view = last(&g, ids[0]);
+    assert_eq!(view["yours"], json!(true), "Sun moves first: {}", view["mover"]);
+    let other = last(&g, ids[1]);
+    assert_eq!(other["yours"], json!(false));
+    let moves = view["moves"].as_object().unwrap();
+    let (piece, list) = moves.iter().next().unwrap();
+    let m = &list[0];
+    let rev = view["revision"].as_u64().unwrap();
+    g.command_line(&format!(r#"phone {} {{"action":"move","piece":{piece},"x":{},"y":{},"revision":{rev}}}"#, ids[1], m[0], m[1])).unwrap();
+    assert_eq!(last(&g, ids[1])["type"], "error", "not their turn");
+    g.command_line(&format!(r#"phone {} {{"action":"move","piece":{piece},"x":{},"y":{},"revision":{rev}}}"#, ids[0], m[0], m[1])).unwrap();
+    assert_eq!(state(&g)["state"]["g"]["turn"], 2);
+    for _ in 0..120 { g.tick(&idle); }
+    assert_eq!(last(&g, ids[1])["yours"], json!(true));
+    // A staged battle plays its film and ends with both sides told.
+    g.command_line(r#"lua state.g.turn = 1"#).unwrap();
+    let r = g.command_line(r#"lua return debug.duel("dragon", "knight", 0)"#).unwrap();
+    assert!(r.contains("ok"), "duel: {r}");
+    for _ in 0..400 { g.tick(&idle); }
+    let view = last(&g, ids[1]);
+    assert_eq!(view["last"]["why"], "rank");
+    assert_eq!(view["fallen"][1].as_array().unwrap().len(), 1);
+    assert_eq!(state(&g)["errors"], json!([]));
+}
+
+/// Goose Trail: the rules checks, throwing from a phone on your own turn
+/// only, and the turn passing once the goose has landed.
+#[test]
+fn goose_trail_rules_and_phones() {
+    let dir = repo().join("games/goose-trail");
+    let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), ..Default::default() }, None).unwrap();
+    g.echo = false;
+    let out = g.command_line("lua return debug.selftest()").unwrap();
+    let checks: u64 = out.split('\t').next().unwrap().trim().parse().unwrap_or_else(|_| panic!("rules: {out}"));
+    assert!(checks > 1000, "rules checks: {out}");
+    let idle = [Controls::default(), Controls::default()];
+    for _ in 0..10 { g.tick(&idle); }
+    let last = |g: &LuaGame, id: u64| state(g)["phones"]["last"].as_array().unwrap().iter().rev()
+        .find(|m| m["to"] == json!(id)).map(|m| m["data"].clone()).unwrap_or(Value::Null);
+    let ids: Vec<u64> = state(&g)["players"].as_array().unwrap().iter().filter(|p| p["bot"] == json!(false)).map(|p| p["id"].as_u64().unwrap()).collect();
+    assert_eq!(ids.len(), 2);
+    for id in &ids { g.command_line(&format!("phone {id} on")).unwrap(); }
+    g.tick(&idle);
+    assert_eq!(last(&g, ids[0])["yours"], json!(true));
+    assert_eq!(last(&g, ids[1])["yours"], json!(false));
+    g.command_line(&format!(r#"phone {} {{"action":"throw"}}"#, ids[1])).unwrap();
+    assert_eq!(last(&g, ids[1])["type"], "error", "not their turn");
+    g.command_line(&format!(r#"phone {} {{"action":"throw"}}"#, ids[0])).unwrap();
+    let view = last(&g, ids[0]);
+    assert_eq!(view["busy"], json!(true));
+    let dice = view["last"]["dice"].as_array().unwrap();
+    assert_eq!(dice.len(), 2);
+    for _ in 0..(60 * 30) { g.tick(&idle); }
+    let view = last(&g, ids[1]);
+    assert_eq!(view["busy"], json!(false));
+    assert!(view["players"][0]["pos"].as_u64().unwrap() > 0);
+    assert_eq!(state(&g)["errors"], json!([]));
+}

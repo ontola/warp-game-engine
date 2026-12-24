@@ -19,7 +19,9 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Neural TAA against tree shimmer, 24 December](2026-12-24-neural-taa.md)
 - [Warp Humans hands on doors and ledges, 24 December](2026-12-24-warp-humans-hands.md)
+- [Donut Patrol: climb onto anything, ride on cars, 24 December](2026-12-24-wta-ride-cars.md)
 - [Rally ford and Port Meridian water, 24 December](2026-12-24-game-water.md)
 - [River rocks and contact waves, 24 December](2026-12-24-river-rapids.md)
 - [Swiss river currents and lake basins, 24 December](2026-12-24-swiss-water.md)
@@ -304,6 +306,9 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Warp Humans shine through an afro, 20 November](2026-11-20-warp-humans-scalp-shine.md)
 - [Warp Humans hair shadow, 20 November](2026-11-20-warp-humans-hair-shadow.md)
 - [Warp Humans: the shadow of fair hair, 24 December](2026-12-24-warp-humans-fair-hair-shadow.md)
+- [Warp Humans: sculpted face shapes, 24 December](2026-12-24-warp-humans-face-shapes.md)
+- [Warp Humans: an open mouth, and lips without stripes, 24 December](2026-12-24-warp-humans-open-mouth.md)
+- [Warp Humans: shut eyelids, gold teeth and shade on a beard, 24 December](2026-12-24-warp-humans-lids-gold-beard.md)
 - [Warp Humans: make-up, teeth and two eye colours, 24 December](2026-12-24-warp-humans-make-up.md)
 - [Warp Humans: round ears, and lines on old skin, 24 December](2026-12-24-warp-humans-ears-and-lines.md)
 - [Warp Humans: people who look at something, and a softer hairline, 24 December](2026-12-24-warp-humans-gaze.md)

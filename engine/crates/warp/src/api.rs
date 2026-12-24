@@ -354,6 +354,8 @@ pub struct Core {
     pub phone_last: Vec<(Option<u32>, serde_json::Value)>,
     /// The host's values for the game's declared `settings` (`game.setting`).
     pub settings: Vec<(String, serde_json::Value)>,
+    /// The beat of the host's music this tick or frame (`music.beat`).
+    pub beat: Option<beat::Beat>,
 }
 
 impl Core {
@@ -2130,7 +2132,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("set", f!(core, move |_, (id, opts): (u32, Table)| {
             let mut c = lock(&core);
             sim(&c, "humans.set")?;
-            let o = options(&opts, &["pos", "yaw", "pose", "t", "tired", "coil", "visible", "grip", "support", "pitch", "motion", "grounded", "shirt", "skin", "look_at"], "humans.set")?;
+            let o = options(&opts, &["pos", "yaw", "pose", "t", "tired", "coil", "visible", "grip", "support", "pitch", "motion", "grounded", "floor", "shirt", "skin", "look_at"], "humans.set")?;
             let Some(p) = c.humans.people.get_mut(&id) else { return Ok(false) };
             let mut up = false;
             let mut reset_phase = false;
@@ -2140,6 +2142,11 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                     "visible" => p.set_visible(boolean(&v, "humans.set visible")?),
                     "motion" => p.motion = boolean(&v, "humans.set motion")?,
                     "grounded" => p.grounded = boolean(&v, "humans.set grounded")?,
+                    "floor" => {
+                        let floor = vec3(&v, "humans.set floor")?;
+                        if !floor.is_finite() { return Err(rt("humans.set floor: a finite velocity in m/s")); }
+                        p.floor = floor;
+                    }
                     "yaw" => p.yaw = number(&v, "humans.set yaw")?,
                     "t" => p.t = number(&v, "humans.set t")?.clamp(0.0, 1.0),
                     "grip" => p.hold.grip = vec3(&v, "humans.set grip")?,
@@ -2402,6 +2409,15 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             sim(&c, "game.log")?;
             if c.requests.logs.len() < 8 { c.requests.logs.push(text.chars().take(120).collect()); }
             Ok(())
+        })),
+    ])?;
+
+    table("music", vec![
+        ("beat", f!(core, move |lua, ()| {
+            let Some(b) = lock(&core).beat else { return Ok(Value::Nil) };
+            let t = lua.create_table()?;
+            for (k, v) in [("bpm", b.bpm), ("beats", b.beats), ("phase", b.phase()), ("period", b.period())] { t.raw_set(k, v)?; }
+            Ok(Value::Table(t))
         })),
     ])?;
 

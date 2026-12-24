@@ -7,6 +7,7 @@
 //! Everything a tool prints is meant to be short: summaries and the first
 //! difference, not dumps.
 
+pub mod slowly;
 pub mod collide;
 pub mod crush;
 pub mod parenting;

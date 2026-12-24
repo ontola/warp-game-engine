@@ -25,7 +25,10 @@ with the outside hand pulling the door open and shut. Its players and
 patrol officer move their fingers with each action. The five traversal
 poses use the existing replicated pose, progress and target fields.
 Glass doors in the street entrances open as the player's palm pushes them
-(`push` pose).
+(`push` pose). Players vault onto anything solid with a firm top, cars
+included, and ride a car standing on its real bonnet, roof or boot
+(`balance` pose) until braking, acceleration, turning or wind beat the
+grip of their soles.
 
 ## Warp Humans
 
