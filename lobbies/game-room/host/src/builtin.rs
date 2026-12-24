@@ -73,8 +73,11 @@ pub(crate) async fn load_seeded(folder: &str, players: usize, seed: u64) -> Opti
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn worker_job(name: &str, input: &[u8]) -> Result<Vec<u8>, wasm_bindgen::JsValue> {
+    // Some jobs read data through Luau (script::data).
+    script::web::init();
     let out = if name.starts_with("growing-guns/") { growing_guns_app::web::job(name, input) }
         else if name == "warp/ahead" { warp::ahead::worker(input) }
+        else if name == "sideways/ahead" { sideways_web::ahead::worker(input) }
         else if name == "spellstorm/clip" { spellstorm_app::web::decode_clip(input) }
         else { Err(format!("unknown job {name}")) };
     out.map_err(|e| wasm_bindgen::JsValue::from_str(&e))

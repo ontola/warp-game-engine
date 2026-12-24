@@ -2,6 +2,7 @@
 -- Positions are the soles, the invisible walker is centred 85 cm higher.
 local util = require("kit/util")
 local facade = require("facade")
+local deck = require("car_deck")
 local v, up = vector.create, util.UP
 local hip = up*.85
 local parkour = {}
@@ -77,7 +78,9 @@ local function find(p,dir,city)
 	local best,score=nil,math.huge
 	for _,id in world.overlap(p.pos+up*1.28,1.63) do
 		local c,h,yaw,tag=world.solid_box(id)
-		if not c or (tag~="city" and tag~="street-bench") then continue end
+		-- Anything solid with a firm top: buildings, benches, bins, café tables.
+		-- Cars are stood on by their real skin (car_deck); a lift cabin moves.
+		if not c or tag=="vehicle" or tag=="lift" then continue end
 		local top=c.y+h.y
 		local rise=top-p.takeoff
 		if rise<.42 or rise>2.69 then continue end
@@ -90,7 +93,9 @@ local function find(p,dir,city)
 			local depth,width=if i%2==0 then h.z else h.x,if i%2==0 then h.x else h.z
 			local offset=vector.dot(p.pos-c,r)
 			local gap=vector.dot(c-p.pos,f)-depth
-			if gap<(if high then -.06 else .20) or gap>(if high then .84 else 1.10) or math.abs(offset)>width-.35 then continue end
+			-- Aim the hands well inside a long face; on a narrow one (a wheelie
+			-- bin, a café table) anywhere across its middle.
+			if gap<(if high then -.06 else .20) or gap>(if high then .84 else 1.10) or math.abs(offset)>math.max(width-.35,width*.55) then continue end
 			-- At an overhang the walker would hit the underside before
 			-- the hands reach the top. Start the outward reach early.
 			if high and gap>.48 and top-p.pos.y>2.02 then continue end
@@ -106,8 +111,15 @@ local function find(p,dir,city)
 				if depth<=.56 then
 					local far=edge+f*(depth*2+.63)
 					local floor=world.raycast(far+up*.18,-up,rise+.68)
-					if not floor or floor.normal.y<.85 or math.abs(floor.point.y-p.takeoff)>.46 then continue end
-					a.to=floor.point+up*.012
+					if floor and floor.normal.y>=.85 and math.abs(floor.point.y-p.takeoff)<=.46 and clear(floor.point+up*.012,id) then
+						a.to=floor.point+up*.012
+					elseif depth>=.22 then
+						-- No room beyond it (the chairs round a café table):
+						-- land on top, in the middle.
+						a.to=edge+f*depth+up*.012
+					else
+						continue
+					end
 				else
 					a.to=landing(a)
 				end
@@ -162,6 +174,7 @@ end
 
 local function advance(p,dt,dir,jump,city)
 	local a=p.climb
+	if a.car then deck.vault(p,a,dt); return end
 	if a.hold then
 		if not facade.live(a.hold,city) or (a.next and not facade.live(a.next.hold,city)) then release(p,true); return end
 	else
@@ -241,12 +254,16 @@ local function advance(p,dt,dir,jump,city)
 	end
 end
 
-function parkour.walk(p,inp,dt,city)
+function parkour.walk(p,inp,dt,city,vehicles)
 	local active=not p.bot and not p.inLift and not p.boardPose
 	local jump=active and inp.pressed and inp.pressed.south
 	local dir=util.right(p.view)*(inp.move_x or 0)+util.forward(p.view)*(inp.move_y or 0)
 	if p.climb then
 		advance(p,dt,dir,jump,city)
+		return
+	end
+	if p.deck then
+		deck.ride(p,inp,dir,dt,jump)
 		return
 	end
 	p.landTime=math.max(0,(p.landTime or 0)-dt)
@@ -260,7 +277,7 @@ function parkour.walk(p,inp,dt,city)
 		local approach=if vector.magnitude(dir)>.15 then vector.normalize(dir)
 			elseif vector.magnitude(util.flat(p.walk.vel))>.5 then vector.normalize(util.flat(p.walk.vel))
 			else util.forward(p.yaw)
-		p.climb=find(p,approach,city)
+		p.climb=deck.find(p,approach,vehicles) or find(p,approach,city)
 		if p.climb then advance(p,dt,dir,false,city); return end
 	end
 	p.walk:update(inp,dt,p.view)
@@ -269,10 +286,13 @@ function parkour.walk(p,inp,dt,city)
 	if p.walk.grounded and p.inAir then
 		p.takeoff,p.inAir,p.landTime=nil,nil,.38
 	end
+	-- Landed on, or stepped up onto, a car: stand on its skin from now on.
+	if deck.land(p,vehicles,dt) then world.place(p.body,p.pos+hip,p.yaw) end
 end
 
 function parkour.cancel(p)
 	p.climb,p.climbPose,p.takeoff,p.inAir,p.landTime=nil,nil,nil,nil,nil
+	p.deck,p.deckEffort,p.deckSlip=nil,nil,nil
 end
 
 return parkour

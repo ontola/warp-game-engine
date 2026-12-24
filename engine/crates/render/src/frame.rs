@@ -1607,6 +1607,10 @@ pub struct Renderer {
     part_wind: Option<crate::part_wind::PartWindRenderer>,
     gpu_forest: Option<(crate::foliage_runtime::Runtime,u32)>,
     forest_snapshot_frozen: std::sync::atomic::AtomicBool,
+    /// Diagnostic projection jitter override (temporal capture references).
+    debug_jitter: std::sync::Mutex<Option<[f32; 2]>>,
+    /// Armed flag and the copies of an armed frame (temporal_capture.rs).
+    temporal_capture: std::sync::Mutex<(bool, Option<crate::temporal_capture::Capture>)>,
     foliage_seed_depth:Option<FoliageSeedDepth>,
     part_wind_lod: bool,
     aggregate_lod: Option<crate::aggregate_lod::Selector>,
@@ -2165,7 +2169,7 @@ fn texture_array_bytes(layers: usize, size: u32, encoding: crate::texture_stream
     layers.max(1) as u64 * u64::from(size) * u64::from(size) * texel * 4 / 3
 }
 
-fn texture_array(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaImage>], size: u32, format: wgpu::TextureFormat, encoding: crate::texture_stream::Encoding, fill: [u8; 4], cutout_layers: &[bool], tail: &[bool], profile: &mut crate::startup_profile::Trace) -> wgpu::Texture {
+async fn texture_array(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaImage>], size: u32, format: wgpu::TextureFormat, encoding: crate::texture_stream::Encoding, fill: [u8; 4], cutout_layers: &[bool], tail: &[bool], profile: &mut crate::startup_profile::Trace) -> wgpu::Texture {
     #[cfg(target_arch = "wasm32")]
     {
         use std::hash::{Hash, Hasher};
@@ -2184,15 +2188,15 @@ fn texture_array(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaIm
         let key = h.finish();
         thread_local! { static KEPT: std::cell::RefCell<Vec<(&'static str, u64, wgpu::Texture)>> = const { std::cell::RefCell::new(Vec::new()) }; }
         if let Some(t) = KEPT.with(|k| k.borrow().iter().find(|(l, k, _)| *l == label && *k == key).map(|(_, _, t)| t.clone())) { return t; }
-        let t = texture_array_built(gpu, label, images, size, format, encoding, fill, cutout_layers, tail, profile);
+        let t = texture_array_built(gpu, label, images, size, format, encoding, fill, cutout_layers, tail, profile).await;
         KEPT.with(|k| { let mut k = k.borrow_mut(); k.retain(|(l, _, _)| *l != label); k.push((label, key, t.clone())); });
         return t;
     }
     #[allow(unreachable_code)]
-    texture_array_built(gpu, label, images, size, format, encoding, fill, cutout_layers, tail, profile)
+    texture_array_built(gpu, label, images, size, format, encoding, fill, cutout_layers, tail, profile).await
 }
 
-fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaImage>], size: u32, format: wgpu::TextureFormat, encoding: crate::texture_stream::Encoding, fill: [u8; 4], cutout_layers: &[bool], tail: &[bool], profile: &mut crate::startup_profile::Trace) -> wgpu::Texture {
+async fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaImage>], size: u32, format: wgpu::TextureFormat, encoding: crate::texture_stream::Encoding, fill: [u8; 4], cutout_layers: &[bool], tail: &[bool], profile: &mut crate::startup_profile::Trace) -> wgpu::Texture {
     let enabled=profile.enabled();
     let allocation_start=enabled.then(web_time::Instant::now);
     // A browser bakes on the page's one thread, where this pass took
@@ -2255,6 +2259,17 @@ fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&image::
     // milliseconds and a rebuilt one seconds, so fixed shares left most
     // workers idle while one ground through its misses.
     let next = std::sync::atomic::AtomicUsize::new(0);
+    #[cfg(target_arch = "wasm32")]
+    let chains: Vec<(Vec<Vec<u8>>,crate::startup_profile::TextureLayerProfile)> = {
+        let _ = next;
+        let mut all = Vec::new();
+        for (layer, image) in images.iter().enumerate() {
+            all.push(chain(*image, cutout_layers.get(layer).copied().unwrap_or(false), layer));
+            crate::slowly::pause().await;
+        }
+        all
+    };
+    #[cfg(not(target_arch = "wasm32"))]
     let chains: Vec<(Vec<Vec<u8>>,crate::startup_profile::TextureLayerProfile)> = crate::par::scope(|sc| {
         let (next, chain) = (&next, &chain);
         let handles: Vec<_> = (0..threads.min(images.len()).max(1)).map(|_| sc.spawn(move || {
@@ -2878,6 +2893,13 @@ impl Renderer {
     /// Interactive shells can show procedural previews while detailed layers
     /// bake on a worker. Headless captures use the full textures at creation.
     pub fn with_generated_streaming(gpu: &Gpu, scene: &Scene, light: &Lighting, stream_generated: bool) -> Renderer {
+        crate::slowly::at_once(Self::slowly(gpu, scene, light, stream_generated))
+    }
+
+    /// [`Self::with_generated_streaming`] with pauses ([`crate::slowly`]). The
+    /// switches set for new renderers (`set_force_forward` and the like) must
+    /// be the same in every slice.
+    pub async fn slowly(gpu: &Gpu, scene: &Scene, light: &Lighting, stream_generated: bool) -> Renderer {
         let mut startup=crate::startup_profile::Trace::new();
         let plain_meshes = plain_meshes(scene);
         // The low tier (KERN_FORWARD=1): the forward renderer with per-pixel
@@ -2917,12 +2939,14 @@ impl Renderer {
         let solids = scene.solid_occluders();
         let solid_count = solids.len() as u32;
         startup.mark("geometry_material_buffers");
+        crate::slowly::pause().await;
         crate::foliage_representation::validate_bindings(scene).expect("invalid foliage representation bindings");
         let replacement_words = crate::voxel_forest::replacement_materials(scene);
         let voxel_replacement = buffer(gpu, "voxel crown replacement", bytemuck::cast_slice(&replacement_words), u | wgpu::BufferUsages::COPY_SRC);
         let wind = crate::wind::WindRenderer::for_scene(gpu, &instances, &voxel_replacement, scene)
             .expect("scene exceeds bounded wind storage");
         startup.mark("foliage_validation_wind_resources");
+        crate::slowly::pause().await;
         let albedo_src: Vec<Option<&image::RgbaImage>> = scene.textures.iter().map(|t| Some(&t.rgba)).collect();
         // Continuous alpha must average coverage naturally. Applying foliage's
         // threshold-preserving mip scale to glass/decals changes their opacity.
@@ -2993,12 +3017,13 @@ impl Renderer {
         let normal_size = NORMAL_SIZE >> bias;
         let pipelines_only = PIPELINES_ONLY.load(std::sync::atomic::Ordering::Relaxed);
         let albedo = if pipelines_only {
-            texture_array_built(gpu, "albedo", &[None], albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &[true], &[false], &mut startup)
+            texture_array_built(gpu, "albedo", &[None], albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &[true], &[false], &mut startup).await
         } else {
-            texture_array(gpu, "albedo", &albedo_src, albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &cutout_layers, &tails, &mut startup)
+            texture_array(gpu, "albedo", &albedo_src, albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &cutout_layers, &tails, &mut startup).await
         };
         let albedo_view = albedo.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
         startup.mark("albedo_array");
+        crate::slowly::pause().await;
         // Normal maps, same layers; flat where a texture has none. Material
         // maps (occlusion, roughness, metalness) follow as extra layers.
         let mut normal_src: Vec<Option<&image::RgbaImage>> = scene.textures.iter().map(|t| t.normal.as_ref()).collect();
@@ -3012,11 +3037,12 @@ impl Renderer {
             }
         }
         let normals = if pipelines_only {
-            texture_array_built(gpu, "normals", &[None], normal_size, wgpu::TextureFormat::Rgba8Unorm, encoding, [128, 128, 255, 255], &[], &[false], &mut startup)
+            texture_array_built(gpu, "normals", &[None], normal_size, wgpu::TextureFormat::Rgba8Unorm, encoding, [128, 128, 255, 255], &[], &[false], &mut startup).await
         } else {
-            texture_array(gpu, "normals", &normal_src, normal_size, wgpu::TextureFormat::Rgba8Unorm, encoding, [128, 128, 255, 255], &[], &normal_streamed, &mut startup)
+            texture_array(gpu, "normals", &normal_src, normal_size, wgpu::TextureFormat::Rgba8Unorm, encoding, [128, 128, 255, 255], &[], &normal_streamed, &mut startup).await
         };
         startup.mark("normal_array");
+        crate::slowly::pause().await;
         let floor = |size: u32, streamed: bool| if streamed { (size.ilog2() - crate::texture_stream::TAIL.min(size).ilog2()) as f32 } else { 0.0 };
         let layer_maps: Vec<[u32; 4]> = (0..scene.textures.len()).map(|l| crate::material_maps::layer_word(material_maps[l],
             floor(albedo_size, streamed[l]), floor(normal_size, streamed[l]))).collect();
@@ -3055,6 +3081,7 @@ impl Renderer {
         for job in baked_now.drain(..) {
             job.build(encodings).upload(gpu, &albedo, &normals, encodings);
             gpu.queue.submit([]);
+            crate::slowly::pause().await;
         }
         if !baked_now.is_empty() {
             let workers = crate::par::workers().div_ceil(3).clamp(1, 8).min(baked_now.len());
@@ -3120,11 +3147,14 @@ impl Renderer {
         crate::motion::warm(gpu);
         crate::volumetric::warm(gpu);
         startup.mark("transparency_resources_pipelines");
+        crate::slowly::pause().await;
         let grass = crate::grass::GrassRenderer::new(gpu, scene, &scene_layout, &instances, wind.buffer());
         startup.mark("grass_resources_pipelines");
+        crate::slowly::pause().await;
         let meadow = crate::meadow::MeadowRenderer::new(gpu, scene, &scene_layout)
             .expect("invalid procedural meadow scene");
         startup.mark("meadow_resources_pipelines");
+        crate::slowly::pause().await;
         let volume_view_layout=crate::volume_view::create_layout(&gpu.device);
         let far_grass = scene.far_grass.as_ref().map(|field|
             // Far grass uses physical-lighting inputs only. Reuse the reduced
@@ -3133,6 +3163,7 @@ impl Renderer {
             crate::far_grass::FarGrassRenderer::new(gpu, field, &voxel_scene_layout, &volume_view_layout)
                 .expect("invalid far grass field"));
         startup.mark("far_grass_resources_pipelines");
+        crate::slowly::pause().await;
         crate::aggregate_lod::validate_scene(scene).expect("valid aggregate scene");
         let aggregate_lod=scene.aggregate_lod.as_ref().map(|s|crate::aggregate_lod::Selector::new(gpu,s))
             .transpose().expect("invalid aggregate error selection");
@@ -3160,6 +3191,7 @@ impl Renderer {
             buffer(gpu,"world foliage immutable readiness",bytemuck::cast_slice(&ready),wgpu::BufferUsages::STORAGE)
         });
         startup.mark("voxel_forest_resources_pipelines");
+        crate::slowly::pause().await;
         let part_wind = if scene.part_wind.is_empty() && scene.part_attachments.is_empty() { None } else {
             Some(crate::part_wind::PartWindRenderer::new(gpu, &scene.part_wind, &scene.part_attachments,
                 &scene.instances, &instances,
@@ -3170,7 +3202,7 @@ impl Renderer {
             crate::baked_animation::AnimationRenderer::new(gpu, animation, &scene.instances, &instances)
                 .expect("invalid baked animation scene"));
         let skinning = if scene.skinning.actors.is_empty() { None } else {
-            Some(crate::skinning::SkinningRenderer::new(gpu, &scene.skinning, &scene.vertices, &scene.instances, &topology, &instances)
+            Some(crate::skinning::SkinningRenderer::slowly(gpu, &scene.skinning, &scene.vertices, &scene.instances, &topology, &instances).await
                 .expect("invalid weighted skinning scene"))
         };
         // Strand hair draws in the visibility buffer's frame only.
@@ -3182,6 +3214,7 @@ impl Renderer {
         let crowd = scene.crowd.map(|spec| crate::crowd::CrowdRenderer::new(gpu, &spec, &instances));
         let swarm = scene.swarm.map(|spec| crate::swarm::SwarmRenderer::new(gpu, spec, &instances));
         startup.mark("part_wind_animation_resources");
+        crate::slowly::pause().await;
         let grass_lighting=crate::grass_lighting::Resources::new(gpu,scene.far_grass.as_ref().zip(far_grass.as_ref()),scene.terrain_visual_offset_m);
         startup.mark("grass_lighting_resources");
         // Clustered lights (opt-in) keep their shadow tiles in extra layers
@@ -3192,6 +3225,7 @@ impl Renderer {
         let headlights=crate::headlights::Resources::with_layers(gpu,clustered_budget.layers);
         let tracks=crate::tracks::Resources::new(gpu);
         startup.mark("headlight_track_resources");
+        crate::slowly::pause().await;
         let hf = scene.heightfield.clone();
         let (hw, hh, hdata) = if hf.w > 1 && hf.h > 1 { (hf.w, hf.h, hf.heights.clone()) } else { (2, 2, vec![-1e9f32; 4]) };
         // Green holds the baked sun visibility (Scene::terrain_sun), 1 without one.
@@ -3215,11 +3249,14 @@ impl Renderer {
 
         let height_view=hf_tex.create_view(&Default::default());
         startup.mark("heightfield_clone_upload");
+        crate::slowly::pause().await;
         let world_visibility=crate::world_visibility::Resources::new(gpu,scene,&height_view)
             .expect("world terrain visibility resources");
         startup.mark("world_terrain_hierarchy");
+        crate::slowly::pause().await;
         let far_sun=crate::far_sun::Resources::new(gpu,scene,vb);
         startup.mark("far_sun_resources");
+        crate::slowly::pause().await;
         let foliage_sun_pages=crate::foliage_sun_pages::Resources::new(gpu,scene).expect("foliage sun pages");
         // The terrain hierarchy is built once; the sun page table is copied in
         // again each frame it can change (frame_output_into).
@@ -3239,6 +3276,7 @@ impl Renderer {
             gpu.queue.submit([enc.finish()]);
         }
         startup.mark("foliage_sun_page_resources");
+        crate::slowly::pause().await;
         let meadow_substrate_enabled = crate::meadow_substrate::enabled(
             crate::switches::MEADOW_AGGREGATE.on(),
             crate::switches::MEADOW_SUBSTRATE.get().as_deref(),
@@ -3360,6 +3398,7 @@ impl Renderer {
         let canopy = crate::canopy::CanopyClipmap::new(gpu, scene, &scene_layout, vb, bounce_rows)
             .expect("scene exceeds the bounded canopy representation");
         startup.mark("scene_bindings_canopy_resources");
+        crate::slowly::pause().await;
         let tone_layout = layout(
             gpu,
             "tone",
@@ -3398,26 +3437,32 @@ impl Renderer {
         let cull_mod = vb.then(|| module("cull", &cull_source_with(receiver_demand.enabled())));
         let cull_mod = || cull_mod.as_ref().expect(VB);
         startup.mark("cull_shader_module");
+        crate::slowly::pause().await;
         let raster_mod = vb.then(|| module("raster", &crate::grass::raster_source()));
         let raster_mod = raster_mod.as_ref();
         startup.mark("raster_shader_module");
+        crate::slowly::pause().await;
         let style_lighting = scene.style.lighting_module();
         let shade_text = if vb { crate::wind::shade_source_with(style_lighting.as_deref()) } else { String::new() };
         let shade_mod = vb.then(|| module("shade", &shade_text));
         startup.mark("shade_shader_module");
+        crate::slowly::pause().await;
         // Kernels that cannot reach a hook this game changed are made from
         // the game-free module, the same text for every game (shaders::GameFree).
+        if vb { crate::shaders::read_game_free_shade().await; }
         let game_free = if vb { crate::shaders::GameFree::new(&shade_text, crate::shaders::game_free_shade_source(),
             crate::shaders::customised_hooks(style_lighting.as_deref())) } else { crate::shaders::GameFree::unused() };
         let free_mod = game_free.text.as_deref().map(|text| module("shade game-free", text));
         let shade_mod_for = |entry: &str| match &free_mod { Some(free) if game_free.wants(entry) => free, _ => shade_mod.as_ref().expect(VB) };
         startup.mark("shade_game_free_module");
+        crate::slowly::pause().await;
         let tone_mod = vb.then(|| module("tonemap", include_str!("shaders/tonemap.wgsl")));
         let bloom=VbOnly(vb.then(|| crate::bloom::Bloom::new(gpu)));
         let reflection_mips=VbOnly(vb.then(|| crate::reflection_mips::ReflectionMips::new(gpu)));
         let sssr=VbOnly(vb.then(|| crate::sssr::Sssr::new(gpu)));
         let auto_exposure=crate::auto_exposure::AutoExposureGpu::new(gpu, vb);
         startup.mark("tone_shader_module");
+        crate::slowly::pause().await;
         let pl = |layouts: &[&wgpu::BindGroupLayout]| {
             let l: Vec<Option<&wgpu::BindGroupLayout>> = layouts.iter().map(|x| Some(*x)).collect();
             gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &l, immediate_size: 0 })
@@ -3460,8 +3505,8 @@ impl Renderer {
         // can use a conservative direct draw with GPU-side count rejection.
         let adreno=cfg!(target_os="android") && gpu.info.backend==wgpu::Backend::Vulkan && gpu.info.vendor==0x5143;
         let bounded_draws=plain_meshes && crate::switches::BOUNDED_DRAWS.var().map_or(adreno && simple_cull,|v|v=="1");
-        let minimal_forward=low_tier.then(||std::sync::Mutex::new(crate::forward::Forward::new(gpu,scene,&materials,
-                forward_source.map(|source|crate::forward::LitInputs{albedo:&albedo_view,headlights:&headlights.uniform,scene_tables:&scene_tables.buffer,instances:&instances,source,prepass:scene.materials.iter().any(|m|m.flags&crate::scene::SURFACE!=0)}))));
+        let minimal_forward=if !low_tier {None} else {Some(std::sync::Mutex::new(crate::forward::Forward::slowly(gpu,scene,&materials,
+                forward_source.map(|source|crate::forward::LitInputs{albedo:&albedo_view,headlights:&headlights.uniform,scene_tables:&scene_tables.buffer,instances:&instances,source,prepass:scene.materials.iter().any(|m|m.flags&crate::scene::SURFACE!=0)})).await))};
         // A volume the scene packed into aux itself (Space Racer's ambient
         // cube, Spellstorm's baked rooms) reaches the low tier's probe texture too.
         if let (Some(f),Some((offset,grid)))=(&minimal_forward,scene.irradiance_volume) {
@@ -3524,6 +3569,7 @@ impl Renderer {
         let prepare_tree_phase = (vb && occlusion.enabled).then(||cull_compute("prepare_tree_phase"));
         let recover_tree_clusters=(vb && occlusion.history_first).then(||cull_compute("recover_tree_clusters"));
         startup.mark("cull_finalize_scatter_pipelines");
+        crate::slowly::pause().await;
         let raster_pl = pl(&[&scene_layout, &view_raster_layout]);
         let shadow_mask_layout=crate::shadow_damage::mask_layout(gpu);
         let cached_raster_pl=pl(&[&scene_layout,&view_raster_layout,&shadow_mask_layout]);
@@ -3579,6 +3625,7 @@ impl Renderer {
         let raster_opaque=(vb && raster_split).then(||[Some(raster_pipe_with(true,false,false,true,false)),Some(raster_pipe_with(false,false,false,true,false)),
             raster_sun_depth.as_ref().map(|_|raster_pipe_with(false,true,false,true,false)),raster_far_sun_depth.as_ref().map(|_|raster_pipe_with(false,true,false,true,false))]);
         startup.mark("raster_shadow_pipelines");
+        crate::slowly::pause().await;
         // A stage scene (stage_sun) has tall static casters far up the sun
         // ray: the fixed 400 m reach toward the sun clipped a Space Racer
         // looping, so its shadow on a canyon wall vanished as the camera came
@@ -3590,6 +3637,7 @@ impl Renderer {
         let sun_guard_bounds=(sun_cache_guard_m>0.0)
             .then(||std::sync::Mutex::new(crate::stability::SunSceneBounds::from_scene(scene)));
         startup.mark("sun_scene_bounds");
+        crate::slowly::pause().await;
         let lighting_scene_layout = compact_scene_layout.as_ref().unwrap_or(&scene_layout);
         let shade_pl = pl(&[lighting_scene_layout, &shade_layout, &clustered.layout]);
         let rock_variation=crate::switches::ROCK_VARIATION.on();
@@ -3778,12 +3826,14 @@ impl Renderer {
                     usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false }), layout: bounce_layout }
         });
         startup.mark("shade_pipeline");
+        crate::slowly::pause().await;
         // Tonemap and TAA read their neighbourhoods from a shared tile;
         // KERN_TILED_POST=0 selects the direct versions (same image).
         let post_entry = if crate::switches::TILED_POST.off() { "main_direct" } else { "main" };
         let tone = VbOnly(tone_mod.as_ref().map(|m| compute(&pl(&[&tone_layout]), m, post_entry)));
         let taa = VbOnly(vb.then(|| compute(&pl(&[&taa_layout]), &module("taa", include_str!("shaders/taa.wgsl")), post_entry)));
         startup.mark("tonemap_taa_pipelines");
+        crate::slowly::pause().await;
         let clamp_samp = gpu.device.create_sampler(&wgpu::SamplerDescriptor { mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
         let density_sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor { label: Some("linear canopy"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
 
@@ -3795,6 +3845,7 @@ impl Renderer {
             ..Default::default()
         });
         startup.mark("sky_sh_integration_upload");
+        crate::slowly::pause().await;
         let query = if gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY) {
             let n = TIMESTAMP_CAPACITY;
             let qs = gpu.device.create_query_set(&wgpu::QuerySetDescriptor { label: Some("timestamps"), ty: wgpu::QueryType::Timestamp, count: n });
@@ -3806,10 +3857,13 @@ impl Renderer {
         };
         let async_gpu_profile = std::sync::Mutex::new(crate::gpu_profile::Profiler::new(query.is_some(), TIMESTAMP_CAPACITY));
         startup.mark("timestamp_resources");
+        crate::slowly::pause().await;
         let exhaust=crate::exhaust::ExhaustRenderer::new(gpu, vb);
         startup.mark("exhaust_resources_pipelines");
+        crate::slowly::pause().await;
         let wheel_particles=crate::wheel_particles::WheelParticles::new(gpu, vb);
         startup.mark("wheel_particle_resources_pipelines");
+        crate::slowly::pause().await;
         let mut renderer=Renderer {
             resource_device: gpu.device.clone(),
             albedo_array: albedo.clone(),
@@ -3877,6 +3931,8 @@ impl Renderer {
             foliage_seed_depth:gpu_forest.as_ref().map(|_|FoliageSeedDepth {pyramid:crate::depth_pyramid::DepthPyramid::new(gpu),targets:Default::default()}),
             gpu_forest,
             forest_snapshot_frozen: Default::default(),
+            debug_jitter: Default::default(),
+            temporal_capture: Default::default(),
             part_wind_lod: scene.part_wind_lod,
             aggregate_lod,
             aggregate_lod_enabled: std::sync::atomic::AtomicBool::new(true),
@@ -4839,6 +4895,19 @@ impl Renderer {
 
     /// Hold the last published forest (cut, poses and owners) during an offline
     /// camera replay, so geometry changes can be isolated from disocclusion.
+    /// Diagnostic: use this projection jitter (render pixels, as frame.rs
+    /// `jx, jy`) instead of the mode's Halton sequence, also without TAA.
+    pub fn set_debug_jitter(&self, jitter: Option<[f32; 2]>) { *self.debug_jitter.lock().unwrap() = jitter; }
+    /// Diagnostic: copy the next frame's first-view temporal inputs and output.
+    pub fn arm_temporal_capture(&self) { self.temporal_capture.lock().unwrap().0 = true; }
+    /// The copies of the last armed frame, once it was submitted.
+    /// Returns the frame's jitter, exposure and images.
+    pub fn take_temporal_capture(&self, gpu: &Gpu) -> Result<Option<([f32; 2], f32, Vec<crate::temporal_capture::Image>)>, String> {
+        let Some(capture) = self.temporal_capture.lock().unwrap().1.take() else { return Ok(None) };
+        let (jitter, exposure) = (capture.jitter, capture.exposure);
+        Ok(Some((jitter, exposure, capture.read(gpu)?)))
+    }
+
     pub fn freeze_forest_snapshot(&self, frozen: bool) {
         self.forest_snapshot_frozen.store(frozen, std::sync::atomic::Ordering::Relaxed);
     }
@@ -6213,7 +6282,10 @@ impl Renderer {
         // reflections instead of TAA's history (the portable upscaler and
         // DLSS keep no such history yet: reflections stay off there).
         let plain_history = !taa_on && !dlss_on;
-        let (jx, jy) = if dlss_on { halton(frame % 32 + 1) } else if taa_on { halton(frame % 16 + 1) } else { (0.0, 0.0) };
+        let (jx, jy) = if let Some([x, y]) = *self.debug_jitter.lock().unwrap() { (x, y) }
+            else if dlss_on { halton(frame % 32 + 1) } else if taa_on { halton(frame % 16 + 1) } else { (0.0, 0.0) };
+        let mut capture = std::mem::take(&mut self.temporal_capture.lock().unwrap().0)
+            .then(|| crate::temporal_capture::Capture { jitter: [jx, jy], ..Default::default() });
         let cut = light.alpha_cut;
 
         // Anchor lighting to physical receivers. A look direction changes the
@@ -7960,6 +8032,17 @@ impl Renderer {
                 }
                 hdr.clone()
             };
+            if vi == 0 && let Some(c) = capture.as_mut() {
+                c.exposure = exposure;
+                c.copy(gpu, &mut enc, "color", &hdr)?;
+                if let Some(motion) = motion_output.as_ref() {
+                    c.copy(gpu, &mut enc, "depth", &motion.depth)?;
+                    c.copy(gpu, &mut enc, "motion", &motion.vectors)?;
+                    c.copy(gpu, &mut enc, "bias", &motion.bias)?;
+                }
+                c.copy(gpu, &mut enc, "resolved", &resolved)?;
+                self.temporal_capture.lock().unwrap().1 = capture.take();
+            }
             cpu.mark("view temporal");
             // Compose after temporal reconstruction into a separate output.
             // Never write heat/smoke back into TAA or DLSS history.

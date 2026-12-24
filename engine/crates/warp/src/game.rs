@@ -79,7 +79,7 @@ fn fresh_seed(last: u64) -> u64 {
 
 /// A game's full tier while the low one draws it (`app::web::light_first`).
 #[cfg(target_arch = "wasm32")]
-struct FullTier {
+pub(crate) struct FullTier {
     behind: app::web::Behind,
     name: String,
     /// The scene was rebuilt since: it may need other pipelines.
@@ -95,15 +95,27 @@ impl FullTier {
     fn compile(gpu: &render::Gpu, name: &str, scene: &render::Scene, light: &Lighting, explosions: bool) -> Self {
         let tier = render::frame::force_forward();
         render::frame::set_force_forward(false);
-        let behind = app::web::compile_behind(gpu, name, || {
-            let r = render::Renderer::with_generated_streaming(gpu, scene, light, true);
-            r.warm_later_pipelines(gpu);
-            // What the frame that moves to the full tier makes besides.
-            if explosions && let Err(e) = r.prepare_explosions(gpu) { app::web::log(&format!("{name}: explosions on the full tier: {e}")); }
-            r
-        });
+        let behind = app::web::compile_behind(gpu, name, || render::slowly::at_once(Self::stand_in(gpu, name, scene, light, explosions)));
         render::frame::set_force_forward(tier);
-        FullTier { behind, name: name.into(), stale: false, ready: None, drawn: None }
+        Self::new(behind, name)
+    }
+
+    /// [`FullTier::compile`] in slices; `switches` puts in the game's surface
+    /// and the full tier.
+    pub(crate) async fn compile_slowly(gpu: &render::Gpu, name: &str, switches: impl Fn(bool), scene: &render::Scene, light: &Lighting, explosions: bool) -> Self {
+        Self::new(app::web::compile_behind_slowly(gpu, name, switches, Self::stand_in(gpu, name, scene, light, explosions)).await, name)
+    }
+
+    fn new(behind: app::web::Behind, name: &str) -> Self { FullTier { behind, name: name.into(), stale: false, ready: None, drawn: None } }
+
+    async fn stand_in(gpu: &render::Gpu, name: &str, scene: &render::Scene, light: &Lighting, explosions: bool) -> render::Renderer {
+        let r = render::Renderer::slowly(gpu, scene, light, true).await;
+        render::slowly::pause().await;
+        r.warm_later_pipelines(gpu);
+        render::slowly::pause().await;
+        // What the frame that moves to the full tier makes besides.
+        if explosions && let Err(e) = r.prepare_explosions(gpu) { app::web::log(&format!("{name}: explosions on the full tier: {e}")); }
+        r
     }
 }
 
@@ -188,6 +200,8 @@ pub struct LuaGame {
     lens_open: std::cell::Cell<bool>,
     /// A window shell reported startup ([`app::Game::loading`]).
     windowed: bool,
+    /// `WARP_BEAT`: a metronome or nothing instead of the host's beat.
+    pub beat_override: Option<beat::Override>,
     /// Ticks seen, for the file checks (the game's own tick stops while paused).
     polls: u64,
     /// Notices edits to the game's files off the tick (started on the first check).
@@ -378,6 +392,7 @@ impl LuaGame {
             phone_sent: 0,
             phone_last: Vec::new(),
             settings: Vec::new(),
+            beat: None,
         }));
         let shared = core.clone();
         let mut host = Host::new(Limits { memory: cfg.memory_mb << 20, steps: cfg.steps }, move |lua, base| api::register(lua, base, shared))?;
@@ -385,7 +400,7 @@ impl LuaGame {
         if single.is_none() { host.enable_libraries(); }
         crate::kit::install(&mut host);
         let mut g = LuaGame { dir: dir.to_path_buf(), single: single.clone(), seed: cfg.seed, fresh, cfg, host, core, inited: BTreeSet::new(), light: Lighting::default(), applied_sky: None, sky_upload: None, renderer_ahead: None, daylight: None, daylight_ahead: None,
-            log: VecDeque::new(), live: None, live_logs: None, default_sky, echo: true, party: None, pad_seats: Vec::new(), menu: None, menu_stick: 0.0, running_for: 0, ready_due: false, lens_open: Default::default(), windowed: false, polls: 0,
+            log: VecDeque::new(), live: None, live_logs: None, default_sky, echo: true, party: None, pad_seats: Vec::new(), menu: None, menu_stick: 0.0, running_for: 0, ready_due: false, lens_open: Default::default(), windowed: false, beat_override: beat::Override::from_env(), polls: 0,
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))] watch: None,
             next_id: 1, quit: false, back: false, page_seats: 0, surface: GameSurface::new(dir), trial: None, editor_pages: Default::default(),
             #[cfg(target_arch = "wasm32")] web_audio: None,
@@ -771,6 +786,15 @@ impl LuaGame {
             for (n, i) in api::couch_order(&c.roster).into_iter().enumerate() { order.raw_set(n + 1, api::player_table(&lua, &c.roster[i])?)?; }
             Ok(mlua::MultiValue::from_vec(vec![Value::Table(order)]))
         });
+    }
+
+    /// The beat for the scripts now, `alpha` of the way to the next tick: the
+    /// host's, or `WARP_BEAT`'s metronome in the game's own time.
+    fn keep_beat(&mut self, alpha: f32) {
+        let host = self.party.as_ref().and_then(|p| p.music_beat());
+        let mut c = self.core();
+        let time = (c.tick as f64 + alpha as f64) / c.tick_rate as f64;
+        c.beat = match self.beat_override { Some(o) => o.beat(time), None => host };
     }
 
     /// Splitscreen Club's lifecycle. None without a party; Some(None) while the
@@ -1369,14 +1393,13 @@ impl LuaGame {
         self.renderer_ahead = Some(renderer);
     }
 
-    /// Start compiling the full tier's pipelines for `scene`, which draws on
-    /// the low tier until they are done ([`full_now`]).
+    /// The full tier's pipelines, compiling for a scene that draws on the low
+    /// tier until they are done ([`full_now`]).
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn compile_full(&mut self, gpu: &render::Gpu, name: &str, scene: &render::Scene, light: &Lighting) {
-        self.surface.install();
-        let explosions = api::lock(&self.core).world.explosions_prepared.is_some();
-        self.full = Some(FullTier::compile(gpu, name, scene, light, explosions));
-    }
+    pub(crate) fn set_full(&mut self, full: FullTier) { self.full = Some(full); }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn prepares_explosions(&self) -> bool { api::lock(&self.core).world.explosions_prepared.is_some() }
 
     fn attach_plants(&mut self) {
         let mut lines = Vec::new();
@@ -1824,6 +1847,7 @@ impl Game for LuaGame {
             Some(None) => { self.send_requests(); return; }
             Some(Some(c)) => c,
         };
+        self.keep_beat(0.0);
         let controls = self.online_controls(controls);
         if self.menu_tick(&controls) { return; }
         // Built with the memory cap lifted: under it mlua guards every field it
@@ -1877,6 +1901,7 @@ impl Game for LuaGame {
             c.hud.clear();
             c.phase = Phase::Draw;
         }
+        self.keep_beat(frame.alpha);
         // With the start menu open a game may draw under its items (its
         // `menu(y)` hook, y where the free space starts) instead of its HUD.
         if self.is_following() {

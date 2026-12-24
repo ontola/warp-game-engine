@@ -81,6 +81,10 @@ drop per metre, up to 5 m/s. The renderer moves vertices and shades smaller
 waves with the same current and boulder positions. Wheel contact follows
 the simulation's resting water level.
 
+A lake or pond in a game surface can call `warp_water`
+([materials.md](materials.md#the-warp_-library)), which runs on every
+tier, the phone tier included.
+
 Donut Patrol shades an opaque sea plane. Its surface shader projects swell
 along the view ray and uses the same wave slopes, breakers and foam as the
 streams. Fine waves fade with the pixel footprint. The plane itself stays

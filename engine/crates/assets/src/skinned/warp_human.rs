@@ -403,7 +403,9 @@ impl Character {
     /// How far this person's chin lies from where the skeleton has it
     /// (metres), for a hand that rests on it.
     pub fn warp_human_chin(person: &Instance, features: &super::Features) -> Vec3 {
-        warp_skin::own_chin(shape_seed(person), features) * person.body_scale()
+        let seed = shape_seed(person);
+        let sculpted = Instance::shaped_point(&features.shape(seed, person.androgen(), true), Vec3::new(-0.012, -0.110, 0.012) / warp_skin::METRES);
+        (warp_skin::own_chin(seed, features) + sculpted) * person.body_scale()
     }
 
     /// Rest joints for `warp_human_person`, without fitting a mesh.
@@ -606,7 +608,8 @@ impl Character {
             std::array::from_fn(|i| if caricature == 0 { 1.7 * roll(700 + i as u32) - 0.85 } else { 0. })
         }, |p| p.face());
         let face_traits = features.traits(face_traits);
-        let (mut body, mut indices) = person.fitted_mesh_with_anatomy(gripping, anatomy);
+        let own = close_face.then(|| features.shape(seed, person.androgen(), caricature == 0));
+        let (mut body, mut indices) = person.fitted_mesh_shaped(gripping, anatomy, own.as_ref());
         portrait::sculpt(&mut body, face_traits, composition.0, caricature);
         if let Some(p) = anatomy {
             contour::fit(&mut body, p.contour(), composition);
@@ -929,7 +932,7 @@ impl Character {
             };
             #[cfg(not(target_arch = "wasm32"))]
             let generate: render::scene::GeneratedTexture = std::sync::Arc::new(move || {
-                let (mut body, indices) = person.fitted_mesh_with_anatomy(gripping, anatomy);
+                let (mut body, indices) = person.fitted_mesh_shaped(gripping, anatomy, own.as_ref());
                 portrait::sculpt(&mut body, face_traits, composition.0, caricature);
                 if let Some(p) = anatomy {
                     contour::fit(&mut body, p.contour(), composition);

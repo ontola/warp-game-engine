@@ -459,7 +459,8 @@ impl Spellstorm {
         }
         self.interp.keep(&mut self.world);
         let playing = !self.world.paused;
-        self.world.beat = self.beat.tick(spellstorm::world::DT).filter(|_| playing);
+        let host = self.party.as_ref().and_then(|p| p.music_beat());
+        self.world.beat = self.beat.tick(spellstorm::world::DT, host).filter(|_| playing);
         self.world.step();
         if let Some(p) = &mut self.party {
             for e in &self.world.events {
@@ -521,6 +522,9 @@ impl app::Game for Spellstorm {
     fn loading(&mut self, percent: u32, step: &str) { if let Some(p) = self.party.as_mut() { p.loading(percent, step); } }
 
     #[cfg(target_arch = "wasm32")]
+    fn first_scene(&self) -> Option<(&render::Scene, render::Lighting)> {
+        (self.prebuilt && !self.built && self.renderer_ahead.is_none() && !self.view.stale(&self.world)).then(|| (&self.view.scene, self.view.light.clone()))
+    }
     fn gpu_reset(&mut self) {
         // The stand-in renderer is gone. Keep the arena and the recordings
         // so the real draw only uploads the scene (draw_inner checks stale).

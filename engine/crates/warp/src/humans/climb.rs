@@ -108,6 +108,9 @@ pub(super) fn apply(
         skeleton: body,
         palette,
     };
+    if pose == "mount" {
+        return mount(&mut actor, t, edge, lip.below);
+    }
     let vault = pose == "vault";
     let grab = pose == "grab";
     let up = pose == "climb_up";
@@ -249,6 +252,65 @@ pub(super) fn apply(
     }
 }
 
+/// Getting up onto something about knee to chest high, such as a car's
+/// bonnet: both palms go down on the edge, the leading knee comes up and
+/// that foot is set on top, the body is pushed up over it and the trailing
+/// foot steps up beside it. `edge` is the middle of the edge and `ground`
+/// the height of the ground the climber left, both from the feet.
+fn mount(actor: &mut Body, t: f32, edge: Vec3, ground: f32) {
+    let ankle = actor.skeleton.rest(FootL).y;
+    let hands = ramp(0., 0.22, t) * (1. - ramp(0.66, 0.92, t));
+    // Lean in over the hands while they bear the weight, upright again
+    // once standing on top.
+    let lean = 0.62 * ramp(0., 0.3, t) * (1. - ramp(0.55, 0.95, t));
+    let hip = actor.at(Pelvis);
+    let upper = [
+        Spine1, Spine2, Spine3, Neck, Head, ClavicleL, UpperArmL, LowerArmL, HandL, ClavicleR,
+        UpperArmR, LowerArmR, HandR,
+    ]
+    .map(|b| actor.joint(b));
+    turn(actor.palette, &upper, hip, Quat::from_rotation_x(lean));
+    let neck = actor.at(Neck);
+    turn(
+        actor.palette,
+        &[actor.joint(Neck), actor.joint(Head)],
+        neck,
+        Quat::from_rotation_x(-0.7 * lean),
+    );
+    for (side, arms, legs) in [
+        (1., [UpperArmL, LowerArmL, HandL], [ThighL, CalfL, FootL]),
+        (-1., [UpperArmR, LowerArmR, HandR], [ThighR, CalfR, FootR]),
+    ] {
+        let left = side > 0.;
+        let palm = Vec3::new(side * 0.24, edge.y + 0.03, edge.z + 0.05);
+        actor.limb(arms, palm, Vec3::new(side * 0.8, -0.3, -0.5), hands);
+        let i = actor.joint(arms[2]);
+        let base = actor.skeleton.to_rest[arms[2] as usize]
+            .to_scale_rotation_translation()
+            .1;
+        let flat = Quat::from_rotation_z(side * std::f32::consts::FRAC_PI_2)
+            * actor.rig.palms[if left { 1 } else { 0 }];
+        let q = base.slerp(flat, hands);
+        let wrist = actor.at(arms[2]);
+        actor.palette[i] = Mat4::from_rotation_translation(q, wrist - q * actor.skeleton.rest(arms[2]));
+
+        // The leading (left) foot goes up first and stays where it was set
+        // down; the trailing one pushes off the ground, then follows.
+        // Onto something chest high the arms lift the body first, so the
+        // knee comes up later and less far.
+        let high = ramp(0.9, 1.4, edge.y - ground);
+        let (start, set) = if left { (0.12 + 0.2 * high, 0.42 + 0.12 * high) } else { (0.5 + 0.06 * high, 0.76) };
+        let lift = ramp(start, set, t);
+        let on = Vec3::new(side * 0.12, edge.y + ankle + 0.01, edge.z + if left { 0.2 } else { 0.27 });
+        let off = Vec3::new(side * 0.12, ground + ankle, if left { 0. } else { -0.12 });
+        // The knee rises above the line between the two footholds.
+        let arc = Vec3::new(0., 0.22, 0.06) * (4. * lift * (1. - lift));
+        let goal = off.lerp(on, lift) + arc;
+        let weight = 1. - ramp(0.86, 1., t);
+        actor.limb(legs, goal, Vec3::new(side * 0.15, 0.2, 1.), weight);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::JOINTS;
@@ -297,7 +359,7 @@ mod tests {
             assert!(pos(&grab, b).distance(pos(&hang, b)) < 1e-4);
             assert!(pos(&stand, b).distance(pos(&rest, b)) < 1e-4);
         }
-        for name in ["vault", "grab", "climb", "climb_up"] {
+        for name in ["vault", "mount", "grab", "climb", "climb_up"] {
             for i in 0..=60 {
                 let pose = sample(name, i as f32 / 60.);
                 assert!(pose.iter().all(|m| m.is_finite()));

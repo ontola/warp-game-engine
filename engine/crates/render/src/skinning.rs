@@ -196,7 +196,20 @@ impl SkinningRenderer {
         output: &crate::topology::Topology,
         owners: &wgpu::Buffer,
     ) -> Result<Self, String> {
+        crate::slowly::at_once(Self::slowly(gpu, skinning, vertices, instances, output, owners))
+    }
+
+    /// [`Self::new`] with pauses ([`crate::slowly`]).
+    pub(crate) async fn slowly(
+        gpu: &Gpu,
+        skinning: &Skinning,
+        vertices: &[Vertex],
+        instances: &[GpuInstance],
+        output: &crate::topology::Topology,
+        owners: &wgpu::Buffer,
+    ) -> Result<Self, String> {
         skinning.validate(vertices, instances)?;
+        crate::slowly::pause().await;
         let mut palette = Vec::new();
         let mut sources = Vec::new();
         let mut actors = Vec::new();
@@ -221,6 +234,7 @@ impl SkinningRenderer {
                     address: [destination, offset, actor.owner, 0],
                 });
             }
+            crate::slowly::pause().await;
         }
         if sources.is_empty() {
             return Err("cannot construct empty GPU skinning".into());
@@ -238,6 +252,7 @@ impl SkinningRenderer {
                 contents: bytemuck::cast_slice(&sources),
                 usage: wgpu::BufferUsages::STORAGE,
             });
+        crate::slowly::pause().await;
         let packed = std::sync::Mutex::new(palette);
         let palette = gpu
             .device

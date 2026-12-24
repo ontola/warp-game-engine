@@ -180,6 +180,9 @@ impl Party {
     /// The join hint or "<name> joined the game", once.
     pub fn take_notice(&mut self) -> Option<String> { self.host.take_notice() }
 
+    /// The beat of the host's music now.
+    pub fn music_beat(&self) -> Option<::beat::Beat> { self.host.client.state.music_beat() }
+
     /// Esc: the host's overlay.
     pub fn overlay(&self) {
         let _ = self.host.client.request_overlay();
