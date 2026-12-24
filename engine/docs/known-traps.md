@@ -57,6 +57,7 @@ session will hit too; remove it when the cause is fixed.
 | GI or transmittance goes black over terrain | Keep heightfield heights at the -1e9 sentinel for procedural terrain. |
 | A switch changes nothing in a comparison | The scene fell back to another kernel or tier. `KERN_PIPELINE_LOG=FILE` lists what was compiled. |
 | A surface works on a PC, not on the low tier | The low tier compiles only surfaces that avoid the shared noise and wave functions. Test with `WARP_GRAPHICS=minimum`. |
+| Conifers look like ivy or maple up close or half a screen away | Loose needles in an alpha-tested card close into solid patches in the smaller mips. Draw boughs as twigs with gaps several needles wide: `games/hidden-armies/tools/sculpt/spruce.py`. |
 | Giant trees turn into round blobs | The GPU forest is tuned for trees of 10 to 15 m. Use card trees for much larger ones. |
 | A face looks wrong in one picture | Test six light directions, from 1.5 m with a narrow lens. Skin colours are albedo: fair is about `#cb9579`. |
 

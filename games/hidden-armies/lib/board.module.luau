@@ -62,7 +62,7 @@ function M.build(seed: number)
 		if not in_court and not at_wall then
 			n += 1
 			local s = 0.42 + 0.30 * math.abs(sin(k * 7.13))
-			put(`assets/trees/spruce-a{if game.phone() then "-low" else ""}-{k % 6}.gltf`, vec(x, -0.25, z), a * 3, s)
+			put(`assets/trees/spruce{if game.phone() then "-low" else ""}-{k % 4}.gltf`, vec(x, -0.25, z), a * 3, s)
 		end
 	end
 end

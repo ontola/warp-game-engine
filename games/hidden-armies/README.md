@@ -97,3 +97,5 @@ army, silver to the Moon army, bone to nobody. `lib/tv` and
 - `after.py low` makes the phone's lighter figures, `after.py art` their
   portraits for the phone page, `after.py slabs` its stone.
 - `court.py board castle props land` makes the battlefield.
+- `spruce.py` draws the boughs needle by needle and writes the trees for the
+  TV and the phone (numpy and pillow only, a few seconds).
