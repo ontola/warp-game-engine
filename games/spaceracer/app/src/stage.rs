@@ -152,6 +152,8 @@ struct Walker {
 }
 pub struct Stage {
     pub landscape: Arc<Landscape>,
+    /// Height of the forest lake's surface (none in other worlds).
+    pub lake: Option<f32>,
     pub obstacles: Vec<Obstacle>,
     pub lamps: Vec<LocalLight>,
     dynamic: Vec<(usize, Request)>,
@@ -432,22 +434,20 @@ impl Stage {
         pause().await;
         stage_terrain::mesh(scene, &landscape, ground_mat).await;
         if race.biome == "forest" {
-            let shore = image::RgbaImage::from_fn(256, 256, |x, z| {
-                let h = landscape.height(
-                    x as f32 / 255. * 7680. - 3840.,
-                    z as f32 / 255. * 7680. - 3840.,
-                );
-                let v = ((-(water - h).max(0.) / 14.).exp() * 255.) as u8;
+            // Metres of water over the lake bed, 0..64 m, for the lake
+            // surface (surfaces.wgsl kind 3, engine warp_water). The albedo
+            // array is sRGB: encode so the shader samples depth / 64 linearly,
+            // which also gives the shallows the finest steps.
+            let depth = image::RgbaImage::from_fn(512, 512, |x, z| {
+                let h = landscape.height(x as f32 / 511. * 7680. - 3840., z as f32 / 511. * 7680. - 3840.);
+                let l = (water - h).clamp(0., 64.) / 64.;
+                let e = if l <= 0.0031308 { 12.92 * l } else { 1.055 * l.powf(1. / 2.4) - 0.055 };
+                let v = (e * 255.).round() as u8;
                 image::Rgba([v, v, v, 255])
             });
-            scene.add_image("spaceracer-shore", shore);
-        }
-        if race.biome == "forest" {
-            let m = surface(scene, 3, [0.008, 0.065, 0.09], 0.16, 1.);
-            let mut p = Primitive {
-                material: m,
-                ..Default::default()
-            };
+            scene.add_image("spaceracer-lake-depth", depth);
+            let m = surface(scene, 3, [0.005, 0.026, 0.03], 0.05, 1.);
+            let mut p = Primitive { material: m, ..Default::default() };
             quad(
                 &mut p,
                 [
@@ -1089,6 +1089,7 @@ impl Stage {
             crowd.as_ref().map_or(0, |c| c.len())
         );
         Ok(Self {
+            lake: (race.biome == "forest").then_some(water),
             landscape,
             obstacles,
             lamps,

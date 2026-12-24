@@ -70,7 +70,7 @@ fn a_seated_player_starts_the_queued_game_at_the_tv() {
     let mut lobby = Lobby::connect_with(options(), config).unwrap();
     run_until(&mut lobby, |l| l.world.player("p0").is_some() && l.host.connected);
     let hello = from_lobby.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert_eq!(hello, json!({"type": "hello", "role": "lobby", "game": "game-room", "token": "secret"}));
+    assert_eq!(hello, json!({"type": "hello", "role": "lobby", "game": "game-room", "music_beat": true, "token": "secret"}));
     // Let the player land, then press Y in front of the TV.
     let p = lobby.world.player_mut("p0").unwrap();
     p.x = 0.0;
