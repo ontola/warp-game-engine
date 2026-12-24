@@ -59,7 +59,7 @@ fn main() -> Result<(), String> {
         if let Some(out) = arg("--vr-shot") {
             // Set the scene up with the steps, then two eyes from the seat.
             headless(&mut game, &steps, [w, h])?;
-            return game::xr::shot(game, &out, arg("--eye").and_then(|s| s.parse().ok()).unwrap_or(720), 12);
+            return game::xr::shot(game, &out, arg("--eye").and_then(|s| s.parse().ok()).unwrap_or(720), arg("--frames").and_then(|n| n.parse().ok()).unwrap_or(12));
         }
         // `--wav PATH`: what the player hears meanwhile.
         if has("--wav") { game.record_sound(); }

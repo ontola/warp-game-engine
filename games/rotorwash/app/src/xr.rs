@@ -30,6 +30,29 @@ const GLASS_AHEAD: Vec3 = Vec3::new(0.0, GLASS_UP, -1.0);
 /// Looking this far (cosine) from the middle of the flight data's quad brings
 /// it along: it covers only part of the view, and the waypoints lie all round.
 const GLASS_REACH: f32 = 0.955;
+/// The flight data's and the sight's quad is this much larger to the eye than
+/// the menu's: it reaches 27 degrees up and down, so that places above the
+/// compass fit on it.
+const SPAN: f32 = 1.5;
+/// HUD pixels to the tangent on such a quad.
+const PER_TANGENT: f32 = HUD_SIZE[1] as f32 * warp_xr::HUD_DISTANCE / (warp_xr::HUD_METRES[1] * SPAN);
+/// Where the gunner's symbols and the zoomed picture hang: as good as
+/// infinitely far, as the world in it is.
+const SIGHT_FAR: f32 = 60.0;
+/// Room round the gunner's symbols on their quad, pixels.
+const SIGHT_RECT: (u32, u32, u32, u32) = (240, 40, HUD_SIZE[0] - 480, HUD_SIZE[1] - 80);
+/// Metres between the gunner's two cameras high up. Eyes 64 mm apart see no
+/// depth at gun range; wider apart the valley has it. It looks as much
+/// smaller as they are further apart.
+const BASELINE: f32 = 0.5;
+const EYES: f32 = 0.064;
+
+/// A quad as [`Quad::seen_from`] hangs it, [`SPAN`] times as large.
+fn wide(mut quad: Quad) -> Quad { quad.metres = quad.metres.map(|m| m * SPAN); quad }
+
+/// How far apart the gunner's cameras stand `height` metres above the ground:
+/// near things would tear apart.
+fn baseline(height: f32) -> f32 { (height * 0.02).clamp(EYES, BASELINE) }
 /// A wrist turned this far, radians, is the whole way of a held control.
 const WRIST: f32 = 0.6;
 /// A hand raised this far, metres, is all the power there is.
@@ -83,6 +106,9 @@ pub struct VrGame {
     followed: [Vec2; 2],
     /// Open the camera on the next tick: the gunner's seat was just taken.
     open_sight: bool,
+    /// The gunner's view all round, turned this far with the stick; `None`
+    /// while they look round the cockpit or through a zoomed camera.
+    round: Option<f32>,
     space: PlaySpace,
     accumulator: f32,
     pending: u32,
@@ -90,6 +116,8 @@ pub struct VrGame {
     hand: Option<Affine3A>,
     /// The head's look direction in aircraft space.
     gaze: Vec3,
+    /// Where the head points in what carries it.
+    head_dir: Vec3,
     /// When the scene started building.
     loading: std::time::Instant,
 }
@@ -100,7 +128,7 @@ impl VrGame {
         // Snap turn would turn you out of your seat: the right stick flies.
         let mut space = PlaySpace::new(0.0);
         space.snap_degrees = 0.0;
-        Self { game, renderer: None, scene: None, output: None, sight: None, panel: None, glass_at: GLASS_AHEAD, palms: [None; 2], holds: [None; 2], followed: [Vec2::ZERO; 2], open_sight: false, space, accumulator: 0.0, pending: 0, hand: None, gaze: Vec3::NEG_Z, loading: std::time::Instant::now() }
+        Self { game, renderer: None, scene: None, output: None, sight: None, panel: None, glass_at: GLASS_AHEAD, palms: [None; 2], holds: [None; 2], followed: [Vec2::ZERO; 2], open_sight: false, round: None, space, accumulator: 0.0, pending: 0, hand: None, gaze: Vec3::NEG_Z, head_dir: Vec3::NEG_Z, loading: std::time::Instant::now() }
     }
 
     /// The seat the room is carried by: the crew eye on the aircraft.
@@ -115,6 +143,19 @@ impl VrGame {
         g.views[0].seat == Seat::Gunner && g.world.sight == Sight::Tads && !g.menu.is_open()
     }
 
+    /// At the widest the gunner looks all round from under the nose, in
+    /// depth, as if the aircraft were not there.
+    fn all_round(&self) -> bool { self.through_sight() && self.game.world.tads_fov == 0 }
+
+    /// What carries the head then: level, and turning with the aircraft and
+    /// the stick only, so that the horizon never tilts.
+    fn perch(&self, alpha: f32) -> Affine3A {
+        let h = rig::aircraft(&self.game.world, alpha);
+        let mut level = warp_xr::level_seat(h) * Affine3A::from_rotation_y(-self.round.unwrap_or(0.0));
+        level.translation = h.transform_point3a(TADS.into());
+        level
+    }
+
     /// The camera turns with the head as much less as the picture is
     /// magnified, so that what it shows stays put when the head turns.
     fn follow(&self) -> f32 { self.half_view() / WINDOW[1] }
@@ -123,6 +164,16 @@ impl VrGame {
 
     fn input(&mut self, c: &Controls) -> SeatInput {
         let (full, follow) = (self.through_sight(), self.follow());
+        // Zooming out, the view all round starts where the camera looked.
+        if !self.all_round() { self.round = None; }
+        else if self.round.is_none() {
+            self.round = Some(0.0);
+            let now = self.perch(1.0).transform_vector3(self.head_dir);
+            let was = self.game.world.tads_direction();
+            self.round = Some(turn(rotorwash::angles(now), rotorwash::angles(was)).x);
+        }
+        if let Some(r) = &mut self.round { *r += c.aim[0] * 1.4 / TICK_HZ; }
+        let aimed = self.round.is_some().then(|| rotorwash::angles(self.game.world.body.rot.inverse() * self.perch(1.0).transform_vector3(self.head_dir)));
         let g = &mut self.game;
         if c.pressed.has(Buttons::LEFT_STICK) { g.swap_seat(0); self.open_sight = g.views[0].seat == Seat::Gunner; }
         let seat = g.views[0].seat;
@@ -145,7 +196,7 @@ impl VrGame {
         if c.pressed.has(Buttons::EAST) { input.back = hover; }
         // A: take the controls without reaching for the stick.
         // Closing the hand on the pilot's stick takes them too.
-        input.take_controls = c.pressed.has(Buttons::SOUTH) || (seat == Seat::Pilot && !flying && holding && c.pressed.has(Buttons::RIGHT_SHOULDER));
+        input.take_controls = seat == Seat::Pilot && !flying && (c.pressed.has(Buttons::SOUTH) || holding && c.pressed.has(Buttons::RIGHT_SHOULDER));
         if input.press.is_none() {
             let find = |id: &str| g.world.cockpit.find(seat, id);
             let open = std::mem::take(&mut self.open_sight) && !tads && g.world.systems.ac();
@@ -170,8 +221,11 @@ impl VrGame {
         let now = rotorwash::angles(self.gaze);
         let turned = turn(self.followed[1], now);
         self.followed = [self.followed[1], now];
-        if full && g.world.track.is_none() && !input.lock {
-            let rate = TADS_FOV[g.world.tads_fov] * 0.9 / TICK_HZ;
+        let rate = TADS_FOV[g.world.tads_fov] * 0.9 / TICK_HZ;
+        if let Some(at) = aimed {
+            // Looking all round, the sight goes where the head points.
+            input.slew = if g.world.track.is_none() && !input.lock { turn(g.world.tads, at) / rate } else { Vec2::ZERO };
+        } else if full && g.world.track.is_none() && !input.lock {
             input.slew += turned * follow / rate;
             // A closed hand turns it too, as finely as the picture is magnified.
             if let Some(h) = &self.holds[1] { input.slew += h.moved() * follow * 0.6 / rate; }
@@ -203,16 +257,16 @@ impl VrGame {
         if world.systems.avionics_up() {
             let looking = quad.pose.orientation.inverse();
             super::waypoint_marks(list, world, |p| far(p - eye), |p| { let d = looking * (p - eye); Vec3::new(d.x, d.y, -d.z) },
-                eye, [clip[2] * 0.5, clip[3] * 0.62], [clip[2] * 0.40, clip[3] * 0.30], 1.7, clip);
+                eye, [clip[2] * 0.5, clip[3] * 0.5], [clip[2] * 0.46, clip[3] * 0.44], 0.85, far(h.transform_vector3(self.gaze)).or(Some([-1e4; 2])), clip);
         }
         // The nose: the rest is laid out round where it points, if that is on the quad.
         let Some([cx, cy]) = far(h.transform_vector3(Vec3::NEG_Z)).filter(|p| p[0].abs() < 4000.0 && p[1].abs() < 4000.0) else {
-            if let Some((m, _)) = &g.message { text(list, m.clone(), [clip[2] * 0.5, 130.0], 40.0, [1.0, 0.86, 0.45, 1.0]); }
+            if let Some((m, _)) = &g.message { text(list, m.clone(), [clip[2] * 0.5, 200.0], 19.0, [1.0, 0.86, 0.45, 1.0]); }
             return;
         };
-        let (top, side) = (cy - 300.0, 340.0);
-        if let Some((m, _)) = &g.message { text(list, m.clone(), [cx, top + 46.0], 40.0, [1.0, 0.86, 0.45, 1.0]); }
-        if let Some(e) = &g.error { text(list, e.clone(), [cx, top + 90.0], 20.0, [1.0, 0.45, 0.4, 1.0]); }
+        let (top, side) = (cy - 190.0, 215.0);
+        if let Some((m, _)) = &g.message { text(list, m.clone(), [cx, top + 24.0], 19.0, [1.0, 0.86, 0.45, 1.0]); }
+        if let Some(e) = &g.error { text(list, e.clone(), [cx, top + 50.0], 14.0, [1.0, 0.45, 0.4, 1.0]); }
         if !world.systems.avionics_up() { return; }
         let b = &world.body;
         let heading = b.heading().to_degrees();
@@ -221,56 +275,56 @@ impl VrGame {
             let deg = tick * 10;
             let x = cx + (deg as f32 - heading) * px;
             let long = deg.rem_euclid(30) == 0;
-            list.line([x, top], [x, top - if long { 13.0 } else { 7.0 }], 2.5, green, clip);
-            if long && (x - cx).abs() > 52.0 {
+            list.line([x, top], [x, top - if long { 9.0 } else { 5.0 }], 1.8, green, clip);
+            if long && (x - cx).abs() > 26.0 {
                 let name = match deg.rem_euclid(360) { 0 => "N".to_string(), 90 => "E".into(), 180 => "S".into(), 270 => "W".into(), d => format!("{:02}", d / 10) };
-                text(list, name, [x, top - 46.0], 28.0, green);
+                text(list, name, [x, top - 27.0], 14.0, green);
             }
         }
-        list.line([cx - side, top], [cx + side, top], 2.5, green, clip);
-        text(list, format!("{:03.0}", heading.round().rem_euclid(360.0)), [cx, top - 56.0], 40.0, green);
+        list.line([cx - side, top], [cx + side, top], 1.8, green, clip);
+        text(list, format!("{:03.0}", heading.round().rem_euclid(360.0)), [cx, top - 33.0], 19.0, green);
         // Speed on the left, height on the right with the climb rate beside it.
-        text(list, format!("{:.0}", b.vel.length() * 1.944), [cx - side, cy - 126.0], 52.0, green);
-        text(list, "KT".into(), [cx - side, cy - 76.0], 24.0, green);
+        text(list, format!("{:.0}", b.vel.length() * 1.944), [cx - side, cy - 76.0], 23.0, green);
+        text(list, "KT".into(), [cx - side, cy - 50.0], 13.0, green);
         let agl = (b.pos.y - g.fly.ground(b.pos.x, b.pos.z) + world.frame.wheels[0].y).max(0.0) * 3.281;
-        text(list, format!("{agl:.0}"), [cx + side, cy - 126.0], 52.0, green);
-        text(list, "FT".into(), [cx + side, cy - 76.0], 24.0, green);
-        let (vx, vy, half) = (cx + side + 74.0, cy - 95.0, 80.0);
-        for t in -2..=2 { let y = vy + t as f32 * half * 0.5; list.line([vx, y], [vx + if t == 0 { 15.0 } else { 9.0 }, y], 2.5, green, clip); }
+        text(list, format!("{agl:.0}"), [cx + side, cy - 76.0], 23.0, green);
+        text(list, "FT".into(), [cx + side, cy - 50.0], 13.0, green);
+        let (vx, vy, half) = (cx + side + 40.0, cy - 60.0, 48.0);
+        for t in -2..=2 { let y = vy + t as f32 * half * 0.5; list.line([vx, y], [vx + if t == 0 { 9.0 } else { 6.0 }, y], 1.8, green, clip); }
         let y = vy - (b.vel.y / 5.08).clamp(-1.0, 1.0) * half;
-        list.triangle([[vx - 3.0, y], [vx - 15.0, y - 8.0], [vx - 15.0, y + 8.0]], green, clip);
+        list.triangle([[vx - 3.0, y], [vx - 10.0, y - 5.0], [vx - 10.0, y + 5.0]], green, clip);
         let tq = world.systems.engines.iter().map(|e| e.torque).sum::<f32>() * 50.0;
-        if tq > 95.0 { text(list, format!("TORQUE {tq:.0}%"), [cx - side, cy - 176.0], 28.0, if tq > 110.0 { [1.0, 0.27, 0.2, 1.0] } else { [1.0, 0.75, 0.24, 1.0] }); }
+        if tq > 95.0 { text(list, format!("TORQUE {tq:.0}%"), [cx - side, cy - 104.0], 15.0, if tq > 110.0 { [1.0, 0.27, 0.2, 1.0] } else { [1.0, 0.75, 0.24, 1.0] }); }
         // The nose, the horizon ahead and the way it really goes.
-        for s in [-1.0f32, 1.0] { list.line([cx + s * 12.0, cy], [cx + s * 34.0, cy], 2.5, green, clip); list.line([cx + s * 12.0, cy], [cx + s * 12.0, cy + 8.0], 2.5, green, clip); }
+        for s in [-1.0f32, 1.0] { list.line([cx + s * 8.0, cy], [cx + s * 23.0, cy], 1.8, green, clip); list.line([cx + s * 8.0, cy], [cx + s * 8.0, cy + 5.0], 1.8, green, clip); }
         let nose = h.transform_vector3(Vec3::NEG_Z);
         let ahead = Vec3::new(nose.x, 0.0, nose.z).normalize_or(Vec3::NEG_Z);
         let across = ahead.cross(Vec3::Y);
         for (from, to) in [(-0.22f32, -0.07f32), (0.07, 0.22)] {
-            if let (Some(p), Some(q)) = (far(ahead + across * from), far(ahead + across * to)) { list.line(p, q, 2.5, [green[0], green[1], green[2], 0.6], clip); }
+            if let (Some(p), Some(q)) = (far(ahead + across * from), far(ahead + across * to)) { list.line(p, q, 1.8, [green[0], green[1], green[2], 0.6], clip); }
         }
         if b.vel.length() > 3.0 { if let Some(p) = far(b.vel) {
-            list.ring(p, 9.0, 2.5, green, clip);
-            for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, -1.0)] { list.line([p[0] + dx * 9.0, p[1] + dy * 9.0], [p[0] + dx * 21.0, p[1] + dy * 21.0], 2.5, green, clip); }
+            list.ring(p, 6.0, 1.8, green, clip);
+            for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, -1.0)] { list.line([p[0] + dx * 6.0, p[1] + dy * 6.0], [p[0] + dx * 14.0, p[1] + dy * 14.0], 1.8, green, clip); }
         } }
         // A control held in the hand: how far from where the hand closed.
         if let Some([x, y, _]) = self.holds[1].filter(|_| world.flying == Some(g.views[0].seat)).map(|h| h.stick()) {
-            let (r, c) = (46.0, [cx, cy + 170.0]);
-            list.ring(c, r, 2.5, [green[0], green[1], green[2], 0.55], clip);
-            list.circle([c[0] + x / 0.8 * r, c[1] - y / 0.8 * r], 6.0, green, clip);
+            let (r, c) = (30.0, [cx, cy + 110.0]);
+            list.ring(c, r, 1.8, [green[0], green[1], green[2], 0.55], clip);
+            list.circle([c[0] + x / 0.8 * r, c[1] - y / 0.8 * r], 4.0, green, clip);
         }
         if let Some(y) = self.holds[0].filter(|_| world.flying == Some(g.views[0].seat)).map(|h| h.power()) {
-            let (r, c) = (46.0, [cx - 90.0, cy + 170.0]);
-            list.line([c[0], c[1] - r], [c[0], c[1] + r], 2.5, [green[0], green[1], green[2], 0.55], clip);
-            list.line([c[0] - 9.0, c[1]], [c[0] + 9.0, c[1]], 2.5, [green[0], green[1], green[2], 0.55], clip);
-            list.circle([c[0], c[1] - y / 0.8 * r], 6.0, green, clip);
+            let (r, c) = (30.0, [cx - 60.0, cy + 110.0]);
+            list.line([c[0], c[1] - r], [c[0], c[1] + r], 1.8, [green[0], green[1], green[2], 0.55], clip);
+            list.line([c[0] - 9.0, c[1]], [c[0] + 9.0, c[1]], 1.8, [green[0], green[1], green[2], 0.55], clip);
+            list.circle([c[0], c[1] - y / 0.8 * r], 4.0, green, clip);
         }
         // Where to go, on the tape.
         if let Some(wp) = world.plan.waypoints.get(world.progress.waypoint) {
             let way = wp.pos - b.pos;
             let off = (way.x.atan2(-way.z).to_degrees() - heading + 180.0).rem_euclid(360.0) - 180.0;
             let x = cx + off.clamp(-40.0, 40.0) * px;
-            list.triangle([[x, top + 3.0], [x - 9.0, top + 19.0], [x + 9.0, top + 19.0]], pink, clip);
+            list.triangle([[x, top + 2.0], [x - 6.0, top + 13.0], [x + 6.0, top + 13.0]], pink, clip);
         }
     }
 }
@@ -342,6 +396,7 @@ impl warp_xr::Game for VrGame {
         let head = self.space.place_on(t.head, seat);
         self.gaze = to_local.transform_vector3(head.orientation * Vec3::NEG_Z).normalize_or(Vec3::NEG_Z);
         self.game.gaze = Some(self.gaze);
+        self.head_dir = Quat::from_rotation_y(self.space.yaw) * t.head.orientation * Vec3::NEG_Z;
         self.hand = t.aim.map(|aim| {
             let a = self.space.place_on(aim, seat);
             to_local * Affine3A::from_rotation_translation(a.orientation, a.position)
@@ -363,28 +418,39 @@ impl warp_xr::Game for VrGame {
             let mut humans = [None; 2];
             humans[self.game.views[0].seat.index()] = Some(input);
             self.game.step(humans);
+            // Where they are, beside the session's frame rates in the log.
+            if self.game.world.tick % (5 * TICK_HZ as u64) == 0 {
+                let (g, w) = (&self.game, &self.game.world);
+                eprintln!("{:?} seat, sight {:?} zoom {}, {:?}, {:.0} m up, {:.0} m/s, flown by {:?}, damage {:.2}", g.views[0].seat, w.sight, w.tads_fov, w.progress.phase,
+                    w.body.pos.y - g.fly.ground(w.body.pos.x, w.body.pos.z), w.body.vel.length(), w.flying, w.damage);
+            }
         }
         // Behind the menu nothing moves, so nothing lies between two ticks.
         let alpha = if self.game.menu.is_open() { 1.0 } else { self.accumulator / tick };
 
         let g = &self.game;
         let view = &g.views[0];
-        let seat = self.seat(alpha);
-        let eyes: [Eye; 2] = t.eyes.map(|eye| Eye { pose: self.space.place_on(eye.pose, seat), ..eye });
+        let round = self.round.is_some() && self.all_round();
+        let seat = if round { self.perch(alpha) } else { self.seat(alpha) };
+        let mut eyes: [Eye; 2] = t.eyes.map(|eye| Eye { pose: self.space.place_on(eye.pose, seat), ..eye });
         let head = self.space.place_on(t.head, seat);
         let full = self.through_sight();
-        // The camera's picture hangs at the HUD's distance, so that its marks
-        // lie on it for both eyes.
+        let g = &self.game;
+        // Two cameras wide apart, for depth at a distance.
+        let at: Vec3 = seat.translation.into();
+        let apart = baseline(at.y - g.fly.ground(at.x, at.z));
+        if round { for e in &mut eyes { e.pose.position = at + (e.pose.position - at) * (apart / EYES); } }
+        // Zoomed in, a picture for each eye hangs ahead of the head.
         let (_, px) = eye_axes(eyes[0].fov, size);
         let window = [(WINDOW[0] * 2.0 * px[0]) as u32 & !1, (WINDOW[1] * 2.0 * px[1]) as u32 & !1];
-        let window = [window[0].min(size[0] * 2), window[1].min(size[1])];
+        let window = [window[0].min(size[0]), window[1].min(size[1])];
         // The gunner's sight shows live on its display in the cockpit while
         // they look that way: it is a whole view more to draw. Through it, it
         // is all there is to draw.
         let display = (g.world.cockpit.find(Seat::Gunner, "sight")).map(|i| (Vec3::from(g.world.cockpit.switches[i].at) - g.world.eye(Seat::Gunner)).normalize());
         let feed = view.seat == Seat::Gunner && g.world.systems.ac() && !full && display.is_some_and(|d| self.gaze.dot(d) > 0.82);
         let mut cams: Vec<(Camera, Vec3)> = Vec::new();
-        if full {
+        if full && !round {
             let late = turn(self.followed[0] + turn(self.followed[0], self.followed[1]) * alpha, rotorwash::angles(self.gaze));
             let nudge = if g.world.track.is_none() { late * self.follow() } else { Vec2::ZERO };
             let (mut cam, up) = g.tads_camera(alpha, nudge);
@@ -392,8 +458,14 @@ impl warp_xr::Game for VrGame {
             // A tilted head tilts the picture back, or the ground would lean with it.
             let local = Quat::from_mat3a(&to_local.matrix3) * head.orientation;
             let roll = local.to_euler(glam::EulerRot::YXZ).2;
-            let up = Quat::from_axis_angle((cam.target - cam.pos).normalize(), -roll) * up;
-            cams.push((cam, up));
+            let dir = (cam.target - cam.pos).normalize();
+            let up = Quat::from_axis_angle(dir, -roll) * up;
+            // Magnified, depth is too: the cameras stand closer together.
+            let apart = apart * (4.0 * self.follow()).min(1.0);
+            for side in [-0.5, 0.5] {
+                let aside = dir.cross(up).normalize_or(Vec3::X) * apart * side;
+                cams.push((Camera { pos: cam.pos + aside, target: cam.target + aside, ..cam }, up));
+            }
         } else {
             cams.extend(eyes.iter().map(|e| (e.camera(), e.pose.orientation * Vec3::Y)));
             if feed { cams.push(g.tads_camera(alpha, Vec2::ZERO)); }
@@ -402,7 +474,7 @@ impl warp_xr::Game for VrGame {
         let eye_vision = vision.worn();
         // The display shows what the camera sees, whatever the helmet does.
         let feed_vision = vision;
-        let (crew, sight) = if full { (0, 0b1) } else { (0b11, if feed { 0b100 } else { 0 }) };
+        let (crew, sight) = if full { (0, 0b11) } else { (0b11, if feed { 0b100 } else { 0 }) };
         let flir = if eye_vision.thermal() { crew } else { 0 } | if feed_vision.thermal() { sight } else { 0 };
         let mut watch = rig::Watch { flir, sight, live: feed, ..Default::default() };
         watch.seats[view.seat.index()] = crew;
@@ -430,11 +502,20 @@ impl warp_xr::Game for VrGame {
             g.draw_menu(&mut hud);
             self.panel
         } else if full {
-            // Within easy sight of the middle: the picture itself is wider.
-            let tan = warp_xr::HUD_METRES[1] * 0.5 / warp_xr::HUD_DISTANCE;
-            let zoomed = Camera { fov_y: 2.0 * ((cams[0].0.fov_y * 0.5).tan() / WINDOW[1] * tan).atan(), ..cams[0].0 };
-            g.hud(&mut hud, (190, 0, HUD_SIZE[0] - 380, HUD_SIZE[1]), view, &zoomed, cams[0].1);
-            None
+            // The symbols lie on what the sight looks at; that is where the
+            // head points, unless it tracks a target or is at its limit.
+            let (sight, _) = g.tads_camera(alpha, Vec2::ZERO);
+            let (mid, up) = if round { (Camera { pos: at, target: at + (sight.target - sight.pos), ..sight }, Vec3::Y) } else { (cams[0].0, cams[0].1) };
+            let tan = SIGHT_RECT.3 as f32 * 0.5 / PER_TANGENT;
+            let zoomed = Camera { fov_y: 2.0 * ((if round { 1.0 } else { self.follow() }) * tan).atan(), ..mid };
+            g.hud(&mut hud, SIGHT_RECT, view, &zoomed, up);
+            Some(wide(if round {
+                let dir = seat.inverse().transform_vector3(mid.target - mid.pos);
+                let [azimuth, elevation] = rotorwash::angles(dir).to_array();
+                let mut quad = Quad::seen_from(Pose { orientation: Quat::from_euler(glam::EulerRot::YXZ, -azimuth, elevation, 0.0), ..Pose::default() }, Vec3::NEG_Z, SIGHT_FAR);
+                quad.pose = self.space.in_room(quad.pose);
+                quad
+            } else { Quad::seen_from(t.head, Vec3::NEG_Z, SIGHT_FAR) }))
         } else if armed {
             // The gun follows the helmet: its cross is all that rides with it.
             let quad = Quad::locked(head);
@@ -445,7 +526,7 @@ impl warp_xr::Game for VrGame {
             if g.world.systems.avionics_up() {
                 let looking = quad.pose.orientation.inverse();
                 super::waypoint_marks(&mut hud, &g.world, |p| quad.cross(head.position, p - head.position), |p| { let d = looking * (p - head.position); Vec3::new(d.x, d.y, -d.z) },
-                    head.position, c, [c[0] * 0.72, c[1] * 0.68], 1.7, clip);
+                    head.position, c, [c[0] * 0.72, c[1] * 0.68], 1.1, Some(c), clip);
             }
             None
         } else {
@@ -456,9 +537,9 @@ impl warp_xr::Game for VrGame {
             let [azimuth, elevation] = rotorwash::angles(self.glass_at).to_array();
             let (facing, towards) = if self.glass_at == GLASS_AHEAD { (Quat::IDENTITY, GLASS_AHEAD) } else { (Quat::from_euler(glam::EulerRot::YXZ, -azimuth, elevation, 0.0), Vec3::NEG_Z) };
             let (_, rotation, _) = seat.to_scale_rotation_translation();
-            let quad = Quad::seen_from(Pose { position: seat.translation.into(), orientation: rotation * facing }, towards, GLASS_FAR);
+            let quad = wide(Quad::seen_from(Pose { position: seat.translation.into(), orientation: rotation * facing }, towards, GLASS_FAR));
             self.glass(&mut hud, &quad, head.position);
-            let mut room = Quad::seen_from(Pose { orientation: facing, ..Pose::default() }, towards, GLASS_FAR);
+            let mut room = wide(Quad::seen_from(Pose { orientation: facing, ..Pose::default() }, towards, GLASS_FAR));
             room.pose = self.space.in_room(room.pose);
             Some(room)
         };
@@ -466,15 +547,15 @@ impl warp_xr::Game for VrGame {
 
         let renderer = self.renderer.as_ref().ok_or("no renderer")?;
         renderer.set_camera_up_axes(&cams.iter().map(|c| c.1).collect::<Vec<_>>());
-        if full { renderer.set_camera_projections(&[]); } else { renderer.set_camera_projections(&eyes.map(Eye::projection)); }
-        let mut rects: Vec<render::ViewRect> = if full { vec![render::ViewRect { cam: cams[0].0, x: 0, y: 0, w: window[0], h: window[1] }] } else { eyes.iter().enumerate().map(|(i, e)| render::ViewRect { cam: e.camera(), x: i as u32 * size[0], y: 0, w: size[0], h: size[1] }).collect() };
+        if full && !round { renderer.set_camera_projections(&[]); } else { renderer.set_camera_projections(&eyes.map(Eye::projection)); }
+        let mut rects: Vec<render::ViewRect> = if full && !round { (0..2).map(|i| render::ViewRect { cam: cams[i].0, x: i as u32 * window[0], y: 0, w: window[0], h: window[1] }).collect() } else { eyes.iter().enumerate().map(|(i, e)| render::ViewRect { cam: e.camera(), x: i as u32 * size[0], y: 0, w: size[0], h: size[1] }).collect() };
         // On the cockpit's display alone the picture needs no more than its feed keeps.
         let picture = [512, 384.min(size[1])];
         if feed { rects.push(render::ViewRect { cam: cams[2].0, x: size[0] * 2, y: 0, w: picture[0], h: picture[1] }); }
         // Shadows and sky light gathered round one point for every view (the
         // ground below the aircraft, as terrain_fly does), so that the sun is
         // drawn once and not for each eye.
-        let p = head.position;
+        let p = seat.translation;
         renderer.set_lighting_focus(&vec![Vec3::new(p.x, self.game.fly.ground(p.x, p.z).min(p.y), p.z); rects.len()])?;
         // The gunner's two ways of looking share one size: changing costs a frame.
         let scene_w = size[0] * 2 + if feed || full { picture[0] } else { 0 };
@@ -486,7 +567,8 @@ impl warp_xr::Game for VrGame {
         if !feed && !full { return Ok(warp_xr::FrameOutput { color: Some(scene.clone()), hud, hud_at }); }
         // Both eyes next to each other: without the display's picture beside
         // them, or with the camera's picture laid into black.
-        let target = if full { &mut self.sight } else { &mut self.output };
+        let window_only = full && !round;
+        let target = if window_only { &mut self.sight } else { &mut self.output };
         if target.as_ref().is_none_or(|o| o.width() != size[0] * 2 || o.height() != size[1]) {
             *target = Some(render::Renderer::output_texture(gpu, size[0] * 2, size[1]));
         }
@@ -498,9 +580,9 @@ impl warp_xr::Game for VrGame {
                 wgpu::TexelCopyTextureInfo { texture: output, mip_level: 0, origin: wgpu::Origin3d { x: to[0], y: to[1], z: 0 }, aspect: wgpu::TextureAspect::All },
                 wgpu::Extent3d { width: extent[0], height: extent[1], depth_or_array_layers: 1 });
         };
-        if full {
+        if window_only {
             for (i, e) in eyes.iter().enumerate() {
-                if let Some((from, to, extent)) = place_window(head, e, size, window) { copy(&mut enc, from, [i as u32 * size[0] + to[0], to[1]], extent); }
+                if let Some((from, to, extent)) = place_window(head, e, size, window) { copy(&mut enc, [from[0] + i as u32 * window[0], from[1]], [i as u32 * size[0] + to[0], to[1]], extent); }
             }
         } else {
             copy(&mut enc, [0, 0], [0, 0], [size[0] * 2, size[1]]);
@@ -510,11 +592,11 @@ impl warp_xr::Game for VrGame {
     }
 }
 
-/// Where a `window` of pixels straight ahead of the head, at the HUD's
-/// distance, lands in an eye's image: what to copy from it, to where, and how
+/// Where a `window` of pixels straight ahead of the head, far away
+/// ([`SIGHT_FAR`]), lands in an eye's image: what to copy from it, to where, and how
 /// much. What falls outside the eye is cut off.
 fn place_window(head: Pose, eye: &Eye, size: [u32; 2], window: [u32; 2]) -> Option<([u32; 2], [u32; 2], [u32; 2])> {
-    let d = eye.pose.orientation.inverse() * (head.position + head.orientation * Vec3::NEG_Z * warp_xr::HUD_DISTANCE - eye.pose.position);
+    let d = eye.pose.orientation.inverse() * (head.position + head.orientation * Vec3::NEG_Z * SIGHT_FAR - eye.pose.position);
     if d.z >= -0.1 { return None; }
     let (centre, px) = eye_axes(eye.fov, size);
     let middle = [centre[0] + d.x / -d.z * px[0], centre[1] - d.y / -d.z * px[1]];
@@ -531,10 +613,18 @@ fn place_window(head: Pose, eye: &Eye, size: [u32; 2], window: [u32; 2]) -> Opti
     Some(out)
 }
 
+/// The lightest vegetation tier, unless `KERN_VEGETATION_QUALITY` names one:
+/// two eyes pay for every tree twice, and beside the pad it saves 2 of 12.7 ms
+/// (RTX 5070 Ti) for a picture that looks the same.
+fn lighter_trees() {
+    if std::env::var_os("KERN_VEGETATION_QUALITY").is_none() { render::vegetation_quality::set(render::vegetation_quality::Tier::Low); }
+}
+
 /// `rotorwash --vr`: play in the PC's headset until its session ends.
 /// `RW_XR_SCALE` (default 0.8) scales the runtime's recommended eye size;
 /// `RW_XR_UPSCALE` draws fewer pixels and reconstructs them (`temporal-quality`).
 pub fn run(mut game: Rotorwash) -> Result<(), String> {
+    lighter_trees();
     if let Ok(mode) = std::env::var("RW_XR_UPSCALE") { game.fly.upscale = mode.parse()?; }
     let scale = std::env::var("RW_XR_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(0.8);
     warp_xr::run_desktop(VrGame::new(game), scale)
@@ -562,6 +652,7 @@ impl std::str::FromStr for BenchRun {
 pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
     use warp_xr::Game as _;
     let runs = runs.split(',').map(str::parse).collect::<Result<Vec<BenchRun>, _>>()?;
+    lighter_trees();
     let gpu = render::Gpu::new()?;
     let mut vr = VrGame::new(game);
     const WARMUP: usize = 120;
@@ -621,6 +712,7 @@ pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
 /// gunner's seat (`--do` has set the scene up), side by side. Not a headset test.
 pub fn shot(game: Rotorwash, path: &str, eye: u32, frames: usize) -> Result<(), String> {
     use warp_xr::Game as _;
+    lighter_trees();
     let gpu = render::Gpu::new()?;
     let mut vr = VrGame::new(game);
     let head = Pose { position: Vec3::new(0.0, 1.2, 0.0), orientation: Quat::IDENTITY };
@@ -685,10 +777,10 @@ mod tests {
         for e in &eyes {
             let (from, to, extent) = place_window(head, e, size, window).unwrap();
             assert_eq!((from, extent), ([0, 0], window));
-            // The picture's middle and the locked quad's middle are one place.
+            // The picture's middle and the symbols' middle are one place.
             let (centre, px) = eye_axes(e.fov, size);
             let ray = e.pose.orientation * Vec3::new((to[0] as f32 + 600.0 - centre[0]) / px[0], (centre[1] - to[1] as f32 - 450.0) / px[1], -1.0);
-            let [u, v] = Quad::locked(head).cross(e.pose.position, ray).unwrap();
+            let [u, v] = Quad::seen_from(head, Vec3::NEG_Z, SIGHT_FAR).cross(e.pose.position, ray).unwrap();
             assert!((u - 640.0).abs() < 1.0 && (v - 360.0).abs() < 1.0, "{u} {v}");
         }
         // Wider than the eye sees: cut, not squeezed or shifted.

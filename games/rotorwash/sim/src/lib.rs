@@ -76,6 +76,9 @@ pub const ELEVATION_LIMITS: (f32, f32) = (-1.05, 0.19);
 const TRACK_RATE: f32 = 0.6;
 /// The laser's longest range, metres.
 pub const LASER_REACH: f32 = 4000.0;
+/// Seconds without a hit before damage wears off, and how fast it does.
+const MEND_AFTER: f32 = 5.0;
+const MEND: f32 = 0.04;
 
 fn clamp_sight(v: Vec2) -> Vec2 { Vec2::new(v.x.clamp(-AZIMUTH_LIMIT, AZIMUTH_LIMIT), v.y.clamp(ELEVATION_LIMITS.0, ELEVATION_LIMITS.1)) }
 
@@ -179,6 +182,9 @@ pub struct World {
     #[serde(skip)]
     pub rounds: Vec<Round>,
     pub damage: f32,
+    /// Seconds since a round last hit the aircraft.
+    #[serde(skip)]
+    since_hit: f32,
     pub crashed: bool,
     pub on_ground: bool,
     pub rotor_azimuth: f32,
@@ -213,7 +219,7 @@ impl World {
         let progress = Progress::new(&plan);
         let targets = plan.targets.len();
         Self { frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
-            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, held_height: None, centre: 0.0, gun_cooldown: 0.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_fov: 0, track: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0,
+            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, held_height: None, centre: 0.0, gun_cooldown: 0.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_fov: 0, track: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
             crashed: false, on_ground: true,
             // Parked with the blades on the diagonals, clear of the windscreen.
             rotor_azimuth: std::f32::consts::FRAC_PI_4, tail_azimuth: 0.0, prev_rotor: [std::f32::consts::FRAC_PI_4, 0.0], tick: 0, events: Vec::new(),
@@ -524,6 +530,9 @@ impl World {
             if self.track.is_some_and(|k| !self.plan.targets[k].alive() || !self.sees(k, ground)) { self.track = None; }
             self.laser = if self.systems.ac() { self.range_along(input[1].look, ground) } else { None };
         }
+        // Out of the fire for a while, the damage wears off.
+        self.since_hit += dt;
+        if self.since_hit > MEND_AFTER { self.damage = (self.damage - MEND * dt).max(0.0); }
         self.gun(input[1], ground, dt);
         self.enemies(ground, dt);
         self.mission(dt);
@@ -593,6 +602,8 @@ impl World {
     }
 
     fn gun(&mut self, gunner: SeatInput, ground: &dyn Ground, dt: f32) {
+        // The trigger is all it takes: in the air it arms the gun as well.
+        if gunner.fire && self.systems.ac() && !self.on_ground && !self.crashed { self.systems.master_arm = true; self.systems.gun = true; }
         // The turret slews after the gunner's helmet, or the TADS line of
         // sight, within its limits.
         let want = clamp_sight(self.fire_solution(gunner.look));
@@ -630,7 +641,8 @@ impl World {
             if enemy && (r.pos - self.body.pos).length() < 4.5 {
                 let pos = r.pos;
                 self.rounds.swap_remove(i);
-                self.damage += 0.035;
+                self.damage += 0.02;
+                self.since_hit = 0.0;
                 self.events.push(Event::Hit { pos });
                 if self.damage >= 1.0 && !self.crashed {
                     self.crashed = true;

@@ -5,7 +5,7 @@ use glam::{Mat4, Quat, Vec3, Vec4};
 
 pub mod rig;
 pub mod pointer;
-pub use rig::PlaySpace;
+pub use rig::{PlaySpace, level_seat};
 pub use pointer::{HUD_SIZE, HUD_DISTANCE, HUD_METRES, hud_point, Quad};
 
 #[cfg(target_os = "android")]

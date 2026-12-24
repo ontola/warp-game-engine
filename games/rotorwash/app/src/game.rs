@@ -114,43 +114,40 @@ pub fn sticks_fly(input: &mut SeatInput, left: [f32; 2], right: [f32; 2]) {
     input.cyclic = Vec2::from(right);
 }
 
-/// The route ahead, over everything: a home plate on each waypoint still to
-/// come, the one to fly to brightest and with its name and distance. That one
-/// is never lost: outside `reach` (pixels either side of `centre`) an arrow at
-/// the edge points the way to turn. `project` gives a place's pixel, if it is
+/// The way to go, over everything: a small home plate on the waypoint to fly
+/// to, with its name and distance. It is never lost: outside `reach` (pixels either side of `centre`) an arrow at
+/// the edge points the way to turn. `look` is the pixel the eyes are on: the
+/// name shows only near it (always, without one). `project` gives a place's pixel, if it is
 /// ahead, and `aside` how far it lies right, up and ahead.
 #[allow(clippy::too_many_arguments)]
 pub fn waypoint_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, aside: impl Fn(Vec3) -> Vec3,
-    eye: Vec3, centre: [f32; 2], reach: [f32; 2], k: f32, clip: [f32; 4]) {
-    let next = world.progress.waypoint;
-    for (i, wp) in world.plan.waypoints.iter().enumerate().skip(next) {
-        let at = wp.pos + Vec3::Y * 30.0;
-        let active = i == next;
-        let colour = if active { [1.0, 0.45, 0.92, 0.95] } else { [1.0, 0.45, 0.92, 0.45] };
-        let km = (wp.pos - eye).length() / 1000.0;
-        let label = |list: &mut HudDrawList, s: String, x: f32, y: f32| {
-            let id = 0x5750_0000 + i as u64;
-            list.text.push(TextRun { id, text: s, position: [x - 200.0 * k, y], bounds: clip, font_size: if active { 18.0 } else { 14.0 } * k,
-                color: colour.map(|v| (v * 255.0) as u8), font: FontFace::Body, align: TextAlign::Center, width: 400.0 * k });
-            list.outline(id, 2.0, [0, 0, 0, 190]);
-        };
-        let seen = project(at).filter(|p| ((p[0] - centre[0]) / reach[0]).hypot((p[1] - centre[1]) / reach[1]) < 1.0);
-        if let Some(p) = seen {
-            let r = if active { 9.0 } else { 6.0 } * k;
-            let plate = [[-r, -r], [r, -r], [r, r * 0.4], [0.0, r * 1.5], [-r, r * 0.4]].map(|q| [p[0] + q[0], p[1] + q[1]]);
-            for j in 0..5 { list.line(plate[j], plate[(j + 1) % 5], 1.6 * k, colour, clip); }
-            label(list, if active { format!("{} {km:.1} KM", wp.name) } else { wp.name.clone() }, p[0], p[1] - r - 24.0 * k);
-        } else if active {
-            let d = aside(at);
-            let d = Vec2::new(d.x.atan2(d.z), -d.y.atan2(d.x.hypot(d.z))).normalize_or(Vec2::X);
-            // From the middle to the edge of the ellipse, that way.
-            let edge = Vec2::from(centre) + d * (1.0 / (d.x / reach[0]).hypot(d.y / reach[1]));
-            let across = d.perp() * 9.0 * k;
-            let (tip, back) = (edge + d * 14.0 * k, edge - d * 2.0 * k);
-            list.triangle([tip.into(), (back + across).into(), (back - across).into()], colour, clip);
-            let text = edge - d * Vec2::new(70.0, 24.0) * k;
-            label(list, format!("{} {km:.1} KM", wp.name), text.x, text.y - 10.0 * k);
-        }
+    eye: Vec3, centre: [f32; 2], reach: [f32; 2], k: f32, look: Option<[f32; 2]>, clip: [f32; 4]) {
+    let Some(wp) = world.plan.waypoints.get(world.progress.waypoint) else { return };
+    let at = wp.pos + Vec3::Y * 30.0;
+    let colour = [1.0, 0.45, 0.92, 0.8];
+    let label = |list: &mut HudDrawList, x: f32, y: f32| {
+        let id = 0x5750_0000;
+        list.text.push(TextRun { id, text: format!("{} {:.1} KM", wp.name, (wp.pos - eye).length() / 1000.0), position: [x - 200.0 * k, y], bounds: clip, font_size: 16.0 * k,
+            color: colour.map(|v| (v * 255.0) as u8), font: FontFace::Body, align: TextAlign::Center, width: 400.0 * k });
+        list.outline(id, 2.0, [0, 0, 0, 190]);
+    };
+    let near = |p: [f32; 2]| look.is_none_or(|l| (p[0] - l[0]).hypot(p[1] - l[1]) < 130.0 * k);
+    let seen = project(at).filter(|p| ((p[0] - centre[0]) / reach[0]).hypot((p[1] - centre[1]) / reach[1]) < 1.0);
+    if let Some(p) = seen {
+        let r = 7.0 * k;
+        let plate = [[-r, -r], [r, -r], [r, r * 0.4], [0.0, r * 1.5], [-r, r * 0.4]].map(|q| [p[0] + q[0], p[1] + q[1]]);
+        for j in 0..5 { list.line(plate[j], plate[(j + 1) % 5], 1.6 * k, colour, clip); }
+        if near(p) { label(list, p[0], p[1] - r - 22.0 * k); }
+    } else {
+        let d = aside(at);
+        let d = Vec2::new(d.x.atan2(d.z), -d.y.atan2(d.x.hypot(d.z))).normalize_or(Vec2::X);
+        // From the middle to the edge of the ellipse, that way.
+        let edge = Vec2::from(centre) + d * (1.0 / (d.x / reach[0]).hypot(d.y / reach[1]));
+        let across = d.perp() * 7.0 * k;
+        let (tip, back) = (edge + d * 11.0 * k, edge - d * 2.0 * k);
+        list.triangle([tip.into(), (back + across).into(), (back - across).into()], colour, clip);
+        let text = edge - d * Vec2::new(70.0, 24.0) * k;
+        if look.is_none() { label(list, text.x, text.y - 10.0 * k); }
     }
 }
 
@@ -412,6 +409,8 @@ impl Rotorwash {
         v.seat = if v.seat == Seat::Pilot { Seat::Gunner } else { Seat::Pilot };
         let (seat, other) = (v.seat, if v.seat == Seat::Pilot { "GUNNER" } else { "PILOT" });
         self.crew[seat.index()] = Crew::new();
+        // The controls stay with the pilot's seat, whoever sits there now.
+        if self.opts.ai && self.views.len() == 1 && self.world.flying == Some(Seat::Gunner) { self.world.flying = Some(Seat::Pilot); }
         if self.opts.ai && self.views.len() == 1 { self.say(&format!("YOU ARE THE {}  -  AI {other}", if seat == Seat::Pilot { "PILOT" } else { "GUNNER" })); }
     }
 
@@ -422,8 +421,9 @@ impl Rotorwash {
     fn tads_hud(&self, list: &mut HudDrawList, rect: (u32, u32, u32, u32), fov_y: f32, project: &dyn Fn(Vec3) -> Option<[f32; 2]>) {
         let (x0, y0, w, h) = (rect.0 as f32, rect.1 as f32, rect.2 as f32, rect.3 as f32);
         let clip = [x0, y0, w, h];
-        // A headset's pixels are coarser: larger marks and letters.
-        let k = h / 720.0 * if self.vr { 1.25 } else { 1.0 };
+        let k = h / 720.0 * if self.vr { 0.85 } else { 1.0 };
+        // No letters too small for a headset's pixels.
+        let least = if self.vr { 13.0 } else { 0.0 };
         let world = &self.world;
         // Night vision is green itself: its symbols are pale.
         let [cr, cg, cb] = if world.vision[1] == Vision::Nvg { [0.92, 1.0, 0.92] } else { [0.38, 1.0, 0.50] };
@@ -441,7 +441,7 @@ impl Rotorwash {
             id += 1;
             let wide = 700.0 * k;
             let x = match align { TextAlign::Left => at[0], TextAlign::Center => at[0] - wide * 0.5, TextAlign::Right => at[0] - wide };
-            list.text.push(TextRun { id, text: s, position: [x, at[1]], bounds: clip, font_size: size * k, color: ink(colour), font: FontFace::Body, align, width: wide });
+            list.text.push(TextRun { id, text: s, position: [x, at[1]], bounds: clip, font_size: (size * k).max(least), color: ink(colour), font: FontFace::Body, align, width: wide });
             list.outline(id, 2.0 * k, [0, 0, 0, 200]);
         };
         // Corners of a box round `p`, `r` out and `arm` of it long.
@@ -759,7 +759,7 @@ impl Rotorwash {
         if world.systems.avionics_up() && !v.outside {
             let side = fwd.cross(up).normalize_or(Vec3::X);
             let above = side.cross(fwd);
-            waypoint_marks(list, world, &project, |p| { let d = p - cam.pos; Vec3::new(d.dot(side), d.dot(above), d.dot(fwd)) }, cam.pos, centre, [w * 0.40, h * 0.36], k, clip);
+            waypoint_marks(list, world, &project, |p| { let d = p - cam.pos; Vec3::new(d.dot(side), d.dot(above), d.dot(fwd)) }, cam.pos, centre, [w * 0.40, h * 0.36], k, (self.vr && tads).then_some(centre), clip);
         }
         // Helmet symbology once the avionics are up.
         if world.systems.avionics_up() && !v.outside && !tads {
@@ -1030,7 +1030,7 @@ mod tests {
         // Behind the right shoulder and a little above.
         let eye = at + Vec3::new(-30.0, 10.0, -200.0);
         let mut list = HudDrawList::new([1280, 720]);
-        waypoint_marks(&mut list, &w, |_| None, |p| { let d = p - eye; Vec3::new(d.x, d.y, -d.z) }, eye, [640.0, 360.0], [400.0, 200.0], 1.0, [0.0, 0.0, 1280.0, 720.0]);
+        waypoint_marks(&mut list, &w, |_| None, |p| { let d = p - eye; Vec3::new(d.x, d.y, -d.z) }, eye, [640.0, 360.0], [400.0, 200.0], 1.0, None, [0.0, 0.0, 1280.0, 720.0]);
         let tip = list.vertices[0].position;
         assert!(tip[0] > 1000.0 && (tip[1] - 360.0).abs() < 40.0, "{tip:?}");
         assert!(list.text[0].text.contains("KM"));

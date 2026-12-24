@@ -19,9 +19,19 @@ two handgrips. Every switch has its printed label. The start-up
 checklist is a sheet of paper on a clipboard, and each finished step is struck
 through in pen. The gunner aims with the head (helmet sight) or
 through the TADS, the nose sight: a gyro-steadied camera with four fields of
-view in day colour, night vision or thermal. In the headset the camera's
-picture is all the gunner sees, the cockpit gone, steered with the head and the
-right stick; X brings the cockpit back, where the sight display shows it live while you look at it.
+view in day colour, night vision or thermal. In the headset the gunner looks
+all round from under the nose, the cockpit and the airframe gone, in stereo:
+the two eyes' cameras stand up to half a metre apart, so that the valley has
+depth. The horizon stays level, the right stick turns the view and the gun
+follows the head. Zoomed in it is a stereo picture ahead, steered with head and
+stick. X brings the cockpit back, where the sight display shows the camera live
+while you look at it.
+
+The computer pilot takes the controls whenever nobody has them, from any
+attitude. It looks a kilometre ahead along its way and never flies faster than
+it can climb over what stands there; at the objective it slides from side to
+side in sight of the vehicles. Damage wears off after five seconds out of the
+fire.
 
 Start (the Quest's menu button, Enter) opens the menu: resume, restart, change
 seats, skip the start-up from now on, the ring round the next switch, the
@@ -58,7 +68,7 @@ targets (gunner practice).
 | Q, E / left stick left, right | turn |
 | LT held while flying | the right stick looks around |
 | Right click / LT in the TADS | lock the sight on the nearest vehicle, or let go |
-| Hold left click / RT | fire the gun (gunner, master arm on, airborne) |
+| Hold left click / RT | fire the gun (gunner, airborne; the first shot switches MASTER ARM and GUN on) |
 | T / X | sight: helmet (head) or TADS (camera) |
 | N / LB | vision: day, night vision, thermal white hot, black hot (LB while someone else flies) |
 | G / RB | TADS zoom (RB while someone else flies) |
@@ -82,9 +92,9 @@ A window on the PC shows what the left eye sees (`warp_xr`'s mirror); closing
 it, or "Quit the game" in the menu, ends the game. With the headset off the
 game is silent.
 
-The waypoints still to come stand over the world in every direction, in the
-headset and on a screen. The next one has its name and distance, and an arrow
-at the edge of the view points to it when it is out of sight.
+The waypoint to fly to is marked over the world in every direction, in the
+headset and on a screen, with an arrow at the edge of the view when it is out
+of sight. In the headset its name and distance show when you look at it.
 
 Nothing to read is locked to the head: text there sits in the corner of the eye
 and cannot be read. Speed, height, heading, the way to go and messages stand in

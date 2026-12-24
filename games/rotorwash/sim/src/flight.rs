@@ -164,7 +164,7 @@ fn ground_effect(height_above: f32, radius: f32) -> f32 {
     1.0 + 0.22 * t * t
 }
 
-fn smooth(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+pub fn smooth(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 
 /// Advance the body by `dt` seconds. Returns contact information.
 pub fn step(frame: &Airframe, body: &mut Body, c: &Controls, drive: Drive, ground: &dyn Ground, dt: f32) -> Contact {
