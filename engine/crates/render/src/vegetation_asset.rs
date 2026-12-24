@@ -73,6 +73,8 @@ pub struct CookedPlant {
     stats: CookStats,
     /// The whole plant as one voxel pyramid in the root branch frame.
     proxy: Option<VoxelAsset>,
+    /// The step between voxels and source geometry in the GPU forest.
+    cards: Option<crate::plant_mesh_lod::ForestCards>,
     /// Unique per cook_proxy call (or load), so append_proxy finds the
     /// shared asset and its support without comparing voxels.
     #[serde(skip)]
@@ -260,6 +262,7 @@ impl CookedPlant {
             geometry: Vec::new(),
             stats,
             proxy: None,
+            cards: None,
             proxy_id: 0,
         })
     }
@@ -330,6 +333,30 @@ impl CookedPlant {
         self.proxy_id = next_proxy_id();
         Ok(())
     }
+
+    /// Also cook the card tier: the whole tree, and every limb group whose
+    /// voxels are finer than what stands above it (the groups the forest's
+    /// cut can stop at, vegetation_selection).
+    pub fn cook_cards(&mut self, source: &Assembly, wood_error_m: f32) -> Result<(), String> {
+        let finest = |v: &VoxelAsset| v.levels.iter().map(|l| l.cell_size).fold(f32::INFINITY, f32::min);
+        let root = self.branches.first().and_then(|b| b.volume.as_ref()).ok_or("plant cards need the cooked root")?;
+        let all: Vec<u32> = (0..self.placements.len() as u32).collect();
+        let mut groups = vec![(0u32, all.as_slice(), self.branches[0].assembly_rest.inverse())];
+        let mut open = vec![(0u32, finest(root))];
+        while let Some((index, mut above)) = open.pop() {
+            let group = self.geometry.get(index as usize).ok_or("plant cards need cooked geometry groups")?;
+            let Some(children) = group.children else { continue };
+            if let Some(cell) = group.volume.as_ref().map(finest).filter(|&c| index != 0 && c < above) {
+                above = cell;
+                groups.push((index, group.members.as_slice(), self.branches[group.frame_branch as usize].assembly_rest.inverse()));
+            }
+            open.extend(children.map(|c| (c, above)));
+        }
+        self.cards = Some(crate::plant_mesh_lod::ForestCards::cook(source, wood_error_m, crate::plant_mesh_lod::ATLAS_SIZE, &groups)?);
+        Ok(())
+    }
+
+    pub fn cards(&self) -> Option<&crate::plant_mesh_lod::ForestCards> { self.cards.as_ref() }
 
     pub fn proxy(&self) -> Option<&VoxelAsset> {
         self.proxy.as_ref()
@@ -1137,8 +1164,8 @@ fn next_proxy_id() -> u64 {
 // changes never loads an old file; bump the version when only the file
 // layout changes.
 const COOK_MAGIC: &[u8; 8] = b"WARPCOOK";
-const COOK_FILE_VERSION: u32 = 2;
-const COOK_SOURCES: [&str; 13] = [include_str!("vegetation_asset.rs"), include_str!("vegetation_aggregate.rs"), include_str!("vegetation_geometry.rs"),
+const COOK_FILE_VERSION: u32 = 3;
+const COOK_SOURCES: [&str; 14] = [include_str!("plant_mesh_lod.rs"), include_str!("vegetation_asset.rs"), include_str!("vegetation_aggregate.rs"), include_str!("vegetation_geometry.rs"),
     include_str!("vegetation_clod.rs"), include_str!("foliage_voxel.rs"), include_str!("foliage_assembly.rs"),
     include_str!("plant_growth_assembly.rs"), include_str!("part_wind.rs"), include_str!("plant_recipe.rs"), include_str!("cluster.rs"), include_str!("aggregate_lod.rs"), include_str!("vegetation_cell.rs"), include_str!("recipe_forest.rs")];
 
@@ -2082,6 +2109,7 @@ pub(crate) mod tests {
                     SelectedRepresentation::Voxel {branch:0,..}=>{kinds[2]=true;(0..coverage.len()).collect()},
                     SelectedRepresentation::Voxel {branch,..}=>{kinds[1]=true;cooked.placements.iter().enumerate().filter(|(_,p)|p.branch==branch as usize).map(|(i,_)|i).collect()},
                     SelectedRepresentation::GroupVoxel {group,..}=>{observed[1]=true;kinds[1]=true;cooked.geometry[group as usize].members.iter().map(|&i|i as usize).collect()},
+                    SelectedRepresentation::Card {..}=>unreachable!("the budgeted cut has no cards"),
                 };
                 for member in members {coverage[member]+=1;}
             }

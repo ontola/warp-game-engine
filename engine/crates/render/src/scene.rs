@@ -457,11 +457,16 @@ pub struct TextureSource {
     /// (`Material::roughness`, `Material::metal`), so 255 keeps it. Sampled
     /// with the albedo's uv by uv-mapped and TRIPLANAR materials.
     pub orm: Option<image::RgbaImage>,
+    /// Columns (and rows) of equal square charts in an atlas of cutouts, 1
+    /// for an ordinary texture. Smaller mips then keep each chart's own
+    /// coverage. Balanced as one image, an atlas's solid charts pay for its
+    /// sparse ones: far away the needles vanished and their twigs stayed.
+    pub charts: u32,
 }
 
 impl TextureSource {
     pub fn new(name: impl Into<String>, rgba: image::RgbaImage) -> Self {
-        TextureSource { name: name.into(), rgba, normal: None, orm: None }
+        TextureSource { name: name.into(), rgba, normal: None, orm: None, charts: 1 }
     }
 }
 
@@ -491,7 +496,7 @@ fn decode_texture(path: &std::path::Path, encoding: NormalEncoding) -> Result<Te
     crate::precook::scope(&format!("texture/{}/{encoding:?}", path.display()), || {
         let mut maps = crate::precook::step_pictures("maps", || decode_maps(path, encoding).map(|t| vec![Some(t.rgba), t.normal, t.orm]))?.into_iter();
         let mut next = || maps.next().flatten();
-        Ok(TextureSource { name: path.display().to_string(), rgba: next().ok_or("a texture without colour")?, normal: next(), orm: next() })
+        Ok(TextureSource { name: path.display().to_string(), rgba: next().ok_or("a texture without colour")?, normal: next(), orm: next(), charts: 1 })
     })
 }
 
@@ -513,7 +518,7 @@ fn decode_maps(path: &std::path::Path, encoding: NormalEncoding) -> Result<Textu
         (crate::files::open_image(path), n.join().unwrap(), orm.join().unwrap())
     });
     let img = img.map_err(|e| format!("{}: {e}", path.display()))?.to_rgba8();
-    Ok(TextureSource { name: path.display().to_string(), rgba: img, normal, orm: orm? })
+    Ok(TextureSource { name: path.display().to_string(), rgba: img, normal, orm: orm?, charts: 1 })
 }
 
 /// The material map beside an albedo (`sibling_map`): `orm` or `arm`
@@ -1256,6 +1261,12 @@ impl Scene {
 
     pub fn add_image(&mut self, name: &str, rgba: image::RgbaImage) -> i32 {
         self.textures.push(TextureSource::new(name, rgba));
+        (self.textures.len() - 1) as i32
+    }
+
+    /// An atlas of `charts` x `charts` equal cutouts (TextureSource::charts).
+    pub fn add_atlas(&mut self, name: &str, rgba: image::RgbaImage, charts: u32) -> i32 {
+        self.textures.push(TextureSource { charts, ..TextureSource::new(name, rgba) });
         (self.textures.len() - 1) as i32
     }
 

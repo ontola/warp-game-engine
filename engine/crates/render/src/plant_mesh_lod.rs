@@ -15,15 +15,15 @@
 //!
 //! ```ignore
 //! let cards = PlantCards::cook(&assembly, 0.03)?;
-//! let layer = scene.add_image("spruce cards", cards.atlas.clone());
+//! let layer = scene.add_atlas("spruce cards", cards.atlas.clone(), cards.columns);
 //! let materials: Vec<u32> = cards.materials(layer).into_iter().map(|m| scene.add_material(m)).collect();
 //! let mesh = scene.add_mesh(&cards.mesh_with_materials(&materials));
 //! ```
 use crate::cluster::{ClusterMesh, Part, SimplificationPolicy, Vertex};
 use crate::foliage_assembly::Assembly;
 use crate::scene::{Material, ALPHA_TEST, THIN_FOLIAGE, TWO_SIDED};
-use glam::{Mat3, Vec2, Vec3};
-use std::collections::HashMap;
+use glam::{Mat3, Mat4, Vec2, Vec3};
+use std::collections::{HashMap, HashSet};
 
 /// The atlas: one square layer of the scene's texture array.
 pub const ATLAS_SIZE: u32 = 2048;
@@ -50,17 +50,21 @@ pub struct PlantCards {
     pub cards: Vec<Material>,
     #[serde(with = "rgba")]
     pub atlas: image::RgbaImage,
+    /// The atlas's cells per side (Scene::add_atlas).
+    pub columns: u32,
     pub quads: usize,
     pub wood_triangles: usize,
 }
 
 mod rgba {
     pub fn serialize<S: serde::Serializer>(image: &image::RgbaImage, s: S) -> Result<S::Ok, S::Error> {
-        serde::Serialize::serialize(&(image.width(), image.height(), image.as_raw()), s)
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).map_err(serde::ser::Error::custom)?;
+        serde::Serialize::serialize(png.get_ref(), s)
     }
     pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<image::RgbaImage, D::Error> {
-        let (w, h, raw): (u32, u32, Vec<u8>) = serde::Deserialize::deserialize(d)?;
-        image::RgbaImage::from_raw(w, h, raw).ok_or_else(|| serde::de::Error::custom("atlas size"))
+        let png: Vec<u8> = serde::Deserialize::deserialize(d)?;
+        Ok(image::load_from_memory_with_format(&png, image::ImageFormat::Png).map_err(serde::de::Error::custom)?.to_rgba8())
     }
 }
 
@@ -120,7 +124,17 @@ fn planes(vertices: &[Vertex], indices: &[u32], allow_side: bool) -> Vec<Plane> 
     let n = front.normal();
     // RMS depth at least a third of the smaller in-plane radius. A tilted,
     // slightly cupped leaf remains one card; a round spray gets two.
-    if allow_side && 9.0 * n.dot(cov * n) > x.dot(cov * x) {
+    let round = 9.0 * n.dot(cov * n) > x.dot(cov * x);
+    // Loose needles hide each other from no side, so a flat spray covers as
+    // much from its edge as from its front, where one card covers nothing:
+    // over all directions it kept half the needles, and crowns let too much
+    // light through. A needle shows a quarter of its surface on average: is
+    // there room for all of them in the edge view?
+    // `cov` is twelve times the covariance, so a side of a box is its root,
+    // and `weight` twice the surface.
+    let side = |axis: Vec3| axis.dot(cov * axis).max(0.0).sqrt();
+    let loose = side(n) * side(y) > weight * 0.125;
+    if allow_side && (round || loose) {
         vec![front, Plane { x: n, y }]
     } else {
         vec![front]
@@ -130,10 +144,34 @@ fn planes(vertices: &[Vertex], indices: &[u32], allow_side: bool) -> Vec<Plane> 
 #[derive(Clone, Copy)]
 struct Card { source_normals: Option<[Vec3; 4]>, plane: Plane, lo: Vec2, hi: Vec2, depth: f32, uv0: Vec2, uv1: Vec2 }
 
+/// The twig a spray grows on, baked into the spray's own card.
+struct Twig<'a> {
+    vertices: &'a [Vertex],
+    indices: &'a [u32],
+    /// Linear texel colours of the leaves and of the twig, under the card
+    /// material's tint.
+    leaf: Vec3,
+    wood: Vec3,
+}
+
+/// Per sample of a card, the parts seen from its front and from its back.
+struct Faces { depth: [Vec<f32>; 2], wood: [Vec<bool>; 2] }
+
+impl Faces {
+    fn new(samples: usize) -> Self {
+        Self { depth: [vec![f32::NEG_INFINITY; samples], vec![f32::NEG_INFINITY; samples]], wood: [vec![false; samples], vec![false; samples]] }
+    }
+    fn see(&mut self, at: usize, depth: f32, wood: bool) {
+        for (side, d) in [depth, -depth].into_iter().enumerate() {
+            if d > self.depth[side][at] { self.depth[side][at] = d; self.wood[side][at] = wood; }
+        }
+    }
+}
+
 /// Bake one orthographic silhouette and its local-space depth.
-fn bake_card(vertices: &[Vertex], indices: &[u32], atlas: &mut image::RgbaImage, cell: (u32, u32, u32), plane: Plane) -> Card {
+fn bake_card(vertices: &[Vertex], indices: &[u32], twig: Option<&Twig<'_>>, atlas: &mut image::RgbaImage, cell: (u32, u32, u32), plane: Plane) -> Card {
     let (mut lo, mut hi) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
-    for v in vertices { lo = lo.min(plane.project(Vec3::from(v.pos))); hi = hi.max(plane.project(Vec3::from(v.pos))); }
+    for v in vertices.iter().chain(twig.map_or(&[][..], |t| t.vertices)) { lo = lo.min(plane.project(Vec3::from(v.pos))); hi = hi.max(plane.project(Vec3::from(v.pos))); }
     let size = (hi - lo).max(Vec2::splat(1e-4));
     // Fit the card into the square cell, keeping its aspect.
     let (cx, cy, side) = cell;
@@ -154,7 +192,9 @@ fn bake_card(vertices: &[Vertex], indices: &[u32], atlas: &mut image::RgbaImage,
     let mut normals = [Vec3::ZERO; 4];
     let corners = [Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
     let mut cover = vec![0u16; (w * h) as usize];
-    for t in indices.chunks_exact(3) {
+    let mut faces = twig.map(|_| Faces::new((w * h * SS * SS) as usize));
+    let parts = std::iter::once((vertices, indices, false)).chain(twig.map(|t| (t.vertices, t.indices, true)));
+    for (vertices, t, wood) in parts.flat_map(|(v, i, wood)| i.chunks_exact(3).map(move |t| (v, t, wood))) {
         let p: [Vec2; 3] = std::array::from_fn(|k| (plane.project(Vec3::from(vertices[t[k] as usize].pos)) - lo) / size * Vec2::new(w as f32, h as f32) * SS as f32);
         let (bmin, bmax) = (p[0].min(p[1]).min(p[2]).floor().max(Vec2::ZERO), p[0].max(p[1]).max(p[2]).ceil().min(Vec2::new((w * SS) as f32, (h * SS) as f32)));
         let edge = |a: Vec2, b: Vec2, q: Vec2| (b - a).perp_dot(q - a);
@@ -162,7 +202,7 @@ fn bake_card(vertices: &[Vertex], indices: &[u32], atlas: &mut image::RgbaImage,
         if area.abs() < 1e-9 { continue; }
         let xyz = [0, 1, 2].map(|k| Vec3::from_array(vertices[t[k] as usize].pos));
         let depths = xyz.map(|v| v.dot(plane.normal()));
-        if needle_spray {
+        if needle_spray && !wood {
             let mid = ((plane.project((xyz[0] + xyz[1] + xyz[2]) / 3.0) - lo) / size).clamp(Vec2::ZERO, Vec2::ONE);
             let n = t.iter().map(|&i| Vec3::from_array(vertices[i as usize].normal)).sum::<Vec3>();
             let surface = (xyz[1] - xyz[0]).cross(xyz[2] - xyz[0]).length();
@@ -179,7 +219,10 @@ fn bake_card(vertices: &[Vertex], indices: &[u32], atlas: &mut image::RgbaImage,
                 let (e0, e1, e2) = (edge(p[1], p[2], q) / area, edge(p[2], p[0], q) / area, edge(p[0], p[1], q) / area);
                 if e0 >= 0.0 && e1 >= 0.0 && e2 >= 0.0 {
                     hit.insert((sx, sy));
-                    if let Some(front) = &mut front_depth {
+                    if let Some(faces) = &mut faces {
+                        faces.see((sy * w * SS + sx) as usize, e0 * depths[0] + e1 * depths[1] + e2 * depths[2], wood);
+                    }
+                    if let Some(front) = front_depth.as_mut().filter(|_| !wood) {
                         let i = ((sy / SS) * w + sx / SS) as usize;
                         front[i] = front[i].max(e0 * depths[0] + e1 * depths[1] + e2 * depths[2]);
                     }
@@ -215,9 +258,21 @@ fn bake_card(vertices: &[Vertex], indices: &[u32], atlas: &mut image::RgbaImage,
                     shade *= 1.0 - 0.50 * blocked / 8.0;
                 }
             }
-            let v = (shade.powf(1.0 / 2.2) * 255.0) as u8;
+            let mut colour = Vec3::ONE;
+            if let (Some(twig), Some(faces)) = (twig, &faces) {
+                // How much of the texel shows the twig, over both sides.
+                let (mut wood, mut seen) = (0u32, 0u32);
+                for s in 0..SS * SS {
+                    let at = ((py * SS + s / SS) * w * SS + px * SS + s % SS) as usize;
+                    if faces.depth[0][at] == f32::NEG_INFINITY { continue; }
+                    seen += 2;
+                    wood += faces.wood.iter().map(|side| side[at] as u32).sum::<u32>();
+                }
+                colour = twig.leaf.lerp(twig.wood, wood as f32 / seen.max(1) as f32);
+            }
+            let [r, g, b] = (colour * shade).to_array().map(|v| (v.powf(1.0 / 2.2) * 255.0) as u8);
             // Image rows run top down; the card's +y runs up.
-            atlas.put_pixel(cx + px, cy + (h - 1 - py), image::Rgba([v, v, v, (c * 255.0) as u8]));
+            atlas.put_pixel(cx + px, cy + (h - 1 - py), image::Rgba([r, g, b, (c * 255.0) as u8]));
         }
     }
     let depth = vertices.iter().map(|v| Vec3::from(v.pos).dot(plane.normal())).sum::<f32>() / vertices.len().max(1) as f32;
@@ -229,18 +284,31 @@ fn part_mesh(vertices: &[Vertex], indices: &[u32]) -> ClusterMesh {
     ClusterMesh::build_with_policy(&[Part { vertices, indices, material: 0 }], |_| SimplificationPolicy::TexturedGeometry)
 }
 
-impl PlantCards {
-    /// `assembly` at rest: foliage as cards, wood cut at `wood_error_m` metres.
-    pub fn cook(assembly: &Assembly, wood_error_m: f32) -> Result<Self, String> {
-        Self::cook_with_atlas(assembly, wood_error_m, ATLAS_SIZE)
-    }
+/// The atlas of a plant's foliage cards, and meshes of any of its placements
+/// that sample it: the whole tree, or one limb group (ForestCards).
+struct Baker<'a> {
+    assembly: &'a Assembly,
+    branches: Vec<Mat4>,
+    wood: Vec<Material>,
+    /// The assembly material of each card material.
+    card_materials: Vec<u32>,
+    /// What each card material multiplies its texels by.
+    tints: Vec<[f32; 3]>,
+    /// Twig placements that are part of their spray's card.
+    absorbed: HashSet<u32>,
+    /// By (part, material): its one or two projections.
+    cards: HashMap<(u32, u32), Vec<Card>>,
+    atlas: image::RgbaImage,
+    /// Square cells per side of the atlas, a power of two: no mip mixes cells.
+    columns: u32,
+    /// Cluster DAG per wood part.
+    woods: HashMap<u32, ClusterMesh>,
+}
 
-    /// The same bake for a smaller transfer or GPU texture budget.
-    pub fn cook_with_atlas(assembly: &Assembly, wood_error_m: f32, atlas_size: u32) -> Result<Self, String> {
-        if !atlas_size.is_power_of_two() || !(64..=ATLAS_SIZE).contains(&atlas_size) {
-            return Err("plant cards: atlas side must be a power of two from 64 to 2048".into());
-        }
-        if !(wood_error_m > 0.0) { return Err("plant cards: wood error must be positive".into()); }
+struct CardMesh { mesh: ClusterMesh, quads: usize, wood_triangles: usize }
+
+impl<'a> Baker<'a> {
+    fn new(assembly: &'a Assembly, atlas_size: u32) -> Result<Self, String> {
         let branches = assembly.branch_transforms()?;
         let wood = assembly.materials.clone();
         // Cards per small (part, material): foliage, and the twigs it grows
@@ -250,8 +318,31 @@ impl PlantCards {
             for v in &g.vertices { lo = lo.min(Vec3::from(v.pos)); hi = hi.max(Vec3::from(v.pos)); }
             (hi - lo).max_element() < CARD_MAX_M
         });
+        let is_foliage = |m: u32| assembly.materials.get(m as usize).is_some_and(foliage);
+        // A spray and the twig it grows on are two parts at one place. Two
+        // cards there would lie in each other, and mips keep the coverage of
+        // each: the few wide texels of a far twig hid its needles, and pines
+        // past 100 m were brown. One card shows both as they cover each other.
+        let place = |i: &crate::foliage_assembly::PartInstance| (i.branch, i.rest.to_cols_array().map(f32::to_bits));
+        let mut twigs = HashMap::new();
+        for (k, i) in assembly.instances.iter().enumerate().filter(|(_, i)| !is_foliage(i.material) && small(i.part)) {
+            twigs.entry(place(i)).or_insert((k as u32, (i.part, i.material)));
+        }
+        // By spray (part, material): its twig, if every placement has that one.
+        let mut grows_on: HashMap<(u32, u32), Option<(u32, u32)>> = HashMap::new();
+        for i in assembly.instances.iter().filter(|i| is_foliage(i.material)) {
+            let twig = twigs.get(&place(i)).map(|t| t.1);
+            grows_on.entry((i.part, i.material)).and_modify(|t| if *t != twig { *t = None; }).or_insert(twig);
+        }
+        let absorbed: HashSet<u32> = assembly.instances.iter().filter(|i| grows_on.get(&(i.part, i.material)).is_some_and(|t| t.is_some()))
+            .filter_map(|i| twigs.get(&place(i)).map(|t| t.0)).collect();
+        // A material's texels hold its leaves' and its twigs' colours: the
+        // tint is the brightest of them, channel by channel.
+        let tint = |m: u32| grows_on.iter().filter(|(spray, _)| spray.1 == m).filter_map(|(_, twig)| *twig)
+            .fold(Vec3::from(assembly.materials[m as usize].tint), |t, (_, wood)| t.max(Vec3::from(assembly.materials[wood as usize].tint)));
         let leafy: Vec<(u32, u32)> = {
-            let mut seen: Vec<(u32, u32)> = assembly.instances.iter()
+            let mut seen: Vec<(u32, u32)> = assembly.instances.iter().enumerate()
+                .filter(|(k, _)| !absorbed.contains(&(*k as u32))).map(|(_, i)| i)
                 .filter(|i| assembly.materials.get(i.material as usize).is_some_and(foliage) || small(i.part))
                 .map(|i| (i.part, i.material)).collect();
             seen.sort_unstable();
@@ -265,7 +356,7 @@ impl PlantCards {
             layouts.push(planes(&g.vertices, &g.indices, foliage(m)));
         }
         let count: usize = layouts.iter().map(Vec::len).sum();
-        let columns = (count as f32).sqrt().ceil().max(1.0) as u32;
+        let columns = ((count as f32).sqrt().ceil().max(1.0) as u32).next_power_of_two();
         let side = atlas_size / columns;
         if side == 0 { return Err("plant cards: too many foliage shapes for atlas".into()); }
         let mut atlas = image::RgbaImage::from_pixel(atlas_size, atlas_size, image::Rgba([255, 255, 255, 0]));
@@ -273,25 +364,39 @@ impl PlantCards {
         let mut slot = 0;
         for (&key, layout) in leafy.iter().zip(layouts) {
             let g = &assembly.parts[key.0 as usize];
+            let twig = grows_on.get(&key).copied().flatten().map(|(part, material)| {
+                let (g, tint) = (&assembly.parts[part as usize], tint(key.1).max(Vec3::splat(1e-6)));
+                let of = |m: u32| Vec3::from(assembly.materials[m as usize].tint) / tint;
+                Twig { vertices: &g.vertices, indices: &g.indices, leaf: of(key.1), wood: of(material) }
+            });
             let projections = layout.into_iter().map(|plane| {
                 let cell = ((slot % columns) * side, (slot / columns) * side, side);
                 slot += 1;
-                bake_card(&g.vertices, &g.indices, &mut atlas, cell, plane)
+                bake_card(&g.vertices, &g.indices, twig.as_ref(), &mut atlas, cell, plane)
             }).collect::<Vec<_>>();
             cards.insert(key, projections);
         }
         let mut card_materials: Vec<u32> = leafy.iter().map(|&(_, m)| m).collect();
         card_materials.sort_unstable();
         card_materials.dedup();
-        let card_index = |m: u32| wood.len() as u32 + card_materials.iter().position(|&c| c == m).unwrap() as u32;
-        let mut merged: Vec<(Vec<Vertex>, Vec<u32>)> = vec![(Vec::new(), Vec::new()); wood.len() + card_materials.len()];
-        let mut woods: HashMap<u32, ClusterMesh> = HashMap::new();
+        let tints = card_materials.iter().map(|&m| tint(m).to_array()).collect();
+        Ok(Self { assembly, branches, wood, card_materials, tints, absorbed, cards, atlas, columns, woods: HashMap::new() })
+    }
+
+    /// `members` (placement indices) at rest, in the space `frame` maps the
+    /// assembly to; wood cut at `wood_error_m` metres.
+    fn mesh(&mut self, members: &[u32], frame: Mat4, wood_error_m: f32) -> Result<CardMesh, String> {
+        let assembly = self.assembly;
+        let card_index = |m: u32| self.wood.len() as u32 + self.card_materials.iter().position(|&c| c == m).unwrap() as u32;
+        let mut merged: Vec<(Vec<Vertex>, Vec<u32>)> = vec![(Vec::new(), Vec::new()); self.wood.len() + self.card_materials.len()];
         let (mut quads, mut wood_triangles) = (0usize, 0usize);
-        for instance in &assembly.instances {
+        for &member in members {
+            if self.absorbed.contains(&member) { continue; }
+            let instance = assembly.instances.get(member as usize).ok_or("plant cards: placement out of range")?;
             let material = assembly.materials.get(instance.material as usize).ok_or("plant cards: material out of range")?;
-            let transform = *branches.get(instance.branch as usize).ok_or("plant cards: branch out of range")? * instance.rest;
+            let transform = frame * *self.branches.get(instance.branch as usize).ok_or("plant cards: branch out of range")? * instance.rest;
             let normals = Mat3::from_mat4(transform).inverse().transpose();
-            if let Some(projections) = cards.get(&(instance.part, instance.material)) {
+            if let Some(projections) = self.cards.get(&(instance.part, instance.material)) {
                 let (vertices, indices) = &mut merged[card_index(instance.material) as usize];
                 for card in projections {
                     let base = vertices.len() as u32;
@@ -309,7 +414,7 @@ impl PlantCards {
             }
             // Wood: the part DAG's cut at the error, welded per placement.
             let g = assembly.parts.get(instance.part as usize).ok_or("plant cards: part out of range")?;
-            let mesh = woods.entry(instance.part).or_insert_with(|| part_mesh(&g.vertices, &g.indices));
+            let mesh = self.woods.entry(instance.part).or_insert_with(|| part_mesh(&g.vertices, &g.indices));
             let scale = transform.x_axis.truncate().length().max(transform.y_axis.truncate().length()).max(transform.z_axis.truncate().length());
             let (vertices, indices) = &mut merged[instance.material as usize];
             let mut remap: HashMap<u32, u32> = HashMap::new();
@@ -336,12 +441,37 @@ impl PlantCards {
         let parts: Vec<Part> = merged.iter().enumerate().filter(|(_, (_, i))| !i.is_empty())
             .map(|(m, (v, i))| Part { vertices: v, indices: i, material: m as u32 }).collect();
         if parts.is_empty() { return Err("plant cards: no geometry".into()); }
-        let n_wood = wood.len() as u32;
+        let n_wood = self.wood.len() as u32;
         let mesh = ClusterMesh::build_with_policy(&parts, |p| {
-            if p.material >= n_wood { SimplificationPolicy::AlphaCards } else { SimplificationPolicy::TexturedGeometry }
+            if p.material >= n_wood { SimplificationPolicy::CardPieces } else { SimplificationPolicy::TexturedGeometry }
         });
-        let cards = card_materials.iter().map(|&m| assembly.materials[m as usize]).collect();
-        Ok(Self { mesh, wood, cards, atlas, quads, wood_triangles })
+        Ok(CardMesh { mesh, quads, wood_triangles })
+    }
+
+    /// The source material of each card material, tinted for the atlas.
+    fn card_sources(&self) -> Vec<Material> {
+        self.card_materials.iter().zip(&self.tints).map(|(&m, &tint)| Material { tint, ..self.assembly.materials[m as usize] }).collect()
+    }
+}
+
+impl PlantCards {
+    /// `assembly` at rest: foliage as cards, wood cut at `wood_error_m` metres.
+    pub fn cook(assembly: &Assembly, wood_error_m: f32) -> Result<Self, String> {
+        Self::cook_with_atlas(assembly, wood_error_m, ATLAS_SIZE)
+    }
+
+    /// The same bake for a smaller transfer or GPU texture budget.
+    pub fn cook_with_atlas(assembly: &Assembly, wood_error_m: f32, atlas_size: u32) -> Result<Self, String> {
+        if !atlas_size.is_power_of_two() || !(64..=ATLAS_SIZE).contains(&atlas_size) {
+            return Err("plant cards: atlas side must be a power of two from 64 to 2048".into());
+        }
+        if !(wood_error_m > 0.0) { return Err("plant cards: wood error must be positive".into()); }
+        let mut baker = Baker::new(assembly, atlas_size)?;
+        let all: Vec<u32> = (0..assembly.instances.len() as u32).collect();
+        let CardMesh { mesh, quads, wood_triangles } = baker.mesh(&all, Mat4::IDENTITY, wood_error_m)?;
+        let cards = baker.card_sources();
+        let Baker { wood, atlas, columns, .. } = baker;
+        Ok(Self { mesh, wood, cards, atlas, columns, quads, wood_triangles })
     }
 
     /// The cards `what` describes (recipe, seed, error: Debug text will do)
@@ -370,11 +500,7 @@ impl PlantCards {
 
     /// The materials the mesh's clusters index, cards sampling `layer`.
     pub fn materials(&self, layer: i32) -> Vec<Material> {
-        let mut all = self.wood.clone();
-        all.extend(self.cards.iter().map(|m| Material {
-            layer, flags: ALPHA_TEST | TWO_SIDED | (m.flags & THIN_FOLIAGE), ..*m
-        }));
-        all
+        card_mesh_materials(&self.wood, &self.cards, layer)
     }
 
     /// The mesh with cluster materials turned into the scene's: `scene[m]`
@@ -385,6 +511,53 @@ impl PlantCards {
         for c in &mut mesh.clusters { c.material = scene[c.material as usize]; }
         mesh
     }
+}
+
+/// The materials of a card mesh: the plant's wood, then one alpha card per
+/// foliage material, sampling `layer`.
+fn card_mesh_materials(wood: &[Material], cards: &[Material], layer: i32) -> Vec<Material> {
+    let mut all = wood.to_vec();
+    all.extend(cards.iter().map(|m| Material {
+        layer, flags: ALPHA_TEST | TWO_SIDED | (m.flags & THIN_FOLIAGE), ..*m
+    }));
+    all
+}
+
+/// The card tier of a plant in the GPU forest: the whole tree and each of
+/// its larger limb groups as cards, all sampling one atlas. A limb's mesh is
+/// in its frame branch's space, so it keeps swaying with that branch.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct ForestCards {
+    wood: Vec<Material>,
+    cards: Vec<Material>,
+    #[serde(with = "rgba")]
+    pub atlas: image::RgbaImage,
+    /// The atlas's cells per side (Scene::add_atlas).
+    pub columns: u32,
+    /// By geometry group (0: the whole tree), in ascending order.
+    meshes: Vec<(u32, ClusterMesh)>,
+}
+
+impl ForestCards {
+    /// `groups`: geometry group, its placements, and its space's transform
+    /// from the assembly's.
+    pub(crate) fn cook(assembly: &Assembly, wood_error_m: f32, atlas_size: u32, groups: &[(u32, &[u32], Mat4)]) -> Result<Self, String> {
+        let mut baker = Baker::new(assembly, atlas_size)?;
+        let mut meshes = Vec::with_capacity(groups.len());
+        for &(group, members, frame) in groups {
+            let mut mesh = baker.mesh(members, frame, wood_error_m)?.mesh;
+            mesh.sort_coarse_first();
+            meshes.push((group, mesh));
+        }
+        meshes.sort_by_key(|m| m.0);
+        let cards = baker.card_sources();
+        Ok(Self { wood: baker.wood, cards, atlas: baker.atlas, columns: baker.columns, meshes })
+    }
+
+    pub fn has(&self, group: u32) -> bool { self.meshes.binary_search_by_key(&group, |m| m.0).is_ok() }
+    pub fn meshes(&self) -> impl Iterator<Item = (u32, &ClusterMesh)> { self.meshes.iter().map(|(g, m)| (*g, m)) }
+    /// What the meshes' clusters index (see PlantCards::materials).
+    pub fn materials(&self, layer: i32) -> Vec<Material> { card_mesh_materials(&self.wood, &self.cards, layer) }
 }
 
 #[cfg(test)]
@@ -407,7 +580,7 @@ mod tests {
         let brush = &Parts::for_look(&look).tufts[0];
         let plane = planes(&brush.vertices, &brush.indices, true)[0];
         let mut atlas = image::RgbaImage::new(128, 128);
-        let card = bake_card(&brush.vertices, &brush.indices, &mut atlas, (0, 0, 128), plane);
+        let card = bake_card(&brush.vertices, &brush.indices, None, &mut atlas, (0, 0, 128), plane);
         let normals = card.source_normals.unwrap();
         assert!(normals.iter().all(|n| n.is_normalized()));
         // Give the same spruce two known lighting directions, one on each side
@@ -419,7 +592,7 @@ mod tests {
             let left = plane.project(Vec3::from(vertex.pos)).x < split;
             vertex.normal = if left { Vec3::X } else { Vec3::Y }.to_array();
         }
-        let divided_card = bake_card(&divided, &brush.indices, &mut atlas, (0, 0, 128), plane);
+        let divided_card = bake_card(&divided, &brush.indices, None, &mut atlas, (0, 0, 128), plane);
         let [bottom_left, bottom_right, top_right, top_left] = divided_card.source_normals.unwrap();
         assert!(bottom_left.x > bottom_right.x && top_left.x > top_right.x);
         assert!(bottom_right.y > bottom_left.y && top_right.y > top_left.y);
@@ -464,7 +637,6 @@ mod tests {
         let cards = PlantCards::cook(&assembly, 0.03).unwrap();
         let materials = cards.materials(3);
         assert!(cards.cards.iter().any(|m| m.flags & THIN_FOLIAGE != 0));
-        assert!(cards.cards.iter().any(|m| m.flags & THIN_FOLIAGE == 0));
         for (source, card) in cards.cards.iter().zip(&materials[cards.wood.len()..]) {
             assert_eq!(card.flags, ALPHA_TEST | TWO_SIDED | (source.flags & THIN_FOLIAGE));
         }
@@ -473,6 +645,13 @@ mod tests {
             cards.quads, cards.wood_triangles, cards.mesh.leaf_triangles(), cards.mesh.levels, roots, started.elapsed().as_secs_f64());
         if let Ok(path) = std::env::var("PLANT_CARDS_ATLAS") { cards.atlas.save(path).unwrap(); }
         assert!(cards.quads > 1000 && cards.mesh.leaf_triangles() < 60_000, "{} quads, {} tris", cards.quads, cards.mesh.leaf_triangles());
-        assert!(cards.atlas.pixels().any(|p| p[3] > 128), "cards baked");
+        // A spray's twig is in the spray's card, not on one of its own: brown
+        // texels beside green ones.
+        assert!(cards.cards.iter().all(|m| m.flags & THIN_FOLIAGE != 0));
+        let solid = || cards.atlas.pixels().filter(|p| p[3] > 128);
+        let tint = Vec3::from(cards.cards[0].tint);
+        let shown = |p: &image::Rgba<u8>| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32).map(|v| (v / 255.0).powf(2.2)) * tint;
+        let brown = solid().filter(|p| shown(p).x > shown(p).y).count() as f32 / solid().count() as f32;
+        assert!(brown > 0.005 && brown < 0.3, "{brown} of the atlas shows twigs");
     }
 }

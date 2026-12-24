@@ -350,6 +350,29 @@ with TAA off. Feedback goes under the demo folder's `build/screenshots/`.
   samples the new area immediately. Plants in the overlap keep
   their positions and wind history.
 
+### Branch cards in the GPU forest
+
+A voxel level a few pixels wide shows as balls, and source needles cost
+too much to reach past the nearest trees. Between the two, a limb group
+is drawn as cards (`ForestCards`, `plant_mesh_lod.rs`):
+
+- One spray and the twig it grows on share one card, so neither can hide
+  the other in a small mip. A spray gets a second, crossed card when its
+  edge view shows as many needles as its front.
+- All cards of a plant share one atlas (`Scene::add_atlas`). Its mips
+  keep the alpha coverage of each chart apart.
+- Far card crowns thin out by dropping whole cards and enlarging the
+  rest, at equal area per material (`SimplificationPolicy::CardPieces`).
+- In the cut a card node sits above its parts' cards and source geometry.
+  Its error is 8 cm plus a tenth of the wind motion. The camera leaves
+  voxels at `KERN_CARD_CUT` pixels of error; cards go to source at the
+  ordinary source target.
+- Cards are for the camera. Sun shadows and trees that are fading in or
+  out step over them and use voxels or source, as before.
+
+`KERN_FOREST_CARDS=0` turns them off for a comparison. `forest_ladder`
+measures cover and colour of cards and voxels against the source tree.
+
 ### Camera detail under load
 
 When a dense view starts with no recent camera work, the GPU error cut

@@ -44,12 +44,19 @@ pub const CAMERA_CUT_FLOOR: f32 = 4.0;
 /// cut do not flip each frame. KERN_CUT_HYSTERESIS overrides it (1 disables).
 pub const CUT_HYSTERESIS: f32 = 1.25;
 
+/// Screen error past which a camera tree on its finest voxels becomes cards.
+/// A voxel's error is 2.6 cells, so 4 is where cells reach 1.5 px. The splat
+/// and slot budgets do not move it: cards are what a tree turns to when its
+/// voxels would show. KERN_CARD_CUT overrides it.
+pub const CARD_CUT: f32 = 4.0;
+
 pub(crate) fn refine_source() -> String {
     let floor = crate::switches::CAMERA_CUT_FLOOR.parse::<f32>().filter(|v| v.is_finite() && *v >= 1.0).unwrap_or(CAMERA_CUT_FLOOR);
     let hysteresis = crate::switches::CUT_HYSTERESIS.parse::<f32>().filter(|v| v.is_finite() && *v >= 1.0).unwrap_or(CUT_HYSTERESIS);
+    let card = crate::switches::CARD_CUT.parse::<f32>().filter(|v| v.is_finite() && *v > 0.0).unwrap_or(CARD_CUT);
     let per_tree = !crate::switches::SOURCE_PER_TREE.off();
     let wave = !crate::switches::REFINE_WAVE_PUBLISH.off();
-    format!("const CAMERA_CUT_FLOOR: f32 = {floor:?};\nconst CUT_HYSTERESIS: f32 = {hysteresis:?};\nconst SOURCE_PER_TREE: bool = {per_tree};\nconst WAVE_PUBLISH: bool = {wave};\n{}", include_str!("shaders/foliage_refine.wgsl"))
+    format!("const CAMERA_CUT_FLOOR: f32 = {floor:?};\nconst CUT_HYSTERESIS: f32 = {hysteresis:?};\nconst CARD_CUT: f32 = {card:?};\nconst SOURCE_PER_TREE: bool = {per_tree};\nconst WAVE_PUBLISH: bool = {wave};\n{}", include_str!("shaders/foliage_refine.wgsl"))
 }
 struct Rounds {cameras:Vec<(glam::Vec3,glam::Vec3,f32)>,stale:u64,full:bool,used:Option<u32>,hint:Option<u32>,encoded:u32,frame:u64,newest:u64,slots:Vec<RoundSlot>}
 struct RoundSlot {buffer:wgpu::Buffer,encoded:u32,frame:u64,pending:Option<std::sync::mpsc::Receiver<Result<(),wgpu::BufferAsyncError>>>}
@@ -108,7 +115,7 @@ impl Refiner {
             rounds:std::sync::Mutex::new(Rounds {cameras:Vec::new(),stale:0,full:false,used:None,hint:None,encoded:0,frame:0,newest:0,slots:(0..2).map(|_|RoundSlot {buffer:gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("foliage refinement rounds readback"),size:4,usage:wgpu::BufferUsages::MAP_READ|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false}),encoded:0,frame:0,pending:None}).collect()})}
     }
     /// Tests keep the budgeted admission unless they ask for the error cut.
-    fn default_fast()->bool {!cfg!(test) && !crate::switches::FOLIAGE_CUT.is("budget")}
+    pub(crate) fn default_fast()->bool {!cfg!(test) && !crate::switches::FOLIAGE_CUT.is("budget")}
     #[cfg(test)]
     pub(crate) fn set_error_cut(&self,on:bool) {self.fast.store(on || !self.budgeted,std::sync::atomic::Ordering::Relaxed);}
     pub(crate) fn error_cut(&self)->bool {self.fast.load(std::sync::atomic::Ordering::Relaxed)}

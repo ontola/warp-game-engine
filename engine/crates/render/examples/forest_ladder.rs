@@ -36,6 +36,8 @@ const DISTANCES: [f32; 10] = [5., 10., 20., 40., 80., 150., 300., 600., 1200., 2
 const W: u32 = 2560;
 const H: u32 = 1440;
 const FOV_DEG: f32 = 50.0;
+/// Contact sheet cell, pixels.
+const CELL: u32 = 360;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tier { Source, Aggregate, Cards, ProxyFly, ProxySideways }
@@ -82,7 +84,7 @@ fn scene(tier: Option<Tier>, plant: &render::vegetation_asset::CookedPlant, card
             recipe_forest::plant(&mut scene, variants, trees, 0, Policy { proxy_pixels: px, proxy_pixels_from: from, ..game })?;
         }
         Tier::Cards => {
-            let layer = scene.add_image("ladder cards", cards.atlas.clone());
+            let layer = scene.add_atlas("ladder cards", cards.atlas.clone(), cards.columns);
             let materials: Vec<u32> = cards.materials(layer).into_iter().map(|m| scene.add_material(m)).collect();
             let mesh = scene.add_mesh(&cards.mesh_with_materials(&materials));
             for t in trees {
@@ -219,14 +221,14 @@ fn main() -> Result<(), String> {
                 let (x, y, side) = crop.unwrap();
                 let rgba = image::RgbaImage::from_raw(W, H, img).ok_or("image size")?;
                 let cell = image::imageops::crop_imm(&rgba, x, y, side, side).to_image();
-                sheet[ti].push(image::imageops::resize(&cell, 160, 160, image::imageops::FilterType::Triangle));
+                sheet[ti].push(image::imageops::resize(&cell, CELL, CELL, image::imageops::FilterType::Triangle));
             }
             eprintln!("{name} {d} m done");
         }
         // Contact sheet: rows tiers, columns distances.
-        let mut out_img = image::RgbaImage::from_pixel(160 * at.len() as u32, 160 * TIERS.len() as u32, image::Rgba([0, 0, 0, 255]));
+        let mut out_img = image::RgbaImage::from_pixel(CELL * at.len() as u32, CELL * TIERS.len() as u32, image::Rgba([0, 0, 0, 255]));
         for (r, row) in sheet.iter().enumerate() {
-            for (c, cell) in row.iter().enumerate() { image::imageops::overlay(&mut out_img, cell, c as i64 * 160, r as i64 * 160); }
+            for (c, cell) in row.iter().enumerate() { image::imageops::overlay(&mut out_img, cell, c as i64 * CELL as i64, r as i64 * CELL as i64); }
         }
         out_img.save(out.join(format!("{name}_ladder.png"))).map_err(|e| e.to_string())?;
     }

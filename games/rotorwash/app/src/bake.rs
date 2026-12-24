@@ -69,7 +69,7 @@ impl Sheet {
             let deep = (round / 8.0 - h(x, y)).max(0.0);
             [byte(1.0 / (1.0 + deep * 1.6)), byte(self.rough[y as usize * n + x as usize]), 255, 255]
         });
-        TextureSource { name: name.into(), rgba, normal: Some(normal), orm: Some(orm) }
+        TextureSource { name: name.into(), rgba, normal: Some(normal), orm: Some(orm), charts: 1 }
     }
 }
 

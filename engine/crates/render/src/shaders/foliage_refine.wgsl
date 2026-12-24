@@ -76,6 +76,8 @@ var<private> cut_scale:f32=1.0;
 var<private> level_scale:f32=1.0;
 // candidate() may pick a level that costs more than the first of its group.
 var<private> free_levels:bool=false;
+// The task stands on cards: its children skip their voxel levels (candidate).
+var<private> past_voxels:bool=false;
 // Urgency ready() requests pages with (the page cache uploads the highest
 // first): set by fast_round from the waiting cut's projected error.
 var<private> request_urgency:u32=1u;
@@ -128,7 +130,8 @@ fn source_work_at(node:u32,pixels_per_m:f32)->u32 {
 fn work(tree:u32,node:u32,consumers:u32)->vec4<u32> {
  var cost=vec4<u32>(0u);
  if node==NONE {cost.y=u32(tree_scale(tree).z);cost.z=u32(tree_scale(tree).w);}
- else {let n=node_at(node);cost=vec4<u32>(select(1u,0u,(n.links.w&2u)!=0u),u32(n.error.z),u32(n.error.w),0u);}
+ else {let n=node_at(node);cost=vec4<u32>(select(1u,0u,(n.links.w&2u)!=0u),u32(n.error.z),u32(n.error.w),0u);
+  if (n.links.w&4u)!=0u {cost.y=0u;cost.z=0u;}}
  if node!=NONE && (node_links(node).w>>8u)!=0u {
   var clusters=0u;let bound=sphere(tree_at(tree),node_at(node));
   for(var i=0u;i<view.consumer_count.x;i++) {let c=view.consumers[i];
@@ -355,11 +358,23 @@ fn source_step(t:Tree,n:Node)->f32 {
  }
  return scale*t.scale.x;
 }
+// Textured cards of a voxel chain's group: bits 2 and 3 of the node flags.
+// Their children are the group's parts, down to the exact source.
+fn is_card(n:Node)->bool {return (n.links.w&12u)==12u;}
 // A unary chain represents the same complete support at several LODs.
 // Intermediate occupancy need not be monotonic: inspect through expensive or
 // nonresident intermediate levels, but publish only a resident affordable end.
 fn candidate(tree:u32,start:u32,request_pages:bool,roles:u32)->u32 {
  let t=tree_at(tree);var at=start;var best=start;
+ // Under a card, voxels of the parts would be a step back: go straight to
+ // the parts' own cards or source at the end of their voxel levels.
+ if past_voxels {
+  loop {
+   let n=node_at(at);if (n.links.w&4u)!=0u || n.links.x==NONE || node_links(n.links.x).y!=n.links.y {break;}
+   at=n.links.x;
+  }
+  return at;
+ }
  var budget=vec4<u32>(0u);if !free_levels {budget=work(tree,start,mask(sphere(t,node_at(start)),roles));}
  loop {
   let n=node_at(at);if n.links.x==NONE {break;}
@@ -971,7 +986,7 @@ fn fast_round_wave(at:u32,lane:u32,phase_late:bool) {
   // Lanes with no children share their start with the next lane: the last
   // lane at or before j is the owner.
   let owner_task=family_task[low];let s=family_setup[low];
-  cut_scale=bitcast<f32>(s.x);level_scale=bitcast<f32>(s.y);free_levels=s.z!=0u;request_urgency=s.w;
+  cut_scale=bitcast<f32>(s.x);level_scale=bitcast<f32>(s.y);free_levels=(s.z&1u)!=0u;past_voxels=(s.z&2u)!=0u;request_urgency=s.w;
   family_choice[j]=candidate(owner_task.x,family_choice[j],true,owner_task.z);
  }
  workgroupBarrier();
@@ -1010,7 +1025,7 @@ fn publish_write(task:vec4<u32>,at:u32) {
 }
 // A task's setup up to its children. status 0: nothing to publish, 1:
 // publish `task` as it is, 2: judge the children first[..end).
-// setup: cut scale, level scale (f32 bits), free levels, page urgency.
+// setup: cut scale, level scale (f32 bits), free levels (bit 0) and past voxels (bit 1), page urgency.
 struct Family {task:vec4<u32>,status:u32,first:u32,end:u32,setup:vec4<u32>};
 fn fast_family(at:u32,phase_late:bool)->Family {
  var f=Family(vec4<u32>(0u),0u,NONE,NONE,vec4<u32>(0u));
@@ -1033,15 +1048,26 @@ fn fast_family(at:u32,phase_late:bool)->Family {
  let scale=projected(t,n,task.z);
  // A node with one child steps to a finer level of the same group: no slot.
  var step_scale=cut_scale;
- if n.links.x!=NONE && node_links(n.links.x).y==n.links.y {step_scale=level_scale;}
+ // Cards are the camera's: shadows, and a tree dissolving into the terrain
+ // (which only voxels can), step over a card to the parts below it.
+ let camera=(task.z&256u)!=0u;var over=n;
+ if n.links.x!=NONE && node_links(n.links.x).y==n.links.y {
+  step_scale=level_scale;let c=node_at(n.links.x);
+  if is_card(c) {
+   if camera && !fading(task.x) {step_scale=CARD_CUT/select(1.0,CUT_HYSTERESIS,detailed);}
+   else {step_scale=cut_scale;over=c;}
+  }
+ }
+ // From cards on, only the source scale below decides.
+ if is_card(n) {step_scale=0.0;}
  let wanted=task.y==NONE || (n.links.x!=NONE && ((n.links.w&1u)!=0u || scale.x>=1e29 || scale.x*n.error.x>view.pixels.z*step_scale || scale.x*n.error.y>step_scale));
  if !wanted {return f;}
  f.status=2u;f.first=node_id;f.end=node_id+1u;
- if task.y!=NONE {f.first=n.links.x;f.end=n.links.y;}
+ if task.y!=NONE {f.first=over.links.x;f.end=over.links.y;}
  // Pages for a coarse cut close to the camera come first: urgency is the
  // pixel error waiting on them (x16), x4 for camera tasks.
  request_urgency=u32(clamp(min(scale.x,1e8)*n.error.x*16.0*select(1.0,4.0,(task.z&256u)!=0u),1.0,1e9));
- f.setup=vec4<u32>(bitcast<u32>(cut_scale),bitcast<u32>(level_scale),u32(free_levels),request_urgency);
+ f.setup=vec4<u32>(bitcast<u32>(cut_scale),bitcast<u32>(level_scale),u32(free_levels)|select(0u,2u,task.y!=NONE && is_card(n)),request_urgency);
  return f;
 }
 // Returns the task to publish (z 0: none). Children that are leaves still
@@ -1054,7 +1080,7 @@ fn fast_family(at:u32,phase_late:bool)->Family {
 fn fast_family_finish(f:Family,shared_at:u32,shared_count:u32)->vec4<u32> {
  if f.status!=2u {return select(vec4<u32>(0u),f.task,f.status==1u);}
  let task=f.task;let round=atomicLoad(&counters[STATE_BASE+87]);
- cut_scale=bitcast<f32>(f.setup.x);level_scale=bitcast<f32>(f.setup.y);free_levels=f.setup.z!=0u;request_urgency=f.setup.w;
+ cut_scale=bitcast<f32>(f.setup.x);level_scale=bitcast<f32>(f.setup.y);free_levels=(f.setup.z&1u)!=0u;past_voxels=(f.setup.z&2u)!=0u;request_urgency=f.setup.w;
  let t=tree_at(task.x);let node_id=select(task.y,t.info.x,task.y==NONE);let n=node_at(node_id);
  let first=f.first;let end=f.end;
  var replacement=vec4<u32>(0u);var resident=true;var branching=0u;var child=first;var source_leaves=false;
@@ -1084,14 +1110,16 @@ fn fast_family_finish(f:Family,shared_at:u32,shared_count:u32)->vec4<u32> {
  // source demand back to the finest available volume approaching the band.
  if source_leaves && fading(task.x) {return task;}
  if (task.z&256u)!=0u && source_leaves && task.y!=NONE && (n.links.w&1u)==0u {
+  let to_card=is_card(node_at(f.first));
   var step=source_step(t,n);
   let band=fade_band(t);
   if band.end>band.start && band.start>0.0 {
    step*=1.0-smoothstep(0.85*band.start,band.start,band.d);
   }
   var retained=false;
-  if (n.links.w>>8u)==0u {
-   let id=node_links(task.y+catalog_nodes()).x;
+  let from_card=is_card(n);
+  if (n.links.w>>8u)==0u || from_card {
+   var id=0u;if from_card {id=u32(n.error.w);} else {id=node_links(task.y+catalog_nodes()).x;}
    if id!=0u {
     // At a common crown priority many groups have the exact same error.
     // Spread only the optional source step of a streamed tree. The split
@@ -1105,7 +1133,8 @@ fn fast_family_finish(f:Family,shared_at:u32,shared_count:u32)->vec4<u32> {
     retained=(atomicLoad(&demand[history].failed)&bit)!=0u;
    }
   }
-  let s=fast_source_scale()/select(1.0,CUT_HYSTERESIS,retained);
+  var s=fast_source_scale();if to_card {s=CARD_CUT;}
+  s/=select(1.0,CUT_HYSTERESIS,retained);
   if step<1e29 && step*n.error.x<=view.pixels.z*s && step*n.error.y<=s {return task;}
  }
  // Shadows stay voxel: source leaves in shadow maps cost hundreds of
