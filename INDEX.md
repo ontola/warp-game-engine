@@ -262,9 +262,11 @@ Two armies of 16 sculpted figures on an 8 x 8 stone dais between two castles; ea
 
 ### Goose Trail (`games/goose-trail`): the goose game (ganzenbord), 1-6 with phones
 
-- **Assets**: no model files, all procedural clay. Synth patches copied from Growing Guns, Hollowhearth and Bombing Bugs, plus its own `sounds/honk.luau` (goose honk) [reusable]. Phone page `phone/` (one big Throw button, dice, standings) [reusable for dice games].
-- **Logic** (`lib/`): `rules` (complete traditional goose game, pure data) [reusable], `rules_test`, `trail` (spiral path of 64 stones on an island, a scene per special square), `pieces` (clay geese with flapping wings, dice with `UPRIGHT` face rotations) [reusable], `show` (dice throw, hops, flights, camera, HUD), `shapes` (clay shape helpers). `clay` and `rng` are copies of Bombing Bugs'.
-- **Shader**: Bombing Bugs' clay plus animated lake water (kind 3).
+64 stones spiral over an island in a mountain lake to a golden pavilion; the TV plays every throw as a film (bridge, inn, maze, well, cage, skeleton).
+
+- **Assets**: made by Blender scripts `tools/sculpt` on Hidden Armies' kit [reusable: feathers laid row by row, stone walls and arches, timber frames, tiled roofs, hedges, lettering inlaid in stone]. `assets/goose` (white goose standing and flying, spread wing; 1024 px bakes) [reusable], `assets/isle` (64 numbered stones, village: gate, jetty, boat, inn, prison tower, well, graves, pavilion; bridge, hedge maze, rocks, skeleton, bone die, iron cage, lake and snow peaks) [die, cage, skeleton, inn, well reusable]. Spruces from Hidden Armies, birch and broadleaf from Hexstead. Fonts Cinzel and Alegreya Sans (SIL OFL). Synth patches copied from Growing Guns, Hollowhearth and Bombing Bugs, plus its own `sounds/honk.luau` [reusable]. Phone page `phone/` (Throw button, dice, a map photographed from the game with every player on it, a goose whose scarf is dyed by a CSS mask) [reusable for race and dice games].
+- **Logic** (`lib/`): `rules` (complete traditional goose game, pure data) [reusable], `rules_test`, `trail` (spiral path, scenery, and `SHOT`: a camera side per square that keeps clear of what stands there and turns smoothly along the path) [reusable pattern], `pieces` (goose with two poses, flapping wings and a scarf mesh per player colour; dice with `UPRIGHT` face rotations) [reusable], `show` (throws as films, camera; `shown` keeps the boards from giving away the end), `tv` (oak and brass boards, name tags, headlines) [reusable]. `rng` is a copy of Bombing Bugs'.
+- **Shader**: limestone and slate slabs with cracks, walls, tiles, plaster, timber, hedge, gravel path in grass, lake with `warp_water`, forested snow peaks.
 
 ### Neon Siege (`games/neon-siege`): co-op twin-stick shooter, 24 waves
 
@@ -326,12 +328,11 @@ Known copies and look-alikes. When you touch one, consider lifting it into the
 kit or engine and update this list.
 
 - Seeded RNG: `games/bombing-bugs/lib/rng.module.luau`, `games/downhill-rush/lib/rng.module.luau` `games/hidden-armies/lib/rng.module.luau` and `games/goose-trail/lib/rng.module.luau` are the same xorshift32; Pocket Aces has its own. Candidate `kit/rng`.
-- Packed-colour mesh builders: `bombing-bugs/lib/clay` (smooth; copied into `goose-trail/lib/clay`) and `downhill-rush/lib/lowpoly` (flat) write the same `world.reshape` layout, each with its own WGSL unpack. Candidate `kit/mesh` plus a shared WGSL snippet.
+- Packed-colour mesh builders: `bombing-bugs/lib/clay` (smooth) and `downhill-rush/lib/lowpoly` (flat) write the same `world.reshape` layout, each with its own WGSL unpack. Candidate `kit/mesh` plus a shared WGSL snippet.
 - Round flow (countdown, play, results, first to N) is rewritten in Bombing Bugs, Downhill Rush, Neon Trails, Stack Together and Hello Warp instead of `kit/round`.
 - Box people and Human/box LOD: `dead-miles/lib/figure` and `lib/body`; compare `kit/crowd`.
 - Card trees: `games/sideways/assets/trees/cards/*.glb` and `games/spaceracer/assets/trees/*.glb` are byte-identical. Candidate engine asset folder.
 - `gdcompat` lives in `games/sideways/determinism` but Sideways, SpaceRacer and Spellstorm use it. Growing Guns has a second PCG32. Candidate `engine/crates`.
-- Clay shape helpers (`cyl`, `lathe`, `box`, `panel`, `pack`): `goose-trail/lib/shapes`. Candidate `kit/mesh` with the clay builder.
 - Splitscreen Club adapters: one per Rust game (`sideways/app/src/splitscreen_club.rs`, `*/app/src/party.rs`).
 - Luau sound-patch hosts: `growing-guns/app/src/sounds.rs` and `spellstorm/app/src/sound.rs`. Candidate `audio` crate.
 - Racing pieces: chase cameras and race HUDs in Sideways and SpaceRacer.
