@@ -298,10 +298,10 @@ pub const JOINT_NAMES: &[(&str, Bone)] = &[("head", Bone::Head), ("neck", Bone::
     ("hand_l", Bone::HandL), ("hand_r", Bone::HandR), ("knee_l", Bone::CalfL), ("knee_r", Bone::CalfR), ("foot_l", Bone::FootL), ("foot_r", Bone::FootR)];
 
 /// The poses a game can ask for (`humans.set(id, {pose = ...})`).
-pub const POSES: &[&str] = &["walk", "idle", "sit", "crouch", "feed", "rise", "wave", "reach", "raise", "strike", "aim", "hold", "shove", "attack", "punch", "jab", "hit", "hit_head", "dead", "down", "cast", "roll", "grab", "climb", "climb_up", "vault", "board", "pat", "push", "balance"];
+pub const POSES: &[&str] = &["walk", "idle", "sit", "crouch", "feed", "rise", "wave", "reach", "raise", "strike", "aim", "hold", "shove", "attack", "punch", "jab", "hit", "hit_head", "dead", "down", "cast", "roll", "grab", "climb", "climb_up", "vault", "mount", "board", "pat", "push", "balance"];
 
 pub(crate) fn is_traversal(name: &str) -> bool {
-    matches!(name, "grab" | "climb" | "climb_up" | "vault" | "board")
+    matches!(name, "grab" | "climb" | "climb_up" | "vault" | "mount" | "board")
 }
 
 // Metres per left-to-left cycle on the reference skeleton.
@@ -1988,6 +1988,15 @@ fn pose(rig: &Rig, body: &Skeleton, p: &Person, zombie: bool, alpha: f32, palett
             turn(palette, &[upper, fore, hand], shoulder, Quat::from_rotation_z(side * 1.05 * k) * Quat::from_rotation_x(-0.25 * k));
             let elbow = at(if left { Bone::LowerArmL } else { Bone::LowerArmR }, palette);
             turn(palette, &[fore, hand], elbow, Quat::from_rotation_x(-0.45 * k));
+        }
+        // Blending the crouch into the stance lowers the root further than
+        // the bent legs reach: lift the body until the lower ankle is back
+        // at its standing height, so the soles stay on the roof.
+        let ankle = at(Bone::FootL, palette).y.min(at(Bone::FootR, palette).y);
+        let standing = body.rest(Bone::FootL).y.min(body.rest(Bone::FootR).y);
+        if ankle < standing {
+            let lift = Mat4::from_translation(Vec3::Y * (standing - ankle));
+            for (bone, _) in JOINTS { let j = rig.joint[bone as usize]; palette[j] = lift * palette[j]; }
         }
     }
 
