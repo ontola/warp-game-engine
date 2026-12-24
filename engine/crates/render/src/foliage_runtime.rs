@@ -110,7 +110,7 @@ impl Spec {
     }
 
     pub(crate) fn source_page_instances(&self)->Vec<Option<GpuInstance>> {
-        self.representations.iter().map(|r|(r[1]==0).then(||self.branches[if r[3]==0 {r[0]}else{r[3]-1}as usize].source)).collect()
+        self.representations.iter().map(|r|(r[1]==0).then(||self.branches[r[0]as usize].source)).collect()
     }
     /// The levels finer than a branch voxel selection, nearest first. The sun
     /// pass picks its level per texel and uses these when they are resident,
@@ -293,10 +293,9 @@ pub fn plant_species_population(scene:&mut Scene,species:&[Species<'_>],world:&[
     for v in &template_volumes {let owner=&mut scene.instances[v.meta[0]as usize];owner.sphere[3]=-1.;owner.flags=0;}
 
     let blade_margin = live_blades::prepare(scene);
-    let mut nodes=Vec::new();let mut representations=Vec::new();let mut root_nodes=Vec::new();let mut group_fixups=Vec::new();let mut card_fixups=Vec::new();
-    let with_cards=cards_enabled();
+    let mut nodes=Vec::new();let mut representations=Vec::new();let mut root_nodes=Vec::new();let mut group_fixups=Vec::new();
     for (variant,p) in plants.iter().enumerate() {
-        let mut recipe=p.selection_recipe(policy,with_cards)?;let node_base=nodes.len()as u32;let rep_base=representations.len()as u32;
+        let mut recipe=p.shared_selection_recipe(policy)?;let node_base=nodes.len()as u32;let rep_base=representations.len()as u32;
         if species[variant].category == crate::scene::GeometryCategory::Trees {
             for node in &mut recipe.nodes { node.sphere[3] += blade_margin; }
         }
@@ -308,11 +307,6 @@ pub fn plant_species_population(scene:&mut Scene,species:&[Species<'_>],world:&[
             SelectedRepresentation::GroupVoxel {group,frame_branch,level}=>{
                 group_fixups.push((rep_index,variant,group));
                 [handles[variant].pose_range.start as u32+frame_branch,1,level,0]
-            },
-            SelectedRepresentation::Card {group,frame_branch}=>{
-                let pose=handles[variant].pose_range.start as u32+frame_branch;
-                card_fixups.push((rep_index,variant,group,pose));
-                [pose,0,0,0]
             },
         });}
     }
@@ -359,32 +353,6 @@ pub fn plant_species_population(scene:&mut Scene,species:&[Species<'_>],world:&[
         forest.append(packed.forest)?;
     }
     for (rep,variant,group) in group_fixups {representations[rep][3]=group_records[&(variant,group)]+1;}
-    // A card is source geometry of its own: one virtual member, drawn in its
-    // frame branch's pose through a descriptor like a group volume's.
-    let mut card_meshes=std::collections::BTreeMap::new();
-    for (variant,plant) in plants.iter().enumerate() {
-        let Some(cards)=plant.cards().filter(|_|card_fixups.iter().any(|f|f.1==variant)) else {continue};
-        let layer=scene.add_atlas("forest cards",cards.atlas.clone(),cards.columns);
-        let materials=cards.materials(layer).into_iter().map(|m|scene.add_material(m)).collect::<Vec<_>>();
-        for (group,mesh) in cards.meshes() {
-            if !card_fixups.iter().any(|f|f.1==variant && f.2==group) {continue;}
-            let first=scene.clusters.len();let index=scene.add_mesh(mesh);
-            for cluster in &mut scene.clusters[first..] {cluster.material=materials[cluster.material as usize];}
-            let template=scene.instances.len()as u32;
-            if template>=1<<20 {return Err("card templates exceed their id range".into());}
-            scene.add_classified_instance(index,glam::Affine3A::IDENTITY,species[variant].category);
-            let member=scene.instances.last_mut().unwrap();member.flags|=PART_WIND;member.sphere[3]=-member.sphere[3].max(1e-6);
-            card_meshes.insert((variant,group),template);
-        }
-    }
-    for (rep,variant,group,pose) in card_fixups {
-        let mut record=branches[pose as usize];
-        record.source.rows=rows(Mat4::IDENTITY);record.source.cluster_count=0;record.source.scale=1.;
-        record.source.flags=PART_WIND;record.source.set_category(species[variant].category);
-        record.source.first_cluster=card_meshes[&(variant,group)]<<12|1;
-        record.rest=rows(Mat4::IDENTITY);record.animation=[0.;4];record.info=[NONE,0,0,0];
-        representations[rep][3]=branches.len()as u32+1;branches.push(record);
-    }
     let work=forest.raster_work_bounds()?;
     let mut source_tables=Vec::with_capacity(nodes.len());
     for node in &mut nodes {
@@ -393,9 +361,7 @@ pub fn plant_species_population(scene:&mut Scene,species:&[Species<'_>],world:&[
         let source_work=if rep[1]==0 {crate::foliage_pages::source::source_work(scene,branch.source)?.clusters}else{0};
         source_tables.push(if rep[1]==0 {crate::foliage_pages::source::source_work_table(scene,branch.source)?}else{[0;12]});
         if source_work>0x00ff_ffff {return Err("source cluster work exceeds node metadata range".into());}
-        // Bit 2: source geometry. Bit 3 with it: cards, a stage of their group
-        // with the exact source below them.
-        node.links[3]=(node.links[3]&3)|if rep[1]!=0 {0}else if rep[3]!=0 {12}else{4}|(source_work<<8);
+        node.links[3]=(node.links[3]&3)|if rep[1]==0 {4}else{0}|(source_work<<8);
         let bound=representation_raster_work(rep,branch,&work)?;
         // Near-pixel voxels: a voxel node's spatial error is at least its cell,
         // so cells project under the pixel target. The optical footprint (second
@@ -450,13 +416,6 @@ pub fn plant_species_population(scene:&mut Scene,species:&[Species<'_>],world:&[
     scene.voxel_forest=Some(forest);scene.voxel_proxies=trees.len()as u32*2;
     scene.gpu_forest=Some(Spec {preload_pages:false,page_budget:Default::default(),source_budget:Default::default(),nodes,source_tables,roots,branches,representations,proxies,templates,population,first_owner,slots,raster_budget,source_cluster_budget,error:policy.max_error_pixels.max(0.25)});
     Ok(())
-}
-
-/// Cards between voxels and source geometry (KERN_FOREST_CARDS=0 turns them
-/// off). Only the error cut knows how to step over them.
-fn cards_enabled()->bool {
-    #[cfg(test)] if tests::CARDS.get() {return true;}
-    crate::foliage_refine::Refiner::default_fast() && !crate::switches::FOREST_CARDS.off()
 }
 
 pub struct Runtime {
@@ -974,10 +933,6 @@ impl Runtime {
 }
 
 #[cfg(test)] mod tests {
-    thread_local! {
-        /// Cards in scenes built on this thread (the tests' budgeted cut has none).
-        pub(super) static CARDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
     #[test]
     fn raster_work_covers_consumer_mip_ranges_and_root_fallbacks() {
         use super::*;

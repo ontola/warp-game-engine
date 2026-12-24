@@ -583,8 +583,7 @@ pub fn road_surface(scene: &mut Scene, material: u32, world: &world_constraints:
     scene.materials[first + 2].metal = at as f32 + 1.0;
 }
 
-/// Reserve `capacity` patch slots that draw with `material`. In a scene that
-/// already holds a GPU forest this moves the existing vertices back.
+/// Reserve `capacity` patch slots that draw with `material`.
 pub fn reserve(scene: &mut Scene, capacity: u32, material: u32, seed: u32, style: terrain_field::Style) -> TerrainSpec {
     assert!(scene.procedural_terrain.is_none(), "one procedural terrain per scene");
     // terrain_surface.wgsl reads the seed from the material's metalness
@@ -597,18 +596,11 @@ pub fn reserve(scene: &mut Scene, capacity: u32, material: u32, seed: u32, style
         scene.materials[first + 6].scale = style.snow_line;
         scene.materials[first + 7].tint[0] = style.ditches;
     }
-    // The patch compute writes fixed vertex addresses, and a GPU forest's
-    // source cache pins everything up to the last of them
-    // (foliage_source_pages). Behind the forest's catalog that pinned a second
-    // copy of every plant model, so the patches go in front of it. Skins and
-    // baked animations hold vertex addresses of their own: leave those be.
-    let ahead = scene.gpu_forest.is_some() && scene.skinning.actors.is_empty() && scene.baked_animations.is_none();
-    let first_vertex = if ahead { 0 } else { scene.vertices.len() as u32 };
-    scene.vertices.splice(first_vertex as usize..first_vertex as usize, std::iter::repeat_n(Vertex::zeroed(), (capacity * VERTS) as usize));
-    if ahead { for v in &mut scene.cluster_verts { *v += capacity * VERTS; } }
+    let first_vertex = scene.vertices.len() as u32;
     let first_tri = scene.tris.len() as u32;
     let first_cluster = scene.clusters.len() as u32;
     let first_instance = scene.instances.len() as u32;
+    scene.vertices.resize(scene.vertices.len() + (capacity * VERTS) as usize, Vertex::zeroed());
     // One shared topology; diagonals alternate so slopes do not all lean one way.
     let at = |i: i32, j: i32| (j * (CELLS + 1) + i) as u32;
     for j in 0..CELLS {

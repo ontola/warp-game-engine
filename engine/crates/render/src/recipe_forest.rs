@@ -79,7 +79,6 @@ pub fn cook_variants(variants: &[(WoodyRecipe, u64)], cache: Option<&Path>) -> R
                 let assembly = plant_recipe::build(recipe, BuildOptions::new(seed), plant_recipe::recipe_limits())?;
                 let mut plant = CookedPlant::cook_aggregate(&assembly, config)?;
                 plant.cook_proxy(&assembly, proxy, PROXY_LEVELS)?;
-                plant.cook_cards(&assembly, CARD_WOOD_ERROR_M)?;
                 Ok(plant)
             };
             let (plant, loaded) = match cache {
@@ -136,13 +135,12 @@ fn grown_aggregate_config() -> Config {
 pub fn cook_grown_assembly(assembly: &crate::foliage_assembly::Assembly) -> Result<CookedPlant, String> {
     let mut cooked = CookedPlant::cook_aggregate(assembly, grown_aggregate_config())?;
     cooked.cook_proxy(assembly, grown_config(proxy_config()), PROXY_LEVELS)?;
-    cooked.cook_cards(assembly, CARD_WOOD_ERROR_M)?;
     Ok(cooked)
 }
 
 /// One grown plant without the cache, and the milliseconds of each stage:
 /// grow, assemble, cook_aggregate (source + voxel levels per branch and
-/// geometry group) and cook_proxy (the whole-plant voxel pyramid, and cards).
+/// geometry group) and cook_proxy (the whole-plant voxel pyramid).
 pub fn cook_grown_stages(species: crate::plant_growth::Species, age: u32, seed: u64, parts: &crate::plant_growth_assembly::Parts,
     look: crate::plant_growth_assembly::Look) -> Result<(CookedPlant, [f64; 4]), String> {
     let (config, proxy) = (grown_aggregate_config(), grown_config(proxy_config()));
@@ -155,7 +153,6 @@ pub fn cook_grown_stages(species: crate::plant_growth::Species, age: u32, seed: 
     let mut cooked = CookedPlant::cook_aggregate(&assembly, config)?;
     let aggregated = lap();
     cooked.cook_proxy(&assembly, proxy, PROXY_LEVELS)?;
-    cooked.cook_cards(&assembly, CARD_WOOD_ERROR_M)?;
     Ok((cooked, [grown, assembled, aggregated, lap()]))
 }
 
@@ -387,7 +384,7 @@ pub fn add_cards(scene: &mut Scene, pool: &mut Pool, cards: &[PlantCards], per_v
     if cards.len() != pool.by_variant.len() { return Err(format!("{} card sets for {} variants", cards.len(), pool.by_variant.len())); }
     let mut meshes = Vec::new();
     for (v, c) in cards.iter().enumerate() {
-        let layer = scene.add_atlas(&format!("recipe forest cards {v}"), c.atlas.clone(), c.columns);
+        let layer = scene.add_image(&format!("recipe forest cards {v}"), c.atlas.clone());
         let materials: Vec<u32> = c.materials(layer).into_iter().map(|m| scene.add_material(m)).collect();
         let mesh = scene.add_mesh(&c.mesh_with_materials(&materials));
         let m = &scene.meshes[mesh];

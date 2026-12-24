@@ -26,7 +26,7 @@ pub fn add_shrub(
     let plant = plant_recipe::build(recipe, options, plant_recipe::recipe_limits())?;
     let name = format!("shrub-{}-{}", recipe.id, options.seed);
     let cards = PlantCards::cook_with_atlas(&plant, 0.02, 256)?;
-    let layer = scene.add_atlas(&name, cards.atlas.clone(), cards.columns);
+    let layer = scene.add_image(&name, cards.atlas.clone());
     let materials = cards
         .materials(layer)
         .into_iter()

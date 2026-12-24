@@ -27,14 +27,13 @@ pub fn texture() -> TextureSource {
             let cooked = cook();
             [cooked.rgba, cooked.normal.expect("the stone has a normal map")]
         });
-        TextureSource { name: NAME.to_owned(), rgba, normal: Some(normal), orm: None, charts: 1 }
+        TextureSource { name: NAME.to_owned(), rgba, normal: Some(normal), orm: None }
     });
     TextureSource {
         name: source.name.clone(),
         rgba: source.rgba.clone(),
         normal: source.normal.clone(),
         orm: None,
-        charts: 1,
     }
 }
 
@@ -258,7 +257,6 @@ fn cook() -> TextureSource {
         rgba,
         normal: Some(normals),
         orm: None,
-        charts: 1,
     }
 }
 
@@ -401,14 +399,14 @@ mod tests {
             size: crate::frame::TEXTURE_SIZE,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             fill: [255; 4],
-            charts: 1,
+            preserve_alpha: true,
             linear_cutout_rgb: true,
         };
         let normal_settings = crate::texture_cache::Settings {
             size: 1024, // frame::NORMAL_SIZE; the array constant is private.
             format: wgpu::TextureFormat::Rgba8Unorm,
             fill: [128, 128, 255, 255],
-            charts: 0,
+            preserve_alpha: false,
             linear_cutout_rgb: true,
         };
         let (mips, _) =
@@ -460,7 +458,6 @@ mod tests {
             rgba: RgbaImage::new(1, 1),
             normal: None,
             orm: None,
-            charts: 1,
         });
         let first = add_to_scene(&mut scene);
         let second = add_to_scene(&mut scene);

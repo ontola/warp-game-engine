@@ -56,7 +56,6 @@ pub const COOK_THREADS: Switch = Switch::new("KERN_COOK_THREADS");
 pub const CPU_SPANS: Switch = Switch::new("KERN_CPU_SPANS");
 pub const CULL_PROFILE: Switch = Switch::new("KERN_CULL_PROFILE");
 pub const CUTOUT_LINEAR_RGB: Switch = Switch::new("KERN_CUTOUT_LINEAR_RGB");
-pub const CARD_CUT: Switch = Switch::new("KERN_CARD_CUT");
 pub const CUT_HYSTERESIS: Switch = Switch::new("KERN_CUT_HYSTERESIS");
 pub const DIAGNOSTIC_HIDE: Switch = Switch::new("KERN_DIAGNOSTIC_HIDE");
 pub const DIRECT_DRAWS: Switch = Switch::new("KERN_DIRECT_DRAWS");
@@ -70,7 +69,6 @@ pub const FAR_SUN_SHADOW: Switch = Switch::new("KERN_FAR_SUN_SHADOW");
 pub const FAR_TREE_SHADOWS: Switch = Switch::new("KERN_FAR_TREE_SHADOWS");
 pub const FAR_TREE_SHADOW_FROM: Switch = Switch::new("KERN_FAR_TREE_SHADOW_FROM");
 pub const FAR_TREE_SHADOW_MIN_M: Switch = Switch::new("KERN_FAR_TREE_SHADOW_MIN_M");
-pub const FOREST_CARDS: Switch = Switch::new("KERN_FOREST_CARDS");
 pub const FOLIAGE_CUT: Switch = Switch::new("KERN_FOLIAGE_CUT");
 pub const FOLIAGE_OCCLUDERS: Switch = Switch::new("KERN_FOLIAGE_OCCLUDERS");
 pub const FOLIAGE_SUN_LOD: Switch = Switch::new("KERN_FOLIAGE_SUN_LOD");
@@ -102,7 +100,6 @@ pub const MEASURED_ERRORS: Switch = Switch::new("KERN_MEASURED_ERRORS");
 pub const NEAR_SHADOW_LOD: Switch = Switch::new("KERN_NEAR_SHADOW_LOD");
 pub const NEAR_SUN_SOURCE: Switch = Switch::new("KERN_NEAR_SUN_SOURCE");
 pub const NEEDLE_BRUSH_OWN: Switch = Switch::new("KERN_NEEDLE_BRUSH_OWN");
-pub const NEEDLE_CUT: Switch = Switch::new("KERN_NEEDLE_CUT");
 pub const OCCLUSION: Switch = Switch::new("KERN_OCCLUSION");
 pub const OCCLUSION_REJECT: Switch = Switch::new("KERN_OCCLUSION_REJECT");
 pub const OWNER_RANGE_INDEX: Switch = Switch::new("KERN_OWNER_RANGE_INDEX");
@@ -241,7 +238,6 @@ pub const ALL: &[&Switch] = &[
     &CPU_SPANS,
     &CULL_PROFILE,
     &CUTOUT_LINEAR_RGB,
-    &CARD_CUT,
     &CUT_HYSTERESIS,
     &DIAGNOSTIC_HIDE,
     &DIRECT_DRAWS,
@@ -255,7 +251,6 @@ pub const ALL: &[&Switch] = &[
     &FAR_TREE_SHADOWS,
     &FAR_TREE_SHADOW_FROM,
     &FAR_TREE_SHADOW_MIN_M,
-    &FOREST_CARDS,
     &FOLIAGE_CUT,
     &FOLIAGE_OCCLUDERS,
     &FOLIAGE_SUN_LOD,
@@ -287,7 +282,6 @@ pub const ALL: &[&Switch] = &[
     &NEAR_SHADOW_LOD,
     &NEAR_SUN_SOURCE,
     &NEEDLE_BRUSH_OWN,
-    &NEEDLE_CUT,
     &OCCLUSION,
     &OCCLUSION_REJECT,
     &OWNER_RANGE_INDEX,

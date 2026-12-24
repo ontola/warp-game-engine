@@ -73,11 +73,6 @@ pub enum SimplificationPolicy {
     /// each level keeps half of them, widened (piece_levels). Parts that are
     /// not made that way fall back to ThinFoliage.
     ThinPieces,
-    /// Many separate textured quads (a crown of cards): each level keeps half
-    /// of them, enlarged whole to the same area. Edge collapse has nothing to
-    /// merge there: it removed the small sprays and kept the long twigs, and
-    /// far crowns turned brown. Few quads fall back to AlphaCards.
-    CardPieces,
     /// Smooth terrain normals and bounded road-distance material coordinates.
     Terrain,
 }
@@ -405,8 +400,8 @@ pub fn thin_source_policy() -> SimplificationPolicy {
 const MIN_THIN_PIECES: usize = 32;
 
 /// Per level: the triangles (indices into the part's vertices, before the
-/// level's widening), the widening across and along each piece and the error. Level 0 is the part itself.
-struct PieceLevel { pieces: Vec<usize>, widen: f32, lengthen: f32, error: f32 }
+/// level's widening), the widening and the error. Level 0 is the part itself.
+struct PieceLevel { pieces: Vec<usize>, widen: f32, error: f32 }
 
 struct Piece { tris: Vec<u32>, verts: Vec<u32>, centre: glam::Vec3, axis: glam::Vec3, side: f32, length: f32 }
 
@@ -454,13 +449,7 @@ fn pieces_median(pieces: &[Piece]) -> f32 {
     l[l.len() / 2]
 }
 
-/// How much of a card's shift shows, against a needle's. Cards lie several
-/// deep in a crown, so where one goes its neighbours still cover most of it.
-const CARD_SHIFT_SHARE: f32 = 0.5;
-
-/// `cards`: enlarge the kept pieces whole, not only across, so their picture
-/// keeps its proportions.
-fn piece_levels(part: &Part<'_>, cards: bool) -> Option<(Vec<Piece>, Vec<PieceLevel>)> {
+fn piece_levels(part: &Part<'_>) -> Option<(Vec<Piece>, Vec<PieceLevel>)> {
     let pieces = pieces_of(part);
     if pieces.len() < MIN_THIN_PIECES { return None; }
     let median = pieces_median(&pieces);
@@ -481,9 +470,7 @@ fn piece_levels(part: &Part<'_>, cards: bool) -> Option<(Vec<Piece>, Vec<PieceLe
     };
     let mut order = small.clone();
     order.sort_by_key(|&i| morton(pieces[i].centre));
-    // Cards in Morton order from the start: their clusters are then compact.
-    let all = if cards { structure.iter().chain(&order).copied().collect() } else { (0..pieces.len()).collect() };
-    let mut levels = vec![PieceLevel { pieces: all, widen: 1.0, lengthen: 1.0, error: 0.0 }];
+    let mut levels = vec![PieceLevel { pieces: (0..pieces.len()).collect(), widen: 1.0, error: 0.0 }];
     let mut step = 1usize;
     // Halve until a handful of pieces is left: then the root is cheap.
     while order.len() / (step * 2) >= 4 {
@@ -496,11 +483,7 @@ fn piece_levels(part: &Part<'_>, cards: bool) -> Option<(Vec<Piece>, Vec<PieceLe
         let target = surface(&order, 1.0);
         let (mut lo_w, mut hi_w) = (1.0f32, order.len() as f32 / kept.len() as f32);
         for _ in 0..32 { let mid = 0.5 * (lo_w + hi_w); if surface(&kept, mid) < target { lo_w = mid } else { hi_w = mid } }
-        let (mut widen, mut lengthen) = (0.5 * (lo_w + hi_w), 1.0);
-        if cards {
-            widen = (target / surface(&kept, 1.0)).sqrt();
-            lengthen = widen;
-        }
+        let widen = 0.5 * (lo_w + hi_w);
         let mut error = levels.last().unwrap().error;
         // How far coverage moves, as the RMS over the thinned pieces: a
         // needle is sub-pixel long before its level is chosen, so what shows
@@ -508,14 +491,11 @@ fn piece_levels(part: &Part<'_>, cards: bool) -> Option<(Vec<Piece>, Vec<PieceLe
         // isolated needle whose neighbour went, ~6x the mean) kept every
         // brush at full detail to ~45 m.
         let moves = order.iter().map(|&i| kept.iter().map(|&k| pieces[k].centre.distance_squared(pieces[i].centre)).fold(f32::MAX, f32::min));
-        let moved = (moves.sum::<f32>() / order.len() as f32).sqrt();
-        error = error.max(if cards { CARD_SHIFT_SHARE * moved } else { moved });
-        // A card is an open spray: its growth shows as half its side.
-        let grows = if cards { 0.5 * (widen - 1.0) } else { widen - 1.0 };
-        for &k in &kept { error = error.max(grows * pieces[k].side); }
+        error = error.max((moves.sum::<f32>() / order.len() as f32).sqrt());
+        for &k in &kept { error = error.max((widen - 1.0) * pieces[k].side); }
         // Strictly increasing, so exactly one level matches any threshold.
         let error = error.max(levels.last().unwrap().error * 1.0001 + 1e-9);
-        levels.push(PieceLevel { pieces: structure.iter().copied().chain(kept).collect(), widen, lengthen, error });
+        levels.push(PieceLevel { pieces: structure.iter().copied().chain(kept).collect(), widen, error });
     }
     if levels.len() < 2 { return None; }
     Some((pieces, levels))
@@ -652,18 +632,11 @@ impl ClusterMesh {
             }
             let mut selected_policy = policy(part);
             if selected_policy == SimplificationPolicy::ThinPieces {
-                if let Some(levels) = locked.is_none().then(|| piece_levels(part, false)).flatten() {
+                if let Some(levels) = locked.is_none().then(|| piece_levels(part)).flatten() {
                     out.append_piece_levels(part, &levels);
                     continue;
                 }
                 selected_policy = SimplificationPolicy::ThinFoliage;
-            }
-            if selected_policy == SimplificationPolicy::CardPieces {
-                if let Some(levels) = locked.is_none().then(|| piece_levels(part, true)).flatten() {
-                    out.append_piece_levels(part, &levels);
-                    continue;
-                }
-                selected_policy = SimplificationPolicy::AlphaCards;
             }
             let base = out.vertices.len() as u32;
             out.vertices.extend_from_slice(part.vertices);
@@ -808,12 +781,12 @@ impl ClusterMesh {
             for &p in &level.pieces {
                 let piece = &pieces[p];
                 // Structure pieces (stalks) are not thinned and keep their width.
-                let (w, l) = if k > 0 && piece.length <= 2.0 * median { (level.widen, level.lengthen) } else { (1.0, 1.0) };
+                let w = if k > 0 && piece.length <= 2.0 * median { level.widen } else { 1.0 };
                 for &v in &piece.verts {
                     let mut vertex = part.vertices[v as usize];
                     let d = glam::Vec3::from(vertex.pos) - piece.centre;
                     let along = piece.axis * d.dot(piece.axis);
-                    vertex.pos = (piece.centre + along * l + (d - along) * w).to_array();
+                    vertex.pos = (piece.centre + along + (d - along) * w).to_array();
                     remap.insert(v, self.vertices.len() as u32);
                     self.vertices.push(vertex);
                 }
@@ -1224,13 +1197,13 @@ mod thin_piece_tests {
             let part = Part { vertices: &geometry.vertices, indices: &geometry.indices, material: 0 };
             let pieces = pieces_of(&part);
             let sweep = crate::vegetation_clod::build(&part);let is_sweep = sweep.is_some();
-            let thinned = piece_levels(&part, false).map(|(_, l)| l.len());
+            let thinned = piece_levels(&part).map(|(_, l)| l.len());
             let thin = used[k].1 & crate::scene::THIN_FOLIAGE != 0;
             let mesh = match sweep { Some(m) if thin => m, _ => ClusterMesh::build_with_policy(&[part], |_| if thin { thin_source_policy() } else { SimplificationPolicy::TexturedGeometry }) };
             let extent = geometry.vertices.iter().fold(0.0f32, |m, v| m.max(glam::Vec3::from(v.pos).length()));
             eprintln!("part {k}: {} instances, thin foliage {thin}, {} triangles, {} pieces, closed sweep {}, piece levels {thinned:?}, extent {extent:.3} m, {} levels",
                 used[k].0, geometry.indices.len() / 3, pieces.len(), is_sweep, mesh.levels);
-            if let Some((pieces, levels)) = piece_levels(&Part { vertices: &geometry.vertices, indices: &geometry.indices, material: 0 }, false) {
+            if let Some((pieces, levels)) = piece_levels(&Part { vertices: &geometry.vertices, indices: &geometry.indices, material: 0 }) {
                 let mut sides: Vec<f32> = pieces.iter().map(|p| p.side).collect(); sides.sort_by(f32::total_cmp);
                 let mut lengths: Vec<f32> = pieces.iter().map(|p| p.length).collect(); lengths.sort_by(f32::total_cmp);
                 eprintln!("    pieces: {} triangles each (median), length median {:.4} m max {:.4}, side median {:.5} m max {:.5}",
@@ -1287,45 +1260,6 @@ mod thin_piece_tests {
             let (pieces, collapse) = (ClusterMesh::build_with_policy(&part, |_| SimplificationPolicy::ThinPieces), ClusterMesh::build_with_policy(&part, |_| SimplificationPolicy::ThinFoliage));
             assert!(first(&pieces) * 4.0 < first(&collapse), "first thinned level at {} m, edge collapse at {} m", first(&pieces), first(&collapse));
             assert!(pieces.levels >= 5);
-        }
-    }
-
-    /// A crown of cards keeps its area at every level, and every card its shape.
-    #[test]
-    fn card_crowns_thin_by_cards_and_keep_their_area() {
-        let (mut vertices, mut indices) = (Vec::new(), Vec::new());
-        for i in 0..400u32 {
-            let t = i as f32;
-            let c = glam::Vec3::new((t * 2.399).cos() * t.sqrt() * 0.1, t * 0.02, (t * 2.399).sin() * t.sqrt() * 0.1);
-            let q = glam::Quat::from_euler(glam::EulerRot::YXZ, t * 1.7, t * 0.9, t * 0.3);
-            for (x, y) in [(-0.1, -0.2), (0.1, -0.2), (0.1, 0.2), (-0.1, 0.2)] {
-                vertices.push(Vertex { pos: (c + q * glam::Vec3::new(x, y, 0.0)).to_array(), normal: (q * glam::Vec3::Z).to_array(), uv: [x, y] });
-            }
-            indices.extend([0, 1, 2, 0, 2, 3].map(|k| i * 4 + k));
-        }
-        let mesh = ClusterMesh::build_with_policy(&[Part { vertices: &vertices, indices: &indices, material: 0 }], |_| SimplificationPolicy::CardPieces);
-        let mut thresholds: Vec<f32> = mesh.clusters.iter().map(|c| c.own_error).collect();
-        thresholds.sort_by(f32::total_cmp);
-        thresholds.dedup();
-        assert!(thresholds.len() >= 5, "{thresholds:?}");
-        let (full, whole) = area(&mesh, |c| c.own_error == 0.0);
-        assert_eq!(full, 800);
-        let mut last = full + 1;
-        for &t in &thresholds {
-            let (triangles, projected) = area(&mesh, |c| c.own_error <= t && c.parent_error > t);
-            assert!(triangles < last, "{triangles} triangles at {t}");
-            last = triangles;
-            // The sum of what faces each axis: few cards left turn unevenly.
-            assert!((projected.element_sum() / whole.element_sum() - 1.0).abs() < 0.25, "{projected} of {whole} at {t}");
-        }
-        assert!(last <= 16);
-        for c in &mesh.clusters {
-            for t in &mesh.tris[c.first_tri as usize..(c.first_tri + c.tri_count) as usize] {
-                let [a, b, d] = [0, 8, 16].map(|s| glam::Vec3::from(mesh.vertices[mesh.cluster_verts[(c.first_vert + ((t >> s) & 255)) as usize] as usize].pos));
-                let mut sides = [a.distance(b), b.distance(d), d.distance(a)];
-                sides.sort_by(f32::total_cmp);
-                assert!((sides[1] / sides[0] - 2.0).abs() < 1e-2, "a card lost its proportions: {sides:?}");
-            }
         }
     }
 

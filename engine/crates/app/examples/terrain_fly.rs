@@ -941,8 +941,10 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
         Some(arboretum::Stand::load(&mut scene, seed, *env, material, Vec2::new(centre.x, centre.z), world.branch_slots)?)
     } else { None };
     if world.arboretum && let Some(forest) = &mut scene.gpu_forest {
-        // The terrain's patches and all 24 forms, resident together.
-        forest.source_budget.vertices = forest.source_budget.vertices.max(POOL * 81 + scene.vertices.len() as u32);
+        // Terrain writes a fixed vertex prefix after the model catalog. Keep
+        // space for both that prefix and the paged copies of all 24 forms.
+        let prefix = scene.vertices.len() as u32;
+        forest.source_budget.vertices = forest.source_budget.vertices.max(POOL * 81 + 2 * prefix);
         // All 24 models are selectable without notice. Load their cuts before
         // presenting the first frame if the device can fit the catalog.
         forest.preload_pages = true;

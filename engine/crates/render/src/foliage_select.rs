@@ -262,10 +262,7 @@ impl Selector {
                     to_source|=nodes[child as usize].links[3]&4!=0;
                     children.push(child);children[i*2+1]+=1;child=nodes[child as usize].links[1];
                 }
-                // A card has a work table; its id takes the shadow splat
-                // word (error.w), which source geometry never books.
-                let card=node.links[3]&12==12;
-                if node.links[3]>>8==0 || card {
+                if node.links[3]>>8==0 {
                     // Bound history to 64 bytes per root even for bespoke
                     // hierarchies. Excess splits still obey the error cut.
                     let bit=if to_source && transition<128 {
@@ -273,7 +270,7 @@ impl Selector {
                         history_planes=history_planes.max(transition.div_ceil(32));
                         transition
                     }else{0};
-                    if card {uploaded[i].error[3]=bit as f32;} else {uploaded[nodes.len()+i].links[0]=bit;}
+                    uploaded[nodes.len()+i].links[0]=bit;
                 }
             }
         }
@@ -637,37 +634,6 @@ mod tests {
   let mut last=scale;for _ in 0..4 {let (_,_,s)=cut(1);assert!(s>=last);last=s;}
   // Back under the cap the target relaxes toward exact again.
   for _ in 0..4 {let (_,_,s)=cut(8);assert!(s<=last);last=s;}
- }
- /// A voxel root turns to cards, cards to the parts' cards or source, never
- /// back to a part's voxels; shadows step over every card and stay voxel.
- #[test]
- #[ignore="exclusive GPU card tier cut"]
- fn gpu_cards_stand_between_voxels_and_source_for_the_camera_only() {
-  let gpu=Gpu::new().unwrap();let (_,trees)=fixture(1);
-  let node=|first,end,id,error,flags|Node {sphere:[0.,0.,0.5,0.2],error:[error,0.,0.,0.],links:[first,end,id,flags]};
-  let nodes=[node(1,7,0,2.,2),node(2,7,1,0.1,12|(1<<8)),
-   node(3,5,2,0.5,0),node(4,5,3,0.02,12|(1<<8)),node(NONE,5,4,0.,4|(1<<8)),
-   node(6,7,5,0.5,0),node(NONE,7,6,0.,4|(1<<8))];
-  let empty=depth(&gpu,0.);
-  // Ortho: 0.71 px of error per metre and viewport pixel.
-  for (size,camera,shadow) in [(2,vec![0],vec![2,5]),(4,vec![1],vec![2,5]),(128,vec![3,6],vec![2,5]),(512,vec![4,6],vec![2,5])] {
-   let selector=Selector::new(&gpu,&nodes,&trees,8,8).unwrap();selector.refiner.set_error_cut(true);
-   let view=crate::part_wind::AnimationView {view_projection:Mat4::IDENTITY,viewport:[size;2]};
-   for consumer in [ConsumerView::camera(view),ConsumerView::shadow(view)] {
-    let role=if consumer.packed().unwrap().pixels[2]==0. {256}else{512};
-    // The second frame has history: the cut must hold.
-    for _ in 0..2 {
-     let mut enc=gpu.device.create_command_encoder(&Default::default());
-     selector.union_consumers_budget(&gpu,&mut enc,&[consumer],1.,8,[100;2],&empty).unwrap();gpu.queue.submit([enc.finish()]);
-     let count=read(&gpu,&selector.counters)[0]as usize;
-     let mut cut=selector.records.read(&gpu).chunks_exact(4).take(count).map(|r|r[1]).collect::<Vec<_>>();
-     if selector.demand.read(&gpu)[if role==256 {2}else{6}]!=0 {cut.push(0);}
-     cut.sort();
-     assert_eq!(&cut,if role==256 {&camera}else{&shadow},"viewport {size}, role {role}");
-     assert_eq!(selector.fallback.read(&gpu),[0]);
-    }
-   }
-  }
  }
  #[test]
  #[ignore="exclusive GPU camera and retained-shadow refinement queue"]
