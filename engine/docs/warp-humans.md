@@ -27,6 +27,21 @@ from zero to one. The fitted face responds independently of its body
 pose. When the samples stop the actor returns to the resting expression.
 This also lets an interrupted line release the face on a camera change.
 
+## Looking at something
+
+`humans.set(id, {look_at = point})` makes someone watch a point in the world
+until `look_at = false`. Set it again when the point moves, every tick if need
+be. The eyes jump to it, the head follows in about a third of a second and
+takes most of a large turn, and the lids go along when they look down. What is
+behind them they ignore: turn them with `yaw` first. Without it the eyes and
+head wander a little by themselves. Seated and traversing people keep the head
+of their pose and move only their eyes; at a table `eyes` of `humans.at_table`
+decides.
+
+```lua
+humans.set(guard, {look_at = humans.head(player)})
+```
+
 ## Seated activities in Luau
 
 After setting a fitted actor's pose to `"sit"`, call

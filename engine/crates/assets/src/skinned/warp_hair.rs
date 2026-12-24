@@ -37,15 +37,15 @@ fn behind(p: Vec3, recede: f32) -> f32 {
     let step = 0.002;
     let slope = |d: Vec3| (over(p + d * step) - over(p - d * step)) / (2. * step);
     // No hairline is drawn with a ruler.
-    let ragged = 0.0035 * noise(p, 0.007, 0x71) + 0.0025 * noise(p, 0.020, 0x72);
+    let ragged = 0.0042 * noise(p, 0.007, 0x71) + 0.0038 * noise(p, 0.020, 0x72);
     over(p) / (1. + slope(Vec3::X).powi(2) + slope(Vec3::Z).powi(2)).sqrt() + ragged
 }
 
 /// How thickly hair grows at a point of the head, 0 to 1: `p` in metres
 /// from the point between the eyes (x to the person's left, y up, z out of
-/// the face). It thickens over the first centimetre.
+/// the face). It thickens over the first centimetre and a half.
 pub(super) fn scalp(p: Vec3, recede: f32) -> f32 {
-    smooth(-0.001, 0.011, behind(p, recede))
+    smooth(-0.003, 0.015, behind(p, recede))
 }
 
 /// What the seed decides about a head of hair: a cut as a hairdresser
@@ -342,7 +342,7 @@ impl Cut {
     /// How far `p` lies under this person's hair, 0 at the hairline (where
     /// the skin is in plain view and light) to 1 a few centimetres in.
     pub fn under(&self, p: Vec3) -> f32 {
-        self.inside(p, 0.003, 0.028)
+        self.inside(p, 0.009, 0.030)
     }
 
     /// The same between `from` and `to` metres behind the hairline.
@@ -642,7 +642,7 @@ fn grow(root: Vec3, normal: Vec3, cut: Cut, skull: &Skull, id: u32) -> [Vec3; PO
     let edge = behind(cut.scalp_point(root), cut.recede);
     let length = if cut.coil > 0.5 {
         length * (0.5 + 0.5 * smooth(0., 0.012, edge))
-    } else if roll(38) > smooth(-0.002, 0.012, edge) {
+    } else if roll(38) > smooth(-0.002, 0.018, edge) {
         length.min(0.004 + 0.014 * roll(39))
     } else {
         length
@@ -1066,7 +1066,15 @@ pub(super) fn packed(points: &[[f32; 4]], cords: &[Vec3], rides: &[Vec3], jaw: i
             };
             // Drawn as wide as the hair of the head, or as straight hair is.
             let thin = if kind >= BROW { 0.55 } else { 0.62 };
-            let fine = if whisker { (255. * thin / cut.width()).round() as u32 } else { 255 };
+            let fine = if whisker {
+                thin / cut.width()
+            } else {
+                // The first hairs behind the hairline are down, not hair: the
+                // line is where they thicken, not where they stop.
+                let root = cut.scalp_point(metres[i / POINTS * POINTS]);
+                0.22 + 0.78 * smooth(-0.002, 0.022, behind(root, cut.recede))
+            };
+            let fine = (255. * fine).round() as u32;
             let d = d.map(|d| ((d / DEEPEST).min(1.).sqrt() * 255.).round() as u32);
             [
                 snorm(p[0]) | snorm(p[1] - 0.85) << 16,
@@ -1104,10 +1112,15 @@ pub(super) fn strands(body: &[BodyVertex], indices: &[u32], eyes: Vec3, skull: f
         .filter(|t| body[t[0] as usize].material != FACE)
         .map(|t| [0, 1, 2].map(|k| metres(body[t[k] as usize].position)));
     let skull_shape = Skull::of(&head_triangles(body, indices, eyes)).over(below);
+    // Over the forehead the hairs are finer (`packed`), so more of them grow.
+    let crowded = |p: Vec3, recede: f32| {
+        let p = cut.scalp_point(p);
+        1. + 1.8 * smooth(0.022, 0.006, behind(p, recede)) * smooth(-0.055, -0.020, p.z)
+    };
     // Hair-bearing area, to share the strands out evenly.
     let cover = |t: &[&BodyVertex; 3]| {
         let p = t.map(|v| metres(v.position));
-        0.5 * (p[1] - p[0]).cross(p[2] - p[0]).length() * cut.grows((p[0] + p[1] + p[2]) / 3.)
+        0.5 * (p[1] - p[0]).cross(p[2] - p[0]).length() * cut.grows((p[0] + p[1] + p[2]) / 3.) * crowded((p[0] + p[1] + p[2]) / 3., cut.recede)
     };
     // The budget is for a full head: where hair has gone, it is not made
     // up for elsewhere.
@@ -1115,7 +1128,7 @@ pub(super) fn strands(body: &[BodyVertex], indices: &[u32], eyes: Vec3, skull: f
         .iter()
         .map(|t| {
             let p = t.map(|v| metres(v.position));
-            0.5 * (p[1] - p[0]).cross(p[2] - p[0]).length() * scalp(cut.scalp_point((p[0] + p[1] + p[2]) / 3.), 0.)
+            0.5 * (p[1] - p[0]).cross(p[2] - p[0]).length() * scalp(cut.scalp_point((p[0] + p[1] + p[2]) / 3.), 0.) * crowded((p[0] + p[1] + p[2]) / 3., 0.)
         })
         .sum();
     let mut cords = Vec::new();
@@ -1226,7 +1239,7 @@ mod tests {
         }
     }
 
-    /// Hair thickens over about a centimetre of skin wherever the line runs,
+    /// Hair thickens over about a centimetre and a half of skin wherever the line runs,
     /// also at the temples, where it stands nearly upright.
     #[test]
     fn the_hairline_is_as_soft_at_the_temples_as_over_the_forehead() {
@@ -1244,7 +1257,7 @@ mod tests {
         }
         for y in [0.013, 0.02] {
             let temple = width(Vec3::new(0.072, y, 0.), Vec3::new(0.072, y, -0.08));
-            assert!((0.004..0.030).contains(&temple), "temple {temple}");
+            assert!((0.004..0.036).contains(&temple), "temple {temple}");
         }
     }
 
