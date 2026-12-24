@@ -152,8 +152,9 @@ mod tests {
         };
         let (_, top, head) = size(&normal);
         let (_, big_top, big_head) = size(&draw(&["big_head"], |_| {}).0);
-        // The skin under the chin is shared with the neck, which stays.
-        assert!((big_head / head - Vec3::splat(1.8)).abs().max_element() < 0.1, "BIG HEAD draws a head {:?} times as big", big_head / head);
+        // The skin under the chin is shared with the neck, which stays: how
+        // much of the height that is depends on the face.
+        assert!((big_head / head - Vec3::splat(1.8)).abs().cmplt(Vec3::new(0.03, 0.13, 0.03)).all(), "BIG HEAD draws a head {:?} times as big", big_head / head);
         assert!(big_top > top + 0.1);
 
         let (slender, _) = draw(&["slenderman"], |_| {});

@@ -246,8 +246,33 @@ impl Host {
         1 + bots >= low
     }
 
+    /// People the games count with: seated, and not on a break.
     pub fn human_count(&self) -> usize {
-        arr(&self.party["seats"]).iter().filter(|seat| seat["occupant"].get("player_id").is_some_and(|p| !p.is_null())).count()
+        let away = self.away();
+        self.seated().iter().filter(|id| !away.contains(id)).count()
+    }
+
+    fn seated(&self) -> Vec<String> { arr(&self.party["seats"]).iter().filter_map(|seat| seat["occupant"].get("player_id").filter(|p| !p.is_null()).map(s)).collect() }
+
+    /// Whether the host knows breaks (the desktop's; the browser and
+    /// Android hosts don't send `on_break`).
+    pub fn has_breaks(&self) -> bool { self.party["on_break"].is_array() }
+
+    /// Players on a break, first to sit down first.
+    pub fn on_break(&self) -> Vec<String> { arr(&self.party["on_break"]).iter().map(s).collect() }
+
+    /// Who the games leave out. As the host has it: with everybody on a
+    /// break the last one to sit down still counts.
+    fn away(&self) -> Vec<String> {
+        let mut away = self.on_break();
+        if self.seated().iter().all(|id| away.contains(id)) { away.pop(); }
+        away
+    }
+
+    fn couch_station(&self, id: &str) -> Station {
+        let back = self.on_break().iter().any(|p| p == id);
+        Station { id: "couch".into(), kind: "couch".into(), label: if back { "Back in the game" } else { "Take a break" }.into(),
+            action: if back { "back" } else { "break" }.into(), enabled: true, ..Default::default() }
     }
 
     fn phones(&self) -> Vec<String> { arr(&self.party["phones"]).iter().map(s).collect() }
@@ -255,10 +280,12 @@ impl Host {
     /// Seated players who hold what `game` is played with: (humans, able, phones).
     pub fn party_fit(&self, game: &Value) -> (i64, i64, i64) {
         let phones = self.phones();
+        let away = self.away();
         let play_with = get(game, "play_with", "controller");
         let mut fit = (0, 0, 0);
         for seat in arr(&self.party["seats"]) {
             let Some(id) = seat["occupant"].get("player_id").filter(|v| !v.is_null()) else { continue };
+            if away.contains(&s(id)) { continue; }
             let phone = phones.contains(&s(id));
             let pad = seat.get("controller").is_some_and(|c| !c.is_null()) || !phone;
             let able = match play_with.as_str() { "phone" => phone, "controller_and_phone" => pad && phone, "controller_or_phone" => pad || phone, _ => pad };
@@ -475,6 +502,7 @@ impl Host {
 
     /// What `p` can use where they stand, or None.
     pub fn station_for(&self, p: &Player) -> Option<Station> {
+        if p.sitting.is_some() { return Some(self.couch_station(&p.id)); }
         if !p.grounded || p.sleeping { return None; }
         let on_floor = p.y.abs() <= 0.1;
         // Stations follow what the camera shows: where the player appears
@@ -490,6 +518,8 @@ impl Host {
         if self.no_jukebox && (p.y - stand.top).abs() <= 0.1 && (stand.x0..=stand.x1).contains(&p.x) {
             return self.station_at(l::SWITCH, Some(&p.id));
         }
+        let on_couch = p.y > 0.7 && p.y < 1.7 && (l::COUCH.0..=l::COUCH.1).contains(&p.x);
+        if self.has_breaks() && on_couch { return Some(self.couch_station(&p.id)); }
         if !on_floor { return None; }
         self.station_at(x, Some(&p.id))
     }
@@ -523,6 +553,7 @@ impl Host {
                 action: "toggle_public".into(), enabled: true, ..Default::default() });
         }
         let id = player?;
+        if self.has_breaks() && (l::COUCH.0..=l::COUCH.1).contains(&x) { return Some(self.couch_station(id)); }
         if (x - l::EXIT_DOOR).abs() <= 0.6 {
             return Some(Station { id: "exit".into(), kind: "exit".into(), label: "Leave".into(), enabled: true, ..Default::default() });
         }

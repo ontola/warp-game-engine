@@ -22,6 +22,8 @@ fn test_face() -> RgbaImage {
 
 fn same(name: &str, ours: &RgbaImage) {
     let godot = image::open(format!("{}/tests/sprites/{name}.png", env!("CARGO_MANIFEST_DIR"))).unwrap().to_rgba8();
+    // Frames after the Godot lobby's (sitting on the couch) are Warp's own.
+    let ours = &image::imageops::crop_imm(ours, 0, 0, godot.width().min(ours.width()), ours.height()).to_image();
     assert_eq!(godot.dimensions(), ours.dimensions(), "{name}: size");
     let diff: Vec<_> = godot.enumerate_pixels().filter(|(x, y, p)| ours.get_pixel(*x, *y) != *p).take(5)
         .map(|(x, y, p)| format!("({x},{y}) godot {:?} rust {:?}", p.0, ours.get_pixel(x, y).0)).collect();

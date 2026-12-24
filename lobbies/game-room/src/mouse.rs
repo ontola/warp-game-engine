@@ -324,6 +324,8 @@ impl Lobby {
             // A browser tab has nothing to quit.
             "exit" => return (!self.caps().no_quit).then(exit_station),
             "privacy" => l::SWITCH,
+            // A break is somebody's own.
+            "couch" => return None,
             _ => l::JUKEBOX,
         };
         self.host.station_at(x, None)

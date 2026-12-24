@@ -16,7 +16,7 @@ const OY: i32 = 16;
 const HEAD: [f32; 2] = [16.0, 13.0];
 const RADIUS: i32 = 12;
 const INK: Color = crate::godot::rgb(0.043_137_256, 0.043_137_256, 0.070_588_24);
-pub const FRAMES: [&str; 12] = ["idle0", "idle1", "walk0", "walk1", "walk2", "walk3", "jump", "fall", "sleep", "carry", "throw", "cheer"];
+pub const FRAMES: [&str; 13] = ["idle0", "idle1", "walk0", "walk1", "walk2", "walk3", "jump", "fall", "sleep", "carry", "throw", "cheer", "sit"];
 pub const HATS: [&str; 7] = ["none", "cap", "crown", "party", "tophat", "beanie", "headphones"];
 pub const PORTRAIT: u32 = 32;
 
@@ -84,6 +84,13 @@ fn draw_frame(img: &mut RgbaImage, frame: &str, cloth: Color, skin: Color, face:
         rect(img, 9, 35, 16, 5, pants);
         rect(img, 20, 38, 5, 5, pants);
         rect(img, 16, 41, 9, 3, shoe);
+    } else if frame == "sit" {
+        // Towards us on the couch: knees at the edge, shins hanging down.
+        rect(img, 8, 36, 16, 4, pants.lightened(0.12));
+        for x in [8, 19] {
+            rect(img, x, 40, 5, 4, pants);
+            rect(img, x - i32::from(x == 8), 43, 6, 2, shoe);
+        }
     } else {
         for side in 0..2 {
             let x = if side == 0 { 11 } else { 17 } + legs[side];

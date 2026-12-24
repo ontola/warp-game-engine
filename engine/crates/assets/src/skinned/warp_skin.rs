@@ -614,6 +614,7 @@ fn overhang(q: Vec3, deep: f32) -> Vec3 {
 fn own_shape(q: Vec3, seed: u32, asked: &super::Features) -> Vec3 {
     let lump = |centre: Vec3, reach: f32| (-(q.distance_squared(centre)) / (reach * reach)).exp();
     let amount = |k: u32| unit(hash(seed ^ k)) + unit(hash(seed ^ k ^ 0x55)) - 1.;
+    let uneven = |k: u32| amount(k) * asked.crooked();
     // A little past what the seed draws.
     let ask = |asked: Option<f32>, k: u32| asked.map_or_else(|| amount(k), |a| 1.5 * a);
     // What no seed drew before stays closer to the average.
@@ -622,12 +623,12 @@ fn own_shape(q: Vec3, seed: u32, asked: &super::Features) -> Vec3 {
     let far = |asked: Option<f32>, k: u32| mild(asked.map(|a| 1.6 * a), k);
     let oval = |centre: Vec3, reach: Vec3| (-((q - centre) / reach).length_squared()).exp();
     let mut d = Vec3::ZERO;
-    d.x += 0.0030 * amount(0x401) * lump(Vec3::new(0., -0.036, 0.034), 0.022);
-    d.x += 0.0034 * amount(0x402) * lump(Vec3::new(0., -0.108, 0.010), 0.036);
-    d.x += 0.0020 * amount(0x403) * lump(Vec3::new(0., -0.076, 0.020), 0.030);
-    let brow = 0.0030 * amount(0x404);
-    let mouth = 0.0024 * amount(0x405);
-    let full = 0.0034 * amount(0x406);
+    d.x += 0.0030 * uneven(0x401) * lump(Vec3::new(0., -0.036, 0.034), 0.022);
+    d.x += 0.0034 * uneven(0x402) * lump(Vec3::new(0., -0.108, 0.010), 0.036);
+    d.x += 0.0020 * uneven(0x403) * lump(Vec3::new(0., -0.076, 0.020), 0.030);
+    let brow = 0.0030 * uneven(0x404);
+    let mouth = 0.0024 * uneven(0x405);
+    let full = 0.0034 * uneven(0x406);
     // And what is this person's own: how far the nose stands out, where its
     // tip lies, a hump or a dip on its bridge, the brow, the cheeks, the chin.
     d += Vec3::new(0., 0.0045 * ask(asked.nose_tip, 0x411), 0.0050 * ask(asked.nose_length, 0x412)) * lump(Vec3::new(0., -0.037, 0.036), 0.017);
@@ -705,11 +706,20 @@ pub(super) fn settle(body: &mut [BodyVertex], indices: &[u32], eyes: Vec3, age: 
             v.position + (sag(build.reference(p), old) + overhang(build.reference(p), deep) + own_shape(build.reference(p), seed, asked)) * Vec3::new(build.wide, build.long, build.long) / METRES
         })
         .collect();
+    let parted = [(asked.eye_open_inner, 0x42f), (asked.eye_open_middle, 0x430), (asked.eye_open_outer, 0x431)]
+        .map(|(asked, k)| asked.unwrap_or_else(|| unit(hash(seed ^ k)) - 0.5));
     // Eyes open along the way they close: the lid goes up over the ball, and
     // has that much further to come down.
-    let wide = 0.16 + asked.eye_size.map_or_else(|| 0.22 * (unit(hash(seed ^ 0x42e)) - 0.5), |e| 0.34 * e);
+    let wide = 0.08 + asked.eye_size.map_or_else(|| 0.22 * (unit(hash(seed ^ 0x42e)) - 0.5), |e| 0.34 * e);
     let moved: Vec<Vec3> = moved.into_iter().zip(body.iter_mut()).map(|(p, v)| {
-        let up = v.lid_closure * wide;
+        let x = ((p - eyes).x * METRES).abs() / build.wide;
+        // Each a share of the lid, together never more than one.
+        let parts = [(parted[0], 0.023), (parted[1], 0.032), (parted[2], 0.041)];
+        let [sum, all] = parts.iter().fold([0f32; 2], |[sum, all], (a, middle)| {
+            let share = (-((x - middle) / 0.007).powi(2)).exp();
+            [sum + a * share, all + share]
+        });
+        let up = v.lid_closure * (wide + 0.17 * sum / all.max(1e-3));
         v.lid_closure += up;
         p - up
     }).collect();
