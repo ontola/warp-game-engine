@@ -8,7 +8,8 @@ fn eval(game: &mut LuaGame, code: &str) -> String {
 }
 
 // Keep an exact count for the city and its rooms while separately accounting
-// for rival bodies, their markers, the pistols and per-view facade proxies.
+// for rival bodies, their markers, the pistols, per-view facade proxies and
+// the glass door leaves near players (four entities each).
 fn eval_entities(game: &mut LuaGame, code: &str) -> String {
     let counts = r#"
         local extras = 0
@@ -28,6 +29,13 @@ fn eval_entities(game: &mut LuaGame, code: &str) -> String {
         end
         assert(copies<=4, "at most one extra facade per view")
         extras += copies
+        for _, door in state.doors.doors do
+            for _, leaf in door.leaves do
+                assert(world.exists(leaf.panel))
+                for _, id in leaf.parts do assert(world.exists(id)) end
+                extras += 1 + #leaf.parts
+            end
+        end
         local base = (state.baseCount or 0) + extras
     "#;
     eval(game, &format!("{counts}\n{code}"))

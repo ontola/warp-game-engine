@@ -609,6 +609,7 @@ impl Character {
         if close_face {
             let eyes = eye_midpoint(&body);
             warp_skin::settle(&mut body, &indices, eyes, traits.sag, traits.lines, seed, &features);
+            super::warp_round::head(&mut body, &mut indices);
         }
         // A comic or made-up face has a beard only when asked for.
         let wanted = style.and_then(|s| {
@@ -676,7 +677,7 @@ impl Character {
                 seed,
                 brow: (level(brows * 0.8) / level(hair).max(1e-4)).clamp(0.3, 1.3),
                 lash: (0.004 / level(hair).max(1e-4)).clamp(0.12, 1.),
-                grey: 0.7 * cut.grey * cut.grey,
+                grey: 0.45 * cut.grey * cut.grey,
             });
             rides.splice(0..0, std::iter::repeat_n(Vec3::ZERO, grown.len()));
             grown.extend(fine);

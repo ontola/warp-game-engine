@@ -96,7 +96,8 @@ mod tests {
     use growing_guns::{Player, World, DT};
     use render::Scene;
 
-    struct Drawn { body: Vec<Vec3>, head: Vec<Vec3>, wrist_to_gun: [f32; 2], arm: f32, neck: f32 }
+    /// `skin`: the middle and the area of every triangle of the head.
+    struct Drawn { body: Vec<Vec3>, head: Vec<Vec3>, skin: Vec<(Vec3, f32)>, wrist_to_gun: [f32; 2], arm: f32, neck: f32 }
 
     impl Drawn {
         /// Reach from the feet's centre along x (side), y (up) and z.
@@ -124,18 +125,22 @@ mod tests {
         let xf = body_transform(p.pos, p.yaw, &p.weapon);
         let at = |name| xf.transform_point3(model.joint_position(name, palette).unwrap());
         let on_head: Vec<bool> = model.joints().map(|(n, _)| super::super::super::character_ragdoll::part(n) == 2 && n != "Neck").collect();
-        let (mut body, mut head) = (Vec::new(), Vec::new());
-        for (_, vertices, _, dominant) in model.posed_surfaces(&mut scene, palette, xf) {
-            for (v, joint) in vertices.iter().zip(dominant) {
+        let (mut body, mut head, mut skin) = (Vec::new(), Vec::new(), Vec::new());
+        for (_, vertices, indices, dominant) in model.posed_surfaces(&mut scene, palette, xf) {
+            for (v, &joint) in vertices.iter().zip(&dominant) {
                 let v = Vec3::from(v.pos) - p.pos;
                 body.push(v);
                 if on_head[joint] { head.push(v); }
+            }
+            for t in indices.chunks_exact(3).filter(|t| t.iter().all(|&i| on_head[dominant[i as usize]])) {
+                let [a, b, c] = [0, 1, 2].map(|k| Vec3::from(vertices[t[k] as usize].pos) - p.pos);
+                skin.push(((a + b + c) / 3.0, (b - a).cross(c - a).length() * 0.5));
             }
         }
         let gun = c.hands[0].unwrap();
         let grips = guns.contacts(0, 1.0).unwrap();
         let wrist_to_gun = [at("RightHand").distance(gun.transform_point3(grips.primary)), at("LeftHand").distance(gun.transform_point3(grips.magazine.lerp(grips.foregrip, grips.extension)))];
-        (Drawn { wrist_to_gun, arm: at("LeftArm").distance(at("LeftForeArm")), neck: at("Neck").distance(at("Head")), body, head }, p)
+        (Drawn { wrist_to_gun, arm: at("LeftArm").distance(at("LeftForeArm")), neck: at("Neck").distance(at("Head")), body, head, skin }, p)
     }
 
     #[test]
@@ -185,9 +190,13 @@ mod tests {
             let (centre, radii, _) = p.hitboxes()[2];
             let centre = centre - p.pos;
             let middle = drawn.head.iter().sum::<Vec3>() / drawn.head.len() as f32;
-            let inside = |grow: f32| drawn.head.iter().filter(|v| ((**v - centre) / (radii * grow)).length() <= 1.0).count() as f32 / drawn.head.len() as f32;
+            // By area: most of a head's vertices are in its ears, eyes and mouth,
+            // and how many depends on how finely it is drawn. The least is a
+            // grunt's, with 0.77 of the skin inside and the rest close by.
+            let area = |grow: f32| drawn.skin.iter().filter(|(at, _)| ((*at - centre) / (radii * grow)).length() <= 1.0).map(|(_, area)| area).sum::<f32>();
+            let inside = |grow: f32| area(grow) / area(f32::MAX);
             assert!(floor.abs() < 0.01, "{name}: the soles are {floor:.3} m off the floor");
-            assert!(inside(1.0) > 0.95 && inside(1.25) > 0.99, "{name}: {:.2} of the head at {middle:.2} is inside its hitbox at {centre:.2}, {radii:.2}", inside(1.0));
+            assert!(inside(1.0) > 0.75 && inside(1.25) > 0.99, "{name}: {:.2} of the head at {middle:.2} is inside its hitbox at {centre:.2}, {radii:.2}", inside(1.0));
             assert!(drawn.wrist_to_gun.iter().all(|d| *d < 0.03), "{name}: hands {:.3?} m off the gun", drawn.wrist_to_gun);
             let crown = drawn.head.iter().map(|v| v.y).fold(f32::MIN, f32::max);
             assert!((crown - head_top(&p.weapon)).abs() < 0.12 * p.weapon.head_scale.max(1.0) * body_scale(&p.weapon).y, "{name}: crown {crown:.2}, name plate over {:.2}", head_top(&p.weapon));

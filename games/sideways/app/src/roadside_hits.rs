@@ -6,7 +6,7 @@ use sideways::race::Race;
 
 #[path = "roadside_posts.rs"]
 mod posts;
-pub(crate) use posts::{PostShape, Posts};
+pub(crate) use posts::{Loose, PostShape, Posts};
 
 const HZ: f32 = 120.0;
 

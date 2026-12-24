@@ -26,6 +26,7 @@ pub mod online_web;
 pub mod party;
 pub mod plants;
 mod pointing_arm;
+pub mod props;
 pub mod ragdoll;
 mod room_lighting;
 mod room_scene;

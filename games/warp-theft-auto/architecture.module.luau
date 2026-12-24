@@ -117,6 +117,7 @@ function architecture.tower(s,b,shape,w,d,height,tone,surface)
 	for _,id in B.slab(plan,top,.4,{color=RIM,solid=false,tag="scenery"}) do
 		shells.part(b,id)
 	end
+	return plan
 end
 
 return architecture

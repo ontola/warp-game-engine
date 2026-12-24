@@ -944,6 +944,7 @@ fn data_file(c: &Core, name: &str) -> mlua::Result<std::path::PathBuf> {
 pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
     crate::storage::register(lua, api, core.clone())?;
     crate::vehicles::register(lua, api, core.clone())?;
+    crate::props::register(lua, api, core.clone())?;
     crate::motion::register(lua, api, core.clone())?;
     let define_table = |name: &str, t: Table, fns: Vec<(&str, mlua::Function)>| -> mlua::Result<()> {
         for (k, f) in fns { t.raw_set(k, f)?; }
@@ -2104,7 +2105,7 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("set", f!(core, move |_, (id, opts): (u32, Table)| {
             let mut c = lock(&core);
             sim(&c, "humans.set")?;
-            let o = options(&opts, &["pos", "yaw", "pose", "t", "tired", "coil", "visible", "grip", "support", "pitch", "motion", "grounded", "shirt", "skin"], "humans.set")?;
+            let o = options(&opts, &["pos", "yaw", "pose", "t", "tired", "coil", "visible", "grip", "support", "pitch", "motion", "grounded", "shirt", "skin", "look_at"], "humans.set")?;
             let Some(p) = c.humans.people.get_mut(&id) else { return Ok(false) };
             let mut up = false;
             let mut reset_phase = false;
@@ -2119,6 +2120,8 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                     "grip" => p.hold.grip = vec3(&v, "humans.set grip")?,
                     "support" => p.hold.support = vec3(&v, "humans.set support")?,
                     "pitch" => p.hold.pitch = number(&v, "humans.set pitch")?.clamp(-1.45, 1.45),
+                    // They watch it until told otherwise; false lets them look about again.
+                    "look_at" => p.gaze.wanted = if matches!(v, Value::Boolean(false) | Value::Nil) { None } else { Some(vec3(&v, "humans.set look_at")?) },
                     "tired" => p.tired = number(&v, "humans.set tired")?.clamp(0.0, 1.0),
                     "coil" => p.coil = number(&v, "humans.set coil")?.clamp(-1.0, 1.0),
                     // A pool with `dye = true` wears these; false goes back to the look's own.
