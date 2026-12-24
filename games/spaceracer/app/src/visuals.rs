@@ -470,6 +470,10 @@ impl Visuals {
         let mut scene = Scene {stage_sun:true,..Default::default()};
         scene.graphics.minimal_forward = minimum();
         scene.graphics.sharp_sprites=true;
+        // The stage stands still and its trees are huge: a leaf-card crown
+        // covers much of the sun map, layer upon layer. Draw those casters
+        // again every 48 m of flight, only the ships every frame.
+        scene.graphics.still_sun_guard_m=48.;
         let mut lighting = Lighting::default();
         if race.biome == "city" || race.biome == "cell" || race.biome == "ocean" {
             scene.sky = Some(primitives::gradient_sky(
