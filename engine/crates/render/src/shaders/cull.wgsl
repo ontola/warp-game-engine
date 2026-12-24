@@ -441,7 +441,7 @@ fn cull_instance(id: u32, li: u32) {
     if !workgroupUniformLoad(&branch_keep) { return; }
     let start = inst.first_cluster >> 12u;
     let count = inst.first_cluster & 0xfffu;
-    if VIRTUAL_PARALLEL {
+    if VIRTUAL_PARALLEL && count > 1u {
         // One lane per template: a branch's members are small, and a serial
         // member loop with barriers made a few large branches a long tail.
         for (var k = li; k < count; k += 64u) {
@@ -450,6 +450,8 @@ fn cull_instance(id: u32, li: u32) {
         }
         return;
     }
+    // Branch cards are one member with every cluster of a limb: there the
+    // lanes share its clusters, instead of one lane walking them all.
     for (var k = 0u; k < count; k++) {
         cull_member(member_id(id,k), compose_member(inst, instances[start + k]), li);
         workgroupBarrier();
