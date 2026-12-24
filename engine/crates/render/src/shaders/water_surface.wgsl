@@ -93,11 +93,15 @@ fn warp_water(p: vec3<f32>, dir: vec3<f32>, sun: vec3<f32>, time: f32, fw: f32, 
         // unresolved waves, re-dealt several times a second. Facets that face
         // the sun flash in the renderer's own (shadowed) sun highlight, so
         // the sun's path sparkles instead of glowing as one smooth blob.
-        let grain = max(fw * 1.5, 0.03);
+        // Only where the sun's mirror image lies: elsewhere the facets would
+        // only scatter the sky and the scene into noise.
+        let calm_n = normalize(vec3<f32>(-tilt.x, 1.0, -tilt.y));
+        let toward = smoothstep(0.82, 0.97, dot(reflect(dir, calm_n), sun));
+        let grain = max(fw * 2.0, 0.04);
         let cell = floor(p.xz / grain);
         let beat = floor(time * 7.0 + 7.0 * fract(cell.x * 0.37 + cell.y * 0.61));
         let facet = warp_water_grad(cell + vec2<f32>(beat * 7.13, beat * 3.71));
-        tilt += facet * (0.55 * length(lost)) * calm;
+        tilt += facet * (0.55 * length(lost)) * calm * toward;
     }
     let n = normalize(vec3<f32>(-tilt.x, 1.0, -tilt.y));
     let eta = 1.0 / 1.333;

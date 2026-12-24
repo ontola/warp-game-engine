@@ -151,6 +151,8 @@ struct Walker {
 }
 pub struct Stage {
     pub landscape: Arc<Landscape>,
+    /// Height of the forest lake's surface (none in other worlds).
+    pub lake: Option<f32>,
     pub obstacles: Vec<Obstacle>,
     pub lamps: Vec<LocalLight>,
     dynamic: Vec<(usize, Request)>,
@@ -1069,6 +1071,7 @@ impl Stage {
             crowd.as_ref().map_or(0, |c| c.len())
         );
         Ok(Self {
+            lake: (race.biome == "forest").then_some(water),
             landscape,
             obstacles,
             lamps,

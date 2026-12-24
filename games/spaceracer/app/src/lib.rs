@@ -1207,6 +1207,21 @@ impl Game for Racer {
             }
         }
         renderer.set_camera_up_axes(&app::in_view_order(&ups, &couch));
+        // The lake's reflections where screen space has nothing (a shore
+        // that left the picture): a live probe per view just above the
+        // water near the camera, moved in 250 m steps so it recaptures
+        // only after the camera has gone that far.
+        if let Some(level) = self.visuals.stage.lake {
+            let boxes: Vec<_> = cams.iter().map(|c| {
+                let at = (glam::Vec2::new(c.pos.x, c.pos.z) / 250.).round() * 250.;
+                render::reflection_probes::ProbeBox {
+                    capture: glam::Vec3::new(at.x, level + 12., at.y),
+                    min: glam::Vec3::new(at.x - 700., level - 2., at.y - 700.),
+                    max: glam::Vec3::new(at.x + 700., level + 220., at.y + 700.),
+                }
+            }).collect();
+            renderer.set_reflection_probes(&boxes)?;
+        }
         if let Some(done) = self.loading_progress() {
             menu_view::loading(&mut hud, frame.size.map(|x| x as f32 / ui_scale), done);
         } else if let Some(row) = self.menu {
