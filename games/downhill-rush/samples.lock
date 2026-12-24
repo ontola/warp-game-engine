@@ -1,0 +1,30 @@
+# CC0 recordings that replace the synth patch of the same name.
+
+[file.brook]
+path = "assets/audio/brook.ogg"
+sha256 = "073a223ca136c333d381f338cf6e3f3ae57751618f53fef80f0f8a2cf4b1989a"
+title = "0112 032412 bubbling brook 1min 96k"
+author = "cinningbao"
+license = "CC0-1.0"
+link = "https://freesound.org/s/365621/"
+
+[[sample]]
+name = "brook"
+file = "brook"
+db = 2.6
+loop = true
+
+# Single clicks of a freewheel, set at an even pace by tools/bake_hub.py.
+[file.freewheel]
+path = "assets/audio/freewheel.ogg"
+sha256 = "0d327999346854f47e4ff493ad21210562b283ad6011c308621dc430d53e03fd"
+title = "Bike chain"
+author = "payattention"
+license = "CC0-1.0"
+link = "https://freesound.org/s/80996/"
+
+[[sample]]
+name = "freewheel"
+file = "freewheel"
+db = 5.0
+loop = true

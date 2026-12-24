@@ -50,6 +50,9 @@ software Vulkan, no GPU timing).
   numbers, not by ear. In a patch, `env` times count from the point before.
 - Cars, houses and gates are baked models (`tools/bake_built.py`): 9,000
   triangles for a car (2,200 on phones), 2,400 for a chalet.
+- The brook and the freewheel are CC0 recordings (`samples.lock`); the patches
+  are the fallback. The freewheel is single clicks of a real hub laid at an
+  even pace (`tools/bake_hub.py`), played 15 to 36 clicks a second.
 
 ## Measured and open
 

@@ -185,7 +185,7 @@ local function new()
 		if speed then
 			-- A recording is played faster and slower instead.
 			if sound.recorded("freewheel") then
-				sound.set_param(voice, "rate", clamp(0.55 + speed / 14.0, 0.6, 1.5))
+				sound.set_param(voice, "rate", clamp(0.5 + speed / 16.0, 0.55, 1.4))
 			else
 				sound.set_param(voice, "speed", speed)
 			end
