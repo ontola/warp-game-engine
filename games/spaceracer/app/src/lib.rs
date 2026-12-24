@@ -1211,17 +1211,18 @@ impl Game for Racer {
             }
         }
         renderer.set_camera_up_axes(&app::in_view_order(&ups, &couch));
-        // The lake's reflections where screen space has nothing (a shore
-        // that left the picture): a live probe per view just above the
-        // water near the camera, moved in 250 m steps so it recaptures
-        // only after the camera has gone that far.
+        // The lake's reflections: a live probe per view just above the water
+        // near the camera, moved in 120 m steps so it recaptures only after
+        // the camera has gone that far. Its box reaches 4 km, so it reads as
+        // the far surroundings. The forest has no screen-space reflections
+        // (visuals.rs), so the probe's picture never meets a sharper one.
         if let Some(level) = self.visuals.stage.lake {
             let boxes: Vec<_> = cams.iter().map(|c| {
-                let at = (glam::Vec2::new(c.pos.x, c.pos.z) / 250.).round() * 250.;
+                let at = (glam::Vec2::new(c.pos.x, c.pos.z) / 120.).round() * 120.;
                 render::reflection_probes::ProbeBox {
                     capture: glam::Vec3::new(at.x, level + 12., at.y),
-                    min: glam::Vec3::new(at.x - 700., level - 2., at.y - 700.),
-                    max: glam::Vec3::new(at.x + 700., level + 220., at.y + 700.),
+                    min: glam::Vec3::new(at.x - 4000., level - 2., at.y - 4000.),
+                    max: glam::Vec3::new(at.x + 4000., level + 1500., at.y + 4000.),
                 }
             }).collect();
             // The forest's light does not change: capture a box once, when

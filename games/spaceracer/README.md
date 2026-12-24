@@ -45,8 +45,10 @@ sea-green alloy in the ocean and pale membrane in the cell, each under its
 own roof: timber rafters, sail panels, a swell of wave plates, membrane
 domes and the flat neon roof in the city. The forest lake is the engine's
 open water (`warp_water`) over a map of the lake's depth, so the shallows
-show the bed, the shore gets a line of foam and the full tier reflects the
-scene.
+show the bed, the shore gets a line of foam and the sun's path glitters.
+It reflects the shore from a live reflection probe per view, captured just
+above the water and moved in 120 m steps; the forest runs without
+screen-space reflections so no seam shows where those would end.
 Each world has its own rail light colour. These finishes are visual only. Boost arrows sit on dark inlays
 and repair strips stay green. The markings follow the same lane bounds
 as the simulation.

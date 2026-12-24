@@ -515,6 +515,12 @@ impl Visuals {
         lighting.sun_lux = race.environment.sun;
         lighting.sky_lux = race.environment.sky;
         lighting.ev100 = race.environment.exposure;
+        if race.biome == "forest" {
+            // The lake reflects from the live probes alone (lib.rs): screen-
+            // space reflections hit only what is on screen, and where they
+            // gave way to the probe the two pictures met in a visible seam.
+            lighting.traced_reflections = 0.;
+        }
         if race.biome == "city" {
             lighting.sun_color = Vec3::new(0.6, 0.72, 1.);
         }
