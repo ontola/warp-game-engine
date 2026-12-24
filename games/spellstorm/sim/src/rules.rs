@@ -953,6 +953,13 @@ fn read_monsters(t: &Table) -> mlua::Result<Vec<Monster>> {
             heals_from: opt_el("heals_from")?,
             burst: opt_el("burst")?,
             always_wet: flag("always_wet")?,
+            bleeds: match opt_str("bleeds")?.as_deref() {
+                None => None,
+                Some("red") => Some("red"),
+                Some("dark") => Some("dark"),
+                Some("bile") => Some("bile"),
+                Some(w) => return Err(bad("bleeds", &format!("{w:?} is not red, dark or bile"))),
+            },
             practice: flag("practice")?,
             raise: opt_str("raise")?.map(leak),
             solo: flag("solo")?,

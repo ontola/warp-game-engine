@@ -37,6 +37,7 @@
 //! python engine/tools/woodland.py --arboretum --out build/arboretum.
 //! F1 toggles Dev Mode. F12 opens all tree and flight settings.
 //! In the Swiss arboretum with seed 115, F7 visits the river and F8 the lake.
+//! R throws a stone. With --dump, --throw-at N presses R on tick N after warmup.
 #[path = "terrain_fly/arboretum.rs"]
 mod arboretum;
 use app::{Buttons, Controls, Draw, Frame, Game, Pointer};
@@ -485,6 +486,7 @@ impl Game for Fly {
             Some(h) => self.pos.y = floor + h,
             None => self.pos.y = self.pos.y.max(floor + 1.7),
         }
+        if c.pressed.has(Buttons::WEST) { self.throw_stone(); }
     }
 
     fn scene_tuning(&self) -> Option<&app::editor::SceneTuning> { self.inspector.as_ref().map(|t| &t.panel) }
@@ -645,7 +647,8 @@ impl Game for Fly {
         }
         let pos = self.prev.lerp(self.pos, frame.alpha);
         let cam = self.camera(pos, frame.alpha);
-        if let Some(t) = &mut self.inspector { t.update(frame, pos)?; }
+        let time = (self.ticks as f32 - 1.0 + frame.alpha) / TICK_HZ;
+        if let Some(t) = &mut self.inspector { t.update(frame, pos, time)?; }
         let [w, h] = frame.size;
         // Sharp sun shadow reaches about four times the height above the
         // ground, in steps of sqrt(2) (each step resizes the map), at most out
@@ -690,7 +693,7 @@ impl Game for Fly {
         }
         let mut light = self.light.clone();
         if let Some(t) = &self.inspector { light.snow = t.winter(); }
-        light.time = (self.ticks as f32 - 1.0 + frame.alpha) / TICK_HZ;
+        light.time = time;
         // KERN_LIGHT_DEBUG=N: the renderer's lighting debug view (1 sky
         // visibility, 2 albedo, 3 direct, 4 indirect, 5 specular), for crops.
         if let Some(d) = std::env::var("KERN_LIGHT_DEBUG").ok().and_then(|d| d.parse().ok()) { light.debug = d; }
@@ -1695,6 +1698,8 @@ fn main() -> Result<(), String> {
     // --dump N DIR: N consecutive headless frames as PNGs (flicker checks);
     // --pan DEG turns the camera that far right each frame (motion flicker).
     if let Some(n) = arg("--dump") {
+        let throw_at = arg("--throw-at").map(|s| s.parse::<u32>()).transpose().map_err(|_| "--throw-at TICK")?;
+        if throw_at.is_some() && game.inspector.is_none() { return Err("--throw-at needs --arboretum".into()); }
         let dir = args.windows(3).find(|w| w[0] == "--dump").map(|w| w[2].clone()).ok_or("--dump N DIR")?;
         let [w, h] = arg("--size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))).unwrap_or([1280, 720]);
         let gpu = render::Gpu::new()?;
@@ -1716,7 +1721,8 @@ fn main() -> Result<(), String> {
         for i in 0..n.parse::<u32>().map_err(|_| "--dump N DIR")? {
             // --climb holds climb: cloud and parallax checks while rising.
             let held = if args.iter().any(|a| a == "--climb") { Buttons(Buttons::SOUTH) } else { Buttons::default() };
-            game.tick(&[Controls { look: [pan, 0.0], mv: [0.0, forward], held, ..Default::default() }]);
+            let pressed = if throw_at == Some(i) { Buttons(Buttons::WEST) } else { Buttons::default() };
+            game.tick(&[Controls { look: [pan, 0.0], mv: [0.0, forward], held, pressed, ..Default::default() }]);
             if freeze == Some(i) {
                 headless.renderer().ok_or("freezing requires a warmed forest")?.freeze_forest_snapshot(true);
             }

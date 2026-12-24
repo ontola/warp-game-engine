@@ -42,20 +42,24 @@ fn sky_dir_uv(d: vec3<f32>) -> vec2<f32> {
     return vec2<f32>(u, v);
 }
 
-fn sky_radiance(d: vec3<f32>) -> vec3<f32> {
+fn sky_rgba(d: vec3<f32>) -> vec4<f32> {
     let dims = vec2<i32>(textureDimensions(sky_tex));
     let pixel = sky_dir_uv(d) * vec2<f32>(dims) - 0.5;
     let base = vec2<i32>(floor(pixel));
     let weight = fract(pixel);
-    var samples: array<vec3<f32>,4>;
+    var samples: array<vec4<f32>,4>;
     for (var corner=0u;corner<4u;corner++) {
         let offset=vec2<i32>(i32(corner&1u),i32(corner>>1u));
         let p=base+offset;
         // Equirectangular longitude wraps, latitude clamps at the poles.
         let coord=vec2<i32>((p.x%dims.x+dims.x)%dims.x,clamp(p.y,0,dims.y-1));
-        samples[corner]=textureLoad(sky_tex,coord,0).rgb;
+        samples[corner]=textureLoad(sky_tex,coord,0);
     }
-    return mix(mix(samples[0],samples[1],weight.x),mix(samples[2],samples[3],weight.x),weight.y)*light.sky.x;
+    return mix(mix(samples[0],samples[1],weight.x),mix(samples[2],samples[3],weight.x),weight.y);
+}
+
+fn sky_radiance(d: vec3<f32>) -> vec3<f32> {
+    return sky_rgba(d).rgb * light.sky.x;
 }
 
 // Exact column integral of exp(-max(world_y,0)/height_scale) along a finite

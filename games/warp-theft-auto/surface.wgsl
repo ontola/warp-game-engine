@@ -1089,6 +1089,56 @@ fn pm_lift(s: SurfaceIn) -> SurfaceOut {
     return SurfaceOut(base,s.n,.38,.16,light);
 }
 
+// Wind across the bay and a southbound tidal stream along East Docks.
+// Project the long swell into the view ray before sampling fine waves. The
+// distant sea is a single opaque plane. Keep detail tied to pixel size.
+fn pm_sea(s: SurfaceIn) -> SurfaceOut {
+    let fw=max(length(s.dx.xz),length(s.dy.xz));
+    let detail=1.-smoothstep(.10,.56,fw);
+    let far=1.-smoothstep(.55,4.,fw);
+    let t=s.time;
+    let q=s.p.xz;
+    let wind=vec2f(-.83,.56);
+    let along=dot(q,wind);
+    let across=dot(q,vec2f(.56,.83));
+    let gust=fs_noised(q*.042+vec2f(t*.076,-t*.04),517u).x;
+    let u=along*.53-2.28*t+.45*sin(.25*across+.24*t)+.64*gust;
+    let v=dot(q,vec2f(-.34,.83))-2.97*t+.57*gust;
+    let height=(.115*sin(u)+.045*sin(v))*far;
+    let p=q-s.dir.xz*height/max(.26,abs(s.dir.y));
+    let swell=(.061*cos(u)*wind+.045*cos(v)*vec2f(-.34,.83))*far;
+    // The sea wall and two concrete crane platforms are fixed. Leave the
+    // west side open to the editable cape. The moving ferry submits contacts.
+    let pier=length(max(abs(vec2f(p.x-181.,abs(p.y+3.)-111.))-vec2f(6.,9.5),vec2f(0.)));
+    let wall=length(max(abs(p)-vec2f(178.),vec2f(0.)));
+    let shore=min(pier,wall);
+    let wash=(1.-smoothstep(.0,1.42,shore))*(.67+.27*sin(t*2.7+along+.87*sin(across)));
+    let tide=vec2f(-.38,.96)*(.84+.21*gust);
+    var motion: WaterMotion;
+    if detail>0. {
+        var broken: WaterMotion;
+        // Match the effective waterline radii in harbor.breakwater().
+        if p.x>182. && p.x<208. && p.y>81. && p.y<132. {
+            let rocks=array<vec3f,4>(vec3f(195.,88.,1.55),vec3f(200.5,94.2,1.10),
+                vec3f(193.,118.,1.35),vec3f(189.4,124.6,.98));
+            for(var i=0u;i<4u;i++) {
+                water_breaker(p,normalize(tide),t,vec4f(rocks[i],1.),&broken);
+            }
+        }
+        motion=water_response(vec3f(p.x,s.p.y,p.y),tide,4.,t,2.7,broken);
+    }
+    let churn=(motion.foam+wash)*detail;
+    let drift=tide+motion.turn*length(tide)*detail;
+    let micro=water_waves(p,t,drift,0.,4.,fw,churn);
+    let tilt=swell+motion.slope*detail+micro.xy;
+    let n=normalize(vec3f(-tilt.x,1.,-tilt.y));
+    let chop=clamp(.47+gust*.61+height*.81+motion.rise*.68,0.,1.);
+    let body=mix(vec3f(.009,.058,.081),s.tint*vec3f(.45,.71,.65),chop);
+    let color=mix(body,vec3f(.63,.76,.73),micro.z);
+    let rough=mix(.105+.17*(1.-detail),.64,micro.z);
+    return SurfaceOut(color,n,rough,0.,vec3f(0.));
+}
+
 fn game_surface(s: SurfaceIn) -> SurfaceOut {
     let aa=clamp(max(length(s.dx),length(s.dy))*0.56,0.012,0.5);
     var out=SurfaceOut(s.tint,s.n,s.rough,s.metal,vec3<f32>(0.0));
@@ -1169,6 +1219,8 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     }
     if s.kind==1u || s.kind==2u || s.kind==3u || s.kind==8u { return pm_facade(s,aa); }
     if s.kind==5u {
+        // Old Town's fountain uses the same material above street level.
+        if s.p.y < -3.0 { return pm_sea(s); }
         let p=s.p.xz;
         let footprint=max(length(s.dx.xz),length(s.dy.xz));
         let reach=length(p);

@@ -19,43 +19,26 @@ const BLEND_WATER: u32 = 8u;
 @group(2) @binding(0) var<storage, read> blend_triangles: array<BlendTriangle>;
 @group(2) @binding(1) var<storage, read> blend_order: array<u32>;
 
-struct WaterStroke {
-    endpoints: vec4f,
-    // Relative ages at start and end, water level and source energy.
-    params: vec4f,
-}
-struct WaterStrokes {
+struct WaterObstacles {
     info: vec4f,
-    strokes: array<WaterStroke, 32>,
+    rocks: array<vec4f, 32>,
 }
-@group(2) @binding(2) var<uniform> water_strokes: WaterStrokes;
+@group(2) @binding(2) var<uniform> water_obstacles: WaterObstacles;
 
-// Slope, aerated water coverage and energy. Join overlapping strokes by
-// their strongest disturbance, so extra samples never turn the wake white.
-fn surface_wake(p: vec3f, turbulence: f32) -> vec4f {
-    var disturbed = vec4f(0.);
-    for (var i = 0u; i < u32(water_strokes.info.x); i++) {
-        let s = water_strokes.strokes[i];
-        let ab = s.endpoints.zw - s.endpoints.xy;
-        let ap = p.xz - s.endpoints.xy;
-        let along = clamp(dot(ap, ab) / max(dot(ab, ab), 0.00001), 0., 1.);
-        let radial = ap - ab * along;
-        let r2 = dot(radial, radial);
-        if r2 > 2.56 || abs(p.y - s.params.z) > 0.3 { continue; }
-        let age = mix(s.params.x, s.params.y, along);
-        let lifetime = 1. - smoothstep(0.06, water_strokes.info.y, age);
-        let r = sqrt(r2 + 0.0001);
-        let edge = r - 0.14 - age * 1.55 + (turbulence - 0.5) * 0.11;
-        let crest = 1. - smoothstep(0., 0.25, abs(edge));
-        let churn = (1. - smoothstep(0.07, 0.39, r)) * (1. - smoothstep(0., 0.62, age));
-        let energy = s.params.w * lifetime * max(crest, churn);
-        if energy > disturbed.w {
-            let slope = radial / r * (0.25 * sin(edge * 19. + turbulence * 2.));
-            let bubbles = smoothstep(0.37, 0.95, turbulence + churn * 0.18);
-            disturbed = vec4f(slope * energy, energy * bubbles, energy);
+fn channel_motion(p: vec3f, velocity: vec2f, depth: f32) -> WaterMotion {
+    var broken: WaterMotion;
+    let speed = length(velocity);
+    if speed > 0.25 {
+        let axis = velocity / speed;
+        for (var i = 0u; i < u32(water_obstacles.info.x); i++) {
+            let b = water_obstacles.rocks[i];
+            // Two streams can cross in XZ at different heights.
+            if abs(p.y - b.y) < 1.5 {
+                water_breaker(p.xz, axis, light.anim.x, vec4f(b.xz, b.w, 1.), &broken);
+            }
         }
     }
-    return disturbed;
+    return water_response(p, velocity, depth, light.anim.x, 1., broken);
 }
 
 struct BlendVertex {
@@ -85,9 +68,21 @@ fn transparent_vs(@builtin(vertex_index) corner: u32, @builtin(instance_index) i
         + az * local_normal.z / max(dot(az, az), 1e-8);
     var out: BlendVertex;
     out.world = wind_position(tri.owner, inst.r1.w, xform(inst, pos_of(v)));
-    out.position = view.view_proj * vec4<f32>(out.world, 1.0);
-    out.normal = safe_normalize(wind_normal(tri.owner, normal));
     out.uv = vec2<f32>(vertex_f32(v + 6u), vertex_f32(v + 7u));
+    if (tri.flags & BLEND_WATER) != 0u {
+        // Transform directions without changing the speed in metres/second.
+        let axis = safe_normalize(ax).xz * local_normal.x + safe_normalize(az).xz * local_normal.z;
+        var current = vec2f(0.);
+        if local_normal.y < -0.5 { current = axis; }
+        else if abs(local_normal.y) < 0.01 { current = 0.7 * axis; }
+        // Keep the undisplaced Y for level tests at the fragment.
+        out.normal = vec3f(current.x, out.world.y, current.y);
+        let rise = channel_motion(out.world, current, out.uv.x).rise;
+        out.world.y += rise * smoothstep(0., 0.95, out.uv.y);
+    } else {
+        out.normal = safe_normalize(wind_normal(tri.owner, normal));
+    }
+    out.position = view.view_proj * vec4<f32>(out.world, 1.0);
     out.triangle = id;
     out.phase = entry >> 30u;
     return out;
@@ -140,43 +135,20 @@ fn transparent_color(in: BlendVertex, front: bool) -> vec4<f32> {
     var n = safe_normalize(in.normal);
     var foam = 0.;
     if water {
-        let t = light.anim.x;
-        let current = select(vec2f(0.), n.xz, abs(n.y) < 0.01);
-        let up = select(n, vec3f(0., 1., 0.), abs(n.y) < 0.01);
-        // Two overlapping advection intervals keep bends from stretching
-        // as the clock advances. Fade fine capillaries before they alias.
-        let phase = fract(t * 0.38);
-        let a = p.xz - current * (phase - 0.5) * 1.85;
-        let b = p.xz - current * (fract(phase + 0.5) - 0.5) * 1.85;
-        let w = abs(phase * 2. - 1.);
-        // Use the stable integer lattice even kilometres from the origin.
-        // Bend the fine ripples around eddies and break up the foam with
-        // a second, rotated octave instead of projecting a square grid.
-        let flow = mix(rock_noise_gradient(a * 2.8, 41u), rock_noise_gradient(b * 2.8, 41u), w);
-        let coarse = 0.5 + 0.5 * flow.x;
-        let turn = mat2x2f(vec2f(0.8, 0.6), vec2f(-0.6, 0.8));
-        let curl = flow.yz * 0.22;
-        let detail_a = rock_noise_gradient((turn * a) * 11. + curl, 71u).x;
-        let detail_b = rock_noise_gradient((turn * b) * 11. + curl, 71u).x;
-        let detail = 1. - smoothstep(0.024, 0.12, pixel_span);
-        let chop = 0.5 * mix(detail_a, detail_b, w) * detail;
-        var turbulence = 0.5 + chop;
-        if water_strokes.info.x > 0. && pixel_span < 0.06 {
-            let speckle = rock_noise_gradient(p.xz * 43. + curl + vec2f(chop, -chop), 23u).x;
-            turbulence = 0.5 + chop * 0.7 + flow.x * 0.11
-                + speckle * 0.32 * (1. - smoothstep(0.012, 0.06, pixel_span));
-        }
-        let wave = dot(p.xz, vec2f(4.5, 9.7)) - 2.7 * t + coarse * 4.7;
-        let cross_wave = dot(p.xz, vec2f(-12.2, 5.3)) - 1.5 * t - coarse * 6.1;
-        let wake = surface_wake(p, turbulence);
-        let slope = (vec2f(0.023, 0.049) * cos(wave) + vec2f(-0.038, 0.017) * cos(cross_wave)
-            + vec2f(chop, -chop) * (0.089 + 0.19 * wake.w)) * (1. - smoothstep(0.09, 0.42, pixel_span));
-        let twist = slope * smoothstep(0.0, 0.11, in.uv.x) + wake.xy;
-        n = safe_normalize(up + vec3f(twist.x, 0., twist.y));
-        let shoal = 1. - smoothstep(0.07, 0.34, in.uv.x);
-        foam = min(0.85, wake.z * 0.86 + 0.11 * shoal * smoothstep(0.95, 1.2, coarse + chop));
-        base = mix(base * (0.85 + 0.25 * coarse), vec3f(0.68, 0.75, 0.74), foam);
-        let path = max(in.uv.x, 0.) / max(0.40, dot(v, up));
+        let current = in.normal.xz;
+        let rest = vec3f(p.x, in.normal.y, p.z);
+        let speed = length(current);
+        let rapids = smoothstep(0.9, 4.6, speed);
+        let detail = 1. - smoothstep(0.06, 0.30, pixel_span);
+        var motion: WaterMotion;
+        if detail > 0. { motion = channel_motion(rest, current, in.uv.x); }
+        let flow = current + motion.turn * (speed * detail);
+        let waves = water_waves(p.xz, light.anim.x, flow, rapids, in.uv.x, pixel_span, motion.foam * detail);
+        let tilt = waves.xy * smoothstep(0., 0.11, in.uv.x) + motion.slope * detail;
+        n = normalize(vec3f(-tilt.x, 1., -tilt.y));
+        foam = waves.z;
+        base = mix(base, vec3f(0.66, 0.76, 0.75), foam);
+        let path = max(in.uv.x, 0.) / max(0.40, dot(v, n));
         alpha *= mix(0.15 + 0.85 * (1. - exp(-1.6 * path)), 1., foam);
     }
     if (tri.flags & BLEND_DOUBLE_SIDED) != 0u && dot(n, v) < 0.0 { n = -n; }

@@ -566,6 +566,7 @@ fn context(capture:&Value,view_index:usize)->Result<(sideways::stage::Stage,Came
         "mist"=>light.fog_density=0.011,"wet"=>{light.shadow_strength=0.5;light.wetness=0.85;}
         _=>return Err("unknown capture weather".into()),
     }
+    light.snow=stage.vegetation.ground_snow();
     light.sun_dir=vector(&r["sun_direction"])?;
     for key in ["sun_lux","sky_lux","ev100","lod_pixels","gi","contact_occlusion","reflection_occlusion","near_shadows"] {
         light.set(&format!("{key}={}",number(&r[key])?))?;

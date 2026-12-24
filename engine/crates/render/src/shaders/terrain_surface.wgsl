@@ -26,7 +26,8 @@ fn field_unpack(uv: vec2<f32>) -> array<f32, 7> {
     let a = raw.x;
     let b = raw.y;
     let w = f32((b >> 8u) & 63u) / 63.0;
-    return array<f32, 7>(f32(a & 255u) / 255.0, f32((a >> 8u) & 255u) / 255.0, f32((a >> 16u) & 255u) / 255.0,
+    let wet = select(f32((a >> 16u) & 255u) / 255.0, f32(a >> 18u) / 63.0, uv.x < 0.0);
+    return array<f32, 7>(f32(a & 255u) / 255.0, f32((a >> 8u) & 255u) / 255.0, wet,
         f32(b & 255u) / 255.0, w * w * 2.55, f32((b >> 14u) & 31u) / 31.0, f32((b >> 19u) & 31u) / 31.0);
 }
 
@@ -37,14 +38,6 @@ fn field_attr(s: SurfaceIn) -> FieldAttr {
     var v: array<f32, 7>;
     for (var k = 0; k < 7; k++) { v[k] = a[k] * s.bary.x + b[k] * s.bary.y + c[k] * s.bary.z; }
     return FieldAttr(v[0], v[1], v[2], v[3], v[4], v[5], v[6]);
-}
-
-// The upper byte of each moving-water channel stores signed sqrt
-// velocity, biased into the range 0xa0..0xde (procedural_terrain.wgsl).
-fn field_current(uv: vec2<f32>) -> vec2<f32> {
-    if uv.x >= 0.0 { return vec2<f32>(0.0); }
-    let v = (vec2<f32>(bitcast<vec2<u32>>(uv) >> vec2<u32>(24u)) - 191.0) / 31.0;
-    return 6.0 * v * abs(v);
 }
 
 // Integer-hash value noise: the shared sin hash breaks up into flat
@@ -1647,11 +1640,19 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
             let velocity = field_current(s.uv0) * s.bary.x + field_current(s.uv1) * s.bary.y + field_current(s.uv2) * s.bary.z;
             let speed = length(velocity);
             let rapids = smoothstep(0.9, 4.6, speed);
-            let waves = water_waves(wuv, s.time, velocity, rapids, f.water, fw);
+            let detail = 1.0 - smoothstep(0.06, 0.30, fw);
+            var motion: WaterMotion;
+            if detail > 0.0 {
+                let rock_bed = dot(s.bary, vec3<f32>(field_rapids(s.uv0), field_rapids(s.uv1), field_rapids(s.uv2)));
+                motion = water_motion(p, velocity, f.water, s.time, rock_bed);
+            }
+            let flow = velocity + motion.turn * (speed * detail);
+            let waves = water_waves(wuv, s.time, flow, rapids, f.water, fw, motion.foam * detail);
             // Tilt the surface with the channel, but keep the bank normals
             // out of the flat lake. The z component of waves is froth.
             let plane = mix(vec3<f32>(0.0, 1.0, 0.0), n, smoothstep(0.4, 1.7, speed));
-            wn = normalize(plane - vec3<f32>(waves.x, 0.0, waves.y));
+            let tilt = waves.xy + motion.slope * detail;
+            wn = normalize(plane - vec3<f32>(tilt.x, 0.0, tilt.y));
             let film = smoothstep(0.08, 0.6, footprint);
             let metres = mix(f.water, max(f.water, depth * 0.8), max(film, ditch.x));
             let body = water_body(c, metres, s.dir, wn, wuv, s.time, fw, rapids);
@@ -1703,7 +1704,7 @@ fn water_drift(p: vec2<f32>, travel: vec2<f32>, phase: f32, seed: u32) -> vec3<f
 
 // Surface gradient in x,z and coverage of aerated crests. Filter out
 // short waves first so distant water doesn't glitter without TAA.
-fn water_waves(p: vec2<f32>, time: f32, velocity: vec2<f32>, rapids: f32, depth: f32, fw: f32) -> vec3<f32> {
+fn water_waves(p: vec2<f32>, time: f32, velocity: vec2<f32>, rapids: f32, depth: f32, fw: f32, churn: f32) -> vec3<f32> {
     let broad = 1.0 - smoothstep(0.12, 0.65, fw);
     let mid = 1.0 - smoothstep(0.035, 0.16, fw);
     let fine = 1.0 - smoothstep(0.009, 0.044, fw);
@@ -1742,9 +1743,23 @@ fn water_waves(p: vec2<f32>, time: f32, velocity: vec2<f32>, rapids: f32, depth:
         let crest = run.x + eddy.x * (0.52 * mid) + 0.68 * streak;
         let froth = smoothstep(0.19, 0.55, crest + 0.12 * shoal);
         let broken = smoothstep(0.02, 0.36, run.x + 0.45 * shoal + streak);
-        let edge = 1.0 - smoothstep(0.0, 0.075, abs(eddy.x + 0.69 * streak - 0.1));
-        foam = broad * (rapids * froth * 0.74 + (0.29 * rapids + 0.38 * shoal) * edge * broken * mid);
+        let edge = 1.0 - smoothstep(0.0, 0.14, abs(eddy.x + 0.69 * streak - 0.1));
+        foam = broad * (rapids * froth * 0.34 + (0.15 * rapids + 0.19 * shoal) * edge * broken * mid);
+        if churn > 0.0 {
+            // The foam at the shoulders tears into fine strands and
+            // holes. Let those merge into the mean coverage in the distance.
+            let spray = water_drift(p * 15.0 + bubbles.x * 0.62, velocity * 4.65, time / 0.31 + gust, 149u);
+            let grain = (0.66 * bubbles.x + 0.50 * streak + 0.66 * spray.x) * fine;
+            let white = min(churn, 1.03) + 0.76 * eddy.x * mid + 0.32 * run.x + grain;
+            let lace = smoothstep(0.21, 0.96, white);
+            let web = 1.0 - smoothstep(0.025, 0.14, abs(white - 0.25));
+            let filaments = lace * (0.85 + 0.28 * spray.x * fine) + 0.36 * web * mid;
+            foam = max(foam, min(filaments, 0.96) * min(churn * 2.2, 1.0));
+            slope += (eddy.yz * mid + 0.46 * bubbles.yz * fine) * (0.14 * churn);
+        }
     }
+    // Impacts also disturb standing water.
+    foam = max(foam, (1.0 - moving) * smoothstep(0.18, 1.1, churn + small.x * fine * 0.18));
     return vec3<f32>(slope, foam);
 }
 

@@ -29,7 +29,7 @@ pub const PROCEDURAL: u32 = 128;
 mod layers;
 pub use layers::{ForestBand, GrassProxy, TerrainLayers};
 
-const SHADER: &str = include_str!("shaders/procedural_terrain.wgsl");
+pub(crate) const SHADER: &str = concat!(include_str!("shaders/water_motion.wgsl"), "\n", include_str!("shaders/procedural_terrain.wgsl"));
 
 /// The reserved pool, made by [`reserve`] before the renderer.
 #[derive(Clone, Debug)]
@@ -1420,6 +1420,11 @@ impl TerrainSelection {
 pub(crate) struct TerrainRenderer {
     spec: TerrainSpec,
     pipeline: wgpu::ComputePipeline,
+    waves: wgpu::ComputePipeline,
+    displaced: std::sync::atomic::AtomicBool,
+    rest: wgpu::Buffer,
+    tables: wgpu::Buffer,
+    clock_offset: u64,
     layout: wgpu::BindGroupLayout,
     params: wgpu::Buffer,
     jobs: Mutex<(wgpu::Buffer, wgpu::BindGroup)>,
@@ -1430,7 +1435,7 @@ pub(crate) struct TerrainRenderer {
 }
 
 impl TerrainRenderer {
-    pub fn new(gpu: &Gpu, spec: TerrainSpec, vertices: &crate::topology::Topology, clusters: &wgpu::Buffer) -> Self {
+    pub fn new(gpu: &Gpu, spec: TerrainSpec, vertices: &crate::topology::Topology, clusters: &wgpu::Buffer, tables: &crate::scene_tables::SceneTables) -> Self {
         let source = format!("{}\n{}\n{}", terrain_field::WGSL, world_constraints::wgsl(0, 4), SHADER);
         let world = world_constraints::GpuWorld::new(gpu, spec.constraints.as_deref().unwrap_or(&world_constraints::World::empty()));
         let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("procedural terrain"), source: wgpu::ShaderSource::Wgsl(source.into()) });
@@ -1439,15 +1444,21 @@ impl TerrainRenderer {
         let st = |read_only| wgpu::BufferBindingType::Storage { read_only };
         let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("procedural terrain"), entries: &[
             entry(0, wgpu::BufferBindingType::Uniform), entry(1, st(true)), entry(2, st(false)), entry(3, st(false)),
-            entry(4, st(true)), entry(5, st(true)), entry(6, st(true))] });
+            entry(4, st(true)), entry(5, st(true)), entry(6, st(true)), entry(7, st(false)), entry(8, st(true))] });
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("procedural terrain"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("procedural terrain build"), layout: Some(&pipeline_layout),
             module: &module, entry_point: Some("build"), compilation_options: Default::default(), cache: gpu.pipeline_cache() });
         let params = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("procedural terrain params"), size: 16 + std::mem::size_of::<terrain_field::Style>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+        let waves = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("terrain water motion"), layout: Some(&pipeline_layout),
+            module: &module, entry_point: Some("displace"), compilation_options: Default::default(), cache: gpu.pipeline_cache() });
+        // WaterRest in procedural_terrain.wgsl. Only fine wet patches populate the heights.
+        let rest = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("terrain water rest heights"), size: 83 * 4 * u64::from(spec.capacity.max(1)),
+            usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
         let jobs = Self::job_buffer(gpu, 1024);
-        let bind = Self::bind(gpu, &layout, &params, &jobs, vertices, clusters, &world);
+        let bind = Self::bind(gpu, &layout, &params, &jobs, vertices, clusters, &world, &rest, &tables.buffer);
         TerrainRenderer { spec, pipeline, layout, params, jobs: Mutex::new((jobs, bind)), pending: Mutex::new(Vec::new()),
+            waves, displaced: false.into(), rest, tables: tables.buffer.clone(), clock_offset: tables.terrain - 16,
             vertices: vertices.clone(), clusters: clusters.clone(), world }
     }
 
@@ -1456,14 +1467,17 @@ impl TerrainRenderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn bind(gpu: &Gpu, layout: &wgpu::BindGroupLayout, params: &wgpu::Buffer, jobs: &wgpu::Buffer, vertices: &crate::topology::Topology, clusters: &wgpu::Buffer,
-        world: &world_constraints::GpuWorld) -> wgpu::BindGroup {
+        world: &world_constraints::GpuWorld, rest: &wgpu::Buffer, tables: &wgpu::Buffer) -> wgpu::BindGroup {
         let [w0, w1, w2] = world.entries(4);
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("procedural terrain"), layout, entries: &[
             wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: jobs.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 2, resource: vertices.vertices() },
-            wgpu::BindGroupEntry { binding: 3, resource: clusters.as_entire_binding() }, w0, w1, w2] })
+            wgpu::BindGroupEntry { binding: 3, resource: clusters.as_entire_binding() }, w0, w1, w2,
+            wgpu::BindGroupEntry { binding: 7, resource: rest.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 8, resource: tables.as_entire_binding() }] })
     }
 
     /// Validation readback: slot `slot`'s 81 vertices and its cluster words.
@@ -1500,26 +1514,42 @@ impl TerrainRenderer {
 
     /// Build queued patches. Runs before every view and shadow pass. With
     /// `time` the pass writes its begin and end timestamps at that pair.
-    pub fn encode(&self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, time: Option<(&wgpu::QuerySet, u32)>) -> bool {
+    pub fn encode(&self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, time: Option<(&wgpu::QuerySet, u32)>, clock: Option<f32>) -> bool {
         let jobs = std::mem::take(&mut *self.pending.lock().unwrap());
-        if jobs.is_empty() { return false; }
+        // On disable run once more to restore the undisplaced waterline.
+        let was_active = self.displaced.swap(clock.is_some(), std::sync::atomic::Ordering::Relaxed);
+        let animate = (was_active || clock.is_some()) && self.spec.capacity > 0;
+        if jobs.is_empty() && !animate { return false; }
         let mut held = self.jobs.lock().unwrap();
         let bytes = (jobs.len() * std::mem::size_of::<Job>()) as u64;
         if held.0.size() < bytes {
             let buffer = Self::job_buffer(gpu, jobs.len().next_power_of_two());
-            let bind = Self::bind(gpu, &self.layout, &self.params, &buffer, &self.vertices, &self.clusters, &self.world);
+            let bind = Self::bind(gpu, &self.layout, &self.params, &buffer, &self.vertices, &self.clusters, &self.world, &self.rest, &self.tables);
             *held = (buffer, bind);
         }
-        gpu.queue.write_buffer(&held.0, 0, bytemuck::cast_slice(&jobs));
-        let params = [self.spec.first_vertex, self.spec.first_cluster, jobs.len() as u32, self.spec.seed];
-        gpu.queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&params));
-        gpu.queue.write_buffer(&self.params, 16, bytemuck::bytes_of(&self.spec.style));
+        if !jobs.is_empty() {
+            gpu.queue.write_buffer(&held.0, 0, bytemuck::cast_slice(&jobs));
+            let params = [self.spec.first_vertex, self.spec.first_cluster, jobs.len() as u32, self.spec.seed];
+            gpu.queue.write_buffer(&self.params, 0, bytemuck::cast_slice(&params));
+            gpu.queue.write_buffer(&self.params, 16, bytemuck::bytes_of(&self.spec.style));
+        }
+        if animate {
+            let wave = [clock.unwrap_or_default(), u32::from(clock.is_some()) as f32, 0., 0.];
+            gpu.queue.write_buffer(&self.tables, self.clock_offset, bytemuck::cast_slice(&wave));
+        }
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("procedural terrain"),
             timestamp_writes: time.map(|(query_set, i)| wgpu::ComputePassTimestampWrites { query_set, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }) });
-        pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, &held.1, &[]);
-        let n = jobs.len() as u32;
-        pass.dispatch_workgroups(n.min(65535), n.div_ceil(65535), 1);
+        if !jobs.is_empty() {
+            pass.set_pipeline(&self.pipeline);
+            let n = jobs.len() as u32;
+            pass.dispatch_workgroups(n.min(65535), n.div_ceil(65535), 1);
+        }
+        if animate {
+            pass.set_pipeline(&self.waves);
+            let n = self.spec.capacity;
+            pass.dispatch_workgroups(n.min(65535), n.div_ceil(65535), 1);
+        }
         true
     }
 }
@@ -1895,6 +1925,54 @@ mod tests {
         let old = worst(Settings { offscreen_factor: 8.0, cone_margin_deg: 0.0, ..Settings::default() });
         let new = worst(Settings::default());
         assert!(new * 10 <= old * 9, "worst new patches per 30 degree turn: {new}, was {old}");
+    }
+
+    #[test]
+    fn water_moves_cached_patches_on_gpu() {
+        let Ok(gpu) = Gpu::new() else { return };
+        let gpu = &gpu;
+        let topology = crate::topology::Topology::new(gpu, "wave test", [2 * 81 * 32, 0, 0], wgpu::BufferUsages::COPY_SRC);
+        let clusters = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: 2 * 80,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
+        let ext = crate::material_maps::Extension::new(vec![], &Scene::default());
+        let tables = crate::scene_tables::SceneTables::new(gpu, &[], &[], &[], &[], &[], &[], &ext, topology.starts(), [0; 3]);
+        let spec = TerrainSpec { first_vertex: 0, first_cluster: 0, first_instance: 0, capacity: 2, seed: 115,
+            style: terrain_field::Style::swiss(), constraints: None };
+        let terrain = TerrainRenderer::new(gpu, spec, &topology, &clusters, &tables);
+        // Two adjacent patches on a level lake at y=112. Fine east edge
+        // joins the first half of the coarse west edge.
+        terrain.queue(vec![
+            Job { origin: [-801., 100.], spacing: 0.125, mask: 2 | 32 | 128, ..Job::default() },
+            Job { origin: [-800., 100.], spacing: 0.25, slot: 1, ..Job::default() },
+        ]);
+        let draw = |clock| {
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            assert!(terrain.encode(gpu, &mut enc, None, clock));
+            gpu.queue.submit([enc.finish()]);
+            let heights = |slot| terrain.debug_slot(gpu, slot, &clusters).0.chunks_exact(8).map(|p| p[1]).collect::<Vec<_>>();
+            let (fine, coarse) = (heights(0), heights(1));
+            for j in 0..9 {
+                let expected = 0.5 * (coarse[j / 2 * 9] + coarse[(j + 1) / 2 * 9]);
+                assert!((fine[j * 9 + 8] - expected).abs() < 0.0001);
+            }
+            fine
+        };
+        let rest = draw(None);
+        assert!(rest.iter().all(|y| (y - 112.).abs() < 0.0001));
+        let wind = draw(Some(0.));
+        assert_ne!(wind, draw(Some(0.4)));
+        assert_eq!(wind, draw(Some(0.)));
+        let mut wakes = crate::water::Wakes::default();
+        wakes.disturb(0, Vec3::new(-800.5, 112., 100.5), 1., 1.);
+        tables.write_water(gpu, &wakes, 1.);
+        let hit = draw(Some(0.));
+        assert!(hit[40] > wind[40] + 0.07);
+        tables.write_water(gpu, &wakes, 1.15);
+        let ring = draw(Some(0.));
+        assert!(ring[36] > wind[36] + 0.06);
+        tables.write_water(gpu, &wakes, 2.);
+        assert_eq!(draw(Some(0.)), wind);
+        assert_eq!(draw(None), rest);
     }
 
     #[test]

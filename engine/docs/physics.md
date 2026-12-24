@@ -250,6 +250,11 @@ let moved = k.step(dt, &Flat(0.0));     // or your own `Ground` (floor, walls)
 let (foot, rotation) = k.pose(id);
 ```
 
+Register wide, thin objects with `Knockdown::add_box_kind` to test their
+oriented box against the car. Sideways uses this for folding boards so
+a car can pass close to the face or clip just one end. Compact objects
+registered with `add_kind` keep the cheaper radius test.
+
 Luau games get it as `props` (the fleet's cars are read for them):
 `props.kind(name, {half, mass, give, lift, tall, pointed})`,
 `props.add(entity, kind)` (the entity's position is the foot),
@@ -259,7 +264,7 @@ impulse}` for sounds and effects (it applies the impulses to the cars unless
 `push=false`), `props.blast(pos, radius)`, `props.restore_away(points,
 seconds, radius, max)` to put props back out of sight, `props.count()` and
 `props.standing(entity)`. Donut Patrol's street (`breakables.module.luau`)
-uses it with 751 props; Sideways' hay bales and start cones use the Rust
+uses it with 751 props; Sideways' hay bales, folding boards and start cones use the Rust
 module directly and leave the race physics alone.
 
 ## Not there yet

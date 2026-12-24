@@ -184,7 +184,9 @@ flight speed, terrain following, eye height, field of view, grass, shrubs
 and flowers. The bottom button returns to the start. F4 captures the camera
 and panel values. Pass `--from path/to/capture.json` to restore them.
 In Swiss seed 115, **F7 Rivier** visits the rapids and **F8 Meer** visits
-the lake. Each selects the forest layout and free flight. The arboretum
+the lake. Each selects the forest layout and free flight. Aim at the water
+and press **R** to throw a stone. For headless recordings, `--throw-at N`
+throws on tick N after the warmup in `--dump`. The arboretum
 enables [water optics](water.md) by default. Use `--light water=0` to
 compare the simpler surface.
 An executable named `arboretum` starts this mode directly. For a standalone

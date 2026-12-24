@@ -55,7 +55,7 @@ a bonus. After the hearing, the player takes a seat in Port Donuts. The
 
 Sideways cars can knock over roadside markers and [spectators](roadside-crowds.md#vehicle-contact). The falling spectators use the shared Rapier human joint limits. Native and browser races blend worn road surfaces and shorten grass at the verge. The terrain material shades exposed beds of rock on steep cuts and damp gravel at the waterline. Streams have a local current, stones and rushes along the banks, and short wakes from moving wheel contacts.
 
-Sideways uses the HDR sky backdrop for distant mountain ranges. The nearer wooded hills remain geometry. Woodland ferns and patches of seasonal flowers bend under passing cars in both native and browser races.
+Sideways draws a new route and season on desktop and web. The season sets tree colours, ground cover, snow on the ground and the snow line on distant mountains. Both HDR and procedural skies include the mountain ranges. The nearer wooded hills remain geometry. Woodland ferns and seasonal plants bend under passing cars. The timing gates have flags, marked towers and folding boards that cars can knock over.
 
 [Tyre sound](audio.md#tyre-sound) in Sideways and Warp Theft Auto uses the shared contact and slip telemetry. The pitch changes with speed and traction. Loose surfaces add a low gravel rumble and wet surfaces damp the rubber squeal.
 
@@ -189,10 +189,13 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
   (step 2), [world overrides](world-overrides.md) (step 3, CPU only).
 - Ditches, streams and rivers keep their share of water at every LOD
   (`Sample::film`); ditches are also drawn per pixel up close.
-- Swiss valleys have glacial lakes and irregular riverbanks. The arboretum
-  enables [water optics](water.md) by default, including wind ripples,
-  slope-dependent currents, whitewater, refraction and caustics. F7 and
-  F8 visit the river and lake in Swiss seed 115. Other games opt in with
+- Swiss valleys have glacial lakes and boulder-strewn rivers. The arboretum
+  enables [water optics](water.md) by default, including displaced waves,
+  slope-dependent currents, wakes around rocks, refraction and caustics.
+  F7 and F8 visit the river and lake in Swiss seed 115. R throws a stone.
+  Sideways streams use the same wave response for boulders and tyre wakes.
+  Donut Patrol uses it on the sea at East Docks, with `fx.water` for hull
+  wash, rotor wash and impacts. Other procedural terrain scenes opt in with
   `Lighting::water` or `KERN_WATER=1`. Mac validation and a choice of water
   colour per region remain open.
 - `terrain_fly --town` builds buildings (`GeometryCategory::Structures`) on
