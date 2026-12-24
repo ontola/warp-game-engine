@@ -56,3 +56,17 @@ right for that launch.
   reactive motion kept the jump tuck.
 
 Pictures: project file `humans-animation/auto-surfen.jpg`.
+
+## Climbing on instead of hurdling (follow-up)
+
+Joep: the climb onto the car looked strange and the legs went far too
+high. The car used the fence vault, which tucks both knees to the chest.
+It now has its own `mount` pose (`humans/climb.rs`): walk up to the edge,
+both palms down on it, the leading knee up and that foot set on top, push
+up over it, and the trailing foot steps up beside it. Onto something
+chest high, such as a roof from the side, the arms lift the body first so
+the knee comes up later and less far. `deck.find` now prefers the lower
+step (bonnet or boot) over the roof. `support.y` carries the ground height
+under the feet so the trailing foot stays on the street until it pushes
+off. The balance crouch no longer sinks the feet into the roof: the body
+is lifted until the lower ankle is back at its standing height.
