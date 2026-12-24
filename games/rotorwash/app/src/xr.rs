@@ -18,9 +18,10 @@ use super::*;
 use warp_xr::{Eye, PlaySpace, Pose, Quad, Tracking, HUD_SIZE};
 
 /// Half the size of the camera's picture before the gunner, as tangents
-/// (about 77 by 64 degrees). At the widest zoom that is what the camera sees,
-/// so the picture stands still in the world when the head turns.
-const WINDOW: [f32; 2] = [0.80, 0.62];
+/// (90 by 77 degrees: nearly all a Quest 2 shows). At the widest zoom that is
+/// also what the camera sees, so the picture stands still in the world when
+/// the head turns.
+const WINDOW: [f32; 2] = [1.00, 0.80];
 /// Where the windscreen's data hangs: a little above straight ahead, clear of
 /// the coaming, and far away so that its marks lie on what they mark.
 const GLASS_UP: f32 = 0.10;
@@ -76,10 +77,12 @@ impl VrGame {
 
     /// The camera turns with the head as much less as the picture is
     /// magnified, so that what it shows stays put when the head turns.
-    fn follow(&self) -> f32 { (TADS_FOV[self.game.world.tads_fov] * 0.5).tan() / WINDOW[1] }
+    fn follow(&self) -> f32 { self.half_view() / WINDOW[1] }
+    /// The tangent of half the camera's height of view.
+    fn half_view(&self) -> f32 { match self.game.world.tads_fov { 0 => WINDOW[1], k => (TADS_FOV[k] * 0.5).tan() } }
 
     fn input(&mut self, c: &Controls) -> SeatInput {
-        let full = self.through_sight();
+        let (full, follow) = (self.through_sight(), self.follow());
         let g = &mut self.game;
         if c.pressed.has(Buttons::LEFT_STICK) { g.swap_seat(0); self.open_sight = g.views[0].seat == Seat::Gunner; }
         let seat = g.views[0].seat;
@@ -112,7 +115,7 @@ impl VrGame {
         self.followed = [self.followed[1], now];
         if full && g.world.track.is_none() && !input.lock {
             let rate = TADS_FOV[g.world.tads_fov] * 0.9 / TICK_HZ;
-            input.slew += turned * (TADS_FOV[g.world.tads_fov] * 0.5).tan() / WINDOW[1] / rate;
+            input.slew += turned * follow / rate;
         }
         // The gun fires on the trigger held while it points at no switch.
         input.fire = !flying && hover.is_none() && c.held.has(Buttons::RIGHT_TRIGGER);
@@ -307,7 +310,8 @@ impl warp_xr::Game for VrGame {
         if full {
             let late = turn(self.followed[0] + turn(self.followed[0], self.followed[1]) * alpha, rotorwash::angles(self.gaze));
             let nudge = if g.world.track.is_none() { late * self.follow() } else { Vec2::ZERO };
-            let (cam, up) = g.tads_camera(alpha, nudge);
+            let (mut cam, up) = g.tads_camera(alpha, nudge);
+            cam.fov_y = 2.0 * self.half_view().atan();
             // A tilted head tilts the picture back, or the ground would lean with it.
             let local = Quat::from_mat3a(&to_local.matrix3) * head.orientation;
             let roll = local.to_euler(glam::EulerRot::YXZ).2;

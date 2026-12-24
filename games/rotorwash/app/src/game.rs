@@ -378,7 +378,8 @@ impl Rotorwash {
     fn tads_hud(&self, list: &mut HudDrawList, rect: (u32, u32, u32, u32), fov_y: f32, project: &dyn Fn(Vec3) -> Option<[f32; 2]>) {
         let (x0, y0, w, h) = (rect.0 as f32, rect.1 as f32, rect.2 as f32, rect.3 as f32);
         let clip = [x0, y0, w, h];
-        let k = h / 720.0;
+        // A headset's pixels are coarser: larger marks and letters.
+        let k = h / 720.0 * if self.vr { 1.25 } else { 1.0 };
         let world = &self.world;
         // Night vision is green itself: its symbols are pale.
         let [cr, cg, cb] = if world.vision[1] == Vision::Nvg { [0.92, 1.0, 0.92] } else { [0.38, 1.0, 0.50] };
@@ -796,7 +797,7 @@ impl Rotorwash {
         }
         // Coaching: the next checklist step, the seat and the controls.
         let role = match v.seat { Seat::Pilot => "PILOT (REAR)", Seat::Gunner => "GUNNER (FRONT)" };
-        text(list, role.into(), [x0 + 14.0 * k, y0 + 10.0 * k], 16.0, [230, 230, 230, 220], TextAlign::Left);
+        if !tads { text(list, role.into(), [x0 + 14.0 * k, y0 + 10.0 * k], 16.0, [230, 230, 230, 220], TextAlign::Left); }
         if self.settings.rings && !tads {
             if let Some(step) = world.progress.current_step() {
                 text(list, format!("NEXT: {}", world.plan.checklist[step].text), [x0 + 14.0 * k, y0 + 34.0 * k], 18.0, [255, 200, 90, 240], TextAlign::Left);

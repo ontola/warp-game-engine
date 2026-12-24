@@ -65,7 +65,7 @@ impl Vision {
 }
 
 /// The TADS fields of view, vertical, radians: wide, medium, narrow, zoom.
-pub const TADS_FOV: [f32; 4] = [1.10, 0.30, 0.08, 0.02];
+pub const TADS_FOV: [f32; 4] = [0.90, 0.30, 0.08, 0.02];
 /// The nose sight under the chin, body frame (ahead of the gun).
 pub const TADS: Vec3 = Vec3::new(0.0, -0.30 * flight::MODEL_SCALE, -2.62 * flight::MODEL_SCALE);
 /// The turret's and the sight's limits: azimuth either side, elevation range.
