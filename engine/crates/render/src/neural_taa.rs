@@ -12,7 +12,6 @@ use wgpu::util::DeviceExt;
 
 pub const SHADER: &str = include_str!("shaders/neural_taa.wgsl");
 const NIN: usize = 25;
-const HID: usize = 12;
 const NOUT: usize = 13;
 /// Floats per weight uniform (array<vec4<f32>, 1024>).
 const SLOT: usize = 4096;
@@ -28,20 +27,24 @@ struct Uniform {
 
 /// Trained weights, flattened as model.py stores them (HWIO convolutions).
 pub struct Weights {
+    /// Hidden channels: 4, 8 or 12.
+    pub hidden: usize,
     pub w1: Vec<f32>, pub b1: Vec<f32>,
     pub w2: Vec<f32>, pub b2: Vec<f32>,
     pub w3: Vec<f32>, pub b3: Vec<f32>,
 }
 
 impl Weights {
-    /// Little-endian f32: w1 (3,3,25,12), b1 (12), w2 (3,3,12,12), b2 (12), w3 (12,13), b3 (13).
+    /// Little-endian f32: w1 (3,3,25,H), b1 (H), w2 (3,3,H,H), b2 (H), w3 (H,13), b3 (13), H = 4, 8 or 12.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         let f: Vec<f32> = bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-        let sizes = [9 * NIN * HID, HID, 9 * HID * HID, HID, HID * NOUT, NOUT];
-        if f.len() != sizes.iter().sum::<usize>() { return Err(format!("neural TAA weights: {} floats, expected {}", f.len(), sizes.iter().sum::<usize>())); }
+        let sizes = |h: usize| [9 * NIN * h, h, 9 * h * h, h, h * NOUT, NOUT];
+        let hidden = [4, 8, 12].into_iter().find(|&h| sizes(h).iter().sum::<usize>() == f.len())
+            .ok_or_else(|| format!("neural TAA weights: {} floats fit no network of 4, 8 or 12 channels", f.len()))?;
+        let sizes = sizes(hidden);
         let mut at = 0;
         let mut take = |n: usize| { let v = f[at..at + n].to_vec(); at += n; v };
-        Ok(Self { w1: take(sizes[0]), b1: take(sizes[1]), w2: take(sizes[2]), b2: take(sizes[3]), w3: take(sizes[4]), b3: take(sizes[5]) })
+        Ok(Self { hidden, w1: take(sizes[0]), b1: take(sizes[1]), w2: take(sizes[2]), b2: take(sizes[3]), w3: take(sizes[4]), b3: take(sizes[5]) })
     }
 }
 
@@ -63,6 +66,11 @@ pub struct NeuralTaa {
     weights: [wgpu::Buffer; 4],
     sampler: wgpu::Sampler,
     views: Vec<Option<View>>,
+}
+
+/// The shader for a network of `hidden` channels.
+pub fn shader(hidden: usize) -> String {
+    SHADER.replace("const HID: u32 = 12u;", &format!("const HID: u32 = {hidden}u;"))
 }
 
 fn pack(parts: &[&[f32]]) -> Vec<f32> {
@@ -96,7 +104,8 @@ impl NeuralTaa {
                 entry(4, storage(rgba)), entry(8, storage(rgba))],
         ];
         let group1 = layouts.map(|e| gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("neural taa pass"), entries: &e }));
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("neural taa"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let source = shader(weights.hidden);
+        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("neural taa"), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let entry_points = ["features_conv1", "conv2", "blend", "kernel"];
         let pipelines = std::array::from_fn(|i| {
             let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("neural taa"),
@@ -195,9 +204,12 @@ impl NeuralTaa {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn shader_validates() {
-        let module = naga::front::wgsl::parse_str(super::SHADER).expect("neural_taa.wgsl parses");
-        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
-            .validate(&module).expect("neural_taa.wgsl validates");
+    fn shader_validates_for_every_width() {
+        for hidden in [4, 8, 12] {
+            let source = super::shader(hidden);
+            let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+            naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty())
+                .validate(&module).unwrap_or_else(|e| panic!("{hidden}: {}", e.emit_to_string(&source)));
+        }
     }
 }

@@ -157,7 +157,9 @@ fn features(o: vec2<i32>) -> Features {
 }
 
 const NIN: u32 = 25u;
+// Hidden channels (a multiple of 4); neural_taa.rs sets it from the weights.
 const HID: u32 = 12u;
+const HV: u32 = HID / 4u;
 
 // model.inputs(): the network's 25 inputs.
 fn net_inputs(F: Features) -> array<f32, 25> {
@@ -206,76 +208,66 @@ fn features_conv1(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocatio
     let ly = li / 8u;
     let o = vec2<i32>(wg.xy) * 8 + vec2<i32>(i32(lx), i32(ly));
     if o.x >= out_size.x || o.y >= out_size.y { return; }
-    // w1 is HWIO (3, 3, 25, 12) at 0, b1 (12) after it: 12 outputs are
-    // three vec4 per (tap, input), so each step is three vector FMAs.
-    let b = 3u * 3u * NIN * HID / 4u;
-    var a0 = wts[b];
-    var a1 = wts[b + 1u];
-    var a2 = wts[b + 2u];
+    // w1 is HWIO (3, 3, 25, HID) at 0, b1 (HID) after it: HV vec4 outputs
+    // per (tap, input), so each step is HV vector FMAs.
+    let b = 9u * NIN * HV;
+    var acc: array<vec4<f32>, HV>;
+    for (var j = 0u; j < HV; j++) { acc[j] = wts[b + j]; }
     for (var ky = 0u; ky < 3u; ky++) {
         for (var kx = 0u; kx < 3u; kx++) {
             let t = ((ly + ky) * 10u + lx + kx) * NIN;
-            let wb = (ky * 3u + kx) * NIN * 3u;
+            let wb = (ky * 3u + kx) * NIN * HV;
             for (var ci = 0u; ci < NIN; ci++) {
                 let xv = tile[t + ci];
-                let q = wb + ci * 3u;
-                a0 += xv * wts[q];
-                a1 += xv * wts[q + 1u];
-                a2 += xv * wts[q + 2u];
+                let q = wb + ci * HV;
+                for (var j = 0u; j < HV; j++) { acc[j] += xv * wts[q + j]; }
             }
         }
     }
-    textureStore(out0, o, max(a0, vec4<f32>(0.0)));
-    textureStore(out1, o, max(a1, vec4<f32>(0.0)));
-    textureStore(out2, o, max(a2, vec4<f32>(0.0)));
+    store_hidden(o, acc);
 }
 
-fn hidden_at(p: vec2<i32>) -> array<f32, 12> {
-    var h: array<f32, 12>;
-    let s = vec2<i32>(up.output.xy);
-    if p.x < 0 || p.y < 0 || p.x >= s.x || p.y >= s.y { return h; }
-    let a = textureLoad(in0, p, 0);
-    let b = textureLoad(in1, p, 0);
-    let c = textureLoad(in2, p, 0);
-    h[0] = a.x; h[1] = a.y; h[2] = a.z; h[3] = a.w;
-    h[4] = b.x; h[5] = b.y; h[6] = b.z; h[7] = b.w;
-    h[8] = c.x; h[9] = c.y; h[10] = c.z; h[11] = c.w;
-    return h;
+fn store_hidden(o: vec2<i32>, acc: array<vec4<f32>, HV>) {
+    textureStore(out0, o, max(acc[0], vec4<f32>(0.0)));
+    if HV > 1u { textureStore(out1, o, max(acc[min(1u, HV - 1u)], vec4<f32>(0.0))); }
+    if HV > 2u { textureStore(out2, o, max(acc[min(2u, HV - 1u)], vec4<f32>(0.0))); }
 }
 
-// ---- pass 2: dilated convolution ------------------------------------------
 fn hidden4(t: texture_2d<f32>, p: vec2<i32>) -> vec4<f32> {
     let s = vec2<i32>(up.output.xy);
     if p.x < 0 || p.y < 0 || p.x >= s.x || p.y >= s.y { return vec4<f32>(0.0); }
     return textureLoad(t, p, 0);
 }
 
+fn hidden_vec(p: vec2<i32>) -> array<vec4<f32>, HV> {
+    var x: array<vec4<f32>, HV>;
+    x[0] = hidden4(in0, p);
+    if HV > 1u { x[min(1u, HV - 1u)] = hidden4(in1, p); }
+    if HV > 2u { x[min(2u, HV - 1u)] = hidden4(in2, p); }
+    return x;
+}
+
+// ---- pass 2: dilated convolution ------------------------------------------
 @compute @workgroup_size(8, 8)
 fn conv2(@builtin(global_invocation_id) gid: vec3<u32>) {
     let o = vec2<i32>(gid.xy);
     if o.x >= i32(up.output.x) || o.y >= i32(up.output.y) { return; }
-    // w2 HWIO (3, 3, 12, 12) at 0, b2 after it; outputs as three vec4.
-    let b = 9u * HID * HID / 4u;
-    var a0 = wts[b];
-    var a1 = wts[b + 1u];
-    var a2 = wts[b + 2u];
+    // w2 HWIO (3, 3, HID, HID) at 0, b2 after it.
+    let b = 9u * HID * HV;
+    var acc: array<vec4<f32>, HV>;
+    for (var j = 0u; j < HV; j++) { acc[j] = wts[b + j]; }
     for (var ky = 0; ky < 3; ky++) {
         for (var kx = 0; kx < 3; kx++) {
-            let p = o + 2 * vec2<i32>(kx - 1, ky - 1);
-            let x = array<vec4<f32>, 3>(hidden4(in0, p), hidden4(in1, p), hidden4(in2, p));
-            let wb = u32(ky * 3 + kx) * HID * 3u;
+            let x = hidden_vec(o + 2 * vec2<i32>(kx - 1, ky - 1));
+            let wb = u32(ky * 3 + kx) * HID * HV;
             for (var ci = 0u; ci < HID; ci++) {
                 let xv = x[ci / 4u][ci % 4u];
-                let q = wb + ci * 3u;
-                a0 += xv * wts[q];
-                a1 += xv * wts[q + 1u];
-                a2 += xv * wts[q + 2u];
+                let q = wb + ci * HV;
+                for (var j = 0u; j < HV; j++) { acc[j] += xv * wts[q + j]; }
             }
         }
     }
-    textureStore(out0, o, max(a0, vec4<f32>(0.0)));
-    textureStore(out1, o, max(a1, vec4<f32>(0.0)));
-    textureStore(out2, o, max(a2, vec4<f32>(0.0)));
+    store_hidden(o, acc);
 }
 
 fn sigmoid(x: f32) -> f32 { return 1.0 / (1.0 + exp(-x)); }
@@ -287,12 +279,12 @@ fn blend(@builtin(global_invocation_id) gid: vec3<u32>) {
     let o = vec2<i32>(gid.xy);
     if o.x >= i32(up.output.x) || o.y >= i32(up.output.y) { return; }
     let F = features(o);
-    let h = hidden_at(o);
-    // w3 (12, 13) at 0, b3 (13) after it.
+    let h = hidden_vec(o);
+    // w3 (HID, 13) at 0, b3 (13) after it.
     var y: array<f32, 13>;
     for (var co = 0u; co < 13u; co++) {
         var acc = w(HID * 13u + co);
-        for (var ci = 0u; ci < HID; ci++) { acc += h[ci] * w(ci * 13u + co); }
+        for (var ci = 0u; ci < HID; ci++) { acc += h[ci / 4u][ci % 4u] * w(ci * 13u + co); }
         y[co] = acc;
     }
     let maxw = up.params.y;
