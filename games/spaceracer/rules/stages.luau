@@ -8,6 +8,9 @@ local U=V(0,1,0)
 local TAU=math.pi*2
 -- Placement policy lives here; mesh/height-field queries run in native code.
 local reefPlantClearance={root_band=.035,max_slope_degrees=45,clearance=.25,road_margin=8}
+-- The venue's shell and seat decks take each world's own material (stage.rs
+-- "shell_<biome>", "deck_<biome>"); set by build.
+local SKIN={shell="shell",deck="deck"}
 local function R(a,b) return a+(b-a)*random() end
 -- Everything placed is solid (Joep, 10 December 2026: "every single mesh
 -- should clip"); only pass false for foliage, the cell membrane and parts
@@ -24,25 +27,25 @@ local function team(c,f,o,yaw,k)
         line("metal",p,p+U*6,.13)
         for j=0,3 do
             local q=p+f*(side*(.4+j*.79))+U*(5-j*.1)+o*(.19*math.sin(j*2))
-            put("box",j==2 and "shell" or color,q,V(.85,1.8,.12),V(0,yaw,0))
+            put("box",j==2 and SKIN.shell or color,q,V(.85,1.8,.12),V(0,yaw,0))
         end
     end
     if k%3==0 then
         -- Inflatable astronaut with two raised mittens.
         put("sphere",color,c+U*1.9,V(4,4.6,3.8))
-        put("sphere","shell",c+U*5,V(5.5,5,5))
+        put("sphere",SKIN.shell,c+U*5,V(5.5,5,5))
         put("sphere","glass",c+U*5-o*1.7,V(4.7,2.9,2.4),V(0,yaw,0))
         for _,side in {-1,1} do
             local glove=c+f*(side*3.1)+U*4
             line(color,c+U*1.6,glove,1.15)
-            put("sphere","shell",glove,V(1.7,1.7,1.7))
+            put("sphere",SKIN.shell,glove,V(1.7,1.7,1.7))
         end
     else
         local eye=c+U*5-o*3
         local function drone(mesh,m,p,size)
             moving(mesh,m,eye+p,size,V(0,yaw,0),"drift",k,1.2,1.6)
         end
-        drone("sphere","shell",Z,V(2.3,1.6,1.7))
+        drone("sphere",SKIN.shell,Z,V(2.3,1.6,1.7))
         drone("sphere","glass",-o*.68,V(1.25,1.25,1.1))
         drone("sphere","beacon",-o*1.19,V(.36,.36,.25))
         for _,side in {-1,1} do
@@ -482,14 +485,14 @@ local function start_venue(ctx)
             local function at_o(x,y) local c=n.p+o*(e+x);return V(c.x,y,c.z) end
             venue(V(mid.x,(floor+top+10)*.5,mid.z),V(L*.5+2,(top+10-floor)*.5,L*.5+2)+V(math.abs(o.x)*depth*.5,0,math.abs(o.z)*depth*.5))
             -- Front podium: smoked glass on a white base, a cyan strip on top.
-            put("box","shell",at_o(1,(floor+base+1)*.5),V(L+.02,base+1-floor,2),V(0,yaw,0))
+            put("box",SKIN.shell,at_o(1,(floor+base+1)*.5),V(L+.02,base+1-floor,2),V(0,yaw,0))
             put("box","glass",at_o(1,base+2.25),V(L+.02,2.5,2),V(0,yaw,0))
             put("box","neon3",at_o(.05,base+3.55),V(L+.02,.12,.12),V(0,yaw,0))
             -- Tiers: dark decks with a white lip, a glowing one every fourth row.
             for k=0,rows-1 do
                 local y=base+3.5+k*.55
-                put("box","deck",at_o(2+k+.5,(floor+y)*.5),V(L+.02,y-floor,1),V(0,yaw,0))
-                put("box",k%4==3 and "neon0" or "shell",at_o(2+k+.03,y+.02),V(L+.02,.06,.06),V(0,yaw,0))
+                put("box",SKIN.deck,at_o(2+k+.5,(floor+y)*.5),V(L+.02,y-floor,1),V(0,yaw,0))
+                put("box",k%4==3 and "neon0" or SKIN.shell,at_o(2+k+.03,y+.02),V(L+.02,.06,.06),V(0,yaw,0))
                 local occupancy=near and .86 or .5
                 local count=math.floor(L/.7)
                 for s=0,count-1 do
@@ -501,18 +504,18 @@ local function start_venue(ctx)
             end
             -- Back wall and a roof that sweeps up toward the track.
             local back=2+rows
-            put("box","shell",at_o(back+.3,(floor+top+7)*.5),V(L+.02,top+7-floor,.6),V(0,yaw,0))
+            put("box",SKIN.shell,at_o(back+.3,(floor+top+7)*.5),V(L+.02,top+7-floor,.6),V(0,yaw,0))
             -- White underside, and paired columns down to the ground.
-            put("box","shell",at_o(depth*.5,floor-.3),V(L+.02,.6,depth+.4),V(0,yaw,0))
+            put("box",SKIN.shell,at_o(depth*.5,floor-.3),V(L+.02,.6,depth+.4),V(0,yaw,0))
             if g<floor-1 and (d//L)%3==0 then
                 for _,x in {2.5,depth-1} do
                     local c=at_o(x,floor)
-                    line("shell",V(c.x,g-2,c.z),c,1.1)
+                    line(SKIN.shell,V(c.x,g-2,c.z),c,1.1)
                     line("neon3",V(c.x,g,c.z)-o*.6,c-o*.6,.12)
                 end
             end
             local roofy=top+7.5
-            put("box","shell",at_o(back*.5+.6,roofy+back*.09),V(L+.02,.45,back+2.4),V(.18,yaw,0))
+            put("box",SKIN.shell,at_o(back*.5+.6,roofy+back*.09),V(L+.02,.45,back+2.4),V(.18,yaw,0))
             put("box","neon3",at_o(-.55,roofy+back*.09+(back*.5+1.15)*.18+.05),V(L+.02,.18,.18),V(0,yaw,0))
             put("box","neon0",at_o(back*.5,roofy+back*.09-.3),V(.25,.08,back),V(.18,yaw,0))
             -- Raked struts from the back wall to the roof's leading third.
@@ -540,11 +543,11 @@ local function start_venue(ctx)
             local h=n.p.y+48-g
             if h<20 or h>260 then continue end
             venue(V(c.x,g+h*.5,c.z),V(4,h*.5,4))
-            put("octagon","shell",V(c.x,g+h*.5,c.z),V(2.2,h,2.2))
+            put("octagon",SKIN.shell,V(c.x,g+h*.5,c.z),V(2.2,h,2.2))
             put("box","neon3",V(c.x,g+h*.5,c.z),V(.35,h,2.3))
             -- A glowing beacon capsule on top.
             put("sphere","neon3",V(c.x,g+h+4,c.z),V(3,7,3))
-            put("octagon","shell",V(c.x,g+h,c.z),V(4.5,1.2,4.5))
+            put("octagon",SKIN.shell,V(c.x,g+h,c.z),V(4.5,1.2,4.5))
             lamp(V(c.x,g+h+6,c.z),V(.6,.9,1),40000,120)
         end
     end
@@ -569,15 +572,15 @@ local function start_venue(ctx)
             end
         end
     end
-    ring(0,span+6,"shell",2.2,true)
+    ring(0,span+6,SKIN.shell,2.2,true)
     for _,d in {140,280,420} do ring(d,span+8,"neon3",.45,false) end
     local R0=span+6
     local c=n.p+U*(R0*.35+R0*.55)
     -- The banner hangs inside the ring, just clear of it.
     span=R0*math.sqrt(1-.55*.55)-2.5
     put("box","glass",c,V(span*2,4.5,2.4),V(0,yaw,0))
-    put("box","shell",c+U*2.6,V(span*2,.7,3.2),V(0,yaw,0))
-    put("box","shell",c-U*2.6,V(span*2,.7,3.2),V(0,yaw,0))
+    put("box",SKIN.shell,c+U*2.6,V(span*2,.7,3.2),V(0,yaw,0))
+    put("box",SKIN.shell,c-U*2.6,V(span*2,.7,3.2),V(0,yaw,0))
     -- Chequered light band on both faces.
     local tiles=math.floor(span*2/2.2)
     for i=0,tiles-1 do
@@ -914,6 +917,9 @@ local function sights(ctx)
 end
 
 return {build=function(ctx)
+    if ctx.biome=="city" or ctx.biome=="forest" or ctx.biome=="desert" or ctx.biome=="cell" or ctx.biome=="ocean" then
+        SKIN.shell="shell_"..ctx.biome;SKIN.deck="deck_"..ctx.biome
+    end
     -- The venue is high graphics only (ctx.venue), like Growing Guns' stadium.
     if ctx.venue then start_venue(ctx) end
     if ctx.venue then elite_spots(ctx) end
