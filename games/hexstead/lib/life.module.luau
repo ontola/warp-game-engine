@@ -8,6 +8,7 @@ local Terrain = require("lib/terrain")
 local Mk = require("lib/mk")
 local Pieces = require("lib/pieces")
 local Pool = require("lib/pool")
+local Flags = require("lib/flags")
 local v = vector.create
 
 local L = {}
@@ -16,6 +17,7 @@ local AWAY = v(0, -500, 0) -- where unused figures wait
 local TAU = math.pi * 2
 local GULLS, GULL_TRIS = 12, 8
 local SEATS = 6 -- players at a full table
+L.SEATS = SEATS
 
 local walkers: { any } = {}
 local carts: { any } = {}
@@ -236,13 +238,16 @@ local function cog(m, color: string)
 	end
 	local s = ribs[1]
 	m:quad(v(-s[2] * 0.45, -0.7, s[1]), v(-s[2], s[3], s[1]), v(s[2], s[3], s[1]), v(s[2] * 0.45, -0.7, s[1]), plank, Mk.WOOD)
-	m:cylinder(v(0, 1, 0.4), 0.24, 0.16, 13, 7, dark, Mk.WOOD)
+	-- The mast stops behind the sail, so it never crosses the face on it.
+	m:cylinder(v(0, 1, 0.4), 0.24, 0.22, 3.6, 7, dark, Mk.WOOD)
+	m:cylinder(v(0, 12.3, 0.4), 0.18, 0.16, 1.7, 7, dark, Mk.WOOD)
 	m:ball(v(0, 14, 0.4), 0.32, 1.2, "#c99a3a", 1, Mk.GLOSSY)
 end
 
 -- A ship for everyone at the table, with their colour and emblem on the sail.
 function L.fleet(isl)
 	for _, b in boats do
+		Pool.remove(b.picture)
 		Pool.remove(b.sail)
 		Pool.remove(b.id)
 	end
@@ -251,9 +256,9 @@ function L.fleet(isl)
 		local hull = Mk.new()
 		cog(hull, Mk.mix(p.color, "#2a1008", 0.3))
 		local id = hull:spawn({ pos = AWAY, solid = false, tag = "life" })
-		local sail = Mk.show(isl.colours[k].sail, { solid = false, tag = "flag" })
+		local sail, picture = Flags.sail(isl, k)
 		world.set_parent(sail, id)
-		table.insert(boats, { id = id, sail = sail, k = k, n = #isl.g.players })
+		table.insert(boats, { id = id, sail = sail, picture = picture, k = k, n = #isl.g.players })
 	end
 end
 
