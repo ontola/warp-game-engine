@@ -171,6 +171,8 @@ local function new()
 		world.warm(model)
 		tree_free[model] = {}
 	end
+	-- Work units (see `work`) to move a pooled tree, or to make a new one.
+	local SET_COST, SPAWN_COST = 0.15, 1.5
 	local function release_trees(slot: any)
 		for _, t in slot.trees do
 			world.set(t[2], { visible = false })
@@ -1126,19 +1128,41 @@ local function new()
 				world.reshape(slot.id, 2, water.buf)
 				world.reshape(slot.id, 3, props.buf)
 				world.set(slot.id, { pos = vec(j.ox, j.oy, j.oz), visible = true })
-				release_trees(slot)
-				local origin = vec(j.ox, j.oy, j.oz)
-				for _, t in j.trees do
+				j.stage = "release"
+				budget -= 5
+			elseif stage == "release" then
+				-- The slot's old trees and props back to their pools, a few
+				-- a tick: a desert chunk holds hundreds.
+				local slot = j.slot
+				local n = #slot.trees
+				if n == 0 then
+					j.stage = "place"
+					j.place = 1
+				else
+					local t = slot.trees[n]
+					slot.trees[n] = nil
+					world.set(t[2], { visible = false })
+					table.insert(tree_free[t[1]], t[2])
+					budget -= SET_COST
+				end
+			elseif stage == "place" then
+				local slot = j.slot
+				local t = j.trees[j.place]
+				if t then
+					j.place += 1
 					local free = tree_free[t[1]]
 					local id = if free and #free > 0 then table.remove(free) else nil
 					local rot = if type(t[3]) == "vector" then t[3] else vec(0, t[3], 0)
-					local at = { pos = origin + t[2], rot = rot, size = t[4], visible = true }
+					local at = { pos = vec(j.ox, j.oy, j.oz) + t[2], rot = rot, size = t[4], visible = true }
 					if id then
 						world.set(id, at)
+						budget -= SET_COST
 					else
 						id = world.spawn(t[1], { pos = at.pos, rot = at.rot, size = at.size, solid = false, tag = "tree" })
+						budget -= SPAWN_COST
 					end
 					table.insert(slot.trees, { t[1], id })
+					continue
 				end
 				slot.k = j.k
 				slot.shown = true
@@ -1146,7 +1170,7 @@ local function new()
 				self.last_props = props.count() / 3
 				self.last_dropped = props.dropped
 				job = nil
-				return budget - 5
+				return budget
 			end
 		end
 		return budget
@@ -1221,7 +1245,7 @@ local function new()
 					world.set(best.id, { visible = false })
 					best.shown = false
 				end
-				release_trees(best)
+				-- Its trees go back to the pools as part of the job.
 				start(want, best)
 			end
 			budget = work(budget)

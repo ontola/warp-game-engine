@@ -209,24 +209,95 @@ fn dr_litter(p: vec3<f32>, fw: f32) -> DrMat {
     return DrMat(c, needles * 0.01 + moss * 0.02 + tuft_patch * 0.03, 0.93);
 }
 
+// Heights alone, for the bump samples: the same terms as the materials
+// above, without the colour work.
+fn dr_grass_h(p: vec3<f32>, fw: f32) -> f32 {
+    let w = p.xz;
+    let clump = mix(0.5, warp_noise(w * 4.3), warp_fade(0.12, fw));
+    let blade = mix(0.5, warp_h21(floor(w * 38.0)), warp_fade(0.03, fw));
+    return clump * 0.04 + blade * 0.01;
+}
+
+fn dr_soil_h(p: vec3<f32>, fw: f32, wear: f32) -> f32 {
+    let w = p.xz;
+    let base = warp_fbm(w * 0.5, fw * 0.5);
+    let jit = vec2<f32>(warp_noise(w * 9.0), warp_noise(w.yx * 9.0 + 3.0)) * 0.25;
+    let cell = warp_cells(w * 4.0 + jit);
+    let size = 0.3 * (0.35 + 0.65 * fract(cell.z * 7.3));
+    let on = step(0.72 + wear * 0.2, cell.z) * warp_fade(0.05, fw);
+    let stone = (1.0 - smoothstep(size * 0.8, size, cell.x)) * on;
+    let dome = sqrt(max(0.0, 1.0 - cell.x * cell.x / (size * size)));
+    let grit = mix(0.5, warp_noise(w * 31.0), warp_fade(0.02, fw));
+    let ruts = mix(0.5, warp_noise(w * vec2<f32>(1.5, 6.0)), warp_fade(0.1, fw));
+    return stone * dome * 0.012 + grit * 0.006 + ruts * 0.02 * wear + base * 0.04;
+}
+
+fn dr_rock_h(p: vec3<f32>, n: vec3<f32>, fw: f32) -> f32 {
+    let q = p * 0.55;
+    let warp = dr_fbm3(q * 0.6, fw * 0.33);
+    let strata = sin((p.y + p.x * 0.18 + warp * 3.0) * 3.1) * 0.5 + 0.5;
+    let grain = dr_fbm3(p * 2.2, fw * 2.2);
+    var h = grain * 0.12 + strata * 0.04;
+    let a = abs(n);
+    if a.y > 0.72 {
+        let jit = vec2<f32>(warp_noise(p.xz * 2.3), warp_noise(p.zx * 2.3 + 4.0)) * 0.6;
+        let big = warp_cells(p.xz * 1.1 + jit);
+        let small = warp_cells(p.xz * 3.7 + jit * 2.0 + 9.0);
+        let use_big = big.z > 0.6;
+        let cell = select(small, big, use_big);
+        let lie = smoothstep(0.72, 0.85, a.y);
+        let size = select(0.42, 0.5, use_big) * (0.6 + 0.4 * fract(cell.z * 5.7));
+        let on = select(step(0.35, cell.z), 1.0, use_big);
+        let stone = (1.0 - smoothstep(size * 0.75, size, cell.x)) * on * warp_fade(0.06, fw);
+        let dome = sqrt(max(0.0, 1.0 - cell.x * cell.x / (size * size)));
+        h += lie * (select(0.03, 0.08, use_big) * dome * stone);
+    } else {
+        let uv = select(p.xy, p.zy, a.x > a.z);
+        h -= warp_cracks(uv, 1.6, 0.02, fw, 0.55) * 0.04;
+    }
+    return h;
+}
+
+fn dr_snow_h(p: vec3<f32>, fw: f32) -> f32 {
+    let w = p.xz;
+    let drift = warp_fbm(w * 0.18, fw * 0.18);
+    let ripple = mix(0.5, warp_noise(w * vec2<f32>(0.8, 3.2) + drift * 2.0), warp_fade(0.08, fw));
+    let crust = mix(0.5, warp_noise(w * 14.0 + drift * 3.0), warp_fade(0.03, fw));
+    return drift * 0.14 + ripple * 0.035 + crust * 0.006;
+}
+
+fn dr_litter_h(p: vec3<f32>, fw: f32) -> f32 {
+    let w = p.xz;
+    let needles = mix(0.5, warp_h21(floor(w * vec2<f32>(45.0, 12.0)) + floor(w.yx * 20.0)), warp_fade(0.03, fw));
+    let tuft_patch = warp_fbm(w * 0.6 + 77.0, fw * 0.6);
+    let moss = smoothstep(0.58, 0.75, warp_fbm(w * 0.9 + 5.0, fw * 0.9));
+    return needles * 0.01 + moss * 0.02 + tuft_patch * 0.03;
+}
+
 // The ground at p: each material's look, blended by weight and by height so
 // rock pokes through grass and snow fills the hollows before it covers all.
-fn dr_blend(p: vec3<f32>, n: vec3<f32>, fw: f32, g: DrGround) -> DrMat {
+// Only the materials present here are worked out; `k` keeps the blend so the
+// bump samples can reuse it.
+struct DrBlend { m: DrMat, k: array<f32, 5> };
+fn dr_blend(p: vec3<f32>, n: vec3<f32>, fw: f32, g: DrGround) -> DrBlend {
     let grass_w = max(0.0, 1.0 - g.m.x - g.m.y - g.m.z - g.m.w);
-    let gr = dr_grass(p, fw);
-    let so = dr_soil(p, fw, g.wear);
-    let ro = dr_rock(p, n, fw, 1.0);
-    let sn = dr_snow(p, fw);
-    let li = dr_litter(p, fw);
+    let w0 = array<f32, 5>(grass_w, g.m.y, g.m.x, g.m.z, g.m.w);
+    var mats = array<DrMat, 5>(
+        DrMat(vec3<f32>(0.0), 0.0, 0.0), DrMat(vec3<f32>(0.0), 0.0, 0.0), DrMat(vec3<f32>(0.0), 0.0, 0.0),
+        DrMat(vec3<f32>(0.0), 0.0, 0.0), DrMat(vec3<f32>(0.0), 0.0, 0.0));
+    if w0[0] > 0.01 { mats[0] = dr_grass(p, fw); }
+    if w0[1] > 0.01 { mats[1] = dr_soil(p, fw, g.wear); }
+    if w0[2] > 0.01 { mats[2] = dr_rock(p, n, fw, 1.0); }
+    if w0[3] > 0.01 { mats[3] = dr_snow(p, fw); }
+    if w0[4] > 0.01 { mats[4] = dr_litter(p, fw); }
     // Edges that wander: noise added to the weights before they are sharpened.
     let edge = (warp_fbm(p.xz * 0.9 + 3.0, fw * 0.9) - 0.5) * 1.5 + (mix(0.5, warp_noise(p.xz * 7.0), warp_fade(0.1, fw)) - 0.5) * 0.5;
     let a = array<f32, 5>(
-        grass_w + gr.h * 3.0 + edge * 0.35,
-        g.m.y + so.h * 3.0 - edge * 0.25,
-        g.m.x + ro.h * 2.0 + edge * 0.3,
-        g.m.z + sn.h * 2.0 - edge * 0.2,
-        g.m.w + li.h * 3.0 + edge * 0.2);
-    let w0 = array<f32, 5>(grass_w, g.m.y, g.m.x, g.m.z, g.m.w);
+        w0[0] + mats[0].h * 3.0 + edge * 0.35,
+        w0[1] + mats[1].h * 3.0 - edge * 0.25,
+        w0[2] + mats[2].h * 2.0 + edge * 0.3,
+        w0[3] + mats[3].h * 2.0 - edge * 0.2,
+        w0[4] + mats[4].h * 3.0 + edge * 0.2);
     var top = -9.0;
     for (var i = 0; i < 5; i++) { if w0[i] > 0.01 { top = max(top, a[i]); } }
     var k = array<f32, 5>(0.0, 0.0, 0.0, 0.0, 0.0);
@@ -236,10 +307,27 @@ fn dr_blend(p: vec3<f32>, n: vec3<f32>, fw: f32, g: DrGround) -> DrMat {
         sum += k[i];
     }
     sum = max(sum, 1e-4);
-    let c = (gr.c * k[0] + so.c * k[1] + ro.c * k[2] + sn.c * k[3] + li.c * k[4]) / sum;
-    let h = (gr.h * k[0] + so.h * k[1] + ro.h * k[2] + sn.h * k[3] + li.h * k[4]) / sum;
-    let r = (gr.r * k[0] + so.r * k[1] + ro.r * k[2] + sn.r * k[3] + li.r * k[4]) / sum;
-    return DrMat(c, h, r);
+    var c = vec3<f32>(0.0);
+    var h = 0.0;
+    var r = 0.0;
+    for (var i = 0; i < 5; i++) {
+        k[i] /= sum;
+        c += mats[i].c * k[i];
+        h += mats[i].h * k[i];
+        r += mats[i].r * k[i];
+    }
+    return DrBlend(DrMat(c, h, r), k);
+}
+
+// The blended height at p with the blend already known.
+fn dr_blend_h(p: vec3<f32>, n: vec3<f32>, fw: f32, wear: f32, k: array<f32, 5>) -> f32 {
+    var h = 0.0;
+    if k[0] > 0.0 { h += k[0] * dr_grass_h(p, fw); }
+    if k[1] > 0.0 { h += k[1] * dr_soil_h(p, fw, wear); }
+    if k[2] > 0.0 { h += k[2] * dr_rock_h(p, n, fw); }
+    if k[3] > 0.0 { h += k[3] * dr_snow_h(p, fw); }
+    if k[4] > 0.0 { h += k[4] * dr_litter_h(p, fw); }
+    return h;
 }
 
 // Ice: dark clear water frozen, frosted in drifts, with a dusting of snow
@@ -292,10 +380,12 @@ fn dr_ground_surface(s: SurfaceIn) -> SurfaceOut {
     let grass_w = max(0.0, 1.0 - g.m.x - g.m.y - g.m.z - g.m.w);
     let plain = DR_GRASS * grass_w + DR_SOIL * g.m.y + DR_ROCK * g.m.x + DR_SNOW * g.m.z + DR_LITTER * g.m.w;
     let tint = clamp(col / max(plain, vec3<f32>(1e-3)), vec3<f32>(0.25), vec3<f32>(3.0));
-    let m = dr_blend(s.p, n, fw, g);
-    // Bump: the height's change across the pixel, from two more samples.
-    let h1 = dr_blend(s.p + s.dx, n, fw, g).h;
-    let h2 = dr_blend(s.p + s.dy, n, fw, g).h;
+    let b = dr_blend(s.p, n, fw, g);
+    let m = b.m;
+    // Bump: the height's change across the pixel, from two more samples of
+    // the materials' heights under the same blend.
+    let h1 = dr_blend_h(s.p + s.dx, n, fw, g.wear, b.k);
+    let h2 = dr_blend_h(s.p + s.dy, n, fw, g.wear, b.k);
     let bn = warp_bump(n, s.dx, s.dy, h1 - m.h, h2 - m.h);
     return SurfaceOut(m.c * tint, bn, m.r, 0.0, vec3<f32>(0.0));
 }
