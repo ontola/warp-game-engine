@@ -57,7 +57,9 @@ impl Bridge {
             limits.max_storage_buffers_per_shader_stage = 16;
             limits.max_sampled_textures_per_shader_stage = al.max_sampled_textures_per_shader_stage.min(32);
             limits.max_compute_workgroups_per_dimension = al.max_compute_workgroups_per_dimension;
-            let features = adapter.features() & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS | wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::PRIMITIVE_INDEX | wgpu::Features::PIPELINE_CACHE);
+            let features = adapter.features() & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS | wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::PRIMITIVE_INDEX | wgpu::Features::PIPELINE_CACHE
+                // BC7 material arrays on PC GPUs (texture_stream.rs).
+                | wgpu::Features::TEXTURE_COMPRESSION_BC);
             let desc = wgpu::DeviceDescriptor { label: Some("Warp OpenXR"), required_features: features,
                 required_limits: limits, memory_hints: wgpu::MemoryHints::MemoryUsage, ..Default::default() };
             let extra = extensions(&xr.vulkan_legacy_device_extensions(system)?);
@@ -83,9 +85,9 @@ impl Bridge {
         let desc=wgpu::TextureDescriptor {label:Some("OpenXR eye attachment"),
             size:wgpu::Extent3d{width:size[0],height:size[1],depth_or_array_layers:1},mip_level_count:1,sample_count:1,
             dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage:wgpu::TextureUsages::RENDER_ATTACHMENT,view_formats:&[]};
+            usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::COPY_DST,view_formats:&[]};
         let hal_desc=wgpu::hal::TextureDescriptor {label:desc.label,size:desc.size,mip_level_count:1,sample_count:1,
-            dimension:desc.dimension,format:desc.format,usage:wgpu::TextureUses::COLOR_TARGET,
+            dimension:desc.dimension,format:desc.format,usage:wgpu::TextureUses::COLOR_TARGET|wgpu::TextureUses::COPY_DST,
             memory_flags:wgpu::hal::MemoryFlags::empty(),view_formats:Vec::new()};
         let mut out=Vec::new();
         for &image in images {unsafe {

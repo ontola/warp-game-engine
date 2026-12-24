@@ -636,7 +636,7 @@ fn night_vision(world: &World, s: usize, blackout: bool, light: &Lighting) -> Op
     if !(p.howitzer.is_some() && p.siege_crossbow) { return None; }
     // Blackout: starlight at EV 8 needs six stops; a night sky about three.
     let stops = if blackout { 6.0 } else if light.ev100 <= crate::sky::MIN_EV100 + 0.5 { 3.0 } else { return None };
-    Some(render::ViewLook { exposure: 2f32.powf(stops), saturation: 0.0, grain: 0.35 })
+    Some(render::ViewLook { exposure: 2f32.powf(stops), saturation: 0.0, grain: 0.35, ..Default::default() })
 }
 const NIGHT_VISION_TINT: [f32; 4] = [0.1, 0.9, 0.25, 0.35];
 

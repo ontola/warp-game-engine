@@ -18,3 +18,13 @@ anyhow = "1"
 android-activity = { version = "0.6", features = ["native-activity"] }
 log = "0.4"
 jni = "0.21"
+
+# The PC host (OpenXR on Windows or Linux): `features = ["desktop"]`.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+openxr = { version = "0.22", optional = true }
+ash = { version = "0.38", optional = true }
+anyhow = { version = "1", optional = true }
+log = { version = "0.4", optional = true }
+
+[features]
+desktop = ["dep:openxr", "dep:ash", "dep:anyhow", "dep:log"]

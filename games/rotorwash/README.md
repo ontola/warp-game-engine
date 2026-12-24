@@ -6,18 +6,34 @@ their head. Every switch in the cockpit is a real control you point at and
 click: the mission starts cold and dark on a pad, and you bring the aircraft to
 life yourself before you lift off and fly the route to the objective.
 
-VR is how it is meant to be played, but it runs without a headset: on one
-screen with split screen for two players (default), or alone (`--players 1`,
-Tab swaps seats).
+VR is how it is meant to be played: `--vr` runs it in the PC's headset
+(OpenXR: Virtual Desktop, Quest Link, SteamVR). It also runs on a screen, alone
+(default) or split screen for two (`--players 2`). Alone, the computer crew
+flies or shoots from the seat you are not in (`--ai off` leaves it empty), and
+Tab (in the headset: left stick press) swaps seats.
+
+The cockpit follows the AH-64's layout, simplified to what you can use: the
+pilot behind with two MFDs, the gunner in front behind the ORT (the sight's
+console with its two handgrips) with two MFDs below it. The gunner aims with
+the head (helmet sight) or through the TADS, the nose sight: a zoomable
+camera picture (four fields of view) in day colour, night vision or thermal.
 
 ![Cold start, MFDs on, lift-off and transit](docs/images/first-sortie.jpg)
 
 ```
-cargo run --release -p rotorwash-app -- [--players 1|2] [--seed N] [--hot] [--at-objective]
+cargo run --release -p rotorwash-app -- [--players 1|2] [--seed N] [--hot] [--at-objective] [--ai off]
+powershell -ExecutionPolicy Bypass -File games\rotorwash\tools\vr.ps1 [-Hot] [-AtObjective] [-Scale 0.8]
 ```
+
+`vr.ps1` builds, puts Khronos' `openxr_loader.dll` beside the executable the
+first time, and starts `rotorwash --vr`. Start the headset's PC link (Virtual
+Desktop's OpenXR runtime, or Link) first. `RW_XR_SCALE` (`-Scale`) is the share
+of the runtime's recommended eye size that is rendered.
 
 `--hot` starts with engines running; `--at-objective` starts in a hover over the
 targets (gunner practice).
+
+![Headset path, both eyes: pilot; gunner through the TADS in day colour and thermal](docs/images/vr-stereo.jpg)
 
 ## Controls
 
@@ -31,10 +47,21 @@ targets (gunner practice).
 | Space, Ctrl / RT, LT | collective up, down (while you fly) |
 | Q, E / LB, RB | pedals |
 | Hold left click / RT | fire the gun (gunner, master arm on, airborne) |
+| T / X | sight: helmet (head) or TADS (camera) |
+| N / LB | vision: day, night vision, thermal (LB while someone else flies) |
+| G / RB | TADS zoom (RB while someone else flies) |
+| Mouse or right stick in the TADS | slew the sight |
 | Tab | swap seat (one player) |
 | V | outside view |
 | H | help |
 | Enter | new sortie after a crash or the end |
+
+In the headset: point the right controller at a switch, trigger operates it,
+B moves it back, A takes the controls. Flying: left stick cyclic, right stick
+up/down collective and left/right pedals. Gunner: X sight, left grip vision,
+right grip zoom, right stick slews the TADS, trigger (pointing at no switch)
+fires. Left stick press swaps seat, right stick press help, menu button a new
+sortie after a crash or the end.
 
 ## Cold start (mission "Ridge Watch")
 
@@ -57,7 +84,8 @@ destroys four trucks and two AA guns. The AA guns shoot back.
 | `sim/` (package `rotorwash`) | everything that decides: flight model (`flight.rs`), aircraft systems and the start-up (`systems.rs`), cockpit switches and picking (`cockpit.rs`), mission (`mission.rs`), the world tick (`lib.rs`). No renderer; `cargo test -p rotorwash`. |
 | `data/cockpit.luau` | where every panel, switch and display sits, per seat. Read at each new sortie (Enter). |
 | `data/mission.luau` | checklist, route and targets. Read at each new sortie. |
-| `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), the aircraft and cockpit meshes (`rig.rs`), MFD pages drawn to screen textures (`displays.rs`). |
+| `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), the aircraft and cockpit meshes (`rig.rs`, cockpit tub, seats, consoles and bezels in `art.rs`), MFD pages drawn to screen textures (`displays.rs`), the headset (`xr.rs`). |
+| `sim/src/crew.rs` | the computer crew: an AI pilot that works the checklist, lifts off and flies the route to a hold short of the objective; an AI gunner that finds and shoots targets. | |
 | `assets/apache/` | the airframe, copied from Donut Patrol (CC BY 4.0, see its CREDITS.md). |
 
 The game reuses `engine/crates/app/examples/terrain_fly.rs` as a module: it sets
@@ -70,7 +98,9 @@ update), and turns `World::buildings` off.
 `--do "STEPS"` runs without a window and prints state JSON. Steps: `wait S`,
 `frames N`, `shot PATH`, `state`, and the game commands `press SEAT SWITCH`,
 `back SEAT SWITCH`, `look VIEW YAW PITCH`, `fly COLLECTIVE_RATE X Y PEDALS
-SECONDS`, `outside VIEW`, `seat VIEW SEAT`, `restart`, `hot`. The picture
+SECONDS`, `outside VIEW`, `seat VIEW SEAT`, `tads AZ EL`, `tads target`,
+`restart`, `hot`. `--vr-shot PATH [--eye N]` after `--do` renders both eyes of
+the headset path side by side (desktop GPU, no headset). The picture
 above came from a cold start done entirely by `press` steps.
 
 ## Status
@@ -81,10 +111,15 @@ two seats; four MFDs (engines, map with shaded relief, flight, checklist);
 helmet symbology; split-screen co-op; chin gun with ballistic rounds; one
 mission with route and targets; crash on hard landings and rotor strikes.
 
+Also: PC VR through OpenXR with controller pointing, the TADS picture as a
+window ahead in the headset; AI crew for the empty seat; TADS with day, night
+vision and thermal.
+
 Open:
-- VR: a `warp_xr::Game` adapter (head pose to the seat camera, hand rays to
-  `Cockpit::pick`, grip on the cyclic). Not built yet.
+- VR: not yet tried on a headset (built and checked headless only); no hands on
+  the cyclic and collective yet (sticks fly), no Quest standalone build (the
+  Quest's minimum renderer cannot draw the procedural terrain).
 - Online co-op (each seat on its own machine); now one machine only.
 - Sound (rotor, turbines, gun), rocket pods, damage model beyond a health bar,
-  a richer cockpit (the tub is boxes; the canopy cut leaves flat side walls).
+  more cockpit detail (the side consoles are plain).
 - Measure frame time on Mancave, Quest 2 and the phone. Only lavapipe so far.

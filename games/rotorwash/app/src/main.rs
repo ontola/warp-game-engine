@@ -5,6 +5,7 @@
 //!   cargo run --release -p rotorwash-app -- --players 1   # alone: Tab swaps seats
 //!   cargo run --release -p rotorwash-app -- --hot         # rotor already turning
 //!   cargo run --release -p rotorwash-app -- --at-objective --players 2   # in the air at the targets
+//!   cargo run --release -p rotorwash-app -- --vr          # in the PC's headset (OpenXR: Virtual Desktop, Link)
 //!   cargo run --release -p rotorwash-app -- --shot out.png [--frames N] [--script steps.json]
 //!
 //! The world, its streaming forest and the sky are terrain_fly's
@@ -13,6 +14,7 @@
 #[path = "../../../../engine/crates/app/examples/terrain_fly.rs"]
 #[allow(dead_code, unused_imports, unused_variables, private_interfaces, clippy::all)]
 mod fly;
+mod art;
 mod displays;
 mod game;
 mod rig;
@@ -30,16 +32,24 @@ fn main() -> Result<(), String> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let opts = game::Options {
         seed: arg("--seed").map(|s| s.parse().map_err(|_| "--seed N")).transpose()?.unwrap_or(1),
-        players: arg("--players").map(|s| s.parse().map_err(|_| "--players 1|2")).transpose()?.unwrap_or(2),
+        players: arg("--players").map(|s| s.parse().map_err(|_| "--players 1|2")).transpose()?.unwrap_or(1),
         hot: has("--hot"),
         at_objective: has("--at-objective"),
+        ai: arg("--ai").is_none_or(|v| v != "off"),
         data: root.join("data"),
         assets: root.join("assets"),
     };
     let mut game = game::Rotorwash::new(opts)?;
+    // A headset on this PC (Virtual Desktop, Quest Link, SteamVR).
+    if has("--vr") { return game::xr::run(game); }
     // Headless: `--do "wait 2; press pilot battery; look 0 40 -35; frames 8; shot a.png"`.
     if let Some(steps) = arg("--do") {
         let [w, h] = arg("--size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))).unwrap_or([1280, 720]);
+        if let Some(out) = arg("--vr-shot") {
+            // Set the scene up with the steps, then two eyes from the seat.
+            headless(&mut game, &steps, [w, h])?;
+            return game::xr::shot(game, &out, arg("--eye").and_then(|s| s.parse().ok()).unwrap_or(720), 12);
+        }
         return headless(&mut game, &steps, [w, h]);
     }
     let frames = arg("--frames").map(|n| n.parse().map_err(|_| "--frames N")).transpose()?.unwrap_or(0);

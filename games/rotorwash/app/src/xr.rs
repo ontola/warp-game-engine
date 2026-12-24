@@ -1,0 +1,248 @@
+//! Rotorwash in a headset on a PC (`rotorwash --vr`): OpenXR through
+//! whatever runtime the PC has (Virtual Desktop, Quest Link, SteamVR).
+//!
+//! The room rides in the seat: the head looks round the cockpit, the right
+//! controller points at switches (trigger presses, B moves back), the left
+//! stick is the cyclic and the right stick collective (up/down) and pedals
+//! (left/right) once you have the controls. The computer crew takes the seat
+//! you leave (left stick press swaps). Through the TADS the gunner sees the
+//! sight's picture in a window ahead, as on the helmet's display, and slews it
+//! with the right stick.
+//!
+//! The scene uses the full renderer: both eyes side by side, copied into the
+//! runtime's images ([`warp_xr::Present::Copy`]).
+use super::*;
+use warp_xr::{Eye, PlaySpace, Pose, Tracking, HUD_SIZE};
+
+/// The TADS window's half size as tangents (about 40 by 30 degrees).
+const WINDOW: [f32; 2] = [0.36, 0.27];
+/// The head-locked HUD quad's half size as tangents at its distance.
+fn hud_tan() -> [f32; 2] { [warp_xr::HUD_METRES[0] * 0.5 / warp_xr::HUD_DISTANCE, warp_xr::HUD_METRES[1] * 0.5 / warp_xr::HUD_DISTANCE] }
+
+pub struct VrGame {
+    game: Rotorwash,
+    renderer: Option<render::Renderer>,
+    /// What the renderer draws into: both eyes, then the TADS picture.
+    scene: Option<wgpu::Texture>,
+    /// Both eyes with the TADS window laid in, for the runtime to copy.
+    output: Option<wgpu::Texture>,
+    space: PlaySpace,
+    accumulator: f32,
+    pending: u32,
+    /// The controller ray in aircraft space, for picking switches.
+    hand: Option<(Vec3, Vec3)>,
+    /// The head's look direction in aircraft space.
+    gaze: Vec3,
+}
+
+impl VrGame {
+    pub fn new(mut game: Rotorwash) -> Self {
+        game.vr = true;
+        game.help = true;
+        // Snap turn would turn you out of your seat: the right stick flies.
+        let mut space = PlaySpace::new(0.0);
+        space.snap_degrees = 0.0;
+        Self { game, renderer: None, scene: None, output: None, space, accumulator: 0.0, pending: 0, hand: None, gaze: Vec3::NEG_Z }
+    }
+
+    /// The seat the room is carried by: the crew eye on the aircraft.
+    fn seat(&self, alpha: f32) -> Affine3A {
+        let h = rig::aircraft(&self.game.world, alpha);
+        h * Affine3A::from_translation(self.game.world.eye(self.game.views[0].seat))
+    }
+
+    fn input(&mut self, c: &Controls) -> Option<SeatInput> {
+        let g = &mut self.game;
+        if c.pressed.has(Buttons::RIGHT_STICK) { g.help = !g.help; }
+        if c.pressed.has(Buttons::START) && (g.world.crashed || g.world.progress.phase == Phase::Complete) { g.start_sortie(); return None; }
+        if c.pressed.has(Buttons::LEFT_STICK) { g.swap_seat(0); }
+        let seat = g.views[0].seat;
+        let tads = seat == Seat::Gunner && g.world.sight == Sight::Tads;
+        let flying = g.world.flying == Some(seat);
+        let hover = self.hand.and_then(|(at, dir)| g.world.cockpit.pick(seat, at, dir));
+        g.views[0].hover = hover;
+        let mut input = SeatInput { look: self.gaze, ..Default::default() };
+        if c.pressed.has(Buttons::RIGHT_TRIGGER) { input.press = hover; }
+        if c.pressed.has(Buttons::EAST) { input.back = hover; }
+        // A or Y: take the controls without reaching for the stick.
+        input.take_controls = c.pressed.has(Buttons::SOUTH);
+        if input.press.is_none() {
+            let find = |id: &str| g.world.cockpit.find(seat, id);
+            if c.pressed.has(Buttons::WEST) { input.press = find("sight"); }
+            else if c.pressed.has(Buttons::LEFT_SHOULDER) { input.press = find("vision"); }
+            else if c.pressed.has(Buttons::RIGHT_SHOULDER) { input.press = find("tads_zoom"); }
+        }
+        let stick = Vec2::new(c.aim[0], c.aim[1]);
+        if flying {
+            input.cyclic = Vec2::new(c.mv[0], c.mv[1]);
+            input.collective = stick.y;
+            input.pedals = stick.x;
+        } else if tads {
+            input.slew = stick;
+        }
+        // The gun fires on the trigger held while it points at no switch.
+        input.fire = !flying && hover.is_none() && c.held.has(Buttons::RIGHT_TRIGGER);
+        Some(input)
+    }
+}
+
+/// Where an eye's straight-ahead lands in its image, and its pixels per
+/// tangent, for an OpenXR field of view `[left, right, up, down]`.
+fn eye_axes(fov: [f32; 4], size: [u32; 2]) -> ([f32; 2], [f32; 2]) {
+    let [l, r, u, d] = fov.map(f32::tan);
+    let scale = [size[0] as f32 / (r - l), size[1] as f32 / (u - d)];
+    ([-l * scale[0], u * scale[1]], scale)
+}
+
+impl warp_xr::Game for VrGame {
+    fn name(&self) -> &str { "Rotorwash" }
+    fn refresh_rate(&self) -> Option<f32> { Some(90.0) }
+    fn frame(&mut self, gpu: &render::Gpu, t: &Tracking, size: [u32; 2], dt: f32, _targets: Option<&[&wgpu::Texture]>) -> Result<warp_xr::FrameOutput, String> {
+        self.space.update(t);
+        let tick = 1.0 / TICK_HZ;
+        self.pending |= t.controls.pressed.0;
+        if t.focused { self.accumulator = (self.accumulator + dt).min(tick * 8.0); } else { self.accumulator = 0.0; self.pending = 0; }
+        // Head and hand in aircraft space, from the latest pose.
+        let seat = self.seat(1.0);
+        let to_local = rig::aircraft(&self.game.world, 1.0).inverse();
+        let head = self.space.place_on(t.head, seat);
+        self.gaze = to_local.transform_vector3(head.orientation * Vec3::NEG_Z).normalize_or(Vec3::NEG_Z);
+        self.hand = t.aim.map(|aim| {
+            let a = self.space.place_on(aim, seat);
+            (to_local.transform_point3(a.position), to_local.transform_vector3(a.orientation * Vec3::NEG_Z))
+        });
+        while self.accumulator >= tick {
+            let mut c = t.controls;
+            c.pressed.0 = std::mem::take(&mut self.pending);
+            let input = self.input(&c);
+            let seat = self.game.views[0].seat.index();
+            let mut humans = [None; 2];
+            humans[seat] = input;
+            if input.is_some() { self.game.step(humans); }
+            self.accumulator -= tick;
+        }
+        let alpha = self.accumulator / tick;
+
+        let g = &self.game;
+        let view = &g.views[0];
+        let seat = self.seat(alpha);
+        let eyes: [Eye; 2] = t.eyes.map(|eye| Eye { pose: self.space.place_on(eye.pose, seat), ..eye });
+        let head = self.space.place_on(t.head, seat);
+        let tads = view.seat == Seat::Gunner && g.world.sight == Sight::Tads;
+        // The TADS window: the same angular size in both eyes, at infinity.
+        let (_, px) = eye_axes(eyes[0].fov, size);
+        let window = [(WINDOW[0] * 2.0 * px[0]) as u32 & !1, (WINDOW[1] * 2.0 * px[1]) as u32 & !1];
+        let mut cams: Vec<(Camera, Vec3)> = eyes.iter().map(|e| (e.camera(), e.pose.orientation * Vec3::Y)).collect();
+        if tads {
+            let (mut cam, up) = g.camera(view, alpha);
+            // The window's height spans the sight's field of view.
+            cam.fov_y = TADS_FOV[g.world.tads_fov];
+            cams.push((cam, up));
+        }
+        let vision = g.world.vision[view.seat.index()];
+        let eye_vision = if tads { Vision::Day } else { vision };
+        let flir = if eye_vision == Vision::Flir { 0b11 } else { 0 } | if tads && vision == Vision::Flir { 0b100 } else { 0 };
+        let mut frame = app::Frame::new(gpu, &mut self.renderer, size, dt, alpha);
+        let mut draw = self.game.draw_scene(&mut frame, &cams, 0b11, flir, if tads { 0b100 } else { 0 })?;
+        draw.light.view_looks = (0..cams.len()).map(|i| look(if i < 2 { eye_vision } else { vision })).collect();
+
+        // The HUD quad: helmet symbology for the head, or the sight's.
+        let mut hud = HudDrawList::new(HUD_SIZE);
+        let ht = hud_tan();
+        let head_cam = Camera { pos: head.position, target: head.position + head.orientation * Vec3::NEG_Z, fov_y: 2.0 * ht[1].atan(), near: 0.03 };
+        let g = &self.game;
+        let view = &g.views[0];
+        if tads {
+            let half = [WINDOW[0] / ht[0] * HUD_SIZE[0] as f32 * 0.5, WINDOW[1] / ht[1] * HUD_SIZE[1] as f32 * 0.5];
+            let rect = ((HUD_SIZE[0] as f32 * 0.5 - half[0]) as u32, (HUD_SIZE[1] as f32 * 0.5 - half[1]) as u32, (half[0] * 2.0) as u32, (half[1] * 2.0) as u32);
+            g.hud(&mut hud, rect, view, &cams[2].0, cams[2].1);
+        } else {
+            g.hud(&mut hud, (0, 0, HUD_SIZE[0], HUD_SIZE[1]), view, &head_cam, head.orientation * Vec3::Y);
+        }
+        // Where the controller points: a dot on the switch under the ray.
+        if let (Some((at, dir)), Some(i)) = (self.hand, view.hover) {
+            let h = rig::aircraft(&g.world, alpha);
+            let sw = &g.world.cockpit.switches[i];
+            let along = (Vec3::from(sw.at) - at).dot(dir.normalize_or_zero()).max(0.05);
+            let hit = h.transform_point3(at + dir.normalize_or_zero() * along);
+            let local = head.orientation.inverse() * (hit - head.position);
+            if local.z < -0.01 {
+                let p = [HUD_SIZE[0] as f32 * (0.5 + local.x / -local.z / ht[0] * 0.5), HUD_SIZE[1] as f32 * (0.5 - local.y / -local.z / ht[1] * 0.5)];
+                warp_xr::pointer::cursor(&mut hud, p);
+            }
+        }
+        hud.optics.clear();
+
+        // The scene is still building (its first seconds): nothing to show yet.
+        let Some(renderer) = self.renderer.as_ref() else { return Ok(warp_xr::FrameOutput { color: None, hud }) };
+        renderer.set_camera_up_axes(&cams.iter().map(|c| c.1).collect::<Vec<_>>());
+        renderer.set_camera_projections(&eyes.map(Eye::projection));
+        let mut rects: Vec<render::ViewRect> = eyes.iter().enumerate().map(|(i, e)| render::ViewRect { cam: e.camera(), x: i as u32 * size[0], y: 0, w: size[0], h: size[1] }).collect();
+        if tads { rects.push(render::ViewRect { cam: cams[2].0, x: size[0] * 2, y: 0, w: window[0], h: window[1].min(size[1]) }); }
+        // Shadows and sky light gathered round each view's own camera.
+        // (on the ground below the aircraft, as terrain_fly does for one view).
+        let foot = |p: Vec3| Vec3::new(p.x, self.game.fly.ground(p.x, p.z).min(p.y), p.z);
+        let _ = renderer.set_lighting_focus(&rects.iter().map(|r| foot(r.cam.pos)).collect::<Vec<_>>());
+        let scene_w = size[0] * 2 + if tads { window[0] } else { 0 };
+        if self.scene.as_ref().is_none_or(|s| s.width() != scene_w || s.height() != size[1]) {
+            self.scene = Some(render::Renderer::output_texture(gpu, scene_w, size[1]));
+        }
+        let scene = self.scene.as_ref().unwrap();
+        renderer.try_render_into(gpu, &rects, &draw.light, scene)?;
+        if !tads { return Ok(warp_xr::FrameOutput { color: Some(scene.clone()), hud }); }
+        // Lay the sight's picture into each eye, centred on where it looks ahead.
+        if self.output.as_ref().is_none_or(|o| o.width() != size[0] * 2 || o.height() != size[1]) {
+            self.output = Some(render::Renderer::output_texture(gpu, size[0] * 2, size[1]));
+        }
+        let output = self.output.as_ref().unwrap();
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        let copy = |enc: &mut wgpu::CommandEncoder, from: [u32; 2], to: [u32; 2], extent: [u32; 2]| {
+            enc.copy_texture_to_texture(
+                wgpu::TexelCopyTextureInfo { texture: scene, mip_level: 0, origin: wgpu::Origin3d { x: from[0], y: from[1], z: 0 }, aspect: wgpu::TextureAspect::All },
+                wgpu::TexelCopyTextureInfo { texture: output, mip_level: 0, origin: wgpu::Origin3d { x: to[0], y: to[1], z: 0 }, aspect: wgpu::TextureAspect::All },
+                wgpu::Extent3d { width: extent[0], height: extent[1], depth_or_array_layers: 1 });
+        };
+        copy(&mut enc, [0, 0], [0, 0], [size[0] * 2, size[1]]);
+        let wh = [window[0].min(size[0]), window[1].min(size[1])];
+        for (i, e) in eyes.iter().enumerate() {
+            let (centre, _) = eye_axes(e.fov, size);
+            let x = (centre[0] - wh[0] as f32 * 0.5).clamp(0.0, (size[0] - wh[0]) as f32) as u32;
+            let y = (centre[1] - wh[1] as f32 * 0.5).clamp(0.0, (size[1] - wh[1]) as f32) as u32;
+            copy(&mut enc, [size[0] * 2, 0], [i as u32 * size[0] + x, y], wh);
+        }
+        gpu.queue.submit([enc.finish()]);
+        Ok(warp_xr::FrameOutput { color: Some(output.clone()), hud })
+    }
+}
+
+/// `rotorwash --vr`: play in the PC's headset until its session ends.
+/// `RW_XR_SCALE` (default 0.8) scales the runtime's recommended eye size.
+pub fn run(game: Rotorwash) -> Result<(), String> {
+    let scale = std::env::var("RW_XR_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(0.8);
+    warp_xr::run_desktop(VrGame::new(game), scale)
+}
+
+/// Headless stereo check on the desktop GPU: two eyes from the pilot's or
+/// gunner's seat (`--do` has set the scene up), side by side. Not a headset test.
+pub fn shot(game: Rotorwash, path: &str, eye: u32, frames: usize) -> Result<(), String> {
+    use warp_xr::Game as _;
+    let gpu = render::Gpu::new()?;
+    let mut vr = VrGame::new(game);
+    let head = Pose { position: Vec3::new(0.0, 1.2, 0.0), orientation: Quat::IDENTITY };
+    let fov = [-0.85, 0.75, 0.80, -0.85];
+    let eyes = [-0.032, 0.032].map(|x| Eye { pose: Pose { position: head.position + Vec3::X * x, ..head }, fov });
+    // The right hand forward and down, pointing at the panel.
+    let aim = Pose { position: head.position + Vec3::new(0.18, -0.35, -0.25), orientation: Quat::from_rotation_x(-0.55) };
+    let mut tracking = Tracking { eyes, head, aim: Some(aim), controls: Default::default(), turn: 0.0, focused: true, recentered: false };
+    let mut out = None;
+    let mut shown = 0;
+    for _ in 0..2000 {
+        out = vr.frame(&gpu, &tracking, [eye, eye], 1.0 / 90.0, None)?.color;
+        tracking.recentered = false;
+        if out.is_some() { shown += 1; if shown >= frames.max(1) { break; } } else { std::thread::sleep(std::time::Duration::from_millis(50)); }
+    }
+    let tex = out.ok_or("no picture")?;
+    render::write_png(std::path::Path::new(path), tex.width(), tex.height(), &gpu.read_rgba8(&tex))?;
+    eprintln!("vr shot {path}: {}x{}, seat {:?}, hover {:?}", tex.width(), tex.height(), vr.game.views[0].seat, vr.game.views[0].hover.map(|i| vr.game.world.cockpit.switches[i].id.clone()));
+    Ok(())
+}

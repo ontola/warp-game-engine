@@ -8,6 +8,7 @@ pub mod cockpit;
 pub mod flight;
 pub mod mission;
 pub mod systems;
+pub mod crew;
 
 use cockpit::{Cockpit, Kind, Seat};
 use flight::{Airframe, Body, Controls, Drive, Ground};
@@ -38,6 +39,38 @@ pub struct SeatInput {
     /// Where the helmet looks, body frame (the gun follows the gunner's).
     pub look: Vec3,
     pub fire: bool,
+    /// Sight slew, -1..1 per axis (x right, y up): moves the TADS line of
+    /// sight while the gunner looks through it.
+    pub slew: Vec2,
+}
+
+/// What steers the gun: the gunner's helmet or the nose sight (TADS).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum Sight { #[default] Head, Tads }
+
+/// How a crew member sees: daylight, image-intensified night vision, or
+/// the thermal (FLIR) picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum Vision { #[default] Day, Nvg, Flir }
+impl Vision {
+    pub fn next(self) -> Self { match self { Vision::Day => Vision::Nvg, Vision::Nvg => Vision::Flir, Vision::Flir => Vision::Day } }
+    pub fn label(self) -> &'static str { match self { Vision::Day => "DAY", Vision::Nvg => "NVG", Vision::Flir => "FLIR" } }
+}
+
+/// The TADS fields of view, vertical, radians: wide, medium, narrow, zoom.
+pub const TADS_FOV: [f32; 4] = [0.70, 0.17, 0.055, 0.02];
+/// The nose sight under the chin, body frame (ahead of the gun).
+pub const TADS: Vec3 = Vec3::new(0.0, -0.30 * flight::MODEL_SCALE, -2.62 * flight::MODEL_SCALE);
+/// The turret's and the sight's limits: azimuth either side, elevation range.
+pub const AZIMUTH_LIMIT: f32 = 1.9;
+pub const ELEVATION_LIMITS: (f32, f32) = (-1.05, 0.19);
+
+fn clamp_sight(v: Vec2) -> Vec2 { Vec2::new(v.x.clamp(-AZIMUTH_LIMIT, AZIMUTH_LIMIT), v.y.clamp(ELEVATION_LIMITS.0, ELEVATION_LIMITS.1)) }
+
+/// Azimuth and elevation of a body-frame direction.
+pub fn angles(dir: Vec3) -> Vec2 {
+    let d = if dir.length_squared() > 0.0 { dir.normalize() } else { Vec3::NEG_Z };
+    Vec2::new(d.x.atan2(-d.z), d.y.clamp(-1.0, 1.0).asin())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -71,7 +104,7 @@ pub struct Round { pub pos: Vec3, pub vel: Vec3, pub age: f32, pub enemy: bool }
 
 /// The gun turret under the nose, body frame.
 pub const TURRET: Vec3 = Vec3::new(0.0, -0.48 * flight::MODEL_SCALE, -2.08 * flight::MODEL_SCALE);
-const GUN_SPEED: f32 = 805.0;
+pub const GUN_SPEED: f32 = 805.0;
 const GUN_INTERVAL: f32 = 0.1;
 
 /// What a switch looks like now.
@@ -111,6 +144,15 @@ pub struct World {
     #[serde(skip)]
     pub prev_turret: Vec2,
     pub gun_cooldown: f32,
+    /// What aims the gun, the TADS line of sight (azimuth, elevation) and
+    /// its field of view (index into TADS_FOV).
+    pub sight: Sight,
+    pub tads: Vec2,
+    #[serde(skip)]
+    pub prev_tads: Vec2,
+    pub tads_fov: usize,
+    /// Each seat's picture: daylight, night vision or thermal.
+    pub vision: [Vision; 2],
     pub rounds_left: u32,
     #[serde(skip)]
     pub rounds: Vec<Round>,
@@ -142,7 +184,7 @@ impl World {
         let progress = Progress::new(&plan);
         let targets = plan.targets.len();
         Self { frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
-            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, gun_cooldown: 0.0, rounds_left: 1200, rounds: Vec::new(), damage: 0.0,
+            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, gun_cooldown: 0.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_fov: 0, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0,
             crashed: false, on_ground: true, rotor_azimuth: 0.0, tail_azimuth: 0.0, prev_rotor: [0.0; 2], tick: 0, events: Vec::new(),
             enemy_cooldown: vec![3.0; targets], rng: 0x9e37_79b9_7f4a_7c15 }
     }
@@ -159,6 +201,10 @@ impl World {
     /// Ready to lift off: everything on, rotor at 100 %.
     pub fn hot(mut self) -> Self {
         self.systems = Systems::running();
+        // The start-up's steps are done (all but the last two: take the
+        // controls and lift off).
+        let n = self.progress.done.len();
+        for d in self.progress.done.iter_mut().take(n.saturating_sub(2)) { *d = true; }
         for seat in [Seat::Pilot, Seat::Gunner] {
             for (i, s) in self.cockpit.switches.iter().enumerate() {
                 if s.seat == seat && s.kind == Kind::Guarded && s.id == "apu" { self.guards[i] = true; }
@@ -190,6 +236,9 @@ impl World {
             "mfd_l" => on(sys.mfd[seat][0]), "mfd_r" => on(sys.mfd[seat][1]),
             "lever1" => lever_value(sys.levers[0]), "lever2" => lever_value(sys.levers[1]),
             "cyclic" => on(self.flying == Some(s.seat)),
+            "sight" | "ort" => on(self.sight == Sight::Tads),
+            "vision" => self.vision[seat] as usize as f32,
+            "tads_zoom" => self.tads_fov as f32,
             _ => 0.0,
         };
         let lit = dc && match s.id.as_str() {
@@ -199,6 +248,8 @@ impl World {
             "apu" => sys.apu_running(),
             "master_arm" => sys.master_arm,
             "gun" => sys.gun && sys.master_arm,
+            "sight" => self.sight == Sight::Tads && sys.ac(),
+            "vision" => self.vision[seat] != Vision::Day && sys.ac(),
             _ => false,
         };
         SwitchLook { position, guard_open: self.guards[i], lit, pressed: self.since_press[i] }
@@ -240,6 +291,17 @@ impl World {
                 sys.set_lever(e, l);
             }
             "cyclic" => self.take_controls(seat),
+            // The sights need AC power (the TADS and the helmet sensors).
+            "sight" | "ort" if self.systems.ac() => {
+                let tads = if s.id == "ort" { forward } else if forward { self.sight == Sight::Head } else { false };
+                if tads && self.sight == Sight::Head { self.tads = self.turret; self.prev_tads = self.tads; }
+                self.sight = if tads { Sight::Tads } else { Sight::Head };
+            }
+            "vision" if self.systems.ac() => { self.vision[si] = if forward { self.vision[si].next() } else { Vision::Day }; }
+            "tads_zoom" if self.systems.ac() => {
+                self.tads_fov = if forward { (self.tads_fov + 1) % TADS_FOV.len() } else { self.tads_fov.saturating_sub(1) };
+            }
+            "sight" | "ort" | "vision" | "tads_zoom" => return false,
             id if id.starts_with("mfd_") => {
                 let side = if id.starts_with("mfd_l") { 0 } else { 1 };
                 if !self.systems.mfd_on(si, side) { return false; }
@@ -292,6 +354,7 @@ impl World {
         self.events.clear();
         self.prev = self.body;
         self.prev_turret = self.turret;
+        self.prev_tads = self.tads;
         self.prev_rotor = [self.rotor_azimuth, self.tail_azimuth];
         for t in &mut self.since_press { *t += dt; }
 
@@ -339,15 +402,22 @@ impl World {
         self.rotor_azimuth = (self.rotor_azimuth + spin) % std::f32::consts::TAU;
         self.tail_azimuth = (self.tail_azimuth + spin * 4.6) % std::f32::consts::TAU;
 
+        // The TADS line of sight slews with the gunner's hand, slower when
+        // zoomed in; without AC power the sight drops back to the helmet.
+        if !self.systems.ac() { self.sight = Sight::Head; for v in &mut self.vision { *v = Vision::Day; } }
+        if self.sight == Sight::Tads && !self.crashed {
+            let rate = TADS_FOV[self.tads_fov] * 0.9;
+            self.tads = clamp_sight(self.tads + input[1].slew.clamp(Vec2::splat(-6.0), Vec2::splat(6.0)) * rate * dt);
+        }
         self.gun(input[1], ground, dt);
         self.enemies(ground, dt);
         self.mission(dt);
     }
 
     fn gun(&mut self, gunner: SeatInput, ground: &dyn Ground, dt: f32) {
-        // The turret slews after the gunner's helmet within its limits.
-        let look = if gunner.look.length_squared() > 0.0 { gunner.look.normalize() } else { Vec3::NEG_Z };
-        let want = Vec2::new(look.x.atan2(-look.z).clamp(-1.9, 1.9), look.y.clamp(-1.0, 1.0).asin().clamp(-1.05, 0.19));
+        // The turret slews after the gunner's helmet, or the TADS line of
+        // sight, within its limits.
+        let want = clamp_sight(if self.sight == Sight::Tads { self.tads } else { angles(gunner.look) });
         let armed = self.systems.master_arm && self.systems.gun && self.systems.ac() && !self.crashed;
         let target = if armed { want } else { Vec2::new(0.0, -0.05) };
         let slew = 2.1 * dt;
@@ -473,9 +543,14 @@ impl World {
             "cautions": self.systems.cautions.iter().map(|c| c.text()).collect::<Vec<_>>(),
             "step": self.progress.current_step().map(|k| self.plan.checklist[k].text.clone()),
             "waypoint": self.progress.waypoint, "targets_left": self.plan.targets.iter().filter(|t| t.alive()).count(),
-            "damage": self.damage, "rounds": self.rounds_left,
+            "damage": self.damage, "rounds": self.rounds_left, "sight": self.sight, "tads": self.tads.to_array(), "tads_fov": self.tads_fov, "vision": self.vision,
         })
     }
+}
+
+impl World {
+    /// The TADS line of sight in the world.
+    pub fn tads_direction(&self) -> Vec3 { self.body.rot * turret_direction(self.tads) }
 }
 
 /// Barrel direction in the body frame for a turret azimuth and elevation.

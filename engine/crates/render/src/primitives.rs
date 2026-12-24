@@ -34,7 +34,7 @@ impl Primitive {
 
     /// Wind every triangle to face along its vertex normals (for shapes
     /// that are not convex around the origin, such as a torus).
-    fn along_normals(mut self) -> Self {
+    pub fn along_normals(mut self) -> Self {
         for t in self.indices.chunks_exact_mut(3) {
             let v = [t[0], t[1], t[2]].map(|k| self.vertices[k as usize]);
             let [a, b, c] = v.map(|v| Vec3::from(v.pos));

@@ -339,7 +339,7 @@ Owned by the foliage work; its working checklist is
 
 Native Luau games can opt into [versioned, schema-validated local storage](storage.md).
 
-[Rotorwash](../../games/rotorwash/README.md) is a two-seat helicopter sim on the `terrain_fly` landscape: a cold start by clickable cockpit switches, a flight model with ground effect and SAS, moving-map MFDs, split-screen pilot and gunner, and one mission. It embeds `terrain_fly` as a module through `Fly::pads`, `Fly::scene_extra` and `Fly::views`. VR, online co-op, sound and GPU timing are open.
+[Rotorwash](../../games/rotorwash/README.md) is a two-seat helicopter sim on the `terrain_fly` landscape: a cold start by clickable cockpit switches, a flight model with ground effect and SAS, moving-map MFDs, split-screen pilot and gunner, and one mission. It embeds `terrain_fly` as a module through `Fly::pads`, `Fly::scene_extra` and `Fly::views`. An AI crew plays the empty seat; the gunner has a TADS sight with day, night vision and thermal pictures (`ViewLook` tint and contrast). It runs in a PC headset with `--vr` (OpenXR, `warp_xr::run_desktop`), not yet tried on a headset. Online co-op, sound and GPU timing are open.
 
 Luau folder games support local library imports and dependency-aware hot reload ([guide](warp-cli.md#local-libraries)). Games can opt into [player mod data](mods.md#passing-content-to-a-luau-game) through the `mod_content` hook. [Hollowhearth](../../games/hollowhearth/MODS.md) accepts Luau registrations for shared charms, neighbours, quests, surface biomes and optional guardian fights. Terrain changes take effect in a new round.
 

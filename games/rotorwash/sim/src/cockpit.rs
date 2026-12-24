@@ -53,10 +53,11 @@ pub struct Panel {
     /// Tilt about x in degrees (positive leans the top away from the crew).
     #[serde(default)]
     pub tilt: f32,
-    #[serde(default = "panel_colour")]
-    pub colour: [f32; 3],
+    /// What the renderer shapes it as: panel, shield, console or ort.
+    #[serde(default = "panel_style")]
+    pub style: String,
 }
-fn panel_colour() -> [f32; 3] { [0.035, 0.04, 0.04] }
+fn panel_style() -> String { "panel".into() }
 
 /// A display: which seat, which side, where its glass is.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -95,6 +96,7 @@ pub const ACTIONS: &[&str] = &[
     "battery", "boost_pump", "apu", "rotor_brake", "eng1_start", "eng2_start", "lever1", "lever2", "gen1", "gen2", "sas",
     "anti_collision", "nav_lights", "park_brake", "master_caution", "master_arm", "gun", "mfd_l", "mfd_r",
     "mfd_l_page", "mfd_r_page", "mfd_l_zoom_in", "mfd_l_zoom_out", "mfd_r_zoom_in", "mfd_r_zoom_out", "mfd_l_waypoint", "mfd_r_waypoint", "cyclic",
+    "sight", "vision", "tads_zoom", "ort",
 ];
 
 impl Default for Cockpit {

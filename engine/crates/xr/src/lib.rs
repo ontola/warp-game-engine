@@ -12,6 +12,14 @@ pub use pointer::{HUD_SIZE, HUD_DISTANCE, HUD_METRES, hud_point};
 mod android;
 #[cfg(target_os = "android")]
 pub use android::run;
+#[cfg(any(target_os = "android", feature = "desktop"))]
+mod session;
+#[cfg(any(target_os = "android", feature = "desktop"))]
+pub use session::Present;
+#[cfg(all(not(target_os = "android"), feature = "desktop"))]
+mod desktop;
+#[cfg(all(not(target_os = "android"), feature = "desktop"))]
+pub use desktop::run_desktop;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Pose { pub position: Vec3, pub orientation: Quat }
@@ -52,6 +60,8 @@ pub struct Tracking {
 }
 pub struct FrameOutput { pub color: Option<wgpu::Texture>, pub hud: render::hud::HudDrawList }
 pub trait Game {
+    /// The application name the OpenXR runtime shows.
+    fn name(&self) -> &str { "Warp" }
     /// Preferred display frequency; actual support is queried from the runtime.
     fn refresh_rate(&self) -> Option<f32> { None }
     /// Optional explicit developer diagnostics before starting a session.
@@ -131,7 +141,7 @@ mod tests {
     }
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", feature = "desktop"))]
 mod vulkan;
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", feature = "desktop"))]
 mod actions;
