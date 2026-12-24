@@ -371,7 +371,7 @@ local function battle(state, t: number)
 		if s.bolt then
 			-- The light gathers, then jumps the gap as lightning.
 			local u = phase(t, C, C + 0.5)
-			world.set(s.bolt, { pos = staff + v(0, 0.02, 0), size = 0.05 + u * 0.13 + sin(t * 40) * 0.02 })
+			world.set(s.bolt, { pos = staff + v(0, 0.02, 0), size = 0.04 + u * 0.07 + sin(t * 40) * 0.012 })
 			local strike = t >= C + 0.5 and t < C + 1.0
 			lightning(s, staff, target, strike, math.floor(t * 20))
 			if once(s, "strike", C + 0.5, t) then
