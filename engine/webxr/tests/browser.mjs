@@ -23,8 +23,11 @@ try {
   await page.screenshot({path:out+'landing-desktop.png'});
   assert.ok((await page.evaluate(()=>warpDemo.arenaInstances))>1000);
   console.log('desktop start');await page.click('#desktop');await page.waitForFunction(()=>warpDemo.ticks>20);
-  console.log('desktop fire');await page.mouse.down();await page.waitForTimeout(150);await page.mouse.up();
-  await page.waitForFunction(()=>warpDemo.state.players[0].ammo<5);
+  // A round starts with the drop onto the gun on the ground; software drawing
+  // runs that far below real time.
+  console.log('desktop gun');await page.waitForFunction(()=>warpDemo.state.players[0].armed,null,{timeout:60000});
+  console.log('desktop fire');await page.mouse.down();
+  await page.waitForFunction(()=>warpDemo.state.players[0].ammo<5);await page.mouse.up();
   await page.keyboard.down('KeyW');await page.waitForTimeout(500);await page.keyboard.up('KeyW');
   await page.screenshot({path:out+'desktop-gameplay.png'});
   await page.keyboard.press('Escape');await page.waitForFunction(()=>warpDemo.paused);
