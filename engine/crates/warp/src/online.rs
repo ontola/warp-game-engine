@@ -252,7 +252,7 @@ fn shape_in(s: &WShape) -> Shape {
 }
 
 fn look_out(l: &Look) -> WLook { WLook { color: l.color, emissive: l.emissive, roughness: l.roughness, metal: l.metal, surface: l.surface, glass: l.glass, coverage: l.coverage } }
-fn look_in(l: &WLook) -> Look { Look { color: l.color, emissive: l.emissive, roughness: l.roughness, metal: l.metal, surface: l.surface, glass: l.glass, coverage: l.coverage } }
+fn look_in(l: &WLook) -> Look { Look { color: l.color, emissive: l.emissive, roughness: l.roughness, metal: l.metal, surface: l.surface, glass: l.glass, coverage: l.coverage, face: None } }
 
 fn head(e: &Entity) -> Head {
     Head {

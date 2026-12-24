@@ -6,6 +6,7 @@
 -- models are made by tools/sculpt/isle.py, which holds the same spiral;
 -- surface.wgsl draws stone, timber, tiles, gravel and water.
 local R = require("lib/rules")
+local face = require("kit/face")
 
 local vec = vector.create
 local sin, cos, pi, sqrt, clamp = math.sin, math.cos, math.pi, math.sqrt, math.clamp
@@ -168,6 +169,18 @@ end
 
 -- Lanterns and windows that glow: a few real lights among them.
 M.LAMPS = {}
+
+-- Medallions round the pavilion's frieze, one over every opening, with
+-- picture slot `slot`: whoever leads the race.
+function M.medallions(slot: number)
+	local at = flat(M.spot(R.LAST))
+	for k = 0, 7 do
+		local a = k / 8 * TAU
+		local d = vec(cos(a), 0, sin(a))
+		local id, err = world.mesh(face.medal(slot, 0.50, { surface = 7 }), { pos = at + d * 1.37 + vec(0, 2.56, 0), rot = vec(0, math.atan2(-d.x, -d.z), 0), solid = false, tag = "scenery" })
+		assert(id, err)
+	end
+end
 
 function M.build(_seed: number)
 	local phone = game.phone()

@@ -1870,6 +1870,34 @@ fn a_game_moves_to_the_music_and_plays_on_without() {
 /// Hidden Armies: the rules checks, private phone views (no enemy ranks
 /// before a battle), the setup handshake and a move from a phone.
 #[test]
+fn portraits_show_on_meshes_in_the_world() {
+    let dir = std::env::temp_dir().join(format!("warp-faces-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("faces.luau");
+    std::fs::write(&file, r##"local face = require("kit/face")
+local function init()
+    state.coin = world.mesh(face.medal(2, 0.4), {})
+    state.flag = face.banner({ slot = 1, width = 1, height = 1.6, color = "#802020" })
+    state.no_slot = world.mesh({ face.disc(17, 1) }, {}) == nil
+end
+local function tick()
+    players.show_face(1, players.list()[1].id)
+    players.show_face(2, "#2040ff")
+    players.show_face(3, nil)
+    state.flag.wave(game.time(), 1.5)
+    state.refused = not pcall(players.show_face, 0, nil) and not pcall(players.show_face, 1, 999)
+end
+return { init = init, tick = tick }
+"##).unwrap();
+    let mut g = game(&file);
+    ticks(&mut g, 5, Controls::default());
+    let s = state(&g);
+    assert_eq!(s["errors"], json!([]), "{s}");
+    assert!(s["state"]["coin"].is_number());
+    assert_eq!((&s["state"]["no_slot"], &s["state"]["refused"]), (&json!(true), &json!(true)));
+}
+
+#[test]
 fn hidden_armies_rules_and_phones() {
     let dir = repo().join("games/hidden-armies");
     let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), ..Default::default() }, None).unwrap();

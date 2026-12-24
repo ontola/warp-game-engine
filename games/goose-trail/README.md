@@ -4,7 +4,7 @@ The old goose game (ganzenbord) for the whole family, 1 to 6 people plus
 house geese. 64 stepping stones spiral in over a round island in a mountain
 lake, from the lych-gate at the jetty to a pavilion with a golden dome.
 Throw the two bone dice from your phone (or press A); your goose, in a
-knitted scarf of your lobby colour, hops along, and what happens to it on the
+knitted scarf of your lobby colour with your profile picture on its medal, hops along, and what happens to it on the
 special stones is played out in full.
 
 ```sh
