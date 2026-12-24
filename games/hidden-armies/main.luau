@@ -366,7 +366,7 @@ local function phone_message(p, data)
 				return
 			end
 		end
-	elseif action == "again" and g.phase == "over" then
+	elseif action == "again" and g.phase == "over" and not state.show.busy then
 		new_game()
 		return
 	end
