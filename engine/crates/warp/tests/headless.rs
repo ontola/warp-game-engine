@@ -95,7 +95,7 @@ fn serve_under_live_control() {
     http(port, &token, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
     let tools = rpc("tools/list", json!({}));
     let names: Vec<&str> = tools["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-    for n in ["describe", "state", "query", "screenshot", "run_luau", "write_file", "edit_file", "read_file", "find_text", "logs", "play_sound", "set_param", "render_sound", "reload", "restart", "command"] {
+    for n in ["describe", "state", "query", "screenshot", "run_luau", "write_file", "edit_file", "read_file", "find_text", "logs", "play_sound", "set_param", "render_sound", "render_costs", "reload", "restart", "command"] {
         assert!(names.contains(&n), "{n} missing: {names:?}");
     }
     assert!(!names.contains(&"reload_shaders"));

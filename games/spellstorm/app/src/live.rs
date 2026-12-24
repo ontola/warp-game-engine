@@ -296,7 +296,7 @@ pub fn start(game: &dyn app::Game, args: &[String], dir: Option<&Path>) -> Resul
         ),
         tools: available,
         roots,
-        features: Features { state: true, screenshot: true, luau: true, shaders: shaders.is_some(), sound: false },
+        features: Features { state: true, screenshot: true, luau: true, shaders: shaders.is_some(), sound: false, costs: true },
     };
     Ok(Some(SsLive { live: live::start(cfg, manifest)? }))
 }

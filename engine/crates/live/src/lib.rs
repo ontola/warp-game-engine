@@ -18,7 +18,7 @@
 //! route `play_sound` and `set_param` to whatever synth it uses.
 //!
 //! Generic tools: `describe`, `state`, `query`, `screenshot`, `run_luau`,
-//! `list_files`, `read_file`, `find_text`, `write_file`, `edit_file`, `reload_shaders`, `logs`,
+//! `render_costs`, `list_files`, `read_file`, `find_text`, `write_file`, `edit_file`, `reload_shaders`, `logs`,
 //! `play_sound`, `set_param`, `render_sound`; each is listed only when the
 //! game supports it.
 mod console;
@@ -128,6 +128,8 @@ pub struct Features {
     pub shaders: bool,
     /// `play_sound` and `set_param` through [`LiveGame::sound`].
     pub sound: bool,
+    /// `render_costs` (the game forwards [`Live::wants_costs`] to its shell).
+    pub costs: bool,
 }
 
 /// Everything the server can answer without the game thread.
@@ -244,6 +246,7 @@ pub(crate) enum Job {
     Luau(String),
     FileWritten { root: String, path: String, reload: Reload },
     Screenshot,
+    Costs { samples: u32 },
     ReloadShaders,
     Sounds,
     Play { name: String, params: Vec<(String, f32)>, at: Option<[f32; 3]> },
@@ -265,6 +268,7 @@ pub struct Live {
     jobs: mpsc::UnboundedReceiver<Request>,
     captures: Vec<oneshot::Sender<Answer>>,
     reloads: Vec<oneshot::Sender<Answer>>,
+    costs: Option<Costs>,
     logs: Logs,
     url: String,
     token: String,
@@ -273,6 +277,22 @@ pub struct Live {
     /// Dropped last: restores stdout and stderr.
     _console: Option<console::Capture>,
 }
+
+/// A measurement of what rendering costs. It can outlast a request (the
+/// first one compiles kernels for minutes), so it goes on without one.
+struct Costs {
+    samples: u32,
+    waiting: Vec<(std::time::Instant, oneshot::Sender<Answer>)>,
+    status: String,
+    /// Finished while nobody waited: for whoever asks next.
+    done: Option<(std::time::Instant, Result<String, String>)>,
+}
+
+/// A request for costs is answered within this time, with the state of
+/// things if there is no result: MCP clients give up after a minute.
+const COSTS_WAIT: std::time::Duration = std::time::Duration::from_secs(40);
+/// A result nobody collected is about another picture after this.
+const COSTS_KEPT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// At most this many requests per [`Live::serve`] (the rest wait a tick).
 const JOBS_PER_TICK: usize = 16;
@@ -310,7 +330,7 @@ pub fn start(cfg: Config, manifest: Manifest) -> Result<Live, String> {
         if let Some(p) = &token_file { println!("live: token file {} (the warp-mcp bridge reads it)", p.display()); }
     }
     logs.push(format!("live: serving {url}"));
-    Ok(Live { jobs: rx, captures: Vec::new(), reloads: Vec::new(), logs, url, token, token_file, _server: handle, _console: console })
+    Ok(Live { jobs: rx, captures: Vec::new(), reloads: Vec::new(), costs: None, logs, url, token, token_file, _server: handle, _console: console })
 }
 
 fn random_token() -> Result<String, String> {
@@ -345,6 +365,7 @@ impl Live {
     /// Apply queued requests on the game thread. Call once per tick (or
     /// frame); it never waits.
     pub fn serve(&mut self, game: &mut dyn LiveGame) {
+        self.answer_waiting_for_costs(COSTS_WAIT);
         for _ in 0..JOBS_PER_TICK {
             let Ok(Request { job, reply }) = self.jobs.try_recv() else { return };
             // Timed out on the server side: the caller was told nothing changed.
@@ -359,6 +380,7 @@ impl Live {
                 }
                 Job::FileWritten { root, path, .. } => Answer::Done(Ok(game.file_written(&root, &path).map(Content::Text).into_iter().collect())),
                 Job::Screenshot => { self.captures.push(reply); continue; }
+                Job::Costs { samples } => { self.ask_costs(samples, reply); continue; }
                 Job::Sounds => Answer::Done(match game.sound() {
                     Some(s) => Ok(vec![Content::Json(serde_json::json!({ "sounds": s.sounds() }))]),
                     None => Err("this game has no sound hook".into()),
@@ -392,6 +414,46 @@ impl Live {
         let Some(last) = waiting.next_back() else { return };
         for w in waiting { let _ = w.send(Answer::Frame { size, rgba: rgba.clone() }); }
         let _ = last.send(Answer::Frame { size, rgba });
+    }
+
+    fn ask_costs(&mut self, samples: u32, reply: oneshot::Sender<Answer>) {
+        if self.costs.as_ref().is_some_and(|c| c.done.as_ref().is_some_and(|d| d.0.elapsed() > COSTS_KEPT)) { self.costs = None; }
+        if let Some((at, result)) = self.costs.as_mut().and_then(|c| c.done.take()) {
+            self.costs = None;
+            let text = result.map(|t| format!("measured {} s ago, for your earlier call; call again to measure the picture as it is now\n\n{t}", at.elapsed().as_secs()));
+            let _ = reply.send(Answer::Done(text.map(|t| vec![Content::Text(t)])));
+            return;
+        }
+        let costs = self.costs.get_or_insert_with(|| Costs { samples, waiting: Vec::new(), status: "waiting for a drawn frame".into(), done: None });
+        costs.waiting.push((std::time::Instant::now(), reply));
+    }
+
+    fn answer_waiting_for_costs(&mut self, wait: std::time::Duration) {
+        let Some(c) = &mut self.costs else { return };
+        for (_, reply) in c.waiting.extract_if(.., |w| w.0.elapsed() >= wait) {
+            let text = format!("not ready yet ({}). It goes on by itself: call render_costs again for the result.", c.status);
+            let _ = reply.send(Answer::Done(Ok(vec![Content::Text(text)])));
+        }
+    }
+
+    /// Someone asks what the picture costs: measure it, with this many
+    /// samples of every shading step (`app::costs::Run`), and pass the
+    /// result to [`Live::costs`].
+    pub fn wants_costs(&self) -> Option<u32> { self.costs.as_ref().filter(|c| c.done.is_none()).map(|c| c.samples) }
+
+    /// How far the measurement is, for a caller who has waited long enough.
+    pub fn costs_progress(&mut self, status: String) { if let Some(c) = &mut self.costs { c.status = status; } }
+
+    /// The measured costs as text.
+    pub fn costs(&mut self, result: Result<String, String>) {
+        let Some(mut c) = self.costs.take() else { return };
+        c.waiting.retain(|w| !w.1.is_closed());
+        if c.waiting.is_empty() {
+            c.done = Some((std::time::Instant::now(), result));
+            self.costs = Some(c);
+            return;
+        }
+        for (_, reply) in c.waiting { let _ = reply.send(Answer::Done(result.clone().map(|t| vec![Content::Text(t)]))); }
     }
 
     /// A shader reload is waiting: call the renderer's reload and pass the
@@ -436,6 +498,35 @@ mod tests {
         let c = Config::from_args("g", &args("play --live 9 --live-bind 0.0.0.0 --live-remote --live-token abc")).unwrap().unwrap();
         assert_eq!((c.remote, c.token.as_deref()), (true, Some("abc")));
         assert!(Config::from_args("g", &args("play --live x")).is_err());
+    }
+
+    #[test]
+    fn a_costs_measurement_outlives_the_request_that_started_it() {
+        let mut cfg = Config::new("costs");
+        (cfg.port, cfg.capture_console, cfg.announce) = (0, false, false);
+        cfg.token_file = Some(std::env::temp_dir().join(format!("live-costs-{}.json", std::process::id())));
+        let mut live = start(cfg, Manifest::default()).unwrap();
+        let ask = |live: &mut Live| { let (tx, rx) = oneshot::channel(); live.ask_costs(10, tx); rx };
+        let said = |rx: &mut oneshot::Receiver<Answer>| match rx.try_recv() { Ok(Answer::Done(Ok(c))) => format!("{c:?}"), Ok(Answer::Done(Err(e))) => e, _ => "nothing".into() };
+        assert_eq!(live.wants_costs(), None);
+        let mut first = ask(&mut live);
+        live.costs_progress("compiling 3 of 40".into());
+        live.answer_waiting_for_costs(COSTS_WAIT);
+        assert_eq!(said(&mut first), "nothing");
+        live.answer_waiting_for_costs(std::time::Duration::ZERO);
+        assert!(said(&mut first).contains("compiling 3 of 40"));
+        assert_eq!(live.wants_costs(), Some(10), "it goes on");
+        live.costs(Ok("shade 2 ms".into()));
+        assert_eq!(live.wants_costs(), None, "measured once");
+        let mut second = ask(&mut live);
+        let text = said(&mut second);
+        assert!(text.contains("measured 0 s ago") && text.contains("shade 2 ms"), "{text}");
+        // The next call measures again.
+        let mut third = ask(&mut live);
+        assert_eq!(live.wants_costs(), Some(10));
+        live.costs(Err("no timestamps".into()));
+        assert_eq!(said(&mut third), "no timestamps");
+        assert_eq!(live.wants_costs(), None);
     }
 
     #[test]

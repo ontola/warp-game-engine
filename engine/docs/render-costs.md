@@ -34,7 +34,9 @@ mean nothing.
 | A scene that takes steps to reach | A `{"costs": 50}` step in a [script](building-and-running.md#scripted-playtests) (`warp script`, `growing-guns script`, `spaceracer --script`): JSON on the step's line, the tables on stderr |
 | A Rust game with its own runner | `app::costs::measure(&mut headless, &mut game, 50)` |
 | A host that draws its own frames (a headset) | `Renderer::set_shade_stages(2)`, then every drained sample into an `app::costs::Collector` |
-| A running game | F3, then Shift+F3 to depth 4 ([stats overlay](stats-overlay.md)) |
+| A running game, as an AI | The MCP tool `render_costs` ([live control](live-control.md#tools)): the same tables as text, measured while the game goes on. For a comparison before and after a change use `warp costs`, whose scene stands still |
+| A loop of your own that keeps playing | `app::costs::Run`, one `step` per drawn frame |
+| A running game, as a player | F3, then Shift+F3 to depth 4 ([stats overlay](stats-overlay.md)) |
 
 ## How a step is timed
 

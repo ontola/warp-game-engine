@@ -1705,7 +1705,7 @@ impl LuaGame {
             guide: "Call `knobs` first: the values the game marks as tweakable, set with `set_knob` (live, and saved in main.luau; `persist: false` changes only the running game until `keep` or `revert`). For anything else, edit the game with write_file in the `game` folder: main.luau holds init(), tick(dt, input) and draw(); sounds/NAME.luau is the patch `NAME`. A saved file reloads at once: the world and the `state` table stay, so change code without losing the play session; call `restart` to run init again. The Luau API is in the folder's types.d.luau. `state` is the game's JSON (its `state` field is main.luau's state table); `run_luau` runs Luau against the live game, with main.luau's globals and exports in scope (call its functions: export a `debug` table of helpers); `screenshot` shows the frame; `render_sound` measures a patch without speakers. Errors appear in `state.errors`, `logs` and on screen.".into(),
             tools,
             roots: vec![live::Root::new("game", &self.dir, live::Reload::Game, "The game folder: main.luau and other modules, sounds/*.luau patches, game.toml, types.d.luau. A write reloads the scripts and sounds and reports load errors.").extensions(&["luau", "toml", "md", "json", "wgsl"])],
-            features: live::Features { state: true, screenshot: true, luau: true, shaders: false, sound: true },
+            features: live::Features { state: true, screenshot: true, luau: true, shaders: false, sound: true, costs: true },
         };
         let live = live::start(cfg, manifest)?;
         if let (Some(party), Some(file)) = (self.party.as_mut(), live.token_file()) {
@@ -2181,6 +2181,10 @@ impl Game for LuaGame {
     fn wants_capture(&self) -> bool { self.live.as_ref().is_some_and(|l| l.wants_capture()) }
 
     fn captured(&mut self, size: [u32; 2], rgba: Vec<u8>) { if let Some(l) = &mut self.live { l.captured(size, rgba); } }
+
+    fn wants_costs(&self) -> Option<u32> { self.live.as_ref().and_then(|l| l.wants_costs()) }
+    fn costs_progress(&mut self, status: String) { if let Some(l) = &mut self.live { l.costs_progress(status); } }
+    fn costs(&mut self, report: Result<app::costs::Report, String>) { if let Some(l) = &mut self.live { l.costs(report.map(|r| r.table())); } }
 }
 
 impl live::LiveGame for LuaGame {
