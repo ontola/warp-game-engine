@@ -6,7 +6,7 @@ use glam::Vec3;
 use render::humans::BodyVertex;
 
 /// Hairs in one brow, before its shape thins them.
-const BROW_HAIRS: usize = 1500;
+const BROW_HAIRS: usize = 3600;
 /// Lashes on one upper lid and one lower lid.
 const UPPER: usize = 100;
 const LOWER: usize = 40;
@@ -129,10 +129,10 @@ pub(super) fn strands(body: &[BodyVertex], indices: &[u32], eyes: Vec3, skull: f
             // Up at the nose, outward along the arch, a little down at the
             // tail; the upper and lower hairs lean towards the middle.
             let tuft = noise(root, 0.004, look.seed ^ 0xb22);
-            let angle = Brows::angle(along) - 0.45 * off + 0.5 * (roll(4) - 0.5) + 0.25 * tuft;
+            let angle = Brows::angle(along) - 0.45 * off + 0.34 * (roll(4) - 0.5) + 0.25 * tuft;
             let comb = Vec3::new(side * angle.cos(), angle.sin(), 0.);
             let lie = (comb - normal * comb.dot(normal)).normalize_or(Vec3::X * side);
-            let length = (0.0052 + 0.0026 * smooth(0., 0.3, along) - 0.0030 * smooth(0.6, 1., along)) * (0.65 + 0.5 * roll(5)) * (0.6 + 0.4 * body);
+            let length = (0.0060 + 0.0034 * smooth(0., 0.3, along) - 0.0036 * smooth(0.6, 1., along)) * (0.65 + 0.5 * roll(5)) * (0.6 + 0.4 * body);
             let step = length / (POINTS - 1) as f32;
             let mut dir = (lie + normal * (0.18 + 0.22 * roll(6))).normalize();
             let bend = lie * -side * angle.sin() * 10. + Vec3::new(roll(7) - 0.5, roll(8) - 0.5, 0.) * 50.;
