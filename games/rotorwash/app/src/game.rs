@@ -473,6 +473,8 @@ impl Rotorwash {
     /// One tick with the players' inputs; the computer crew plays the seats
     /// nobody sits in (unless `--ai off`).
     pub fn step(&mut self, humans: [Option<SeatInput>; 2]) {
+        // `autocrew`: nobody plays, the computer flies and shoots.
+        let humans = if self.autocrew { [None; 2] } else { humans };
         let dt = 1.0 / TICK_HZ;
         let ground = FlyGround(&self.fly);
         let mut inputs = [SeatInput::default(); 2];
@@ -1063,8 +1065,6 @@ impl Game for Rotorwash {
             let (seat, input) = self.seat_input(p, &c);
             inputs[seat.index()] = Some(input);
         }
-        // `autocrew`: nobody plays, the computer flies and shoots.
-        if self.autocrew { inputs = [None; 2]; }
         self.step(inputs);
     }
 
