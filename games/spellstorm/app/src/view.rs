@@ -279,7 +279,11 @@ impl View {
     }
 
     /// Build the scene for the world's level.
-    pub fn build(&mut self, w: &World) -> Result<(), String> {
+    pub fn build(&mut self, w: &World) -> Result<(), String> { kern::slowly::at_once(self.build_slowly(w)) }
+
+    /// [`View::build`] with pauses (`kern::slowly`): the same scene.
+    pub async fn build_slowly(&mut self, w: &World) -> Result<(), String> {
+        use kern::slowly::pause;
         self.built_wizards = w.wizards.len();
         let mut scene = Scene::default();
         // The table of monsters being made (making.wgsl), first in aux.
@@ -295,6 +299,7 @@ impl View {
         scene.graphics.forward_lit = crate::live::forward();
         scene.sky = Some((4, 2, vec![[0.0, 0.0, 0.0, 1.0]; 8]));
         let mut look = Look::new(&self.kits, &mut scene)?;
+        pause().await;
         let l = &w.level;
         let biome = l.biome();
         self.lamps.clear();
@@ -376,6 +381,7 @@ impl View {
                 scene.add_instance(mesh, Affine3A::from_translation(Vec3::new(x + chunk * 0.5, 0.0, z + chunk * 0.5)));
                 // Nothing lies under the floor to shade: it casts no shadow.
                 scene.mark_no_shadow();
+                pause().await;
                 z += chunk;
             }
             x += chunk;
@@ -403,14 +409,18 @@ impl View {
             if let Some((mesh, _)) = wall {
                 scene.add_instance(mesh, piece.xf);
             }
+            pause().await;
         }
 
         self.dressing = Default::default();
         if let Some(&mat) = wall_mats.first() {
             let stone = look.material(&self.kits, &mut scene, mat);
             crate::scenery::build(&mut scene, l, stone.id);
+            pause().await;
             crate::landmarks::build(&mut scene, l, stone.id);
+            pause().await;
             self.dressing = crate::landmarks::dressing::Dressing::build(&mut scene, l, stone.id, crate::live::lite());
+            pause().await;
             for side in [-1.0, 1.0] {
                 let at = l.gate_at() + Vec3::new(side * 2.08, 1.98, 0.81);
                 self.place(&mut look, &mut scene, "torch", Affine3A::from_translation(at));
@@ -436,6 +446,7 @@ impl View {
 
         // Props: one of the biome's looks of each, picked by its seed.
         for p in &l.props {
+            pause().await;
             let variants = self.kits.prop_variants(biome.id, p.kind);
             let first = scene.instances.len();
             let mut chunks = Vec::new();
@@ -475,7 +486,9 @@ impl View {
             self.place(&mut look, &mut scene, "lamp", Affine3A::from_rotation_translation(Quat::from_rotation_y(lamp.yaw), lamp.pos));
         }
 
+        pause().await;
         self.shrines.build(&mut scene);
+        pause().await;
         // The last level holds the ending's office, far past its end.
         if w.run.biome_index + 1 == spellstorm::biome::biomes().len() {
             let lamps = crate::office::build(&mut scene, spellstorm::run::office_at(l));
@@ -500,6 +513,7 @@ impl View {
                 }
             }
             self.wizard_pieces.insert(i, pieces);
+            pause().await;
         }
         for k in spellstorm::enemy::kinds().iter() {
             let name = format!("enemy/{}", k.key);
@@ -510,10 +524,13 @@ impl View {
                 for (i, n) in kit.nodes.iter().enumerate() {
                     if let (Some(mesh), true) = (n.mesh, kit.shown(i)) {
                         look.chunks(&self.kits, &mut scene, mesh, n.material);
+                        pause().await;
                     }
                 }
             }
+            pause().await;
         }
+        pause().await;
         self.pool_first = scene.instances.len();
         let any = scene.meshes.len() - 1;
         for _ in 0..POOL {
