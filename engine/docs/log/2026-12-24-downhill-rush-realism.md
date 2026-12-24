@@ -65,6 +65,9 @@ software Vulkan, no GPU timing).
   Desert: sage brush (`bush-sage-*`), greyer cacti. The riding kit's dark
   sleeves start at the elbow: with whole dark arms the riders got lost from
   the race camera.
+- The ground's two bump samples take the broad terms and "no stone here" from
+  the first sample (`DrKeep` in surface.wgsl) instead of working them out
+  again; the picture differs by 0.2 of 255 on average. Not timed on a GPU yet.
 
 ## Measured and open
 
