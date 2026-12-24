@@ -38,7 +38,8 @@ fn unpack(uv: vec2<f32>) -> array<f32, 7> {
     let a = raw.x;
     let b = raw.y;
     let w = f32((b >> 8u) & 63u) / 63.0;
-    return array<f32, 7>(f32(a & 255u) / 255.0, f32((a >> 8u) & 255u) / 255.0, f32((a >> 16u) & 255u) / 255.0,
+    let wet = select(f32((a >> 16u) & 255u) / 255.0, f32(a >> 18u) / 63.0, uv.x < 0.0);
+    return array<f32, 7>(f32(a & 255u) / 255.0, f32((a >> 8u) & 255u) / 255.0, wet,
         f32(b & 255u) / 255.0, w * w * 2.55, f32((b >> 14u) & 31u) / 31.0, f32((b >> 19u) & 31u) / 31.0);
 }
 

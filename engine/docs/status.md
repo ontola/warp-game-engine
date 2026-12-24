@@ -189,10 +189,11 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
   (step 2), [world overrides](world-overrides.md) (step 3, CPU only).
 - Ditches, streams and rivers keep their share of water at every LOD
   (`Sample::film`); ditches are also drawn per pixel up close.
-- Swiss valleys have glacial lakes and irregular riverbanks. The arboretum
-  enables [water optics](water.md) by default, including wind ripples,
-  slope-dependent currents, whitewater, refraction and caustics. F7 and
-  F8 visit the river and lake in Swiss seed 115. Other games opt in with
+- Swiss valleys have glacial lakes and boulder-strewn rivers. The arboretum
+  enables [water optics](water.md) by default, including displaced waves,
+  slope-dependent currents, wakes around rocks, refraction and caustics.
+  F7 and F8 visit the river and lake in Swiss seed 115. R throws a stone.
+  Game-supplied water contacts also disturb terrain water. Other games opt in with
   `Lighting::water` or `KERN_WATER=1`. Mac validation and a choice of water
   colour per region remain open.
 - `terrain_fly --town` builds buildings (`GeometryCategory::Structures`) on

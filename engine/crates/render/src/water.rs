@@ -5,6 +5,8 @@ use glam::Vec3;
 use std::collections::VecDeque;
 
 const CAPACITY: usize = 32;
+// Header, stroke pairs and a final vec4 for the terrain wave clock.
+pub(crate) const TERRAIN_WORDS: u32 = 2 + 2 * CAPACITY as u32;
 const LIFETIME: f64 = 0.90;
 
 #[derive(Clone, Copy)]
@@ -67,7 +69,7 @@ impl Wakes {
     pub fn is_empty(&self) -> bool { self.segments.is_empty() }
 
     // Two vec4s per stroke. Relative ages preserve precision late in a race.
-    fn pack(&self, now: f64) -> [[f32; 4]; 1 + CAPACITY * 2] {
+    pub(crate) fn pack(&self, now: f64) -> [[f32; 4]; 1 + CAPACITY * 2] {
         let mut data = [[0.; 4]; 1 + CAPACITY * 2];
         let mut n = 0;
         for s in &self.segments {

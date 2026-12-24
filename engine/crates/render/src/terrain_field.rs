@@ -6,7 +6,7 @@
 
 use glam::{Vec2, Vec3};
 
-pub const WGSL: &str = include_str!("shaders/terrain_field.wgsl");
+pub const WGSL: &str = concat!(include_str!("shaders/river_obstacle.wgsl"), "\n", include_str!("shaders/terrain_field.wgsl"));
 
 pub const BASE: f32 = 2048.0;
 /// Largest height the function can reach above or below zero (metres),
@@ -44,6 +44,8 @@ pub struct Sample {
     pub tors: f32,
     /// Horizontal current (x, z) in m/s. Zero on dry land and still water.
     pub current: Vec2,
+    /// Blend of the river's rock bed. Streams and glacial pools have none.
+    pub rapids: f32,
 }
 
 impl Sample {
@@ -212,6 +214,52 @@ fn rotate(q: Vec2) -> Vec2 { Vec2::new(1.6 * q.x - 1.2 * q.y, 1.2 * q.x + 1.6 * 
 fn mix(a: f32, b: f32, t: f32) -> f32 { a * (1.0 - t) + b * t }
 
 fn mix2(a: Vec2, b: Vec2, t: f32) -> Vec2 { a * (1.0 - t) + b * t }
+
+// Shared with shaders/river_obstacle.wgsl. Position is a world-space
+// property so the water can recover it from any point in the wake.
+const RIVER_OBSTACLE_CELL: f32 = 6.0;
+
+fn river_obstacle(ix: i32, iz: i32) -> (Vec2, f32, f32) {
+    let bits = hash(ix, iz, 30436);
+    let centre = Vec2::new(ix as f32, iz as f32) * RIVER_OBSTACLE_CELL + Vec2::splat(0.6)
+        + Vec2::new((bits & 1023) as f32, ((bits >> 10) & 1023) as f32) * (4.8 / 1023.0);
+    let radius = 0.65 + ((bits >> 20) & 63) as f32 * (1.0 / 63.0);
+    let strength = if bits >> 26 < 10 { 0.0 } else { 0.30 + (bits >> 26) as f32 * (0.70 / 63.0) };
+    (centre, radius, strength)
+}
+
+// Height above the local waterline. The cap meets a few steeper
+// fracture planes, sometimes with a smaller broken piece beside it.
+fn river_stone(p: Vec2, cut: f32) -> f32 {
+    // The full footprint fits within 1.6 radii, at most four cells.
+    let lo = ((p - Vec2::splat(2.65)) / RIVER_OBSTACLE_CELL).floor().as_ivec2();
+    let hi = ((p + Vec2::splat(2.65)) / RIVER_OBSTACLE_CELL).floor().as_ivec2();
+    let mut top = -2.0f32;
+    for iz in lo.y..=hi.y {
+        for ix in lo.x..=hi.x {
+            let (centre, radius, strength) = river_obstacle(ix, iz);
+            let q = (p - centre) / radius;
+            let d2 = q.dot(q);
+            if strength == 0.0 || d2 >= 2.56 { continue; }
+            let fracture = grad(ix, iz, 30437);
+            let axis = fracture / fracture.length().max(0.001);
+            let u = q.dot(axis);
+            let v = q.y * axis.x - q.x * axis.y;
+            let h = 0.10 + 0.86 * strength;
+            let edge = 1.7 * (0.74 - 0.84 * u * u - 1.28 * v * v);
+            let face = (1.22 - 1.56 * u + 0.38 * v).min(1.02 + 1.41 * u + 0.52 * v);
+            let crest = h * (1.0 - 0.46 * (v + 0.22 * u).abs() - 0.36 * (u + 0.17).abs());
+            let mut cap = crest.min(face).min(edge);
+            if fracture.y > -0.3 {
+                let chip = Vec2::new(u - 0.82, v + 0.52);
+                cap = cap.max(0.52 * h - 2.55 * chip.dot(chip));
+            }
+            let grain = noised(p * 1.25, 30438).x * 0.22 + noised(p * 3.8, 30439).x * (0.10 * fade(0.8, cut));
+            top = top.max((cap + grain).min(2.4 * (1.6 - d2)));
+        }
+    }
+    top
+}
 
 fn boulders(x: f32, z: f32, density: f32, cut: f32, seed: u32) -> (f32, f32) {
     let cell = 7.0f32;
@@ -582,6 +630,16 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
         water_p = ((y_base - 0.35) - y).max(0.0) * pond.min(1.0);
     }
     y -= 8.0 * basin * basin;
+    // Anchor the stones in the bed before filling it. Keep the centre
+    // and shallow margins in the same field, tapering out on dry land.
+    let rapids = st.glacial * st.boulders.min(1.0) * (1.0 - bench) * channel * smooth(0.96, 0.52, bank);
+    let mut cap = 0.0;
+    if rapids > 0.0 {
+        let height = river_stone(Vec2::new(x, z), cut);
+        y += rapids * (river_level + height - y).max(0.0);
+        cap = rapids * smooth(-0.15, 0.04, height);
+        rock = rock.max(cap);
+    }
     let lake = if basin > 0.0 { (river_level - y).max(0.0) } else { 0.0 };
     let water_r = if ch < ch_w { (river_level - y).max(0.0) } else { 0.0 };
     let water_s = if stream_line < 1.2 && notch > 0.0 { (stream_level - y).max(0.0) * notch } else { 0.0 };
@@ -592,7 +650,7 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
     // At full detail the stones themselves break the surface. A residual
     // layer of the distant film would paint water over their dry caps.
     let river_film = seen(ch, 0.5 * ch_w, cut) * (1.0 - st.glacial * fade(1.0, cut));
-    let film = (st.ditches * flat * seen(ditch, 1.2, cut)).max(streams_here * seen(stream_line, 1.0, cut)).max(river_film);
+    let film = (st.ditches * flat * seen(ditch, 1.2, cut)).max(streams_here * seen(stream_line, 1.0, cut)).max(river_film) * (1.0 - cap);
     let wet_far = ((1.0 - rf) * seen(ch, ch_w + 4.5, cut)).max(streams_here * (1.0 - fade(sw, cut)) * seen(stream_line, 4.5, cut));
 
     let mut pos = Vec3::new(x, y + water, z);
@@ -633,7 +691,8 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
         }
         flow = current(Vec2::new(-bank_normal.y, bank_normal.x), fall) * mix(0.55, 1.0, smooth(0.0, 0.42, water));
     }
-    Sample { pos, up, rock, scree: scree.clamp(0.0, 1.0), wet, water, film, moor, snow, amp, tors: tor_amp, current: flow }
+    let rapids = if water_r >= water_s && lake == 0.0 { rapids } else { 0.0 };
+    Sample { pos, up, rock, scree: scree.clamp(0.0, 1.0), wet, water, film, moor, snow, amp, tors: tor_amp, current: flow, rapids }
 }
 
 /// Ground height under world (x, z) at full detail, for physics. The strata
@@ -682,6 +741,31 @@ mod tests {
             }
         }
         assert_eq!(eval(1136.0, -113.0, 0.0, 115, &st).water, 0.0);
+    }
+
+    #[test]
+    fn stones_in_rapids_break_the_surface_and_leave_a_flowing_channel() {
+        let st = Style::swiss();
+        let clear = Style { boulders: 0.0, ..st };
+        // A deep run and a shallow bar in each of two valleys. Use the
+        // wake centres to guard against drift between water and geometry.
+        for (ix, iz) in [(77, 294), (76, 296), (391, 415), (392, 413)] {
+            let (p, radius, strength) = river_obstacle(ix, iz);
+            assert!(strength > 0.0);
+            for cut in [0.0625, 0.25] {
+                let water = eval(p.x, p.y, cut, 115, &clear);
+                let stone = eval(p.x, p.y, cut, 115, &st);
+                assert!(water.water > 0.2 && water.current.length() > 0.5);
+                assert!((0.3..1.1).contains(&(stone.pos.y - water.pos.y)), "{stone:?}");
+                assert!(stone.rock > 0.9 && stone.water == 0.0 && stone.film == 0.0);
+                assert_eq!(stone.current, Vec2::ZERO);
+                let side = water.current.normalize().perp() * (1.5 * radius);
+                assert!([p + side, p - side].iter().any(|q| {
+                    let s = eval(q.x, q.y, cut, 115, &st);
+                    s.water > 0.1 && s.current.dot(water.current) > 0.0
+                }), "blocked at {p:?}");
+            }
+        }
     }
 
     #[test]
@@ -800,7 +884,7 @@ struct Params { seed: u32, cut: f32, pad0: u32, pad1: u32, style: TerrainStyle }
     if gid.x >= arrayLength(&points) { return; }
     let s = terrain_eval(points[gid.x].x, points[gid.x].y, params.cut, params.seed, params.style);
     out[2u * gid.x] = vec4<f32>(s.pos.y, s.water, s.wet, s.film);
-    out[2u * gid.x + 1u] = vec4<f32>(s.current, 0.0, 0.0);
+    out[2u * gid.x + 1u] = vec4<f32>(s.current, s.rock, s.rapids);
 }"#);
         let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(shader.into()) });
         let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module,
@@ -849,7 +933,8 @@ struct Params { seed: u32, cut: f32, pad0: u32, pad1: u32, style: TerrainStyle }
                     let c = eval(p[0], p[1], cut, seed, style);
                     let velocity = Vec2::new(g[4], g[5]);
                     if (g[0] - c.pos.y).abs() < 0.05 && (g[1] - c.water).abs() < 0.05 && (g[2] - c.wet).abs() < 0.02
-                        && (g[3] - c.film).abs() < 0.02 && velocity.distance(c.current) < 0.05 { agree += 1; }
+                        && (g[3] - c.film).abs() < 0.02 && velocity.distance(c.current) < 0.05
+                        && (g[6] - c.rock).abs() < 0.05 && (g[7] - c.rapids).abs() < 0.02 { agree += 1; }
                     if c.water > 0.01 { wet += 1; }
                     if velocity.length() > 0.1 { flowing += 1; }
                 }

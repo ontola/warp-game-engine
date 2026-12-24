@@ -3144,7 +3144,6 @@ impl Renderer {
                 &scene.skinning.actors, &instances, s.palette_buffer()))
         });
         let debris = scene.debris.map(|spec| crate::debris::DebrisRenderer::new(gpu, spec, &instances));
-        let procedural_terrain = scene.procedural_terrain.clone().map(|spec| crate::procedural_terrain::TerrainRenderer::new(gpu, spec, &topology, &clusters));
         let crowd = scene.crowd.map(|spec| crate::crowd::CrowdRenderer::new(gpu, &spec, &instances));
         let swarm = scene.swarm.map(|spec| crate::swarm::SwarmRenderer::new(gpu, spec, &instances));
         startup.mark("part_wind_animation_resources");
@@ -3192,6 +3191,7 @@ impl Renderer {
         let scene_tables = crate::scene_tables::SceneTables::new(gpu, &scene.materials, &car_list, &solids, &scene.tree_rig, &scene.aux, &replacement_words,
             &crate::material_maps::Extension::new(layer_maps, scene), topology.starts(),
             [world_visibility.buffer.size(), foliage_sun_pages.metadata.size(), crate::clustered_lights::arena_bytes(clustered_on,clustered_budget)]);
+        let procedural_terrain = scene.procedural_terrain.clone().map(|spec| crate::procedural_terrain::TerrainRenderer::new(gpu, spec, &topology, &clusters, &scene_tables));
         let clustered=crate::clustered_lights::Resources::new(gpu,clustered_on,clustered_budget,&scene_tables.buffer,scene_tables.clustered);
         if scene_tables.buffer.size() > gpu.limits.max_storage_buffer_binding_size as u64 {
             panic!("scene tables need {} bytes, over the device's {} byte storage binding", scene_tables.buffer.size(), gpu.limits.max_storage_buffer_binding_size);
@@ -4519,6 +4519,9 @@ impl Renderer {
 
     /// Upload all moving surface disturbances once before drawing any views.
     pub fn set_water_wakes(&mut self, gpu: &Gpu, wakes: &crate::water::Wakes, time: f64) {
+        if self.procedural_terrain.is_some() {
+            self.scene_tables.write_water(gpu, wakes, time);
+        }
         if let Some(pass) = &mut self.transparency {
             pass.wakes.update(gpu, wakes, time);
         }
@@ -5994,7 +5997,7 @@ impl Renderer {
             let output=target.cloned().unwrap_or_else(||Self::output_texture(gpu,out_w,out_h));
             let matrices = self.view_matrices(views);
             let mut enc=gpu.device.create_command_encoder(&Default::default());
-            if let Some(terrain)=&self.procedural_terrain {terrain.encode(gpu,&mut enc,None);}
+            if let Some(terrain)=&self.procedural_terrain {terrain.encode(gpu,&mut enc,None,None);}
             let stats=portable.lock().unwrap().render(gpu,enc,views,&matrices,light,self.sky_horizon,&output);
             if let Some(submission)=submitted {(submission.show)(&output)?;}
             let pixels=if readback==Readback::ImageAndMetrics {gpu.read_rgba8(&output)}else{Vec::new()};
@@ -6568,9 +6571,9 @@ impl Renderer {
             }
         }
         if let Some(terrain) = &self.procedural_terrain {
-            // Timed only when it builds patches: the pair stays unused otherwise.
+            // Includes the displacement of already resident water patches.
             let times = self.query.as_ref().map(|(qs, _, _)| (qs, ts));
-            if terrain.encode(gpu, &mut enc, times) && times.is_some() {
+            if terrain.encode(gpu, &mut enc, times, light.water.then_some(light.time)) && times.is_some() {
                 timestamp_pair(&mut ts);
                 names.push("procedural terrain");
             }
