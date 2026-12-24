@@ -232,7 +232,7 @@ fn all_lots_change_roofs_and_contacts_with_four_active_rooms_in_budget() {
                 t.peak = math.max(t.peak,world.count())
                 -- Street props (breakables) carry their own fixed count; the
                 -- ruins budget covers rooms, debris and chips on top of it.
-                local props = #state.city.breakables.items
+                local props = props.count()
                 assert(t.peak<=world.capacity() and t.peak<=2304+props, "entity budget: "..t.peak.." with "..props.." street props")
                 assert(#state.district.fx.events<=4)
             end

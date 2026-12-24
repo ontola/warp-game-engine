@@ -2,7 +2,7 @@
 //! local +X points to the driver's right. Only the verge carries geometry.
 use super::roadside_model::Model;
 use crate::roadside_crowds::Ground;
-use crate::roadside_hits::{PostShape, Posts};
+use crate::roadside_hits::{Loose, PostShape, Posts};
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use render::{
     Scene,
@@ -23,9 +23,12 @@ enum Marker {
     Right,
     Reflector,
     Ford,
+    /// Loose props that cars knock flying (`physics::knockdown`).
+    Bale,
+    Cone,
 }
 
-fn mesh(marker: Marker, [ink, cream, red, amber, steel]: [u32; 5]) -> ClusterMesh {
+fn mesh(marker: Marker, [ink, cream, red, amber, steel, straw, orange]: [u32; 7]) -> ClusterMesh {
     use Marker::*;
     let mut m = Model::default();
     match marker {
@@ -112,6 +115,19 @@ fn mesh(marker: Marker, [ink, cream, red, amber, steel]: [u32; 5]) -> ClusterMes
                 m.block(red, [0.0, y, 0.0], [0.149, 0.20, 0.149]);
             }
         }
+        Bale => {
+            // Straw packed in a 1.2 m bale, two twine bands round it.
+            m.block(straw, [0.0, 0.23, 0.0], [1.2, 0.46, 0.5]);
+            for x in [-0.3, 0.3] {
+                m.block(steel, [x, 0.23, 0.0], [0.02, 0.47, 0.51]);
+            }
+        }
+        Cone => {
+            m.block(ink, [0.0, 0.015, 0.0], [0.38, 0.03, 0.38]);
+            for (y, w, mat) in [(0.12, 0.27, orange), (0.29, 0.21, cream), (0.43, 0.15, orange), (0.56, 0.10, cream), (0.65, 0.06, orange)] {
+                m.block(mat, [0.0, y, 0.0], [w, if y < 0.6 { 0.15 } else { 0.1 }, w]);
+            }
+        }
     }
     m.mesh()
 }
@@ -130,6 +146,7 @@ fn placements(stage: &Stage, ground: &Ground<'_>) -> Vec<(Marker, Affine3A)> {
             Feather => [2.07, 1.81],
             Left | Right => [2.12, 1.86],
             Reflector | Ford => [1.50, 1.76],
+            Bale | Cone => [1.40, 1.65],
         };
         let on_drop = stage.ledges[(along / STEP) as usize] * side < -0.25;
         if marker == Reflector && on_drop {
@@ -180,6 +197,9 @@ fn placements(stage: &Stage, ground: &Ground<'_>) -> Vec<(Marker, Affine3A)> {
             for at in [start + 13.0, start + 25.0, finish - 24.0, finish - 12.0] {
                 put(Feather, at, side);
             }
+            for at in [start + 7.0, start + 19.0, start + 31.0] {
+                put(Cone, at, side);
+            }
         }
     }
     // Paired depth markers on dry ground outline the entry and exit.
@@ -205,6 +225,14 @@ fn placements(stage: &Stage, ground: &Ground<'_>) -> Vec<(Marker, Affine3A)> {
         for at in [apex - gap, apex, apex + gap] {
             if at < stage.finish - 30.0 && (at <= apex || note.grade <= 2) {
                 put(arrow, at, side);
+            }
+        }
+        // Straw bales mark the inside of a hairpin, where drivers cut it.
+        if note.grade <= 2 {
+            for at in [apex - 4.5, apex, apex + 4.5] {
+                if at < stage.finish - 30.0 {
+                    put(Bale, at, -side);
+                }
             }
         }
     }
@@ -243,6 +271,8 @@ pub(super) fn append(
         [0.9, 0.048, 0.014],
         [1.0, 0.57, 0.014],
         [0.32, 0.34, 0.36],
+        [0.56, 0.42, 0.16],
+        [0.85, 0.16, 0.015],
     ]
     .map(|tint| {
         scene.add_material(Material {
@@ -255,7 +285,7 @@ pub(super) fn append(
         })
     });
     let mut first_moving = None;
-    for marker in [Start, Finish, Feather, Left, Right, Reflector, Ford] {
+    for marker in [Start, Finish, Feather, Left, Right, Reflector, Ford, Bale, Cone] {
         let mut instances = placed.iter().filter(|(kind, _)| *kind == marker).peekable();
         if instances.peek().is_none() {
             continue;
@@ -267,6 +297,11 @@ pub(super) fn append(
             scene.add_classified_instance(id, *xf, GeometryCategory::Structures);
             let shape = match marker {
                 Start | Finish => continue,
+                Bale | Cone => {
+                    first_moving.get_or_insert(owner);
+                    posts.register_loose(owner, id, *xf, if marker == Bale { Loose::Bale } else { Loose::Cone }, ground);
+                    continue;
+                }
                 Left | Right => PostShape::Arrow,
                 Feather => PostShape::Feather,
                 Reflector => PostShape::Reflector,
@@ -324,7 +359,7 @@ mod tests {
         assert_eq!(scene.instances.len(), placed.len());
         assert_eq!(scene.dynamic_instances, [4..placed.len()], "both gate pairs stay rigid");
         assert_eq!(scene.meshes.len(), names.len());
-        assert!(scene.meshes.len() <= 7 && scene.tris.len() < 550);
+        assert!(scene.meshes.len() <= 9 && scene.tris.len() < 700);
         assert!(scene.vertices.iter().all(|v| Vec3::from(v.pos).is_finite()));
         for marker in [Marker::Start, Marker::Finish] {
             assert_eq!(
