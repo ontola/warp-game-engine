@@ -1,6 +1,7 @@
 # Splitting the full shade pass
 
-Status: plan, 27 November 2026. Nothing below is built yet.
+Status: built in steps since 27 November 2026; the dated status sections below
+say what is on by default and what is left, the newest last.
 
 ## Why
 
