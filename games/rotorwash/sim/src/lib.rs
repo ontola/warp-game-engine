@@ -31,7 +31,7 @@ pub struct SeatInput {
     pub back: Option<usize>,
     /// Cyclic deflection wanted, x right, y forward.
     pub cyclic: Vec2,
-    /// Collective lever speed, -1 (down) to 1 (up).
+    /// Power stick: 0 hovers, up to 1 climbs, down to -1 sinks.
     pub collective: f32,
     pub pedals: f32,
     /// Take the controls, or hand them over (the cyclic grip does the same).
@@ -158,6 +158,9 @@ pub struct World {
     pub gun_cooldown: f32,
     /// The height the SAS keeps while the power stick is centred.
     pub held_height: Option<f32>,
+    /// How far the centred power stick has risen from no power (0, on the
+    /// wheels) to hover (1).
+    pub centre: f32,
     /// What aims the gun, the TADS line of sight (azimuth, elevation) and
     /// its field of view (index into TADS_FOV).
     pub sight: Sight,
@@ -192,6 +195,13 @@ pub struct World {
 
 fn lever_value(l: Lever) -> f32 { l.index() as f32 }
 
+/// The collective that carries the aircraft level or tilted, up to about 50
+/// degrees; steeper than that (and without the SAS) it is plain hover power.
+fn trim(frame: &Airframe, body: &Body, nr: f32, sas: bool) -> f32 {
+    let up = body.up().y;
+    if sas && up > 0.0 { flight::collective_for(frame, 1.0 / up.max(0.65), nr.max(0.8)) } else { frame.hover_collective }
+}
+
 impl World {
     pub fn new(cockpit: Cockpit, plan: Plan) -> Self {
         let frame = Airframe::default();
@@ -203,7 +213,7 @@ impl World {
         let progress = Progress::new(&plan);
         let targets = plan.targets.len();
         Self { frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
-            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, held_height: None, gun_cooldown: 0.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_fov: 0, track: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0,
+            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, held_height: None, centre: 0.0, gun_cooldown: 0.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_fov: 0, track: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0,
             crashed: false, on_ground: true,
             // Parked with the blades on the diagonals, clear of the windscreen.
             rotor_azimuth: std::f32::consts::FRAC_PI_4, tail_azimuth: 0.0, prev_rotor: [std::f32::consts::FRAC_PI_4, 0.0], tick: 0, events: Vec::new(),
@@ -349,6 +359,13 @@ impl World {
         self.flying = if self.flying == Some(seat) { None } else { Some(seat) };
     }
 
+    /// Where to hold the power stick for `collective`, for the computer pilot.
+    pub fn stick_for(&self, collective: f32) -> f32 {
+        let centre = trim(&self.frame, &self.body, self.systems.nr, self.systems.sas && self.systems.dc()) * self.centre;
+        let stick = if collective >= centre { (collective - centre) / (1.0 - centre).max(0.05) } else { collective / centre.max(0.05) - 1.0 };
+        stick.clamp(-1.0, 1.0)
+    }
+
     /// The switch the current checklist step asks for next, and whose it is;
     /// none while the step waits for the machine (an engine spooling up).
     pub fn next_switch(&self) -> Option<(Seat, &'static str)> {
@@ -432,7 +449,7 @@ impl World {
 
         // Flight controls follow whoever has them; released ones centre.
         let dead = self.crashed;
-        let (want_cyclic, want_pedals, collective_rate) = match self.flying {
+        let (want_cyclic, want_pedals, power) = match self.flying {
             Some(seat) if !dead => { let i = input[seat.index()]; (i.cyclic.clamp_length_max(1.0), i.pedals.clamp(-1.0, 1.0), i.collective.clamp(-1.0, 1.0)) }
             _ => (Vec2::ZERO, 0.0, 0.0),
         };
@@ -440,26 +457,31 @@ impl World {
         let toward = |x: f32, t: f32, rate: f32| x + (t - x).clamp(-rate * dt, rate * dt);
         c.cyclic = Vec2::new(toward(c.cyclic.x, want_cyclic.x, 4.0), toward(c.cyclic.y, want_cyclic.y, 4.0));
         c.pedals = toward(c.pedals, want_pedals, 4.0);
-        // With the SAS on and the stick centred the collective works itself:
-        // it stops the climb or descent, then keeps that height. On the
-        // wheels and by hand it stays where it was left.
-        let holding = !dead && !self.on_ground && self.flying.is_some() && self.systems.sas && self.systems.dc() && collective_rate.abs() < 0.05;
+        // The power stick is the collective: centred it hovers, up climbs,
+        // down sinks. On the wheels centred is no power at all, or it would
+        // take off by itself; the centre rises to hover over the first
+        // second in the air.
+        self.centre = (self.centre + if self.on_ground { -dt * 1.5 } else { dt }).clamp(0.0, 1.0);
+        let c = &mut self.controls;
+        let sas = self.systems.sas && self.systems.dc();
+        let mut centre = trim(&self.frame, &self.body, self.systems.nr, sas) * self.centre;
+        // Centred, the SAS also stops the climb or descent and keeps that
+        // height, as long as it stands upright enough to.
+        let holding = sas && !dead && self.flying.is_some() && self.centre >= 1.0 && power.abs() < 0.05 && self.body.up().y > 0.6;
         if holding {
             let (y, vy) = (self.body.pos.y, self.body.vel.y);
             if self.held_height.is_none() && vy.abs() < 0.8 { self.held_height = Some(y); }
             let climb = self.held_height.map_or(0.0, |h| ((h - y) * 0.6).clamp(-4.0, 4.0));
-            let lift = (1.0 + (climb - vy) * 0.12) / self.body.up().y.max(0.6);
-            c.collective = toward(c.collective, flight::collective_for(&self.frame, lift, self.systems.nr), 1.2);
-        } else {
-            self.held_height = None;
-            c.collective = (c.collective + collective_rate * 0.42 * dt).clamp(0.0, 1.0);
-        }
+            centre = flight::collective_for(&self.frame, (1.0 + (climb - vy) * 0.12) / self.body.up().y, self.systems.nr);
+        } else { self.held_height = None; }
+        let want = if power >= 0.0 { centre + (1.0 - centre) * power } else { centre * (1.0 + power) };
+        c.collective = toward(c.collective, want, 2.2).clamp(0.0, 1.0);
 
         self.systems.step(dt, self.controls.collective, !self.on_ground);
         if self.crashed { self.systems.nr = (self.systems.nr - dt * 0.5).max(0.0); }
 
         // Flight.
-        let drive = Drive { nr: self.systems.nr, sas: self.systems.sas && self.systems.dc(), wheel_brakes: self.systems.park_brake };
+        let drive = Drive { nr: self.systems.nr, sas: self.systems.sas && self.systems.dc(), wheel_brakes: self.systems.park_brake, on_wheels: self.on_ground };
         let sub = dt / SUBSTEPS as f32;
         let mut down = 0;
         for _ in 0..SUBSTEPS {
@@ -812,6 +834,7 @@ mod tests {
         w.systems.gun = true;
         w.flying = Some(Seat::Pilot);
         w.controls.collective = w.frame.hover_collective;
+        w.centre = 1.0;
         let mut hits = 0;
         for _ in 0..(6.0 * TICK_HZ) as usize {
             // Look at the truck: the gun works out drop and lead itself.
@@ -841,6 +864,7 @@ mod tests {
         w.systems.gun = true;
         w.flying = Some(Seat::Pilot);
         w.controls.collective = w.frame.hover_collective;
+        w.centre = 1.0;
         w.sight = Sight::Tads;
         w.tads_fov = 1;
         let to = |w: &World| angles(w.body.rot.inverse() * (w.plan.targets[truck].centre() - w.body.point(TADS)));
@@ -871,10 +895,13 @@ mod tests {
         w.on_ground = false;
         w.flying = Some(Seat::Pilot);
         w.controls.collective = 0.7;
+        w.centre = 1.0;
         wait(&mut w, 6.0, [SeatInput::default(); 2], &g);
         let height = w.held_height.expect("holds a height");
         let mut run = [SeatInput::default(); 2];
         run[0].cyclic = Vec2::new(0.0, 1.0);
+        wait(&mut w, 0.45, run, &g);
+        run[0].cyclic = Vec2::ZERO;
         wait(&mut w, 12.0, run, &g);
         assert!(w.body.vel.length() > 25.0, "{}", w.state_json());
         assert!((w.body.pos.y - height).abs() < 4.0, "{} m from {height}", w.body.pos.y - height);
@@ -882,6 +909,13 @@ mod tests {
         down[0].collective = -1.0;
         wait(&mut w, 1.0, down, &g);
         assert!(w.body.vel.y < -1.0, "the stick still commands: {}", w.body.vel.y);
+        // Up to climb, and the lever itself follows the stick back.
+        down[0].collective = 1.0;
+        wait(&mut w, 3.0, down, &g);
+        assert!(w.body.vel.y > 2.0 && w.controls.collective > 0.95, "{}", w.state_json());
+        down[0].collective = 0.0;
+        wait(&mut w, 3.0, down, &g);
+        assert!(w.body.vel.y.abs() < 1.0 && w.controls.collective < 0.75, "{}", w.state_json());
     }
 
     #[test]

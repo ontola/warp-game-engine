@@ -209,6 +209,7 @@ impl Rotorwash {
             world.progress.phase = Phase::Engage;
             for d in &mut world.progress.done { *d = true; }
             world.controls.collective = world.frame.hover_collective;
+            world.centre = 1.0;
             world.systems.master_arm = true;
             world.systems.gun = true;
         }
@@ -882,6 +883,7 @@ mod tests {
         w.on_ground = false;
         w.flying = Some(Seat::Pilot);
         w.controls.collective = w.frame.hover_collective;
+        w.centre = 1.0;
         let mut input = [SeatInput::default(); 2];
         sticks_fly(&mut input[0], left, right);
         for _ in 0..(2.0 * TICK_HZ) as usize { w.tick(input, &g); }

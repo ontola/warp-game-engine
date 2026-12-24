@@ -207,22 +207,25 @@ fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, input: &mu
     // Heading: along the track when fast, at the objective when holding.
     let track = if speed > 8.0 { off.x.atan2(-off.y) } else if let Some(f) = face { let d = f - here; d.x.atan2(-d.y) } else { b.heading() };
     let turn = wrap(track - b.heading());
+    // Bank and pitch to fly at; the stick turns the aircraft towards them.
+    let mut lean = Vec2::ZERO;
     if v_f > 15.0 {
         // Bank into the turn; the SAS coordinates it.
         let bank = (turn * 1.2).clamp(-0.45, 0.45) + (err_r * 0.02).clamp(-0.1, 0.1);
-        input.cyclic.x = (bank / 0.52).clamp(-1.0, 1.0);
+        lean.x = bank.clamp(-0.52, 0.52);
         input.pedals = 0.0;
     } else {
         input.pedals = (turn * 1.6).clamp(-1.0, 1.0);
-        input.cyclic.x = (err_r * 0.12).clamp(-0.6, 0.6);
+        lean.x = (err_r * 0.062).clamp(-0.31, 0.31);
     }
     // Pitch for speed: nose down to go, up to stop.
     let pitch = (-err_f * 0.025).clamp(-0.24, 0.12);
-    input.cyclic.y = (-pitch / 0.30).clamp(-1.0, 1.0);
+    lean.y = pitch;
+    input.cyclic = Vec2::new((lean.x - b.bank()) * 1.8 / crate::flight::ROLL_RATE, -(lean.y - b.pitch()) * 1.6 / crate::flight::PITCH_RATE).clamp_length_max(1.0);
     // Collective: a vertical speed for the height error, trimmed to hover.
     let want_vy = ((want_alt - b.pos.y) * 0.35).clamp(-4.0, if climbing_out { 3.0 } else { 6.0 });
     let target = world.frame.hover_collective + (want_vy - b.vel.y) * 0.06 - (v_f.abs() / 40.0).min(1.0) * 0.06;
-    input.collective = ((target.clamp(0.05, 0.98) - world.controls.collective) * 8.0).clamp(-1.0, 1.0);
+    input.collective = world.stick_for(target.clamp(0.05, 0.98));
 }
 
 #[cfg(test)]
@@ -291,6 +294,7 @@ mod tests {
         w.body.rot = glam::Quat::IDENTITY;
         w.on_ground = false;
         w.controls.collective = w.frame.hover_collective;
+        w.centre = 1.0;
         w.flying = Some(Seat::Pilot);
         let (mut pilot, mut gunner) = (Crew::new(), Crew::new());
         let dt = 1.0 / TICK_HZ;
