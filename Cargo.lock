@@ -5185,6 +5185,7 @@ dependencies = [
  "ab_glyph",
  "app",
  "assets",
+ "audio",
  "glam 0.31.1",
  "image",
  "render",
@@ -6864,8 +6865,10 @@ dependencies = [
  "jni 0.21.1",
  "log",
  "openxr",
+ "pollster",
  "render",
  "wgpu",
+ "winit",
 ]
 
 [[package]]

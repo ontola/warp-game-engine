@@ -39,6 +39,9 @@ a draw.
   own side may know: what battles revealed and which enemy pieces moved.
 - More people split into Sun and Moon teams that share an army and take
   turns moving it. Every member's phone shows the team's ranks.
+- Every flag shows its player: each standard bearer carries the profile picture
+  of one of the army's members, and the great standards beside the board show
+  who moves for the army and blow harder on its turn. The house has a robot.
 - A person without a phone plays on a controller against the house; the TV
   then shows their ranks (nobody else is looking): stick or d-pad moves the
   cursor, A picks a piece and then where it goes, B drops it, Y deals a new

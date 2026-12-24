@@ -129,6 +129,28 @@ pub(crate) fn upload(gpu: &Gpu, tex: &wgpu::Texture, layer: u32, first: u32, lev
     }
 }
 
+/// What a runtime picture (`Scene::add_picture_texture`) is baked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PictureBake { pub(crate) size: u32, pub(crate) encoding: Encoding }
+
+/// A picture's mips, ready for `Renderer::upload_picture`.
+pub struct BakedPicture { pub(crate) bake: PictureBake, pub(crate) levels: Vec<Vec<u8>> }
+
+impl PictureBake {
+    /// Mips (an alpha-tested cutout's) and compression. Never cached on
+    /// disk: these are people's pictures.
+    pub fn bake(self, picture: &RgbaImage) -> BakedPicture {
+        let settings = crate::texture_cache::Settings { size: self.size, format: wgpu::TextureFormat::Rgba8UnormSrgb, fill: [255; 4], preserve_alpha: true,
+            linear_cutout_rgb: !cfg!(target_arch = "wasm32") };
+        let (chain, _) = crate::frame::texture_mips::build(Some(picture), settings, false, 0);
+        let levels = match self.encoding {
+            Encoding::Rgba8 => chain.into_iter().map(|m| m.into_raw()).collect(),
+            Encoding::Bc7 => chain.iter().map(|m| bc7(m, true)).collect(),
+        };
+        BakedPicture { bake: self, levels }
+    }
+}
+
 /// One array's share of a texture layer's work.
 pub(crate) struct Job {
     pub source: Option<RgbaImage>,
@@ -335,7 +357,7 @@ impl Stream {
                 layer.upload(gpu, albedo, normals, self.encoding);
                 tables.write_layer_map(gpu, layer.layer as usize, crate::material_maps::layer_word(self.material_maps.get(layer.layer as usize).copied().flatten(), 0.0, 0.0));
                 self.remaining.fetch_sub(1, Relaxed);
-                gpu.queue.submit([]);
+                gpu.submit([]);
                 if !wait { break; }
             }
             return;
@@ -351,7 +373,7 @@ impl Stream {
             spent += layer.bytes();
             if wait && spent >= BUDGET {
                 // Blocking capture drains the queue without frame submissions.
-                gpu.queue.submit([]);
+                gpu.submit([]);
                 spent = 0;
             }
             self.remaining.fetch_sub(1, Relaxed);
@@ -362,6 +384,16 @@ impl Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_runtime_picture_bakes_every_mip_and_keeps_its_holes() {
+        let mut picture = RgbaImage::new(8, 8);
+        for y in 0..8 { for x in 0..4 { picture.put_pixel(x, y, image::Rgba([200, 40, 30, 255])); } }
+        let baked = PictureBake { size: 8, encoding: Encoding::Rgba8 }.bake(&picture);
+        assert_eq!(baked.levels.iter().map(Vec::len).collect::<Vec<_>>(), [256, 64, 16, 4]);
+        // Smaller mips rescale alpha to keep a cutout's coverage at the 0.5 test.
+        assert!(baked.levels[1][3] >= 128 && baked.levels[1][15] == 0, "left solid, right clear");
+    }
 
     #[test]
     fn procedural_layer_streams_the_same_maps_as_an_eager_upload() {

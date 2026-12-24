@@ -193,7 +193,7 @@ fn meadow_pressure_gpu_keeps_roots_folds_blades_and_reprojects_tracks() {
         pass.dispatch_workgroups(9, 1, 1);
     }
     encoder.copy_buffer_to_buffer(&output, 0, &read, 0, output.size());
-    gpu.queue.submit([encoder.finish()]);
+    gpu.submit([encoder.finish()]);
     read.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map pressure readback"));
     gpu.wait();
     let bytes = read.slice(..).get_mapped_range().unwrap();
@@ -408,7 +408,7 @@ fn compact_pool_gpu_serialization_preserves_legacy_and_drawlists() {
             pass.dispatch_workgroups(1, 1, 1);
         }
         encoder.copy_buffer_to_buffer(&pool, 0, &read, 0, (count * 4) as u64);
-        gpu.queue.submit([encoder.finish()]);
+        gpu.submit([encoder.finish()]);
         read.slice(..)
             .map_async(wgpu::MapMode::Read, |r| r.expect("map pool sentinel"));
         gpu.wait();

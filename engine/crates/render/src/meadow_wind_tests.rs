@@ -961,7 +961,7 @@ fn run_compute<T: Pod, U: Pod>(cases: &[T], shader: String) -> Vec<U> {
         pass.dispatch_workgroups((cases.len() as u32).div_ceil(64), 1, 1);
     }
     encoder.copy_buffer_to_buffer(&output, 0, &read, 0, bytes);
-    gpu.queue.submit([encoder.finish()]);
+    gpu.submit([encoder.finish()]);
     read.slice(..)
         .map_async(wgpu::MapMode::Read, |r| r.expect("map wind oracle"));
     gpu.wait();

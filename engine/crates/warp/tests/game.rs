@@ -1870,6 +1870,34 @@ fn a_game_moves_to_the_music_and_plays_on_without() {
 /// Hidden Armies: the rules checks, private phone views (no enemy ranks
 /// before a battle), the setup handshake and a move from a phone.
 #[test]
+fn portraits_show_on_meshes_in_the_world() {
+    let dir = std::env::temp_dir().join(format!("warp-faces-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("faces.luau");
+    std::fs::write(&file, r##"local face = require("kit/face")
+local function init()
+    state.coin = world.mesh(face.medal(2, 0.4), {})
+    state.flag = face.banner({ slot = 1, width = 1, height = 1.6, color = "#802020" })
+    state.no_slot = world.mesh({ face.disc(17, 1) }, {}) == nil
+end
+local function tick()
+    players.show_face(1, players.list()[1].id)
+    players.show_face(2, "#2040ff")
+    players.show_face(3, nil)
+    state.flag.wave(game.time(), 1.5)
+    state.refused = not pcall(players.show_face, 0, nil) and not pcall(players.show_face, 1, 999)
+end
+return { init = init, tick = tick }
+"##).unwrap();
+    let mut g = game(&file);
+    ticks(&mut g, 5, Controls::default());
+    let s = state(&g);
+    assert_eq!(s["errors"], json!([]), "{s}");
+    assert!(s["state"]["coin"].is_number());
+    assert_eq!((&s["state"]["no_slot"], &s["state"]["refused"]), (&json!(true), &json!(true)));
+}
+
+#[test]
 fn hidden_armies_rules_and_phones() {
     let dir = repo().join("games/hidden-armies");
     let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), ..Default::default() }, None).unwrap();
@@ -1996,6 +2024,7 @@ fn hexstead_rules_phones_and_next_island() {
     assert!(checks > 100_000, "rules checks: {out}");
     let idle = [Controls::default(), Controls::default()];
     g.tick(&idle);
+    g.core().world.rebuild = false; // as the first frame leaves it
     let s = state(&g);
     let seats = s["state"]["g"]["players"].as_array().unwrap().clone();
     assert_eq!(seats.len(), 3, "a bot fills the table up to three");
@@ -2032,4 +2061,10 @@ fn hexstead_rules_phones_and_next_island() {
     assert!(s["tags"]["piece"].is_null() || s["tags"]["piece"] == json!(0), "the old island's pieces are gone");
     assert!(s["tags"]["card"].is_null() || s["tags"]["card"] == json!(0), "no card is left in the air");
     assert_eq!(s["tags"]["die"], json!(2), "the same two dice serve every island");
+    assert_eq!(s["tags"]["standard"], json!(1), "one standard, for whoever is on turn");
+    assert_eq!(s["tags"]["face"], json!(1 + 3), "a picture on the standard and on each of the three ships");
+    // A mesh or look made mid-game rebuilds the renderer and stops the
+    // picture: a whole game and the next island must do without.
+    assert_eq!(g.command_line("lua return debug.census().late").unwrap().trim(), "0", "meshes made after init");
+    assert!(!g.core().world.rebuild, "the renderer is rebuilt during play");
 }

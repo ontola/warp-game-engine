@@ -1494,7 +1494,7 @@ impl TerrainRenderer {
             let dst = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: bytes, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             enc.copy_buffer_to_buffer(src, offset, &dst, 0, bytes);
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
             dst.slice(..).map_async(wgpu::MapMode::Read, |_| {});
             let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
             let v = dst.slice(..).get_mapped_range().expect("mapped").to_vec();
@@ -1956,7 +1956,7 @@ mod tests {
         let draw = |clock| {
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             assert!(terrain.encode(gpu, &mut enc, None, clock));
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
             let heights = |slot| terrain.debug_slot(gpu, slot, &clusters).0.chunks_exact(8).map(|p| p[1]).collect::<Vec<_>>();
             let (fine, coarse) = (heights(0), heights(1));
             for j in 0..9 {

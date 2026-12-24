@@ -342,7 +342,7 @@ mod tests {
         let mut encoder=gpu.device.create_command_encoder(&Default::default());
         {let mut pass=encoder.begin_compute_pass(&Default::default());pass.set_pipeline(&pipeline);
             pass.set_bind_group(0,&group,&[]);pass.dispatch_workgroups(32,32,1);}
-        encoder.copy_buffer_to_buffer(&result,0,&read,0,result.size());gpu.queue.submit([encoder.finish()]);
+        encoder.copy_buffer_to_buffer(&result,0,&read,0,result.size());gpu.submit([encoder.finish()]);
         read.slice(..).map_async(wgpu::MapMode::Read,|r|r.expect("map species identities"));gpu.wait();
         let bytes=read.slice(..).get_mapped_range().unwrap();let actual:&[[u32;4]]=bytemuck::cast_slice(&bytes);
         let hash=|x:i32,z:i32| {let mut h=(x as u32).wrapping_mul(0x9e3779b1)^(z as u32).wrapping_mul(0x85ebca77)

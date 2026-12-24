@@ -94,6 +94,13 @@ impl PlaySpace {
         let offset = local * (pose.position - self.origin.unwrap_or(pose.position));
         Pose { position: seat.transform_point3(offset), orientation: rotation * local * pose.orientation }
     }
+
+    /// The other way round: a pose in the seat (metres from its anchored eye,
+    /// -Z ahead) in the room, for a layer that rides along (`FrameOutput::hud_at`).
+    pub fn in_room(&self, pose: Pose) -> Pose {
+        let back = Quat::from_rotation_y(-self.yaw);
+        Pose { position: self.origin.unwrap_or(Vec3::ZERO) + back * pose.position, orientation: back * pose.orientation }
+    }
 }
 
 /// A seat that keeps the horizon level: only the vehicle's heading turns the
@@ -120,7 +127,7 @@ mod tests {
     use crate::Eye;
     fn tracking(head: Pose, turn: f32) -> Tracking {
         let eye = Eye { pose: head, fov: [-0.8, 0.8, 0.8, -0.8] };
-        Tracking { eyes: [eye; 2], head, aim: None, controls: Default::default(), turn, focused: true, recentered: false }
+        Tracking { eyes: [eye; 2], head, aim: None, hands: [None; 2], controls: Default::default(), turn, focused: true, recentered: false }
     }
 
     #[test]

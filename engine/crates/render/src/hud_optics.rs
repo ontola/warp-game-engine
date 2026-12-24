@@ -199,7 +199,7 @@ impl Pass {
             });
             self.hud.render(&mut pass)?;
         }
-        gpu.queue.submit([encoder.finish()]);
+        gpu.submit([encoder.finish()]);
         Ok((stats,screen_space))
     }
     pub fn render(&self, pass: &mut wgpu::RenderPass<'_>) {

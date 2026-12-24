@@ -48,6 +48,7 @@ local function show_look(state, p, look: string, pos: vector, rot: vector, size:
 	local want = look
 	if f.vis ~= want then
 		world.set(f.hidden, { visible = want == "hidden" })
+		world.set(f.patch, { visible = want == "hidden" })
 		world.set(f.shown, { visible = want == "shown" })
 		f.vis = want
 	end

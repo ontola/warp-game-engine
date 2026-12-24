@@ -188,7 +188,9 @@
     const head = $('headline'), detail = $('detail');
     $('status').classList.toggle('yours', !!data.yours);
     $('setup').hidden = data.phase !== 'setup' || !data.you.team;
-    $('over').hidden = data.phase !== 'over';
+    // The phone waits for the TV to finish the last battle.
+    const over = data.phase === 'over' && !data.busy;
+    $('over').hidden = !over;
     $('armies').hidden = data.phase === 'setup';
     if (data.phase === 'setup') {
       const mine = data.teams[t - 1], other = data.teams[2 - t];
@@ -197,13 +199,13 @@
       $('ready').textContent = mine.ready ? 'Ready, tap to undo' : 'Ready';
       $('ready').classList.toggle('is-ready', mine.ready);
       $('shuffle').disabled = mine.ready;
-    } else if (data.phase === 'over') {
+    } else if (over) {
       head.textContent = data.winner === 0 ? 'A draw' : data.winner === t ? 'Victory!' : 'Defeat';
       detail.textContent = data.reason === 'crown' ? (data.winner === t ? 'You took their Crown.' : 'They took your Crown.')
         : data.reason === 'stuck' ? 'One army could not move.' : 'No battle for a long time.';
     } else if (data.busy) {
       head.textContent = data.last?.kind === 'battle' ? 'Battle! Look at the TV' : 'Moving…';
-      detail.textContent = words(data.last);
+      detail.textContent = data.last?.kind === 'battle' ? '' : words(data.last);
     } else if (data.yours) {
       head.textContent = 'Your move';
       detail.textContent = (data.last ? words(data.last) + ' ' : '') + 'Tap a piece, then where it goes.';

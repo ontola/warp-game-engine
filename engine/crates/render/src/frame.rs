@@ -1554,6 +1554,7 @@ pub struct Renderer {
     camera_projections: std::sync::Mutex<Vec<Mat4>>,
     resource_device: wgpu::Device,
     albedo_array: wgpu::Texture,
+    albedo_encoding: crate::texture_stream::Encoding,
     /// Normal maps, then material maps (`material_maps`).
     normal_array: wgpu::Texture,
     /// Full texture chains still on their way (`Scene::texture_streaming`).
@@ -1939,6 +1940,12 @@ fn resolve_lighting_focus(views:&[ViewRect], requested:&[Vec3])->Result<Vec<Vec3
     let points=if requested.is_empty(){views.iter().map(|v|v.cam.pos).collect()} else {requested.to_vec()};
     if points.iter().any(|p|!p.is_finite()) {return Err("nonfinite lighting receiver".into());}
     Ok(points)
+}
+
+/// For each view the first view with the same lighting receiver: that one
+/// draws the sun maps both read. Every view its own when not `shared`.
+fn sun_map_owners(focus:&[Vec3], shared:bool)->Vec<usize> {
+    (0..focus.len()).map(|v|if shared {focus.iter().position(|p|*p==focus[v]).unwrap_or(v)} else {v}).collect()
 }
 
 pub(crate) fn storage(read_only: bool) -> wgpu::BindingType {
@@ -2532,6 +2539,23 @@ impl Renderer {
     /// layers are redrawn through `screen::Screen`; do not resize it.
     pub fn albedo_array(&self) -> &wgpu::Texture { &self.albedo_array }
 
+    /// How a picture for a `Scene::add_picture_texture` layer must be baked
+    /// for this renderer: run `PictureBake::bake` on any thread, then
+    /// `upload_picture`.
+    pub fn picture_bake(&self) -> crate::texture_stream::PictureBake {
+        crate::texture_stream::PictureBake { size: self.albedo_array.width(), encoding: self.albedo_encoding }
+    }
+
+    /// Put a baked picture in its albedo layer. False when it was baked for
+    /// a renderer with another layer size or encoding: bake it again.
+    pub fn upload_picture(&self, gpu: &Gpu, layer: i32, picture: &crate::texture_stream::BakedPicture) -> Result<bool, String> {
+        if pipelines_only() { return Ok(true); }
+        if layer < 0 || layer as u32 >= self.albedo_array.depth_or_array_layers() { return Err(format!("picture layer {layer} is not in the albedo array")); }
+        if picture.bake != self.picture_bake() { return Ok(false); }
+        crate::texture_stream::upload(gpu, &self.albedo_array, layer as u32, 0, &picture.levels, self.albedo_encoding);
+        Ok(true)
+    }
+
     /// Texture layers still streaming in (`Scene::texture_streaming`); 0
     /// once every layer has its full mip chain.
     pub fn textures_streaming(&self) -> usize { self.texture_stream.as_ref().map_or(0, |s| s.remaining()) }
@@ -2994,7 +3018,7 @@ impl Renderer {
             && !(scene.procedural_terrain.is_some() && crate::portable::wanted(gpu));
         let streamed: Vec<bool> = (0..scene.textures.len()).map(|l| {
             let layer = l as u32;
-            can_stream && !scene.screen_layers.contains(&layer)
+            can_stream && !scene.screen_layers.contains(&layer) && !scene.picture_layers.contains(&layer)
                 && (stream_scene || (stream_generated && scene.generated_textures.contains_key(&layer)))
         }).collect();
         // Generated layers keep compact previews in the scene. Initialize only
@@ -3087,7 +3111,7 @@ impl Renderer {
         #[cfg(target_arch = "wasm32")]
         for job in baked_now.drain(..) {
             job.build(encodings).upload(gpu, &albedo, &normals, encodings);
-            gpu.queue.submit([]);
+            gpu.submit([]);
             crate::slowly::pause().await;
         }
         if !baked_now.is_empty() {
@@ -3105,7 +3129,7 @@ impl Renderer {
                 drop(send);
                 for ready in done {
                     ready.upload(gpu, &albedo, &normals, encodings);
-                    gpu.queue.submit([]);
+                    gpu.submit([]);
                 }
             });
         }
@@ -3280,7 +3304,7 @@ impl Renderer {
             // A disabled or baked hierarchy is a placeholder that shading never reads.
             if world_visibility.enabled && !world_visibility.baked { scene_tables.copy_in(&mut enc, &world_visibility.buffer, scene_tables.terrain); }
             if foliage_sun_pages.enabled { scene_tables.copy_in(&mut enc, &foliage_sun_pages.metadata, scene_tables.sun); }
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
         }
         startup.mark("foliage_sun_page_resources");
         crate::slowly::pause().await;
@@ -3874,6 +3898,7 @@ impl Renderer {
         let mut renderer=Renderer {
             resource_device: gpu.device.clone(),
             albedo_array: albedo.clone(),
+            albedo_encoding,
             normal_array: normals.clone(),
             texture_stream,
             live_screens: (!scene.live_screen_feeds.is_empty()).then(|| std::sync::Mutex::new(crate::screen_feed::LiveScreens::new(gpu, &albedo, &scene.live_screen_feeds))),
@@ -4163,7 +4188,7 @@ impl Renderer {
                 size: bytes, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false});
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             enc.copy_buffer_to_buffer(source, 0, &dst, 0, bytes);
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
             dst.slice(..).map_async(wgpu::MapMode::Read, |_| {}); gpu.wait();
             let result = dst.slice(..).get_mapped_range().map_err(|e|e.to_string())?.to_vec();
             dst.unmap(); Ok(result)
@@ -4243,7 +4268,7 @@ impl Renderer {
         let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("seed counters"),size:192,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let mut enc=gpu.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(&target.targets.counter,0,&read,0,192);
-        gpu.queue.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+        gpu.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let words=bytemuck::cast_slice::<u8,u32>(&read.slice(..).get_mapped_range().map_err(|e|e.to_string())?).to_vec();
         read.unmap();Ok(words)
     }
@@ -4257,7 +4282,7 @@ impl Renderer {
             size:crate::occlusion::COUNTER_BYTES,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let mut enc=gpu.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(&target.counter,0,&read,0,crate::occlusion::COUNTER_BYTES);
-        gpu.queue.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+        gpu.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let result={let mapped=read.slice(..).get_mapped_range().map_err(|e|e.to_string())?;
             let words:&[u32]=bytemuck::cast_slice(&mapped);
             if words[0]>MAX_VISIBLE {return Err("visible-cluster capacity exceeded".into());}
@@ -4271,7 +4296,7 @@ impl Renderer {
             size:bytes,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let mut enc=gpu.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(&target.counter,crate::cluster_traversal::COUNTER_OFFSET,&traversal_read,0,bytes);
-        gpu.queue.submit([enc.finish()]);traversal_read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+        gpu.submit([enc.finish()]);traversal_read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let decoded={let mapped=traversal_read.slice(..).get_mapped_range().map_err(|e|e.to_string())?;
             self.cluster_traversal.diagnostics(bytemuck::cast_slice(&mapped))};
         traversal_read.unmap();result.cluster_traversal=Some(decoded?);Ok(result)
@@ -4494,7 +4519,7 @@ impl Renderer {
                 usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
             enc.copy_buffer_to_buffer(&v.counter,ARGS,&read,0,ARGS_BYTES);
             let pending=std::mem::replace(enc,gpu.device.create_command_encoder(&Default::default()));
-            gpu.queue.submit([pending.finish()]);
+            gpu.submit([pending.finish()]);
             read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
             let words:Vec<u32>=bytemuck::cast_slice(&read.slice(..).get_mapped_range().expect("draw arguments")).to_vec();
             read.unmap();eprintln!("direct draw {name}: {words:?}");Some(words)
@@ -4747,6 +4772,8 @@ impl Renderer {
     /// camera targets. Orbiting a stationary receiver must not move its sun
     /// projection or density grids. Empty uses each camera position. A supplied
     /// list must match the next frame's views; stale split-screen mappings fail.
+    /// Views given the very same point share one set of sun maps: give both eyes
+    /// of a headset one point and the sun is drawn once.
     pub fn set_lighting_focus(&self, points:&[Vec3])->Result<(),String> {
         if points.iter().any(|p|!p.is_finite()) {
             return Err("lighting focus must contain finite world positions".into());
@@ -4900,8 +4927,6 @@ impl Renderer {
         *self.terrain_shadow_sun.lock().unwrap()
     }
 
-    /// Hold the last published forest (cut, poses and owners) during an offline
-    /// camera replay, so geometry changes can be isolated from disocclusion.
     /// Diagnostic: use this projection jitter (render pixels, as frame.rs
     /// `jx, jy`) instead of the mode's Halton sequence, also without TAA.
     pub fn set_debug_jitter(&self, jitter: Option<[f32; 2]>) { *self.debug_jitter.lock().unwrap() = jitter; }
@@ -4915,6 +4940,8 @@ impl Renderer {
         Ok(Some((jitter, exposure, capture.read(gpu)?)))
     }
 
+    /// Hold the last published forest (cut, poses and owners) during an offline
+    /// camera replay, so geometry changes can be isolated from disocclusion.
     pub fn freeze_forest_snapshot(&self, frozen: bool) {
         self.forest_snapshot_frozen.store(frozen, std::sync::atomic::Ordering::Relaxed);
     }
@@ -5452,7 +5479,7 @@ impl Renderer {
     pub fn advance_replay_debris(&self, gpu: &Gpu) {
         if let Some(debris) = &self.debris {
             let mut enc = gpu.device.create_command_encoder(&Default::default());
-            if debris.encode(gpu, &mut enc, None) { gpu.queue.submit(Some(enc.finish())); }
+            if debris.encode(gpu, &mut enc, None) { gpu.submit(Some(enc.finish())); }
         }
     }
 
@@ -6143,7 +6170,7 @@ impl Renderer {
                 skinning.encode(&mut enc,None);
                 let (topology,_,ranges)=&self.motion_geometry;
                 forward.copy_skinned(&mut enc,&topology.buffer,topology.regions[0].0,ranges);
-                gpu.queue.submit([enc.finish()]);
+                gpu.submit([enc.finish()]);
             }
             if forward.lit() {
                 // The HDR bloom's strength, on the 8-bit image (tuned by eye on the Game Room).
@@ -6376,10 +6403,16 @@ impl Renderer {
         // with or without the clipmap (the separate maps' levels: 3, 12, 24, 48 m).
         let clipmap_close = self.shade_features.skin_hair && !crate::switches::SUN_CLOSE.off();
         let close_ahead = clipmap_close && self.lighting_focus.lock().unwrap().is_empty() && diagnostic_sun.is_empty() && !self.legacy_light_lookahead;
+        // Views with one receiver (a headset's two eyes, a picture in picture)
+        // need one set of sun maps: the first of them draws it, the others read it.
+        let sun_owner = sun_map_owners(&focus, clipmap_frame && !close_ahead && diagnostic_sun.is_empty()
+            && !self.legacy_light_lookahead && !self.receiver_demand.enabled());
         // Level k of view v covers clipmap_extent(k, bases[v], clipmap_close).
         let clipmap_bases: Vec<usize> = {
             let mut kept = self.clipmap_bases.lock().unwrap();
-            let bases: Vec<usize> = views.iter().enumerate().map(|(vi, view)| {
+            let bases: Vec<usize> = (0..views.len()).map(|v| {
+                let vi = sun_owner[v];
+                let view = &views[vi];
                 if !clipmap_frame || !diagnostic_sun.is_empty() || self.legacy_light_lookahead {return 0;}
                 clipmap_base(view.cam.pos.y - focus[vi].y, kept.get(vi).copied())
             }).collect();
@@ -6407,7 +6440,7 @@ impl Renderer {
             }
             if sun_needed && !clipmap_frame {part_animation_views.push(AnimationView {view_projection:svp,viewport:[SHADOW_SIZE;2]});}
             if light.near_shadows>0.5 && light.shadow_strength>0.0 && light.sun_lux>0.0 {
-                for (vi,view) in views.iter().enumerate() {
+                for (vi,view) in views.iter().enumerate().filter(|(vi,_)|sun_owner[*vi]==*vi) {
                     let center=if !diagnostic_sun.is_empty(){anchors[vi]}
                         else if self.legacy_light_lookahead{view.cam.target}else{focus[vi]};
                     // Every clipmap level is a shadow consumer: its casters
@@ -6885,7 +6918,8 @@ impl Renderer {
         let mut new_near_views = Vec::new();
         let mut near_shadows = self.near_shadows.lock().unwrap();
         if near_enabled {
-            while near_shadows.len() < views.len() {
+            // Up to the last view that draws its own.
+            while near_shadows.len() <= sun_owner.iter().copied().max().unwrap_or(0) {
                 new_near_views.push(near_shadows.len());
                 let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
                         label: Some("near sun shadow"),
@@ -6947,6 +6981,11 @@ impl Renderer {
                 for slot in 1..crate::shadow_damage::MAX_MAPS {damage.invalidate_slot(slot);}
             }
             *drawn_policy=near_cached.then_some(policy);
+            // A view reading another's maps leaves its own undrawn: start over
+            // when it draws again.
+            for vi in (0..).take_while(|&vi|clipmap_slot(vi,NEAR_LEVELS_MAX-1)<crate::shadow_damage::MAX_MAPS).filter(|&vi|sun_owner.get(vi)!=Some(&vi)) {
+                for k in 0..NEAR_LEVELS_MAX {damage.invalidate_slot(clipmap_slot(vi,k));}
+            }
             for &vi in &new_near_views {for k in 0..NEAR_LEVELS_MAX {damage.invalidate_slot(clipmap_slot(vi,k));}}
             // The clipmap's first level changed (the camera climbed or came
             // down): every level whose extent is still in the ladder keeps
@@ -6956,7 +6995,7 @@ impl Renderer {
                 let levels=self.near_levels();
                 let mut drawn_extents=self.clipmap_extents.lock().unwrap();
                 let extents:Vec<[f32;NEAR_LEVELS_MAX]>=if near_cached {(0..views.len()).map(|vi|std::array::from_fn(|k|clipmap_extent(k,clipmap_bases[vi],clipmap_close))).collect()} else {Vec::new()};
-                for (vi,now) in extents.iter().enumerate() {
+                for (vi,now) in extents.iter().enumerate().filter(|(vi,_)|sun_owner[*vi]==*vi) {
                     let Some(old)=drawn_extents.get(vi).filter(|old|*old!=now && !new_near_views.contains(&vi)) else {continue;};
                     let sources:Vec<Option<usize>>=now[..levels].iter().map(|e|old[..levels].iter().position(|o|o==e)).collect();
                     damage.renumber_slots(gpu,&mut enc,clipmap_slot(vi,0),&sources)?;
@@ -6980,7 +7019,7 @@ impl Renderer {
             let mut maps=Vec::new();
             if draw_main_sun {maps.push(crate::shadow_damage::MapRequest {slot:0,vp:svp,size:SHADOW_SIZE,depth:Some((&cache.as_ref().unwrap().tex,0)),defer:false});}
             if near_cached {
-                for (vi,vps) in near_vps.iter().enumerate() {for k in 0..self.near_levels() {
+                for (vi,vps) in near_vps.iter().enumerate().filter(|(vi,_)|sun_owner[*vi]==*vi) {for k in 0..self.near_levels() {
                     // Outer levels collect damage every frame and redraw it on
                     // a stagger, or as soon as they move.
                     maps.push(crate::shadow_damage::MapRequest {slot:clipmap_slot(vi,k),vp:vps[k],size:NEAR_SHADOW_SIZE,depth:Some((&near_shadows[vi].tex,k as u32)),
@@ -7184,7 +7223,16 @@ impl Renderer {
                 }
             }
             let mut view_light = lu;
-            let (near_view, near_layer0) = if near_enabled {
+            let (near_view, near_layer0) = if near_enabled && sun_owner[vi] != vi {
+                // Drawn for an earlier view of this frame.
+                let near = &near_shadows[sun_owner[vi]];
+                for k in 0..self.near_levels() {
+                    let vp = near_vps[vi][k].to_cols_array_2d();
+                    if k == 0 { view_light.near_shadow_view_proj = vp; view_light.near_shadow[2] = 1.0; } else { view_light.near_levels_view_proj[k - 1] = vp; }
+                }
+                view_light.near_levels[0] = self.near_levels() as f32;
+                (near.array.clone(), near.layers[0].clone())
+            } else if near_enabled {
                 let near = &near_shadows[vi];
                 let near_centre=if !diagnostic_sun.is_empty() {anchors[vi]}
                     else if self.legacy_light_lookahead {cam.target} else {focus[vi]};
@@ -7219,9 +7267,13 @@ impl Renderer {
                     // Lighting::sun_camera_lod: this view's camera sets the
                     // casters' finest LOD (cull.wgsl projected_for).
                     if let Some(factor)=sun_camera_lod(light.sun_camera_lod) {
-                        let angle=2.0*(cam.fov_y*0.5).tan()/view.h.max(1) as f32;
-                        near_uniform.lod_cams[0]=[cam.pos.x,cam.pos.y,cam.pos.z,angle];
-                        near_uniform.lod=[1.0,-factor,0.0,0.0];
+                        let mut readers=0;
+                        for v in views.iter().zip(&sun_owner).filter(|(_,owner)|**owner==vi).map(|(v,_)|v).take(near_uniform.lod_cams.len()) {
+                            let angle=2.0*(v.cam.fov_y*0.5).tan()/v.h.max(1) as f32;
+                            near_uniform.lod_cams[readers]=[v.cam.pos.x,v.cam.pos.y,v.cam.pos.z,angle];
+                            readers+=1;
+                        }
+                        near_uniform.lod=[readers as f32,-factor,0.0,0.0];
                     }
                     if self.receiver_demand.enabled() && k == 0 {near_uniform.extra[2]=-((vi+2)as f32);}
                     gpu.queue.write_buffer(&targets.uniform, 0, bytemuck::bytes_of(&near_uniform));
@@ -7275,7 +7327,7 @@ impl Renderer {
                 // Level 0's texel and the base level (shade.wgsl near_level_visibility).
                 view_light.near_shadow[0] = 2.0 * clipmap_extent(0, clipmap_bases[vi], clipmap_close) / NEAR_SHADOW_SIZE as f32;
                 view_light.near_levels[2] = clipmap_bases[vi] as f32;
-                near_shadows[vi].layers[outer].clone()
+                near_shadows[sun_owner[vi]].layers[outer].clone()
             } else { shadow_v.clone() };
             let light_buf = self.view_uniform(gpu, vi, 1, "view light", bytemuck::bytes_of(&view_light));
             // Per-view targets live across frames while the view keeps its size:
@@ -8301,7 +8353,7 @@ impl Renderer {
                 Some(shadow_validation.as_mut().unwrap().encode(gpu,&mut enc,&pages)
                     .ok_or("foliage page validation queue unexpectedly full")?)
             };
-            gpu.queue.submit(segments.finish(enc));
+            gpu.submit(segments.finish(enc));
             if exposure_mirrored { self.auto_exposure.submitted(); }
             cpu.mark("submit");
             if let Some(ticket)=page_validation {shadow_validation.as_mut().unwrap().submitted(ticket);}
@@ -8320,7 +8372,7 @@ impl Renderer {
             return Ok((ldr, Vec::new(), split_stats));
         }
         cpu.mark("diagnostics (slow path)");
-        let near_count = if near_enabled { views.len() } else { 0 };
+        let near_count = if near_enabled { views.len().min(near_shadows.len()) } else { 0 };
         let far_counter_index=views.len()+1+near_count+headlights.len();
         let page_counter_index=far_counter_index+usize::from(self.far_sun.enabled);
         let static_counter_index=page_counter_index+page_plan.updates.len();
@@ -8348,7 +8400,7 @@ impl Renderer {
             if async_ticket.is_none() { enc.resolve_query_set(qs, 0..ts, resolve, 0); }
             enc.copy_buffer_to_buffer(resolve, 0, read, 0, 8 * ts as u64);
         }
-        gpu.queue.submit(segments.finish(enc));
+        gpu.submit(segments.finish(enc));
         if exposure_mirrored { self.auto_exposure.submitted(); }
         *self.sun_diagnostics.lock().unwrap()=crate::shadow_diagnostics::State {context:Some(profile_context),passes:solar_passes};
         *self.headlight_diagnostics.lock().unwrap()=crate::shadow_diagnostics::State {context:Some(profile_context),passes:lamp_passes};
@@ -8364,7 +8416,7 @@ impl Renderer {
             for (view,(target,ids,..)) in views.iter().zip(&keep) {
                 submission.views.push(PendingVisibility::stage(gpu,&mut enc,view,ids,&target.visible));
             }
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
         }
         let pixels = if readback==Readback::ImageAndMetrics { gpu.read_rgba8(&ldr) } else { Vec::new() };
         let mut stats = FrameStats {
@@ -8407,7 +8459,7 @@ impl Renderer {
                 let vis_list = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: MAX_VISIBLE as u64 * 8, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
                 let mut pick_encoder = gpu.device.create_command_encoder(&Default::default());
                 pick_encoder.copy_buffer_to_buffer(&main.visible, 0, &vis_list, 0, MAX_VISIBLE as u64 * 8);
-                gpu.queue.submit([pick_encoder.finish()]);
+                gpu.submit([pick_encoder.finish()]);
                 vis_list.slice(..).map_async(wgpu::MapMode::Read, |_| {});
                 gpu.wait();
                 {
@@ -9236,6 +9288,14 @@ mod layout_tests {
         car.set_hit_flash(0.5); // proxy coverage shares this non-caster byte
         assert!(!changes.update(1, &[car]));
         assert!(changes.changed.is_empty());
+    }
+
+    #[test]
+    fn views_with_one_receiver_share_the_suns_maps() {
+        use glam::Vec3;
+        let (a,b)=(Vec3::new(1.0,2.0,3.0),Vec3::new(1.0,2.0,3.01));
+        assert_eq!(super::sun_map_owners(&[a,a,b,a,b],true),[0,0,2,0,2]);
+        assert_eq!(super::sun_map_owners(&[a,a,b],false),[0,1,2]);
     }
 
     #[test]

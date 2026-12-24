@@ -13,6 +13,7 @@ rotorwash = { path = "../sim" }
 app = { path = "../../../engine/crates/app" }
 render = { path = "../../../engine/crates/render" }
 assets = { path = "../../../engine/crates/assets" }
+audio = { path = "../../../engine/crates/audio", features = ["luau"] }
 glam = "0.31"
 serde_json.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }

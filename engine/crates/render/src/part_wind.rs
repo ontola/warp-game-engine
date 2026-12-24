@@ -873,7 +873,7 @@ mod tests {
                 size:buffer.size(),usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
             let mut encoder=gpu.device.create_command_encoder(&Default::default());
             encoder.copy_buffer_to_buffer(buffer,0,&output,0,buffer.size());
-            let submission=gpu.queue.submit([encoder.finish()]);let (send,receive)=std::sync::mpsc::sync_channel(1);
+            let submission=gpu.submit([encoder.finish()]);let (send,receive)=std::sync::mpsc::sync_channel(1);
             output.slice(..).map_async(wgpu::MapMode::Read,move |result|{let _=send.send(result);});
             gpu.device.poll(wgpu::PollType::Wait {submission_index:Some(submission),
                 timeout:Some(std::time::Duration::from_secs(30))}).unwrap();
@@ -908,7 +908,7 @@ mod tests {
             let mut encoder=gpu.device.create_command_encoder(&Default::default());
             if let Some(views)=views {renderer.encode_with_views(&gpu,&mut encoder,views,timestamp.as_ref().map(|q|(q,0))).unwrap();}
                 else {renderer.encode(&gpu,&mut encoder,timestamp.as_ref().map(|q|(q,0)));}
-            gpu.queue.submit([encoder.finish()]);
+            gpu.submit([encoder.finish()]);
             (read::<AssemblyState>(&gpu,renderer.schedule_debug_buffers().0),
                 read::<u32>(&gpu,renderer.schedule_debug_buffers().1))
         };

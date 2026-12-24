@@ -212,7 +212,7 @@ impl Resources {
         let target=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("receiver demand capture"),size:self.words.size(),
             usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let mut encoder=gpu.device.create_command_encoder(&Default::default());
-        encoder.copy_buffer_to_buffer(&self.words,0,&target,0,self.words.size());gpu.queue.submit([encoder.finish()]);
+        encoder.copy_buffer_to_buffer(&self.words,0,&target,0,self.words.size());gpu.submit([encoder.finish()]);
         target.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let bytes=target.slice(..).get_mapped_range().map_err(|e|e.to_string())?;
         let words=bytes.chunks_exact(4).map(|b|u32::from_le_bytes(b.try_into().unwrap())).collect::<Vec<_>>();

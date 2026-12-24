@@ -1633,7 +1633,7 @@ impl VoxelRenderer {
             let count=u64::from(d.raster_splats).min(d.raster_capacity);
             let words=12+4*u64::from(self.count)+count;let size=words*16;
             let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("offline splat profile"),size,usage:wgpu::BufferUsages::MAP_READ|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
-            let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(&splat.records,0,&read,0,size);gpu.queue.submit([enc.finish()]);
+            let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(&splat.records,0,&read,0,size);gpu.submit([enc.finish()]);
             read.slice(..).map_async(wgpu::MapMode::Read,|r|r.unwrap());gpu.wait();
             let bytes=read.slice(..).get_mapped_range().map_err(|e|e.to_string())?;
             let data:&[[u32;4]]=bytemuck::cast_slice(&bytes);
@@ -1743,7 +1743,7 @@ impl VoxelRenderer {
                     &read,i as u64*stride+COUNTER_BYTES,8);
             }
         }
-        let submission = gpu.queue.submit([encoder.finish()]);
+        let submission = gpu.submit([encoder.finish()]);
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         read.slice(..)
             .map_async(wgpu::MapMode::Read, move |result| {
@@ -1840,7 +1840,7 @@ impl VoxelRenderer {
                     depth_or_array_layers: 1,
                 },
             );
-            let submission = gpu.queue.submit([encoder.finish()]);
+            let submission = gpu.submit([encoder.finish()]);
             let (send, receive) = std::sync::mpsc::sync_channel(1);
             read.slice(..).map_async(wgpu::MapMode::Read, move |value| {
                 let _ = send.send(value);
@@ -2236,7 +2236,7 @@ mod tests {
                 wgpu::BindGroupEntry {binding:0,resource:input.as_entire_binding()},wgpu::BindGroupEntry {binding:1,resource:output.as_entire_binding()}]});
             let mut enc=gpu.device.create_command_encoder(&Default::default());
             {let mut pass=enc.begin_compute_pass(&Default::default());pass.set_pipeline(&pipeline);pass.set_bind_group(0,&bind,&[]);pass.dispatch_workgroups(6,1,1);}
-            enc.copy_buffer_to_buffer(&output,0,&read,0,96);gpu.queue.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+            enc.copy_buffer_to_buffer(&output,0,&read,0,96);gpu.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
             let mapped=read.slice(..).get_mapped_range().unwrap();let actual:&[[u32;4]]=bytemuck::cast_slice(&mapped);
             assert_eq!(actual,indices.map(|i|super::selection_unpack(words[i])),"{lookup}");
         }

@@ -68,6 +68,20 @@ pub struct Overrides {
     pub seats: Option<Vec<SeatInfo>>,
 }
 
+/// `WARP_FACES=FILE` (a JSON list of profile payloads, or of objects with an
+/// `avatar`, like the Game Room's demo-faces.json) gives players without a
+/// lobby those pictures, to see a game's portraits in a script or window.
+fn preview_face(i: usize) -> String {
+    let Some(file) = std::env::var_os("WARP_FACES") else { return String::new() };
+    let list = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    let Some(list) = list.as_ref().and_then(|l| l.as_array()).filter(|l| !l.is_empty()) else {
+        eprintln!("[warp] WARP_FACES: no list of faces in {}", file.to_string_lossy());
+        return String::new();
+    };
+    let one = &list[i % list.len()];
+    match one.get("avatar").unwrap_or(one) { serde_json::Value::String(s) => s.clone(), other => other.to_string() }
+}
+
 /// A seed nobody chose: the clock, mixed with the last one.
 fn fresh_seed(last: u64) -> u64 {
     let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
@@ -414,7 +428,7 @@ impl LuaGame {
         match &over.seats {
             Some(seats) => { let seats = g.with_bots(seats); g.seat_all(&seats, true); }
             None => {
-                let people: Vec<SeatInfo> = (0..g.cfg.players).map(|i| SeatInfo { seat: i, name: format!("Player {}", i + 1), color: None, bot: false, couch: None, skin: String::new(), avatar: String::new(), profile: String::new() }).collect();
+                let people: Vec<SeatInfo> = (0..g.cfg.players).map(|i| SeatInfo { seat: i, name: format!("Player {}", i + 1), color: None, bot: false, couch: None, skin: String::new(), avatar: preview_face(i), profile: String::new() }).collect();
                 let people = g.with_bots(&people);
                 g.seat_all(&people, false);
             }
@@ -2065,6 +2079,15 @@ impl Game for LuaGame {
             .collect();
         c.world.choose_levels(&level_views);
         c.world.flush_at(frame.gpu, r, frame.alpha)?;
+        if c.world.faces.layer.is_some() {
+            let c = &mut *c;
+            let want = c.world.faces.slots.clone().map(|s| match s {
+                crate::world::faces::Slot::Empty => None,
+                crate::world::faces::Slot::Player(id) => c.roster.iter_mut().find(|p| p.id == id).and_then(crate::api::Player::picture),
+                crate::world::faces::Slot::House(face, _) => Some(face),
+            });
+            c.world.faces.flush(frame.gpu, r, want, rebuild)?;
+        }
         if c.world.scene.meadow.is_some() {
             let contacts = c.world.vehicle_footprints(&level_views, frame.alpha);
             r.set_meadow_pressure(gpu, render_time, &contacts)?;

@@ -180,7 +180,7 @@ impl Portable {
             stats.submitted_vertices += slots.len() as u64 * 384;
             stats.triangles += slots.len() as u32 * 128;
         }
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         stats
     }
 }

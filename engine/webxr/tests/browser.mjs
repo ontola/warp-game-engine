@@ -8,10 +8,16 @@ await mkdir(out,{recursive:true});
 const url=process.env.QUEST_DEMO_URL??'http://localhost:8787';
 const browser=await chromium.launch({channel:process.env.PLAYWRIGHT_CHANNEL??'chrome',headless:true,args:[process.platform==='darwin'?'--use-angle=metal':'--use-angle=swiftshader','--enable-webgl']});
 const errors=[], requests=[];
-const deadline=setTimeout(()=>{console.error('Browser test deadline');process.exit(1);},120000);
+const deadline=setTimeout(()=>{console.error('Browser test deadline');process.exit(1);},300000);
 const context=await browser.newContext({viewport:{width:1440,height:1000}});
+// Software drawing runs the game at a third of real time or slower on CI: what
+// the game does is waited for in its own ticks (60 a second), not on the clock.
+async function ticks(page,n) {
+  const until=await page.evaluate(n=>warpDemo.ticks+n,n);
+  await page.waitForFunction(t=>warpDemo.ticks>=t,until);
+}
 function watch(page) {
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(60000);
   page.on('pageerror',e=>errors.push(e.message));
   page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});
   page.on('response',r=>{if(r.status()>=400)console.error('HTTP',r.status(),r.url());});
@@ -28,7 +34,7 @@ try {
   console.log('desktop gun');await page.waitForFunction(()=>warpDemo.state.players[0].armed,null,{timeout:60000});
   console.log('desktop fire');await page.mouse.down();
   await page.waitForFunction(()=>warpDemo.state.players[0].ammo<5);await page.mouse.up();
-  await page.keyboard.down('KeyW');await page.waitForTimeout(500);await page.keyboard.up('KeyW');
+  await page.keyboard.down('KeyW');await ticks(page,30);await page.keyboard.up('KeyW');
   await page.screenshot({path:out+'desktop-gameplay.png'});
   await page.keyboard.press('Escape');await page.waitForFunction(()=>warpDemo.paused);
   const frozen=await page.evaluate(()=>warpDemo.ticks);await page.waitForTimeout(200);assert.equal(await page.evaluate(()=>warpDemo.ticks),frozen);
@@ -48,18 +54,18 @@ try {
   const vr=await vrContext.newPage();watch(vr);await vr.goto(url);await vr.waitForFunction(()=>warpDemo?.ready);
   await vr.click('#enter');await vr.waitForFunction(()=>warpDemo.views===2&&warpDemo.panelVisible);
   await vr.screenshot({path:out+'vr-start-stereo.png'});
-  const button=async(id,value)=>{await vr.evaluate(([id,value])=>xrDevice.controllers.right.updateButtonValue(id,value),[id,value]);await vr.waitForTimeout(100);};
+  const button=async(id,value)=>{await vr.evaluate(([id,value])=>{xrDevice.controllers.right.updateButtonValue(id,value);return warpDemo.frameCount+3;},[id,value]).then(until=>vr.waitForFunction(f=>warpDemo.frameCount>=f,until));};
   await button('trigger',1);await button('trigger',0);
   await vr.waitForFunction(()=>!warpDemo.paused&&warpDemo.ticks>10);
   const initialYaw=await vr.evaluate(()=>warpDemo.rigYaw);
   await vr.evaluate(()=>xrDevice.controllers.right.updateAxes('thumbstick',1,0));
-  await vr.waitForTimeout(350);
+  await ticks(vr,20);
   const turned=await vr.evaluate(()=>warpDemo.rigYaw);assert.ok(Math.abs(turned-initialYaw+Math.PI/6)<.001);
-  await vr.waitForTimeout(250);assert.equal(await vr.evaluate(()=>warpDemo.rigYaw),turned);
+  await ticks(vr,15);assert.equal(await vr.evaluate(()=>warpDemo.rigYaw),turned);
   await vr.evaluate(()=>xrDevice.controllers.right.updateAxes('thumbstick',0,0));
   await vr.evaluate(()=>xrDevice.controllers.left.updateAxes('thumbstick',0,-1));
   const before=await vr.evaluate(()=>warpDemo.state.players[0].pos);
-  await vr.waitForTimeout(500);
+  await ticks(vr,30);
   const after=await vr.evaluate(()=>warpDemo.state.players[0].pos);assert.ok(Math.hypot(after[0]-before[0],after[2]-before[2])>.1);
   await vr.evaluate(()=>xrDevice.controllers.left.updateAxes('thumbstick',0,0));
   await button('trigger',1);await vr.waitForFunction(()=>warpDemo.state.players[0].ammo<5);await button('trigger',0);
@@ -68,7 +74,7 @@ try {
   await vr.evaluate(()=>{xrDevice.controllers.right.connected=false;});
   await vr.waitForFunction(()=>!warpDemo.handVisible);
   const shots=await vr.evaluate(()=>warpDemo.localShots);
-  await vr.waitForTimeout(250);assert.equal(await vr.evaluate(()=>warpDemo.localShots),shots);
+  await ticks(vr,15);assert.equal(await vr.evaluate(()=>warpDemo.localShots),shots);
   await vr.evaluate(()=>{xrDevice.controllers.right.connected=true;});
   await vr.waitForFunction(()=>warpDemo.handVisible);
   // System menu / headset visibility loss pauses, with no wall-time catch-up.

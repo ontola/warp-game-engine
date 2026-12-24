@@ -5,8 +5,8 @@ use glam::{Mat4, Quat, Vec3, Vec4};
 
 pub mod rig;
 pub mod pointer;
-pub use rig::PlaySpace;
-pub use pointer::{HUD_SIZE, HUD_DISTANCE, HUD_METRES, hud_point};
+pub use rig::{PlaySpace, level_seat};
+pub use pointer::{HUD_SIZE, HUD_DISTANCE, HUD_METRES, hud_point, Quad};
 
 #[cfg(target_os = "android")]
 mod android;
@@ -18,6 +18,8 @@ mod session;
 pub use session::Present;
 #[cfg(all(not(target_os = "android"), feature = "desktop"))]
 mod desktop;
+#[cfg(all(not(target_os = "android"), feature = "desktop"))]
+mod mirror;
 #[cfg(all(not(target_os = "android"), feature = "desktop"))]
 pub use desktop::run_desktop;
 
@@ -54,11 +56,21 @@ pub fn projection(fov: [f32; 4], near: f32) -> Mat4 {
 #[derive(Clone, Debug)]
 pub struct Tracking {
     pub eyes: [Eye; 2], pub head: Pose, pub aim: Option<Pose>,
+    /// The left and right hand themselves (OpenXR's grip pose), for a game in
+    /// which they hold and turn things.
+    pub hands: [Option<Pose>; 2],
     pub controls: app::Controls, pub turn: f32, pub focused: bool,
     /// Runtime recenter: reset the game-owned tracking origin on this frame.
     pub recentered: bool,
 }
-pub struct FrameOutput { pub color: Option<wgpu::Texture>, pub hud: render::hud::HudDrawList }
+pub struct FrameOutput {
+    pub color: Option<wgpu::Texture>,
+    pub hud: render::hud::HudDrawList,
+    /// Where the HUD's quad stands in the room. `None` locks it to the head:
+    /// fine for a crosshair, but text there can only be read out of the
+    /// corner of the eye. Give menus and instruments a place to stand still.
+    pub hud_at: Option<Quad>,
+}
 pub trait Game {
     /// The application name the OpenXR runtime shows.
     fn name(&self) -> &str { "Warp" }
@@ -67,6 +79,9 @@ pub trait Game {
     /// Optional explicit developer diagnostics before starting a session.
     fn diagnose(&mut self, _gpu: &render::Gpu) -> Result<(), String> { Ok(()) }
     fn quit(&self) -> bool { false }
+    /// The player put the headset on (or came back to the game), or took it
+    /// off: `frame` may stop being called, so silence the game here.
+    fn focus(&mut self, _on: bool) {}
     /// Draw directly into supplied per-eye attachments, or return side-by-side RGBA8 for diagnostics.
     fn frame(&mut self, gpu: &render::Gpu, tracking: &Tracking, eye_size: [u32; 2], dt: f32, targets: Option<&[&wgpu::Texture]>) -> Result<FrameOutput, String>;
 }
@@ -90,7 +105,7 @@ pub fn draw_vision(gpu:&render::Gpu,tints:&[[f32;4]],target:&wgpu::Texture) {
     let mut enc=gpu.device.create_command_encoder(&Default::default());
     {let _pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("full-vision tint"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{
         view:&view,depth_slice:None,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(vision_color(tints)),store:wgpu::StoreOp::Store}})],..Default::default()});}
-    gpu.queue.submit([enc.finish()]);
+    gpu.submit([enc.finish()]);
 }
 
 /// Shared HUD submission for native presentation and headless GPU measurements.
@@ -106,7 +121,7 @@ pub fn draw_hud_timed(gpu:&render::Gpu,hud:&mut render::hud::HudRenderer,list:&r
     {let mut pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("XR HUD"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{
         view:&view,depth_slice:None,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),store:wgpu::StoreOp::Store}})],..Default::default()});hud.render(&mut pass)?;}
     let commands=enc.finish();let encoded=std::time::Instant::now();
-    gpu.queue.submit([commands]);Ok(([(prepared-start).as_secs_f64()*1000.,(encoded-prepared).as_secs_f64()*1000.,encoded.elapsed().as_secs_f64()*1000.],stats))
+    gpu.submit([commands]);Ok(([(prepared-start).as_secs_f64()*1000.,(encoded-prepared).as_secs_f64()*1000.,encoded.elapsed().as_secs_f64()*1000.],stats))
 }
 
 #[cfg(test)]

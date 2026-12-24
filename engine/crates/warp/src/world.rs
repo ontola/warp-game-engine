@@ -14,6 +14,7 @@ mod dents;
 mod separate;
 pub use separate::Walker;
 pub(crate) mod geometry;
+pub(crate) mod faces;
 use glam::{Affine3A, EulerRot, Quat, Vec3};
 use kern::collide::{Mover, YawBox};
 use render::primitives;
@@ -83,10 +84,12 @@ pub struct Look {
     pub glass: Option<f32>,
     /// Opaque screen-door coverage on a visual LOD proxy; the value lives in the instance.
     pub coverage: Option<u8>,
+    /// Shows picture slot 0..16 (world/faces.rs); only parts of world.mesh.
+    pub face: Option<u8>,
 }
 
 impl Default for Look {
-    fn default() -> Self { Look { color: [0.8, 0.8, 0.8], emissive: 0.0, roughness: 0.7, metal: 0.0, surface: None, glass: None, coverage: None } }
+    fn default() -> Self { Look { color: [0.8, 0.8, 0.8], emissive: 0.0, roughness: 0.7, metal: 0.0, surface: None, glass: None, coverage: None, face: None } }
 }
 
 impl Look {
@@ -364,6 +367,8 @@ pub struct World {
     shared_geometry: HashMap<String, assets::gltf::Model>,
     dents: dents::Pool,
     geometry: geometry::Pool,
+    /// Player portraits on world.mesh parts.
+    pub(crate) faces: faces::Faces,
     /// Explicitly preloaded looks survive scene replacement even with no live instances.
     warmed: BTreeMap<(Shape, [i32; 9]), Look>,
     /// Meshes or materials were added since the renderer was made.
@@ -442,7 +447,7 @@ impl World {
         let m = scene.add_material(material(&Look::default()));
         let cube = scene.add_mesh(&primitives::cube(m).mesh());
         let slots = Slots::reserve(&mut scene, max_entities);
-        let mut w = World { fleet: None, props: Default::default(), entities: BTreeMap::new(), next: 1, scene, slots, materials: HashMap::new(), meshes: HashMap::new(), models: HashMap::new(), shared_geometry: HashMap::new(), geometry: Default::default(), dents: Default::default(), warmed: BTreeMap::new(), rebuild: true, added: Vec::new(), dir: dir.to_path_buf(), fx: Fx::default(), water_active: false, water_wakes: Default::default(), water_drawn: false, explosions: None, baked_explosion_smoke: false, explosion_budget: render::fx::ExplosionBudget::LOW, sparks: None, draws_gpu_particles: true, explosions_prepared: None, lens_prepared: None, debris_live: false };
+        let mut w = World { fleet: None, props: Default::default(), entities: BTreeMap::new(), next: 1, scene, slots, materials: HashMap::new(), meshes: HashMap::new(), models: HashMap::new(), shared_geometry: HashMap::new(), geometry: Default::default(), faces: Default::default(), dents: Default::default(), warmed: BTreeMap::new(), rebuild: true, added: Vec::new(), dir: dir.to_path_buf(), fx: Fx::default(), water_active: false, water_wakes: Default::default(), water_drawn: false, explosions: None, baked_explosion_smoke: false, explosion_budget: render::fx::ExplosionBudget::LOW, sparks: None, draws_gpu_particles: true, explosions_prepared: None, lens_prepared: None, debris_live: false };
         w.materials.insert(Look::default().key(), m);
         w.meshes.insert((0, m), cube);
         w
@@ -527,6 +532,7 @@ impl World {
         self.models = w.models;
         self.shared_geometry = w.shared_geometry;
         self.geometry = w.geometry;
+        self.faces.layer = w.faces.layer;
         self.rebuild = true;
         Ok(())
     }

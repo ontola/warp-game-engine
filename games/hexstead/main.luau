@@ -14,6 +14,8 @@ local B = require("lib/bot")
 local I = require("lib/island")
 local Decor = require("lib/decor")
 local Pieces = require("lib/pieces")
+local Pool = require("lib/pool")
+local Flags = require("lib/flags")
 local Show = require("lib/show")
 local Life = require("lib/life")
 local Tv = require("lib/tv")
@@ -118,6 +120,9 @@ local function attach(new_isl, new_show)
 	isl, show = new_isl, new_show
 	isl.hints = isl.hints or {}
 	Show.storm_to(show, state.g.storm, true)
+	Flags.lower()
+	Flags.faces(isl, state.left)
+	Life.fleet(isl)
 	Pieces.sync(isl, false)
 	Tv.bind(isl, show)
 end
@@ -127,6 +132,18 @@ local function build_now(gg, at: vector, seed: number)
 	local new_isl, job = I.build(gg, at, seed)
 	while not job() do end
 	return new_isl, Show.new(new_isl)
+end
+
+-- The first island, and spares of every mesh a game can need: from here on
+-- nothing new is ever made, so the picture never stops.
+local function first_island(at: vector, seed: number)
+	local new_isl, new_show = build_now(state.g, at, seed)
+	attach(new_isl, new_show)
+	I.reserve(isl)
+	Pieces.reserve()
+	Flags.reserve(isl, Life.SEATS, R.LIMIT.hamlet + R.LIMIT.town)
+	Life.reserve(isl)
+	Pool.start()
 end
 
 -- The next island rises far away while everyone still celebrates.
@@ -157,7 +174,7 @@ local function switch_to_next()
 	if old_show then Show.remove(old_show) end
 	if old_isl then
 		Pieces.clear_targets(old_isl)
-		for _, p in old_isl.pieces do world.remove(p.id) end
+		for _, p in old_isl.pieces do Pieces.remove(p) end
 		I.remove(old_isl)
 	end
 	Tv.cut()
@@ -210,7 +227,15 @@ local function on_event(ev)
 		end
 		Show.fireworks(show, pts, gg.players[ev.player].color, NEXT_ISLAND)
 		sound.play("fanfare", { db = -6 })
-		Tv.win(pts)
+		-- Their standard rises over their greatest village.
+		local best
+		for _, c in gg.verts do
+			if c.owner == ev.player and (not best or (c.kind == "town" and best.kind ~= "town")) then best = c end
+		end
+		if best then
+			isl.crown = corner_world(best.id) + v(0, 3, 0)
+			Tv.win(isl.crown)
+		end
 		state.phase = "over"
 		state.over = 0
 		game.log(`{gg.players[ev.player].name} won Hexstead`)
@@ -341,8 +366,7 @@ local function init()
 	state.over = 0
 	local seed = seed_for(0)
 	state.g = R.create(roster_now(), seed)
-	local new_isl, new_show = build_now(state.g, v(0, 0, 0), seed)
-	attach(new_isl, new_show)
+	first_island(v(0, 0, 0), seed)
 	Tv.cut()
 end
 
@@ -352,14 +376,13 @@ local function tick(dt: number, input)
 		-- After a reload: build the island of the game in progress.
 		Show.init()
 		Life.init()
-		local new_isl, new_show = build_now(state.g, v(0, 0, 0), state.g.seed)
-		attach(new_isl, new_show)
+		first_island(v(0, 0, 0), state.g.seed)
 	end
 	I.tick(isl, dt, t)
 	Pieces.tick(isl, dt)
 	Pieces.tick_targets(isl, t)
 	Show.tick(show, dt, t)
-	Life.tick(isl, dt, t)
+	Life.tick(isl, dt, t, Tv.eye())
 	if state.pending_roll and Show.dice_still(show) >= 0 then
 		local ev = state.pending_roll
 		state.pending_roll = nil
@@ -382,6 +405,7 @@ local function tick(dt: number, input)
 		if state.over > NEXT_ISLAND and next_job == false then switch_to_next() end
 	end
 	Tv.tick(dt, t, viewer())
+	Flags.tick(isl, dt, t, Tv.eye(), if gg.winner ~= 0 then gg.winner else gg.turn, isl.crown)
 end
 
 local function draw()
@@ -433,6 +457,7 @@ local function players_changed()
 			if s.id == p.id then s.name = p.name end
 		end
 	end
+	if isl then Flags.faces(isl, state.left) end
 	broadcast()
 end
 
@@ -440,6 +465,7 @@ end
 -- the next island.
 local function player_left(p)
 	state.left[key(p.id)] = true
+	if isl then Flags.faces(isl, state.left) end
 end
 
 local function player_joined(p)
@@ -474,9 +500,10 @@ local function census()
 	end
 	for _, e in state.g.edges do if e.owner ~= 0 then out.rules_roads += 1 end end
 	local m, at = Pieces.road(isl, 1, "#ff0000")
-	local id, err = m:spawn({ pos = at })
-	out.try = err or "ok"
-	if id then world.remove(id) end
+	local id = m:spawn({ pos = at }, Pieces.ROAD_ROOM)
+	out.try = "ok"
+	Pool.remove(id)
+	out.late = Pool.late
 	return out
 end
 
@@ -567,5 +594,5 @@ return {
 	settings = SETTINGS,
 	options = OPTIONS,
 	controls = { { "phone", "Your cards and moves are on your phone" }, { "A", "No phone: let a bot play your turn now" } },
-	debug = { dice = dice, census = census, fast = fast, look = look, selftest = rules_test.run, new_island = new_island, act = act, portrait = portrait, harvest = harvest, dolphins = Life.dolphins, bare = Tv.bare },
+	debug = { dice = dice, census = census, fast = fast, look = look, selftest = rules_test.run, new_island = new_island, act = act, portrait = portrait, harvest = harvest, dolphins = Life.dolphins, ship = Life.ship, bare = Tv.bare },
 }

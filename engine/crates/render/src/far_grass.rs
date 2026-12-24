@@ -506,7 +506,7 @@ impl FarGrassRenderer {
                     depth_or_array_layers: 1,
                 },
             );
-            let submission = gpu.queue.submit([encoder.finish()]);
+            let submission = gpu.submit([encoder.finish()]);
             let (send, receive) = std::sync::mpsc::sync_channel(1);
             read.slice(..).map_async(wgpu::MapMode::Read, move |value| {
                 let _ = send.send(value);
@@ -555,7 +555,7 @@ impl FarGrassRenderer {
         for (i, target) in targets.iter().enumerate() {
             encoder.copy_buffer_to_buffer(&target.counters, 0, &read, i as u64 * 16, 16);
         }
-        let submission = gpu.queue.submit([encoder.finish()]);
+        let submission = gpu.submit([encoder.finish()]);
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         read.slice(..).map_async(wgpu::MapMode::Read, move |value| {
             let _ = send.send(value);

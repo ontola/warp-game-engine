@@ -1288,7 +1288,7 @@ fn capture(gpu: &Gpu, texture: &wgpu::Texture, done: Box<dyn FnOnce([u32; 2], Ve
         wgpu::TexelCopyBufferInfo { buffer: &buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },
         wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
     );
-    gpu.queue.submit([enc.finish()]);
+    gpu.submit([enc.finish()]);
     let bgra = matches!(texture.format(), wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
     let mapped = buffer.clone();
     buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {

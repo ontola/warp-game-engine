@@ -1,9 +1,10 @@
 --!strict
 -- The geese, one per player, and the two bone dice. A goose is a sculpted
 -- white goose (tools/sculpt/goose.py) with a knitted scarf in its player's
--- lobby colour. It has two poses: standing with its wings folded, and in the
+-- lobby colour and a brass medal with its player's portrait on the scarf. It has two poses: standing with its wings folded, and in the
 -- air with its neck stretched and two spread wings that beat. Geese face -Z
 -- and are 1 m tall at size 1.
+local face = require("kit/face")
 local scarves = require("lib/scarf_data")
 local vec = vector.create
 local pi = math.pi
@@ -25,8 +26,8 @@ local function knit(data: { vertices: string, triangles: string }, color: string
 	return { positions = pos, normals = nor, indices = idx, color = color, surface = 1, roughness = 0.95 }
 end
 
--- A goose for a player's colour.
-function M.goose(color: string)
+-- A goose for a player's colour, with picture slot `slot` on its medal.
+function M.goose(color: string, slot: number)
 	local function part(name: string, parent: number?, opts: any): number
 		opts.solid, opts.tag = false, "goose"
 		local id = world.spawn(DIR .. name, opts)
@@ -40,9 +41,16 @@ function M.goose(color: string)
 		world.set_parent(id, body)
 		return id
 	end
+	local function medal(pos: vector, rot: vector, visible: boolean): number
+		local id, err = world.mesh(face.medal(slot, 0.20, { surface = 7 }), { pos = pos, rot = rot, tag = "goose", visible = visible })
+		assert(id, err)
+		world.set_parent(id, body)
+		return id
+	end
 	local left = part("wing.glb", body, { pos = vec(-0.10, 0.45, -0.10), visible = false })
 	local right = part("wing.glb", body, { pos = vec(0.10, 0.45, -0.10), size = vec(-1, 1, 1), visible = false })
-	return { body = body, worn = scarf("scarf", true), blown = scarf("scarf_fly", false), left = left, right = right, flying = false }
+	return { body = body, worn = scarf("scarf", true), blown = scarf("scarf_fly", false), left = left, right = right,
+		medal = medal(vec(0, 0.50, -0.335), vec(-0.10, 0, 0), true), hung = medal(vec(0, 0.40, -0.432), vec(-0.25, 0, 0), false), flying = false }
 end
 
 function M.warm()
@@ -57,6 +65,8 @@ function M.flap(g, up: number?)
 		world.set(g.body, { shape = DIR .. (if flying then "fly.glb" else "stand.glb") })
 		world.set(g.worn, { visible = not flying })
 		world.set(g.blown, { visible = flying })
+		world.set(g.medal, { visible = not flying })
+		world.set(g.hung, { visible = flying })
 		world.set(g.left, { visible = flying })
 		world.set(g.right, { visible = flying })
 	end

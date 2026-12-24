@@ -301,7 +301,7 @@ mod tests {
                     pass.dispatch_workgroups(1, 1, 1);
                 }
                 encoder.copy_buffer_to_buffer(&output, 0, &read, 0, output.size());
-                gpu.queue.submit([encoder.finish()]);
+                gpu.submit([encoder.finish()]);
                 read.slice(..).map_async(wgpu::MapMode::Read, |r| r.expect("map contact oracle"));
                 gpu.wait();
                 let bytes = read.slice(..).get_mapped_range().unwrap();

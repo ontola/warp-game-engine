@@ -49,6 +49,8 @@ enum Pose {
     /// The headset player's right hand and its pointing beam.
     Hand,
     Beam,
+    /// Their left (0) or right (1) hand round the power lever or the stick.
+    Holding(Seat, usize),
     /// Rings round the switch pointed at and the next one on the checklist.
     Hover,
     Next,
@@ -77,6 +79,8 @@ pub struct Layout {
     /// The up-front display and standby gauges, and the sight's page.
     pub aux: i32,
     pub tedac: i32,
+    /// The paper checklist.
+    pub paper: i32,
     /// Which pieces are the crew-view and outside-view airframes.
     crew_body: usize,
     outside_body: usize,
@@ -190,6 +194,16 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
         }
     }
 
+    // The start-up checklist: paper, lit like everything else, whose pen
+    // strokes are drawn into its layer.
+    let paper = scene.add_screen_texture("checklist");
+    let sheet = scene.add_material(Material { tint: [0.80, 0.78, 0.70], layer: paper, roughness: 0.92, flags: 0, scale: 1.0, metal: 0.0 });
+    for p in cockpit.panels.iter().filter(|p| p.style == "notes") {
+        let (at, w, h, uv) = art::sheet(p);
+        let quad = scene.add_mesh(&kit::plate(sheet, at, w, h, uv).mesh());
+        pieces.push(piece(quad, Pose::Body));
+    }
+
     // The cockpits' fixed parts, then what moves on them.
     let made = art::cockpit(scene, m, &art::Glass { aux: aux_material }, cockpit);
     let tub = merged(scene, &made.tub);
@@ -241,6 +255,15 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
     let ray = glow(scene, [0.45, 1.0, 0.60], SCREEN_NITS * 0.5);
     let beam = scene.add_mesh(&kit::rod(ray, Vec3::ZERO, Vec3::NEG_Z, 0.0011).mesh());
     pieces.push(piece(beam, Pose::Beam));
+    let right = merged(scene, &models::fist(&gear, 1.0, [Vec3::new(0.034, -0.014, 0.062), Vec3::new(0.052, -0.050, 0.170), Vec3::new(0.078, -0.095, 0.300)]));
+    // Round the lever's grip, which lies forward: the arm comes along it from behind.
+    let left = merged(scene, &models::fist(&gear, -1.0, [Vec3::new(-0.034, -0.052, 0.034), Vec3::new(-0.050, -0.165, 0.062), Vec3::new(-0.065, -0.290, 0.105)]));
+    for seat in [Seat::Pilot, Seat::Gunner] {
+        let grip = Affine3A::from_rotation_translation(Quat::from_rotation_x(-0.12), Vec3::Y * cyclic_length(cockpit, seat));
+        pieces.push(Piece { local: grip, ..piece(right, Pose::Holding(seat, 1)) });
+        let grip = Affine3A::from_rotation_translation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), Vec3::new(0.0, 0.0, -0.345));
+        pieces.push(Piece { local: grip, ..piece(left, Pose::Holding(seat, 0)) });
+    }
 
     let inside = inside..pieces.len();
     // The objective's vehicles: painted, burnt out, and as the thermal sight
@@ -271,7 +294,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
 
     let first = render::slots::Slots::reserve(scene, pieces.len()).first;
     let meshes = scene.meshes.iter().map(copy).collect();
-    Ok(Layout { first, pieces, meshes, screens, aux, tedac, crew_body, outside_body, inside })
+    Ok(Layout { first, pieces, meshes, screens, aux, tedac, paper, crew_body, outside_body, inside })
 }
 
 /// How far a plate's surface stands above the console, metres.
@@ -338,6 +361,8 @@ pub struct Watch {
     pub next: Option<usize>,
     /// A headset player's hand in the body frame, and how far it points.
     pub hand: Option<(Affine3A, f32)>,
+    /// The headset player's left and right hand hold the flight controls.
+    pub holds: [bool; 2],
     /// Where the heads look (body frame).
     pub gaze: [Vec3; 2],
 }
@@ -354,6 +379,8 @@ impl Layout {
         let tail = lerp_angle(world.prev_rotor[1], world.tail_azimuth, alpha);
         let turret = world.prev_turret.lerp(world.turret, alpha);
         let c = &world.controls;
+        let stick = |seat: Seat| Affine3A::from_rotation_translation(Quat::from_rotation_x(-c.cyclic.y * 0.22) * Quat::from_rotation_z(-c.cyclic.x * 0.22), cyclic_base(&world.cockpit, seat));
+        let lever = |seat: Seat| Affine3A::from_rotation_translation(Quat::from_rotation_x(c.collective * 0.35), world.cockpit.eye(seat) + COLLECTIVE);
         let empty = GpuInstance { rows: [[0.0; 4]; 3], sphere: [0.0; 4], first_cluster: 0, cluster_count: 0, scale: 0.0, flags: 0 };
         let mut out = Vec::with_capacity(self.pieces.len());
         for (k, p) in self.pieces.iter().enumerate() {
@@ -429,15 +456,11 @@ impl Layout {
                     let hinge = Affine3A::from_translation(Vec3::new(0.0, PLATE, -0.027));
                     Some(h * kit::face(Vec3::from(sw.at), face) * hinge * Affine3A::from_rotation_x(open))
                 }
-                Pose::Cyclic(seat) => {
-                    let base = cyclic_base(&world.cockpit, seat);
-                    let lean = Quat::from_rotation_x(-c.cyclic.y * 0.22) * Quat::from_rotation_z(-c.cyclic.x * 0.22);
-                    Some(h * Affine3A::from_rotation_translation(lean, base) * p.local)
-                }
-                Pose::Collective(seat) => {
-                    let pivot = world.cockpit.eye(seat) + COLLECTIVE;
-                    let raise = Quat::from_rotation_x(c.collective * 0.35);
-                    Some(h * Affine3A::from_rotation_translation(raise, pivot) * p.local)
+                Pose::Cyclic(seat) => Some(h * stick(seat) * p.local),
+                Pose::Collective(seat) => Some(h * lever(seat) * p.local),
+                Pose::Holding(seat, side) => {
+                    hide |= sight_views | !watch.seats[seat.index()];
+                    (watch.holds[side] && watch.seats[seat.index()] != 0).then(|| h * if side == 1 { stick(seat) } else { lever(seat) } * p.local)
                 }
                 Pose::Pedal(seat, side) => {
                     let push = c.pedals * side * 0.04;
@@ -450,11 +473,13 @@ impl Layout {
                     if !t.alive() { if let Some(alt) = p.alt { mesh = alt; } }
                     Some(Affine3A::from_rotation_translation(Quat::from_rotation_y(-t.heading), t.pos) * p.local)
                 }
-                Pose::Round(k) => world.rounds.get(k).map(|r| {
+                // The tracer burns from a hundred metres out: nothing flares
+                // across the nose sight, which looks along the barrel.
+                Pose::Round(k) => world.rounds.get(k).filter(|r| r.age > 0.12).map(|r| {
                     if r.enemy { if let Some(alt) = p.alt { mesh = alt; } }
                     let dir = r.vel.normalize_or_zero();
                     let len = (r.vel.length() / 60.0).min(14.0);
-                    Affine3A::from_scale_rotation_translation(Vec3::new(0.06, 0.06, len), Quat::from_rotation_arc(Vec3::Z, dir), r.pos - dir * len * 0.5)
+                    Affine3A::from_scale_rotation_translation(Vec3::new(0.035, 0.035, len), Quat::from_rotation_arc(Vec3::Z, dir), r.pos - dir * len * 0.5)
                 }),
                 Pose::Flash(k) => flashes.get(k).map(|f| {
                     let t = (f.age / 0.35).clamp(0.0, 1.0);

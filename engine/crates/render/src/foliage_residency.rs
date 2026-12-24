@@ -153,7 +153,7 @@ mod tests {
         let dst=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("residency test readback"),size:source.size(),
             usage:wgpu::BufferUsages::MAP_READ|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(source,0,&dst,0,source.size());
-        let submission=gpu.queue.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::sync_channel(1);
+        let submission=gpu.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::sync_channel(1);
         dst.slice(..).map_async(wgpu::MapMode::Read,move|r|{let _=tx.send(r);});
         gpu.device.poll(wgpu::PollType::Wait {submission_index:Some(submission),timeout:Some(std::time::Duration::from_secs(30))}).unwrap();
         rx.recv().unwrap().unwrap();let bytes=dst.slice(..).get_mapped_range().unwrap();
@@ -173,7 +173,7 @@ mod tests {
         gpu.queue.write_buffer(&select.counters,0,bytemuck::cast_slice(&[requests.len()as u32]));
         gpu.queue.write_buffer(&select.arguments,12,bytemuck::cast_slice(&[(requests.len()as u32).div_ceil(64),1,1]));
         let mut enc=gpu.device.create_command_encoder(&Default::default());select.fallback.clear(&mut enc);
-        resident.encode(&mut enc);gpu.queue.submit([enc.finish()]);
+        resident.encode(&mut enc);gpu.submit([enc.finish()]);
         (read(gpu,&resident.slots),read(gpu,&resident.request_slots),select.fallback.read(gpu))
     }
     #[test]
@@ -261,7 +261,7 @@ mod tests {
         select.record_consumers.write(&gpu,0,bytemuck::cast_slice(&[256u32,512]));run(&gpu,&select,&resident,&[key,key]);
         for failure in [512u32,256,1,0] {
             select.fallback.write(&gpu,4,bytemuck::cast_slice(&[failure]));
-            let mut enc=gpu.device.create_command_encoder(&Default::default());resident.encode(&mut enc);gpu.queue.submit([enc.finish()]);
+            let mut enc=gpu.device.create_command_encoder(&Default::default());resident.encode(&mut enc);gpu.submit([enc.finish()]);
             let slots=read(&gpu,&resident.slots);let published=slots.chunks_exact(8).filter(|s|s[6]!=0).collect::<Vec<_>>();
             if failure==1 {assert!(published.is_empty(),"physical allocation failure invalidates both consumers");}
             else {assert_eq!(published.len(),1);assert_eq!(published[0][7]&768,768&!failure);}

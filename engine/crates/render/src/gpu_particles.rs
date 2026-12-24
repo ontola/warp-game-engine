@@ -566,7 +566,7 @@ impl ParticleRenderer {
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(&self.particles, 0, &read, 0, bytes);
         enc.copy_buffer_to_buffer(&self.args, 0, &read, bytes, 16);
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         read.slice(..).map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
         gpu.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| format!("{e:?}"))?;
@@ -683,7 +683,7 @@ mod tests {
             r.update(&gpu, u);
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             r.encode(&gpu, &mut enc, None);
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
             r.read_back(&gpu).unwrap()
         };
         run(&mut p, &mut r, 0.0);

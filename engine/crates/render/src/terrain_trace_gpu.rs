@@ -104,7 +104,7 @@ impl GpuHierarchy {
     }
     pub fn read_packed(&self,gpu:&Gpu)->Vec<u8>{
         let read=gpu.device.create_buffer(&wgpu::BufferDescriptor{label:Some("terrain hierarchy proof"),size:self.buffer.size(),usage:wgpu::BufferUsages::MAP_READ|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
-        let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(&self.buffer,0,&read,0,self.buffer.size());gpu.queue.submit([enc.finish()]);
+        let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(&self.buffer,0,&read,0,self.buffer.size());gpu.submit([enc.finish()]);
         read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();let out=read.slice(..).get_mapped_range().unwrap().to_vec();read.unmap();out
     }
 }

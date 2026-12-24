@@ -224,6 +224,16 @@ impl Player {
         true
     }
 
+    /// The picture on things in the world: a bot has one too.
+    pub(crate) fn picture(&mut self) -> Option<std::sync::Arc<crate::face::Face>> {
+        if !self.bot { return self.portrait(); }
+        if self.face.is_none() || self.face_src.2 != self.color {
+            self.face = Some(std::sync::Arc::new(crate::face::bot(self.color)));
+            self.face_src.2 = self.color;
+        }
+        self.face.clone()
+    }
+
     fn portrait(&mut self) -> Option<std::sync::Arc<crate::face::Face>> {
         if self.bot { return None; }
         if self.face.is_none() { self.set_face("", ""); }
@@ -637,9 +647,17 @@ fn mesh_parts(parts: Table, reshape: bool) -> mlua::Result<Vec<crate::world::geo
     for n in 1..=parts.raw_len() {
         let part:Table=parts.raw_get(n)?;
         let mut look=Look::default();
-        for (k,v) in options(&part, &["positions","normals","uvs","indices","data","color","roughness","metal","surface"], "mesh part")? {
+        for (k,v) in options(&part, &["positions","normals","uvs","indices","data","color","roughness","metal","surface","face"], "mesh part")? {
+            if k=="face" {
+                let slot=number(&v,"face")?;
+                if slot.fract()!=0. || !(1.0..=crate::world::faces::SLOTS as f32).contains(&slot) { return Err(rt("face: a picture slot from 1 to 16 (players.show_face)")); }
+                look.face=Some(slot as u8-1);
+                continue;
+            }
             look_key(&mut look,&k,&v)?;
         }
+        // A picture keeps its own colours unless the part tints it.
+        if look.face.is_some() && !part.contains_key("color")? { look.color=[1.0;3]; }
         if !look.color.iter().all(|v|v.is_finite()) || !look.roughness.is_finite() || !look.metal.is_finite() {
             return Err(rt("mesh material must be finite"));
         }
@@ -2480,6 +2498,25 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
         ("face_png", f!(core, move |_, id: i64| {
             let face = lock(&core).roster.iter_mut().find(|p| i64::from(p.id) == id).and_then(Player::portrait);
             face.map(|f| f.png_url()).transpose().map_err(|e| rt(e.to_string()))
+        })),
+        // Whose portrait picture slot 1..16 shows on `face = slot` mesh parts.
+        ("show_face", f!(core, move |lua, (slot, who): (i64, Value)| {
+            let mut c = lock(&core);
+            sim(&c, "players.show_face")?;
+            if !(1..=crate::world::faces::SLOTS as i64).contains(&slot) { return Err(rt("players.show_face: a picture slot from 1 to 16".to_string())); }
+            use crate::world::faces::Slot;
+            let slot = slot as usize - 1;
+            match who {
+                Value::Nil => c.world.faces.slots[slot] = Slot::Empty,
+                Value::Integer(_) | Value::Number(_) => {
+                    let id = <i64 as mlua::FromLua>::from_lua(who, lua)?;
+                    let id = c.roster[player(&c, Some(id))?].id;
+                    c.world.faces.slots[slot] = Slot::Player(id);
+                }
+                // Nobody's seat: a bot's head in this colour.
+                house => { let [r, g, b, _] = color(&house, "players.show_face")?; c.world.faces.show_house(slot, [r, g, b]); }
+            }
+            Ok(())
         })),
         ("count", f!(core, move |_, ()| Ok(lock(&core).roster.len()))),
         ("rumble", f!(core, move |_, (id, strength, seconds): (i64, f64, Option<f64>)| {
