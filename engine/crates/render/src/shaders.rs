@@ -308,6 +308,11 @@ pub(crate) struct Tables {
 /// game-free one, which every game shares, and a game's). A module that
 /// does not parse or validate gives empty tables: nothing is made from the
 /// game-free module and no constant is left out.
+/// What a renderer needs to know of the game-free shade text, once per
+/// process: read it now, at a moment of the caller's choosing (~0.25 s in a
+/// browser).
+pub fn read_game_free_shade() { tables(&game_free_shade_source()); }
+
 pub(crate) fn tables(source: &str) -> std::sync::Arc<Tables> {
     static CACHE: std::sync::Mutex<Vec<(u64, String, std::sync::Arc<Tables>)>> = std::sync::Mutex::new(Vec::new());
     let hash = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); source.hash(&mut h); h.finish() };

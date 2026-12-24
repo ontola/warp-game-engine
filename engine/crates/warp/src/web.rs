@@ -294,25 +294,33 @@ pub async fn prepare_graphics(name: &str, game: &mut crate::LuaGame, wanted: Opt
         app::web::yield_to_browser().await;
         let interrupted = || wanted.is_some_and(|check| !check());
         if interrupted() { return Ok(None); }
-        {
-            let mut count = 0;
-            let mut slowest = 0.0_f32;
-            let mut total = 0.0;
-            loop {
-                let start = web_time::Instant::now();
-                if !game.fit_next_human() { break; }
-                let ms = start.elapsed().as_secs_f32() * 1000.0;
-                count += 1;
-                total += ms;
-                slowest = slowest.max(ms);
-                if count == 1 { app::web::log(&format!("{name}: fitting people between frames")); }
-                app::web::yield_to_browser().await;
-                if interrupted() { return Ok(None); }
-            }
-            if count > 0 { app::web::log(&format!("{name}: fitted {count} identities in {total:.0} ms, longest {slowest:.0} ms")); }
+        let budget = u64::from(gpu.limits.max_storage_buffer_binding_size);
+        let (mut count, mut slowest, mut total) = (0, 0.0_f32, 0.0);
+        // Pieces until a frame's worth is done, then the page draws.
+        let (mut at, mut slice) = (web_time::Instant::now(), 8.0);
+        loop {
+            let start = web_time::Instant::now();
+            if !game.next_scene_piece(budget) { break; }
+            let ms = start.elapsed().as_secs_f32() * 1000.0;
+            count += 1;
+            total += ms;
+            slowest = slowest.max(ms);
+            if count == 1 { app::web::log(&format!("{name}: building people and sky between frames")); }
+            if at.elapsed().as_secs_f32() * 1000.0 < slice { continue; }
+            let drawn = web_time::Instant::now();
+            app::web::yield_to_browser().await;
+            at = web_time::Instant::now();
+            // Half the time each, however slow the machine draws.
+            slice = ((at - drawn).as_secs_f32() * 1000.0).clamp(8.0, 250.0);
+            if interrupted() { return Ok(None); }
+        }
+        if count > 0 {
+            app::web::log(&format!("{name}: {count} pieces of people and sky in {total:.0} ms, longest {slowest:.0} ms"));
+            app::web::yield_to_browser().await;
+            if interrupted() { return Ok(None); }
         }
         let started = web_time::Instant::now();
-        let (scene, light) = game.scene_for_renderer(u64::from(gpu.limits.max_storage_buffer_binding_size))?;
+        let (scene, light) = game.scene_for_renderer(budget)?;
         {
             app::web::log(&format!("{name}: attached scene in {:.0} ms", started.elapsed().as_secs_f32() * 1000.0));
             app::web::yield_to_browser().await;
@@ -327,6 +335,11 @@ pub async fn prepare_graphics(name: &str, game: &mut crate::LuaGame, wanted: Opt
         // scene the low tier can't draw gets the full tier from here.
         let light_first = app::web::light_first();
         let tier = render::frame::force_forward();
+        if !light_first && !tier {
+            render::shaders::read_game_free_shade();
+            app::web::yield_to_browser().await;
+            if interrupted() { game.restore_scene(scene); return Ok(None); }
+        }
         let kept = app::web::prewarm_with(&gpu, name, || {
             if interrupted() { return None; }
             game.surface_ahead();

@@ -778,6 +778,17 @@ pub(crate) fn fit_ahead(cfg: &HumanPool, name: &str, k: usize) -> Result<(), Str
     Ok(())
 }
 
+/// People halfway into the scene.
+struct Attaching {
+    first_instance: usize,
+    palettes: Vec<Vec<Mat4>>,
+    /// Every actor is in.
+    standing: bool,
+    /// Pools whose crowd is in, and the street bodies of the next one.
+    crowds: usize,
+    bodies: Vec<StreetFrames>,
+}
+
 #[derive(Default)]
 pub struct Humans {
     pools: BTreeMap<String, Pool>,
@@ -785,6 +796,10 @@ pub struct Humans {
     next: u32,
     /// Actors are in the scene (fitted and added once a renderer is wanted).
     attached: bool,
+    /// Between two pieces of joining the scene ([`Humans::attach_next`]).
+    attaching: Option<Attaching>,
+    /// What [`Humans::attach`] has to say.
+    note: Option<String>,
     palettes: Vec<Vec<Mat4>>,
     /// The first actor's skinning index (0 unless the scene had others).
     first_actor: usize,
@@ -1238,11 +1253,30 @@ impl Humans {
     /// answer then says so.
     pub fn attach(&mut self, scene: &mut Scene, budget: u64) -> Result<Option<String>, String> {
         if self.pools.is_empty() { return Ok(None); }
-        let rig = Rig::shared()?;
-        self.first_actor = scene.skinning.actors.len();
-        let first_instance = scene.instances.len();
-        let mut palettes = Vec::new();
         self.fit_all()?;
+        while self.attach_next(scene, budget)? {}
+        Ok(self.note.take())
+    }
+
+    /// The next piece of [`Humans::attach`] (one person fitted, one actor
+    /// added, one street body), so a page can draw in between; false once
+    /// everyone is in `scene`. Call with the same scene until then.
+    pub(crate) fn attach_next(&mut self, scene: &mut Scene, budget: u64) -> Result<bool, String> {
+        if self.pools.is_empty() || self.attached || self.fit_next()? { return Ok(!self.pools.is_empty() && !self.attached); }
+        let mut now = match self.attaching.take() {
+            Some(now) => now,
+            None => self.start_attaching(scene, budget)?,
+        };
+        let more = self.attach_piece(scene, &mut now)?;
+        if more { self.attaching = Some(now); } else {
+            self.palettes = now.palettes;
+            self.attached = true;
+        }
+        Ok(more)
+    }
+
+    fn start_attaching(&mut self, scene: &Scene, budget: u64) -> Result<Attaching, String> {
+        self.first_actor = scene.skinning.actors.len();
         // What every slot would cost, against what the device holds.
         let bytes = |n: usize| (n * render::skinning::VERTEX_BYTES) as u64;
         let taken: u64 = scene.skinning.actors.iter().map(|a| bytes(a.influences.len())).sum();
@@ -1288,34 +1322,44 @@ impl Humans {
                 note = Some(format!("humans: {name} cut to {} of {} slots to fit {} MB and {actors_free} actors", pool.cap, pool.cfg.count, room >> 20));
             }
         }
+        self.note = note;
         for pool in self.pools.values_mut() {
             pool.actors.clear();
             pool.wardrobe.clear();
-            for k in 0..pool.cap {
-                let model = &pool.models[k % pool.models.len()];
-                // Falls and reaches go outside the walking bounds.
-                let handle = model.add_actor_with_bounds(scene, model_transform(HIDDEN, 0.0), model.min.min(Vec3::new(-2.2, -0.3, -2.2)), model.max.max(Vec3::new(2.2, 2.4, 2.2)))?;
-                if pool.cfg.distant > 0 || pool.cfg.dye { pool.wardrobe.push((model.street_materials(scene, handle), None)); }
-                pool.actors.push(handle);
-                palettes.push(vec![Mat4::IDENTITY; model.joint_count]);
-            }
         }
-        let end = scene.instances.len();
-        if end > first_instance { scene.dynamic_instances.push(first_instance..end); }
-        for (name, pool) in &mut self.pools {
-            if pool.cfg.distant == 0 {
-                // Dyed people keep their fitted look; only the colours change.
-                if pool.cfg.dye { pool.looks = (0..pool.look_count()).map(|i| pool.person(name, i)).collect(); }
-                continue;
-            }
+        Ok(Attaching { first_instance: scene.instances.len(), palettes: Vec::new(), standing: false, crowds: 0, bodies: Vec::new() })
+    }
+
+    fn attach_piece(&mut self, scene: &mut Scene, now: &mut Attaching) -> Result<bool, String> {
+        let rig = Rig::shared()?;
+        if let Some(pool) = self.pools.values_mut().find(|p| p.actors.len() < p.cap) {
+            let model = &pool.models[pool.actors.len() % pool.models.len()];
+            // Falls and reaches go outside the walking bounds.
+            let handle = model.add_actor_with_bounds(scene, model_transform(HIDDEN, 0.0), model.min.min(Vec3::new(-2.2, -0.3, -2.2)), model.max.max(Vec3::new(2.2, 2.4, 2.2)))?;
+            if pool.cfg.distant > 0 || pool.cfg.dye { pool.wardrobe.push((model.street_materials(scene, handle), None)); }
+            pool.actors.push(handle);
+            now.palettes.push(vec![Mat4::IDENTITY; model.joint_count]);
+            return Ok(true);
+        }
+        if !now.standing {
+            now.standing = true;
+            let end = scene.instances.len();
+            if end > now.first_instance { scene.dynamic_instances.push(now.first_instance..end); }
+        }
+        let Some((name, pool)) = self.pools.iter_mut().nth(now.crowds) else { return Ok(false) };
+        if pool.cfg.distant == 0 {
+            // Dyed people keep their fitted look; only the colours change.
+            if pool.cfg.dye { pool.looks = (0..pool.look_count()).map(|i| pool.person(name, i)).collect(); }
+        } else if now.bodies.len() < pool.cfg.variety.max(1) {
+            now.bodies.push(pool.street(rig, name, now.bodies.len()));
+            return Ok(true);
+        } else {
             pool.looks = (0..pool.look_count()).map(|i| pool.street_look(name, i)).collect();
-            let bodies: Vec<_> = (0..pool.cfg.variety.max(1)).map(|b| pool.street(rig, name, b)).collect();
             let style = pool.cfg.tailoring.as_ref().map(|p| p.resolve()).transpose()?.unwrap_or_default();
-            pool.distant.attach(scene, pool.cfg.distant, &pool.looks, &style, pool.cfg.skin.as_deref().and_then(parse_rgb), &bodies);
+            pool.distant.attach(scene, pool.cfg.distant, &pool.looks, &style, pool.cfg.skin.as_deref().and_then(parse_rgb), &std::mem::take(&mut now.bodies));
         }
-        self.palettes = palettes;
-        self.attached = true;
-        Ok(note)
+        now.crowds += 1;
+        Ok(true)
     }
 
     #[cfg(test)]
@@ -1331,7 +1375,7 @@ impl Humans {
     pub fn set_error(&mut self, e: Option<String>) { self.error = e; }
 
     /// The scene was rebuilt without the actors: add them again.
-    pub fn detach(&mut self) { self.attached = false; self.error = None; }
+    pub fn detach(&mut self) { self.attached = false; self.attaching = None; self.error = None; }
 
     /// Pose everyone `alpha` of the way from the last tick to this one and
     /// move their actors; then the palettes go to the renderer.

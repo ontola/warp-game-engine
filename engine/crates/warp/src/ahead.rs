@@ -164,7 +164,7 @@ mod tests {
     fn a_game_made_ahead_is_the_same_game() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
         let over = Overrides { players: Some(2), seed: Some(5), ..Default::default() };
-        let open = || LuaGame::open(&dir, &over, None, crate::storage::Location::Memory).unwrap();
+        let open = || LuaGame::open(&dir, &over, None, crate::storage::Location::Memory, None).unwrap();
         let mut plain = open();
         plain.start_new();
         let plain = bytes(&plain.scene_for_renderer(1 << 30).unwrap().0);
@@ -175,6 +175,9 @@ mod tests {
         for done in render::par::map(sent.len(), |i| worker(&sent[i]).unwrap()) { render::precook::keep(&done).unwrap(); }
         let mut ahead = open();
         ahead.start_new();
+        let mut pieces = 0;
+        while ahead.next_scene_piece(1 << 30) { pieces += 1; }
+        assert!(pieces > 60, "{pieces}");
         let ahead = bytes(&ahead.scene_for_renderer(1 << 30).unwrap().0);
         forget_models(&dir);
         assert_eq!(plain.len(), ahead.len());

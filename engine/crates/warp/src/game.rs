@@ -160,6 +160,8 @@ pub struct LuaGame {
     #[cfg(target_arch = "wasm32")]
     full: Option<FullTier>,
     daylight: Option<render::daylight::DaylightCycle>,
+    /// The next one, while it is made in pieces ([`LuaGame::next_scene_piece`]).
+    daylight_ahead: Option<render::daylight::DaylightBake>,
     log: VecDeque<String>,
     pub live: Option<live::Live>,
     /// The `logs` tool's buffer (usable while `live` is out serving).
@@ -261,7 +263,7 @@ impl LuaGame {
     pub fn load_with_storage(path: &Path, over: &Overrides, sound: Option<SoundSender>, location: crate::storage::Location<'_>) -> Result<Self, String> {
         #[cfg(not(target_arch = "wasm32"))]
         crate::ahead::models_here(if vfs::is_dir(path) { path } else { path.parent().unwrap_or(Path::new(".")) });
-        let mut g = Self::open(path, over, sound, location)?;
+        let mut g = Self::open(path, over, sound, location, None)?;
         g.start_new();
         g.load_editor_pages();
         crate::ahead::forget_models(&g.dir);
@@ -275,7 +277,9 @@ impl LuaGame {
     pub async fn load_slowly(path: &Path, over: &Overrides, sound: Option<SoundSender>, location: crate::storage::Location<'_>) -> Result<Self, String> {
         crate::ahead::in_workers(path).await;
         app::web::yield_to_browser().await;
-        let mut g = Self::open(path, over, sound, location)?;
+        let bank = Self::bank(path);
+        app::web::yield_to_browser().await;
+        let mut g = Self::open(path, over, sound, location, Some(bank))?;
         app::web::yield_to_browser().await;
         let mut at = web_time::Instant::now();
         let (mut slices, mut longest) = (0, std::time::Duration::ZERO);
@@ -300,8 +304,17 @@ impl LuaGame {
         Ok(g)
     }
 
+    /// The game's sounds, decoded, and what to say about them.
+    fn bank(path: &Path) -> (Bank, Vec<String>) {
+        let dir = if vfs::is_dir(path) { path } else { path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")) };
+        let sounds_dir = dir.join("sounds");
+        let mut bank = Bank::new(vfs::is_dir(&sounds_dir).then_some(sounds_dir)).with_samples(dir);
+        let lines = bank.scan();
+        (bank, lines)
+    }
+
     /// The game with its scripts loaded, before any `init`.
-    pub(crate) fn open(path: &Path, over: &Overrides, sound: Option<SoundSender>, location: crate::storage::Location<'_>) -> Result<Self, String> {
+    pub(crate) fn open(path: &Path, over: &Overrides, sound: Option<SoundSender>, location: crate::storage::Location<'_>, bank: Option<(Bank, Vec<String>)>) -> Result<Self, String> {
         // A folder whose only script is its game (`my-game/my-game.luau`).
         let found = if vfs::is_dir(path) { crate::config::one_file_in(path) } else { None };
         let path = found.as_deref().unwrap_or(path);
@@ -322,9 +335,7 @@ impl LuaGame {
         let fresh = over.fresh && over.seed.is_none() && cfg.fresh_seed;
         if fresh { cfg.seed = fresh_seed(0); }
         let default_sky = SkyChoice::parse(over.sky.as_deref().unwrap_or(&cfg.sky))?;
-        let sounds_dir = dir.join("sounds");
-        let mut bank = Bank::new(vfs::is_dir(&sounds_dir).then_some(sounds_dir)).with_samples(dir);
-        let lines = bank.scan();
+        let (bank, lines) = bank.unwrap_or_else(|| Self::bank(path));
         let mut world = World::new(dir, cfg.max_entities);
         world.scene.style = crate::surface::load_style(dir)?;
         #[cfg(any(target_arch = "wasm32", target_os = "android"))]
@@ -373,7 +384,7 @@ impl LuaGame {
         host.ignore(NOT_MODULES);
         if single.is_none() { host.enable_libraries(); }
         crate::kit::install(&mut host);
-        let mut g = LuaGame { dir: dir.to_path_buf(), single: single.clone(), seed: cfg.seed, fresh, cfg, host, core, inited: BTreeSet::new(), light: Lighting::default(), applied_sky: None, sky_upload: None, renderer_ahead: None, daylight: None,
+        let mut g = LuaGame { dir: dir.to_path_buf(), single: single.clone(), seed: cfg.seed, fresh, cfg, host, core, inited: BTreeSet::new(), light: Lighting::default(), applied_sky: None, sky_upload: None, renderer_ahead: None, daylight: None, daylight_ahead: None,
             log: VecDeque::new(), live: None, live_logs: None, default_sky, echo: true, party: None, pad_seats: Vec::new(), menu: None, menu_stick: 0.0, running_for: 0, ready_due: false, lens_open: Default::default(), windowed: false, polls: 0,
             #[cfg(not(any(target_arch = "wasm32", target_os = "android")))] watch: None,
             next_id: 1, quit: false, back: false, page_seats: 0, surface: GameSurface::new(dir), trial: None, editor_pages: Default::default(),
@@ -1311,12 +1322,28 @@ impl LuaGame {
         Ok((std::mem::take(&mut c.world.scene), light))
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn fit_next_human(&mut self) -> bool {
+    /// The next piece of what [`LuaGame::scene_for_renderer`] does in one
+    /// go, for a page that keeps drawing in between; false once nothing is
+    /// left but putting it together.
+    pub fn next_scene_piece(&mut self, max_storage_binding: u64) -> bool {
+        // Plants make a new scene: before anybody stands in it.
+        self.attach_plants();
+        let sky = self.core().sky;
+        if let SkyChoice::Clock { weather, .. } = sky && self.daylight.as_ref().is_none_or(|d| d.weather != weather) {
+            let mut baking = self.daylight_ahead.take().filter(|b| b.weather == weather).unwrap_or_else(|| render::daylight::DaylightBake::new(weather));
+            match baking.step() {
+                Ok(true) => self.daylight = baking.finish().ok(),
+                Ok(false) => self.daylight_ahead = Some(baking),
+                // The scene says so.
+                Err(_) => return false,
+            }
+            return true;
+        }
         let mut c = api::lock(&self.core);
-        if c.humans.attached() || c.humans.error().is_some() { return false; }
-        match c.humans.fit_next() {
-            Ok(fitted) => fitted,
+        let c = &mut *c;
+        if c.humans.is_empty() || c.humans.attached() || c.humans.error().is_some() { return false; }
+        match c.humans.attach_next(&mut c.world.scene, max_storage_binding) {
+            Ok(more) => more,
             Err(e) => { c.humans.set_error(Some(format!("humans: {e}"))); false }
         }
     }
