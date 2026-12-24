@@ -85,12 +85,12 @@ local function new()
 	-- Hikers and the people watching are Warp Humans ([humans.hikers] and
 	-- [humans.fans] in game.toml), a little larger than life like the riders.
 	for i, slot in hiker_pool do
-		slot.human = humans.spawn("hikers", { pos = HIDDEN + vec(i * 2, 0, 0), look = i - 1, scale = PEOPLE_SCALE })
+		slot.human = humans.spawn("hikers", { pos = HIDDEN + vec(i * 2, 0, 0), look = (i - 1) % 4, scale = PEOPLE_SCALE })
 		if slot.human then humans.set(slot.human, { visible = false, pose = "walk" }) end
 	end
 	local fan_people: { any } = {}
 	for i = 1, FANS do
-		local id = humans.spawn("fans", { pos = HIDDEN + vec(i * 2, 0, 10), look = (i - 1) % 16, scale = PEOPLE_SCALE })
+		local id = humans.spawn("fans", { pos = HIDDEN + vec(i * 2, 0, 10), look = (i - 1) % 6, scale = PEOPLE_SCALE })
 		if id then
 			humans.set(id, { visible = false, pose = "idle" })
 			table.insert(fan_people, { id = id, user = nil })

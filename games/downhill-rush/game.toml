@@ -24,7 +24,7 @@ seed = 11
 
 [humans.hikers]
 count = 8
-variety = 8
+variety = 4
 dye = true
 height = [1.6, 1.9]
 age = [18, 75]
@@ -32,7 +32,7 @@ seed = 23
 
 [humans.fans]
 count = 18
-variety = 16
+variety = 6
 dye = true
 height = [1.55, 1.95]
 age = [18, 80]
