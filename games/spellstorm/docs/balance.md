@@ -287,11 +287,11 @@ a fire spark. Loading an element (5 mana) gives 2.25 seconds of its bolts
 (`AMMO_TIME`): 14 fire bolts, 3 rocks. In a mixed queue the front element sets
 how the bolt flies; every element in it keeps its own worth a second.
 
-A plain bolt (empty queue) does 0.12 of an earth hit, 11.5 damage a second:
-meant to be weak, so that loading is worth it. In damage alone it is not
-always: a loaded frost, air or steam bolt stream does 6 to 7 a second in play
-and the plain one 10, because the rest of their 12 is freezing, slowing and
-shoving. It has no element, and neither have
+A plain bolt (empty queue) does 0.08 of an earth hit (`PLAIN_BOLT`), 7.7
+damage a second: weak on purpose, so loading is worth it. In play it does
+about 7, as much as loaded frost, air or steam (6 to 7), whose budget goes
+largely to freezing, slowing and shoving; every other element does more.
+It has no element, and neither have
 the bare sword swing and the stomp (`hit_plain`): no monster is weak to them
 or resists them, so they never show a critical (Joep, 23 Dec: they did on
 skeletons, who are weak to earth). They do still break a frozen monster's ice
@@ -343,7 +343,7 @@ a second on one monster in reach:
 
 | Loaded | bolts | sword | both held |
 |---|---|---|---|
-| nothing | 10 | 17 | 24 |
+| nothing | 7 | 13 | 18 |
 | Fire | 14 | 21 | 30 |
 | Earth | 15 | 20 | 34 |
 | Frost | 6 | 14 | 19 |

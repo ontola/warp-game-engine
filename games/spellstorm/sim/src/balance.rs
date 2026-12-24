@@ -19,7 +19,7 @@ pub const MANA_PER_SWING: f64 = 3.0;
 pub const MANA_PER_DEFLECT: f64 = 3.0;
 
 pub const BOLT_DPS: f64 = 12.0;
-pub const PLAIN_BOLT: f64 = 0.12;
+pub const PLAIN_BOLT: f64 = 0.08;
 
 /// How a bolt flies: shots a second, speed, reach, thrown in an arc, how
 /// wide it hits, and whether it is a spark that jumps to the first in line.
