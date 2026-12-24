@@ -82,17 +82,19 @@ local function new()
 		slot.sheep_id = world.spawn("assets/props/sheep.glb", { pos = HIDDEN + vec(i * 4, 0, -40), size = 1.15, solid = false, visible = false, tag = "sheep" })
 	end
 	local boulder_pool = pool(BOULDERS, BOULDER_ROOM, 2.4, 1)
+	local SHIRTS = { "d9534f", "3f7fd9", "e7c14b", "4f9a6a", "9b59b6", "e67e22" }
 	-- Hikers and the people watching are Warp Humans ([humans.hikers] and
 	-- [humans.fans] in game.toml), a little larger than life like the riders.
 	for i, slot in hiker_pool do
 		slot.human = humans.spawn("hikers", { pos = HIDDEN + vec(i * 2, 0, 0), look = (i - 1) % 4, scale = PEOPLE_SCALE })
-		if slot.human then humans.set(slot.human, { visible = false, pose = "walk" }) end
+		if slot.human then humans.set(slot.human, { visible = false, pose = "walk", shirt = hex(SHIRTS[(i - 1 + (i - 1) // 4) % #SHIRTS + 1]) }) end
 	end
 	local fan_people: { any } = {}
 	for i = 1, FANS do
 		local id = humans.spawn("fans", { pos = HIDDEN + vec(i * 2, 0, 10), look = (i - 1) % 6, scale = PEOPLE_SCALE })
 		if id then
-			humans.set(id, { visible = false, pose = "idle" })
+			-- People who share a look still differ by their shirt.
+			humans.set(id, { visible = false, pose = "idle", shirt = hex(SHIRTS[(i - 1 + (i - 1) // 6) % #SHIRTS + 1]) })
 			table.insert(fan_people, { id = id, user = nil })
 		end
 	end
@@ -171,7 +173,6 @@ local function new()
 		commit(slot, "bear")
 	end
 
-	local SHIRTS = { "d9534f", "3f7fd9", "e7c14b", "4f9a6a", "9b59b6", "e67e22" }
 	local SKINS = { "f1c7a1", "c8946b", "8d5a3b" }
 	local function hiker_mesh(slot: any, k: number)
 		local shirt, skin = hex(SHIRTS[(k - 1) % #SHIRTS + 1]), hex(SKINS[(k * 2) % #SKINS + 1])
