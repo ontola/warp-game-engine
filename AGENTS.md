@@ -15,7 +15,7 @@ One Rust workspace, with Cargo.toml and Cargo.lock at the repository root.
 Never copy, rsync, untar or symlink anything into `/play/` or
 `/srv/gamenight/play-releases/` on the server, from any machine or session.
 `/play/` only changes through the release pipeline in
-[engine/docs/play-release.md](engine/docs/play-release.md): push to main, the
+[engine/docs/play-release.md](engine/docs/play-release.md): merge to main, the
 *Play release candidate* workflow builds and checks that commit (including the
 two-seat Apache in Warp Theft Auto), and the host's `gamenight-play-sync.timer`
 uses `promote-play.py auto` to install verified main pushes. Check the public
@@ -141,7 +141,10 @@ full. Keep one clone per repository and reuse it:
 
 Preserve attribution, licenses and unrelated work. Never reset or stash another
 task's changes. Check absolute paths and dependencies before moves/deletions.
-Commit and push straight to `main` (no pull requests); never force push.
+`main` only takes pull requests whose `CI passed` check is green; a direct
+push is refused. Push your work to a branch, open a pull request and merge it
+yourself once the check passes (or turn on auto-merge); nobody needs to
+review it. Combine small commits in one pull request. Never force push.
 
 Physics stays at 120 Hz with four substeps. Reorganization must preserve
 simulation output and retained asset bytes. The Godot implementation, export
