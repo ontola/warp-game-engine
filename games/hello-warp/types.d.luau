@@ -185,10 +185,13 @@ declare world: {
 -- Effects advance on the game clock. Bursts and rings use non-solid entities
 -- tagged "fx" and can warm their looks in init.
 declare fx: {
+    -- Sample a water contact at the surface in world metres. Keep the same
+    -- unsigned 32-bit source ID across ticks for a trail. Strength is 0..1.
+    water: (source: number, at: Vec, strength: number) -> (),
     -- Growing Guns fire, smoke, embers, heat distortion and local lights in all views.
     -- Radius is in metres (0 < radius <= 200). This visual effect uses no entity slots.
     warm_explosions: () -> (),
-    explosion: (pos: Vec, radius: number, lightRange: number?, opts: { merge: boolean? }?) -> (),
+    explosion: (pos: Vec, radius: number, lightRange: number?, opts: { merge: boolean?, smoke: number? }?) -> (),
     gib_mist: (pos: Vec, intensity: number) -> (),
     -- One upright flame rooted at pos, in metres and seconds, or one rising smoke puff.
     flame: (pos: Vec, width: number, height: number, life: number) -> (),

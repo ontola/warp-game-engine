@@ -96,10 +96,16 @@ fn shrines_rise_ahead_and_before_their_ward() {
                     let at = p(a.pos);
                     // Up against a shut wall is as far ahead as anything can be.
                     let at_wall = w.run.wards.iter().any(|wd| wd.k >= 0 && !wd.opening && (wd.past(glam::Vec2::new(a.pos.x, a.pos.z)).0 + 2.0).abs() < 0.5);
-                    // The boss's shrine stands in its arena, which the party
-                    // can't leave until it rises: anywhere in there is near.
-                    let arena = if seen / 4 == 2 { w.level.clearings[2].z } else { 2.5 };
-                    assert!(at_wall || at + arena >= front, "seed {seed}: shrine {} altar at {at} m, behind the front at {front} m (clearings {:?})", seen / 4, w.level.clearing_at);
+                    // The boss's shrine stands in the middle of its arena, and
+                    // the party can be anywhere in there, its far edge
+                    // included: what counts is that the tomes are in it too.
+                    if seen / 4 == 2 {
+                        let c = w.level.clearings[2];
+                        let off = glam::Vec2::new(a.pos.x - c.x, a.pos.z - c.y).length();
+                        assert!(off < c.z, "seed {seed}: an altar {off} m from the middle of an arena of {} m", c.z);
+                    } else {
+                        assert!(at_wall || at + 2.5 >= front, "seed {seed}: shrine {} altar at {at} m, behind the front at {front} m (clearings {:?})", seen / 4, w.level.clearing_at);
+                    }
                     for wd in w.run.wards.iter().filter(|wd| wd.k == (seen / 4) as i32 && !wd.opening) {
                         let (d, within) = wd.past(glam::Vec2::new(a.pos.x, a.pos.z));
                         assert!(!within || d < -1.0 || d > 12.0, "seed {seed}: an altar at {:?}, {d} m past the ward", a.pos);
@@ -868,5 +874,270 @@ fn a_cataclysm_beats_two_of_its_element() {
         println!("{:<10} one: {:.0} against {:.0}; pack: {:.0} against {:.0}", e.name(), one.0, one.1, two.0, two.1);
         assert!(two.0 > two.1, "{}: {:.0} against {:.0} on a pack", e.name(), two.0, two.1);
         assert!(one.0 > one.1 * 0.5, "{}: {:.0} against {:.0} on one", e.name(), one.0, one.1);
+    }
+}
+
+/// Joep (24 Dec): a sword cut should land like a hit: it shows (a spark
+/// where the blade met the body, a jerk of the body) and throws a light
+/// monster back a little, a heavy one hardly.
+#[test]
+fn a_sword_cut_lands_and_shoves_light_ones_more() {
+    use spellstorm::wizard::Pad;
+    let mut moved = Vec::new();
+    for kind in ["skeleton", "brute"] {
+        let mut w = World::new(&[Seat::player(0, "Ann")], 3, Settings::default());
+        for _ in 0..10 { w.step(); }
+        w.run.encounters.clear();
+        for e in w.enemies.clone() { let hp = w.a(e).hp; w.take(e, hp + 1.0); }
+        for _ in 0..5 { w.step(); }
+        let id = w.wizards[0];
+        let me = w.pos(id);
+        w.spawn_enemy(spellstorm::enemy::kind(kind), me + glam::Vec3::new(0.0, 0.0, -1.3), false, -1);
+        let e = *w.enemies.last().unwrap();
+        w.am(e).hp = 5000.0;
+        w.am(e).max_hp = 5000.0;
+        w.wiz_mut(id).input.aim = glam::Vec2::new(0.0, -1.0);
+        w.wiz_mut(id).input.held = 1 << Pad::RB;
+        let p0 = w.pos(e);
+        w.step();
+        w.wiz_mut(id).input.held = 0;
+        let hits = w.events.iter().filter(|v| matches!(v, spellstorm::fx::Ev::SwordHit { .. })).count();
+        assert_eq!(hits, 1, "{kind}: one spark for the one cut");
+        let bleeds = w.events.iter().find_map(|v| match v { spellstorm::fx::Ev::SwordHit { bleeds, .. } => Some(*bleeds), _ => None }).unwrap();
+        assert_eq!(bleeds.is_some(), kind == "brute", "{kind}: flesh bleeds, bone doesn't");
+        assert!(w.events.iter().any(|v| matches!(v, spellstorm::fx::Ev::Shake(_))), "{kind}: the camera feels it");
+        assert!(w.a(e).hurt_s >= 0.7, "{kind}: the body jerks like a real blow");
+        assert_eq!(w.a(e).stagger > 0.0, kind == "skeleton", "{kind}: only a light one stops in its tracks");
+        for _ in 0..30 { w.step(); }
+        let d = w.pos(e) - p0;
+        moved.push(-d.z);
+    }
+    assert!(moved[0] > 0.8 && moved[0] < 1.8, "a skeleton goes back a step: {}", moved[0]);
+    assert!(moved[1] < 0.4 * moved[0], "a brute hardly moves: {moved:?}");
+}
+
+/// Joep (24 Dec): the sword should be worth using. A plain cut does well
+/// over what a plain bolt stream does in the second a swing takes, and no
+/// element makes a sword two and a half times another (at 2.5 bolts a
+/// cut a slow earth rock makes a sword three times an air gust).
+#[test]
+fn every_sword_is_worth_a_swing() {
+    use spellstorm::wizard::Pad;
+    use spellstorm::El;
+    let mut cuts = Vec::new();
+    for el in [None, Some(El::Fire), Some(El::Frost), Some(El::Water), Some(El::Lightning), Some(El::Earth), Some(El::Air), Some(El::Poison), Some(El::Void)] {
+        let mut w = World::new(&[Seat::player(0, "Ann")], 3, Settings::default());
+        for _ in 0..10 { w.step(); }
+        w.run.encounters.clear();
+        for e in w.enemies.clone() { let hp = w.a(e).hp; w.take(e, hp + 1.0); }
+        for _ in 0..5 { w.step(); }
+        let id = w.wizards[0];
+        if let Some(e) = el { let _ = w.wiz_mut(id).queue.add(e); }
+        let me = w.pos(id);
+        // A dummy that resists nothing and stands still.
+        w.spawn_enemy(spellstorm::enemy::kind("practice_caster"), me + glam::Vec3::new(0.0, 0.0, -1.3), false, -1);
+        let e = *w.enemies.last().unwrap();
+        w.am(e).hp = 5000.0;
+        w.am(e).max_hp = 5000.0;
+        w.wiz_mut(id).input.aim = glam::Vec2::new(0.0, -1.0);
+        w.wiz_mut(id).input.held = 1 << Pad::RB;
+        w.step();
+        w.wiz_mut(id).input.held = 0;
+        for _ in 0..240 { w.am(e).pos = me + glam::Vec3::new(0.0, 0.0, -3.0); w.step(); }
+        cuts.push((el, 5000.0 - w.a(e).hp));
+    }
+    let plain_bolt_dps = 6.0 * spellstorm::balance::PLAIN_BOLT * spellstorm::El::Earth.effect().dmg;
+    assert!(cuts[0].1 > 1.5 * plain_bolt_dps, "a plain cut {:.1} against a plain bolt stream's {plain_bolt_dps:.1} a second", cuts[0].1);
+    let lo = cuts.iter().map(|c| c.1).fold(f64::MAX, f64::min);
+    let hi = cuts.iter().map(|c| c.1).fold(0.0, f64::max);
+    assert!(hi < 2.5 * lo, "cuts by element: {cuts:?}");
+}
+
+/// A monster right up against you is hit by every element's bolts. A
+/// lightning spark starts at the gem, over a metre ahead, and used to miss
+/// whatever stood nearer than that.
+#[test]
+fn bolts_hit_what_stands_against_you() {
+    use spellstorm::El;
+    for el in spellstorm::el::ALL {
+        for near in [1.0, 1.3, 2.0] {
+            let mut w = World::new(&[Seat::player(0, "Ann")], 3, Settings::default());
+            for _ in 0..10 { w.step(); }
+            w.run.encounters.clear();
+            for e in w.enemies.clone() { w.take(e, 1e6); }
+            for _ in 0..5 { w.step(); }
+            let id = w.wizards[0];
+            let at = w.pos(id) + glam::Vec3::new(0.0, 0.0, -near);
+            w.spawn_enemy(spellstorm::enemy::kind("practice_caster"), at, false, -1);
+            let e = *w.enemies.last().unwrap();
+            for _ in 0..90 {
+                { let mut a = w.am(e); (a.pos, a.hp, a.max_hp, a.stun) = (at, 5000.0, 5000.0, 1.0); }
+                w.step();
+            }
+            for k in 0..150 {
+                { let mut a = w.am(e); (a.pos, a.stun) = (at, 1.0); }
+                // The first shots go off with the staff still drawn back.
+                if k == 60 { w.am(e).hp = 5000.0; }
+                {
+                    let mut wz = w.wiz_mut(id);
+                    wz.queue.slots = vec![el];
+                    wz.ammo = wz.full_ammo();
+                    wz.input.aim = glam::Vec2::new(0.0, -1.0);
+                    wz.input.fire = true;
+                }
+                w.step();
+            }
+            let did = 5000.0 - w.a(e).hp;
+            assert!(did > 5.0, "{} bolts do {did:.1} in 1.5 s to a monster {near} m off", El::name(el));
+        }
+    }
+}
+
+/// Swings once with `loaded` in the queue or `on` laid on the sword, at
+/// `foes` ghouls that stand in reach; returns the damage of the one swing
+/// (with what burns and seeps on after), its SwordHits and the mana it gave.
+fn swing_once(loaded: &[spellstorm::El], on: &[spellstorm::El], tome: Option<&str>, foes: usize) -> (f64, usize, f64) {
+    use spellstorm::{wizard::Pad, Form};
+    let (mut w, me, first, ahead) = duel("ghoul", 1.3);
+    if let Some(name) = tome {
+        w.give_relic(me, spellstorm::relics::all().iter().position(|r| r.name == name).unwrap());
+    }
+    for i in 1..foes {
+        let side = if i % 2 == 0 { 0.9 } else { -0.9 };
+        let at = w.pos(first) + ahead.cross(glam::Vec3::Y) * side;
+        w.spawn_enemy(spellstorm::enemy::kind("ghoul"), at, false, -1);
+    }
+    let all: Vec<_> = w.enemies.iter().copied().filter(|&f| w.a(f).alive).collect();
+    let stand: Vec<_> = all.iter().map(|&f| w.pos(f)).collect();
+    let (mut sparks, mut gave, mut last) = (0, 0.0, 0.0);
+    for t in 0..1400 {
+        for (&f, &p) in all.iter().zip(&stand) {
+            let mut a = w.am(f);
+            (a.pos, a.stun, a.resist) = (p, 1.0, [0.0; 13]);
+            if t <= 120 { (a.hp, a.max_hp) = (1e6, 1e6); }
+        }
+        { let mut a = w.am(me); a.hp = a.max_hp; }
+        if t == 120 {
+            let mut wz = w.wiz_mut(me);
+            wz.input.aim = glam::Vec2::new(ahead.x, ahead.z);
+            wz.queue.slots = loaded.to_vec();
+            wz.ammo = wz.full_ammo();
+            if !on.is_empty() {
+                wz.lay_enchant(spellstorm::compose(on, Form::Enchant, &Default::default()));
+            }
+            wz.input.held = 1 << Pad::RB;
+        }
+        if (120..150).contains(&t) {
+            w.wiz_mut(me).mana = 20.0;
+            last = 20.0;
+        }
+        w.step();
+        if (120..150).contains(&t) {
+            w.wiz_mut(me).input.held = 0;
+            gave += w.wiz(me).mana - last - spellstorm::balance::MANA_REGEN / 60.0;
+            sparks += w.events.iter().filter(|v| matches!(v, spellstorm::fx::Ev::SwordHit { .. })).count();
+        }
+    }
+    (all.iter().map(|&f| 1e6 - w.a(f).hp).sum(), sparks, gave)
+}
+
+/// A swing cuts each monster once, with one spark, enchanted or not (an
+/// enchanted one used to land twice), and gives its mana once, however many
+/// it cuts: a pack in reach is no mana spring.
+#[test]
+fn a_swing_cuts_each_once_and_pays_once() {
+    for on in [&[][..], &[spellstorm::El::Earth][..]] {
+        for foes in [1, 3] {
+            let (_, sparks, gave) = swing_once(&[], on, None, foes);
+            assert_eq!(sparks, foes, "enchanted with {on:?}");
+            assert!((gave - spellstorm::balance::MANA_PER_SWING).abs() < 0.2, "{on:?}, {foes} cut: {gave:.2} mana");
+        }
+    }
+}
+
+/// An enchantment costs mana, so its sword cuts harder than the free one of
+/// the same element.
+#[test]
+fn an_enchanted_sword_beats_a_loaded_one() {
+    for e in spellstorm::el::ALL {
+        let (on, free) = (swing_once(&[], &[e], None, 1).0, swing_once(&[e], &[], None, 1).0);
+        assert!(on > 1.3 * free, "{}: {on:.0} enchanted, {free:.0} loaded", e.name());
+    }
+}
+
+/// What a tome says, it does on an enchantment too: Whetstone on its cuts,
+/// Runed Staff on how much there is of it. Keen Gem is for bolts, so the
+/// sword is not its business.
+#[test]
+fn sword_and_enchantment_tomes_work() {
+    use spellstorm::{El, Form};
+    let cut = |loaded: &[El], on: &[El], tome| swing_once(loaded, on, tome, 1).0;
+    let earth = [El::Earth];
+    for (loaded, on) in [(&earth[..], &[][..]), (&[][..], &earth[..])] {
+        let bare = cut(loaded, on, None);
+        let whet = cut(loaded, on, Some("Whetstone")) / bare;
+        assert!((whet - 2.0).abs() < 0.05, "Whetstone x{whet:.2}, enchanted with {on:?}");
+        let keen = cut(loaded, on, Some("Keen Gem")) / bare;
+        assert!((keen - 1.0).abs() < 0.01, "Keen Gem x{keen:.2} on a sword");
+    }
+    let store = |tome: Option<&str>| {
+        let (mut w, me, _, _) = duel("ghoul", 3.0);
+        if let Some(name) = tome {
+            w.give_relic(me, spellstorm::relics::all().iter().position(|r| r.name == name).unwrap());
+        }
+        let s = spellstorm::compose(&earth, Form::Enchant, &w.a(me).mods);
+        w.wiz_mut(me).lay_enchant(s);
+        let n = w.wiz(me).enchant_store;
+        n
+    };
+    assert_eq!(store(Some("Runed Staff")), 2.0 * store(None));
+}
+
+/// Keen Gem makes enchanted bolts hit harder too.
+#[test]
+fn keen_gem_works_on_enchanted_bolts() {
+    use spellstorm::{El, Form};
+    let shoot = |tome: bool| {
+        let (mut w, me, foe, ahead) = duel("ghoul", 3.0);
+        if tome {
+            w.give_relic(me, spellstorm::relics::all().iter().position(|r| r.name == "Keen Gem").unwrap());
+        }
+        let at = w.pos(foe);
+        w.wiz_mut(me).lay_enchant(spellstorm::compose(&[El::Earth; 3], Form::Enchant, &Default::default()));
+        w.am(foe).resist = [0.0; 13];
+        for _ in 0..180 {
+            { let mut a = w.am(foe); (a.pos, a.stun) = (at, 1.0); }
+            w.wiz_mut(me).input.aim = glam::Vec2::new(ahead.x, ahead.z);
+            w.wiz_mut(me).input.fire = true;
+            w.step();
+        }
+        1e6 - w.a(foe).hp
+    };
+    let more = shoot(true) / shoot(false);
+    assert!((more - 1.8).abs() < 0.1, "x{more:.2}");
+}
+
+/// A sentry does not shove what it shoots at out of its own reach: the one
+/// that pushes most does at least half of what an earth one does (it was a
+/// sixth).
+#[test]
+fn a_sentry_keeps_its_targets() {
+    use spellstorm::{El, Form};
+    let did = |e: El| {
+        let (mut w, me, foe, _) = duel("ghoul", 4.0);
+        w.am(foe).resist = [0.0; 13];
+        let s = spellstorm::compose(&[e; 3], Form::Plant, &Default::default());
+        let p = w.pos(me);
+        w.plant_sentry(me, &s, p);
+        for _ in 0..1200 {
+            (w.am(me).hp, w.am(me).max_hp) = (1e6, 1e6);
+            w.step();
+        }
+        1e6 - w.a(foe).hp
+    };
+    let earth = did(El::Earth);
+    for e in [El::Air, El::Water] {
+        let d = did(e);
+        assert!(d > 0.5 * earth, "{} {d:.0}, earth {earth:.0}", e.name());
     }
 }

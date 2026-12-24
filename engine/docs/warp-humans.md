@@ -341,6 +341,32 @@ features = { nose_length = 0.5, nose_width = -0.6, jaw_width = -0.7, cheekbones 
 | `ears` | small to large |
 | `ears_out` | flat against the head to standing out |
 | `neck` | slender to thick |
+| `eye_open_inner`, `eye_open_middle`, `eye_open_outer` | how far the lids part there, on top of `eye_size` |
+| `asymmetry` | the same left and right to crooked; 0 is as uneven as most people |
+
+The rest are sculpted shapes from MakeHuman (`face-shapes.bin`), which
+move every point they touch the way a modeller did it:
+
+| Part | Keys, from -1 to 1 |
+| --- | --- |
+| Head | `head_length` short to tall, `head_depth` shallow to deep, `head_back` flat to standing out |
+| Outline | `face_fat` lean to fleshy, `face_round` square to round, `face_taper` broad below to broad above, `face_diamond` straight sides to widest at the cheekbones, `face_oval` away from an oval to an oval |
+| Forehead | `forehead_height` low to high, `forehead_bulge` flat to bulging, `temples` hollow to full |
+| Brows | `brow_angle` outer ends down to up, `brow_depth` set back to forward |
+| Eye corners | `eye_inner`, `eye_outer` down to up, `epicanthus` free to covered by a fold |
+| Under the eye | `eye_bags` flat to baggy, `eye_bag_height` low to high |
+| Nose, side view | `nose_root` deep to straight on from the forehead, `nose_curve` hollow to arched, `nose_flat` drawn out to pressed flat, `nose_base` low to high, `nose_septum` strip between the nostrils up to down |
+| Nose, front view | `nose_root_width`, `nose_middle_width`, `nose_tip_width` narrow to wide, `nose_volume` slight to bulky, `nostril_angle` wings low to raised |
+| Cheeks | `cheek_height` fullest part low to high, `cheek_inner` beside the nose flat to full, `laugh_lines` soft to deep, `dimples` |
+| Mouth | `mouth_height` low to high, `mouth_depth` back to forward, `philtrum` flat to deep, `cupids_bow` straight to a sharp bow, `cupids_bow_width` |
+| Lips | `upper_lip_height`, `lower_lip_height`, `upper_lip_width`, `lower_lip_width` |
+| Jaw and chin | `jaw_angle` soft to sharp, `jaw_drop` high to low, `underbite` lower jaw back to forward, `chin_point` blunt to pointed, `chin_cleft`, `double_chin` |
+| Ears | `ear_height` low to high on the head, `ear_length`, `ear_tilt` forward to back, `ear_lobes` small to large, `ear_flap` rim flat to folded out, `ear_pointed` round to pointed |
+
+A seed draws up to half of each of these as well, and sets one side of the face
+a little against the other. Some go with `androgen`: a low one gives a softer
+jaw, a pointed chin, a rounder forehead, fuller lips and a slighter nose, a high
+one the reverse.
 
 To follow a photograph, first try a dozen seeds with the same `features`:
 what the seed keeps (the blend of heads under it) decides more of a likeness
