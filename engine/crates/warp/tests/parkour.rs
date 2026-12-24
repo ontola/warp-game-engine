@@ -146,3 +146,126 @@ fn vault_clears_the_bench_and_jump_in_open_space_returns_to_ground() {
     run(&mut g, 45, [0., 0.], false);
     phase(&mut g, "walk");
 }
+
+// A hotel's side wall in seed 1948: the string course over the ground
+// floor, the cornice, then window sills and hoods up to the roof parapet.
+#[test]
+fn climbs_a_hotel_wall_ledge_by_ledge_onto_the_roof() {
+    let mut g = game();
+    g.luau("local p=state.fleet.players[1]; world.place(p.body,vector.create(-67.3,.97,-140.3),math.pi/2);p.view=math.pi/2;p.walk.yaw=p.view").unwrap();
+    run(&mut g, 4, [0., 0.], false);
+    run(&mut g, 30, [0., 1.], true);
+    phase(&mut g, "hang");
+    g.luau("local c=state.fleet.players[1].climb; assert(c.hold and c.hold.kind=='band',c.hold and c.hold.kind)").unwrap();
+    let mut heights = Vec::new();
+    for _ in 0..14 {
+        run(&mut g, 45, [0., 1.], true);
+        let y: f64 = g.luau("return state.fleet.players[1].pos.y").unwrap().parse().unwrap();
+        heights.push(y);
+        if g.luau("return state.fleet.players[1].climb==nil").unwrap() == "true" {
+            break;
+        }
+    }
+    run(&mut g, 40, [0., 0.], false);
+    phase(&mut g, "walk");
+    g.luau("local p=state.fleet.players[1]; assert(p.walk.grounded and p.pos.y>15.9 and p.pos.x< -68.3,tostring(p.pos))").unwrap();
+    assert!(heights.windows(2).all(|w| w[1] >= w[0] - 0.05), "never slides down: {heights:?}");
+}
+
+#[test]
+fn a_ruined_building_loses_its_holds() {
+    let mut g = game();
+    g.luau("local p=state.fleet.players[1]; world.place(p.body,vector.create(-67.3,.97,-140.3),math.pi/2);p.view=math.pi/2;p.walk.yaw=p.view").unwrap();
+    run(&mut g, 4, [0., 0.], false);
+    run(&mut g, 30, [0., 1.], true);
+    phase(&mut g, "hang");
+    g.luau("local b=state.city.buildings[state.fleet.players[1].climb.hold.building]; b.damage=1").unwrap();
+    run(&mut g, 2, [0., 0.], false);
+    phase(&mut g, "air");
+}
+
+// Stand in front of a hold that `pick` (Luau, returning a hold and the feet
+// height to stand at) chooses, face it, then jump and keep climbing up.
+// Returns the feet height after the climber has stood up on top.
+fn climb_from(g: &mut LuaGame, pick: &str) -> f64 {
+    g.luau(&format!(
+        r#"local function pick() {pick} end
+        local h,feet=pick()
+        assert(h,"no hold")
+        local p=state.fleet.players[1]
+        local pos=vector.create(h.mid.x,feet,h.mid.z)+h.out*.7
+        local yaw=math.atan2(h.out.x,h.out.z)
+        world.place(p.body,pos+vector.create(0,.85,0),yaw)
+        p.pos,p.view,p.yaw,p.walk.yaw,p.walk.vel=pos,yaw,yaw,yaw,vector.zero"#
+    ))
+    .unwrap();
+    run(g, 4, [0., 0.], false);
+    run(g, 30, [0., 1.], true);
+    phase(g, "hang");
+    for _ in 0..40 {
+        run(g, 45, [0., 1.], true);
+        if g.luau("return state.fleet.players[1].climb==nil").unwrap() == "true" {
+            break;
+        }
+    }
+    run(g, 30, [0., 0.], false);
+    phase(g, "walk");
+    g.luau("return state.fleet.players[1].pos.y").unwrap().parse().unwrap()
+}
+
+// All holds of one building (or of none, for the bell tower), lowest first.
+const HOLDS: &str = r#"local function holds(test)
+            local list,seen={}, {}
+            for _,cell in state.city.holds.cells do
+                for _,h in cell do
+                    if not seen[h] and test(h) then seen[h]=true table.insert(list,h) end
+                end
+            end
+            table.sort(list,function(a,b) return a.mid.y<b.mid.y or (a.mid.y==b.mid.y and a.mid.x<b.mid.x) end)
+            return list
+        end"#;
+
+#[test]
+fn climbs_the_bell_tower_from_a_pier_to_the_eaves() {
+    let mut g = game();
+    let y = climb_from(&mut g, &format!(r#"{HOLDS}
+        local list=holds(function(h) return h.building==nil and h.out.z< -.9 and h.mid.x>57 end)
+        return list[1],.12"#));
+    assert!(y > 16.8, "stood at {y}");
+}
+
+#[test]
+fn climbs_an_old_town_house_onto_its_roof_terrace() {
+    let mut g = game();
+    // A flat-roofed market house, from a ground-floor window hood.
+    let y = climb_from(&mut g, &format!(r#"{HOLDS}
+        local lot
+        for _,l in state.city.oldTown.houses do if not l.rise and not l.quarter and l.index~=1 then lot=l break end end
+        local function rel(h) return h.mid-vector.create(lot.x,h.mid.y,lot.z) end
+        local list=holds(function(h)
+            local along=vector.create(h.out.z,0,-h.out.x)
+            return h.kind=="hood" and h.mid.y<lot.y+3.1 and math.abs(vector.dot(rel(h),h.out)-lot.d/2)<.5
+                and math.abs(vector.dot(rel(h),along))<lot.w/2 end)
+        return list[1],lot.y"#));
+    assert!(y > 7.3, "stood at {y}");
+}
+
+#[test]
+fn climbs_the_wedge_tower_and_the_rounded_hotel() {
+    let mut g = game();
+    // From the wedge tower's lobby roof, up an oblique wall.
+    let y = climb_from(&mut g, &format!(r#"{HOLDS}
+        local b
+        for _,x in state.city.buildings do if x.shape=="flatiron" then b=x end end
+        local list=holds(function(h) return h.building==b.id and h.kind=="sill" and math.abs(h.out.x)>.3 and math.abs(h.out.x)<.95 end)
+        return list[1],b.y+4.2"#));
+    assert!(y > 20., "stood at {y}");
+    let mut g = game();
+    // The rounded hotel from its side street.
+    let y = climb_from(&mut g, &format!(r#"{HOLDS}
+        local b
+        for _,x in state.city.buildings do if x.shape=="deco" then b=x end end
+        local list=holds(function(h) return h.building==b.id and h.kind=="band" and math.abs(h.out.x)>.99 end)
+        return list[1],b.y"#));
+    assert!(y > 12., "stood at {y}");
+}

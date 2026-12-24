@@ -85,7 +85,7 @@ function road.prone(pop,p,actor,seat,resident,corpse,nearby,dt)
 		-- across an overpass must never count as a tire crossing a fallen body.
 		if car.speed<MIN_WHEEL or math.max(hips.y,chest.y)>car.pos.y-.14 then continue end
 		local oldHips,oldChest=track.hips,track.chest
-		for i,wheel in models.wheelOffsets do
+		for i,wheel in car.wheelOffsets or models.wheelOffsets do
 			if car.missingWheels and bit32.btest(car.missingWheels,bit32.lshift(1,i-1)) then continue end
 			local pos,speed=sweep(car,oldHips,hips,wheel,dt)
 			if not pos then pos,speed=sweep(car,oldChest,chest,wheel,dt) end

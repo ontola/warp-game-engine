@@ -18,8 +18,10 @@ use std::path::Path;
 
 mod crush_grid;
 mod named_parts;
+#[derive(Clone)]
 pub struct ModelPart { pub mesh: usize, pub min: Vec3, pub max: Vec3, pub hinge: Vec3 }
 
+#[derive(Clone)]
 pub struct Model {
     /// First vertex of the intact mesh and its optional authored part IDs.
     pub vertex_start: usize,
@@ -97,6 +99,56 @@ fn policy(scene: &Scene, doc: &Document, part: &Part<'_>) -> SimplificationPolic
     else { SimplificationPolicy::ShadingNormals }
 }
 
+/// `extras.warpCar` of a glTF material: a procedural car surface. Keys (all
+/// optional) follow Sideways' data/car_materials.luau: `kind` (paint,
+/// rubber, metal, chrome, plastic), `finish` (solid, metallic, pearl, candy),
+/// `second` (linear rgb), `clearcoat`, `coat_roughness`, `flake`,
+/// `flake_size`, `flake_spread`, `orange_peel`, `chips`, `scratches`,
+/// `swirls`, `fade`, `dust`, `mud`, `rust`, `seed`, `dirt` (linear rgb),
+/// `wetness`; `body` [min y, max y, min z, max z] and `axles` [front z, rear
+/// z, wheel radius, half track] in model space place the grime. Colour,
+/// roughness and metalness come from the material's own factors.
+fn car_surface(v: &serde_json::Value, colour: [f32; 3], roughness: f32, metal: f32) -> Result<render::scene::GpuCarMaterial, String> {
+    let t = v.as_object().ok_or("material extras.warpCar must be an object")?;
+    const KEYS: &[&str] = &["kind", "finish", "second", "clearcoat", "coat_roughness", "flake", "flake_size", "flake_spread", "orange_peel",
+        "chips", "scratches", "swirls", "fade", "dust", "mud", "rust", "seed", "dirt", "wetness", "body", "axles"];
+    if let Some(k) = t.keys().find(|k| !KEYS.contains(&k.as_str())) { return Err(format!("warpCar: unknown key {k}")); }
+    let num = |k: &str, d: f32| -> Result<f32, String> {
+        t.get(k).map_or(Ok(d), |v| v.as_f64().map(|n| n as f32).ok_or(format!("warpCar.{k} must be a number")))
+    };
+    let vec = |k: &str, d: &[f32]| -> Result<Vec<f32>, String> {
+        let Some(v) = t.get(k) else { return Ok(d.to_vec()) };
+        let a = v.as_array().filter(|a| a.len() == d.len()).ok_or(format!("warpCar.{k} must be {} numbers", d.len()))?;
+        a.iter().map(|n| n.as_f64().map(|n| n as f32).ok_or(format!("warpCar.{k} must be numbers"))).collect()
+    };
+    let word = |k: &str, d: &str| -> Result<String, String> {
+        t.get(k).map_or(Ok(d.to_owned()), |v| v.as_str().map(str::to_owned).ok_or(format!("warpCar.{k} must be a string")))
+    };
+    let kind = match word("kind", "paint")?.as_str() {
+        "paint" => 0.0, "rubber" => 1.0, "metal" => 2.0, "chrome" => 3.0, "plastic" => 4.0,
+        other => return Err(format!("warpCar.kind {other}: expected paint, rubber, metal, chrome or plastic")),
+    };
+    let finish = match word("finish", "solid")?.as_str() {
+        "solid" => 0.0, "metallic" => 1.0, "pearl" => 2.0, "candy" => 3.0,
+        other => return Err(format!("warpCar.finish {other}: expected solid, metallic, pearl or candy")),
+    };
+    let second = vec("second", &colour)?;
+    let dirt = vec("dirt", &[0.254, 0.178, 0.098])?;
+    let body = vec("body", &[0.0; 4])?;
+    let axles = vec("axles", &[0.0; 4])?;
+    Ok(render::scene::GpuCarMaterial {
+        colour: [colour[0], colour[1], colour[2], kind],
+        second: [second[0], second[1], second[2], finish],
+        surface: [roughness, metal, num("clearcoat", 0.0)?, num("coat_roughness", 0.04)?],
+        flake: [num("flake", 0.0)?, num("flake_size", 0.0006)?, num("flake_spread", 0.25)?, num("orange_peel", 0.0)?],
+        wear: [num("chips", 0.0)?, num("scratches", 0.0)?, num("swirls", 0.0)?, num("fade", 0.0)?],
+        grime: [num("dust", 0.0)?, num("mud", 0.0)?, num("rust", 0.0)?, num("seed", 17.0)?.round()],
+        dirt: [dirt[0], dirt[1], dirt[2], num("wetness", 0.0)?],
+        body: [body[0], body[1], body[2], body[3]],
+        axles: [axles[0], axles[1], axles[2], axles[3]],
+    })
+}
+
 /// Load a glTF file into `scene` (materials, textures and one mesh).
 pub fn load(scene: &mut Scene, path: &Path) -> Result<Model, String> {
     load_with_tree_lod(scene, path, None)
@@ -146,6 +198,37 @@ pub fn read(scene: &mut Scene, path: &Path) -> Result<Document, String> {
 /// [`read`] from the file's bytes (a GLB fetched by a web page): `path`
 /// names it (texture keys, errors) and its directory holds any external
 /// buffers and images (a GLB has none).
+/// What makes two `.gltf` files the same geometry: their nodes, meshes,
+/// accessors, buffer views and buffers (the URIs resolved from the same
+/// folder). Files that differ only in materials, such as one body in several
+/// paints, share a key; `None` for a `.glb` or an unreadable file.
+pub fn geometry_key(path: &Path) -> Option<String> {
+    if path.extension().and_then(|e| e.to_str()) != Some("gltf") { return None; }
+    let bytes = vfs::read(path).ok()?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let pick = |k: &str| json.get(k).cloned().unwrap_or(serde_json::Value::Null);
+    let geometry = serde_json::json!([pick("scene"), pick("scenes"), pick("nodes"), pick("meshes"), pick("accessors"), pick("bufferViews"), pick("buffers")]);
+    Some(format!("{}|{geometry}", path.parent().unwrap_or(Path::new("")).display()))
+}
+
+/// Load `path`, whose geometry matches the already loaded `base` (same
+/// [`geometry_key`]), as new materials on `base`'s vertices and triangles:
+/// only the cluster descriptors are copied (`Scene::mesh_with_materials`),
+/// for the whole mesh, its named parts and its crush sections.
+pub fn load_variant(scene: &mut Scene, path: &Path, base: &Model) -> Result<Model, String> {
+    let doc = read(scene, path)?;
+    if doc.materials.len() != base.materials.len() {
+        return Err(format!("{}: {} materials, its geometry's first file has {}", path.display(), doc.materials.len(), base.materials.len()));
+    }
+    let pairs: Vec<(u32, u32)> = base.materials.iter().copied().zip(doc.materials.iter().copied()).collect();
+    let mut part = |p: &ModelPart| ModelPart { mesh: scene.mesh_with_materials(p.mesh, &pairs), min: p.min, max: p.max, hinge: p.hinge };
+    let parts = base.parts.iter().map(|(name, p)| (name.clone(), part(p))).collect();
+    let crush_sections = base.crush_sections.iter().map(|(i, p)| (*i, part(p))).collect();
+    Ok(Model { mesh: scene.mesh_with_materials(base.mesh, &pairs), min: base.min, max: base.max, triangles: base.triangles,
+        materials: doc.materials, crush_sections, vertex_start: base.vertex_start, vertex_count: base.vertex_count,
+        vertex_parts: base.vertex_parts.clone(), parts })
+}
+
 pub fn read_bytes(scene: &mut Scene, bytes: &[u8], path: &Path) -> Result<Document, String> {
     let g = ::gltf::Gltf::from_slice_without_validation(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     let base = path.parent().unwrap_or(Path::new("."));
@@ -280,7 +363,7 @@ pub fn read_bytes(scene: &mut Scene, bytes: &[u8], path: &Path) -> Result<Docume
         }
         // A game can assign an untextured opaque material the same surface
         // kind used by Luau's world.spawn and by custom lighting.
-        if let Some(extras) = extras {
+        if let Some(extras) = &extras {
             if let Some(kind) = extras.get("warpSurface") {
                 let kind = kind.as_u64().and_then(|n| u8::try_from(n).ok())
                     .ok_or("material extras.warpSurface must be an integer from 0 to 255")?;
@@ -306,6 +389,14 @@ pub fn read_bytes(scene: &mut Scene, bytes: &[u8], path: &Path) -> Result<Docume
                     .ok_or("material extras.warpBark must be a plate width from 0.01 to 1 metre")? as f32;
                 layer = BARK_LAYER;
             }
+        }
+        // A procedural car surface (render car_material.wgsl), the same
+        // paint, rubber and chrome Sideways draws: see `car_surface`.
+        if let Some(car) = extras.as_ref().and_then(|e| e.get("warpCar")) {
+            if layer != -1 || m.alpha_mode() != ::gltf::material::AlphaMode::Opaque {
+                return Err("warpCar requires an untextured opaque material".into());
+            }
+            flags |= scene.add_car_material(car_surface(car, [f[0], f[1], f[2]], pbr.roughness_factor(), pbr.metallic_factor())?);
         }
         let id = scene.add_material(Material { tint: [f[0], f[1], f[2]], layer, roughness: pbr.roughness_factor(), flags, scale,
             // On bark the word is its kind (Look::bark), furrowed here; on
@@ -530,6 +621,28 @@ mod tests {
 
         let invalid = br#"{"asset":{"version":"2.0"},"materials":[{"extras":{"warpPreserveShading":"true"}}]}"#;
         assert!(read_bytes(&mut scene, invalid, Path::new("sample.gltf")).err().unwrap().contains("boolean"));
+    }
+
+    #[test]
+    fn car_extras_add_a_procedural_car_surface() {
+        let mut scene = Scene::default();
+        let bytes = br#"{"asset":{"version":"2.0"},"materials":[{},{"pbrMetallicRoughness":{"baseColorFactor":[0.5,0.1,0.1,1],"roughnessFactor":0.3,"metallicFactor":0.6},"extras":{"warpCar":{"finish":"metallic","clearcoat":1,"flake":0.5,"dust":0.2,"axles":[-1.26,1.26,0.33,0.76]}}},{"extras":{"warpCar":{"kind":"chrome"}}}]}"#;
+        let doc = read_bytes(&mut scene, bytes, Path::new("sample.gltf")).unwrap();
+        assert_eq!(scene.car_materials.len(), 2);
+        assert_eq!(render::scene::car_tag(scene.materials[doc.materials[0] as usize].flags), 0);
+        assert_eq!(render::scene::car_tag(scene.materials[doc.materials[1] as usize].flags), 1);
+        assert_eq!(render::scene::car_tag(scene.materials[doc.materials[2] as usize].flags), 2);
+        let paint = scene.car_materials[0];
+        assert_eq!(paint.colour, [0.5, 0.1, 0.1, 0.0]);
+        assert_eq!(paint.second[3], 1.0);
+        assert_eq!(paint.surface, [0.3, 0.6, 1.0, 0.04]);
+        assert_eq!(paint.axles, [-1.26, 1.26, 0.33, 0.76]);
+        assert_eq!(scene.car_materials[1].colour[3], 3.0);
+
+        for bad in [r#"{"kind":"wood"}"#, r#"{"glitter":1}"#, r#"{"axles":[1,2]}"#] {
+            let text = format!(r#"{{"asset":{{"version":"2.0"}},"materials":[{{"extras":{{"warpCar":{bad}}}}}]}}"#);
+            assert!(read_bytes(&mut scene, text.as_bytes(), Path::new("sample.gltf")).is_err(), "{bad}");
+        }
     }
 
     #[test]

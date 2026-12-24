@@ -7,8 +7,11 @@ local detachment={}
 local v=vector.create
 local UP,DOWN=v(0,1,0),v(0,-1,0)
 local CITY={tag="city"}
+-- Hubs of the Toyama-sized chassis; a model with its own wheelbase or track
+-- carries its hubs in car.wheelOffsets (vehicle_catalog.wheelOffsets).
 local WHEELS={v(-.759,0,-1.262),v(.759,0,-1.262),v(-.759,0,1.262),v(.759,0,1.262)}
 detachment.wheelOffsets=WHEELS
+local function hubs(car) return car.wheelOffsets or WHEELS end
 local NAMES={"bonnet","door-lf","door-rf","door-lr","door-rr","boot"}
 -- Half extents measured from the indexed triangles of each cooked panel.
 local HALF={v(.705,.17,.59),v(.205,.535,.57),v(.205,.535,.57),v(.155,.535,.475),v(.155,.535,.475),v(.675,.235,.315)}
@@ -19,7 +22,7 @@ local CENTERS={}
 local LIMIT,RESERVE=18,80
 
 local function partCenter(car,id)
-	if id>6 then return WHEELS[id-6] end
+	if id>6 then return hubs(car)[id-6] end
 	local path=car.model.."#part-"..NAMES[id]
 	local center=CENTERS[path] or world.part_center(path)
 	if center then CENTERS[path]=center end
@@ -29,7 +32,7 @@ end
 local function closestPart(car,p,amount)
 	-- A tire is struck at hub height and on the outside of the car. The
 	-- chassis above the wheel arch is a different piece of bodywork.
-	for i,hub in WHEELS do
+	for i,hub in hubs(car) do
 		if math.abs(p.x-hub.x)<.32 and (p.y-hub.y)^2+(p.z-hub.z)^2<.37^2 then return i+6 end
 	end
 	local side=math.abs(p.x)
