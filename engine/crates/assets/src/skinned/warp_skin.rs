@@ -314,10 +314,15 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32, 
     height += 0.000_10 * noise(p, 0.004, 41) * skin;
     height += 0.000_17 * noise(p, 0.012, 43) * skin * (0.4 + 0.6 * traits.age);
 
-    // Lips: creases run across them, top to bottom.
-    let crease = noise(Vec3::new(p.x * 9., p.y * 0.8, p.z), 0.004, 53)
-        + 0.5 * noise(Vec3::new(p.x * 22., p.y, p.z), 0.004, 59);
-    height -= 0.000_16 * smooth(0.05, 0.75, crease.abs()) * lips;
+    // Lips: fine creases run across them, top to bottom, none straight or
+    // all the way, and between them the lip is full.
+    let crease = {
+        let bent = p.x + 0.0007 * noise(p, 0.0035, 47);
+        let line = |across: f32, along: f32, seed: u32| 1. - smooth(0., 0.30, noise(Vec3::new(bent * across, p.y * along, p.z * along), 0.004, seed).abs());
+        let some = |seed: u32| smooth(-0.35, 0.40, noise(p, 0.0032, seed));
+        (line(3.0, 0.7, 53) * some(61)).max(0.6 * line(5.0, 1.1, 59) * some(67))
+    };
+    height -= (0.000_13 * crease - 0.000_08 * noise(p, 0.0025, 71)) * lips;
 
     // The folds every adult face has, where muscles pull on the skin: the
     // crease of the upper lid, beside the nose and round its wings, the
@@ -523,11 +528,12 @@ fn skin(t: &Texel, lips: f32, traits: Traits, build: Build) -> (f32, Vec3, f32, 
         }
     }
     // Lips: darker in the creases.
-    tint *= 1. - 0.18 * smooth(0.05, 0.75, crease.abs()) * lips;
+    tint *= 1. - (0.17 * crease + 0.05 * noise(p, 0.005, 73)) * lips;
     // Oil gathers on the nose, the forehead and the middle of the cheeks;
     // it lies on the ridges and not in the pores.
     let oily = 0.42 + 0.7 * (traits.shine - 0.5) + 0.40 * nose.max(0.75 * forehead * smooth(0.055, 0.02, p.x.abs())).max(0.45 * cheeks) + 0.10 * patch;
     let shine = (oily * (1. - 0.75 * pore - 0.35 * furrow)).clamp(0.05, 1.);
+    // (Full shine is what tells the shader a lip from skin with pores.)
     (height, tint, shine + (1. - shine) * lips, (0.45 * form + 0.20 * deep.min(1.8) * fold).min(0.6))
 }
 
@@ -1128,6 +1134,8 @@ impl FacePaint<'_> {
             0.35 * (1. - smooth(14., 20., at.x.abs()) * smooth(70., 60., at.x.abs()) * smooth(-2., 5., at.y) * smooth(38., 30., at.y))
         });
         color = (own * (color.max(Vec3::ONE) / own).powf(keep)).lerp(own * Vec3::new(0.86, 0.68, 0.69).lerp(Vec3::new(0.92, 0.65, 0.64), traits.fair), lips);
+        // Redder and darker inwards, where a lip is thinnest and wet.
+        color *= Vec3::ONE.lerp(Vec3::new(0.86, 0.72, 0.74), lips * smooth(0.016, 0.001, (u - 0.750).abs()));
         if let Some(t) = texel {
             // The painting calls the nose, the lips and the skin between
             // them no skin at all, and they shone like plastic. Here all is

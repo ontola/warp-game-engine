@@ -223,24 +223,33 @@ impl Mouth {
     }
 
     /// How far the point at `position` (normalized units) goes with the jaw
-    /// in speech. The lower lip drops, most in the middle; the upper lip and
-    /// what is above it stay; at the corners the skin stretches between.
+    /// in speech. The chin and the middle of the lower lip drop, the middle
+    /// of the upper lip and what is above it stay. The corners go almost
+    /// half the way and take the ends of both lips along, so that the mouth opens
+    /// round and the skin beside it gives over a couple of centimetres.
     pub fn jaw(&self, position: Vec3) -> f32 {
+        const CORNER: f32 = 0.42;
         let p = (position - self.eyes) * warp_skin::METRES;
         let line = 0.5 * (across(&self.upper, p.x).y + across(&self.lower, p.x).y);
         let below = self.below.get(&key(position)).copied().filter(|_| (p.y - line).abs() < 0.03).unwrap_or(p.y < line);
         let corner = if p.x < 0. { -self.upper[0].1.x } else { self.upper[self.upper.len() - 1].1.x };
-        let aside = ramp(0.55 * corner, corner, p.x.abs());
-        // Beside the mouth the skin gives over a couple of centimetres.
-        let give = ramp(line + 0.008, line - 0.016, p.y);
-        // Closed, the lower lip follows the peak of the upper one. Open, it
-        // is a plain arc: what dips below that drops less.
-        let [a, b, c] = self.arc;
-        let dip = (across(&self.lower, p.x).y - (a + b * p.x + c * p.x * p.x)) / -JAW_TRAVEL.y;
-        let even = 1. + if a == 0. { 0. } else { dip.clamp(-0.3, 0.) } * ramp(-0.018, -0.002, p.y - line);
-        let drop = f32::from(below) * even * (1. - aside) + give * aside;
+        let aside = (p.x.abs() / corner.max(1e-4)).min(1.).powf(2.6);
+        // By way of the corners parts of the chin lie nearer the upper lip:
+        // well below the mouth all goes with the jaw.
+        let low = if below { ramp(line + 0.010, line + 0.002, p.y) } else { ramp(line - 0.002, line - 0.010, p.y) };
+        let lower = {
+            // Closed, the lower lip follows the peak of the upper one. Open,
+            // it is a plain arc: what dips below that drops less.
+            let [a, b, c] = self.arc;
+            let dip = (across(&self.lower, p.x).y - (a + b * p.x + c * p.x * p.x)) / -JAW_TRAVEL.y;
+            let even = 1. + if a == 0. { 0. } else { dip.clamp(-0.3, 0.) } * ramp(-0.018, -0.002, p.y - line);
+            let held = (1. - CORNER) * aside * ramp(line - 0.022, line, p.y);
+            (1. - held) * (1. + (even - 1.) * (1. - aside))
+        };
+        let upper = CORNER * aside * ramp(line + 0.024, line, p.y);
+        let drop = upper + (lower - upper) * low;
         let q = position;
-        drop * ramp(0.852 - self.chin_drop, 0.871 - self.chin_drop, q.y) * ramp(0.015, 0.046, q.z) * ramp(0.037, 0.014, q.x.abs())
+        drop * ramp(0.838 - self.chin_drop, 0.860 - self.chin_drop, q.y) * ramp(0.015, 0.046, q.z) * ramp(0.037, 0.014, q.x.abs())
     }
 
     /// Add the inside of the mouth; returns how far each new vertex goes
@@ -447,7 +456,13 @@ mod tests {
                 let [a, b, c] = [0, 1, 2].map(|k| body[t[k] as usize].position);
                 for (p, q) in [(a, b), (b, c), (c, a)] {
                     let stretch = (mouth.jaw(p) - mouth.jaw(q)).abs();
-                    assert!(stretch < 0.75, "{seed}: {stretch} between {} and {}", (p - mouth.eyes) * warp_skin::METRES, (q - mouth.eyes) * warp_skin::METRES);
+                    // (Across the slit no two are neighbours, and on the chin
+                    // no point stays behind.)
+                    let chin = [p, q].iter().all(|&p| {
+                        let p = (p - mouth.eyes) * warp_skin::METRES;
+                        p.y < across(&mouth.lower, p.x).y - 0.012 && p.x.abs() < 0.024
+                    });
+                    assert!(stretch < if chin { 0.3 } else { 0.75 }, "{seed}: {stretch} between {} and {}", (p - mouth.eyes) * warp_skin::METRES, (q - mouth.eyes) * warp_skin::METRES);
                 }
             }
             let jaw = mouth.build(&mut body, &mut indices);
