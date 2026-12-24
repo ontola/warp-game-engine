@@ -191,6 +191,17 @@ end
 -- What the weather does every tick: drops that land around the pack in the
 -- rain, a lamp on every bike at dusk.
 local lamps: { any } = {}
+-- Dust and water in the air are soft particles: `size` metres across at
+-- first, thrown out at up to `speed`. A phone gets a third of them.
+local FEW = if game.phone() then 0.34 else 1.0
+local function dust(at: vector, count: number, speed: number, size: number, along: vector?)
+	fx.particles(at, { preset = "dust", count = math.ceil(count * FEW), speed = { speed * 0.2, speed }, life = { 0.5, 1.2 }, size = { size * 0.5, size }, direction = UP, spread = 1.4, radius = size, velocity = along or vec(0, 0, 0), gravity = 0.6, drag = 2.6, turbulence = 1.0, color = `{dust_look.color}48`, color_end = `{dust_look.color}00` })
+end
+
+local function drops(at: vector, count: number, speed: number, along: vector?)
+	fx.particles(at, { preset = "dust", count = math.ceil(count * FEW), speed = { 0.8, speed }, life = { 0.3, 0.75 }, size = { 0.03, 0.09 }, direction = UP, spread = 0.9, radius = 0.12, velocity = along or vec(0, 0, 0), gravity = 9.8, drag = 0.4, turbulence = 0, stretch = 0.03, color = "#dbe8eee0", color_end = "#c4d6de80" })
+end
+
 local function weather_tick()
 	if weather == "rain" then
 		for _ = 1, 2 do
@@ -573,7 +584,7 @@ local function rider_events(r: any)
 	if b.landed then
 		audio.play("land", r.at, clamp(b.impact / 6.0, 0.3, 1.5), { hard = if b.hard_landing then 1 else 0 })
 		if dust_look and b.impact > 3.0 then
-			fx.burst(r.at - vec(0, 0.7, 0), { color = dust_look.color, roughness = 1.0, emissive = 0, count = 5, speed = 2.5, life = 0.5, size = 0.22, flat = true })
+			dust(r.at - vec(0, 0.7, 0), 16, 3.0, 0.4)
 		end
 		if r.human and b.hard_landing then players.rumble(r.id, 0.5, 0.15) end
 	end
@@ -581,7 +592,7 @@ local function rider_events(r: any)
 	if b.scrape > 0.3 then audio.play("scrape", r.at, clamp(b.scrape / 3.0, 0.4, 1.3)) end
 	if b.wet and not r.was_wet and b.v > 2.0 then
 		audio.play("splash", r.at, clamp(b.v / 8.0, 0.4, 1.3))
-		fx.burst(r.at - vec(0, 0.6, 0), { color = "#cfe6f2", roughness = 0.3, emissive = 0, count = 7, speed = 3.5, life = 0.45, size = 0.16, gravity = 9 })
+		drops(r.at - vec(0, 0.6, 0), 60, 4.5, r.view.going * (b.v * 0.4))
 	end
 	r.was_wet = b.wet
 	if b.crashes > r.seen_crashes then
@@ -712,9 +723,9 @@ local function ride_feel()
 		for w = 1, 2 do
 			local at = r.view.wet[w]
 			if at and b.v > 0.5 then
-				fx.water(r.slot * 2 + w, at, clamp(b.v / 9.0, 0.2, 1.0))
+				fx.water(r.slot * 2 + w, at, clamp(b.v / 13.0, 0.15, 0.75))
 				if b.v > 3.0 and tick_n % 3 == w then
-					fx.burst(at, { color = vec(0.72, 0.8, 0.83), roughness = 0.2, emissive = 0, count = 3, speed = 1.2 + b.v * 0.22, life = 0.45, size = 0.07, flat = true })
+					drops(at, 24, 2.0 + b.v * 0.35, r.view.going * (b.v * 0.35))
 				end
 			end
 		end
@@ -722,7 +733,7 @@ local function ride_feel()
 		if b.skid > 0.45 and b.v > 3.0 and dust_look and not b.wet then
 			r.dust += 1
 			if r.dust % 5 == 0 then
-				fx.burst(r.at - vec(0, 0.75, 0), { color = dust_look.color, roughness = 1.0, emissive = 0, count = 2, speed = 1.6, life = 0.45, size = 0.2, flat = true })
+				dust(r.at - vec(0, 0.75, 0), 4, 1.6, 0.35, r.view.going * (b.v * 0.25))
 			end
 		end
 	end
@@ -849,7 +860,7 @@ local function tick(dt: number, input: any)
 	-- Rolling boulders kick up dust each time they land.
 	if dust_look and tick_n % 5 == 0 then
 		for _, bo in traffic.boulders do
-			fx.burst(bo.pos - vec(0, 0.9, 0), { color = dust_look.color, roughness = 1.0, emissive = 0, count = 3, speed = 2.2, life = 0.6, size = 0.3, flat = true })
+			dust(bo.pos - vec(0, 0.9, 0), 8, 2.4, 0.6)
 		end
 	end
 	update_camera(dt)

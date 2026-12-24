@@ -409,6 +409,7 @@ local function new(index: number)
 	local wheel_y, wheel_v = { 0.0, 0.0 }, { 0.0, 0.0 }
 	local wheels_known = false
 	local tilt, tilt_side, sit_y = 0.0, 0.0, 0.0 -- Pitch, roll with the side slope, height of the bike.
+	self.going = vec(0, 0, 1) -- The way the wheels point, level.
 	self.wet = { false, false } -- Per wheel, the point on the water it cuts.
 	self.splat = nil -- Set by the game: function(s, y, d, size).
 	self.head_at = ZERO -- World position above the head, for the name tag.
@@ -582,6 +583,7 @@ local function new(index: number)
 			return c.height(b.s + (ox * fx + oz * fz) * scale, b.d + ox * gx + oz * gz) + lift
 		end
 		local reach = HALF * cos(tilt)
+		self.going = vec(hx, 0, hz)
 		for w = 1, 2 do
 			local k = if w == 1 then reach else -reach
 			local line = b.y + (if w == 1 then HALF else -HALF) * sin(b.pitch)

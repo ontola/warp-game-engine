@@ -110,12 +110,25 @@ fn dr_grass(p: vec3<f32>, fw: f32) -> DrMat {
     var c = DR_GRASS * (0.72 + 0.6 * field);
     c = mix(c, c * vec3<f32>(1.55, 1.25, 0.7), smoothstep(0.45, 0.8, tuft_patch) * 0.6);
     c *= 0.7 + 0.45 * clump;
+    // Tussocks a stride across: lit tops, dark and mossy between.
+    let tussock = mix(0.5, warp_noise(w * 1.5 + tuft_patch * 2.0), warp_fade(0.3, fw));
+    c = mix(c * vec3<f32>(0.5, 0.6, 0.55), c * vec3<f32>(1.3, 1.2, 1.05), smoothstep(0.2, 0.75, tussock));
     c *= 0.82 + 0.36 * blade;
     // Little flowers in the meadow, yellow and white.
     let bloom = warp_h21(floor(w * 9.0) + 7.0);
     let dot_at = smoothstep(0.985, 0.995, bloom) * smoothstep(0.55, 0.7, tuft_patch) * warp_fade(0.06, fw);
     c = mix(c, select(vec3<f32>(0.75, 0.6, 0.08), vec3<f32>(0.75, 0.75, 0.7), bloom > 0.991), dot_at);
     return DrMat(c, clump * 0.04 + blade * 0.01, 0.92);
+}
+
+// Tyre grooves worn into the ridden line: long, narrow, weaving down the
+// trail (z runs down the course), 0 between them and 1 in the bottom. They
+// come and go, so they read as passes and not as a pattern.
+fn dr_groove(w: vec2<f32>, fw: f32) -> f32 {
+    let weave = warp_noise(w.yx * vec2<f32>(0.11, 0.06) + 47.0) * 5.0;
+    let n = warp_noise(vec2<f32>(w.y * 0.07, w.x * 0.9 + weave));
+    let here = smoothstep(0.4, 0.65, warp_noise(w.yx * vec2<f32>(0.17, 0.8) + 5.0));
+    return (1.0 - smoothstep(0.0, 0.1, abs(n - 0.5))) * here * warp_fade(0.2, fw);
 }
 
 fn dr_soil(p: vec3<f32>, fw: f32, wear: f32) -> DrMat {
@@ -147,8 +160,10 @@ fn dr_soil(p: vec3<f32>, fw: f32, wear: f32) -> DrMat {
     c *= 0.72 + 0.5 * smoothstep(0.25, 0.7, warp_fbm(w * 0.23 + 60.0, fw * 0.23));
     // Ridden ground is packed, darker and smoother.
     c *= 1.0 - 0.18 * wear;
-    let ruts = mix(0.5, warp_noise(w * vec2<f32>(1.5, 6.0)), warp_fade(0.1, fw));
-    return DrMat(c, stone * dome * 0.012 + grit * 0.006 + ruts * 0.02 * wear + base * 0.04 + clod * 0.03, 0.95 - 0.15 * wear);
+    let groove = dr_groove(w, fw) * smoothstep(0.15, 0.7, wear);
+    c *= 1.0 - 0.34 * groove;
+    let ruts = mix(0.5, warp_noise(w * vec2<f32>(6.0, 1.5)), warp_fade(0.1, fw));
+    return DrMat(c, stone * dome * 0.012 + grit * 0.006 + ruts * 0.02 * wear + base * 0.04 + clod * 0.03 - groove * 0.05, 0.95 - 0.15 * wear);
 }
 
 fn dr_rock(p: vec3<f32>, n: vec3<f32>, fw: f32, loose: f32) -> DrMat {
@@ -236,9 +251,10 @@ fn dr_soil_h(p: vec3<f32>, fw: f32, wear: f32) -> f32 {
     let stone = (1.0 - smoothstep(size * 0.8, size, cell.x)) * on;
     let dome = sqrt(max(0.0, 1.0 - cell.x * cell.x / (size * size)));
     let grit = mix(0.5, warp_noise(w * 31.0), warp_fade(0.02, fw));
-    let ruts = mix(0.5, warp_noise(w * vec2<f32>(1.5, 6.0)), warp_fade(0.1, fw));
+    let ruts = mix(0.5, warp_noise(w * vec2<f32>(6.0, 1.5)), warp_fade(0.1, fw));
     let clod = mix(0.5, warp_noise(w * 3.4 + base * 2.0), warp_fade(0.15, fw));
-    return stone * dome * 0.012 + grit * 0.006 + ruts * 0.02 * wear + base * 0.04 + clod * 0.03;
+    let groove = dr_groove(w, fw) * smoothstep(0.15, 0.7, wear);
+    return stone * dome * 0.012 + grit * 0.006 + ruts * 0.02 * wear + base * 0.04 + clod * 0.03 - groove * 0.05;
 }
 
 fn dr_rock_h(p: vec3<f32>, n: vec3<f32>, fw: f32) -> f32 {
@@ -299,8 +315,9 @@ fn dr_blend(p: vec3<f32>, n: vec3<f32>, fw: f32, g: DrGround) -> DrBlend {
     if w0[2] > 0.01 { mats[2] = dr_rock(p, n, fw, 1.0); }
     if w0[3] > 0.01 { mats[3] = dr_snow(p, fw); }
     if w0[4] > 0.01 { mats[4] = dr_litter(p, fw); }
-    // Edges that wander: noise added to the weights before they are sharpened.
-    let edge = (warp_fbm(p.xz * 0.9 + 3.0, fw * 0.9) - 0.5) * 1.5 + (mix(0.5, warp_noise(p.xz * 7.0), warp_fade(0.1, fw)) - 0.5) * 0.5;
+    // Edges that wander in bays a few strides long: noise added to the weights before they are sharpened.
+    let edge = (warp_fbm(p.xz * 0.9 + 3.0, fw * 0.9) - 0.5) * 1.5 + (mix(0.5, warp_noise(p.xz * 7.0), warp_fade(0.1, fw)) - 0.5) * 0.8
+        + (warp_noise(p.xz * 0.38 + 17.0) - 0.5) * 1.6;
     let a = array<f32, 5>(
         w0[0] + mats[0].h * 3.0 + edge * 0.35,
         w0[1] + mats[1].h * 3.0 - edge * 0.25,
@@ -373,7 +390,10 @@ fn dr_ground_surface(s: SurfaceIn) -> SurfaceOut {
         let uv = s.p.xz;
         if crisp < -3.5 { return dr_ice(uv, flat_c, n, fw); }
         if crisp < -1.5 {
-            let wd = warp_wood(vec2<f32>(dot(uv, vec2<f32>(0.0, 1.0)), uv.x), flat_c, fw);
+            // Boards nailed across the run on top; on the sides they stand up.
+            let side = abs(facet.y) < 0.55;
+            let across = select(uv, vec2<f32>(s.p.y, uv.x + uv.y), side);
+            let wd = warp_wood(across, flat_c * select(1.0, 0.62, side), fw);
             return SurfaceOut(wd.albedo, n, wd.rough, 0.0, vec3<f32>(0.0));
         }
         let asph = warp_asphalt(uv, flat_c, fw);

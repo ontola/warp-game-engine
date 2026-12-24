@@ -57,6 +57,11 @@ for i = 0, SWARD_FORMS - 1 do
 	table.insert(SCANNED, `assets/props/sward-green{SWARD_LOD}-{i}.glb`)
 	table.insert(SCANNED, `assets/props/sward-dry{SWARD_LOD}-{i}.glb`)
 end
+local BUSH_FORMS = 3 -- Bilberry and young alder at the foot of the trees and along the verge.
+for i = 0, BUSH_FORMS - 1 do
+	table.insert(SCANNED, `assets/props/bush-green{SWARD_LOD}-{i}.glb`)
+	table.insert(SCANNED, `assets/props/bush-russet{SWARD_LOD}-{i}.glb`)
+end
 for i = 0, FLOWER_FORMS - 1 do table.insert(SCANNED, `assets/props/flowers-{i}.glb`) end
 for i = 0, TUFT_FORMS - 1 do table.insert(SCANNED, `assets/props/tuft-{i}.glb`) end
 for i = 0, SAGUARO_FORMS - 1 do table.insert(SCANNED, `assets/props/saguaro-{i}.glb`) end
@@ -766,7 +771,7 @@ local function new()
 			local ss = s + rng.range(0.0, 4.0)
 			local roll = rng.float()
 			local kind = c.surface(ss, d, 0.2)
-			if not (kind == WATER_S or kind == SCREE_S or kind == TRAIL_S or kind == ASPHALT_S or kind == ICE_S) and lp.room() > 600 then
+			if not (kind == WATER_S or kind == SCREE_S or kind == TRAIL_S or kind == ASPHALT_S or kind == ICE_S or kind == Course.WOOD) and lp.room() > 600 then
 				local p = L(ss, d)
 				if snow then
 					-- Stones poking out, young spruces, dry grass through the crust.
@@ -837,6 +842,30 @@ local function new()
 			local turn = vec(math.asin(clamp(-z.y, -1, 1)), math.atan2(z.x, z.z), math.atan2(x.y, up.y))
 			local dry = c.noise(ss * 0.9 + 400.0, dd * 0.9) + rng.range(-0.15, 0.15) > (if c.biome == "autumn" then 0.0 else 0.38)
 			table.insert(job.trees, { `assets/props/sward-{if dry then "dry" else "green"}{SWARD_LOD}-{rng.int(0, SWARD_FORMS - 1)}.glb`, L(ss, dd), turn, small * rng.range(0.9, 1.25) })
+		end
+	end
+
+	-- Shrubs in thickets: noise says where a thicket is, thinning at its rim.
+	-- Only a look, so they keep clear of the ridden line and stay knee high
+	-- beside it.
+	local BUSH_TRIES = if game.phone() then 4 else 14
+	local function bush_row(s: number)
+		if snow or desert then return end
+		local c = course
+		local el, er = c.edges(s)
+		for _ = 1, BUSH_TRIES do
+			local ss = s + rng.range(-1.0, 1.0)
+			local dd = rng.range(max(el - 7.0, -EDGE + 2.0), min(er + 7.0, EDGE - 2.0))
+			local thick = c.noise(ss * 2.2 + 1210.0, dd * 2.2) + rng.range(-0.15, 0.15)
+			local away = abs(dd - c.trail_d(ss)) - c.trail_half(ss)
+			if thick < 0.02 or away < 1.4 then continue end
+			local kind = c.surface(ss, dd, 0.2)
+			if (kind ~= GRASS_S and kind ~= DIRT_S) or c.in_water(ss, dd) then continue end
+			local gs, gd = c.gradient(ss, dd)
+			if gs * gs + gd * gd > 0.8 * 0.8 then continue end
+			local size = min(0.8 + thick * 1.3 + rng.range(-0.1, 0.35), 0.6 + away * 0.22)
+			local hue = if c.biome == "autumn" and rng.float() < 0.7 then "russet" else "green"
+			table.insert(job.trees, { `assets/props/bush-{hue}{SWARD_LOD}-{rng.int(0, BUSH_FORMS - 1)}.glb`, L(ss, dd), rng.float() * TAU, size })
 		end
 	end
 
@@ -1234,6 +1263,7 @@ local function new()
 				else
 					decorate_row(j.s)
 					sward_row(j.s)
+					bush_row(j.s)
 					j.s += 2.0
 					budget -= 9
 				end

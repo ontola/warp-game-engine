@@ -424,6 +424,66 @@ def swards():
         sward(f"sward-dry-{i}", 710 + i, (0.17, 0.15, 0.06), (0.62, 0.56, 0.28), 0.45)
 
 
+def bush(name, seed, dark, light, berry, leaves=640, broad=1.0):
+    """A low woody shrub: leaves crowded on the outside of a few merged lumps,
+    dark inside and at the foot, light on top."""
+    clear()
+    rng = random.Random(seed)
+    h, w = 64, 16
+    ramp = np.linspace(0, 1, h)[::-1, None, None]
+    img = np.repeat(np.array(dark) * (1 - ramp) + np.array(light) * ramp, w, axis=1)
+    img *= (0.8 + 0.4 * np.random.default_rng(seed).random(w))[None, :, None]
+    img[:, 0] = berry
+    m = material(name, picture(name, img), 0.75)
+    lumps = [((0.0, 0.3, 0.0), 0.42)]
+    for _ in range(5):
+        a, r = rng.uniform(0, 2 * math.pi), rng.uniform(0.25, 0.5)
+        lumps.append(((math.cos(a) * r, rng.uniform(0.12, 0.42), math.sin(a) * r), rng.uniform(0.2, 0.36)))
+    verts, faces, uvs, normals = [], [], [], []
+    for _ in range(leaves):
+        c, r = rng.choice(lumps)
+        n = np.array([rng.gauss(0, 1), rng.gauss(0.35, 1), rng.gauss(0, 1)])
+        n /= np.linalg.norm(n)
+        depth = rng.uniform(0.72, 1.08)
+        p = np.array(c) + n * r * depth
+        if p[1] < 0.0:
+            p[1] = rng.uniform(0.0, 0.1)
+        # A leaf points out and a little up, turned any way about its stalk.
+        along = n + np.array([rng.gauss(0, 0.5), rng.uniform(0.0, 0.6), rng.gauss(0, 0.5)])
+        along /= np.linalg.norm(along)
+        across = np.cross(along, np.array([rng.gauss(0, 1), rng.gauss(0, 1), rng.gauss(0, 1)]))
+        across /= max(np.linalg.norm(across), 1e-6)
+        size = rng.uniform(0.09, 0.15) * broad
+        u = (rng.randrange(1, w) + 0.5) / w
+        if rng.random() < 0.05:
+            u = 0.5 / w
+        v = min(max(0.75 * p[1] / 0.75 + 0.9 * (depth - 0.85), 0.03), 0.95)
+        j = len(verts)
+        verts += [tuple(p), tuple(p + along * size * 0.5 + across * size * 0.3),
+                  tuple(p + along * size), tuple(p + along * size * 0.5 - across * size * 0.3)]
+        uvs += [(u, max(v - 0.12, 0.02)), (u, v), (u, min(v + 0.08, 0.98)), (u, v)]
+        faces += [(j, j + 1, j + 2, j + 3)]
+        soft = n + np.array([0, 0.5, 0])
+        soft /= np.linalg.norm(soft)
+        normals += [(soft[0], -soft[2], soft[1])] * 4
+    obj = mesh("leaves", verts, faces, uvs, m)
+    m.use_backface_culling = False
+    obj.data.normals_split_custom_set_from_vertices(normals)
+    export(name)
+
+
+def bushes():
+    kinds = {
+        "green": ((0.07, 0.11, 0.04), (0.4, 0.52, 0.18), (0.2, 0.22, 0.42)),
+        "russet": ((0.14, 0.05, 0.03), (0.72, 0.3, 0.12), (0.75, 0.62, 0.2)),
+    }
+    for kind, (dark, light, berry) in kinds.items():
+        for i in range(3):
+            bush(f"bush-{kind}-{i}", 800 + i, dark, light, berry)
+            # Phones: a sixth of the leaves, each twice as wide.
+            bush(f"bush-{kind}-low-{i}", 800 + i, dark, light, berry, 110, 2.2)
+
+
 def bark_skin(seed, base, streak):
     """Bark: vertical fibres and cracks."""
     rng = np.random.default_rng(seed)
@@ -522,7 +582,11 @@ def main():
     if "swards" in sys.argv:
         swards()
         return
+    if "bushes" in sys.argv:
+        bushes()
+        return
     swards()
+    bushes()
     for i in range(4):
         saguaro(i)
     for i in range(3):
