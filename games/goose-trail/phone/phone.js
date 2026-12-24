@@ -71,7 +71,9 @@
     document.documentElement.style.setProperty('--mine', me ? me.color : '#e8dcc4');
     $('me').textContent = me ? me.name : 'Watching this game';
     const turn = data.players[data.turn - 1];
-    if (data.phase === 'over') {
+    // The phone waits for the TV to finish the winning throw.
+    const over = data.phase === 'over' && !data.busy;
+    if (over) {
       const w = data.players[data.winner - 1];
       $('headline').textContent = w?.you ? 'You win!' : `${w?.name} wins!`;
     } else if (data.busy) {
@@ -89,8 +91,8 @@
     $('detail').textContent = data.busy ? '' : words(data);
     die($('d1'), shown?.last?.dice[0]); die($('d2'), shown?.last?.dice[1]);
     $('throw').disabled = !data.yours;
-    $('throw').hidden = data.phase === 'over' || !me;
-    $('again').hidden = data.phase !== 'over';
+    $('throw').hidden = over || !me;
+    $('again').hidden = !over;
     draw(shown || { ...data, players: data.players.map((p, i) => i + 1 === data.last?.player ? { ...p, pos: data.last.from, stuck: '', rest: 0 } : p) });
     if (data.yours && !was) navigator.vibrate?.([60, 40, 60]);
   }

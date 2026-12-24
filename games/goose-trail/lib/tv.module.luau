@@ -80,10 +80,15 @@ local function player(state, i: number, y: number, s: number)
 	if pos > 0 then hud.box(lx, ly, lw * pos / R.LAST, 2.5 * s, BRASS) end
 end
 
+-- The rules know the winner at the throw; the TV only once the film has told it.
+local function won(state): boolean
+	return state.g.phase == "over" and state.show.tone == "win"
+end
+
 local function tags(state, s: number)
 	-- A name over every goose the camera is near, unless a headline is there.
 	local sv = state.show
-	local over = sv.caption ~= "" and game.time() - sv.caption_at < 3 or state.g.phase == "over" or state.g.revision == 0
+	local over = sv.caption ~= "" and game.time() - sv.caption_at < 3 or won(state) or state.g.revision == 0
 	local _, sh = hud.size()
 	local cam = state.show.cam.pos
 	local two = {}
@@ -112,9 +117,9 @@ local function tags(state, s: number)
 end
 
 local function headline(state, sw: number, sh: number, s: number)
-	local g, sv = state.g, state.show
+	local sv = state.show
 	local age = game.time() - sv.caption_at
-	local over = g.phase == "over"
+	local over = won(state)
 	if sv.caption == "" or (age > 3 and not over) then return end
 	local a = clamp(age * 5, 0, 1) * (if over then 1 else clamp((3 - age) * 3, 0, 1))
 	local size = (if over then 112 elseif sv.tone == "dice" then 92 else 76) * s
