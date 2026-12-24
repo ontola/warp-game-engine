@@ -3790,7 +3790,7 @@ fn shade(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) li
     if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(s.base,vec3<f32>(65504.0)),1.0)); return; }
     let q = light_point(g, s);
     let sky = sky_seen(g, q);
-    full_light(g, s, q, sun_shadows(g, s, q), contact_terms(g, s, q, sky.x), sky);
+    full_light(g, s, q, sun_shadows(g, s, q), contact_terms(g, s, q, sky.x, pixel_ao(g)), sky);
     if SHADE_DIAGNOSTICS { shade_diagnostics(g, s, q); }
 }
 
@@ -3880,18 +3880,97 @@ fn unpack_shares(w: u32) -> vec3<f32> {
     return v * v;
 }
 
+fn pixel_ao(g: FullPixel) -> f32 {
+    if SHADE_PROBE == 11u || SHADE_PROBE == 4u || SHADE_PROBE == 6u { return 1.0; }
+    return screen_space_ao(g.px, g.size, g.p, g.n, g.dist);
+}
+
 @compute @workgroup_size(8, 8)
 fn shade_full_terms(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
     let g = surface_pixel(wid, lid, ALL_PIXELS);
     if !g.ok || SHADE_PROBE == 3u { return; }
+    store_full_terms(g, pixel_ao(g));
+}
+
+fn store_full_terms(g: FullPixel, screen_ao: f32) {
     let s = load_full_surface(g);
     let q = light_point(g, s);
     var sky = vec2<f32>(1.0);
     if SHADE_PROBE != 4u { sky = sky_seen(g, q); }
     let sun_vis = sun_shadows(g, s, q);
-    let contact = contact_terms(g, s, q, sky.x);
+    let contact = contact_terms(g, s, q, sky.x, screen_ao);
     split_terms_out[u32(g.px.y) * u32(g.size.x) + u32(g.px.x)] =
         vec2<u32>(pack_shares(vec3<f32>(sun_vis, sky.x)), pack_shares(vec3<f32>(contact, sky.y)));
+}
+
+// KERN_HALF_AO: screen_space_ao once per 2x2 pixels, before the terms, from
+// the depth alone. A texel holds the occluded share and the distance of its
+// block's first pixel as halves; zero is open sky.
+@group(3) @binding(41) var half_ao_out: texture_storage_2d<r32uint, write>;
+@group(3) @binding(42) var half_ao_in: texture_2d<u32>;
+
+fn depth_point(px: vec2<i32>, size: vec2<u32>, depth: f32) -> vec3<f32> {
+    let ndc = (vec2<f32>(px) + 0.5) / vec2<f32>(size) * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
+    let h = view.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
+    return h.xyz / h.w;
+}
+
+// The step along one screen axis on the surface under px: to the neighbour
+// nearer in depth, so an edge does not bend it.
+fn depth_step(px: vec2<i32>, axis: vec2<i32>, size: vec2<u32>, depth: f32, p: vec3<f32>) -> vec3<f32> {
+    let last = vec2<i32>(size) - 1;
+    let ahead = min(px + axis, last);
+    let behind = max(px - axis, vec2<i32>(0));
+    let da = textureLoad(depth_tex, ahead, 0);
+    let db = textureLoad(depth_tex, behind, 0);
+    if all(behind == px) || (any(ahead != px) && abs(da - depth) < abs(db - depth)) {
+        return depth_point(ahead, size, max(da, 1e-6)) - p;
+    }
+    return p - depth_point(behind, size, max(db, 1e-6));
+}
+
+@compute @workgroup_size(8, 8)
+fn shade_half_ao(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let size = vec2<u32>(view.size.xy);
+    if any(gid.xy * 2u >= size) { return; }
+    let px = vec2<i32>(gid.xy * 2u);
+    let depth = textureLoad(depth_tex, px, 0);
+    var texel = vec2<f32>(0.0);
+    if depth > 0.0001 {
+        let p = depth_point(px, size, depth);
+        let to_eye = view.cam.xyz - p;
+        let dist = length(to_eye);
+        var n = normalize(cross(depth_step(px, vec2<i32>(1, 0), size, depth, p), depth_step(px, vec2<i32>(0, 1), size, depth, p)));
+        if dot(n, to_eye) < 0.0 { n = -n; }
+        texel = vec2<f32>(1.0 - screen_space_ao(px, size, p, n, dist), min(dist, 60000.0));
+    }
+    textureStore(half_ao_out, vec2<i32>(gid.xy), vec4<u32>(pack2x16float(texel), 0u, 0u, 0u));
+}
+
+// The four half-resolution texels around a pixel, those at its own distance first.
+fn half_ao(g: FullPixel) -> f32 {
+    let at = vec2<f32>(g.px) * 0.5;
+    let base = vec2<i32>(floor(at));
+    let f = at - vec2<f32>(base);
+    let last = vec2<i32>((g.size + 1u) / 2u) - 1;
+    var sum = vec2<f32>(0.0, 0.0);
+    for (var k = 0; k < 4; k++) {
+        let o = vec2<i32>(k & 1, k >> 1u);
+        let texel = unpack2x16float(textureLoad(half_ao_in, min(base + o, last), 0).r);
+        let side = mix(1.0 - f, f, vec2<f32>(o));
+        let off = abs(texel.y - g.dist) / (0.02 * g.dist + 0.01);
+        // Never quite zero: a pixel thinner than the blocks takes what is there.
+        let w = (side.x * side.y + 1e-3) * max(exp2(-off * off), 1e-4);
+        sum += vec2<f32>(texel.x, 1.0) * w;
+    }
+    return 1.0 - sum.x / sum.y;
+}
+
+@compute @workgroup_size(8, 8)
+fn shade_full_terms_ao(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let g = surface_pixel(wid, lid, ALL_PIXELS);
+    if !g.ok || SHADE_PROBE == 3u { return; }
+    store_full_terms(g, half_ao(g));
 }
 
 @compute @workgroup_size(8, 8)
@@ -3916,7 +3995,7 @@ fn shade_full_light(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invoca
     let s = load_full_surface(g);
     let q = light_point(g, s);
     let sky = sky_seen(g, q);
-    full_light(g, s, q, sun_shadows(g, s, q), contact_terms(g, s, q, sky.x), sky);
+    full_light(g, s, q, sun_shadows(g, s, q), contact_terms(g, s, q, sky.x, pixel_ao(g)), sky);
 }
 
 // The six local vertices of live_blades::ovate_leaves have a fixed
@@ -4862,13 +4941,14 @@ fn sun_shadows(g: FullPixel, s: FullSurface, q: LightPoint) -> vec2<f32> {
 
 // Contact and screen-space occlusion of the diffuse light (x) and of the
 // reflection (y). `sky_vis`: read for a procedural leaf only.
-fn contact_terms(g: FullPixel, s: FullSurface, q: LightPoint, sky_vis: f32) -> vec2<f32> {
+// `screen_ao`: screen_space_ao here, or its half-resolution pass.
+fn contact_terms(g: FullPixel, s: FullSurface, q: LightPoint, sky_vis: f32, screen_ao: f32) -> vec2<f32> {
     if SHADE_PROBE == 11u || SHADE_PROBE == 4u || SHADE_PROBE == 6u { return vec2<f32>(0.8, 0.9); }
     let p = g.p; let visibility_n = g.n;
     let refl = reflect(g.dir, s.n);
     // Restore local contrast in gaps. A dense spray already absorbs
     // the sky, so only its open fraction needs screen-space occlusion.
-    var ssao = screen_space_ao(g.px, g.size, p, visibility_n, g.dist);
+    var ssao = screen_ao;
     // A broad leaf is a surface like any other: nothing in it absorbs yet.
     if q.procedural_leaf { ssao = mix(1.0, ssao, max(sky_vis, broad_leaf(g.m))); }
     return contact_visibility(p + visibility_n * 0.025, visibility_n, refl, g.vis.x) * vec2<f32>(ssao, mix(1.0, ssao, 0.65));
