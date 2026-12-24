@@ -9,7 +9,7 @@ use render::{
     scene::{ALPHA_TEST, HAIR, Material, SKIN, SKINNED, Scene, TWO_SIDED},
     skinning::{self, Influence},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 mod warp_beard;
 mod warp_brow;
 mod warp_light;
@@ -186,7 +186,7 @@ pub struct RigidPart {
 /// A distant level of detail cut from a character (`Character::far_mesh`):
 /// welded bind-pose vertices with their skin weights, and per triangle a
 /// colour group. `pose` skins it with the character's own palette.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct FarMesh {
     pub positions: Vec<Vec3>,
     pub normals: Vec<Vec3>,

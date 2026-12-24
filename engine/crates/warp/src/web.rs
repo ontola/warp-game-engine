@@ -248,7 +248,7 @@ pub async fn load_scripts_if(name: &str, players: Option<usize>, wanted: impl Fn
     #[cfg(target_arch = "wasm32")]
     let game = {
         let (output, sender) = game_audio();
-        let mut game = crate::LuaGame::load_with_storage(&dir, &over, sender, crate::storage::Location::Memory)?;
+        let mut game = crate::LuaGame::load_slowly(&dir, &over, sender, crate::storage::Location::Memory).await?;
         game.web_audio = output;
         game
     };
@@ -294,7 +294,7 @@ pub async fn prepare_graphics(name: &str, game: &mut crate::LuaGame, wanted: Opt
         app::web::yield_to_browser().await;
         let interrupted = || wanted.is_some_and(|check| !check());
         if interrupted() { return Ok(None); }
-        if wanted.is_some() {
+        {
             let mut count = 0;
             let mut slowest = 0.0_f32;
             let mut total = 0.0;
@@ -313,7 +313,7 @@ pub async fn prepare_graphics(name: &str, game: &mut crate::LuaGame, wanted: Opt
         }
         let started = web_time::Instant::now();
         let (scene, light) = game.scene_for_renderer(u64::from(gpu.limits.max_storage_buffer_binding_size))?;
-        if wanted.is_some() {
+        {
             app::web::log(&format!("{name}: attached scene in {:.0} ms", started.elapsed().as_secs_f32() * 1000.0));
             app::web::yield_to_browser().await;
             if interrupted() { game.restore_scene(scene); return Ok(None); }

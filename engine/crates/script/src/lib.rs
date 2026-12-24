@@ -44,6 +44,24 @@ impl Default for Limits {
     fn default() -> Self { Limits { memory: 64 << 20, steps: 200_000 } }
 }
 
+thread_local! {
+    /// The running slice of [`Host::run_slowly`]: when it is over, and the
+    /// interrupts since the clock was read.
+    static SLICE: std::cell::Cell<Option<(web_time::Instant, u32)>> = const { std::cell::Cell::new(None) };
+}
+
+fn slice_due() -> bool {
+    let Some((end, n)) = SLICE.get() else { return false };
+    // The clock costs more than a step.
+    if n < 64 { SLICE.set(Some((end, n + 1))); return false; }
+    SLICE.set(Some((end, 0)));
+    web_time::Instant::now() >= end
+}
+
+/// A native function a script called took long: look at the clock at the
+/// script's next step ([`Host::run_slowly`]).
+pub fn breathe() { if let Some((end, _)) = SLICE.get() { SLICE.set(Some((end, 64))); } }
+
 pub struct Module {
     /// Path under the root with `/` separators, e.g. `base/cards.luau`.
     pub name: String,
@@ -391,7 +409,36 @@ impl Host {
     /// otherwise the module's hooks are off until it reloads.
     pub fn run<R>(&mut self, module: usize, what: &str, f: impl FnOnce(&Lua) -> mlua::Result<R>) -> Option<R> {
         self.steps.store(self.limits.steps, Ordering::Relaxed);
-        match f(&self.lua) {
+        let result = f(&self.lua);
+        self.settle(module, what, result)
+    }
+
+    /// [`Host::run`] of `f()` in slices: `pause` is awaited in between,
+    /// wherever the script can let go, and says how long the next slice may
+    /// take. One step budget covers the whole call. Nothing else may run in
+    /// this host meanwhile.
+    pub async fn run_slowly(&mut self, module: usize, what: &str, f: &Function, mut slice: std::time::Duration, mut pause: impl AsyncFnMut() -> std::time::Duration) -> Option<()> {
+        self.steps.store(self.limits.steps, Ordering::Relaxed);
+        let thread = match self.lua.create_thread(f.clone()) {
+            Ok(t) => t,
+            Err(e) => return self.settle(module, what, Err(e)),
+        };
+        loop {
+            SLICE.set(Some((web_time::Instant::now() + slice, 0)));
+            self.lua.set_slice_due(Some(slice_due));
+            let result = thread.resume::<mlua::MultiValue>(());
+            self.lua.set_slice_due(None);
+            SLICE.set(None);
+            match result {
+                Ok(_) if thread.status() == mlua::thread::ThreadStatus::Resumable => slice = pause().await,
+                other => return self.settle(module, what, other.map(|_| ())),
+            }
+        }
+    }
+
+    /// Count a hook's call, or log its failure (see [`Host::run`]).
+    fn settle<R>(&mut self, module: usize, what: &str, result: mlua::Result<R>) -> Option<R> {
+        match result {
             Ok(r) => {
                 let m = &mut self.modules[module];
                 if m.calls < PROVEN_AFTER {
@@ -561,6 +608,31 @@ mod tests {
         // The shared base and libraries are frozen.
         assert!(h.add_source("b.luau", "math.floor = nil").is_err());
         assert!(h.add_source("c.luau", "getmetatable(_G).__index.twice = nil").is_err());
+    }
+
+    #[test]
+    fn a_slow_run_pauses_and_gives_the_same() {
+        fn now<F: Future>(f: F) -> F::Output {
+            let mut f = std::pin::pin!(f);
+            let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+            loop { if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) { return v; } }
+        }
+        let mut h = host();
+        h.add_source("slow.luau", "local M = {n = 0}\nfunction M.init() for i = 1, 2000 do M.n += twice(i) end end\nfunction M.bad() for i = 1, 1000 do twice(i) end error('no') end\nfunction M.forever() while true do twice(1) end end\nreturn M").unwrap();
+        let i = 0;
+        let get = |h: &Host, name: &str| h.modules()[i].exports.as_ref().unwrap().raw_get::<Function>(name).unwrap();
+        let mut pauses = 0;
+        let init = get(&h, "init");
+        assert!(now(h.run_slowly(i, "init", &init, std::time::Duration::ZERO, async || { pauses += 1; std::time::Duration::ZERO })).is_some());
+        assert!(pauses > 10, "{pauses}");
+        assert_eq!(h.modules()[i].exports.as_ref().unwrap().raw_get::<f64>("n").unwrap(), 2000. * 2001.);
+        // The budget covers all slices together, and an error is one.
+        let forever = get(&h, "forever");
+        assert!(now(h.run_slowly(i, "forever", &forever, std::time::Duration::ZERO, async || std::time::Duration::ZERO)).is_none());
+        let bad = get(&h, "bad");
+        assert!(now(h.run_slowly(i, "bad", &bad, std::time::Duration::ZERO, async || std::time::Duration::ZERO)).is_none());
+        // Afterwards a plain run is whole again.
+        assert!(h.run(i, "init", |_| init.call::<()>(())).is_some());
     }
 
     #[test]

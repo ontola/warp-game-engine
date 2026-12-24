@@ -242,6 +242,13 @@ pub const MAX_MENU_BOTS: usize = 3;
 
 const LOG_KEEP: usize = 200;
 
+/// How long `init` runs at a stretch beside a page that keeps drawing: at
+/// least, and at most where a frame of the page takes longer.
+#[cfg(target_arch = "wasm32")]
+const SLICE: std::time::Duration = std::time::Duration::from_millis(8);
+#[cfg(target_arch = "wasm32")]
+const MOST: std::time::Duration = std::time::Duration::from_millis(250);
+
 impl LuaGame {
     /// Load a game folder, or a one-file game (a `.luau` file whose `--!`
     /// header holds its settings; `sounds/` beside it still holds patches).
@@ -252,6 +259,49 @@ impl LuaGame {
     }
 
     pub fn load_with_storage(path: &Path, over: &Overrides, sound: Option<SoundSender>, location: crate::storage::Location<'_>) -> Result<Self, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::ahead::models_here(if vfs::is_dir(path) { path } else { path.parent().unwrap_or(Path::new(".")) });
+        let mut g = Self::open(path, over, sound, location)?;
+        g.start_new();
+        g.load_editor_pages();
+        crate::ahead::forget_models(&g.dir);
+        Ok(g)
+    }
+
+    /// [`LuaGame::load_with_storage`] beside a page that keeps drawing: what
+    /// can be is made in the background workers, and `init` runs in short
+    /// slices.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn load_slowly(path: &Path, over: &Overrides, sound: Option<SoundSender>, location: crate::storage::Location<'_>) -> Result<Self, String> {
+        crate::ahead::in_workers(path).await;
+        app::web::yield_to_browser().await;
+        let mut g = Self::open(path, over, sound, location)?;
+        app::web::yield_to_browser().await;
+        let mut at = web_time::Instant::now();
+        let (mut slices, mut longest) = (0, std::time::Duration::ZERO);
+        let mut pause = async || {
+            let now = web_time::Instant::now();
+            slices += 1;
+            longest = longest.max(now - at);
+            app::web::yield_to_browser().await;
+            at = web_time::Instant::now();
+            // As long as the room took for its frame: half the time each,
+            // however slow the machine draws.
+            (at - now).clamp(SLICE, MOST)
+        };
+        for (i, f) in g.fresh_inits() {
+            g.host.run_slowly(i, "init", &f, SLICE, &mut pause).await;
+            pause().await;
+            g.flush_log();
+        }
+        app::web::log(&format!("{}: init in {slices} pieces, longest {:.0} ms", g.dir.display(), longest.as_secs_f32() * 1000.0));
+        g.load_editor_pages();
+        crate::ahead::forget_models(&g.dir);
+        Ok(g)
+    }
+
+    /// The game with its scripts loaded, before any `init`.
+    pub(crate) fn open(path: &Path, over: &Overrides, sound: Option<SoundSender>, location: crate::storage::Location<'_>) -> Result<Self, String> {
         // A folder whose only script is its game (`my-game/my-game.luau`).
         let found = if vfs::is_dir(path) { crate::config::one_file_in(path) } else { None };
         let path = found.as_deref().unwrap_or(path);
@@ -347,8 +397,6 @@ impl LuaGame {
         g.flush_log();
         g.inline_sounds();
         g.mod_content();
-        g.start_new();
-        g.load_editor_pages();
         Ok(g)
     }
 
@@ -390,14 +438,18 @@ impl LuaGame {
     }
 
     /// `init` for every loaded module that has not had it yet.
-    fn start_new(&mut self) {
+    pub(crate) fn start_new(&mut self) {
+        for (i, f) in self.fresh_inits() { self.call_one(i, "init", &f, &|| Ok(mlua::MultiValue::new())); }
+    }
+
+    /// The `init`s [`LuaGame::start_new`] is to run, now taken as run.
+    fn fresh_inits(&mut self) -> Vec<(usize, Function)> {
         let fresh: Vec<(usize, String)> = self.host.modules().iter().enumerate()
             .filter(|(_, m)| m.exports.is_some() && !self.inited.contains(&m.name)).map(|(i, m)| (i, m.name.clone())).collect();
-        for (i, name) in fresh {
+        fresh.into_iter().filter_map(|(i, name)| {
             self.inited.insert(name);
-            let f = self.host.modules()[i].exports.as_ref().and_then(|e| e.raw_get::<Option<Function>>("init").ok().flatten());
-            if let Some(f) = f { self.call_one(i, "init", &f, &|| Ok(mlua::MultiValue::new())); }
-        }
+            Some((i, self.host.modules()[i].exports.as_ref()?.raw_get::<Option<Function>>("init").ok().flatten()?))
+        }).collect()
     }
 
     /// Whether the game's files may have changed since the last reload.

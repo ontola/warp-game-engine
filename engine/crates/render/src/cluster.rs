@@ -518,13 +518,7 @@ pub struct ClusterMesh {
 
 impl ClusterMesh {
     pub fn build(parts: &[Part]) -> ClusterMesh {
-        // Made ahead (precook), perhaps for a scene with other material
-        // numbers: there a cluster names its part, here the part's material.
-        let sizes: Vec<_> = parts.iter().map(|p| (p.vertices.len(), p.indices.len())).collect();
-        crate::precook::step(&format!("cluster mesh {sizes:?}"), || {
-            let numbered: Vec<Part> = parts.iter().enumerate().map(|(k, p)| Part { material: k as u32, ..*p }).collect();
-            Self::build_with_policy(&numbered, |_| SimplificationPolicy::Geometry)
-        }).with_materials(|part| parts[part as usize].material)
+        Self::build_with_policy(parts, |_| SimplificationPolicy::Geometry)
     }
 
     /// Build source-only clusters for deforming meshes without simplification.
@@ -611,6 +605,22 @@ impl ClusterMesh {
     }
 
     fn build_configured(
+        parts: &[Part],
+        policy: impl Fn(&Part<'_>) -> SimplificationPolicy,
+        locked: Option<&dyn Fn(&Part<'_>, usize) -> bool>,
+    ) -> ClusterMesh {
+        // Made ahead (precook), perhaps for a scene with other material
+        // numbers: there a cluster names its part, here the part's material.
+        let sizes: Vec<_> = parts.iter().map(|p| (p.vertices.len(), p.indices.len())).collect();
+        crate::precook::step(&format!("cluster mesh {sizes:?}"), || {
+            let numbered: Vec<Part> = parts.iter().enumerate().map(|(k, p)| Part { material: k as u32, ..*p }).collect();
+            let own = |p: &Part<'_>| &parts[p.material as usize];
+            let locked = locked.map(|f| move |p: &Part<'_>, i: usize| f(own(p), i));
+            Self::build_parts(&numbered, |p| policy(own(p)), locked.as_ref().map(|f| f as _))
+        }).with_materials(|part| parts[part as usize].material)
+    }
+
+    fn build_parts(
         parts: &[Part],
         policy: impl Fn(&Part<'_>) -> SimplificationPolicy,
         locked: Option<&dyn Fn(&Part<'_>, usize) -> bool>,

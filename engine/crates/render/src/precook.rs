@@ -110,19 +110,36 @@ impl<'de> Deserialize<'de> for Bytes {
 /// [`step`] for plain data (vertices, strand points), moved as raw bytes.
 pub fn step_pod<T: bytemuck::Pod>(what: &str, make: impl FnOnce() -> Vec<T>) -> Vec<T> {
     let mut made = None;
-    let bytes = step(what, || { let v = made.insert(make()); Bytes(bytemuck::cast_slice(v).to_vec()) });
+    let bytes = step(what, || { let v = made.insert(make()); Bytes(if recording() { bytemuck::cast_slice(v).to_vec() } else { Vec::new() }) });
     made.unwrap_or_else(|| bytemuck::pod_collect_to_vec(&bytes.0))
 }
 
 /// [`step`] for pictures of one size each.
 pub fn step_images<const N: usize>(what: &str, make: impl FnOnce() -> [image::RgbaImage; N]) -> [image::RgbaImage; N] {
     let mut made = None;
-    let parts: Vec<(u32, u32, Bytes)> = step(what, || made.insert(make()).iter().map(|i| (i.width(), i.height(), Bytes(i.as_raw().clone()))).collect());
+    let parts: Vec<(u32, u32, Bytes)> = step(what, || made.insert(make()).iter().map(|i| (i.width(), i.height(), Bytes(if recording() { i.as_raw().clone() } else { Vec::new() }))).collect());
     made.unwrap_or_else(|| {
         let mut parts = parts.into_iter();
         std::array::from_fn(|_| parts.next().and_then(|(w, h, b)| image::RgbaImage::from_raw(w, h, b.0)).expect("a recorded picture"))
     })
 }
+
+/// [`step`] for one picture that may not decode.
+pub fn step_picture(what: &str, make: impl FnOnce() -> Result<image::RgbaImage, String>) -> Result<image::RgbaImage, String> {
+    let mut made = None;
+    let kept: Result<(u32, u32, Bytes), String> = step(what, || match make() {
+        Ok(i) => { let i = made.insert(i); Ok((i.width(), i.height(), Bytes(if recording() { i.as_raw().clone() } else { Vec::new() }))) }
+        Err(e) => Err(e),
+    });
+    let (w, h, bytes) = kept?;
+    match made {
+        Some(i) => Ok(i),
+        None => image::RgbaImage::from_raw(w, h, bytes.0).ok_or_else(|| "a recorded picture has another size".into()),
+    }
+}
+
+/// Whether [`record`] is running on this thread.
+pub fn recording() -> bool { RECORDING.with_borrow(|r| r.is_some()) }
 
 #[cfg(test)]
 mod tests {

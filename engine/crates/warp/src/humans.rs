@@ -753,6 +753,31 @@ struct Pool {
     looks: Vec<render::humans::Instance>,
 }
 
+/// A distant resident: its mesh and, per frame, its positions and normals.
+type StreetFrames = (assets::skinned::FarMesh, Vec<(Vec<Vec3>, Vec<Vec3>)>);
+
+/// How many different people a pool really fits. A browser fitted each one on
+/// its one page thread before the first frame (25 people took 150 s in Dead
+/// Miles): fewer there.
+pub(crate) fn fitted_variety(c: &HumanPool) -> usize {
+    if cfg!(target_arch = "wasm32") && c.distant == 0 { c.variety.min(BROWSER_VARIETY) } else { c.variety }.max(1)
+}
+
+/// Fit person `k` of `cfg`'s pool `name`, for a recording
+/// ([`crate::ahead`]).
+pub(crate) fn fit_ahead(cfg: &HumanPool, name: &str, k: usize) -> Result<(), String> {
+    let mut people = Humans::new(&BTreeMap::from([(name.to_string(), cfg.clone())]));
+    let pool = people.pools.get_mut(name).ok_or("no such pool")?;
+    let model = pool.fit(name, k)?;
+    if cfg.distant > 0 {
+        // Only this body's own model is needed.
+        render::precook::scope(&pool.key("street", name, k), || {
+            render::precook::step(&format!("street frames {}", model.vertex_count()), || Rig::shared().map(|rig| pool.street_frames(rig, &model, name, k)).expect("the shared rig"));
+        });
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct Humans {
     pools: BTreeMap<String, Pool>,
@@ -848,11 +873,42 @@ impl Pool {
         self.person(name, k + 733).body_scale() / source
     }
 
+    /// Person `k` fitted. Its heavy steps may have been made ahead
+    /// ([`crate::ahead`]).
+    fn fit(&self, name: &str, k: usize) -> Result<Character, String> {
+        let rig = Rig::shared()?;
+        let skin = self.cfg.skin.as_deref().and_then(parse_rgb);
+        let street = self.cfg.distant > 0;
+        let person = if street { self.street_look(name, k) } else { self.person(name, k) };
+        let mut style = self.cfg.tailoring.as_ref().map(|p| p.resolve()).transpose()?;
+        if let Some(profile) = self.anatomy(name, k) {
+            style.get_or_insert_with(Default::default).anatomy = Some(profile);
+        }
+        if self.cfg.look.is_some() { style.get_or_insert_with(Default::default).look = self.cfg.look; }
+        if self.cfg.features.is_some() { style.get_or_insert_with(Default::default).features = self.cfg.features; }
+        let fingers = self.cfg.fingers && !street;
+        let mut model = render::precook::scope(&self.key("person", name, k), || {
+            rig.character.warp_human_styled(&person, skin, None, self.cfg.gripping && !fingers, !street, style.as_ref())
+        })?;
+        if fingers { model.articulate_fingers(person.body_scale().y)?; }
+        Ok(model)
+    }
+
+    /// A precook scope: everything person `k` is made from.
+    fn key(&self, what: &str, name: &str, k: usize) -> String { format!("{what}/{name}/{k}/{:?}", self.cfg) }
+
+    /// [`Pool::street_frames`], perhaps made ahead.
+    fn street(&self, rig: &Rig, name: &str, body: usize) -> StreetFrames {
+        render::precook::scope(&self.key("street", name, body), || {
+            let model = &self.models[body % self.models.len()];
+            render::precook::step(&format!("street frames {}", model.vertex_count()), || self.street_frames(rig, model, name, body))
+        })
+    }
+
     /// The distant resident of `body`: that body's own fitted model cut to
     /// about `STREET_TRIANGLES`, posed on its own skeleton by the same
     /// walking, jogging and sprinting captures as its fitted counterpart.
-    fn street_frames(&self, rig: &Rig, name: &str, body: usize) -> (assets::skinned::FarMesh, Vec<(Vec<Vec3>, Vec<Vec3>)>) {
-        let model = &self.models[body % self.models.len()];
+    fn street_frames(&self, rig: &Rig, model: &Character, name: &str, body: usize) -> StreetFrames {
         let far = model.far_mesh(STREET_TRIANGLES, street_channel, Some((3, &[0, 1, 2])));
         let skeleton = self.skeleton(rig, name, body);
         let mut palette = vec![Mat4::IDENTITY; model.joint_count];
@@ -898,9 +954,7 @@ impl Humans {
     }
 
     pub fn new(cfg: &BTreeMap<String, HumanPool>) -> Self {
-        // A browser fits each person on its one page thread before the
-        // first frame (25 people took 150 s in Dead Miles): fewer there.
-        let fitted = |c: &HumanPool| HumanPool { variety: if cfg!(target_arch = "wasm32") && c.distant == 0 { c.variety.min(BROWSER_VARIETY) } else { c.variety }, ..c.clone() };
+        let fitted = |c: &HumanPool| HumanPool { variety: fitted_variety(c), ..c.clone() };
         let pools = cfg.iter().map(|(name, c)| (name.clone(), Pool { zombie: c.style == "zombie", cfg: fitted(c), models: Vec::new(), skeletons: OnceLock::new(), actors: Vec::new(), used: vec![false; c.count], cap: c.count, distant: Default::default(), wardrobe: Vec::new(), looks: Vec::new() })).collect();
         let mut humans = Self { pools, next: 1, ..Default::default() };
         for (name, pool) in &mut humans.pools {
@@ -1162,32 +1216,20 @@ impl Humans {
         for (name, pool) in &mut self.pools {
             let k = pool.models.len();
             if k >= pool.cfg.variety.max(1) { continue; }
-            let rig = Rig::shared()?;
-            let skin = pool.cfg.skin.as_deref().and_then(parse_rgb);
-            let street = pool.cfg.distant > 0;
-            let person = if street { pool.street_look(name, k) } else { pool.person(name, k) };
-            let mut style = pool.cfg.tailoring.as_ref().map(|p| p.resolve()).transpose()?;
-            if let Some(profile) = pool.anatomy(name, k) {
-                style.get_or_insert_with(Default::default).anatomy = Some(profile);
-            }
-            if pool.cfg.look.is_some() { style.get_or_insert_with(Default::default).look = pool.cfg.look; }
-            if pool.cfg.features.is_some() { style.get_or_insert_with(Default::default).features = pool.cfg.features; }
-            let fingers = pool.cfg.fingers && !street;
-            let mut model = rig.character.warp_human_styled(
-                &person,
-                skin,
-                None,
-                pool.cfg.gripping && !fingers,
-                !street,
-                style.as_ref(),
-            )?;
-            if fingers {
-                model.articulate_fingers(person.body_scale().y)?;
-            }
+            let model = pool.fit(name, k)?;
             pool.models.push(model);
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Everyone not fitted yet, on the machine's threads.
+    fn fit_all(&mut self) -> Result<(), String> {
+        let missing: Vec<(&String, usize)> = self.pools.iter()
+            .flat_map(|(name, pool)| (pool.models.len()..pool.cfg.variety.max(1)).map(move |k| (name, k))).collect();
+        let fitted = render::par::map(missing.len(), |i| { let (name, k) = missing[i]; (name.clone(), self.pools[name].fit(name, k)) });
+        for (name, model) in fitted { self.pools.get_mut(&name).expect("a pool").models.push(model?); }
+        Ok(())
     }
 
     /// Fit the people and add every actor to `scene` (once; again after the
@@ -1200,7 +1242,7 @@ impl Humans {
         self.first_actor = scene.skinning.actors.len();
         let first_instance = scene.instances.len();
         let mut palettes = Vec::new();
-        while self.fit_next()? {}
+        self.fit_all()?;
         // What every slot would cost, against what the device holds.
         let bytes = |n: usize| (n * render::skinning::VERTEX_BYTES) as u64;
         let taken: u64 = scene.skinning.actors.iter().map(|a| bytes(a.influences.len())).sum();
@@ -1267,7 +1309,7 @@ impl Humans {
                 continue;
             }
             pool.looks = (0..pool.look_count()).map(|i| pool.street_look(name, i)).collect();
-            let bodies: Vec<_> = (0..pool.cfg.variety.max(1)).map(|b| pool.street_frames(rig, name, b)).collect();
+            let bodies: Vec<_> = (0..pool.cfg.variety.max(1)).map(|b| pool.street(rig, name, b)).collect();
             let style = pool.cfg.tailoring.as_ref().map(|p| p.resolve()).transpose()?.unwrap_or_default();
             pool.distant.attach(scene, pool.cfg.distant, &pool.looks, &style, pool.cfg.skin.as_deref().and_then(parse_rgb), &bodies);
         }
@@ -1278,7 +1320,7 @@ impl Humans {
 
     #[cfg(test)]
     pub(crate) fn street_frames_for_test(&self, pool: &str, body: usize) -> (assets::skinned::FarMesh, Vec<(Vec<Vec3>, Vec<Vec3>)>) {
-        self.pools[pool].street_frames(Rig::shared().unwrap(), pool, body)
+        self.pools[pool].street(Rig::shared().unwrap(), pool, body)
     }
 
     pub fn attached(&self) -> bool { self.attached }
@@ -2053,7 +2095,7 @@ mod tests {
         let mut street = Humans::new(&BTreeMap::from([("local".into(), cfg)]));
         assert!(street.fit_next().unwrap());
         let pool = &street.pools["local"];
-        let (far, frames) = pool.street_frames(Rig::shared().unwrap(), "local", 0);
+        let (far, frames) = pool.street(Rig::shared().unwrap(), "local", 0);
         assert!(!frames.is_empty() && !far.indices.is_empty());
         assert!(frames.iter().all(|(p, n)| p.len() == far.positions.len() && p.iter().chain(n).all(|v| v.is_finite())));
         eprintln!("{} street triangles, {} cached poses", far.indices.len()/3, frames.len());

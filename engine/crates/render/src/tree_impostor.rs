@@ -25,7 +25,7 @@ const SIDE_BANDS: usize = 5;
 /// height. Forward lighting uses a one-pixel error, i.e. about 24 pixels.
 const ERROR: f32 = 1.0 / 24.0;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Mode {
     /// Control case for measuring the triangles versus fill trade-off.
     Rectangles,
