@@ -48,7 +48,7 @@ impl World {
             permanent: false,
             electrified: 0.0,
             owner,
-            rate: 0.55,
+            rate: crate::balance::FIELD_RATE,
             friendly: false,
             splash: false,
             fading: false,
