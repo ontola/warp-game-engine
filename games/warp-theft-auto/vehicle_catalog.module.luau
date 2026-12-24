@@ -27,10 +27,23 @@ catalog.models = {
             boxes={{1.78,.54,4.05,0,.34,0},{1.46,.68,2.55,0,.96,.40}},
         },
     },
+    hatch = {
+        -- Sideways' Asti Stradale: a turbo four driving all four wheels.
+        name="Asti Stradale", wheelFinish="silver", motorSound="motor_hatch", handling={
+            mass=1250, inertia={1780,1960,520}, cg={0,.15,-.02}, tyre_grip_scale=1.08,
+            drive={.47,.53}, centre_lock=120, diff_preload={20,40}, diff_ramp={.2,.34},
+            spring={37500,35800}, bump={3500,3250}, rebound={5050,4800},
+            arb={9600,8200}, brake={1900,1250}, max_steer_deg=33,
+            idle_rpm=900, limit_rpm=6800, upshift_rpm=6400, downshift_rpm=2900,
+            engine_inertia=.15, torque={{900,140},{2000,230},{2750,305},{3500,318},{5000,296},{6200,250},{7000,0}},
+            final=4.18, shift_time=.12, drag=.45,
+            boxes={{1.78,.50,3.79,0,.31,-.02},{1.40,.52,1.95,0,.82,-.02}},
+        },
+    },
 }
 
 local starters = {"sedan", "sport", "wagon", "sedan"}
-local street = {"wagon", "sedan", "sport", "sedan", "wagon", "sedan", "sport"}
+local street = {"wagon", "sedan", "hatch", "sport", "sedan", "wagon", "hatch", "sedan", "sport"}
 function catalog.streetModel(index,seed)
     if starters[index] then return starters[index] end
     -- No RNG draws: model selection cannot perturb seeded traffic, people or paint.

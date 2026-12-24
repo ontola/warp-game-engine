@@ -13,9 +13,14 @@ from vehicle_body import (Coachwork, MATERIALS, FRAME, BONNET, LF, RF, LR, RR, B
 CARS=GAME/"assets/cars"
 SOURCE=Path(__file__).with_name("source")
 RECIPES={"sport":"coupe","wagon":"estate"}
+# Sideways' textured rally bodies on the same chassis (bake_sideways_car.py).
+# Shut lines are measured from the source mesh in its own axle frame.
+TEXTURED={"hatch":dict(id="hatch",source="asti_stradale.glb",doors=(-.75,.285,1.08),belt=.56,
+    bonnet=(-.80,.44),boot=(1.13,.21),glass_from=.555,seat=(.40,.03,-.10))}
+WELD=.0015
 PAINTS={"teal":(.018,.17,.22),"ochre":(.68,.28,.046),"pearl":(.81,.76,.61),"vermilion":(.50,.055,.035)}
 SURFACES={
-    "glass":((.064,.108,.142),.43,0),"rubber":((.023,.026,.031),.79,0),
+    "glass":((.10,.16,.19),.08,.05),"rubber":((.023,.026,.031),.79,0),
     "chrome":((.45,.46,.47),.26,.76),"seat":((.058,.063,.069),.88,0),
     "headlight":((.62,.68,.66),.39,.06),"tail":((.54,.020,.018),.29,.12),
     "amber":((.78,.24,.027),.28,.14),"plate":((.77,.76,.68),.58,.1),
@@ -29,11 +34,24 @@ OMIT=("original tyre","continuous circumferential","directional tread","deep whe
       "rolled fender lip","faceted headlamp reflector","fine headlamp perimeter gasket")
 
 
-def materials(paint,burnt=False):
+# Procedural car surfaces (extras.warpCar, render car_material.wgsl): the
+# lacquer, flakes and road grime Sideways' cars wear. Port Meridian's cars
+# are daily drivers: light dust and a few swirls, no rally mud.
+FINISHES={"teal":dict(finish="metallic",flake=.5,flake_size=.0006,flake_spread=.3),
+    "ochre":dict(finish="solid"),
+    "pearl":dict(finish="pearl",second=(.62,.66,.78),flake=.3,flake_size=.0004,flake_spread=.35),
+    "vermilion":dict(finish="metallic",flake=.45,flake_size=.0005,flake_spread=.25)}
+PARTS_CAR={"chrome":dict(kind="chrome",fade=.05,dust=.1),"rubber":dict(kind="rubber",fade=.25,dust=.15),
+    "seat":dict(kind="plastic")}
+# Front axle z, rear axle z, wheel radius and half track of the shared chassis.
+AXLES=[-1.262,1.262,.331,.759]
+
+
+def materials(paint,burnt=False,body=None):
     result=[]
     for name in MATERIALS:
         rgb,rough,metal=(PAINTS[paint],.27,.52) if name=="paint" else SURFACES[name]
-        alpha=.22 if name=="glass" else 1
+        alpha=.34 if name=="glass" else 1
         if burnt:
             rgb,rough,metal=((.047,.039,.033),.90,.09) if name=="paint" else ((.027,.025,.024),.92,.04)
             if name=="glass": rgb,rough,metal,alpha=(.024,.030,.030),.56,.02,.54
@@ -41,6 +59,14 @@ def materials(paint,burnt=False):
             baseColorFactor=[*rgb,alpha],roughnessFactor=rough,metallicFactor=metal))
         if name=="glass": mat.update(alphaMode="BLEND",doubleSided=True)
         elif burnt: mat.update(extras={"warpSurface":220})
+        else:
+            # Keep the authored smooth normals in every cluster LOD (as the Toyama does).
+            extras={"warpPreserveShading":True}
+            car=dict(FINISHES[paint],clearcoat=1,coat_roughness=.03,orange_peel=.3,scratches=.08,swirls=.2,
+                dust=.12,seed=17+list(PAINTS).index(paint)) if name=="paint" else PARTS_CAR.get(name)
+            if car and body:
+                extras["warpCar"]=dict(car,body=body,axles=AXLES)
+            mat.update(extras=extras)
         result.append(mat)
     return result
 
@@ -161,16 +187,41 @@ def cook(source):
             lens=[(x,y,z+sign*offset) for x,y,z in glazing(m.points,0)]
             pane_mesh(body,owner,mat,lens,(0,.10,sign))
             continue
-        if "seat" in name or name.startswith(("wheelhouse","grille","steering","contoured","instrument","rolled fender")):
-            cell=.087
-        elif name.startswith(("crowned roof","painted rear glass","windscreen base","separate closed door")):
-            cell=.060
+        # Quadric decimation keeps each surface's shape at a fraction of its
+        # triangles, most for the paint shell and least for the cabin.
+        # Vertex clustering (the old cook) folded the shell and broke its
+        # shading normals.
+        points,normals,faces=simplify(m.points,m.normals,m.indices,WELD)
+        keep=decimation(name,shell)
+        if keep<1 and len(faces)>40:
+            points,normals,faces=decimate(points,normals,faces,keep)
+        if shell:
+            # Panels follow straight cuts through the shell: each triangle is
+            # clipped at the bonnet and boot shut lines and the door edges,
+            # so a seam is one clean line instead of a triangle staircase.
+            polys=[([points[i] for i in f],[normals[i] for i in f]) for f in faces]
+            lids=lambda ahead:[sum(p[1] for p in c)/3 for c,n in polys
+                if ahead(sum(p[2] for p in c)/3) and abs(sum(p[0] for p in c)/3)<.67 and sum(q[1] for q in n)/3>.45]
+            bonnet_y=quantile(lids(lambda z:z<bonnet_end),.04)
+            boot_y=quantile(lids(lambda z:z>boot_start),.04)
+            lid=lambda c:min(p[2] for p in c)<bonnet_end or max(p[2] for p in c)>boot_start
+            door=lambda c:max(p[2] for p in c)>door_a and min(p[2] for p in c)<door_b and min(p[1] for p in c)<belt+.015
+            near=lambda c,axis,value,w:abs(sum(p[axis] for p in c)/len(c)-value)<w
+            cuts=((2,bonnet_end,lambda c:near(c,0,0,.67)),(2,boot_start,lambda c:near(c,0,0,.67)),
+                  (0,-.67,lid),(0,.67,lid),
+                  (1,bonnet_y,lambda c:max(p[2] for p in c)<bonnet_end+.05),(1,boot_y,lambda c:min(p[2] for p in c)>boot_start-.05),
+                  (2,door_a,lambda c:near(c,1,0,.6) and not near(c,0,0,.55)),(2,door_b,lambda c:near(c,1,0,.6) and not near(c,0,0,.55)),
+                  (2,pillar,lambda c:near(c,1,0,.6) and not near(c,0,0,.55)),(0,-.62,door),(0,.62,door),
+                  (1,belt+.015,lambda c:door(c) and not near(c,0,0,.55)))
+            for axis,value,where in cuts:
+                polys=[half for poly in polys for half in (clip(poly,axis,value) if where(poly[0]) else (poly,))]
+            faces=[]
+            for corners,ns in polys:
+                for i in range(1,len(corners)-1):
+                    faces.append(((corners[0],corners[i],corners[i+1]),(ns[0],ns[i],ns[i+1])))
         else:
-            cell=.034 if shell else .045
-        points,normals,faces=simplify(m.points,m.normals,m.indices,cell)
-        for indices in faces:
-            corners=[points[i] for i in indices]
-            ns=[normals[i] for i in indices]
+            faces=[([points[i] for i in f],[normals[i] for i in f]) for f in faces]
+        for corners,ns in faces:
             part=owner
             if shell:
                 x,y,z=(sum(a)/3 for a in zip(*corners))
@@ -179,8 +230,8 @@ def cook(source):
                 # Its outside paint would be visible through every window.
                 if bonnet_end<z<boot_start and abs(x)<.72 and upward>.55 and y>belt-.12:
                     continue
-                if z<bonnet_end and abs(x)<.67 and upward>.45:part=BONNET
-                elif z>boot_start and abs(x)<.67 and upward>.45:part=BOOT
+                if z<bonnet_end and abs(x)<.67 and y>bonnet_y:part=BONNET
+                elif z>boot_start and abs(x)<.67 and y>boot_y:part=BOOT
                 elif door_a<z<door_b and abs(x)>.62 and y<belt+.015:
                     part=(LF if x<0 else RF)+(2 if z>pillar and len(side_doors)>1 else 0)
                     corners=[(cx*.979,cy,cz) for cx,cy,cz in corners]
@@ -203,21 +254,120 @@ def cook(source):
     return doc,packed,halves,(ext[1],door_a,pillar,door_b,belt,seat,sections,windows)
 
 
+def quantile(values, q):
+    values=sorted(values)
+    return values[int(q*(len(values)-1))]
+
+
+def clip(poly, axis, value):
+    """Split a convex polygon (corners, normals) by the plane p[axis]=value."""
+    corners,ns=poly
+    side=[p[axis]-value for p in corners]
+    if all(d>=-1e-7 for d in side) or all(d<=1e-7 for d in side): return [poly]
+    lo,hi=([],[]),([],[])
+    for i,(p,n,d) in enumerate(zip(corners,ns,side)):
+        j=(i+1)%len(corners)
+        for out,keep in ((lo,d<=0),(hi,d>=0)):
+            if keep: out[0].append(p); out[1].append(n)
+        e=side[j]
+        if (d<0<e) or (e<0<d):
+            t=d/(d-e)
+            q=tuple(a+(b-a)*t for a,b in zip(p,corners[j]))
+            q=tuple(round(c,6) for c in q[:axis])+(value,)+tuple(round(c,6) for c in q[axis+1:])
+            m=norm(tuple(a+(b-a)*t for a,b in zip(n,ns[j])))
+            for out in (lo,hi): out[0].append(q); out[1].append(m)
+    return [h for h in (lo,hi) if len(h[0])>=3]
+
+
+# Fraction of triangles kept per source piece (glazing is rebuilt as panes).
+def decimation(name, shell):
+    if shell: return .55
+    if name.startswith(("crowned roof","separate closed door","hood panel")): return .6
+    if name.startswith(("door shut seam","steering","contoured seat","seat head","mirror reflective","short mirror",
+        "wheelhouse","recessed grille","fog","exhaust","center console","interior","instrument")):
+        return .15
+    return .35
+
+
+def decimate(points, normals, faces, keep):
+    """Quadric edge collapse (fast_simplification) to `keep` of the triangles,
+    open borders fixed. Hard edges are borders (their vertices are split), so
+    each vertex's normal is the area-weighted mean of its new faces, oriented
+    like the nearest source normal."""
+    import numpy as np
+    import fast_simplification
+    src=np.array(points); srcn=np.array(normals)
+    out,tris=fast_simplification.simplify(src,np.array(faces,dtype=np.int32),
+        target_reduction=1-keep,agg=3,preserve_border=True)
+    a,b,c=(out[tris[:,k]] for k in range(3))
+    face=np.cross(b-a,c-a)
+    acc=np.zeros_like(out)
+    for k in range(3): np.add.at(acc,tris[:,k],face)
+    verts=[tuple(round(float(x),6) for x in p) for p in out]
+    ns=[]
+    for p,n in zip(out,acc):
+        ref=srcn[int(np.argmin(((src-p)**2).sum(1)))]
+        n=n if np.dot(n,n)>1e-20 else ref
+        ns.append(norm(tuple(float(x) for x in n)))
+    return verts,ns,[tuple(int(i) for i in t) for t in tris]
+
+
 def vec(row):
     return "v("+",".join(f"{n:.5f}".rstrip("0").rstrip(".") for n in row)+")"
 
 
+def grime_box(info):
+    """Object-space min y, max y, min z, max z of the body for the dust film."""
+    (bottom,top),*_,sections,_=info
+    return [round(bottom,4),round(top,4),round(sections[0][0],4),round(sections[-1][0],4)]
+
+
+def textured_materials(tables, burnt):
+    """Materials, textures and images for a Sideways body's own atlases."""
+    mats,textures,images=[],[],[]
+    def texture(file):
+        if file not in images: images.append(file)
+        textures.append(dict(source=images.index(file)))
+        return dict(index=len(textures)-1)
+    for t in tables:
+        if burnt:
+            mats.append(dict(name=t["name"],pbrMetallicRoughness=dict(baseColorFactor=[.021,.020,.019,1],
+                roughnessFactor=.95,metallicFactor=.02),extras={"warpSurface":220}))
+            continue
+        pbr=dict(t["pbr"])
+        if "base" in t["maps"]: pbr["baseColorTexture"]=texture(t["maps"]["base"])
+        if "mr" in t["maps"]: pbr["metallicRoughnessTexture"]=texture(t["maps"]["mr"])
+        mat=dict(name=t["name"],pbrMetallicRoughness=pbr,doubleSided=True)
+        if "normal" in t["maps"]: mat["normalTexture"]=texture(t["maps"]["normal"])
+        if t["blend"]: mat["alphaMode"]="BLEND"
+        mats.append(mat)
+    return mats,[dict(uri=f) for f in images],textures
+
+
 def bake():
     metadata=["-- Generated by scripts/bake_fleet.py from the original car meshes.","local v=vector.create","return {"]
-    for name,source in RECIPES.items():
-        doc,packed,halves,info=cook(source)
+    import bake_sideways_car
+    recipes=[(name,source,None) for name,source in RECIPES.items()]+[(name,spec,True) for name,spec in TEXTURED.items()]
+    for name,source,sideways in recipes:
+        tables=[]
+        if sideways:
+            doc,packed,halves,info,tables,atlases=bake_sideways_car.cook(source)
+            for file,data in sorted(atlases.items()): yield CARS/file,data
+        else:
+            doc,packed,halves,info=cook(source)
         binary=name+"-body.bin"
         yield CARS/binary,packed
         doc["buffers"]=[dict(uri=binary,byteLength=len(packed))]
+        def finish(mats,burnt):
+            extra,images,textures=textured_materials(tables,burnt)
+            doc["materials"]=mats+extra
+            for key,rows in (("images",images),("textures",textures)):
+                if rows: doc[key]=rows
+                else: doc.pop(key,None)
         for paint in PAINTS:
-            doc["materials"]=materials(paint)
+            finish(materials(paint,body=grime_box(info)),False)
             yield CARS/f"{name}-{paint}.gltf",(json.dumps(doc,separators=(",",":"))+"\n").encode()
-        doc["materials"]=materials("teal",True)
+        finish(materials("teal",True),True)
         yield CARS/f"{name}-wreck.gltf",(json.dumps(doc,separators=(",",":"))+"\n").encode()
         (bottom,top),da,split,db,belt,seat,sections,windows=info
         metadata.extend((f"    {name}={{",f"        top={top:.4f}, bottom={bottom:.4f},",

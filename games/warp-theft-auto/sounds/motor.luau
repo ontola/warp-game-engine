@@ -1,29 +1,44 @@
--- Exhaust interior dimensions in metres, from collector to open tailpipe.
+-- One motor patch per car model: its firing layout (an engine preset) and
+-- its exhaust interior in metres, from collector to open tailpipe.
+
+-- Toyama Sedan: a flat four into unequal headers, the boxer burble.
 local sedan = {
-    model = "inline_four",
-    muffler = {
-        inlet_length = 1.85, inlet_diameter = 0.050,
-        chamber_length = 0.46, chamber_diameter = 0.165,
-        outlet_length = 0.66, outlet_diameter = 0.045,
-        packing = 0.78,
-    },
-}
-local sport = {
-    model = "inline_five",
-    muffler = {
-        inlet_length = 1.38, inlet_diameter = 0.062,
-        chamber_length = 0.28, chamber_diameter = 0.116,
-        outlet_length = 0.45, outlet_diameter = 0.060,
-        packing = 0.32,
-    },
-}
-local wagon = {
     model = "boxer_four",
+    muffler = {
+        inlet_length = 1.70, inlet_diameter = 0.057,
+        chamber_length = 0.49, chamber_diameter = 0.154,
+        outlet_length = 0.63, outlet_diameter = 0.054,
+        packing = 0.72,
+    },
+}
+-- Comet Sport: a 90s turbo straight six, smooth and rising, a free-flowing pipe.
+local sport = {
+    model = "inline_six",
+    muffler = {
+        inlet_length = 1.52, inlet_diameter = 0.064,
+        chamber_length = 0.30, chamber_diameter = 0.122,
+        outlet_length = 0.48, outlet_diameter = 0.062,
+        packing = 0.36,
+    },
+}
+-- Harbor Wagon: a family five, the half-order warble behind a long, packed box.
+local wagon = {
+    model = "inline_five",
     muffler = {
         inlet_length = 2.15, inlet_diameter = 0.052,
         chamber_length = 0.62, chamber_diameter = 0.182,
         outlet_length = 0.82, outlet_diameter = 0.049,
         packing = 0.88,
+    },
+}
+-- Asti Stradale: the classic 2.0 l turbo four, a hard edge at full throttle.
+local hatch = {
+    model = "inline_four",
+    muffler = {
+        inlet_length = 1.50, inlet_diameter = 0.056,
+        chamber_length = 0.42, chamber_diameter = 0.145,
+        outlet_length = 0.61, outlet_diameter = 0.053,
+        packing = 0.65,
     },
 }
 
@@ -40,4 +55,5 @@ end
 
 sound("motor_sport", function() return motor(sport, 850, -4) end)
 sound("motor_wagon", function() return motor(wagon, 800, -6) end)
+sound("motor_hatch", function() return motor(hatch, 900, -3) end)
 return motor(sedan, 900)
