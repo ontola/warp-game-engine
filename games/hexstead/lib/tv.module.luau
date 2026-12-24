@@ -30,6 +30,8 @@ function T.reset()
 	number_flash = { n = 0, t = 0 }
 end
 
+function T.eye(): vector return cam.pos end
+
 function T.cut() cam.cut = true end
 
 function T.focus(at: vector, dist: number, seconds: number)
@@ -44,11 +46,9 @@ function T.overview(seconds: number)
 	shot = { kind = "overview", left = seconds }
 end
 
-function T.win(points: { vector })
-	local c = v(0, 0, 0)
-	for _, p in points do c += p end
-	c /= math.max(#points, 1)
-	shot = { kind = "orbit", at = c, dist = 120, left = 999, t = 0 }
+-- Circle the winner's standard.
+function T.win(at: vector)
+	shot = { kind = "orbit", at = at, dist = 78, left = 999, t = 0 }
 end
 
 function T.aim(at: vector?)
@@ -92,7 +92,7 @@ function T.tick(dt: number, t: number, pid: number?)
 		shot.t += dt
 		local a = shot.t * 0.12
 		pos = shot.at + v(math.sin(a) * shot.dist, shot.dist * 0.55, math.cos(a) * shot.dist)
-		target = shot.at + v(0, 4, 0)
+		target = shot.at + v(0, 11, 0)
 	elseif shot.kind == "focus" and shot.left > 0 then
 		pos, target = framing(shot.at, shot.dist, shot.low)
 	elseif aim_at then
@@ -250,10 +250,11 @@ function T.draw(st, pid: number?, bot_plays, connected, grace: number)
 	for k, p in gg.players do
 		local ry = y + 52 * s + (k - 1) * row
 		if gg.turn == k and st.phase == "play" then
-			hud.polygon({ x + 12 * s, ry + 10 * s, x + 21 * s, ry + 16 * s, x + 12 * s, ry + 22 * s }, "#b0482a")
+			hud.polygon({ x + 7 * s, ry + 9 * s, x + 15 * s, ry + 15 * s, x + 7 * s, ry + 21 * s }, "#b0482a")
 		end
 		hud.circle(x + 36 * s, ry + 16 * s, 10 * s, "#00000050")
 		hud.circle(x + 36 * s, ry + 15 * s, 10 * s, p.color)
+		if not p.bot then hud.face(p.id, x + 20 * s, ry - 1 * s, 32 * s) end
 		text(p.name, x + 54 * s, ry + 1 * s, 20 * s, INK, "caps")
 		local note = if p.bot then "bot" elseif not connected(p.id) then "no phone yet" else `{R.cards(p)} cards`
 		if gg.long_road == k then note ..= " · Long Road" end
@@ -282,6 +283,7 @@ function T.draw(st, pid: number?, bot_plays, connected, grace: number)
 		paper(bx, by, bw, 80 * s, s)
 		hud.circle(bx + 34 * s, by + 40 * s, 15 * s, "#00000050")
 		hud.circle(bx + 34 * s, by + 39 * s, 15 * s, p.color)
+		if not p.bot then hud.face(p.id, bx + 11 * s, by + 16 * s, 46 * s) end
 		text(line, bx + 60 * s, by + 10 * s, 28 * s, INK, "caps")
 		text(note, bx + 60 * s, by + 46 * s, 17 * s, SOFT)
 

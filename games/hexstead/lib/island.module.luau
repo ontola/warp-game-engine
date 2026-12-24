@@ -5,13 +5,16 @@
 -- call every tick until it returns true.
 local Terrain = require("lib/terrain")
 local Decor = require("lib/decor")
+local Flags = require("lib/flags")
+local Pool = require("lib/pool")
 local v = vector.create
 
 local I = {}
 
 local HEX = Terrain.HEX
 local STEP = 1.5 -- ground grid spacing, metres
-local CHUNK = 64 -- grid cells per chunk side
+local CHUNK = 32 -- grid cells per chunk side
+local SPAN = 8 -- chunks along each side of the square every island fits in
 local HORIZON = 14000 -- how far the sea runs, metres
 local MARGIN = 46 -- metres of coast and sea floor around the outer fields
 
@@ -33,16 +36,17 @@ local function bytes3(a: number, b: number, c: number): number
 	return math.floor(a * 31 + 0.5) + math.floor(b * 31 + 0.5) * 32 + math.floor(c * 31 + 0.5) * 1024
 end
 
--- One chunk of the ground grid: cells [i0, i0 + n) x [j0, j0 + n).
-local function ground_chunk(isl, i0: number, j0: number, n: number, m: number)
+-- One chunk of the ground grid, its first corner at (x0, z0). All chunks have
+-- the same triangles, so the next island can use them again.
+local function ground_chunk(isl, x0: number, z0: number)
 	local t = isl.t
-	local x0, z0 = isl.min_x, isl.min_z
+	local n, m = CHUNK, CHUNK
 	local W = n + 3 -- one extra sample each side for normals
 	local hs, ua, ub = {}, {}, {}
 	for jj = 0, m + 2 do
 		for ii = 0, n + 2 do
-			local x = x0 + (i0 + ii - 1) * STEP
-			local z = z0 + (j0 + jj - 1) * STEP
+			local x = x0 + (ii - 1) * STEP
+			local z = z0 + (jj - 1) * STEP
 			local h, w1, w2, w3, w4, w5, w6 = Terrain.sample(t, x, z)
 			local k = jj * W + ii
 			hs[k] = h
@@ -56,8 +60,8 @@ local function ground_chunk(isl, i0: number, j0: number, n: number, m: number)
 	for jj = 1, m + 1 do
 		for ii = 1, n + 1 do
 			local k = jj * W + ii
-			local x = x0 + (i0 + ii - 1) * STEP
-			local z = z0 + (j0 + jj - 1) * STEP
+			local x = x0 + (ii - 1) * STEP
+			local z = z0 + (jj - 1) * STEP
 			local dx = (hs[k + 1] - hs[k - 1]) / (2 * STEP)
 			local dz = (hs[k + W] - hs[k - W]) / (2 * STEP)
 			local nl = math.sqrt(dx * dx + 1 + dz * dz)
@@ -67,26 +71,29 @@ local function ground_chunk(isl, i0: number, j0: number, n: number, m: number)
 			o += 32
 		end
 	end
-	local idx = table.create(n * m * 6)
-	local c = 1
-	for j = 0, m - 1 do
-		for i = 0, n - 1 do
-			local a = j * (n + 1) + i + 1
-			local b = a + 1
-			local d = a + (n + 1)
-			local e = d + 1
-			idx[c], idx[c + 1], idx[c + 2] = a, d, b
-			idx[c + 3], idx[c + 4], idx[c + 5] = b, d, e
-			c += 6
+	local function indices()
+		local idx = table.create(n * m * 6)
+		local c = 1
+		for j = 0, m - 1 do
+			for i = 0, n - 1 do
+				local a = j * (n + 1) + i + 1
+				local b = a + 1
+				local d = a + (n + 1)
+				local e = d + 1
+				idx[c], idx[c + 1], idx[c + 2] = a, d, b
+				idx[c + 3], idx[c + 4], idx[c + 5] = b, d, e
+				c += 6
+			end
 		end
+		return idx
 	end
-	local id, err = world.mesh({ { data = buf, indices = idx, surface = 1, roughness = 0.9 } }, { pos = isl.at, tag = "ground", reshape = 400 })
-	if not id then error(err) end
-	table.insert(isl.ids, id)
+	table.insert(isl.ids, Pool.mesh("ground", buf, { surface = 1, roughness = 0.9, radius = 400, indices = indices }, { pos = isl.at, tag = "ground" }))
 end
 
 -- The sea: one grid, fine over the shelf and coarser out to the horizon,
--- each vertex carrying the depth of the sea floor under it.
+-- each vertex carrying the depth of the sea floor under it. The middle
+-- follows the island; the rest (beyond OPEN metres) is the same for all.
+local OPEN = 420
 local function sea_axis(lo: number, hi: number): { number }
 	local out = {}
 	local x = lo - 6
@@ -115,8 +122,9 @@ end
 
 local function sea(isl)
 	local t = isl.t
-	local xs = sea_axis(isl.min_x - 60, isl.max_x + 60)
-	local zs = sea_axis(isl.min_z - 60, isl.max_z + 60)
+	-- The same lines for every island, so its mesh serves them all.
+	local xs = sea_axis(-240, 240)
+	local zs = sea_axis(-240, 240)
 	local nx, nz = #xs, #zs
 	local buf = buffer.create(nx * nz * 32)
 	local o = 0
@@ -124,25 +132,44 @@ local function sea(isl)
 		for i = 1, nx do
 			local x, z = xs[i], zs[j]
 			local far = math.max(math.abs(x), math.abs(z))
-			local depth = if far > 420 then math.min(14 + far * 0.01, 40) else -Terrain.height(t, x, z)
+			local depth = if far > OPEN then math.min(14 + far * 0.01, 40) else -Terrain.height(t, x, z)
 			buffer.writef32(buf, o, x); buffer.writef32(buf, o + 4, 0); buffer.writef32(buf, o + 8, z)
 			buffer.writef32(buf, o + 12, 0); buffer.writef32(buf, o + 16, 1); buffer.writef32(buf, o + 20, 0)
 			buffer.writef32(buf, o + 24, depth); buffer.writef32(buf, o + 28, 0)
 			o += 32
 		end
 	end
-	local idx = {}
-	for j = 0, nz - 2 do
-		for i = 0, nx - 2 do
-			local a = j * nx + i + 1
-			local d = a + nx
-			table.insert(idx, a); table.insert(idx, d); table.insert(idx, a + 1)
-			table.insert(idx, a + 1); table.insert(idx, d); table.insert(idx, d + 1)
+	-- The cells of the middle: up to the first line past OPEN on each side.
+	local function span(axis: { number }): (number, number)
+		local lo, hi = 1, #axis
+		for k, x in axis do
+			if x < -OPEN then lo = k end
+			if x > OPEN then hi = math.min(hi, k) end
+		end
+		return lo, hi
+	end
+	local i0, i1 = span(xs)
+	local j0, j1 = span(zs)
+	local w = i1 - i0 + 1
+	local middle = buffer.create(w * (j1 - j0 + 1) * 32)
+	for j = j0, j1 do buffer.copy(middle, (j - j0) * w * 32, buf, ((j - 1) * nx + i0 - 1) * 32, w * 32) end
+	local function cells(a0: number, a1: number, b0: number, b1: number, width: number, skip: boolean)
+		return function()
+			local idx = {}
+			for j = b0, b1 - 1 do
+				for i = a0, a1 - 1 do
+					if skip and i >= i0 and i < i1 and j >= j0 and j < j1 then continue end
+					local a = (j - 1) * width + i
+					local d = a + width
+					table.insert(idx, a); table.insert(idx, d); table.insert(idx, a + 1)
+					table.insert(idx, a + 1); table.insert(idx, d); table.insert(idx, d + 1)
+				end
+			end
+			return idx
 		end
 	end
-	local id, err = world.mesh({ { data = buf, indices = idx, surface = 2, roughness = 0.1 } }, { pos = isl.at, tag = "sea" })
-	if not id then error(err) end
-	table.insert(isl.ids, id)
+	table.insert(isl.ids, Pool.mesh("sea", middle, { surface = 2, roughness = 0.1, radius = 990, indices = cells(1, w, 1, j1 - j0 + 1, w, false) }, { pos = isl.at, tag = "sea" }))
+	table.insert(isl.ids, Pool.mesh("ocean", buf, { surface = 2, roughness = 0.1, indices = cells(1, nx, 1, nz, nx, true) }, { pos = isl.at, tag = "sea" }))
 end
 
 -- The lake's water: a disc over the bowl in the lake field.
@@ -168,22 +195,24 @@ local function lake(isl, tile)
 			put(cx + math.cos(a) * R * i / rings, cz + math.sin(a) * R * i / rings)
 		end
 	end
-	local idx = {}
-	for k = 0, sides - 1 do
-		table.insert(idx, 1); table.insert(idx, 2 + (k + 1) % sides); table.insert(idx, 2 + k)
-	end
-	for i = 1, rings - 1 do
+	local function indices()
+		local idx = {}
 		for k = 0, sides - 1 do
-			local a = 2 + (i - 1) * sides + k
-			local b = 2 + (i - 1) * sides + (k + 1) % sides
-			local c = a + sides
-			local d = b + sides
-			table.insert(idx, a); table.insert(idx, b); table.insert(idx, d)
-			table.insert(idx, a); table.insert(idx, d); table.insert(idx, c)
+			table.insert(idx, 1); table.insert(idx, 2 + (k + 1) % sides); table.insert(idx, 2 + k)
 		end
+		for i = 1, rings - 1 do
+			for k = 0, sides - 1 do
+				local a = 2 + (i - 1) * sides + k
+				local b = 2 + (i - 1) * sides + (k + 1) % sides
+				local c = a + sides
+				local d = b + sides
+				table.insert(idx, a); table.insert(idx, b); table.insert(idx, d)
+				table.insert(idx, a); table.insert(idx, d); table.insert(idx, c)
+			end
+		end
+		return idx
 	end
-	local id = world.mesh({ { data = buf, indices = idx, surface = 2, roughness = 0.1 } }, { pos = isl.at, tag = "lake", reshape = 400 })
-	table.insert(isl.ids, id :: number)
+	table.insert(isl.ids, Pool.mesh("lake", buf, { surface = 2, roughness = 0.1, radius = 400, indices = indices }, { pos = isl.at, tag = "lake" }))
 end
 
 -- ------------------------------------------------------------ build
@@ -203,12 +232,20 @@ function I.build(g, at: vector, seed: number)
 	isl.max_x = max_x + HEX + MARGIN
 	isl.min_z = min_z - HEX - MARGIN
 	isl.max_z = max_z + HEX + MARGIN
-	local ni = math.ceil((isl.max_x - isl.min_x) / STEP)
-	local nj = math.ceil((isl.max_z - isl.min_z) / STEP)
 	local steps = {}
-	for j0 = 0, nj - 1, CHUNK do
-		for i0 = 0, ni - 1, CHUNK do
-			table.insert(steps, function() ground_chunk(isl, i0, j0, math.min(CHUNK, ni - i0), math.min(CHUNK, nj - j0)) end)
+	local side = CHUNK * STEP
+	for j = 0, SPAN - 1 do
+		for i = 0, SPAN - 1 do
+			local x0, z0 = (i - SPAN / 2) * side, (j - SPAN / 2) * side
+			-- Only where there is a field or its coast.
+			for _, tile in g.tiles do
+				local x, z = Terrain.center(tile.q, tile.r)
+				local dx, dz = math.max(x0 - x, x - x0 - side, 0), math.max(z0 - z, z - z0 - side, 0)
+				if dx * dx + dz * dz < (HEX + MARGIN) ^ 2 then
+					table.insert(steps, function() ground_chunk(isl, x0, z0) end)
+					break
+				end
+			end
 		end
 	end
 	table.insert(steps, function() sea(isl) end)
@@ -218,6 +255,7 @@ function I.build(g, at: vector, seed: number)
 	-- Then what grows and stands on each field.
 	table.insert(steps, function()
 		for _, f in Decor.steps(isl) do table.insert(steps, f) end
+		for _, f in Flags.steps(isl) do table.insert(steps, f) end
 	end)
 	isl.total = #steps
 	local k = 0
@@ -234,8 +272,15 @@ function I.build(g, at: vector, seed: number)
 	return isl, job
 end
 
+-- Spares for the next island, built while this one still stands: a twin of
+-- everything on it, and ground for the widest coast.
+function I.reserve(isl)
+	Pool.twin(isl.ids)
+	Pool.reserve("ground", SPAN * SPAN * 2)
+end
+
 function I.remove(isl)
-	for _, id in isl.ids do world.remove(id) end
+	for _, id in isl.ids do Pool.remove(id) end
 	for _, id in isl.plants do plants.remove(id) end
 	isl.ids, isl.plants = {}, {}
 end
