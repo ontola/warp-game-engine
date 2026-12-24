@@ -234,7 +234,7 @@ fn all_lots_change_roofs_and_contacts_with_four_active_rooms_in_budget() {
                 -- ruins budget covers rooms, debris and chips on top of it, plus
                 -- 240 for the facade meshes and rooftop solids (one mesh and up
                 -- to six solids a building).
-                local props = #state.city.breakables.items
+                local props = props.count()
                 assert(t.peak<=world.capacity() and t.peak<=2544+props, "entity budget: "..t.peak.." with "..props.." street props")
                 assert(#state.district.fx.events<=4)
             end

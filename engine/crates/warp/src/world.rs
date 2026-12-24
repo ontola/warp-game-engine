@@ -350,6 +350,8 @@ fn pick_level(levels: &[Level], current: usize, px: f32) -> usize {
 
 pub struct World {
     pub(crate) fleet: Option<physics::vehicle::fleet::Fleet>,
+    /// Breakable props (`props`), knocked by the fleet's cars and blasts.
+    pub(crate) props: crate::props::Props,
     pub entities: BTreeMap<u32, Entity>,
     next: u32,
     pub scene: Scene,
@@ -435,7 +437,7 @@ impl World {
         let m = scene.add_material(material(&Look::default()));
         let cube = scene.add_mesh(&primitives::cube(m).mesh());
         let slots = Slots::reserve(&mut scene, max_entities);
-        let mut w = World { fleet: None, entities: BTreeMap::new(), next: 1, scene, slots, materials: HashMap::new(), meshes: HashMap::new(), models: HashMap::new(), shared_geometry: HashMap::new(), geometry: Default::default(), dents: Default::default(), warmed: BTreeMap::new(), rebuild: true, added: Vec::new(), dir: dir.to_path_buf(), fx: Fx::default(), explosions: None, baked_explosion_smoke: false, explosion_budget: render::fx::ExplosionBudget::LOW, sparks: None, draws_gpu_particles: true, explosions_prepared: None, lens_prepared: None, debris_live: false };
+        let mut w = World { fleet: None, props: Default::default(), entities: BTreeMap::new(), next: 1, scene, slots, materials: HashMap::new(), meshes: HashMap::new(), models: HashMap::new(), shared_geometry: HashMap::new(), geometry: Default::default(), dents: Default::default(), warmed: BTreeMap::new(), rebuild: true, added: Vec::new(), dir: dir.to_path_buf(), fx: Fx::default(), explosions: None, baked_explosion_smoke: false, explosion_budget: render::fx::ExplosionBudget::LOW, sparks: None, draws_gpu_particles: true, explosions_prepared: None, lens_prepared: None, debris_live: false };
         w.materials.insert(Look::default().key(), m);
         w.meshes.insert((0, m), cube);
         w
@@ -845,6 +847,7 @@ impl World {
             self.rebuild = true;
         }
         self.fleet = None;
+        self.props = Default::default();
         let ids: Vec<u32> = self.entities.keys().copied().collect();
         for id in ids { self.remove(id); }
         self.fx = Fx::default();

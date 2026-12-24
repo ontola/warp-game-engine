@@ -944,6 +944,7 @@ fn data_file(c: &Core, name: &str) -> mlua::Result<std::path::PathBuf> {
 pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
     crate::storage::register(lua, api, core.clone())?;
     crate::vehicles::register(lua, api, core.clone())?;
+    crate::props::register(lua, api, core.clone())?;
     crate::motion::register(lua, api, core.clone())?;
     let define_table = |name: &str, t: Table, fns: Vec<(&str, mlua::Function)>| -> mlua::Result<()> {
         for (k, f) in fns { t.raw_set(k, f)?; }

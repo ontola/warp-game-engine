@@ -40,8 +40,12 @@ over the crest for the landing.
 
 Cars can knock down reflector posts, ford poles, chevron signs and flagpoles.
 Each marker tips in the direction of the impact, bounces against the bank
-and stays down for everyone on that stage. These lightweight markers leave
-the car's handling unchanged.
+and stays down for everyone on that stage. Straw bales on the inside of
+tight hairpins and orange cones lining the start fly loose when struck,
+tumble and land on the bank, with Warp's shared breakable props
+([`physics::knockdown`](../../engine/docs/physics.md#breakable-props-physicsknockdown-luau-props),
+the same as Donut Patrol's street). These lightweight markers leave the
+car's handling unchanged.
 
 The tyre model, AI speed plan and road shader read the same two-metre
 surface rows. Gravel scatters over worn lane markings at a change of surface.
