@@ -241,9 +241,10 @@ end
 
 local function init()
 	sky.set("afternoon:clear")
-	light.set({ sun = B.SUN, exposure = 13.45 })
+	light.set({ sun = B.SUN, exposure = 13.65 })
 	post.set({ bloom = 0.3, vignette = 0.34, saturation = 1.08, contrast = 1.14 })
-	world.warm("sphere", { color = "#ffd27a", emissive = 2, surface = false })
+	world.warm("sphere", { color = "#bfe6ff", emissive = 6, surface = false })
+	world.warm("cube", { color = "#bfe6ff", emissive = 6, surface = false })
 	for _, m in { "shard_a", "shard_b", "shard_gold", "shard_silver" } do world.warm(`assets/court/{m}.glb`, {}) end
 	world.warm("cube", { color = "#fff0d0", emissive = 0.9, surface = false })
 	fx.warm_explosions()

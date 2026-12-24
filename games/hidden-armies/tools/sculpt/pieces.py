@@ -363,7 +363,9 @@ def bearer(P):
     gr = b.arm('R', (0.37, 0.33, 1.24 + z), elbow=(1, -0.1, -0.8), grip=(0, 0.0, 1))
     b.arm('L', (-0.02, 0.30, 1.06 + z), elbow=(-1, 0, -0.7), grip=(-0.2, 0, 1))
     V = b.verts(); black = cloth('black_' + P['team'], (0.026, 0.017, 0.017) if P['team'] == 'sun' else (0.013, 0.017, 0.030))
-    out = tunic(b, V, black, 0.016, True, 8); col = collider(b, V); out.append(skirt(b, V, black, 1.04 + z, 0.10 + z, flare=0.05, colliders=col, rows=44)); T = V[(b.mass('spine', 'clavicle', 'shoulder', 'upperarm') > 0.5)]
+    out = tunic(b, V, black, 0.016, True, 8); col = collider(b, V); robe = skirt(b, V, black, 1.04 + z, 0.10 + z, flare=0.05, colliders=col, rows=44); out.append(robe)
+    # The cloak falls over the robe, not through it.
+    under = robe.copy(); under.data = robe.data.copy(); bpy.context.scene.collection.objects.link(under); under['tool'] = True; col = col + [under]; T = V[(b.mass('spine', 'clavicle', 'shoulder', 'upperarm') > 0.5)]
     # The cloak: a bell from the neck over the arms to the ground.
     n, rows = 120, 84; cen = np.array([0, 0.03])
     def f(u, v):

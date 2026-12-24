@@ -168,6 +168,39 @@ function M.play(state, ev)
 	end
 end
 
+-- ------------------------------------------------------------ lightning
+
+-- Two jagged strands between two points, a new shape for every `beat`.
+local JOINTS = 9
+local function lightning(s, from: vector, to: vector, on: boolean, beat: number)
+	if not on then
+		if s.arcs then
+			for _, id in s.arcs do world.remove(id) end
+			s.arcs = nil
+		end
+		return
+	end
+	if not s.arcs then
+		s.arcs = {}
+		for i = 1, JOINTS * 2 do s.arcs[i] = world.spawn("cube", { pos = HIDDEN, size = 0.02, color = "#bfe6ff", emissive = 6, solid = false, surface = false, tag = "rubble" }) end
+	end
+	local function noise(k: number): number return (sin(k * 12.9898 + beat * 78.233) * 43758.5453) % 1 - 0.5 end
+	for strand = 0, 1 do
+		local a = from
+		for i = 1, JOINTS do
+			local u = i / JOINTS
+			local wide = sin(u * pi) * (0.22 + strand * 0.16)
+			local k = strand * 40 + i * 3
+			local b = lerp(from, to, u) + v(noise(k), noise(k + 1), noise(k + 2)) * wide
+			local d = b - a
+			local l = magnitude(d)
+			local thick = if strand == 0 then 0.026 else 0.012
+			world.set(s.arcs[strand * JOINTS + i], { pos = (a + b) / 2, rot = v(math.asin(clamp(d.y / l, -1, 1)), face(d), 0), size = v(thick, thick, l * 1.04) })
+			a = b
+		end
+	end
+end
+
 -- ------------------------------------------------------------ rubble
 
 -- Stone chunks and torn plate thrown from `at`; they bounce, lie and sink away.
@@ -285,7 +318,12 @@ local function battle(state, t: number)
 			flash(s, to + v(0, 1, 0), "#ffb060", 2500, 0.8)
 		end
 		if once(s, "boom", C + 0.7, t) then
-			fx.explosion(to + v(0, 0.5, 0), 1.3, 5)
+			-- The kegs go: a fireball, burning splinters, a cloud of black smoke.
+			local heart = to + v(0, 0.45, 0)
+			B.fire(heart, UP, { count = 420, radius = 0.22, spread = 1.6, speed = { 1.0, 6.5 }, life = { 0.3, 0.95 }, size = { 0.24, 0.62 }, glow = 16000 })
+			fx.particles(heart, { preset = "burning", count = 46, spread = 1.4, speed = { 2, 6.5 }, life = { 0.6, 1.4 }, size = { 0.022, 0.010 }, direction = UP })
+			fx.particles(heart, { preset = "dust", count = 150, radius = 0.25, spread = 1.5, speed = { 0.6, 2.6 }, life = { 1.2, 2.8 }, size = { 0.22, 0.75 }, color = "#2b2622c0", color_end = "#4a443e00", gravity = -0.7 })
+			for k = 0, 1 do shatter(s, heart, def.team, 5 + k) end
 			fx.particles(to + v(0, 0.4, 0), { preset = "embers", count = 60, speed = { 2, 6 }, life = { 0.8, 1.8 } })
 			flash(s, to + v(0, 1.2, 0), "#ffa050", 16000, 0.9)
 			shake(s, 0.16)
@@ -322,7 +360,7 @@ local function battle(state, t: number)
 		-- A bolt from the staff.
 		local w_at = if winner == "attacker" then pa else pd
 		local dir = if winner == "attacker" then d else -d
-		local staff = w_at + v(0, 2.42 * M.SCALE, 0) + cross(dir, UP) * 0.24
+		local staff = w_at + v(0, 2.34 * M.SCALE, 0) + cross(dir, UP) * 0.24 + dir * 0.21
 		local target = (if winner == "attacker" then pd else pa) + v(0, 0.85, 0)
 		if once(s, "charge", C, t) then
 			sound.play("ion_burst", { at = staff, db = -4 })
@@ -331,18 +369,27 @@ local function battle(state, t: number)
 			flash(s, staff + s.side * 0.4, "#8fd0ff", 5000, 0.9)
 		end
 		if s.bolt then
-			local u = phase(t, C + 0.45, C + 0.85)
-			local at = lerp(staff, target, u) + v(0, sin(u * pi) * 0.25, 0)
-			world.set(s.bolt, { pos = at, size = 0.16 + sin(t * 40) * 0.03 })
-			if u > 0 and u < 1 then fx.particles(at, { preset = "sparks", size = { 0.014, 0.005 }, count = 6, color = "#a8dcff", speed = { 0.1, 0.4 }, life = { 0.2, 0.4 } }) end
-			if u >= 1 then
+			-- The light gathers, then jumps the gap as lightning.
+			local u = phase(t, C, C + 0.5)
+			world.set(s.bolt, { pos = staff + v(0, 0.02, 0), size = 0.05 + u * 0.13 + sin(t * 40) * 0.02 })
+			local strike = t >= C + 0.5 and t < C + 1.0
+			lightning(s, staff, target, strike, math.floor(t * 20))
+			if once(s, "strike", C + 0.5, t) then
+				sound.play("explosion_bang", { at = target, db = -6, pitch = 1.4 })
+				shake(s, 0.10)
+			end
+			if strike then
+				local beat = math.floor(t * 20)
+				if once(s, "z" .. beat, 0, t) then
+					flash(s, (staff + target) / 2 + s.side * 0.7, "#8fd0ff", 9000, 0.16)
+					fx.particles(target, { preset = "sparks", size = { 0.014, 0.005 }, count = 26, color = "#a8dcff", speed = { 1, 3.4 } })
+				end
+			end
+			if t >= C + 1.0 then
+				lightning(s, staff, target, false, 0)
 				world.remove(s.bolt)
 				s.bolt = nil
-				fx.explosion(target, 0.6, 3)
-				flash(s, target + s.side * 0.6, "#8fd0ff", 12000, 0.8)
-				shake(s, 0.08)
-				fx.particles(target, { preset = "sparks", size = { 0.014, 0.005 }, count = 50, color = "#a8dcff", speed = { 1, 3 } })
-				sound.play("explosion_bang", { at = target, db = -8, pitch = 1.4 })
+				fx.particles(target, { preset = "dust", count = 40, speed = { 0.3, 1.2 }, size = { 0.08, 0.26 }, gravity = -0.6 })
 			end
 		end
 	elseif why == "spy" then
@@ -611,6 +658,7 @@ function M.tick(state, dt: number)
 			s.busy = false
 			s.ev = s.ev and s.ev.kind ~= "intro" and s.ev or nil
 			if s.bolt then world.remove(s.bolt); s.bolt = nil end
+			lightning(s, HIDDEN, HIDDEN, false, 0)
 			for _, p in g.pieces do
 				local f = state.figs[key(p.id)]
 				if f then f.open = p.revealed end

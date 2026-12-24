@@ -10,8 +10,8 @@ from body import Body, unit, rot, frame
 
 TAU = 2 * math.pi
 TEAMS = {
-    'sun': dict(cloth=(0.235, 0.008, 0.007), cloth2=(0.62, 0.33, 0.06), metal='gold', plate=(0.62, 0.56, 0.47), scale=(0.23, 0.022, 0.012), belly=(0.55, 0.30, 0.10), stone=(0.22, 0.18, 0.14)),
-    'moon': dict(cloth=(0.010, 0.040, 0.21), cloth2=(0.50, 0.56, 0.66), metal='silver', plate=(0.45, 0.50, 0.58), scale=(0.016, 0.060, 0.17), belly=(0.33, 0.42, 0.50), stone=(0.135, 0.15, 0.175)),
+    'sun': dict(cloth=(0.165, 0.007, 0.006), cloth2=(0.62, 0.33, 0.06), metal='gold', plate=(0.62, 0.56, 0.47), scale=(0.23, 0.022, 0.012), belly=(0.55, 0.30, 0.10), stone=(0.22, 0.18, 0.14)),
+    'moon': dict(cloth=(0.009, 0.030, 0.150), cloth2=(0.50, 0.56, 0.66), metal='silver', plate=(0.45, 0.50, 0.58), scale=(0.016, 0.060, 0.17), belly=(0.33, 0.42, 0.50), stone=(0.135, 0.15, 0.175)),
 }
 
 

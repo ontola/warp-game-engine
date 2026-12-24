@@ -12,7 +12,7 @@ import kit
 HERE = os.path.dirname(os.path.abspath(__file__)); GAME = os.path.join(HERE, '..', '..'); PIECES = os.path.join(GAME, 'assets', 'pieces')
 # The bust each shield shows: middle height, width, and the camera's bearing.
 BUST = dict(dragon=(1.66, 0.86, 50), knight=(1.72, 0.98, 24), captain=(1.78, 1.02, 24), soldier=(1.70, 0.98, 24), wizard=(1.72, 1.00, 24),
-            sapper=(1.66, 0.98, 24), scout=(1.66, 0.98, 24), spy=(1.10, 1.15, 24), bearer=(1.72, 1.02, 24), trap=(0.72, 1.45, 24), crown=(0.98, 1.10, 18))
+            sapper=(1.66, 0.98, 24), scout=(1.66, 0.98, 24), spy=(1.36, 1.05, 24), bearer=(1.72, 1.02, 24), trap=(0.72, 1.45, 24), crown=(0.98, 1.10, 18))
 
 
 def load(path):
