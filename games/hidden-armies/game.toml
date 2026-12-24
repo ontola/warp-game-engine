@@ -1,0 +1,19 @@
+# Hidden Armies: a hidden-rank battle board game for the big screen. Two
+# armies of clay figurines on a table-top field; your phone shows your own
+# ranks and is where you set up and move. Battles play out on the TV.
+title = "Hidden Armies"
+id = "hidden-armies"
+tick_rate = 60
+# One shared view of the table for everyone.
+split = false
+max_people = 6
+players = 1
+bots = 0
+min_players = 1
+seed = 3
+fresh_seed = true
+sky = "afternoon:clear"
+companion = "phone/index.html"
+max_entities = 1200
+steps = 8000000
+memory_mb = 192

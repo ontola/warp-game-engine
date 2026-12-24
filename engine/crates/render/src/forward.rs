@@ -144,7 +144,8 @@ pub(crate) fn fixed_mesh(scene:&Scene,mesh:&crate::scene::MeshRef,lit:bool)->Opt
     Some((finest,levels.collect()))
 }
 impl Forward {
-    pub fn new(gpu:&Gpu,scene:&Scene,materials:&wgpu::Buffer,lit:Option<LitInputs>)->Self {
+    /// With pauses ([`crate::slowly`]).
+    pub async fn slowly(gpu:&Gpu,scene:&Scene,materials:&wgpu::Buffer,lit:Option<LitInputs<'_>>)->Self {
         let mut indices=Vec::new();let mut meshes=Vec::new();let mut ranges=HashMap::new();
         // One LOD cut for the whole scene: the coarsest clusters whose error
         // stays within `error` metres (the minimum renderer, phones), or the
@@ -189,6 +190,7 @@ impl Forward {
             }
             per_mesh.push((triangles-before,meshes.len()));
             ranges.insert((mesh.first_cluster,mesh.cluster_count),meshes.len());meshes.push(Mesh{lods});
+            crate::slowly::pause().await;
         }
         #[cfg(not(target_arch="wasm32"))]
         crate::fixed_cuts::forget();
@@ -203,6 +205,7 @@ impl Forward {
             rigid_models.push(start..indices.len()as u32);
         }
         let vertices=gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("minimal vertices"),contents:bytemuck::cast_slice(&all_vertices),usage:wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::COPY_DST});
+        crate::slowly::pause().await;
         let palette=gpu.device.create_buffer(&wgpu::BufferDescriptor{label:Some("minimal joints"),size:(PALETTE_ROWS*16)as u64,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         if indices.is_empty(){indices.push(0);}
         let indices=gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("minimal indices"),contents:bytemuck::cast_slice(&indices),usage:wgpu::BufferUsages::INDEX});

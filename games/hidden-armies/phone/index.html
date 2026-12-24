@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#1b130c">
+  <title>Hidden Armies · Your army</title>
+  <link rel="stylesheet" href="phone.css">
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">Hidden Armies</div>
+    <span id="side" class="side" hidden></span>
+  </header>
+  <section id="reconnecting" role="status">
+    <h2>Joining the battle</h2><p>Your army will appear here.</p>
+  </section>
+  <div id="game" hidden>
+    <section id="status" aria-live="polite">
+      <h2 id="headline"></h2>
+      <p id="detail"></p>
+    </section>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <div id="board" role="grid" aria-label="The battlefield"></div>
+    <section id="setup" hidden>
+      <p class="hint">Tap two of your pieces to swap them. Keep your Crown safe behind traps.</p>
+      <div class="buttons">
+        <button id="shuffle" type="button">New setup</button>
+        <button id="ready" class="primary" type="button">Ready</button>
+      </div>
+    </section>
+    <section id="over" hidden>
+      <button id="again" class="primary" type="button">Play again</button>
+    </section>
+    <section id="armies">
+      <div class="fallen"><span class="label">Fallen</span><span id="fallen-you"></span></div>
+      <div class="fallen"><span class="label">Enemy fallen</span><span id="fallen-them"></span></div>
+    </section>
+    <details id="legend">
+      <summary>Your army</summary>
+      <ul id="kinds"></ul>
+    </details>
+  </div>
+</main>
+<script src="/assets/companion.js"></script><script src="phone.js"></script>
+</body>
+</html>

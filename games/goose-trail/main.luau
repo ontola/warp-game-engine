@@ -1,0 +1,214 @@
+--!strict
+-- Goose Trail: the old goose game on a spiral of stepping stones round an
+-- island, for the whole family. Throw the two dice from your phone (or A on
+-- a controller); your clay goose in your lobby colour hops along, flies on
+-- from the goose stones, rests at the inn, falls in the well, gets lost in
+-- the maze and fears the skeleton. First exactly on 63 wins.
+local R = require("lib/rules")
+local T = require("lib/trail")
+local P = require("lib/pieces")
+local Show = require("lib/show")
+local Clay = require("lib/clay")
+local rules_test = require("lib/rules_test")
+local v = vector.create
+
+local BOT_THINK = 1.1
+-- A person whose phone is gone gets this long, then their goose throws by itself.
+local AWAY_SECONDS = 12
+
+local function key(id): string return tostring(id) end
+local function hex(c: vector): string
+	local function b(x: number) return math.clamp(math.floor(x * 255 + 0.5), 0, 255) end
+	return string.format("#%02x%02x%02x", b(c.x), b(c.y), b(c.z))
+end
+
+local function seat_of(id): number?
+	for i, p in state.g.players do
+		if p.id == id then return i end
+	end
+	return nil
+end
+
+local function is_bot(i: number): boolean
+	if state.autoplay then return true end
+	local p = players.get(state.g.players[i].id)
+	return p == nil or p.bot
+end
+
+local function view(p): any
+	local g = state.g
+	local me = seat_of(p.id)
+	local list = {}
+	for i, q in g.players do
+		table.insert(list, { name = state.names[i], color = state.colors[i], pos = q.pos, rest = q.rest, stuck = q.stuck, bot = is_bot(i), you = i == me })
+	end
+	local last: any = nil
+	if g.last then
+		local e = g.last
+		last = { player = e.player, dice = e.dice, from = e.from, to = e.to, note = e.note, freed = e.freed, steps = e.steps }
+	end
+	return {
+		type = "state", revision = g.revision, phase = g.phase, you = me or 0, turn = g.turn, busy = state.show.busy,
+		yours = me ~= nil and me == g.turn and g.phase == "play" and not state.show.busy,
+		players = list, last = last, winner = g.winner,
+	}
+end
+
+local function publish()
+	for _, p in players.list() do
+		if not p.bot and phone.connected(p.id) then phone.send(p.id, view(p)) end
+	end
+end
+
+local function new_game()
+	for _, id in world.find("goose") do world.remove(id) end
+	local ids, names, colors = {}, {}, {}
+	for _, p in players.list() do
+		if #ids >= 6 then break end
+		table.insert(ids, p.id)
+		table.insert(names, p.name)
+		table.insert(colors, hex(p.color))
+	end
+	state.g = R.new(ids)
+	state.names, state.colors = names, colors
+	state.show = Show.new()
+	state.geese = {}
+	for i, c in colors do
+		state.geese[i] = P.goose(Clay.hex(c))
+	end
+	state.bot_at = 0
+	state.turn_at = game.time()
+	state.over_at = 0
+	Show.say(state, "Goose Trail", "First exactly on 63 wins", "goose")
+	publish()
+end
+
+local function throw(i: number): string?
+	local g = state.g
+	if g.phase ~= "play" then return "The game is over." end
+	if g.turn ~= i then return "It is not your turn." end
+	if state.show.busy then return "Wait for the goose." end
+	local a, b = random.int(1, 6), random.int(1, 6)
+	local ev = R.throw(g, a, b)
+	Show.play(state, ev)
+	if g.phase == "over" then game.log(`{state.names[ev.player]} won Goose Trail`) end
+	publish()
+	return nil
+end
+
+local function init()
+	sky.set("morning:clear")
+	post.set({ bloom = 0.22, vignette = 0.25, saturation = 1.1, contrast = 1.03 })
+	T.build(11)
+	state.dice = { P.die(Clay.hex("fbf6ea"), Clay.hex("c23b2a")), P.die(Clay.hex("fbf6ea"), Clay.hex("1d1d22")) }
+	for _, id in state.dice do world.set(id, { visible = false }) end
+	new_game()
+end
+
+local function tick(dt: number, input)
+	local g = state.g
+	for _, p in players.list() do
+		local inp = input[p.id]
+		if not p.bot and inp and inp.pressed.south then
+			local i = seat_of(p.id)
+			if g.phase == "over" then
+				if game.time() - state.over_at > 3 then new_game() end
+			elseif i then
+				throw(i)
+			end
+		end
+	end
+	g = state.g
+	if g.phase == "play" and not state.show.busy then
+		local i = g.turn
+		if is_bot(i) then
+			if state.bot_at == 0 then state.bot_at = game.time() + BOT_THINK end
+			if game.time() >= state.bot_at then
+				state.bot_at = 0
+				throw(i)
+			end
+		else
+			-- Someone whose phone dropped out never holds up the table.
+			local id = g.players[i].id
+			if state.had_phone and state.had_phone[key(id)] and not phone.connected(id) and game.time() - state.turn_at > AWAY_SECONDS then
+				throw(i)
+			end
+		end
+	end
+	local was = state.show.busy
+	Show.tick(state, dt)
+	if was and not state.show.busy then
+		state.turn_at = game.time()
+		if g.phase == "over" then state.over_at = game.time() end
+		publish()
+	end
+end
+
+local function whose(i: number): string
+	if is_bot(i) then return `{state.names[i]} is throwing…` end
+	local p = players.get(state.g.players[i].id)
+	if p and phone.connected(p.id) then return `{state.names[i]}: throw on your phone` end
+	return `{state.names[i]}: press A to throw`
+end
+
+local function phone_message(p, data)
+	if type(data) ~= "table" then return end
+	if data.action == "sync" then
+		phone.send(p.id, view(p))
+		return
+	end
+	local i = seat_of(p.id)
+	if data.action == "throw" and i then
+		local err = throw(i)
+		if err then
+			phone.send(p.id, { type = "error", text = err })
+			return
+		end
+	elseif data.action == "again" and state.g.phase == "over" then
+		new_game()
+		return
+	end
+	publish()
+end
+
+local function phone_changed(p, on: boolean)
+	state.had_phone = state.had_phone or {}
+	if on then
+		state.had_phone[key(p.id)] = true
+		phone.send(p.id, view(p))
+	end
+end
+
+local function players_changed()
+	-- Before the first throw the table is rebuilt for the new party; later
+	-- joiners watch this game and play the next.
+	local thrown = false
+	for _, q in state.g.players do
+		if q.throws > 0 then thrown = true end
+	end
+	if not thrown then new_game() else publish() end
+end
+
+return {
+	init = init,
+	tick = tick,
+	draw = function() Show.draw(state, whose) end,
+	phone_message = phone_message,
+	phone_changed = phone_changed,
+	players_changed = players_changed,
+	controls = { { "A", "Throw the dice" } },
+	debug = {
+		new_game = new_game,
+		selftest = rules_test.run,
+		-- Force a throw for shots: debug.throw(a, b) for whoever's turn it is.
+		throw = function(a: number, b: number, at: number?)
+			local g = state.g
+			if at then g.players[g.turn].pos = at end
+			g.players[g.turn].throws = math.max(1, g.players[g.turn].throws)
+			local ev = R.throw(g, a, b)
+			Show.play(state, ev)
+			publish()
+			return ev.note
+		end,
+	},
+}
