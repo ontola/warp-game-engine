@@ -3,23 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#1c3a2a">
+  <meta name="theme-color" content="#1d130b">
   <title>Goose Trail</title>
   <link rel="stylesheet" href="phone.css">
 </head>
 <body>
 <main>
-  <header><div class="brand">Goose Trail</div><span id="me" class="me"></span></header>
+  <header>
+    <div class="goose" id="goose" aria-hidden="true"><i></i></div>
+    <div><h1>Goose Trail</h1><p id="me"></p></div>
+  </header>
   <section id="reconnecting" role="status"><h2>Joining the trail</h2><p>Your goose will appear here.</p></section>
   <div id="game" hidden>
-    <section id="status" aria-live="polite">
+    <section id="status" class="plaque" aria-live="polite">
       <h2 id="headline"></h2>
       <p id="detail"></p>
+      <p id="notice" role="status"></p>
     </section>
-    <div id="dice" aria-hidden="true"><span class="die" id="d1"></span><span class="die" id="d2"></span></div>
-    <button id="throw" type="button" disabled>Throw!</button>
-    <button id="again" type="button" hidden>Play again</button>
-    <div id="notice" role="status"></div>
+    <div class="throw">
+      <div id="dice" aria-hidden="true"><span class="die" id="d1"></span><span class="die" id="d2"></span></div>
+      <button id="throw" type="button" disabled>Throw the dice</button>
+      <button id="again" type="button" hidden>Play again</button>
+    </div>
+    <div class="frame"><div id="map" role="img" aria-label="Where every goose is on the island"></div></div>
     <ol id="players" aria-label="The geese"></ol>
   </div>
 </main>
