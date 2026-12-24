@@ -236,7 +236,8 @@ impl Throws {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DEFAULT_STYLE, Fly, World, arboretum::Inspector};
+    // Relative, so the demo also builds as a module of another game.
+    use super::super::{super::{DEFAULT_STYLE, Fly, World}, Inspector};
     use app::{Buttons, Controls, Game};
 
     #[test]

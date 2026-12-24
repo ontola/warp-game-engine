@@ -1015,7 +1015,8 @@ impl Scene {
         written
     }
 
-    fn instance(m: &MeshRef, xf: Affine3A, flags: u32) -> GpuInstance {
+    /// The instance record that draws mesh `m` at `xf` (dynamic blocks posed by a game).
+    pub fn instance(m: &MeshRef, xf: Affine3A, flags: u32) -> GpuInstance {
         let c = xf.transform_point3(Vec3::from_slice(&m.sphere[..3]));
         let cols = xf.matrix3;
         let scale = cols.x_axis.length().max(cols.y_axis.length()).max(cols.z_axis.length());

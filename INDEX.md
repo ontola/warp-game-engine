@@ -184,6 +184,25 @@ Package id stays `warp-theft-auto`. The biggest asset library in the repo. Credi
   - `map_edit`: F2 live layout editor.
 - **Scripts** (`scripts/`): `mesh_glb.py` (texture-free glTF writer) [reusable], car bakers (`split_sedan.py`, `bake_fleet.py`, `bake_sideways_car.py`, `bake_van.py`, `bake_stock_wheel.py`), world bakers (`bake_street.py`, `bake_building_shell.py`, `bake_lounge.py`, `bake_plants.py`, `bake_forest.py`, `bake_cape.py`), audio (`bake_street_audio.py`, `bake_movie_audio.py`). Most take `--check`.
 
+### Rotorwash (`games/rotorwash`): two-seat helicopter sim, pilot and gunner
+
+Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/apache/CREDITS.md`.
+
+- **Assets**
+  - `assets/apache/`: copy of Donut Patrol's helicopter (CC BY 4.0).
+  - Cockpit layout and mission as Luau data: `data/cockpit.luau`, `data/mission.luau`.
+- **Logic**
+  - Helicopter flight model (thrust along the mast, ground effect, ETL, SAS, wheels, rotor strikes) `sim/src/flight.rs` [reusable].
+  - Aircraft systems: battery, APU, two turbine starts, generators, rotor governor, cautions `sim/src/systems.rs` [reusable for any vehicle start-up].
+  - Clickable cockpit: switches as data, ray picking per seat, guards and levers `sim/src/cockpit.rs` [reusable].
+  - MFD pages drawn into screen textures (moving map with shaded relief) `app/src/displays.rs` [reusable].
+  - Embeds `terrain_fly` as a module (pads, scene_extra hook) `app/src/game.rs`.
+  - AI crew for an empty seat: checklist-driven start-up, route autopilot with hover hold, target picking with ballistic lead `sim/src/crew.rs` [reusable for vehicle bots].
+  - Hard-surface modelling kit: rounded boxes, lathes, tubes, lofts, rivets, UVs in metres `app/src/kit.rs` [reusable].
+  - Surfaces baked on the CPU with normal and roughness maps: worn paint, webbing, tread plate, and printed panels (labels, fasteners, hazard stripes) packed into sheets `app/src/bake.rs` [reusable].
+  - Two attack helicopter cockpits `app/src/art.rs`; seated crew, pointing glove, army lorry, twin AA gun (also as thermal picture) `app/src/models.rs` [reusable].
+  - PC VR with the full renderer (OpenXR via `warp_xr::run_desktop`), sensor picture laid into both eyes as a window at infinity `app/src/xr.rs` [reusable pattern].
+
 ### Hollowhearth (`games/hollowhearth`): paper-diorama co-op survival sandbox
 
 No image or model files; all art is procedural cut paper. Mod guide `MODS.md`; example mod `examples/hollowhearth-mods`.

@@ -5167,6 +5167,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e27ee8bb91ca0adcf0ecb116293afa12d393f9c2b9b9cd54d33e8078fe19839"
 
 [[package]]
+name = "rotorwash"
+version = "0.1.0"
+dependencies = [
+ "glam 0.31.1",
+ "script",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rotorwash-app"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "app",
+ "assets",
+ "glam 0.31.1",
+ "image",
+ "render",
+ "rotorwash",
+ "serde_json",
+ "warp-xr",
+ "web-time",
+ "wgpu",
+]
+
+[[package]]
 name = "roxmltree"
 version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

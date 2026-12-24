@@ -1,0 +1,100 @@
+//! Pictures of the aircraft without the terrain, for working on the cockpit:
+//! `--studio "pilot YAW PITCH out.png; hot; gunner 0 -30 b.png; target 0 c.png"`.
+//! `cold` (the start) and `hot` set the aircraft's state; `outside YAW PATH`
+//! looks at it from outside, `target K PATH` at one of the vehicles.
+use crate::displays;
+use crate::game::Options;
+use crate::rig::{self, Watch};
+use glam::{Vec2, Vec3};
+use render::hud::HudDrawList;
+use render::scene::Material;
+use render::{Camera, Lighting, Renderer, Scene};
+use rotorwash::cockpit::{Cockpit, Seat};
+use rotorwash::mission::{Definition, Plan};
+use rotorwash::World;
+
+pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String> {
+    let [w, h] = size.and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))).unwrap_or([1280u32, 720]);
+    let read = |name: &str| std::fs::read_to_string(opts.data.join(name)).map_err(|e| format!("{name}: {e}"));
+    let cockpit = Cockpit::read(&read("cockpit.luau")?)?;
+    let def = Definition::read(&read("mission.luau")?)?;
+    let frame = rotorwash::flight::Airframe::default();
+    let base = Vec3::Y * (0.02 - frame.wheels[0].y);
+    let mut world = World::new(cockpit.clone(), Plan::place(&def, base, 0.6, |_, _| 0.0));
+    let mut scene = Scene::default();
+    let ground = scene.add_material(Material { tint: [0.16, 0.19, 0.10], layer: -1, roughness: 0.95, flags: 0, scale: 1.0, metal: 0.0 });
+    let floor = scene.add_mesh(&render::primitives::quad(ground).mesh());
+    scene.add_instance(floor, glam::Affine3A::from_scale_rotation_translation(Vec3::splat(9000.0), glam::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), Vec3::ZERO));
+    let layout = rig::build(&mut scene, &cockpit, &world, &opts.assets)?;
+    eprintln!("{} triangles with their coarser levels, {} vertices, {} texture layers", scene.tris.len(), scene.vertices.len(), scene.textures.len());
+    scene.sky = Some(render::primitives::gradient_sky([3800.0, 5000.0, 7200.0], [10500.0, 10800.0, 11000.0], [1500.0, 1700.0, 1100.0]));
+    let light = Lighting { sun_dir: Vec3::new(0.45, 0.62, -0.35).normalize(), sun_lux: 80_000.0, sky_lux: 14_000.0, ev100: 14.0, ..Default::default() };
+    let gpu = render::Gpu::new()?;
+    let renderer = Renderer::new(&gpu, &scene, &light);
+    let mut screen = render::screen::Screen::new(&gpu)?;
+    let relief = displays::Relief::build(Vec2::ZERO, 7000.0, 128, |x, z| ((x * 0.0021).sin() * 140.0 + (z * 0.0017).cos() * 160.0, 0.0, 0.2, 0.0, 0.0));
+    let mut tick = 0.0;
+    for shot in shots.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+        let parts: Vec<&str> = shot.split_whitespace().collect();
+        let number = |k: usize| parts.get(k).and_then(|s| s.parse::<f32>().ok()).ok_or(format!("{shot}: a number is missing"));
+        match parts[0] {
+            "hot" => { world = world.hot(); continue; }
+            "cold" => { world = World::new(cockpit.clone(), world.plan.clone()); continue; }
+            "press" => {
+                let seat = if parts[1] == "gunner" { Seat::Gunner } else { Seat::Pilot };
+                let mut input = [rotorwash::SeatInput::default(); 2];
+                input[seat.index()].press = world.cockpit.find(seat, parts[2]);
+                world.tick(input, &Flat);
+                continue;
+            }
+            _ => {}
+        }
+        for _ in 0..400 { world.tick(Default::default(), &Flat); }
+        let h_xf = rig::aircraft(&world, 1.0);
+        let mut watch = Watch { gaze: [Vec3::NEG_Z; 2], next: world.next_switch().and_then(|(s, id)| world.cockpit.find(s, id)), ..Default::default() };
+        let (cam, up) = match parts[0] {
+            "pilot" | "gunner" => {
+                let seat = if parts[0] == "pilot" { Seat::Pilot } else { Seat::Gunner };
+                watch.seats[seat.index()] = 1;
+                let look = rig::head(number(1)?.to_radians(), number(2)?.to_radians());
+                let look = glam::Quat::from_mat3a(&h_xf.matrix3) * look;
+                let pos = h_xf.transform_point3(world.eye(seat));
+                // An optional field of view after the path, degrees.
+                let fov = number(4).unwrap_or(70.0);
+                (Camera { pos, target: pos + look * Vec3::NEG_Z * 100.0, fov_y: fov.to_radians(), near: 0.03 }, look * Vec3::Y)
+            }
+            "outside" => {
+                let far = number(3).unwrap_or(13.0);
+                let target = h_xf.transform_point3(Vec3::new(0.0, 0.5, -1.0));
+                (Camera { pos: target + rig::head(number(1)?.to_radians(), -0.12) * Vec3::Z * far, target, fov_y: 0.7, near: 0.1 }, Vec3::Y)
+            }
+            "target" => {
+                let t = &world.plan.targets[number(1)? as usize];
+                watch.flir = u8::from(parts.get(3) == Some(&"hot"));
+                (Camera { pos: t.pos + Vec3::new(7.0, 3.2, -8.0), target: t.pos + Vec3::Y * 1.3, fov_y: 0.8, near: 0.1 }, Vec3::Y)
+            }
+            other => return Err(format!("--studio: {other}?")),
+        };
+        let path = if parts[0] == "pilot" || parts[0] == "gunner" { parts.get(3) } else { parts.get(2) }.ok_or(format!("{shot}: no path"))?;
+        tick += 0.35;
+        renderer.update_instances(&gpu, layout.first(), &layout.pose(&world, 1.0, &watch, &[], tick))?;
+        renderer.set_camera_up_axes(&[up]);
+        for k in 0..6 {
+            let mut list = HudDrawList::new([render::screen::SIZE; 2]);
+            let (layer, back) = match k {
+                4 => { displays::aux(&mut list, &world); (layout.aux, [0.004, 0.004, 0.004, 1.0]) }
+                5 => { displays::tedac(&mut list, &world); (layout.tedac, [0.0, 0.012, 0.004, 1.0]) }
+                _ => { displays::draw(&mut list, &world, Seat::from_index(k / 2), k % 2, Some(&relief)); (layout.screens[k / 2][k % 2], [0.0, 0.012, 0.006, 1.0]) }
+            };
+            screen.draw(&gpu, &renderer, layer, back, &list)?;
+        }
+        let mut pixels = Vec::new();
+        for _ in 0..6 { pixels = renderer.render(&gpu, &cam, &light, w, h).0; }
+        render::write_png(std::path::Path::new(path), w, h, &pixels)?;
+        eprintln!("{shot}");
+    }
+    Ok(())
+}
+
+struct Flat;
+impl rotorwash::flight::Ground for Flat { fn height(&self, _: f32, _: f32) -> f32 { 0.0 } }
