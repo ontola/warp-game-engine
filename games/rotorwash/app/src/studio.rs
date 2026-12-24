@@ -39,6 +39,18 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
         let number = |k: usize| parts.get(k).and_then(|s| s.parse::<f32>().ok()).ok_or(format!("{shot}: a number is missing"));
         match parts[0] {
             "hot" => { world = world.hot(); continue; }
+            // The headset's loading screen after a number of seconds.
+            "loading" => {
+                let mut list = crate::game::xr::loading_screen(number(1)?);
+                let [lw, lh] = list.size;
+                let target = gpu.device.create_texture(&wgpu::TextureDescriptor { label: Some("loading"), size: wgpu::Extent3d { width: lw, height: lh, depth_or_array_layers: 1 },
+                    mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[] });
+                list.optics.clear();
+                warp_xr::draw_hud(&gpu, &mut render::hud::HudRenderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb)?, &list, &target)?;
+                render::write_png(std::path::Path::new(parts.get(2).ok_or("loading SECONDS PATH")?), lw, lh, &gpu.read_rgba8(&target))?;
+                continue;
+            }
             "cold" => { world = World::new(cockpit.clone(), world.plan.clone()); continue; }
             "press" => {
                 let seat = if parts[1] == "gunner" { Seat::Gunner } else { Seat::Pilot };

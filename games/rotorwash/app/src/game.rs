@@ -49,6 +49,8 @@ const KEYS: &[(KeyCode, u32)] = &[
 pub struct Options {
     pub seed: u32,
     pub players: usize,
+    /// Played in a headset.
+    pub vr: bool,
     /// Start with the rotor turning (skip the start-up).
     pub hot: bool,
     /// Start in the air near the objective (testing the gun).
@@ -165,7 +167,9 @@ impl Rotorwash {
         }));
         game.fly.pos = game.world.body.pos + Vec3::Y * 2.0;
         game.fly.prev = game.fly.pos;
-        game.fly.rebuild()?;
+        // In a headset the scene builds with its renderer, once the session's
+        // GPU is known, behind a loading screen (xr.rs).
+        if game.opts.vr { game.fly.patient = true; } else { game.fly.rebuild()?; }
         // The map picture, off the frame thread.
         let (tx, rx) = channel();
         let (seed, style, track) = (game.fly.seed, game.fly.style(), game.fly.current_track().cloned());

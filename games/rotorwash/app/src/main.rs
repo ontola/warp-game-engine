@@ -38,6 +38,7 @@ fn main() -> Result<(), String> {
     let opts = game::Options {
         seed: arg("--seed").map(|s| s.parse().map_err(|_| "--seed N")).transpose()?.unwrap_or(1),
         players: arg("--players").map(|s| s.parse().map_err(|_| "--players 1|2")).transpose()?.unwrap_or(1),
+        vr: has("--vr"),
         hot: has("--hot"),
         at_objective: has("--at-objective"),
         ai: arg("--ai").is_none_or(|v| v != "off"),

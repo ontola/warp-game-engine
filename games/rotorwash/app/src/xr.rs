@@ -33,6 +33,8 @@ pub struct VrGame {
     hand: Option<Affine3A>,
     /// The head's look direction in aircraft space.
     gaze: Vec3,
+    /// When the scene started building.
+    loading: std::time::Instant,
 }
 
 impl VrGame {
@@ -42,7 +44,7 @@ impl VrGame {
         // Snap turn would turn you out of your seat: the right stick flies.
         let mut space = PlaySpace::new(0.0);
         space.snap_degrees = 0.0;
-        Self { game, renderer: None, scene: None, output: None, space, accumulator: 0.0, pending: 0, hand: None, gaze: Vec3::NEG_Z }
+        Self { game, renderer: None, scene: None, output: None, space, accumulator: 0.0, pending: 0, hand: None, gaze: Vec3::NEG_Z, loading: std::time::Instant::now() }
     }
 
     /// The seat the room is carried by: the crew eye on the aircraft.
@@ -93,14 +95,49 @@ fn eye_axes(fov: [f32; 4], size: [u32; 2]) -> ([f32; 2], [f32; 2]) {
     ([-l * scale[0], u * scale[1]], scale)
 }
 
+/// What the headset shows while the world builds: that it is alive, roughly
+/// how far it is, and the controls to read meanwhile.
+pub fn loading_screen(seconds: f32) -> HudDrawList {
+    let mut list = HudDrawList::new(HUD_SIZE);
+    let [w, h] = HUD_SIZE.map(|v| v as f32);
+    let k = h / 720.0;
+    let clip = [0.0, 0.0, w, h];
+    let mut line = |s: &str, y: f32, size: f32, c: [u8; 4]| {
+        let id = list.text.len() as u64 + 1;
+        list.text.push(TextRun { id, text: s.into(), position: [0.0, y * k], bounds: [0.0, 0.0, w, h], font_size: size * k, color: c,
+            font: FontFace::Body, align: TextAlign::Center, width: w });
+    };
+    line("ROTORWASH", 190.0, 54.0, [235, 240, 235, 255]);
+    line(&format!("Building the mountains  {seconds:.0} s"), 268.0, 26.0, [120, 235, 150, 255]);
+    let rows = ["Point with the right hand, trigger: press a switch    B: move it back", "A: take the controls    Left stick: power and turning    Right stick: tilt",
+        "Press the left stick: change seats    The start-up checklist is on your right"];
+    for (i, row) in rows.iter().enumerate() { line(row, 400.0 + i as f32 * 36.0, 21.0, [205, 210, 205, 235]); }
+    // Builds take 15 to 60 s: the bar slows down as it fills and never lies
+    // that it is done; the light running along it shows nothing hangs.
+    let (x, y, bw, bh) = (w * 0.5 - 220.0 * k, 326.0 * k, 440.0 * k, 10.0 * k);
+    let done = 1.0 - (-seconds / 16.0).exp();
+    list.rect([x, y, bw, bh], [0.10, 0.18, 0.12, 1.0], clip);
+    list.rect([x, y, bw * done, bh], [0.36, 0.90, 0.50, 1.0], clip);
+    list.rect([x + (bw - 26.0 * k) * (0.5 - 0.5 * (seconds * 2.4).cos()), y + bh + 5.0 * k, 26.0 * k, 3.0 * k], [0.80, 1.0, 0.85, 1.0], clip);
+    list
+}
+
 impl warp_xr::Game for VrGame {
     fn name(&self) -> &str { "Rotorwash" }
     fn refresh_rate(&self) -> Option<f32> { Some(90.0) }
     fn frame(&mut self, gpu: &render::Gpu, t: &Tracking, size: [u32; 2], dt: f32, _targets: Option<&[&wgpu::Texture]>) -> Result<warp_xr::FrameOutput, String> {
         self.space.update(t);
         let tick = 1.0 / TICK_HZ;
+        // The world and its renderer build on their own thread with this GPU;
+        // the sortie starts when they are there.
+        if self.game.fly.patient && self.game.fly.gpu.is_none() {
+            self.game.fly.gpu = Some(gpu.clone());
+            self.game.fly.rebuild()?;
+            self.loading = std::time::Instant::now();
+        }
+        if self.game.fly.patient && self.renderer.is_none() { self.accumulator = 0.0; self.pending = 0; }
         self.pending |= t.controls.pressed.0;
-        if t.focused { self.accumulator = (self.accumulator + dt).min(tick * 8.0); } else { self.accumulator = 0.0; self.pending = 0; }
+        if t.focused && !(self.game.fly.patient && self.renderer.is_none()) { self.accumulator = (self.accumulator + dt).min(tick * 8.0); } else { self.accumulator = 0.0; self.pending = 0; }
         // Head and hand in aircraft space, from the latest pose.
         let seat = self.seat(1.0);
         let to_local = rig::aircraft(&self.game.world, 1.0).inverse();
@@ -153,6 +190,7 @@ impl warp_xr::Game for VrGame {
         let mut draw = self.game.draw_scene(&mut frame, &cams, watch)?;
         draw.light.view_looks = (0..cams.len()).map(|i| look(if i < 2 { eye_vision } else { feed_vision })).collect();
 
+        if self.renderer.is_none() { return Ok(warp_xr::FrameOutput { color: None, hud: loading_screen(self.loading.elapsed().as_secs_f32()) }); }
         // The HUD quad: helmet symbology for the head, or the sight's.
         let mut hud = HudDrawList::new(HUD_SIZE);
         let ht = hud_tan();
@@ -168,8 +206,7 @@ impl warp_xr::Game for VrGame {
         }
         hud.optics.clear();
 
-        // The scene is still building (its first seconds): nothing to show yet.
-        let Some(renderer) = self.renderer.as_ref() else { return Ok(warp_xr::FrameOutput { color: None, hud }) };
+        let renderer = self.renderer.as_ref().ok_or("no renderer")?;
         renderer.set_camera_up_axes(&cams.iter().map(|c| c.1).collect::<Vec<_>>());
         renderer.set_camera_projections(&eyes.map(Eye::projection));
         let mut rects: Vec<render::ViewRect> = eyes.iter().enumerate().map(|(i, e)| render::ViewRect { cam: e.camera(), x: i as u32 * size[0], y: 0, w: size[0], h: size[1] }).collect();

@@ -57,7 +57,7 @@ use std::sync::Arc;
 use render::vegetation_style::VegetationStyle;
 use render::{Camera, Lighting, Scene};
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 // Room beside the shown patches for the ones a turn builds ahead
 // (procedural_terrain build_budget).
@@ -188,6 +188,9 @@ pub(crate) struct Fly {
     /// The GPU, cloned from the first frame, for building renderers off the
     /// frame thread.
     pub(crate) gpu: Option<render::Gpu>,
+    /// Draw without a scene while the first one builds, for a host with its
+    /// own loading screen, instead of waiting for it inside the frame.
+    pub(crate) patient: bool,
     /// Another rebuild was asked for while one was building.
     pub(crate) stale: bool,
     pub(crate) world: World,
@@ -241,7 +244,7 @@ impl Fly {
     pub(crate) fn unbuilt(seed: u32, style: usize, world: World) -> Self {
         Fly { inspector: None, seed, style, pos: Vec3::ZERO, prev: Vec3::ZERO, yaw: 0.6, pitch: -0.15, turn: (0.0, 0.0), speed: 40.0, last_action: "Ready".into(), hug: None, wheel: 0.0,
             sites: None, sites_building: None,
-            building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
+            building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, patient: false, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
             track: std::env::args().any(|a| a == "--track"), regions: None, town: std::env::args().any(|a| a == "--town"), constraints: None,
             upscale: Default::default(), pads: Vec::new(), scene_extra: None, extra: None, views: Vec::new() }
     }
@@ -554,8 +557,11 @@ impl Game for Fly {
         if self.gpu.is_none() { self.gpu = Some(frame.gpu.clone()); }
         // The first scene is waited for; later ones swap in when ready.
         let ready = match &self.building {
-            Some(rx) if self.terrain.is_none() => Some(rx.recv().map_err(|e| e.to_string())),
-            Some(rx) => rx.try_recv().ok().map(Ok),
+            Some(rx) if self.terrain.is_none() && !self.patient => Some(rx.recv().map_err(|e| e.to_string())),
+            Some(rx) => match rx.try_recv() {
+                Err(TryRecvError::Disconnected) if self.terrain.is_none() => return Err("the first scene failed to build".into()),
+                built => built.ok().map(Ok),
+            },
             None => None,
         };
         if let Some(built) = ready {

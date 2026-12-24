@@ -156,6 +156,8 @@ pub struct World {
     #[serde(skip)]
     pub prev_turret: Vec2,
     pub gun_cooldown: f32,
+    /// The height the SAS keeps while the power stick is centred.
+    pub held_height: Option<f32>,
     /// What aims the gun, the TADS line of sight (azimuth, elevation) and
     /// its field of view (index into TADS_FOV).
     pub sight: Sight,
@@ -201,7 +203,7 @@ impl World {
         let progress = Progress::new(&plan);
         let targets = plan.targets.len();
         Self { frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
-            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, gun_cooldown: 0.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_fov: 0, track: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0,
+            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, held_height: None, gun_cooldown: 0.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_fov: 0, track: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0,
             crashed: false, on_ground: true,
             // Parked with the blades on the diagonals, clear of the windscreen.
             rotor_azimuth: std::f32::consts::FRAC_PI_4, tail_azimuth: 0.0, prev_rotor: [std::f32::consts::FRAC_PI_4, 0.0], tick: 0, events: Vec::new(),
@@ -438,7 +440,20 @@ impl World {
         let toward = |x: f32, t: f32, rate: f32| x + (t - x).clamp(-rate * dt, rate * dt);
         c.cyclic = Vec2::new(toward(c.cyclic.x, want_cyclic.x, 4.0), toward(c.cyclic.y, want_cyclic.y, 4.0));
         c.pedals = toward(c.pedals, want_pedals, 4.0);
-        c.collective = (c.collective + collective_rate * 0.42 * dt).clamp(0.0, 1.0);
+        // With the SAS on and the stick centred the collective works itself:
+        // it stops the climb or descent, then keeps that height. On the
+        // wheels and by hand it stays where it was left.
+        let holding = !dead && !self.on_ground && self.flying.is_some() && self.systems.sas && self.systems.dc() && collective_rate.abs() < 0.05;
+        if holding {
+            let (y, vy) = (self.body.pos.y, self.body.vel.y);
+            if self.held_height.is_none() && vy.abs() < 0.8 { self.held_height = Some(y); }
+            let climb = self.held_height.map_or(0.0, |h| ((h - y) * 0.6).clamp(-4.0, 4.0));
+            let lift = (1.0 + (climb - vy) * 0.12) / self.body.up().y.max(0.6);
+            c.collective = toward(c.collective, flight::collective_for(&self.frame, lift, self.systems.nr), 1.2);
+        } else {
+            self.held_height = None;
+            c.collective = (c.collective + collective_rate * 0.42 * dt).clamp(0.0, 1.0);
+        }
 
         self.systems.step(dt, self.controls.collective, !self.on_ground);
         if self.crashed { self.systems.nr = (self.systems.nr - dt * 0.5).max(0.0); }
@@ -843,6 +858,30 @@ mod tests {
         wait(&mut w, 6.0, input, &g);
         assert!(!w.plan.targets[truck].alive(), "{}", w.state_json());
         assert_eq!(w.track, None, "a dead target is let go");
+    }
+
+    /// Let go of the power stick in a climb: it levels off and stays there,
+    /// also tilted into a fast run.
+    #[test]
+    fn a_centred_power_stick_keeps_the_height() {
+        let g = Flat(0.0);
+        let mut w = World::on_flat(0.0).hot();
+        w.body = Body::parked(Vec3::Y * 100.0, 0.0);
+        w.body.vel.y = 5.0;
+        w.on_ground = false;
+        w.flying = Some(Seat::Pilot);
+        w.controls.collective = 0.7;
+        wait(&mut w, 6.0, [SeatInput::default(); 2], &g);
+        let height = w.held_height.expect("holds a height");
+        let mut run = [SeatInput::default(); 2];
+        run[0].cyclic = Vec2::new(0.0, 1.0);
+        wait(&mut w, 12.0, run, &g);
+        assert!(w.body.vel.length() > 25.0, "{}", w.state_json());
+        assert!((w.body.pos.y - height).abs() < 4.0, "{} m from {height}", w.body.pos.y - height);
+        let mut down = [SeatInput::default(); 2];
+        down[0].collective = -1.0;
+        wait(&mut w, 1.0, down, &g);
+        assert!(w.body.vel.y < -1.0, "the stick still commands: {}", w.body.vel.y);
     }
 
     #[test]

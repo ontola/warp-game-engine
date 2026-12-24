@@ -141,6 +141,12 @@ pub fn thrust_g(frame: &Airframe, c: f32, nr: f32) -> f32 {
     nr * nr * lift(c.clamp(0.0, 1.0)) / lift(frame.hover_collective)
 }
 
+/// The collective that gives `g` of thrust at rotor speed `nr` ([`thrust_g`]'s inverse).
+pub fn collective_for(frame: &Airframe, g: f32, nr: f32) -> f32 {
+    let lift = g * (0.12 + 0.88 * frame.hover_collective) / (nr * nr).max(0.05);
+    ((lift - 0.12) / 0.88).clamp(0.0, 1.0)
+}
+
 /// Rotor load torque (1 = both engines at full torque) for collective `c`.
 pub fn rotor_load(c: f32, nr: f32) -> f32 {
     nr * nr * (0.18 + 0.72 * c.clamp(0.0, 1.0).powf(1.5))
