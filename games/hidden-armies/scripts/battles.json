@@ -1,0 +1,113 @@
+{
+ "size": [
+  1280,
+  720
+ ],
+ "steps": [
+  {
+   "ticks": 30
+  },
+  {
+   "cmd": "lua return debug.duel(\"knight\",\"dragon\")"
+  },
+  {
+   "ticks": 70
+  },
+  {
+   "capture": "dragon-reveal.png"
+  },
+  {
+   "ticks": 80
+  },
+  {
+   "capture": "dragon-fire.png"
+  },
+  {
+   "ticks": 50
+  },
+  {
+   "capture": "dragon-fall.png"
+  },
+  {
+   "ticks": 200
+  },
+  {
+   "cmd": "lua debug.new_game()"
+  },
+  {
+   "ticks": 20
+  },
+  {
+   "cmd": "lua return debug.duel(\"soldier\",\"trap\")"
+  },
+  {
+   "ticks": 150
+  },
+  {
+   "capture": "trap-boom.png"
+  },
+  {
+   "ticks": 25
+  },
+  {
+   "capture": "trap-boom2.png"
+  },
+  {
+   "ticks": 200
+  },
+  {
+   "cmd": "lua debug.new_game()"
+  },
+  {
+   "ticks": 20
+  },
+  {
+   "cmd": "lua return debug.duel(\"wizard\",\"captain\")"
+  },
+  {
+   "ticks": 135
+  },
+  {
+   "capture": "wizard-charge.png"
+  },
+  {
+   "ticks": 25
+  },
+  {
+   "capture": "wizard-bolt.png"
+  },
+  {
+   "ticks": 200
+  },
+  {
+   "cmd": "lua debug.new_game()"
+  },
+  {
+   "ticks": 20
+  },
+  {
+   "cmd": "lua return debug.duel(\"knight\",\"soldier\")"
+  },
+  {
+   "ticks": 130
+  },
+  {
+   "capture": "melee-clash.png"
+  },
+  {
+   "ticks": 75
+  },
+  {
+   "capture": "melee-shatter.png"
+  },
+  {
+   "ticks": 200
+  },
+  {
+   "cmd": "lua debug.new_game()"
+  },
+  {
+   "ticks": 20
+  }
+ ]
+}

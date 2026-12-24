@@ -227,6 +227,14 @@ All art is Warp primitives; 9 synth patches `sounds/*.luau`.
 - **Logic** (`lib/`): `rules` (complete Hold'em: blinds, side pots, showdown, hand names, public/private views) [reusable], `rules_test` (7,000+ checks), `director` (event-driven cinematic table camera) [reusable pattern], `acting` (Human body language at a table) [reusable], `chips`, `hud`, `room` (brown cafe).
 - **Shader**: painted timber, rug, rainy window with bokeh.
 
+### Hidden Armies (`games/hidden-armies`): hidden-rank battle board game, 1-6 with phones
+
+Two armies of 16 clay figurines on an 8 x 8 table-top field; each phone shows its own side's ranks, the TV shows banners until a battle turns both pieces face up and plays a short film. People split into two teams that share an army.
+
+- **Assets**: no model files, all procedural clay. Synth patches `sounds/*.luau` copied from Growing Guns (melee, card flip, explosion, ion burst, sizzle, pling) and Hollowhearth (roar, step, tumble, hit). Phone page `phone/` (board grid, setup swaps, legal-move taps) [reusable template for phone board games].
+- **Logic** (`lib/`): `rules` (pure hidden-rank rules: battles, scouts, lakes, two-square rule, private views per side) [reusable], `rules_test`, `bot` (plays from its own side's view only) [reusable pattern], `figures` (ten ranks plus the secret banner bearer as clay meshes; `cyl`, `lathe`, `box`, `panel` helpers; `pack` drops degenerate triangles) [reusable], `board` (table, lakes, castles, valley; splits meshes over 65536 vertices), `show` (move hops, battle films per winner kind: dragon fire, wizard bolt, powder trap, sapper, spy, steel; battle camera; HUD and rank badges) [reusable pattern for board-game battles]. `clay` and `rng` are copies of Bombing Bugs'.
+- **Shader**: Bombing Bugs' clay plus animated lake water (kind 3).
+
 ### Neon Siege (`games/neon-siege`): co-op twin-stick shooter, 24 waves
 
 Everything in `main.luau` (enemies, waves, 5 bosses, black hole, power-ups, revive, bot). 22 synth patches. Shader: drifting Voronoi tissue backdrop. Shares the neon arena look with Neon Trails but no code.
@@ -285,8 +293,8 @@ Capsules collect orbs, split screen, bot chases nearest orb. Same files as the `
 Known copies and look-alikes. When you touch one, consider lifting it into the
 kit or engine and update this list.
 
-- Seeded RNG: `games/bombing-bugs/lib/rng.module.luau` and `games/downhill-rush/lib/rng.module.luau` are the same xorshift32; Pocket Aces has its own. Candidate `kit/rng`.
-- Packed-colour mesh builders: `bombing-bugs/lib/clay` (smooth) and `downhill-rush/lib/lowpoly` (flat) write the same `world.reshape` layout, each with its own WGSL unpack. Candidate `kit/mesh` plus a shared WGSL snippet.
+- Seeded RNG: `games/bombing-bugs/lib/rng.module.luau`, `games/downhill-rush/lib/rng.module.luau` and `games/hidden-armies/lib/rng.module.luau` are the same xorshift32; Pocket Aces has its own. Candidate `kit/rng`.
+- Packed-colour mesh builders: `bombing-bugs/lib/clay` (smooth; copied into `hidden-armies/lib/clay`) and `downhill-rush/lib/lowpoly` (flat) write the same `world.reshape` layout, each with its own WGSL unpack. Candidate `kit/mesh` plus a shared WGSL snippet.
 - Round flow (countdown, play, results, first to N) is rewritten in Bombing Bugs, Downhill Rush, Neon Trails, Stack Together and Hello Warp instead of `kit/round`.
 - Box people and Human/box LOD: `dead-miles/lib/figure` and `lib/body`; compare `kit/crowd`.
 - Card trees: `games/sideways/assets/trees/cards/*.glb` and `games/spaceracer/assets/trees/*.glb` are byte-identical. Candidate engine asset folder.
@@ -309,5 +317,6 @@ kit or engine and update this list.
 - **Sound**: `sounds/*.luau` patches in Growing Guns, Hollowhearth, Donut Patrol, Dead Miles; recorded CC0 sets in Spellstorm (fantasy), SpaceRacer (sci-fi), Growing Guns (crowd), Donut Patrol (panic, guns), Game Room (UI).
 - **Platforming**: `kit/controller` platformer, Relay Keepers `jump`, Game Room `sim`.
 - **Card and table games**: Pocket Aces `rules`, cards and chips generator, phone companion.
+- **Board games with phones**: Hidden Armies `rules` (hidden information per side), `phone/` board grid, `show` battle films.
 - **Modding**: Hollowhearth `lib/mod*`, Growing Guns `mods/`, Spellstorm `mods/`, `engine/docs/mods.md`.
 - **UI**: `lobbies/game-room/DESIGN.md` first, then `kit/ui`.

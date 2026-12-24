@@ -1,0 +1,61 @@
+{
+ "size": [
+  1280,
+  720
+ ],
+ "steps": [
+  {
+   "cmd": "lua return debug.selftest()"
+  },
+  {
+   "ticks": 90
+  },
+  {
+   "capture": "01-setup.png"
+  },
+  {
+   "cmd": "lua state.autoplay = true"
+  },
+  {
+   "press": [
+    "A"
+   ],
+   "player": 0
+  },
+  {
+   "ticks": 2
+  },
+  {
+   "expect": "/state/g/phase",
+   "equals": "play"
+  },
+  {
+   "ticks": 60
+  },
+  {
+   "capture": "02-intro.png"
+  },
+  {
+   "ticks": 3000
+  },
+  {
+   "capture": "03-midgame.png"
+  },
+  {
+   "ticks": 9000
+  },
+  {
+   "capture": "04-late.png"
+  },
+  {
+   "ticks": 12000
+  },
+  {
+   "capture": "05-end.png"
+  },
+  {
+   "expect": "/state/g/phase",
+   "equals": "over"
+  }
+ ]
+}
