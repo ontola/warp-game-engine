@@ -186,7 +186,7 @@ pub enum Ev {
     },
     /// A sword cut landing at `at` (the near side of the body), the blade
     /// going `dir`: the steel's spark, streaks flung on the way it cut, the
-    /// element's colour if enchanted. `heavy`: a big monster (more of a
+    /// element's colour if enchanted, a spray of blood off a living body. `heavy`: a big monster (more of a
     /// clang, less spray). `power` the enchant's, 1 plain.
     SwordHit {
         at: Vec3,
@@ -194,6 +194,9 @@ pub enum Ev {
         el: Option<El>,
         power: f32,
         heavy: bool,
+        /// What the body spills, from its kind's `bleeds` (red, dark,
+        /// bile), None for bone and spirit.
+        bleeds: Option<&'static str>,
     },
     /// Camera shake.
     Shake(f32),

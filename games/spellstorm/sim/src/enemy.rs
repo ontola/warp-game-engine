@@ -96,6 +96,9 @@ pub struct Kind {
     /// field where it fell.
     pub burst: Option<El>,
     pub always_wet: bool,
+    /// What a cut spills (looks only): red, dark or bile; None for bone,
+    /// spirit, crystal and storm.
+    pub bleeds: Option<&'static str>,
     pub practice: bool,
     /// Raises these out of the ground (necromancer).
     pub raise: Option<&'static str>,
@@ -143,7 +146,7 @@ pub fn none_kind() -> Kind {
         key: "none", name: "", model: None, hp: 40.0, speed: 3.0, dmg: 9.0, reach: 1.3, keep: None,
         el: El::Earth, size: 1.0, attack: Attack::Melee, shots: &[Shot::Fan3], wind: None, ring: 0,
         mass: 1.0, undead: false, resist: &[], heals_from: None, burst: None, always_wet: false,
-        practice: false, raise: None, solo: false, spawn: Spawn::Ahead, dash: (0.0, 0.0), trail: None,
+        bleeds: None, practice: false, raise: None, solo: false, spawn: Spawn::Ahead, dash: (0.0, 0.0), trail: None,
         pack: 1, shield: false, boss: false, summon: &[], nova: El::Void, tempo: 1.0,
     }
 }

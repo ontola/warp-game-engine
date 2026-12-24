@@ -1026,7 +1026,7 @@ impl World {
             // A light one is stopped in its tracks a moment; a heavy one
             // walks on (it would walk the shove off otherwise: a charging
             // skeleton is about as fast as the shove).
-            if !ac.wizard {
+            if !ac.wizard && crate::knobs::sword_knockback() > 0.0 {
                 ac.stagger = ac.stagger.max(0.25 * (1.0 - (m - 1.0) / 2.0).clamp(0.0, 1.0));
             }
             ac.struck(way, 0.75 + 0.15 * (power as f64 - 1.0));
@@ -1034,7 +1034,8 @@ impl World {
             let at = ac.pos - way * ac.radius * 0.8 + Vec3::Y * (0.9 * ac.radius.max(0.6) / 0.6).min(1.6);
             (at, m >= 3.0)
         };
-        self.ev(Ev::SwordHit { at, dir: way, el, power, heavy });
+        let bleeds = self.ecs.get::<&crate::enemy::Enemy>(a).ok().and_then(|e| crate::enemy::kinds().get(e.kind).and_then(|k| k.bleeds));
+        self.ev(Ev::SwordHit { at, dir: way, el, power, heavy, bleeds });
     }
 
     /// The rest of a swing: a monster that comes into the arc while the

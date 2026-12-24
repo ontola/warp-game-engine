@@ -897,6 +897,8 @@ fn a_sword_cut_lands_and_shoves_light_ones_more() {
         w.wiz_mut(id).input.held = 0;
         let hits = w.events.iter().filter(|v| matches!(v, spellstorm::fx::Ev::SwordHit { .. })).count();
         assert_eq!(hits, 1, "{kind}: one spark for the one cut");
+        let bleeds = w.events.iter().find_map(|v| match v { spellstorm::fx::Ev::SwordHit { bleeds, .. } => Some(*bleeds), _ => None }).unwrap();
+        assert_eq!(bleeds.is_some(), kind == "brute", "{kind}: flesh bleeds, bone doesn't");
         assert!(w.events.iter().any(|v| matches!(v, spellstorm::fx::Ev::Shake(_))), "{kind}: the camera feels it");
         assert!(w.a(e).hurt_s >= 0.7, "{kind}: the body jerks like a real blow");
         assert_eq!(w.a(e).stagger > 0.0, kind == "skeleton", "{kind}: only a light one stops in its tracks");
