@@ -937,7 +937,7 @@ impl Game for Rotorwash {
         Ok(draw)
     }
 
-    fn title(&self) -> Option<String> { Some(format!("Rotorwash - {}", self.world.plan.name)) }
+    fn title(&self) -> Option<String> { Some(format!("Chopper Duo - {}", self.world.plan.name)) }
     fn state(&self) -> Option<String> {
         let mut s = self.world.state_json();
         s["views"] = serde_json::json!(self.views.iter().map(|v| serde_json::json!({"seat": v.seat, "yaw": v.yaw, "pitch": v.pitch,

@@ -87,7 +87,7 @@ trail a moving camera by a frame or two. On the web it stays inline.
 Out of a view's cone patches are 2.5 times coarser, which refines them in
 sight after a quick turn. For a headset pass `TerrainView::all_round`: every
 direction alike, so that a turning head changes nothing. That takes more
-patches; Rotorwash uses `cell_pixels` 36 and `error_pixels` 2.25 to stay within
+patches; Chopper Duo uses `cell_pixels` 36 and `error_pixels` 2.25 to stay within
 the pool. A view narrower than 65 degrees counts as magnified: only the ground
 it shows is chosen for its pixels, and when the pool is full it gives up detail
 first, so that a zooming sight leaves the ground of the other views as it was.

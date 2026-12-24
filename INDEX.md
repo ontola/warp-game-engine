@@ -185,7 +185,7 @@ Package id stays `warp-theft-auto`. The biggest asset library in the repo. Credi
   - `map_edit`: F2 live layout editor.
 - **Scripts** (`scripts/`): `mesh_glb.py` (texture-free glTF writer) [reusable], car bakers (`split_sedan.py`, `bake_fleet.py`, `bake_sideways_car.py`, `bake_van.py`, `bake_stock_wheel.py`), world bakers (`bake_street.py`, `bake_building_shell.py`, `bake_lounge.py`, `bake_plants.py`, `bake_forest.py`, `bake_cape.py`), audio (`bake_street_audio.py`, `bake_movie_audio.py`). Most take `--check`.
 
-### Rotorwash (`games/rotorwash`): two-seat helicopter sim, pilot and gunner
+### Chopper Duo (`games/rotorwash`): two-seat helicopter sim, pilot and gunner
 
 Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/apache/CREDITS.md`.
 

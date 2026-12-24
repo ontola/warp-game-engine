@@ -1,4 +1,4 @@
-//! Rotorwash: a two-seat attack helicopter for a pilot and a gunner.
+//! Chopper Duo: a two-seat attack helicopter for a pilot and a gunner.
 //!
 //! The crew powers the aircraft up switch by switch, one of them takes the
 //! flight controls, and they fly a route to an objective where the gunner

@@ -1,4 +1,4 @@
-//! Rotorwash in a headset on a PC (`rotorwash --vr`): OpenXR through
+//! Chopper Duo in a headset on a PC (`rotorwash --vr`): OpenXR through
 //! whatever runtime the PC has (Virtual Desktop, Quest Link, SteamVR).
 //!
 //! The room rides in the seat: the head looks round the cockpit, fingers push
@@ -411,7 +411,7 @@ pub fn loading_screen(seconds: f32) -> HudDrawList {
         list.text.push(TextRun { id, text: s.into(), position: [0.0, y * k], bounds: [0.0, 0.0, w, h], font_size: size * k, color: c,
             font: FontFace::Body, align: TextAlign::Center, width: w });
     };
-    line("ROTORWASH", 190.0, 54.0, [235, 240, 235, 255]);
+    line("CHOPPER DUO", 190.0, 54.0, [235, 240, 235, 255]);
     line(&format!("Building the mountains  {seconds:.0} s"), 268.0, 26.0, [120, 235, 150, 255]);
     let rows = ["Touch a switch with your finger, or point at it and pull the trigger    Hold a grip: take hold of things", "A: take the controls    Left stick: climb, sink and turn    Right stick: tilt",
         "Press the left stick: change seats    Menu button: menu, controls, skip the start-up"];
@@ -427,7 +427,7 @@ pub fn loading_screen(seconds: f32) -> HudDrawList {
 }
 
 impl warp_xr::Game for VrGame {
-    fn name(&self) -> &str { "Rotorwash" }
+    fn name(&self) -> &str { "Chopper Duo" }
     fn refresh_rate(&self) -> Option<f32> { Some(90.0) }
     fn quit(&self) -> bool { self.game.leaving }
     fn vibration(&mut self) -> [f32; 2] { std::mem::take(&mut self.buzz) }
