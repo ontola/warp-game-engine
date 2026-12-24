@@ -115,17 +115,21 @@ pub fn set_section_hook(hook: fn(&'static str)) { let _ = SECTION_HOOK.set(hook)
 pub(crate) struct Trace {
     start: Option<Instant>,
     last: Option<Instant>,
+    /// `slowly::waited()` up to `last`: pauses count nowhere.
+    waited: web_time::Duration,
     profile: StartupProfile,
 }
 impl Trace {
     pub fn new() -> Self {
         let start=(crate::switches::STARTUP_PROFILE.on() || FORCED.load(std::sync::atomic::Ordering::Relaxed)).then(Instant::now);
-        Self {start,last:start,profile:StartupProfile::default()}
+        Self {start,last:start,waited:crate::slowly::waited(),profile:StartupProfile::default()}
     }
     pub fn enabled(&self)->bool {self.start.is_some()}
     pub fn mark(&mut self,name:&'static str) {
         if let Some(hook)=SECTION_HOOK.get() {hook(name);}
-        if let Some(previous)=self.last {
+        let waited=crate::slowly::waited();let pauses=waited-self.waited;self.waited=waited;
+        self.start=self.start.map(|t|t+pauses);
+        if let Some(previous)=self.last.map(|t|t+pauses) {
             let now=Instant::now();
             self.profile.sections.push(StartupSection{name,cpu_ms:now.duration_since(previous).as_secs_f64()*1000.});
             self.last=Some(now);
@@ -149,7 +153,7 @@ mod tests {
     #[test]
     fn startup_profile_disjoint_sections_cover_elapsed_wall_time() {
         let now=Instant::now();
-        let mut trace=Trace{start:Some(now),last:Some(now),profile:StartupProfile::default()};
+        let mut trace=Trace{start:Some(now),last:Some(now),waited:crate::slowly::waited(),profile:StartupProfile::default()};
         trace.mark("one");trace.mark("two");
         let p=trace.finish().unwrap();
         assert!((p.sections.iter().map(|s|s.cpu_ms).sum::<f64>()-p.total_cpu_ms).abs()<1e-8);
@@ -157,7 +161,7 @@ mod tests {
     }
     #[test]
     fn startup_profile_disabled_keeps_no_events() {
-        let mut trace=Trace{start:None,last:None,profile:StartupProfile::default()};
+        let mut trace=Trace{start:None,last:None,waited:crate::slowly::waited(),profile:StartupProfile::default()};
         trace.mark("ignored"); assert!(trace.profile.sections.is_empty());assert!(trace.finish().is_none());
     }
 }

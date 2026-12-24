@@ -365,6 +365,7 @@ mod shader_tests {
     }
 }
 
+pub use kern::slowly;
 pub mod fixed_cuts;
 mod forward;
 pub mod portable;

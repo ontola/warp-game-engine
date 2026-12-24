@@ -16,6 +16,8 @@ self.onmessage = async ({data}) => {
     const output = api.worker_job(data.name, data.input);
     self.postMessage({id: data.id, output}, [output.buffer]);
   } catch (error) {
-    self.postMessage({id: data.id, error: String(error?.message || error)});
+    // After a crash in the module every next job would fail as well: the page
+    // starts a new worker then.
+    self.postMessage({id: data.id, error: String(error?.message || error), crashed: error instanceof WebAssembly.RuntimeError});
   }
 };
