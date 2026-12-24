@@ -2024,6 +2024,7 @@ fn hexstead_rules_phones_and_next_island() {
     assert!(checks > 100_000, "rules checks: {out}");
     let idle = [Controls::default(), Controls::default()];
     g.tick(&idle);
+    g.core().world.rebuild = false; // as the first frame leaves it
     let s = state(&g);
     let seats = s["state"]["g"]["players"].as_array().unwrap().clone();
     assert_eq!(seats.len(), 3, "a bot fills the table up to three");
@@ -2060,4 +2061,9 @@ fn hexstead_rules_phones_and_next_island() {
     assert!(s["tags"]["piece"].is_null() || s["tags"]["piece"] == json!(0), "the old island's pieces are gone");
     assert!(s["tags"]["card"].is_null() || s["tags"]["card"] == json!(0), "no card is left in the air");
     assert_eq!(s["tags"]["die"], json!(2), "the same two dice serve every island");
+    assert_eq!(s["tags"]["standard"], json!(1), "one standard, for whoever is on turn");
+    // A mesh or look made mid-game rebuilds the renderer and stops the
+    // picture: a whole game and the next island must do without.
+    assert_eq!(g.command_line("lua return debug.census().late").unwrap().trim(), "0", "meshes made after init");
+    assert!(!g.core().world.rebuild, "the renderer is rebuilt during play");
 }

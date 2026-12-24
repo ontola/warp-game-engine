@@ -3,13 +3,14 @@
 -- cylinders, cones and roofs, each vertex carrying its colour and finish
 -- for surface.wgsl kind 3 (props). Triangles are written flat (three
 -- vertices each), packed into a buffer: 32 bytes a vertex.
+local Pool = require("lib/pool")
 local v = vector.create
 
 local M = {}
 M.__index = M
 
 -- Finishes, as surface.wgsl's props read them from uv.y.
-M.MATTE, M.GLOSSY, M.GLOW, M.WINDOW, M.TILES, M.PLASTER, M.WOOD = 0, 1, 2, 3, 4, 5, 6
+M.MATTE, M.GLOSSY, M.GLOW, M.WINDOW, M.TILES, M.PLASTER, M.WOOD, M.CLOTH = 0, 1, 2, 3, 4, 5, 6, 7
 
 -- A colour as surface.wgsl's props read it: red and green in one number,
 -- blue in the other with the finish (vertex uvs keep about 16 bits).
@@ -37,6 +38,15 @@ end
 function M.tri(self, a: vector, b: vector, c: vector, color: string, finish: number?)
 	local rg, bl = M.pack(color)
 	table.insert(self.tris, { a, b, c, rg, bl + (finish or 0) * 256 })
+	self.n += 3
+end
+
+-- A triangle with a normal per corner (cloth: shaded round, not flat).
+-- One without area is left out.
+function M.smooth(self, a: vector, b: vector, c: vector, na: vector, nb: vector, nc: vector, color: string, finish: number?)
+	if vector.magnitude(vector.cross(b - a, c - a)) < 1e-7 then return end
+	local rg, bl = M.pack(color)
+	table.insert(self.tris, { a, b, c, rg, bl + (finish or 0) * 256, na, nb, nc })
 	self.n += 3
 end
 
@@ -121,10 +131,12 @@ function M.ball(self, at: vector, r: number, sy: number, color: string, seed: nu
 	end
 end
 
--- The mesh's parts for world.mesh: one surface-3 part from a packed buffer.
-function M.parts(self)
-	local count = #self.tris * 3
-	local buf = buffer.create(count * 32)
+-- The packed vertices. `room` (triangles) leaves space for a bigger mesh of
+-- the same kind: the rest of the triangles are points nobody sees.
+function M.pack_mesh(self, room: number?): buffer
+	local n = #self.tris
+	if room and n > room then error(`a mesh of {n} triangles in room for {room}`) end
+	local buf = buffer.create((room or n) * 3 * 32)
 	local o = 0
 	for _, t in self.tris do
 		local a, b, c = t[1], t[2], t[3]
@@ -133,19 +145,29 @@ function M.parts(self)
 		n = if len > 1e-9 then n / len else v(0, 1, 0)
 		for k = 1, 3 do
 			local p = t[k]
+			local n = t[5 + k] or n
 			buffer.writef32(buf, o, p.x); buffer.writef32(buf, o + 4, p.y); buffer.writef32(buf, o + 8, p.z)
 			buffer.writef32(buf, o + 12, n.x); buffer.writef32(buf, o + 16, n.y); buffer.writef32(buf, o + 20, n.z)
 			buffer.writef32(buf, o + 24, t[4]); buffer.writef32(buf, o + 28, t[5])
 			o += 32
 		end
 	end
-	return { { data = buf, surface = 3, roughness = 0.85 } }
+	return buf
 end
 
--- Spawn it: returns the entity id (or nil and an error).
-function M.spawn(self, opts)
-	if #self.tris == 0 then return nil, "empty" end
-	return world.mesh(self:parts(), opts)
+-- Show packed vertices from pack_mesh as an entity from the pool.
+-- `far`: the mesh reaches further than 40 m from its origin.
+function M.show(data: buffer, opts, far: boolean?): number
+	return Pool.mesh(M.key(data, far), data, { surface = 3, roughness = 0.85, radius = if far then 260 else 40 }, opts)
+end
+
+function M.key(data: buffer, far: boolean?): string
+	return `mk{buffer.len(data) // 96}{if far then "far" else ""}`
+end
+
+-- Spawn it: returns the entity id. Remove it with Pool.remove.
+function M.spawn(self, opts, room: number?, far: boolean?): number
+	return M.show(self:pack_mesh(room), opts, far)
 end
 
 return M

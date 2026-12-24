@@ -320,7 +320,15 @@ fn hx_props(s: SurfaceIn) -> SurfaceOut {
         let m = warp_wood(uv * 0.7, col, fw * 0.7);
         return SurfaceOut(m.albedo, n, m.rough, 0.0, vec3<f32>(0.0));
     }
-    let glossy = finish > 0.5;
+    if finish > 6.5 {
+        // Cloth: a plain weave, shaded over its folds, with some daylight
+        // coming through from behind.
+        let w = s.local.xy * 26.0;
+        let weave = 0.5 + 0.25 * (sin(w.x) + sin(w.y));
+        let c = col * mix(1.0, 0.86 + 0.22 * weave, warp_fade(0.2, fw));
+        return SurfaceOut(c, hx_up(s), 0.92, 0.0, c * 0.06);
+    }
+    let glossy = finish > 0.5 && finish < 1.5;
     let grit = 0.94 + 0.1 * warp_h31(floor(s.p * 5.0));
     return SurfaceOut(col * select(grit, 1.0, glossy), n, select(0.88, 0.25, glossy), 0.0, vec3<f32>(0.0));
 }
