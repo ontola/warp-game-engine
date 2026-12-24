@@ -1695,6 +1695,79 @@ fn main() -> Result<(), String> {
         }
         return Ok(());
     }
+    // --neural-capture N DIR: training data for the neural TAA experiment
+    // (engine/docs/log/2026-12-24-neural-taa.md). Warm up (--dump-warm),
+    // freeze the forest cut, then per tick write the first view's temporal
+    // inputs and output (raw GPU bytes) and a meta.json. With
+    // --ref-samples K (K a square) every tick instead renders K times on a
+    // stratified jitter grid and writes their mean colour as f32 RGB: the
+    // pixel-integrated reference. Run the reference with --upscale native
+    // --taa 0 at the inputs' output size.
+    if let Some(n) = arg("--neural-capture") {
+        let dir = PathBuf::from(args.windows(3).find(|w| w[0] == "--neural-capture").map(|w| w[2].clone()).ok_or("--neural-capture N DIR")?);
+        let n = n.parse::<u32>().map_err(|_| "--neural-capture N DIR")?;
+        let [w, h] = arg("--size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))).unwrap_or([960, 540]);
+        let samples = arg("--ref-samples").map(|k| k.parse::<u32>()).transpose().map_err(|_| "--ref-samples K")?.unwrap_or(0);
+        let grid = (samples as f32).sqrt().round() as u32;
+        if samples > 0 && grid * grid != samples { return Err("--ref-samples must be a square".into()); }
+        let gpu = render::Gpu::new()?;
+        let mut headless = app::Headless::new(&gpu, [w, h], TICK_HZ)?;
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let pan = arg("--pan").and_then(|d| d.parse::<f32>().ok()).unwrap_or(0.0).to_radians();
+        let warm = arg("--dump-warm").and_then(|n| n.parse::<u32>().ok()).unwrap_or(0);
+        let forward = if args.iter().any(|a| a == "--dump-forward") { 1.0 } else { 0.0 };
+        for _ in 0..warm { game.tick(&[Controls::default()]); headless.frame(&mut game)?; }
+        headless.renderer().ok_or("--neural-capture needs a renderer after warm-up")?.freeze_forest_snapshot(true);
+        let f16 = |b: u16| -> f32 {
+            let (sign, exp, frac) = ((b >> 15) as u32, ((b >> 10) & 0x1f) as i32, (b & 0x3ff) as f32);
+            let v = if exp == 0 { frac / 1024.0 * 2f32.powi(-14) } else if exp == 31 { f32::INFINITY } else { (1.0 + frac / 1024.0) * 2f32.powi(exp - 15) };
+            if sign == 1 { -v } else { v }
+        };
+        let mut meta = Vec::new();
+        for i in 0..n {
+            game.tick(&[Controls { look: [pan, 0.0], mv: [0.0, forward], ..Default::default() }]);
+            let frame_dir = dir.join(format!("{i:03}"));
+            std::fs::create_dir_all(&frame_dir).map_err(|e| e.to_string())?;
+            let cam = game.camera(game.pos, 1.0);
+            if samples == 0 {
+                headless.renderer().ok_or("no renderer")?.arm_temporal_capture();
+                let rgba = headless.frame(&mut game)?;
+                render::write_png(&frame_dir.join("frame.png"), w, h, &rgba)?;
+                let (jitter, exposure, images) = headless.renderer().unwrap().take_temporal_capture(&gpu)?.ok_or("frame captured nothing")?;
+                let mut list = Vec::new();
+                for im in images {
+                    std::fs::write(frame_dir.join(format!("{}.bin", im.name)), &im.data).map_err(|e| e.to_string())?;
+                    list.push(serde_json::json!({"name": im.name, "width": im.width, "height": im.height, "format": format!("{:?}", im.format), "bytes_per_pixel": im.bytes_per_pixel}));
+                }
+                meta.push(serde_json::json!({"frame": i, "jitter": jitter, "exposure": exposure, "images": list, "camera": [cam.pos.x, cam.pos.y, cam.pos.z, game.yaw, game.pitch]}));
+            } else {
+                let mut sum: Vec<f32> = Vec::new();
+                let (mut size, mut exposure) = ((0, 0), 0.0);
+                for k in 0..samples {
+                    let j = [((k % grid) as f32 + 0.5) / grid as f32 - 0.5, ((k / grid) as f32 + 0.5) / grid as f32 - 0.5];
+                    let r = headless.renderer().ok_or("no renderer")?;
+                    r.set_debug_jitter(Some(j));
+                    r.arm_temporal_capture();
+                    headless.frame(&mut game)?;
+                    let (_, e, images) = headless.renderer().unwrap().take_temporal_capture(&gpu)?.ok_or("frame captured nothing")?;
+                    let color = images.iter().find(|im| im.name == "color").ok_or("no colour captured")?;
+                    if color.bytes_per_pixel != 8 { return Err("reference colour must be Rgba16Float".into()); }
+                    size = (color.width, color.height);
+                    exposure = e;
+                    if sum.is_empty() { sum = vec![0.0; (color.width * color.height * 3) as usize]; }
+                    for (p, px) in color.data.chunks_exact(8).enumerate() {
+                        for c in 0..3 { sum[p * 3 + c] += f16(u16::from_le_bytes([px[c * 2], px[c * 2 + 1]])); }
+                    }
+                }
+                headless.renderer().unwrap().set_debug_jitter(None);
+                let bytes: Vec<u8> = sum.iter().flat_map(|v| (v / samples as f32).to_le_bytes()).collect();
+                std::fs::write(frame_dir.join("reference.bin"), bytes).map_err(|e| e.to_string())?;
+                meta.push(serde_json::json!({"frame": i, "samples": samples, "exposure": exposure, "width": size.0, "height": size.1, "camera": [cam.pos.x, cam.pos.y, cam.pos.z, game.yaw, game.pitch]}));
+            }
+        }
+        std::fs::write(dir.join("meta.json"), serde_json::to_string_pretty(&serde_json::json!({"args": args, "frames": meta})).unwrap()).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     // --dump N DIR: N consecutive headless frames as PNGs (flicker checks);
     // --pan DEG turns the camera that far right each frame (motion flicker).
     if let Some(n) = arg("--dump") {
