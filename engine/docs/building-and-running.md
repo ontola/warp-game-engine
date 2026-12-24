@@ -38,6 +38,11 @@ shared build configuration requests the complete suite.
 | Tooling | Python tooling and deployment tests, plus the browser suite for browser tools. |
 | Windows packages | Build when the Sideways executable, Warp runtime or a packaged game's files can change. Publication requires all five artifacts from that successful main push. |
 
+The Rust tests run under [cargo-nextest](https://nexte.st) (settings in
+`.config/nextest.toml`): each test in its own process, the test binaries
+side by side, where `cargo test` runs them one after another. Locally
+`cargo test` works the same.
+
 The nightly run at 02:37 UTC covers all Rust targets, tool tests and browser
 page checks. It does not publish. The [browser release](play-release.md)
 has a separate queue and tests the entire public shelf on a candidate.

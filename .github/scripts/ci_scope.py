@@ -113,10 +113,12 @@ def commands(scope):
     if scope['workspace'] or scope['packages']:
         packages = ['--workspace'] if scope['workspace'] else [
             arg for package in scope['packages'] for arg in ('-p', package)]
-        yield ['cargo', 'test', '--locked', *packages, '--all-targets', '--no-fail-fast']
+        # nextest runs the test binaries side by side (cargo test runs them
+        # one after another); --all-targets has no doctests in either.
+        yield ['cargo', 'nextest', 'run', '--locked', *packages, '--all-targets', '--no-fail-fast']
     if scope['integration']:
         targets = [arg for test in scope['integration'] for arg in ('--test', test)]
-        yield ['cargo', 'test', '--locked', '-p', 'warp', '--no-fail-fast', *targets]
+        yield ['cargo', 'nextest', 'run', '--locked', '-p', 'warp', '--no-fail-fast', *targets]
     for folder in scope['games']:
         yield ['cargo', 'run', '--locked', '-p', 'warp', '--bin', 'warp', '--', 'check', folder, '--ticks', '120']
 
