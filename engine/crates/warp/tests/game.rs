@@ -1942,7 +1942,6 @@ fn goose_trail_rules_and_phones() {
     assert_eq!(state(&g)["errors"], json!([]));
 }
 
-<<<<<<< HEAD
 #[test]
 fn a_groove_eases_in_with_the_music_and_is_zero_without() {
     let dir = folder("groove");
@@ -1960,7 +1959,8 @@ fn a_groove_eases_in_with_the_music_and_is_zero_without() {
     g.beat_override = Some(beat::Override::Off);
     ticks(&mut g, 200, Controls::default());
     assert_eq!(state(&g)["state"]["g"]["amount"], json!(0));
-=======
+}
+
 /// Hexstead: the ported rules checks, a phone player's setup move, offers
 /// between players, and a won game that raises a new island.
 #[test]
@@ -2009,5 +2009,4 @@ fn hexstead_rules_phones_and_next_island() {
     assert!(s["tags"]["piece"].is_null() || s["tags"]["piece"] == json!(0), "the old island's pieces are gone");
     assert!(s["tags"]["card"].is_null() || s["tags"]["card"] == json!(0), "no card is left in the air");
     assert_eq!(s["tags"]["die"], json!(2), "the same two dice serve every island");
->>>>>>> origin/main
 }
