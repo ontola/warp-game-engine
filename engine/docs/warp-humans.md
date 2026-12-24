@@ -230,6 +230,35 @@ a crooked smile and an arched brow). It works with or without a suit.
 The fitter reads one byte per shared profile at load time. The character
 keeps its existing mesh topology, expression weights and animation rig.
 
+### Colours, skin and eyes of a face
+
+`look` pins what the seed otherwise decides about a close-up face. Amounts run
+from 0 to 1, colours are sRGB hex, and whatever is left out stays seeded.
+
+```toml
+[humans.reception]
+count = 1
+skin = "#cb9579"
+look = { eyes = "#6b7f8c", ring = 0.7, pupil = 0.4, veins = 0.1, redness = 0.4, freckles = 0.6, shine = 0.3, hair = "#8a4a24" }
+```
+
+| Key | What it sets |
+| --- | --- |
+| `eyes` | the iris |
+| `ring` | the dark ring round the iris, from none to broad and black |
+| `pupil` | from a pinhole to wide open |
+| `veins` | blood vessels in the white of the eye |
+| `redness` | blood on cheeks, nose and ears |
+| `freckles` | how many and how dark |
+| `shine` | from dry and matt to oily skin |
+| `hair` | hair, brows and beard, before age greys them |
+
+`skin` and `hair` are the colour of the material, not of a photograph: fair
+skin is about `#cb9579`, and much lighter than `#d8a58c` turns to chalk in the
+sun. Shape, age, haircut and beard have their own keys (`anatomy`, `age`,
+`tailoring`). Every person of the pool gets the look, so give someone in
+particular a pool of their own. The crowd's shared faces ignore it.
+
 ### Body proportions
 
 Weight is a visual control. Extreme weight-to-height ratios saturate to keep

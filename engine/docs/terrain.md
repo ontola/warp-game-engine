@@ -155,6 +155,18 @@ mean when pixels grow too large to show it.
 
 ## Water at every distance
 
+The Swiss style enables `Style::glacial`. Gentle reaches of a river valley
+near a lake level widen into a basin. The valley floor blends onto a level
+bench before the bed drops below the waterline. The shoreline follows
+the local relief, deposits and exposed stones. Narrow reaches vary in
+width and bend around gravel bars. Both the CPU and the GPU use this
+profile for the ground and water surface.
+
+`Sample::current` is a horizontal velocity in metres per second. It runs
+along the river or stream, slows in the shallows and vanishes on dry
+ground and still water. [Water optics](water.md) describes how the surface
+uses the local grade to draw waves and whitewater.
+
 Ditches, streams and rivers are carved into the height function, but a
 coarse patch is too coarse to carve a two-metre ditch. So `terrain_field`
 also returns `film`: the share of the cell that is under water at full

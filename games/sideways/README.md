@@ -24,8 +24,14 @@ over the crest for the landing.
   Rolling resistance is higher here. Steel rails mark bridges. Red and
   white poles mark fords, where the earth turns to mud before the tyres hit the water.
   Both approaches rise above the waterline. The wheels and road mesh share
-  the same shallow crossing profile. The stream fades over its bed and
-  grass stops at the banks.
+  the same shallow crossing profile. Look for ripples travelling downstream
+  and short, foaming wakes that spread from the tyres. Fractured stones,
+  damp gravel and clumps of rushes follow the waterline. The grass grows shorter and
+  sparser near the banks and road shoulders.
+* The outside of a mountain cut has exposed rock layers. Broken slabs
+  rise above the crest and loose stone collects at the foot of the cut.
+  These details stay outside the driving shoulder and use the terrain
+  material on both desktop and web. The collision surface stays the same.
 
 Cars can knock down reflector posts, ford poles, chevron signs and flagpoles.
 Each marker tips in the direction of the impact, bounces against the bank
@@ -33,7 +39,9 @@ and stays down for everyone on that stage. These lightweight markers leave
 the car's handling unchanged.
 
 The tyre model, AI speed plan and road shader read the same two-metre
-surface rows. The simulation also places the farm and forestry obstacles,
+surface rows. Gravel scatters over worn lane markings at a change of surface.
+The textures blend over roughly four metres while the tyre model uses the
+surface at each contact. The simulation also places the farm and forestry obstacles,
 so both versions share their clearings and collision boxes. Groups of
 [Warp Humans](../../engine/docs/roadside-crowds.md) watch from the verges
 and cheer as the cars pass. A car reaching a spectator knocks them off

@@ -33,8 +33,10 @@ struct Out {
 };
 
 fn unpack(uv: vec2<f32>) -> array<f32, 7> {
-    let a = u32(round(max(uv.x, 0.0)));
-    let b = u32(round(max(uv.y, 0.0)));
+    var raw = vec2<u32>(max(uv, vec2<f32>(0.0)));
+    if uv.x < 0.0 { raw = bitcast<vec2<u32>>(uv) & vec2<u32>(0xffffffu); }
+    let a = raw.x;
+    let b = raw.y;
     let w = f32((b >> 8u) & 63u) / 63.0;
     return array<f32, 7>(f32(a & 255u) / 255.0, f32((a >> 8u) & 255u) / 255.0, f32((a >> 16u) & 255u) / 255.0,
         f32(b & 255u) / 255.0, w * w * 2.55, f32((b >> 14u) & 31u) / 31.0, f32((b >> 19u) & 31u) / 31.0);

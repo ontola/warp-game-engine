@@ -19,6 +19,45 @@ const BLEND_WATER: u32 = 8u;
 @group(2) @binding(0) var<storage, read> blend_triangles: array<BlendTriangle>;
 @group(2) @binding(1) var<storage, read> blend_order: array<u32>;
 
+struct WaterStroke {
+    endpoints: vec4f,
+    // Relative ages at start and end, water level and source energy.
+    params: vec4f,
+}
+struct WaterStrokes {
+    info: vec4f,
+    strokes: array<WaterStroke, 32>,
+}
+@group(2) @binding(2) var<uniform> water_strokes: WaterStrokes;
+
+// Slope, aerated water coverage and energy. Join overlapping strokes by
+// their strongest disturbance, so extra samples never turn the wake white.
+fn surface_wake(p: vec3f, turbulence: f32) -> vec4f {
+    var disturbed = vec4f(0.);
+    for (var i = 0u; i < u32(water_strokes.info.x); i++) {
+        let s = water_strokes.strokes[i];
+        let ab = s.endpoints.zw - s.endpoints.xy;
+        let ap = p.xz - s.endpoints.xy;
+        let along = clamp(dot(ap, ab) / max(dot(ab, ab), 0.00001), 0., 1.);
+        let radial = ap - ab * along;
+        let r2 = dot(radial, radial);
+        if r2 > 2.56 || abs(p.y - s.params.z) > 0.3 { continue; }
+        let age = mix(s.params.x, s.params.y, along);
+        let lifetime = 1. - smoothstep(0.06, water_strokes.info.y, age);
+        let r = sqrt(r2 + 0.0001);
+        let edge = r - 0.14 - age * 1.55 + (turbulence - 0.5) * 0.11;
+        let crest = 1. - smoothstep(0., 0.25, abs(edge));
+        let churn = (1. - smoothstep(0.07, 0.39, r)) * (1. - smoothstep(0., 0.62, age));
+        let energy = s.params.w * lifetime * max(crest, churn);
+        if energy > disturbed.w {
+            let slope = radial / r * (0.25 * sin(edge * 19. + turbulence * 2.));
+            let bubbles = smoothstep(0.37, 0.95, turbulence + churn * 0.18);
+            disturbed = vec4f(slope * energy, energy * bubbles, energy);
+        }
+    }
+    return disturbed;
+}
+
 struct BlendVertex {
     @builtin(position) position: vec4<f32>,
     @location(0) world: vec3<f32>,
@@ -59,6 +98,7 @@ fn transparent_color(in: BlendVertex, front: bool) -> vec4<f32> {
     let mip_scale = select(1.0, view.extra.z, view.extra.z > 0.0);
     let dx = dpdx(in.uv) * mip_scale;
     let dy = dpdy(in.uv) * mip_scale;
+    let pixel_span = max(length(dpdx(in.world)), length(dpdy(in.world)));
     let tri = blend_triangles[in.triangle];
     let m = material(tri.material);
     if !front && (tri.flags & BLEND_DOUBLE_SIDED) == 0u { discard; }
@@ -70,11 +110,10 @@ fn transparent_color(in: BlendVertex, front: bool) -> vec4<f32> {
     if m.layer >= 0 { let k = albedo_grad(m.layer, dx, dy); sample = textureSampleGrad(albedo, samp, in.uv, m.layer, dx * k, dy * k); }
     let water = (tri.flags & BLEND_WATER) != 0u;
     var alpha = clamp(sample.a * tri.alpha, 0.0, 1.0);
+    var water_mask = 0.;
     if water {
-        // Let the bed show in the shallows, and taper open mesh boundaries
-        // independently of the depth test against the actual shore.
-        alpha *= smoothstep(0.0, 0.95, in.uv.y) * smoothstep(-0.02, 0.085, in.uv.x)
-            * (0.50 + 0.50 * smoothstep(0.02, 0.85, in.uv.x));
+        water_mask = smoothstep(0., 0.95, in.uv.y) * smoothstep(-0.012, 0.068, in.uv.x);
+        alpha *= water_mask;
     }
     let optical = (tri.flags & BLEND_REFRACTS) != 0u;
     if alpha <= 0.0 && (!optical || sample.a <= 0.0) { discard; }
@@ -95,18 +134,50 @@ fn transparent_color(in: BlendVertex, front: bool) -> vec4<f32> {
         let glow = select(m.tint, sample.rgb * m.tint, m.layer >= 0);
         return vec4<f32>(glow * abs(m.scale) * light.anim.y * transmission * alpha, alpha);
     }
-    let base = sample.rgb * m.tint;
+    var base = sample.rgb * m.tint;
     let p = in.world;
     let v = normalize(view.cam.xyz - p);
     var n = safe_normalize(in.normal);
+    var foam = 0.;
     if water {
         let t = light.anim.x;
-        let wave = dot(p.xz, vec2<f32>(3.1, 7.6)) - 2.8 * t;
-        let cross_wave = dot(p.xz, vec2<f32>(-9.2, 4.7)) - 1.7 * t;
-        let swell = sin(dot(p.xz, vec2<f32>(1.6, 2.3)) + t);
-        let slope = vec2<f32>(0.016, 0.039) * cos(wave + 1.1 * swell)
-            + vec2<f32>(-0.027, 0.014) * cos(cross_wave - 1.6 * swell);
-        n = safe_normalize(n + vec3<f32>(slope.x, 0.0, slope.y) * smoothstep(0.0, 0.14, in.uv.x));
+        let current = select(vec2f(0.), n.xz, abs(n.y) < 0.01);
+        let up = select(n, vec3f(0., 1., 0.), abs(n.y) < 0.01);
+        // Two overlapping advection intervals keep bends from stretching
+        // as the clock advances. Fade fine capillaries before they alias.
+        let phase = fract(t * 0.38);
+        let a = p.xz - current * (phase - 0.5) * 1.85;
+        let b = p.xz - current * (fract(phase + 0.5) - 0.5) * 1.85;
+        let w = abs(phase * 2. - 1.);
+        // Use the stable integer lattice even kilometres from the origin.
+        // Bend the fine ripples around eddies and break up the foam with
+        // a second, rotated octave instead of projecting a square grid.
+        let flow = mix(rock_noise_gradient(a * 2.8, 41u), rock_noise_gradient(b * 2.8, 41u), w);
+        let coarse = 0.5 + 0.5 * flow.x;
+        let turn = mat2x2f(vec2f(0.8, 0.6), vec2f(-0.6, 0.8));
+        let curl = flow.yz * 0.22;
+        let detail_a = rock_noise_gradient((turn * a) * 11. + curl, 71u).x;
+        let detail_b = rock_noise_gradient((turn * b) * 11. + curl, 71u).x;
+        let detail = 1. - smoothstep(0.024, 0.12, pixel_span);
+        let chop = 0.5 * mix(detail_a, detail_b, w) * detail;
+        var turbulence = 0.5 + chop;
+        if water_strokes.info.x > 0. && pixel_span < 0.06 {
+            let speckle = rock_noise_gradient(p.xz * 43. + curl + vec2f(chop, -chop), 23u).x;
+            turbulence = 0.5 + chop * 0.7 + flow.x * 0.11
+                + speckle * 0.32 * (1. - smoothstep(0.012, 0.06, pixel_span));
+        }
+        let wave = dot(p.xz, vec2f(4.5, 9.7)) - 2.7 * t + coarse * 4.7;
+        let cross_wave = dot(p.xz, vec2f(-12.2, 5.3)) - 1.5 * t - coarse * 6.1;
+        let wake = surface_wake(p, turbulence);
+        let slope = (vec2f(0.023, 0.049) * cos(wave) + vec2f(-0.038, 0.017) * cos(cross_wave)
+            + vec2f(chop, -chop) * (0.089 + 0.19 * wake.w)) * (1. - smoothstep(0.09, 0.42, pixel_span));
+        let twist = slope * smoothstep(0.0, 0.11, in.uv.x) + wake.xy;
+        n = safe_normalize(up + vec3f(twist.x, 0., twist.y));
+        let shoal = 1. - smoothstep(0.07, 0.34, in.uv.x);
+        foam = min(0.85, wake.z * 0.86 + 0.11 * shoal * smoothstep(0.95, 1.2, coarse + chop));
+        base = mix(base * (0.85 + 0.25 * coarse), vec3f(0.68, 0.75, 0.74), foam);
+        let path = max(in.uv.x, 0.) / max(0.40, dot(v, up));
+        alpha *= mix(0.15 + 0.85 * (1. - exp(-1.6 * path)), 1., foam);
     }
     if (tri.flags & BLEND_DOUBLE_SIDED) != 0u && dot(n, v) < 0.0 { n = -n; }
     // The interpolated authored normal keeps GI/bias continuous across a
@@ -118,8 +189,8 @@ fn transparent_color(in: BlendVertex, front: bool) -> vec4<f32> {
     let sun_e = light.sun_color.rgb * light.sun_dir.w * shadow;
     let sky_vis = sky_visibility(p, visibility_n);
     let refl = reflect(-v, n);
-    let rough = clamp(m.roughness, 0.04, 1.0);
-    let f0 = mix(vec3<f32>(0.04), base, m.metal);
+    let rough = mix(clamp(m.roughness, 0.04, 1.0), 0.58, foam);
+    let f0 = mix(vec3<f32>(select(0.04, 0.0204, water)), base, m.metal);
     let diffuse = base * (1.0 - m.metal) / PI;
     let contact = contact_visibility(p + visibility_n * 0.025, visibility_n, refl, tri.owner);
     let bounce = gi.bounce.rgb * (gi.bounce.w * sky_vis + light.sun_dir.w * max(light.sun_dir.y, 0.0) * shadow);
@@ -159,6 +230,18 @@ fn transparent_color(in: BlendVertex, front: bool) -> vec4<f32> {
     var rad = direct + indirect + specular + car_lamp_emission(m.flags, base, instances[tri.owner], p) * light.anim.y;
     if (m.flags & 1024u) != 0u { rad += m.tint * abs(m.scale) * light.anim.y; }
     let diagnostic_view = light.sky.z > 0.5 && light.sky.z < 7.5;
+    if water && !diagnostic_view {
+        // Surface reflection survives even where the shallow bed is visible.
+        // Coverage fades at mesh boundaries, including the reflected sky.
+        let f = (0.0204 + 0.9796 * pow(1. - clamp(ndv, 0., 1.), 5.)) * (1. - foam);
+        let cover = alpha + (water_mask - alpha) * f;
+        let glint = min(sun_e * ggx(n, v, l, rough, f0), sun_e * 0.5);
+        let body = diffuse * (ambient + sun_e * max(dot(n, l), 0.)) + headlight_radiance(p,n,v,diffuse,rough,f0);
+        let surface = body * alpha * (1. - f) + (env * f + glint) * water_mask;
+        let fog = froxel_fog_at(p);
+        let fogged = apply_distance_fog(surface / max(cover, 1e-4), distance(p, view.cam.xyz), -v);
+        return vec4f((fogged * fog.a + fog.rgb) * cover, cover);
+    }
     // Optical layers behind the first pane (and adapters without refraction)
     // still reflect at grazing angles and transmit the opaque scene normally.
     if optical && !refract_here && !diagnostic_view {

@@ -21,8 +21,10 @@ const WATER_FILM: f32 = 0.04;
 fn field_unpack(uv: vec2<f32>) -> array<f32, 7> {
     // Exact integers below 2^24; adding 0.5 would round odd values up and
     // carry a full byte into the next one.
-    let a = u32(round(max(uv.x, 0.0)));
-    let b = u32(round(max(uv.y, 0.0)));
+    var raw = vec2<u32>(max(uv, vec2<f32>(0.0)));
+    if uv.x < 0.0 { raw = bitcast<vec2<u32>>(uv) & vec2<u32>(0xffffffu); }
+    let a = raw.x;
+    let b = raw.y;
     let w = f32((b >> 8u) & 63u) / 63.0;
     return array<f32, 7>(f32(a & 255u) / 255.0, f32((a >> 8u) & 255u) / 255.0, f32((a >> 16u) & 255u) / 255.0,
         f32(b & 255u) / 255.0, w * w * 2.55, f32((b >> 14u) & 31u) / 31.0, f32((b >> 19u) & 31u) / 31.0);
@@ -35,6 +37,14 @@ fn field_attr(s: SurfaceIn) -> FieldAttr {
     var v: array<f32, 7>;
     for (var k = 0; k < 7; k++) { v[k] = a[k] * s.bary.x + b[k] * s.bary.y + c[k] * s.bary.z; }
     return FieldAttr(v[0], v[1], v[2], v[3], v[4], v[5], v[6]);
+}
+
+// The upper byte of each moving-water channel stores signed sqrt
+// velocity, biased into the range 0xa0..0xde (procedural_terrain.wgsl).
+fn field_current(uv: vec2<f32>) -> vec2<f32> {
+    if uv.x >= 0.0 { return vec2<f32>(0.0); }
+    let v = (vec2<f32>(bitcast<vec2<u32>>(uv) >> vec2<u32>(24u)) - 191.0) / 31.0;
+    return 6.0 * v * abs(v);
 }
 
 // Integer-hash value noise: the shared sin hash breaks up into flat
@@ -1575,6 +1585,12 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     // Damp ground darkens near water.
     c *= 1.0 - g.soil.w * f.wet * (1.0 - m_rock * 0.5);
     var rough = mix(0.95, 0.55, f.wet * 0.6);
+    if water_optics_on() {
+        // Water-darkened stone and deposits break up pale gravel bars.
+        let damp = smoothstep(0.55, 1.0, f.wet) * max(m_rock, f.scree);
+        c *= 1.0 - damp * (0.50 - 0.36 * (mottle - 0.5));
+        rough = mix(rough, 0.46, damp);
+    }
     // Unresolved blade orientations broaden the specular lobe even on wet soil.
     let grass_share = proxy.cover * (1.0 - m_rock) * (1.0 - m_scree);
     rough = mix(rough, 0.99, grass_share);
@@ -1625,17 +1641,29 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
         depth = mix(depth, mix(full, 0.6, clamp(footprint / 2.4, 0.0, 1.0)), near);
     }
     if w > 0.0 {
-        let ripple = vec2<f32>(field_fbm(wuv * 1.7 + vec2<f32>(s.time * 0.31, 0.0), footprint * 1.7), field_fbm(wuv * 1.7 + vec2<f32>(5.0, s.time * 0.27), footprint * 1.7)) - 0.5;
-        let wn = normalize(vec3<f32>(ripple.x * 0.12, 1.0, ripple.y * 0.12));
+        var wn = vec3<f32>(0.0, 1.0, 0.0);
+        var water_rough = 0.04;
         if water_optics_on() {
-            // Depth in metres: the carved depth, or what the film stands for.
-            let body = water_body(c, max(f.water, depth * 0.8), s.dir, wn, wuv, s.time, footprint);
-            c = mix(c, body, w);
+            let velocity = field_current(s.uv0) * s.bary.x + field_current(s.uv1) * s.bary.y + field_current(s.uv2) * s.bary.z;
+            let speed = length(velocity);
+            let rapids = smoothstep(0.9, 4.6, speed);
+            let waves = water_waves(wuv, s.time, velocity, rapids, f.water, fw);
+            // Tilt the surface with the channel, but keep the bank normals
+            // out of the flat lake. The z component of waves is froth.
+            let plane = mix(vec3<f32>(0.0, 1.0, 0.0), n, smoothstep(0.4, 1.7, speed));
+            wn = normalize(plane - vec3<f32>(waves.x, 0.0, waves.y));
+            let film = smoothstep(0.08, 0.6, footprint);
+            let metres = mix(f.water, max(f.water, depth * 0.8), max(film, ditch.x));
+            let body = water_body(c, metres, s.dir, wn, wuv, s.time, fw, rapids);
+            c = mix(c, mix(body, vec3<f32>(0.66, 0.76, 0.75), waves.z), w);
+            water_rough = mix(0.083 + 0.14 * rapids + 0.05 * film, 0.66, waves.z);
         } else {
+            let ripple = vec2<f32>(field_fbm(wuv * 1.7 + vec2<f32>(s.time * 0.31, 0.0), footprint * 1.7), field_fbm(wuv * 1.7 + vec2<f32>(5.0, s.time * 0.27), footprint * 1.7)) - 0.5;
+            wn = normalize(vec3<f32>(ripple.x * 0.12, 1.0, ripple.y * 0.12));
             c = mix(c, mix(c * 0.45, vec3<f32>(0.018, 0.03, 0.028), depth), w);
         }
         nn = normalize(mix(nn, wn, w));
-        rough = mix(rough, 0.04, w);
+        rough = mix(rough, water_rough, w);
     }
     // Apply the projected canopy last. Water behind a tree must not
     // replace its colour or reflect the sky through the silhouette.
@@ -1661,18 +1689,77 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     return SurfaceOut(c * s.tint, nn, rough, 0.0, vec3<f32>(0.0));
 }
 
-// Water optics (Lighting::water, shade.wgsl WaterView): what the eye sees
+// Advect two short, overlapping stretches of the wave field. Neither
+// texture is visible when it wraps, and bends in the current never shear
+// a pattern by more than half a cycle. Keep coordinates in world space.
+fn water_drift(p: vec2<f32>, travel: vec2<f32>, phase: f32, seed: u32) -> vec3<f32> {
+    let a = fract(phase);
+    let b = fract(phase + 0.5);
+    let k = smoothstep(0.0, 0.5, abs(a - 0.5));
+    let u = fs_noised(p - travel * (a - 0.5), seed);
+    let v = fs_noised(p - travel * (b - 0.5), seed + 1u);
+    return mix(u, v, k) * inverseSqrt(k * k + (1.0 - k) * (1.0 - k));
+}
+
+// Surface gradient in x,z and coverage of aerated crests. Filter out
+// short waves first so distant water doesn't glitter without TAA.
+fn water_waves(p: vec2<f32>, time: f32, velocity: vec2<f32>, rapids: f32, depth: f32, fw: f32) -> vec3<f32> {
+    let broad = 1.0 - smoothstep(0.12, 0.65, fw);
+    let mid = 1.0 - smoothstep(0.035, 0.16, fw);
+    let fine = 1.0 - smoothstep(0.009, 0.044, fw);
+    let wind = vec2<f32>(0.8, 0.6);
+    let side = vec2<f32>(-0.6, 0.8);
+    let q = vec2<f32>(dot(p, wind), dot(p, side));
+    let gust = fs_noised(q * 0.074 - time * vec2<f32>(0.14, 0.018), 73u).x;
+    let swell = fs_noised(q * vec2<f32>(0.55, 0.25) - time * vec2<f32>(0.81, 0.05), 79u);
+    let chop = fs_noised(q * vec2<f32>(2.9, 0.95) + swell.x * 0.63 - time * vec2<f32>(2.1, -0.14), 83u);
+    let small = fs_noised(q * vec2<f32>(8.8, 4.4) + chop.x * 0.8 - time * vec2<f32>(3.4, 0.51), 89u);
+    let dw = (swell.yz * (0.036 * broad) + chop.yz * (0.046 * mid) + small.yz * (0.031 * fine)) * (0.87 + gust);
+    var slope = wind * dw.x + side * (0.46 * dw.y);
+    var foam = 0.0;
+    let moving = smoothstep(0.0, 0.55, length(velocity));
+    if moving * broad > 0.0 {
+        let run = water_drift(p * 0.87, velocity * (0.87 * 1.4), time / 1.4 + gust, 107u);
+        let eddy = water_drift(p * 2.7 + run.x * 0.44, velocity * (2.7 * 0.82), time / 0.82 - gust, 113u);
+        // Stretch the foam along the local current. Offset in metres
+        // instead of rotating world coordinates as the channel bends.
+        let axis = velocity / max(length(velocity), 0.01);
+        let bubble_uv = p * 6.4 + eddy.x * 0.55;
+        let travel = velocity * (6.4 * 0.68);
+        let phase = time / 0.68 + gust;
+        let bubbles = water_drift(bubble_uv, travel, phase, 127u);
+        let dg = run.yz * broad + eddy.yz * (0.74 * mid) + bubbles.yz * (0.38 * fine);
+        slope += dg * (moving * (0.065 + 0.18 * rapids));
+        // Standing breaks form over submerged stones. The foam coming
+        // off each crest travels on with the current and dissolves.
+        let shoal = smoothstep(0.04, 0.20, depth) * (1.0 - smoothstep(0.20, 0.58, depth));
+        var streak = 0.0;
+        if fine > 0.0 && rapids + shoal > 0.0 {
+            let a = water_drift(bubble_uv - axis * 0.53, travel, phase, 127u);
+            let b = water_drift(bubble_uv + axis * 0.53, travel, phase, 127u);
+            streak = (a.x + 1.4 * bubbles.x + b.x) * (0.46 * fine);
+        }
+        let crest = run.x + eddy.x * (0.52 * mid) + 0.68 * streak;
+        let froth = smoothstep(0.19, 0.55, crest + 0.12 * shoal);
+        let broken = smoothstep(0.02, 0.36, run.x + 0.45 * shoal + streak);
+        let edge = 1.0 - smoothstep(0.0, 0.075, abs(eddy.x + 0.69 * streak - 0.1));
+        foam = broad * (rapids * froth * 0.74 + (0.29 * rapids + 0.38 * shoal) * edge * broken * mid);
+    }
+    return vec3<f32>(slope, foam);
+}
+
+// Water optics (Lighting::water): what the eye sees
 // through the surface, as the albedo the lighting then treats like ground.
 // The surface is the terrain at water level, so the bed is not drawn: it is
 // the ground colour `bed` lying `depth` metres down. The view ray refracts
 // at the rippled surface (Snell, n = 1.333) and travels to the bed, the sun
 // refracts down to it; along both paths the water absorbs, red first, and
-// scatters its own dark green back (Beer-Lambert, single scattering). What
+// scatters blue-green light back (Beer-Lambert, single scattering). What
 // the surface reflects (Fresnel) it does not let through: the reflection
 // itself is shade.wgsl's specular (sky, or the screen-space reflection).
 // Sunlight focused by the ripples draws moving caustics on shallow beds,
 // where the refracted ray lands, so they shift with the view like the bed.
-fn water_body(bed: vec3<f32>, depth: f32, dir: vec3<f32>, wn: vec3<f32>, wuv: vec2<f32>, time: f32, footprint: f32) -> vec3<f32> {
+fn water_body(bed: vec3<f32>, depth: f32, dir: vec3<f32>, wn: vec3<f32>, wuv: vec2<f32>, time: f32, footprint: f32, rapids: f32) -> vec3<f32> {
     let eta = 1.0 / 1.333;
     let cos_i = clamp(dot(wn, -dir), 0.02, 1.0);
     let t = refract(dir, wn, eta);
@@ -1681,11 +1768,11 @@ fn water_body(bed: vec3<f32>, depth: f32, dir: vec3<f32>, wn: vec3<f32>, wuv: ve
     let cos_l = sqrt(max(1.0 - eta * eta * (1.0 - clamp(l.y, 0.0, 1.0) * clamp(l.y, 0.0, 1.0)), 0.0));
     // Path down along the view, and the light's path down to the bed.
     let path = depth * (1.0 / cos_t + 1.0 / max(cos_l, 0.2));
-    // Extinction per metre: lowland fresh water with algae, tannin and
-    // silt (red goes first, then blue), scattering back an olive green.
-    let sigma = vec3<f32>(0.95, 0.5, 0.62);
+    // Extinction per metre. Leave some light from the bed in the
+    // shallows, grading to the blue-green of suspended rock flour.
+    let sigma = vec3<f32>(0.98, 0.56, 0.52);
     let tr = exp(-sigma * path);
-    let deep = vec3<f32>(0.024, 0.036, 0.024);
+    let deep = vec3<f32>(0.014, 0.068, 0.070);
     // Caustics at the refracted landing point, fading with depth and once
     // a pixel covers several ripple cells (they would only alias).
     let land = wuv + t.xz / cos_t * depth;
@@ -1696,10 +1783,11 @@ fn water_body(bed: vec3<f32>, depth: f32, dir: vec3<f32>, wn: vec3<f32>, wuv: ve
         let b = field_fbm(land * 2.9 - vec2<f32>(time * 0.19, time * 0.37) + 13.0, footprint * 2.9);
         // Bright lines where the two moving fields cross (a - b = 0).
         let ridge = 1.0 - smoothstep(0.0, 0.07, abs(a - b));
-        caustic = 1.0 + near * (1.0 * ridge - 0.3);
+        caustic = 1.0 + near * (0.74 - 0.53 * rapids) * (ridge - 0.3);
     }
     // Grass does not grow under standing water: silt settles on the bed.
-    let settled = mix(bed, vec3<f32>(0.15, 0.125, 0.09), smoothstep(0.1, 0.6, depth) * 0.7);
+    let gravel = vec3<f32>(0.18, 0.166, 0.134) * (0.65 + 0.7 * field_fbm(land * 4.0, footprint * 4.0));
+    let settled = mix(bed, gravel, smoothstep(0.0, 0.28, depth) * 0.8);
     let fresnel = 0.02 + 0.98 * pow(1.0 - cos_i, 5.0);
     return (settled * caustic * tr + deep * (1.0 - tr)) * (1.0 - fresnel);
 }
