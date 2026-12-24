@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2f4a3a">
+<title>Hexstead</title>
+<link rel="stylesheet" href="phone.css">
+</head>
+<body>
+<header class="bar">
+  <span class="dot" id="you-dot"></span>
+  <strong id="you-name">Hexstead</strong>
+  <div class="score"><b id="you-vp">0</b><small id="goal">/10</small></div>
+</header>
+
+<main>
+  <!-- Nothing to do: look at the TV. -->
+  <section class="calm" id="calm">
+    <p class="calm-icon" aria-hidden="true">📺</p>
+    <p id="calm-text">Watch the TV</p>
+  </section>
+
+  <!-- Your turn: one clear thing to do. -->
+  <section class="ask" id="ask" hidden>
+    <h1 id="ask-title"></h1>
+    <p class="hint" id="ask-hint"></p>
+    <div class="ask-body" id="ask-body"></div>
+  </section>
+
+  <!-- Picking a spot: the island, big, and whatever you touch is chosen. -->
+  <section class="picker" id="picker" hidden>
+    <h1 id="pick-title"></h1>
+    <div class="board-wrap" id="board-wrap">
+      <svg id="board" role="img" aria-label="The island"></svg>
+    </div>
+    <div class="row step">
+      <button class="ghost big" id="prev" aria-label="Previous spot">◀</button>
+      <button class="ghost big" id="next" aria-label="Next spot">▶</button>
+    </div>
+    <button class="main wide huge" id="place">Place here</button>
+    <button class="ghost wide" id="cancel" hidden>Back</button>
+  </section>
+
+  <section class="trade" id="trade" hidden>
+    <h1>Trade</h1>
+    <div class="tabs"><button class="tab" id="tab-bank">With the bank</button><button class="tab" id="tab-table">With the table</button></div>
+    <p class="hint" id="trade-hint">Give cards, get one of your choice.</p>
+    <div class="trade-row"><span>Give</span><div class="chips" id="give"></div></div>
+    <div class="trade-row"><span>Want</span><div class="chips" id="get"></div></div>
+    <div class="row">
+      <button class="ghost" id="trade-close">Back</button>
+      <button class="main" id="trade-go" disabled>Trade</button>
+    </div>
+  </section>
+  <!-- Someone offers the table a trade. -->
+  <section class="ask" id="offer" hidden>
+    <h1 id="offer-title"></h1>
+    <div class="trade-row"><span>You get</span><div class="chips" id="offer-give"></div></div>
+    <div class="trade-row"><span>You give</span><div class="chips" id="offer-get"></div></div>
+    <p class="hint" id="offer-hint"></p>
+    <div class="row">
+      <button class="ghost" id="offer-no">No thanks</button>
+      <button class="main" id="offer-yes">Trade</button>
+    </div>
+  </section>
+</main>
+
+<!-- Your cards are the one secret on the table, so they always stay here. -->
+<footer class="hand" id="hand" aria-label="Your cards"></footer>
+
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="/assets/companion.js"></script>
+<script src="phone.js"></script>
+</body>
+</html>

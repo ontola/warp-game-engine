@@ -227,6 +227,12 @@ All art is Warp primitives; 9 synth patches `sounds/*.luau`.
 - **Logic** (`lib/`): `rules` (complete Hold'em: blinds, side pots, showdown, hand names, public/private views) [reusable], `rules_test` (7,000+ checks), `director` (event-driven cinematic table camera) [reusable pattern], `acting` (Human body language at a table) [reusable], `chips`, `hud`, `room` (brown cafe).
 - **Shader**: painted timber, rug, rainy window with bokeh.
 
+### Hexstead (`games/hexstead`): hex-island settling board game, 1-6 with phones
+
+- **Assets**: Warp Vegetation card trees in six forms per species (`assets/trees`, made by `tools/tree_forms.py`) [reusable]. Phone companion `phone/` with trading and a fanned hand of painted cards. Goods cards as glb and WebP plus SVG emblems, made by `tools/make_cards.js` and `tools/cards_glb.py` from renders of the game itself [reusable pattern]. Alegreya HUD fonts `fonts/` (game.toml `fonts`, the first game with its own HUD font). Synth patches `sounds/cues.luau` (dice clatter, thunder, fireworks, fanfare) [reusable].
+- **Logic** (`lib/`): `rules` (hex board, setup snake, dice, storm, trades between players, harbours, Long Road, phone views) [reusable for hex board games], `rules_test`, `bot`, `terrain` (hex field heights with beaches), `island` (chunked packed ground, sea and lake meshes, built in steps), `decor` (field dressing), `pieces` (villages and roads that rise, build hints), `die` (a die as real geometry with hollow pips, any size) [reusable], `life` (villagers and ox carts on a road graph, sailing boats, a gull flock in one reshape mesh, leaping dolphins) [reusable], `show` (giant dice with chosen faces, 3D cards that rise and fly, storm cloud with lightning, fireworks) [reusable], `tv` (event camera and board-game overlay) [reusable pattern], `mk` (flat mesh builder with colour and finish in uv) [reusable].
+- **Shader**: blended field materials with verges, depth-coloured water with surf, plaster/wood/tile props, dice pips.
+
 ### Hidden Armies (`games/hidden-armies`): hidden-rank battle board game, 1-6 with phones
 
 Two armies of 16 clay figurines on an 8 x 8 table-top field; each phone shows its own side's ranks, the TV shows banners until a battle turns both pieces face up and plays a short film. People split into two teams that share an army.
@@ -325,6 +331,6 @@ kit or engine and update this list.
 - **Sound**: `sounds/*.luau` patches in Growing Guns, Hollowhearth, Donut Patrol, Dead Miles; recorded CC0 sets in Spellstorm (fantasy), SpaceRacer (sci-fi), Growing Guns (crowd), Donut Patrol (panic, guns), Game Room (UI).
 - **Platforming**: `kit/controller` platformer, Relay Keepers `jump`, Game Room `sim`.
 - **Card and table games**: Pocket Aces `rules`, cards and chips generator, phone companion.
-- **Board games with phones**: Hidden Armies `rules` (hidden information per side), `phone/` board grid, `show` battle films; Goose Trail dice (`pieces.die`), spiral track, Throw-button phone page.
+- **Board games with phones**: Hidden Armies `rules` (hidden information per side), `phone/` board grid, `show` battle films; Goose Trail dice (`pieces.die`), spiral track, Throw-button phone page. Hexstead: hex board with phone picker and trading, glossy dice with hollow pips (`die`), painted goods cards (`tools/make_cards.js`), villagers, boats and gulls (`life`).
 - **Modding**: Hollowhearth `lib/mod*`, Growing Guns `mods/`, Spellstorm `mods/`, `engine/docs/mods.md`.
 - **UI**: `lobbies/game-room/DESIGN.md` first, then `kit/ui`.
