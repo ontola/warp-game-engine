@@ -7563,7 +7563,7 @@ impl Renderer {
                     volume_view.as_ref().unwrap(),&hdr_v,&main.foliage_selection,
                     up.motion.as_ref().filter(|_|motion_on && forest.has_temporal()).map(|motion|crate::voxel_forest::TemporalInputs {
                         previous_instances:motion.previous_instances(),snapshot_valid:motion.snapshot_valid()}),voxel_times.unwrap(),
-                    crate::voxel_forest::Stage::Splats, self.voxel_surface.then_some((&vis_v, &depth_v)))?;
+                    crate::voxel_forest::Stage::Splats, self.voxel_surface.then_some((&vis_v, &depth_v)), &depth_v)?;
             }
             // The first view's stored camera splats calibrate next frame's booking.
             if vi==0 {if let (Some(voxels),Some((forest,_)))=(&self.voxel_forest,&self.gpu_forest) {
@@ -7903,7 +7903,7 @@ impl Renderer {
                             volume_view.as_ref().unwrap(),&hdr_v,&main.foliage_selection,
                             up.motion.as_ref().filter(|_|motion_on && forest.has_temporal()).map(|motion|crate::voxel_forest::TemporalInputs {
                                 previous_instances:motion.previous_instances(),snapshot_valid:motion.snapshot_valid()}),voxel_times.unwrap(),
-                            crate::voxel_forest::Stage::Rest, self.voxel_surface.then_some((&vis_v, &depth_v)))?;
+                            crate::voxel_forest::Stage::Rest, self.voxel_surface.then_some((&vis_v, &depth_v)), &depth_v)?;
                     }
                     let mut vegetation_depth = None;
                     if let Some(grass) = self.grass.as_ref().filter(|_|geometry_diagnostic.grass_enabled()) {
