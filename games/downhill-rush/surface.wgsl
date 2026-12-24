@@ -122,12 +122,14 @@ fn dr_soil(p: vec3<f32>, fw: f32, wear: f32) -> DrMat {
     let w = p.xz;
     let base = warp_fbm(w * 0.5, fw * 0.5);
     var c = DR_SOIL * (0.7 + 0.6 * base);
-    // Stones from pebbles to fists, fewer where the trail is ridden smooth.
-    let cell = warp_cells(w * 5.5);
-    let size = 0.35 * (0.4 + 0.6 * fract(cell.z * 7.3));
-    let stone = (1.0 - smoothstep(size * 0.55, size, cell.x)) * step(0.45 + wear * 0.35, cell.z) * warp_fade(0.05, fw);
+    // Stones from pebbles to fists, half sunk in the dirt, fewer where the
+    // trail is ridden smooth.
+    let jit = vec2<f32>(warp_noise(w * 9.0), warp_noise(w.yx * 9.0 + 3.0)) * 0.25;
+    let cell = warp_cells(w * 4.0 + jit);
+    let size = 0.3 * (0.35 + 0.65 * fract(cell.z * 7.3));
+    let stone = (1.0 - smoothstep(size * 0.5, size, cell.x)) * step(0.72 + wear * 0.2, cell.z) * warp_fade(0.05, fw);
     let dome = sqrt(max(0.0, 1.0 - cell.x * cell.x / (size * size)));
-    let pebble = DR_ROCK * (0.8 + 0.7 * fract(cell.z * 13.1));
+    let pebble = mix(DR_SOIL, DR_ROCK, 0.55 + 0.35 * fract(cell.z * 13.1)) * (0.7 + 0.35 * dome);
     c = mix(c, pebble, stone);
     let grit = mix(0.5, warp_noise(w * 31.0), warp_fade(0.02, fw));
     c *= 0.86 + 0.28 * grit;

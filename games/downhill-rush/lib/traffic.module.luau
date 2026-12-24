@@ -37,6 +37,8 @@ local BOULDER_ROOM = 160
 local BOULDER_RADIUS = 1.05
 local CAR_ROOM, BEAR_ROOM, HIKER_ROOM, ANIMAL_ROOM = 560, 380, 260, 340
 local HIDDEN = vec(0, -1500, 0)
+local FANS = 18
+local PEOPLE_SCALE = 1.2
 
 local function sign(x: number): number
 	return if x > 0 then 1 elseif x < 0 then -1 else 0
@@ -52,7 +54,7 @@ local function to_euler(x: vector, y: vector, z: vector): vector
 end
 
 local function new()
-	local self: any = { cars = {}, bears = {}, hikers = {}, animals = {}, boulders = {}, on = nil }
+	local self: any = { cars = {}, bears = {}, hikers = {}, animals = {}, boulders = {}, fans = {}, on = nil }
 	local course: any = nil
 	local rng = Rng.new(1)
 	local lp = LowPoly.new(600)
@@ -73,6 +75,20 @@ local function new()
 	local hiker_pool = pool(HIKERS, HIKER_ROOM, 2.4, RIDER_SCALE * 0.9)
 	local animal_pool = pool(ANIMALS, ANIMAL_ROOM, 2.4, 1)
 	local boulder_pool = pool(BOULDERS, BOULDER_ROOM, 2.4, 1)
+	-- Hikers and the people watching are Warp Humans ([humans.hikers] and
+	-- [humans.fans] in game.toml), a little larger than life like the riders.
+	for i, slot in hiker_pool do
+		slot.human = humans.spawn("hikers", { pos = HIDDEN + vec(i * 2, 0, 0), look = i - 1, scale = PEOPLE_SCALE })
+		if slot.human then humans.set(slot.human, { visible = false, pose = "walk" }) end
+	end
+	local fan_people: { any } = {}
+	for i = 1, FANS do
+		local id = humans.spawn("fans", { pos = HIDDEN + vec(i * 2, 0, 10), look = (i - 1) % 16, scale = PEOPLE_SCALE })
+		if id then
+			humans.set(id, { visible = false, pose = "idle" })
+			table.insert(fan_people, { id = id, user = nil })
+		end
+	end
 
 	local function commit(slot: any, what: string)
 		if lp.dropped > 0 or lp.count() > slot.room * 3 then error(`traffic: {what} has {lp.count() / 3} triangles, room for {slot.room}`) end
@@ -98,6 +114,11 @@ local function new()
 	local function facing(s: number, d: number, ds: number, dd: number): number
 		local p, q = W(s, d), W(s + ds, d + dd)
 		return atan2(-(q.x - p.x), -(q.z - p.z))
+	end
+	-- The same for a Warp Human, whose face is +Z.
+	local function human_facing(s: number, d: number, ds: number, dd: number): number
+		local p, q = W(s, d), W(s + ds, d + dd)
+		return atan2(q.x - p.x, q.z - p.z)
 	end
 
 	-- ── Models ──────────────────────────────────────────────────────────────
@@ -245,6 +266,36 @@ local function new()
 		end
 	end
 
+	-- People watching beside the start, the finish and the big jumps, a few
+	-- metres off the way, looking at it.
+	local function fan_spot(s: number, d: number)
+		if s < 2.0 or s > course.length + 8.0 or course.in_water(s, d) then return end
+		for _, o in course.obstacles_near(s) do
+			local a, b = o.s - s, o.d - d
+			if a * a + b * b < (o.r + 1.0) * (o.r + 1.0) then return end
+		end
+		local mid = course.trail_d(s)
+		table.insert(self.fans, { s = s, d = d, ls = 0.0, ld = mid - d, t = rng.float(), pace = rng.range(0.0, 0.5),
+			cheer = rng.float() < 0.75, person = nil })
+	end
+	local function place_fans()
+		local function line(s0: number, s1: number, gap: number)
+			local s = s0
+			while s < s1 do
+				for side = -1, 1, 2 do
+					local mid = course.trail_d(s)
+					fan_spot(s + rng.range(-0.8, 0.8), mid + side * (course.trail_half(s) + rng.range(2.5, 5.5)))
+				end
+				s += gap * rng.range(0.7, 1.3)
+			end
+		end
+		line(course.START_LINE - 4.0, course.START_LINE + 22.0, 3.2)
+		line(course.length - 26.0, course.length + 4.0, 3.0)
+		for _, sec in course.sections do
+			if sec.kind == "mega" or sec.kind == "village" then line(sec.s + sec.len * 0.3, sec.s + sec.len * 0.7, 6.0) end
+		end
+	end
+
 	-- Sheep, deer and hares graze beside the trail, three to every other chunk.
 	local function place_animals(kind: string)
 		local CHUNK = 30.0
@@ -308,6 +359,11 @@ local function new()
 		table.clear(self.hikers)
 		table.clear(self.animals)
 		table.clear(self.boulders)
+		for _, person in fan_people do
+			if person.user then humans.set(person.id, { visible = false, pos = HIDDEN }) end
+			person.user = nil
+		end
+		table.clear(self.fans)
 		local stone = if c.biome == "desert" then hex("c98f6c") elseif c.biome == "snow" then hex("8a8f9c") else hex("8d8a86")
 		if boulder_look ~= c.biome then
 			boulder_look = c.biome
@@ -328,6 +384,7 @@ local function new()
 		end
 		place_bears()
 		place_hikers()
+		place_fans()
 		place_animals(kind)
 		place_herds(kind)
 		for _, sec in c.sections do
@@ -698,12 +755,48 @@ local function new()
 				if h.heard then
 					fs, fd = 0.0, if abs(h.aside - h.d) > 0.05 then sign(h.aside - h.d) else h.dir
 				end
-				local bob = if h.walking then abs(sin(h.phase)) * 0.12 * RIDER_SCALE * 0.9 else 0.0
-				world.set(slot.id, { pos = W(h.s, h.d) + vec(0, bob, 0), rot = vec(h.tilt, facing(h.s, h.d, fs, fd), if h.walking then sin(h.phase) * 0.08 else 0.0) })
-				show(slot, true)
+				if slot.human then
+					if not slot.human_on then
+						slot.human_on = true
+						humans.set(slot.human, { visible = true })
+					end
+					humans.set(slot.human, { pos = W(h.s, h.d), yaw = human_facing(h.s, h.d, fs, fd), pose = if h.down > 0.0 then "down" elseif h.walking then "walk" else "idle" })
+				else
+					local bob = if h.walking then abs(sin(h.phase)) * 0.12 * RIDER_SCALE * 0.9 else 0.0
+					world.set(slot.id, { pos = W(h.s, h.d) + vec(0, bob, 0), rot = vec(h.tilt, facing(h.s, h.d, fs, fd), if h.walking then sin(h.phase) * 0.08 else 0.0) })
+					show(slot, true)
+				end
 			elseif slot.user == h then
 				slot.user = nil
 				show(slot, false)
+				if slot.human and slot.human_on then
+					slot.human_on = false
+					humans.set(slot.human, { visible = false, pos = HIDDEN })
+				end
+			end
+		end
+		-- People watching: the nearest spots get a person; they cheer and wave
+		-- as the riders come by.
+		for _, f in self.fans do
+			local near = f.s > focus_s - 45.0 and f.s < focus_s + 80.0
+			if near and not f.person then
+				for _, person in fan_people do
+					if not person.user then
+						person.user = f
+						f.person = person
+						humans.set(person.id, { visible = true, pos = W(f.s, f.d), yaw = human_facing(f.s, f.d, f.ls, f.ld), pose = "idle" })
+						break
+					end
+				end
+			elseif not near and f.person then
+				humans.set(f.person.id, { visible = false, pos = HIDDEN })
+				f.person.user = nil
+				f.person = nil
+			end
+			if f.person then
+				local close = abs(f.s - focus_s) < 22.0
+				f.t = (f.t + dt * (0.7 + f.pace)) % 1.0
+				humans.set(f.person.id, { pose = if close and f.cheer then "wave" else "idle", t = f.t })
 			end
 		end
 		for _, bo in self.boulders do

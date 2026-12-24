@@ -11,3 +11,29 @@ sky = "afternoon:clear"
 max_entities = 6000
 steps = 6000000
 memory_mb = 192
+
+# The riders: Warp Humans posed on the bikes ("cycle"), in their colours.
+[humans.riders]
+count = 8
+variety = 8
+gripping = true
+dye = true
+height = [1.65, 1.9]
+age = [18, 48]
+seed = 11
+
+[humans.hikers]
+count = 8
+variety = 8
+dye = true
+height = [1.6, 1.9]
+age = [18, 75]
+seed = 23
+
+[humans.fans]
+count = 18
+variety = 16
+dye = true
+height = [1.55, 1.95]
+age = [18, 80]
+seed = 37

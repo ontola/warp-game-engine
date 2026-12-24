@@ -20,6 +20,10 @@ local TAU = pi * 2
 local lightened, darkened = LowPoly.lightened, LowPoly.darkened
 
 local SCALE = Bike.SCALE
+-- How large the rider and bike are drawn. The physics keeps SCALE (larger
+-- than life, so the riders read from the high camera); the realistic look
+-- draws them closer to life size.
+local LOOK = 1.45
 local WHEEL = 0.27
 local WHEELBASE = 0.98
 local DARK = vec(0.13, 0.13, 0.15)
@@ -129,21 +133,50 @@ local THIGH_ID = { l = "thigh_l", r = "thigh_r" }
 local SHIN_ID = { l = "shin_l", r = "shin_r" }
 local SHOE_ID = { l = "shoe_l", r = "shoe_r" }
 
-local PARTS = { "frame", "steering", "front", "rear", "torso", "head", "upper_l", "upper_r", "fore_l", "fore_r", "thigh_l", "thigh_r", "shin_l", "shin_r", "shoe_l", "shoe_r" }
-local ROOM = { frame = 110, steering = 110, front = 360, rear = 360, torso = 130, head = 330, upper_l = 26, upper_r = 26, fore_l = 26, fore_r = 26, thigh_l = 12, thigh_r = 12, shin_l = 12, shin_r = 12, shoe_l = 24, shoe_r = 24 }
+local PARTS = { "frame", "steering", "front", "rear", "helmet", "torso", "head", "upper_l", "upper_r", "fore_l", "fore_r", "thigh_l", "thigh_r", "shin_l", "shin_r", "shoe_l", "shoe_r" }
+local ROOM = { frame = 600, steering = 420, front = 1700, rear = 2000, helmet = 400, torso = 130, head = 330, upper_l = 26, upper_r = 26, fore_l = 26, fore_r = 26, thigh_l = 12, thigh_r = 12, shin_l = 12, shin_r = 12, shoe_l = 24, shoe_r = 24 }
 local SURFACE_PROPS = 3
-local builder = LowPoly.new(400)
+local BIKE_PARTS = { frame = true, steering = true, front = true, rear = true, helmet = true }
+local builder = LowPoly.new(2400)
 
-local function wheel(lp: any)
-	-- 20-inch BMX wheel: knobbly tyre, silver rim, hub and laced spokes.
-	local tyre = WHEEL - 0.035
-	lp.ring(ZERO, tyre, 0.035, DARK, 14, X, Y, Z)
-	lp.ring(ZERO, tyre - 0.045, 0.012, RIM, 14, X, Y, Z)
-	lp.beam(vec(-0.035, 0, 0), vec(0.035, 0, 0), 0.035, darkened(RIM, 0.3))
-	for k = 0, 7 do
-		local a = TAU * k / 8.0
-		local side = if k % 2 == 0 then 0.025 else -0.025
-		lp.beam(vec(side, 0, 0), vec(0, cos(a + 0.2), sin(a + 0.2)) * (tyre - 0.05), 0.012, darkened(RIM, 0.15))
+-- A tube between two points, round (eight sides).
+local function tube(lp: any, a: vector, b: vector, r: number, col: vector, r1: number?)
+	local d = b - a
+	local len = magnitude(d)
+	if len < 0.001 then return end
+	local y = d / len
+	local x = normalize(cross(y, if abs(y.y) < 0.95 then Y else X))
+	local z = cross(x, y)
+	lp.cone(a, r, r1 or r, len, 8, col, x, y, z, 0, nil, false)
+end
+
+local TYRE = vec(0.035, 0.034, 0.033)
+local ALLOY = vec(0.16, 0.16, 0.17)
+local STEEL = vec(0.7, 0.71, 0.73)
+
+local function wheel(lp: any, rear: boolean)
+	-- A 27.5-inch trail wheel: fat knobbly tyre, dark rim, 28 laced
+	-- spokes, a hub and a brake rotor.
+	local tyre = WHEEL - 0.036
+	lp.ring(ZERO, tyre, 0.036, TYRE, 32, X, Y, Z)
+	-- Knobs round the tread.
+	for k = 0, 39 do
+		local a = TAU * k / 40
+		local d = vec(0, cos(a), sin(a))
+		local side = if k % 2 == 0 then 0.02 else -0.02
+		lp.box(d * (tyre + 0.034) + X * side, vec(0.022, 0.012, 0.02), TYRE, X, d, cross(X, d))
+	end
+	lp.ring(ZERO, tyre - 0.04, 0.011, ALLOY, 28, X, Y, Z)
+	tube(lp, vec(-0.05, 0, 0), vec(0.05, 0, 0), 0.022, ALLOY)
+	for k = 0, 27 do
+		local a = TAU * k / 28
+		local side = if k % 2 == 0 then 0.04 else -0.04
+		lp.beam(vec(side, 0, 0), vec(0, cos(a + 0.25), sin(a + 0.25)) * (tyre - 0.045), 0.0045, STEEL)
+	end
+	lp.ring(vec(0.052, 0, 0), 0.085, 0.006, STEEL, 20, X, Y, Z)
+	if rear then
+		-- Cassette.
+		for k = 0, 2 do lp.ring(vec(-0.03 - k * 0.009, 0, 0), 0.07 - k * 0.014, 0.004, STEEL, 12, X, Y, Z) end
 	end
 end
 
@@ -183,12 +216,17 @@ local function new(index: number)
 	local ids: { [string]: number } = {}
 	for _, name in PARTS do
 		local id, err = world.mesh({ { data = buffer.create(ROOM[name] * 96), surface = SURFACE_PROPS, roughness = 0.8 } },
-			{ reshape = 2.5, solid = false, visible = false, size = SCALE, pos = vec(index * 3, -1500, 0) })
+			{ reshape = 2.5, solid = false, visible = false, size = LOOK, pos = vec(index * 3, -1500, 0) })
 		if not id then error(`rider: {err}`) end
 		ids[name] = id
 	end
 	self.ids = ids
 	local rng = Rng.new(index * 977 + 3)
+	-- The rider is a Warp Human ([humans.riders] in game.toml), posed on the
+	-- bike by the engine's "cycle" pose; the low-poly body is the fallback.
+	local human: number? = humans.spawn("riders", { pos = vec(index * 3, -1500, 0), look = index - 1, scale = LOOK / 1.12 })
+	self.human = human
+	if human then humans.set(human, { pose = "cycle", visible = false }) end
 
 	local function commit(name: string)
 		local lp = builder
@@ -226,41 +264,76 @@ local function new(index: number)
 	function self.dress(color: vector, style: number)
 		if self.style == style and magnitude(self.color - color) < 0.004 then return end
 		self.color, self.style = color, style
+		if human then humans.set(human, { shirt = color }) end
 		local lp = builder
 		lp.clear()
 		local accent = ACCENTS[(style * 3 + 1) % #ACCENTS + 1]
 		if magnitude(accent - color) < 0.35 then accent = vec(0.98, 0.97, 0.92) end
 		local tone = SKINS[style % #SKINS + 1]
-		local seat = vec(0, 0.62, -0.18)
-		local bb = vec(0, WHEEL + 0.03, -0.05)
-		-- Frame.
-		lp.beam(bb, seat, 0.07, color) -- short seat tube
-		lp.beam(seat, HEAD, 0.075, color) -- top tube
-		lp.beam(bb, HEAD - vec(0, 0.08, 0), 0.085, color) -- down tube
-		lp.beam(bb, REAR_AXLE, 0.055, color) -- chain stay
-		lp.beam(seat, REAR_AXLE, 0.05, color) -- seat stay
-		lp.box(seat + vec(0, 0.03, -0.02), vec(0.12, 0.05, 0.24), DARK)
-		lp.beam(REAR_AXLE + vec(-0.2, 0, 0), REAR_AXLE + vec(0.2, 0, 0), 0.06, vec(0.75, 0.75, 0.78)) -- pegs
-		lp.beam(CRANK_AT + vec(-0.13, 0, 0), CRANK_AT + vec(0.13, 0, 0), 0.05, DARK) -- bottom bracket
-		commit("frame")
-		-- Fork, stem, bars, number plate: about the top of the head tube.
-		local axle = FRONT_AXLE - HEAD
-		lp.beam(ZERO, axle, 0.06, DARK)
-		lp.beam(ZERO, vec(0, 0.3, -0.06), 0.05, DARK)
-		lp.beam(vec(-0.34, 0.3, -0.06), vec(0.34, 0.3, -0.06), 0.045, DARK)
+		local seat = vec(0, 0.7, -0.24)
+		local bb = vec(0, WHEEL + 0.02, -0.05)
+		local head_low = HEAD - vec(0, 0.13, -0.03)
+		local paint = color
+		lp.finish(1)
+		-- Frame: a trail hardtail, sloping top tube, fat down tube.
+		tube(lp, bb, head_low, 0.03, paint) -- down tube
+		tube(lp, seat - vec(0, 0.06, -0.01), HEAD - vec(0, 0.02, -0.01), 0.022, paint) -- top tube
+		tube(lp, bb, seat - vec(0, 0.02, 0), 0.024, paint) -- seat tube
+		tube(lp, HEAD + vec(0, 0.02, 0), head_low - vec(0, 0.03, 0), 0.03, paint) -- head tube
 		for side = -1, 1, 2 do
-			lp.beam(vec(side * 0.26, 0.3, -0.06), vec(side * 0.37, 0.3, -0.06), 0.06, vec(0.2, 0.2, 0.22))
+			tube(lp, bb + vec(side * 0.03, 0, 0), REAR_AXLE + vec(side * 0.06, 0, 0), 0.012, paint) -- chain stays
+			tube(lp, seat - vec(side * -0.02, 0.07, 0), REAR_AXLE + vec(side * 0.06, 0, 0), 0.011, paint) -- seat stays
 		end
-		lp.beam(axle + vec(-0.2, 0, 0), axle + vec(0.2, 0, 0), 0.06, vec(0.75, 0.75, 0.78))
-		do
-			local px, py, pz = euler(-0.25, 0, 0)
-			lp.box(vec(0, 0.16, 0.04), vec(0.26, 0.16, 0.03), vec(0.98, 0.97, 0.92), px, py, pz)
+		lp.finish(0)
+		tube(lp, seat - vec(0, 0.03, 0), seat + vec(0, 0.07, -0.01), 0.014, DARK) -- seat post
+		do -- Saddle: narrow at the nose.
+			local top = seat + vec(0, 0.085, -0.01)
+			lp.box(top + vec(0, 0, -0.04), vec(0.13, 0.03, 0.1), DARK)
+			lp.box(top + vec(0, -0.003, 0.06), vec(0.05, 0.025, 0.14), DARK)
+		end
+		-- Drivetrain: chainring, cranks, flat pedals at rest, chain.
+		lp.ring(bb + vec(-0.055, 0, 0), 0.085, 0.006, ALLOY, 20, X, Y, Z)
+		tube(lp, bb + vec(-0.07, 0, 0), bb + vec(0.07, 0, 0), 0.02, ALLOY)
+		lp.beam(bb + vec(-0.055, 0.08, 0), REAR_AXLE + vec(-0.055, 0.05, 0), 0.006, ALLOY)
+		lp.beam(bb + vec(-0.055, -0.08, 0), REAR_AXLE + vec(-0.055, -0.05, 0), 0.006, ALLOY)
+		commit("frame")
+		-- Suspension fork, stem, riser bar, grips, brake levers: about the
+		-- top of the head tube.
+		local axle = FRONT_AXLE - HEAD
+		local crown = vec(0, -0.16, 0.03)
+		lp.box(crown, vec(0.15, 0.03, 0.05), DARK)
+		for side = -1, 1, 2 do
+			local top = crown + vec(side * 0.055, 0.0, 0)
+			local mid = top + (axle + vec(side * 0.055, 0, 0) - top) * 0.45
+			tube(lp, top, mid, 0.017, STEEL) -- stanchion
+			tube(lp, mid - (mid - top) * 0.1, axle + vec(side * 0.055, 0.02, 0), 0.022, DARK) -- lower
+		end
+		tube(lp, crown, vec(0, 0.04, 0), 0.017, DARK) -- steerer
+		tube(lp, vec(0, 0.03, -0.01), vec(0, 0.05, 0.06), 0.02, DARK) -- stem
+		local bar_y, bar_z = GRIP.y, GRIP.z
+		for side = -1, 1, 2 do
+			tube(lp, vec(0, 0.05, 0.06), vec(side * 0.12, bar_y - 0.02, bar_z + 0.06), 0.012, DARK)
+			tube(lp, vec(side * 0.12, bar_y - 0.02, bar_z + 0.06), vec(side * 0.3, bar_y, bar_z + 0.04), 0.011, DARK)
+			tube(lp, vec(side * 0.24, bar_y, bar_z + 0.045), vec(side * 0.36, bar_y, bar_z + 0.035), 0.018, vec(0.06, 0.06, 0.06)) -- grip
+			tube(lp, vec(side * 0.2, bar_y + 0.01, bar_z + 0.05), vec(side * 0.27, bar_y - 0.01, bar_z + 0.13), 0.006, STEEL) -- lever
 		end
 		commit("steering")
-		wheel(lp)
+		wheel(lp, false)
 		commit("front")
-		wheel(lp)
+		wheel(lp, true)
 		commit("rear")
+		-- Helmet (worn by the Warp Human): a trail lid with vents and a peak,
+		-- around its own origin at the top of the head.
+		do
+			lp.dome(vec(0, -0.03, 0.0), vec(0.1, 0.1, 0.115), color, 4, 14)
+			for k = -1, 1 do
+				lp.box(vec(k * 0.035, 0.065, 0.01), vec(0.014, 0.01, 0.09), DARK)
+			end
+			local px, py, pz = euler(0.35, 0, 0)
+			lp.box(vec(0, 0.015, 0.115), vec(0.15, 0.01, 0.055), DARK, px, py, pz)
+			lp.ring(vec(0, -0.03, 0), 0.108, 0.006, DARK, 16, Y, X, Z)
+		end
+		commit("helmet")
 		-- Tee: one smooth torso from the waist up through sloping shoulders.
 		local shoulder = vec(0, 1.3, 0.06)
 		torso(lp, HIP + vec(0, -0.04, 0), shoulder + vec(0, 0.02, 0), color)
@@ -336,9 +409,10 @@ local function new(index: number)
 	local function show(on: boolean)
 		if on == visible then return end
 		visible = on
-		for _, id in ids do
-			world.set(id, { visible = on })
+		for name, id in ids do
+			world.set(id, { visible = on and (human == nil or BIKE_PARTS[name] == true) })
 		end
+		if human then humans.set(human, { visible = on }) end
 	end
 
 	function self.hide()
@@ -358,7 +432,7 @@ local function new(index: number)
 	-- Wheel rotation is only for show: pedalling in the air spins the rear
 	-- wheel and nothing else. Free wheels keep their take-off spin.
 	local function drivetrain(b: any, dt: number)
-		local rolling = b.v / (WHEEL * SCALE)
+		local rolling = b.v / (WHEEL * LOOK)
 		if b.grounded or not wheels_ready then
 			front_rate, rear_rate = rolling, rolling
 			wheels_ready = true
@@ -460,6 +534,31 @@ local function new(index: number)
 
 	local SIZE = vec(SCALE, SCALE, SCALE)
 
+	-- Pose the Warp Human: its feet at `root` facing `yaw`, the ends of its
+	-- body at these world points.
+	local RIDE: any = { pelvis = ZERO, chest = ZERO, hand_l = ZERO, hand_r = ZERO, foot_l = ZERO, foot_r = ZERO }
+	local HUMAN_SET: any = { pos = ZERO, yaw = 0.0, ride = RIDE }
+	local function place_human(root: vector, yaw: number, pelvis: vector, chest: vector, hl: vector, hr: vector, fl: vector, fr: vector)
+		if not human then return end
+		local cy, sy = cos(yaw), sin(yaw)
+		local function lo(v: vector): vector
+			local d = v - root
+			return vec(d.x * cy - d.z * sy, d.y, d.x * sy + d.z * cy)
+		end
+		RIDE.pelvis, RIDE.chest, RIDE.hand_l, RIDE.hand_r, RIDE.foot_l, RIDE.foot_r = lo(pelvis), lo(chest), lo(hl), lo(hr), lo(fl), lo(fr)
+		HUMAN_SET.pos, HUMAN_SET.yaw = root, yaw
+		humans.set(human, HUMAN_SET)
+		-- The helmet sits on the head as it was posed last frame.
+		local head, neck = humans.joint(human, "head"), humans.joint(human, "neck")
+		if head and neck then
+			local up = normalize(head - neck)
+			local fwd = vec(sin(yaw), 0, cos(yaw))
+			local x = normalize(cross(up, fwd))
+			local z = cross(x, up)
+			put(ids.helmet, head + up * 0.1 + z * 0.012, to_euler(x, up, z))
+		end
+	end
+
 	function self.pose(b: any, c: any, dt: number)
 		self.shown = true
 		local px, py, pz = c.world(b.s, b.d, b.y)
@@ -491,7 +590,7 @@ local function new(index: number)
 			local gx, gz = c.right(b.s)
 			local lift = 0.0
 			for _, q in EXTENTS do
-				local off = rot(bx, by, bz, q) * SCALE
+				local off = rot(bx, by, bz, q) * LOOK
 				local ground = c.height(b.s + off.x * fx + off.z * fz, b.d + off.x * gx + off.z * gz)
 				lift = max(lift, ground + 0.03 - (py + off.y))
 			end
@@ -503,7 +602,7 @@ local function new(index: number)
 		end
 		local origin = vec(px, py, pz)
 		local function W(q: vector): vector
-			return origin + rot(bx, by, bz, q) * SCALE
+			return origin + rot(bx, by, bz, q) * LOOK
 		end
 
 		-- Bike.
@@ -526,6 +625,18 @@ local function new(index: number)
 				w[i] = vec(x, y, z)
 			end
 			local side = w[SHOULDER_L] - w[SHOULDER_R]
+			if human then
+				-- The ragdoll is as large as the physics rider: shrink it to
+				-- the drawn size about the hips.
+				local k = LOOK / SCALE
+				local o = w[PELVIS]
+				local function sh(q: vector): vector
+					return o + (q - o) * k
+				end
+				local fwd = cross(Y, side)
+				local hyaw = if magnitude(fwd) > 0.01 then atan2(-fwd.x, -fwd.z) else crash_yaw
+				place_human(o - vec(0, 0.9 * LOOK, 0), hyaw, o, sh(w[CHEST]), sh(w[HAND_L]), sh(w[HAND_R]), sh(w[FOOT_L]), sh(w[FOOT_R]))
+			end
 			for name, r in rest do
 				local jx, jy, jz = joint_frame(w[r.a], w[r.b], side)
 				local ox, oy, oz = mul(jx, jy, jz, r.x, r.y, r.z)
@@ -569,6 +680,16 @@ local function new(index: number)
 			put(ids.torso, at, qrot)
 			put(ids.head, at, qrot)
 			self.head_at = R(HEAD_AT) + vec(0, 0.9, 0)
+			if human then
+				local function pedal_at(side: number): vector
+					local a = crank + (if side > 0 then 0.0 else pi)
+					return W(CRANK_AT + vec(side * 0.13, cos(a) * CRANK_R + 0.07, sin(a) * CRANK_R - 0.02))
+				end
+				local function grip_w(side: number): vector
+					return W(HEAD + rot(sx, sy, sz, vec(GRIP.x * side * 0.92, GRIP.y - 0.01, GRIP.z - 0.05)))
+				end
+				place_human(origin, yaw, R(POSE[PELVIS]), R(POSE[CHEST]), grip_w(1), grip_w(-1), pedal_at(1), pedal_at(-1))
+			end
 			-- Hands on the grips: two-bone IK from each shoulder, elbows out
 			-- and back.
 			for side = -1, 1, 2 do

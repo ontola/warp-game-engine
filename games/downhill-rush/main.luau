@@ -843,6 +843,15 @@ local function tick(dt: number, input: any)
 	end
 	update_camera(dt)
 	camera.set(1, { pos = cam_pos, target = cam_target, fov = CAMERA_FOV })
+	-- A look at one rider from close by, for checking how things look
+	-- (console: `lua state.look_cam = {rider, yaw, distance}`).
+	local lc = state.look_cam
+	if type(lc) == "table" and views[lc[1]] and views[lc[1]].shown then
+		local at = views[lc[1]].head_at - vec(0, 1.6, 0)
+		local a = lc[2] or 0.0
+		local dist = lc[3] or 5.0
+		camera.set(1, { pos = at + vec(sin(a) * dist, dist * 0.45, cos(a) * dist), target = at, fov = 40 })
+	end
 	mountain.update(focus_s, BUILD_BUDGET)
 	marks.update(dt, cam_target)
 	landing.update(G.riders, c, cam_target)
