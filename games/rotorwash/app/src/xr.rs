@@ -1,4 +1,4 @@
-//! Rotorwash in a headset on a PC (`rotorwash --vr`): OpenXR through
+//! Chopper Duo in a headset on a PC (`rotorwash --vr`): OpenXR through
 //! whatever runtime the PC has (Virtual Desktop, Quest Link, SteamVR).
 //!
 //! The room rides in the seat: the head looks round the cockpit, fingers push
@@ -150,6 +150,10 @@ pub struct VrGame {
 impl VrGame {
     pub fn new(mut game: Rotorwash) -> Self {
         game.vr = true;
+        // The ground is as fine in every direction, which a window's is not:
+        // a little coarser it fits the pool, and stays put.
+        game.fly.terrain_settings.cell_pixels = 36.0;
+        game.fly.terrain_settings.error_pixels = 2.25;
         // Snap turn would turn you out of your seat: the right stick flies.
         let mut space = PlaySpace::new(0.0);
         space.snap_degrees = 0.0;
@@ -407,7 +411,7 @@ pub fn loading_screen(seconds: f32) -> HudDrawList {
         list.text.push(TextRun { id, text: s.into(), position: [0.0, y * k], bounds: [0.0, 0.0, w, h], font_size: size * k, color: c,
             font: FontFace::Body, align: TextAlign::Center, width: w });
     };
-    line("ROTORWASH", 190.0, 54.0, [235, 240, 235, 255]);
+    line("CHOPPER DUO", 190.0, 54.0, [235, 240, 235, 255]);
     line(&format!("Building the mountains  {seconds:.0} s"), 268.0, 26.0, [120, 235, 150, 255]);
     let rows = ["Touch a switch with your finger, or point at it and pull the trigger    Hold a grip: take hold of things", "A: take the controls    Left stick: climb, sink and turn    Right stick: tilt",
         "Press the left stick: change seats    Menu button: menu, controls, skip the start-up"];
@@ -423,7 +427,7 @@ pub fn loading_screen(seconds: f32) -> HudDrawList {
 }
 
 impl warp_xr::Game for VrGame {
-    fn name(&self) -> &str { "Rotorwash" }
+    fn name(&self) -> &str { "Chopper Duo" }
     fn refresh_rate(&self) -> Option<f32> { Some(90.0) }
     fn quit(&self) -> bool { self.game.leaving }
     fn vibration(&mut self) -> [f32; 2] { std::mem::take(&mut self.buzz) }
@@ -476,8 +480,8 @@ impl warp_xr::Game for VrGame {
             // Where they are, beside the session's frame rates in the log.
             if self.game.world.tick % (5 * TICK_HZ as u64) == 0 {
                 let (g, w) = (&self.game, &self.game.world);
-                eprintln!("{:?} seat, sight {:?} zoom {}, {:?}, {:.0} m up, {:.0} m/s, flown by {:?}, damage {:.2}", g.views[0].seat, w.sight, w.tads_fov, w.progress.phase,
-                    w.body.pos.y - g.fly.ground(w.body.pos.x, w.body.pos.z), w.body.vel.length(), w.flying, w.damage);
+                eprintln!("{:?} seat, sight {:?} zoom {}, {:?}, {:.0} m up, {:.0} m/s, flown by {:?}, damage {:.2}, camera feed {}, ground {} patches at x{:.2}", g.views[0].seat, w.sight, w.tads_fov, w.progress.phase,
+                    w.body.pos.y - g.fly.ground(w.body.pos.x, w.body.pos.z), w.body.vel.length(), w.flying, w.damage, self.feeding, g.fly.stats.patches, g.fly.stats.lod_scale);
             }
         }
         // Behind the menu nothing moves, so nothing lies between two ticks.

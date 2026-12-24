@@ -1,4 +1,6 @@
-# Rotorwash
+# Chopper Duo
+
+The folder, crates and executable are still called `rotorwash`, its first name.
 
 A two-seat attack helicopter sim on the `terrain_fly` landscape. The pilot sits
 in the back and flies; the gunner sits in the front and aims the chin gun with
