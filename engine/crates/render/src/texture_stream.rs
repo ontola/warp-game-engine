@@ -391,7 +391,8 @@ mod tests {
         for y in 0..8 { for x in 0..4 { picture.put_pixel(x, y, image::Rgba([200, 40, 30, 255])); } }
         let baked = PictureBake { size: 8, encoding: Encoding::Rgba8 }.bake(&picture);
         assert_eq!(baked.levels.iter().map(Vec::len).collect::<Vec<_>>(), [256, 64, 16, 4]);
-        assert_eq!((baked.levels[1][3], baked.levels[1][15]), (255, 0), "left solid, right clear");
+        // Smaller mips rescale alpha to keep a cutout's coverage at the 0.5 test.
+        assert!(baked.levels[1][3] >= 128 && baked.levels[1][15] == 0, "left solid, right clear");
     }
 
     #[test]
