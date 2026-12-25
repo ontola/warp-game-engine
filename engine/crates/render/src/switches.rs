@@ -134,6 +134,7 @@ pub const SHADE_PROBE: Switch = Switch::new("KERN_SHADE_PROBE");
 pub const PHONE_GI: Switch = Switch::new("KERN_PHONE_GI");
 pub const LIGHT_TILES: Switch = Switch::new("KERN_LIGHT_TILES");
 pub const FOOTPRINT_LOD: Switch = Switch::new("KERN_FOOTPRINT_LOD");
+pub const COMPACT_MIRROR: Switch = Switch::new("KERN_COMPACT_MIRROR");
 pub const ALBEDO_LOD_BIAS: Switch = Switch::new("KERN_ALBEDO_LOD_BIAS");
 pub const SPLIT_SHADE: Switch = Switch::new("KERN_SPLIT_SHADE");
 pub const SPLIT_FULL_SHADE: Switch = Switch::new("KERN_SPLIT_FULL_SHADE");
@@ -316,6 +317,7 @@ pub const ALL: &[&Switch] = &[
     &PHONE_GI,
     &LIGHT_TILES,
     &FOOTPRINT_LOD,
+    &COMPACT_MIRROR,
     &ALBEDO_LOD_BIAS,
     &SPLIT_SHADE,
     &SPLIT_FULL_SHADE,
