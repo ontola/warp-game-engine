@@ -62,6 +62,8 @@ pub struct Definition {
     #[serde(default)] pub escort: Option<escort::Definition>,
     /// And the one in the town.
     #[serde(default)] pub city: Option<crate::city::Definition>,
+    /// First of all the guns round it.
+    #[serde(default)] pub guns: Option<crate::city::Definition>,
     /// The protest there.
     #[serde(default)] pub protest: Option<crate::city::Definition>,
 }
@@ -70,11 +72,11 @@ pub const CHECKS: &[&str] = &["battery", "anti_collision", "boost_pump", "apu_ru
     "gens", "apu_off", "levers_fly", "nr_100", "sas", "park_brake_off", "controls", "airborne"];
 
 impl Definition {
-    /// Both sorties in the town share its people: `count` of them, or as many as the first has.
+    /// All sorties in the town share its people: `count` of them, or as many as the first has.
     pub fn populate(&mut self, count: Option<usize>) {
         let Some(c) = &mut self.city else { return };
         if let Some(n) = count { c.people = n; }
-        if let Some(p) = &mut self.protest { p.people = c.people; }
+        for p in [&mut self.guns, &mut self.protest].into_iter().flatten() { p.people = c.people; }
     }
 
     pub fn read(source: &str) -> Result<Self, String> {

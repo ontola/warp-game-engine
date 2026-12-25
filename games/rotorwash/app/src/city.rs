@@ -47,6 +47,21 @@ pub fn site(from: Vec2, taken: &[(Vec2, f32)], sun: Vec3, land: impl Fn(Vec2) ->
     best.map(|(_, site, worst)| (site, worst))
 }
 
+/// The flattest spot for a gun within 110 m of `at`; `land` has no height
+/// where nothing can stand.
+pub fn level(at: Vec3, land: impl Fn(Vec2) -> Option<f32>) -> Vec3 {
+    let from = Vec2::new(at.x, at.z);
+    let mut best = (f32::INFINITY, at.with_y(land(from).unwrap_or(at.y)));
+    for k in 0..120 {
+        let p = from + Vec2::from_angle(k as f32 * 2.399) * 10.0 * (k as f32).sqrt();
+        let Some(h) = land(p) else { continue };
+        let Some(off) = (0..8).map(|k| land(p + Vec2::from_angle(k as f32 * PI / 4.0) * 11.0).map(|o| (o - h).abs())).try_fold(0.0f32, |a, b| b.map(|b| a.max(b))) else { continue };
+        let price = off + p.distance(from) * 0.015;
+        if price < best.0 { best = (price, Vec3::new(p.x, h, p.y)); }
+    }
+    best.1
+}
+
 /// Material indices.
 #[derive(Clone, Copy)]
 pub struct Look { pub asphalt: u32, pub paving: u32, pub kerb: u32, pub line: u32, pub metal: u32, pub lamp: u32, pub wood: u32, pub water: u32, pub cloth: [u32; 4], pub fruit: [u32; 3] }

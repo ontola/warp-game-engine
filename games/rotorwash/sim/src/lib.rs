@@ -1250,7 +1250,8 @@ impl World {
             if t.kind != TargetKind::Aa || !t.alive() { continue; }
             let from = t.pos + Vec3::Y * 2.0;
             let range = (me - from).length();
-            if range > 1600.0 || self.on_ground { continue; }
+            // Those round the town keep it closed, not the base.
+            if range > if self.plan.city.as_ref().is_some_and(|c| c.hunt) { 1100.0 } else { 1600.0 } || self.on_ground { continue; }
             // Line of sight over the terrain.
             let clear = (1..16).all(|s| { let p = from.lerp(me, s as f32 / 16.0); p.y > ground.height(p.x, p.z) });
             self.enemy_cooldown[k] -= dt;
@@ -1373,6 +1374,19 @@ impl World {
         }
         let obj = Vec2::new(self.plan.objective.x, self.plan.objective.z);
         if p.phase == Phase::Transit && here.distance(obj) < self.plan.objective_radius + 1200.0 { p.phase = Phase::Engage; }
+        // Round the town the way leads to the nearest gun that is left.
+        if self.plan.city.as_ref().is_some_and(|c| c.hunt) {
+            let guns = || self.plan.targets.iter().filter(|t| t.kind == TargetKind::Aa && t.alive());
+            if p.phase == Phase::Engage && !guns().any(|t| t.pos == self.plan.objective) {
+                let Some(next) = guns().map(|t| t.pos).min_by(|a, b| a.distance(self.body.pos).total_cmp(&b.distance(self.body.pos))) else {
+                    p.phase = Phase::Complete;
+                    self.events.push(Event::Complete);
+                    return;
+                };
+                self.plan.objective = next;
+                if let Some(w) = self.plan.waypoints.last_mut() { w.pos = next; }
+            }
+        }
         // Over the town command says what it knows.
         if p.phase == Phase::Engage && self.plan.city.is_some() && self.plan.areas.iter().chain(&self.plan.tips).any(|a| !a.told) {
             for a in &mut self.plan.areas { a.told = true; }

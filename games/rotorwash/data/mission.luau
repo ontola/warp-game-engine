@@ -65,7 +65,7 @@ return {
 		-- the "exact" place. Whoever it doesn't know has to be spotted.
 		escort = {
 			name = "Road Home",
-			briefing = "A witness drives down the valley. Everybody wants that car stopped. Keep it alive, and clear the road ahead of it.",
+			briefing = "The leader of the opposition has to get out: the regime wants them dead. They drive down the valley to a safe house. Keep the car alive, and clear the road ahead of it.",
 			speed = 15,
 			village = { 0.35, 0.82 },
 			foes = {
@@ -82,7 +82,25 @@ return {
 				{ kind = "rocket", at = 0.88, from = "right", intel = "exact" },
 			},
 		},
-		-- The last one: a few armed men in a crowded town (src/city.rs). `at` is
+		-- The first one: the guns that keep the air over the town closed. `at` is
+		-- metres right and back of the square before the ministry; outside the
+		-- town the game moves a gun to the flattest spot near there. `guards` are
+		-- men with rifles round it. The people `gathered` stand on the square.
+		guns = {
+			name = "Open Sky",
+			briefing = "The people are gathering in the town against a corrupt president. The army has put anti-aircraft guns round it. Take them out, one by one. Stay away from the houses: nobody in the town is an enemy yet.",
+			people = 10000,
+			limit = 10,
+			square = 2,
+			gathered = 3500,
+			foes = {
+				{ kind = "aa", at = { -330, -40 }, guards = 3, intel = "exact" },
+				{ kind = "aa", at = { 90, -360 }, guards = 2, intel = "exact" },
+				{ kind = "aa", at = { 560, -60 }, guards = 3, intel = "area" },
+				{ kind = "aa", at = { 170, 330 }, guards = 2, intel = "area" },
+			},
+		},
+		-- One by itself: a few armed men in a crowded town (src/city.rs). `at` is
 		-- metres right and back of the market square's middle; on a house they
 		-- stand on its roof. `people` walk the streets, and hitting more than
 		-- `limit` of them ends it.
@@ -108,7 +126,7 @@ return {
 		-- is the step from one to the next.
 		protest = {
 			name = "Hold Fire",
-			briefing = "The people are in the street against the regime, and its soldiers block the way. Look for everybody who is armed, on the roofs and in the side streets too: there are anti-aircraft guns. Do not shoot first. If they open fire on the people, stop them, the guns first.",
+			briefing = "The people are in the street against the regime, and its soldiers block the way. Watch over it. Look for everybody who is armed, on the roofs and in the side streets too. Do not shoot first. Only if they open fire on the people, stop them.",
 			people = 10000,
 			limit = 10,
 			square = 2,
@@ -118,10 +136,11 @@ return {
 				{ kind = "man", at = { 0, 38 }, count = 6, rank = { 3.2, 0 } },
 				{ kind = "pickup", at = { -27, 36.5 }, rank = { 0, 0 } },
 				{ kind = "pickup", at = { 27, 36.5 }, rank = { 0, 0 } },
-				-- Out of sight until somebody looks for them: guns on a roof and in
-				-- the street behind the ministry, men on roofs and in a side street.
-				{ kind = "aa", at = { -70, -16 }, intel = "area" },
-				{ kind = "aa", at = { 42, 70 }, intel = "area" },
+				-- Out of sight until somebody looks for them: gun trucks in the
+				-- streets behind the ministry, men on roofs and in a side street.
+				{ kind = "pickup", at = { 42, 70 }, intel = "area" },
+				{ kind = "pickup", at = { -42, 70 } },
+				{ kind = "man", at = { -70, -16 }, count = 3, intel = "area" },
 				{ kind = "man", at = { 66, 16 }, count = 2 },
 				{ kind = "man", at = { -74, 17 }, count = 2 },
 				{ kind = "man", at = { -14, -56 }, count = 2 },
