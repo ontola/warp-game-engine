@@ -1,0 +1,42 @@
+
+gg-default.r1: stale transparency intervals 1200 in 300 of 300 frames, all stale by pass {'transparency': 1200}
+  >1 ms ones {'match': 56, ('warp humans', 3, 3): 18, ('warp humans', 1, 1): 19, ('warp humans', 2, 1): 8, ('warp humans', 0, 0): 11, ('warp humans', 2, 2): 8, ('warp humans', 1, 2): 5}
+  total as reported 9.60/18.50/24.74 | without stale 9.11/15.83/17.49 | real transparency 0.00/0.00/0.00, frames with it 0
+  238-269 per seq%8: reported [15.96, 16.06, 16.09, 15.93, 17.65, 17.4, 19.25, 16.97]
+     without stale [15.86, 15.91, 15.85, 15.78, 15.63, 15.45, 15.48, 13.64]
+     wall (cpu+wait) [26.64, 21.83, 22.14, 22.44, 21.83, 21.29, 21.64, 19.8]
+
+gg-default.r2: stale transparency intervals 1200 in 300 of 300 frames, all stale by pass {'transparency': 1200}
+  >1 ms ones {'match': 56, ('warp humans', 3, 3): 18, ('warp humans', 1, 1): 19, ('warp humans', 2, 1): 7, ('warp humans', 0, 0): 11, ('warp humans', 2, 2): 8, ('warp humans', 1, 2): 5}
+  total as reported 9.65/19.18/23.95 | without stale 9.15/16.41/16.78 | real transparency 0.00/0.00/0.00, frames with it 0
+  238-269 per seq%8: reported [16.13, 16.02, 16.14, 16.18, 18.03, 17.66, 19.61, 17.06]
+     without stale [16.03, 15.87, 15.9, 16.03, 15.86, 15.69, 15.72, 13.7]
+     wall (cpu+wait) [25.59, 21.38, 21.75, 21.19, 21.33, 20.91, 21.17, 19.0]
+
+gg-nostagger: stale transparency intervals 1200 in 300 of 300 frames, all stale by pass {'transparency': 1200}
+  >1 ms ones {'match': 34, ('warp humans', 0, 0): 11, ('warp humans', 1, 1): 11, ('warp humans', 2, 1): 6, ('warp humans', 2, 2): 8, ('warp humans', 3, 3): 4, ('warp humans', 1, 2): 1}
+  total as reported 10.81/18.79/24.90 | without stale 10.48/18.12/18.28 | real transparency 0.00/0.00/0.00, frames with it 0
+  238-269 per seq%8: reported [18.18, 18.26, 18.3, 18.41, 18.26, 18.41, 18.45, 16.11]
+     without stale [17.7, 17.66, 17.7, 17.81, 17.66, 17.81, 17.85, 15.66]
+     wall (cpu+wait) [26.77, 23.52, 23.27, 23.46, 23.46, 23.33, 23.6, 21.08]
+
+gg-repeat: stale transparency intervals 1200 in 300 of 300 frames, all stale by pass {'transparency': 1200}
+  >1 ms ones {'match': 56, ('warp humans', 3, 3): 18, ('warp humans', 1, 1): 19, ('warp humans', 2, 1): 5, ('warp humans', 0, 0): 11, ('warp humans', 2, 2): 8, ('warp humans', 1, 2): 5}
+  total as reported 9.61/18.74/23.84 | without stale 9.14/15.96/16.49 | real transparency 0.00/0.00/0.00, frames with it 0
+  238-269 per seq%8: reported [16.01, 16.03, 16.13, 16.0, 17.72, 17.46, 19.33, 17.03]
+     without stale [15.91, 15.88, 15.88, 15.84, 15.69, 15.51, 15.54, 13.69]
+     wall (cpu+wait) [25.79, 21.38, 21.34, 21.25, 21.23, 20.86, 20.79, 18.68]
+
+gg-levels1: stale transparency intervals 1200 in 300 of 300 frames, all stale by pass {'transparency': 1200}
+  >1 ms ones {'match': 34, ('warp humans', 0, 0): 11, ('warp humans', 1, 1): 11, ('warp humans', 2, 2): 8, ('warp humans', 3, 3): 4}
+  total as reported 8.67/15.64/22.37 | without stale 8.35/15.05/15.51 | real transparency 0.00/0.00/0.00, frames with it 0
+  238-269 per seq%8: reported [15.49, 15.67, 15.6, 15.58, 15.62, 15.57, 15.6, 13.54]
+     without stale [15.04, 15.1, 15.03, 15.01, 15.05, 15.0, 15.03, 13.11]
+     wall (cpu+wait) [25.29, 20.23, 20.28, 19.87, 20.42, 20.15, 20.13, 18.31]
+
+gg-1view: stale transparency intervals 300 in 300 of 300 frames, all stale by pass {'transparency': 300}
+  >1 ms ones {'match': 14, ('warp humans', 0, 0): 12, ('shade', 0, 0): 2}
+  total as reported 7.00/10.65/14.66 | without stale 6.36/10.37/10.47 | real transparency 0.00/0.00/0.00, frames with it 0
+  238-269 per seq%8: reported [10.37, 10.45, 10.64, 10.51, 10.64, 10.41, 10.64, 9.28]
+     without stale [10.34, 10.38, 10.36, 10.46, 10.35, 10.36, 10.36, 9.12]
+     wall (cpu+wait) [17.13, 12.63, 12.64, 12.64, 12.55, 12.54, 12.72, 11.44]

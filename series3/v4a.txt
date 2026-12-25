@@ -1,0 +1,6 @@
+10:56:52 sw-old.warm exit 0
+10:57:31 sw-new.warm exit 0
+10:59:07 sw-old.r1 exit 0
+11:00:43 sw-new.r1 exit 0
+11:02:21 sw-new.r2 exit 0
+11:03:57 sw-old.r2 exit 0

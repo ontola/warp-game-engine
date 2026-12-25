@@ -31,4 +31,25 @@ Local times. Warm runs and full-size captures are not stored; the .jpg files are
 
 - DLSS: not compiled into this build. `gr-lod_pixels-8.0`: refused, 4.0 is the maximum.
 - Blade and triangle counts per grass setting; shimmer at high speed.
-- `s7-diag.sh` (Growing Guns) and `s8-run.sh` (Chopper Duo) were prepared but not run.
+- `s7-diag.sh` was replaced by `v4-run.sh gg`; `s8-run.sh` (Chopper Duo) was prepared but not run.
+
+## Version check and the Growing Guns 8-frame rhythm (`v4/`)
+
+- **Sideways, main ccc36218 against main 6f4d1035**, both with `KERN_MEADOW_FAR_BLADES=0`, old new new old, 60 s idle before each run:
+  p50 16.07, 16.10, 16.04, 15.98; p95 18.78, 19.21, 18.79, 18.77. No difference beyond the spread between runs.
+  The 1 ms that `fb/` was slower than `st/` and `sw/` is therefore not in this newer code; the state of the machine in that hour is the likely cause.
+- **Growing Guns, 6f4d1035** (`v4-bench.patch` only exports the numbers): the rhythm in 'transparency' is a **measuring error, not rendering time**.
+  `frame.rs` reserves two timestamps and pushes the name "transparency" before `Transparency::render`, which returns without a pass when a view has no transparent triangles.
+  The query slots are then resolved unwritten and keep the values of an earlier frame, usually those of 'warp humans'.
+  Which slot it is depends on how many sun levels were drawn, hence 8 frames. All 'transparency' intervals in these runs are stale: they lie before their own view's 'shade' pass.
+  The stale time is also counted in the frame total. `v4-stale.py` leaves it out.
+- The same error is in the Growing Guns numbers of `s7/`, and may be in other profiles of scenes where a view has no transparent triangles.
+
+| Growing Guns, GPU ms p50 / p95 | as reported | without stale values |
+|---|---|---|
+| default, run 1 | 9.60 / 18.50 | 9.11 / 15.83 |
+| default, run 2 | 9.65 / 19.18 | 9.15 / 16.41 |
+| `KERN_SUN_STAGGER=0` | 10.81 / 18.79 | 10.48 / 18.12 |
+| `KERN_SUN_REPEAT_LEVELS=1` | 9.61 / 18.74 | 9.14 / 15.96 |
+| `KERN_SUN_LEVELS=1` | 8.67 / 15.64 | 8.35 / 15.05 |
+| 1 view | 7.00 / 10.65 | 6.36 / 10.37 |
