@@ -95,7 +95,7 @@ impl Crew {
             input.take_controls = true;
         }
         if world.flying == Some(me) && s.nr > 0.9 && !s.rotor_brake {
-            if destination(world).2.is_some() && self.hold.is_none() && self.search.is_none() {
+            if world.plan.escort.is_none() && destination(world).2.is_some() && self.hold.is_none() && self.search.is_none() {
                 self.search = Some(HoldSearch::new(Vec2::new(world.body.pos.x, world.body.pos.z), quarry(world)));
             }
             // A spot a tick: the whole search at once is a frame of 50 ms.
@@ -134,7 +134,8 @@ impl Crew {
         }
         // The nearest live vehicle in reach and in sight.
         let muzzle = world.body.point(crate::TURRET);
-        let target = world.plan.targets.iter().filter(|t| t.alive()).map(|t| (t, (t.pos - muzzle).length()))
+        let first = urgent(world);
+        let target = world.plan.targets.iter().enumerate().filter(|(_, t)| t.alive()).map(|(k, t)| (t, (t.pos - muzzle).length() * if first == Some(k) { 0.3 } else { 1.0 }))
             .filter(|(t, d)| *d < 2300.0 && visible(ground, muzzle, t.pos + Vec3::Y))
             .min_by(|a, b| a.1.total_cmp(&b.1));
         let Some((t, _)) = target else { self.burst = 0.0; return; };
@@ -171,14 +172,34 @@ fn wrap(a: f32) -> f32 { (a + std::f32::consts::PI).rem_euclid(std::f32::consts:
 /// point short of the objective (facing it) once past the route.
 fn destination(world: &World) -> (Vec2, f32, Option<Vec2>) { destination_for(world, world.progress.waypoint) }
 
+/// Whom of those after the car to deal with first: who is at it, then who
+/// waits for it down the road.
+fn urgent(world: &World) -> Option<usize> {
+    let car = world.plan.targets[world.plan.escort.as_ref()?.car].pos;
+    world.plan.targets.iter().enumerate().filter(|(_, t)| t.alive()).map(|(k, t)| {
+        let d = t.pos.distance(car);
+        (k, if t.kind == crate::mission::TargetKind::Man { d } else { d * 0.4 })
+    }).filter(|(_, d)| *d < 900.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
+}
+
 /// The middle of the vehicles still standing, or the objective.
 pub fn quarry(world: &World) -> Vec2 {
+    if world.plan.escort.is_some() { return destination_for(world, usize::MAX).2.unwrap_or_default(); }
     let (sum, n) = world.plan.targets.iter().filter(|t| t.alive()).fold((Vec2::ZERO, 0.0), |(s, n), t| (s + Vec2::new(t.pos.x, t.pos.z), n + 1.0));
     if n > 0.0 { sum / n } else { Vec2::new(world.plan.objective.x, world.plan.objective.z) }
 }
 
 fn destination_for(world: &World, waypoint: usize) -> (Vec2, f32, Option<Vec2>) {
     let here = Vec2::new(world.body.pos.x, world.body.pos.z);
+    if let Some(e) = &world.plan.escort {
+        // Behind and beside whoever is the most urgent, so that they lie ahead.
+        let (at, way) = e.road.at(e.s);
+        let (prey, back) = urgent(world).map_or((Vec2::new(at.x, at.z) + way * 250.0, 420.0), |k| {
+            let t = world.plan.targets[k].pos;
+            (Vec2::new(t.x, t.z), 330.0)
+        });
+        return (prey - way * back + way.perp() * 110.0, 45.0, Some(prey));
+    }
     let obj = Vec2::new(world.plan.objective.x, world.plan.objective.z);
     let last = world.plan.waypoints.len().saturating_sub(1);
     let wp = waypoint.min(last);
@@ -299,7 +320,7 @@ fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, input: &mu
     // Both the slide and the height kept there come in gradually: a switch
     // at some distance would send it to and fro across it.
     let there = 1.0 - crate::flight::smooth(WEAVE, WEAVE * 3.0, here.distance(to));
-    if let Some(f) = face {
+    if let Some(f) = face.filter(|_| world.plan.escort.is_none()) {
         let phase = world.tick as f32 / crate::TICK_HZ / WEAVE_SECONDS * std::f32::consts::TAU;
         to += (f - to).normalize_or(Vec2::NEG_Y).perp() * WEAVE * there * phase.sin();
     }
@@ -332,7 +353,9 @@ fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, input: &mu
     let astray = wrap(off.x.atan2(-off.y) - b.heading()).abs();
     let turning = if dist > 200.0 && astray > 0.9 { 18.0 } else { CRUISE_SPEED };
     let speed = if climbing_out { 0.0 } else { if face.is_some() { dist * 0.06 } else { CRUISE_SPEED }.min(turning).min(limit) };
-    let desired = way * speed;
+    // With the car it keeps the car's pace.
+    let pace = world.plan.escort.as_ref().filter(|_| !climbing_out).map_or(Vec2::ZERO, |e| e.road.at(e.s).1 * e.speed);
+    let desired = (way * speed + pace).clamp_length_max(limit.min(CRUISE_SPEED));
     let err = desired - vel;
     let (err_f, err_r) = (err.dot(fwd), err.dot(right));
     // Heading: along the track when far, at the targets when near them, so
@@ -340,6 +363,7 @@ fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, input: &mu
     let prey = quarry(world) - here;
     let track = match face {
         Some(_) if dist < 250.0 || prey.length() < 1300.0 && prey.normalize_or(Vec2::NEG_Y).dot(way) > 0.5 => prey.x.atan2(-prey.y),
+        Some(_) if world.plan.escort.is_some() && prey.length() < 1300.0 && dist < 500.0 => prey.x.atan2(-prey.y),
         _ if dist > 60.0 => off.x.atan2(-off.y),
         _ => b.heading(),
     };

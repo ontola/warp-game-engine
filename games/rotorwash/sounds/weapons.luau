@@ -54,6 +54,16 @@ sound("hit", function()
     return expr("tanh(x * 1.6)", { x = slap + panel * 0.9 })
 end)
 
+-- Blades through a tree: twigs crackle, and deeper in the wood cracks.
+sound("branches", function()
+    length(0.6)
+    local bite = param("bite", 0.4)
+    local twigs = bandpass(dust(420, 1), 2600 * rand(0.8, 1.25), 0.7) * expr("exp(-t * 7)") * 1.4
+    local leaves = highpass(noise(), 2400) * expr("smoothstep(0, 0.02, t) * exp(-t * 9) * 0.25")
+    local wood = modal(noise() * expr("exp(-t * 180)"), 190 * rand(0.8, 1.3), 1, { { 1, 0.05, 1 }, { 2.7, 0.04, 0.7 }, { 5.1, 0.02, 0.5 } })
+    return expr("tanh(x * 1.6 + y * b * 3)", { x = twigs + leaves, y = wood, b = bite })
+end)
+
 -- The end: everything at once, then nothing.
 sound("crash", function()
     length(3)

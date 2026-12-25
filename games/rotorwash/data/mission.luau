@@ -57,5 +57,25 @@ return {
 			{ kind = "drums", east = 60, north = 12, heading = 200 },
 			{ kind = "mast", east = -20, north = 58, heading = 0 },
 		},
+		-- The other sortie in the same land: bring a car safely down the valley
+		-- road (src/escort.rs). `at` is a share of the road. Men wait there; a
+		-- pick-up shows up when the car gets there, `count` of them 45 m apart.
+		escort = {
+			name = "Road Home",
+			briefing = "A witness drives down the valley. Everybody wants that car stopped. Keep it alive, and clear the road ahead of it.",
+			speed = 15,
+			foes = {
+				{ kind = "pickup", at = 0.07, from = "behind" },
+				{ kind = "man", at = 0.17, from = "right", count = 3 },
+				{ kind = "pickup", at = 0.24, from = "behind", count = 2 },
+				{ kind = "man", at = 0.36, from = "left", count = 4 },
+				{ kind = "pickup", at = 0.42, from = "right" },
+				{ kind = "pickup", at = 0.50, from = "left", count = 2 },
+				{ kind = "man", at = 0.62, from = "right", count = 4 },
+				{ kind = "pickup", at = 0.68, from = "behind", count = 3 },
+				{ kind = "man", at = 0.85, from = "left", count = 4 },
+				{ kind = "pickup", at = 0.86, from = "behind" },
+			},
+		},
 	},
 }

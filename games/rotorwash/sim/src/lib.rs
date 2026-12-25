@@ -4,6 +4,8 @@
 //! flight controls, and they fly a route to an objective where the gunner
 //! works the nose gun. Deterministic fixed ticks ([`TICK_HZ`]); the app feeds
 //! one [`SeatInput`] per seat and draws [`World`].
+pub mod escort;
+pub mod trees;
 pub mod cockpit;
 pub mod flight;
 pub mod mission;
@@ -87,6 +89,8 @@ const TRACK_RATE: f32 = 0.6;
 pub const LASER_REACH: f32 = 4000.0;
 /// A crash faster than this, metres a second, nobody walks away from.
 const FATAL: f32 = 10.0;
+/// No tree reaches a rotor this high above the ground, metres.
+const TALLEST: f32 = 45.0;
 /// How many seconds ahead the cockpit warns of the ground.
 pub const WARN_AHEAD: f32 = 3.0;
 /// Seconds without a hit before damage wears off, and how fast it does.
@@ -124,6 +128,8 @@ pub enum Event {
     Launch { pos: Vec3 },
     Burst { pos: Vec3 },
     Hit { pos: Vec3 },
+    /// The blades chew through a tree, `bite` 0..1.
+    Branches { pos: Vec3, bite: f32 },
     Waypoint { index: usize },
     Crash,
     Complete,
@@ -227,6 +233,9 @@ pub struct World {
     /// The gunner's zoom step as the marks show it: it slides to the next.
     pub zoom: f32,
     pub tads_fov: usize,
+    /// The vehicle the laser falls on, ten times a second.
+    #[serde(skip)]
+    under: Option<usize>,
     /// The vehicle (index into the plan's targets) the sight is locked on:
     /// it follows it until the gunner slews, it dies or a hill hides it.
     pub track: Option<usize>,
@@ -290,7 +299,7 @@ impl World {
         let progress = Progress::new(&plan);
         let targets = plan.targets.len();
         Self { frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
-            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_fov: 0, track: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
+            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_fov: 0, track: None, under: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
             crashed: false, fatal: None, closing: None, mark: None, by_hand: false, head_aim: true, missiles: Vec::new(), missiles_left: MISSILES, launch_cooldown: 0.0, on_ground: true,
             // Parked with the blades on the diagonals, clear of the windscreen.
             rotor_azimuth: std::f32::consts::FRAC_PI_4, tail_azimuth: 0.0, prev_rotor: [std::f32::consts::FRAC_PI_4, 0.0], tick: 0, events: Vec::new(),
@@ -593,6 +602,8 @@ impl World {
             }
         }
         self.on_ground = down > 0;
+        self.foliage(ground, dt);
+        if self.fatal.is_some() { return; }
         let spin = std::f32::consts::TAU * self.frame.rotor_hz * self.systems.nr * dt;
         self.rotor_azimuth = (self.rotor_azimuth + spin) % std::f32::consts::TAU;
         self.tail_azimuth = (self.tail_azimuth + spin * 4.6) % std::f32::consts::TAU;
@@ -628,7 +639,7 @@ impl World {
         // The tracker and the laser look ten times a second.
         if self.tick % 12 == 0 {
             if self.track.is_some_and(|k| !self.plan.targets[k].alive()) { self.track = None; }
-            self.laser = if self.systems.ac() { self.range_along(input[1].look, ground) } else { None };
+            (self.laser, self.under) = if self.systems.ac() { self.range_along(input[1].look, ground) } else { (None, None) };
         }
         // The lock is gone: the aim goes on from where the camera looks.
         if self.locked().is_none() || self.sight == Sight::Head { self.look_on(); }
@@ -639,9 +650,44 @@ impl World {
         if self.since_hit > MEND_AFTER { self.damage = (self.damage - MEND * dt).max(0.0); }
         self.gun(input[1], ground, dt);
         self.hellfires(input[0].fire, ground, dt);
-        for t in self.plan.targets.iter_mut().filter(|t| !t.alive()) { t.dead += dt; }
+        for t in self.plan.targets.iter_mut().filter(|t| t.wrecked()) { t.dead += dt; t.still(); }
+        self.escort(ground, dt);
         self.enemies(ground, dt);
         self.mission(dt);
+    }
+
+    /// The rotor and the hull against the trees round them.
+    fn foliage(&mut self, ground: &dyn Ground, dt: f32) {
+        let hub = self.body.point(self.frame.hub);
+        if hub.y - ground.about(hub.x, hub.z) > TALLEST { return; }
+        let touch = trees::touch(&self.frame, &self.body, &ground.trees(hub.x, hub.z, self.frame.rotor_radius + 8.0));
+        if touch.bite > 0.0 && self.systems.nr > 0.2 {
+            // Twigs cost little, a trunk in the disc a third of the aircraft.
+            self.damage += (0.08 + 0.95 * touch.bite * touch.bite) * dt * self.systems.nr;
+            self.since_hit = 0.0;
+            self.body.vel *= 1.0 - (0.9 * touch.bite * dt);
+            // The disc is dragged round and jolts the stick.
+            let beat = (self.tick as f32 * 0.9).sin();
+            self.body.omega += Vec3::new(beat, 0.5, -beat) * (1.6 * touch.bite * dt);
+            if self.tick % 10 == 0 { self.events.push(Event::Branches { pos: touch.at, bite: touch.bite }); }
+        }
+        if let Some(way) = touch.trunk {
+            let into = Vec2::new(self.body.vel.x, self.body.vel.z).dot(way);
+            if into > FATAL && self.fatal.is_none() {
+                self.fatal = Some(self.body.vel.length());
+                if !self.crashed { self.break_up(); }
+                return;
+            }
+            // Slowly against a trunk, it just stops.
+            if into > 0.0 { self.body.vel -= Vec3::new(way.x, 0.0, way.y) * into; self.damage += 0.02 * into; }
+        }
+        if self.damage >= 1.0 && !self.crashed { self.break_up(); }
+    }
+
+    fn break_up(&mut self) {
+        self.crashed = true;
+        self.progress.phase = Phase::Failed;
+        self.events.push(Event::Crash);
     }
 
     /// The line of sight is the steadied one of the nose, not the helmet's:
@@ -710,14 +756,15 @@ impl World {
 
     /// What the laser meets first along the line of sight: a vehicle, or
     /// the ground.
-    fn range_along(&self, look: Vec3, ground: &dyn Ground) -> Option<f32> {
+    fn range_along(&self, look: Vec3, ground: &dyn Ground) -> (Option<f32>, Option<usize>) {
         let (from, dir) = self.sight_line(look);
         let soil = soil(from, dir, ground);
-        let vehicle = self.plan.targets.iter().map(|t| t.centre() - from).filter_map(|to| {
+        let vehicle = self.plan.targets.iter().enumerate().filter(|(_, t)| t.present).filter_map(|(k, t)| {
+            let to = t.centre() - from;
             let along = to.dot(dir);
-            (along > 0.0 && along < LASER_REACH && (to - dir * along).length() < 2.5).then_some(along)
-        }).min_by(f32::total_cmp);
-        match (soil, vehicle) { (Some(s), Some(v)) => Some(s.min(v)), (s, v) => s.or(v) }
+            (along > 0.0 && along < LASER_REACH && (to - dir * along).length() < 2.5).then_some((along, k))
+        }).min_by(|a, b| a.0.total_cmp(&b.0));
+        match (soil, vehicle) { (s, Some((v, k))) if s.is_none_or(|s| v < s + 3.0) => (Some(v), Some(k)), (s, _) => (s, None) }
     }
 
     /// Where the barrel points (turret angles) so its rounds land on the line
@@ -728,7 +775,9 @@ impl World {
         let muzzle = self.body.point(TURRET);
         let point = self.locked().unwrap_or(from + dir * self.laser.unwrap_or(LASER_REACH * 0.5));
         let time = (point - muzzle).length() / GUN_SPEED;
-        let aim = point + Vec3::Y * (0.5 * flight::GRAVITY * time * time) - self.body.vel * time;
+        // Ahead of what drives.
+        let lead = self.track.or(self.under).map_or(Vec3::ZERO, |k| self.plan.targets[k].velocity());
+        let aim = point + Vec3::Y * (0.5 * flight::GRAVITY * time * time) + (lead - self.body.vel) * time;
         angles(self.body.rot.inverse() * (aim - muzzle))
     }
 
@@ -784,11 +833,7 @@ impl World {
                 self.damage += 0.02;
                 self.since_hit = 0.0;
                 self.events.push(Event::Hit { pos });
-                if self.damage >= 1.0 && !self.crashed {
-                    self.crashed = true;
-                    self.progress.phase = Phase::Failed;
-                    self.events.push(Event::Crash);
-                }
+                if self.damage >= 1.0 && !self.crashed { self.break_up(); }
                 continue;
             }
             i += 1;
@@ -824,6 +869,8 @@ impl World {
         while i < self.missiles.len() {
             let m = &mut self.missiles[i];
             if let Some(at) = locked { (m.at, m.target, m.laser) = (at, self.track, true); }
+            // What it follows may drive on.
+            else if let Some(t) = m.target.map(|k| &self.plan.targets[k]).filter(|t| t.standing()) { m.at = t.centre(); }
             m.prev = m.pos;
             m.age += dt;
             let to = m.at - m.pos;
@@ -891,6 +938,25 @@ impl World {
         }
     }
 
+    /// The car, those after it, and what they shoot.
+    fn escort(&mut self, ground: &dyn Ground, dt: f32) {
+        let Some(mut e) = self.plan.escort.take() else { return };
+        let go = matches!(self.progress.phase, Phase::Transit | Phase::Engage);
+        let was = self.plan.targets[e.car].standing();
+        for t in &mut self.plan.targets { t.still(); }
+        let shots = e.step(&mut self.plan.targets, self.body.pos, go, dt, |x, z| ground.height(x, z));
+        for shot in shots {
+            let to = shot.at - shot.from;
+            let spread = Vec3::new(self.random() - 0.5, self.random() - 0.3, self.random() - 0.5) * 0.05;
+            self.rounds.push(Round { pos: shot.from, vel: (to.normalize_or(Vec3::Y) + spread).normalize() * 700.0, age: 0.0, enemy: true });
+            self.events.push(Event::EnemyShot { target: shot.target });
+        }
+        if was && !self.plan.targets[e.car].standing() { self.events.push(Event::Destroyed { target: e.car }); }
+        self.plan.objective = self.plan.targets[e.car].pos;
+        if let Some(w) = self.plan.waypoints.last_mut() { w.pos = self.plan.objective; }
+        self.plan.escort = Some(e);
+    }
+
     fn mission(&mut self, dt: f32) {
         let p = &mut self.progress;
         if matches!(p.phase, Phase::Complete | Phase::Failed) { return; }
@@ -917,9 +983,15 @@ impl World {
             if i + 1 == self.plan.waypoints.len() { break; }
             p.waypoint = i + 1;
         }
+        if let Some(e) = &self.plan.escort {
+            if p.phase == Phase::Transit { p.phase = Phase::Engage; }
+            if !self.plan.targets[e.car].standing() { p.phase = Phase::Failed; }
+            else if e.arrived() { p.phase = Phase::Complete; self.events.push(Event::Complete); }
+            return;
+        }
         let obj = Vec2::new(self.plan.objective.x, self.plan.objective.z);
         if p.phase == Phase::Transit && here.distance(obj) < self.plan.objective_radius + 1200.0 { p.phase = Phase::Engage; }
-        if p.phase == Phase::Engage && self.plan.targets.iter().all(|t| !t.alive()) {
+        if p.phase == Phase::Engage && self.plan.escort.is_none() && self.plan.targets.iter().all(|t| !t.alive()) {
             p.phase = Phase::Complete;
             self.events.push(Event::Complete);
         }
@@ -935,7 +1007,7 @@ impl World {
             "cautions": self.systems.cautions.iter().map(|c| c.text()).collect::<Vec<_>>(),
             "step": self.progress.current_step().map(|k| self.plan.checklist[k].text.clone()),
             "waypoint": self.progress.waypoint, "targets_left": self.plan.targets.iter().filter(|t| t.alive()).count(),
-            "damage": self.damage, "closing": self.closing, "rounds": self.rounds_left, "sight": self.sight, "tads": self.tads.to_array(), "tads_fov": self.tads_fov, "track": self.track, "mark": self.mark.map(|m| m.to_array()), "fatal": self.fatal, "head_aim": self.head_aim, "missiles_left": self.missiles_left, "missiles": self.missiles.len(), "laser": self.laser, "vision": self.vision,
+            "car": self.plan.escort.as_ref().map(|e| (e.done(), self.plan.targets[e.car].health)), "damage": self.damage, "closing": self.closing, "rounds": self.rounds_left, "sight": self.sight, "tads": self.tads.to_array(), "tads_fov": self.tads_fov, "track": self.track, "mark": self.mark.map(|m| m.to_array()), "fatal": self.fatal, "head_aim": self.head_aim, "missiles_left": self.missiles_left, "missiles": self.missiles.len(), "laser": self.laser, "vision": self.vision,
         })
     }
 }
@@ -1335,6 +1407,30 @@ mod tests {
             let want = if lasered { at } else { nose };
             assert!(last.distance(want) < 12.0, "{last} for {want}, laser {lasered}");
         }
+    }
+
+    /// Flying into a trunk is the end, brushing a top is a scare.
+    #[test]
+    fn trees_are_there() {
+        struct Wood;
+        impl Ground for Wood {
+            fn height(&self, _: f32, _: f32) -> f32 { 0.0 }
+            fn trees(&self, x: f32, z: f32, reach: f32) -> Vec<trees::Tree> {
+                let t = trees::Tree { foot: Vec3::new(0.0, 0.0, -60.0), height: 24.0, crown: 3.5 };
+                if Vec2::new(x - t.foot.x, z - t.foot.z).length() < reach { vec![t] } else { Vec::new() }
+            }
+        }
+        let run = |height: f32| {
+            let mut w = hovering(Vec3::Y * height);
+            w.body.vel = Vec3::NEG_Z * 40.0;
+            let mut heard = false;
+            for _ in 0..360 { w.tick(Default::default(), &Wood); heard |= w.events.iter().any(|e| matches!(e, Event::Branches { .. })); }
+            (w.fatal.is_some(), w.damage, heard)
+        };
+        assert!(run(9.0).0, "into the trunk");
+        let (dead, damage, heard) = run(20.0);
+        assert!(!dead && heard && damage < 0.4, "over the top: {dead} {damage} {heard}");
+        assert_eq!(run(30.0), (false, 0.0, false), "clear of it");
     }
 
     /// The cockpit warns in good time of a dive and of a slope ahead, and not

@@ -49,6 +49,14 @@ keeps its nose on them, so that the gunner always has something in reach
 (`crew::find_hold`, `crew::in_the_gunners_arc`). Damage wears off after five seconds out of the
 fire.
 
+There are two sorties in the same valley; the start menu changes from one to
+the other, `--escort` begins with the second. **Ridge Watch** flies to a camp
+and clears it. **Road Home** protects a white car that drives five kilometres
+over the valley road: pick-ups with a gun on the bed come after it from behind
+and from side roads, and men with rifles wait along the way, to be taken out
+before the car gets there. A bar shows how the car is doing and how much road
+is left; it is lost at zero. The computer crew can play either seat of both.
+
 In the headset the hands work the cockpit: a fingertip pushes keys and throws
 switches the way it pushes them, a grip held on a power lever moves it through
 its gates (forward is more), a grip held on the checklist takes the paper off
@@ -66,7 +74,7 @@ explaining lives there; nothing on the screen repeats the keys.
 ![Pilot on the pad; gunner in flight; the TADS in day colour and thermal](docs/images/first-sortie.jpg)
 
 ```
-cargo run --release -p rotorwash-app -- [--players 1|2] [--seed N] [--hot] [--at-objective] [--ai off]
+cargo run --release -p rotorwash-app -- [--players 1|2] [--seed N] [--hot] [--at-objective] [--escort] [--ai off]
 powershell -ExecutionPolicy Bypass -File games\rotorwash\tools\vr.ps1 [-Hot] [-AtObjective] [-Scale 0.73]
 ```
 
@@ -76,7 +84,9 @@ Desktop's OpenXR runtime, or Link) first. `RW_XR_SCALE` (`-Scale`) is the share
 of the runtime's recommended eye size that is rendered.
 
 `--hot` starts with engines running; `--at-objective` starts in a hover over the
-targets (gunner practice).
+targets, or behind the car with `--escort` (gunner practice). For a picture of
+the car: `--escort --hot --do "seat 0 gunner; autocrew; wait 75; beside 50 14"
+--vr-shot PATH`.
 
 ![Headset path, both eyes: pilot; gunner with the live thermal picture on the sight display](docs/images/vr-stereo.jpg)
 
@@ -128,6 +138,11 @@ lays them: along the valleys, round the mountains instead of over them, 450 m
 apart, 60 m above the highest ground around each and never steeper than 16 %.
 Out of view an arrow at the edge points to the next.
 
+Trees are solid (`sim/src/trees.rs`): twigs in the rotor crackle and cost a
+little, a stem in the disc costs a third of the aircraft, and a trunk in the
+hull's way at speed is the end. `--do "graze SHARE"` holds the disc beside the
+nearest tree.
+
 A hard crash ends the sortie at once: black, silent, and the menu two seconds
 later. The aircraft doesn't bounce.
 
@@ -171,6 +186,7 @@ pixels wide alike: a view more is fixed work.
 | `data/cockpit.luau` | where every panel, switch plate, switch and display sits, per seat, and what is printed there. Switches are read at each new sortie (Enter); the modelled parts at the next start. |
 | `data/mission.luau` | checklist, objective, targets and what stands round them (`scenery`, shapes in `app/src/camp.rs`; a change there shows after a restart). |
 | `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), the camp (`camp.rs`), the worn ground and dirt roads of camp and base (`yard.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), how the machine answers the start-up (`wake.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
+| `sim/src/escort.rs` | Road Home: the car, the pick-ups and the men, all moved in metres along the road. Who comes when stands under `escort` in `data/mission.luau`. The road is found at the start (`mission::valley_road`: the flattest way from the pad through the valley) and laid into the ground as a `Track`. |
 | `sim/src/crew.rs` | the computer crew: an AI pilot that works the checklist, lifts off and flies the route to a hold short of the objective; an AI gunner that finds and shoots targets. | |
 | `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Judge a change with `warp-audio render FILE --sound NAME`. The rotor and the engines are held to recordings of real helicopters, by octave and by pulse (noise bursts at 19 Hz, no clean tones); the recordings are on branch `claude/rotorwash-media`, `ref/`. |
 | `assets/apache/` | the airframe, copied from Donut Patrol (CC BY 4.0, see its CREDITS.md). |

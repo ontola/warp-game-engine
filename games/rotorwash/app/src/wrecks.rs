@@ -24,7 +24,13 @@ struct Vehicle {
 #[derive(Clone, Debug, Default)]
 pub struct Wrecks { vehicles: Vec<Vehicle>, seed: u32 }
 
-fn stand(t: &Target) -> Affine3A { Affine3A::from_rotation_translation(Quat::from_rotation_y(-t.heading), t.pos) }
+fn stand(t: &Target) -> Affine3A { between(t, 1.0) }
+
+/// Where it stands `alpha` of the way from the last tick to this one.
+fn between(t: &Target, alpha: f32) -> Affine3A {
+    let turn = |heading: f32, slope: f32| Quat::from_rotation_y(-heading) * Quat::from_rotation_x(slope);
+    Affine3A::from_rotation_translation(turn(t.prev.1, t.prev.2).slerp(turn(t.heading, t.slope), alpha), t.prev.0.lerp(t.pos, alpha))
+}
 
 impl Wrecks {
     /// Whole vehicles; `parts` gives the middle and half height of the parts
@@ -55,7 +61,7 @@ impl Wrecks {
     }
 
     /// Whether part `i` of vehicle `k` is black.
-    pub fn burnt(&self, k: usize, i: usize, t: &Target) -> bool { !t.alive() || self.vehicles.get(k).is_some_and(|v| v.scorched[i]) }
+    pub fn burnt(&self, k: usize, i: usize, t: &Target) -> bool { t.wrecked() && t.kind != TargetKind::Man || self.vehicles.get(k).is_some_and(|v| v.scorched[i]) }
 
     /// A shell burst at `pos` on a vehicle that still stands: the part
     /// nearest to it is blackened, and now and then goes. Gives the vehicle that was hit.
@@ -111,8 +117,13 @@ impl Wrecks {
         if let Some((l, (middle, _))) = v.and_then(|v| Some((v.loose.get(i)?.as_ref()?, v.parts[i]))) {
             return Affine3A::from_rotation_translation(l.prev_rot.slerp(l.rot, alpha), l.prev.lerp(l.pos, alpha)) * Affine3A::from_translation(-middle);
         }
-        let at = stand(t);
-        if t.alive() { return at; }
+        let at = between(t, alpha);
+        if t.standing() { return at; }
+        // A man falls where he stands.
+        if t.kind == TargetKind::Man {
+            let down = ((t.dead + (alpha - 1.0) / TICK_HZ) / 0.5).clamp(0.0, 1.0).powi(2) * 1.5;
+            return at * Affine3A::from_rotation_translation(Quat::from_rotation_y(k as f32 * 1.7) * Quat::from_rotation_x(down), Vec3::Y * 0.12);
+        }
         let s = t.dead + (alpha - 1.0) / TICK_HZ;
         let up = (4.2 * s - 0.5 * GRAVITY * s * s).max(0.0);
         let lie = (s / 0.86).clamp(0.0, 1.0);
@@ -127,7 +138,7 @@ mod tests {
 
     #[test]
     fn a_vehicle_comes_apart_and_its_parts_come_to_rest() {
-        let mut t = Target { kind: TargetKind::Truck, pos: Vec3::new(10.0, 5.0, -20.0), heading: 0.7, health: 1.0, dead: 0.0 };
+        let mut t = Target::new(TargetKind::Truck, Vec3::new(10.0, 5.0, -20.0), 0.7);
         let parts = |_| (0..13).map(|i| (Vec3::new((i % 2) as f32 - 0.5, 1.0, i as f32 * 0.5 - 3.0), 0.3)).collect();
         let mut w = Wrecks::new(std::slice::from_ref(&t), parts);
         for _ in 0..8 { assert_eq!(w.hit(std::slice::from_ref(&t), t.pos + Vec3::new(1.0, 1.0, 0.0)), Some(0)); }
