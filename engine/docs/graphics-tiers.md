@@ -160,8 +160,9 @@ in metres from the camera. One 2048 depth map holds that part of the view, so
 fewer metres give sharper shadows and fewer casters to draw. Without it there
 is no map, no pass and no look-up.
 
-The distance fog (`fog_start`, `fog_end`, `fog_density`) is drawn, towards the
-tier's own soft sky.
+The distance fog is drawn: the height haze (`fog_height_m`, what the Luau skies
+use) with the same colour as on the other tiers but no shadows through the
+air, and the plain one (`fog_start`, `fog_end`) towards the tier's own soft sky.
 
 What the low tier leaves out: shadows of lamps, highlights of lights
 (roughness only fades the sky's reflection), normal and material maps,

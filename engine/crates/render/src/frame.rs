@@ -6273,10 +6273,11 @@ impl Renderer {
                 gpu.submit([enc.finish()]);
             }
             if forward.lit() {
-                // The HDR bloom's strength, on the 8-bit image (tuned by eye on the Game Room).
+                // The HDR bloom's strength, on the 8-bit image (tuned by eye on the Game Room), from
+                // the brightness on screen that the HDR threshold comes out at.
                 let options=self.debug_options();
                 forward.set_sky_sh(self.sky_sh);
-                forward.set_glow(if options.bloom_enabled {options.bloom_strength*4.0} else {0.0},0.5);
+                forward.set_glow(if options.bloom_enabled {options.bloom_strength*4.0} else {0.0},crate::forward::glow_threshold(options.bloom_threshold.min(light.bloom_threshold)));
                 let spots=if options.headlights_enabled {self.headlight_state.lock().unwrap().clone()} else {Vec::new()};
                 let spot_falloff=self.spot_falloff.lock().unwrap().clone();
                 // The low tier has no light clusters: it takes the local lights

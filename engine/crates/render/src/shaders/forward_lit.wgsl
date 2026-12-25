@@ -19,7 +19,9 @@ struct Headlights { lights:array<Headlight,8>, count:vec4<u32>, local:array<Loca
 // medium: density, anisotropy, intensity, beam count; tint: rgb, extinction;
 // ambient: rgb in-scatter, medium length (0 unbounded). Beams as volumetric.rs GpuLight.
 struct ScatterLight { position_range:vec4<f32>, direction_outer:vec4<f32>, intensity_inner:vec4<f32>, source:vec4<f32> };
-struct Lit {tone:vec4<f32>,sky:vec4<f32>,gi_origin:vec4<f32>,gi_dims:vec4<f32>,medium:vec4<f32>,tint:vec4<f32>,ambient:vec4<f32>,sh:array<vec4<f32>,9>,beams:array<ScatterLight,16>};
+struct Lit {tone:vec4<f32>,sky:vec4<f32>,gi_origin:vec4<f32>,gi_dims:vec4<f32>,medium:vec4<f32>,tint:vec4<f32>,ambient:vec4<f32>,sh:array<vec4<f32>,9>,
+ // Distance fog: start, end, extinction per metre, scale height (0 none); air: rgb scattering, phase.
+ fog:vec4<f32>,air:vec4<f32>,beams:array<ScatterLight,16>};
 @group(0) @binding(0) var<uniform> u:Uniform;
 @group(0) @binding(1) var<storage,read> materials:array<Material>;
 @group(0) @binding(5) var<storage,read> joints:array<vec4<f32>>;
@@ -193,17 +195,48 @@ fn beam_scatter(o:vec3<f32>,v:vec3<f32>,tmax:f32,light:ScatterLight,sigma:f32,g:
  return light.intensity_inner.rgb*(acc*half_width*jacobian);
 }
 
-// The distance fog (surface_fog.wgsl `distance_fog_amount`), how much of it
-// lies before p, and p's light through it: towards the sky as this tier draws
-// it. A light haze is also what keeps far shadows from going black.
+// Copies of the functions in surface_fog.wgsl.
+fn fog_column(distance_m: f32, height: f32, vertical: f32, height_scale: f32) -> f32 {
+    let extent = max(distance_m, 0.0);
+    let end = height + vertical * extent;
+    if max(height, end) <= 0.0 { return extent; }
+    if min(height, end) >= 0.0 {
+        let q = vertical * extent / height_scale;
+        if abs(q) < 0.001 {
+            return extent * exp(-height / height_scale) * (1.0 - q * 0.5 + q * q / 6.0);
+        }
+        return height_scale * (exp(-height / height_scale) - exp(-end / height_scale)) / vertical;
+    }
+    let a = min(height, 0.0) + height_scale * (1.0 - exp(-max(height, 0.0) / height_scale));
+    let b = min(end, 0.0) + height_scale * (1.0 - exp(-max(end, 0.0) / height_scale));
+    return (b - a) / vertical;
+}
+fn fog_phase(mu: f32, g: f32) -> f32 {
+    return 3.0 * (1.0 - g * g) * (1.0 + mu * mu)
+        / (8.0 * PI * (2.0 + g * g) * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
+}
+// The air before p (surface_fog.wgsl `apply_distance_fog`): how much of it,
+// and what p's light becomes. With a height the haze thins out upwards and
+// has the sky's mean light and the sun's glow in it (here without the shadows
+// that fall through the air); without one it fades to the sky as this tier
+// draws it.
 fn fog_amount(p:vec3<f32>)->f32 {
- let d=distance(p,u.camera.xyz);
- return max(clamp((d-u.fog.x)/max(u.fog.y-u.fog.x,1.0),0.0,1.0),1.0-exp(-u.fog.z*d));
+ let to=p-u.camera.xyz;let d=length(to);
+ if lit.fog.w>0.0 {
+  if lit.fog.z<=0.0 {return 0.0;}
+  return 1.0-exp(-lit.fog.z*fog_column(d,u.camera.y,to.y/max(d,1e-4),lit.fog.w));
+ }
+ return max(clamp((d-lit.fog.x)/max(lit.fog.y-lit.fog.x,1.0),0.0,1.0),1.0-exp(-lit.fog.z*d));
 }
 fn fogged(rad:vec3<f32>,p:vec3<f32>)->vec3<f32> {
  let amount=fog_amount(p);
  if amount<=0.0 {return rad;}
- return mix(rad,sky_irradiance(normalize(p-u.camera.xyz))/PI,amount);
+ let direction=normalize(p-u.camera.xyz);
+ if lit.fog.w>0.0 {
+  let glow=light.sun_color.rgb*light.sun_dir.w*fog_phase(clamp(dot(direction,light.sun_dir.xyz),-1.0,1.0),lit.air.w);
+  return mix(rad,lit.air.rgb*(max(lit.sh[0].rgb*0.282095,vec3<f32>(0.0))+glow),amount);
+ }
+ return mix(rad,sky_irradiance(direction)/PI,amount);
 }
 
 // The medium between the camera and p: the beams' in-scatter plus the

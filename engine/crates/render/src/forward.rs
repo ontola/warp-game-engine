@@ -76,7 +76,7 @@ pub(crate) struct LitInputs<'a> {pub albedo:&'a wgpu::TextureView,pub headlights
 #[repr(C)] #[derive(Clone,Copy,Pod,Zeroable)]
 struct SurfaceUniform {cam:[f32;4],sun_dir:[f32;4],sun_color:[f32;4],anim:[f32;4]}
 #[repr(C)] #[derive(Clone,Copy,Pod,Zeroable)]
-struct LitUniform {tone:[f32;4],sky:[f32;4],gi_origin:[f32;4],gi_dims:[f32;4],medium:[f32;4],tint:[f32;4],ambient:[f32;4],sh:[[f32;4];9],beams:[crate::volumetric::GpuLight;MAX_BEAMS]}
+struct LitUniform {tone:[f32;4],sky:[f32;4],gi_origin:[f32;4],gi_dims:[f32;4],medium:[f32;4],tint:[f32;4],ambient:[f32;4],sh:[[f32;4];9],fog:[f32;4],air:[f32;4],beams:[crate::volumetric::GpuLight;MAX_BEAMS]}
 /// Scattering lights the low tier draws as beams, nearest first.
 const MAX_BEAMS:usize=16;
 /// The low tier: per-pixel light (forward_lit.wgsl) instead of the vertex
@@ -133,6 +133,14 @@ pub(crate) struct Forward {
     rigid_models:Vec<Range<u32>>,rigid_actors:Vec<RigidDraw>,palette:wgpu::Buffer,
     pub(crate) profiler:crate::gpu_profile::Profiler, pub(crate) profiling:bool, query:Option<(wgpu::QuerySet,wgpu::Buffer)>, sequence:u64, pub(crate) profile_frame_id:Option<u64>,
     meshes:Vec<Mesh>,ranges:HashMap<(u32,u32),usize>,owners:Vec<GpuInstance>,targets:Vec<Target>,
+}
+/// Where on the finished image (0..1) the glow starts for an HDR threshold
+/// (exposed light, 1 is white paper in full light): what AgX, forward_lit.wgsl
+/// `agx`, makes of a grey of that brightness. A game that lets only fire glow
+/// (threshold 3) then keeps its sunlit sand out of it on this tier, too.
+pub(crate) fn glow_threshold(hdr:f32)->f32 {
+    let x=((hdr.max(1e-3).log2()+12.47393)/16.5).clamp(0.0,1.0);let (x2,x4)=(x*x,x*x*x*x);
+    (15.5*x4*x2-40.14*x4*x+31.96*x4-6.868*x2*x+0.4298*x2+0.1191*x-0.00232).clamp(0.0,0.95)
 }
 /// The low tier's default LOD error, metres (`KERN_FORWARD_ERROR_M`).
 pub const COARSE_ERROR_M: f32 = 0.1;
@@ -428,11 +436,9 @@ impl Forward {
             if packed.len()>t.capacity {t.capacity=packed.len().next_power_of_two();t.instances=gpu.device.create_buffer(&wgpu::BufferDescriptor{label:Some("minimal visible owners"),size:(t.capacity*64)as u64,usage:wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});}
             if !packed.is_empty(){gpu.queue.write_buffer(&t.instances,0,bytemuck::cast_slice(&packed));}
             let exposure=1.0/(1.2*2f32.powf(light.ev100));
-            // Aerial perspective replaces the distance fog (frame.rs `LightUniform`).
-            let fog=if light.sky_volume.is_some_and(|s|s.aerial) {[1e30,2e30,0.0]} else {[light.fog_start,light.fog_end,light.fog_density]};
             let mut lamps=[Spot::zeroed();4];
             for (out,l) in lamps.iter_mut().zip(spots){*out=Spot{position:l.position.extend(l.range_m).to_array(),direction:l.direction.extend(l.outer_angle_radians.cos()).to_array(),intensity:(l.intensity_cd*exposure).extend(l.inner_angle_radians.cos()).to_array()};}
-            let uniform=Uniform{vp:vp.to_cols_array_2d(),camera:view.cam.pos.extend(exposure).to_array(),sun:light.sun_dir.extend(light.sun_lux*exposure).to_array(),sun_color:light.sun_color.extend(light.emissive_scale()).to_array(),ambient:[light.sky_lux*exposure,spots.len().min(4)as f32,light.debug,light.time],fog:[fog[0],fog[1],fog[2],if self.stone_detail {1.} else {0.}],spots:lamps,inv_vp:vp.inverse().to_cols_array_2d(),shadow_vp:sun_vp.to_cols_array_2d(),shadow:sun_shadow};
+            let uniform=Uniform{vp:vp.to_cols_array_2d(),camera:view.cam.pos.extend(exposure).to_array(),sun:light.sun_dir.extend(light.sun_lux*exposure).to_array(),sun_color:light.sun_color.extend(light.emissive_scale()).to_array(),ambient:[light.sky_lux*exposure,spots.len().min(4)as f32,light.debug,light.time],fog:[light.fog_start,light.fog_end,0.,if self.stone_detail {1.} else {0.}],spots:lamps,inv_vp:vp.inverse().to_cols_array_2d(),shadow_vp:sun_vp.to_cols_array_2d(),shadow:sun_shadow};
             gpu.queue.write_buffer(&t.uniform,0,bytemuck::bytes_of(&uniform));
             if wanted {gpu.queue.write_buffer(&t.shadow_uniform,0,bytemuck::bytes_of(&Uniform{vp:sun_vp.to_cols_array_2d(),..uniform}));}
             if let Some(l)=&self.lit {l.write(gpu,light,exposure,beams,view.cam.pos);}
@@ -719,6 +725,9 @@ impl Lit {
             Some(g)=>(g.origin.extend(g.cell).to_array(),[g.dims[0]as f32,g.dims[1]as f32,g.dims[2]as f32,0.0],1.0),
             None=>([0.0,0.0,0.0,1.0],[1.0;4],0.0),
         };
+        // As frame.rs `LightUniform`: aerial perspective replaces the fog.
+        let fog=if light.sky_volume.is_some_and(|s|s.aerial) {[light.fog_start,light.fog_end,0.0,light.fog_height_m.max(1.0)]}
+            else {[light.fog_start,light.fog_end,light.fog_density,light.fog_height_m]};
         let fill=light.indirect_fill_lux.max(0.0);
         let mut sh=self.sky_sh;sh.iter_mut().for_each(|c|c[3]=0.0);
         let mut list=[crate::volumetric::GpuLight::zeroed();MAX_BEAMS];let mut count=0;
@@ -731,7 +740,7 @@ impl Lit {
         }
         gpu.queue.write_buffer(&self.surface,0,bytemuck::bytes_of(&SurfaceUniform{cam:camera.extend(0.0).to_array(),sun_dir:light.sun_dir.extend(light.sun_lux).to_array(),
             sun_color:light.sun_color.extend(1.0).to_array(),anim:[light.time,light.emissive_scale(),1.2*2f32.powf(light.ev100),0.0]}));
-        gpu.queue.write_buffer(&self.uniform,0,bytemuck::bytes_of(&LitUniform{tone:[exposure,light.emissive_scale(),light.contrast,light.saturation],sky:[fill,fill*0.97,fill*0.92,on],gi_origin,gi_dims,medium,tint,ambient,sh,beams:list}));
+        gpu.queue.write_buffer(&self.uniform,0,bytemuck::bytes_of(&LitUniform{tone:[exposure,light.emissive_scale(),light.contrast,light.saturation],sky:[fill,fill*0.97,fill*0.92,on],gi_origin,gi_dims,medium,tint,ambient,sh,fog,air:light.fog_scattering_albedo.extend(light.fog_phase_g).to_array(),beams:list}));
     }
 }
 
@@ -791,6 +800,11 @@ impl Lit {
         let hidden=draw();assert_eq!(pixel(&hidden,32),0);assert_eq!(pixel(&hidden,96),0);
         scene.update_instance(0,mesh,glam::Affine3A::IDENTITY);scene.instances[0].hide_in_views(0);
         renderer.update_instances(&gpu,0,&scene.instances).unwrap();let shown=draw();assert!(pixel(&shown,32)>100&&pixel(&shown,96)>100);
+    }
+    #[test] fn glow_starts_where_the_hdr_threshold_ends_up_on_screen() {
+        let at=[0.18,0.5,1.0,2.0,3.0].map(glow_threshold);
+        assert!((at[0]-0.5).abs()<0.03 && (at[2]-0.79).abs()<0.01 && (at[4]-0.91).abs()<0.01,"{at:?}");
+        assert!(at.windows(2).all(|w|w[0]<w[1]) && glow_threshold(0.0)>=0.0 && glow_threshold(16.0)<=0.95);
     }
     #[test] fn sun_map_holds_the_view_and_moves_by_whole_texels() {
         let sun=Vec3::new(0.4,0.8,0.3).normalize();

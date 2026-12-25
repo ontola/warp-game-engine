@@ -16,8 +16,17 @@ two small pipelines and nothing per frame.
 With shadows the dark parts came out far too dark: the 5th percentile of
 brightness was 5 to 22 of 255 against 36 to 53 on the full tier. That was not
 missing bounce light but missing haze: the low tier ignored the distance fog.
-With the fog in, it is 24 to 47. Every low tier game gets its fog now, also
-Dead Miles, whose night depends on it.
+With the height haze in, as on the other tiers but without shadows through
+the air, it is close: desert, snow and the rest within about 10 of 255 at the
+5th, 30th and 80th percentile. Every low tier game gets its fog now. A first
+version used the plain start and end distances for every sky and turned
+Hexstead's sea grey; the Luau skies use the height haze only.
+
+Bombing Bugs was washed out on this tier: the glow started at half brightness
+on screen whatever threshold the game set, at four times the HDR strength. It
+now starts where the game's HDR threshold ends up after the tone curve
+(`forward.rs` `glow_threshold`). The Game Room's low tier picture came closer
+to its full tier one. Bombing Bugs also asks for shadows now.
 
 ## Every tier
 
