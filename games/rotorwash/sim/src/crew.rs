@@ -178,7 +178,7 @@ fn urgent(world: &World) -> Option<usize> {
     let car = world.plan.targets[world.plan.escort.as_ref()?.car].pos;
     world.plan.targets.iter().enumerate().filter(|(_, t)| t.alive()).map(|(k, t)| {
         let d = t.pos.distance(car);
-        (k, if t.kind == crate::mission::TargetKind::Man { d } else { d * 0.4 })
+        (k, match t.kind { crate::mission::TargetKind::Man => d, crate::mission::TargetKind::Rocket => d * 0.25, _ => d * 0.4 })
     }).filter(|(_, d)| *d < 900.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
 }
 
@@ -198,7 +198,9 @@ fn destination_for(world: &World, waypoint: usize) -> (Vec2, f32, Option<Vec2>) 
             let t = world.plan.targets[k].pos;
             (Vec2::new(t.x, t.z), 330.0)
         });
-        return (prey - way * back + way.perp() * 110.0, 45.0, Some(prey));
+        // Shot at badly it backs off, higher, until that has worn off.
+        let hurt = ((world.damage - 0.15) / 0.3).clamp(0.0, 1.0);
+        return (prey - way * (back + 260.0 * hurt) + way.perp() * 110.0, 45.0 + 40.0 * hurt, Some(prey));
     }
     let obj = Vec2::new(world.plan.objective.x, world.plan.objective.z);
     let last = world.plan.waypoints.len().saturating_sub(1);

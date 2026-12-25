@@ -196,6 +196,7 @@ Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/a
 - **Logic**
   - Vehicles that come apart: parts blacken, are shot off, fly, bounce and lie burnt, `app/src/wrecks.rs`, with the parts of a truck and an anti-aircraft gun in `app/src/models.rs` [reusable].
   - An escort: a car, pick-ups and men moved in metres along a road, `sim/src/escort.rs`; a road found through a valley, `sim/src/mission.rs` `valley_road` [reusable]. Pick-up with gun, estate car and rifleman in `app/src/models.rs`.
+  - Alpine village houses generated in code (chalet with balcony, plastered house, barn, chapel; 5,000 to 8,000 triangles) `app/src/village.rs`, placed along a road and solid to aircraft and rounds `sim/src/village.rs` [reusable].
   - Trees that hit back: crowns touched by a rotor or hull `sim/src/trees.rs`, asked of the terrain in tiles `app/src/land.rs` [reusable].
   - A flying route along valleys (Dijkstra over the ground's height, rings in the air) `sim/src/mission.rs` `route` [reusable].
   - Helicopter flight model (thrust along the mast, ground effect, ETL, SAS, wheels, rotor strikes) `sim/src/flight.rs` [reusable].

@@ -307,7 +307,12 @@ pub fn rifleman(m: &Livery) -> Vec<Vec<Primitive>> { vec![man(m, Affine3A::IDENT
 /// A pick-up with a machine gun and its gunner on the bed, wheels on y = 0,
 /// driving towards -Z: the body, bonnet, roof, both sides of the bed, the
 /// tailgate, gun, gunner and four wheels.
-pub fn pickup(m: &Livery) -> Vec<Vec<Primitive>> {
+pub fn pickup(m: &Livery) -> Vec<Vec<Primitive>> { bed(m, false) }
+
+/// The same with a man on the bed who carries a rocket launcher.
+pub fn rocketeer(m: &Livery) -> Vec<Vec<Primitive>> { bed(m, true) }
+
+fn bed(m: &Livery, rockets: bool) -> Vec<Vec<Primitive>> {
     let mut out = Parts::new(12);
     let at = super::kit::at;
     axles(m, &mut out, 8, 0.78, -1.62, 1.55, 0.40);
@@ -329,6 +334,21 @@ pub fn pickup(m: &Livery) -> Vec<Vec<Primitive>> {
     for (x, z) in [(-0.76f32, 0.25f32), (0.76, 0.25), (-0.78, -0.40), (0.78, -0.40)] { out.push(bar(m.body, v(x, 1.17, z), v(x * 0.92, 1.68, z * 0.9), 0.07, 0.09, Vec3::Z)); }
     for (j, s) in [-1.0f32, 1.0].into_iter().enumerate() { out.part(3 + j).push(rbox(m.body, at(v(s * 0.86, 0.98, 1.50)), v(0.08, 0.46, 2.15), 0.03, 1)); }
     out.part(5).push(rbox(m.body, at(v(0.0, 0.98, 2.56)), v(1.70, 0.46, 0.07), 0.025, 1));
+    let gunner = &Livery { body: m.canvas, ..*m };
+    if rockets {
+        // Spare rounds in a rack; the tube lies on the man's shoulder, its
+        // head out in front.
+        out.part(6);
+        out.push(rbox(m.canvas, at(v(-0.45, 0.95, 1.0)), v(0.5, 0.30, 0.9), 0.03, 1));
+        for x in [-0.58f32, -0.45, -0.32] { out.push(rod(m.engine, v(x, 1.14, 0.6), v(x, 1.14, 1.4), 0.045)); }
+        out.all[7] = man(gunner, at(v(0.05, 0.78, 1.45)), false);
+        let tube = |z: f32| v(0.22, 2.36 - 0.05 * z, 1.35 + z);
+        out.all[7].push(rod(m.metal, tube(0.65), tube(-0.75), 0.055));
+        out.all[7].push(rod(m.metal, tube(0.85), tube(0.65), 0.085));
+        out.all[7].push(rod(m.body, tube(-0.70), tube(-1.05), 0.085));
+        out.all[7].push(rod(m.body, tube(-1.05), tube(-1.25), 0.045));
+        return out.all;
+    }
     // The gun on its post, a shield, a box of rounds; it looks over the roof.
     out.part(6);
     out.push(rod(m.metal, v(0.0, 0.76, 0.95), v(0.0, 1.98, 0.95), 0.05));
@@ -337,7 +357,7 @@ pub fn pickup(m: &Livery) -> Vec<Vec<Primitive>> {
     out.push(rbox(m.canvas, at(v(0.20, 2.02, 0.90)), v(0.22, 0.20, 0.30), 0.02, 1));
     out.push(rbox(m.body, turned(Quat::from_rotation_x(0.12), v(-0.34, 2.05, 0.35)), v(0.46, 0.55, 0.03), 0.01, 1));
     out.push(rbox(m.body, turned(Quat::from_rotation_x(0.12), v(0.34, 2.05, 0.35)), v(0.46, 0.55, 0.03), 0.01, 1));
-    out.all[7] = man(&Livery { body: m.canvas, ..*m }, at(v(0.0, 0.78, 1.62)), false);
+    out.all[7] = man(gunner, at(v(0.0, 0.78, 1.62)), false);
     out.all
 }
 

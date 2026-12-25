@@ -32,6 +32,10 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
         plan = plan.with_escort(e, road, false, |_, _| 0.0);
         for (k, t) in plan.targets.iter_mut().enumerate().skip(first) { t.present = true; t.put(Vec3::new(-300.0 + (k - first) as f32 * 4.0, 0.0, -60.0), 0.5, 0.0); t.still(); }
     }
+    // One of every house.
+    use rotorwash::village::{House, HouseKind};
+    plan.houses = [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Chalet].into_iter().enumerate()
+        .map(|(k, kind)| House { kind, at: Vec3::new(400.0 + k as f32 * 18.0, 0.0, 0.0), heading: 0.0, paint: (k % 3) as u8 }).collect();
     let mut world = World::new(cockpit.clone(), plan);
     let mut scene = Scene::default();
     let ground = scene.add_material(Material { tint: [0.16, 0.19, 0.10], layer: -1, roughness: 0.95, flags: 0, scale: 1.0, metal: 0.0 });
@@ -130,6 +134,11 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 let t = &world.plan.targets[number(1)? as usize];
                 watch.flir = u8::from(parts.get(3) == Some(&"hot"));
                 (Camera { pos: t.pos + Vec3::new(7.0, 3.2, -8.0), target: t.pos + Vec3::Y * 1.3, fov_y: 0.8, near: 0.1 }, Vec3::Y)
+            }
+            // `house K PATH`: one of the village's houses, from its front.
+            "house" => {
+                let at = world.plan.houses.get(number(1)? as usize).ok_or(format!("{shot}: no such house"))?.at;
+                (Camera { pos: at + Vec3::new(12.0, 7.0, -21.0), target: at + Vec3::Y * 4.2, fov_y: 0.8, near: 0.1 }, Vec3::Y)
             }
             // `camp K PATH`: one of the things standing round them.
             "camp" => {
