@@ -8,7 +8,7 @@ fn v(x: f32, y: f32, z: f32) -> Vec3 { Vec3::new(x, y, z) }
 
 /// The crew's materials.
 #[derive(Clone, Copy)]
-pub struct Kit { pub suit: u32, pub vest: u32, pub glove: u32, pub helmet: u32, pub visor: u32, pub rubber: u32, pub skin: u32 }
+pub struct Kit { pub suit: u32, pub vest: u32, pub glove: u32, pub helmet: u32, pub visor: u32, pub rubber: u32, pub skin: u32, pub tape: u32 }
 
 /// A limb of circular sections through `pts` with the radii `r`.
 fn limb(material: u32, pts: &[Vec3], r: &[f32]) -> Primitive {
@@ -52,10 +52,35 @@ pub fn crew_body(m: &Kit, left: Vec3, right: Vec3) -> Vec<Primitive> {
 /// The helmeted head, turning about the origin (the neck's top is below).
 pub fn crew_head(m: &Kit) -> Vec<Primitive> {
     let c = v(0.0, 0.02, 0.06);
+    // Shell, lower at the back and over the ears.
+    let shell = [ring(0.0, -0.105, 0.030, 0.105, 0.085, 2.4), ring(0.0, -0.09, 0.026, 0.123, 0.104, 2.4), ring(0.0, -0.05, 0.018, 0.133, 0.126, 2.4), ring(0.0, 0.0, 0.005, 0.135, 0.142, 2.3),
+        ring(0.0, 0.05, 0.0, 0.128, 0.142, 2.2), ring(0.0, 0.09, 0.0, 0.108, 0.124, 2.1), ring(0.0, 0.118, 0.003, 0.075, 0.090, 2.0), ring(0.0, 0.132, 0.005, 0.034, 0.042, 2.0)];
+    // What the crew member behind looks at all flight: the back of it.
+    let back = |degrees: f32| (90.0 + degrees).to_radians();
+    let on = |material: u32, from: f32, to: f32, y: [f32; 2], thick: f32| {
+        let cells = [((to - from).abs() / 5.0).ceil() as u32 + 2, 6];
+        place(patch(material, &shell, [back(from), back(to)], y, thick, cells), at(c))
+    };
+    let rim: Vec<Vec3> = (0..=28).map(|k| c + ring(0.0, -0.100, 0.028, 0.114, 0.096, 2.4).point(back(-95.0 + 190.0 * k as f32 / 28.0))).collect();
     let mut out = vec![
-        // Shell, lower at the back and over the ears.
-        loft(m.helmet, &[ring(0.0, -0.105, 0.030, 0.105, 0.085, 2.4), ring(0.0, -0.09, 0.026, 0.123, 0.104, 2.4), ring(0.0, -0.05, 0.018, 0.133, 0.126, 2.4), ring(0.0, 0.0, 0.005, 0.135, 0.142, 2.3),
-            ring(0.0, 0.05, 0.0, 0.128, 0.142, 2.2), ring(0.0, 0.09, 0.0, 0.108, 0.124, 2.1), ring(0.0, 0.118, 0.003, 0.075, 0.090, 2.0), ring(0.0, 0.132, 0.005, 0.034, 0.042, 2.0)], 36, at(c)),
+        loft(m.helmet, &shell, 36, at(c)),
+        // The rolled rubber along its lower rim and the pad in the nape.
+        tube(m.rubber, &rim, 0.0075, 10),
+        on(m.vest, -48.0, 48.0, [-0.098, -0.066], 0.007),
+        // The strap that holds the visor and its buckles, all the way round the back.
+        on(m.vest, -78.0, 78.0, [-0.014, 0.010], 0.0028),
+        on(m.rubber, -40.0, -33.0, [-0.018, 0.014], 0.006),
+        on(m.rubber, 33.0, 40.0, [-0.018, 0.014], 0.006),
+        // The night goggles' battery, a counterweight on its hook tape.
+        on(m.vest, -23.0, 23.0, [0.018, 0.070], 0.002),
+        rbox(m.rubber, turned(Quat::from_rotation_x(-0.14), c + v(0.0, 0.043, 0.150)), v(0.074, 0.036, 0.026), 0.006, 3),
+        lathe(m.vest, &[(0.0105, 0.0), (0.0105, 0.006), (0.009, 0.008), (0.0, 0.008)], 16, turned(Quat::from_rotation_z(-std::f32::consts::FRAC_PI_2), c + v(0.037, 0.043, 0.150))),
+        tube(m.rubber, &curve(&[c + v(-0.034, 0.046, 0.152), c + v(-0.056, 0.060, 0.136), c + v(-0.070, 0.090, 0.090), c + v(-0.050, 0.118, 0.020)], 8), 0.003, 6),
+        // Reflecting tape, so that a crew that came down is found.
+        on(m.tape, -66.0, -46.0, [0.030, 0.056], 0.0012),
+        on(m.tape, 46.0, 66.0, [0.030, 0.056], 0.0012),
+        // The radio's cord, from under the left ear down the back.
+        tube(m.rubber, &curve(&[c + v(-0.100, -0.082, 0.050), c + v(-0.094, -0.125, 0.086), c + v(-0.070, -0.175, 0.112), c + v(-0.062, -0.230, 0.120)], 8), 0.0052, 8),
         // Face and the dark visor in front of it.
         loft(m.skin, &[ring(0.0, -0.135, -0.055, 0.040, 0.035, 2.2), ring(0.0, -0.110, -0.058, 0.058, 0.055, 2.2), ring(0.0, -0.05, -0.060, 0.066, 0.066, 2.2)], 20, at(c)),
         loft(m.visor, &[ring(0.0, -0.062, -0.050, 0.094, 0.102, 2.3), ring(0.0, -0.050, -0.048, 0.106, 0.112, 2.3), ring(0.0, -0.010, -0.040, 0.116, 0.117, 2.3), ring(0.0, 0.040, -0.028, 0.114, 0.119, 2.3), ring(0.0, 0.050, -0.022, 0.102, 0.112, 2.3)], 32, at(c)),
