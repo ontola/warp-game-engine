@@ -118,9 +118,8 @@ pub fn bench_driven(
                 }
             }
         }
-        if id == 0 {
-            renderer.set_async_gpu_profiling(gpu, true)?;
-        }
+        // Every frame: a renderer the game put in its place starts with timing off.
+        renderer.set_async_gpu_profiling(gpu, true)?;
         let drain = renderer.drain_gpu_profiles(gpu);
         drops = drain.dropped;
         errors = drain.errors;

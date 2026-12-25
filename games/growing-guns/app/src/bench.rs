@@ -48,6 +48,8 @@ pub fn sim(args: &Args) -> Result<(), String> {
     let prev = view::Pose::all(&world);
     let (warm, measure) = (3 * TICK_HZ as usize, 15 * TICK_HZ as usize);
     let (mut step, mut scene, mut total) = (Vec::new(), Vec::new(), Vec::new());
+    // Laying out the next arena is one long tick between rounds: apart.
+    let mut arenas = Vec::new();
     let (mut shots, mut booms, mut kills) = (0usize, 0usize, 0usize);
     let chunks0 = world.arena.alive_chunks();
     let mut chunks_at = chunks0;
@@ -57,7 +59,8 @@ pub fn sim(args: &Args) -> Result<(), String> {
         world.step(&[]);
         let a = ms(t);
         let t2 = Instant::now();
-        if world.events.contains(&growing_guns::Event::NewArena) { vis.set_arena(&world); }
+        if world.events.contains(&growing_guns::Event::NewArena) { vis.set_arena(&world); arenas.push(ms(t2)); }
+        let t2 = Instant::now();
         vis.absorb(&world, &[]);
         vis.pose(&world, &prev, 1.0, 1.0 / TICK_HZ as f32);
         let b = ms(t2);
@@ -78,6 +81,7 @@ pub fn sim(args: &Args) -> Result<(), String> {
         let mx = v.iter().cloned().fold(0.0, f64::max);
         println!("  {n:<13} {m:7.3} / {:7.3} / {:7.3} / {mx:7.3}", pct(&mut v.clone(), 0.5), pct(v, 0.95));
     }
+    if !arenas.is_empty() { println!("  new arena     {arenas:.1?} ms, not in the ticks above"); }
     println!("events per s: shots {:.0}, explosions {:.1}, kills {:.1}; chunks removed {} (~{:.0}/s); gore pieces {}",
         shots as f64 / secs, booms as f64 / secs, kills as f64 / secs, chunks_at.saturating_sub(world.arena.alive_chunks()), chunks_at.saturating_sub(world.arena.alive_chunks()) as f64 / secs, vis.gore_len());
     Ok(())

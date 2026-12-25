@@ -192,6 +192,7 @@ Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/a
 - **Assets**
   - `assets/apache/`: copy of Donut Patrol's helicopter (CC BY 4.0).
   - Cockpit layout and mission as Luau data: `data/cockpit.luau`, `data/mission.luau`.
+  - Army camp generated in code, `app/src/camp.rs`: ridge tent, crates under a camouflage net, sandbag ring, fuel drums, lattice mast [reusable, with `kit.rs`]; army lorry and twin gun in `models.rs`.
 - **Logic**
   - Vehicles that come apart: parts blacken, are shot off, fly, bounce and lie burnt, `app/src/wrecks.rs`, with the parts of a truck and an anti-aircraft gun in `app/src/models.rs` [reusable].
   - A flying route along valleys (Dijkstra over the ground's height, rings in the air) `sim/src/mission.rs` `route` [reusable].
@@ -297,7 +298,7 @@ Capsules collect orbs, split screen, bot chases nearest orb. Same files as the `
 - `games/human-portraits`: twelve portraits; its `game.toml` documents every `[humans.*]` profile field.
 - `games/motion-lab`: spider, walker on stairs, runner, GPU swarm of 1000 (`engine/docs/motion.md`).
 - `games/pine-lab`: Jeffrey pine growth tuning panel; values go into `Species::jeffrey_pine()` in `render/src/plant_growth.rs`.
-- `games/bake_woodland.py`: bakes the shared trees once into Sideways, SpaceRacer and Donut Patrol (`--check`).
+- `games/bake_woodland.py`: bakes the shared trees once into Sideways, SpaceRacer and Donut Patrol, and juniper, shrub, dwarf birch and desert shrub into `engine/assets/shrubs` (`--check`).
 - `examples/hollowhearth-mods`: reference mod for the Hollowhearth mod API.
 
 ## Lobby

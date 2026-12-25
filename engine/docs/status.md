@@ -236,7 +236,7 @@ Owned by the foliage work; its working checklist is
   See [native vegetation costs](log/2026-12-22-vegetation-spatial-aa.md),
   [tree motion](log/2026-12-23-tree-motion.md) and
   [filtering gaps in moving crowns](log/2026-12-23-tree-coverage.md).
-- **Opt-in card forest.** `KERN_FOREST_CARDS=1` draws the forest of `terrain_fly` and Rotorwash as [baked card trees](vegetation-architecture.md#the-streaming-forest-as-baked-cards) without the GPU forest, in about half the frame time ([numbers](log/2026-12-25-card-forest-timing-and-needle-shade.md)). Open: headset timing, shrubs, treetops in the shadow of a far ridge, dark specks far away, use beside a meadow.
+- **Opt-in card forest.** `KERN_FOREST_CARDS=1` draws the forest of `terrain_fly` and Rotorwash as [baked card trees](vegetation-architecture.md#the-streaming-forest-as-baked-cards) without the GPU forest, in about half the frame time ([numbers](log/2026-12-25-card-forest-timing-and-needle-shade.md)). Open: headset timing, GPU time with shrubs, treetops in the shadow of a far ridge, use beside a meadow.
 - **Opt-in tree inspection.** [Terrain Fly's arboretum](vegetation-architecture.md#flying-through-the-arboretum) has F12 controls for four species, three ages, season, wind, detail and ground vegetation. The normal profile uses articulated mesh branches and voxel levels baked from the same trees. Low uses cards and strips. Streamed mesh trees retain their motion history. The desktop GPU cut and **Stroken** fade into the terrain every frame. Distant crowns use the trees' own side and overhead masks. Eye and sun projections use the planted elevations of both the streamed forest and the fixed grove. The sun pass preserves narrow trunk shadows. Close oak and birch leaves use curved two-sided blades. Leaf meshes and voxels share a directional sky response. The far forest uses the sun direction and overhead cover for lighting. Under slot pressure, retained branches and large streamed crowns entering view share priority. The GPU forest can preload fitting catalogs. Dense camera cuts retain fine voxels under mesh budget pressure and use narrow strips for resolved stems. Directional voxel footprints follow resolved twigs and leaves. Small joint rotations fade with projected travel independently of the geometry cut. Nearby branches retain mesh detail through small fluctuations in the error threshold. Streamed crowns resolve in groups. Leaf meshes and voxels share local sky sampling and bounded near shadow offsets. The automatic forest pairs distant crown projections and camera voxels per pixel. The meadow approaches the ground's blade pigment as it fades from 12 to 36 m, including camera height. Past the blades, the terrain material shades clumps and the shadows they cast on one another. Shrubs and flowers stay full size through the grass range and taper farther out at distances that vary by plant. High winds bend trunks more strongly in the shared renderer.
 - **Default in `terrain_fly`:** one GPU route for trees and terrain grass:
   shared assemblies, a Nanite-style error-driven GPU cut (each root refines
@@ -315,8 +315,8 @@ Owned by the foliage work; its working checklist is
   (`KERN_SPLIT_FULL_SHADE`). Growing Guns FULL 1440p on an M5 Pro: GPU
   median 20.2 to 18.1 ms, p95 32.4 to 24.8 ms. The browser splits
   too (`?split_shade=0` turns it off), also in scenes with cars, terrain,
-  grass, tracks or meadow (`KERN_SPLIT_CLASSES`); natively those still use
-  one kernel (same GPU time). With
+  grass, tracks or meadow (`KERN_SPLIT_CLASSES`), and natively those split
+  as well (Donut Patrol with four players in 4K: 16.3 to 14.4 ms). With
   `KERN_SPLIT_UNLIT` (default)
   frames without local lights run the split too and the unsplit `shade`
   is made only on demand.
@@ -333,7 +333,8 @@ Owned by the foliage work; its working checklist is
 - **One sun shadow system** (on by default since 9 November, `KERN_SUN_CLIPMAP=0` for the old maps): eight
   cached, scrolling clipmap levels per view (24 m to 3 km; first level
   grows with height) replace the
-  shared and far maps in GPU-forest worlds; one caster history marks damaged
+  shared and far maps in GPU-forest worlds and, with `Scene::sun_clipmap`, in
+  the card forest; one caster history marks damaged
   tiles in every level. **Open:** at 516 m up the clipmap's voxel splats
   cost about 1 ms more than the old maps and hit a refinement limit
   (Mancave, [log](log/2026-11-08-sun-clipmap.md)); Sideways (stage scenes, `far_sun`) and the paged
@@ -393,7 +394,8 @@ Both games use [batched masonry](kit.md#kitmasonry) for architectural details.
   with bots only, not yet played by a person or timed on a GPU.
 - **Bombing Bugs:** the Godot game ported to Luau (`games/bombing-bugs`):
   playable with bots, all five gardens, the power-ups, curses, gloats and
-  the winner's close-up; synth sound. Checked headless and on lavapipe only,
+  the winner's close-up; synth sound; a lush lawn, an earth bank and rippled
+  sand round the pit. Checked headless and on lavapipe only,
   not yet played by a person or timed on a GPU.
 - Luau-only games (`hello-warp`, `neon-siege`, `neon-trails`,
   `stack-together`, `downhill-rush`, `bombing-bugs`) run with the

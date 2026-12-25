@@ -11,7 +11,11 @@
 //! before exposure), with light faces dark: their light reaches a glossy
 //! surface as the light's own analytic specular. Probes go round robin (4
 //! probes: each fresh within 4 frames); all six faces in one frame, so a
-//! moving object (a swinging lamp) shows once, not at six moments.
+//! moving object (a swinging lamp) shows once, not at six moments. A game
+//! whose captures hold nothing that moves can spread them
+//! (`Renderer::set_reflection_probe_faces`): fewer faces per frame, and the
+//! probe keeps its last whole capture, and that capture's box, until the new
+//! one is complete.
 //!
 //! Two cube arrays: `raw` holds the captures with box-filtered mips, and
 //! `filtered` the GGX prefilter of `raw` per mip (roughness = mip / (levels
@@ -156,6 +160,13 @@ struct Capture {
 struct CaptureSchedule {
     boxes: Vec<ProbeBox>,
     captured: [bool; MAX_PROBES],
+    /// The box each filtered cube was captured for. It stays in use while a
+    /// moved box waits for its own capture, so reflections never blink out.
+    shown: [Option<ProbeBox>; MAX_PROBES],
+    /// Faces drawn per frame when a probe is captured again.
+    faces: usize,
+    /// A capture under way: probe, its box, next face.
+    pending: Option<(usize, ProbeBox, usize)>,
     cursor: usize,
     interval: u32,
     elapsed: u32,
@@ -163,7 +174,8 @@ struct CaptureSchedule {
 
 impl Default for CaptureSchedule {
     fn default() -> Self {
-        Self { boxes: Vec::new(), captured: [false; MAX_PROBES], cursor: 0, interval: 1, elapsed: 0 }
+        Self { boxes: Vec::new(), captured: [false; MAX_PROBES], shown: [None; MAX_PROBES], faces: 6, pending: None,
+            cursor: 0, interval: 1, elapsed: 0 }
     }
 }
 
@@ -175,12 +187,23 @@ impl CaptureSchedule {
         }
         self.boxes.clear();
         self.boxes.extend_from_slice(boxes);
+        self.shown[boxes.len()..].fill(None);
+        if self.pending.is_some_and(|(probe, ..)| probe >= boxes.len()) { self.pending = None; }
+    }
+
+    /// The next faces of `probe`: all six for a cube that shows nothing yet.
+    fn job(&mut self, probe: usize, bounds: ProbeBox, first: usize) -> Job {
+        let faces = if self.shown[probe].is_none() { 6 } else { self.faces };
+        let end = (first + faces).min(6);
+        self.pending = (end < 6).then_some((probe, bounds, end));
+        Job { probe, bounds, faces: first..end }
     }
 
     fn next(&mut self) -> Option<Job> {
         let count = self.boxes.len();
         if count == 0 { return None; }
         self.elapsed = self.elapsed.saturating_add(1);
+        if let Some((probe, bounds, face)) = self.pending { return Some(self.job(probe, bounds, face)); }
         let unfilled = (0..count).map(|i| (self.cursor + i) % count).find(|&i| !self.captured[i]);
         let probe = match unfilled {
             Some(i) => i,
@@ -189,12 +212,13 @@ impl CaptureSchedule {
         };
         self.cursor = probe + 1;
         self.elapsed = 0;
-        Some(Job { probe, bounds: self.boxes[probe] })
+        Some(self.job(probe, self.boxes[probe], 0))
     }
 
     fn finish(&mut self, job: &Job) {
         // The game can move or remove the box before its capture completes.
         self.captured[job.probe] = self.boxes.get(job.probe) == Some(&job.bounds);
+        self.shown[job.probe] = (job.probe < self.boxes.len()).then_some(job.bounds);
     }
 }
 
@@ -216,8 +240,8 @@ pub(crate) struct Probes {
     radiance_copy: std::sync::OnceLock<(wgpu::Texture, wgpu::TextureView)>,
 }
 
-/// The cubemap to draw this frame.
-pub(crate) struct Job { pub probe: usize, pub bounds: ProbeBox }
+/// The cubemap faces to draw this frame; the capture is whole after face 5.
+pub(crate) struct Job { pub probe: usize, pub bounds: ProbeBox, pub faces: std::ops::Range<usize> }
 
 impl Probes {
     /// `used` false (the low tier): no capture pipelines.
@@ -265,6 +289,10 @@ impl Probes {
         self.schedule.lock().unwrap().interval = frames.max(1);
     }
 
+    pub fn set_faces(&self, faces: usize) {
+        self.schedule.lock().unwrap().faces = faces.clamp(1, 6);
+    }
+
     /// Capture newly placed probes first, then refresh one cubemap per interval.
     pub fn next(&self) -> Option<Job> { self.schedule.lock().unwrap().next() }
 
@@ -274,8 +302,9 @@ impl Probes {
         let state = self.schedule.lock().unwrap();
         let mut out = [[0.0; 4]; 3 * MAX_PROBES];
         for (i, b) in state.boxes.iter().enumerate() {
-            let done = state.captured[i];
-            out[3 * i] = b.capture.extend(if done { 1.0 } else { 0.0 }).to_array();
+            let shown = state.shown[i];
+            let b = shown.as_ref().unwrap_or(b);
+            out[3 * i] = b.capture.extend(if shown.is_some() { 1.0 } else { 0.0 }).to_array();
             out[3 * i + 1] = b.min.extend(0.0).to_array();
             out[3 * i + 2] = b.max.extend(0.0).to_array();
         }
@@ -409,6 +438,34 @@ mod tests {
         assert_eq!([tick(&mut s), tick(&mut s), tick(&mut s)], [None, None, Some(2)]);
         s.set(&[]);
         assert!(s.next().is_none());
+    }
+
+    #[test]
+    fn spread_captures_keep_the_last_whole_cube_until_the_new_one_is_done() {
+        let at = |x| ProbeBox { min: Vec3::X * x, max: Vec3::X * x + Vec3::ONE, capture: Vec3::X * x };
+        let mut s = CaptureSchedule { faces: 2, interval: u32::MAX, ..Default::default() };
+        s.set(&[at(0.0)]);
+        // Nothing to show yet: the whole cube at once.
+        let job = s.next().unwrap();
+        assert_eq!(job.faces, 0..6);
+        s.finish(&job);
+        assert!(s.next().is_none());
+        s.set(&[at(5.0)]);
+        assert_eq!(s.next().unwrap().faces, 0..2);
+        // Moved again halfway: the capture under way stays one place.
+        s.set(&[at(9.0)]);
+        let job = s.next().unwrap();
+        assert_eq!((job.faces.clone(), job.bounds), (2..4, at(5.0)));
+        assert_eq!(s.shown[0], Some(at(0.0)));
+        let job = s.next().unwrap();
+        assert_eq!(job.faces, 4..6);
+        s.finish(&job);
+        assert_eq!(s.shown[0], Some(at(5.0)));
+        let job = s.next().unwrap();
+        assert_eq!((job.faces, job.bounds), (0..2, at(9.0)));
+        // A removed box drops its capture and its picture.
+        s.set(&[]);
+        assert!(s.next().is_none() && s.shown[0].is_none() && s.pending.is_none());
     }
 
     #[test]

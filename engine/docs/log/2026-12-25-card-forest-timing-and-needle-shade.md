@@ -39,3 +39,31 @@ Rebaked, birch and oak no longer glow in shade. In Donut Patrol the darker
 oaks looked worse against the light, so it and Space Racer keep their files.
 Leaf files grow about 18 % with the best PNG compression. Pictures on lavapipe,
 not timed.
+
+## Dark trees far away
+
+Trees went dark where strips take over. Without strips the same picture was
+evenly lit. Mean linear green of the light model against its strips: spruce
+0.083 / 0.028, pine 0.117 / 0.048, broadleaf 0.113 / 0.052. The card forest now
+scales the strip material to the model's mean, and the slope reads as one
+forest. Sideways, SpaceRacer and Donut Patrol keep the darker strips.
+
+## Cached sun levels for the card forest
+
+The card forest redrew its sun maps whole every frame, because the cached
+levels existed only beside a GPU forest. `Scene::sun_clipmap` gives them to a
+scene of plain instances. Lavapipe, 1280x720, seed 1, about eight frames each,
+milliseconds of both sun rasters together; not a real GPU, so only the ratio
+means anything:
+
+| View | Separate maps | Cached levels |
+|---|---|---|
+| Ground, still, wind | 5970 to 7440 | 3190 to 3840 |
+| 60 m up, still, wind | 6400 to 8250 | 0 to 1 |
+| 60 m up, 80 m/s | 5320 to 6740 | 47 to 208 |
+
+On the ground the 24 m level follows the sway and redraws each frame. Drawing
+it with the ordinary clearing pass instead of the tile-masked one gave the same
+picture and no gain, so that was dropped. Trees on a ridge now shade the valley.
+Middle-distance trees lost some of their own shade to coarser texels; letting
+each level cover 0.75 of its half extent in full, not 0.45, brought much back.

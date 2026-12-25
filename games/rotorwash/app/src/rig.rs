@@ -4,7 +4,7 @@
 //! of scene instances.
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use crate::art::{self, Paints};
-use crate::{kit, models};
+use crate::{camp, kit, models};
 use render::cluster::{ClusterMesh, Part};
 use render::primitives::{self, Primitive};
 use render::scene::{GpuInstance, Material, MeshRef, Scene, BLEND, EMISSIVE, LIVE_SCREEN, TWO_SIDED};
@@ -34,6 +34,8 @@ enum Pose {
     Collective(Seat),
     Pedal(Seat, f32),
     Target(usize, usize),
+    /// Where it was built, in world space.
+    World,
     /// The same vehicle as the thermal sight sees it: hot, in thermal views only.
     HotTarget(usize, usize),
     /// The burnt ground round it once it is gone.
@@ -326,6 +328,16 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
     }
     let scorch = { let mut p = Primitive { material: burnt.canvas, ..Default::default() }; scorch(&mut p); scene.add_mesh(&p.mesh()) };
     for k in 0..world.plan.targets.len() { pieces.push(piece(scorch, Pose::Scorch(k))); }
+    let look = {
+        let mut add = |tint: [f32; 3], layer: i32, roughness: f32, flags: u32| scene.add_material(Material { tint, layer, roughness, flags, scale: 1.0, metal: 0.0 });
+        camp::Look { canvas: add([0.30, 0.29, 0.17], cloth, 0.95, TWO_SIDED), net: add([0.17, 0.20, 0.09], cloth, 0.95, TWO_SIDED), sand: add([0.46, 0.39, 0.26], cloth, 0.95, 0),
+            wood: add([0.30, 0.21, 0.12], coat, 0.9, 0), drum: add([0.13, 0.17, 0.10], coat, 0.6, 0), metal: painted.metal, dark: add([0.012, 0.012, 0.010], -1, 0.95, 0) }
+    };
+    let mut shapes = std::collections::HashMap::new();
+    for &(kind, at, heading) in &world.plan.scenery {
+        let mesh = *shapes.entry(kind).or_insert_with(|| merged(scene, &camp::shape(kind, &look)));
+        pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-heading), at), ..piece(mesh, Pose::World) });
+    }
     // Tracers and impact flashes.
     let tracer = scene.add_mesh(&primitives::cube(tracer).mesh());
     let enemy = scene.add_mesh(&primitives::cube(enemy_tracer).mesh());
@@ -509,6 +521,7 @@ impl Layout {
             if blurred && matches!(p.pose, Pose::Rotor | Pose::Tail) { hide = u8::MAX; }
             let xf = match p.pose {
                 Pose::Body => Some(h * p.local),
+                Pose::World => Some(p.local),
                 Pose::RotorBlur => blurred.then(|| h * Affine3A::from_translation(world.frame.hub)),
                 Pose::TailBlur => blurred.then(|| h * Affine3A::from_rotation_translation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), Vec3::new(-0.22, 1.21, 4.25) * MODEL_SCALE)),
                 Pose::Crew(seat) => { hide |= watch.seats[seat.index()] | sight_views; Some(h * Affine3A::from_translation(world.cockpit.eye(seat))) }

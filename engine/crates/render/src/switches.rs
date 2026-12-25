@@ -140,6 +140,7 @@ pub const SPLIT_SHADE: Switch = Switch::new("KERN_SPLIT_SHADE");
 pub const SPLIT_FULL_SHADE: Switch = Switch::new("KERN_SPLIT_FULL_SHADE");
 pub const SPLIT_UNLIT: Switch = Switch::new("KERN_SPLIT_UNLIT");
 pub const SPLIT_GAME_SURFACE: Switch = Switch::new("KERN_SPLIT_GAME_SURFACE");
+pub const HALF_AO: Switch = Switch::new("KERN_HALF_AO");
 pub const SPLIT_CLASSES: Switch = Switch::new("KERN_SPLIT_CLASSES");
 /// The low tier: the forward renderer (forward.rs) for plain mesh scenes,
 /// whatever the game asked for (1 on, 0 off; `auto`, the Android host's
@@ -323,6 +324,7 @@ pub const ALL: &[&Switch] = &[
     &SPLIT_FULL_SHADE,
     &SPLIT_UNLIT,
     &SPLIT_GAME_SURFACE,
+    &HALF_AO,
     &SPLIT_CLASSES,
     &FORWARD,
     &SHADOW_DISTANCE_LOD,

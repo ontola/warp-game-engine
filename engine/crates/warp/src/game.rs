@@ -444,6 +444,9 @@ impl LuaGame {
         Ok(g)
     }
 
+    /// Measure from now on where the scripts' time goes (`warp profile`).
+    pub fn profile_scripts(&mut self) -> script::profile::Profile { self.host.profile() }
+
     pub fn core(&self) -> std::sync::MutexGuard<'_, Core> { api::lock(&self.core) }
 
     /// The game's own HUD fonts (game.toml `fonts`), read once per file and

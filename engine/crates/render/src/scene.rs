@@ -613,6 +613,15 @@ pub struct Graphics {
     /// `KERN_INSTANCE_GROUPS`, `KERN_SUN_INSTANCE_GROUPS` and
     /// `KERN_HEADLIGHT_INSTANCE_GROUPS` (1 or 0) override per pass.
     pub instance_groups: bool,
+    /// Above 0: keep the shared sun map's still casters (everything outside
+    /// `dynamic_instances`, wind and skinning) from frame to frame and draw
+    /// only what moves over a copy of them. The value is how many metres the
+    /// cameras may travel before the still casters are drawn again (0 to 128);
+    /// the map covers that much more ground, so its texels grow with it. For
+    /// scenes whose sun map is mostly still, without a GPU forest: a fixed
+    /// stage with large trees or buildings. `KERN_STATIC_SUN_CACHE` (1 or 0)
+    /// and `KERN_SUN_CACHE_GUARD_METRES` override.
+    pub still_sun_guard_m: f32,
 }
 
 /// Optional game-authored WGSL, installed with this scene.
@@ -674,6 +683,10 @@ pub struct Scene {
     /// level and sunlight state. Dynamic slots stay in the live shadow maps.
     /// One shared 4096-square Depth32Float map adds 64 MiB, independent of views.
     pub stage_sun: bool,
+    /// Sun shadows from cached levels, 24 m to 3 km, that redraw only the
+    /// tiles whose casters changed. Streamed GPU-forest worlds always have
+    /// them; this asks for them in an open world of ordinary instances.
+    pub sun_clipmap: bool,
     /// Live transform pools excluded from stage-static shadow ownership.
     /// Slots::reserve registers these, including currently empty slots.
     pub dynamic_instances: Vec<std::ops::Range<usize>>,
@@ -884,7 +897,7 @@ impl Scene {
     /// dynamic instance/material/auxiliary values; those still need restoring.
     pub fn same_reserved_geometry(&self, other: &Self) -> bool {
         self.graphics.sharp_sprites == other.graphics.sharp_sprites && self.graphics.instance_groups == other.graphics.instance_groups
-            && self.stage_sun == other.stage_sun && self.dynamic_instances == other.dynamic_instances
+            && self.stage_sun == other.stage_sun && self.sun_clipmap == other.sun_clipmap && self.dynamic_instances == other.dynamic_instances
             && self.swarm == other.swarm
             && self.tree_rig == other.tree_rig && self.tree_wind_bounds == other.tree_wind_bounds
             && self.tree_wind_meshes == other.tree_wind_meshes
@@ -1183,7 +1196,9 @@ impl Scene {
     /// `aux` data is in place; one volume per scene.
     pub fn reserve_irradiance_volume(&mut self, grid: crate::irradiance_volume::Grid) -> Result<(), String> {
         if self.irradiance_volume.is_some() || self.irradiance_atlas.is_some() { return Err("the scene already has an irradiance volume".into()); }
-        let words = crate::irradiance_volume::pack(&grid, &vec![Default::default(); grid.count()])?;
+        let mut words = crate::irradiance_volume::pack(&grid, &vec![Default::default(); grid.count()])?;
+        // Plain, not UNIFORM: a game may write its probes behind this header.
+        words[7] = 0;
         // Offset 0 means "no volume" to the shader.
         if self.aux.is_empty() { self.aux.push(0); }
         if self.aux.len() + words.len() >= 1 << 24 { return Err("aux too large for an irradiance volume offset".into()); }

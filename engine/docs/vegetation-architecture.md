@@ -540,11 +540,18 @@ paints the forest from the same strip atlas (`tree_impostor::canopy`,
 `procedural_terrain::canopy_forest_sites`), and `StripFade` lets the strips
 dissolve on exactly the pixels the painted crowns take over.
 
-Trees cast their own shadow only within the reach of the sun maps (180 m near
-the ground, `set_shadow_reach`). Further off only the ground's relief does, so
-the shadow of a wooded ridge has a smooth edge without treetops.
+The scene sets `Scene::sun_clipmap`, so every standing tree casts its own shadow
+from the cached sun levels, which reach 3 km. Only the levels to 24 m redraw each
+frame, for the sway; wider ones redraw tiles whose trees changed
+([sun shadows](rendering.md#sun-shadows)).
 
-Shrubs have no card model yet and are left out. A scene with `--grass` still
+The strip atlas shades a leaf by how far it hangs below the tip, which leaves a
+slim conifer about a third as bright as the light model it follows. The card
+forest gives the strips, and the painted crowns, that model's mean colour back.
+
+Shrubs come from `engine/assets/shrubs` (baked by `games/bake_woodland.py`):
+one model of at most 96 triangles, then strips. They stand within 400 m and
+appear there without a fade, about three pixels tall at 1440p. A scene with `--grass` still
 uses the GPU forest for both.
 
 Needles are finer than a texel a few metres away. The usual cutout mips scale
