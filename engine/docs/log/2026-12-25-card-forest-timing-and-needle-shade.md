@@ -67,3 +67,40 @@ it with the ordinary clearing pass instead of the tile-masked one gave the same
 picture and no gain, so that was dropped. Trees on a ridge now shade the valley.
 Middle-distance trees lost some of their own shade to coarser texels; letting
 each level cover 0.75 of its half extent in full, not 0.45, brought much back.
+
+Mancave (RTX 5070 Ti, 96554955, 2560x1440, order A B B A, GPU p50 whole frame,
+separate maps then cached levels): ground 9.37 / 9.23, 60 m up 8.85 / 7.26,
+flying 8.49 / 7.84 ms. Sun shadow passes together: 1.77 / 1.83, 1.57 / 0.28,
+1.33 / 0.88. 158 to 174 MiB more video memory. Without trees 5.34 / 4.45 / 6.33.
+
+On the ground level 0 alone took 1.51 ms, against 0.26 for the separate near
+map with the same casters. It holds about 7,500 full clusters, nearly all
+ground, at the camera's own detail. The masked pipeline runs a fragment shader
+on all of them; the ordinary one draws opaque casters without any. Level 0
+redraws whole anyway, so it now takes the ordinary path (not yet timed there;
+lavapipe can't tell the two apart reliably). Tried and dropped: coarser casters
+(`KERN_SUN_CAMERA_LOD`), and a level 0 that only holds 64 m of the sun ray
+either way. Neither changed the cost, because the load is the ground nearby.
+
+## Ground under the painted forest
+
+Past 1200 m the whole ground material ran per pixel, because the 2x2 coarse
+material smeared the painted trees. That, not the search for trees, was the
+cost: with crowns of size 0 the terrain pass kept 2045 of 2230 ms. The coarse
+pass now makes the bare ground there too and only the trees are painted per
+pixel. Lavapipe, 1280x720, seed 1, coarse and terrain pass together: 60 m up
+2620 to 2650 before, 1280 to 1810 after; ground 2120 to 2870 before, 1300 to
+1620 after. Not yet timed on a real GPU. Trees look the same; distant rock is
+slightly softer, as it already was closer by. Pixels off by more than 20 of
+255: 0.02 % from above, 0.15 % on the ground (two runs apart, so with sway).
+Skipping the per-tree walk where the sun strip already covers the ground gave
+the same picture and no gain, and was dropped.
+
+## Dark band at 1200 m
+
+The painted crowns were darker and bluer than the card trees in front of them:
+they took the landscape's palette, and shade that voxel crowns cast on
+themselves. Measured by painting the same slope from 600 m instead of 1200 m,
+mean linear green of the cards over the painted trees: 1.35 at noon and 1.52
+with a low sun. With the trees' own colours, no self-shade and 0.72 instead of
+half of the sun it is 1.06 and 1.09. Voxel forests are unchanged.

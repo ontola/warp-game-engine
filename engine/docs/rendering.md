@@ -35,7 +35,9 @@ and the measurements and dead ends are in the [development log](log/README.md).
   (`shaders/shade.wgsl`).
 - **Shader specialisation.** The shade pipeline compiles only the paths the
   scene's materials and resources can reach (`shade_features.rs`); images
-  are pixel-identical to compiling everything. A pipeline cache shortens
+  are pixel-identical to compiling everything. Give a new kind of material
+  in `object_material` its own `FEATURE_*` too: code no pixel reaches still
+  takes registers from every pixel. A pipeline cache shortens
   later starts. Each pipeline of the shade module gets only the override
   constants its entry point can read (naga's compaction to that entry,
   `shaders::GameFree::constants`), so kernels such as classify, the sky
@@ -193,7 +195,10 @@ every frame; outer levels keep collecting damage between their staggered
 redraws and redraw at once when they move. In a scene without a GPU forest,
 whole-tree wind redraws the levels to 24 m each frame; wider ones keep the pose
 they were drawn in. There each level also covers 0.75 of its half extent in
-full instead of 0.45, which keeps the trees' own shade crisper. On a translation by whole texels,
+full instead of 0.45, which keeps the trees' own shade crisper. A level that
+redraws whole there skips the damage mask, so opaque ground needs no fragment
+shader. Leaf cards take at most 0.15 m of receiver bias on any level: a full
+texel would lift them out of their own tree's shade far away. On a translation by whole texels,
 accumulated damage moves with the cached depth (a new tile is damaged when
 any old tile under it was). Only exposed strips and dirty tiles need fresh
 shadows. A new depth range along the same light axis remaps the cached depth

@@ -1,0 +1,33 @@
+{
+ "phases": [
+  {
+   "name": "idle",
+   "warmup": 240,
+   "frames": 180
+  },
+  {
+   "name": "throw",
+   "warmup": 30,
+   "frames": 360,
+   "setup": [
+    "lua state.g.revision=1 return debug.throw(3,4,10)"
+   ]
+  },
+  {
+   "name": "maze",
+   "warmup": 30,
+   "frames": 360,
+   "setup": [
+    "lua state.g.players[1].stuck='' return debug.throw(1,1,40)"
+   ]
+  },
+  {
+   "name": "win",
+   "warmup": 30,
+   "frames": 480,
+   "setup": [
+    "lua state.g.players[1].stuck='' return debug.throw(1,1,61)"
+   ]
+  }
+ ]
+}
