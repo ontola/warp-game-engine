@@ -7,6 +7,7 @@ local Terrain = require("lib/terrain")
 local Mk = require("lib/mk")
 local Die = require("lib/die")
 local Decor = require("lib/decor")
+local Pool = require("lib/pool")
 local v = vector.create
 
 local S = {}
@@ -31,16 +32,102 @@ local UP = {
 -- islands), so a throw never adds a mesh.
 local dice: { number } = {}
 local bolts: { number } = {}
--- The storm cloud's greys, all seen before the first cloud.
-local BASE = { "#3a404c", "#474e5b", "#555c6a" }
-local BILLOW = { "#7a8290", "#8f96a3", "#a4abb6", "#b9c0ca" }
+-- The storm cloud, one mesh for the whole game.
+local storm: number? = nil
+
+-- A thunderhead: billows piled on a flat base. Its skin is where a ray from
+-- the middle leaves the last of the balls it is made of, so the billows meet
+-- in sharp creases as real ones do.
+local function thunderhead(): number
+	local x = 77
+	local function r(): number
+		x = (x * 48271) % 2147483647
+		return x / 2147483647
+	end
+	local balls = {}
+	local function add(p: vector, size: number)
+		table.insert(balls, { p = p, r = size })
+	end
+	for k = 1, 13 do
+		local a = k / 13 * math.pi * 2 + r() * 0.5
+		local d = 0.65 + r() * 0.5
+		add(v(math.cos(a) * 8 * d, r() * 1.6, math.sin(a) * 6 * d), 2.3 + r() * 1.5)
+	end
+	for k = 1, 7 do
+		local a = k / 7 * math.pi * 2 + r()
+		add(v(math.cos(a) * 3.6, 3.4 + r() * 2, math.sin(a) * 2.8), 2.2 + r() * 1.2)
+	end
+	add(v(1.2, 7.2, 0.3), 2.6)
+	add(v(-1.4, 6.2, 0.6), 2.2)
+	-- Smaller billows all over the big ones.
+	for k = 1, #balls do
+		local b = balls[k]
+		for _ = 1, 14 do
+			local a, y = r() * math.pi * 2, r() * 1.25 - 0.25
+			local flat = math.sqrt(math.max(1 - y * y, 0))
+			add(b.p + v(math.cos(a) * flat, y, math.sin(a) * flat) * (b.r * 0.86), b.r * (0.3 + r() * 0.25))
+		end
+	end
+	local rings, sides = 50, 90
+	local pts = {}
+	for i = 0, rings do
+		pts[i] = {}
+		for k = 0, sides do
+			local phi, th = i / rings * math.pi, (k % sides) / sides * math.pi * 2
+			local dir = v(math.sin(phi) * math.cos(th), math.cos(phi), math.sin(phi) * math.sin(th))
+			local far = 2
+			for _, b in balls do
+				local along = vector.dot(b.p, dir)
+				local disc = along * along - vector.dot(b.p, b.p) + b.r * b.r
+				if disc > 0 then far = math.max(far, along + math.sqrt(disc)) end
+			end
+			local p = dir * far
+			-- The base is flat and a little ragged.
+			if p.y < -1.2 then p = v(p.x, -1.2 + (p.y + 1.2) * 0.22, p.z) end
+			pts[i][k] = p
+		end
+	end
+	local function normal(i: number, k: number): vector
+		if i == 0 then return v(0, 1, 0) elseif i == rings then return v(0, -1, 0) end
+		local n = vector.cross(pts[i][(k + 1) % sides] - pts[i][(k - 1) % sides], pts[i - 1][k % sides] - pts[i + 1][k % sides])
+		local l = vector.magnitude(n)
+		n = if l > 1e-6 then n / l else v(0, 1, 0)
+		return if vector.dot(n, pts[i][k % sides]) < 0 then -n else n
+	end
+	local rg, bl = Mk.pack("#a7afbb")
+	local buf = buffer.create((rings + 1) * (sides + 1) * 32)
+	local o = 0
+	for i = 0, rings do
+		for k = 0, sides do
+			local p, n = pts[i][k], normal(i, k)
+			buffer.writef32(buf, o, p.x); buffer.writef32(buf, o + 4, p.y); buffer.writef32(buf, o + 8, p.z)
+			buffer.writef32(buf, o + 12, n.x); buffer.writef32(buf, o + 16, n.y); buffer.writef32(buf, o + 20, n.z)
+			buffer.writef32(buf, o + 24, rg); buffer.writef32(buf, o + 28, bl + Mk.CLOUD * 256)
+			o += 32
+		end
+	end
+	local function indices(): { number }
+		local out = {}
+		for i = 0, rings - 1 do
+			for k = 1, sides do
+				local a = i * (sides + 1) + k
+				local b, c, d = a + 1, a + sides + 2, a + sides + 1
+				-- The poles are points: one triangle there, not two.
+				if i > 0 then for _, q in { a, b, c } do table.insert(out, q) end end
+				if i < rings - 1 then for _, q in { a, c, d } do table.insert(out, q) end end
+			end
+		end
+		return out
+	end
+	return Pool.mesh("storm", buf, { surface = 3, roughness = 1, radius = 40, indices = indices }, { pos = v(0, -500, 0), solid = false, visible = false, tag = "storm" })
+end
+
 function S.init()
 	if dice[1] then return end
 	for res in GOODS do world.warm(`assets/cards/{res}.glb`) end
 	for k = 1, 2 do dice[k] = Die.spawn(DIE) end
 	for _, c in GOODS do world.warm("cube", { color = c, emissive = 1.5 }) end
-	for _, c in BASE do world.warm("sphere", { color = c, roughness = 1 }) end
-	for _, c in BILLOW do world.warm("sphere", { color = c, roughness = 1 }) end
+	storm = thunderhead()
 	-- Three bolts, one metre high; a strike stretches one from cloud to field.
 	for k = 1, 3 do
 		local pts, edges = {}, {}
@@ -188,29 +275,6 @@ end
 
 -- ------------------------------------------------------------ storm
 
--- A storm cloud: a dark flat base and paler billows, smooth spheres under
--- one root entity.
-local function cloud(seed: number, at: vector): number
-	local x = seed
-	local function r(): number
-		x = (x * 48271) % 2147483647
-		return x / 2147483647
-	end
-	local root = world.spawn("cube", { pos = at, size = 0.01, visible = false, solid = false, tag = "storm" })
-	for k = 1, 46 do
-		local base = k <= 16
-		local a = r() * math.pi * 2
-		local d = r() * (if base then 11 else 8)
-		local s = if base then 7 + r() * 4 else 4.5 + r() * 4.5
-		local y = if base then -1 - r() else 0.5 + (1 - d / 8) * 4.5 + r() * 1.5
-		local greys = if base then BASE else BILLOW
-		local c = greys[1 + math.floor(r() * #greys) % #greys]
-		world.spawn("sphere", { pos = v(math.cos(a) * d, y, math.sin(a) * d * 0.8), size = v(s, s * (if base then 0.55 else 0.85), s),
-			color = c, roughness = 1, solid = false, tag = "storm" }, root)
-	end
-	return root
-end
-
 -- The storm cloud over field `tile`; it drifts there when moved.
 function S.storm_to(st, tile: number, instant: boolean)
 	local isl = st.isl
@@ -218,8 +282,8 @@ function S.storm_to(st, tile: number, instant: boolean)
 	local x, z = t.x * HEX, t.y * HEX
 	local to = isl.at + v(x, math.max(Terrain.height(isl.t, x, z), 0) + 26, z)
 	if not st.cloud then
-		local id = cloud(isl.seed, to)
-		st.cloud = { id = id, pos = to, from = to, to = to, t = 1 }
+		world.set(storm :: number, { pos = to, visible = true })
+		st.cloud = { id = storm, pos = to, from = to, to = to, t = 1 }
 	end
 	local c = st.cloud
 	c.from, c.to, c.t = c.pos, to, if instant then 1 else 0
@@ -257,8 +321,8 @@ local function storm_tick(st, dt: number, t: number)
 		st.rain += dt
 		if st.rain > 0.12 then
 			st.rain = 0
-			fx.particles(c.pos - v(0, 3, 0), { count = if game.phone() then 10 else 26, radius = 10, direction = v(0, -1, 0), spread = 0.08,
-				speed = { 18, 24 }, life = { 1.2, 1.5 }, size = { 0.05, 0.08 }, stretch = 0.06, color = "#b8c8dc", gravity = 2 })
+			fx.particles(c.pos - v(0, 3, 0), { count = if game.phone() then 12 else 40, radius = 9, direction = v(0, -1, 0), spread = 0.08,
+				speed = { 18, 24 }, life = { 1.2, 1.5 }, size = { 0.05, 0.08 }, stretch = 0.11, color = "#b8c8dc", gravity = 2 })
 		end
 	end
 	local keep = {}
@@ -313,7 +377,6 @@ function S.remove(st)
 	for _, id in dice do world.set(id, { visible = false }) end
 	for _, f in st.fly do world.remove(f.id) end
 	for _, b in st.bolts do world.set(b.id, { visible = false }) end
-	if st.cloud then world.remove(st.cloud.id) end
 	st.fly, st.bolts, st.cloud, st.fireworks = {}, {}, nil, {}
 end
 

@@ -333,7 +333,8 @@ Owned by the foliage work; its working checklist is
 - **One sun shadow system** (on by default since 9 November, `KERN_SUN_CLIPMAP=0` for the old maps): eight
   cached, scrolling clipmap levels per view (24 m to 3 km; first level
   grows with height) replace the
-  shared and far maps in GPU-forest worlds; one caster history marks damaged
+  shared and far maps in GPU-forest worlds and, with `Scene::sun_clipmap`, in
+  the card forest; one caster history marks damaged
   tiles in every level. **Open:** at 516 m up the clipmap's voxel splats
   cost about 1 ms more than the old maps and hit a refinement limit
   (Mancave, [log](log/2026-11-08-sun-clipmap.md)); Sideways (stage scenes, `far_sun`) and the paged
@@ -393,7 +394,8 @@ Both games use [batched masonry](kit.md#kitmasonry) for architectural details.
   with bots only, not yet played by a person or timed on a GPU.
 - **Bombing Bugs:** the Godot game ported to Luau (`games/bombing-bugs`):
   playable with bots, all five gardens, the power-ups, curses, gloats and
-  the winner's close-up; synth sound. Checked headless and on lavapipe only,
+  the winner's close-up; synth sound; a lush lawn, an earth bank and rippled
+  sand round the pit. Checked headless and on lavapipe only,
   not yet played by a person or timed on a GPU.
 - Luau-only games (`hello-warp`, `neon-siege`, `neon-trails`,
   `stack-together`, `downhill-rush`, `bombing-bugs`) run with the
