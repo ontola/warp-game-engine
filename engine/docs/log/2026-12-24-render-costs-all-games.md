@@ -135,8 +135,13 @@ Donut Patrol at 4K: 1.1% of the pixels change by more than 2 of 255, 0.05% by
 more than 8, on average a little lighter; close up there were faint specks
 between shoes. The pass took its noise at every other pixel, so four
 neighbours did not cover it. It now takes it at its own texels and the
-upsample averages nine instead of four (not timed again; it is nine texture
-reads a pixel). On by default since.
+upsample averages nine instead of four. On by default since.
+
+Timed again like that on a0b10dba, Donut Patrol, four players, one run each,
+p50: idle 14.27 to 13.71, fight 13.93 to 13.39, mixed 12.59 to 12.11, drive
+10.18 to 9.67. Terms 1.65 to 0.92 on average, plus 0.19 for the pass. 1.77% of
+the pixels differ by more than 8, almost all of them tree leaves; the shadow
+under shoes is there in both, without specks.
 
 ## Sideways: the sun map of a moving race
 
@@ -163,6 +168,20 @@ what the plain map covers in full, everywhere within the guard, and picks
 casters as the plain map does: 10.2 cm with the 16 m Sideways asks for, 12.5
 instead of 14.8 with Space Racer's 48. The [October
 test](static-sun-cache-r45.md) saw no gain because no tree stood still then.
+
+a0b10dba with 16 m, the same race, two alternated runs:
+
+| Views | cache off, p50 / p95 | on | shadow raster p50 |
+| --- | ---: | ---: | ---: |
+| 1 | 13.63 / 15.20 | 10.95 / 13.11 | 3.85 to 0.69 |
+| 4 | 21.35 / 25.33 | 18.46 / 22.54 | 6.14 to 2.93 |
+
+The still part is drawn again in 15 or 16 of 600 frames, at 3.3 ms. The same
+forest-road tick: 2.1% of the pixels differ by more than 8, by more than 32
+0.06% with one view and 0.23% with four. Side by side at normal size one view
+looks the same; with four, one strip of sun about 30 m ahead closed. Texels are
+10.2 cm with one view and 10.9 with four, against 9.4. Not checked: whether a
+shadow edge visibly shifts in the frame that draws the map again.
 
 Space Racer's other worlds, one player, 4fc5882f against b781c43f, one run
 each, p50: cell 11.40 to 7.52 ms, desert 6.61 to 6.40, ocean 6.17 to 6.01.
