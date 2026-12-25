@@ -28,6 +28,11 @@ def scr(b, p, extra=()):
 S["4b"] = [("sr-city-1p-moment", {"default":(scr("city",1),D),"norefl":(scr("city",1,["--profile-no-reflections"]),D)}, 1),
            ("sr-forest-1p-moment", {"default":(scr("forest",1),D)}, 1)]
 B = r"C:\dev\warp-gg\build"
+X = O + r"\exp"
+def exe(path, b, p=1): return lambda o: [path] + sr(b,p)(o)[1:]
+S["4d"] = [(f"sr-{b}-{p}p-ambient", {"default":(sr(b,p),D),"amb0":(exe(X+r"\amb0b\spaceracer.exe",b,p),D)}, 2) for b in ("city","forest") for p in (1,4)] + [
+  ("sr-city-1p-moment-amb0", {"amb0":(lambda o: [X+r"\amb0b\spaceracer.exe"]+scr("city",1)(o)[1:],D)}, 1)]
+S["4e"] = [(f"sr-{b}-{p}p-nov1", {"nov1":(exe(X+r"\nov1\spaceracer.exe",b,p),D)}, 2) for b,p in (("city",1),("city",4),("forest",1))]
 OLD = {"nov16":B+r"\spaceracer-native\spaceracer.prev-1118.exe","dec11":B+r"\spaceracer-native\spaceracer.exe","dec12a":B+r"\spaceracer-thrust\pre-jet.exe",
        "dec12b":B+r"\spaceracer-thrust\spaceracer.exe","dec19":r"C:\dev\wt\sr-build\build\spaceracer-native\spaceracer.exe","dec20":B+r"\spaceracer-1220\spaceracer.exe","now":SR}
 def oldrun(exe, b): return lambda o: [exe] + sr(b,1)(o)[1:]
@@ -45,6 +50,9 @@ def terr(o): return [REL+r"\examples\terrain_fly.exe","--seed","1","--style","sw
 C0, C1 = {"KERN_SPLIT_CLASSES":"0"}, {"KERN_SPLIT_CLASSES":"1"}
 def pair(c): return {"cls0":(c,C0),"cls1":(c,C1)}
 S["split"] = [(f"sp-donut-{p}p-moment", pair(dmp(p)), 2) for p in (1,4)] + [("sp-gg-4v-2160", pair(gg(4)), 2)] + [(f"sp-sideways-{v}v-1440", pair(side(v)), 2) for v in (1,4)] + [("sp-terrain-1440", pair(terr), 2)]
+CS = {"KERN_STATIC_SUN_CACHE":"1","KERN_SUN_CACHE_GUARD_METRES":"48"}
+S["4f"] = [("sr-city-1p-light", {"default":(sr("city",1),D),"traceoff":(sr("city",1),{"SPACERACER_LIGHT":"traced_reflections=0"})}, 2)]
+S["5"] = [(f"sr-forest-{p}p", {"default":(sr("forest",p),D),"suncache48":(sr("forest",p),CS),"distlod2":(sr("forest",p),{"KERN_SHADOW_DISTANCE_LOD":"2"}),"venue0":(sr("forest",p),{"SPACERACER_VENUE":"0"})}, 2) for p in (1,4)]
 def go(name, variants, reps):
     def run(v, tag):
         cmd, env = variants[v]; o = f"{O}\\{name}.{v}.{tag}"

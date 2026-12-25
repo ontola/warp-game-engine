@@ -1,0 +1,9 @@
+01:03:18 sr-city-1p-nov1.nov1 warm exit 0 14s
+01:03:26 sr-city-1p-nov1.nov1 r1 exit 0 7s
+01:03:33 sr-city-1p-nov1.nov1 r2 exit 0 7s
+01:03:43 sr-city-4p-nov1.nov1 warm exit 0 9s
+01:03:52 sr-city-4p-nov1.nov1 r1 exit 0 9s
+01:04:02 sr-city-4p-nov1.nov1 r2 exit 0 9s
+01:04:14 sr-forest-1p-nov1.nov1 warm exit 0 12s
+01:04:21 sr-forest-1p-nov1.nov1 r1 exit 0 7s
+01:04:29 sr-forest-1p-nov1.nov1 r2 exit 0 7s
