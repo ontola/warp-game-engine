@@ -33,13 +33,17 @@ with 8573, 10232 and 13163 patches; pad 5.20, 5.20 and 5.21 ms.
   hitches with a known time), Windows lights it and sets the display up again. That
   this is what blocks the submit follows from the times, it was not traced in the
   driver. Headless runs and the headset now ask Windows to keep the screen on
-  (`app::awake`); that this ends it is not tested yet.
+  (`app::awake`). That ends it: event 1010 had come every 297 s up to 06:48:43, and
+  not once during the two missions of 300 s from 06:49:45 to 06:59:37 (8235cbdf).
 - **24 to 33 ms at 180.2 s**, in every run, in the Engage phase, over two frames.
   Not the gunner's camera feed, as it first seemed: with an earlier build the same
   pair came 15 frames after the feed. No game system is above 5 ms in them and the
-  card is busy for 5 ms only. Likely the first shot: a driver finishes pipelines
-  when they first draw. The game now sets off a small explosion under the ground in
-  a scene's first frames (`rehearse`); not measured yet.
+  card is busy for 5 ms only. Not the first shot either: drawing every effect once
+  under the ground while the scene loads changed nothing, and there is no event in
+  or just before the frame (the first enemy shot comes 10 s later). 32 of its 35 ms
+  are in the queue submit, the next 16 ms two frames later, and the place in the
+  mission decides when. Probably the driver meets something there for the first
+  time; not found yet.
 - After the landing the displays' alphabets were rasterized in play, 2 to 4 ms
   each, because `HudRenderer` only warmed a size that two draws in a row shared
   and the displays take turns. Sizes now count over the draws `keep_text` spans.
