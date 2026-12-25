@@ -1017,7 +1017,7 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
         scene.spatial_vegetation_aa = true;
         let roots = forest(seed, &style, lands, centre, world, track.as_ref(), &mut grass);
         if world.card_trees() {
-            cards = Some(card_forest::CardForest::load(&mut scene, lands, &roots, &assets.join("trees/cards"))?);
+            cards = Some(card_forest::CardForest::load(&mut scene, lands, &roots, &assets.join("trees/cards"), sun.0)?);
         } else {
             recipe_spruces(&mut scene, lands, palette.meadow_dry_season, world, &roots, world.branch_slots)?;
         }

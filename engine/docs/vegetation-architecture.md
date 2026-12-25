@@ -560,6 +560,12 @@ frame, for the sway; wider ones redraw tiles whose trees changed
 The strip atlas shades a leaf by how far it hangs below the tip, which leaves a
 slim conifer about a third as bright as the light model it follows. The card
 forest gives the strips, and the painted crowns, that model's mean colour back.
+Then it takes off what a strip gets too much of: its normals all look up, the
+model's leaves look every way, and in the same sun the strip would be half as
+bright again (`light_on`, for the scene's sun height). A tree keeps its
+brightness when it changes model. To check that, light only one group of trees
+and draw it from the same spot at two sizes; the headset's compact pass needs
+the check of its own.
 The painted crowns take the trees' own colours and light (`canopy_forest_sites`),
 not the landscape's palette and the self-shade of voxel trees
 (`recipe_forest_sites`), so no band shows where they take over.
