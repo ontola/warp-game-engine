@@ -18,6 +18,7 @@ use rotorwash::cockpit::{Cockpit, Seat};
 use render::world_constraints::Track;
 use rotorwash::mission::{Definition, Phase, Plan, TargetKind};
 use rotorwash::crew::Crew;
+use rotorwash::hydra::Weapon;
 use rotorwash::{Event, SeatInput, Sight, Vision, World, TADS, TADS_FOV, TICK_HZ};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -133,6 +134,8 @@ pub struct Rotorwash {
     fx_ready: bool,
     /// What headless commands hold down for the gunner.
     script: SeatInput,
+    /// And for the pilot.
+    pilot_fire: bool,
     /// The computer crew, one per seat (used for seats nobody sits in).
     crew: [Crew; 2],
     menu: Menu,
@@ -349,6 +352,17 @@ pub fn enemy_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3)
     }
 }
 
+/// The pilot's rockets: how many are left and a cross where they come down.
+fn hydra_mark(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, k: f32, clip: [f32; 4]) {
+    let Some(p) = world.hydra_aim.filter(|_| world.hydras_left > 0).and_then(project) else { return };
+    let green = [0.35, 1.0, 0.47, 0.92];
+    list.ring(p, 17.0 * k, 2.0 * k, green, clip);
+    list.circle(p, 1.8 * k, green, clip);
+    for (x, y) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+        list.line([p[0] + x * 17.0 * k, p[1] + y * 17.0 * k], [p[0] + x * 27.0 * k, p[1] + y * 27.0 * k], 2.0 * k, green, clip);
+    }
+}
+
 /// The pilot's Hellfires: how many are left, a cross where the nose points,
 /// and brackets on the vehicle the next one flies to. `foot` is where the count stands.
 pub fn hellfire_mark(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, foot: [f32; 2], k: f32, clip: [f32; 4]) {
@@ -357,6 +371,11 @@ pub fn hellfire_mark(list: &mut HudDrawList, world: &World, project: impl Fn(Vec
         list.text.push(TextRun { id, text: s, position: [at[0] - 150.0 * k, at[1]], bounds: clip, font_size: size * k, color: green.map(|v| (v * 255.0) as u8), font: FontFace::Body, align: TextAlign::Center, width: 300.0 * k });
         list.outline(id, 2.0, [0, 0, 0, 190]);
     };
+    if world.weapon == Weapon::Hydra {
+        text(list, 0x4846_0000, if world.hydras_left > 0 { format!("ROCKETS {}", world.hydras_left) } else { "NO ROCKETS".into() }, foot, 15.0);
+        if !world.on_ground { hydra_mark(list, world, project, k, clip); }
+        return;
+    }
     text(list, 0x4846_0000, if world.missiles_left > 0 { format!("HELLFIRE {}", world.missiles_left) } else { "NO MISSILES".into() }, foot, 15.0);
     if world.on_ground || world.missiles_left == 0 { return; }
     if let Some(p) = project(world.body.pos + world.body.forward() * 1500.0) {
@@ -558,7 +577,7 @@ impl Rotorwash {
         let plan = with_city(Plan { houses, bridges, ..plan }, &def, town, Sortie::Camp, &town_way);
         let homes = plan.houses.clone();
         let mut game = Self { people_moved: None, village, town, camp: Some(camp), mission, town_way, over: 0.0, called: None, world: World::new(cockpit.clone(), plan), road, fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 8],
-            relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: KINDS.map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::new(land::Memory::with(&homes)), since_hit: 9.0, autocrew: false, wake: Wake::default(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, ended: 0.0, lingers: false, vr: false, gaze: None, arm: false, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
+            relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: KINDS.map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::new(land::Memory::with(&homes)), since_hit: 9.0, autocrew: false, wake: Wake::default(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), pilot_fire: false, crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, ended: 0.0, lingers: false, vr: false, gaze: None, arm: false, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
         game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
         if game.opts.remember { game.settings = Settings::load(); }
         if let Some(s) = game.opts.sortie { game.settings.sortie = s; }
@@ -880,7 +899,8 @@ impl Rotorwash {
         let shortcut = |id: &str| self.world.cockpit.find(seat, id);
         if input.press.is_none() {
             let pad_free = !v.keyboard && !flying;
-            if c.pressed.has(Buttons::WEST) { input.press = shortcut("sight"); }
+            if c.pressed.has(Buttons::WEST) && flying && seat == Seat::Pilot { input.weapon = true; }
+            else if c.pressed.has(Buttons::WEST) { input.press = shortcut("sight"); }
             else if c.pressed.has(Buttons::LEFT_SHOULDER) && (v.keyboard || pad_free) { input.press = shortcut("vision"); }
             else if c.pressed.has(Buttons::RIGHT_SHOULDER) && (v.keyboard || pad_free) { input.press = shortcut("tads_zoom"); }
         }
@@ -893,6 +913,7 @@ impl Rotorwash {
         // Right mouse button, or A: lock on.
         input.lock = tads && !flying && c.pressed.has(if v.keyboard { Buttons::LEFT_TRIGGER } else { Buttons::SOUTH });
         input.fire = if v.keyboard { c.held.has(Buttons::RIGHT_TRIGGER) && (tads || v.hover.is_none()) } else { c.triggers[1] > 0.5 };
+        if seat == Seat::Pilot { input.fire |= self.pilot_fire; }
         if seat == Seat::Gunner { input.fire |= self.script.fire; input.slew += self.script.slew; }
         (seat, input)
     }
@@ -1219,6 +1240,11 @@ impl Rotorwash {
                         duration: 0.12, speed: [8.0, 40.0], life: [0.1, 0.45], bounce: -1.0, ..Emitter::sparks() });
                     self.say("HELLFIRE AWAY");
                 }
+                Event::Hydra { pos } => {
+                    self.sparks.emit(time, &Emitter { position: pos, direction: -self.world.body.forward(), radius: 0.08, spread: 0.35, velocity: self.world.body.vel, count: 220,
+                        duration: 0.08, speed: [8.0, 34.0], life: [0.08, 0.35], bounce: -1.0, ..Emitter::sparks() });
+                }
+                Event::Armed { weapon } => self.say(match weapon { Weapon::Hellfire => "HELLFIRE", Weapon::Hydra => "ROCKETS" }),
                 Event::Call { call } => {
                     use rotorwash::escort::Call;
                     self.say(match call {
@@ -1281,6 +1307,7 @@ impl Rotorwash {
         self.wrecks.bodies.watch(&self.world.plan.targets, |k| self.world.threatens(k), self.world.body.pos, shots);
         self.wrecks.tick(|x, z| fly.ground(x, z));
         // Hellfires draw a line of smoke through the sky.
+        if self.world.tick % 2 == 0 { for r in self.world.hydras.iter().filter(|r| r.burning()) { self.fx.exhaust_smoke(time, r.pos - r.vel.normalize_or_zero(), 0.45); } }
         if self.world.tick % 2 == 0 { for m in self.world.missiles.iter().chain(&self.world.rockets) { self.fx.exhaust_smoke(time, m.pos - m.vel.normalize_or_zero() * 1.4, 0.9); } }
         if self.world.crashed { self.wrecked += dt; }
         if self.world.fatal.is_some() && !self.lingers { self.ended += dt; }
@@ -1872,6 +1899,14 @@ impl Game for Rotorwash {
                 self.lingers = true;
                 Ok(format!("{:.2} s after hitting at {:?} m/s", self.ended, self.world.fatal))
             }
+            ["pilot", "weapon"] => { self.world.weapon = Weapon::Hydra; Ok("rockets".into()) }
+            // The nose this many degrees below level.
+            ["pilot", "nose", down] => {
+                let down = down.parse::<f32>().map_err(|_| "pilot nose DEGREES")?;
+                self.world.body.rot *= Quat::from_rotation_x(-down.to_radians());
+                Ok("ok".into())
+            }
+            ["pilot", "fire", on] => { self.pilot_fire = *on == "on"; Ok("ok".into()) }
             ["fire", on] => { self.script.fire = *on == "on"; Ok("ok".into()) }
             ["slew", x, y] => {
                 let f = |s: &str| s.parse::<f32>().map_err(|_| format!("slew: {s} is not a number"));

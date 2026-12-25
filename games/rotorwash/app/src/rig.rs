@@ -64,6 +64,8 @@ enum Pose {
     Ring(usize, usize),
     /// A Hellfire in flight, and the flame behind it.
     Missile(usize),
+    /// A rocket of the pods in flight, and its flame.
+    Hydra { k: usize, flame: bool },
     Flame(usize),
     Strobe(Vec3),
     /// The blades blurred into a disc, main and tail, once they turn fast.
@@ -497,6 +499,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         kit::rbox(m.metal, Affine3A::from_translation(Vec3::Z * 0.75), Vec3::new(0.62, 0.012, 0.22), 0.004, 1), kit::rbox(m.metal, Affine3A::from_translation(Vec3::Z * 0.75), Vec3::new(0.012, 0.62, 0.22), 0.004, 1)];
     let hull = merged(scene, &hull);
     let flame = scene.add_mesh(&primitives::sphere(flame, 8, 12).mesh());
+    for k in 0..HYDRAS_SHOWN { for f in [false, true] { pieces.push(piece(if f { flame } else { hull }, Pose::Hydra { k, flame: f })); } }
     for k in 0..MISSILES_SHOWN { pieces.push(piece(hull, Pose::Missile(k))); pieces.push(piece(flame, Pose::Flame(k))); }
     // What a vehicle blown up scatters: bits of its paint, soot and bare metal.
     let shards: Vec<usize> = [painted.body, burnt.body, burnt.metal, burnt.canvas, painted.metal].map(|mat| scene.add_mesh(&primitives::cube(mat).mesh())).into();
@@ -516,6 +519,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
 /// radius in metres.
 const RINGS: usize = 3;
 const MISSILES_SHOWN: usize = 8;
+const HYDRAS_SHOWN: usize = 32;
 /// Shards of blown up vehicles at once, and how far round the objective
 /// they find ground.
 const SHARDS: usize = 4096;
@@ -843,6 +847,12 @@ impl Layout {
                 // Clear of the ground by more than its coarser patches are off.
                 Pose::Sign { n, k } => world.plan.city.as_ref().and_then(|c| city::held(c, n, k, world.clock() - (1.0 - alpha) / rotorwash::TICK_HZ)),
                 Pose::Scorch(k) => Some(&world.plan.targets[k]).filter(|t| t.wrecked() && t.kind != TargetKind::Man).map(|t| Affine3A::from_scale_rotation_translation(Vec3::new(1.0, 1.0, 1.0) * (t.dead * 12.0).clamp(0.05, 1.0), Quat::from_rotation_y(k as f32 * 2.1), t.pos + Vec3::Y * 0.05)),
+                Pose::Hydra { k, flame } => world.hydras.get(k).filter(|r| !flame || r.burning()).map(|r| {
+                    let at = Affine3A::from_rotation_translation(Quat::from_rotation_arc(Vec3::NEG_Z, r.vel.normalize_or(Vec3::NEG_Z)), r.prev.lerp(r.pos, alpha));
+                    if !flame { return at * Affine3A::from_scale(Vec3::new(0.42, 0.42, 0.75)); }
+                    let wide = (Vec3::from(at.translation).distance(world.body.pos) * THIN).max(0.11 + 0.03 * (r.age * 190.0).sin());
+                    at * Affine3A::from_scale_rotation_translation(Vec3::new(wide, wide, wide * 4.0), Quat::IDENTITY, Vec3::Z * (0.7 + wide * 3.0))
+                }),
                 Pose::Missile(k) | Pose::Flame(k) => world.missiles.iter().chain(&world.rockets).nth(k).map(|r| {
                     let dir = r.vel.normalize_or(Vec3::NEG_Z);
                     let at = Affine3A::from_rotation_translation(Quat::from_rotation_arc(Vec3::NEG_Z, dir), r.prev.lerp(r.pos, alpha));

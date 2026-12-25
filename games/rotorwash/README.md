@@ -161,7 +161,9 @@ is at. The laser pips low on a spot of ground and twice, higher, on a target. A 
 picture, in plain sight) or else on the ground there, and the sight, laser and gun
 stay there; Y switches head aiming off and on; X changes between eyes and camera; the
 left stick zooms the camera smoothly, forward is in. B in the air (or the NVS MODE and VIDEO switches) changes the
-vision. Pilot: with the stick in the hand the trigger fires a Hellfire straight at
+vision. Pilot: X changes between Hellfires and Hydra rockets (`sim/src/hydra.rs`),
+which fly straight, leave in a ripple while the trigger is held and come down
+where the round cross is, so the whole aircraft is the aim. With the stick in the hand the trigger fires them, or a Hellfire straight at
 the cross where the nose points, or at a vehicle within 3 degrees of it; a lock of
 the gunner's goes first. It climbs only over a ridge in between.
 
@@ -279,5 +281,5 @@ Open:
   pad show large flat leaves, and tree shadows are the largest pass there. No Quest
   standalone build: the Quest's minimum renderer cannot draw the procedural terrain.
 - Online co-op (each seat on its own machine); now one machine only.
-- Rocket pods, a damage model of our own aircraft beyond a health bar,
+- A damage model of our own aircraft beyond a health bar,
   glass in the canopy.

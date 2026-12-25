@@ -199,6 +199,8 @@ impl Sounds {
                 }
                 Event::Shot { .. } => { self.play("gun", &[], Play { place: Place::At(TURRET.to_array()), spread: 0.4, lfe: 0.4, falloff: Falloff { reference: 6.0, ..Default::default() }, ..Default::default() }.db(-4.0)); }
                 Event::Launch { .. } => { self.play("missile", &[], Play { place: Place::At([1.5, -0.6, -4.0]), spread: 0.5, lfe: 0.5, falloff: Falloff { reference: 6.0, ..Default::default() }, ..Default::default() }.db(-1.0)); }
+                Event::Hydra { .. } => { self.play("hydra", &[], Play { place: Place::At([1.2, -0.6, -2.5]), spread: 0.5, lfe: 0.35, falloff: Falloff { reference: 6.0, ..Default::default() }, ..Default::default() }.db(-3.0)); }
+                Event::Armed { .. } => { self.play("mark", &[], near(Vec3::new(0.0, 0.6, -1.0))); }
                 Event::Rocket { pos } => { self.play("missile", &[], far(pos, 70.0, 0.0)); }
                 Event::RocketBurst { pos } => { self.play("explosion", &[], far(pos, 110.0, 0.0)); }
                 Event::Burst { pos } => { self.play("explosion", &[], far(pos, 190.0, 3.0)); }

@@ -6,6 +6,7 @@
 //! one [`SeatInput`] per seat and draws [`World`].
 pub mod city;
 pub mod escort;
+pub mod hydra;
 pub mod spotting;
 pub mod trees;
 pub mod village;
@@ -46,7 +47,7 @@ pub struct SeatInput {
     pub take_controls: bool,
     /// Where the helmet looks, body frame (the gun follows the gunner's).
     pub look: Vec3,
-    /// The gunner's gun, or the pilot's Hellfires.
+    /// The gunner's gun, or what the pilot chose ([`hydra::Weapon`]).
     pub fire: bool,
     /// The gunner steers the line of sight by hand ([`Self::slew`]), not with
     /// the helmet, also while looking out with their own eyes.
@@ -62,6 +63,8 @@ pub struct SeatInput {
     /// Lock the sight on the vehicle nearest its crosshair, else on the spot
     /// of ground it looks at, or let go of it.
     pub lock: bool,
+    /// The pilot changes between Hellfires and rockets.
+    pub weapon: bool,
     /// The computer sits there, not a person.
     pub computer: bool,
 }
@@ -172,6 +175,10 @@ pub enum Event {
     /// A rocket of the enemy, the same.
     Rocket { pos: Vec3 },
     RocketBurst { pos: Vec3 },
+    /// One of our own rockets leaves its pod.
+    Hydra { pos: Vec3 },
+    /// The pilot chose this weapon.
+    Armed { weapon: hydra::Weapon },
     /// The driver of the car on the radio.
     Call { call: escort::Call },
     /// Somebody who had nothing to do with it was hit.
@@ -319,6 +326,12 @@ pub struct World {
     pub rockets: Vec<Missile>,
     pub missiles_left: u32,
     launch_cooldown: f32,
+    pub weapon: hydra::Weapon,
+    pub hydras: Vec<hydra::Hydra>,
+    pub hydras_left: u32,
+    /// Where a rocket fired now comes down, while they are chosen.
+    pub hydra_aim: Option<Vec3>,
+    ripple: f32,
     /// Laser range along the gunner's line of sight, metres.
     pub laser: Option<f32>,
     /// Each seat's picture: daylight, night vision or thermal.
@@ -381,7 +394,7 @@ impl World {
         let intel = spotting::brief(&plan);
         Self { intel, computers: [false; 2], looking: 0, searching: 0.0, frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
             flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, heads: [Vec2::ZERO; 2], prev_heads: [Vec2::ZERO; 2], held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_zoom: 0.0, prev_zoom: 0.0, zooming: 0.0, zoom_to: None, track: None, under: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
-            crashed: false, fatal: None, closing: None, mark: None, by_hand: false, on_screen: false, rested: Vec2::ZERO, head_aim: true, missiles: Vec::new(), rockets: Vec::new(), missiles_left: MISSILES, launch_cooldown: 0.0, on_ground: true,
+            crashed: false, fatal: None, closing: None, mark: None, by_hand: false, on_screen: false, rested: Vec2::ZERO, head_aim: true, missiles: Vec::new(), rockets: Vec::new(), missiles_left: MISSILES, launch_cooldown: 0.0, weapon: Default::default(), hydras: Vec::new(), hydras_left: hydra::HYDRAS, hydra_aim: None, ripple: 0.0, on_ground: true,
             // Parked with the blades on the diagonals, clear of the windscreen.
             rotor_azimuth: std::f32::consts::FRAC_PI_4, tail_azimuth: 0.0, prev_rotor: [std::f32::consts::FRAC_PI_4, 0.0], tick: 0, events: Vec::new(),
             enemy_cooldown: vec![3.0; targets], rng: 0x9e37_79b9_7f4a_7c15 }
@@ -425,7 +438,7 @@ impl World {
         (self.track, self.mark, self.under) = (None, None, None);
         self.rockets.clear();
         for m in &mut self.missiles { m.target = None; }
-        (self.rounds_left, self.missiles_left, self.damage) = (1200, MISSILES, 0.0);
+        (self.rounds_left, self.missiles_left, self.hydras_left, self.damage) = (1200, MISSILES, hydra::HYDRAS, 0.0);
     }
 
     fn random(&mut self) -> f32 {
@@ -760,7 +773,8 @@ impl World {
         self.since_hit += dt;
         if self.since_hit > MEND_AFTER { self.damage = (self.damage - MEND * dt).max(0.0); }
         self.gun(input[1], ground, dt);
-        self.hellfires(input[0].fire, ground, dt);
+        self.hellfires(input[0].fire && self.weapon == hydra::Weapon::Hellfire, ground, dt);
+        self.hydras(input[0].weapon, input[0].fire, ground, dt);
         for (k, t) in self.plan.targets.iter_mut().enumerate().filter(|(_, t)| t.present && !t.standing()) {
             t.dead += dt;
             t.still();
@@ -1387,7 +1401,7 @@ impl World {
             "cautions": self.systems.cautions.iter().map(|c| c.text()).collect::<Vec<_>>(),
             "step": self.progress.current_step().map(|k| self.plan.checklist[k].text.clone()),
             "waypoint": self.progress.waypoint, "targets_left": self.plan.targets.iter().filter(|t| t.alive()).count(),
-            "houses": self.plan.houses.len(), "car": self.plan.escort.as_ref().map(|e| (e.done(), self.plan.targets[e.car].health)), "damage": self.damage, "closing": self.closing, "rounds": self.rounds_left, "sight": self.sight, "tads": self.tads.to_array(), "tads_zoom": self.tads_zoom, "track": self.track, "mark": self.mark.map(|m| m.to_array()), "fatal": self.fatal, "head_aim": self.head_aim, "missiles_left": self.missiles_left, "missiles": self.missiles.len(), "laser": self.laser, "vision": self.vision,
+            "houses": self.plan.houses.len(), "car": self.plan.escort.as_ref().map(|e| (e.done(), self.plan.targets[e.car].health)), "damage": self.damage, "closing": self.closing, "rounds": self.rounds_left, "sight": self.sight, "tads": self.tads.to_array(), "tads_zoom": self.tads_zoom, "track": self.track, "mark": self.mark.map(|m| m.to_array()), "fatal": self.fatal, "head_aim": self.head_aim, "missiles_left": self.missiles_left, "missiles": self.missiles.len(), "weapon": self.weapon, "hydras_left": self.hydras_left, "laser": self.laser, "vision": self.vision,
         })
     }
 }

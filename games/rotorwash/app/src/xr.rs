@@ -289,7 +289,8 @@ impl VrGame {
         input.take_controls = seat == Seat::Pilot && !flying && (c.pressed.has(Buttons::SOUTH) || holding && c.pressed.has(Buttons::RIGHT_SHOULDER));
         if input.press.is_none() {
             let find = |id: &str| g.world.cockpit.find(seat, id);
-            if c.pressed.has(Buttons::WEST) { input.press = find("sight"); }
+            if c.pressed.has(Buttons::WEST) && flying && seat == Seat::Pilot { input.weapon = true; }
+            else if c.pressed.has(Buttons::WEST) { input.press = find("sight"); }
             else if c.pressed.has(Buttons::EAST) && hover.is_none() && (full || flying || self.gunning) { input.press = find("vision"); }
             else if c.pressed.has(Buttons::NORTH) { input.press = find("head_aim"); }
         }
@@ -337,7 +338,7 @@ impl VrGame {
             }
         }
         // The gunner's trigger fires, unless the hand was at a switch when it
-        // was pulled: then it works that. The pilot's Hellfires leave only
+        // was pulled: then it works that. The pilot's weapons leave only
         // from the hand that holds the stick.
         if !c.held.has(Buttons::RIGHT_TRIGGER) { self.firing = false; }
         else if c.pressed.has(Buttons::RIGHT_TRIGGER) { self.firing = hover.is_none() && self.fingers[1].on().is_none() && self.grabs[1].is_none(); }
