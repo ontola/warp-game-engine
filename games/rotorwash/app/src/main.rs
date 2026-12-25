@@ -17,15 +17,18 @@
 mod fly;
 mod art;
 mod bake;
+mod camp;
 mod displays;
 mod game;
 mod hands;
 mod kit;
+mod land;
 mod menu;
 mod models;
 mod rig;
 mod sound;
 mod studio;
+mod wrecks;
 
 use std::path::PathBuf;
 
@@ -37,11 +40,20 @@ fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
     let arg = |k: &str| args.windows(2).find(|w| w[0] == k).map(|w| w[1].clone());
     let has = |k: &str| args.iter().any(|a| a == k);
+    // Two eyes at full resolution, 90 times a second: the cheapest shading and trees that
+    // still looks right. A variable set to 0 switches it off again.
+    let vr = ["--vr", "--vr-shot", "--vr-bench"].iter().any(|k| has(k));
+    if vr {
+        for name in ["KERN_COMPACT_SHADE", "KERN_FOOTPRINT_LOD", "KERN_FOREST_CARDS", "KERN_COMPACT_MIRROR"] {
+            if std::env::var_os(name).is_none() { unsafe { std::env::set_var(name, "1"); } }
+        }
+    }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let opts = game::Options {
         seed: arg("--seed").map(|s| s.parse().map_err(|_| "--seed N")).transpose()?.unwrap_or(1),
         players: arg("--players").map(|s| s.parse().map_err(|_| "--players 1|2")).transpose()?.unwrap_or(1),
         vr: has("--vr"),
+        clouds: !vr,
         hot: has("--hot"),
         at_objective: has("--at-objective"),
         remember: arg("--do").is_none() && arg("--frames").is_none(),

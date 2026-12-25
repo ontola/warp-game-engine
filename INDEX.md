@@ -192,7 +192,10 @@ Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/a
 - **Assets**
   - `assets/apache/`: copy of Donut Patrol's helicopter (CC BY 4.0).
   - Cockpit layout and mission as Luau data: `data/cockpit.luau`, `data/mission.luau`.
+  - Army camp generated in code, `app/src/camp.rs`: ridge tent, crates under a camouflage net, sandbag ring, fuel drums, lattice mast [reusable, with `kit.rs`]; army lorry and twin gun in `models.rs`.
 - **Logic**
+  - Vehicles that come apart: parts blacken, are shot off, fly, bounce and lie burnt, `app/src/wrecks.rs`, with the parts of a truck and an anti-aircraft gun in `app/src/models.rs` [reusable].
+  - A flying route along valleys (Dijkstra over the ground's height, rings in the air) `sim/src/mission.rs` `route` [reusable].
   - Helicopter flight model (thrust along the mast, ground effect, ETL, SAS, wheels, rotor strikes) `sim/src/flight.rs` [reusable].
   - Aircraft systems: battery, APU, two turbine starts, generators, rotor governor, cautions `sim/src/systems.rs` [reusable for any vehicle start-up].
   - Clickable cockpit: switches as data, ray picking per seat, guards and levers `sim/src/cockpit.rs` [reusable].

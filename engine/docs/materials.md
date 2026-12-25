@@ -31,6 +31,11 @@ Warp samples grain and relief on the undeformed mesh, using the length of
 each transformed axis to keep the pattern in metres. The branch and wind
 transforms carry relief normals with the wood.
 
+Bark fades to its mean colour where a pixel covers more than about a fifth of a
+plate (gone at four fifths), so far trunks do not speckle and skip the cell
+search. The scale is in metres of the placed tree: for trees scaled far beyond
+life size, scale the material's plates along.
+
 ## Procedural car surfaces
 
 Set `"extras": {"warpCar": {...}}` on an opaque, untextured or textured glTF

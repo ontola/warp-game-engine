@@ -24,15 +24,21 @@ through the TADS, the nose sight: a gyro-steadied camera with four fields of
 view in day colour, night vision or thermal. In the headset the gunner looks
 all round from under the nose, the cockpit and the airframe gone, in stereo:
 the two eyes' cameras stand up to half a metre apart, so that the valley has
-depth. The horizon stays level, the right stick turns the view and the gun
-follows the head. Zoomed in it is a stereo picture ahead, steered with head and
-stick. X brings the cockpit back, where the sight display shows the camera live
-while you look at it.
+depth. The horizon stays level and the right stick turns the view. Zoomed in it
+is a stereo picture ahead. The gunner starts with their own eyes in the
+cockpit, where the sight display shows the camera live while you look at it; X
+changes between the two.
+
+Both seats see a small green box low in the view: all the sight and the gun
+reach from this aircraft, with a frame and a dot where the gunner looks. It
+turns amber near a limit. The gunner's figure turns its head the same way.
 
 The computer pilot takes the controls whenever nobody has them, from any
 attitude. It looks a kilometre ahead along its way and never flies faster than
-it can climb over what stands there; at the objective it slides from side to
-side in sight of the vehicles. Damage wears off after five seconds out of the
+it can climb over what stands there. At the objective it hangs low, about 50 m
+over the ground, where nothing hides the vehicles, slides from side to side and
+keeps its nose on them, so that the gunner always has something in reach
+(`crew::find_hold`, `crew::in_the_gunners_arc`). Damage wears off after five seconds out of the
 fire.
 
 In the headset the hands work the cockpit: a fingertip pushes keys and throws
@@ -53,7 +59,7 @@ explaining lives there; nothing on the screen repeats the keys.
 
 ```
 cargo run --release -p rotorwash-app -- [--players 1|2] [--seed N] [--hot] [--at-objective] [--ai off]
-powershell -ExecutionPolicy Bypass -File games\rotorwash\tools\vr.ps1 [-Hot] [-AtObjective] [-Scale 0.8]
+powershell -ExecutionPolicy Bypass -File games\rotorwash\tools\vr.ps1 [-Hot] [-AtObjective] [-Scale 0.73]
 ```
 
 `vr.ps1` builds, puts Khronos' `openxr_loader.dll` beside the executable the
@@ -78,8 +84,8 @@ targets (gunner practice).
 | Space, Ctrl / left stick up, down | climb, sink; centred it holds its height |
 | Q, E / left stick left, right | turn |
 | LT held while flying | the right stick looks around |
-| Right click / LT in the TADS | lock the sight on the nearest vehicle, or let go |
-| Hold left click / RT | fire the gun (gunner, airborne; the first shot switches MASTER ARM and GUN on) |
+| Right click / LT (gunner) | lock the sight on the vehicle in the crosshair, else on that spot on the ground; again lets go |
+| Hold left click / RT | gunner: fire the gun (airborne; the first shot switches MASTER ARM and GUN on). Pilot with the controls: a Hellfire |
 | T / X | sight: helmet (head) or TADS (camera) |
 | N / LB | vision: day, night vision, thermal white hot, black hot (LB while someone else flies) |
 | G / RB | TADS zoom (RB while someone else flies) |
@@ -94,18 +100,26 @@ stick: tilt. For fine work hold a control in the hand: with the right grip
 closed the glove is on the stick and the wrist tilts and twists it, with the
 left grip closed the raised or lowered hand works the power; where the hand
 closed is the centre, and it never reaches the thumbstick's speed. Left stick
-press changes seats; the gunner's seat opens the camera at once when there is
-power. Gunner: head, right stick or the hand with the right grip closed aim,
-trigger fires, left trigger locks, right stick press zooms, X camera on or off.
-B in the air (or the NVS MODE and VIDEO switches) changes the vision.
+press changes seats. Weapons answer only a hand that holds their controls; an
+open hand works switches. Gunner: hold the right grip, then the stick turns the
+sight fast, the wrist finely, and the trigger fires. A (or the left trigger)
+locks on a vehicle or on the ground, and the sight, laser and gun stay there; Y
+lets the head aim instead of the hand; X changes between eyes and camera; right
+stick press zooms. B in the air (or the NVS MODE and VIDEO switches) changes the
+vision. Pilot: with the stick in the hand the trigger fires a Hellfire at the
+gunner's lock, or else at the vehicle nearest the nose.
 
 A window on the PC shows what the left eye sees (`warp_xr`'s mirror); closing
 it, or "Quit the game" in the menu, ends the game. With the headset off the
 game is silent.
 
-The waypoint to fly to is marked over the world in every direction, in the
-headset and on a screen, with an arrow at the edge of the view when it is out
-of sight. In the headset its name and distance show when you look at it.
+Rings in the air lead to the objective, the next three lit. `mission::route`
+lays them: along the valleys, round the mountains instead of over them, 450 m
+apart, 60 m above the highest ground around each and never steeper than 16 %.
+Out of view an arrow at the edge points to the next.
+
+A hard crash ends the sortie at once: black, silent, and the menu two seconds
+later. The aircraft doesn't bounce.
 
 Nothing to read is locked to the head: text there sits in the corner of the eye
 and cannot be read. Speed, height, heading, the way to go and messages stand in
@@ -114,7 +128,7 @@ the room. At the widest zoom the camera turns exactly with the head, so its
 picture stands still in the world; zoomed in it turns as much less as it is
 magnified.
 
-`--do` also takes `lock`, `fire on|off`, `slew X Y` and `film FRAMES DIR` (24
+`--do` also takes `lock`, `fire on|off`, `destroy TARGET`, `slew X Y` and `film FRAMES DIR` (24
 frames a second as numbered PNGs) for gunnery clips.
 
 ## Cold start (mission "Ridge Watch")
@@ -129,7 +143,7 @@ on, parking brake off, take the controls and lift off. Doing things out of
 order gives cautions on the screens, never a stuck game.
 
 Then fly the route on the TSD map page (PAGE key cycles ENG, TSD, FLT, CHK, CAM; +/-
-change the map range): WP1 RIVER, WP2 SADDLE, then OBJ HAWK, where the gunner
+change the map range) through the rings to OBJ HAWK, where the gunner
 destroys four trucks and two AA guns. The AA guns shoot back.
 
 Once airborne the pilot's engine page makes way for CAM: what the gunner's
@@ -145,8 +159,8 @@ pixels wide alike: a view more is fixed work.
 | --- | --- |
 | `sim/` (package `rotorwash`) | everything that decides: flight model (`flight.rs`), aircraft systems and the start-up (`systems.rs`), cockpit switches and picking (`cockpit.rs`), mission (`mission.rs`), the world tick (`lib.rs`). No renderer; `cargo test -p rotorwash`. |
 | `data/cockpit.luau` | where every panel, switch plate, switch and display sits, per seat, and what is printed there. Switches are read at each new sortie (Enter); the modelled parts at the next start. |
-| `data/mission.luau` | checklist, route and targets. Read at each new sortie. |
-| `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), the headset (`xr.rs`), quick pictures (`studio.rs`). |
+| `data/mission.luau` | checklist, objective, targets and what stands round them (`scenery`, shapes in `app/src/camp.rs`; a change there shows after a restart). |
+| `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), the camp (`camp.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
 | `sim/src/crew.rs` | the computer crew: an AI pilot that works the checklist, lifts off and flies the route to a hold short of the objective; an AI gunner that finds and shoots targets. | |
 | `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Judge a change with `warp-audio render FILE --sound NAME`. The rotor and the engines are held to recordings of real helicopters, by octave and by pulse (noise bursts at 19 Hz, no clean tones); the recordings are on branch `claude/rotorwash-media`, `ref/`. |
 | `assets/apache/` | the airframe, copied from Donut Patrol (CC BY 4.0, see its CREDITS.md). |
@@ -160,7 +174,7 @@ update), and turns `World::buildings` off.
 
 `--studio "SHOTS"` draws the aircraft without the terrain in under a minute, for
 work on the cockpit: `pilot YAW PITCH PATH [FOV]`, `gunner ...`, `outside YAW
-PATH`, `target K PATH [hot]`, and `hot`, `cold`, `press SEAT SWITCH` in between,
+PATH`, `target K PATH [hot]`, `camp K PATH`, and `shoot K ROUNDS`, `wreck K`, `hot`, `cold`, `press SEAT SWITCH` in between,
 separated by `;`.
 
 `--do "STEPS"` runs without a window and prints state JSON. Steps: `wait S`,
@@ -168,7 +182,7 @@ separated by `;`.
 `back SEAT SWITCH`, `look VIEW YAW PITCH`, `fly POWER X Y PEDALS
 SECONDS`, `outside VIEW`, `seat VIEW SEAT`, `tads AZ EL`, `tads target`,
 `menu [down|pick|back]`,
-`restart`, `hot`. `--vr-shot PATH [--eye N]` after `--do` renders both eyes of
+`restart`, `hot`, `autocrew` (the computer takes both seats). `--vr-shot PATH [--eye N]` after `--do` renders both eyes of
 the headset path side by side with the HUD's quad where it hangs (desktop GPU, no
 headset). `--wav PATH` records what the player hears during the steps. The picture
 above came from a cold start done entirely by `press` steps.
@@ -189,11 +203,16 @@ crosshair, a laser range and a gun that works out drop and lead; explosions,
 burning wrecks and smoke.
 
 Open:
-- VR: 90 frames a second is not steady. Headless on an RTX 5070 Ti at 1728x1824 an
+- VR: 90 frames a second is not steady, and the trees are why. Low over the forest at
+  1822x1962 an eye, native, compact shade (RTX 5070 Ti, headless): GPU p50/p95 13.1/15.6 ms,
+  without trees 5.4/6.4; voxel budgets, error scale and tree radius win 1 ms at most. The headset
+  runs with `KERN_COMPACT_SHADE=1 KERN_FOOTPRINT_LOD=1 KERN_FOREST_CARDS=1
+  KERN_COMPACT_MIRROR=1`, native, scale 0.73 and no clouds unless
+  a variable says otherwise. `RW_FULL_BLASTS=0` lowers the explosions for measuring. Before that, headless on an RTX 5070 Ti at 1728x1824 an
   eye, `temporal-quality`, p50/p95 GPU ms: in flight 8.3/10.7, gunner's cockpit
   10.6/13.1, on the pad among the trees 13.0/16.4 (11.1 is 90). In the headset the last
   measured version, before CPU and GPU overlapped, ran at about 41. No Quest
   standalone build: the Quest's minimum renderer cannot draw the procedural terrain.
 - Online co-op (each seat on its own machine); now one machine only.
-- Rocket pods, damage model beyond a health bar,
+- Rocket pods, a damage model of our own aircraft beyond a health bar,
   glass in the canopy.

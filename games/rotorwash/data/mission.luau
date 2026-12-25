@@ -1,8 +1,9 @@
--- The sortie: start-up checklist, route and objective. Places are given
+-- The sortie: start-up checklist and objective. Places are given
 -- as a bearing (degrees from north, clockwise) and a distance from the
 -- forward operating base; the game puts them on the terrain.
 -- Live reload: edits apply when a new sortie starts.
 -- The objective moves to the flattest spot near its place, on a levelled yard.
+-- The rings of the route there are laid out by the game (mission.rs `route`).
 -- `side` prints the console a switch is on (L or R) on the paper checklist.
 -- `check` names a condition the simulation knows (mission.rs CHECKS).
 
@@ -30,10 +31,6 @@ return {
 		name = "Ridge Watch",
 		briefing = "Hostile vehicles are moving through the high valley. Start up, fly the route and find them.",
 		checklist = checklist,
-		route = {
-			{ name = "WP1 RIVER", bearing = 35, distance = 1400 },
-			{ name = "WP2 SADDLE", bearing = 60, distance = 2900 },
-		},
 		objective = { name = "OBJ HAWK", bearing = 70, distance = 4300, radius = 450 },
 		-- Around the objective: metres east and north of its centre, and facing.
 		targets = {
@@ -43,6 +40,22 @@ return {
 			{ kind = "truck", east = 40, north = 30, heading = 100 },
 			{ kind = "aa", east = 70, north = -40, heading = 250 },
 			{ kind = "aa", east = -90, north = 60, heading = 230 },
+		},
+		-- What stands round them, to look at: tent, stores, sandbags, drums, mast.
+		scenery = {
+			{ kind = "sandbags", east = 70, north = -40, heading = 250 },
+			{ kind = "sandbags", east = -90, north = 60, heading = 230 },
+			{ kind = "tent", east = -58, north = 42, heading = 172 },
+			{ kind = "tent", east = -47, north = 44, heading = 175 },
+			{ kind = "tent", east = -36, north = 45, heading = 178 },
+			{ kind = "tent", east = -4, north = 52, heading = 92 },
+			{ kind = "stores", east = 24, north = 52, heading = 185 },
+			{ kind = "stores", east = -44, north = -8, heading = 80 },
+			{ kind = "stores", east = 52, north = -26, heading = 240 },
+			{ kind = "drums", east = 12, north = 44, heading = 20 },
+			{ kind = "drums", east = -18, north = -6, heading = 100 },
+			{ kind = "drums", east = 60, north = 12, heading = 200 },
+			{ kind = "mast", east = -20, north = 58, heading = 0 },
 		},
 	},
 }

@@ -2217,13 +2217,21 @@ fn stage_sun_visibility(p:vec3<f32>,plane_n:vec3<f32>)->f32 {
     // A 4x4 tent (two texels each way) instead of a 2x2 bilinear footprint:
     // with metre-wide texels the bilinear edge stair-stepped into sharp,
     // jagged teeth on far canyon walls (Joep, 10 December 2026).
+    // Taps past the receiver's own triangle count too, on its plane with room
+    // for a fold of the ground there (a texel's worth of depth). Leaving them
+    // out gave every triangle of a hill its own answer, and a tree's shadow
+    // edge fell apart into lit and dark triangles. Not on faces steep to the
+    // sun, whose plane runs away within a texel.
+    let fold=far_sun.params.x*length(row_z);
+    let gentle=dot(gradient,gradient)<4.*fold*fold;
     var lit=0.;var total=0.;
     for(var y=-1;y<3;y++){for(var x=-1;x<3;x++){
         let pixel=clamp(base+vec2<i32>(x,y),vec2<i32>(0),size-1);
-        if clipped && (orientation==0. || !shadow_triangle_contains(vec2<f32>(pixel),triangle[0],triangle[1],triangle[2],orientation)){continue;}
+        let outside=clipped && (orientation==0. || !shadow_triangle_contains(vec2<f32>(pixel),triangle[0],triangle[1],triangle[2],orientation));
+        if outside && !gentle {continue;}
         let away=abs(vec2<f32>(base+vec2<i32>(x,y))-q);
         let weight=max(0.,2.-away.x)*max(0.,2.-away.y);
-        let reference=c.z+dot(gradient,vec2<f32>(pixel)-q)-epsilon;
+        let reference=c.z+dot(gradient,vec2<f32>(pixel)-q)-epsilon-select(0.,fold,outside);
         lit+=weight*select(0.,1.,reference<=textureLoad(far_sun_tex,pixel,0,0));total+=weight;
     }}
     if total>1e-8 {return lit/total;}
@@ -2929,6 +2937,14 @@ fn bark_surface(p: vec3<f32>, n: vec3<f32>, plate: f32, tint: vec3<f32>, kind: f
     let q = p / max(plate, 0.01);
     if kind >= 1.0 { return smooth_bark(q, n, tint, kind - 1.0); }
     let depth = 1.0 - kind;
+    // Once a pixel covers a good part of a plate, single samples of plate or
+    // furrow speckle the trunk: fade to the bark's mean colour (the averages
+    // below, over 300,000 points of this pattern). Far trunks skip the
+    // cell search altogether.
+    let blur = smoothstep(0.2, 0.8, max(length(fp.dx), length(fp.dy)) / max(plate, 0.01));
+    let mean_plate = min(vec3<f32>(0.130, 0.086, 0.068) * tint / vec3<f32>(0.11, 0.065, 0.045), vec3<f32>(0.85));
+    let far = Bark(mix(mean_plate, vec3<f32>(0.057, 0.032, 0.019), 0.255 * depth), n, 0.89, 1.0 - 0.16 * depth);
+    if blur >= 1.0 { return far; }
     let h = bark_height(q);
     let t1 = normalize(cross(n, vec3<f32>(0.0, 1.0, 0.0)) + vec3<f32>(1e-4, 0.0, 0.0));
     let t2 = cross(n, t1);
@@ -2952,7 +2968,8 @@ fn bark_surface(p: vec3<f32>, n: vec3<f32>, plate: f32, tint: vec3<f32>, kind: f
     let furrow = mix(vec3<f32>(0.02, 0.015, 0.012), vec3<f32>(0.12, 0.06, 0.03), fibre);
     let albedo = mix(plates, furrow, smoothstep(0.2, 0.7, h.z) * depth);
     let normal = normalize(n - (t1 * d1 + t2 * d2) * 0.07 * depth);
-    return Bark(albedo, normal, mix(0.86, 0.98, h.z), mix(1.0, 0.35, h.z * depth));
+    return Bark(mix(albedo, far.albedo, blur), normalize(mix(normal, n, blur)),
+                mix(mix(0.86, 0.98, h.z), far.rough, blur), mix(mix(1.0, 0.35, h.z * depth), far.ao, blur));
 }
 // Rest vertices are shared by the static mesh and all posed branches. Both
 // visibility paths interpolate them on the actual deformed triangle.
@@ -5395,6 +5412,10 @@ override LIGHT_TILES: bool = true;
 // nearer than 33 m (shimmer, uncached reads). KERN_FOOTPRINT_LOD=1 opts in:
 // on an Adreno 740 it made the pass 3.4x slower (2026-11-25, cause open).
 override FOOTPRINT_LOD: bool = false;
+// KERN_COMPACT_MIRROR=1: water, metal and paint in the compact pass mirror
+// the sky and catch the sun (`simple_mirror`). Opt-in: more registers than
+// a phone's shade pass can spare.
+override COMPACT_MIRROR: bool = false;
 // KERN_SPLIT_SHADE=1 (the Android phone host's default): the compact pass
 // as two smaller kernels, the surface (triangle, material, albedo, sun) into
 // `surface_out` and then the light (GI, lamps, styling, fog) from it. One
@@ -5469,6 +5490,21 @@ fn local_light_tile(gid: vec3<u32>, lane: u32) -> u32 {
     return atomicLoad(&light_tile_mask);
 }
 
+// What a glossy surface of the compact pass mirrors: the full pass's
+// environment and sun glint, without its traced reflections. It travels as
+// emission, so the caller divides by light.anim.y, which the light half
+// multiplies by.
+fn simple_mirror(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, dir: vec3<f32>, rough: f32, f0: vec3<f32>, sun_vis: f32) -> vec3<f32> {
+    let refl = reflect(dir, n);
+    let bounce = surface_bounce(1.0, sun_vis);
+    // The march over the terrain only for a reflection sharp enough to show it.
+    var open = 1.0;
+    if rough < 0.55 { open = reflected_visibility(p, plane_n, refl); }
+    let env = mix(bounce / PI, environment(refl, rough, bounce), open);
+    return env * env_brdf(f0, rough, max(dot(n, -dir), 1e-4))
+        + light.sun_color.rgb * light.sun_dir.w * sun_vis * ggx(n, -dir, light.sun_dir.xyz, rough, f0);
+}
+
 struct SimpleSurface { ok: bool, words: vec4<u32> };
 // The simple/compact pass for one pixel; with `split` it returns the
 // surface instead of lighting it (KERN_SPLIT_SHADE, the surface half).
@@ -5515,6 +5551,8 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
     var base=m.tint;
     var surface_emit = vec3<f32>(0.0);
     var sun_vis = 1.0;
+    // Below 0.5: open water, which mirrors the sky (terrain only).
+    var gloss_rough = 1.0;
     if terrain_lighting {
         let geometric_n = safe_normalize(cross(e1, e2));
         let plane_n = faceForward(geometric_n, dir, geometric_n);
@@ -5524,7 +5562,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             let si = SurfaceIn(u32(max(-2 - source_layer(m.layer), 0)), vis.x, p, local, n, dir, vec3<f32>(b0,b1,b2), uvs[0],uvs[1],uvs[2],
                                fp.dx, fp.dy, m.tint, m.roughness, m.metal, m.scale, light.anim.x);
             var surface: SurfaceOut;
-            if (m.flags & 2u) != 0u { surface = field_surface(si, m.layer); }
+            if (m.flags & 2u) != 0u { surface = field_surface(si, m.layer); gloss_rough = surface.rough; }
             else { surface = game_surface(si); }
             base = surface.albedo;
             n = surface.normal;
@@ -5541,9 +5579,17 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             if world_visibility.params.w > 0.5 { sun_vis = min(sun_vis, world_terrain_baked_sun(p)); }
         }
         sun_vis *= cloud_sun_transmittance(p, light.sun_dir.xyz, light.clouds, light.cloud_motion);
+        if COMPACT_MIRROR && gloss_rough < 0.5 && light.anim.y > 0.0 {
+            // Water without its sky is a dark hole in the landscape.
+            let mirror = simple_mirror(p, n, plane_n, dir, max(gloss_rough, 0.04), vec3<f32>(0.04), sun_vis);
+            // Banks and wet stone keep their own colour; only open water mirrors.
+            surface_emit += mirror * (1.0 - smoothstep(0.3, 0.5, gloss_rough)) / light.anim.y;
+        }
     }
     if SHADE_PROBE == 3u { textureStore(out_hdr,px,vec4<f32>(base*(0.2+sun_vis)+surface_emit,1.0)); return SimpleSurface(); }
     if m.layer>=0 && !(terrain_lighting && (m.flags&32770u)==32770u) {
+        // A LIVE_SCREEN holds nothing above mip 2.
+        let lod_floor = max(albedo_lod_floor(m.layer), select(0.0, 2.0, (m.flags & 16384u) != 0u));
         var uv=uvs[0]*b0+uvs[1]*b1+uvs[2]*b2;
         if has_leaf_map(m.flags, m.layer, m.scale) {
             let shift_uv = leaf_sample(normal_tex, samp, m.layer, uv, normal_lod_floor(m.layer),
@@ -5561,10 +5607,28 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             // two axes keeps slanted floors' planks (the longer axis blurred
             // them away) and aliases a little along them.
             let texels = sqrt(length(gx) * length(gy)) * f32(textureDimensions(albedo).x);
-            base*=textureSampleLevel(albedo,samp,uv,m.layer,max(log2(max(texels,1.0)),albedo_lod_floor(m.layer))).rgb;
+            base*=textureSampleLevel(albedo,samp,uv,m.layer,max(log2(max(texels,1.0)),lod_floor)).rgb;
         } else {
-            if SHADE_PROBE != 7u { base*=textureSampleLevel(albedo,samp,uv,m.layer,max(log2(max(distance(p,view.cam.xyz)*0.03,1.0))+ALBEDO_LOD_BIAS,albedo_lod_floor(m.layer))).rgb; }
+            if SHADE_PROBE != 7u { base*=textureSampleLevel(albedo,samp,uv,m.layer,max(log2(max(distance(p,view.cam.xyz)*0.03,1.0))+ALBEDO_LOD_BIAS,lod_floor)).rgb; }
         }}
+    // Paint, plastic and metal: a sheen of sky and the sun's highlight. Bare
+    // metal has no diffuse colour; lit as paint it came out white. The metal
+    // word means something else on terrain, foliage, bark and game surfaces.
+    if COMPACT_MIRROR && terrain_lighting && m.layer != -3 && (m.flags & (2u | 512u | 4096u | 32768u)) == 0u && light.anim.y > 0.0 {
+        let metal = clamp(m.metal, 0.0, 1.0);
+        let geometric_n = safe_normalize(cross(e1, e2));
+        surface_emit += simple_mirror(p, n, faceForward(geometric_n, dir, geometric_n), dir, clamp(m.roughness, 0.04, 1.0),
+            mix(vec3<f32>(0.04), base, metal), sun_vis) / light.anim.y;
+        base *= 1.0 - metal;
+    }
+    if terrain_lighting && (m.flags & 513u) == 512u {
+        // Needles shade each other inside a brush, as in the full pass
+        // (`light_point`, `full_light`): the sky a little, the sun more.
+        let brush_sun = mix(NEEDLE_BRUSH_OWN, 1.0, select(0.0, clamp(m.metal, 0.0, 1.0), m.layer == -1));
+        let brush_sky = 0.25 + 0.75 * sqrt(brush_sun);
+        base *= brush_sky;
+        sun_vis *= brush_sun / brush_sky;
+    }
     if SHADE_PROBE == 9u { textureStore(out_hdr,px,vec4<f32>(base*(0.2+sun_vis)+surface_emit,1.0)); return SimpleSurface(); }
     if split { return SimpleSurface(true, pack_surface(base, sun_vis, n, surface_emit)); }
     light_simple_surface(px, p, n, dir, base, sun_vis, surface_emit, m, inst.flags, vis.x, cl.material, tile_lights);

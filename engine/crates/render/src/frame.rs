@@ -1713,6 +1713,8 @@ pub struct Renderer {
     occlusion: crate::occlusion::Resources,
     cluster_buckets: bool,
     simple_lighting: bool,
+    /// Full explosions whatever the shading ([`Renderer::set_full_explosions`]).
+    full_explosions: bool,
     compact_shade_scene: Option<wgpu::BindGroup>,
     sharp_sprites: bool,
     fx_over_sprites: bool,
@@ -2774,7 +2776,7 @@ impl Renderer {
     }
 
     /// Reflection probes, one box per room (`reflection_probes::ProbeBox`):
-    /// the renderer captures them itself, a cube face per frame, and glossy
+    /// the renderer captures them itself, one probe per frame, and glossy
     /// surfaces inside a box reflect it where screen-space reflections miss.
     /// An empty list turns them off. A moved box is captured anew.
     pub fn set_reflection_probes(&self, boxes: &[crate::reflection_probes::ProbeBox]) -> Result<(), String> { self.probes.set(boxes) }
@@ -2783,6 +2785,12 @@ impl Renderer {
     /// (default one). New or moved boxes still get their first capture on
     /// successive frames, including while periodic refreshes are waiting.
     pub fn set_reflection_probe_interval(&self, frames: u32) { self.probes.set_interval(frames); }
+
+    /// Faces drawn per frame (1 to 6, default 6) when a probe is captured
+    /// again. Fewer spreads its cost over frames, for captures of things that
+    /// stand still; the last whole capture stays in use until the new one is
+    /// complete. A probe's first capture always takes one frame.
+    pub fn set_reflection_probe_faces(&self, faces: usize) { self.probes.set_faces(faces); }
 
     /// Draw one probe's six faces: cull, raster and shade as views, with
     /// view 0's lights, shadow maps and gi, no temporal state; then into
@@ -2813,7 +2821,7 @@ impl Renderer {
         let gi_buf = self.view_uniform(gpu, UNIFORMS, 0, "probe gi", bytemuck::bytes_of(&gi));
         let (rsm_store, rsm_none) = { let r = self.rsm.lock().unwrap(); (r.fallback_storage.clone(), r.fallback.clone()) };
         let fog_none = self.froxels.lock().unwrap().fallback.clone();
-        for (face, targets) in all.iter().enumerate() {
+        for (face, targets) in all.iter().enumerate().filter(|(face, _)| job.faces.contains(face)) {
         let mut u = view_uniform(crate::reflection_probes::face_view_proj(job.bounds.capture, face), job.bounds.capture, f * 0.5,
             [light.lod_pixels, NEAR, 0.0, CAPACITY as f32], [f, f, 1.0 / f, 1.0 / f], light.alpha_cut);
         u.fog_cull = camera_fog_cull(light);
@@ -2936,6 +2944,7 @@ impl Renderer {
         }
         self.probes.copy_face(enc, job.probe, face);
         }
+        if job.faces.end < 6 { return; }
         let t = self.query.as_ref().map(|(qs, _, _)| { names.push("probe filter"); (qs, timestamp_pair(ts)) });
         self.probes.finish(gpu, enc, job, t);
     }
@@ -3584,9 +3593,12 @@ impl Renderer {
         // identical assets, LOD thresholds, lighting and camera inputs.
         let cluster_buckets = !crate::switches::CLUSTER_BUCKETS.off();
         let occlusion = crate::occlusion::Resources::new(gpu,cluster_buckets,scene.gpu_forest.is_some(),vb);
+        // Graphics::still_sun_guard_m, or the switch.
+        let still_sun = crate::switches::STATIC_SUN_CACHE.on()
+            || (vb && scene.graphics.still_sun_guard_m > 0.0 && scene.gpu_forest.is_none() && !crate::switches::STATIC_SUN_CACHE.off());
         let simple_cull=crate::switches::SIMPLE_CULL.var().map_or(scene.graphics.simple_mesh_culling,|v|v=="1")
             && plain_meshes && !instance_groups.allocated() && !cluster_traversal.enabled && !occlusion.enabled
-            && !crate::switches::STATIC_SUN_CACHE.on()
+            && !still_sun
             && !crate::switches::INSTANCE_BROADPHASE.on();
         let early_grass_cull = !crate::switches::EARLY_GRASS_CULL.off();
         let far_trees = if scene.voxel_forest.is_some() { f64::from(scene.voxel_far_distance_m) } else { 0.0 };
@@ -3641,7 +3653,7 @@ impl Renderer {
             });
             (make("cull_cached_sun"),make("cull_spatial_cached_sun"))
         });
-        let static_sun = if crate::switches::STATIC_SUN_CACHE.on() {
+        let static_sun = if still_sun {
             Some(crate::static_sun::StaticSun::new(gpu, scene, SHADOW_SIZE)
                 .expect("static sun cache exceeds device/source limits"))
         } else { None };
@@ -3723,7 +3735,10 @@ impl Renderer {
         let sun_scene_bounds = (scene.gpu_forest.is_some() || (scene.stage_sun && !crate::switches::SUN_SCENE_DEPTH.off())
             || crate::switches::SUN_SCENE_DEPTH.on())
             .then(|| std::sync::Mutex::new(crate::stability::SunSceneBounds::from_scene(scene)));
-        let sun_cache_guard_m=crate::static_sun::configured_guard(crate::switches::SUN_CACHE_GUARD_METRES.get().as_deref());
+        let sun_cache_guard_m=match crate::switches::SUN_CACHE_GUARD_METRES.get() {
+            None if still_sun => scene.graphics.still_sun_guard_m.clamp(0.0, 128.0),
+            value => crate::static_sun::configured_guard(value.as_deref()),
+        };
         let sun_guard_bounds=(sun_cache_guard_m>0.0)
             .then(||std::sync::Mutex::new(crate::stability::SunSceneBounds::from_scene(scene)));
         startup.mark("sun_scene_bounds");
@@ -3784,6 +3799,7 @@ impl Renderer {
         if crate::switches::PHONE_GI.on() { shade_constants.push(("GI_PHONE", 1.0)); }
         if crate::switches::LIGHT_TILES.off() { shade_constants.push(("LIGHT_TILES", 0.0)); }
         if crate::switches::FOOTPRINT_LOD.on() { shade_constants.push(("FOOTPRINT_LOD", 1.0)); }
+        if crate::switches::COMPACT_MIRROR.on() { shade_constants.push(("COMPACT_MIRROR", 1.0)); }
         if let Some(bias) = crate::switches::ALBEDO_LOD_BIAS.parse::<f64>() { shade_constants.push(("ALBEDO_LOD_BIAS", bias)); }
         split_constants.extend(shade_constants[split_constants.len()..].iter().map(|&(k, v)| if k == "SHADE_CLASS" { (k, 0.0) } else { (k, v) }));
         let shade_entry = if compact_shade {"shade_compact"} else if simple_lighting {"shade_simple"} else {"shade"};
@@ -4096,7 +4112,7 @@ impl Renderer {
             prepare_tree_phase,recover_tree_clusters,
             occlusion,
             cluster_buckets,
-            simple_lighting, compact_shade_scene,
+            simple_lighting, full_explosions: false, compact_shade_scene,
             terrain_shadow_sun: std::sync::Mutex::new(light.terrain_shadow_sun()),
             sharp_sprites: scene.graphics.sharp_sprites,
             fx_over_sprites: scene.graphics.fx_over_sprites,
@@ -5925,15 +5941,21 @@ impl Renderer {
 
     /// Whether the current lighting path and requested device limits support the smoke volume.
     pub fn supports_baked_explosion_smoke(&self, gpu: &Gpu) -> bool {
-        !self.simple_lighting && self.minimal_forward.is_none()
+        (!self.simple_lighting || self.full_explosions) && self.minimal_forward.is_none()
             && crate::fx::baked_smoke_fits(gpu.device.limits().max_texture_dimension_3d)
     }
+
+    /// Explosions as on desktop lighting, baked smoke included, also with the
+    /// simple or compact shade pass: for a game that shades cheaply on a fast
+    /// GPU (a headset's frame rate), not on a weak one. Before
+    /// [`Self::prepare_explosions`].
+    pub fn set_full_explosions(&mut self, on: bool) { self.full_explosions = on; }
 
     /// The explosion budget of this lighting profile: full on desktop
     /// lighting, low on simple lighting, minimum on the minimal forward path.
     pub fn explosion_budget(&self) -> crate::fx::ExplosionBudget {
         if self.minimal_forward.is_some() { crate::fx::ExplosionBudget::MINIMUM }
-        else if self.simple_lighting { crate::fx::ExplosionBudget::LOW }
+        else if self.simple_lighting && !self.full_explosions { crate::fx::ExplosionBudget::LOW }
         else { crate::fx::ExplosionBudget::FULL }
     }
 
@@ -7665,7 +7687,7 @@ impl Renderer {
                     volume_view.as_ref().unwrap(),&hdr_v,&main.foliage_selection,
                     up.motion.as_ref().filter(|_|motion_on && forest.has_temporal()).map(|motion|crate::voxel_forest::TemporalInputs {
                         previous_instances:motion.previous_instances(),snapshot_valid:motion.snapshot_valid()}),voxel_times.unwrap(),
-                    crate::voxel_forest::Stage::Splats, self.voxel_surface.then_some((&vis_v, &depth_v)))?;
+                    crate::voxel_forest::Stage::Splats, self.voxel_surface.then_some((&vis_v, &depth_v)), &depth_v)?;
             }
             // The first view's stored camera splats calibrate next frame's booking.
             if vi==0 {if let (Some(voxels),Some((forest,_)))=(&self.voxel_forest,&self.gpu_forest) {
@@ -8034,7 +8056,7 @@ impl Renderer {
                             volume_view.as_ref().unwrap(),&hdr_v,&main.foliage_selection,
                             up.motion.as_ref().filter(|_|motion_on && forest.has_temporal()).map(|motion|crate::voxel_forest::TemporalInputs {
                                 previous_instances:motion.previous_instances(),snapshot_valid:motion.snapshot_valid()}),voxel_times.unwrap(),
-                            crate::voxel_forest::Stage::Rest, self.voxel_surface.then_some((&vis_v, &depth_v)))?;
+                            crate::voxel_forest::Stage::Rest, self.voxel_surface.then_some((&vis_v, &depth_v)), &depth_v)?;
                     }
                     let mut vegetation_depth = None;
                     if let Some(grass) = self.grass.as_ref().filter(|_|geometry_diagnostic.grass_enabled()) {

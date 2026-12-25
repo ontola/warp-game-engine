@@ -203,6 +203,7 @@ struct TreeForm {
 fn tree_forms(scene: &mut Scene, root: &Path) -> Result<Vec<TreeForm>, String> {
     let tier = if crate::phone() { "-low" } else { "" };
     let mut forms = Vec::with_capacity(TREE_MODELS.len() * woodland::VARIANTS);
+    let first_material = scene.materials.len();
     for name in TREE_MODELS {
         let path = root.join(format!("trees/{name}{tier}.glb"));
         let trees = woodland::read(scene, &path)?;
@@ -234,6 +235,11 @@ fn tree_forms(scene: &mut Scene, root: &Path) -> Result<Vec<TreeForm>, String> {
                 bounds: Bounds { lo, hi },
             });
         }
+    }
+    // Bark plates are sized in metres for trees of some 25 m. These stand
+    // 80 to 650 m tall: scale their plates along, or a trunk is a blank wall.
+    for m in &mut scene.materials[first_material..] {
+        if m.layer == render::scene::BARK_LAYER { m.scale *= 28.; }
     }
     Ok(forms)
 }
@@ -432,7 +438,8 @@ impl Stage {
             _ => surface(scene, 6, [0.04, 0.1, 0.09], 0.8, 1.),
         };
         pause().await;
-        stage_terrain::mesh(scene, &landscape, ground_mat).await;
+        let lake = if race.biome == "forest" { water } else { f32::NEG_INFINITY };
+        stage_terrain::mesh(scene, &landscape, ground_mat, lake).await;
         if race.biome == "forest" {
             // Metres of water over the lake bed, 0..64 m, for the lake
             // surface (surfaces.wgsl kind 3, engine warp_water). The albedo
@@ -460,7 +467,12 @@ impl Stage {
                 [[0.; 2]; 4],
             );
             let mesh = scene.add_mesh(&p.mesh());
+            let first = scene.instances.len();
             scene.add_instance(mesh, Affine3A::IDENTITY);
+            // The water casts nothing. As a caster its 12 km stretched the
+            // stage's sun map to 5 m texels, and shadow edges on the hills
+            // broke into whole triangles.
+            for i in &mut scene.instances[first..] { i.flags |= render::scene::NO_SHADOW; }
         }
         let trees = Arc::new(if race.biome == "forest" {
             tree_forms(scene, root)?

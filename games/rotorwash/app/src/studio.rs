@@ -38,6 +38,8 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
     let mut tick = 0.0;
     let mut holds = [false; 2];
     let mut hands = [None; 2];
+    let parts_of = |kind| rig::vehicle_parts(kind);
+    let mut wrecks = crate::wrecks::Wrecks::new(&world.plan.targets, parts_of);
     for shot in shots.split(';').map(str::trim).filter(|s| !s.is_empty()) {
         let parts: Vec<&str> = shot.split_whitespace().collect();
         let number = |k: usize| parts.get(k).and_then(|s| s.parse::<f32>().ok()).ok_or(format!("{shot}: a number is missing"));
@@ -56,6 +58,15 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 list.optics.clear();
                 warp_xr::draw_hud(&gpu, &mut render::hud::HudRenderer::new(&gpu, wgpu::TextureFormat::Rgba8UnormSrgb)?, &list, &target)?;
                 render::write_png(std::path::Path::new(parts.get(2).ok_or("loading SECONDS PATH")?), lw, lh, &gpu.read_rgba8(&target))?;
+                continue;
+            }
+            // Shoot at target K, N rounds; `wreck K` blows it up.
+            "shoot" => { let t = world.plan.targets[number(1)? as usize].clone(); for n in 0..number(2)? as usize { wrecks.hit(&world.plan.targets, t.pos + Vec3::new((n % 3) as f32 - 1.0, 1.0, (n % 5) as f32 - 2.0)); for _ in 0..200 { wrecks.tick(|_, _| 0.0); } } continue; }
+            "wreck" => {
+                let k = number(1)? as usize;
+                world.plan.targets[k].health = 0.0;
+                wrecks.blow_up(k, &world.plan.targets[k].clone());
+                for _ in 0..1200 { wrecks.tick(|_, _| 0.0); }
                 continue;
             }
             "cold" => { world = World::new(cockpit.clone(), world.plan.clone()); continue; }
@@ -98,11 +109,16 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 watch.flir = u8::from(parts.get(3) == Some(&"hot"));
                 (Camera { pos: t.pos + Vec3::new(7.0, 3.2, -8.0), target: t.pos + Vec3::Y * 1.3, fov_y: 0.8, near: 0.1 }, Vec3::Y)
             }
+            // `camp K PATH`: one of the things standing round them.
+            "camp" => {
+                let at = world.plan.scenery.get(number(1)? as usize).ok_or(format!("{shot}: no such scenery"))?.1;
+                (Camera { pos: at + Vec3::new(10.0, 6.0, -12.0), target: at + Vec3::Y * 1.3, fov_y: 0.8, near: 0.1 }, Vec3::Y)
+            }
             other => return Err(format!("--studio: {other}?")),
         };
         let path = if parts[0] == "pilot" || parts[0] == "gunner" { parts.get(3) } else { parts.get(2) }.ok_or(format!("{shot}: no path"))?;
         tick += 0.35;
-        renderer.update_instances(&gpu, layout.first(), &layout.pose(&world, 1.0, &watch, &[], tick))?;
+        renderer.update_instances(&gpu, layout.first(), &layout.pose(&world, 1.0, &watch, &wrecks, tick))?;
         renderer.set_camera_up_axes(&[up]);
         for k in 0..7 {
             let mut list = HudDrawList::new([render::screen::SIZE; 2]);
