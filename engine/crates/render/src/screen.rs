@@ -12,11 +12,12 @@ use crate::{Gpu, Renderer};
 pub const SIZE: u32 = TEXTURE_SIZE;
 
 /// What one [`Screen::draw`] cost the CPU, milliseconds.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct ScreenStats { pub hud: HudStats, pub record_ms: f64, pub submit_ms: f64 }
 
 pub struct Screen {
     hud: HudRenderer,
+    cost: ScreenStats,
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -45,18 +46,21 @@ impl Screen {
             multiview_mask: None, cache: gpu.pipeline_cache(),
         });
         let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor { label: Some("screen mip"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
-        Ok(Self { hud, pipeline, layout, sampler })
+        Ok(Self { cost: ScreenStats::default(), hud, pipeline, layout, sampler })
     }
 
     /// Pictures for this screen's draw lists (separate from the main HUD's).
     pub fn set_image(&mut self, gpu: &Gpu, id: HudImage, picture: &crate::picture::Picture, filter: ImageFilter) { self.hud.set_image(gpu, id, picture, filter); }
     pub fn remove_image(&mut self, id: HudImage) { self.hud.remove_image(id); }
 
+    /// What the last [`Self::draw`] cost.
+    pub fn cost(&self) -> ScreenStats { self.cost }
+
     /// Draw `list` (sized `[SIZE, SIZE]`) over `background` (straight-alpha
     /// sRGB) into albedo `layer`, and rebuild its mips. Layer uv (0,0) is the
     /// list's top-left. Lists for different layers should use different text
     /// ids, or each turn shapes all its text again.
-    pub fn draw(&mut self, gpu: &Gpu, renderer: &Renderer, layer: i32, background: [f32; 4], list: &HudDrawList) -> Result<ScreenStats, String> {
+    pub fn draw(&mut self, gpu: &Gpu, renderer: &Renderer, layer: i32, background: [f32; 4], list: &HudDrawList) -> Result<(), String> {
         let texture = renderer.albedo_array();
         // A stand-in made only for its pipelines has one layer: draw there.
         let layer = if crate::frame::pipelines_only() { 0 } else { layer };
@@ -95,7 +99,8 @@ impl Screen {
         let commands = encoder.finish();
         let recorded = web_time::Instant::now();
         gpu.submit([commands]);
-        Ok(ScreenStats { hud, record_ms: (recorded - begin).as_secs_f64() * 1000.0, submit_ms: recorded.elapsed().as_secs_f64() * 1000.0 })
+        self.cost = ScreenStats { hud, record_ms: (recorded - begin).as_secs_f64() * 1000.0, submit_ms: recorded.elapsed().as_secs_f64() * 1000.0 };
+        Ok(())
     }
 }
 

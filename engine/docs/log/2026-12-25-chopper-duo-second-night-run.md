@@ -22,7 +22,7 @@ CPU over the mission 2.5/3.4. The computer pilot's 50 ms is gone (at most 2.1).
   alphabets rasterized after the landing, because `HudRenderer` only warmed a
   size that two draws in a row shared and the displays take turns. Sizes now
   count over the draws `keep_text` spans. The cause of the 254 ms is not
-  proven: `Screen::draw` returns what each part cost, and with
+  proven: `Screen::cost` tells what each part of a draw cost, and with
   `KERN_CPU_SPANS=1` the game prints every display above 5 ms.
 - **26 ms at 180 s**, the first frame with the gunner's camera on the pilot's
   display. The third view's buffers are made then. The game now draws that

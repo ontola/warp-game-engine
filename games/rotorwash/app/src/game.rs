@@ -911,7 +911,8 @@ impl Rotorwash {
                 if self.screens_shown[k] == Some(print) { continue; }
                 self.screens_shown[k] = Some(print);
                 if let Some(screen) = &mut self.screen {
-                    let cost = screen.draw(frame.gpu, renderer, layer, back, &list)?;
+                    screen.draw(frame.gpu, renderer, layer, back, &list)?;
+                    let cost = screen.cost();
                     if clock.on() && cost.hud.prepare_ms + cost.record_ms + cost.submit_ms > 5.0 { eprintln!("slow display {k}: {cost:.2?}"); }
                 }
                 break;
