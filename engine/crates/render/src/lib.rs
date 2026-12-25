@@ -93,6 +93,7 @@ pub mod placement;
 pub mod overrides;
 pub mod world_constraints;
 pub mod regions;
+pub mod rivers;
 pub mod zones;
 pub mod procedural_terrain;
 pub mod plant_growth;

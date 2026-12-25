@@ -244,6 +244,8 @@ pub(crate) struct Fly {
     pub(crate) upscale: render::upscale::UpscaleMode,
     /// Levelled bare plots a game asks for (helipads), baked with the track.
     pub(crate) pads: Vec<render::world_constraints::Footprint>,
+    /// The rivers of the game's area, made to run downhill.
+    pub(crate) rivers: Option<render::rivers::Rivers>,
     /// Roads a game lays between them.
     pub(crate) roads: Vec<Track>,
     /// Run on every scene before its renderer is built; the result arrives
@@ -263,7 +265,7 @@ impl Fly {
             sites: None, cards: None, card_fade: None, sites_building: None,
             building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, patient: false, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
             track: std::env::args().any(|a| a == "--track"), regions: None, town: std::env::args().any(|a| a == "--town"), constraints: None,
-            upscale: Default::default(), pads: Vec::new(), roads: Vec::new(), scene_extra: None, extra: None, views: Vec::new(), terrain_views: Vec::new() }
+            upscale: Default::default(), pads: Vec::new(), rivers: None, roads: Vec::new(), scene_extra: None, extra: None, views: Vec::new(), terrain_views: Vec::new() }
     }
 
     pub(crate) fn new(seed: u32, style: usize, world: World) -> Result<Self, String> {
@@ -338,11 +340,14 @@ impl Fly {
         self.constraints.as_ref().filter(|c| c.0 == self.seed && c.1 == self.style).map(|c| &c.2)
     }
 
+    /// What the land is bent to changed: the next [`Fly::bake_track`] is fresh.
+    pub(crate) fn clear_track(&mut self) { self.constraints = None; }
+
     /// Bake the --track road and --regions for the current seed and style:
     /// a winding loop about 700 m round the origin, laid on the land at
     /// grades up to 10 %, and the second biome east of x = 0.
     pub(crate) fn bake_track(&mut self) {
-        if (!self.track && self.regions.is_none() && !self.town && self.pads.is_empty() && self.roads.is_empty()) || self.current_track().is_some() { return; }
+        if (!self.track && self.regions.is_none() && !self.town && self.pads.is_empty() && self.roads.is_empty() && self.rivers.is_none()) || self.current_track().is_some() { return; }
         let (seed, style) = (self.seed, self.style());
         let regions = self.regions.map(|other| render::regions::Regions::split([style, environment(other).biome.terrain], Vec2::ZERO, 16_000.0,
             Vec2::X, 1_500.0, 600.0, seed));
@@ -371,7 +376,7 @@ impl Fly {
             }
         }
         footprints.extend(self.pads.iter().cloned());
-        let world = WorldConstraints { tracks, regions, footprints, zones, ..Default::default() }.bake(seed, &style);
+        let world = WorldConstraints { tracks, regions, footprints, zones, rivers: self.rivers.clone(), ..Default::default() }.bake(seed, &style);
         self.constraints = Some((self.seed, self.style, Arc::new(world)));
     }
 

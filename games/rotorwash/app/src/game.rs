@@ -261,11 +261,13 @@ pub fn hellfire_mark(list: &mut HudDrawList, world: &World, project: impl Fn(Vec
 
 /// A flat, dry spot near `from`: low slope over `span` metres each way, no water.
 fn flat_site(fly: &Fly, from: Vec2, span: f32) -> Vec2 {
-    let (seed, style) = (fly.seed, fly.style());
     let flatness = |p: Vec2| {
-        let s = render::terrain_field::eval(p.x, p.y, 0.0, seed, &style);
+        let s = fly.sample(p.x, p.y);
         if s.water > 0.0 || s.wet > 0.5 || s.snow > 0.2 { return f32::INFINITY; }
-        let h = |d: Vec2| render::terrain_field::height(p.x + d.x, p.y + d.y, seed, &style);
+        // Nor may the levelled plot dam a river that passes beside its middle.
+        let wet = |r: f32| (0..8).any(|k| { let d = Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * r; fly.sample(p.x + d.x, p.y + d.y).water > 0.0 });
+        if wet(span) || wet(span * 1.6) { return f32::INFINITY; }
+        let h = |d: Vec2| fly.ground(p.x + d.x, p.y + d.y);
         let c = h(Vec2::ZERO);
         [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y].map(|d| d * span).iter().map(|d| (h(*d) - c).abs()).sum::<f32>()
     };
@@ -288,6 +290,11 @@ impl Rotorwash {
         let mut def = Definition::read(&read("mission.luau")?)?;
         let world = fly::World { trees: true, buildings: false, clouds: opts.clouds, ..fly::World::default() };
         let mut fly = Fly::unbuilt(opts.seed, fly::DEFAULT_STYLE, world);
+        // The noise's rivers would climb hills: here they run down. The land
+        // is baked again below, once the pads are placed on it.
+        fly.rivers = Some(render::rivers::Rivers::trace(fly.seed, &fly.style(), Vec2::ZERO, 7000.0));
+        fly.bake_track();
+        let land = fly.current_track().cloned().ok_or("no land")?;
         let site = flat_site(&fly, Vec2::ZERO, 20.0);
         // The objective is a camp on a levelled gravel yard, so its vehicles
         // stand in the open: the flattest spot near where the mission puts it.
@@ -301,15 +308,16 @@ impl Rotorwash {
         for t in &def.targets { let q = Vec2::new(t.east, -t.north); lo = lo.min(q); hi = hi.max(q); }
         for (centre, size, yaw, feather) in [(site, Vec2::splat(70.0), -heading, 30.0), (camp + (lo + hi) * 0.5, hi - lo + Vec2::splat(36.0), 0.0, 40.0)] {
             let (seed, style) = (fly.seed, fly.style());
-            let level = render::terrain_field::height(centre.x, centre.y, seed, &style);
+            let level = land.height(centre.x, centre.y, seed, &style);
             fly.pads.extend(crate::yard::plot(centre, size, yaw, feather, level, seed));
             fly.roads.push(crate::yard::road(centre, size, level, |p| {
-                let s = render::terrain_field::eval(p.x, p.y, 4.0, seed, &style);
+                let s = land.eval(p.x, p.y, 4.0, seed, &style);
                 (s.water <= 0.0 && s.wet < 0.7).then_some(s.pos.y)
             }));
         }
         let camp = camp - site;
         def.objective.at(camp.x, camp.y);
+        fly.clear_track();
         fly.bake_track();
         let frame = rotorwash::flight::Airframe::default();
         let base = Vec3::new(site.x, fly.ground(site.x, site.y) - frame.wheels[0].y + 0.02, site.y);
