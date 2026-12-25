@@ -1267,7 +1267,11 @@ impl VoxelRenderer {
             mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba32Uint,
             usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
         }).create_view(&Default::default());
-        let splat_depth = texture("voxel splat depth", wgpu::TextureFormat::Depth32Float);
+        let splat_depth = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("voxel splat depth"), size: wgpu::Extent3d { width: raster_size.0, height: raster_size.1, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[],
+        }).create_view(&Default::default());
         let splat_capacity = self.raster.as_ref().map_or(0, |r| bounded_splat_capacity(r.capacity,u64::from(self.count),u64::from(limits.max_storage_buffer_binding_size).min(limits.max_buffer_size)));
         let splat_records = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("voxel splats"), size: (12 + 4 * u64::from(self.count) + splat_capacity) * 16,
@@ -1369,6 +1373,9 @@ impl VoxelRenderer {
         // The scene's visibility and depth: the splats draw into them and
         // shade lights them (Rest then writes their surface, no composite).
         scene_targets: Option<(&wgpu::TextureView, &wgpu::TextureView)>,
+        // The scene's depth: without scene_targets a copy of it hides the
+        // splats behind the ground and a cockpit from their own target.
+        scene_depth: &wgpu::TextureView,
     ) -> Result<(),String> {
         // Splat, pyramid and second-pass times start on the encoder, between
         // passes. Without that feature (Apple GPUs) Metal rejects the whole
@@ -1419,6 +1426,9 @@ impl VoxelRenderer {
                 if selection.is_some() {pass.dispatch_workgroups_indirect(&target.indirect,0);}
                 else {let count=self.count-self.consumer_roots;pass.dispatch_workgroups(count.min(65535), count.div_ceil(65535).max(1), 1);}
             }
+            if scene_targets.is_none() {
+                encoder.copy_texture_to_texture(scene_depth.texture().as_image_copy(), splat.depth.texture().as_image_copy(), splat.depth.texture().size());
+            }
             // Brick culling (voxel_forest.wgsl VOXEL_BRICK_CULL): the first
             // raster's depth becomes this frame's pyramid (and next frame's
             // history), then the queued bricks it does not hide draw second.
@@ -1452,7 +1462,7 @@ impl VoxelRenderer {
                         wgpu::RenderPassDepthStencilAttachment { view: depth,
                             depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), stencil_ops: None }),
                     None => (vec![Some(id)], wgpu::RenderPassDepthStencilAttachment { view: &splat.depth,
-                        depth_ops: Some(wgpu::Operations { load: if phase == 0 { wgpu::LoadOp::Clear(0.0) } else { wgpu::LoadOp::Load }, store: wgpu::StoreOp::Store }), stencil_ops: None }),
+                        depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store }), stencil_ops: None }),
                 };
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("voxel splat raster"),

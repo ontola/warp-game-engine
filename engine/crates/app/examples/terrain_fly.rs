@@ -151,6 +151,8 @@ pub(crate) struct World {
     /// Buildings on the zoned plots of a constrained world. A game that
     /// embeds this demo with its own pads turns them off.
     pub(crate) buildings: bool,
+    /// Cumulus clouds and their shadows; without them the aerial perspective stays.
+    pub(crate) clouds: bool,
     /// Baked card trees instead of the GPU forest (KERN_FOREST_CARDS=1),
     /// where there is no meadow.
     pub(crate) cards: bool,
@@ -857,7 +859,7 @@ impl Default for World {
     fn default() -> Self {
         let cards = card_forest::wanted();
         World { arboretum: false, grass: false, trees: true, tree_density: 0.6, tree_radius: if cards { card_forest::RADIUS } else { 2500.0 },
-            branch_slots: 65536, buildings: true, cards }
+            branch_slots: 65536, buildings: true, clouds: true, cards }
     }
 }
 
@@ -1046,7 +1048,7 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
     // aerial perspective. --no-clouds keeps only the aerial perspective,
     // --light sky_volume=0 the earlier distance fog.
     light.sky_volume = Some(render::sky_volume::SkyVolume {
-        clouds: (!std::env::args().any(|a| a == "--no-clouds")).then(|| env.biome.clouds().unwrap_or_default()), ..Default::default() });
+        clouds: (world.clouds && !std::env::args().any(|a| a == "--no-clouds")).then(|| env.biome.clouds().unwrap_or_default()), ..Default::default() });
     // TAA reprojects with per-pixel motion vectors (wind and parts too):
     // turning the camera, foliage shimmers about 75 % less than without it
     // (motion pan test, playtest cameras 3 and 4). Its history converges

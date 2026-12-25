@@ -496,6 +496,8 @@ impl Effects {
                 az: [sin * side, 0.0, cos * side, 0.0],
                 body: tint.clamp(Vec3::ZERO, Vec3::ONE).extend(14.0 * density).to_array(),
                 timing: [time, SMOKE_LIFETIME, 0.0, 0.0],
+                // No blast behind it: its core doesn't burn.
+                extra: [0.0, 0.0, 1.0, 0.0],
                 ..Default::default()
             });
         } else {
