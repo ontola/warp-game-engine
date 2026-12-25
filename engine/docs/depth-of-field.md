@@ -41,8 +41,9 @@ mapping, so out-of-focus highlights bloom as soft discs and the exposure meter
 sees the final image:
 
 1. `tile_max`: the largest blur radius of each 8×8 tile (R32Float).
-2. `gather`: each pixel takes 64 golden-angle taps on a disk as large as the
-   largest radius within up to four tiles, weighting each tap by how far its
+2. `gather`: each pixel takes golden-angle taps on a disk as large as the
+   largest radius within up to four tiles, 20 and one more for about every nine pixels of the
+   disk (64 at most), weighting each tap by how far its
    own blur disk reaches (scatter as gather). A tap behind the pixel never
    blurs over it more than the pixel's own blur, so sharp subjects keep their
    edges against a blurred background, while a blurred foreground spreads
@@ -62,7 +63,7 @@ post-processing in F3/F10 timings.
 - No separate near/far layers: a blurred foreground over a sharp background is
   a translucent halo, not a fully opaque disc, and does not reveal background
   hidden behind the foreground.
-- Large radii use 64 taps with a per-pixel rotation, so very shallow focus
+- Radii over 11 pixels use 64 taps with a per-pixel rotation, so very shallow focus
   shows fine grain. Bokeh is round; no aperture blades or cat's eye.
 - Opt-in until checked on a real GPU (Mancave). Verified so far on lavapipe
   (software Vulkan) only.

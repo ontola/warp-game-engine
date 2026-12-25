@@ -56,7 +56,8 @@ a draw.
   --test game hidden_armies`, or the console `lua return debug.selftest()`.
 - `lib/figures.module.luau`: which model stands for which rank and army.
 - `lib/board.module.luau`: places the dais, castles, ruins, firs and peaks,
-  and burns the fire baskets (`M.fire`).
+  the woods on the slopes (`lib/woods_data`, written by `court.py land`), the
+  grass and wild flowers beside the court (Downhill Rush's flowers), and burns the fire baskets (`M.fire`).
 - `lib/show.module.luau`: moves, battle films (chosen by the winner's kind),
   marks on the slabs and the camera. The rules decide first; the film only
   tells it. It films from the sunny side; the few figures in the way step
@@ -93,7 +94,7 @@ army, silver to the Moon army, bone to nobody. `lib/tv` and
 - `kit.py`: materials, shapes, simulated cloth, and the bake of the
   sculpted parts (about 280,000 triangles) onto a game mesh with 1024 px
   colour, normal and occlusion/roughness/metal maps. Faces nobody can see
-  are dropped first.
+  are dropped first; `share` gives a part, such as a face, more of the map.
 - `armour.py`, `dragon.py`, `pieces.py`: plate, cloaks, arms and the eleven
   figures. `python pieces.py knight sun --view` draws one quickly;
   `PY=python sh all.sh` bakes all 22 (about 2 minutes each).

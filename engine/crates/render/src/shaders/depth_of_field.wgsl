@@ -26,7 +26,8 @@ struct Params {
 @group(0) @binding(6) var<uniform> params: Params;
 
 const SKY: f32 = 1e7;
-const TAPS: u32 = 64u;
+const MIN_TAPS: u32 = 20u;
+const MAX_TAPS: u32 = 64u;
 
 var<workgroup> focus_shared: f32;
 var<workgroup> radius_shared: atomic<u32>;
@@ -108,17 +109,22 @@ fn gather(@builtin(global_invocation_id) id: vec3<u32>, @builtin(local_invocatio
     let uv = (vec2<f32>(id.xy) + 0.5) / fsize;
     let focus = focus_shared;
     let centre = radius(uv, focus);
-    // Each tap stands for search^2 * pi / TAPS pixels, the centre for one; a
+    // As many taps as the disk needs, one for about every nine pixels: a small blur
+    // is as smooth with fewer of them.
+    let taps = clamp(u32(search * search * 0.35) + MIN_TAPS, MIN_TAPS, MAX_TAPS);
+    // Each tap stands for search^2 * pi / taps pixels, the centre for one; a
     // tap's light spreads over its own disk, pi * r^2 (pi cancels).
     var w = 1.0 / (3.14159265 * max(centre * centre, 0.25));
     var sum = original.rgb * w;
     var total = w;
-    let tap_area = search * search / f32(TAPS);
+    let tap_area = search * search / f32(taps);
     let spin = hash(id.xy) * 6.2831853;
-    for (var i = 0u; i < TAPS; i++) {
-        let r = sqrt((f32(i) + 0.5) / f32(TAPS)) * search;
-        let a = f32(i) * 2.39996323 + spin;
-        let at = clamp(uv + vec2<f32>(cos(a), sin(a)) * r / fsize, 0.5 / fsize, vec2<f32>(1.0) - 0.5 / fsize);
+    var way = vec2<f32>(cos(spin), sin(spin));
+    for (var i = 0u; i < taps; i++) {
+        let r = sqrt((f32(i) + 0.5) / f32(taps)) * search;
+        let at = clamp(uv + way * r / fsize, 0.5 / fsize, vec2<f32>(1.0) - 0.5 / fsize);
+        // On by the golden angle.
+        way = vec2<f32>(way.x * -0.7373688 - way.y * 0.6754903, way.x * 0.6754903 + way.y * -0.7373688);
         let s = radius(at, focus);
         // A sample behind this pixel never blurs over it more than this
         // pixel's own blur: sharp subjects keep their edges.

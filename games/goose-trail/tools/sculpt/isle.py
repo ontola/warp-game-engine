@@ -14,7 +14,7 @@ from armour import rock
 
 HERE = os.path.dirname(os.path.abspath(__file__))  # court has its own
 court.OUT = os.path.join(HERE, '../../assets/isle')
-court.KIND = dict(knit=1, lake=3, carved=4, ground=5, mountain=6, gold=7, bronze=8, timber=9, tiles=10, plaster=11, hedge=12, slab=13, goldslab=14, window=15, iron=16, bone=17, marble=18)
+court.KIND = dict(knit=1, lake=3, carved=4, ground=5, mountain=6, gold=7, bronze=8, timber=9, tiles=10, plaster=11, hedge=12, slab=13, goldslab=14, window=15, iron=16, bone=17, marble=18, leaf=19)
 FONT = os.path.join(HERE, '../../../hidden-armies/fonts/Cinzel-Bold.ttf')
 RNG = np.random.default_rng(5)
 TOP, WATER, LAST = 0.17, -0.28, 63
@@ -434,6 +434,24 @@ def scenes():
     reset(); write(finish(skeleton()), 'skeleton')
 
 
+def leaves(hull, rng, n=14000):
+    """Box leaves all over a hedge: folded blades, lit like the hedge they
+    clothe. UV: a number per leaf, and the way along it."""
+    me = hull.data; me.calc_loop_triangles(); C, N = coords(hull), normals(hull); T = np.array([t.vertices[:] for t in me.loop_triangles])
+    A = np.linalg.norm(np.cross(C[T[:, 1]] - C[T[:, 0]], C[T[:, 2]] - C[T[:, 0]]), axis=1); A[C[T].mean(1)[:, 2] < 0.02] = 0
+    A *= 1 + 1.3 * np.clip(N[T].mean(1)[:, 2], 0, 1)   # denser on top, where the light and the camera are
+    pick = rng.choice(len(T), n, p=A / A.sum()); w = rng.dirichlet((1, 1, 1), n); P = (C[T[pick]] * w[:, :, None]).sum(1); M = (N[T[pick]] * w[:, :, None]).sum(1)
+    V, F, UV, NV = [], [], [], []
+    for p, m in zip(P, M):
+        m = unit(m); s = unit(np.cross(m, rng.normal(size=3))); lean = rng.uniform(0.25, 1.15); t = unit(s * math.cos(lean) + m * math.sin(lean) + np.array([0, 0, 0.35]))
+        x = unit(np.cross(t, m)); up = np.cross(x, t); L = rng.uniform(0.044, 0.070); W = L * rng.uniform(0.26, 0.34); k = len(V); id_ = rng.uniform(0.02, 0.98); r = p - m * 0.012
+        for a, b, c, v in ((0, 0, 0, 0), (0.42, -1, 0.25, 0.42), (0.42, 1, 0.25, 0.42), (1, 0, -0.10, 1), (0.45, 0, 0, 0.45)): V.append(r + t * L * a + x * W * b + up * W * c); UV.append((id_, v)); NV.append(unit(m * 0.75 + up * 0.65 + rng.normal(size=3) * 0.10))
+        F += [[k, k + 1, k + 4], [k + 1, k + 3, k + 4], [k, k + 4, k + 2], [k + 4, k + 3, k + 2]]
+    ob = mesh('leaves', V, F, K('leaf')); lay = ob.data.uv_layers.new(name='UVMap').data
+    for li, l in enumerate(ob.data.loops): lay[li].uv = UV[l.vertex_index]
+    ob.data.shade_smooth(); ob.data.normals_split_custom_set_from_vertices([tuple(q) for q in NV]); return ob
+
+
 def hedge():
     """A clipped maze, 5 x 5 rooms, grown as one lump and roughened."""
     reset(); F = At(SPOT[42] + out(42) * 2.12, -out(42)); m = K('hedge'); rng = np.random.default_rng(6); n = 5; q = 0.54; seen = {(2, 0)}; open_ = set(); st = [(2, 0)]
@@ -450,7 +468,7 @@ def hedge():
     for i in (0, n):
         for j in (0, n): F.block((0.36, 0.86, 0.36), (X(i), 0.40, Z(j)), m, 0); F.add(ball(F.P(X(i), 1.0, Z(j)), 0.22, m, 20))
     F.turned([(0.30, 0), (0.24, 0.3), (0.05, 0.36)], (0, 0, 0), 'hedge', 20); ob = join(F.out, 'hedge'); mod(ob, 'REMESH', mode='VOXEL', voxel_size=0.045); C, N = coords(ob), normals(ob)
-    set_coords(ob, C + N * np.array([0.050 * noise.noise(Vector(p * 9)) + 0.035 * noise.noise(Vector(p * 23)) for p in C])[:, None]); ob.data.materials.clear(); ob.data.materials.append(m); mod(ob, 'DECIMATE', ratio=min(1, 16000 / tris(ob))); ob.data.shade_smooth(); write([boxmap(ob, 1)], 'hedge')
+    set_coords(ob, C + N * np.array([0.050 * noise.noise(Vector(p * 9)) + 0.035 * noise.noise(Vector(p * 23)) for p in C])[:, None]); ob.data.materials.clear(); ob.data.materials.append(m); mod(ob, 'DECIMATE', ratio=min(1, 16000 / tris(ob))); ob.data.shade_smooth(); write([boxmap(ob, 1), leaves(ob, rng)], 'hedge')
 
 
 def cage():

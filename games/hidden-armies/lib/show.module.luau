@@ -517,6 +517,13 @@ end
 -- somebody on a controller (tv_team) the cursor and where a piece may go.
 local GLOW = { sun = "#f2b24a", moon = "#9cc4ff", hit = "#ff4a22", bone = "#fff0d0" }
 
+-- Every look that first shows during play: a new one rebuilds the renderer,
+-- which stalls the game for seconds.
+function M.warm()
+	for _, c in GLOW do world.warm("cube", { color = c, emissive = 2.5, surface = false }) end
+	for _, t in F.TEAMS do world.warm("cube", { color = t.text, emissive = 1.2 }) end
+end
+
 function M.marks(state, tv_team: number)
 	local g, s = state.g, state.show
 	local want = {}
@@ -606,7 +613,7 @@ local function direct(state, dt: number)
 			pos = ground + side * (3.35 - k) + v(0, 0.62 + k * 0.3, 0) - d * 0.55
 			target = ground + v(0, 0.84, 0)
 			fov = 36
-			stop, focus = 3.2, magnitude(pos - target)
+			stop, focus = if game.phone() then 0 else 3.2, magnitude(pos - target)
 			-- A last look up at whoever is left standing.
 			if u > s.a + 3.75 and ev.outcome ~= "both" and ev.why ~= "crown" then
 				local w = to
@@ -642,6 +649,8 @@ local function direct(state, dt: number)
 		c.target = lerp(c.target, target, k)
 		c.fov = lerp(c.fov, fov, k)
 	end
+	-- A fixed shot for pictures: state.look = {pos, target, fov} from the console.
+	if state.look then c.pos, c.target, c.fov, stop = state.look.pos, state.look.target, state.look.fov, 0 end
 	-- Blows and blasts jolt the picture, not the camera's own path.
 	local j = s.shake * math.exp(-(t - s.shake_at) * 7)
 	local jolt = v(sin(t * 71) * j, sin(t * 83 + 1) * j, sin(t * 67 + 2) * j)

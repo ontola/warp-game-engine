@@ -283,7 +283,7 @@ local function init()
 	world.warm("sphere", { color = "#bfe6ff", emissive = 6, surface = false })
 	world.warm("cube", { color = "#bfe6ff", emissive = 6, surface = false })
 	for _, m in { "shard_a", "shard_b", "shard_gold", "shard_silver" } do world.warm(`assets/court/{m}.glb`, {}) end
-	world.warm("cube", { color = "#fff0d0", emissive = 2.5, surface = false })
+	Show.warm()
 	fx.warm_explosions()
 	F.warm()
 	B.build(7)
@@ -460,6 +460,9 @@ return {
 				if p.alive and p.team == 2 and p.kind == b and not pb then pb = p end
 			end
 			assert(pa and pb, "no such pieces")
+			for _, p in g.pieces do
+				if p.alive and p ~= pa and p ~= pb and p.x == cx and (p.y == 3 or p.y == 4) then p.alive = false end
+			end
 			pa.x, pa.y, pb.x, pb.y = cx, 3, cx, 4
 			g.turn = 1
 			Show.settle(state)
