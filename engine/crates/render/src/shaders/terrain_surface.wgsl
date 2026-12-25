@@ -1444,23 +1444,10 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     let mottle = field_fbm(wuv / 4.3 + 11.0, footprint / 4.3);
 
     let fw = max(0.35 * footprint, sqrt(length(s.dx) * length(s.dy)));
-    // On coarse slopes an isolated exposed vertex can paint a bright
-    // diamond across several triangles. Let the same pockets of
-    // soil break up the rock, its gravel apron and the grass and
-    // litter between them. Keep the planting site for the crowns.
+    // Keep the planting site for the crowns.
     let site = f;
     let relief_line = max(g.reserved.z, 1000.0);
     let high = smoothstep(relief_line - 630.0, relief_line - 225.0, p.y);
-    let pixel = distance(p, view.cam.xyz) / max(view.cam.w, 1.0);
-    let weather = smoothstep(0.21, 0.81, pixel) * smoothstep(0.48, 0.81, up) * (1.0 - f.snow);
-    if weather > 0.0 && (f.rock > 0.0 || f.scree > 0.0) {
-        let seam = fs_noised((p.xz + p.y * vec2<f32>(0.31, -0.17)) / 13.0, u32(s.metal + 0.5) + 115u);
-        let gaps = seam.x * (1.0 - smoothstep(2.5, 6.5, fw));
-        let exposure = clamp(mix(0.46, 0.76, high) + 1.85 * gaps + (broad - 0.5), 0.05, 1.6);
-        let bare = mix(1.0, exposure, weather);
-        f.rock = min(1.0, f.rock * bare);
-        f.scree = min(1.0, f.scree * bare);
-    }
 
     // A cell knows its rock only at its corners, so in the distance the edge
     // of a cliff follows the triangles in wedges. Between a bare corner and a
@@ -1526,9 +1513,9 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
 
     // Loose stone fills the gap where the grass roots end at 0.3
     // exposure. Use the same chips to break up the edge of the face.
-    let pasture = max(smoothstep(0.76, 0.97, f.up) * (1.0 - f.snow), weather);
+    let pasture = smoothstep(0.76, 0.97, f.up) * (1.0 - f.snow);
     let rim = pasture * smoothstep(0.12, 0.32, f.rock) * (1.0 - smoothstep(0.36, 0.60, f.rock));
-    let m_scree = max(mix(0.78, 0.24, weather) * rim, smoothstep(0.2, 0.7, f.scree + (mottle - 0.5) * 0.4));
+    let m_scree = max(0.78 * rim, smoothstep(0.2, 0.7, f.scree + (mottle - 0.5) * 0.4));
     var chips = 0.0;
     // Mountain stone is grey limestone and gneiss: the textures are warm, so
     // most of their colour goes.
@@ -1541,7 +1528,7 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     }
 
     // Bedrock: triplanar, mossy where it faces up.
-    let m_rock = smoothstep(0.25, 0.75 - 0.23 * pasture + 0.22 * weather, f.rock + chips + (mottle - 0.5) * 0.35);
+    let m_rock = smoothstep(0.25, 0.75 - 0.23 * pasture, f.rock + chips + (mottle - 0.5) * 0.35);
     if m_rock > 0.0 {
         var tw = abs(n);
         tw = tw * tw * tw * tw;

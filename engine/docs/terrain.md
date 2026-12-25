@@ -155,12 +155,10 @@ valley walls even where the site slope still suggests pasture. Snow
 thins on near-vertical faces. The strata bend across oblique fractures
 and broader beds take over on high or steep walls as the fine pattern
 fades. The two sets filter out at footprints of 6 and 30 m respectively.
-They leave the patch vertices in place. On coarser ground, the final
-slope also guides lichen and gravel around outcrops. A 13 m pattern
-interrupts exposed stone and surrounding gravel across triangle edges.
-Grass and forest litter follow the same pockets of soil as the pattern
-fades with pixel width. The crown projection retains the planting site
-from before this surface treatment.
+They leave the patch vertices in place. How much rock a slope shows never
+depends on the size of a pixel: zooming in must not turn a green slope grey.
+Only noise a pixel cannot hold is filtered out. The crown projection retains
+the planting site from before this surface treatment.
 
 A cell knows its rock only at its corners. In the distance the edge of a cliff
 would follow the triangles in wedges, so between a bare corner and a green one
