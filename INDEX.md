@@ -74,7 +74,7 @@ Climb, tower of coins). No template: `engine/crates/warp/starter/` (same as
 | Wheel dust and gravel, tyre marks | `render::wheel_particles`, `tracks`, `physics::vehicle::wheel_fx` | `engine/docs/wheel-particles.md`, `persistent-tyre-marks.md` |
 | Car physics (tyre file, surfaces, ESC) | `physics::vehicle` | `engine/docs/physics.md` |
 | Breakable props, ragdolls | `physics::knockdown`, `physics::ragdoll` | `engine/docs/physics.md` |
-| Procedural terrain, regions, zones, overrides | `render::procedural_terrain`, `terrain_field`, `regions`, `zones`, `overrides` | `engine/docs/terrain.md` |
+| Procedural terrain, regions, zones, rivers that run downhill, overrides | `render::procedural_terrain`, `terrain_field`, `regions`, `zones`, `rivers`, `overrides` | `engine/docs/terrain.md` |
 | Forests, grown plants, grass, far forest | `render::recipe_forest`, `plant_growth`, `meadow`, `far_trees` | `engine/docs/vegetation-architecture.md` |
 | Stone walls and surfaces, rock dents | `render::masonry`, `quarried_block`, `stone_surface`, `dents` | `engine/docs/stadium-masonry.md`, `stone-surfaces.md` |
 | Water | `render::water` | `engine/docs/water.md` |
