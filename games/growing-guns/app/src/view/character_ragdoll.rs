@@ -53,24 +53,7 @@ mod tests {
 
 fn canonical(name: &str) -> &str { name.rsplit(['_', ':']).next().unwrap_or(name) }
 
-pub(super) fn part(name: &str) -> usize {
-    let name = canonical(name);
-    match name {
-        "Hips" => 0,
-        "Neck" | "Head" | "LeftEye" | "RightEye" | "LidXp" | "LidXn" | "LidYp" | "LidYn" | "LidZp" | "LidZn" => 2,
-        "LeftArm" => 3,
-        "LeftForeArm" => 4,
-        "RightArm" => 5,
-        "RightForeArm" => 6,
-        "LeftUpLeg" => 7,
-        "LeftLeg" | "LeftFoot" | "LeftToeBase" => 8,
-        "RightUpLeg" => 9,
-        "RightLeg" | "RightFoot" | "RightToeBase" => 10,
-        n if n.starts_with("LeftHand") => 4,
-        n if n.starts_with("RightHand") => 6,
-        _ => 1, // spine and clavicles follow the chest
-    }
-}
+use assets::skinned::cut::segment as part;
 
 // Model coordinates: +Y up, +Z forward. Ranges are deliberately approximate
 // game tuning in degrees relative to the bind skeleton, not clinical ROM data.

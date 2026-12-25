@@ -1,11 +1,12 @@
 //! What the crew hears: the machine they wake up by hand, switch by switch,
 //! and the fight outside the canopy. The sounds are patches in
-//! `games/rotorwash/sounds/*.luau` for the engine's synth; this file only says
-//! when they play and lets them follow the simulation.
+//! `games/rotorwash/sounds/*.luau` for the engine's synth, except being hit
+//! and shot down: those are recordings (`*.ogg` there, `tools/hit-sounds.py`).
+//! This file only says when they play and lets them follow the simulation.
 //!
 //! Everything is placed in the aircraft's own frame, so the turbines stay
 //! behind the crew whichever way they look or fly.
-use audio::synth::{self, CompiledPatch, Ear, Falloff, Handle, Place, Play, SoundSender};
+use audio::synth::{self, CompiledPatch, Ear, Falloff, Handle, Node, Patch, Place, Play, SoundSender, Unit};
 use glam::Vec3;
 use crate::wake::{Cue, Wake};
 use rotorwash::cockpit::{Kind, Seat};
@@ -14,6 +15,11 @@ use rotorwash::{Event, World, TICK_HZ, TURRET};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
+
+/// The recordings, and how many of each there are to pick from.
+const RECORDED: [(&str, u32); 3] = [("hit", 4), ("slam", 2), ("down", 1)];
+/// More damage than this in one blow slams instead of hits.
+const SLAM: f32 = 0.1;
 
 /// The voices that run as long as the sortie does.
 struct Machine { apu: Handle, turbines: [Handle; 2], rotor: Handle, wind: Handle, avionics: Handle, pump: Handle }
@@ -34,6 +40,8 @@ pub struct Sounds {
     beep: f32,
     plays: u32,
     level: f32,
+    /// The damage last tick: how hard a hit was.
+    damage: f32,
 }
 
 impl Sounds {
@@ -43,15 +51,32 @@ impl Sounds {
             let path = dir.join(format!("{name}.luau"));
             for p in synth::lua::load_file(&path)? { patches.insert(p.name.clone(), Arc::new(p.compile()?)); }
         }
+        for (name, n) in RECORDED {
+            for i in 1..=n {
+                let file = if n == 1 { name.to_string() } else { format!("{name}_{i}") };
+                let clip = audio::sfx::load_clip(&dir.join(format!("{file}.ogg")))?;
+                let node = Node { unit: Unit::Clip { name: file.clone(), samples: clip.0, looping: false }, inputs: vec![] };
+                patches.insert(file.clone(), Arc::new(Patch { name: file, nodes: vec![node], ..Default::default() }.compile()?));
+            }
+        }
         // A small hard cabin round the crew.
         tx.room(0.35, 0.6, 0.35);
-        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, locked: false, vel: Vec3::ZERO, slap: 0.0, beep: 0.0, plays: 0, level: 1.0 })
+        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, locked: false, vel: Vec3::ZERO, slap: 0.0, beep: 0.0, plays: 0, level: 1.0, damage: 0.0 })
     }
 
     fn play(&mut self, name: &str, params: &[(&str, f32)], play: Play) -> Option<Handle> {
         self.plays += 1;
         let patch = self.patches.get(name)?;
         Some(self.tx.play(patch, params, Play { seed: self.plays, ..play }))
+    }
+
+    /// One of the recordings of this name, never the same twice running and
+    /// each time a little higher or lower.
+    fn recorded(&mut self, name: &str, play: Play) {
+        let n = RECORDED.iter().find(|r| r.0 == name).map_or(1, |r| r.1);
+        let file = if n == 1 { name.to_string() } else { format!("{name}_{}", self.plays % n + 1) };
+        let pitch = 0.93 + 0.14 * ((self.plays * 37 % 16) as f32 / 15.0);
+        self.play(&file, &[], Play { pitch, ..play });
     }
 
     /// A new sortie: silence, then the machine from cold (or running).
@@ -75,7 +100,7 @@ impl Sounds {
             if world.events.iter().any(|e| matches!(e, Event::Crash)) {
                 self.restart();
                 self.play("explosion", &[], Play::default().db(6.0));
-                self.play("crash", &[], Play::default().db(6.0));
+                self.recorded("slam", Play::default().db(6.0));
             }
             return;
         }
@@ -141,6 +166,9 @@ impl Sounds {
             };
             self.play(name, &[("side", side)][..usize::from(name == "display")], near(at).db(db));
         }
+        // One blow, one sound, however much it breaks; and as hard as it was.
+        let blow = world.damage - self.damage;
+        self.damage = world.damage;
         for e in &world.events {
             let local = |p: Vec3| world.body.rot.inverse() * (p - world.body.pos);
             let far = |p: Vec3, reference: f32, db: f32| Play { place: Place::At(local(p).to_array()), sound_delay: true, reverb: 0.05,
@@ -166,10 +194,14 @@ impl Sounds {
                 Event::Impact { pos, .. } => { self.play("burst", &[], far(pos, 60.0, 0.0)); }
                 Event::Destroyed { target } => { let p = world.plan.targets[target].pos; self.play("explosion", &[], far(p, 160.0, 2.0)); }
                 Event::EnemyShot { target } => { let p = world.plan.targets[target].pos; self.play("flak", &[], far(p, 50.0, 0.0)); }
-                Event::Hit { pos } => { self.play("hit", &[], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 6.0, ..Default::default() }, ..Default::default() }.db(-3.0)); }
+                // Close and all round: it is their own machine that breaks.
+                Event::Hit { pos } => {
+                    let (name, db) = if blow > SLAM { ("slam", 3.0) } else { ("hit", -2.0) };
+                    self.recorded(name, Play { place: Place::At(local(pos).to_array()), spread: 0.6, lfe: 0.5, falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }.db(db));
+                }
                 Event::Scrape { pos, .. } => { self.play("scrape", &[], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }); }
                 Event::Branches { pos, bite } => { self.play("branches", &[("bite", bite)], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }.db(-6.0 + 9.0 * bite)); }
-                Event::Crash => { self.play("crash", &[], Play::default().db(4.0)); }
+                Event::Crash => self.recorded("down", Play { lfe: 0.7, ..Default::default() }.db(4.0)),
                 _ => {}
             }
         }
@@ -212,7 +244,7 @@ mod tests {
         let mut world = World::new(Cockpit::read(&read("cockpit.luau")).unwrap(), Plan::place(&Definition::read(&read("mission.luau")).unwrap(), base, 0.0, |_, _| 0.0));
         let (tx, mut mix) = synth::mixer(synth::Layout::stereo(), 96, 48_000.0);
         let mut sounds = Sounds::new(tx, &data.join("../sounds")).unwrap();
-        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "ground", "lock", "radio", "gun", "burst", "explosion", "flak", "hit", "branches", "crash",
+        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "ground", "lock", "radio", "gun", "burst", "explosion", "flak", "hit_1", "hit_2", "hit_3", "hit_4", "slam_1", "slam_2", "down", "branches",
             "switch_dead", "pen", "pump", "brake_release", "generator", "servos", "park_release", "light_off", "display", "ready"] {
             assert!(sounds.patches.contains_key(name), "{name} is played but no patch has that name");
         }

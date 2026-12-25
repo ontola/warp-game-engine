@@ -4,10 +4,9 @@
 //! blobs; a headshot bursts the head and the torso tumbles on. Pieces are
 //! rigid bodies that bounce through the arena, then go after their time or
 //! when newer gore needs the room (Godot caps live chunks the same way).
-use assets::skinned::Character;
+use assets::skinned::{cut::CutPiece, Character};
 use glam::{Affine3A, Quat, Vec3};
 use physics::{Body, BodyDesc, Physics, Shape};
-use render::cluster::{ClusterMesh, Part as MeshPart, Vertex};
 use render::primitives::{self, Primitive};
 use render::scene::{Material, NO_SHADOW};
 use render::slots::{SlotId, Slots};
@@ -238,190 +237,12 @@ pub(super) fn build_character_gore(scene: &mut Scene, model: &Character, flesh: 
     CharacterGore { body: add(body, 0), head: add(head, 1) }
 }
 
-/// A cut piece: its place among the body's or the head's, its mesh about
-/// its middle, that middle, and half its size.
-type CutPiece = (usize, ClusterMesh, Vec3, Vec3);
-
-/// The material number of the raw caps in [`cut_character`]'s meshes; every
-/// other number is a surface of the model.
-const CAP: u32 = u32::MAX;
-
 /// The geometry of [`build_character_gore`]: body pieces, then head pieces.
 fn cut_character(model: &Character) -> (Vec<CutPiece>, Vec<CutPiece>) {
     let Some((palette, _)) = super::characters::standing_pose(model, 0.0).ok() else {
         return Default::default();
     };
-    let mut surfaces = model.posed_surfaces(&mut Scene::default(), &palette, super::characters::model_transform(Vec3::ZERO, 0.0));
-    for (number, surface) in surfaces.iter_mut().enumerate() { surface.0 = number as u32; }
-    let joint_parts: Vec<usize> = model.joints().map(|(name, _)| super::character_ragdoll::part(name)).collect();
-
-    // Compute head center so head triangles split into 3 balanced chunks.
-    let mut head_sum = Vec3::ZERO;
-    let mut head_count = 0usize;
-    for (_, vertices, indices, dom) in &surfaces {
-        for tri in indices.chunks_exact(3) {
-            let [a, b, c] = [tri[0] as usize, tri[1] as usize, tri[2] as usize];
-            if joint_parts.get(dom[a]).copied().unwrap_or(1) == 2
-                || joint_parts.get(dom[b]).copied().unwrap_or(1) == 2
-                || joint_parts.get(dom[c]).copied().unwrap_or(1) == 2
-            {
-                let tc = (Vec3::from(vertices[a].pos) + Vec3::from(vertices[b].pos) + Vec3::from(vertices[c].pos)) / 3.0;
-                head_sum += tc;
-                head_count += 1;
-            }
-        }
-    }
-    let head_center = if head_count > 0 { head_sum / head_count as f32 } else { Vec3::new(0.0, 0.55, 0.0) };
-
-    // 11 body buckets (0: pelvis, 1: left chest, 2: right chest, 3..11: limbs 3..=10)
-    // and 3 head buckets (left face, right face, crown/back).
-    let mut body_tris: Vec<Vec<(usize, [u32; 3])>> = vec![Vec::new(); 11];
-    let mut head_tris: Vec<Vec<(usize, [u32; 3])>> = vec![Vec::new(); 3];
-
-    for (surf_idx, (_, vertices, indices, dom)) in surfaces.iter().enumerate() {
-        for tri in indices.chunks_exact(3) {
-            let [a, b, c] = [tri[0], tri[1], tri[2]];
-            let pa = joint_parts.get(dom[a as usize]).copied().unwrap_or(1);
-            let pb = joint_parts.get(dom[b as usize]).copied().unwrap_or(1);
-            let pc = joint_parts.get(dom[c as usize]).copied().unwrap_or(1);
-            let tc = (Vec3::from(vertices[a as usize].pos) + Vec3::from(vertices[b as usize].pos) + Vec3::from(vertices[c as usize].pos)) / 3.0;
-            let part = if pa == 2 || pb == 2 || pc == 2 { 2 } else { pa };
-            if part == 2 {
-                let rel = tc - head_center;
-                let angle = rel.z.atan2(rel.x);
-                let bucket = (((angle + std::f32::consts::PI) / std::f32::consts::TAU * 3.0).floor() as usize).min(2);
-                head_tris[bucket].push((surf_idx, [a, b, c]));
-            } else {
-                let bucket = match part {
-                    0 => 0,
-                    1 => if tc.x < 0.0 { 1 } else { 2 },
-                    p => p.clamp(3, 10),
-                };
-                body_tris[bucket].push((surf_idx, [a, b, c]));
-            }
-        }
-    }
-
-    let body = body_tris
-        .into_iter()
-        .enumerate()
-        .filter_map(|(k, tris)| build_character_shard(&surfaces, &tris).map(|(mesh, centroid, half)| (k, mesh, centroid, half)))
-        .collect();
-    let head = head_tris
-        .into_iter()
-        .enumerate()
-        .filter_map(|(k, tris)| build_character_shard(&surfaces, &tris).map(|(mesh, centroid, half)| (k, mesh, centroid, half)))
-        .collect();
-    (body, head)
-}
-
-fn build_character_shard(
-    surfaces: &[(u32, Vec<Vertex>, Vec<u32>, Vec<usize>)],
-    tris: &[(usize, [u32; 3])],
-) -> Option<(ClusterMesh, Vec3, Vec3)> {
-    if tris.is_empty() {
-        return None;
-    }
-    let mut sub_surfaces: Vec<(u32, Vec<Vertex>, Vec<u32>)> = Vec::new();
-    let mut remap: std::collections::HashMap<(usize, u32), (usize, u32)> = std::collections::HashMap::new();
-    let mut surf_slot: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
-    let mut pos_sum = Vec3::ZERO;
-    let mut pos_count = 0usize;
-
-    for &(surf_idx, [a, b, c]) in tris {
-        let slot = *surf_slot.entry(surf_idx).or_insert_with(|| {
-            let s = sub_surfaces.len();
-            sub_surfaces.push((surfaces[surf_idx].0, Vec::new(), Vec::new()));
-            s
-        });
-        for v_idx in [a, b, c] {
-            let (_, local_idx) = *remap.entry((surf_idx, v_idx)).or_insert_with(|| {
-                let v = surfaces[surf_idx].1[v_idx as usize];
-                pos_sum += Vec3::from(v.pos);
-                pos_count += 1;
-                let sub = &mut sub_surfaces[slot].1;
-                sub.push(v);
-                (slot, sub.len() as u32 - 1)
-            });
-            sub_surfaces[slot].2.push(local_idx);
-        }
-    }
-    if pos_count < 3 {
-        return None;
-    }
-    let centroid = pos_sum / pos_count as f32;
-    let mut lo = Vec3::splat(f32::MAX);
-    let mut hi = Vec3::splat(f32::MIN);
-    for (_, verts, _) in &mut sub_surfaces {
-        for v in verts {
-            let p = Vec3::from(v.pos) - centroid;
-            lo = lo.min(p);
-            hi = hi.max(p);
-            v.pos = p.to_array();
-        }
-    }
-
-    // Find open boundary edges across all triangles in this piece and close them
-    // with a double-sided flesh cap fan toward the piece centroid (Vec3::ZERO).
-    let key = |v: Vec3| (v * 1e4).round().as_ivec3();
-    let mut edges: std::collections::HashMap<(glam::IVec3, glam::IVec3), (Vec3, Vec3, u32)> = std::collections::HashMap::new();
-    for (_, verts, idx) in &sub_surfaces {
-        for t in idx.chunks_exact(3) {
-            for e in 0..3 {
-                let pa = Vec3::from(verts[t[e] as usize].pos);
-                let pb = Vec3::from(verts[t[(e + 1) % 3] as usize].pos);
-                let (ka, kb) = (key(pa), key(pb));
-                if ka == kb {
-                    continue;
-                }
-                let k = if (ka.x, ka.y, ka.z) <= (kb.x, kb.y, kb.z) { (ka, kb) } else { (kb, ka) };
-                edges.entry(k).and_modify(|c| c.2 += 1).or_insert((pa, pb, 1));
-            }
-        }
-    }
-    let mut cap_verts = Vec::new();
-    let mut cap_indices = Vec::new();
-    // Stable triangle order keeps meshlet packing identical across replay rewinds.
-    let mut edges: Vec<_> = edges.into_iter().collect();
-    edges.sort_unstable_by_key(|((a, b), _)| (a.to_array(), b.to_array()));
-    for (_, (pa, pb, count)) in edges {
-        if count != 1 {
-            continue;
-        }
-        let n = pa.cross(pb).normalize_or(Vec3::Y);
-        for (tri, nrm) in [([Vec3::ZERO, pa, pb], n), ([Vec3::ZERO, pb, pa], -n)] {
-            let base = cap_verts.len() as u32;
-            for (i, v) in tri.iter().enumerate() {
-                cap_verts.push(Vertex { pos: v.to_array(), normal: nrm.to_array(), uv: [i as f32 * 0.5, 0.0] });
-            }
-            cap_indices.extend([base, base + 1, base + 2]);
-        }
-    }
-
-    // Add inner backfaces so open armor/clothing shells never look hollow when tumbling.
-    for (_, verts, idx) in &mut sub_surfaces {
-        let back: Vec<u32> = idx.chunks_exact(3).flat_map(|t| [t[0], t[2], t[1]]).collect();
-        let flipped = verts.len() as u32;
-        let inner: Vec<Vertex> = verts.iter().map(|v| Vertex { normal: (-Vec3::from(v.normal)).to_array(), ..*v }).collect();
-        verts.extend(inner);
-        idx.extend(back.into_iter().map(|k| k + flipped));
-    }
-
-    let coarse_mat = sub_surfaces[0].0;
-    let mut parts: Vec<MeshPart> = sub_surfaces
-        .iter()
-        .filter(|(_, _, idx)| !idx.is_empty())
-        .map(|(mat, verts, idx)| MeshPart { vertices: verts, indices: idx, material: *mat })
-        .collect();
-    if !cap_indices.is_empty() {
-        parts.push(MeshPart { vertices: &cap_verts, indices: &cap_indices, material: CAP });
-    }
-    if parts.is_empty() {
-        return None;
-    }
-    let cluster_mesh = ClusterMesh::build(&parts).with_coarse(primitives::cube(coarse_mat).mesh(), 0.04);
-    let half = ((hi - lo) * 0.5).clamp(Vec3::splat(0.03), Vec3::splat(0.45));
-    Some((cluster_mesh, centroid, half))
+    model.cut(&palette, super::characters::model_transform(Vec3::ZERO, 0.0))
 }
 
 #[cfg(test)]

@@ -51,6 +51,9 @@ pub struct Crew {
     blind: f32,
     /// Pilot: its place in the escort of the car.
     guard: Guard,
+    /// Gunner: whom they aim at, and whom they would but can't, for how long.
+    aim: Option<usize>,
+    barred: Option<(usize, f32)>,
     /// Where the head points (azimuth and elevation), and its glances round.
     head: Vec2,
     glance: Glance,
@@ -69,6 +72,12 @@ impl Crew {
     /// Whom the pilot of an escort brings the gunner to, and for how long.
     pub fn prey(&self) -> Option<(usize, f32)> { self.guard.prey.map(|k| (k, self.guard.since)) }
 
+    /// Whom the gunner aims at.
+    pub fn aim(&self) -> Option<usize> { self.aim }
+
+    /// Whom the gunner has seen but can't get the gun on, and for how long.
+    pub fn barred(&self) -> Option<(usize, f32)> { self.barred }
+
     /// This tick's input for `seat`, played by the computer.
     pub fn input(&mut self, world: &World, seat: Seat, ground: &dyn Ground, dt: f32) -> SeatInput {
         self.wait = (self.wait - dt).max(0.0);
@@ -76,7 +85,7 @@ impl Crew {
         if world.crashed { return input; }
         match seat {
             Seat::Pilot => self.pilot(world, ground, dt, &mut input),
-            Seat::Gunner => self.gunner(world, ground, dt, &mut input),
+            Seat::Gunner => self.gunner(world, dt, &mut input),
         }
         // Somebody who sees nothing to shoot at looks for it.
         if input.look == Vec3::NEG_Z { self.look_round(world, seat, dt); }
@@ -103,10 +112,16 @@ impl Crew {
             };
             let side = if dice(1) < 0.5 { -1.0 } else { 1.0 };
             let at = |p: Vec3| crate::angles(world.body.rot.inverse() * (p - world.body.point(world.eye(seat))));
+            // What command warns of draws the eye, and so does something that is
+            // there: it takes a longer look, and may make somebody out.
+            let hint = world.plan.areas.iter().filter(|a| a.told).map(|a| a.at + Vec3::new(dice(7) - 0.5, 0.0, dice(8) - 0.5) * a.radius).chain(
+                world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && !world.knows(*k) && world.intel[*k].clear).map(|(_, t)| t.centre()))
+                .filter(|p| p.distance(world.body.pos) < 800.0 && { let a = at(*p); a.x.abs() < 1.3 && a.y > -0.7 }).min_by(|a, b| a.distance(world.body.pos).total_cmp(&b.distance(world.body.pos)));
             let post = world.plan.escort.as_ref().map(|e| world.plan.targets[e.car].pos).or(world.plan.waypoints.get(world.progress.waypoint).map(|w| w.pos));
             // The pilot mostly minds the way ahead.
             let wide = if seat == Seat::Pilot { 0.55 } else { 1.0 };
             let (to, stays) = match dice(0) {
+                p if p < 0.45 && let Some(p) = hint => (at(p), 1.2 + 1.6 * dice(4)),
                 p if p < 0.34 => (Vec2::new(side * (0.5 + 0.75 * dice(2)) * wide, 0.12 - 0.3 * dice(3)), 0.5 + 1.8 * dice(4)),
                 p if p < 0.60 => (Vec2::new(side * 0.45 * dice(2), -0.12 - 0.28 * dice(3)), 0.8 + 2.4 * dice(4)),
                 p if p < 0.80 && !world.on_ground => (post.map_or(Vec2::ZERO, at), 0.8 + 2.0 * dice(4)),
@@ -175,7 +190,7 @@ impl Crew {
         }
     }
 
-    fn gunner(&mut self, world: &World, ground: &dyn Ground, dt: f32, input: &mut SeatInput) {
+    fn gunner(&mut self, world: &World, dt: f32, input: &mut SeatInput) {
         let s = &world.systems;
         let me = Seat::Gunner;
         if s.avionics_up() {
@@ -189,55 +204,99 @@ impl Crew {
             if !s.master_arm { self.press(world, me, "master_arm", input); }
             else if !s.gun { self.press(world, me, "gun", input); }
         }
-        // The nearest live vehicle in reach and in sight.
+        // Whom they have made out, near enough to hit, and where the gun gets to.
         let muzzle = world.body.point(crate::TURRET);
         let first = urgent(world);
-        let target = world.plan.targets.iter().enumerate().filter(|(_, t)| t.alive()).map(|(k, t)| (t, (t.pos - muzzle).length() * if first == Some(k) { 0.3 } else { 1.0 }))
-            .filter(|(t, d)| *d < 2300.0 && visible(ground, muzzle, t.pos + Vec3::Y))
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        let Some((t, _)) = target else { self.burst = 0.0; return; };
+        let known = |k: usize| { let i = &world.intel[k]; i.known && i.since > REACTS && i.ago < 0.5 };
+        let at = |t: &crate::mission::Target| crate::angles(world.body.rot.inverse() * (t.centre() - muzzle));
+        let (mut best, mut beyond) = (None, None);
+        // Not a shot before the car is on its way: that would wake the valley.
+        let holds = world.plan.escort.as_ref().is_some_and(|e| e.s == 0.0);
+        for (k, t) in world.plan.targets.iter().enumerate().filter(|(k, t)| !holds && t.alive() && known(*k)) {
+            let far = t.pos.distance(muzzle);
+            if far > gun_reach(t.kind) { continue; }
+            let score = far * if first == Some(k) { 0.4 } else { 1.0 } * if self.aim == Some(k) { 0.7 } else { 1.0 };
+            let place = if in_arc(at(t)) { &mut best } else { &mut beyond };
+            if place.is_none_or(|(s, _)| score < s) { *place = Some((score, k)); }
+        }
+        self.barred = match (best, beyond) { (None, Some((_, k))) => Some((k, self.barred.map_or(0.0, |b| b.1) + dt)), _ => None };
+        let Some((_, k)) = best else {
+            (self.burst, self.aim) = (0.0, None);
+            // Out of the gun's reach: keep an eye on it.
+            if let Some((_, k)) = beyond { input.look = world.body.rot.inverse() * (world.plan.targets[k].centre() - world.body.point(world.eye(me))).normalize(); }
+            return;
+        };
+        if self.aim != Some(k) { (self.aim, self.burst, self.pause) = (Some(k), 0.0, 0.5); }
         // Look at it: the fire control adds the drop and the lead.
+        let t = &world.plan.targets[k];
         input.look = world.body.rot.inverse() * (t.centre() - world.body.point(world.eye(me))).normalize();
-        // Bursts of a second and a half, then a pause to see the hits.
+        // Bursts of a second, then a pause to see the hits. Never
+        // before eyes and barrel are on it.
         if self.pause > 0.0 { self.pause -= dt; return; }
-        if self.burst <= 0.0 { self.burst = 1.5; }
+        if (crate::angles(input.look) - self.head).length() > 0.035 || (at(t) - world.turret).length() > 0.12 { return; }
+        if self.burst <= 0.0 { self.burst = 1.1; }
         self.burst -= dt;
         input.fire = true;
-        if self.burst <= 0.0 { self.pause = 1.0; }
+        if self.burst <= 0.0 { self.pause = 1.5; }
     }
 }
 
-/// How the pilot flies with the car, for whoever aims the gun: along the road at
-/// the car's pace, a little behind whom they shoot at, high enough to look down
-/// on them, nose their way. It sticks with one enemy, and moves over the road
-/// slowly, so that the gunner has a steady seat.
+/// Seconds between making somebody out and the first shot.
+const REACTS: f32 = 1.2;
+
+/// How far off the gunner opens fire: where a person sees what is shot at.
+fn gun_reach(kind: crate::mission::TargetKind) -> f32 {
+    use crate::mission::TargetKind::*;
+    match kind { Man => 350.0, Aa => 1500.0, Truck => 950.0, _ => 520.0 }
+}
+
+/// The gun gets there, with something to spare.
+fn in_arc(a: Vec2) -> bool { a.x.abs() < crate::AZIMUTH_LIMIT - 0.06 && a.y > crate::ELEVATION_LIMITS.0 + 0.05 && a.y < crate::ELEVATION_LIMITS.1 - 0.05 }
+
+/// How the pilot flies with the car, for whoever aims the gun. It weighs places
+/// over the road by what the gunner gets there: the enemy ahead and not too far,
+/// a clear line past trees and houses, no other gun close by. It goes to the
+/// best one and stays there; a new one has to be clearly better.
 #[derive(Clone, Copy, Debug, Default)]
 struct Guard {
     on: bool,
     /// Whom it brings the gunner to, and for how long already.
     prey: Option<usize>,
     since: f32,
-    /// Its place: metres ahead of the car along the road, metres to the right
-    /// of the road, and metres up from the road; where the nose points.
-    ahead: f32,
+    /// Its place now: metres along the road and how fast that moves, metres to
+    /// the right of the road and up from it; where the nose points.
+    s: f32,
+    pace: f32,
     side: f32,
     up: f32,
     nose: Vec2,
-    /// The side it prefers, -1 or 1.
-    flank: f32,
+    /// The place it wants, from whom it is about ([`Guard::subject`]).
+    goal: Post,
+    /// The next place to weigh, and the best of this round.
+    next: usize,
+    best: (f32, Post),
+    /// Shot at badly: away from them until that has worn off.
+    away: bool,
 }
 
-/// Metres behind an enemy, and behind the car when all is quiet.
-const TRAIL: f32 = 200.0;
-const QUIET: f32 = 110.0;
-/// How far beside the road and how high over it.
-const FLANK: f32 = 45.0;
-const OVER_ROAD: f32 = 55.0;
-/// How fast it changes its place over the road, metres a second: together with
-/// the car's pace no more than a calm flight.
-const SHIFT: f32 = 14.0;
-/// How fast the nose swings, radians a second.
-const SWING: f32 = 0.38;
+/// A place: metres along the road from the subject, right of the road, and up.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Post { ahead: f32, side: f32, up: f32 }
+
+const AHEAD: [f32; 7] = [-320.0, -260.0, -200.0, -150.0, -100.0, 180.0, 250.0];
+const SIDES: [f32; 5] = [0.0, 45.0, -45.0, 95.0, -95.0];
+const UPS: [f32; 4] = [42.0, 62.0, 88.0, 120.0];
+/// Behind and beside the car when all is quiet.
+const QUIET: Post = Post { ahead: -130.0, side: 40.0, up: 45.0 };
+/// How much faster or slower than its subject it goes to change its place, how
+/// hard it speeds up for that, and how fast the nose swings, radians a second.
+const SHIFT: f32 = 17.0;
+const EASE: f32 = 5.0;
+const SWING: f32 = 0.5;
+
+/// Whom or what it flies about: the way along the road, the pace there, the
+/// place on the ground and its speed.
+struct Subject { s: f32, pace: f32, at: Vec3, vel: Vec3, man: bool }
 
 impl Guard {
     /// Choose the place for this tick; false while the car is still far off.
@@ -247,60 +306,109 @@ impl Guard {
         let car = world.plan.targets[e.car].pos;
         let away = here.distance(Vec2::new(car.x, car.z));
         if away > if self.on { 1100.0 } else { 700.0 } { *self = Self::default(); return false; }
-        // Metres along the road from the car to a place beside it.
-        let along = |p: Vec2| (-30..=60).map(|k| k as f32 * 15.0).min_by(|a, b| {
-            let d = |s: f32| { let q = e.road.at(e.s + s).0; Vec2::new(q.x, q.z).distance_squared(p) };
+        // Metres along the road, near the car, to a place beside it.
+        let along = |p: Vec2| (-40..=60).map(|k| e.s + k as f32 * 15.0).min_by(|a, b| {
+            let d = |s: f32| { let q = e.road.at(s).0; Vec2::new(q.x, q.z).distance_squared(p) };
             d(*a).total_cmp(&d(*b))
-        }).unwrap_or(0.0);
-        if !self.on { *self = Self { on: true, ahead: along(here), up: OVER_ROAD, flank: 1.0, nose: Vec2::new(world.body.forward().x, world.body.forward().z).normalize_or(Vec2::NEG_Y), ..Default::default() }; }
+        }).unwrap_or(e.s);
+        if !self.on {
+            let s = along(here);
+            let (at, way) = e.road.at(s);
+            *self = Self { on: true, s, side: (here - Vec2::new(at.x, at.z)).dot(way.perp()).clamp(-150.0, 150.0), up: (world.body.pos.y - at.y).clamp(40.0, 90.0), goal: QUIET, best: (f32::MAX, QUIET),
+                nose: Vec2::new(world.body.forward().x, world.body.forward().z).normalize_or(Vec2::NEG_Y), ..Default::default() };
+        }
         self.since += dt;
         // Stay with one enemy, unless another has become far more urgent.
-        let score = |k: usize| { let t = &world.plan.targets[k]; t.alive().then(|| danger(t, car)).filter(|d| *d < 900.0) };
+        let score = |k: usize| { let t = &world.plan.targets[k]; (t.alive() && world.knows(k) && t.pos.distance(car) < CONCERNS + 60.0).then(|| danger(t, car)) };
         let first = urgent(world);
-        let keep = self.prey.and_then(score).is_some_and(|now| first.and_then(score).is_none_or(|other| self.since < 3.0 || other * 1.6 > now));
-        if !keep && self.prey != first { self.prey = first; self.since = 0.0; }
-        let prey = self.prey.map(|k| world.plan.targets[k].pos);
-        let hurt = ((world.damage - 0.15) / 0.3).clamp(0.0, 1.0);
-        let to = prey.map_or(-QUIET, |p| (along(Vec2::new(p.x, p.z)) - TRAIL).clamp(-420.0, 480.0));
-        let to = to + (-QUIET - to) * hurt;
-        self.ahead += ((to - self.ahead) * 0.6).clamp(-SHIFT, SHIFT) * dt;
-        let (at, way) = e.road.at(e.s + self.ahead);
-        let across = Vec2::new(-way.y, way.x);
-        let on = |side: f32| Vec2::new(at.x, at.z) + across * side;
-        // On the side with the lower land; over the street between tower blocks.
-        if world.tick % 60 == 0 && ground.about(on(-self.flank * FLANK).x, on(-self.flank * FLANK).y) < ground.about(on(self.flank * FLANK).x, on(self.flank * FLANK).y) - 9.0 { self.flank = -self.flank; }
-        let street = world.plan.houses.iter().any(|h| h.kind.tall() && Vec2::new(h.at.x, h.at.z).distance(on(0.0)) < 130.0);
-        let side = if street { 0.0 } else { self.flank * FLANK };
-        self.side += (side - self.side).clamp(-9.0 * dt, 9.0 * dt);
-        // Shot at badly it goes higher and falls back towards the car.
-        self.up += (OVER_ROAD + 35.0 * hurt - self.up).clamp(-6.0 * dt, 6.0 * dt);
-        // The nose at the enemy, else down the road.
-        let look = prey.map_or(e.road.at(e.s + self.ahead + 220.0).0, |p| p);
-        // It swings round at an easy pace, and not after one right below: that
-        // one the gun follows by itself.
+        let keep = self.prey.and_then(score).is_some_and(|now| first.and_then(score).is_none_or(|other| self.since < 4.0 || other * 1.8 > now));
+        if !keep && self.prey != first { (self.prey, self.since, self.next, self.best.0) = (first, 0.0, 0, f32::MAX); }
+        // Nobody to shoot at: where command says to look, else with the car.
+        let search = world.plan.areas.iter().filter(|a| a.told && a.at.distance(car) < 600.0).min_by(|a, b| a.at.distance(car).total_cmp(&b.at.distance(car)));
+        let subject = if let Some(k) = self.prey {
+            let t = &world.plan.targets[k];
+            let (s, _, pace) = e.whereabouts(k).unwrap_or((along(Vec2::new(t.pos.x, t.pos.z)), 0.0, 0.0));
+            Some(Subject { s, pace, at: t.centre(), vel: t.velocity(), man: t.kind == crate::mission::TargetKind::Man })
+        } else { search.map(|a| Subject { s: along(Vec2::new(a.at.x, a.at.z)), pace: 0.0, at: a.at + Vec3::Y * 2.0, vel: Vec3::ZERO, man: false }) };
+        self.away = world.damage > if self.away { 0.12 } else { 0.32 };
+        let (s, pace, post) = match &subject {
+            _ if self.away => {
+                // To the far side of the car from whoever is near.
+                let from = subject.as_ref().map_or(1.0, |f| if f.s < e.s - 20.0 { 1.0 } else { -1.0 });
+                (e.s, e.speed, Post { ahead: from * 330.0, side: self.goal.side, up: 80.0 })
+            }
+            None => { self.goal = QUIET; (e.s, e.speed, QUIET) }
+            Some(f) => {
+                // A place a tick; the one it has comes first and has the edge.
+                let posts = AHEAD.len() * SIDES.len() * UPS.len();
+                let post = match self.next.checked_sub(1) { None => self.goal, Some(k) => Post { ahead: AHEAD[k % AHEAD.len()], side: SIDES[k / AHEAD.len() % SIDES.len()], up: UPS[k / AHEAD.len() / SIDES.len()] } };
+                let cost = self.weigh(world, ground, f, post, Vec2::new(car.x, car.z)) - if self.next == 0 { 1.3 } else { 0.0 };
+                if self.next == 0 || cost < self.best.0 { self.best = (cost, post); }
+                self.next += 1;
+                if self.next > posts { (self.goal, self.next) = (self.best.1, 0); }
+                (f.s, f.pace, self.goal)
+            }
+        };
+        // Glide there: along the road, across it and up.
+        let want = pace + ((s + post.ahead - self.s) * 0.4).clamp(-SHIFT, SHIFT);
+        self.pace += (want.clamp(-20.0, 34.0) - self.pace).clamp(-EASE * dt, EASE * dt);
+        self.s = (self.s + self.pace * dt).clamp(-400.0, e.road.length() + 400.0);
+        self.side += (post.side - self.side).clamp(-9.0 * dt, 9.0 * dt);
+        self.up += (post.up - self.up).clamp(-6.0 * dt, 6.0 * dt);
+        // The nose at whom it is about, else down the road. It swings round at an
+        // easy pace, and not after one right below: the gun follows that one.
+        let look = subject.map_or(e.road.at(self.s + 220.0).0, |f| f.at + f.vel);
         let off = Vec2::new(look.x, look.z) - here;
-        if off.length() > 90.0 {
+        if off.length() > 70.0 {
             let turn = wrap(off.x.atan2(-off.y) - self.nose.x.atan2(-self.nose.y));
-            self.nose = Vec2::from_angle((turn * 1.2).clamp(-SWING, SWING) * dt).rotate(self.nose).normalize_or(way);
+            self.nose = Vec2::from_angle((turn * 1.4).clamp(-SWING, SWING) * dt).rotate(self.nose).normalize_or(Vec2::NEG_Y);
         }
         true
     }
 
-    /// Hold that place: hover controls that move with the car.
+    /// What it costs to shoot at `f` from there, a few seconds from now.
+    fn weigh(&self, world: &World, ground: &dyn Ground, f: &Subject, post: Post, car: Vec2) -> f32 {
+        const SOON: f32 = 3.0;
+        let Some(e) = &world.plan.escort else { return 0.0 };
+        let (road, way) = e.road.at(f.s + f.pace * SOON + post.ahead);
+        let flat = |v: Vec3| Vec2::new(v.x, v.z);
+        let p = flat(road) + way.perp() * post.side;
+        let floor = [Vec2::ZERO, Vec2::X * 25.0, Vec2::X * -25.0, Vec2::Y * 25.0, Vec2::Y * -25.0].iter().map(|o| ground.about(p.x + o.x, p.y + o.y)).fold(f32::MIN, f32::max);
+        let place = Vec3::new(p.x, (road.y + post.up).max(floor + 24.0), p.y);
+        let at = f.at + f.vel * SOON;
+        let far = place.distance(at);
+        let (near, ideal) = if f.man { (130.0, 210.0) } else { (150.0, 260.0) };
+        let down = ((place.y - at.y) / far).asin();
+        let mut cost = (far - ideal).abs() / 70.0 + if far < near { 3.0 } else { 0.0 } + (down - 0.45).max(0.0) * 9.0 + (0.10 - down).max(0.0) * 9.0;
+        if !crate::spotting::clear_line(world, ground, place, at) { cost += 6.0; }
+        // Not beside anybody else with a gun.
+        for (k, t) in world.plan.targets.iter().enumerate() {
+            if t.alive() && world.knows(k) && t.pos.distance(at) > 40.0 { cost += ((190.0 - t.pos.distance(place)) / 50.0).clamp(0.0, 2.5); }
+        }
+        // Near the car it guards, not far to go, and not over the enemy.
+        let here = flat(world.body.pos);
+        let leg = p - here;
+        let t = ((flat(at) - here).dot(leg) / leg.length_squared().max(1.0)).clamp(0.0, 1.0);
+        cost + (p.distance(car) - 380.0).max(0.0) / 70.0 + leg.length() / 110.0 + if (here + leg * t).distance(flat(at)) < near.min(here.distance(flat(at)) * 0.8) { 3.0 } else { 0.0 }
+            + (place.y - road.y - 65.0).max(0.0) / 35.0
+    }
+
+    /// Hold that place: hover controls that move with it.
     fn fly(&self, world: &World, ground: &dyn Ground, input: &mut SeatInput) {
         let Some(e) = &world.plan.escort else { return };
         let b = &world.body;
         let (here, vel) = (Vec2::new(b.pos.x, b.pos.z), Vec2::new(b.vel.x, b.vel.z));
-        let (at, way) = e.road.at(e.s + self.ahead);
+        let (at, way) = e.road.at(self.s);
         // Under fire it weaves: who aims ahead of it misses.
-        let weave = (world.tick as f32 / crate::TICK_HZ * 1.1).sin() * 26.0 * ((world.damage - 0.08) / 0.2).clamp(0.0, 1.0);
-        let place = Vec2::new(at.x, at.z) + way.perp() * (self.side + weave);
+        let weave = (world.tick as f32 / crate::TICK_HZ * 1.1).sin() * 26.0 * if self.away { 1.0 } else { 0.0 };
+        let place = Vec2::new(at.x, at.z) + way.perp() * (self.side + weave) + way * (self.s - self.s.clamp(0.0, e.road.length()));
         // What it would run into in the next seconds, and where it goes to.
-        let ahead = vel.normalize_or(way);
-        let (limit, floor) = lookout(world, ground, b.pos, ahead, 420.0, (vel.length() * 5.0).clamp(50.0, 160.0));
+        let ahead = if vel.length() > 5.0 { vel.normalize() } else { (place - here).normalize_or(way) };
+        let (limit, floor) = lookout(world, ground, b.pos, ahead, 420.0, (vel.length() * 5.0).clamp(70.0, 160.0));
         let floor = floor.max(ground.about(place.x, place.y)).max(ground.height(b.pos.x, b.pos.z));
-        let want_alt = (at.y + self.up).max(floor + 24.0) + 1.95;
-        let desired = (way * e.speed + ((place - here) * 0.22).clamp_length_max(24.0)).clamp_length_max(limit.min(CRUISE_SPEED));
+        // More than the lookout asks for, or it would wait there for ever.
+        let want_alt = (at.y + self.up).max(floor + CLEARANCE + 2.0) + 1.95;
+        let desired = (way * self.pace + ((place - here) * 0.3).clamp_length_max(24.0)).clamp_length_max(limit.min(CRUISE_SPEED));
         let err = desired - vel;
         let fwd = Vec2::new(b.forward().x, b.forward().z).normalize_or(Vec2::NEG_Y);
         let turn = wrap(self.nose.x.atan2(-self.nose.y) - b.heading());
@@ -344,6 +452,9 @@ pub fn seat_report(world: &World, ground: &dyn Ground) -> [Option<(f32, f32, boo
     [urgent(world).map(|k| seen(&world.plan.targets[k])), car.map(seen)]
 }
 
+/// How near the car somebody has to be to go after them, metres.
+const CONCERNS: f32 = 520.0;
+
 /// How far off somebody is as a danger to the car: rockets and guns on wheels
 /// count as nearer than men who wait.
 fn danger(t: &crate::mission::Target, car: Vec3) -> f32 {
@@ -354,7 +465,7 @@ fn danger(t: &crate::mission::Target, car: Vec3) -> f32 {
 /// waits for it down the road.
 fn urgent(world: &World) -> Option<usize> {
     let car = world.plan.targets[world.plan.escort.as_ref()?.car].pos;
-    world.plan.targets.iter().enumerate().filter(|(_, t)| t.alive()).map(|(k, t)| (k, danger(t, car))).filter(|(_, d)| *d < 900.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
+    world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && world.knows(*k) && t.pos.distance(car) < CONCERNS).map(|(k, t)| (k, danger(t, car))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
 }
 
 /// The middle of the vehicles still standing, or the objective.
@@ -612,11 +723,13 @@ mod tests {
         }
         assert!(reach.x < -0.6 && reach.y > 0.6, "both sides: {reach}");
         assert!(still > 1800 && fast > 40, "rests {still} and quick looks {fast}");
-        // An enemy in sight has its whole attention.
+        // An enemy it has made out has its whole attention.
         w.body.pos.y += 40.0;
         let t = &mut w.plan.targets[0];
         t.present = true;
         t.put(w.body.pos + Vec3::new(350.0, 0.0, -350.0), 0.0, 0.0);
+        w.tell(0);
+        w.intel[0].since = 5.0;
         for _ in 0..120 { crew.input(&w, Seat::Gunner, &g, dt); }
         let to = w.body.rot.inverse() * (w.plan.targets[0].centre() - w.body.point(w.eye(Seat::Gunner)));
         assert!(crew.input(&w, Seat::Gunner, &g, dt).look.angle_between(to) < 0.03);

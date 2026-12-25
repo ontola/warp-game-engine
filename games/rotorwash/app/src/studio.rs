@@ -92,6 +92,17 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 for _ in 0..1200 { wrecks.tick(|_, _| 0.0); }
                 continue;
             }
+            // `fell K FORCE SECONDS`: a shell bursts beside man K, and he lies
+            // there that long.
+            "fell" => {
+                let k = number(1)? as usize;
+                let t = world.plan.targets[k].clone();
+                let floor = t.pos.y;
+                world.plan.targets[k].health = 0.0;
+                wrecks.bodies.fell(k, &t, t.pos + Vec3::new(-0.9, 0.15, 0.7), number(2)?, |_, _| floor);
+                for _ in 0..(number(3)? * rotorwash::TICK_HZ) as usize { wrecks.bodies.tick(&|_, _| floor); }
+                continue;
+            }
             "cold" => { wake = Wake::default(); world = World::new(cockpit.clone(), world.plan.clone()); wake.tick(&world); continue; }
             "press" => {
                 let seat = if parts[1] == "gunner" { Seat::Gunner } else { Seat::Pilot };

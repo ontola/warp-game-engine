@@ -302,7 +302,15 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
     // Known targets near the objective, once within 3 km.
     let obj = Vec2::new(world.plan.objective.x, world.plan.objective.z);
     if me.distance(obj) < 3000.0 {
-        for t in world.plan.targets.iter().filter(|t| t.present) {
+        // Somewhere in there, says command.
+        for a in world.plan.areas.iter().filter(|a| a.told) {
+            let p = to_screen(Vec2::new(a.at.x, a.at.z));
+            let r = p.distance(to_screen(Vec2::new(a.at.x + a.radius, a.at.z)));
+            for k in 0..14 { let q = |t: f32| p + Vec2::from_angle(t * std::f32::consts::TAU / 14.0) * r; pen.line(q(k as f32), q(k as f32 + 0.55), 3.0, RED); }
+            pen.text("?", [p.x, p.y - 2.0], 30.0, RED, TextAlign::Center);
+        }
+        for (k, t) in world.plan.targets.iter().enumerate().filter(|(_, t)| t.present) {
+            if t.alive() && !world.knows(k) { continue; }
             let p = to_screen(Vec2::new(t.pos.x, t.pos.z));
             let d = 7.0;
             if t.kind == rotorwash::mission::TargetKind::Car && t.standing() { pen.ring(p, 9.0, 4.0, CYAN); }

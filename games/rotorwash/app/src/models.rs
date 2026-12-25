@@ -277,9 +277,9 @@ fn axles(m: &Livery, out: &mut Parts, first: usize, x: f32, front: f32, rear: f3
     }
 }
 
-/// A standing man, feet on y = 0, his front towards -Z, holding `rifle`
-/// up to the shoulder or not.
-fn man(m: &Livery, at: Affine3A, rifle: bool) -> Vec<Primitive> {
+/// The man on a pick-up, feet on y = 0, his front towards -Z. Those on foot are
+/// [`crate::soldiers`].
+fn man(m: &Livery, at: Affine3A) -> Vec<Primitive> {
     let cloth = m.canvas;
     let mut out = Vec::new();
     for s in [-1.0f32, 1.0] {
@@ -292,17 +292,9 @@ fn man(m: &Livery, at: Affine3A, rifle: bool) -> Vec<Primitive> {
     out.push(rbox(m.body, super::kit::at(v(0.0, 1.22, 0.0)), v(0.40, 0.36, 0.31), 0.06, 2));
     out.push(lathe(m.engine, &[(0.0, 0.0), (0.085, 0.02), (0.105, 0.11), (0.10, 0.19), (0.05, 0.25), (0.0, 0.26)], 14, super::kit::at(v(0.0, 1.52, -0.02))));
     out.push(lathe(m.body, &[(0.115, 0.0), (0.118, 0.05), (0.07, 0.115), (0.0, 0.125)], 14, super::kit::at(v(0.0, 1.67, -0.01))));
-    if rifle {
-        out.push(rod(m.tyre, v(0.10, 1.40, -0.10), v(0.02, 1.38, -0.95), 0.018));
-        out.push(rbox(m.tyre, super::kit::at(v(0.08, 1.36, -0.28)), v(0.05, 0.11, 0.50), 0.015, 1));
-        out.push(rbox(m.tyre, super::kit::at(v(0.07, 1.24, -0.36)), v(0.035, 0.20, 0.07), 0.01, 1));
-    }
     for p in &mut out { for q in &mut p.vertices { q.pos = at.transform_point3(q.pos.into()).to_array(); q.normal = at.transform_vector3(q.normal.into()).to_array(); } }
     out
 }
-
-/// A man with a rifle, in one piece.
-pub fn rifleman(m: &Livery) -> Vec<Vec<Primitive>> { vec![man(m, Affine3A::IDENTITY, true)] }
 
 /// A pick-up with a machine gun and its gunner on the bed, wheels on y = 0,
 /// driving towards -Z: the body, bonnet, roof, both sides of the bed, the
@@ -341,7 +333,7 @@ fn bed(m: &Livery, rockets: bool) -> Vec<Vec<Primitive>> {
         out.part(6);
         out.push(rbox(m.canvas, at(v(-0.45, 0.95, 1.0)), v(0.5, 0.30, 0.9), 0.03, 1));
         for x in [-0.58f32, -0.45, -0.32] { out.push(rod(m.engine, v(x, 1.14, 0.6), v(x, 1.14, 1.4), 0.045)); }
-        out.all[7] = man(gunner, at(v(0.05, 0.78, 1.45)), false);
+        out.all[7] = man(gunner, at(v(0.05, 0.78, 1.45)));
         let tube = |z: f32| v(0.22, 2.36 - 0.05 * z, 1.35 + z);
         out.all[7].push(rod(m.metal, tube(0.65), tube(-0.75), 0.055));
         out.all[7].push(rod(m.metal, tube(0.85), tube(0.65), 0.085));
@@ -357,7 +349,7 @@ fn bed(m: &Livery, rockets: bool) -> Vec<Vec<Primitive>> {
     out.push(rbox(m.canvas, at(v(0.20, 2.02, 0.90)), v(0.22, 0.20, 0.30), 0.02, 1));
     out.push(rbox(m.body, turned(Quat::from_rotation_x(0.12), v(-0.34, 2.05, 0.35)), v(0.46, 0.55, 0.03), 0.01, 1));
     out.push(rbox(m.body, turned(Quat::from_rotation_x(0.12), v(0.34, 2.05, 0.35)), v(0.46, 0.55, 0.03), 0.01, 1));
-    out.all[7] = man(gunner, at(v(0.0, 0.78, 1.62)), false);
+    out.all[7] = man(gunner, at(v(0.0, 0.78, 1.62)));
     out.all
 }
 

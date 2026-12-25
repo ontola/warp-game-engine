@@ -561,6 +561,7 @@ impl warp_xr::Game for VrGame {
                     rotorwash::Event::Shot { .. } if self.gunning => [0.0, 0.35],
                     rotorwash::Event::Launch { .. } => [0.6, 0.9],
                     rotorwash::Event::Destroyed { target } if w.plan.targets[target].pos.distance(w.body.pos) < 1500.0 => [0.45; 2],
+                    rotorwash::Event::Hit { .. } => [0.7; 2],
                     rotorwash::Event::Crash => [1.0; 2],
                     _ => continue,
                 };
@@ -750,6 +751,7 @@ impl warp_xr::Game for VrGame {
             if let Some(p) = quad.cross(head.position, g.world.gun_point() - head.position) { hud.ring(p, 14.0, 2.5, [1.0, 0.85, 0.3, 0.95], clip); hud.circle(p, 2.5, [1.0, 0.85, 0.3, 0.95], clip); }
             if g.world.systems.avionics_up() {
                 let looking = quad.pose.orientation.inverse();
+                super::enemy_marks(&mut hud, &g.world, |p| quad.cross(head.position, p - head.position), head.position, 1.0, 1.0, clip);
                 super::waypoint_marks(&mut hud, &g.world, |p| quad.cross(head.position, p - head.position), |p| { let d = looking * (p - head.position); Vec3::new(d.x, d.y, -d.z) },
                     head.position, c, [c[0] * 0.72, c[1] * 0.68], 1.1, Some(c), clip);
             }

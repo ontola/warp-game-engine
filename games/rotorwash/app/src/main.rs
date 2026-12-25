@@ -27,6 +27,7 @@ mod land;
 mod menu;
 mod models;
 mod rig;
+mod soldiers;
 mod sound;
 mod studio;
 mod timing;

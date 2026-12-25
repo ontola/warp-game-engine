@@ -58,26 +58,28 @@ return {
 			{ kind = "mast", east = -20, north = 58, heading = 0 },
 		},
 		-- The other sortie in the same land: bring a car safely down the valley
-		-- road (src/escort.rs). `at` is a share of the road. Men wait there; a
-		-- pick-up shows up when the car gets there, `count` of them 45 m apart.
+		-- road (src/escort.rs). `at` is a share of the road. Men wait there. A
+		-- pick-up is parked at the end of a side path there: left or right it
+		-- drives out as the car comes, "behind" it lets the car pass first.
+		-- `intel` is what command knows of them: nothing, an "area" to search, or
+		-- the "exact" place. Whoever it doesn't know has to be spotted.
 		escort = {
 			name = "Road Home",
 			briefing = "A witness drives down the valley. Everybody wants that car stopped. Keep it alive, and clear the road ahead of it.",
 			speed = 15,
 			village = { 0.35, 0.82 },
 			foes = {
-				{ kind = "pickup", at = 0.07, from = "behind" },
-				{ kind = "man", at = 0.17, from = "right", count = 3 },
-				{ kind = "pickup", at = 0.24, from = "behind", count = 2 },
-				{ kind = "man", at = 0.36, from = "left", count = 4 },
-				{ kind = "pickup", at = 0.42, from = "right" },
-				{ kind = "pickup", at = 0.50, from = "left" },
-				{ kind = "rocket", at = 0.53, from = "behind" },
+				{ kind = "man", at = 0.16, from = "right", count = 3, intel = "exact" },
+				{ kind = "pickup", at = 0.24, from = "behind" },
+				{ kind = "man", at = 0.33, from = "left", count = 4, intel = "area" },
+				{ kind = "pickup", at = 0.40, from = "right", intel = "exact" },
+				{ kind = "pickup", at = 0.47, from = "behind", count = 2 },
+				{ kind = "rocket", at = 0.55, from = "left", intel = "area" },
 				{ kind = "man", at = -0.01, village = true, from = "right", count = 3 },
-				{ kind = "man", at = 0.012, village = true, from = "left", count = 3 },
-				{ kind = "pickup", at = 0.68, from = "behind", count = 3 },
-				{ kind = "man", at = 0.85, from = "left", count = 4 },
-				{ kind = "rocket", at = 0.86, from = "right" },
+				{ kind = "man", at = 0.012, village = true, from = "left", count = 3, intel = "area" },
+				{ kind = "pickup", at = 0.71, from = "behind", count = 3 },
+				{ kind = "man", at = 0.85, from = "left", count = 4, intel = "area" },
+				{ kind = "rocket", at = 0.88, from = "right", intel = "exact" },
 			},
 		},
 	},
