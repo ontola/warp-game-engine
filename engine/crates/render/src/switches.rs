@@ -179,6 +179,7 @@ pub const SUN_MOVERS_EVERY: Switch = Switch::new("KERN_SUN_MOVERS_EVERY");
 pub const SUN_SKINNED_M: Switch = Switch::new("KERN_SUN_SKINNED_M");
 pub const SHARED_SUN_EVERY: Switch = Switch::new("KERN_SHARED_SUN_EVERY");
 pub const SUN_RECEIVER_PLANE: Switch = Switch::new("KERN_SUN_RECEIVER_PLANE");
+pub const SUN_REPEAT_LEVELS: Switch = Switch::new("KERN_SUN_REPEAT_LEVELS");
 pub const SUN_SCENE_DEPTH: Switch = Switch::new("KERN_SUN_SCENE_DEPTH");
 pub const SUN_STAGGER: Switch = Switch::new("KERN_SUN_STAGGER");
 pub const SUN_SURFACE_SOURCE: Switch = Switch::new("KERN_SUN_SURFACE_SOURCE");
@@ -356,6 +357,7 @@ pub const ALL: &[&Switch] = &[
     &SUN_LEVELS,
     &SUN_MOVERS_EVERY,
     &SUN_RECEIVER_PLANE,
+    &SUN_REPEAT_LEVELS,
     &SUN_SCENE_DEPTH,
     &SUN_STAGGER,
     &SUN_SURFACE_SOURCE,

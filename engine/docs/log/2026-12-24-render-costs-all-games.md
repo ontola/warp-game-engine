@@ -183,5 +183,54 @@ looks the same; with four, one strip of sun about 30 m ahead closed. Texels are
 10.2 cm with one view and 10.9 with four, against 9.4. Not checked: whether a
 shadow edge visibly shifts in the frame that draws the map again.
 
+## Sun levels that repeat the shared map
+
+The moving race with four views on a0b10dba, `shadow raster` (the near levels
+past 24 m) frame by frame: 3.5, 4.7, 3.5, 0, 3.5, 4.7, 3.5, 5.2 ms. All views
+drew the same level in the same frame, and the levels of 96 and 192 m have
+texels of 9.4 and 18.8 cm in front of a shared map of 10 to 11 cm. A level now
+stops where the shared map is about as fine and reaches as far, and each view
+counts from its own frame. Sideways, one view, 720p, software adapter: 1.4% of
+the pixels off by more than 8 of 255, 0.09% by more than 32, mean brightness
+equal. Donut Patrol: same picture bit for bit (its ladder, for people, ends at
+48 m).
+
+Moving race on aed9ac24, RTX 5070 Ti, 4K, two alternated runs, against
+a0b10dba (before) and `KERN_SUN_REPEAT_LEVELS=1` (only the turns):
+
+| Views | | frame p50 / p95 / p99 | shadow raster p50 / p95 |
+| --- | --- | ---: | ---: |
+| 1 | before | 10.84 / 12.59 / 14.30 | 0.68 / 1.61 |
+| 1 | turns | 11.01 / 12.99 / 14.75 | 0.67 / 1.62 |
+| 1 | turns, levels skipped | 10.40 / 12.44 / 14.10 | 0.22 / 0.80 |
+| 4 | before | 18.57 / 22.66 / 23.99 | 2.93 / 4.87 |
+| 4 | turns | 18.56 / 21.43 / 24.14 | 3.05 / 4.12 |
+| 4 | turns, levels skipped | 16.61 / 19.87 / 23.05 | 1.10 / 1.71 |
+
+Same forest-road tick with and without the outer levels: 0.4% of the pixels
+off by more than 8 with one view, 1.1% with four; no difference seen at normal
+size. Across a redraw of the still map no shadow on the road visibly jumps
+(at most 0.4 percentage points more road pixels change than in the next
+ordinary frame; one redraw of each kind, road only).
+
+Tried first and dropped: `sun_camera_lod` casters in an outer level no finer
+than its nearest receiver needs. No pixel and no triangle count changed; the
+28 million shadow triangles in the profile are the stage-wide far map, which is
+not redrawn.
+
+## A coarse map that overruled the fine one
+
+With the still map on, four views, another moment on the forest road: 7.6% of
+the pixels off by more than 8 and 2.3% by more than 32, a patch of sun right
+behind a car closed. Within a separate near level, shading also asked the
+shared map 3 m up the sun ray, for blockers beyond the level's sun box. That
+box reaches some 400 m up, so all it added was a coarser copy of the same
+trees, and which copy depends on the shared map's extent: the guard moves it
+over a detail step. It now asks from the top of the box. The same race tick on
+the software adapter, 1280 x 720, freshly started: 0.56% over 8 and 0.08% over
+32 between still map on and off, and the patch is lit in both. It also saves
+the lookup where the shared map reaches no further than the level. Donut
+Patrol: 0.5% of the pixels over 8, on shadow edges some 10 m away.
+
 Space Racer's other worlds, one player, 4fc5882f against b781c43f, one run
 each, p50: cell 11.40 to 7.52 ms, desert 6.61 to 6.40, ocean 6.17 to 6.01.
