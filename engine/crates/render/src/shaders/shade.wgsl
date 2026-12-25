@@ -3652,6 +3652,7 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
     field_sun = 1.0;
     field_grass = 0.0;
     field_crown = 0.0;
+    field_corner_y = vec3<f32>(pos_of(vi[0]).y, pos_of(vi[1]).y, pos_of(vi[2]).y);
     let so = field_surface(si, m.layer);
     textureStore(terrain_coarse_out, cx, coarse_pack(so, field_sun, sun_transmittance, rep));
 }
@@ -4436,6 +4437,40 @@ fn object_material(g: FullPixel) -> FullSurface {
         rn = mix(rn, nrm_xz(mat_layer + 1, wuv / 2.2, 2.2), max(edge, shoulder));
         rn *= (1.0 - far_d * 0.6) * (1.0 - worn * 0.7) * (1.0 - asphalt * 0.6) * (1.0 - soil * 0.4) * (1.0 - pool * 0.7);
         nn = perturb_xz(n, rn);
+        // Loose stones a few centimetres across, thrown out of the wheel
+        // lines to the middle and the sides: rounded, with a dark seat where
+        // they meet the ground. Gone before a pixel is too big to hold one.
+        let stone_fw = max(abs(duv_x.y), abs(duv_y.y));
+        let strewn = (0.24 + 0.46 * max(ridge, edge)) * (1.0 - 0.85 * worn) * (1.0 - asphalt) * (1.0 - 0.7 * muddy)
+            * (1.0 - smoothstep(1.0, 1.25, a)) * (1.0 - smoothstep(0.03, 0.08, stone_fw));
+        if strewn > 0.02 {
+            let q = wuv / 0.13;
+            let cell = floor(q);
+            var top = 0.0;
+            var seat = 0.0;
+            var tone = 0.0;
+            var lean = vec2<f32>(0.0);
+            for (var y = -1; y <= 1; y++) {
+                for (var x = -1; x <= 1; x++) {
+                    let k = cell + vec2<f32>(f32(x), f32(y));
+                    if field_hash(k + 913.0) > strewn { continue; }
+                    let r = 0.14 + 0.30 * field_hash(k + 101.0) * field_hash(k + 29.0);
+                    let off = q - k - vec2<f32>(field_hash(k + 17.0), field_hash(k + 53.0));
+                    // Longer one way than the other, each turned its own way.
+                    let turn = 6.283 * field_hash(k + 71.0);
+                    let axis = vec2<f32>(cos(turn), sin(turn));
+                    let d = length(vec2<f32>(dot(off, axis), 1.35 * dot(off, vec2<f32>(-axis.y, axis.x)))) / r;
+                    seat = max(seat, 1.0 - smoothstep(0.85, 1.5, d));
+                    let cover = 1.0 - smoothstep(0.82, 1.0, d);
+                    if cover > top { top = cover; tone = field_hash(k + 211.0); lean = off / r * d; }
+                }
+            }
+            base *= 1.0 - 0.45 * seat * (1.0 - top);
+            // Stone of the road's own grey, dusted with the soil it lies in.
+            let stone = mix(vec3<f32>(dot(gr, vec3<f32>(0.3, 0.59, 0.11))), gr, 0.5) * (0.34 + 0.46 * tone) * (1.0 - 0.38 * road_wet) * m.tint;
+            base = mix(base, mix(stone, base, 0.3), top);
+            nn = safe_normalize(mix(nn, normalize(n + vec3<f32>(lean.x, 0.0, lean.y) * 0.9), top));
+        }
         let join_noise = mottle * 0.08 * (1.0 - smoothstep(1.0, 1.2, a));
         let join = smoothstep(0.82, 1.22, a + join_noise);
         if join > 0.0 {
@@ -4731,6 +4766,7 @@ fn terrain_material(g: FullPixel) -> FullSurface {
     }
     if (mat_flags & 32768u) != 0u {
         let si = surface_in_at(g, n, rough_m, metal);
+        field_corner_y = vec3<f32>(pos_of(g.vi[0]).y, pos_of(g.vi[1]).y, pos_of(g.vi[2]).y);
         var so: SurfaceOut;
         var coarse: CoarseSurface;
         if TERRAIN_COARSE && max(length(fp.dx), length(fp.dy)) > COARSE_FOOTPRINT_M && !far_forest_full_res(p, g.m.scale) { coarse = coarse_surface(px, depth); }
@@ -5566,6 +5602,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             let si = SurfaceIn(u32(max(-2 - source_layer(m.layer), 0)), vis.x, p, local, n, dir, vec3<f32>(b0,b1,b2), uvs[0],uvs[1],uvs[2],
                                fp.dx, fp.dy, m.tint, m.roughness, m.metal, m.scale, light.anim.x);
             var surface: SurfaceOut;
+            field_corner_y = vec3<f32>(local_points[0].y, local_points[1].y, local_points[2].y);
             if (m.flags & 2u) != 0u { surface = field_surface(si, m.layer); gloss_rough = surface.rough; }
             else { surface = game_surface(si); }
             base = surface.albedo;
@@ -5618,7 +5655,8 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
     // Paint, plastic and metal: a sheen of sky and the sun's highlight. Bare
     // metal has no diffuse colour; lit as paint it came out white. The metal
     // word means something else on terrain, foliage, bark and game surfaces.
-    if COMPACT_MIRROR && terrain_lighting && m.layer != -3 && (m.flags & (2u | 512u | 4096u | 32768u)) == 0u && light.anim.y > 0.0 {
+    // Not on what glows: a sheen over a display washes it out.
+    if COMPACT_MIRROR && terrain_lighting && m.layer != -3 && (m.flags & (2u | 512u | 1024u | 4096u | 32768u)) == 0u && light.anim.y > 0.0 {
         let metal = clamp(m.metal, 0.0, 1.0);
         let geometric_n = safe_normalize(cross(e1, e2));
         surface_emit += simple_mirror(p, n, faceForward(geometric_n, dir, geometric_n), dir, clamp(m.roughness, 0.04, 1.0),

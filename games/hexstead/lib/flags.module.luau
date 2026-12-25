@@ -73,11 +73,9 @@ function F.cloth(m, at: vector, w: number, h: number, tail: number, color: strin
 			local a, b, d, e = P(x1, y1, lift * side), P(x2, y2, lift * side), P(x3, y3, lift * side), P(x4, y4, lift * side)
 			local na, nb, nd, ne = N(x1, y1) * side, N(x2, y2) * side, N(x3, y3) * side, N(x4, y4) * side
 			if side > 0 then
-				m:smooth(a, b, d, na, nb, nd, c, finish)
-				m:smooth(a, d, e, na, nd, ne, c, finish)
+				m:smooth(a, b, d, e, na, nb, nd, ne, c, finish)
 			else
-				m:smooth(a, d, b, na, nd, nb, c, finish)
-				m:smooth(a, e, d, na, ne, nd, c, finish)
+				m:smooth(a, e, d, b, na, ne, nd, nb, c, finish)
 			end
 		end
 	end
@@ -97,13 +95,12 @@ function F.cloth(m, at: vector, w: number, h: number, tail: number, color: strin
 	sheet(w * 0.445, -0.04 * w, 0.07 * w, dye(color), 0.014 * w)
 	-- The medallion: a gold rim and a cream field behind the picture.
 	local cy, r = medallion(w, h, tail)
-	local function ring(shape: (a: number) -> number, r1: number, r2: number, c: string, lift: number, finish: number, n: number)
+	local function ring(shape: (a: number) -> number, r1: number, r2: number, c: string, lift: number, finish: number, n: number, steps: number)
 		for k = 0, n - 1 do
 			local a1, a2 = k / n * TAU, (k + 1) / n * TAU
 			local s1, s2 = shape(a1), shape(a2)
 			local x1, y1, x2, y2 = math.sin(a1), math.cos(a1), math.sin(a2), math.cos(a2)
-			-- Two steps from the middle out, so the disc follows the folds.
-			local steps = if r1 > 0 then 1 else 2
+			-- A wide disc takes two steps from the middle, to follow the folds.
 			for q = 0, steps - 1 do
 				local i, o = r1 + (r2 - r1) * q / steps, r1 + (r2 - r1) * (q + 1) / steps
 				if i > 0 then
@@ -115,11 +112,11 @@ function F.cloth(m, at: vector, w: number, h: number, tail: number, color: strin
 		end
 	end
 	local function round(_: number): number return 1 end
-	ring(round, r * 0.9, r, GOLD, 0.034 * w, Mk.GLOSSY, 24)
-	ring(round, 0, r * 0.92, CREAM, 0.028 * w, Mk.CLOTH, 24)
+	ring(round, r * 0.9, r, GOLD, 0.034 * w, Mk.GLOSSY, 24, 1)
+	ring(round, 0, r * 0.92, CREAM, 0.028 * w, Mk.CLOTH, 24, 2)
 	-- The seat's emblem in the foot of the cloth.
 	cy = (cy - r - h) / 2 + 0.01 * w
-	ring(EMBLEMS[(seat - 1) % #EMBLEMS + 1], 0, w * 0.105, CREAM, 0.03 * w, Mk.CLOTH, 36)
+	ring(EMBLEMS[(seat - 1) % #EMBLEMS + 1], 0, w * 0.105, CREAM, 0.03 * w, Mk.CLOTH, 36, 1)
 end
 
 -- ------------------------------------------------------------ pictures
@@ -224,7 +221,7 @@ end
 -- The banner of a village: it stands at `at` in the village and rises with
 -- it. A town's is taller.
 function F.village(isl, piece, seat: number, at: vector, town: boolean)
-	local id = Mk.show(isl.colours[seat].banner, { solid = false, tag = "flag" })
+	local id = Mk.show(isl.colours[seat].banner, { solid = false, tag = "flag" }, false, "banner")
 	world.set_parent(id, piece.id)
 	local size = if town then 1.35 else 1
 	world.set(id, { pos = at, size = size })
@@ -233,7 +230,7 @@ end
 
 -- A ship's sail, with its picture: { sail, picture }.
 function F.sail(isl, seat: number): (number, number)
-	local id = Mk.show(isl.colours[seat].sail, { solid = false, tag = "flag" })
+	local id = Mk.show(isl.colours[seat].sail, { solid = false, tag = "flag" }, false, "sail")
 	return id, pin(id, seat, "sail", sail_picture, 1)
 end
 
@@ -251,8 +248,8 @@ local standard: any = nil
 -- pictures for all of a seat's villages and its ship.
 function F.reserve(isl, seats: number, villages: number)
 	local data = isl.colours[1].banner
-	standard = { id = Mk.show(data, { pos = AWAY, size = STANDARD, solid = false, tag = "standard" }), seat = 0, up = 0, at = AWAY }
-	Pool.reserve(Mk.key(data), 28)
+	standard = { id = Mk.show(data, { pos = AWAY, size = STANDARD, solid = false, tag = "standard" }, false, "banner"), seat = 0, up = 0, at = AWAY }
+	Pool.reserve(Mk.key(data, false, "banner"), 28)
 	pin(standard.id, STANDARD_SLOT, "banner", banner_picture, STANDARD)
 	for i = 1, seats do
 		for kind, n in { banner = villages, sail = 1 } do

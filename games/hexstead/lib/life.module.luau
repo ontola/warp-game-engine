@@ -255,7 +255,7 @@ function L.fleet(isl)
 	for k, p in isl.g.players do
 		local hull = Mk.new()
 		cog(hull, Mk.mix(p.color, "#2a1008", 0.3))
-		local id = hull:spawn({ pos = AWAY, solid = false, tag = "life" })
+		local id = hull:spawn({ pos = AWAY, solid = false, tag = "life" }, nil, false, "hull")
 		local sail, picture = Flags.sail(isl, k)
 		world.set_parent(sail, id)
 		table.insert(boats, { id = id, sail = sail, picture = picture, k = k, n = #isl.g.players })
@@ -267,8 +267,8 @@ function L.reserve(isl)
 	local hull = Mk.new()
 	cog(hull, "#808080")
 	local data, sail = hull:pack_mesh(), isl.colours[1].sail
-	Pool.reserve(Mk.key(data), SEATS)
-	Pool.reserve(Mk.key(sail), SEATS)
+	Pool.reserve(Mk.key(data, false, "hull"), SEATS)
+	Pool.reserve(Mk.key(sail, false, "sail"), SEATS)
 end
 
 -- The ships sail round the island one behind the other. The yard is braced
