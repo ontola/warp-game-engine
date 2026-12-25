@@ -1,0 +1,106 @@
+{
+  "render": "960x540",
+  "cuts": [
+    {
+      "name": "snow-pack",
+      "note": "All four riders close together down a snowy slope",
+      "run": [
+        "python",
+        "tools/capture_store_cut.py",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}",
+        "--landscape",
+        "snow",
+        "--tick",
+        "916",
+        "--look",
+        "2,0,7,0.22",
+        "--seed",
+        "11"
+      ],
+      "frames": 32
+    },
+    {
+      "name": "desert-line",
+      "note": "Green, blue and yellow in line down the desert trail",
+      "run": [
+        "python",
+        "tools/capture_store_cut.py",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}",
+        "--landscape",
+        "desert",
+        "--tick",
+        "440",
+        "--look",
+        "2,5.2,7,0.22"
+      ],
+      "frames": 28
+    },
+    {
+      "name": "alpine-stream",
+      "note": "Yellow splashes through a stream, red follows",
+      "run": [
+        "python",
+        "tools/capture_store_cut.py",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}",
+        "--landscape",
+        "alpine",
+        "--tick",
+        "758",
+        "--look",
+        "3,2.1,7,0.22"
+      ],
+      "frames": 30
+    },
+    {
+      "name": "frozen-lake",
+      "note": "Yellow, blue and green ride across the ice",
+      "run": [
+        "python",
+        "tools/capture_store_cut.py",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}",
+        "--landscape",
+        "snow",
+        "--tick",
+        "500",
+        "--look",
+        "2,0,7,0.22"
+      ],
+      "frames": 25
+    },
+    {
+      "name": "autumn-deer",
+      "note": "Red and yellow side by side by the lake, until red hits a deer",
+      "run": [
+        "python",
+        "tools/capture_store_cut.py",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}",
+        "--landscape",
+        "autumn",
+        "--tick",
+        "792",
+        "--look",
+        "3,0,7,0.22"
+      ],
+      "frames": 35
+    }
+  ],
+  "poster": {
+    "cut": "snow-pack",
+    "frame": 12
+  }
+}
