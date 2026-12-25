@@ -281,6 +281,12 @@ const SLICE: std::time::Duration = std::time::Duration::from_millis(8);
 #[cfg(target_arch = "wasm32")]
 const MOST: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// Whether the renderer must hear about the lenses this frame: while one is
+/// open, and once more when the last one closes. Remembers `open` in `was`.
+fn lens_due(was: &std::cell::Cell<bool>, open: bool) -> bool {
+    was.replace(open) || open
+}
+
 impl LuaGame {
     /// Load a game folder, or a one-file game (a `.luau` file whose `--!`
     /// header holds its settings; `sounds/` beside it still holds patches).
@@ -2147,7 +2153,7 @@ impl Game for LuaGame {
         // script opens an aperture; closing every lens skips the passes.
         let lenses: Vec<_> = seen.iter().map(|(_, _, l)| l.settings()).collect();
         let open = lenses.iter().any(|l| l.active());
-        if open || self.lens_open.replace(open) {
+        if lens_due(&self.lens_open, open) {
             r.set_depth_of_field(frame.gpu, &lenses);
         }
         let cameras = seen.into_iter().map(|(_, k, _)| k).map(|k| Camera { pos: k.pos, target: k.target, fov_y: k.fov.to_radians(), near: k.near }).collect();
@@ -2255,6 +2261,15 @@ impl live::SoundHook for LuaGame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The last lens to close once left its blur pass running for good
+    /// (25 December 2026: 1.2 ms a frame at 4K after every battle film).
+    #[test]
+    fn a_closing_lens_reaches_the_renderer_once() {
+        let was = std::cell::Cell::new(false);
+        let due: Vec<bool> = [false, true, true, false, false, true, false].iter().map(|&open| lens_due(&was, open)).collect();
+        assert_eq!(due, [false, true, true, true, false, true, true]);
+    }
 
     #[test]
     fn water_contacts_follow_the_render_clock_and_clear_once() {
