@@ -64,3 +64,28 @@ natively too.
 Same picture bit for bit. Growing Guns 4K: 7.75 to 7.61 ms with one view,
 10.61 to 10.52 with four, three runs each. Donut Patrol: no difference; its
 "skin, coat, local lights" step (1.08 of 3.60 ms) is not the lamp loop.
+
+## Space Racer's city: 5.8 ms for one constant ambient cube
+
+City, one player, 4K, seed 35, build 7ddee00d, two alternated runs each:
+
+| Variant | GPU p50 / p95 | shade |
+| --- | ---: | ---: |
+| default | 16.48 / 19.5 | 7.90 |
+| no ambient volume (cost test, darker picture) | 10.85 / 13.8 | 2.68 |
+| `KERN_TRACED_REFLECTIONS=0` | 13.39 / 14.4 | 6.26 |
+| `KERN_SSSR=0` | 14.78 / 16.3 | 7.31 |
+| `--profile-no-reflections` | 15.91 / 18.1 | 7.90 |
+| `SPACERACER_VENUE=0` | 16.15 / 18.3 | 7.86 |
+| `KERN_SUN_LEVELS=4` | 16.57 / 19.9 | |
+| `KERN_SPLIT_FULL_SHADE=0` | 19.64 / 23.0 | 13.63 |
+
+- The game expresses its authored ambient cube as an irradiance volume of 64
+  equal probes. The filtered lookup (four taps since 2 December, eight probes
+  each) read the same probe 32 times a pixel. `irradiance_volume::pack` now
+  marks such a grid (`UNIFORM`) and the shade reads one probe; the picture is
+  the same within 1 of 255.
+- The 1 November commit (5791104f) on today's driver: city 6.92 / 7.7,
+  forest 5.31 / 5.7. The driver is not the cause, code and content are.
+- The forest has no volume. There shadow raster grew from 0.35 to 2.86 ms
+  (4.67 with four players).

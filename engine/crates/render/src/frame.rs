@@ -10052,7 +10052,13 @@ mod split_unlit_tests {
     fn the_split_draws_terrain_and_cars() {
         let gpu = Gpu::new().unwrap();
         clear();
-        let scene = mixed_scene();
+        let mut scene = mixed_scene();
+        // Trim at exactly the roughness from which the light stops tracing
+        // what a surface mirrors, over ground its sides mirror.
+        scene.heightfield = crate::scene::Heightfield { origin: [-8.0, -8.0], cell: 1.0, w: 17, h: 17, heights: vec![0.0; 17 * 17] };
+        let trim = scene.add_material(Material { tint: [0.9; 3], layer: -1, roughness: 0.55, flags: 0, scale: 1.0, metal: 1.0 });
+        let cube = scene.add_mesh(&crate::primitives::cube(trim).mesh());
+        for k in 0..4 { scene.add_instance(cube, Affine3A::from_scale_rotation_translation(Vec3::splat(0.6), Quat::from_rotation_y(k as f32 * 0.4), Vec3::new(k as f32 - 1.5, 0.3, 2.0))); }
         let draw = |r: &Renderer| {
             for _ in 0..4 { frame(&gpu, r); }
             r.reset_capture_sampling();

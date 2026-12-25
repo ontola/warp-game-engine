@@ -3834,13 +3834,18 @@ fn shade_full_game_surface(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local
 // unused, so they put it there: a car part no albedo alpha (its coat) and no
 // emission (the coat's normal, the glint), terrain no albedo alpha (grass and
 // meadow cover) and no coat (sun and tree shadow of its own field).
+// A share in 8 bits, rounded up. The light kernel compares roughness with
+// thresholds (0.55, `gi.trace.y`) and a coat with 0: a material authored at
+// exactly 0.55 must not come back as 140/255 and take the other branch.
+fn share_up(v: f32) -> f32 { return ceil(clamp(v, 0.0, 1.0) * 255.0 - 0.01) / 255.0; }
+
 fn store_full_surface(g: FullPixel, s: FullSurface) {
     if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(s.base,vec3<f32>(65504.0)),1.0)); return; }
     var blue = pack2x16float(vec2<f32>(s.base.b, s.tex_alpha));
     let e = min(s.emit, vec3<f32>(65504.0));
     var more = vec2<u32>(pack2x16float(e.rg), pack2x16float(vec2<f32>(e.b, s.coat)));
     if FEATURE_CARS && (g.m.flags & 0x3fff0000u) != 0u {
-        blue = (blue & 0xffffu) | (pack4x8unorm(vec4<f32>(0.0, 0.0, s.coat, s.coat_rough)) & 0xffff0000u);
+        blue = (blue & 0xffffu) | (pack4x8unorm(vec4<f32>(0.0, 0.0, share_up(s.coat), s.coat_rough)) & 0xffff0000u);
         more = vec2<u32>(pack2x16snorm(oct_encode(s.coat_n)), pack_rgb9e5(s.glint));
     } else if FEATURE_TERRAIN && (g.m.flags & 2u) != 0u {
         // Only SURFACE terrain has crowns, only the other kind has the meadow sky term.
@@ -3849,7 +3854,7 @@ fn store_full_surface(g: FullPixel, s: FullSurface) {
         more = vec2<u32>(pack_rgb9e5(e), pack2x16float(vec2<f32>(field_sun, far_tree_shadow)));
     }
     textureStore(surface_out, g.px, vec4<u32>(pack2x16float(s.base.rg), blue,
-        pack2x16snorm(oct_encode(s.n)), pack4x8unorm(vec4<f32>(s.rough, s.metal, s.occlusion * s.bark_ao, s.gloss))));
+        pack2x16snorm(oct_encode(s.n)), pack4x8unorm(vec4<f32>(share_up(s.rough), s.metal, s.occlusion * s.bark_ao, s.gloss))));
     split_emit_out[u32(g.px.y) * u32(g.size.x) + u32(g.px.x)] = more;
 }
 
