@@ -99,13 +99,13 @@ pub fn splash(seed: u32, materials: [u32; SHADES]) -> ClusterMesh {
         let way = Vec2::new(a.sin(), a.cos());
         let far = (0.55 + 1.5 * r(2) * r(2)) * if way.y > 0.0 { 1.0 + 0.7 * way.y } else { 0.75 };
         let size = 0.010 + 0.055 * r(3).powi(4);
-        let long = 1.0 + 2.2 * r(4) * (far - 0.4).max(0.0);
+        let long = 1.0 + (1.5 * r(4) * (far - 0.4).max(0.0)).min(1.4);
         let prim = &mut bands[if size > 0.03 { 2 + (r(5) * 2.0) as usize } else { (r(5) * 3.0) as usize }].prim;
         let base = prim.vertices.len() as u32;
-        let sides = if size > 0.025 { 8 } else { 5 };
+        let sides = if size > 0.025 { 14 } else { 7 };
         for i in 0..sides {
             let b = i as f32 / sides as f32 * std::f32::consts::TAU;
-            let p = way * (far + b.cos() * size * long) + way.perp() * (b.sin() * size * (0.8 + 0.4 * hash(k, 10 + i, seed)));
+            let p = way * (far + b.cos() * size * long) + way.perp() * (b.sin() * size * (0.88 + 0.24 * hash(k, 10 + i, seed)));
             prim.vertices.push(Vertex { pos: [p.x, 0.0, p.y], normal: [0.0, 1.0, 0.0], uv: [p.x, p.y] });
         }
         for i in 1..sides as u32 - 1 { prim.indices.extend([base, base + i, base + i + 1]); }
