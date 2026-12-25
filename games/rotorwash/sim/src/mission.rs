@@ -60,6 +60,8 @@ pub struct Definition {
     #[serde(default)] pub scenery: Vec<SceneryDef>,
     /// The other sortie in this land.
     #[serde(default)] pub escort: Option<escort::Definition>,
+    /// And the one in the town.
+    #[serde(default)] pub city: Option<crate::city::Definition>,
 }
 
 pub const CHECKS: &[&str] = &["battery", "anti_collision", "boost_pump", "apu_running", "mfds", "rotor_brake_off", "eng1_idle", "eng2_idle",
@@ -141,6 +143,8 @@ pub struct Plan {
     pub scenery: Vec<(SceneryKind, Vec3, f32)>,
     /// The car to bring home, when that is the sortie ([`Plan::with_escort`]).
     pub escort: Option<Escort>,
+    /// The armed men in a crowded town, when that is the sortie ([`Plan::with_city`]).
+    pub city: Option<crate::city::City>,
     /// Where command says enemies are, and whether it knows exactly.
     pub areas: Vec<crate::spotting::Area>,
     #[serde(skip)] pub tips: Vec<crate::spotting::Area>,
@@ -298,7 +302,7 @@ impl Plan {
             (s.kind, Vec3::new(x, ground(x, z), z), s.heading.to_radians())
         }).collect();
         Plan { name: def.name.clone(), briefing: def.briefing.clone(), checklist: def.checklist.clone(), base, base_heading,
-            waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None, areas: Vec::new(), tips: Vec::new(), houses: Vec::new(), bridges: Vec::new(), village: None }
+            waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None, city: None, areas: Vec::new(), tips: Vec::new(), houses: Vec::new(), bridges: Vec::new(), village: None }
     }
 
     /// Add the escort's people on `road` to the targets, so that the picture

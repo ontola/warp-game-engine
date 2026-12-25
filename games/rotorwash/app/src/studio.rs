@@ -34,14 +34,14 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
     }
     // One of every house.
     use rotorwash::village::{House, HouseKind};
-    plan.houses = [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Hotel, HouseKind::Flats, HouseKind::Tower].into_iter().enumerate()
+    plan.houses = [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Hotel, HouseKind::Flats, HouseKind::Tower, HouseKind::Terrace, HouseKind::Office].into_iter().enumerate()
         .map(|(k, kind)| House { kind, at: Vec3::new(400.0 + k as f32 * 45.0, 0.0, 0.0), heading: 0.0, paint: (k % 3) as u8 }).collect();
     let mut world = World::new(cockpit.clone(), plan);
     let mut scene = Scene::default();
     let ground = scene.add_material(Material { tint: [0.16, 0.19, 0.10], layer: -1, roughness: 0.95, flags: 0, scale: 1.0, metal: 0.0 });
     let floor = scene.add_mesh(&render::primitives::quad(ground).mesh());
     scene.add_instance(floor, glam::Affine3A::from_scale_rotation_translation(Vec3::splat(9000.0), glam::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), Vec3::ZERO));
-    let layout = rig::build(&mut scene, &cockpit, &world, &opts.assets)?;
+    let layout = rig::build(&mut scene, &cockpit, &world, None, &opts.assets)?;
     eprintln!("{} triangles with their coarser levels, {} vertices, {} texture layers", scene.tris.len(), scene.vertices.len(), scene.textures.len());
     scene.sky = Some(render::primitives::gradient_sky([3800.0, 5000.0, 7200.0], [10500.0, 10800.0, 11000.0], [1500.0, 1700.0, 1100.0]));
     let light = Lighting { sun_dir: Vec3::new(0.45, 0.62, -0.35).normalize(), sun_lux: 80_000.0, sky_lux: 14_000.0, ev100: 14.0, ..Default::default() };

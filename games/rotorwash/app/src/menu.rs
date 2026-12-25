@@ -9,6 +9,20 @@ use std::path::PathBuf;
 /// The size the menu is laid out at; drawing scales it to the list's height.
 pub const SIZE: [f32; 2] = [1280.0, 720.0];
 
+/// The sorties there are, in the order they follow each other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sortie {
+    /// The camp on the ridge, the car on the valley road, the crowded town.
+    #[default] Camp, Escort, City,
+}
+
+impl Sortie {
+    const ALL: [(Sortie, &'static str, &'static str); 3] = [(Sortie::Camp, "camp", "Mission: Ridge Watch"), (Sortie::Escort, "escort", "Mission: Road Home"), (Sortie::City, "city", "Mission: Market Day")];
+    fn index(self) -> usize { Self::ALL.iter().position(|s| s.0 == self).unwrap() }
+    /// What follows it, none after the last.
+    pub fn next(self) -> Option<Self> { Self::ALL.get(self.index() + 1).map(|s| s.0) }
+}
+
 /// What the player chose for every sortie from now on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
@@ -16,10 +30,9 @@ pub struct Settings {
     pub skip_start_up: bool,
     /// The amber ring round the checklist's next switch.
     pub rings: bool,
-    /// The sortie: bring the car home, or else the camp.
-    pub escort: bool,
+    pub sortie: Sortie,
 }
-impl Default for Settings { fn default() -> Self { Self { skip_start_up: false, rings: true, escort: false } } }
+impl Default for Settings { fn default() -> Self { Self { skip_start_up: false, rings: true, sortie: Sortie::Camp } } }
 
 impl Settings {
     /// `$XDG_CONFIG_HOME`, `%APPDATA%` or `~/.config`, then `rotorwash/settings.json`.
@@ -32,9 +45,11 @@ impl Settings {
     fn from_json(v: &serde_json::Value) -> Self {
         let d = Self::default();
         let flag = |k: &str, or: bool| v[k].as_bool().unwrap_or(or);
-        Self { skip_start_up: flag("skip_start_up", d.skip_start_up), rings: flag("rings", d.rings), escort: flag("escort", d.escort) }
+        Self { skip_start_up: flag("skip_start_up", d.skip_start_up), rings: flag("rings", d.rings), 
+            // An older file says whether it was the escort.
+            sortie: v["sortie"].as_str().and_then(|s| Sortie::ALL.iter().find(|k| k.1 == s)).map_or(if flag("escort", false) { Sortie::Escort } else { d.sortie }, |k| k.0) }
     }
-    fn to_json(self) -> serde_json::Value { serde_json::json!({ "skip_start_up": self.skip_start_up, "rings": self.rings, "escort": self.escort }) }
+    fn to_json(self) -> serde_json::Value { serde_json::json!({ "skip_start_up": self.skip_start_up, "rings": self.rings, "sortie": Sortie::ALL[self.sortie.index()].1 }) }
     /// The saved settings; the defaults if there are none.
     pub fn load() -> Self {
         Self::path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).map_or_else(Self::default, |v| Self::from_json(&v))
@@ -110,7 +125,7 @@ impl Menu {
         if !(c.pressed.has(Buttons::SOUTH) || c.pressed.has(Buttons::RIGHT_TRIGGER) && under.is_some()) { return None; }
         match rows[self.row] {
             Row::Resume => { self.close(); None }
-            Row::Mission => { settings.escort ^= true; Some(Choice::Mission) }
+            Row::Mission => { settings.sortie = settings.sortie.next().unwrap_or_default(); Some(Choice::Mission) }
             Row::Restart => { self.close(); Some(Choice::Restart) }
             Row::Seat => { self.close(); Some(Choice::Seat) }
             Row::SkipStartUp => { settings.skip_start_up ^= true; Some(Choice::Settings) }
@@ -169,7 +184,7 @@ impl Menu {
             list.rect(at(r), if chosen { [0.16, 0.30, 0.18, 1.0] } else { [0.030, 0.042, 0.034, 1.0] }, clip);
             if chosen { list.rect(at([r[0], r[1], 5.0, r[3]]), [0.36, 0.90, 0.50, 1.0], clip); }
             let name = match row {
-                Row::Resume => "Resume", Row::Mission => if settings.escort { "Mission: Road Home" } else { "Mission: Ridge Watch" }, Row::Restart => "Restart the mission", Row::Seat => "Change seats", Row::SkipStartUp => "Skip the start-up",
+                Row::Resume => "Resume", Row::Mission => Sortie::ALL[settings.sortie.index()].2, Row::Restart => "Restart the mission", Row::Seat => "Change seats", Row::SkipStartUp => "Skip the start-up",
                 Row::Rings => "Ring round the next switch", Row::Controls => "Controls", Row::Basics => "Flying in six steps", Row::Quit => "Quit the game", Row::Back => "Back",
             };
             text(list, name, [r[0] + 24.0, r[1] + 7.0], 28.0, if chosen { ink } else { dim }, FontFace::Body, TextAlign::Left, 460.0);
@@ -296,8 +311,9 @@ mod tests {
 
     #[test]
     fn settings_survive_a_file_and_an_older_file() {
-        let s = Settings { skip_start_up: true, rings: false, escort: true };
+        let s = Settings { skip_start_up: true, rings: false, sortie: Sortie::City };
         assert_eq!(Settings::from_json(&s.to_json()), s);
-        assert_eq!(Settings::from_json(&serde_json::json!({ "skip_start_up": true })), Settings { skip_start_up: true, rings: true, escort: false });
+        assert_eq!(Settings::from_json(&serde_json::json!({ "skip_start_up": true })), Settings { skip_start_up: true, rings: true, sortie: Sortie::Camp });
+        assert_eq!(Settings::from_json(&serde_json::json!({ "escort": true })).sortie, Sortie::Escort);
     }
 }

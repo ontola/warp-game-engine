@@ -27,6 +27,8 @@ use warp_xr::{Eye, PlaySpace, Pose, Quad, Tracking, HUD_SIZE};
 const WINDOW: [f32; 2] = [1.00, 0.80];
 /// Zoomed in less than this they still look all round from under the nose.
 const ALL_ROUND: f32 = 0.03;
+/// From there to this zoom the picture that fills the eyes shrinks to the window.
+const FRAMED: f32 = 0.45;
 /// Where the windscreen's data hangs: a little above straight ahead, clear of
 /// the coaming, and far away so that its marks lie on what they mark.
 const GLASS_UP: f32 = 0.10;
@@ -233,17 +235,17 @@ impl VrGame {
 
     /// The camera turns with the head as much less as the picture is
     /// magnified, so that what it shows stays put when the head turns.
-    fn follow(&self) -> f32 { self.half_view() / WINDOW[1] }
+    fn follow(&self, alpha: f32) -> f32 { self.half_view(alpha) / WINDOW[1] }
     /// The tangent of half the camera's height of view.
-    fn half_view(&self) -> f32 { 
-        let zoom = self.game.world.tads_zoom;
+    fn half_view(&self, alpha: f32) -> f32 {
+        let zoom = self.game.world.zoom(alpha);
         // From all that the window shows, evenly to what the camera does.
         let narrow = |z: f32| (rotorwash::field_of_view(z) * 0.5).tan();
         if zoom < 1.0 { WINDOW[1] * (narrow(1.0) / WINDOW[1]).powf(zoom) } else { narrow(zoom) }
     }
 
     fn input(&mut self, c: &Controls) -> SeatInput {
-        let (full, follow) = (self.through_sight(), self.follow());
+        let (full, follow) = (self.through_sight(), self.follow(1.0));
         // Zooming out, the view all round starts where the camera looked.
         if !self.all_round() { self.round = None; }
         else if self.round.is_none() {
@@ -651,6 +653,9 @@ impl warp_xr::Game for VrGame {
         let (_, px) = eye_axes(eyes[0].fov, size);
         let window = [(WINDOW[0] * 2.0 * px[0]) as u32 & !1, (WINDOW[1] * 2.0 * px[1]) as u32 & !1];
         let window = [window[0].min(size[0]), window[1].min(size[1])];
+        let framed = window_at(g.world.zoom(alpha), size, window);
+        let grown = framed[1] as f32 / window[1] as f32;
+        let window = framed;
         // The nose camera shows live on the gunner's sight display, and on
         // the pilot's camera page, while they look that way: it is a whole
         // view more to draw. Through the sight, it is all there is to draw.
@@ -670,16 +675,16 @@ impl warp_xr::Game for VrGame {
         let mut cams: Vec<(Camera, Vec3)> = Vec::new();
         if full && !round {
             let late = turn(self.followed[0] + turn(self.followed[0], self.followed[1]) * alpha, rotorwash::angles(self.gaze));
-            let nudge = if g.world.head_aim { late * self.follow() } else { Vec2::ZERO };
+            let nudge = if g.world.head_aim { late * self.follow(alpha) } else { Vec2::ZERO };
             let (mut cam, up) = g.tads_camera(alpha, nudge);
-            cam.fov_y = 2.0 * self.half_view().atan();
+            cam.fov_y = 2.0 * (self.half_view(alpha) * grown).atan();
             // A tilted head tilts the picture back, or the ground would lean with it.
             let local = Quat::from_mat3a(&to_local.matrix3) * head.orientation;
             let roll = local.to_euler(glam::EulerRot::YXZ).2;
             let dir = (cam.target - cam.pos).normalize();
             let up = Quat::from_axis_angle(dir, -roll) * up;
             // Magnified, depth is too: the cameras stand closer together.
-            let apart = apart * (4.0 * self.follow()).min(1.0);
+            let apart = apart * (4.0 * self.follow(alpha)).min(1.0);
             for side in [-0.5, 0.5] {
                 let aside = dir.cross(up).normalize_or(Vec3::X) * apart * side;
                 cams.push((Camera { pos: cam.pos + aside, target: cam.target + aside, ..cam }, up));
@@ -753,7 +758,7 @@ impl warp_xr::Game for VrGame {
             let (sight, _) = g.tads_camera(alpha, Vec2::ZERO);
             let (mid, up) = if round { (Camera { pos: at, target: at + (sight.target - sight.pos), ..sight }, Vec3::Y) } else { (cams[0].0, cams[0].1) };
             let tan = SIGHT_RECT.3 as f32 * 0.5 / PER_TANGENT;
-            let zoomed = Camera { fov_y: 2.0 * ((if round { 1.0 } else { self.follow() }) * tan).atan(), ..mid };
+            let zoomed = Camera { fov_y: 2.0 * ((if round { 1.0 } else { self.follow(alpha) }) * tan).atan(), ..mid };
             g.hud(&mut hud, SIGHT_RECT, view, &zoomed, up, alpha);
             Some(wide(if round {
                 let dir = seat.inverse().transform_vector3(mid.target - mid.pos);
@@ -829,7 +834,9 @@ impl warp_xr::Game for VrGame {
         let window_only = full && !round;
         let target = if window_only { &mut self.sight } else { &mut self.output };
         if target.as_ref().is_none_or(|o| o.width() != size[0] * 2 || o.height() != size[1]) {
-            *target = Some(render::Renderer::output_texture(gpu, size[0] * 2, size[1]));
+            let usage = wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT;
+            *target = Some(gpu.device.create_texture(&wgpu::TextureDescriptor { label: Some("both eyes"), size: wgpu::Extent3d { width: size[0] * 2, height: size[1], depth_or_array_layers: 1 },
+                mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: scene.format(), usage, view_formats: &[] }));
         }
         let output = target.as_ref().unwrap();
         let mut enc = gpu.device.create_command_encoder(&Default::default());
@@ -840,6 +847,13 @@ impl warp_xr::Game for VrGame {
                 wgpu::Extent3d { width: extent[0], height: extent[1], depth_or_array_layers: 1 });
         };
         if window_only {
+            // The window was larger a moment ago: black round it again.
+            enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("sight border"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &output.create_view(&Default::default()), resolve_target: None, depth_slice: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store } })],
+                ..Default::default()
+            });
             for (i, e) in eyes.iter().enumerate() {
                 if let Some((from, to, extent)) = place_window(head, e, size, window) { copy(&mut enc, [from[0] + i as u32 * window[0], from[1]], [i as u32 * size[0] + to[0], to[1]], extent); }
             }
@@ -849,6 +863,15 @@ impl warp_xr::Game for VrGame {
         gpu.submit([enc.finish()]);
         Ok(warp_xr::FrameOutput { color: Some(output.clone()), hud, hud_at })
     }
+}
+
+/// The camera's picture in pixels at this zoom: all of the eye at the widest,
+/// shrinking to `window`, so that the black round it closes in and does not
+/// appear at once.
+fn window_at(zoom: f32, size: [u32; 2], window: [u32; 2]) -> [u32; 2] {
+    let t = ((zoom - ALL_ROUND) / (FRAMED - ALL_ROUND)).clamp(0.0, 1.0);
+    let t = t * t * (3.0 - 2.0 * t);
+    [0, 1].map(|i| (size[i] as f32 + (window[i] as f32 - size[i] as f32) * t) as u32 & !1)
 }
 
 /// Where a `window` of pixels straight ahead of the head, far away
@@ -1041,6 +1064,14 @@ fn composite(gpu: &render::Gpu, pixels: &mut [u8], size: [u32; 2], eyes: &[Eye; 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_black_round_the_sight_closes_in() {
+        let (size, window) = ([1700, 1800], [1200, 900]);
+        assert_eq!((window_at(0.0, size, window), window_at(1.0, size, window)), (size, window));
+        let heights: Vec<_> = (0..=60).map(|k| window_at(k as f32 * 0.01, size, window)[1]).collect();
+        assert!(heights.windows(2).all(|p| p[1] <= p[0] && p[0] - p[1] < 40), "{heights:?}");
+    }
 
     #[test]
     fn the_cameras_picture_meets_its_symbols_in_both_eyes() {

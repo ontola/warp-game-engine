@@ -16,4 +16,7 @@ with thanks. The low thump and the ringing ears are made by the script.
 - "Metallic Sting." by BennettFilmTeacher (freesound.org/s/594989)
 - SpaceRacer's contact and scrape sounds, built on Kenney's Impact Sounds (kenney.nl/assets/impact-sounds)
 
+`scream_*.ogg` and `panic.ogg` (Growing Guns' `panic_loop`) are copies from
+`games/growing-guns/assets/crowd/`, CC0; its CREDITS.md names the recordings.
+
 Everything else is synthesised (`*.luau`).

@@ -4,6 +4,7 @@
 //! flight controls, and they fly a route to an objective where the gunner
 //! works the nose gun. Deterministic fixed ticks ([`TICK_HZ`]); the app feeds
 //! one [`SeatInput`] per seat and draws [`World`].
+pub mod city;
 pub mod escort;
 pub mod spotting;
 pub mod trees;
@@ -165,6 +166,8 @@ pub enum Event {
     RocketBurst { pos: Vec3 },
     /// The driver of the car on the radio.
     Call { call: escort::Call },
+    /// Somebody who had nothing to do with it was hit.
+    Civilian { pos: Vec3, fell: u32 },
     Hit { pos: Vec3 },
     /// The blades chew through a tree, `bite` 0..1.
     Branches { pos: Vec3, bite: f32 },
@@ -276,6 +279,7 @@ pub struct World {
     /// The zoom as the marks show it: it slides from the gun's to the camera's.
     pub zoom: f32,
     pub tads_zoom: f32,
+    prev_zoom: f32,
     /// Steps a second it zooms now, and where a press of the switch sent it.
     zooming: f32,
     zoom_to: Option<f32>,
@@ -355,7 +359,7 @@ impl World {
         let targets = plan.targets.len();
         let intel = spotting::brief(&plan);
         Self { intel, looking: 0, searching: 0.0, frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
-            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, heads: [Vec2::ZERO; 2], prev_heads: [Vec2::ZERO; 2], held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_zoom: 0.0, zooming: 0.0, zoom_to: None, track: None, under: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
+            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, heads: [Vec2::ZERO; 2], prev_heads: [Vec2::ZERO; 2], held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_zoom: 0.0, prev_zoom: 0.0, zooming: 0.0, zoom_to: None, track: None, under: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
             crashed: false, fatal: None, closing: None, mark: None, by_hand: false, head_aim: true, missiles: Vec::new(), rockets: Vec::new(), missiles_left: MISSILES, launch_cooldown: 0.0, on_ground: true,
             // Parked with the blades on the diagonals, clear of the windscreen.
             rotor_azimuth: std::f32::consts::FRAC_PI_4, tail_azimuth: 0.0, prev_rotor: [std::f32::consts::FRAC_PI_4, 0.0], tick: 0, events: Vec::new(),
@@ -603,7 +607,7 @@ impl World {
         self.prev_turret = self.turret;
         self.prev_heads = self.heads;
         for k in 0..2 { self.heads[k] = angles(input[k].look); }
-        self.prev_tads = self.tads;
+        (self.prev_tads, self.prev_zoom) = (self.tads, self.tads_zoom);
         self.prev_pan = self.pan;
         self.prev_rotor = [self.rotor_azimuth, self.tail_azimuth];
         if self.fatal.is_some() { return; }
@@ -738,6 +742,7 @@ impl World {
         }
         self.escort(ground, dt);
         self.enemies(ground, dt);
+        self.town(ground, dt);
         self.spot_enemies(ground, dt);
         self.mission(dt);
     }
@@ -976,7 +981,7 @@ impl World {
                 let pos = r.pos;
                 self.rounds.swap_remove(i);
                 // Rifles and machine guns, against the camp's cannon.
-                self.damage += if self.plan.escort.is_some() { 0.007 } else { 0.02 };
+                self.damage += if self.plan.escort.is_some() || self.plan.city.is_some() { 0.007 } else { 0.02 };
                 self.since_hit = 0.0;
                 self.events.push(Event::Hit { pos });
                 if self.damage >= 1.0 && !self.crashed { self.break_up(); }
@@ -1034,6 +1039,7 @@ impl World {
             let pos = Vec3::new(m.pos.x, m.pos.y.max(h), m.pos.z);
             self.missiles.swap_remove(i);
             self.events.push(Event::Burst { pos });
+            self.among_people(pos, true);
             for (k, t) in self.plan.targets.iter_mut().enumerate().filter(|(_, t)| t.alive()) {
                 let d = t.centre().distance(pos);
                 t.health -= if d < MISSILE_KILLS { 2.0 } else { (1.0 - (d - MISSILE_KILLS) / 12.0).max(0.0) * 0.6 };
@@ -1067,6 +1073,53 @@ impl World {
             }
         }
         self.events.push(Event::Impact { pos, hit });
+        self.among_people(pos, false);
+    }
+
+    /// Seconds on the clock the people in the streets walk by.
+    pub fn clock(&self) -> f32 { self.tick as f32 / TICK_HZ }
+
+    /// What goes off in the town does something to the people there.
+    fn among_people(&mut self, pos: Vec3, missile: bool) {
+        let time = self.clock();
+        let Some(c) = &mut self.plan.city else { return };
+        let fell = if missile { c.missile(pos, time) } else { c.shell(pos, time) };
+        if fell > 0 { self.events.push(Event::Civilian { pos, fell }); }
+        if c.too_many() && self.progress.phase == Phase::Engage { self.progress.phase = Phase::Failed; }
+    }
+
+    /// The armed men in the town shoot when the aircraft comes near, in bursts,
+    /// and only at what they see between the houses. It gives them away.
+    fn town(&mut self, ground: &dyn Ground, dt: f32) {
+        let Some(c) = &self.plan.city else { return };
+        if self.crashed || self.on_ground { return; }
+        let (me, time) = (self.body.pos, self.clock());
+        for k in c.foes.clone() {
+            let t = &self.plan.targets[k];
+            let man = t.kind == TargetKind::Man;
+            let from = t.pos + Vec3::Y * if man { 1.45 } else { 2.0 };
+            let range = me.distance(from);
+            if !t.alive() || range > if man { 300.0 } else { 420.0 } { continue; }
+            self.enemy_cooldown[k] -= dt;
+            if self.enemy_cooldown[k] > 0.0 { continue; }
+            // A second of shots, then a while of nothing, each in their own time.
+            let beat = (time + k as f32 * 1.37) % 4.3;
+            if beat > 0.9 { self.enemy_cooldown[k] = 4.3 - beat; continue; }
+            if !self.sees(from, me, ground) { self.enemy_cooldown[k] = 0.5; continue; }
+            self.enemy_cooldown[k] = 0.12;
+            let to = me + self.body.vel * (range / 700.0) - from;
+            let spread = Vec3::new(self.random() - 0.5, self.random() - 0.5, self.random() - 0.5) * 0.07;
+            self.rounds.push(Round { pos: from + to.normalize_or(Vec3::Y) * 2.0, vel: (to.normalize_or(Vec3::Y) + spread).normalize() * 700.0, age: 0.0, enemy: true });
+            self.events.push(Event::EnemyShot { target: k });
+            if let Some(c) = self.plan.city.as_mut().filter(|_| beat < 0.13) { c.rifle(from, time); }
+        }
+    }
+
+    /// Neither land nor walls between the two.
+    fn sees(&self, from: Vec3, to: Vec3, ground: &dyn Ground) -> bool {
+        let middle = (from + to) * 0.5;
+        village::blocks(&self.plan.houses, &self.plan.bridges, middle, from.distance(to) * 0.5).all(|b| b.enter(from, to).is_none())
+            && (1..12).all(|s| { let p = from.lerp(to, s as f32 / 12.0); p.y > ground.height(p.x, p.z) })
     }
 
     fn enemies(&mut self, ground: &dyn Ground, dt: f32) {
@@ -1198,6 +1251,12 @@ impl World {
         }
         let obj = Vec2::new(self.plan.objective.x, self.plan.objective.z);
         if p.phase == Phase::Transit && here.distance(obj) < self.plan.objective_radius + 1200.0 { p.phase = Phase::Engage; }
+        // Over the town command says what it knows.
+        if p.phase == Phase::Engage && self.plan.city.is_some() && self.plan.areas.iter().chain(&self.plan.tips).any(|a| !a.told) {
+            for a in &mut self.plan.areas { a.told = true; }
+            for t in std::mem::take(&mut self.plan.tips) { for k in t.who { self.tell(k); } }
+        }
+        let p = &mut self.progress;
         // Command helps with those nobody finds.
         let hidden = p.phase == Phase::Engage && self.plan.targets.iter().zip(&self.intel).all(|(t, i)| !t.alive() || !i.known);
         self.searching = if hidden { self.searching + dt } else { 0.0 };
@@ -1238,12 +1297,15 @@ impl World {
         self.systems.mfd_on(seat, side) && self.mfd[seat][side].page == Page::Cam
     }
 
+    /// How far the camera is zoomed in between the last two ticks.
+    pub fn zoom(&self, alpha: f32) -> f32 { self.prev_zoom + (self.tads_zoom - self.prev_zoom) * alpha }
+
     /// Where the gunner looks, for the pilot to watch along: angles in the
     /// body frame between the last two ticks, and the zoom. That is the sight, or the gun when it follows
     /// the helmet.
     pub fn gunner_line(&self, alpha: f32) -> (Vec2, f32) {
         match (self.sight, self.steady()) {
-            (Sight::Tads, _) => ((self.prev_tads + self.prev_pan).lerp(self.tads + self.pan, alpha), self.tads_zoom),
+            (Sight::Tads, _) => ((self.prev_tads + self.prev_pan).lerp(self.tads + self.pan, alpha), self.zoom(alpha)),
             (_, true) => (self.prev_tads.lerp(self.tads, alpha), 1.0),
             _ => (self.prev_turret.lerp(self.turret, alpha), 1.0),
         }
