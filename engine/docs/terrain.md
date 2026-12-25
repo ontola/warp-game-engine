@@ -193,7 +193,9 @@ shore of a lake crosses the triangles where the level meets the bank instead of
 running along the mesh in teeth. Cells at the edge of a lake or river count for
 `Settings::shore_error` (0.25 of their size) of geometric error: coarser ones drew
 a far lake's bays as spikes and a river as loose bright spots. That is about a fifth
-more patches at Chopper Duo's camp by the lake. Physics, the forest and
+more patches at Chopper Duo's camp by the lake. Soil that would only just stand out of a
+lake is lowered below its surface in the field itself, so that its shallows hold
+rocks and no scraps of grass. Physics, the forest and
 placement read the real `water` value and ignore the film.
 
 ## Constraints: roads, pads, plots, regions, zones
