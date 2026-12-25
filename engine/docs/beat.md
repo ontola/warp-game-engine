@@ -109,5 +109,5 @@ stands in the crowd.
 every fourth time the whole room does the same one), `RoomBuild::pose` swings
 and pulses the lamps, and `beat::spots` lays the disco ball's spots of light on
 the walls and floor as additive quads, so they cost no lights. No beat: no
-spots, and the room as it was. `game-room live-shot --beat 120 --at-beat 28`
+spots, and the room as it was. Players dance only after five seconds of standing still, and the spots are faint on purpose. `game-room live-shot --beat 120 --at-beat 28`
 renders it.
