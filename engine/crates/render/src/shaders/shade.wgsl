@@ -2190,13 +2190,21 @@ fn stage_sun_visibility(p:vec3<f32>,plane_n:vec3<f32>)->f32 {
     // A 4x4 tent (two texels each way) instead of a 2x2 bilinear footprint:
     // with metre-wide texels the bilinear edge stair-stepped into sharp,
     // jagged teeth on far canyon walls (Joep, 10 December 2026).
+    // Taps past the receiver's own triangle count too, on its plane with room
+    // for a fold of the ground there (a texel's worth of depth). Leaving them
+    // out gave every triangle of a hill its own answer, and a tree's shadow
+    // edge fell apart into lit and dark triangles. Not on faces steep to the
+    // sun, whose plane runs away within a texel.
+    let fold=far_sun.params.x*length(row_z);
+    let gentle=dot(gradient,gradient)<4.*fold*fold;
     var lit=0.;var total=0.;
     for(var y=-1;y<3;y++){for(var x=-1;x<3;x++){
         let pixel=clamp(base+vec2<i32>(x,y),vec2<i32>(0),size-1);
-        if clipped && (orientation==0. || !shadow_triangle_contains(vec2<f32>(pixel),triangle[0],triangle[1],triangle[2],orientation)){continue;}
+        let outside=clipped && (orientation==0. || !shadow_triangle_contains(vec2<f32>(pixel),triangle[0],triangle[1],triangle[2],orientation));
+        if outside && !gentle {continue;}
         let away=abs(vec2<f32>(base+vec2<i32>(x,y))-q);
         let weight=max(0.,2.-away.x)*max(0.,2.-away.y);
-        let reference=c.z+dot(gradient,vec2<f32>(pixel)-q)-epsilon;
+        let reference=c.z+dot(gradient,vec2<f32>(pixel)-q)-epsilon-select(0.,fold,outside);
         lit+=weight*select(0.,1.,reference<=textureLoad(far_sun_tex,pixel,0,0));total+=weight;
     }}
     if total>1e-8 {return lit/total;}
@@ -2902,6 +2910,14 @@ fn bark_surface(p: vec3<f32>, n: vec3<f32>, plate: f32, tint: vec3<f32>, kind: f
     let q = p / max(plate, 0.01);
     if kind >= 1.0 { return smooth_bark(q, n, tint, kind - 1.0); }
     let depth = 1.0 - kind;
+    // Once a pixel covers a good part of a plate, single samples of plate or
+    // furrow speckle the trunk: fade to the bark's mean colour (the averages
+    // below, over 300,000 points of this pattern). Far trunks skip the
+    // cell search altogether.
+    let blur = smoothstep(0.2, 0.8, max(length(fp.dx), length(fp.dy)) / max(plate, 0.01));
+    let mean_plate = min(vec3<f32>(0.130, 0.086, 0.068) * tint / vec3<f32>(0.11, 0.065, 0.045), vec3<f32>(0.85));
+    let far = Bark(mix(mean_plate, vec3<f32>(0.057, 0.032, 0.019), 0.255 * depth), n, 0.89, 1.0 - 0.16 * depth);
+    if blur >= 1.0 { return far; }
     let h = bark_height(q);
     let t1 = normalize(cross(n, vec3<f32>(0.0, 1.0, 0.0)) + vec3<f32>(1e-4, 0.0, 0.0));
     let t2 = cross(n, t1);
@@ -2925,7 +2941,8 @@ fn bark_surface(p: vec3<f32>, n: vec3<f32>, plate: f32, tint: vec3<f32>, kind: f
     let furrow = mix(vec3<f32>(0.02, 0.015, 0.012), vec3<f32>(0.12, 0.06, 0.03), fibre);
     let albedo = mix(plates, furrow, smoothstep(0.2, 0.7, h.z) * depth);
     let normal = normalize(n - (t1 * d1 + t2 * d2) * 0.07 * depth);
-    return Bark(albedo, normal, mix(0.86, 0.98, h.z), mix(1.0, 0.35, h.z * depth));
+    return Bark(mix(albedo, far.albedo, blur), normalize(mix(normal, n, blur)),
+                mix(mix(0.86, 0.98, h.z), far.rough, blur), mix(mix(1.0, 0.35, h.z * depth), far.ao, blur));
 }
 // Rest vertices are shared by the static mesh and all posed branches. Both
 // visibility paths interpolate them on the actual deformed triangle.

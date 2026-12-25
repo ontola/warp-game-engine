@@ -613,6 +613,15 @@ pub struct Graphics {
     /// `KERN_INSTANCE_GROUPS`, `KERN_SUN_INSTANCE_GROUPS` and
     /// `KERN_HEADLIGHT_INSTANCE_GROUPS` (1 or 0) override per pass.
     pub instance_groups: bool,
+    /// Above 0: keep the shared sun map's still casters (everything outside
+    /// `dynamic_instances`, wind and skinning) from frame to frame and draw
+    /// only what moves over a copy of them. The value is how many metres the
+    /// cameras may travel before the still casters are drawn again (0 to 128);
+    /// the map covers that much more ground, so its texels grow with it. For
+    /// scenes whose sun map is mostly still, without a GPU forest: a fixed
+    /// stage with large trees or buildings. `KERN_STATIC_SUN_CACHE` (1 or 0)
+    /// and `KERN_SUN_CACHE_GUARD_METRES` override.
+    pub still_sun_guard_m: f32,
 }
 
 /// Optional game-authored WGSL, installed with this scene.
