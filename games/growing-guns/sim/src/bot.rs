@@ -41,6 +41,9 @@ const PICKUP_NOTICE: f32 = 0.55;
 const CLIMB: (f32, f32) = (1.0, 2.6);
 const EYE: f32 = 0.7;
 const AIM_AT: f32 = 0.4;
+/// How far a bot sees in a fog round, where the air hides nine tenths of a
+/// player (the app's `FOG_DENSITY`).
+const FOG_SIGHT: f32 = 42.0;
 
 #[derive(Clone, Debug, Default)]
 pub struct Brain {
@@ -335,7 +338,8 @@ impl World {
         // Line of sight and reaction.
         let target_at = self.players[t].pos + Vec3::Y * AIM_AT;
         let seg = target_at - eye;
-        let los = seg.length() < 1e-3 || shape::raycast(&self.arena.grid, eye, seg.normalize(), seg.length()).is_none();
+        let foggy = self.modifier == Some(crate::Modifier::Fog) && seg.length() > FOG_SIGHT;
+        let los = seg.length() < 1e-3 || !foggy && shape::raycast(&self.arena.grid, eye, seg.normalize(), seg.length()).is_none();
         if los { b.los_time += DT; } else if b.los_time > 0.0 { b.reaction = rng.range(REACTION.0, REACTION.1); b.los_time = 0.0; }
         let p = &self.players[i];
         if p.alive && !p.ghost && los && b.los_time >= b.reaction && self.phase == Phase::Playing {

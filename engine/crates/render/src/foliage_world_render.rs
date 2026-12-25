@@ -247,9 +247,7 @@ impl WorldRenderer {
             });
         let source = shader_source()?;
         let (integrate, composite_layout, composite) = crate::shaders::checked(gpu, || {
-            let module = gpu
-                .device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
+            let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                     label: Some("world foliage"),
                     source: wgpu::ShaderSource::Wgsl(source.into()),
                 });
@@ -285,9 +283,7 @@ impl WorldRenderer {
                     bind_group_layouts: &[Some(&composite_layout)],
                     immediate_size: 0,
                 });
-            let module = gpu
-                .device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
+            let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                     label: Some("fractional volume composite"),
                     source: wgpu::ShaderSource::Wgsl(
                         include_str!("shaders/voxel_composite.wgsl").into(),

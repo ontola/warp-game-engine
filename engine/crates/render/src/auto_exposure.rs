@@ -196,7 +196,7 @@ impl AutoExposureGpu {
         ]});
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("auto exposure"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let pipelines = used.then(|| {
-            let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("auto exposure"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/auto_exposure.wgsl").into()) });
+            let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("auto exposure"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/auto_exposure.wgsl").into()) });
             let pipeline = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&pipeline_layout),
                 module: &module, entry_point: Some(entry), compilation_options: Default::default(), cache: gpu.pipeline_cache() });
             (pipeline("histogram"), pipeline("adapt"))

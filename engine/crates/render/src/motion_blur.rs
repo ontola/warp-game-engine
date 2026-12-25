@@ -38,9 +38,7 @@ pub(crate) struct Resources {
 }
 impl Resources {
     pub fn new(gpu: &Gpu) -> Self {
-        let module = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label: Some("motion blur"),
                 source: wgpu::ShaderSource::Wgsl(include_str!("shaders/motion_blur.wgsl").into()),
             });

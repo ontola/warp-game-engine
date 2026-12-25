@@ -681,7 +681,7 @@ impl HudRenderer {
         let linear=sampler(wgpu::FilterMode::Linear,wgpu::MipmapFilterMode::Linear);
         let nearest=sampler(wgpu::FilterMode::Nearest,wgpu::MipmapFilterMode::Nearest);
         let blank=image_bind(gpu,&image_layout,&linear,&crate::picture::Picture::solid(1,1,[0,0,0,0]),"HUD blank picture");
-        let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("HUD geometry"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/hud.wgsl").into())});
+        let shader=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor{label:Some("HUD geometry"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/hud.wgsl").into())});
         let pipeline_layout=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("HUD geometry"),bind_group_layouts:&[Some(&layout),Some(&image_layout)],immediate_size:0});
         let pipeline=gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{
             label:Some("HUD geometry"),layout:Some(&pipeline_layout),

@@ -165,6 +165,8 @@ local function set_weather(c: any)
 	light.reset()
 	lights.clear()
 	local look: any = {
+		reflections = false, -- Matte ground and leaves; water and ice still mirror the sky.
+		low_shadows = 70.0, -- Phones: as far as the race camera shows riders and trees.
 		sun = vec(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)),
 		fog_density = if w == "fog" then 0.015 elseif w == "rain" then 0.007 elseif snow then 0.0018 else 0.0011,
 	}

@@ -624,7 +624,7 @@ impl PartWindRenderer {
         let volume_buffer=if let Some((_,buffer))=forest {buffer} else {
             dummy=upload("empty part wind volumes",bytemuck::bytes_of(&GpuTree::zeroed()),wgpu::BufferUsages::STORAGE);&dummy
         };
-        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("rigid assembly part wind"),source:wgpu::ShaderSource::Wgsl(SHADER.into())});
+        let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("rigid assembly part wind"),source:wgpu::ShaderSource::Wgsl(SHADER.into())});
         let pipeline_for=|entry,label|gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some(label),layout:None,
             module:&module,entry_point:Some(entry),compilation_options:Default::default(),cache:gpu.pipeline_cache()});
         let group_for=|pipeline:&wgpu::ComputePipeline,label,bindings:&[(u32,&wgpu::Buffer)]| {

@@ -68,7 +68,7 @@ impl LiveScreens {
                     ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
             ],
         });
-        let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("live screen"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let shader = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("live screen"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("live screen"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("live screen"), layout: Some(&pipeline_layout),

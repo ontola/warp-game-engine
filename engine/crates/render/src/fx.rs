@@ -953,7 +953,7 @@ impl FxRenderer {
             } }).collect();
         let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("fx"), entries: &entries });
         let pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("fx"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("fx"), source: wgpu::ShaderSource::Wgsl(shader_source().into()) });
+        let shader = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("fx"), source: wgpu::ShaderSource::Wgsl(shader_source().into()) });
         let additive = wgpu::BlendState { color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add } };
         let pipe = |vertex: &str, entry: &str, blend: wgpu::BlendState| gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: Some(entry), layout: Some(&pl),
@@ -984,7 +984,7 @@ impl FxRenderer {
                 wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Depth,view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},count:None},
             ]});
         let composite_pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("soft FX composite"),bind_group_layouts:&[Some(&composite_layout)],immediate_size:0});
-        let composite_shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("soft FX composite"),source:wgpu::ShaderSource::Wgsl(composite_shader_source().into())});
+        let composite_shader=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor{label:Some("soft FX composite"),source:wgpu::ShaderSource::Wgsl(composite_shader_source().into())});
         let composite=gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("soft FX depth-aware upsample"),layout:Some(&composite_pl),
             vertex:wgpu::VertexState{module:&composite_shader,entry_point:Some("fullscreen"),compilation_options:Default::default(),buffers:&[]},
             primitive:Default::default(),depth_stencil:None,multisample:Default::default(),
@@ -996,7 +996,7 @@ impl FxRenderer {
     }
 
     fn ldr_pipelines(&self,gpu:&Gpu,format:wgpu::TextureFormat)->[wgpu::RenderPipeline;6] {
-        let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("minimum gameplay FX"),source:wgpu::ShaderSource::Wgsl(shader_source().into())});
+        let shader=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor{label:Some("minimum gameplay FX"),source:wgpu::ShaderSource::Wgsl(shader_source().into())});
         let layout=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:None,bind_group_layouts:&[Some(&self.layout)],immediate_size:0});
         let additive=wgpu::BlendState{color:wgpu::BlendComponent{src_factor:wgpu::BlendFactor::One,dst_factor:wgpu::BlendFactor::One,operation:wgpu::BlendOperation::Add},alpha:wgpu::BlendComponent{src_factor:wgpu::BlendFactor::Zero,dst_factor:wgpu::BlendFactor::One,operation:wgpu::BlendOperation::Add}};
         [("fx_min_billow_vs","fx_min_billow",wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),("fx_vs","fx_ember",additive),("fx_column_vs","fx_column",additive),("fx_streak_vs","fx_streak",additive),("fx_mote_vs","fx_mote",additive),("fx_smoke_vs","fx_smoke",wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)].map(|(vertex,fragment,blend)|

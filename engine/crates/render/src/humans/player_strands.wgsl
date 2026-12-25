@@ -22,7 +22,8 @@ struct HairView { vp:mat4x4<f32>, focal:f32, slot:u32, clock:f32, heads:u32 }
 @group(0) @binding(4) var<storage,read_write> arguments:array<vec4<u32>>;
 // Grown hair (assets warp_hair::packed): ten points per strand. A groom of
 // style 3 draws these; info.w is its first strand, weights.x how many it
-// has, weights.y how wide they are drawn, weights.z the jaw's bone.
+// has, weights.y how wide they are drawn, weights.z the jaw's bone,
+// weights.w the head's size in pixels from which they start to show.
 @group(0) @binding(9) var<storage,read> grown:array<vec4<u32>>;
 fn grown_at(i:u32)->vec3f {
     let q=grown[i].xy;
@@ -134,6 +135,8 @@ fn step_hair(i:u32,anchor:vec3f,style:u32) {
     }
     springs[i]=state;
 }
+// Only hair grown from the scalp: a helmet's wearer has brows and lashes left.
+fn casts(g:Groom)->bool {return g.info.z==3u && g.weights.w<=4.;}
 @compute @workgroup_size(32) fn choose(@builtin(global_invocation_id) gid:vec3<u32>) {
     let i=gid.x; if i>=cam.heads{return;}
     let g=heads[i]; let owner=owners[g.info.x];
@@ -161,13 +164,13 @@ fn step_hair(i:u32,anchor:vec3f,style:u32) {
         if g.info.z>=4u {count=u32(1536.*smoothstep(8.,56.,head_pixels)+4608.*smoothstep(116.,210.,head_pixels));}
         if g.info.z==3u {
             share=strand_share(head_pixels);
-            count=u32(g.weights.x*share*smoothstep(4.,16.,head_pixels));
+            count=u32(g.weights.x*share*smoothstep(g.weights.w,4.*g.weights.w,head_pixels));
         }
         // Only grown hair casts its strands (the others have a groom mesh
         // that does): a share of them, drawn a texel wide.
         if sun {
             share=SUN_SHARE;
-            count=select(0u,u32(g.weights.x*share*smoothstep(4.,40.,head_pixels)),g.info.z==3u);
+            count=select(0u,u32(g.weights.x*share*smoothstep(4.,40.,head_pixels)),casts(g));
         }
     }
     // For the vertices of this view's draw, which follows.

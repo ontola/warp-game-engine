@@ -923,9 +923,7 @@ fn run_compute<T: Pod, U: Pod>(cases: &[T], shader: String) -> Vec<U> {
         usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
-    let module = gpu
-        .device
-        .create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
             label: Some("actual meadow deformation oracle"),
             source: wgpu::ShaderSource::Wgsl(shader.into()),
         });

@@ -360,7 +360,7 @@ pub(crate) struct CrowdRenderer {
 
 impl CrowdRenderer {
     pub fn new(gpu: &Gpu, spec: &CrowdSpec, instances: &wgpu::Buffer) -> Self {
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("crowd"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("crowd"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("crowd"), layout: None, module: &module,
             entry_point: Some("animate"), compilation_options: Default::default(), cache: gpu.pipeline_cache() });
         let init = |label, bytes: &[u8], usage| gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some(label), contents: bytes, usage });

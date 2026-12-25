@@ -30,7 +30,7 @@ impl Screen {
                 sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
             wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
         ] });
-        let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("screen mip"), source: wgpu::ShaderSource::Wgsl(MIP_SHADER.into()) });
+        let shader = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("screen mip"), source: wgpu::ShaderSource::Wgsl(MIP_SHADER.into()) });
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("screen mip"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("screen mip"), layout: Some(&pipeline_layout),

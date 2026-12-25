@@ -103,7 +103,7 @@ fn card_leaves_flutter_inside_shared_wind_bounds() {
             let bent = vec3<f32>(dot(joint.r0,p), dot(joint.r1,p), dot(joint.r2,p));
             results[6u*i+5u] = vec4<f32>(bent - p.xyz, 0.0);
         }}"#, common_source(), branch_source());
-    let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
         label: None, source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
