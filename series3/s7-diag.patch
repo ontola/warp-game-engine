@@ -1,0 +1,126 @@
+diff --git a/engine/crates/render/src/frame.rs b/engine/crates/render/src/frame.rs
+index 5c8e663c..1ba5ff4b 100644
+--- a/engine/crates/render/src/frame.rs
++++ b/engine/crates/render/src/frame.rs
+@@ -625,11 +625,14 @@ pub(crate) fn sun_clipmap_requested() -> bool {
+ }
+ /// Clipmap redraw schedule: level 0 every frame, 1 every other frame, 2
+ /// every fourth, 3 and up every eighth on different frames (at most three
+-/// levels per frame). Between redraws a level collects its damage.
++/// levels per frame). Between redraws a level collects its damage. Split-screen
++/// views take turns, so four views draw five outer levels in every frame
++/// instead of the same ones all at once.
+ /// KERN_SUN_STAGGER=0 redraws every level every frame.
+-fn clipmap_level_due(k: usize, frame: u64) -> bool {
++fn clipmap_level_due(k: usize, view: usize, frame: u64) -> bool {
+     static STAGGER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+     if k == 0 || !*STAGGER.get_or_init(|| !crate::switches::SUN_STAGGER.off()) { return true; }
++    let frame = frame.wrapping_add(view as u64);
+     match k { 1 => frame % 2 == 0, 2 => frame % 4 == 1, _ => frame % 8 == [3, 7, 5, 1][(k - 3) % 4] }
+ }
+ /// Snapping grid (`resolution` of stable_shadow) of level `k`: the clipmap's
+@@ -7247,7 +7250,7 @@ impl Renderer {
+                     // Outer levels collect damage every frame and redraw it on
+                     // a stagger, or as soon as they move.
+                     maps.push(crate::shadow_damage::MapRequest {slot:clipmap_slot(vi,k),vp:vps[k],size:NEAR_SHADOW_SIZE,depth:Some((&near_shadows[vi].tex,k as u32)),
+-                        defer:k>0 && !(k==1 && clipmap_close && clipmap_bases[vi]==0) && !clipmap_level_due(k,render_sequence)});
++                        defer:k>0 && !(k==1 && clipmap_close && clipmap_bases[vi]==0) && !clipmap_level_due(k,vi,render_sequence)});
+                 }}
+             }
+             if draw_main_sun {maps[0].defer=false;}
+@@ -8247,7 +8250,8 @@ impl Renderer {
+                         ],&hdr_v,&depth_v);
+                         if let Some((qs,i))=timer { enc.write_timestamp(qs,i+1); }
+                     }
+-                    if let Some(transparency) = self.transparency.as_ref().filter(|_|debug_options.transparency_enabled) {
++                    if let Some(transparency) = self.transparency.as_ref().filter(|_|debug_options.transparency_enabled && std::env::var_os("DIAG_NO_TRANSPARENCY").is_none()) {
++                        let diag_off = std::env::var_os("DIAG_NEAR_OFF").is_some().then(|| resources.near_shadow_off.get_array(&cache.as_ref().unwrap().tex));
+                         let t = self.query.as_ref().map(|(qs, _, _)| { let i = timestamp_pair(&mut ts); (qs, i) });
+                         if t.is_some() { names.push("transparency"); }
+                         transparency.render(gpu, &mut enc, vi, cam, &self.scene_bind, &[
+@@ -8259,7 +8263,7 @@ impl Renderer {
+                             (11, gi_buf.as_entire_binding()),
+                             (13, wgpu::BindingResource::TextureView(&density_view)),
+                             (14, wgpu::BindingResource::Sampler(&self.density_sampler)),
+-                            (15, wgpu::BindingResource::TextureView(&near_view)),
++                            (15, wgpu::BindingResource::TextureView(diag_off.as_ref().unwrap_or(&near_view))),
+                             (27, wgpu::BindingResource::TextureView(&self.probes.view)),
+                             // The froxel fog (froxel_fog.wgsl), read at each pane's depth.
+                             (30, wgpu::BindingResource::TextureView(fog_shade[1])),
+@@ -9515,6 +9519,19 @@ mod layout_tests {
+         }
+     }
+     #[test]
++    fn clipmap_views_take_turns() {
++        use super::clipmap_level_due;
++        for frame in 0..16 {
++            let drawn = |views: usize| (0..views).map(|view| (1..7).filter(|k| clipmap_level_due(*k, view, frame)).count()).sum::<usize>();
++            assert_eq!(drawn(4), 5);
++            assert!(drawn(2) <= 3 && drawn(1) <= 2);
++        }
++        // Every level of every view still gets its turn.
++        for view in 0..4 { for (k, times) in [(1, 4), (2, 2), (3, 1), (4, 1), (5, 1), (6, 1)] {
++            assert_eq!((0..8).filter(|frame| clipmap_level_due(k, view, *frame)).count(), times);
++        }}
++    }
++    #[test]
+     fn far_levels_with_movers_take_turns_and_near_ones_always_follow() {
+         use super::{level_jumped, movers_turn};
+         use glam::{Mat4, Vec3};
+diff --git a/engine/crates/render/src/transparency.rs b/engine/crates/render/src/transparency.rs
+index f250157f..8a399a78 100644
+--- a/engine/crates/render/src/transparency.rs
++++ b/engine/crates/render/src/transparency.rs
+@@ -639,6 +639,7 @@ impl Transparency {
+         let DrawGeometry { triangles, sorting, orders } = &mut *draws;
+         let indices = sorted_indices(sorting, &geometry.owners, camera, view_index, excluded_categories);
+         drop(geometry);
++        if std::env::var_os("DIAG_COUNT").is_some() { eprintln!("DIAG view {view_index} transparent {}", indices.len()); }
+         if indices.is_empty() {
+             if let Some(layer) = self.motion_targets.lock().unwrap().get_mut(view_index) { *layer = None; }
+             return;
+diff --git a/games/growing-guns/app/src/bench.rs b/games/growing-guns/app/src/bench.rs
+index db37499f..0dbb14cb 100644
+--- a/games/growing-guns/app/src/bench.rs
++++ b/games/growing-guns/app/src/bench.rs
+@@ -150,6 +150,10 @@ pub fn run(args: &Args) -> Result<(), String> {
+     let mut profiles = BTreeMap::new();
+     let (mut dropped, mut errors) = (0, 0);
+     let empty = args.flag("--empty");
++    // LOCAL measuring patch: --csv PREFIX, --shots F,F --shot-dir DIR
++    let mut levels: Vec<String> = Vec::new();
++    let mut times: Vec<(usize, f64, f64)> = Vec::new();
++    let shots: Vec<usize> = args.value("--shots").map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect()).unwrap_or_default();
+     for f in 0..frames + 30 {
+         let t = Instant::now();
+         if !empty {
+@@ -171,6 +175,9 @@ pub fn run(args: &Args) -> Result<(), String> {
+         let c = ms(t);
+         gpu.wait();
+         let wl = ms(t);
++        times.push((f, c, wl));
++        if args.value("--csv").is_some() { for l in renderer.sun_clipmap_log() { levels.push(format!("{f};{l:?}")); } }
++        if shots.contains(&f) { render::write_png(std::path::Path::new(&format!("{}/f{f:04}.png", args.value("--shot-dir").unwrap_or("."))), w, h, &gpu.read_rgba8(&output))?; }
+         if f >= 30 {
+             cpu.push(c);
+             wall.push(wl);
+@@ -189,6 +196,19 @@ pub fn run(args: &Args) -> Result<(), String> {
+     for s in drain.samples {
+         if (30..(frames + 30) as u64).contains(&s.frame_id) { profiles.insert(s.frame_id, s); }
+     }
++    if let Some(p) = args.value("--csv") {
++        let mut a = String::from("frame,sequence,gpu_union_ms,gpu_sum_ms,cpu_ms,wall_ms\n"); let mut b = String::from("frame,pass,gpu_ms\n");
++        let mut iv = String::new();
++        for s in profiles.values() {
++            let t = times[s.frame_id as usize];
++            a += &format!("{},{},{:.4},{:.4},{:.4},{:.4}\n", s.frame_id, s.render_sequence, s.covered_union_ms, s.instrumented_gpu_ms, t.1, t.2);
++            if (238..264).contains(&s.frame_id) { for i in &s.intervals { iv += &format!("{},{},{:?},{:.4},{:.4}\n", s.frame_id, i.name, i.view_index, i.start_ms, i.end_ms); } }
++            for (n, v) in &s.gpu_ms { b += &format!("{},{},{:.4}\n", s.frame_id, n, v); }
++        }
++        std::fs::write(format!("{p}.frames.csv"), a).map_err(|e| e.to_string())?; std::fs::write(format!("{p}.passes.csv"), b).map_err(|e| e.to_string())?;
++        std::fs::write(format!("{p}.intervals.csv"), iv).map_err(|e| e.to_string())?;
++        std::fs::write(format!("{p}.levels.txt"), levels.join("\n")).map_err(|e| e.to_string())?;
++    }
+     let mut steps = Vec::new();
+     let mut last: Option<f64> = None;
+     for s in profiles.values() {

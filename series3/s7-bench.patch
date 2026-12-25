@@ -1,0 +1,42 @@
+diff --git a/games/growing-guns/app/src/bench.rs b/games/growing-guns/app/src/bench.rs
+index db37499f..067285fd 100644
+--- a/games/growing-guns/app/src/bench.rs
++++ b/games/growing-guns/app/src/bench.rs
+@@ -150,6 +150,10 @@ pub fn run(args: &Args) -> Result<(), String> {
+     let mut profiles = BTreeMap::new();
+     let (mut dropped, mut errors) = (0, 0);
+     let empty = args.flag("--empty");
++    // LOCAL measuring patch: --csv PREFIX, --shots F,F --shot-dir DIR
++    let mut levels: Vec<String> = Vec::new();
++    let mut times: Vec<(usize, f64, f64)> = Vec::new();
++    let shots: Vec<usize> = args.value("--shots").map(|v| v.split(',').filter_map(|n| n.parse().ok()).collect()).unwrap_or_default();
+     for f in 0..frames + 30 {
+         let t = Instant::now();
+         if !empty {
+@@ -171,6 +175,9 @@ pub fn run(args: &Args) -> Result<(), String> {
+         let c = ms(t);
+         gpu.wait();
+         let wl = ms(t);
++        times.push((f, c, wl));
++        if args.value("--csv").is_some() { for l in renderer.sun_clipmap_log() { levels.push(format!("{f};{l:?}")); } }
++        if shots.contains(&f) { render::write_png(std::path::Path::new(&format!("{}/f{f:04}.png", args.value("--shot-dir").unwrap_or("."))), w, h, &gpu.read_rgba8(&output))?; }
+         if f >= 30 {
+             cpu.push(c);
+             wall.push(wl);
+@@ -189,6 +196,16 @@ pub fn run(args: &Args) -> Result<(), String> {
+     for s in drain.samples {
+         if (30..(frames + 30) as u64).contains(&s.frame_id) { profiles.insert(s.frame_id, s); }
+     }
++    if let Some(p) = args.value("--csv") {
++        let mut a = String::from("frame,sequence,gpu_union_ms,gpu_sum_ms,cpu_ms,wall_ms\n"); let mut b = String::from("frame,pass,gpu_ms\n");
++        for s in profiles.values() {
++            let t = times[s.frame_id as usize];
++            a += &format!("{},{},{:.4},{:.4},{:.4},{:.4}\n", s.frame_id, s.render_sequence, s.covered_union_ms, s.instrumented_gpu_ms, t.1, t.2);
++            for (n, v) in &s.gpu_ms { b += &format!("{},{},{:.4}\n", s.frame_id, n, v); }
++        }
++        std::fs::write(format!("{p}.frames.csv"), a).map_err(|e| e.to_string())?; std::fs::write(format!("{p}.passes.csv"), b).map_err(|e| e.to_string())?;
++        std::fs::write(format!("{p}.levels.txt"), levels.join("\n")).map_err(|e| e.to_string())?;
++    }
+     let mut steps = Vec::new();
+     let mut last: Option<f64> = None;
+     for s in profiles.values() {

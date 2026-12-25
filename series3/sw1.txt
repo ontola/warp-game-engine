@@ -1,0 +1,15 @@
+08:31:49 up-native.warm exit 0
+08:32:19 up-temporal-quality.warm exit 0
+08:32:25 up-dlss-quality.warm exit 0
+08:32:59 up-native.r1 exit 0
+08:33:28 up-temporal-quality.r1 exit 0
+08:33:34 up-dlss-quality.r1 exit 0
+08:34:08 up-native.r2 exit 0
+08:34:37 up-temporal-quality.r2 exit 0
+08:34:43 up-dlss-quality.r2 exit 0
+C:/dev/perf/2026-12-25-sun-turns/sw/cap/up-native/frame-000480.png
+C:/dev/perf/2026-12-25-sun-turns/sw/cap/up-native/frame-000850.png
+C:/dev/perf/2026-12-25-sun-turns/sw/cap/up-temporal-quality/frame-000480.png
+C:/dev/perf/2026-12-25-sun-turns/sw/cap/up-temporal-quality/frame-000850.png
+ls: cannot access 'C:/dev/perf/2026-12-25-sun-turns/sw/cap/up-dlss-quality/frame-*480.png': No such file or directory
+ls: cannot access 'C:/dev/perf/2026-12-25-sun-turns/sw/cap/up-dlss-quality/frame-*850.png': No such file or directory

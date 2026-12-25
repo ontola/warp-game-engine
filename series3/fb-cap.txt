@@ -1,0 +1,16 @@
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-A/frame-000850.png
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-B/frame-000850.png
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-A/frame-000851.png
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-B/frame-000851.png
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-A/frame-000852.png
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-B/frame-000852.png
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-A/frame-000853.png
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-B/frame-000853.png
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-A/frame-000854.png
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-B/frame-000854.png
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-A/frame-000855.png
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-B/frame-000855.png
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-A/frame-000856.png
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-B/frame-000856.png
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-A/frame-000857.png
+C:/dev/perf/2026-12-25-sun-turns/fb/cap-B/frame-000857.png
