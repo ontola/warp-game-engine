@@ -2,8 +2,8 @@
   "render": "960x540",
   "cuts": [
     {
-      "name": "autumn-front",
-      "note": "The blue rider leads down the autumn trail, red and green behind",
+      "name": "snow-pack",
+      "note": "All four riders close together down a snowy slope",
       "run": [
         "python",
         "tools/capture_store_cut.py",
@@ -12,53 +12,19 @@
         "{h}",
         "{frames}",
         "--landscape",
-        "autumn",
+        "snow",
         "--tick",
-        "700",
+        "916",
         "--look",
-        "2,0,7,0.22"
+        "2,0,7,0.22",
+        "--seed",
+        "11"
       ],
-      "frames": 30
+      "frames": 32
     },
     {
-      "name": "stream",
-      "note": "The race camera: the pack jumps the log kicker and splashes through a stream",
-      "run": [
-        "python",
-        "tools/capture_store_cut.py",
-        "{dir}",
-        "{w}",
-        "{h}",
-        "{frames}",
-        "--landscape",
-        "alpine",
-        "--tick",
-        "690"
-      ],
-      "frames": 40
-    },
-    {
-      "name": "alpine-side",
-      "note": "Alongside the yellow rider in the alpine pines",
-      "run": [
-        "python",
-        "tools/capture_store_cut.py",
-        "{dir}",
-        "{w}",
-        "{h}",
-        "{frames}",
-        "--landscape",
-        "alpine",
-        "--tick",
-        "690",
-        "--look",
-        "3,2.1,7,0.22"
-      ],
-      "frames": 25
-    },
-    {
-      "name": "desert",
-      "note": "The race camera in the desert",
+      "name": "desert-line",
+      "note": "Green, blue and yellow in line down the desert trail",
       "run": [
         "python",
         "tools/capture_store_cut.py",
@@ -69,13 +35,53 @@
         "--landscape",
         "desert",
         "--tick",
-        "700"
+        "440",
+        "--look",
+        "2,5.2,7,0.22"
+      ],
+      "frames": 28
+    },
+    {
+      "name": "alpine-stream",
+      "note": "Yellow splashes through a stream, red follows",
+      "run": [
+        "python",
+        "tools/capture_store_cut.py",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}",
+        "--landscape",
+        "alpine",
+        "--tick",
+        "758",
+        "--look",
+        "3,2.1,7,0.22"
       ],
       "frames": 30
     },
     {
-      "name": "autumn-lake",
-      "note": "The race camera: past the lake, sheep and hikers under the autumn trees",
+      "name": "frozen-lake",
+      "note": "Yellow, blue and green ride across the ice",
+      "run": [
+        "python",
+        "tools/capture_store_cut.py",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}",
+        "--landscape",
+        "snow",
+        "--tick",
+        "500",
+        "--look",
+        "2,0,7,0.22"
+      ],
+      "frames": 25
+    },
+    {
+      "name": "autumn-deer",
+      "note": "Red and yellow side by side by the lake, until red hits a deer",
       "run": [
         "python",
         "tools/capture_store_cut.py",
@@ -86,13 +92,15 @@
         "--landscape",
         "autumn",
         "--tick",
-        "690"
+        "792",
+        "--look",
+        "3,0,7,0.22"
       ],
-      "frames": 25
+      "frames": 35
     }
   ],
   "poster": {
-    "cut": "autumn-front",
+    "cut": "snow-pack",
     "frame": 12
   }
 }
