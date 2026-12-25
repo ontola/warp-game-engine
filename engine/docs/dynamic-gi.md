@@ -44,8 +44,7 @@ follow shade:
   the reflection (the ratio estimator), mixed with the environment by the
   share of rays that hit. Each hit reads last frame's image at the mip whose
   texels match the solid angle the sample stands for, 1 / (8 pdf) (filtered
-  importance sampling). Where none of the eight rays hit (open water under
-  the sky) the environment is the answer and the neighbours are not placed.
+  importance sampling).
 - Temporal: last frame's result at the reflection's virtual position (behind
   the surface at the hit distance) or, on a rigid instance that moved, where
   its surface point was (its rows now and a frame ago, the motion pass's

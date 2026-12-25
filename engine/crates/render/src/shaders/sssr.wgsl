@@ -180,30 +180,19 @@ fn resolve(@builtin(global_invocation_id) id: vec3<u32>) {
     let pixel_m = 2.0 * length(u.cam.xyz - p) / (u.params.x * u.size.y);
     // Rotation of the reuse pattern: white noise per pixel and frame.
     let turn = f32(pcg(u32(px.x) ^ pcg(u32(px.y) ^ pcg(u32(u.cam.w)))) >> 8u) / 16777216.0 * 2.0 * PI;
-    // The centre first, then a Vogel disc of the resolve radius.
-    var at: array<vec2<i32>, SAMPLES>;
-    var any_hit = false;
-    for (var k = 0u; k < SAMPLES; k++) {
-        var q = px;
-        if k > 0u {
-            let ang = turn + f32(k) * 2.3999632;
-            let rad = sqrt(f32(k) / f32(SAMPLES - 1u)) * u.params.z;
-            q = clamp(px + vec2<i32>(round(vec2<f32>(cos(ang), sin(ang)) * rad)), vec2<i32>(0), size - 1);
-        }
-        at[k] = q;
-        any_hit = any_hit || (textureLoad(rays, q, 0).z >> 24u) != 0u;
-    }
-    // No ray here hit anything (open water under the sky): the environment
-    // is the whole answer, as it would be below, without placing the eight
-    // neighbours in the world first.
-    if !any_hit { textureStore(resolved_out, px, vec4<f32>(min(c.env, vec3<f32>(65504.0)), 0.0)); return; }
     var sum = vec3<f32>(0.0);
     var weight = 0.0;
     var hit_dist = 0.0;
     var conf = 0.0;
     var counted = 0.0;
     for (var k = 0u; k < SAMPLES; k++) {
-        let q = at[k];
+        // The centre first, then a Vogel disc of the resolve radius.
+        var q = px;
+        if k > 0u {
+            let ang = turn + f32(k) * 2.3999632;
+            let rad = sqrt(f32(k) / f32(SAMPLES - 1u)) * u.params.z;
+            q = clamp(px + vec2<i32>(round(vec2<f32>(cos(ang), sin(ang)) * rad)), vec2<i32>(0), size - 1);
+        }
         let s = surface(q);
         if !s.valid { continue; }
         let dq = textureLoad(depth_tex, q, 0);
