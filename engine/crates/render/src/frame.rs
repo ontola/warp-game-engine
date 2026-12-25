@@ -2757,7 +2757,7 @@ impl Renderer {
     }
 
     /// Reflection probes, one box per room (`reflection_probes::ProbeBox`):
-    /// the renderer captures them itself, a cube face per frame, and glossy
+    /// the renderer captures them itself, one probe per frame, and glossy
     /// surfaces inside a box reflect it where screen-space reflections miss.
     /// An empty list turns them off. A moved box is captured anew.
     pub fn set_reflection_probes(&self, boxes: &[crate::reflection_probes::ProbeBox]) -> Result<(), String> { self.probes.set(boxes) }
@@ -2766,6 +2766,12 @@ impl Renderer {
     /// (default one). New or moved boxes still get their first capture on
     /// successive frames, including while periodic refreshes are waiting.
     pub fn set_reflection_probe_interval(&self, frames: u32) { self.probes.set_interval(frames); }
+
+    /// Faces drawn per frame (1 to 6, default 6) when a probe is captured
+    /// again. Fewer spreads its cost over frames, for captures of things that
+    /// stand still; the last whole capture stays in use until the new one is
+    /// complete. A probe's first capture always takes one frame.
+    pub fn set_reflection_probe_faces(&self, faces: usize) { self.probes.set_faces(faces); }
 
     /// Draw one probe's six faces: cull, raster and shade as views, with
     /// view 0's lights, shadow maps and gi, no temporal state; then into
@@ -2796,7 +2802,7 @@ impl Renderer {
         let gi_buf = self.view_uniform(gpu, UNIFORMS, 0, "probe gi", bytemuck::bytes_of(&gi));
         let (rsm_store, rsm_none) = { let r = self.rsm.lock().unwrap(); (r.fallback_storage.clone(), r.fallback.clone()) };
         let fog_none = self.froxels.lock().unwrap().fallback.clone();
-        for (face, targets) in all.iter().enumerate() {
+        for (face, targets) in all.iter().enumerate().filter(|(face, _)| job.faces.contains(face)) {
         let mut u = view_uniform(crate::reflection_probes::face_view_proj(job.bounds.capture, face), job.bounds.capture, f * 0.5,
             [light.lod_pixels, NEAR, 0.0, CAPACITY as f32], [f, f, 1.0 / f, 1.0 / f], light.alpha_cut);
         u.fog_cull = camera_fog_cull(light);
@@ -2914,6 +2920,7 @@ impl Renderer {
         }
         self.probes.copy_face(enc, job.probe, face);
         }
+        if job.faces.end < 6 { return; }
         let t = self.query.as_ref().map(|(qs, _, _)| { names.push("probe filter"); (qs, timestamp_pair(ts)) });
         self.probes.finish(gpu, enc, job, t);
     }
@@ -3562,9 +3569,12 @@ impl Renderer {
         // identical assets, LOD thresholds, lighting and camera inputs.
         let cluster_buckets = !crate::switches::CLUSTER_BUCKETS.off();
         let occlusion = crate::occlusion::Resources::new(gpu,cluster_buckets,scene.gpu_forest.is_some(),vb);
+        // Graphics::still_sun_guard_m, or the switch.
+        let still_sun = crate::switches::STATIC_SUN_CACHE.on()
+            || (vb && scene.graphics.still_sun_guard_m > 0.0 && scene.gpu_forest.is_none() && !crate::switches::STATIC_SUN_CACHE.off());
         let simple_cull=crate::switches::SIMPLE_CULL.var().map_or(scene.graphics.simple_mesh_culling,|v|v=="1")
             && plain_meshes && !instance_groups.allocated() && !cluster_traversal.enabled && !occlusion.enabled
-            && !crate::switches::STATIC_SUN_CACHE.on()
+            && !still_sun
             && !crate::switches::INSTANCE_BROADPHASE.on();
         let early_grass_cull = !crate::switches::EARLY_GRASS_CULL.off();
         let far_trees = if scene.voxel_forest.is_some() { f64::from(scene.voxel_far_distance_m) } else { 0.0 };
@@ -3619,7 +3629,7 @@ impl Renderer {
             });
             (make("cull_cached_sun"),make("cull_spatial_cached_sun"))
         });
-        let static_sun = if crate::switches::STATIC_SUN_CACHE.on() {
+        let static_sun = if still_sun {
             Some(crate::static_sun::StaticSun::new(gpu, scene, SHADOW_SIZE)
                 .expect("static sun cache exceeds device/source limits"))
         } else { None };
@@ -3701,7 +3711,10 @@ impl Renderer {
         let sun_scene_bounds = (scene.gpu_forest.is_some() || (scene.stage_sun && !crate::switches::SUN_SCENE_DEPTH.off())
             || crate::switches::SUN_SCENE_DEPTH.on())
             .then(|| std::sync::Mutex::new(crate::stability::SunSceneBounds::from_scene(scene)));
-        let sun_cache_guard_m=crate::static_sun::configured_guard(crate::switches::SUN_CACHE_GUARD_METRES.get().as_deref());
+        let sun_cache_guard_m=match crate::switches::SUN_CACHE_GUARD_METRES.get() {
+            None if still_sun => scene.graphics.still_sun_guard_m.clamp(0.0, 128.0),
+            value => crate::static_sun::configured_guard(value.as_deref()),
+        };
         let sun_guard_bounds=(sun_cache_guard_m>0.0)
             .then(||std::sync::Mutex::new(crate::stability::SunSceneBounds::from_scene(scene)));
         startup.mark("sun_scene_bounds");
