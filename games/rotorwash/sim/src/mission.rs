@@ -1,7 +1,7 @@
 //! The sortie, read from `data/mission.luau`: checklist, route, objective
 //! and targets. The definition gives places as bearing and distance from
 //! the base; the game resolves them on its terrain into a [`Plan`].
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -35,7 +35,6 @@ pub struct Definition {
     pub name: String,
     pub briefing: String,
     pub checklist: Vec<Step>,
-    pub route: Vec<Place>,
     pub objective: Place,
     pub targets: Vec<TargetDef>,
 }
@@ -65,11 +64,13 @@ pub struct Waypoint { pub name: String, pub pos: Vec3 }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Target { pub kind: TargetKind, pub pos: Vec3, pub heading: f32, /// What is left of it, 1 when whole.
-    pub health: f32 }
+    pub health: f32,
+    /// Seconds since it was destroyed.
+    pub dead: f32 }
 impl Target {
     pub fn alive(&self) -> bool { self.health > 0.0 }
     /// Its armour: damage is divided by it.
-    pub fn armour(&self) -> f32 { match self.kind { TargetKind::Truck => 1.0, TargetKind::Aa => 1.6 } }
+    pub fn armour(&self) -> f32 { match self.kind { TargetKind::Truck => 2.0, TargetKind::Aa => 2.6 } }
     /// The middle of its body, what a sight aims at.
     pub fn centre(&self) -> Vec3 { self.pos + Vec3::Y * 1.2 }
 }
@@ -83,11 +84,85 @@ pub struct Plan {
     /// Where the aircraft stands on the pad (its body origin) and its heading.
     pub base: Vec3,
     pub base_heading: f32,
-    /// Route points, ending with the objective.
+    /// The route: rings in the air to fly through ([`route`]), then the objective.
     pub waypoints: Vec<Waypoint>,
     pub objective: Vec3,
     pub objective_radius: f32,
     pub targets: Vec<Target>,
+}
+
+/// Metres between two rings, from the pad to the first, and from the last to
+/// the objective: about where the guns come into reach.
+const RING_SPACING: f32 = 450.0;
+const FIRST_RING: f32 = 400.0;
+const LAST_RING: f32 = 900.0;
+/// How high the rings hang above the highest ground around them.
+const RING_AGL: f32 = 60.0;
+/// The steepest way between two rings, metres up a metre along.
+const RING_SLOPE: f32 = 0.16;
+
+/// The way a pilot would fly from `base` to the `objective`: along low
+/// ground, round the mountains rather than over them. Rings in the air to
+/// fly through, a comfortable climb apart.
+pub fn route(base: Vec3, objective: Vec3, ground: impl Fn(f32, f32) -> f32) -> Vec<Vec3> {
+    const STEP: f32 = 100.0;
+    let (a, b) = (Vec2::new(base.x, base.z), Vec2::new(objective.x, objective.z));
+    let corner = a.min(b) - Vec2::splat(1500.0);
+    let size = ((a.max(b) + Vec2::splat(1500.0) - corner) / STEP).ceil();
+    let (w, h) = (size.x as usize + 1, size.y as usize + 1);
+    let place = |i: usize| corner + Vec2::new((i % w) as f32, (i / w) as f32) * STEP;
+    let cell = |p: Vec2| { let q = ((p - corner) / STEP).round(); q.y as usize * w + q.x as usize };
+    let heights: Vec<f32> = (0..w * h).map(|i| { let p = place(i); ground(p.x, p.y) }).collect();
+    let low = base.y.min(objective.y);
+    // Squared: a rise is nothing, a ridge is worth a long way round.
+    let toll = |i: usize| 1.0 + ((heights[i] - low).max(0.0) / 100.0).powi(2);
+    // Dijkstra, in centimetres so that the order is exact.
+    let (from, to) = (cell(a), cell(b));
+    let mut best = vec![u64::MAX; w * h];
+    let mut back = vec![from; w * h];
+    let mut open = std::collections::BinaryHeap::from([(std::cmp::Reverse(0u64), from)]);
+    best[from] = 0;
+    while let Some((std::cmp::Reverse(cost), i)) = open.pop() {
+        if i == to { break; }
+        if cost > best[i] { continue; }
+        for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            let (x, y) = ((i % w) as i32 + dx, (i / w) as i32 + dy);
+            if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 { continue; }
+            let j = y as usize * w + x as usize;
+            let next = cost + (Vec2::new(dx as f32, dy as f32).length() * STEP * 100.0 * (toll(i) + toll(j)) * 0.5) as u64;
+            if next < best[j] { best[j] = next; back[j] = i; open.push((std::cmp::Reverse(next), j)); }
+        }
+    }
+    let mut path = vec![b];
+    let mut i = to;
+    while i != from { i = back[i]; path.push(place(i)); }
+    path.push(a);
+    path.reverse();
+    // The grid's corners rounded off.
+    for _ in 0..12 {
+        for k in 1..path.len() - 1 { path[k] = (path[k - 1] + path[k] * 2.0 + path[k + 1]) * 0.25; }
+    }
+    let mut along = vec![0.0f32];
+    for k in 1..path.len() { along.push(along[k - 1] + path[k].distance(path[k - 1])); }
+    let at = |s: f32| {
+        let k = along.partition_point(|&d| d < s).clamp(1, path.len() - 1);
+        path[k - 1].lerp(path[k], ((s - along[k - 1]) / (along[k] - along[k - 1]).max(0.01)).clamp(0.0, 1.0))
+    };
+    let far = along[along.len() - 1];
+    let run = (far - FIRST_RING - LAST_RING).max(0.0);
+    let gaps = (run / RING_SPACING).round().max(1.0);
+    let mut rings: Vec<Vec3> = (0..=gaps as usize).map(|k| {
+        let s = FIRST_RING + run * k as f32 / gaps;
+        let p = at(s);
+        let top = (-3..=3).map(|d| at(s + d as f32 * 80.0)).flat_map(|q| [Vec2::ZERO, Vec2::X * 50.0, Vec2::X * -50.0, Vec2::Y * 50.0, Vec2::Y * -50.0].map(|o| q + o))
+            .map(|q| ground(q.x, q.y)).fold(f32::MIN, f32::max);
+        Vec3::new(p.x, top + RING_AGL, p.y)
+    }).collect();
+    // Climb early for what is ahead, and come down as gently behind it.
+    let gap = |p: Vec3, q: Vec3| Vec2::new(p.x - q.x, p.z - q.z).length() * RING_SLOPE;
+    for k in (0..rings.len() - 1).rev() { rings[k].y = rings[k].y.max(rings[k + 1].y - gap(rings[k], rings[k + 1])); }
+    for k in 1..rings.len() { rings[k].y = rings[k].y.max(rings[k - 1].y - gap(rings[k], rings[k - 1])); }
+    rings
 }
 
 impl Plan {
@@ -98,12 +173,12 @@ impl Plan {
             let (x, z) = (base.x + x, base.z + z);
             Vec3::new(x, ground(x, z), z)
         };
-        let mut waypoints: Vec<Waypoint> = def.route.iter().map(|p| Waypoint { name: p.name.clone(), pos: at(p.bearing, p.distance) }).collect();
         let objective = at(def.objective.bearing, def.objective.distance);
+        let mut waypoints: Vec<Waypoint> = route(base, objective, &ground).into_iter().enumerate().map(|(i, pos)| Waypoint { name: format!("RING {}", i + 1), pos }).collect();
         waypoints.push(Waypoint { name: def.objective.name.clone(), pos: objective });
         let targets = def.targets.iter().map(|t| {
             let (x, z) = (objective.x + t.east, objective.z - t.north);
-            Target { kind: t.kind, pos: Vec3::new(x, ground(x, z), z), heading: t.heading.to_radians(), health: 1.0 }
+            Target { kind: t.kind, pos: Vec3::new(x, ground(x, z), z), heading: t.heading.to_radians(), health: 1.0, dead: 0.0 }
         }).collect();
         Plan { name: def.name.clone(), briefing: def.briefing.clone(), checklist: def.checklist.clone(), base, base_heading,
             waypoints, objective, objective_radius: def.objective.radius, targets }
@@ -136,6 +211,23 @@ impl Progress {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Over a wall with a pass in it, the route takes the pass, keeps clear
+    /// of the ground between the rings, and never climbs steeply.
+    #[test]
+    fn the_route_takes_the_pass() {
+        let ground = |x: f32, z: f32| 400.0 * (-((x - 2000.0) / 350.0).powi(2)).exp() * (1.0 - (-((z - 700.0) / 300.0).powi(2)).exp());
+        let rings = route(Vec3::ZERO, Vec3::new(4000.0, 0.0, 0.0), ground);
+        assert!(rings.len() > 5);
+        let middle = rings.iter().min_by(|a, b| (a.x - 2000.0).abs().total_cmp(&(b.x - 2000.0).abs())).unwrap();
+        assert!((middle.z - 700.0).abs() < 260.0, "{middle}");
+        for w in rings.windows(2) {
+            let run = Vec2::new(w[1].x - w[0].x, w[1].z - w[0].z).length();
+            assert!((300.0..650.0).contains(&run), "{run}");
+            assert!((w[1].y - w[0].y).abs() < run * 0.3, "{} to {}", w[0], w[1]);
+            for t in 0..=10 { let p = w[0].lerp(w[1], t as f32 / 10.0); assert!(p.y > ground(p.x, p.z) + 25.0, "{p}"); }
+        }
+    }
 
     #[test]
     fn a_place_moves_to_where_it_is_put() {

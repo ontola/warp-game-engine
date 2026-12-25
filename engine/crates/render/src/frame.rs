@@ -1694,6 +1694,8 @@ pub struct Renderer {
     occlusion: crate::occlusion::Resources,
     cluster_buckets: bool,
     simple_lighting: bool,
+    /// Full explosions whatever the shading ([`Renderer::set_full_explosions`]).
+    full_explosions: bool,
     compact_shade_scene: Option<wgpu::BindGroup>,
     sharp_sprites: bool,
     fx_over_sprites: bool,
@@ -4076,7 +4078,7 @@ impl Renderer {
             prepare_tree_phase,recover_tree_clusters,
             occlusion,
             cluster_buckets,
-            simple_lighting, compact_shade_scene,
+            simple_lighting, full_explosions: false, compact_shade_scene,
             terrain_shadow_sun: std::sync::Mutex::new(light.terrain_shadow_sun()),
             sharp_sprites: scene.graphics.sharp_sprites,
             fx_over_sprites: scene.graphics.fx_over_sprites,
@@ -5904,15 +5906,21 @@ impl Renderer {
 
     /// Whether the current lighting path and requested device limits support the smoke volume.
     pub fn supports_baked_explosion_smoke(&self, gpu: &Gpu) -> bool {
-        !self.simple_lighting && self.minimal_forward.is_none()
+        (!self.simple_lighting || self.full_explosions) && self.minimal_forward.is_none()
             && crate::fx::baked_smoke_fits(gpu.device.limits().max_texture_dimension_3d)
     }
+
+    /// Explosions as on desktop lighting, baked smoke included, also with the
+    /// simple or compact shade pass: for a game that shades cheaply on a fast
+    /// GPU (a headset's frame rate), not on a weak one. Before
+    /// [`Self::prepare_explosions`].
+    pub fn set_full_explosions(&mut self, on: bool) { self.full_explosions = on; }
 
     /// The explosion budget of this lighting profile: full on desktop
     /// lighting, low on simple lighting, minimum on the minimal forward path.
     pub fn explosion_budget(&self) -> crate::fx::ExplosionBudget {
         if self.minimal_forward.is_some() { crate::fx::ExplosionBudget::MINIMUM }
-        else if self.simple_lighting { crate::fx::ExplosionBudget::LOW }
+        else if self.simple_lighting && !self.full_explosions { crate::fx::ExplosionBudget::LOW }
         else { crate::fx::ExplosionBudget::FULL }
     }
 
@@ -7644,7 +7652,7 @@ impl Renderer {
                     volume_view.as_ref().unwrap(),&hdr_v,&main.foliage_selection,
                     up.motion.as_ref().filter(|_|motion_on && forest.has_temporal()).map(|motion|crate::voxel_forest::TemporalInputs {
                         previous_instances:motion.previous_instances(),snapshot_valid:motion.snapshot_valid()}),voxel_times.unwrap(),
-                    crate::voxel_forest::Stage::Splats, self.voxel_surface.then_some((&vis_v, &depth_v)))?;
+                    crate::voxel_forest::Stage::Splats, self.voxel_surface.then_some((&vis_v, &depth_v)), &depth_v)?;
             }
             // The first view's stored camera splats calibrate next frame's booking.
             if vi==0 {if let (Some(voxels),Some((forest,_)))=(&self.voxel_forest,&self.gpu_forest) {
@@ -8002,7 +8010,7 @@ impl Renderer {
                             volume_view.as_ref().unwrap(),&hdr_v,&main.foliage_selection,
                             up.motion.as_ref().filter(|_|motion_on && forest.has_temporal()).map(|motion|crate::voxel_forest::TemporalInputs {
                                 previous_instances:motion.previous_instances(),snapshot_valid:motion.snapshot_valid()}),voxel_times.unwrap(),
-                            crate::voxel_forest::Stage::Rest, self.voxel_surface.then_some((&vis_v, &depth_v)))?;
+                            crate::voxel_forest::Stage::Rest, self.voxel_surface.then_some((&vis_v, &depth_v)), &depth_v)?;
                     }
                     let mut vegetation_depth = None;
                     if let Some(grass) = self.grass.as_ref().filter(|_|geometry_diagnostic.grass_enabled()) {

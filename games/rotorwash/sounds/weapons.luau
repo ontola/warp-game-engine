@@ -11,6 +11,16 @@ sound("gun", function()
     return expr("tanh(x * 1.7)", { x = knock * 1.1 + bark * 0.9 + crack * 0.25 + bolt * 0.22 })
 end)
 
+-- A Hellfire off its rail: the kick of the motor, then a roar that tears away.
+sound("missile", function()
+    length(3.2)
+    local kick = sine(sweep(95, 34, 18)) * expr("exp(-t * 9)")
+    local roar = lowpass(noise(), 1700) * expr("smoothstep(0, 0.03, t) * exp(-t * 2.1)")
+    local tear = highpass(noise(), 2600) * expr("smoothstep(0.02, 0.12, t) * exp(-t * 3.4)")
+    local body = lowpass(noise("brown"), 210) * expr("exp(-t * 1.5)") * 3.2
+    return expr("tanh(x * 1.6)", { x = kick + roar * 0.9 + tear * 0.35 + body })
+end)
+
 -- A shell bursting on the ground or on armour.
 sound("burst", function()
     length(0.9)

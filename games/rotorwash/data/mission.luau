@@ -1,8 +1,9 @@
--- The sortie: start-up checklist, route and objective. Places are given
+-- The sortie: start-up checklist and objective. Places are given
 -- as a bearing (degrees from north, clockwise) and a distance from the
 -- forward operating base; the game puts them on the terrain.
 -- Live reload: edits apply when a new sortie starts.
 -- The objective moves to the flattest spot near its place, on a levelled yard.
+-- The rings of the route there are laid out by the game (mission.rs `route`).
 -- `side` prints the console a switch is on (L or R) on the paper checklist.
 -- `check` names a condition the simulation knows (mission.rs CHECKS).
 
@@ -30,10 +31,6 @@ return {
 		name = "Ridge Watch",
 		briefing = "Hostile vehicles are moving through the high valley. Start up, fly the route and find them.",
 		checklist = checklist,
-		route = {
-			{ name = "WP1 RIVER", bearing = 35, distance = 1400 },
-			{ name = "WP2 SADDLE", bearing = 60, distance = 2900 },
-		},
 		objective = { name = "OBJ HAWK", bearing = 70, distance = 4300, radius = 450 },
 		-- Around the objective: metres east and north of its centre, and facing.
 		targets = {
