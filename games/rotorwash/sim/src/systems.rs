@@ -118,7 +118,7 @@ impl Systems {
         s
     }
     pub fn apu_running(&self) -> bool { self.apu >= 0.95 }
-    fn generator(&self, i: usize) -> bool { self.gens[i] && self.engines[i].state == EngineState::Running && self.engines[i].ng > 0.6 }
+    pub fn generator(&self, i: usize) -> bool { self.gens[i] && self.engines[i].state == EngineState::Running && self.engines[i].ng > 0.6 }
     /// AC bus: the APU generator or either engine generator.
     pub fn ac(&self) -> bool { self.apu_running() || self.generator(0) || self.generator(1) }
     /// DC bus: the battery, or AC through the transformer-rectifiers.

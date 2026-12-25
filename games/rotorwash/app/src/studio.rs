@@ -3,10 +3,12 @@
 //! `cold` (the start) and `hot` set the aircraft's state, `hold` puts both hands
 //! on the flight controls, `touch SWITCH` a finger on one of the pilot's
 //! switches, `grab LEVER` a hand round a power lever; `outside YAW PATH`
-//! looks at it from outside, `target K PATH` at one of the vehicles.
+//! looks at it from outside, `press SEAT SWITCH` works one, `run SECONDS`
+//! lets the time pass and holds it for the pictures after it, `target K PATH` at one of the vehicles.
 use crate::displays;
 use crate::game::Options;
 use crate::rig::{self, Watch};
+use crate::wake::Wake;
 use glam::{Vec2, Vec3};
 use render::hud::HudDrawList;
 use render::scene::Material;
@@ -37,6 +39,8 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
     let relief = displays::Relief::build(Vec2::ZERO, 7000.0, 128, |x, z| ((x * 0.0021).sin() * 140.0 + (z * 0.0017).cos() * 160.0, 0.0, 0.2, 0.0, 0.0));
     let mut tick = 0.0;
     let mut holds = [false; 2];
+    let mut wake = Wake::default();
+    let mut held = false;
     let mut hands = [None; 2];
     let parts_of = |kind| rig::vehicle_parts(kind);
     let mut wrecks = crate::wrecks::Wrecks::new(&world.plan.targets, parts_of);
@@ -69,17 +73,20 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 for _ in 0..1200 { wrecks.tick(|_, _| 0.0); }
                 continue;
             }
-            "cold" => { world = World::new(cockpit.clone(), world.plan.clone()); continue; }
+            "cold" => { wake = Wake::default(); world = World::new(cockpit.clone(), world.plan.clone()); wake.tick(&world); continue; }
             "press" => {
                 let seat = if parts[1] == "gunner" { Seat::Gunner } else { Seat::Pilot };
                 let mut input = [rotorwash::SeatInput::default(); 2];
                 input[seat.index()].press = world.cockpit.find(seat, parts[2]);
                 world.tick(input, &Flat);
+                wake.tick(&world);
                 continue;
             }
+            // `run SECONDS`: from here on the pictures show the moment itself.
+            "run" => { held = true; for _ in 0..(number(1)? * rotorwash::TICK_HZ) as usize { world.tick(Default::default(), &Flat); wake.tick(&world); } continue; }
             _ => {}
         }
-        for _ in 0..400 { world.tick(Default::default(), &Flat); }
+        for _ in 0..if held { 0 } else { 400 } { world.tick(Default::default(), &Flat); wake.tick(&world); }
         let h_xf = rig::aircraft(&world, 1.0);
         let mut watch = Watch { gaze: [Vec3::NEG_Z; 2], ..Default::default() };
         let (cam, up) = match parts[0] {
@@ -118,14 +125,15 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
         };
         let path = if parts[0] == "pilot" || parts[0] == "gunner" { parts.get(3) } else { parts.get(2) }.ok_or(format!("{shot}: no path"))?;
         tick += 0.35;
-        renderer.update_instances(&gpu, layout.first(), &layout.pose(&world, 1.0, &watch, &wrecks, tick))?;
+        renderer.update_instances(&gpu, layout.first(), &layout.pose(&world, 1.0, &watch, &wake, &wrecks, tick))?;
         renderer.set_camera_up_axes(&[up]);
+        renderer.set_local_lights(&rig::strobe_lights(&world))?;
         for k in 0..7 {
             let mut list = HudDrawList::new([render::screen::SIZE; 2]);
             let (layer, back) = match k {
-                4 => { displays::aux(&mut list, &world); (layout.aux, [0.004, 0.004, 0.004, 1.0]) }
+                4 => { displays::aux(&mut list, &world, &wake); (layout.aux, [0.004, 0.004, 0.004, 1.0]) }
                 5 => { displays::tedac(&mut list, &world); (layout.tedac, [0.0, 0.012, 0.004, 1.0]) }
-                6 => { displays::paper(&mut list, &world); (layout.paper, displays::PAPER) }
+                6 => { displays::paper(&mut list, &world, &wake); (layout.paper, displays::PAPER) }
                 _ => { displays::draw(&mut list, &world, Seat::from_index(k / 2), k % 2, Some(&relief)); (layout.screens[k / 2][k % 2], [0.0, 0.012, 0.006, 1.0]) }
             };
             screen.draw(&gpu, &renderer, layer, back, &list)?;
