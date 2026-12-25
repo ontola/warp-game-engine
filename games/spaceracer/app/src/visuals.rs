@@ -523,12 +523,14 @@ impl Visuals {
         lighting.sun_lux = race.environment.sun;
         lighting.sky_lux = race.environment.sky;
         lighting.ev100 = race.environment.exposure;
-        if race.biome == "forest" {
-            // The lake reflects from the live probes alone (lib.rs): screen-
-            // space reflections hit only what is on screen, and where they
-            // gave way to the probe the two pictures met in a visible seam.
-            lighting.traced_reflections = 0.;
-        }
+        // No screen-space reflection rays. The city's road and hulls trace
+        // their own reflections of towers and billboards (surfaces.wgsl
+        // sr_reflections), which the rays only drew a second time; the
+        // forest's lake reflects from the live probes alone (lib.rs), since
+        // rays that miss at the screen's edge left a visible seam against
+        // them; elsewhere the rays changed next to nothing. They cost the
+        // city several milliseconds at 4K.
+        lighting.traced_reflections = 0.;
         if race.biome == "city" {
             lighting.sun_color = Vec3::new(0.6, 0.72, 1.);
         }
