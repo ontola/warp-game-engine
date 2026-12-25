@@ -180,16 +180,15 @@ fn gt_mountain(s: SurfaceIn, fw: f32) -> SurfaceOut {
     let bed = q.y * 0.55 + (q.x + q.z) * 0.045 + rough * 2.2;
     let strata = mix(0.5, warp_noise(vec2<f32>(bed, (q.x - q.z) * 0.03)), warp_fade(2.0, fw));
     var col = mix(vec3<f32>(0.070, 0.066, 0.068), vec3<f32>(0.225, 0.205, 0.182), rough * 0.55 + h0 * 0.55) * (0.62 + 0.76 * strata);
-    // Below the tree line stands forest: crowns as cells, thinning upward.
+    // Below the tree line lies forest floor, dark under the trees that the
+    // game plants there.
     let line = q.y + (rough - 0.5) * 9.0;
-    let crown = warp_cells(vec2<f32>(q.x + q.y * 0.4, q.z + q.y * 0.4) * 0.95);
-    let stand = (1.0 - smoothstep(6.0, 17.0, line)) * smoothstep(0.30, 0.55, flat_.y);
-    let tree = smoothstep(0.02, 0.12, stand - 0.75 * crown.z);
+    let tree = (1.0 - smoothstep(9.0, 19.0, line)) * smoothstep(0.30, 0.55, flat_.y);
     let turf = (1.0 - smoothstep(9.0, 20.0, line)) * smoothstep(0.45, 0.75, n.y);
     col = mix(col, vec3<f32>(0.066, 0.078, 0.028) * (0.7 + 0.6 * rough), turf * 0.8);
-    col = mix(col, vec3<f32>(0.014, 0.026, 0.013) * (0.5 + 1.3 * mix(0.5, smoothstep(0.0, 0.5, crown.y), warp_fade(1.05, fw))), tree);
+    col = mix(col, vec3<f32>(0.026, 0.036, 0.016) * (0.5 + h0), tree * 0.85);
     // Snow keeps to the ledges and gullies; steep rock stays bare.
-    let snow = smoothstep(17.0, 25.0, q.y + (rough - 0.5) * 12.0) * smoothstep(0.44, 0.66, mix(n.y, flat_.y, 0.45) + (h0 - 0.5) * 0.22);
+    let snow = smoothstep(17.0, 25.0, q.y + (rough - 0.5) * 12.0) * smoothstep(0.44, 0.66, mix(n.y, flat_.y, 0.45) + (h0 - 0.5) * 0.22 + 0.30 * smoothstep(24.0, 38.0, q.y));
     col = mix(col, vec3<f32>(0.68, 0.73, 0.80), snow);
     return SurfaceOut(col, normalize(mix(n, flat_, snow * 0.55)), mix(0.95, 0.80, snow), 0.0, vec3<f32>(0.0));
 }

@@ -3,6 +3,7 @@
 -- armies' castles, ruined colonnades and fire baskets along the sides, firs
 -- and a ring of snow peaks around it. The models are made by
 -- tools/sculpt/court.py; surface.wgsl draws the stone, water and ground.
+local woods = require("lib/woods_data")
 local vec = vector.create
 local sin, cos, pi = math.sin, math.cos, math.pi
 
@@ -69,6 +70,10 @@ function M.build(seed: number)
 	for _, lx in { 2, 5 } do
 		local mid = (M.cell(lx, 3) + M.cell(lx, 4)) / 2
 		world.spawn("cube", { pos = vec(mid.x, M.TOP - 0.075, mid.z), size = vec(0.84, 0.02, 1.84), color = "#1f6f7c", roughness = 0.05, surface = 3, solid = false, tag = "scenery" })
+	end
+	-- The woods on the lower slopes of the mountains.
+	for i = 1, #woods - 2, if game.phone() then 15 else 3 do
+		put(`assets/trees/spruce-low-{i % 4}.gltf`, vec(woods[i], woods[i + 1] - 0.5, woods[i + 2]), i * 1.7, 0.55 + 0.45 * math.abs(sin(i * 3.1)))
 	end
 	-- Firs outside the court, thicker away from the board.
 	local n = 0

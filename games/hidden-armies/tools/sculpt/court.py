@@ -22,6 +22,9 @@ def kind_mat(name, color=(0.5, 0.5, 0.5), rough=0.8, metalness=0.0):
     if name in bpy.data.materials: return bpy.data.materials[name]
     m = bpy.data.materials.new(name); m.use_nodes = True; b = m.node_tree.nodes['Principled BSDF']
     b.inputs['Base Color'].default_value = (*color, 1); b.inputs['Roughness'].default_value = rough; b.inputs['Metallic'].default_value = metalness
+    # Land is only seen from above. Two-sided, the engine turns its smooth
+    # normal over along every crest, which draws a black rim there.
+    m.use_backface_culling = name in ('ground', 'mountain')
     return m
 
 
@@ -300,6 +303,17 @@ def land():
     pk = mesh('peaks', V, F, m); fix(pk)
     if np.mean(normals(pk)[:, 2]) < 0: pk.data.flip_normals()
     out.append(pk); write([out[0]], 'ground'); write([pk], 'peaks')
+    # Where the woods on the lower slopes stand, for lib/board.
+    C, N = np.array(V), normals(pk); rng = np.random.default_rng(11); spots = []
+    while len(spots) < 520:
+        k = rng.integers(n * 34); q = C[k]; h = q[2] + 7 * noise.noise(Vector((q[0] * 0.05, q[1] * 0.05, 5)))
+        if q[2] < 0.4 or rng.uniform() < (h - 4) / 12 or N[k][2] < 0.42: continue
+        p = q + np.array([*rng.uniform(-1.2, 1.2, 2), 0])
+        if all((p[0] - o[0]) ** 2 + (p[1] - o[1]) ** 2 > 5 for o in spots): spots.append(p)
+    with open(os.path.join(HERE, '../../lib/woods_data.module.luau'), 'w') as f:
+        f.write('--!strict\n-- Made by tools/sculpt/court.py land: the feet of the trees on the mountains\'\n-- lower slopes, x y z in metres.\nreturn {\n')
+        for i in range(0, len(spots), 6): f.write('\t' + ' '.join('%.1f, %.1f, %.1f,' % (p[0], p[2], -p[1]) for p in spots[i:i + 6]) + '\n')
+        f.write('} :: { number }\n')
 
 
 if __name__ == '__main__':
