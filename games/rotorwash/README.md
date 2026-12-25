@@ -204,15 +204,15 @@ crosshair, a laser range and a gun that works out drop and lead; explosions,
 burning wrecks and smoke.
 
 Open:
-- VR: 90 frames a second is not steady, and the trees are why. Low over the forest at
-  1822x1962 an eye, native, compact shade (RTX 5070 Ti, headless): GPU p50/p95 13.1/15.6 ms,
-  without trees 5.4/6.4; voxel budgets, error scale and tree radius win 1 ms at most. The headset
-  runs with `KERN_COMPACT_SHADE=1 KERN_FOOTPRINT_LOD=1 KERN_FOREST_CARDS=1
-  KERN_COMPACT_MIRROR=1`, native, scale 0.73 and no clouds unless
-  a variable says otherwise. `RW_FULL_BLASTS=0` lowers the explosions for measuring. Before that, headless on an RTX 5070 Ti at 1728x1824 an
-  eye, `temporal-quality`, p50/p95 GPU ms: in flight 8.3/10.7, gunner's cockpit
-  10.6/13.1, on the pad among the trees 13.0/16.4 (11.1 is 90). In the headset the last
-  measured version, before CPU and GPU overlapped, ran at about 41. No Quest
+- VR: 90 frames a second (11.1 ms) in the headset is still to be proven. Headless on an
+  RTX 5070 Ti, 1822x1962 an eye, native, GPU p50/p95 ms: low over the forest 8.3/9.9
+  (forest voxels: 13.0/15.5), on the pad 8.5/9.0, gunner's zoomed camera at the camp
+  7.3/7.6, a whole mission flown by the computer 7.3/10.7
+  ([measurements](../../engine/docs/log/2026-12-25-chopper-duo-headset-frame.md)). The
+  headset runs with `KERN_COMPACT_SHADE=1 KERN_FOOTPRINT_LOD=1 KERN_FOREST_CARDS=1
+  KERN_COMPACT_MIRROR=1`, native, scale 0.73 and no clouds unless a variable says
+  otherwise. `RW_FULL_BLASTS=0` lowers the explosions for measuring. Card trees near the
+  pad show large flat leaves, and tree shadows are the largest pass there. No Quest
   standalone build: the Quest's minimum renderer cannot draw the procedural terrain.
 - Online co-op (each seat on its own machine); now one machine only.
 - Rocket pods, a damage model of our own aircraft beyond a health bar,
