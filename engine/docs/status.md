@@ -326,7 +326,8 @@ Owned by the foliage work; its working checklist is
 - **Static/dynamic sun split** (`Graphics::still_sun_guard_m`: Space Racer, and
   Sideways, where it takes 2.8 ms off a 4K frame): retains GPU source and voxel tree
   casters; exact split/full depth oracle covers still, wind, removal and
-  restoration. Does not yet skip forest cull/splat work on unchanged pages.
+  restoration. The next map is drawn ahead in quarters, so driving never
+  draws a whole one in a single frame (`KERN_STILL_SUN_STRIPS`). Does not yet skip forest cull/splat work on unchanged pages.
 - Sun shadows: dynamic near maps (180 m reach), a camera-independent cached
   sun map for stage scenes (`Scene::stage_sun`) and a camera-anchored far map
   for streamed GPU-forest worlds, plus the forest's shadow tile cache.

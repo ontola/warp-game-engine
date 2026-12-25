@@ -70,3 +70,66 @@ fn terrain_shades_drawn_trees_only_past_the_sun_levels() {
     assert!(!super::sun_maps_reach_the_trees(&forest(1200.0), 4));
     assert!(!super::sun_maps_reach_the_trees(&forest(1200.0), 0), "separate maps");
 }
+
+/// The next still map is drawn in strips while the cameras approach the edge
+/// of the guard: no frame of the drive draws it whole, and what is swapped in
+/// is bit for bit the map one frame would have drawn, still trees included.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn still_map_drawn_ahead_in_strips_is_the_whole_map() {
+    use crate::scene::{FOLIAGE, GeometryCategory};
+    let gpu = Gpu::new().expect("GPU");
+    let mut scene = Scene::default();
+    scene.graphics.still_sun_guard_m = 16.0;
+    let wall = quad(&mut scene, [[-3.0, 0.0, 0.0], [3.0, 0.0, 0.0], [3.0, 9.0, 1.0], [-3.0, 9.0, 1.0]], Vec3::Z);
+    for i in 0..400 {
+        scene.add_instance(wall, Affine3A::from_translation(Vec3::new((i % 20) as f32 * 17.0 - 160.0, 0.0, (i / 20) as f32 * 19.0 - 180.0)));
+        if i % 3 == 0 {
+            let tree = scene.instances.last_mut().unwrap();
+            tree.flags |= FOLIAGE;
+            tree.set_category(GeometryCategory::Trees);
+        }
+    }
+    let light = Lighting { sun_dir: Vec3::new(0.5, 0.7, 0.3).normalize(), sun_lux: 80_000.0, shadow_strength: 1.0, near_shadows: 0.0, gi: 0.0, taa: 0.0, ..Default::default() };
+    let renderer = Renderer::new(&gpu, &scene, &light);
+    renderer.set_wind_freeze(Some(crate::wind::WindFreeze { fade_start: 30.0, frozen_beyond: 40.0 }));
+    let draw = |x: f32| {
+        let view = |k: u32| ViewRect { cam: Camera { pos: Vec3::new(x + k as f32 * 9.0, 3.0, 5.0), target: Vec3::new(x + 90.0, 2.0, 0.0), fov_y: 1.0, near: 0.1 }, x: k * 64, y: 0, w: 64, h: 64 };
+        renderer.try_render_views(&gpu, &[view(0), view(1)], &light, 128, 64, &[]).unwrap().1
+    };
+    let depth = || {
+        let texture = renderer.debug_sun_depth_textures(None).unwrap().remove(0);
+        let size = texture.size();
+        let read = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("still map depth"), size: u64::from(size.width * size.height) * 4,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
+        let mut enc = gpu.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::DepthOnly },
+            wgpu::TexelCopyBufferInfo { buffer: &read, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.width * 4), rows_per_image: Some(size.height) } }, size);
+        gpu.submit([enc.finish()]);
+        read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        gpu.wait();
+        let words = bytemuck::cast_slice::<u8, u32>(&read.slice(..).get_mapped_range().unwrap()).to_vec();
+        read.unmap();
+        words
+    };
+    assert!(draw(0.0).static_sun_redrawn, "the first frame has no map to keep");
+    let mut swaps = 0;
+    for step in 1..60 {
+        let stats = draw(step as f32 * 0.8);
+        assert!(!stats.static_sun_redrawn, "step {step} drew the whole map in one frame");
+        if !stats.sun_cache_guard_recentered { continue; }
+        swaps += 1;
+        let ahead = depth();
+        assert!(ahead.iter().any(|v| *v != 1f32.to_bits()), "nothing cast into the map");
+        renderer.static_sun.as_ref().unwrap().lock().unwrap().invalidate();
+        assert!(draw(step as f32 * 0.8).static_sun_redrawn);
+        let whole = depth();
+        assert_eq!(ahead.iter().zip(&whole).filter(|(a, b)| a != b).count(), 0, "step {step}: the strips are not the whole map");
+    }
+    assert!(swaps >= 3, "{swaps} swaps in 47 m with a guard of 16 m");
+    // Standing still starts nothing new once what was begun is done, a cut
+    // draws at once.
+    for _ in 0..6 { draw(48.0); }
+    assert!((0..6).all(|_| { let s = draw(48.0); !s.static_sun_redrawn && !s.sun_cache_guard_recentered }));
+    assert!(draw(120.0).static_sun_redrawn);
+}
