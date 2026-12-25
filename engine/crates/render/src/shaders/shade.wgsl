@@ -4432,6 +4432,40 @@ fn object_material(g: FullPixel) -> FullSurface {
         rn = mix(rn, nrm_xz(mat_layer + 1, wuv / 2.2, 2.2), max(edge, shoulder));
         rn *= (1.0 - far_d * 0.6) * (1.0 - worn * 0.7) * (1.0 - asphalt * 0.6) * (1.0 - soil * 0.4) * (1.0 - pool * 0.7);
         nn = perturb_xz(n, rn);
+        // Loose stones a few centimetres across, thrown out of the wheel
+        // lines to the middle and the sides: rounded, with a dark seat where
+        // they meet the ground. Gone before a pixel is too big to hold one.
+        let stone_fw = max(abs(duv_x.y), abs(duv_y.y));
+        let strewn = (0.24 + 0.46 * max(ridge, edge)) * (1.0 - 0.85 * worn) * (1.0 - asphalt) * (1.0 - 0.7 * muddy)
+            * (1.0 - smoothstep(1.0, 1.25, a)) * (1.0 - smoothstep(0.03, 0.08, stone_fw));
+        if strewn > 0.02 {
+            let q = wuv / 0.13;
+            let cell = floor(q);
+            var top = 0.0;
+            var seat = 0.0;
+            var tone = 0.0;
+            var lean = vec2<f32>(0.0);
+            for (var y = -1; y <= 1; y++) {
+                for (var x = -1; x <= 1; x++) {
+                    let k = cell + vec2<f32>(f32(x), f32(y));
+                    if field_hash(k + 913.0) > strewn { continue; }
+                    let r = 0.14 + 0.30 * field_hash(k + 101.0) * field_hash(k + 29.0);
+                    let off = q - k - vec2<f32>(field_hash(k + 17.0), field_hash(k + 53.0));
+                    // Longer one way than the other, each turned its own way.
+                    let turn = 6.283 * field_hash(k + 71.0);
+                    let axis = vec2<f32>(cos(turn), sin(turn));
+                    let d = length(vec2<f32>(dot(off, axis), 1.35 * dot(off, vec2<f32>(-axis.y, axis.x)))) / r;
+                    seat = max(seat, 1.0 - smoothstep(0.85, 1.5, d));
+                    let cover = 1.0 - smoothstep(0.82, 1.0, d);
+                    if cover > top { top = cover; tone = field_hash(k + 211.0); lean = off / r * d; }
+                }
+            }
+            base *= 1.0 - 0.45 * seat * (1.0 - top);
+            // Stone of the road's own grey, dusted with the soil it lies in.
+            let stone = mix(vec3<f32>(dot(gr, vec3<f32>(0.3, 0.59, 0.11))), gr, 0.5) * (0.34 + 0.46 * tone) * (1.0 - 0.38 * road_wet) * m.tint;
+            base = mix(base, mix(stone, base, 0.3), top);
+            nn = safe_normalize(mix(nn, normalize(n + vec3<f32>(lean.x, 0.0, lean.y) * 0.9), top));
+        }
         let join_noise = mottle * 0.08 * (1.0 - smoothstep(1.0, 1.2, a));
         let join = smoothstep(0.82, 1.22, a + join_noise);
         if join > 0.0 {
