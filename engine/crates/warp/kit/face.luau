@@ -127,16 +127,59 @@ function M.banner(o: any): any
 			return vector.create(-x, -y, -z) + n * lift, n
 		end
 	end
+	-- The cloth is the same for both sides, so each point is worked out once
+	-- and written twice, over the packed vertices the mesh began with.
 	local layers, parts = {}, {}
-	for _, side in { 1, -1 } do
-		for _, l in { { 0.004, 0, false, o.trim or "#d9a441" }, { 0.010, 0.05 * w, false, o.color }, { 0.016, 0, true } } do
-			local at = layer(side, l[1] :: number, l[2] :: number, l[3] :: boolean)
-			local part = M.sheet(o.slot, at, nx, ny)
+	for k, l in { { 0.004, 0, false, o.trim or "#d9a441" }, { 0.010, 0.05 * w, false, o.color }, { 0.016, 0, true } } do
+		local made = { lift = l[1], points = {} }
+		for s, side in { 1, -1 } do
+			local part = M.sheet(o.slot, layer(side, l[1] :: number, l[2] :: number, l[3] :: boolean), nx, ny)
 			if not l[3] then
 				part.face, part.color, part.surface, part.roughness = nil, l[4], o.surface, 0.9
 			end
-			table.insert(layers, at)
-			table.insert(parts, part)
+			local at = (s - 1) * 3 + k
+			parts[at] = part
+			made[s] = { part = at, data = part.data }
+		end
+		for j = 0, ny do
+			for i = 0, nx do
+				local p = layer(1, 0, l[2] :: number, l[3] :: boolean)(i / nx, j / ny)
+				local x, y = -p.x, -p.y
+				-- Where it is in the front's and in the back's vertices.
+				local front, back = (j * (nx + 1) + i) * 32, (j * (nx + 1) + nx - i) * 32
+				table.insert(made.points, { x, y, x * 4.2 / w + y * 2.6 / h, y * 6.5 / h, y / h, front, back })
+			end
+		end
+		table.insert(layers, made)
+	end
+	local cos, sqrt, write = math.cos, math.sqrt, buffer.writef32
+	local ax, ay, by = 4.2 / w, 2.6 / h, 6.5 / h
+	local function wave()
+		local k, ta, tb = 0.055 * h * wind, t * 2.3, t * 3.1
+		for _, l in layers do
+			local lift, front, back = l.lift, l[1].data, l[2].data
+			for _, p in l.points do
+				local a, b, d = p[3] - ta, p[4] - tb, p[5]
+				local ca, cb = 0.45 * cos(a), 0.55 * cos(b)
+				local s = 0.45 * sin(a) + 0.55 * sin(b)
+				local sx, sy = k * d * ca * ax, k * (s / h + d * (ca * ay + cb * by))
+				local nz = -1 / sqrt(sx * sx + sy * sy + 1)
+				local nx_, ny_ = -sx * nz, -sy * nz
+				local x, y, z = -p[1], -p[2], -k * d * s
+				local f, g = p[6], p[7]
+				write(front, f, x + nx_ * lift)
+				write(front, f + 4, y + ny_ * lift)
+				write(front, f + 8, z + nz * lift)
+				write(front, f + 12, nx_)
+				write(front, f + 16, ny_)
+				write(front, f + 20, nz)
+				write(back, g, x - nx_ * lift)
+				write(back, g + 4, y - ny_ * lift)
+				write(back, g + 8, z - nz * lift)
+				write(back, g + 12, -nx_)
+				write(back, g + 16, -ny_)
+				write(back, g + 20, -nz)
+			end
 		end
 	end
 	local id, err = world.mesh(parts, { reshape = math.sqrt(h * h + w * w / 4) + 0.2 * h, tag = o.tag, solid = false })
@@ -145,7 +188,11 @@ function M.banner(o: any): any
 		id = id,
 		wave = function(time: number, strength: number?)
 			t, wind = time, strength or 1
-			for i, at in layers do world.reshape(id, i, M.data(at, nx, ny)) end
+			wave()
+			for _, l in layers do
+				world.reshape(id, l[1].part, l[1].data)
+				world.reshape(id, l[2].part, l[2].data)
+			end
 		end,
 	}
 end

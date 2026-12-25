@@ -100,7 +100,8 @@ local function tags(state, s: number)
 			local x, y = hud.project(head)
 			if x and y and d < 13 and not (over and y < sh * 0.30) then
 				local near = clamp((13 - d) / 3, 0, 1)
-				local size = clamp(150 / d, 17, 27) * s
+				-- One size: text whose size follows the camera is drawn anew every frame.
+				local size = 23 * s
 				local name = state.names[i] or "?"
 				local w = wide(name, size) + size * 1.9
 				-- Tags that would overlap step up.

@@ -28,7 +28,7 @@ cargo run --release -p warp -- run games/goose-trail --players 2
 ## Files
 
 - `lib/trail.module.luau`: the spiral, the island's models, the woods, the
-  meadow's grass, and `SHOT`: the side from which the camera looks at each
+  meadow's grass and drifts of wild flowers (Downhill Rush's), and `SHOT`: the side from which the camera looks at each
   square, chosen so that nothing big stands in the way.
 - `lib/pieces.module.luau`: the goose (a standing and a flying body, two
   wings, a scarf) and the dice (`UPRIGHT[n]` turns face n up).
@@ -45,7 +45,7 @@ cargo run --release -p warp -- run games/goose-trail --players 2
 - `surface.wgsl`: stone, slate, tiles, plaster, timber, hedge, lake and
   mountains. A model's material picks its kind by `extras.warpSurface`.
 - Headless: `scripts/shots.json` shows every special square
-  (`debug.throw(a, b, from)` forces a throw, `state.autoplay = true` lets every
+  (`state.look = {pos, target, fov}` fixes the camera, `debug.throw(a, b, from)` forces a throw, `state.autoplay = true` lets every
   goose throw by itself, `debug.look` places the camera).
 
 ## The models
