@@ -72,6 +72,9 @@ impl ActorMeshes {
     }
 }
 
+/// How long a player stands still before they start to dance.
+const DANCE_AFTER: f32 = 5.0;
+
 /// One player on screen (view.gd's actor).
 struct Actor {
     slot: SlotId,
@@ -81,8 +84,10 @@ struct Actor {
     depth: f32,
     order: usize,
     prev: [f64; 2],
-    /// How much of the dance it does: all of it standing still, else a bit.
+    /// How much of the dance it does, once it has stood still for a while.
     dance: f32,
+    /// Seconds it has stood still.
+    still: f32,
 }
 
 /// A party player as the lobby shows it.
@@ -454,7 +459,7 @@ impl Lobby {
             if !self.actors.contains_key(id) {
                 let Some(slot) = self.actors_view.slots.add(&mut self.stage.scene, self.actors_view.meshes[0][0][0], Affine3A::IDENTITY) else { continue };
                 let body = self.actors_view.bodies.add(&mut self.stage.scene, self.actors_view.body, Affine3A::IDENTITY).expect("as many bodies as sprites");
-                self.actors.insert(id.clone(), Actor { slot, body, key: String::new(), color: profile.color.clone(), depth: 0.0, order: self.next_order, prev: [p.x, p.y], dance: 0.0 });
+                self.actors.insert(id.clone(), Actor { slot, body, key: String::new(), color: profile.color.clone(), depth: 0.0, order: self.next_order, prev: [p.x, p.y], dance: 0.0, still: 0.0 });
                 self.next_order += 1;
             }
             let carrier_depth = p.carried_by.as_ref().and_then(|c| self.actors.get(c)).map(|c| c.depth);
@@ -469,11 +474,12 @@ impl Lobby {
             let x = actor.prev[0] + (p.x - actor.prev[0]) * alpha as f64;
             let y = actor.prev[1] + (p.y - actor.prev[1]) * alpha as f64;
             let mut frame = frame_name(&p, self.time);
-            // To the beat, unless they are busy, asleep or in the air.
-            let still = p.vx.abs() <= 0.4;
-            let dances = p.grounded && p.sitting.is_none() && !p.sleeping && p.stun <= 0.0 && p.carried_by.is_none();
-            let want = if !dances { 0.0 } else if still { 1.0 } else { 0.4 };
-            actor.dance += (want - actor.dance) * (1.0 - (-delta * 8.0).exp());
+            // To the beat, for who hangs around: not while they walk or do
+            // anything, nor right after it (Joep, 25 December 2026).
+            let still = p.vx.abs() <= 0.4 && p.grounded && p.cheer <= 0.0 && p.punch <= 0.0 && p.sitting.is_none() && !p.sleeping && p.stun <= 0.0 && p.carried_by.is_none();
+            actor.still = if still { actor.still + delta } else { 0.0 };
+            let dances = actor.still >= DANCE_AFTER;
+            actor.dance = if dances { actor.dance + (1.0 - actor.dance) * (1.0 - (-delta * 3.0).exp()) } else { 0.0 };
             let free = frame.starts_with("idle");
             let dance = if dances { self.mood.groove.step(actor.order, free, actor.dance) } else { Default::default() };
             if let Some(f) = dance.frame.filter(|_| free) { frame = f.into(); }

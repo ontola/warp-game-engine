@@ -60,6 +60,7 @@ fn main() -> Result<(), String> {
         clouds: !vr,
         hot: has("--hot"),
         at_objective: has("--at-objective"),
+        escort: has("--escort"),
         remember: arg("--do").is_none() && arg("--frames").is_none(),
         ai: arg("--ai").is_none_or(|v| v != "off"),
         data: root.join("data"),

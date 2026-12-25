@@ -25,6 +25,7 @@
 //! ```
 use crate::forest_field;
 use crate::regions::Regions;
+use crate::rivers::Rivers;
 use crate::zones::{Zone, Zones, Zoning};
 use crate::terrain_field::{self, Sample, Style};
 use bytemuck::{Pod, Zeroable};
@@ -234,6 +235,8 @@ pub struct Constraints {
     pub regions: Option<Regions>,
     /// What each place is for (soft intent: crate::zones).
     pub zones: Vec<Zone>,
+    /// Rivers made to run downhill (crate::rivers).
+    pub rivers: Option<Rivers>,
 }
 
 /// One straight piece of a road, as the GPU reads it.
@@ -281,6 +284,13 @@ pub struct Header {
     pub zone_size: [u32; 2],
     pub zone_at: u32,
     pub _pad3: u32,
+    /// The rivers' grid: node (0, 0), spacing, where its words start (two a
+    /// node), nodes across (0: none).
+    pub river_origin: [f32; 2],
+    pub river_cell: f32,
+    pub river_at: u32,
+    pub river_size: [u32; 2],
+    pub _pad4: [u32; 2],
 }
 
 /// The constraints baked for lookup: a grid of cells, each with the list
@@ -298,6 +308,8 @@ pub struct World {
     pub shapes: Vec<Vec2>,
     /// What each place is for (after the corners on the GPU).
     pub zones: Option<Zones>,
+    /// How the land moves for its rivers (after the zones on the GPU).
+    pub rivers: Option<Rivers>,
     tracks: usize,
 }
 
@@ -330,7 +342,7 @@ struct Pull { y: f32, band: f32, slope: f32, core: f32, near: Near }
 
 impl Constraints {
     pub fn is_empty(&self) -> bool {
-        self.tracks.is_empty() && self.pads.is_empty() && self.footprints.is_empty() && self.regions.is_none() && self.zones.is_empty()
+        self.tracks.is_empty() && self.pads.is_empty() && self.footprints.is_empty() && self.regions.is_none() && self.zones.is_empty() && self.rivers.is_none()
     }
 
     /// Bake for lookup. Pads without a height take the land's at their
@@ -387,7 +399,16 @@ impl Constraints {
             h.zone_count = z.count();
             h.zone_size = z.size;
             h.zone_at = at as u32;
+            at += z.words().len();
             world.zones = Some(z);
+        }
+        if let Some(r) = &self.rivers {
+            let h = &mut world.header;
+            h.river_origin = r.origin.into();
+            h.river_cell = r.cell;
+            h.river_at = at as u32;
+            h.river_size = r.size;
+            world.rivers = Some(r.clone());
         }
         world
     }
@@ -417,7 +438,7 @@ impl World {
         if segments.is_empty() {
             // The corners follow the cells and items (shape_at) until
             // bake places regions before them.
-            return World { header: Header { size: [1, 1], cell: CELL, shape_at: 2, ..Default::default() }, segments, cells: vec![0, 0], items: Vec::new(), regions: None, shapes, zones: None, tracks };
+            return World { header: Header { size: [1, 1], cell: CELL, shape_at: 2, ..Default::default() }, segments, cells: vec![0, 0], items: Vec::new(), regions: None, shapes, zones: None, rivers: None, tracks };
         }
         let (mut lo, mut hi) = (Vec2::splat(f32::MAX), Vec2::splat(f32::MIN));
         for s in &segments {
@@ -447,7 +468,7 @@ impl World {
         cells.push(items.len() as u32);
         let shape_at = (cells.len() + items.len()) as u32;
         let header = Header { origin: origin.into(), cell: CELL, arms: MAX_ARMS as u32, size, segments: segments.len() as u32, shape_at, ..Default::default() };
-        World { header, segments, cells, items, regions: None, shapes, zones: None, tracks }
+        World { header, segments, cells, items, regions: None, shapes, zones: None, rivers: None, tracks }
     }
 
     pub fn is_empty(&self) -> bool { self.segments.is_empty() }
@@ -466,6 +487,10 @@ impl World {
         if let Some(z) = &self.zones {
             debug_assert_eq!(index.len() as u32, self.header.zone_at);
             index.extend(z.words());
+        }
+        if let Some(r) = &self.rivers {
+            debug_assert_eq!(index.len() as u32, self.header.river_at);
+            index.extend(r.words());
         }
         index.push(0);
         index
@@ -558,7 +583,8 @@ impl World {
     /// terrain_field::eval with the constraints: the land of the region
     /// it lies in, bent to every road and pad within reach.
     pub fn eval(&self, x: f32, z: f32, cut: f32, seed: u32, style: &Style) -> Sample {
-        let s = terrain_field::eval(x, z, cut, seed, &self.style_at(x, z, style));
+        let mut s = terrain_field::eval(x, z, cut, seed, &self.style_at(x, z, style));
+        if let Some(r) = &self.rivers { r.at(x, z).apply(&mut s); }
         if self.segments.is_empty() { return s; }
         self.apply(x, z, s)
     }
@@ -632,9 +658,9 @@ impl World {
     /// verge or a pad (within `margin` metres of their edge) or on a bank
     /// too steep or bare to grow on; the rest stand on the bent ground.
     pub fn trees(&self, trees: Vec<forest_field::Tree>, margin: f32, seed: u32, style: &Style) -> Vec<forest_field::Tree> {
-        if self.segments.is_empty() && self.regions.is_none() { return trees; }
+        if self.segments.is_empty() && self.regions.is_none() && self.rivers.is_none() { return trees; }
         trees.into_iter().filter_map(|mut t| {
-            if self.regions.is_none() && self.list(t.pos.x, t.pos.z).is_empty() { return Some(t); }
+            if self.regions.is_none() && self.rivers.is_none() && self.list(t.pos.x, t.pos.z).is_empty() { return Some(t); }
             if self.clearance(t.pos.x, t.pos.z) < margin { return None; }
             let s = self.eval(t.pos.x, t.pos.z, forest_field::CUT, seed, style);
             if !forest_field::grows(&s, &self.style_at(t.pos.x, t.pos.z, style)) { return None; }
@@ -1053,7 +1079,7 @@ mod tests {
             let footprints = vec![
                 Footprint::rect(Vec2::new(-120.0, -200.0), Vec2::new(60.0, 30.0), 0.4, 10.0, None).bare(0.7),
                 Footprint { outline: vec![Vec2::new(250.0, 200.0), Vec2::new(330.0, 210.0), Vec2::new(320.0, 260.0), Vec2::new(290.0, 240.0), Vec2::new(260.0, 270.0)], feather: 8.0, height: Some(30.0), bare: 0.0 }];
-            Constraints { tracks: vec![track], pads: vec![Pad { centre: Vec2::new(150.0, -60.0), radius: 25.0, feather: 15.0, height: None }], regions: Some(r), footprints, zones }.bake(seed, &style)
+            Constraints { tracks: vec![track], pads: vec![Pad { centre: Vec2::new(150.0, -60.0), radius: 25.0, feather: 15.0, height: None }], regions: Some(r), footprints, zones, rivers: Some(Rivers::trace(seed, &style, Vec2::ZERO, 900.0)) }.bake(seed, &style)
         } else { world };
         let points: Vec<[f32; 2]> = (0..4096).map(|k| [(k as f32 * 37.31) % 1300.0 - 500.0, (k as f32 * 91.73) % 1300.0 - 710.0]).collect();
         let shader = format!("{}\n{}\n{}", terrain_field::WGSL, wgsl(0, 3), r#"

@@ -371,7 +371,8 @@ impl Props {
     /// beat; without one there are none.
     pub fn disco(&mut self, room: &Room, scene: &mut Scene, groove: &crate::beat::Groove, yaw: f32) {
         self.spots.clear(scene);
-        self.spot_light = groove.amount * 0.45 + groove.pulse() * 0.55;
+        // Faint: atmosphere, not a light show (Joep, 25 December 2026).
+        self.spot_light = groove.amount * 0.22 + groove.pulse() * 0.13;
         if self.spot_light <= 0.01 { return; }
         for s in crate::beat::spots(crate::room::DISCO_ORIGIN, yaw) {
             let mesh = room.scene_mesh[self.kit.spots[s.color].0].expect("kit mesh");

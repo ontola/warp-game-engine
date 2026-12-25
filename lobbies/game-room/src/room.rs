@@ -1295,7 +1295,7 @@ impl RoomBuild {
             let (gain, color) = match n {
                 0 | 1 => (1.0 + 0.2 * amount + 1.0 * pulse, color.lerp(groove.head_color(n), amount)),
                 2..=4 => (1.0 - 0.2 * amount + if groove.count().rem_euclid(3) as usize == n - 2 { 0.75 * pulse } else { 0.0 }, color),
-                _ => (1.0 + 1.5 * pulse, color),
+                _ => (1.0 + 0.4 * pulse, color),
             };
             self.dump.lights[i]["energy"] = json!(energy * gain);
             self.dump.lights[i]["color"] = json!(color.array());

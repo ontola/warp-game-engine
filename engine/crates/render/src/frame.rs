@@ -3550,7 +3550,7 @@ impl Renderer {
         let view_raster_layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("view raster"), entries: &view_raster_entries });
         let shade_layout = layout(gpu, "shade", &shade_subset(&shade_layout_bindings(), compact_shade, COMPACT_SHADE_VIEW));
         let simple_lighting=compact_shade || crate::switches::SIMPLE_LIGHTING.var().map_or(scene.graphics.simple_lighting,|v|v=="1");
-        let empty_gi_volume = scene.heightfield.heights.iter().all(|&h| h <= -1e8) && scene.voxel_forest.is_none() && scene.foliage_world.is_none()
+        let empty_gi_volume = scene.heightfield.heights.iter().all(|&h| h <= -6e4) && scene.voxel_forest.is_none() && scene.foliage_world.is_none()
             && !scene.instances.iter().any(|i| i.flags & crate::scene::FOLIAGE != 0);
         // The atomic grid adds one storage buffer to the full shade layout.
         // Reserve only its 24 rows and only where the pipelines can run.
