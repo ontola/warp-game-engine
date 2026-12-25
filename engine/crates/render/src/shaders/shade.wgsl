@@ -5696,8 +5696,10 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
         }
         if SHADE_PROBE == 8u { textureStore(out_hdr,px,vec4<f32>(base+surface_emit,1.0)); return SimpleSurface(); }
         if sun_visibility_required() {
-            sun_vis = shadow_detail_receiver(p, n, plane_n, false);
-            if world_visibility.params.w > 0.5 { sun_vis = min(sun_vis, world_terrain_baked_sun(p)); }
+            // No map lookup where a hill or the slope itself is in the way.
+            if world_visibility.params.w > 0.5 { sun_vis = world_terrain_baked_sun(p); }
+            if (m.flags & 2u) != 0u && gloss_rough >= 0.5 && dot(n, light.sun_dir.xyz) <= 0.0 { sun_vis = 0.0; }
+            if sun_vis > 0.0 { sun_vis = min(sun_vis, shadow_detail_receiver(p, n, plane_n, false)); }
         }
         sun_vis *= cloud_sun_transmittance(p, light.sun_dir.xyz, light.clouds, light.cloud_motion);
         if COMPACT_MIRROR && gloss_rough < 0.5 && light.anim.y > 0.0 {

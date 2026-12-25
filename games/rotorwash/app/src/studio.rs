@@ -92,6 +92,8 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 for _ in 0..1200 { wrecks.tick(|_, _| 0.0); }
                 continue;
             }
+            // `watch X Y Z`: an aircraft there, they have followed it for a while.
+            "watch" => { for _ in 0..600 { wrecks.bodies.watch(&world.plan.targets, Vec3::new(number(1)?, number(2)?, number(3)?), std::iter::empty()); } continue; }
             // `fell K FORCE SECONDS`: a shell bursts beside man K, and he lies
             // there that long.
             "fell" => {
@@ -146,6 +148,14 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 watch.flir = u8::from(parts.get(3) == Some(&"hot"));
                 (Camera { pos: t.pos + Vec3::new(7.0, 3.2, -8.0), target: t.pos + Vec3::Y * 1.3, fov_y: 0.8, near: 0.1 }, Vec3::Y)
             }
+            // `man K YAW PATH`: a man on foot from close by, YAW round him.
+            "man" => {
+                let t = &world.plan.targets[number(1)? as usize];
+                watch.flir = u8::from(parts.get(4) == Some(&"hot"));
+                let out = Vec3::from(glam::Affine3A::from_rotation_y(-t.heading + number(2)?.to_radians()).transform_vector3(Vec3::new(0.0, 0.16, -1.0)));
+                let far = number(5).unwrap_or(3.2);
+                (Camera { pos: t.pos + Vec3::Y * if far < 2.0 { 1.5 } else { 0.95 } + out * far, target: t.pos + Vec3::Y * if far < 2.0 { 1.5 } else { 0.95 }, fov_y: 0.62, near: 0.05 }, Vec3::Y)
+            }
             // `house K PATH`: one of the village's houses, from its front.
             "house" => {
                 let house = world.plan.houses.get(number(1)? as usize).ok_or(format!("{shot}: no such house"))?;
@@ -161,7 +171,7 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
             other => return Err(format!("--studio: {other}?")),
         };
         watch.tip = tip;
-        let path = if parts[0] == "pilot" || parts[0] == "gunner" { parts.get(3) } else { parts.get(2) }.ok_or(format!("{shot}: no path"))?;
+        let path = if matches!(parts[0], "pilot" | "gunner" | "man") { parts.get(3) } else { parts.get(2) }.ok_or(format!("{shot}: no path"))?;
         tick += 0.35;
         renderer.update_instances(&gpu, layout.first(), &layout.pose(&world, 1.0, &watch, &wake, &wrecks, tick))?;
         renderer.set_camera_up_axes(&[up]);

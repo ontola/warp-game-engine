@@ -66,6 +66,9 @@ impl Wrecks {
         v.loose[i] = Some(Loose { pos, prev: pos, vel, rot, prev_rot: rot, axis: Vec3::new(r[4], r[5] * 0.4, r[0]).normalize_or(Vec3::X), spin: speed * (0.7 + 0.5 * r[1]) });
     }
 
+    /// Whether part `i` of vehicle `k` came off.
+    pub fn off(&self, k: usize, i: usize) -> bool { self.vehicles.get(k).is_some_and(|v| v.loose.get(i).is_some_and(Option::is_some)) }
+
     /// Whether part `i` of vehicle `k` is black.
     pub fn burnt(&self, k: usize, i: usize, t: &Target) -> bool { t.wrecked() || self.vehicles.get(k).is_some_and(|v| v.scorched[i]) }
 

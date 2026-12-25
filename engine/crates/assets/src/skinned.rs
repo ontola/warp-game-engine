@@ -970,6 +970,13 @@ impl Character {
         material_ids
     }
 
+    /// Which part of a Warp Human each surface is, in the order of
+    /// [`Self::surface_materials`]: 12 the top, 14 the trousers, 3 the shoes,
+    /// 60 to 62 the gloves, sleeves and knee pads of a riding kit. 0 for others.
+    pub fn surface_tags(&self) -> Vec<u32> {
+        self.surfaces.iter().map(|s| s.material.name.strip_prefix("warp-human-").and_then(|t| t.parse().ok()).unwrap_or(0)).collect()
+    }
+
     /// Extract posed surfaces in `transform` space along with each vertex's
     /// dominant joint index `(material_id, vertices, indices, dominant_joints)`.
     pub fn posed_surfaces(

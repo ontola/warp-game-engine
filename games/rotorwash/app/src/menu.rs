@@ -209,7 +209,7 @@ fn controls(hands: Hands) -> &'static [(&'static str, &'static str)] {
             ("Right trigger", "Gunner: fire. Pilot, holding the stick: Hellfire"),
             ("X / Y", "Gunner: eyes or camera / head aiming on or off"),
             ("A", "Gunner: lock on what the cross is on"),
-            ("Press right stick", "Gunner: camera zoom"),
+            ("Left stick, up / down", "Gunner: zoom the camera in and out"),
         ],
         Hands::Pad => &[
             ("Left stick", "Up and down: climb and sink. Sideways: turn"),
@@ -221,7 +221,8 @@ fn controls(hands: Hands) -> &'static [(&'static str, &'static str)] {
             ("Back", "Change seats"),
             ("X", "Gunner: camera on or off"),
             ("RT", "Fire (pilot: Hellfire)"),
-            ("LB / RB", "Gunner: vision / camera zoom"),
+            ("LB", "Gunner: vision"),
+            ("Left stick, up / down", "Gunner: zoom the camera in and out"),
             ("Press right stick", "Look from outside"),
         ],
         Hands::Keyboard => &[
@@ -235,7 +236,8 @@ fn controls(hands: Hands) -> &'static [(&'static str, &'static str)] {
             ("Tab", "Change seats"),
             ("T", "Gunner: camera on or off"),
             ("Right click", "Gunner: lock on target or ground"),
-            ("N / G", "Vision / camera zoom"),
+            ("N", "Vision"),
+            ("W / S, or G", "Gunner: zoom the camera in and out"),
             ("V", "Look from outside"),
         ],
     }

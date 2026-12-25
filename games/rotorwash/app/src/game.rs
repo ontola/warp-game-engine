@@ -778,8 +778,10 @@ impl Rotorwash {
         if tads {
             // Mouse or stick: the same feel as the head at the wide field,
             // finer as the sight zooms in.
-            let fov = TADS_FOV[self.world.tads_fov] / TADS_FOV[0];
-            input.slew = Vec2::new(c.look[0], c.look[1]) * fov / (TADS_FOV[self.world.tads_fov] * 0.9 / TICK_HZ);
+            let fov = rotorwash::field_of_view(self.world.tads_zoom);
+            input.slew = Vec2::new(c.look[0], c.look[1]) * fov / TADS_FOV[0] / (fov * 0.9 / TICK_HZ);
+            // The other stick (or W and S) zooms, for who has no aircraft to fly.
+            if self.world.flying != Some(seat) { input.zoom = c.mv[1]; }
         }
         let click = if v.keyboard { c.pressed.has(Buttons::RIGHT_TRIGGER) } else { c.pressed.has(Buttons::SOUTH) };
         if click && !tads { input.press = v.hover; }
@@ -929,9 +931,9 @@ impl Rotorwash {
             }
         }
         let aim = std::mem::replace(&mut c, middle);
-        // Corner brackets: what the next field of view in will show.
-        if let Some(next) = TADS_FOV.get(world.tads_fov + 1) {
-            let r = (next * 0.5).tan() / (fov_y * 0.5).tan() * h * 0.5;
+        // Corner brackets round what it would show three times as close.
+        if world.tads_zoom < rotorwash::ZOOM_MAX - 0.05 {
+            let r = (fov_y / 6.0).tan() / (fov_y * 0.5).tan() * h * 0.5;
             corners(list, c, [r * 4.0 / 3.0, r], 0.25, 2.0, faint);
         }
         // Vehicles: a small diamond with its kind; the locked one in a gate
@@ -959,7 +961,7 @@ impl Rotorwash {
             // Of those who stand close together one says what they are.
             let first = locked || !world.plan.targets[..i].iter().enumerate().any(|(j, o)| o.alive() && world.knows(j) && o.kind == t.kind && o.pos.distance(t.pos) < 0.09 * away * fov_y);
             if locked { text(list, format!("{kind}  {:.0}%", t.health * 100.0), [p[0], p[1] + r[1] + 8.0 * k], 18.0, green, TextAlign::Center); }
-            else if first && world.tads_fov > 0 { text(list, kind.into(), [p[0], p[1] + r[1] + 6.0 * k], 14.0, green, TextAlign::Center); }
+            else if first && world.tads_zoom > 0.5 { text(list, kind.into(), [p[0], p[1] + r[1] + 6.0 * k], 14.0, green, TextAlign::Center); }
         }
         // The spot on the ground the laser marks.
         if let Some(p) = world.mark.and_then(project) {
@@ -981,8 +983,8 @@ impl Rotorwash {
         text(list, format!("{:.0} KT", b.vel.length() * 1.944), [left, c[1] - 28.0 * k], 20.0, green, TextAlign::Left);
         text(list, format!("{agl:.0} FT"), [left, c[1]], 20.0, green, TextAlign::Left);
         let foot = y0 + h - 116.0 * k;
-        let fov = ["WIDE", "MEDIUM", "NARROW", "ZOOM"][world.tads_fov];
-        text(list, format!("TADS {fov}"), [left, foot], 20.0, green, TextAlign::Left);
+        let fov = displays::magnified(world.tads_zoom);
+        text(list, format!("TADS x{fov:.0}"), [left, foot], 20.0, green, TextAlign::Left);
         text(list, world.vision[1].label().into(), [left, foot + 26.0 * k], 20.0, green, TextAlign::Left);
         text(list, world.laser.map_or("RNG ----".into(), |r| format!("RNG {r:.0} M")), [left, foot + 52.0 * k], 24.0, green, TextAlign::Left);
         let right = x0 + w - 24.0 * k;
@@ -1040,21 +1042,21 @@ impl Rotorwash {
     /// The nose sight's camera. `nudge` turns it on ahead of the simulation
     /// (azimuth and elevation), for a head that moved since the last tick.
     fn tads_camera(&self, alpha: f32, nudge: Vec2) -> (Camera, Vec3) {
-        self.nose_camera(alpha, (self.world.prev_tads + self.world.prev_pan).lerp(self.world.tads + self.world.pan, alpha) + nudge, self.world.tads_fov)
+        self.nose_camera(alpha, (self.world.prev_tads + self.world.prev_pan).lerp(self.world.tads + self.world.pan, alpha) + nudge, self.world.tads_zoom)
     }
 
     /// What the gunner looks at, for the pilot's display.
     fn gunner_camera(&self, alpha: f32) -> (Camera, Vec3) {
-        let (line, fov) = self.world.gunner_line(alpha);
-        self.nose_camera(alpha, line, fov)
+        let (line, zoom) = self.world.gunner_line(alpha);
+        self.nose_camera(alpha, line, zoom)
     }
 
     /// The camera in the nose along `line` (azimuth and elevation).
-    fn nose_camera(&self, alpha: f32, line: Vec2, fov: usize) -> (Camera, Vec3) {
+    fn nose_camera(&self, alpha: f32, line: Vec2, zoom: f32) -> (Camera, Vec3) {
         let h = rig::aircraft(&self.world, alpha);
         let pos: Vec3 = h.transform_point3(TADS);
         let dir = h.transform_vector3(rotorwash::turret_direction(line));
-        (Camera { pos, target: pos + dir * 1.0e4, fov_y: TADS_FOV[fov], near: 0.5 }, h.transform_vector3(Vec3::Y))
+        (Camera { pos, target: pos + dir * 1.0e4, fov_y: rotorwash::field_of_view(zoom), near: 0.5 }, h.transform_vector3(Vec3::Y))
     }
 
     fn camera(&self, v: &View, alpha: f32) -> (Camera, Vec3) {
@@ -1115,7 +1117,7 @@ impl Rotorwash {
                     let grit = Vec3::splat(0.10);
                     self.sparks.emit(time, &Emitter { position: pos, count: 60, radius: 0.5, spread: 1.5, velocity: self.world.body.vel * 0.3, speed: [3.0, 14.0], life: [0.5, 1.4], size: [0.05, 0.03], color: [grit.extend(1.0), grit.extend(0.0)], drag: 0.8, gravity: 9.8, shape: Shape::Trail, stretch: 0.006, bounce: 0.2, ..Emitter::dust() });
                 }
-                Event::Shot { pos } => if self.world.tads_fov < 2 {
+                Event::Shot { pos } => if self.world.tads_zoom < 1.5 {
                     // A tongue of fire at the muzzle, over before it can hang behind.
                     self.sparks.emit(time, &Emitter { position: pos, direction: self.world.gun_direction(), radius: 0.05, spread: 0.22, velocity: self.world.body.vel, count: 40,
                         speed: [10.0, 45.0], life: [0.015, 0.05], size: [0.16, 0.05], glow: 60_000.0, gravity: 0.0, bounce: -1.0, ..Emitter::sparks() });
@@ -1168,6 +1170,8 @@ impl Rotorwash {
         self.wake.tick(&self.world);
         self.burn();
         let fly = &self.fly;
+        let shots = self.world.events.iter().filter_map(|e| match e { Event::EnemyShot { target } => Some(*target), _ => None });
+        self.wrecks.bodies.watch(&self.world.plan.targets, self.world.body.pos, shots);
         self.wrecks.tick(|x, z| fly.ground(x, z));
         // Hellfires draw a line of smoke through the sky.
         if self.world.tick % 2 == 0 { for m in self.world.missiles.iter().chain(&self.world.rockets) { self.fx.exhaust_smoke(time, m.pos - m.vel.normalize_or_zero() * 1.4, 0.9); } }

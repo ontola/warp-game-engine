@@ -5,7 +5,7 @@
 //! this, so that the computer never knows more than a person could.
 use crate::flight::Ground;
 use crate::mission::{Target, TargetKind};
-use crate::{turret_direction, village, Event, Seat, Sight, World, TADS, TADS_FOV};
+use crate::{turret_direction, village, Event, Seat, Sight, World, field_of_view, TADS, TADS_FOV};
 use glam::{Vec2, Vec3};
 use serde::Serialize;
 
@@ -120,7 +120,7 @@ impl World {
         let mut before = [None; 2];
         for seat in [Seat::Pilot, Seat::Gunner] {
             let camera = seat == Seat::Gunner && self.sight == Sight::Tads;
-            let (gaze, zoom) = if camera { (self.tads + self.pan, TADS_FOV[0] / TADS_FOV[self.tads_fov]) } else { (self.heads[seat.index()], 1.0) };
+            let (gaze, zoom) = if camera { (self.tads + self.pan, TADS_FOV[0] / field_of_view(self.tads_zoom)) } else { (self.heads[seat.index()], 1.0) };
             let gaze = self.body.rot * turret_direction(gaze);
             let warm = camera && self.vision[1].thermal();
             before[seat.index()] = (0..n).filter(|&k| self.plan.targets[k].alive() && self.intel[k].clear && !self.intel[k].known).filter_map(|k| {

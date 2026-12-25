@@ -50,6 +50,8 @@ pub struct SeatInput {
     /// Sight slew, -1..1 per axis (x right, y up): moves the TADS line of
     /// sight while the gunner looks through it.
     pub slew: Vec2,
+    /// Zoom the camera, -1 (out) to 1 (in), as long as it is held.
+    pub zoom: f32,
     /// Lock the sight on the vehicle nearest its crosshair, else on the spot
     /// of ground it looks at, or let go of it.
     pub lock: bool,
@@ -73,8 +75,22 @@ impl Vision {
     pub fn label(self) -> &'static str { match self { Vision::Day => "DAY", Vision::Nvg => "NVG", Vision::Flir => "FLIR WHT", Vision::FlirBlack => "FLIR BLK" } }
 }
 
-/// The TADS fields of view, vertical, radians: wide, medium, narrow, zoom.
+/// The TADS fields of view, vertical, radians: wide, medium, narrow, close.
+/// The camera zooms through everything between them.
 pub const TADS_FOV: [f32; 4] = [0.90, 0.30, 0.08, 0.02];
+/// Its closest zoom, how many of those steps a second the stick held right over takes,
+/// and a press of the switch; how fast it gets going (seconds).
+pub const ZOOM_MAX: f32 = TADS_FOV.len() as f32 - 1.0;
+const ZOOM_RATE: f32 = 1.7;
+const ZOOM_GLIDE: f32 = 6.0;
+const ZOOM_EASE: f32 = 0.09;
+
+/// The field of view at a zoom of 0 (widest) to [`ZOOM_MAX`], every bit of the
+/// way as much closer as the last.
+pub fn field_of_view(zoom: f32) -> f32 {
+    let i = (zoom.max(0.0) as usize).min(TADS_FOV.len() - 2);
+    TADS_FOV[i] * (TADS_FOV[i + 1] / TADS_FOV[i]).powf((zoom - i as f32).clamp(0.0, 1.0))
+}
 /// How near the crosshair must be to lock on a vehicle: a share of the
 /// picture's height, beside the vehicle's own half size in metres.
 const LOCK_NEAR: f32 = 0.05;
@@ -248,7 +264,7 @@ pub struct World {
     /// wheels) to hover (1).
     pub centre: f32,
     /// What aims the gun, the TADS line of sight (azimuth, elevation) and
-    /// its field of view (index into TADS_FOV).
+    /// its zoom, 0 to [`ZOOM_MAX`] ([`field_of_view`]).
     pub sight: Sight,
     pub tads: Vec2,
     #[serde(skip)]
@@ -257,9 +273,12 @@ pub struct World {
     /// tick ago: the aim stays on the lock while the gunner looks round.
     pub pan: Vec2,
     pub prev_pan: Vec2,
-    /// The gunner's zoom step as the marks show it: it slides to the next.
+    /// The zoom as the marks show it: it slides from the gun's to the camera's.
     pub zoom: f32,
-    pub tads_fov: usize,
+    pub tads_zoom: f32,
+    /// Steps a second it zooms now, and where a press of the switch sent it.
+    zooming: f32,
+    zoom_to: Option<f32>,
     /// The vehicle the laser falls on, ten times a second.
     #[serde(skip)]
     under: Option<usize>,
@@ -336,7 +355,7 @@ impl World {
         let targets = plan.targets.len();
         let intel = spotting::brief(&plan);
         Self { intel, looking: 0, searching: 0.0, frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
-            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, heads: [Vec2::ZERO; 2], prev_heads: [Vec2::ZERO; 2], held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_fov: 0, track: None, under: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
+            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, heads: [Vec2::ZERO; 2], prev_heads: [Vec2::ZERO; 2], held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_zoom: 0.0, zooming: 0.0, zoom_to: None, track: None, under: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
             crashed: false, fatal: None, closing: None, mark: None, by_hand: false, head_aim: true, missiles: Vec::new(), rockets: Vec::new(), missiles_left: MISSILES, launch_cooldown: 0.0, on_ground: true,
             // Parked with the blades on the diagonals, clear of the windscreen.
             rotor_azimuth: std::f32::consts::FRAC_PI_4, tail_azimuth: 0.0, prev_rotor: [std::f32::consts::FRAC_PI_4, 0.0], tick: 0, events: Vec::new(),
@@ -410,7 +429,7 @@ impl World {
             "sight" | "ort" => on(self.sight == Sight::Tads),
             "head_aim" => on(self.head_aim),
             "vision" => self.vision[seat] as usize as f32,
-            "tads_zoom" => self.tads_fov as f32,
+            "tads_zoom" => self.tads_zoom,
             _ => 0.0,
         };
         let lit = dc && match s.id.as_str() {
@@ -482,7 +501,8 @@ impl World {
                 self.vision[si] = match seat { _ if !forward => Vision::Day, Seat::Pilot => next.worn(), Seat::Gunner => next };
             }
             "tads_zoom" if self.systems.ac() => {
-                self.tads_fov = if forward { (self.tads_fov + 1) % TADS_FOV.len() } else { self.tads_fov.saturating_sub(1) };
+                let at = self.zoom_to.unwrap_or(self.tads_zoom);
+                self.zoom_to = Some(if !forward { ((at - 0.05).ceil() - 1.0).max(0.0) } else if at > ZOOM_MAX - 0.05 { 0.0 } else { (at + 0.05).floor() + 1.0 });
             }
             "tads_lock" if self.systems.ac() => self.lock(ground),
             "head_aim" if self.systems.ac() => flip(&mut self.head_aim),
@@ -700,7 +720,8 @@ impl World {
         }
         // The lock is gone: the aim goes on from where the camera looks.
         if self.locked().is_none() || self.sight == Sight::Head { self.look_on(); }
-        self.zoom += (self.gunner_line(1.0).1 as f32 - self.zoom).clamp(-7.0 * dt, 7.0 * dt);
+        self.zoom_camera(if self.sight == Sight::Tads { input[1].zoom } else { 0.0 }, dt);
+        self.zoom += (self.gunner_line(1.0).1 - self.zoom).clamp(-7.0 * dt, 7.0 * dt);
         if self.tick % 12 == 0 { self.closing = self.collision(ground); }
         // Out of the fire for a while, the damage wears off.
         self.since_hit += dt;
@@ -776,8 +797,25 @@ impl World {
     /// through the camera, aimed by hand, or locked.
     pub fn steady(&self) -> bool { self.sight == Sight::Tads || self.by_hand || self.locked().is_some() }
 
+    /// The stick zooms, gently at first; a press of the switch glides to the next step.
+    fn zoom_camera(&mut self, stick: f32, dt: f32) {
+        // The first bit of the stick does nothing, the middle goes slowly.
+        let push = ((stick.abs() - 0.12) / 0.88).clamp(0.0, 1.0) * stick.signum();
+        if push != 0.0 { self.zoom_to = None; }
+        self.zooming += (push * push.abs() * ZOOM_RATE - self.zooming) * (dt / ZOOM_EASE).min(1.0);
+        if let Some(to) = self.zoom_to {
+            self.tads_zoom += (to - self.tads_zoom).clamp(-ZOOM_GLIDE * dt, ZOOM_GLIDE * dt);
+            if self.tads_zoom == to { self.zoom_to = None; }
+        } else if self.zooming.abs() > 1e-3 {
+            self.tads_zoom = (self.tads_zoom + self.zooming * dt).clamp(0.0, ZOOM_MAX);
+        }
+    }
+
+    /// The height of what the gunner sees, radians: the camera's, or the widest by eye.
+    fn camera_view(&self) -> f32 { field_of_view(if self.sight == Sight::Tads { self.tads_zoom } else { 0.0 }) }
+
     /// Radians a second at a full slew: slower through a magnified camera.
-    pub fn slew_rate(&self) -> f32 { TADS_FOV[if self.sight == Sight::Tads { self.tads_fov } else { 0 }] * 0.9 }
+    pub fn slew_rate(&self) -> f32 { self.camera_view() * 0.9 }
 
     /// Where the line of sight ends: the lasered spot, or far out.
     pub fn sight_point(&self) -> Vec3 { self.locked().unwrap_or_else(|| self.body.point(TADS) + self.tads_direction() * self.laser.unwrap_or(LASER_REACH)) }
@@ -800,7 +838,7 @@ impl World {
         if self.locked().is_some() { (self.track, self.mark) = (None, None); self.look_on(); return; }
         let from = self.body.point(TADS);
         let los = self.tads_direction();
-        let near = LOCK_NEAR * TADS_FOV[if self.sight == Sight::Tads { self.tads_fov } else { 0 }];
+        let near = LOCK_NEAR * self.camera_view();
         self.track = self.plan.targets.iter().enumerate().filter(|(_, t)| t.alive() && t.centre().distance(from) < LASER_REACH)
             .map(|(k, t)| (k, los.angle_between(t.centre() - from), t.centre() - from)).filter(|(_, a, to)| *a < near + LOCK_SIZE / to.length().max(1.0))
             .filter(|(_, _, to)| soil(from, to.normalize_or(Vec3::NEG_Z), ground).is_none_or(|d| d > to.length() - 25.0))
@@ -1181,7 +1219,7 @@ impl World {
             "cautions": self.systems.cautions.iter().map(|c| c.text()).collect::<Vec<_>>(),
             "step": self.progress.current_step().map(|k| self.plan.checklist[k].text.clone()),
             "waypoint": self.progress.waypoint, "targets_left": self.plan.targets.iter().filter(|t| t.alive()).count(),
-            "houses": self.plan.houses.len(), "car": self.plan.escort.as_ref().map(|e| (e.done(), self.plan.targets[e.car].health)), "damage": self.damage, "closing": self.closing, "rounds": self.rounds_left, "sight": self.sight, "tads": self.tads.to_array(), "tads_fov": self.tads_fov, "track": self.track, "mark": self.mark.map(|m| m.to_array()), "fatal": self.fatal, "head_aim": self.head_aim, "missiles_left": self.missiles_left, "missiles": self.missiles.len(), "laser": self.laser, "vision": self.vision,
+            "houses": self.plan.houses.len(), "car": self.plan.escort.as_ref().map(|e| (e.done(), self.plan.targets[e.car].health)), "damage": self.damage, "closing": self.closing, "rounds": self.rounds_left, "sight": self.sight, "tads": self.tads.to_array(), "tads_zoom": self.tads_zoom, "track": self.track, "mark": self.mark.map(|m| m.to_array()), "fatal": self.fatal, "head_aim": self.head_aim, "missiles_left": self.missiles_left, "missiles": self.missiles.len(), "laser": self.laser, "vision": self.vision,
         })
     }
 }
@@ -1201,14 +1239,13 @@ impl World {
     }
 
     /// Where the gunner looks, for the pilot to watch along: angles in the
-    /// body frame between the last two ticks, and the field of view (index
-    /// into [`TADS_FOV`]). That is the sight, or the gun when it follows
+    /// body frame between the last two ticks, and the zoom. That is the sight, or the gun when it follows
     /// the helmet.
-    pub fn gunner_line(&self, alpha: f32) -> (Vec2, usize) {
+    pub fn gunner_line(&self, alpha: f32) -> (Vec2, f32) {
         match (self.sight, self.steady()) {
-            (Sight::Tads, _) => ((self.prev_tads + self.prev_pan).lerp(self.tads + self.pan, alpha), self.tads_fov),
-            (_, true) => (self.prev_tads.lerp(self.tads, alpha), 1),
-            _ => (self.prev_turret.lerp(self.turret, alpha), 1),
+            (Sight::Tads, _) => ((self.prev_tads + self.prev_pan).lerp(self.tads + self.pan, alpha), self.tads_zoom),
+            (_, true) => (self.prev_tads.lerp(self.tads, alpha), 1.0),
+            _ => (self.prev_turret.lerp(self.turret, alpha), 1.0),
         }
     }
 
@@ -1280,7 +1317,7 @@ mod tests {
         assert_eq!(w.progress.current_step(), None);
         assert_eq!(w.progress.phase, Phase::Transit);
         assert_eq!(w.mfd[0].map(|m| m.page), [Page::Cam, Page::Tsd], "the gunner's camera comes up for the pilot");
-        assert_eq!(w.gunner_line(1.0), (w.turret, 1), "it follows the gun while the gunner aims by helmet");
+        assert_eq!(w.gunner_line(1.0), (w.turret, 1.0), "it follows the gun while the gunner aims by helmet");
     }
 
     #[test]
@@ -1352,7 +1389,7 @@ mod tests {
         w.controls.collective = w.frame.hover_collective;
         w.centre = 1.0;
         w.sight = Sight::Tads;
-        w.tads_fov = 1;
+        w.tads_zoom = 1.0;
         let to = |w: &World| angles(w.body.rot.inverse() * (w.plan.targets[truck].centre() - w.body.point(TADS)));
         w.tads = to(&w) + Vec2::new(-0.012, 0.004);
         let mut input = [SeatInput::default(); 2];
@@ -1372,6 +1409,35 @@ mod tests {
         assert_eq!(w.track, None, "a dead target is let go");
     }
 
+    /// The stick zooms evenly all the way in and out, stops when let go and at
+    /// the ends; a press of the switch goes to the next step.
+    #[test]
+    fn the_camera_zooms_smoothly_with_the_stick() {
+        let mut w = hovering(Vec3::ZERO);
+        w.sight = Sight::Tads;
+        let mut input = [SeatInput::default(); 2];
+        let mut run = |w: &mut World, stick: f32, seconds: f32| {
+            input[1].zoom = stick;
+            for _ in 0..(seconds * TICK_HZ) as usize {
+                let was = field_of_view(w.tads_zoom);
+                w.tick(input, &Flat(0.0));
+                let step = (field_of_view(w.tads_zoom) / was).ln().abs();
+                assert!(step < 0.03, "a jump of {step} at {}", w.tads_zoom);
+            }
+        };
+        run(&mut w, 0.1, 1.0);
+        assert_eq!(w.tads_zoom, 0.0, "a stick that rests a little off its middle");
+        run(&mut w, 1.0, 0.8);
+        let part = w.tads_zoom;
+        assert!((0.9..1.6).contains(&part), "{part}");
+        run(&mut w, 0.0, 0.5);
+        assert!((w.tads_zoom - part).abs() < 0.2, "it stops soon after");
+        run(&mut w, 1.0, 3.0);
+        assert_eq!((w.tads_zoom, field_of_view(w.tads_zoom)), (ZOOM_MAX, TADS_FOV[3]));
+        run(&mut w, -1.0, 3.0);
+        assert_eq!(w.tads_zoom, 0.0);
+    }
+
     /// The lock takes what the crosshair is on or right beside, at every zoom,
     /// and nothing further off in the picture or behind a ridge.
     #[test]
@@ -1385,7 +1451,7 @@ mod tests {
             // One vehicle: the others stand too close by for this.
             for t in &mut w.plan.targets[1..] { t.health = 0.0; }
             w.sight = Sight::Tads;
-            w.tads_fov = zoom;
+            w.tads_zoom = zoom as f32;
             let to = angles(w.body.rot.inverse() * (w.plan.targets[0].centre() - w.body.point(TADS)));
             for (off, ground, hit) in [(0.02, &Flat(0.0) as &dyn Ground, true), (0.30, &Flat(0.0), false), (0.0, &Ridge(from.z - 500.0), false)] {
                 (w.track, w.mark) = (None, None);

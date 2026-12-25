@@ -195,8 +195,8 @@ pub fn footprint(zoom: f32) -> f32 {
     SHARE[i] + (SHARE[i + 1] - SHARE[i]) * (t - i as f32)
 }
 
-/// How much closer than the widest a zoom step looks.
-pub fn magnified(zoom: f32) -> f32 { let k = rotorwash::TADS_FOV; k[0] / k[(zoom.round().max(0.0) as usize).min(k.len() - 1)] }
+/// How much closer than the widest a zoom looks.
+pub fn magnified(zoom: f32) -> f32 { rotorwash::field_of_view(0.0) / rotorwash::field_of_view(zoom) }
 
 /// The nose sight's field of regard: the camera's footprint and the gun's cross.
 fn regard(pen: &mut Pen, world: &World, c: Vec2, r: Vec2, line: Vec2) {
@@ -411,7 +411,7 @@ pub fn state(world: &World, seat: Seat, i: usize) -> String {
             "head_aim" => if world.head_aim { "ON" } else { "OFF" }.into(),
             "tads_lock" => if world.locked().is_some() { "LOCKED" } else { "FREE" }.into(),
             "vision" => world.vision[seat.index()].label().into(),
-            "tads_zoom" => ["WIDE", "MEDIUM", "NARROW", "CLOSE"][world.tads_fov].into(),
+            "tads_zoom" => format!("x{:.0}", magnified(world.tads_zoom)),
             _ => String::new(),
         },
     }
@@ -562,6 +562,6 @@ pub fn tedac(list: &mut HudDrawList, world: &World) {
     let head = world.sight == rotorwash::Sight::Head;
     pen.text(if head { "SIGHT HEAD" } else { "SIGHT TADS" }, [14.0, 26.0], 32.0, GREEN, TextAlign::Left);
     pen.text(world.vision[Seat::Gunner.index()].label(), [498.0, 26.0], 32.0, GREEN, TextAlign::Right);
-    pen.text(["WIDE", "MEDIUM", "NARROW", "ZOOM"][world.tads_fov], [14.0, h - 24.0], 32.0, GREEN, TextAlign::Left);
+    pen.text(format!("x{:.0}", magnified(world.tads_zoom)), [14.0, h - 24.0], 32.0, GREEN, TextAlign::Left);
     pen.text(if armed { format!("GUN {}", world.rounds_left) } else { "SAFE".into() }, [498.0, h - 24.0], 32.0, gun, TextAlign::Right);
 }
