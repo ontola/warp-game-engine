@@ -518,6 +518,7 @@ impl warp_xr::Game for VrGame {
         // the sortie starts when they are there.
         if self.game.fly.patient && self.game.fly.gpu.is_none() {
             self.game.fly.gpu = Some(gpu.clone());
+            self.game.fly.terrain_views = self.game.headset_terrain(1.0, size[1]);
             self.game.fly.rebuild()?;
             self.loading = std::time::Instant::now();
         }

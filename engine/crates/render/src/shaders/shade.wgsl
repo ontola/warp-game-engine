@@ -2349,8 +2349,22 @@ fn near_level_projection(k: i32) -> mat4x4<f32> {
 fn near_level_weight(k: i32, p: vec3<f32>) -> f32 {
     let c = near_level_projection(k) * vec4<f32>(p, 1.0);
     if c.z < 0.0 || c.z > 1.0 { return 0.0; }
-    return 1.0 - smoothstep(light.near_shadow.y, 0.95, length(c.xy));
+    var weight = 1.0 - smoothstep(light.near_shadow.y, 0.95, length(c.xy));
+    // A close level of the clipmap is for what is close. Its box runs through
+    // the whole scene along the sun, so without this the ground 400 m under an
+    // aircraft reads the 3 m level, which then has to follow every leaf there.
+    if light.near_levels.y > 0.5 {
+        let extent = near_level_extent(k);
+        if extent <= SUN_CLOSE_LEVEL_M {
+            let along = abs(dot(p - view.cam.xyz, light.sun_dir.xyz)) / extent;
+            weight *= 1.0 - smoothstep(SUN_CLOSE_DEPTH * 0.7, SUN_CLOSE_DEPTH, along);
+        }
+    }
+    return weight;
 }
+// As frame.rs: NEAR_SHADOW_EXTENT (with room for rounding) and SwayingCasters::DEPTH.
+const SUN_CLOSE_LEVEL_M: f32 = 24.5;
+const SUN_CLOSE_DEPTH: f32 = 3.0;
 // Half extent of sun clipmap level k in metres, from its projection: the
 // levels need not double (frame.rs CLOSE_LADDER).
 fn near_level_extent(k: i32) -> f32 {

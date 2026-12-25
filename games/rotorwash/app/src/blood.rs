@@ -36,7 +36,9 @@ fn depth(p: Vec2, seed: u32) -> f32 {
     let r = q.length();
     let way = q.normalize_or(Vec2::Y);
     let fingers = noise(way * 3.4 + Vec2::splat(9.0), seed ^ 5).max(0.0) * (0.55 + 0.35 * way.y.max(0.0));
-    0.36 + fingers - r + 0.55 * noise(p * 2.1, seed) + 0.38 * noise(p * 5.3, seed ^ 1) + 0.30 * noise(p * 11.0, seed ^ 2) + 0.16 * noise(p * 23.0, seed ^ 3)
+    // There is always a pool where he lay.
+    let pool = 0.22 * (-14.0 * r * r).exp();
+    0.36 + pool + fingers - r + 0.55 * noise(p * 2.1, seed) + 0.38 * noise(p * 5.3, seed ^ 1) + 0.30 * noise(p * 11.0, seed ^ 2) + 0.16 * noise(p * 23.0, seed ^ 3)
 }
 
 #[derive(Default)]

@@ -71,7 +71,7 @@ gunner fires only at what is known, in reach and in arc, and its pilot weighs
 posts round the car by how well the gunner can shoot from them, and leaves when
 it is hit (`crew::Guard`).
 
-The men are Warp Humans (`app/src/soldiers.rs`): a shell throws them, takes a limb
+The men are Warp Humans (`app/src/soldiers.rs`, their blood `app/src/blood.rs`): a shell throws them, takes a limb
 or tears them apart, and blood and pieces are warm to the thermal sight until they
 cool. A vehicle that is shot often burns first and blows up later, or burns out. The computer crew can play either seat of both.
 
@@ -211,8 +211,8 @@ pixels wide alike: a view more is fixed work.
 
 The game reuses `engine/crates/app/examples/terrain_fly.rs` as a module: it sets
 `Fly::pads` (levelled bare ground), `Fly::scene_extra` (adds its own meshes to
-the scene on the build thread) and `Fly::views` (cameras for the terrain
-update), and turns `World::buildings` off.
+the scene on the build thread), `Fly::warm` (compiles the explosions there) and
+`Fly::views` (cameras for the terrain update), and turns `World::buildings` off.
 
 ## Headless checks
 

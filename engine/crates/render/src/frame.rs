@@ -572,6 +572,9 @@ struct SwayingCasters {
 impl SwayingCasters {
     /// How far a crown leans out of the sphere it has at rest.
     const LEAN: f32 = 1.2;
+    /// How far along the sun, in half extents from the camera, shade.wgsl
+    /// near_level_weight reads a close level (its SUN_CLOSE_DEPTH).
+    const DEPTH: f32 = 3.0;
     fn new(scene: &Scene) -> Self {
         let mut trees: Vec<u32> = scene.tree_wind_meshes.iter().filter_map(|&m| scene.meshes.get(m)).map(|m| m.first_cluster).collect();
         trees.sort_unstable();
@@ -592,13 +595,14 @@ impl SwayingCasters {
         }
     }
     /// Which of these orthographic maps (projection, half extent) one of them
-    /// shades. A map is read along the whole sun axis, so depth says nothing.
-    fn touch(&self, maps: &[(Mat4, f32)]) -> Vec<bool> {
+    /// shades, where they are read: near `camera`. `sun` points at the sun.
+    fn touch(&self, maps: &[(Mat4, f32)], camera: Vec3, sun: Vec3) -> Vec<bool> {
         let mut hit = vec![false; maps.len()];
         for &[x, y, z, r] in self.spheres.iter().filter(|s| s[3] >= 0.0) {
             for (hit, &(projection, extent)) in hit.iter_mut().zip(maps).filter(|(h, _)| !**h) {
                 let p = projection * Vec4::new(x, y, z, 1.0);
-                *hit = p.x.abs().max(p.y.abs()) <= 1.0 + r / extent;
+                let past = (Vec3::new(x, y, z) - camera).dot(sun) + r < -Self::DEPTH * extent;
+                *hit = !past && p.x.abs().max(p.y.abs()) <= 1.0 + r / extent;
             }
             if hit.iter().all(|h| *h) { break; }
         }
@@ -1837,6 +1841,8 @@ pub struct Renderer {
     legacy_shadow_wind:bool,
     /// Whole-tree wind moved its casters since the clipmap last drew them.
     swayed:std::sync::atomic::AtomicBool,
+    /// The other half of the close clipmap levels still has last frame's sway to draw.
+    sway_owed:std::sync::atomic::AtomicBool,
     close_caster_changes: Option<std::sync::Mutex<CloseCasterChanges>>,
     swaying_casters: Option<std::sync::Mutex<SwayingCasters>>,
     /// Graphics::shadows_follow_movers.
@@ -4259,7 +4265,7 @@ impl Renderer {
             close_caster_changes: ((scene.graphics.shadows_follow_movers || shade_features.skin_hair && !crate::switches::SUN_CLOSE.off())
                 && !(sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none()))
                 .then(||std::sync::Mutex::new(CloseCasterChanges {previous:scene.instances.clone(),changed:Vec::new(),overflow:false})),
-            raster_cached_sun,sun_clipmap:sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none(),clipmap_policy:std::sync::Mutex::new(None),clipmap_log:Default::default(),clipmap_bases:std::sync::Mutex::new(Vec::new()),clipmap_extents:std::sync::Mutex::new(Vec::new()),shadow_damage:std::sync::Mutex::new(shadow_damage),legacy_shadow_wind,swayed:Default::default(),
+            raster_cached_sun,sun_clipmap:sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none(),clipmap_policy:std::sync::Mutex::new(None),clipmap_log:Default::default(),clipmap_bases:std::sync::Mutex::new(Vec::new()),clipmap_extents:std::sync::Mutex::new(Vec::new()),shadow_damage:std::sync::Mutex::new(shadow_damage),legacy_shadow_wind,swayed:Default::default(),sway_owed:Default::default(),
             raster_far_sun_depth,
             raster_rsm,
             probes: crate::reflection_probes::Probes::new(gpu, vb), probe_view: std::sync::OnceLock::new(), probe_split: std::sync::OnceLock::new(), probe_fog: std::sync::OnceLock::new(), probe_fog_layout,
@@ -7364,12 +7370,13 @@ impl Renderer {
             // Damage compares instances, which whole-tree wind leaves alone.
             // Levels to 24 m follow the sway of the trees that shade them;
             // wider ones, the only ones from high up, keep the pose they were
-            // drawn in.
-            if near_cached && self.swayed.swap(false,std::sync::atomic::Ordering::Relaxed) && self.gpu_forest.is_none() {
+            // drawn in. They take turns: a leaf's shadow is a frame late at most.
+            let (now,relaxed)=(near_cached && self.swayed.swap(false,std::sync::atomic::Ordering::Relaxed),std::sync::atomic::Ordering::Relaxed);
+            if (self.sway_owed.swap(now,relaxed) || now) && near_cached && self.gpu_forest.is_none() {
                 for vi in (0..views.len()).filter(|&vi|sun_owner[vi]==vi) {
-                    let close:Vec<usize>=(0..NEAR_LEVELS_MAX).filter(|&k|clipmap_extent(k,clipmap_bases[vi],clipmap_close)<=NEAR_SHADOW_EXTENT).collect();
+                    let close:Vec<usize>=(0..NEAR_LEVELS_MAX).filter(|&k|clipmap_extent(k,clipmap_bases[vi],clipmap_close)<=NEAR_SHADOW_EXTENT && (k as u64+render_sequence)%2==0).collect();
                     let maps:Vec<(Mat4,f32)>=close.iter().map(|&k|(near_vps[vi][k],clipmap_extent(k,clipmap_bases[vi],clipmap_close))).collect();
-                    let shaded=self.swaying_casters.as_ref().map_or_else(||vec![true;maps.len()],|c|c.lock().unwrap().touch(&maps));
+                    let shaded=self.swaying_casters.as_ref().map_or_else(||vec![true;maps.len()],|c|c.lock().unwrap().touch(&maps,views[vi].cam.pos,light.sun_dir));
                     for (&k,_) in close.iter().zip(&shaded).filter(|(_,shaded)|**shaded) {damage.invalidate_slot(clipmap_slot(vi,k));}
                 }
             }
@@ -9731,13 +9738,16 @@ mod layout_tests {
         let mut swaying=super::SwayingCasters::new(&scene);
         // Straight from above, 3, 12 and 24 m to each side.
         let maps=[3.0f32,12.0,24.0].map(|e|(Mat4::orthographic_rh(-e,e,-e,e,0.0,100.0)*Mat4::look_to_rh(Vec3::Y*50.0,Vec3::NEG_Y,Vec3::X),e));
-        assert_eq!(swaying.touch(&maps),[false,false,true],"the house stands still, the tree is 20 m away");
+        let touch=|s:&super::SwayingCasters,camera|s.touch(&maps,camera,Vec3::Y);
+        assert_eq!(touch(&swaying,Vec3::ZERO),[false,false,true],"the house stands still, the tree is 20 m away");
         // A streamed slot shows the tree right here.
         let near=crate::scene::GpuInstance {sphere:[1.0,-40.0,0.0,0.9],..scene.instances[1]};
         swaying.update(1,&[near]);
-        assert_eq!(swaying.touch(&maps),[true;3]);
+        assert_eq!(touch(&swaying,Vec3::Y*-38.0),[true;3]);
+        assert_eq!(touch(&swaying,Vec3::ZERO),[false,false,true],"40 m under the camera only the widest level is read");
+        assert_eq!(touch(&swaying,Vec3::Y*-400.0),[true;3],"a tree towards the sun shades however far it stands");
         swaying.update(1,&[crate::scene::GpuInstance {flags:near.flags|crate::scene::NO_SHADOW,..near}]);
-        assert_eq!(swaying.touch(&maps),[false;3]);
+        assert_eq!(touch(&swaying,Vec3::Y*-38.0),[false;3]);
     }
 
     #[test]

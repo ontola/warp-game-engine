@@ -294,6 +294,10 @@ pub fn area_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) 
     }
 }
 
+/// The headset shades cheaply for its frame rate, on a fast GPU: explosions
+/// stay whole (RW_FULL_BLASTS=0 for measuring).
+fn full_blasts(renderer: &mut render::Renderer) { renderer.set_full_explosions(std::env::var("RW_FULL_BLASTS").as_deref() != Ok("0")); }
+
 /// For bare eyes: the areas to search, and a small red arrow over everybody who is
 /// marked.
 pub fn enemy_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, eye: Vec3, alpha: f32, k: f32, clip: [f32; 4]) {
@@ -502,6 +506,14 @@ impl Rotorwash {
             // make room for the aircraft beside the terrain and the trees.
             if let Some(forest) = &mut scene.gpu_forest { forest.source_budget.vertices += (scene.vertices.len() - before) as u32; }
             Box::new(rig)
+        }));
+        // What an explosion needs, compiled while the scene loads and not in
+        // the first hit's frame.
+        let sparks = game.sparks.capacity();
+        game.fly.warm = Some(Arc::new(move |gpu, renderer| {
+            full_blasts(renderer);
+            renderer.prepare_gpu_particles(gpu, sparks);
+            renderer.prepare_explosions(gpu)
         }));
         game.fly.measure_trees(!game.opts.vr);
         game.fly.pos = game.world.body.pos + Vec3::Y * 2.0;
@@ -1336,21 +1348,17 @@ impl Rotorwash {
         watch.gaze = [head(0), if busy { rotorwash::turret_direction(self.world.gunner_line(alpha).0) } else { head(1) }];
         for v in &self.views { if v.seat == Seat::Pilot { watch.gaze[0] = rig::head_dir(v.yaw, v.pitch); } }
         watch.next = self.next_switch();
-        // The headset shades cheaply for its frame rate, on a fast GPU:
-        // explosions stay whole (RW_FULL_BLASTS=0 for measuring).
-        if let Some(r) = frame.renderer_mut().filter(|_| !self.fx_ready) { r.set_full_explosions(std::env::var("RW_FULL_BLASTS").as_deref() != Ok("0")); }
+        if let Some(r) = frame.renderer_mut().filter(|_| !self.fx_ready) { full_blasts(r); }
         if let (Some(layout), Some(renderer)) = (&mut self.layout, frame.renderer()) {
             let instances = layout.pose(&self.world, alpha, &watch, &self.wake, &self.wrecks, time);
             renderer.update_instances(frame.gpu, layout.first(), &instances)?;
             clock.lap("aircraft and vehicles");
             renderer.set_camera_up_axes(&views.iter().map(|v| v.1).collect::<Vec<_>>());
             if !self.fx_ready {
-                // Compiled while the scene loads, not in the first hit's frame.
                 self.fx.set_explosion_budget(renderer.explosion_budget());
                 self.fx.set_baked_smoke(renderer.supports_baked_explosion_smoke(frame.gpu));
-                renderer.prepare_gpu_particles(frame.gpu, self.sparks.capacity());
                 layout.debris.invalidate_renderer();
-                renderer.prepare_explosions(frame.gpu)?;
+                if !self.fly.warmed { renderer.prepare_gpu_particles(frame.gpu, self.sparks.capacity()); renderer.prepare_explosions(frame.gpu)?; }
                 self.fx.renderer_replaced();
                 self.fx_ready = true;
             }
