@@ -4,6 +4,7 @@
 //! flight controls, and they fly a route to an objective where the gunner
 //! works the nose gun. Deterministic fixed ticks ([`TICK_HZ`]); the app feeds
 //! one [`SeatInput`] per seat and draws [`World`].
+pub mod trees;
 pub mod cockpit;
 pub mod flight;
 pub mod mission;
@@ -87,6 +88,8 @@ const TRACK_RATE: f32 = 0.6;
 pub const LASER_REACH: f32 = 4000.0;
 /// A crash faster than this, metres a second, nobody walks away from.
 const FATAL: f32 = 10.0;
+/// No tree reaches a rotor this high above the ground, metres.
+const TALLEST: f32 = 45.0;
 /// How many seconds ahead the cockpit warns of the ground.
 pub const WARN_AHEAD: f32 = 3.0;
 /// Seconds without a hit before damage wears off, and how fast it does.
@@ -124,6 +127,8 @@ pub enum Event {
     Launch { pos: Vec3 },
     Burst { pos: Vec3 },
     Hit { pos: Vec3 },
+    /// The blades chew through a tree, `bite` 0..1.
+    Branches { pos: Vec3, bite: f32 },
     Waypoint { index: usize },
     Crash,
     Complete,
@@ -593,6 +598,8 @@ impl World {
             }
         }
         self.on_ground = down > 0;
+        self.foliage(ground, dt);
+        if self.fatal.is_some() { return; }
         let spin = std::f32::consts::TAU * self.frame.rotor_hz * self.systems.nr * dt;
         self.rotor_azimuth = (self.rotor_azimuth + spin) % std::f32::consts::TAU;
         self.tail_azimuth = (self.tail_azimuth + spin * 4.6) % std::f32::consts::TAU;
@@ -642,6 +649,40 @@ impl World {
         for t in self.plan.targets.iter_mut().filter(|t| !t.alive()) { t.dead += dt; }
         self.enemies(ground, dt);
         self.mission(dt);
+    }
+
+    /// The rotor and the hull against the trees round them.
+    fn foliage(&mut self, ground: &dyn Ground, dt: f32) {
+        let hub = self.body.point(self.frame.hub);
+        if hub.y - ground.about(hub.x, hub.z) > TALLEST { return; }
+        let touch = trees::touch(&self.frame, &self.body, &ground.trees(hub.x, hub.z, self.frame.rotor_radius + 8.0));
+        if touch.bite > 0.0 && self.systems.nr > 0.2 {
+            // Twigs cost little, a trunk in the disc a third of the aircraft.
+            self.damage += (0.08 + 0.95 * touch.bite * touch.bite) * dt * self.systems.nr;
+            self.since_hit = 0.0;
+            self.body.vel *= 1.0 - (0.9 * touch.bite * dt);
+            // The disc is dragged round and jolts the stick.
+            let beat = (self.tick as f32 * 0.9).sin();
+            self.body.omega += Vec3::new(beat, 0.5, -beat) * (1.6 * touch.bite * dt);
+            if self.tick % 10 == 0 { self.events.push(Event::Branches { pos: touch.at, bite: touch.bite }); }
+        }
+        if let Some(way) = touch.trunk {
+            let into = Vec2::new(self.body.vel.x, self.body.vel.z).dot(way);
+            if into > FATAL && self.fatal.is_none() {
+                self.fatal = Some(self.body.vel.length());
+                if !self.crashed { self.break_up(); }
+                return;
+            }
+            // Slowly against a trunk, it just stops.
+            if into > 0.0 { self.body.vel -= Vec3::new(way.x, 0.0, way.y) * into; self.damage += 0.02 * into; }
+        }
+        if self.damage >= 1.0 && !self.crashed { self.break_up(); }
+    }
+
+    fn break_up(&mut self) {
+        self.crashed = true;
+        self.progress.phase = Phase::Failed;
+        self.events.push(Event::Crash);
     }
 
     /// The line of sight is the steadied one of the nose, not the helmet's:
@@ -784,11 +825,7 @@ impl World {
                 self.damage += 0.02;
                 self.since_hit = 0.0;
                 self.events.push(Event::Hit { pos });
-                if self.damage >= 1.0 && !self.crashed {
-                    self.crashed = true;
-                    self.progress.phase = Phase::Failed;
-                    self.events.push(Event::Crash);
-                }
+                if self.damage >= 1.0 && !self.crashed { self.break_up(); }
                 continue;
             }
             i += 1;
@@ -1335,6 +1372,30 @@ mod tests {
             let want = if lasered { at } else { nose };
             assert!(last.distance(want) < 12.0, "{last} for {want}, laser {lasered}");
         }
+    }
+
+    /// Flying into a trunk is the end, brushing a top is a scare.
+    #[test]
+    fn trees_are_there() {
+        struct Wood;
+        impl Ground for Wood {
+            fn height(&self, _: f32, _: f32) -> f32 { 0.0 }
+            fn trees(&self, x: f32, z: f32, reach: f32) -> Vec<trees::Tree> {
+                let t = trees::Tree { foot: Vec3::new(0.0, 0.0, -60.0), height: 24.0, crown: 3.5 };
+                if Vec2::new(x - t.foot.x, z - t.foot.z).length() < reach { vec![t] } else { Vec::new() }
+            }
+        }
+        let run = |height: f32| {
+            let mut w = hovering(Vec3::Y * height);
+            w.body.vel = Vec3::NEG_Z * 40.0;
+            let mut heard = false;
+            for _ in 0..360 { w.tick(Default::default(), &Wood); heard |= w.events.iter().any(|e| matches!(e, Event::Branches { .. })); }
+            (w.fatal.is_some(), w.damage, heard)
+        };
+        assert!(run(9.0).0, "into the trunk");
+        let (dead, damage, heard) = run(20.0);
+        assert!(!dead && heard && damage < 0.4, "over the top: {dead} {damage} {heard}");
+        assert_eq!(run(30.0), (false, 0.0, false), "clear of it");
     }
 
     /// The cockpit warns in good time of a dive and of a slope ahead, and not

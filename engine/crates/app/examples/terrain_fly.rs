@@ -246,6 +246,8 @@ pub(crate) struct Fly {
     pub(crate) pads: Vec<render::world_constraints::Footprint>,
     /// The rivers of the game's area, made to run downhill.
     pub(crate) rivers: Option<render::rivers::Rivers>,
+    /// Height and crown radius of each kind of plant ([`Fly::measure_trees`]).
+    tree_sizes: Arc<std::sync::OnceLock<Vec<[f32; 2]>>>,
     /// Roads a game lays between them.
     pub(crate) roads: Vec<Track>,
     /// Run on every scene before its renderer is built; the result arrives
@@ -265,7 +267,7 @@ impl Fly {
             sites: None, cards: None, card_fade: None, sites_building: None,
             building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, patient: false, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
             track: std::env::args().any(|a| a == "--track"), regions: None, town: std::env::args().any(|a| a == "--town"), constraints: None,
-            upscale: Default::default(), pads: Vec::new(), rivers: None, roads: Vec::new(), scene_extra: None, extra: None, views: Vec::new(), terrain_views: Vec::new() }
+            upscale: Default::default(), pads: Vec::new(), rivers: None, tree_sizes: Default::default(), roads: Vec::new(), scene_extra: None, extra: None, views: Vec::new(), terrain_views: Vec::new() }
     }
 
     pub(crate) fn new(seed: u32, style: usize, world: World) -> Result<Self, String> {
@@ -333,6 +335,37 @@ impl Fly {
             Some(w) => w.height(x, z, self.seed, &self.style()),
             None => terrain_field::height(x, z, self.seed, &self.style()),
         }
+    }
+
+    /// The trees that stand within `radius` metres of `centre`: foot, height
+    /// and crown radius, the ones the forest draws there. Reads the plants
+    /// the scene was built from; none until [`Fly::measure_trees`] is done.
+    #[allow(dead_code)] // for games that embed this file
+    pub(crate) fn trees(&self, centre: Vec2, radius: f32) -> Vec<(Vec3, f32, f32)> {
+        use render::placement::{self, TerrainWorld};
+        let Some(sizes) = self.tree_sizes.get().filter(|_| self.world.trees && self.shown == (self.seed, self.style)) else { return Vec::new() };
+        let (style, lands) = (self.style(), self.lands());
+        let land = TerrainWorld { seed: self.seed, style: &style, constraints: self.current_track().map(Arc::as_ref) };
+        let mut rules = placement::thinned(if grown() { lands.grown_rules() } else { lands.rules() }, "zone:town");
+        rules.retain(|r| placement::base_rule(r.id) == placement::TREE);
+        placement::place(&rules, &land, centre, radius).into_iter().filter_map(|t| {
+            let [height, crown] = *sizes.get(t.variant as usize)?;
+            Some((t.pos, height * t.scale.y, crown * t.scale.y))
+        }).collect()
+    }
+
+    /// Load the plants' sizes for [`Fly::trees`], off this thread or on it.
+    #[allow(dead_code)]
+    pub(crate) fn measure_trees(&self, wait: bool) {
+        let (lands, sizes) = (self.lands(), self.tree_sizes.clone());
+        let measure = move || match cooked_flora(&lands) {
+            Ok(plants) => { let _ = sizes.set(plants.iter().map(|p| p.proxy().map_or([0.0; 2], |a| {
+                let [lo, hi] = a.source_bounds;
+                [hi[1], (hi[0] - lo[0]).max(hi[2] - lo[2]) * 0.5]
+            })).collect()); }
+            Err(e) => eprintln!("tree sizes: {e}"),
+        };
+        if wait { measure(); } else { background(measure); }
     }
 
     /// The track baked for the current seed and style, if any.

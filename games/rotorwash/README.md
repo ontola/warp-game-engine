@@ -128,6 +128,11 @@ lays them: along the valleys, round the mountains instead of over them, 450 m
 apart, 60 m above the highest ground around each and never steeper than 16 %.
 Out of view an arrow at the edge points to the next.
 
+Trees are solid (`sim/src/trees.rs`): twigs in the rotor crackle and cost a
+little, a stem in the disc costs a third of the aircraft, and a trunk in the
+hull's way at speed is the end. `--do "graze SHARE"` holds the disc beside the
+nearest tree.
+
 A hard crash ends the sortie at once: black, silent, and the menu two seconds
 later. The aircraft doesn't bounce.
 

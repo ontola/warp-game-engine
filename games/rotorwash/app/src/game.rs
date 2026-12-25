@@ -11,7 +11,7 @@ use app::{Buttons, Controls, Draw, Frame, Game, KeyCode};
 use glam::{Affine3A, Quat, Vec2, Vec3, Vec4};
 use render::hud::{FontFace, HudDrawList, TextAlign, TextRun};
 use render::debris::BurstSpec;
-use render::gpu_particles::{Emitter, GpuParticles};
+use render::gpu_particles::{Emitter, GpuParticles, Shape};
 use render::{Camera, Scene};
 use render::procedural_terrain::TerrainView;
 use rotorwash::cockpit::{Cockpit, Seat};
@@ -338,6 +338,7 @@ impl Rotorwash {
             if let Some(forest) = &mut scene.gpu_forest { forest.source_budget.vertices += (scene.vertices.len() - before) as u32; }
             Box::new(rig)
         }));
+        game.fly.measure_trees(!game.opts.vr);
         game.fly.pos = game.world.body.pos + Vec3::Y * 2.0;
         game.fly.prev = game.fly.pos;
         // In a headset the scene builds with its renderer, once the session's
@@ -790,6 +791,13 @@ impl Rotorwash {
                 Event::Impact { pos, hit } => self.shell(time, pos, hit),
                 Event::Destroyed { target } => self.blow_up(time, target),
                 Event::Hit { pos } => self.sparks.emit(time, &Emitter { position: pos, count: 60, velocity: self.world.body.vel, speed: [2.0, 9.0], life: [0.15, 0.5], ..Emitter::sparks() }),
+                // Needles, twigs and bark, thrown out flat by the blades.
+                Event::Branches { pos, bite } => {
+                    let green = Vec3::new(0.06, 0.10, 0.03);
+                    let base = Emitter { position: pos, radius: 1.2, spread: 1.5, velocity: self.world.body.vel * 0.6, bounce: 0.1, turbulence: 1.5, ..Emitter::dust() };
+                    self.sparks.emit(time, &Emitter { count: (120.0 + 500.0 * bite) as u32, speed: [4.0, 22.0], life: [0.6, 1.8], size: [0.05, 0.03], color: [green.extend(1.0), green.extend(0.0)], drag: 1.6, gravity: 5.0, shape: Shape::Trail, stretch: 0.006, ..base });
+                    self.sparks.emit(time, &Emitter { count: (10.0 + 90.0 * bite) as u32, speed: [6.0, 28.0], life: [0.8, 2.0], size: [0.10, 0.08], color: [Vec4::new(0.05, 0.034, 0.022, 1.0), Vec4::new(0.05, 0.034, 0.022, 0.0)], drag: 0.6, gravity: 9.8, shape: Shape::Trail, stretch: 0.01, ..base });
+                }
                 Event::Shot { pos } => if self.world.tads_fov < 2 {
                     // A tongue of fire at the muzzle, over before it can hang behind.
                     self.sparks.emit(time, &Emitter { position: pos, direction: self.world.gun_direction(), radius: 0.05, spread: 0.22, velocity: self.world.body.vel, count: 40,
@@ -1211,7 +1219,7 @@ impl Game for Rotorwash {
         let parts: Vec<&str> = cmd.split_whitespace().collect();
         let seat_of = |s: &str| match s { "pilot" => Ok(Seat::Pilot), "gunner" => Ok(Seat::Gunner), _ => Err(format!("seat {s}: pilot or gunner")) };
         match parts.as_slice() {
-            ["help"] => Ok("press SEAT SWITCH | back SEAT SWITCH | fly POWER_STICK CYCLIC_X CYCLIC_Y PEDALS SECONDS | look VIEW YAW_DEG PITCH_DEG | tads AZ_DEG EL_DEG | tads target | lock | fire on/off | destroy TARGET | crash SECONDS | slew X Y | outside VIEW | seat VIEW SEAT | menu [down|pick|back] | restart | hot | autocrew".into()),
+            ["help"] => Ok("press SEAT SWITCH | back SEAT SWITCH | fly POWER_STICK CYCLIC_X CYCLIC_Y PEDALS SECONDS | look VIEW YAW_DEG PITCH_DEG | tads AZ_DEG EL_DEG | tads target | lock | fire on/off | destroy TARGET | crash SECONDS | graze SHARE | slew X Y | outside VIEW | seat VIEW SEAT | menu [down|pick|back] | restart | hot | autocrew".into()),
             ["press" | "back", seat, id] => {
                 let seat = seat_of(seat)?;
                 let i = self.world.cockpit.find(seat, id).ok_or(format!("no switch {id} in the {seat:?} seat"))?;
@@ -1260,6 +1268,20 @@ impl Game for Rotorwash {
                 self.world.events = vec![Event::Destroyed { target: k }];
                 self.events();
                 Ok("ok".into())
+            }
+            // Hold the disc beside the nearest tree, at SHARE of its height.
+            ["graze", share] => {
+                let share = share.parse::<f32>().map_err(|_| "share")?;
+                let p = self.world.body.pos;
+                let trees = rotorwash::flight::Ground::trees(&Land::new(&self.fly, &self.land, p), p.x, p.z, 500.0);
+                let near = |t: &rotorwash::trees::Tree| t.foot.distance_squared(p);
+                let t = *trees.iter().min_by(|a, b| near(a).total_cmp(&near(b))).ok_or("no tree within 500 m")?;
+                let b = &mut self.world.body;
+                b.pos = t.foot + Vec3::Y * (t.height * share - self.world.frame.hub.y) - b.forward() * 6.0;
+                b.vel = Vec3::ZERO;
+                self.world.prev = self.world.body;
+                self.world.on_ground = false;
+                Ok(format!("{} trees, this one {:.1} m high, crown {:.1} m", trees.len(), t.height, t.crown))
             }
             // Fly it into the ground, to look at the end SECONDS later.
             ["crash", seconds] => {
