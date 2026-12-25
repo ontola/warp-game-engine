@@ -39,6 +39,17 @@ function T.run(): (number, number)
 	check(g.phase == "over" and g.winner == 1, "exactly 63 wins")
 	g, ev = at(60, 3, 2)
 	check(g.players[1].pos == 61, "bounce back from 63")
+	g, ev = at(59, 5, 3)
+	check(g.players[1].pos == 59 and #ev.steps == 8, "bounced back onto a goose: stay")
+	-- Every throw from every stone comes to rest: at most five flights.
+	for pos = 0, R.LAST - 1 do
+		for a = 1, 6 do
+			for b = 1, 6 do
+				g, ev = at(pos, a, b)
+				check(#ev.steps <= R.LAST + 12, `{pos} + {a} + {b} takes {#ev.steps} steps`)
+			end
+		end
+	end
 	-- The well: stuck until someone else falls in.
 	g = R.new({ 1, 2 })
 	g.players[1].pos, g.players[1].throws = 29, 1

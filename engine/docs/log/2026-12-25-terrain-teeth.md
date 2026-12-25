@@ -26,4 +26,6 @@ valley side. `forest_site` blends the site of the corners instead.
 **Not it.** Measuring shadow casters outside the view the same way changed
 nothing in the angular edge of the ridge's shadow in the foreground.
 
-GPU time on the RTX not measured yet.
+**Time.** RTX 5070 Ti, terrain_fly seed 1, card forest, 2560x1440, whole frame
+GPU p50, two runs each, 96b831f1 against e89a3081: ground 6.88/6.92 and
+6.91/6.93, above 6.02/6.05 and 6.09/6.09, flight 6.57/6.52 and 6.50/6.49 ms.

@@ -438,15 +438,23 @@ const DEFAULT_DETAIL_PX: f32 = 170.;
 const DETAIL_WORD: usize = 56;
 const CAMERA_WORDS: usize = DETAIL_WORD + 4;
 const CAMERA_BYTES: u64 = CAMERA_WORDS as u64 * 4;
-// Four indexed body draws and two hair strips. The extra strip command
+/// The bin that each of `meshes` draws, smallest on screen first. Bin 3 lists
+/// heads for the hair strips; 4 is the full body, 5 and 6 its reductions.
+const BINS: [usize; 6] = [0, 1, 2, 5, 6, 4];
+/// One list of visible seats for each bin.
+const VISIBLE_LISTS: u64 = 7;
+// Six indexed body draws and two hair strips. The extra strip command
 // uses first_vertex to select the high-detail end of the shared head list.
-const DRAW_WORDS: usize = 29;
+const CLOSE_HAIR_WORD: usize = 35;
+const DRAW_WORDS: usize = CLOSE_HAIR_WORD + 4;
 const DRAW_BYTES: u64 = DRAW_WORDS as u64 * 4;
+/// The review timer follows the draw commands in the readback, 8-byte aligned.
+const TIMER_BYTE: u64 = DRAW_BYTES.next_multiple_of(8);
 fn hair_commands(words: &mut [u32], enabled: bool) {
     if enabled {
         words[15] = 1536 * FIBRE_VERTICES;
-        words[25] = 6144 * FIBRE_VERTICES;
-        words[27] = words[25];
+        words[CLOSE_HAIR_WORD] = 6144 * FIBRE_VERTICES;
+        words[CLOSE_HAIR_WORD + 2] = words[CLOSE_HAIR_WORD];
     }
 }
 const HUMAN_SHADER: &str = concat!(
@@ -469,7 +477,7 @@ fn checked_count(gpu: &Gpu, actors: &[Instance]) -> Result<u32, String> {
     let count = u32::try_from(actors.len()).map_err(|_| "too many instances")?;
     // SeatLight uses the high byte of its index for facial response.
     if count == 0 || count > 1 << 24
-        || u64::from(count) * 5 * VISIBLE_SEAT_BYTES > u64::from(gpu.limits.max_storage_buffer_binding_size)
+        || u64::from(count) * VISIBLE_LISTS * VISIBLE_SEAT_BYTES > u64::from(gpu.limits.max_storage_buffer_binding_size)
     {
         return Err("invalid human instance count".into());
     }
@@ -527,7 +535,7 @@ pub struct ReviewRenderer {
     pub(crate) ambient_lux: Option<f32>,
     first_pose: Option<u32>,
     seat_bounds: Vec<(Vec3, Vec3)>,
-    pending: Option<std::sync::mpsc::Receiver<(geometry::Mesh, image::RgbaImage)>>,
+    pending: Option<std::sync::mpsc::Receiver<([geometry::Mesh; 3], image::RgbaImage)>>,
     pub appearance_bytes: u64,
     /// Hold a relaxed standing pose when comparing body proportions.
     pub neutral_pose: bool,
@@ -582,7 +590,7 @@ impl ReviewRenderer {
         use wgpu::BufferUsages as U;
         let old = self.resident_buffer_bytes;
         let ids = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("human review"), size: u64::from(count) * 5 * VISIBLE_SEAT_BYTES, usage: U::STORAGE, mapped_at_creation: false,
+            label: Some("human review"), size: u64::from(count) * VISIBLE_LISTS * VISIBLE_SEAT_BYTES, usage: U::STORAGE, mapped_at_creation: false,
         });
         let identities = actor_table(gpu, actors, physical)?;
         fn entry(binding: u32, b: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> { wgpu::BindGroupEntry { binding, resource: b.as_entire_binding() } }
@@ -598,7 +606,7 @@ impl ReviewRenderer {
             label: Some("crowd strand sources"), layout: &self.strands.get_bind_group_layout(0),
             entries: &[entry(0, &self.camera), entry(1, &identities), entry(4, &ids), entry(5, poses), entry(8, &self.guides)],
         });
-        let before = u64::from(self.count) * 5 * VISIBLE_SEAT_BYTES + self.identities.size();
+        let before = u64::from(self.count) * VISIBLE_LISTS * VISIBLE_SEAT_BYTES + self.identities.size();
         self.resident_buffer_bytes = old - before + ids.size() + identities.size();
         self.identities = identities;
         self.poses_active = false;
@@ -629,9 +637,9 @@ impl ReviewRenderer {
         let actors = actor_table(gpu, actors, physical)?;
         let dummy = game.is_none().then(|| buffer(80, U::STORAGE));
         let poses = game.map(|(b, _)| b).or(dummy.as_ref()).unwrap();
-        let ids = buffer(u64::from(count) * 5 * VISIBLE_SEAT_BYTES, U::STORAGE);
+        let ids = buffer(u64::from(count) * VISIBLE_LISTS * VISIBLE_SEAT_BYTES, U::STORAGE);
         let args = buffer(DRAW_BYTES, U::STORAGE | U::COPY_DST | U::COPY_SRC | U::INDIRECT);
-        let read = buffer(136, U::MAP_READ | U::COPY_DST);
+        let read = buffer(TIMER_BYTE + 16, U::MAP_READ | U::COPY_DST);
         let timer = gpu
             .features
             .contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
@@ -749,9 +757,11 @@ impl ReviewRenderer {
         });
         let meshes: Vec<_> = [
             geometry::stand(),
-            geometry::person(1, far, false),
-            geometry::person(2, far, false),
-            geometry::person(4, far, false),
+            geometry::person(1, far),
+            geometry::person(2, far),
+            geometry::person(5, far),
+            geometry::person(6, far),
+            geometry::person(4, far),
         ]
         .into_iter()
         .map(|m| Geometry::upload(gpu, m))
@@ -803,8 +813,8 @@ impl ReviewRenderer {
         })
     }
 
-    fn decode_detail(far: Far) -> (geometry::Mesh, image::RgbaImage) {
-        let mesh = geometry::person(4, far, true);
+    fn decode_detail() -> ([geometry::Mesh; 3], image::RgbaImage) {
+        let mesh = geometry::Mesh::anatomical_levels();
         let image = image::load_from_memory(APPEARANCE_ATLAS)
             .expect("cooked human atlas")
             .into_rgba8();
@@ -820,7 +830,7 @@ impl ReviewRenderer {
         if !self.detail_ready {
             let (mesh, image) = match self.pending.take() {
                 Some(rx) => rx.recv().expect("human detail worker"),
-                None => Self::decode_detail(self.far),
+                None => Self::decode_detail(),
             };
             self.install_detail(gpu, mesh, image);
         }
@@ -833,9 +843,8 @@ impl ReviewRenderer {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         self.pending = Some(rx);
-        let far = self.far;
         let prepare = move || {
-            let _ = tx.send(Self::decode_detail(far));
+            let _ = tx.send(Self::decode_detail());
         };
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(prepare);
@@ -856,11 +865,12 @@ impl ReviewRenderer {
         self.install_detail(gpu, mesh, image);
     }
 
-    fn install_detail(&mut self, gpu: &Gpu, mesh: geometry::Mesh, image: image::RgbaImage) {
-        let head = Geometry::upload(gpu, mesh);
-        self.resident_buffer_bytes =
-            self.resident_buffer_bytes - self.meshes[3].bytes() + head.bytes();
-        self.meshes[3] = head;
+    fn install_detail(&mut self, gpu: &Gpu, [full, middle, near]: [geometry::Mesh; 3], image: image::RgbaImage) {
+        for (slot, mesh) in [(3, middle), (4, near), (5, full)] {
+            let mesh = Geometry::upload(gpu, mesh);
+            self.resident_buffer_bytes = self.resident_buffer_bytes - self.meshes[slot].bytes() + mesh.bytes();
+            self.meshes[slot] = mesh;
+        }
         self.appearance_bytes = image.as_raw().len() as u64;
         self.appearance = appearance(gpu, [&self.render,&self.strands], &image);
         self.detail_ready = true;
@@ -924,7 +934,7 @@ impl ReviewRenderer {
         u[DETAIL_WORD+1] = f32::from(self.poses_active);
         u[32..35].copy_from_slice(&light.sun_color.to_array());
         u[36..40].copy_from_slice(&[light.time, focal, self.far as u32 as f32, self.count as f32]);
-        for (mesh, bin) in self.meshes.iter().zip([0, 1, 2, 4]) {
+        for (mesh, bin) in self.meshes.iter().zip(BINS) {
             words[CAMERA_WORDS + 5 * bin] = mesh.count;
         }
         hair_commands(&mut words[CAMERA_WORDS..], self.detail_ready && broadcast.is_none());
@@ -1006,10 +1016,12 @@ impl ReviewRenderer {
             if let Some((_, fog, _)) = match_groups {
                 pass.set_bind_group(2, fog, &[]);
             }
-            for (mesh, bin) in self.meshes.iter().zip([0, 1, 2, 4]) {
+            // Largest on screen first: in a full stand the people in front
+            // hide most of those behind them.
+            for (mesh, bin) in self.meshes.iter().zip(BINS).rev() {
                 pass.set_vertex_buffer(0, mesh.vertex.slice(..));
                 pass.set_index_buffer(mesh.index.slice(..), wgpu::IndexFormat::Uint16);
-                pass.draw_indexed_indirect(&self.args, bin * 20);
+                pass.draw_indexed_indirect(&self.args, bin as u64 * 20);
             }
             if self.detail_ready {
                 pass.set_pipeline(&self.strands);
@@ -1017,7 +1029,7 @@ impl ReviewRenderer {
                 pass.set_bind_group(1,&self.appearance[1],&[]);
                 if let Some((_,_,fog))=match_groups {pass.set_bind_group(2,fog,&[]);}
                 pass.draw_indirect(&self.args, 15 * 4);
-                pass.draw_indirect(&self.args, 25 * 4);
+                pass.draw_indirect(&self.args, CLOSE_HAIR_WORD as u64 * 4);
             }
         }
     }
@@ -1051,7 +1063,7 @@ impl ReviewRenderer {
         gpu.queue
             .write_buffer(&self.camera, 0, bytemuck::cast_slice(&u));
         let mut commands = [0u32; DRAW_WORDS];
-        for (mesh, bin) in self.meshes.iter().zip([0, 1, 2, 4]) {
+        for (mesh, bin) in self.meshes.iter().zip(BINS) {
             commands[bin * 5] = mesh.count;
         }
         hair_commands(&mut commands, self.detail_ready);
@@ -1071,7 +1083,7 @@ impl ReviewRenderer {
         if let Some((q, b)) = &self.timer {
             enc.write_timestamp(q, 1);
             enc.resolve_query_set(q, 0..2, b, 0);
-            enc.copy_buffer_to_buffer(b, 0, &self.read, 120, 16);
+            enc.copy_buffer_to_buffer(b, 0, &self.read, TIMER_BYTE, 16);
         }
         enc.copy_buffer_to_buffer(&self.args, 0, &self.read, 0, DRAW_BYTES);
         gpu.submit([enc.finish()]);
@@ -1082,15 +1094,16 @@ impl ReviewRenderer {
             .slice(..)
             .get_mapped_range()
             .map_err(|e| e.to_string())?;
-        let counts = [1, 2, 4].map(|bin| {
+        let drawn = |bin: usize| {
             let i = bin * 20 + 4;
             u32::from_le_bytes(data[i..i + 4].try_into().unwrap())
-        });
+        };
+        let counts = [drawn(1), drawn(2), drawn(4) + drawn(5) + drawn(6)];
         let gpu_ms = self.timer.as_ref().map(|_| {
             let ts = |i| u64::from_le_bytes(data[i..i + 8].try_into().unwrap());
-            ts(128).wrapping_sub(ts(120)) as f64 * f64::from(gpu.queue.get_timestamp_period()) / 1e6
+            ts(TIMER_BYTE as usize + 8).wrapping_sub(ts(TIMER_BYTE as usize)) as f64 * f64::from(gpu.queue.get_timestamp_period()) / 1e6
         });
-        let hair_heads = [15, 25].map(|word| {
+        let hair_heads = [15, CLOSE_HAIR_WORD].map(|word| {
             let i = word * 4;
             if data[i..i+4] == [0; 4] { 0 } else { u32::from_le_bytes(data[i+4..i+8].try_into().unwrap()) }
         });

@@ -355,6 +355,13 @@ end
 -- ------------------------------------------------------------ hooks
 
 local function init()
+	-- A new match (a party host's `prepare`, New round) clears the world but
+	-- keeps the modules' locals: forget every entity they remember.
+	isl, show, next_isl, next_show, next_job = nil, nil, nil, nil, nil
+	Pool.reset()
+	Show.reset()
+	Life.reset()
+	Flags.reset()
 	Decor.warm()
 	Show.init()
 	Life.init()

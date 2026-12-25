@@ -1,6 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
-  "id": "downhill-rush-warp",
+  "id": "downhill-rush",
+  "beta": true,
   "title": "Downhill Rush",
   "tagline": "Last one on screen wins.",
   "developer": "Joep Meindertsma",

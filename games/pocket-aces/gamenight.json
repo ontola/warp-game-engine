@@ -7,7 +7,8 @@
   "players": {
     "min": 2,
     "max": 6,
-    "best": 4
+    "best": 4,
+    "play_with": "controller_or_phone"
   },
   "match_minutes": 3,
   "price": "free",

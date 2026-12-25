@@ -174,6 +174,8 @@ pub struct Lobby {
     pub(crate) menus: HashMap<String, Menu>,
     pub(crate) bench: Vec<String>,
     pub(crate) phones: Vec<String>,
+    /// Players without a controller, by their phone (phone.rs).
+    pub(crate) on_phone: std::collections::BTreeMap<String, crate::phone::Phone>,
     pub(crate) lost_since: HashMap<String, f32>,
     /// Notices waiting for the host to confirm the player is gone.
     pub(crate) pending_leaves: HashMap<String, (String, f32)>,
@@ -347,7 +349,7 @@ impl Lobby {
             mood: Mood::default(), animated, time: 0.0, load_error: None, since_paint: 0.0, screens_dirty: true, local: vec![], bots: HashMap::new(), rng: Pcg::new(42), uploaded: false, sound: None, sound_tried: false, music: Default::default(),
             props: props.expect("props"), board: board.expect("board"), events: vec![], controllers: HashMap::new(), held: HashMap::new(), input_blocked: HashSet::new(), menus: HashMap::new(),
             pending_leaves: HashMap::new(),
-            bench: vec![], phones: vec![], lost_since: HashMap::new(), toasts: vec![], unjoined: HashMap::new(), table: Default::default(), jukebox_gone: false, visit_shown: false, holds: HashMap::new(), crossfade: Default::default(), station_cooldown: HashMap::new(),
+            bench: vec![], phones: vec![], on_phone: Default::default(), lost_since: HashMap::new(), toasts: vec![], unjoined: HashMap::new(), table: Default::default(), jukebox_gone: false, visit_shown: false, holds: HashMap::new(), crossfade: Default::default(), station_cooldown: HashMap::new(),
             pickup_cooldown: 0.0, item_presses: HashMap::new(), pressed_flash: HashMap::new(), claims: HashMap::new(), pop_box: None, featured_visible: false,
             bumpers_visible: false, display_active: None, had_focus: false, switch_keys_at: -10.0, display_at: web_time::Instant::now(), beta_seen: HashMap::new(), beta_told: HashSet::new(), quit: false, web_tx, web_rx, links_due: 0.0, last_queue: vec![], featured, bumpers, key_dips: vec![0.0; keyboard.len()], keyboard, key_hop: 99.0, keyboard_shown: false, join_with: JoinWith::Pad, key_activity: 0.0, deeper, catalog: Default::default(), visit: Default::default(), card: Default::default(), notice: None, notice_pressed: vec![], hud_size: [1920, 1080], mouse: Default::default(), embedded: None,
         };
@@ -576,7 +578,9 @@ impl Lobby {
         for event in events {
             use splitscreen_club::lobby::Event;
             match event {
-                Event::Connected => { self.screens_dirty = true; }
+                Event::Connected => { self.screens_dirty = true; self.offer_phone_page(); }
+                Event::Phone(player, data) => self.phone_message(&player, &data),
+                Event::PhonePresence(player, connected) => self.phone_presence(&player, connected),
                 Event::Party => { let party = self.client.as_ref().unwrap().party.clone(); self.set_party(party); }
                 Event::Focus(active) => self.focus_changed(active),
                 Event::Controllers(frames) => self.controllers_changed(&frames),
@@ -874,6 +878,7 @@ impl Game for Lobby {
             self.input(id, held, stick);
         }
         self.bot_inputs();
+        self.phone_inputs();
         for p in &self.world.players { if let Some(a) = self.actors.get_mut(&p.id) { a.prev = [p.x, p.y]; } }
         self.props.prev = self.world.items.iter().map(|i| (i.id, [i.x, i.y])).collect();
         // The world only runs while the room is on screen.

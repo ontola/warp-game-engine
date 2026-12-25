@@ -91,16 +91,19 @@
 
   // --- What the game needs from you right now ----------------------------
 
+  // An empty Luau table arrives as {}, not [].
+  const list = (v) => (Array.isArray(v) ? v : []);
+
   /// A spot to pick on the island, or null.
   function picking() {
     if (!view || !view.you.turn) return null;
     const legal = view.legal;
-    if (view.phase === "setup_hamlet") return { kind: "hamlet", ids: legal.hamlet || [], title: "Found a hamlet" };
-    if (view.phase === "setup_road") return { kind: "road", ids: legal.road || [], title: "Lay a road" };
-    if (view.phase === "storm") return { kind: "storm", ids: legal.storm || [], title: "Move the storm" };
+    if (view.phase === "setup_hamlet") return { kind: "hamlet", ids: list(legal.hamlet), title: "Found a hamlet" };
+    if (view.phase === "setup_road") return { kind: "road", ids: list(legal.road), title: "Lay a road" };
+    if (view.phase === "storm") return { kind: "storm", ids: list(legal.storm), title: "Move the storm" };
     if (view.phase === "build" && mode) {
       const title = { road: "Build a road", hamlet: "Build a hamlet", town: "Upgrade to a town" }[mode];
-      return { kind: mode, ids: legal[mode] || [], title, back: true };
+      return { kind: mode, ids: list(legal[mode]), title, back: true };
     }
     return null;
   }
@@ -232,6 +235,9 @@
     order.sort((a, b) => (Math.abs(a.y - b.y) > 0.3 ? a.y - b.y : a.x - b.x));
     current = { kind: pick.kind, ids: pick.ids, order };
     if (!order.some((o) => o.id === chosen)) chosen = order.length ? order[Math.floor(order.length / 2)].id : null;
+    // A new question starts with the whole island in view.
+    const asked = `${pick.kind}:${view.turn ?? ""}:${pick.ids.join()}`;
+    if (asked !== zoom.asked) zoom = { k: 1, x: 0, y: 0, asked };
     drawBoard();
     aim(pick.kind, chosen);
   }
@@ -248,8 +254,15 @@
     if (!current || !current.order.length) return;
     const i = current.order.findIndex((o) => o.id === chosen);
     const n = current.order.length;
-    select(current.order[(i + dir + n) % n].id);
+    const to = current.order[(i + dir + n) % n];
+    if (zoom.k > 1) (zoom.x = to.x), (zoom.y = to.y);
+    select(to.id);
   }
+
+  // The view on the island: `k` times in, round x, y (board units).
+  const CLOSE = 2.4;
+  let zoom = { k: 1, x: 0, y: 0, asked: "" };
+  let shownView = { w: 1, h: 1, x: 0, y: 0 };
 
   function drawBoard() {
     const el = $("board");
@@ -262,13 +275,24 @@
       minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
       minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
     }
-    const pad = 0.6;
+    const pad = 0.75;
     let w = Math.max(maxX - minX + 2 * pad, 3.6), h = Math.max(maxY - minY + 2 * pad, 3.6);
     // Match the shape of the space the board has on this phone.
     const aspect = (el.clientHeight || 1) / (el.clientWidth || 1);
     if (h / w < aspect) h = w * aspect;
     else w = h / aspect;
-    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+    let cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+    if (zoom.k > 1) {
+      // Never past the edge of the whole view.
+      const roomX = (w - w / zoom.k) / 2, roomY = (h - h / zoom.k) / 2;
+      zoom.x = cx = Math.min(cx + roomX, Math.max(cx - roomX, zoom.x));
+      zoom.y = cy = Math.min(cy + roomY, Math.max(cy - roomY, zoom.y));
+      w /= zoom.k;
+      h /= zoom.k;
+    }
+    shownView = { w, h, x: cx, y: cy };
+    $("zoom").textContent = zoom.k > 1 ? "−" : "+";
+    $("zoom").setAttribute("aria-label", zoom.k > 1 ? "Show the whole island" : "Zoom in");
     el.setAttribute("viewBox", `${(cx - w / 2) * S} ${(cy - h / 2) * S} ${w * S} ${h * S}`);
     const colors = view.players.map((p) => p.color);
 
@@ -312,17 +336,23 @@
       } else if (set.has(o.id)) {
         // Dots grow with the view, so a whole island still shows them clearly.
         const r = Math.max(14, w * S * 0.022);
-        svg("circle", { cx: o.x * S, cy: o.y * S, r: on ? r * 2 : r, class: cls + " target-vert" }, el);
+        svg("circle", { cx: o.x * S, cy: o.y * S, r: on ? r * 1.7 : r, class: cls + " target-vert" }, el);
+        // The house you would build, in your colour.
+        if (on) {
+          const k = (r * 1.7) / 34;
+          svg("polygon", { points: houseShape(0, 0, kind === "town"), transform: `translate(${o.x * S} ${o.y * S}) scale(${k})`, fill: view.you.color, stroke: "#3a2a1c", "stroke-width": 4, "stroke-linejoin": "round", class: "target" }, el);
+        }
       }
     }
     $("place").disabled = chosen === null;
-    $("place").textContent = { storm: "Move the storm here", road: "Lay the road here", hamlet: "Found it here", town: "Make this a town" }[kind];
+    $("place").textContent = { storm: "Move it here", road: "Lay it here", hamlet: "Build here", town: "Make a town" }[kind];
     const single = order.length <= 1;
     $("prev").disabled = $("next").disabled = single;
   }
 
-  // Touch anywhere: the nearest spot you can pick is chosen, and sliding your
-  // finger moves the choice. No need to hit a small dot.
+  // Touch anywhere: the nearest spot you can pick is chosen, no need to hit a
+  // small dot. On the whole island a sliding finger moves the choice; zoomed
+  // in it moves the map. Two fingers zoom.
   function nearestAt(evt) {
     if (!current || !current.order.length) return null;
     const el = $("board");
@@ -337,19 +367,68 @@
     }
     return best;
   }
-  let dragging = false;
-  $("board").addEventListener("pointerdown", (evt) => {
-    dragging = true;
-    $("board").setPointerCapture(evt.pointerId);
+  const fingers = new Map(); // pointerId -> {x, y}
+  let moved = false; // this touch moved or zoomed the map: it picks nothing
+  const pick = (evt) => {
     const id = nearestAt(evt);
     if (id !== null) select(id);
+  };
+  const spread = () => {
+    const [a, b] = [...fingers.values()];
+    return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  };
+  // Zoom to `k`, keeping what lies at screen point px, py (0..1 of the map).
+  function zoomTo(k, px, py) {
+    const at = { x: shownView.x + (px - 0.5) * shownView.w, y: shownView.y + (py - 0.5) * shownView.h };
+    const w = (shownView.w * zoom.k) / k, h = (shownView.h * zoom.k) / k;
+    zoom.k = k;
+    zoom.x = at.x - (px - 0.5) * w;
+    zoom.y = at.y - (py - 0.5) * h;
+    drawBoard();
+  }
+  $("board").addEventListener("pointerdown", (evt) => {
+    if (!current) return;
+    if (!fingers.size) moved = false;
+    fingers.set(evt.pointerId, { x: evt.clientX, y: evt.clientY });
+    $("board").setPointerCapture(evt.pointerId);
+    if (fingers.size > 1) moved = true;
+    else if (zoom.k === 1) pick(evt);
   });
   $("board").addEventListener("pointermove", (evt) => {
-    if (!dragging) return;
-    const id = nearestAt(evt);
-    if (id !== null) select(id);
+    const f = fingers.get(evt.pointerId);
+    if (!f || !current) return;
+    const box = $("board").getBoundingClientRect();
+    if (fingers.size === 2) {
+      const was = spread();
+      (f.x = evt.clientX), (f.y = evt.clientY);
+      const now = spread();
+      zoom.x = shownView.x - ((now.x - was.x) / box.width) * shownView.w;
+      zoom.y = shownView.y - ((now.y - was.y) / box.height) * shownView.h;
+      if (zoom.k > 1) drawBoard();
+      zoomTo(Math.min(4, Math.max(1, (zoom.k * now.d) / was.d)), (now.x - box.left) / box.width, (now.y - box.top) / box.height);
+      return;
+    }
+    if (fingers.size !== 1) return;
+    if (zoom.k === 1) return moved ? undefined : pick(evt);
+    // A tap may tremble a little before it counts as moving the map.
+    if (!moved && Math.hypot(evt.clientX - f.x, evt.clientY - f.y) < 9) return;
+    moved = true;
+    zoom.x = shownView.x - ((evt.clientX - f.x) / box.width) * shownView.w;
+    zoom.y = shownView.y - ((evt.clientY - f.y) / box.height) * shownView.h;
+    (f.x = evt.clientX), (f.y = evt.clientY);
+    drawBoard();
   });
-  for (const type of ["pointerup", "pointercancel"]) $("board").addEventListener(type, () => (dragging = false));
+  $("board").addEventListener("pointerup", (evt) => {
+    if (fingers.delete(evt.pointerId) && !moved && current && zoom.k > 1) pick(evt);
+  });
+  $("board").addEventListener("pointercancel", (evt) => fingers.delete(evt.pointerId));
+  $("zoom").addEventListener("click", () => {
+    const o = current && current.order.find((o) => o.id === chosen);
+    if (zoom.k > 1 || !o) zoom.k = 1;
+    else (zoom.k = CLOSE), (zoom.x = o.x), (zoom.y = o.y);
+    drawBoard();
+  });
+  window.addEventListener("resize", () => current && document.body.dataset.screen === "picker" && drawBoard());
 
   $("prev").addEventListener("click", () => step(-1));
   $("next").addEventListener("click", () => step(1));
@@ -369,6 +448,12 @@
 
   // --- Cards and trading ---------------------------------------------------
 
+  const openHand = (on) => {
+    document.body.classList.toggle("cards-open", on);
+    $("hand").setAttribute("aria-expanded", on);
+  };
+  $("hand").addEventListener("click", () => openHand(!document.body.classList.contains("cards-open")));
+
   function drawHand() {
     const hand = $("hand");
     hand.replaceChildren();
@@ -380,7 +465,7 @@
       card.setAttribute("aria-label", `${n} ${LABEL[res]}`);
       if (lastHand && n > (lastHand[res] || 0)) card.classList.add("bump");
       card.style.setProperty("--res", FIELD[res]);
-      card.innerHTML = `<img class="face" src="art/${res}.webp" alt=""><div class="count">${n}</div>`;
+      card.innerHTML = `<img class="face" src="art/${res}.webp" alt=""><img class="res" src="art/${res}.svg" alt=""><div class="count">${n}</div>`;
       hand.appendChild(card);
     }
     setTimeout(() => {

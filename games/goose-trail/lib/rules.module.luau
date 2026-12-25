@@ -3,7 +3,8 @@
 -- old), as plain data. Throw two dice, walk your goose along 63 squares,
 -- land exactly on 63 to win.
 --
---  goose squares   fly on by the same throw again
+--  goose squares   fly on by the same throw again; not when you bounced
+--                  back onto one (59 and a throw of 8 would never end)
 --  6 bridge        cross to 12
 --  19 inn          rest: miss one turn
 --  31 well         stuck until another goose falls in and takes your place
@@ -43,10 +44,11 @@ function M.throw(g, a: number, b: number): any
 	assert(g.phase == "play", "the game is over")
 	local p = g.players[g.turn]
 	local ev: any = { player = g.turn, id = p.id, dice = { a, b }, from = p.pos, steps = {}, note = "", freed = 0 }
+	local bounced = false
 	local function walk(n: number, why: string)
 		local dir = 1
 		for _ = 1, n do
-			if p.pos == M.LAST then dir = -1 end
+			if p.pos == M.LAST then dir, bounced = -1, true end
 			p.pos += dir
 			table.insert(ev.steps, { p.pos, if dir < 0 then "bounce" else why })
 		end
@@ -63,11 +65,9 @@ function M.throw(g, a: number, b: number): any
 		walk(total, "walk")
 	end
 	-- Follow the board until the goose rests.
-	local guard = 0
-	while guard < 20 do
-		guard += 1
+	while true do
 		local k = M.kind(p.pos)
-		if k == "goose" then
+		if k == "goose" and not bounced then
 			walk(total, "goose")
 		elseif k == "bridge" then
 			p.pos = 12

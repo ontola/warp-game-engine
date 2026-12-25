@@ -1959,6 +1959,95 @@ fn hidden_armies_rules_and_phones() {
     assert_eq!(state(&g)["errors"], json!([]));
 }
 
+/// Without a controller, someone whose phone is not there holds up nobody:
+/// the house readies their army and moves for them, and stops once their
+/// phone is back. Nothing starts by itself while no phone is there yet.
+#[test]
+fn hidden_armies_goes_on_without_an_absent_phone() {
+    let dir = repo().join("games/hidden-armies");
+    let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), ..Default::default() }, None).unwrap();
+    g.echo = false;
+    let idle = [Controls::default(), Controls::default()];
+    let phase = |g: &LuaGame| state(g)["state"]["g"]["phase"].as_str().unwrap().to_owned();
+    for _ in 0..60 * 40 { g.tick(&idle); }
+    assert_eq!(phase(&g), "setup", "both phones are still loading");
+    let ids: Vec<u64> = state(&g)["players"].as_array().unwrap().iter().map(|p| p["id"].as_u64().unwrap()).collect();
+    g.command_line(&format!("phone {} on", ids[0])).unwrap();
+    g.command_line(&format!(r#"phone {} {{"action":"ready","ready":true}}"#, ids[0])).unwrap();
+    for _ in 0..60 * 20 { g.tick(&idle); }
+    assert_eq!(phase(&g), "setup", "the other phone has a while to open");
+    for _ in 0..60 * 12 { g.tick(&idle); }
+    assert_eq!(phase(&g), "play");
+    // Moon's mover is absent: the house moves for them after the wait.
+    g.command_line("lua state.g.turn = 2").unwrap();
+    for _ in 0..60 * 20 { g.tick(&idle); }
+    assert_eq!(state(&g)["state"]["g"]["turn"], 2);
+    let mut moved = false;
+    for _ in 0..60 * 12 { g.tick(&idle); moved |= state(&g)["state"]["g"]["turn"] == 1; }
+    assert!(moved, "the house moved");
+    // Their phone opens: it is their own move again, however long it takes.
+    g.command_line(&format!("phone {} on", ids[1])).unwrap();
+    g.command_line("lua state.g.turn = 2").unwrap();
+    for _ in 0..60 * 60 { g.tick(&idle); }
+    assert_eq!(state(&g)["state"]["g"]["turn"], 2);
+    assert_eq!(state(&g)["errors"], json!([]));
+}
+
+/// A party host's `prepare` starts the match over in the same process, so
+/// `init` runs a second time: no board game may remember the old world, and
+/// each can be drawn before its first tick.
+#[test]
+fn board_games_start_a_second_match() {
+    for (name, before_tick) in [("pocket-aces", "return type(state.peek)"), ("hexstead", "return type(state.g)"), ("goose-trail", "return type(state.g)"), ("hidden-armies", "return type(state.g)")] {
+        let mut g = LuaGame::load(&repo().join("games").join(name), &Overrides { players: Some(2), ..Default::default() }, None).unwrap();
+        g.echo = false;
+        let idle = [Controls::default(), Controls::default()];
+        for _ in 0..30 { g.tick(&idle); }
+        for _ in 0..2 {
+            g.command_line("restart").unwrap();
+            assert_eq!(g.command_line(&format!("lua {before_tick}")).unwrap().trim(), "table", "{name}");
+            for _ in 0..120 { g.tick(&idle); }
+            assert_eq!(state(&g)["errors"], json!([]), "{name}");
+        }
+    }
+}
+
+/// Pocket Aces deals once everyone who is there is ready.
+#[test]
+fn pocket_aces_deals_without_an_absent_phone() {
+    let dir = repo().join("games/pocket-aces");
+    let mut g = LuaGame::load(&dir, &Overrides { players: Some(3), ..Default::default() }, None).unwrap();
+    g.echo = false;
+    let idle = [Controls::default(), Controls::default(), Controls::default()];
+    let ready = |g: &LuaGame| state(g)["state"]["phase"] == "ready";
+    let ids: Vec<u64> = state(&g)["players"].as_array().unwrap().iter().filter(|p| p["bot"] == json!(false)).map(|p| p["id"].as_u64().unwrap()).collect();
+    for id in &ids[..2] { g.command_line(&format!("phone {id} on")).unwrap(); }
+    g.command_line(&format!(r#"phone {} {{"action":"ready","ready":true}}"#, ids[0])).unwrap();
+    for _ in 0..60 * 30 { g.tick(&idle); }
+    assert!(ready(&g), "a phone that is there may take its time");
+    g.command_line(&format!(r#"phone {} {{"action":"ready","ready":true}}"#, ids[1])).unwrap();
+    for _ in 0..60 * 15 { g.tick(&idle); }
+    assert!(ready(&g), "the third has a while to open the page");
+    for _ in 0..60 * 8 { g.tick(&idle); }
+    assert!(!ready(&g));
+    assert_eq!(state(&g)["errors"], json!([]));
+}
+
+/// Goose Trail throws for someone who has no phone open and no controller.
+#[test]
+fn goose_trail_throws_for_an_absent_phone() {
+    let dir = repo().join("games/goose-trail");
+    let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), ..Default::default() }, None).unwrap();
+    g.echo = false;
+    let idle = [Controls::default(), Controls::default()];
+    let throws = |g: &LuaGame| state(g)["state"]["g"]["players"][0]["throws"].as_u64().unwrap();
+    for _ in 0..60 * 15 { g.tick(&idle); }
+    assert_eq!(throws(&g), 0, "the phone has a while to open");
+    for _ in 0..60 * 8 { g.tick(&idle); }
+    assert_eq!(throws(&g), 1);
+    assert_eq!(state(&g)["errors"], json!([]));
+}
+
 /// Goose Trail: the rules checks, throwing from a phone on your own turn
 /// only, and the turn passing once the goose has landed.
 #[test]
@@ -1969,6 +2058,9 @@ fn goose_trail_rules_and_phones() {
     let out = g.command_line("lua return debug.selftest()").unwrap();
     let checks: u64 = out.split('\t').next().unwrap().trim().parse().unwrap_or_else(|_| panic!("rules: {out}"));
     assert!(checks > 1000, "rules checks: {out}");
+    assert_eq!(g.command_line("lua return #debug.hidden()").unwrap().trim(), "0", "squares where a wall hides the goose from the camera");
+    let shortest: f64 = g.command_line("lua return math.min(table.unpack(debug.rolls(1)))").unwrap().trim().parse().unwrap();
+    assert!(shortest > 0.5, "a hard throw rolls further from every square: {shortest}");
     let idle = [Controls::default(), Controls::default()];
     for _ in 0..10 { g.tick(&idle); }
     let last = |g: &LuaGame, id: u64| state(g)["phones"]["last"].as_array().unwrap().iter().rev()
@@ -1981,7 +2073,8 @@ fn goose_trail_rules_and_phones() {
     assert_eq!(last(&g, ids[1])["yours"], json!(false));
     g.command_line(&format!(r#"phone {} {{"action":"throw"}}"#, ids[1])).unwrap();
     assert_eq!(last(&g, ids[1])["type"], "error", "not their turn");
-    g.command_line(&format!(r#"phone {} {{"action":"throw"}}"#, ids[0])).unwrap();
+    g.command_line(&format!(r#"phone {} {{"action":"throw","power":7,"aim":"left"}}"#, ids[0])).unwrap();
+    assert!(g.command_line("lua return state.show.dice_time").unwrap().starts_with("2.3"), "a phone's power is kept within 1");
     let view = last(&g, ids[0]);
     assert_eq!(view["busy"], json!(true));
     let dice = view["last"]["dice"].as_array().unwrap();
