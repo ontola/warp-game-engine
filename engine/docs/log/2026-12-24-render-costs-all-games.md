@@ -183,5 +183,22 @@ looks the same; with four, one strip of sun about 30 m ahead closed. Texels are
 10.2 cm with one view and 10.9 with four, against 9.4. Not checked: whether a
 shadow edge visibly shifts in the frame that draws the map again.
 
+## Sun levels that repeat the shared map
+
+The moving race with four views on a0b10dba, `shadow raster` (the near levels
+past 24 m) frame by frame: 3.5, 4.7, 3.5, 0, 3.5, 4.7, 3.5, 5.2 ms. All views
+drew the same level in the same frame, and the levels of 96 and 192 m have
+texels of 9.4 and 18.8 cm in front of a shared map of 10 to 11 cm. A level now
+stops where the shared map is about as fine and reaches as far, and each view
+counts from its own frame. Sideways, one view, 720p, software adapter: 1.4% of
+the pixels off by more than 8 of 255, 0.09% by more than 32, mean brightness
+equal. Donut Patrol: same picture bit for bit (its ladder, for people, ends at
+48 m).
+
+Tried first and dropped: `sun_camera_lod` casters in an outer level no finer
+than its nearest receiver needs. No pixel and no triangle count changed; the
+28 million shadow triangles in the profile are the stage-wide far map, which is
+not redrawn.
+
 Space Racer's other worlds, one player, 4fc5882f against b781c43f, one run
 each, p50: cell 11.40 to 7.52 ms, desert 6.61 to 6.40, ocean 6.17 to 6.01.

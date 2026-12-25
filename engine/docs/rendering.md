@@ -153,7 +153,12 @@ geometry, voxel splats, proxies) casts into:
   texel spans about the same share of the screen at every distance. Shading
   takes the finest level that covers a point and blends finer partial levels
   over it. Outer levels redraw on a stagger (`KERN_SUN_STAGGER`): every
-  second, fourth or eighth frame. With `Graphics::shadows_follow_movers`
+  second, fourth or eighth frame, each view on its own count so that split
+  screen spreads them. With the separate shared map below, the outermost levels
+  stop where that map is about as sharp and reaches as far: normally the levels
+  of 96 and 192 m (`levels_finer_than_shared` in frame.rs; scenes with people end at 48 m
+  and lose none). They come back when
+  players drive apart, because the shared map then grows. With `Graphics::shadows_follow_movers`
   (on in every Luau game) a level also redraws on any frame in which a
   shadow caster moved inside it, so the shadow of a rider or a car far from
   the camera stays under it instead of trailing up to eight frames behind.
