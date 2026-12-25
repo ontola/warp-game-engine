@@ -225,7 +225,7 @@ fn split_constants_for<'a>(entry: &str, constants: &[(&'a str, f64)]) -> Vec<(&'
 }
 
 /// Scene features no terrain pixel reaches.
-const NOT_ON_TERRAIN: [&str; 4] = ["FEATURE_CARS", "FEATURE_FOLIAGE", "FEATURE_PROCEDURAL", "FEATURE_GRASS"];
+const NOT_ON_TERRAIN: [&str; 7] = ["FEATURE_CARS", "FEATURE_FOLIAGE", "FEATURE_PROCEDURAL", "FEATURE_GRASS", "FEATURE_ROAD", "FEATURE_BARK", "FEATURE_TRIPLANAR"];
 
 /// The terrain class's constants (`shade terrain`) from those of the rest.
 fn terrain_class(constants: &[(&'static str, f64)]) -> Vec<(&'static str, f64)> {
@@ -549,6 +549,22 @@ impl CloseCasterChanges {
         })
     }
 }
+/// How many of the separate near levels a view draws. The outermost ones stop
+/// where the shared map behind them is about as fine and reaches as far: at
+/// 180 m of reach it has 9.4 cm texels, so the levels of 96 and 192 m (9.4 and
+/// 18.8 cm) only repeated it. With players far apart that map grows and they
+/// come back; a game with a short reach keeps them for the ground past it.
+/// `extent`: half extent of a level, `shared`: of the shared map, `reaches`:
+/// metres it covers round this view, all in metres.
+fn levels_finer_than_shared(levels: usize, extent: impl Fn(usize) -> f32, shared: f32, reaches: f32) -> usize {
+    if crate::switches::SUN_REPEAT_LEVELS.on() { return levels; }
+    let repeats = |k: usize| {
+        let (texel, shared_texel) = (extent(k) / NEAR_SHADOW_SIZE as f32, shared / SHADOW_SIZE as f32);
+        // A level is read to 0.45 to 0.95 of its half extent.
+        texel * 1.5 > shared_texel && reaches >= 0.7 * extent(k)
+    };
+    (1..levels).rev().find(|k| !repeats(*k)).map_or(1, |k| k + 1).min(levels)
+}
 /// How often a level with movers in it redraws (Graphics::shadows_follow_movers).
 /// The 3 m and 12 m levels always follow. Farther out, with three or more
 /// views on the screen, each view draws its levels in turn: a shadow over
@@ -575,9 +591,12 @@ fn level_jumped(drawn: Mat4, now: Mat4) -> bool {
 /// per frame. All
 /// four every frame cost ~6.5 ms at 4K-class settings (Mancave, f5af817).
 /// KERN_SUN_STAGGER=0 redraws every level every frame.
-fn near_level_due(k: usize, frame: u64) -> bool {
+/// Each view counts from its own frame, so split screen spreads the outer
+/// levels instead of drawing one level for every view at once.
+fn near_level_due(k: usize, view: usize, frame: u64) -> bool {
     static STAGGER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if k == 0 || !*STAGGER.get_or_init(|| !crate::switches::SUN_STAGGER.off()) { return true; }
+    let frame = frame.wrapping_add(view as u64);
     match k { 1 => frame % 2 == 0, 2 => frame % 4 == 1, _ => frame % 8 == 3 }
 }
 /// One sun shadow system (on by default since 9 November, KERN_SUN_CLIPMAP=0
@@ -7139,6 +7158,16 @@ impl Renderer {
             changes.overflow=false;
         }
         let near_cached = clipmap_frame;
+        // Separate levels stop where the shared map is as fine. Not with
+        // voxel casters (their cells differ per map) or bodies that only the
+        // levels hold (KERN_SUN_SKINNED_M).
+        let view_levels:Vec<usize>=near_vps.iter().enumerate().map(|(vi,vps)|{
+            if near_cached || self.voxel_forest.is_some() || self.gpu_forest.is_some() || sun_skinned_metres().is_some() {return self.near_levels();}
+            let at=svp.project_point3(vps[0].inverse().project_point3(Vec3::new(0.0,0.0,0.5)));
+            let shared=lu.sky[3]*SHADOW_SIZE as f32*0.5;
+            levels_finer_than_shared(self.near_levels(),|k|clipmap_extent(k,clipmap_bases[vi],clipmap_close),
+                shared,shared*(1.0-at.x.abs().max(at.y.abs())))
+        }).collect();
         // Clipmap levels that redraw their damaged tiles this frame.
         let mut level_drawn = vec![[false; NEAR_LEVELS_MAX]; views.len()];
         // Of those, the ones that redraw whole. They clear and draw like any
@@ -7413,11 +7442,11 @@ impl Renderer {
             let (near_view, near_layer0) = if near_enabled && sun_owner[vi] != vi {
                 // Drawn for an earlier view of this frame.
                 let near = &near_shadows[sun_owner[vi]];
-                for k in 0..self.near_levels() {
+                for k in 0..view_levels[sun_owner[vi]] {
                     let vp = near_vps[vi][k].to_cols_array_2d();
                     if k == 0 { view_light.near_shadow_view_proj = vp; view_light.near_shadow[2] = 1.0; } else { view_light.near_levels_view_proj[k - 1] = vp; }
                 }
-                view_light.near_levels[0] = self.near_levels() as f32;
+                view_light.near_levels[0] = view_levels[sun_owner[vi]] as f32;
                 (near.array.clone(), near.layers[0].clone())
             } else if near_enabled {
                 let near = &near_shadows[vi];
@@ -7430,7 +7459,9 @@ impl Renderer {
                 // keeps the source, for A/B runs.
                 let voxel_casters=self.voxel_forest.as_ref().is_some_and(|f|f.casts_sun())&&!near_sun_source();
                 let mut layer0 = None;
-                for k in 0..self.near_levels() {
+                // A level that comes back is drawn at once.
+                for drawn in &near.drawn[view_levels[vi]..] { drawn.set(None); }
+                for k in 0..view_levels[vi] {
                     let extent = clipmap_extent(k, clipmap_bases[vi], clipmap_close);
                     let targets = if k == 0 { &near.targets } else { &near.outer[k - 1] };
                     if near_cached && !level_drawn[vi][k] {
@@ -7438,7 +7469,7 @@ impl Renderer {
                         view_light.near_levels_view_proj[k - 1] = near_vps[vi][k].to_cols_array_2d();
                         continue;
                     }
-                    if let Some(vp) = near.drawn[k].get().filter(|_| !near_cached && !level_dirty[vi][k] && !near_level_due(k, render_sequence)) {
+                    if let Some(vp) = near.drawn[k].get().filter(|_| !near_cached && !level_dirty[vi][k] && !near_level_due(k, vi, render_sequence)) {
                         view_light.near_levels_view_proj[k - 1] = vp.to_cols_array_2d();
                         continue;
                     }
@@ -7496,7 +7527,7 @@ impl Renderer {
                         view_light.near_levels_view_proj[k - 1] = near_vp.to_cols_array_2d();
                     }
                 }
-                view_light.near_levels[0] = self.near_levels() as f32;
+                view_light.near_levels[0] = view_levels[vi] as f32;
                 (near.array.clone(), layer0.unwrap())
             } else {
                 // Valid but unused binding when the feature is disabled.
@@ -9451,6 +9482,27 @@ mod layout_tests {
         assert_eq!(shadow_capacity(&scene, None), MAX_VISIBLE);
     }
 
+    #[test]
+    fn levels_stop_where_the_shared_map_is_as_fine() {
+        use super::{clipmap_extent, levels_finer_than_shared, near_level_due};
+        // 24, 48, 96 and 192 m: 2.3, 4.7, 9.4 and 18.8 cm a texel.
+        let levels = |shared: f32, reaches: f32| levels_finer_than_shared(4, |k| clipmap_extent(k, 0, false), shared, reaches);
+        assert_eq!(levels(192.0, 180.0), 2);
+        // Sideways' guarded map with four cars, the camera off its centre.
+        assert_eq!(levels(224.0, 150.0), 2);
+        // Players far apart: the shared map grows, the levels come back.
+        assert_eq!(levels(400.0, 180.0), 3);
+        assert_eq!(levels(900.0, 180.0), 4);
+        // A short reach: the outer levels shade what lies past it.
+        assert_eq!(levels(96.0, 96.0), 4);
+        // The first level always stays.
+        assert_eq!(levels_finer_than_shared(3, |k| clipmap_extent(k, 0, false), 70.0, 70.0), 1);
+        // At most one of four views draws level 2 or 3 in a frame, two level 1.
+        for frame in 0..16 {
+            for k in 2..4 { assert!((0..4).filter(|view| near_level_due(k, *view, frame)).count() <= 1); }
+            assert_eq!((0..4).filter(|view| near_level_due(1, *view, frame)).count(), 2);
+        }
+    }
     #[test]
     fn far_levels_with_movers_take_turns_and_near_ones_always_follow() {
         use super::{level_jumped, movers_turn};

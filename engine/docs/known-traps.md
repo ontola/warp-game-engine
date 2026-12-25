@@ -77,7 +77,9 @@ session will hit too; remove it when the cause is fixed.
 
 | Symptom | Cause and fix |
 | --- | --- |
+| One frame of about 250 ms every five minutes on Mancave, one of 50 ms a second before it, in any game | The TV. Without input Windows turns the screen off after 300 s, the TV drops off its cable, and setting it up again blocks the queue. `app::awake::keep_screen_on` holds it on; `run_headless` and Chopper Duo's headset runs call it, a benchmark with its own loop should too. |
 | A red test looks green | A pipe hid the exit code. `set -o pipefail`. |
 | Wikimedia answers 429 | Wait about 30 s between searches, and use the standard thumbnail widths. |
 | Innerscene models arrive as a dummy file | It blocks bulk downloads after about 14. Ask a person to download more; do not work around it. |
+| A mountain or hill model has a black rim along its crests | Its material is two-sided, so the engine turns the smooth normal over where it points away from the eye. Export land single-sided (`use_backface_culling`), and in `surface.wgsl` keep the normal facing the eye (`ha_mountain`). |
 | A Blender bake leaves holes or black faces | Update normals before triangulating (`bm.normal_update()`), and keep source surfaces slightly proud of the low-poly face. |

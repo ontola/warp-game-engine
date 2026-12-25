@@ -165,6 +165,27 @@ local function meadow()
 		hole(d * 17.7, d, 4.2, 7)
 	end
 	grass.set({ patches = patches, cutouts = cut, seed = 7, growth = 0.34, distance = 45 })
+	-- Wild flowers in drifts between the paths.
+	local function free(p: vector): boolean
+		for _, c in cut do
+			local q = p - c.pos
+			local x, z = math.cos(c.yaw), math.sin(c.yaw)
+			if math.abs(q.x * x - q.z * z) < c.width / 2 + 0.12 and math.abs(q.x * z + q.z * x) < c.depth / 2 + 0.12 then return false end
+		end
+		return true
+	end
+	local many = if game.phone() then 110 else 420
+	local drifts = 23
+	for i = 1, many do
+		local d = i % drifts
+		local a = d * 2.399963 + 0.7
+		local r = 13.6 * sqrt((d + 0.5) / drifts)
+		local b, w = i * 2.399963, 1.7 * sqrt(((i * 0.754878) % 1))
+		local p = vec(cos(a) * r + cos(b) * w, -0.02, sin(a) * r + sin(b) * w)
+		if free(p) then
+			put(`assets/isle/flowers-{(d + (if i % 5 == 0 then 1 else 0)) % 4}.glb`, p, b * 3, 0.42 + 0.20 * math.abs(sin(i * 5.3)))
+		end
+	end
 end
 
 -- Lanterns and windows that glow: a few real lights among them.

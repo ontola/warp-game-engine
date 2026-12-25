@@ -794,6 +794,7 @@ fn lighter_trees() {
 /// `RW_XR_SCALE` (default 0.73) scales the runtime's recommended eye size;
 /// `RW_XR_UPSCALE` draws fewer pixels and reconstructs them (`temporal-quality`).
 pub fn run(mut game: Rotorwash) -> Result<(), String> {
+    let _awake = app::awake::keep_screen_on();
     lighter_trees();
     if let Ok(mode) = std::env::var("RW_XR_UPSCALE") { game.fly.upscale = mode.parse()?; }
     let scale = std::env::var("RW_XR_SCALE").ok().and_then(|s| s.parse().ok()).unwrap_or(0.73);
@@ -822,6 +823,7 @@ impl std::str::FromStr for BenchRun {
 /// One JSON line per run: CPU wall time of the whole frame call and the GPU's
 /// measured passes, apart. Leaves out the runtime's compositor and streaming.
 pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
+    let _awake = app::awake::keep_screen_on();
     use warp_xr::Game as _;
     let runs = runs.split(',').map(str::parse).collect::<Result<Vec<BenchRun>, _>>()?;
     lighter_trees();

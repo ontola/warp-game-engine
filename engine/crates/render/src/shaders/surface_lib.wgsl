@@ -90,6 +90,17 @@ fn warp_noise(p: vec2<f32>) -> f32 {
     return mix(x.x, x.y, u.y);
 }
 
+// warp_noise with its slope: x the value, yz its change per unit of p. A bump
+// from this costs one look-up where height differences cost three.
+fn warp_noised(p: vec2<f32>) -> vec3<f32> {
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let du = 6.0 * f * (1.0 - f);
+    let h = warp_corners(floor(p));
+    let x = mix(h.xz, h.yw, u.x);
+    return vec3<f32>(mix(x.x, x.y, u.y), du.x * mix(h.y - h.x, h.w - h.z, u.y), du.y * (x.y - x.x));
+}
+
 fn warp_noise3(p: vec3<f32>) -> f32 {
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
@@ -121,6 +132,28 @@ fn warp_fbm(p: vec2<f32>, fw: f32) -> f32 {
         sum += amp * v;
         q = q * 2.03 + vec2<f32>(17.1, 9.4);
         f *= 2.03;
+        amp *= 0.5;
+    }
+    return sum / select(0.9375, 0.75, SURFACE_LOW_DETAIL);
+}
+
+// warp_fbm with its slope: x the value, yz its change per unit of p.
+fn warp_fbmd(p: vec2<f32>, fw: f32) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    var amp = 0.5;
+    var scale = 1.0;
+    var q = p;
+    let octaves = select(4, 2, SURFACE_LOW_DETAIL);
+    for (var i = 0; i < octaves; i++) {
+        let k = 1.0 - smoothstep(0.3, 1.0, fw * scale);
+        if k > 0.0 {
+            let n = warp_noised(q);
+            sum += amp * vec3<f32>(mix(0.5, n.x, k), n.yz * k * scale);
+        } else {
+            sum.x += amp * 0.5;
+        }
+        q = q * 2.03 + vec2<f32>(17.1, 9.4);
+        scale *= 2.03;
         amp *= 0.5;
     }
     return sum / select(0.9375, 0.75, SURFACE_LOW_DETAIL);

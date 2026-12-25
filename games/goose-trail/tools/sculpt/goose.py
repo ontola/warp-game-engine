@@ -79,6 +79,18 @@ def loft(rows, mat, n=90, res=56, name='loft', keel=0.0):
     return fix(mesh(name, V, F, mat))
 
 
+def furrows(ob, rows, lo, hi):
+    """The long wavy grooves of a goose's neck feathers, from lo to hi along the spine."""
+    S = spline(rows, 300); C = coords(ob); D = np.zeros(len(C))
+    for i, p in enumerate(C):
+        k = int(np.argmin((S[:, 0] - p[1]) ** 2 + (S[:, 1] - p[2]) ** 2)); t = k / 299
+        if not lo < t < hi: continue
+        q = math.atan2(p[0], (p[2] - S[k, 1]) + (p[1] - S[k, 0])); fade = min(1, (t - lo) / 0.06, (hi - t) / 0.05)
+        w = 13 * q + 2.6 * noise.noise(Vector((q * 1.5, t * 26, 1))) + 5 * t
+        D[i] = fade * (0.0030 * (abs(math.sin(w)) ** 0.6 - 0.7) + 0.0012 * noise.noise(Vector((q * 9, t * 120, 4))))
+    set_coords(ob, C + normals(ob) * D[:, None]); return ob
+
+
 def feather(root, tip, up, width, mat, camber=0.10, curl=0.05, sweep=0.0, round_=0.5, nu=9, nv=22):
     """A blade from root to tip; `up` is the outside. round_ = blunt end."""
     root, tip = np.asarray(root, float), np.asarray(tip, float); d = tip - root; L = np.linalg.norm(d); t = d / L
@@ -106,7 +118,8 @@ def head(at, pitch, white, beak):
     at = np.asarray(at, float); c, s = math.cos(pitch), math.sin(pitch)
     R = np.array([[1, 0, 0], [0, c, s], [0, -s, c]]).T   # local y forward
     P = lambda x, y, z: at + R @ np.array([x, y, z], float)
-    out = [ball(P(0, 0, 0.004), (0.050, 0.078, 0.053), white, 48, R), ball(P(0, 0.040, -0.008), (0.040, 0.052, 0.040), white, 40, R)]
+    out = [ball(P(0, 0, 0.004), (0.050, 0.078, 0.053), white, 64, R), ball(P(0, 0.040, -0.008), (0.040, 0.052, 0.040), white, 48, R)]
+    for o in out: o['keep'] = 2.2
     # Beak: high at the brow, broad and flat at the tip; two mandibles.
     for sg, z0 in ((1, 0.0), (-1, -0.004)):
         rows = []
@@ -126,11 +139,11 @@ def head(at, pitch, white, beak):
         o = fix(mesh('beak', V, F, beak)); o['keep'] = 1.5; out.append(o)
     for x in (-1, 1):
         n = unit(R @ np.array([x, 0.30, 0.25])); p = P(x * 0.0425, 0.026, 0.017)
-        out.append(ball(p, 0.0125, eye(), 24)); out[-1]['keep'] = 2.0
+        out.append(ball(p, 0.0125, eye(), 24)); out[-1]['keep'] = 5.0
         ring = []
         a1 = unit(np.cross(n, (0, 0, 1))); a2 = np.cross(n, a1)
         for k in range(24): q = TAU * k / 24; ring.append(p + n * 0.0045 + (a1 * math.cos(q) * 1.15 + a2 * math.sin(q)) * 0.0118)
-        out.append(tube(ring, 0.0030, beak, cyclic=True, res=8))
+        out.append(tube(ring, 0.0030, beak, cyclic=True, res=10)); out[-1]['keep'] = 4.0
         out.append(ball(P(x * 0.018, 0.112, 0.006), (0.004, 0.009, 0.004), flat('nostril', (0.03, 0.008, 0.004), 0.8), 12, R))
     return out
 
@@ -214,7 +227,7 @@ def folded(side, q):
 
 def stand():
     white, q, b = plumage(), quill(), horn(); rng = np.random.default_rng(3)
-    out = [loft(BODY, white, keel=0.3)] + scales(BODY, white, rng, 0.05, 0.60, skip=lambda p: abs(p[0]) > 0.10 and 0.33 < p[2] < 0.50 and -0.25 < p[1] < 0.10)
+    out = [furrows(loft(BODY, white, 340, 240, keel=0.3), BODY, 0.60, 0.985)] + scales(BODY, white, rng, 0.05, 0.60, skip=lambda p: abs(p[0]) > 0.10 and 0.33 < p[2] < 0.50 and -0.25 < p[1] < 0.10)
     out += head((0, 0.238, 0.930), math.radians(-6), white, b) + fan(-0.36, 0.475, q)
     for s in (-1, 1): out += folded(s, q) + leg(s * 0.068, b, white)
     return out
@@ -222,7 +235,7 @@ def stand():
 
 def fly():
     white, q, b = plumage(), quill(), horn(); rng = np.random.default_rng(4)
-    out = [loft(FLY, white, keel=0.3)] + scales(FLY, white, rng, 0.05, 0.62) + head((0, 0.665, 0.512), math.radians(2), white, b) + fan(-0.36, 0.425, q, 0.17, 11)
+    out = [furrows(loft(FLY, white, 340, 240, keel=0.3), FLY, 0.60, 0.985)] + scales(FLY, white, rng, 0.05, 0.62) + head((0, 0.665, 0.512), math.radians(2), white, b) + fan(-0.36, 0.425, q, 0.17, 11)
     for s in (-1, 1): out += leg(s * 0.055, b, white, True)
     return out
 
@@ -290,10 +303,13 @@ def build(name, view):
         for o in extra: o.data.materials[0].node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value = (0.5, 0.02, 0.015, 1)
         cam, look, fov = dict(stand=((1.5, 1.6, 0.95), (0, -0.03, 0.50), 34), fly=((1.6, 1.3, 1.0), (0, 0.1, 0.42), 36), wing=((-0.1, -0.7, 1.35), (-0.36, -0.05, 0), 42))[name]
         preview(objs + extra, f'/tmp/goose_{name}.png', cam, look, (820, 820), 24, fov); return
-    budget, size = dict(stand=(9000, 1024), fly=(6500, 1024), wing=(2600, 512))[name]
+    budget, size = dict(stand=(15000, 1024), fly=(11000, 1024), wing=(2600, 512))[name]
     lo = low(objs, budget, name); hi = join(objs, name + '_hi')
     if name != 'wing': unseen(lo)
-    print('  low', tris(lo), flush=True); bake(hi, lo, size, f'{OUT}/{name}.glb', cage=0.007)
+    # Cameras come close to the face: it gets three times the texels.
+    c = dict(stand=(0, 0.26, 0.93), fly=(0, 0.70, 0.51), wing=(9, 9, 9))[name]
+    share = lambda p: 1 if name == 'wing' or (p - Vector(c)).length > 0.17 else 2.6
+    print('  low', tris(lo), flush=True); bake(hi, lo, size, f'{OUT}/{name}.glb', cage=0.007, share=share)
     print(name, os.path.getsize(f'{OUT}/{name}.glb') // 1024, 'KB', round(time.time() - t), 's', flush=True)
 
 
