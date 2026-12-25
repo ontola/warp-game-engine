@@ -1364,6 +1364,8 @@ impl Game for Rotorwash {
                 in_the_air(&mut self.world);
                 self.world.tads = rotorwash::angles(self.world.body.rot.inverse() * (at + Vec3::Y - self.world.body.point(TADS)));
                 self.world.prev_tads = self.world.tads;
+                self.world.sight = Sight::Tads;
+                self.autocrew = false;
                 Ok(format!("the car is at {at:.0}"))
             }
             // Hold inputs of the gunner for a while: fire, lock, slew (degrees a second).
