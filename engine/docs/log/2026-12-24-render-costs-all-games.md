@@ -59,6 +59,19 @@ ambient occlusion with contact (0.94 to 0.44): the same code, in a smaller
 kernel. CPU time did not change measurably. The split is now the default
 natively too.
 
+Sideways at 1440p: 12.82 to 12.2 ms with one view, 18.5 to 17.6 with four.
+Growing Guns: no change, it already ran the split.
+
+One picture fault came with it. The split stores roughness in 8 bits, and
+Sideways' trim is authored at 0.55, exactly where `full_light` stops tracing
+what a surface mirrors. 0.55 came back as 140/255 (0.549), so the trim behind
+a rear window took the other branch, except where dust had raised it: dark
+blotches with hard edges. `share_up` in shade.wgsl now rounds up. One kernel
+against the split, Sideways with four views: 1532 pixels over 8 of 255 before,
+30 after; 0.35% of the pixels still differ by 3 or 4. No test catches this:
+additions to `the_split_draws_terrain_and_cars` with such a material passed
+with the old shader as well.
+
 ## Lamps by tile in the full shade
 
 Same picture bit for bit. Growing Guns 4K: 7.75 to 7.61 ms with one view,
@@ -89,3 +102,59 @@ City, one player, 4K, seed 35, build 7ddee00d, two alternated runs each:
   forest 5.31 / 5.7. The driver is not the cause, code and content are.
 - The forest has no volume. There shadow raster grew from 0.35 to 2.86 ms
   (4.67 with four players).
+
+After: eb0bea2c, all defaults, 4K, seed 35, two runs each (first shown). It
+holds the uniform grid, and from PR 201 reflection rays off and the still
+sun's kept shadow maps; the three were not timed apart.
+
+| Scene | before, p50 / p95 | after, p50 / p95 / p99 | shade | shadow raster |
+| --- | ---: | ---: | ---: | ---: |
+| city, one player | 16.63 / 18.98 | 8.47 / 9.35 / 9.82 | 7.90 to 2.33 | 1.36 to 0.24 |
+| city, four | 20.30 / 22.98 | 11.90 / 14.04 / 15.90 | 8.28 to 2.29 | 2.14 to 1.02 |
+| forest, one | 12.18 / 13.70 | 9.54 / 10.50 / 11.59 | 0.98 to 0.97 | 2.85 to 0.48 |
+| forest, four | 17.60 / 20.10 | 14.49 / 16.96 / 20.07 | 1.12 to 1.12 | 4.67 to 1.90 |
+
+With four players the largest rest is shadow raster, far and near together
+2.1 ms in the city and 3.9 in the forest: every view draws its own sun maps.
+
+## Ambient occlusion at half resolution
+
+`KERN_HALF_AO`, eb0bea2c, 4K, two alternated runs each, GPU p50 in ms:
+
+| Scene | full | half | terms | ao + terms |
+| --- | ---: | ---: | ---: | ---: |
+| Hello Warp, one view | 3.76 | 3.25 | 1.30 | 0.21 + 0.57 |
+| Hello Warp, four | 4.02 | 3.52 | 1.22 | 0.17 + 0.56 |
+| Donut Patrol, one | 10.15 | 9.54 | 1.78 | 0.24 + 0.92 |
+| Donut Patrol, four, idle | 14.09 | 13.47 | 1.77 | 0.21 + 0.98 |
+| Donut Patrol, four, drive | 9.87 | 9.40 | 1.44 | 0.17 + 0.79 |
+| Growing Guns, one | 7.74 | 7.33 | 1.17 | 0.17 + 0.60 |
+| Growing Guns, four | 10.71 | 10.17 | 1.25 | |
+
+Donut Patrol at 4K: 1.1% of the pixels change by more than 2 of 255, 0.05% by
+more than 8, on average a little lighter; close up there were faint specks
+between shoes. The pass took its noise at every other pixel, so four
+neighbours did not cover it. It now takes it at its own texels and the
+upsample averages nine instead of four (not timed again; it is nine texture
+reads a pixel). On by default since.
+
+## Sideways: the sun map of a moving race
+
+`gpu-run` redraws the sun maps every frame on purpose, so it cannot price
+this. Hidden race with the game's own drivers (`--smoke-render` with a
+scenario, two ticks a frame), seed 4242, 4K, 600 frames, two alternated runs:
+
+| Views | `KERN_STATIC_SUN_CACHE` | frame p50 / p95 / p99 | shadow raster p50 / max |
+| --- | --- | ---: | ---: |
+| 1 | off | 14.08 / 15.69 / 17.82 | 3.85 / 4.93 |
+| 1 | on, guard 48 m | 11.43 / 13.47 / 15.91 | 0.69 / 1.68 |
+| 1 | on, guard 24 m | 11.22 / 12.85 / 13.47 | 0.68 / 1.67 |
+| 4 | off | 21.88 / 25.75 / 26.29 | 6.14 / 8.43 |
+| 4 | on, guard 48 m | 19.01 / 22.63 / 23.10 | 2.95 / 5.19 |
+| 4 | on, guard 24 m | 19.02 / 22.84 / 23.44 | 2.93 / 5.18 |
+
+The still part was drawn again in 8 of 600 frames with 24 m. The price is 120
+MB, and texels of 13.3 cm instead of 9.4 with one view, 14.1 with four, past
+the near map. Sideways now asks for 24 m. The
+[October test](static-sun-cache-r45.md) saw no gain because no tree stood
+still then.

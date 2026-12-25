@@ -211,8 +211,9 @@ keeps the depth of everything that stands still and draws only the moving
 casters over a copy each frame. The still part is drawn again when a camera has
 travelled that many metres, so the map covers more ground and its texels grow
 (180 m of reach: 9 to 15 cm). Use it for a fixed stage whose casters fill the
-map in many layers, such as Space Racer's giant leaf-card trees; not where most
-casters sway in the wind, and it has no effect with a GPU forest. Things that
+map in many layers, such as Space Racer's giant leaf-card trees, or a forest
+whose trees stand still past `KERN_WIND_FREEZE`'s distance (Sideways, 24 m); not
+where most casters sway in the wind, and it has no effect with a GPU forest. Things that
 never cast usefully (water, land under it) should carry `NO_SHADOW`: they stretch
 the stage-wide far map (`Scene::stage_sun`) and coarsen its texels.
 
