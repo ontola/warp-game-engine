@@ -153,23 +153,44 @@ local function sea(isl)
 	local w = i1 - i0 + 1
 	local middle = buffer.create(w * (j1 - j0 + 1) * 32)
 	for j = j0, j1 do buffer.copy(middle, (j - j0) * w * 32, buf, ((j - 1) * nx + i0 - 1) * 32, w * 32) end
-	local function cells(a0: number, a1: number, b0: number, b1: number, width: number, skip: boolean)
-		return function()
-			local idx = {}
-			for j = b0, b1 - 1 do
-				for i = a0, a1 - 1 do
-					if skip and i >= i0 and i < i1 and j >= j0 and j < j1 then continue end
-					local a = (j - 1) * width + i
-					local d = a + width
-					table.insert(idx, a); table.insert(idx, d); table.insert(idx, a + 1)
-					table.insert(idx, a + 1); table.insert(idx, d); table.insert(idx, d + 1)
-				end
+	local function cells(): { number }
+		local idx = {}
+		for j = 1, j1 - j0 do
+			for i = 1, w - 1 do
+				local a = (j - 1) * w + i
+				local d = a + w
+				for _, k in { a, d, a + 1, a + 1, d, d + 1 } do table.insert(idx, k) end
 			end
-			return idx
+		end
+		return idx
+	end
+	-- The rest: a ring round the middle, without the vertices inside it.
+	local slot, count = {}, 0
+	local open = buffer.create(buffer.len(buf))
+	for j = 1, nz do
+		for i = 1, nx do
+			if i > i0 and i < i1 and j > j0 and j < j1 then continue end
+			buffer.copy(open, count * 32, buf, ((j - 1) * nx + i - 1) * 32, 32)
+			count += 1
+			slot[(j - 1) * nx + i] = count
 		end
 	end
-	table.insert(isl.ids, Pool.mesh("sea", middle, { surface = 2, roughness = 0.1, radius = 990, indices = cells(1, w, 1, j1 - j0 + 1, w, false) }, { pos = isl.at, tag = "sea" }))
-	table.insert(isl.ids, Pool.mesh("ocean", buf, { surface = 2, roughness = 0.1, indices = cells(1, nx, 1, nz, nx, true) }, { pos = isl.at, tag = "sea" }))
+	local ring = buffer.create(count * 32)
+	buffer.copy(ring, 0, open, 0, count * 32)
+	local function ring_cells(): { number }
+		local idx = {}
+		for j = 1, nz - 1 do
+			for i = 1, nx - 1 do
+				if i >= i0 and i < i1 and j >= j0 and j < j1 then continue end
+				local a = (j - 1) * nx + i
+				local d = a + nx
+				for _, k in { a, d, a + 1, a + 1, d, d + 1 } do table.insert(idx, slot[k]) end
+			end
+		end
+		return idx
+	end
+	table.insert(isl.ids, Pool.mesh("sea", middle, { surface = 2, roughness = 0.1, radius = 990, indices = cells }, { pos = isl.at, tag = "sea" }))
+	table.insert(isl.ids, Pool.mesh("ocean", ring, { surface = 2, roughness = 0.1, indices = ring_cells }, { pos = isl.at, tag = "sea" }))
 end
 
 -- The lake's water: a disc over the bowl in the lake field.
@@ -276,7 +297,8 @@ end
 -- everything on it, and ground for the widest coast.
 function I.reserve(isl)
 	Pool.twin(isl.ids)
-	Pool.reserve("ground", SPAN * SPAN * 2)
+	-- (The square's four corner chunks lie out of any island's reach.)
+	Pool.reserve("ground", (SPAN * SPAN - 4) * 2)
 end
 
 function I.remove(isl)

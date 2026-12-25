@@ -133,25 +133,29 @@ local function relief(t, x: number, z: number, inner: number, seed: number): (nu
 		local rim = smoothstep(0.1 * INNER, 0.3 * INNER, inner) * (1 - pit) * 1.6
 		return rim - steps, 0
 	elseif res == "ore" then
-		-- A massif: a main summit off centre, ridges and gullies running
-		-- down to the fields, crags on the way.
+		-- A massif: a main summit off centre, sharp spurs with gullies
+		-- between them running down to the fields, crags on the way.
 		local m = smoothstep(0.02 * INNER, INNER * 0.95, inner)
-		local wx = x + (noise(x * 0.03, z * 0.03, seed + 130) - 0.5) * 18
-		local wz = z + (noise(x * 0.03, z * 0.03, seed + 131) - 0.5) * 18
-		local ridged = 0
-		local amp, f = 1, 0.05
-		for o = 1, 4 do
-			ridged += (1 - math.abs(noise(wx * f, wz * f, seed + 120 + o * 7 + t.id) * 2 - 1)) ^ 2 * amp
+		local cx, cz = Terrain.center(t.q, t.r)
+		local wx = x - cx + (noise(x * 0.06, z * 0.06, seed + 130) - 0.5) * 11
+		local wz = z - cz + (noise(x * 0.06, z * 0.06, seed + 131) - 0.5) * 11
+		-- Spurs: a triangle wave round the summit, five to seven of them,
+		-- that wanders on the way down.
+		local spurs = 5 + (seed + t.id) % 3
+		local turn = math.atan2(wz, wx) / (2 * math.pi) * spurs + noise(x * 0.05, z * 0.05, seed + 132 + t.id) * 1.6 + t.id * 0.37
+		local spur = 1 - math.abs((turn % 1) * 2 - 1)
+		local crag = 0
+		local amp, f = 1, 0.085
+		for o = 1, 3 do
+			crag += (1 - math.abs(noise(x * f, z * f, seed + 120 + o * 7 + t.id) * 2 - 1)) ^ 2 * amp
 			amp *= 0.5
 			f *= 2.1
 		end
-		ridged /= 1.875
-		-- Ridges cut deep half way up, so peaks and shoulders stand apart
-		-- instead of one smooth cone.
-		local cut = m * (1 - 0.35 * m)
-		local h = 34 * m ^ 1.25 * (0.42 + 0.3 * m) + 34 * cut * (ridged - 0.42) + 7 * m * (fbm(x * 0.15, z * 0.15, seed + 160, 3) - 0.45)
+		crag /= 1.75
+		local flank = m * (1 - m) * 4
+		local h = 25 * m ^ 1.5 + 11 * flank * (spur - 0.42) + 9 * m * (crag - 0.4)
 		h = math.max(h, 0)
-		local rock = smoothstep(0.03, 0.25, m) * (0.6 + 0.4 * ridged)
+		local rock = smoothstep(0.05, 0.3, m) * (0.55 + 0.6 * spur)
 		return h, math.clamp(rock * 1.3, 0, 1)
 	elseif res == "" then
 		-- The lake.
