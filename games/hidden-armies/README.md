@@ -46,6 +46,8 @@ a draw.
   then shows their ranks (nobody else is looking): stick or d-pad moves the
   cursor, A picks a piece and then where it goes, B drops it, Y deals a new
   setup, A is ready.
+- Someone with no open phone and no controller holds up nobody: after 25
+  seconds the house readies their army or makes that one move.
 
 ## Files
 

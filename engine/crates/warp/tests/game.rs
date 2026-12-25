@@ -1959,6 +1959,76 @@ fn hidden_armies_rules_and_phones() {
     assert_eq!(state(&g)["errors"], json!([]));
 }
 
+/// Without a controller, someone whose phone is not there holds up nobody:
+/// the house readies their army and moves for them, and stops once their
+/// phone is back. Nothing starts by itself while no phone is there yet.
+#[test]
+fn hidden_armies_goes_on_without_an_absent_phone() {
+    let dir = repo().join("games/hidden-armies");
+    let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), ..Default::default() }, None).unwrap();
+    g.echo = false;
+    let idle = [Controls::default(), Controls::default()];
+    let phase = |g: &LuaGame| state(g)["state"]["g"]["phase"].as_str().unwrap().to_owned();
+    for _ in 0..60 * 40 { g.tick(&idle); }
+    assert_eq!(phase(&g), "setup", "both phones are still loading");
+    let ids: Vec<u64> = state(&g)["players"].as_array().unwrap().iter().map(|p| p["id"].as_u64().unwrap()).collect();
+    g.command_line(&format!("phone {} on", ids[0])).unwrap();
+    g.command_line(&format!(r#"phone {} {{"action":"ready","ready":true}}"#, ids[0])).unwrap();
+    for _ in 0..60 * 20 { g.tick(&idle); }
+    assert_eq!(phase(&g), "setup", "the other phone has a while to open");
+    for _ in 0..60 * 12 { g.tick(&idle); }
+    assert_eq!(phase(&g), "play");
+    // Moon's mover is absent: the house moves for them after the wait.
+    g.command_line("lua state.g.turn = 2").unwrap();
+    for _ in 0..60 * 20 { g.tick(&idle); }
+    assert_eq!(state(&g)["state"]["g"]["turn"], 2);
+    let mut moved = false;
+    for _ in 0..60 * 12 { g.tick(&idle); moved |= state(&g)["state"]["g"]["turn"] == 1; }
+    assert!(moved, "the house moved");
+    // Their phone opens: it is their own move again, however long it takes.
+    g.command_line(&format!("phone {} on", ids[1])).unwrap();
+    g.command_line("lua state.g.turn = 2").unwrap();
+    for _ in 0..60 * 60 { g.tick(&idle); }
+    assert_eq!(state(&g)["state"]["g"]["turn"], 2);
+    assert_eq!(state(&g)["errors"], json!([]));
+}
+
+/// Pocket Aces deals once everyone who is there is ready.
+#[test]
+fn pocket_aces_deals_without_an_absent_phone() {
+    let dir = repo().join("games/pocket-aces");
+    let mut g = LuaGame::load(&dir, &Overrides { players: Some(3), ..Default::default() }, None).unwrap();
+    g.echo = false;
+    let idle = [Controls::default(), Controls::default(), Controls::default()];
+    let ready = |g: &LuaGame| state(g)["state"]["phase"] == "ready";
+    let ids: Vec<u64> = state(&g)["players"].as_array().unwrap().iter().filter(|p| p["bot"] == json!(false)).map(|p| p["id"].as_u64().unwrap()).collect();
+    for id in &ids[..2] { g.command_line(&format!("phone {id} on")).unwrap(); }
+    g.command_line(&format!(r#"phone {} {{"action":"ready","ready":true}}"#, ids[0])).unwrap();
+    for _ in 0..60 * 30 { g.tick(&idle); }
+    assert!(ready(&g), "a phone that is there may take its time");
+    g.command_line(&format!(r#"phone {} {{"action":"ready","ready":true}}"#, ids[1])).unwrap();
+    for _ in 0..60 * 15 { g.tick(&idle); }
+    assert!(ready(&g), "the third has a while to open the page");
+    for _ in 0..60 * 8 { g.tick(&idle); }
+    assert!(!ready(&g));
+    assert_eq!(state(&g)["errors"], json!([]));
+}
+
+/// Goose Trail throws for someone who has no phone open and no controller.
+#[test]
+fn goose_trail_throws_for_an_absent_phone() {
+    let dir = repo().join("games/goose-trail");
+    let mut g = LuaGame::load(&dir, &Overrides { players: Some(2), ..Default::default() }, None).unwrap();
+    g.echo = false;
+    let idle = [Controls::default(), Controls::default()];
+    let throws = |g: &LuaGame| state(g)["state"]["g"]["players"][0]["throws"].as_u64().unwrap();
+    for _ in 0..60 * 15 { g.tick(&idle); }
+    assert_eq!(throws(&g), 0, "the phone has a while to open");
+    for _ in 0..60 * 8 { g.tick(&idle); }
+    assert_eq!(throws(&g), 1);
+    assert_eq!(state(&g)["errors"], json!([]));
+}
+
 /// Goose Trail: the rules checks, throwing from a phone on your own turn
 /// only, and the turn passing once the goose has landed.
 #[test]

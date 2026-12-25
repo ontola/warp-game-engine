@@ -41,7 +41,7 @@ cargo run --release -p warp -- run games/goose-trail --players 2
   (SIL Open Font License, `fonts/`).
 - `phone/`: the Throw button on your turn, the last dice and a map of the
   island with every goose. A phone that drops out never holds up the table:
-  that goose throws by itself after 12 seconds.
+  without a controller that goose throws by itself after 20 seconds.
 - `surface.wgsl`: stone, slate, tiles, plaster, timber, hedge, lake and
   mountains. A model's material picks its kind by `extras.warpSurface`.
 - Headless: `scripts/shots.json` shows every special square

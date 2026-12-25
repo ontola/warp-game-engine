@@ -14,7 +14,7 @@ local v = vector.create
 
 local BOT_THINK = 1.1
 -- A person whose phone is gone gets this long, then their goose throws by itself.
-local AWAY_SECONDS = 12
+local AWAY_SECONDS = 20
 
 local function key(id): string return tostring(id) end
 local function hex(c: vector): string
@@ -146,6 +146,8 @@ local function tick(dt: number, input)
 	for _, p in players.list() do
 		local inp = input[p.id]
 		if not p.bot and inp and inp.pressed.south then
+			state.pads = state.pads or {}
+			state.pads[key(p.id)] = true
 			local i = seat_of(p.id)
 			if g.phase == "over" then
 				if game.time() - state.over_at > 3 then new_game() end
@@ -164,9 +166,10 @@ local function tick(dt: number, input)
 				throw(i)
 			end
 		else
-			-- Someone whose phone dropped out never holds up the table.
+			-- Someone without an open phone never holds up the table; with a
+			-- controller in hand they take their time.
 			local id = g.players[i].id
-			if state.had_phone and state.had_phone[key(id)] and not phone.connected(id) and game.time() - state.turn_at > AWAY_SECONDS then
+			if not (state.pads and state.pads[key(id)]) and not phone.connected(id) and game.time() - state.turn_at > AWAY_SECONDS then
 				throw(i)
 			end
 		end
@@ -185,7 +188,7 @@ local function whose(i: number): string
 	if is_bot(i) then return `{state.names[i]} is throwing…` end
 	local p = players.get(state.g.players[i].id)
 	if p and phone.connected(p.id) then return `{state.names[i]}: throw on your phone` end
-	return `{state.names[i]}: press A to throw`
+	return `{state.names[i]}: open the game on your phone, or press A`
 end
 
 local function phone_message(p, data)
@@ -209,11 +212,7 @@ local function phone_message(p, data)
 end
 
 local function phone_changed(p, on: boolean)
-	state.had_phone = state.had_phone or {}
-	if on then
-		state.had_phone[key(p.id)] = true
-		phone.send(p.id, view(p))
-	end
+	if on then phone.send(p.id, view(p)) end
 end
 
 local function players_changed()

@@ -52,6 +52,8 @@ cargo run --release -p warp -- run games/pocket-aces --players 2
 - Controllers work too: A check/call, B fold, X raise (stick sets the
   amount), hold Y to peek at your cards on the TV. Before the first deal
   everyone taps Ready on the phone or presses A.
+- Before the first hand, someone without an open phone or a press of A
+  holds up the ready ones for 20 seconds at most.
 - A phone that leaves never pauses the table: that player gets 20 seconds
   per turn, then checks or folds, and the TV says "Away".
 - Settings from the app: starting chips, big blind, seconds per turn.

@@ -270,7 +270,8 @@ local function hint(t: string, sw: number, sh: number, s: number)
 	text(t, (sw - w) / 2, sh - 80 * s, 26 * s, BONE, "center", w)
 end
 
-function M.draw(state, tv_team: number, mover)
+-- `grace`: seconds until the house acts for someone who is not here.
+function M.draw(state, tv_team: number, mover, grace: number?)
 	local sw, sh = hud.size()
 	local s = sh / 1080
 	local g, sv = state.g, state.show
@@ -305,11 +306,14 @@ function M.draw(state, tv_team: number, mover)
 		text("Hidden Armies", 0, sh * 0.155, 112 * s, "#f3e2b4", "center", sw, true, 6 * s)
 		rule(sw / 2, sh * 0.155 + 140 * s, 760 * s, s, METAL[1])
 		text("Arrange your army on your phone. Only you can see your ranks.", 0, sh * 0.155 + 156 * s, 34 * s, BONE, "center", sw, false, 3 * s)
-		if tv_team > 0 then hint("No phone?  A: ready   Y: new setup", sw, sh, s) end
+		if grace then hint(`Open the game on your phone, or the house sets up in {math.max(0, math.ceil(grace))} s`, sw, sh, s)
+		elseif tv_team > 0 then hint("No phone?  A: ready   Y: new setup", sw, sh, s) end
 	else
 		headline(state, sw, sh, s)
 		if g.phase == "over" and not sv.busy then
 			hint("Play again: tap it on a phone, or press A", sw, sh, s)
+		elseif grace then
+			hint(`Open the game on your phone, or the house moves in {math.max(0, math.ceil(grace))} s`, sw, sh, s)
 		elseif tv_team > 0 and g.turn == tv_team and not sv.busy and g.phase == "play" then
 			hint("Pick a piece with A, then where it goes. B lets go.", sw, sh, s)
 		end

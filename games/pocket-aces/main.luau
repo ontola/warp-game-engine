@@ -128,6 +128,17 @@ local function ready_count(): (number, number)
 	return n, total
 end
 
+-- Only people without an open phone keep the table from its first hand.
+-- They keep their seat; their turns pass until they turn up.
+local function only_absent(): boolean
+	local n = ready_count()
+	if n == 0 then return false end
+	for _, s in human_seats() do
+		if not state.ready[key(s.id)] and connected(s.id) then return false end
+	end
+	return true
+end
+
 -- Send the public portraits on connection and lobby edits, never with
 -- every tick of the turn clock. Keys are session ids, not profile ids.
 local function portraits()
@@ -376,7 +387,7 @@ end
 local function begin_if_ready()
 	if state.phase ~= "ready" then return end
 	local n, total = ready_count()
-	if n < total then return end
+	if n < total and (state.absent_time or 0) < AWAY_SECONDS then return end
 	state.phase = "play"
 	deal()
 end
@@ -417,6 +428,7 @@ local function new_table()
 	R.setup(state.g, roster_now(), chips(), blind(), random.int(1, 2000000000), false)
 	state.phase = "ready"
 	state.ready = {}
+	state.absent_time = 0
 	state.left = {}
 	state.raise = {}
 	state.seen = { hand = 0, board = 0, turn = 0, over = true }
@@ -609,6 +621,11 @@ local function tick(dt: number, input)
 		controller(s.id, inp)
 	end
 	gg = state.g
+	if state.phase == "ready" then
+		state.absent_time = if only_absent() then (state.absent_time or 0) + dt else 0
+		if state.absent_time >= AWAY_SECONDS then begin_if_ready() end
+		gg = state.g
+	end
 	if state.phase == "play" then
 		if gg.over then
 			state.between += dt
@@ -767,7 +784,9 @@ local function draw()
 	end
 	if waiting then
 		local n, total = ready_count()
-		H.caption(sw, `Pocket Aces    ·    {n} / {total} ready`, "Tap Ready on your phone or press A")
+		local left = math.max(0, math.ceil(AWAY_SECONDS - (state.absent_time or 0)))
+		H.caption(sw, `Pocket Aces    ·    {n} / {total} ready`,
+			if n < total and only_absent() then `The first hand is dealt in {left} s` else "Tap Ready on your phone or press A")
 	elseif gg.over then
 		local winner = gg.winners and #gg.winners == 1 and gg.players[R.seat_of(gg, gg.winners[1])]
 		H.caption(sw, gg.result, `Next hand in {math.max(0, math.ceil(BETWEEN - state.between))}s`, winner)
