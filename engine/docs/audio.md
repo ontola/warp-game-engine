@@ -108,6 +108,13 @@ traction and regaining grip as a mono WAV.
 
 - Clips: `load_clip` decodes WAV (PCM 8/16/24/32-bit or float), Ogg
   Vorbis and FLAC to mono at `SAMPLE_RATE`.
+- `surround(at, ears, unit)` places a clip for the nearest ear: distance and
+  a stereo pan as `spatial`, plus an azimuth, which on an output with more
+  than two channels pans it around all speakers (`Play::azimuth`,
+  `Layout::gains`). Without an azimuth a clip stays on the front pair. A
+  source that writes its own frames must not fill every channel with its
+  mono mix: on a 5.1 TV that plays it on the centre, the subwoofer and both
+  rear speakers too.
 - `sfx(max_voices, sr)` returns a sender for the game and a mixer for the
   audio callback. The sender plays clips with gain, pitch, equal-power pan
   and a distance low-pass, and runs looping beds whose gain the game moves

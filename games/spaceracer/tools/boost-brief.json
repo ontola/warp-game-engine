@@ -1,0 +1,15 @@
+{
+ "style": "Space Racer: hovering jet racers at 1,000+ km/h on an F-Zero-like track, one shared TV with surround speakers. While a player boosts, lightning arcs from the engines and the exhaust flares. The sound sits on top of a turbine bed. The director rejected the previous boost: 'too boomy, as if there is a kick in it, and too short'. So: NO kick, thump, boom, bang or explosion, no heavy sub bass; a sustained, energetic, airy and electric sound held as long as the boost lasts. Real recordings only, steady enough to loop, no voices, birds, music or background noise.",
+ "sounds": {
+  "arc": {
+   "what": "continuous high-voltage electricity: a Tesla coil or Jacob's ladder, dense crackling and spitting arcs, bright and dangerous, steady for the whole clip, without silent gaps and without thunder",
+   "role": "loops during a boost, the lightning coming out of the car", "len": [1.5, 5],
+   "q": ["tesla coil", "electric arc", "jacobs ladder", "high voltage arc", "electricity crackle", "electric sparks", "welding arc", "arc welder", "high voltage buzz"]
+  },
+  "roar": {
+   "what": "a steady jet afterburner or rocket or gas torch roar: tearing, hissing pressure, mostly mid and high, not a low rumble, constant level",
+   "role": "loops during a boost, the thrust under the lightning", "len": [2, 6],
+   "q": ["afterburner", "jet engine roar", "jet takeoff", "blowtorch", "gas torch", "propane burner", "hot air balloon burner", "rocket engine", "flamethrower", "jet engine"]
+  }
+ }
+}
