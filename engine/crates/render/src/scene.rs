@@ -31,6 +31,8 @@ pub const NO_AMBIENT_OCCLUSION: u32 = 128;
 pub const BLEND: u32 = 256;
 /// Leaf or needle material with diffuse transmission. May also use alpha-tested coverage.
 /// `metal` is its breadth: 0 needles, 1 broad leaves, which pass more light.
+/// With an alpha-tested texture it says what the card is instead: 1 for a spray
+/// painted on a flat card, which dissolves when the camera looks along it.
 pub const THIN_FOLIAGE: u32 = 512;
 /// Self-lit surface (lava, lamps, tracers): adds `tint * scale` nits of
 /// radiance; `scale` is the emission, not a repeat. With a texture `layer`

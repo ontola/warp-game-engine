@@ -109,8 +109,11 @@ fn load(scene: &mut Scene, name: &str, height: f32, dir: &Path) -> Result<Model,
         Some(near)
     };
     for p in near.iter().flatten().chain(&far).flatten() {
-        let m = scene.materials[p.material as usize];
-        if m.flags & THIN_FOLIAGE != 0 && !scene.halftone_layers.contains(&m.layer) { scene.halftone_layers.push(m.layer); }
+        let m = &mut scene.materials[p.material as usize];
+        if m.flags & THIN_FOLIAGE == 0 { continue; }
+        m.metal = 1.0;
+        let layer = m.layer;
+        if !scene.halftone_layers.contains(&layer) { scene.halftone_layers.push(layer); }
     }
     let strips = woodland::terminal_lods(scene, &far, Some(Mode::Strips));
     // The strips shade a leaf by how far it hangs below the tip, in crown
