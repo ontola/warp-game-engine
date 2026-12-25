@@ -73,6 +73,8 @@ pub(super) struct Mesh {
 /// in body heights, which is about one pixel at the largest size it is
 /// drawn at (`reserve_slot` in humans.wgsl).
 pub(super) const REDUCED: [(u32, f32); 2] = [(5, 0.003), (6, 0.001)];
+/// person-reduced.bin starts with a SHA-256 of what it was made from.
+const SOURCE_BYTES: usize = 32;
 #[cfg(test)]
 const EYE: u32 = 6;
 #[cfg(test)]
@@ -280,8 +282,8 @@ impl Mesh {
     pub(super) fn anatomical_levels() -> [Self; 3] {
         let full = Self::anatomical();
         let bytes = include_bytes!("../../../../assets/humans/person-reduced.bin");
-        let word = |i: usize| u32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap()) as usize;
-        let mut cursor = 4 * REDUCED.len();
+        let word = |i: usize| u32::from_le_bytes(bytes[SOURCE_BYTES + i * 4..][..4].try_into().unwrap()) as usize;
+        let mut cursor = SOURCE_BYTES + 4 * REDUCED.len();
         let reduced = std::array::from_fn::<_, 2, _>(|level| {
             let end = cursor + 2 * word(level);
             let indices: Vec<u32> = bytes[cursor..end].chunks_exact(2).map(|v| u32::from(u16::from_le_bytes([v[0], v[1]]))).collect();
@@ -670,8 +672,18 @@ pub(super) fn person(bin: u32, far: Far) -> Mesh {
 mod tests {
     use super::*;
 
-    /// The index lists of person-reduced.bin: two u32 counts, then u16 indices
-    /// into person.bin's vertices.
+    /// What the reduced bodies depend on. Another compiler may round the
+    /// simplifier differently, so their own bytes are no test of freshness.
+    fn reduced_source() -> [u8; SOURCE_BYTES] {
+        use sha2::Digest;
+        let mut hash = sha2::Sha256::new();
+        hash.update(include_bytes!("../../../../assets/humans/person.bin"));
+        for (bin, error) in REDUCED { hash.update(bin.to_le_bytes()); hash.update(error.to_le_bytes()); }
+        hash.finalize().into()
+    }
+
+    /// person-reduced.bin: its source, two u32 counts, then u16 indices into
+    /// person.bin's vertices.
     fn cook_reduced() -> Vec<u8> {
         let full = Mesh::anatomical();
         let positions: Vec<[f32; 3]> = full.vertices.iter().map(|v| v.pos).collect();
@@ -688,7 +700,8 @@ mod tests {
             println!("within {error}: {} of {} triangles", indices.len() / 3, full.indices.len() / 3);
             meshopt::optimize_vertex_cache(&indices, positions.len())
         });
-        let mut bytes: Vec<u8> = levels.iter().flat_map(|l| (l.len() as u32).to_le_bytes()).collect();
+        let mut bytes = reduced_source().to_vec();
+        bytes.extend(levels.iter().flat_map(|l| (l.len() as u32).to_le_bytes()));
         bytes.extend(levels.iter().flatten().flat_map(|&i| (i as u16).to_le_bytes()));
         bytes
     }
@@ -702,7 +715,7 @@ mod tests {
 
     #[test]
     fn reduced_bodies_match_the_cooked_person_and_cost_a_fraction() {
-        assert!(cook_reduced() == include_bytes!("../../../../assets/humans/person-reduced.bin"),
+        assert_eq!(reduced_source(), include_bytes!("../../../../assets/humans/person-reduced.bin")[..SOURCE_BYTES],
             "person.bin or the reduction changed: run write_reduced_bodies");
         let [full, middle, near] = Mesh::anatomical_levels();
         assert!(middle.indices.len() * 6 < full.indices.len() && near.indices.len() * 5 < full.indices.len() * 2);
