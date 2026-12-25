@@ -189,18 +189,20 @@ pub fn add(scene: &mut Scene, coat: i32, cloth: i32) -> (Vec<Meshes>, Vec<Stain>
     let mut warm = |nits: f32, sheen: f32| scene.add_material(Material { tint: [sheen; 3], layer: -1, roughness: 0.9, flags: EMISSIVE, scale: nits / sheen, metal: 0.0 });
     let steps = [1.0f32, 0.62, 0.42, 0.32];
     let bare: [u32; HEAT] = steps.map(|s| warm(24_000.0 * s, 0.25));
-    let dressed: [u32; HEAT] = steps.map(|s| warm(13_000.0 * s, 0.25));
-    let steel = warm(5_000.0, 0.25);
+    let dressed: [u32; HEAT] = steps.map(|s| warm(9_000.0 * s, 0.25));
+    // Helmet and vest shield it, the rifle is hardly warmer than the grass.
+    let kit: [u32; HEAT] = steps.map(|s| warm(5_500.0 * s, 0.25));
+    let steel = warm(1_800.0, 0.25);
     let all = men().iter().map(|man| {
         let own = man.model.surface_materials(scene);
         let day = |m: u32| match m { cut::CAP => flesh, m if m >= GEAR => gear[(m - GEAR) as usize], m => own[m as usize] };
-        let hot = |m: u32, step: usize| match m { cut::CAP => bare[step], m if m == GEAR + 2 => steel, _ => dressed[step] };
+        let hot = |m: u32, step: usize| match m { cut::CAP => bare[step], m if m == GEAR + 2 => steel, m if m == GEAR => kit[step], _ => dressed[step] };
         let mut add = |mesh: &ClusterMesh, f: &dyn Fn(u32) -> u32| scene.add_mesh(&copy(mesh).with_materials(f));
         Meshes { whole: [add(&man.whole, &day), add(&man.whole, &|m| hot(m, 0))],
             pieces: man.pieces.iter().zip(&man.warm).map(|((mesh, _), warm)| std::array::from_fn(|n| if n == 0 { add(mesh, &day) } else { add(warm, &|m| hot(m, n - 1)) })).collect() }
     }).collect();
     // A thin film is as cold as the grass almost at once, the pool stays warm.
-    let glow: [[u32; crate::blood::SHADES]; HEAT] = steps.map(|s| [0.26, 0.36, 0.50, 0.70, 0.95].map(|thick| scene.add_material(Material { tint: [0.05; 3], layer: -1, roughness: 0.95, flags: EMISSIVE, scale: 24_000.0 * s * thick / 0.05, metal: 0.0 })));
+    let glow: [[u32; crate::blood::SHADES]; HEAT] = steps.map(|s| [0.12, 0.19, 0.30, 0.50, 0.90].map(|thick| scene.add_material(Material { tint: [0.05; 3], layer: -1, roughness: 0.95, flags: EMISSIVE, scale: 24_000.0 * s * thick / 0.05, metal: 0.0 })));
     let stains = (0..SPLASHES as u32).map(|k| std::array::from_fn(|n| scene.add_mesh(&crate::blood::splash(k + 1, if n == 0 { blood } else { glow[n - 1] })))).collect();
     (all, stains)
 }

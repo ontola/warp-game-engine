@@ -477,6 +477,16 @@ fn eye_axes(fov: [f32; 4], size: [u32; 2]) -> ([f32; 2], [f32; 2]) {
     ([-l * scale[0], u * scale[1]], scale)
 }
 
+/// The size of the camera's picture on the cockpit's display: no more than its
+/// feed keeps.
+const FEED: [u32; 2] = [512, 384];
+/// It is drawn to the right of the eyes.
+fn feed_rect(cam: Camera, size: [u32; 2]) -> render::ViewRect { render::ViewRect { cam, x: size[0] * 2, y: 0, w: FEED[0], h: FEED[1].min(size[1]) } }
+/// The eyes next to each other.
+fn eye_rects(eyes: impl Iterator<Item = Camera>, size: [u32; 2]) -> Vec<render::ViewRect> {
+    eyes.enumerate().map(|(i, cam)| render::ViewRect { cam, x: i as u32 * size[0], y: 0, w: size[0], h: size[1] }).collect()
+}
+
 /// What the headset shows while the world builds: that it is alive, roughly
 /// how far it is, and the controls to read meanwhile.
 pub fn loading_screen(seconds: f32) -> HudDrawList {
@@ -519,6 +529,19 @@ impl warp_xr::Game for VrGame {
         if self.game.fly.patient && self.game.fly.gpu.is_none() {
             self.game.fly.gpu = Some(gpu.clone());
             self.game.fly.terrain_views = self.game.headset_terrain(1.0, size[1]);
+            // One frame nobody sees, as large as the first they will: the
+            // renderer makes its targets and last pipelines in it.
+            let (effects, at) = (self.game.fly.warm.take(), self.game.world.body.pos + Vec3::Y * 2.0);
+            self.game.fly.warm = Some(std::sync::Arc::new(move |gpu, renderer, light| {
+                if let Some(effects) = &effects { effects(gpu, renderer, light)?; }
+                let cam = Camera { pos: at, target: at + Vec3::NEG_Z, fov_y: 1.6, near: 0.05 };
+                let mut rects = eye_rects([cam; 2].into_iter(), size);
+                rects.push(feed_rect(cam, size));
+                renderer.set_lighting_focus(&vec![at; rects.len()])?;
+                renderer.try_render_into(gpu, &rects, light, &render::Renderer::output_texture(gpu, size[0] * 2 + FEED[0], size[1]))?;
+                gpu.settle();
+                Ok(())
+            }));
             self.game.fly.rebuild()?;
             self.loading = std::time::Instant::now();
         }
@@ -778,10 +801,8 @@ impl warp_xr::Game for VrGame {
         if let Some(p) = &mut self.passes { p.collect(gpu, renderer); }
         renderer.set_camera_up_axes(&cams.iter().map(|c| c.1).collect::<Vec<_>>());
         if full && !round { renderer.set_camera_projections(&[]); } else { renderer.set_camera_projections(&eyes.map(Eye::projection)); }
-        let mut rects: Vec<render::ViewRect> = if full && !round { (0..2).map(|i| render::ViewRect { cam: cams[i].0, x: i as u32 * window[0], y: 0, w: window[0], h: window[1] }).collect() } else { eyes.iter().enumerate().map(|(i, e)| render::ViewRect { cam: e.camera(), x: i as u32 * size[0], y: 0, w: size[0], h: size[1] }).collect() };
-        // On the cockpit's display alone the picture needs no more than its feed keeps.
-        let picture = [512, 384.min(size[1])];
-        if feed { rects.push(render::ViewRect { cam: cams[2].0, x: size[0] * 2, y: 0, w: picture[0], h: picture[1] }); }
+        let mut rects: Vec<render::ViewRect> = if full && !round { (0..2).map(|i| render::ViewRect { cam: cams[i].0, x: i as u32 * window[0], y: 0, w: window[0], h: window[1] }).collect() } else { eye_rects(eyes.iter().map(|e| e.camera()), size) };
+        if feed { rects.push(feed_rect(cams[2].0, size)); }
         // Shadows and sky light gathered round one point for every view (the
         // ground below the aircraft, as terrain_fly does), so that the sun is
         // drawn once and not for each eye.
@@ -789,7 +810,7 @@ impl warp_xr::Game for VrGame {
         renderer.set_lighting_focus(&vec![Vec3::new(p.x, self.game.fly.ground(p.x, p.z).min(p.y), p.z); rects.len()])?;
         // The gunner's two ways of looking share one size: changing costs a frame.
         let beside = full || feed || display.is_some();
-        let scene_w = size[0] * 2 + if beside { picture[0] } else { 0 };
+        let scene_w = size[0] * 2 + if beside { FEED[0] } else { 0 };
         if self.scene.as_ref().is_none_or(|s| s.width() != scene_w || s.height() != size[1]) {
             self.scene = Some(render::Renderer::output_texture(gpu, scene_w, size[1]));
         }

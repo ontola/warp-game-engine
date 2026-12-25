@@ -43,7 +43,7 @@ impl Topology {
     }
 
     pub fn write(&self, gpu: &Gpu, region: usize, offset: u64, bytes: &[u8]) {
-        if !bytes.is_empty() { gpu.queue.write_buffer(&self.buffer, self.regions[region].0 + offset, bytes); }
+        if !bytes.is_empty() { gpu.write_pieces(&self.buffer, self.regions[region].0 + offset, bytes); }
     }
 
     /// One region alone, as its own binding.

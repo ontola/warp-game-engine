@@ -135,7 +135,7 @@ type Ready = Result<(Option<(render::Renderer, ProceduralTerrain)>, Scene, Light
 /// ([`Fly::scene_extra`]), and the value it gets back with the scene.
 pub(crate) type Extra = Box<dyn std::any::Any + Send>;
 /// What a game compiles on a renderer before its first frame ([`Fly::warm`]).
-pub(crate) type Warm = Arc<dyn Fn(&render::Gpu, &mut render::Renderer) -> Result<(), String> + Send + Sync>;
+pub(crate) type Warm = Arc<dyn Fn(&render::Gpu, &mut render::Renderer, &Lighting) -> Result<(), String> + Send + Sync>;
 pub(crate) type SceneExtra = Arc<dyn Fn(&mut Scene) -> Extra + Send + Sync>;
 
 /// What goes into a scene besides the terrain; changing it rebuilds.
@@ -467,7 +467,7 @@ impl Fly {
                     let (mut renderer, mut terrain) = renderer_for(&gpu, &scene, &light, pool.clone(), settings);
                     // Thousands of first patches: 130 ms in the first frame.
                     if !terrain_views.is_empty() { terrain.update(&gpu, &renderer, &terrain_views)?; }
-                    if let Some(warm) = &warm { warm(&gpu, &mut renderer)?; }
+                    if let Some(warm) = &warm { warm(&gpu, &mut renderer, &light)?; }
                     Ok((renderer, terrain))
                 });
                 eprintln!("terrain stream: scene_cpu_ms={scene_ms:.2} renderer_build_wall_ms={:.2}", renderer_started.elapsed().as_secs_f64()*1000.0);
@@ -658,6 +658,9 @@ impl Game for Fly {
             if let Some(terrain) = &mut self.terrain { terrain.select_in_background(); }
             if let (Some(t), Some(stand)) = (&mut self.inspector, area.stand) {
                 t.install(stand, scene);
+            } else {
+                // Freeing the finished scene's arrays held the first frame up for 15 ms.
+                background(move || drop(scene));
             }
             self.light = light;
             self.world_at = world_at;

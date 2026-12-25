@@ -2476,10 +2476,14 @@ async fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&i
     });
     let build_wall_ms=crate::startup_profile::elapsed(build_start);
     let upload_start=enabled.then(web_time::Instant::now);
+    let mut unsettled = 0;
     for (layer, (levels,_)) in chains.iter().enumerate() {
         let first = if tail.get(layer).copied().unwrap_or(false) { mips - crate::texture_stream::TAIL.min(size).ilog2() - 1 } else { 0 };
         crate::texture_stream::upload(gpu, &tex, layer as u32, first, levels, encoding);
+        unsettled += levels.iter().map(Vec::len).sum::<usize>();
+        if unsettled >= Gpu::PIECE { gpu.settle(); unsettled = 0; }
     }
+    if unsettled > 0 { gpu.settle(); }
     let upload_cpu_ms=crate::startup_profile::elapsed(upload_start);
     let layers=if enabled {chains.iter().map(|(_,p)|p.clone()).collect()}else{Vec::new()};
     let release_start=enabled.then(web_time::Instant::now);
