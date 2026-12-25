@@ -31,13 +31,30 @@ fn field_unpack(uv: vec2<f32>) -> array<f32, 7> {
         f32(b & 255u) / 255.0, w * w * 2.55, f32((b >> 14u) & 31u) / 31.0, f32((b >> 19u) & 31u) / 31.0);
 }
 
+// Heights of the triangle's corners, set by the caller before field_surface.
+var<private> field_corner_y: vec3<f32>;
+
+// Water depth per corner, below zero on dry ground beside open water: how far
+// that corner stands above it. A dry corner knows only that it is dry, and
+// blending its 0 painted water right up to it, so the shore ran along the
+// mesh in teeth. The surface at a wet corner is the water's own level.
+fn field_shore(depth: vec3<f32>) -> vec3<f32> {
+    // Packing rounds a full film to 0.041 m, the next step is 0.052.
+    let open = step(vec3<f32>(1.15 * WATER_FILM), depth);
+    let n = open.x + open.y + open.z;
+    if n == 0.0 || n == 3.0 { return depth; }
+    let level = dot(field_corner_y, open) / n;
+    return select(min(depth, vec3<f32>(level) - field_corner_y), depth, open > vec3<f32>(0.5));
+}
+
 fn field_attr(s: SurfaceIn) -> FieldAttr {
     let a = field_unpack(s.uv0);
     let b = field_unpack(s.uv1);
     let c = field_unpack(s.uv2);
     var v: array<f32, 7>;
     for (var k = 0; k < 7; k++) { v[k] = a[k] * s.bary.x + b[k] * s.bary.y + c[k] * s.bary.z; }
-    return FieldAttr(v[0], v[1], v[2], v[3], v[4], v[5], v[6]);
+    let water = max(dot(field_shore(vec3<f32>(a[4], b[4], c[4])), s.bary), 0.0);
+    return FieldAttr(v[0], v[1], v[2], v[3], water, v[5], v[6]);
 }
 
 // Integer-hash value noise: the shared sin hash breaks up into flat

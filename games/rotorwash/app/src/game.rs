@@ -86,6 +86,8 @@ pub struct Rotorwash {
     layout: Option<Layout>,
     screen: Option<render::screen::Screen>,
     screen_turn: usize,
+    /// What each display last showed ([`HudDrawList::fingerprint`]).
+    screens_shown: [Option<u64>; 7],
     relief: Option<Relief>,
     relief_building: Option<Receiver<Relief>>,
     /// What the vehicles lost, and the parts they come apart in.
@@ -261,17 +263,24 @@ impl Rotorwash {
         let on_ground = |p: Vec2| Vec3::new(p.x, fly.ground(p.x, p.y), p.y);
         let first = rotorwash::mission::route(on_ground(site), on_ground(camp), |x, z| fly.ground(x, z))[0];
         let heading = (first.x - site.x).atan2(site.y - first.z);
-        fly.pads.push(render::world_constraints::Footprint::rect(site, Vec2::new(70.0, 70.0), -heading, 30.0, None).bare(1.0));
         let (mut lo, mut hi) = (Vec2::ZERO, Vec2::ZERO);
         for t in &def.targets { let q = Vec2::new(t.east, -t.north); lo = lo.min(q); hi = hi.max(q); }
-        fly.pads.push(render::world_constraints::Footprint::rect(camp + (lo + hi) * 0.5, hi - lo + Vec2::splat(36.0), 0.0, 40.0, None).bare(1.0));
+        for (centre, size, yaw, feather) in [(site, Vec2::splat(70.0), -heading, 30.0), (camp + (lo + hi) * 0.5, hi - lo + Vec2::splat(36.0), 0.0, 40.0)] {
+            let (seed, style) = (fly.seed, fly.style());
+            let level = render::terrain_field::height(centre.x, centre.y, seed, &style);
+            fly.pads.extend(crate::yard::plot(centre, size, yaw, feather, level, seed));
+            fly.roads.push(crate::yard::road(centre, size, level, |p| {
+                let s = render::terrain_field::eval(p.x, p.y, 4.0, seed, &style);
+                (s.water <= 0.0 && s.wet < 0.7).then_some(s.pos.y)
+            }));
+        }
         let camp = camp - site;
         def.objective.at(camp.x, camp.y);
         fly.bake_track();
         let frame = rotorwash::flight::Airframe::default();
         let base = Vec3::new(site.x, fly.ground(site.x, site.y) - frame.wheels[0].y + 0.02, site.y);
         let plan = Plan::place(&def, base, heading, |x, z| fly.ground(x, z));
-        let mut game = Self { world: World::new(cockpit.clone(), plan), fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0,
+        let mut game = Self { world: World::new(cockpit.clone(), plan), fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 7],
             relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: [TargetKind::Truck, TargetKind::Aa].map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::default(), since_hit: 9.0, autocrew: false, fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
         game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
         if game.opts.remember { game.settings = Settings::load(); }
@@ -472,6 +481,7 @@ impl Rotorwash {
     pub fn step(&mut self, humans: [Option<SeatInput>; 2]) {
         // `autocrew`: nobody plays, the computer flies and shoots.
         let humans = if self.autocrew { [None; 2] } else { humans };
+        let mut clock = crate::timing::Clock::start();
         let dt = 1.0 / TICK_HZ;
         let ground = Land::new(&self.fly, &self.land, self.world.body.pos);
         let mut inputs = [SeatInput::default(); 2];
@@ -483,10 +493,13 @@ impl Rotorwash {
                 None => SeatInput::default(),
             };
         }
+        clock.lap("computer crew");
         self.world.tick(inputs, &ground);
+        clock.lap("simulation");
         // terrain_fly's clock (clouds, wind) runs at its own 60 Hz.
         if self.world.tick % 2 == 0 { self.fly.ticks += 1; }
         self.events();
+        clock.lap("events and sound");
     }
 
     /// Move player `view` to the other seat; the computer takes the one left.
@@ -840,11 +853,15 @@ impl Rotorwash {
         self.fly.turn = (0.0, 0.0);
         self.fly.views = views.iter().map(|v| v.0).collect();
         self.fly.terrain_views = if self.vr { self.headset_terrain(frame.alpha, frame.size[1]) } else { Vec::new() };
+        let mut clock = crate::timing::Clock::start();
         let draw = self.fly.draw(frame)?;
+        clock.lap("landscape");
+        clock.part("landscape: terrain patches", self.fly.last_updates[0]);
         if let Some(extra) = self.fly.extra.take() {
             let built = extra.downcast::<Result<Layout, String>>().map_err(|_| "scene extra is not a rig")?;
             self.layout = Some((*built)?);
             self.fx_ready = false;
+            self.screens_shown = [None; 7];
         }
         if let Some(rx) = &self.relief_building { if let Ok(r) = rx.try_recv() { self.relief = Some(r); self.relief_building = None; } }
         let time = self.world.tick as f32 / TICK_HZ;
@@ -858,6 +875,7 @@ impl Rotorwash {
         if let (Some(layout), Some(renderer)) = (&mut self.layout, frame.renderer()) {
             let instances = layout.pose(&self.world, alpha, &watch, &self.wrecks, time);
             renderer.update_instances(frame.gpu, layout.first(), &instances)?;
+            clock.lap("aircraft and vehicles");
             renderer.set_camera_up_axes(&views.iter().map(|v| v.1).collect::<Vec<_>>());
             if !self.fx_ready {
                 // Compiled while the scene loads, not in the first hit's frame.
@@ -872,22 +890,30 @@ impl Rotorwash {
             self.fx.flush(frame.gpu, renderer, time)?;
             self.sparks.flush(frame.gpu, renderer, time)?;
             layout.debris.flush(frame.gpu, renderer)?;
-            // One display a frame.
+            clock.lap("effects");
+            // One display a frame: the next of the seven that has changed.
             if self.screen.is_none() { self.screen = Some(render::screen::Screen::new(frame.gpu)?); }
-            let k = self.screen_turn % 7;
-            self.screen_turn += 1;
-            let mut list = HudDrawList::new([render::screen::SIZE; 2]);
-            let (layer, back) = match k {
-                4 => { displays::aux(&mut list, &self.world); (layout.aux, [0.004, 0.004, 0.004, 1.0]) }
-                5 => { displays::tedac(&mut list, &self.world); (layout.tedac, [0.0, 0.012, 0.004, 1.0]) }
-                6 => { displays::paper(&mut list, &self.world); (layout.paper, displays::PAPER) }
-                _ => {
-                    let (seat, side) = (Seat::from_index(k / 2), k % 2);
-                    displays::draw(&mut list, &self.world, seat, side, self.relief.as_ref());
-                    (layout.screens[seat.index()][side], [0.0, 0.012, 0.006, 1.0])
-                }
-            };
-            if let Some(screen) = &mut self.screen { screen.draw(frame.gpu, renderer, layer, back, &list)?; }
+            for _ in 0..self.screens_shown.len() {
+                let k = self.screen_turn % self.screens_shown.len();
+                self.screen_turn += 1;
+                let mut list = HudDrawList::new([render::screen::SIZE; 2]);
+                let (layer, back) = match k {
+                    4 => { displays::aux(&mut list, &self.world); (layout.aux, [0.004, 0.004, 0.004, 1.0]) }
+                    5 => { displays::tedac(&mut list, &self.world); (layout.tedac, [0.0, 0.012, 0.004, 1.0]) }
+                    6 => { displays::paper(&mut list, &self.world); (layout.paper, displays::PAPER) }
+                    _ => {
+                        let (seat, side) = (Seat::from_index(k / 2), k % 2);
+                        displays::draw(&mut list, &self.world, seat, side, self.relief.as_ref());
+                        (layout.screens[seat.index()][side], [0.0, 0.012, 0.006, 1.0])
+                    }
+                };
+                let print = list.fingerprint();
+                if self.screens_shown[k] == Some(print) { continue; }
+                self.screens_shown[k] = Some(print);
+                if let Some(screen) = &mut self.screen { screen.draw(frame.gpu, renderer, layer, back, &list)?; }
+                break;
+            }
+            clock.lap("cockpit display");
         }
         Ok(draw)
     }
