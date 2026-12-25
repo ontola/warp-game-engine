@@ -16,17 +16,17 @@
   {
    "name": "wizard duel",
    "warmup": 60,
-   "frames": 360,
+   "frames": 720,
    "setup": [
-    "lua return debug.duel('wizard','knight')"
+    "lua local r=debug.duel('wizard','knight') assert(r=='ok',r)"
    ]
   },
   {
    "name": "dragon duel",
    "warmup": 60,
-   "frames": 360,
+   "frames": 720,
    "setup": [
-    "lua return debug.duel('dragon','captain')"
+    "lua local r=debug.duel('dragon','captain') assert(r=='ok',r)"
    ]
   }
  ]

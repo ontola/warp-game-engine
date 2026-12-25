@@ -72,7 +72,7 @@ function M.build(seed: number)
 		world.spawn("cube", { pos = vec(mid.x, M.TOP - 0.075, mid.z), size = vec(0.84, 0.02, 1.84), color = "#1f6f7c", roughness = 0.05, surface = 3, solid = false, tag = "scenery" })
 	end
 	-- The woods on the lower slopes of the mountains.
-	for i = 1, #woods - 2, if game.phone() then 15 else 3 do
+	for i = 1, #woods - 2, if game.phone() then 15 else 6 do
 		put(`assets/trees/spruce-low-{i % 4}.gltf`, vec(woods[i], woods[i + 1] - 0.5, woods[i + 2]), i * 1.7, 0.55 + 0.45 * math.abs(sin(i * 3.1)))
 	end
 	-- Firs outside the court, thicker away from the board.
