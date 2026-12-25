@@ -1,0 +1,6 @@
+02:37:23 hex-1p-1440.main warm exit 0 17s
+02:37:35 hex-1p-1440.night warm exit 0 12s
+02:37:45 hex-1p-1440.main r1 exit 0 10s
+02:37:56 hex-1p-1440.night r1 exit 0 10s
+02:38:05 hex-1p-1440.main r2 exit 0 9s
+02:38:15 hex-1p-1440.night r2 exit 0 9s
