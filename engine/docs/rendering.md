@@ -172,7 +172,7 @@ geometry, voxel splats, proxies) casts into:
   tiles are cleared and redrawn.
 - Past it, a far map (below) or the coarse canopy transmittance.
 
-**One clipmap (default in GPU-forest worlds since 9 November; `KERN_SUN_CLIPMAP=0` restores the separate maps).** Eight
+**One clipmap (default in GPU-forest worlds since 9 November, and in any scene with `Scene::sun_clipmap`; `KERN_SUN_CLIPMAP=0` restores the separate maps).** Eight
 levels per view (24 m to 3072 m from the ground) replace the shared map and
 the anchored far map. From high up the first level grows with the camera's
 height over its lighting focus (`frame.rs` `clipmap_base`: half extent at
@@ -184,7 +184,10 @@ them) share one set: the first of them draws it, the others read it. Every level
 damaged tiles in every level (one pass for all maps, `shadow_damage::MAX_MAPS`
 slots), projections scroll, and only damaged tiles redraw. Level 0 redraws
 every frame; outer levels keep collecting damage between their staggered
-redraws and redraw at once when they move. On a translation by whole texels,
+redraws and redraw at once when they move. In a scene without a GPU forest,
+whole-tree wind redraws the levels to 24 m each frame; wider ones keep the pose
+they were drawn in. There each level also covers 0.75 of its half extent in
+full instead of 0.45, which keeps the trees' own shade crisper. On a translation by whole texels,
 accumulated damage moves with the cached depth (a new tile is damaged when
 any old tile under it was). Only exposed strips and dirty tiles need fresh
 shadows. A new depth range along the same light axis remaps the cached depth
