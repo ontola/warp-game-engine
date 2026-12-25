@@ -71,6 +71,15 @@ through the normal cluster pipeline (cull, raster, shade, shadow). All split
 screen views share one pool. Surface shading lives in
 `shaders/terrain_surface.wgsl`.
 
+Two things split a patch: an estimate of its error from one sample at its
+centre (`Sample::error`), and for cells of 2 m and up the measured distance
+between its triangles and the ground (`surface_error`), which may be
+`Settings::measured_error` times as large. The estimate alone misses the crest
+and the foot of a cliff, and far domes had teeth of 5 to 8 pixels. Measuring
+costs about 0.15 ms a patch, once, spread over threads when there are many. It
+is off in a browser, where the selection runs in the frame. With a full pool
+(a headset sees the whole circle) it is set to 3 instead of 2.
+
 When a camera crosses the movement or rotation threshold, the CPU selects
 the patches required by the view and its sun shadows. It propagates neighbour
 splits from fine levels to coarse levels to balance the quadtree. The balanced
