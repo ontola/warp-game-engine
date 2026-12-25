@@ -195,6 +195,8 @@ Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/a
   - Army camp generated in code, `app/src/camp.rs`: ridge tent, crates under a camouflage net, sandbag ring, fuel drums, lattice mast [reusable, with `kit.rs`]; army lorry and twin gun in `models.rs`.
 - **Logic**
   - Vehicles that come apart: parts blacken, are shot off, fly, bounce and lie burnt, `app/src/wrecks.rs`, with the parts of a truck and an anti-aircraft gun in `app/src/models.rs` [reusable].
+  - An escort: a car, pick-ups and men moved in metres along a road, `sim/src/escort.rs`; a road found through a valley, `sim/src/mission.rs` `valley_road` [reusable]. Pick-up with gun, estate car and rifleman in `app/src/models.rs`.
+  - Trees that hit back: crowns touched by a rotor or hull `sim/src/trees.rs`, asked of the terrain in tiles `app/src/land.rs` [reusable].
   - A flying route along valleys (Dijkstra over the ground's height, rings in the air) `sim/src/mission.rs` `route` [reusable].
   - Helicopter flight model (thrust along the mast, ground effect, ETL, SAS, wheels, rotor strikes) `sim/src/flight.rs` [reusable].
   - Aircraft systems: battery, APU, two turbine starts, generators, rotor governor, cautions `sim/src/systems.rs` [reusable for any vehicle start-up]; what each step sounds, looks and feels like `app/src/wake.rs`.

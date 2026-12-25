@@ -165,6 +165,7 @@ impl Sounds {
                 Event::Destroyed { target } => { let p = world.plan.targets[target].pos; self.play("explosion", &[], far(p, 160.0, 2.0)); }
                 Event::EnemyShot { target } => { let p = world.plan.targets[target].pos; self.play("flak", &[], far(p, 50.0, 0.0)); }
                 Event::Hit { pos } => { self.play("hit", &[], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 6.0, ..Default::default() }, ..Default::default() }.db(-3.0)); }
+                Event::Branches { pos, bite } => { self.play("branches", &[("bite", bite)], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }.db(-6.0 + 9.0 * bite)); }
                 Event::Crash => { self.play("crash", &[], Play::default().db(4.0)); }
                 _ => {}
             }
@@ -208,7 +209,7 @@ mod tests {
         let mut world = World::new(Cockpit::read(&read("cockpit.luau")).unwrap(), Plan::place(&Definition::read(&read("mission.luau")).unwrap(), base, 0.0, |_, _| 0.0));
         let (tx, mut mix) = synth::mixer(synth::Layout::stereo(), 96, 48_000.0);
         let mut sounds = Sounds::new(tx, &data.join("../sounds")).unwrap();
-        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "ground", "lock", "radio", "gun", "burst", "explosion", "flak", "hit", "crash",
+        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "ground", "lock", "radio", "gun", "burst", "explosion", "flak", "hit", "branches", "crash",
             "switch_dead", "pen", "pump", "brake_release", "generator", "servos", "park_release", "light_off", "display", "ready"] {
             assert!(sounds.patches.contains_key(name), "{name} is played but no patch has that name");
         }

@@ -103,6 +103,8 @@ pub trait Ground {
     /// About as high: cheaper, for the computer crew's look at the land,
     /// which keeps metres clear of it.
     fn about(&self, x: f32, z: f32) -> f32 { self.height(x, z) }
+    /// The trees that stand within `reach` metres of (x, z).
+    fn trees(&self, _x: f32, _z: f32, _reach: f32) -> Vec<crate::trees::Tree> { Vec::new() }
     /// Water surface at (x, z), if any, above the ground.
     fn water(&self, _x: f32, _z: f32) -> Option<f32> { None }
     fn normal(&self, x: f32, z: f32) -> Vec3 {

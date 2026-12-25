@@ -6,11 +6,13 @@
 //! Where a round far away meets the ground the formula itself answers.
 use crate::fly::Fly;
 use glam::{Vec2, Vec3};
-use rotorwash::flight::Ground;
-use std::cell::RefCell;
+use rotorwash::{flight::Ground, trees::Tree};
+use std::{cell::RefCell, collections::HashMap};
 
 /// Within this many metres of the aircraft the fine lattice answers.
 const NEAR: f32 = 40.0;
+/// Trees are looked up once per square of this many metres.
+const WOOD: f32 = 32.0;
 
 /// Remembered heights at points `step` metres apart, in a wrapped store of
 /// `side` by `side` (a power of two). A point's height depends on its place
@@ -40,9 +42,9 @@ impl Lattice {
 
 /// What is remembered of the world on screen: a metre apart under the
 /// aircraft, finer than the land's own bumps, and eight all round it.
-pub struct Memory { land: Option<(u32, usize)>, fine: Lattice, coarse: Lattice }
+pub struct Memory { land: Option<(u32, usize)>, fine: Lattice, coarse: Lattice, woods: HashMap<(i32, i32), Vec<Tree>> }
 impl Default for Memory {
-    fn default() -> Self { Self { land: None, fine: Lattice::new(1.0, 128), coarse: Lattice::new(8.0, 512) } }
+    fn default() -> Self { Self { land: None, fine: Lattice::new(1.0, 128), coarse: Lattice::new(8.0, 512), woods: HashMap::new() } }
 }
 
 pub struct Land<'a> { fly: &'a Fly, memory: &'a RefCell<Memory>, centre: Vec2 }
@@ -63,6 +65,21 @@ impl Ground for Land<'_> {
         let exact = |x, z| self.fly.ground(x, z);
         if (Vec2::new(x, z) - self.centre).abs().max_element() > NEAR { return exact(x, z); }
         self.memory.borrow_mut().fine.height(x, z, exact)
+    }
+    fn trees(&self, x: f32, z: f32, reach: f32) -> Vec<Tree> {
+        let mut m = self.memory.borrow_mut();
+        let tile = |v: f32| (v / WOOD).floor() as i32;
+        let mut out = Vec::new();
+        for j in tile(z - reach)..=tile(z + reach) { for i in tile(x - reach)..=tile(x + reach) {
+            if m.woods.len() > 4096 { m.woods.clear(); }
+            let wood = m.woods.entry((i, j)).or_insert_with(|| {
+                let middle = Vec2::new(i as f32 + 0.5, j as f32 + 0.5) * WOOD;
+                self.fly.trees(middle, WOOD * 0.71).into_iter().filter(|t| (tile(t.0.x), tile(t.0.z)) == (i, j))
+                    .map(|(foot, height, crown)| Tree { foot, height, crown }).collect()
+            });
+            out.extend(wood.iter().filter(|t| Vec2::new(t.foot.x - x, t.foot.z - z).length() < reach));
+        } }
+        out
     }
     fn about(&self, x: f32, z: f32) -> f32 { self.memory.borrow_mut().coarse.height(x, z, |x, z| self.fly.ground(x, z)) }
 }

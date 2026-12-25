@@ -279,6 +279,12 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
     // Route.
     let base = to_screen(Vec2::new(world.plan.base.x, world.plan.base.z));
     pen.ring(base, 11.0, 3.0, CYAN);
+    // The road the escort drives.
+    if let Some(e) = &world.plan.escort {
+        let steps = (e.road.length() / 120.0).ceil().max(1.0) as usize;
+        let on = |k: usize| { let p = e.road.at(e.road.length() * k as f32 / steps as f32).0; to_screen(Vec2::new(p.x, p.z)) };
+        for k in 0..steps { pen.line(on(k), on(k + 1), 3.0, WHITE); }
+    }
     let mut last = base;
     for (i, w) in world.plan.waypoints.iter().enumerate() {
         let p = to_screen(Vec2::new(w.pos.x, w.pos.z));
@@ -296,10 +302,11 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
     // Known targets near the objective, once within 3 km.
     let obj = Vec2::new(world.plan.objective.x, world.plan.objective.z);
     if me.distance(obj) < 3000.0 {
-        for t in &world.plan.targets {
+        for t in world.plan.targets.iter().filter(|t| t.present) {
             let p = to_screen(Vec2::new(t.pos.x, t.pos.z));
             let d = 7.0;
-            if t.alive() { pen.fill(&[p + Vec2::new(0.0, -d * 1.3), p + Vec2::new(d, d), p + Vec2::new(-d, d)], RED); }
+            if t.kind == rotorwash::mission::TargetKind::Car && t.standing() { pen.ring(p, 9.0, 4.0, CYAN); }
+            else if t.alive() { pen.fill(&[p + Vec2::new(0.0, -d * 1.3), p + Vec2::new(d, d), p + Vec2::new(-d, d)], RED); }
             else { pen.line(p - Vec2::splat(d), p + Vec2::splat(d), 2.5, WHITE); pen.line(p + Vec2::new(-d, d), p + Vec2::new(d, -d), 2.5, WHITE); }
         }
     }

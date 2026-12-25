@@ -24,7 +24,15 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
     let def = Definition::read(&read("mission.luau")?)?;
     let frame = rotorwash::flight::Airframe::default();
     let base = Vec3::Y * (0.02 - frame.wheels[0].y);
-    let mut world = World::new(cockpit.clone(), Plan::place(&def, base, 0.6, |_, _| 0.0));
+    // With the escort lined up on a straight road beside the pad.
+    let mut plan = Plan::place(&def, base, 0.6, |_, _| 0.0);
+    if let Some(e) = &def.escort {
+        let first = plan.targets.len();
+        let road = rotorwash::escort::Road::new(vec![Vec3::new(-300.0, 0.0, 0.0), Vec3::new(-300.0, 0.0, -400.0)]);
+        plan = plan.with_escort(e, road, false, |_, _| 0.0);
+        for (k, t) in plan.targets.iter_mut().enumerate().skip(first) { t.present = true; t.put(Vec3::new(-300.0 + (k - first) as f32 * 4.0, 0.0, -60.0), 0.5, 0.0); t.still(); }
+    }
+    let mut world = World::new(cockpit.clone(), plan);
     let mut scene = Scene::default();
     let ground = scene.add_material(Material { tint: [0.16, 0.19, 0.10], layer: -1, roughness: 0.95, flags: 0, scale: 1.0, metal: 0.0 });
     let floor = scene.add_mesh(&render::primitives::quad(ground).mesh());
