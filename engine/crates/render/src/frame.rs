@@ -225,7 +225,7 @@ fn split_constants_for<'a>(entry: &str, constants: &[(&'a str, f64)]) -> Vec<(&'
 }
 
 /// Scene features no terrain pixel reaches.
-const NOT_ON_TERRAIN: [&str; 4] = ["FEATURE_CARS", "FEATURE_FOLIAGE", "FEATURE_PROCEDURAL", "FEATURE_GRASS"];
+const NOT_ON_TERRAIN: [&str; 7] = ["FEATURE_CARS", "FEATURE_FOLIAGE", "FEATURE_PROCEDURAL", "FEATURE_GRASS", "FEATURE_ROAD", "FEATURE_BARK", "FEATURE_TRIPLANAR"];
 
 /// The terrain class's constants (`shade terrain`) from those of the rest.
 fn terrain_class(constants: &[(&'static str, f64)]) -> Vec<(&'static str, f64)> {

@@ -237,6 +237,11 @@ override FEATURE_FIELD_ROADS: bool = true;
 // SKIN and HAIR materials (scene.rs, skin_hair below). Off unless a scene
 // has one, so other scenes compile none of it.
 override FEATURE_SKIN_HAIR: bool = true;
+// Roads, procedural bark and textures projected along the world axes. Each
+// costs every pixel of a scene without them registers while it is compiled in.
+override FEATURE_ROAD: bool = true;
+override FEATURE_BARK: bool = true;
+override FEATURE_TRIPLANAR: bool = true;
 override SKIP_HIDDEN_MEADOW:bool=false;
 var<workgroup> hidden_meadow_count:atomic<u32>;
 // Sky tiles: `classify` writes the sky of 8x8 tiles without geometry and
@@ -4365,7 +4370,7 @@ fn object_material(g: FullPixel) -> FullSurface {
     // How much of its sheen a SKIN surface shows: its normal map's alpha
     // (0 where hair stands over it, the scalp of a head of grown hair).
     var gloss = 1.0;
-    if (mat_flags & 4u) != 0u {
+    if FEATURE_ROAD && (mat_flags & 4u) != 0u {
         // Road UVs are signed lane fraction across and metres along. All
         // aggregate stays at fixed world scales, even at eroded boundaries.
         let wuv = p.xz;
@@ -4493,7 +4498,7 @@ fn object_material(g: FullPixel) -> FullSurface {
         base = textureSampleGrad(albedo, plant_samp, uv, mat_layer, duv_x * k, duv_y * k).rgb * m.tint;
         base *= mix(0.8, 1.0, height) * 1.25 * (1.0 - light.fog.w * 0.25);
         nn = vec3<f32>(0.0, 1.0, 0.0);
-    } else if (mat_flags & 16u) != 0u && mat_layer >= 0 {
+    } else if FEATURE_TRIPLANAR && (mat_flags & 16u) != 0u && mat_layer >= 0 {
         var tw = pow(abs(n), vec3<f32>(4.0));
         tw /= tw.x + tw.y + tw.z;
         base = triplanar(mat_layer, p, tw, m.scale, mat2x2<f32>(1.0, 0.0, 0.0, 1.0), 0.0) * m.tint;
@@ -4557,7 +4562,7 @@ fn object_material(g: FullPixel) -> FullSurface {
     // Procedural bark (scene.rs BARK_LAYER): scale is the plate size in metres.
     // Not a game surface: their layer -2 - kind is -3 for kind 1.
     var bark_ao = 1.0;
-    if mat_layer == -3 && (mat_flags & (4608u | 32768u)) == 0u {
+    if FEATURE_BARK && mat_layer == -3 && (mat_flags & (4608u | 32768u)) == 0u {
         let rest = pos_of(vi[0]) * b0 + pos_of(vi[1]) * b1 + pos_of(vi[2]) * b2;
         let b = posed_bark(rest, authored_normal, inst, gust, n, m.scale, m.tint, m.metal);
         base = b.albedo;
