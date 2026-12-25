@@ -52,7 +52,9 @@ fire.
 There are two sorties in the same valley; the start menu changes from one to
 the other, `--escort` begins with the second. **Ridge Watch** flies to a camp
 and clears it. **Road Home** protects a white car that drives five kilometres
-over the valley road and through a village: pick-ups with a gun on the bed come
+over the valley road, through a village and then down the narrow street between
+the tower blocks of a ski resort, where the helicopter has to follow it: blades
+that touch a wall cost a lot, flying into one ends it. Pick-ups with a gun on the bed come
 after it from behind and from the sides, now and then one with a rocket
 launcher, and men with rifles wait along the way, to be taken out before the
 car gets there. The driver calls out on the radio what comes from where. A bar shows how the car is doing and how much road
