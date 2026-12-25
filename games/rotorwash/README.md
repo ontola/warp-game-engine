@@ -208,7 +208,7 @@ Open:
   RTX 5070 Ti, 1822x1962 an eye, native, GPU p50/p95 ms: on the pad 5.6/6.5, low over the
   forest 5.9/9.3, gunner's zoomed camera at the camp 6.1/6.5, a whole mission flown by
   the computer 6.0/6.9 and never above 8.0; CPU 2.5/3.4
-  ([measurements](../../engine/docs/log/2026-12-25-chopper-duo-headset-frame.md)). The
+  ([measurements](../../engine/docs/log/2026-12-25-chopper-duo-second-night-run.md)). The
   headset runs with `KERN_COMPACT_SHADE=1 KERN_FOOTPRINT_LOD=1 KERN_FOREST_CARDS=1
   KERN_COMPACT_MIRROR=1`, native, scale 0.73 and no clouds unless a variable says
   otherwise. `RW_FULL_BLASTS=0` lowers the explosions for measuring. Card trees near the
