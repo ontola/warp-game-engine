@@ -1381,6 +1381,9 @@ impl Rotorwash {
         (Camera { pos, target: pos + dir * 1.0e4, fov_y: fov.to_radians(), near: 0.03 }, head * Vec3::Y)
     }
 
+    /// Seconds played, through every sortie, `alpha` on the way to the next tick.
+    fn clock(&self, alpha: f32) -> f64 { (self.fly.ticks as f64 * 2.0 + (self.world.tick % 2) as f64 + alpha as f64 - 1.0) / TICK_HZ as f64 }
+
     fn events(&mut self) {
         let dt = 1.0 / TICK_HZ;
         let said = self.message.clone().map(|m| m.0);
@@ -1412,6 +1415,15 @@ impl Rotorwash {
                     let base = Emitter { position: pos, radius: 1.2, spread: 1.5, velocity: self.world.body.vel * 0.6, bounce: 0.1, turbulence: 1.5, ..Emitter::dust() };
                     self.sparks.emit(time, &Emitter { count: (120.0 + 500.0 * bite) as u32, speed: [4.0, 22.0], life: [0.6, 1.8], size: [0.05, 0.03], color: [green.extend(1.0), green.extend(0.0)], drag: 1.6, gravity: 5.0, shape: Shape::Trail, stretch: 0.006, ..base });
                     self.sparks.emit(time, &Emitter { count: (10.0 + 90.0 * bite) as u32, speed: [6.0, 28.0], life: [0.8, 2.0], size: [0.10, 0.08], color: [Vec4::new(0.05, 0.034, 0.022, 1.0), Vec4::new(0.05, 0.034, 0.022, 0.0)], drag: 0.6, gravity: 9.8, shape: Shape::Trail, stretch: 0.01, ..base });
+                }
+                // The tree falls, and is out of everybody's way.
+                Event::Timber { foot, away, height } => {
+                    self.fly.seconds = Some(self.clock(1.0));
+                    if self.fly.fell(foot, away) { self.land.borrow_mut().felled(foot); }
+                    let wood = Vec3::new(0.24, 0.15, 0.08);
+                    self.sparks.emit(time, &Emitter { position: foot + Vec3::Y * 1.2, radius: 0.5, spread: 1.4, count: 420, speed: [3.0, 14.0], life: [0.6, 1.8], size: [0.12, 0.06], color: [wood.extend(1.0), wood.extend(0.0)], drag: 1.0, gravity: 9.0, ..Emitter::dust() });
+                    let green = Vec3::new(0.05, 0.09, 0.03);
+                    self.sparks.emit(time, &Emitter { position: foot + Vec3::Y * height * 0.6, radius: 2.0, spread: 1.5, count: 260, speed: [1.0, 5.0], life: [1.2, 3.0], size: [0.07, 0.05], color: [green.extend(1.0), green.extend(0.0)], drag: 2.0, gravity: 2.5, turbulence: 1.5, ..Emitter::dust() });
                 }
                 // A round into a trunk: pale chips and bark.
                 Event::Splinters { pos } => {
@@ -1731,6 +1743,7 @@ impl Rotorwash {
         self.fly.views = views.iter().map(|v| v.0).collect();
         self.fly.terrain_views = if self.vr { self.headset_terrain(frame.alpha, frame.size[1]) } else { Vec::new() };
         let mut clock = crate::timing::Clock::start();
+        self.fly.seconds = Some(self.clock(alpha));
         let draw = self.fly.draw(frame)?;
         clock.lap("landscape");
         clock.part("landscape: terrain patches", self.fly.last_updates[0]);

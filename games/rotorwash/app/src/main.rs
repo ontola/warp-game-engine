@@ -18,6 +18,7 @@ mod fly;
 mod art;
 mod bake;
 mod blood;
+mod buttons;
 mod camp;
 mod craters;
 mod displays;

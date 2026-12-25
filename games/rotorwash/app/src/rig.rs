@@ -88,6 +88,8 @@ enum Pose {
     /// or closed.
     Hand(usize),
     Fist(usize),
+    /// The controller itself, looked at up close.
+    Controller(usize),
     /// The card with a switch's name, and with how it works below it.
     Tip { more: bool },
     /// A seat's paper checklist, on its board or in a hand.
@@ -356,6 +358,10 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     let upright = merged(scene, &models::fist(&gear, -1.0, [Vec3::new(-0.034, -0.014, 0.062), Vec3::new(-0.052, -0.050, 0.170), Vec3::new(-0.078, -0.095, 0.300)]));
     pieces.push(piece(upright, Pose::Fist(0)));
     pieces.push(piece(right, Pose::Fist(1)));
+    for (side, name) in ["left", "right"].into_iter().enumerate() {
+        let shape = assets::gltf::load(scene, &assets.join(format!("controllers/{name}.glb")))?.mesh;
+        pieces.push(piece(shape, Pose::Controller(side)));
+    }
     for seat in [Seat::Pilot, Seat::Gunner] {
         let grip = Affine3A::from_rotation_translation(Quat::from_rotation_x(-0.12), Vec3::Y * cyclic_length(cockpit, seat));
         pieces.push(Piece { local: grip, ..piece(right, Pose::Holding(seat, 1)) });
@@ -676,6 +682,8 @@ pub struct Watch {
     pub tip: Option<(Seat, usize, bool)>,
     /// The same hands closed round something, upright in each frame.
     pub fists: [Option<Affine3A>; 2],
+    /// The controllers instead of the hands, in the frame of their grips.
+    pub controllers: [Option<Affine3A>; 2],
     /// Whose checklist is in a hand, and how far that moved it.
     pub paper: Option<(Seat, Affine3A)>,
     /// The headset player's left and right hand hold the flight controls.
@@ -766,6 +774,7 @@ impl Layout {
                 Pose::Feed(side) => (watch.live == Some(Seat::Pilot) && world.camera_on(side)).then_some(h),
                 Pose::Hand(side) => { hide |= sight_views; watch.hands[side].map(|at| h * at) }
                 Pose::Fist(side) => { hide |= sight_views; watch.fists[side].map(|at| h * at) }
+                Pose::Controller(side) => { hide |= sight_views; watch.controllers[side].map(|at| h * at) }
                 Pose::Paper(seat) => Some(match watch.paper { Some((whose, moved)) if whose == seat => h * moved, _ => h }),
                 Pose::Tip { more } => {
                     hide |= sight_views;
