@@ -1931,6 +1931,7 @@ impl Game for Rotorwash {
                 self.script.slew = Vec2::new(f(x)?, f(y)?);
                 Ok("ok".into())
             }
+            ["zoom", z] => { (self.world.tads_zoom, self.world.zoom) = { let z = z.parse::<f32>().map_err(|_| "zoom 0..3")?; (z, z) }; Ok("ok".into()) }
             ["tads", az, el] => {
                 let f = |s: &str| s.parse::<f32>().map(f32::to_radians).map_err(|_| format!("tads: {s} is not a number"));
                 self.world.tads = Vec2::new(f(az)?, f(el)?);
