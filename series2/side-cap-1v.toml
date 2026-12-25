@@ -1,0 +1,19 @@
+schema = 1
+name = "moving-race-1v"
+ticks_per_frame = 2
+capture_frames = [320, 480, 640, 800, 900]
+[capture]
+format = "png"
+max_width = 0
+[scene]
+seed = 4242
+km = 2
+weather = "clear"
+views = 1
+size = "3840x2160"
+hud = false
+[[sections]]
+name = "race"
+start_tick = 1200
+frames = 900
+warmup = 300
