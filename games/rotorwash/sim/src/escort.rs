@@ -1,0 +1,309 @@
+//! The escort: a car drives along the valley road, and people want it dead.
+//! Pick-ups with a gun on the bed come after it, men wait for it along the
+//! road. Everything on wheels is moved in road coordinates: metres along the
+//! road and a lane beside its middle, so nothing has to steer.
+use crate::mission::{Target, TargetKind};
+use glam::{Vec2, Vec3};
+use serde::{Deserialize, Serialize};
+
+/// The middle of a road, in order, and the distance along it at each point.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Road { points: Vec<Vec3>, along: Vec<f32> }
+
+impl Road {
+    pub fn new(points: Vec<Vec3>) -> Self {
+        let mut along = vec![0.0f32; points.len()];
+        for i in 1..points.len() { along[i] = along[i - 1] + flat(points[i] - points[i - 1]).length(); }
+        Self { points, along }
+    }
+    pub fn length(&self) -> f32 { self.along.last().copied().unwrap_or(0.0) }
+    /// The point `s` metres along and the way the road goes there (x, z).
+    pub fn at(&self, s: f32) -> (Vec3, Vec2) {
+        let k = self.along.partition_point(|&d| d <= s).clamp(1, self.points.len() - 1);
+        let (a, b) = (self.points[k - 1], self.points[k]);
+        let t = ((s - self.along[k - 1]) / (self.along[k] - self.along[k - 1]).max(0.01)).clamp(0.0, 1.0);
+        (a.lerp(b, t), flat(b - a).normalize_or(Vec2::NEG_Y))
+    }
+    /// `at`, with the bends eased: the way over a car's length and more.
+    fn eased(&self, s: f32) -> (Vec3, Vec2) {
+        let (a, b) = (self.at(s - 6.0).0, self.at(s + 6.0).0);
+        (self.at(s).0, flat(b - a).normalize_or(Vec2::NEG_Y))
+    }
+}
+
+fn flat(v: Vec3) -> Vec2 { Vec2::new(v.x, v.z) }
+
+/// Where a foe of the escort comes from.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum From { Behind, Left, Right }
+
+/// Somebody who wants the car, as `data/mission.luau` gives them.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Foe {
+    pub kind: TargetKind,
+    /// The share of the road, 0 to 1. Men stand there; a pick-up comes when
+    /// the car gets there.
+    pub at: f32,
+    pub from: From,
+    /// How many, a few metres or a few seconds apart.
+    #[serde(default = "one")] pub count: usize,
+}
+fn one() -> usize { 1 }
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Definition {
+    pub name: String,
+    pub briefing: String,
+    /// The car's speed, metres a second.
+    pub speed: f32,
+    pub foes: Vec<Foe>,
+}
+
+/// What moves a target of the escort.
+#[derive(Clone, Copy, Debug, Serialize)]
+struct Mover {
+    target: usize,
+    /// Along the road, beside its middle (right positive), and its speed.
+    s: f32,
+    lane: f32,
+    speed: f32,
+    /// A pick-up starts when the car has come this far.
+    starts: f32,
+    /// The lane it wants.
+    slot: f32,
+    /// Seconds to its next shot.
+    next: f32,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct Escort {
+    pub name: String,
+    pub briefing: String,
+    #[serde(skip)] pub road: Road,
+    /// The car among the plan's targets, how far along it is and its speed.
+    pub car: usize,
+    pub s: f32,
+    pub lane: f32,
+    pub speed: f32,
+    cruise: f32,
+    movers: Vec<Mover>,
+    /// Seconds since the car was last hit.
+    pub since_hit: f32,
+}
+
+/// A shot at the car or at the aircraft: who, from where, to where.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shot { pub target: usize, pub from: Vec3, pub at: Vec3 }
+
+/// How near the car its enemies shoot, and what a hit costs it.
+const REACH: f32 = 150.0;
+const MEN_REACH: f32 = 190.0;
+const HIT: f32 = 0.0016;
+const MAN_HIT: f32 = 0.0009;
+/// They shoot at an aircraft nearer than this when the car is out of reach.
+const ALOFT: f32 = 450.0;
+/// A pick-up's top speed, and how far behind the car it comes into the plan.
+const TOP: f32 = 27.0;
+const BEHIND: f32 = 330.0;
+const ASIDE: f32 = 170.0;
+
+impl Escort {
+    /// Put the escort on `road`: its targets are added to `targets`, not
+    /// there yet ([`Target::present`]).
+    pub fn place(def: &Definition, road: Road, targets: &mut Vec<Target>, ground: impl Fn(f32, f32) -> f32) -> Self {
+        let far = road.length();
+        let mut add = |kind| { targets.push(Target { present: false, ..Target::new(kind, road.at(0.0).0, 0.0) }); targets.len() - 1 };
+        let car = add(TargetKind::Car);
+        let mut movers = Vec::new();
+        let mut rank = 0;
+        for foe in &def.foes {
+            let side = match foe.from { From::Left => -1.0, From::Right => 1.0, From::Behind => 0.0 };
+            for n in 0..foe.count {
+                let at = foe.at * far + n as f32 * if foe.kind == TargetKind::Man { 5.0 } else { 45.0 };
+                let target = add(foe.kind);
+                let slot = if rank % 2 == 0 { 1.7 } else { -1.7 };
+                let (s, lane) = match (foe.kind, foe.from) {
+                    // Men lie in wait a little off the road, not in a row.
+                    (TargetKind::Man, _) => (at, if side == 0.0 { 9.0 } else { side * (9.0 + (n * 7 % 5) as f32 * 1.6) }),
+                    (_, From::Behind) => (0.0, slot),
+                    _ => (0.0, side * ASIDE),
+                };
+                if foe.kind != TargetKind::Man { rank += 1; }
+                movers.push(Mover { target, s, lane, speed: 0.0, starts: at, slot, next: 0.5 + n as f32 * 0.37 });
+            }
+        }
+        let mut escort = Self { name: def.name.clone(), briefing: def.briefing.clone(), road, car, s: 0.0, lane: 0.0, speed: 0.0, cruise: def.speed, movers, since_hit: 9.0 };
+        for m in 0..escort.movers.len() { escort.stand(m, targets, &ground); }
+        escort.park(targets, &ground);
+        escort
+    }
+
+    /// The sortie is the escort: the car and the men are there.
+    pub fn begin(&self, targets: &mut [Target]) {
+        for t in targets.iter_mut() { t.present = false; }
+        targets[self.car].present = true;
+        for m in &self.movers { if targets[m.target].kind == TargetKind::Man { targets[m.target].present = true; } }
+    }
+
+    /// How far it is, 0 to 1.
+    pub fn done(&self) -> f32 { (self.s / self.road.length().max(1.0)).min(1.0) }
+    pub fn arrived(&self) -> bool { self.s >= self.road.length() - 1.0 }
+
+    fn pose(&self, s: f32, lane: f32, ground: &impl Fn(f32, f32) -> f32) -> (Vec3, f32, f32) {
+        let (p, way) = self.road.eased(s);
+        let side = Vec2::new(-way.y, way.x);
+        let q = Vec2::new(p.x, p.z) + side * lane;
+        // The road is flat across; off it the land counts.
+        let height = |s: f32, q: Vec2| if lane.abs() < 2.6 { self.road.at(s).0.y } else { ground(q.x, q.y) };
+        let slope = (height(s + 1.6, q + way * 1.6) - height(s - 1.6, q - way * 1.6)) / 3.2;
+        (Vec3::new(q.x, height(s, q), q.y), way.x.atan2(-way.y), slope.atan())
+    }
+
+    fn stand(&mut self, m: usize, targets: &mut [Target], ground: &impl Fn(f32, f32) -> f32) {
+        let m = self.movers[m];
+        let (pos, heading, slope) = self.pose(m.s, m.lane, ground);
+        let t = &mut targets[m.target];
+        // Men face the road, where the car will come from.
+        if t.kind == TargetKind::Man { t.put(pos, heading + std::f32::consts::PI + 0.9 * m.lane.signum(), 0.0); } else { t.put(pos, heading, slope); }
+    }
+
+    fn park(&mut self, targets: &mut [Target], ground: &impl Fn(f32, f32) -> f32) {
+        let (pos, heading, slope) = self.pose(self.s, self.lane, ground);
+        targets[self.car].put(pos, heading, slope);
+    }
+
+    /// One tick; `go` once the car may leave. Gives the shots fired.
+    pub fn step(&mut self, targets: &mut [Target], aircraft: Vec3, go: bool, dt: f32, ground: impl Fn(f32, f32) -> f32) -> Vec<Shot> {
+        self.since_hit += dt;
+        let mut shots = Vec::new();
+        // What stands on the road and has to be passed.
+        let wrecks: Vec<(f32, f32)> = self.movers.iter().filter(|m| { let t = &targets[m.target]; t.present && t.health <= 0.0 && t.kind != TargetKind::Man && m.lane.abs() < 6.0 }).map(|m| (m.s, m.lane)).collect();
+        let round = |s: f32, lane: f32| wrecks.iter().filter(|w| w.0 > s - 5.0 && w.0 < s + 45.0 && (w.1 - lane).abs() < 3.0)
+            .min_by(|a, b| a.0.total_cmp(&b.0)).map(|w| if w.1 > 0.0 { w.1 - 3.6 } else { w.1 + 3.6 });
+        if targets[self.car].health > 0.0 {
+            let want = if go && !self.arrived() { self.cruise } else { 0.0 };
+            // It eases off before the end.
+            let want = want.min(2.0 + (self.road.length() - self.s).max(0.0) * 0.25);
+            self.speed += (want - self.speed).clamp(-5.0 * dt, 2.5 * dt);
+            self.s += self.speed * dt;
+            let lane = round(self.s, 0.0).unwrap_or(0.0);
+            self.lane += (lane - self.lane).clamp(-2.5 * dt, 2.5 * dt);
+            self.park(targets, &ground);
+        } else { self.speed = 0.0; }
+        let car = targets[self.car].clone();
+        // The pick-ups queue up behind the car, the oldest in front.
+        let mut queue = -22.0;
+        for i in 0..self.movers.len() {
+            let mut m = self.movers[i];
+            let man = targets[m.target].kind == TargetKind::Man;
+            if !man && !targets[m.target].present && self.s >= m.starts && car.health > 0.0 {
+                // From behind along the road, or down from the side just ahead.
+                m.s = if m.lane.abs() > 10.0 { self.s + 40.0 } else { (self.s - BEHIND).max(0.0) };
+                m.speed = 20.0;
+                targets[m.target].present = true;
+                self.movers[i] = m;
+                self.stand(i, targets, &ground);
+                targets[m.target].still();
+            }
+            if !targets[m.target].alive() { self.movers[i] = m; continue; }
+            if !man {
+                let gap = self.s + queue - m.s;
+                queue -= 11.0;
+                let want = if car.health > 0.0 { (self.speed + 0.35 * gap).clamp(0.0, TOP) } else { 0.0 };
+                m.speed += (want - m.speed).clamp(-7.0 * dt, 4.5 * dt);
+                m.s += m.speed * dt;
+                let lane = round(m.s, m.slot).unwrap_or(m.slot);
+                let across = if m.lane.abs() > 8.0 { 15.0 } else { 2.5 } * (m.speed / 12.0).min(1.0);
+                m.lane += (lane - m.lane).clamp(-across * dt, across * dt);
+                self.movers[i] = m;
+                self.stand(i, targets, &ground);
+            }
+            // Bursts of a second, a breath in between.
+            let from = targets[m.target].pos + Vec3::Y * if man { 1.4 } else { 2.1 };
+            m.next -= dt;
+            if m.next <= 0.0 && car.health > 0.0 {
+                let reach = if man { MEN_REACH } else { REACH };
+                let near = car.pos.distance(from) < reach;
+                let up = aircraft + Vec3::Y * 0.5;
+                m.next = if man { 0.14 } else { 0.11 };
+                // The rhythm of the bursts follows the car's way.
+                let pause = ((self.s * 0.055 + i as f32 * 0.37).fract()) > 0.55;
+                if near && !pause {
+                    let wounded = &mut targets[self.car];
+                    wounded.health -= if man { MAN_HIT } else { HIT };
+                    self.since_hit = 0.0;
+                    shots.push(Shot { target: m.target, from, at: car.centre() });
+                } else if !near && !pause && up.distance(from) < ALOFT { shots.push(Shot { target: m.target, from, at: up }); }
+            }
+            self.movers[i] = m;
+        }
+        shots
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flight::{Flat, Ground};
+    use crate::{mission, Plan, Seat, SeatInput, World, TICK_HZ};
+
+    /// A bending road over flat ground, and the shipped escort on it.
+    fn sortie() -> World {
+        let w = World::on_flat(0.0);
+        let def = mission::Definition::read(crate::MISSION_SOURCE).unwrap();
+        let road = Road::new((0..130).map(|k| { let x = k as f32 * 40.0; Vec3::new(x + 150.0, 0.0, 250.0 * (x / 700.0).sin()) }).collect());
+        let plan = Plan::place(&def, w.plan.base, 0.0, |_, _| 0.0).with_escort(def.escort.as_ref().unwrap(), road, true, |_, _| 0.0);
+        World::new(w.cockpit, plan).hot()
+    }
+
+    fn fly(crew: bool) -> (World, f32) {
+        let mut w = sortie();
+        let g = Flat(0.0);
+        let mut crews = [crate::crew::Crew::new(), crate::crew::Crew::new()];
+        w.systems.park_brake = false;
+        w.flying = Some(Seat::Pilot);
+        // Or the aircraft stays on its pad and the car goes alone.
+        if !crew { w.progress.phase = mission::Phase::Engage; }
+        let mut lost = 0.0;
+        for _ in 0..(480.0 * TICK_HZ) as usize {
+            let mut input = [SeatInput::default(); 2];
+            for (i, c) in crews.iter_mut().enumerate() { if crew { input[i] = c.input(&w, Seat::from_index(i), &g as &dyn Ground, 1.0 / TICK_HZ); } }
+            w.tick(input, &g);
+            let car = w.plan.escort.as_ref().unwrap().car;
+            lost = 1.0 - w.plan.targets[car].health;
+            if matches!(w.progress.phase, mission::Phase::Complete | mission::Phase::Failed) { break; }
+        }
+        (w, lost)
+    }
+
+    /// Alone on the road: the car is lost. The computer crew at work: it
+    /// gets home, not without a scratch.
+    #[test]
+    fn the_car_needs_its_escort() {
+        let (w, _) = fly(false);
+        eprintln!("alone: {:?} after {:.0} s at {:.2}, aircraft {:.2}", w.progress.phase, w.progress.seconds, w.plan.escort.as_ref().unwrap().done(), w.damage);
+        assert_eq!(w.progress.phase, mission::Phase::Failed);
+        let (w, lost) = fly(true);
+        let left = w.plan.targets.iter().filter(|t| t.alive()).count();
+        eprintln!("escorted: {:?} after {:.0} s at {:.2}, {:.2} lost, {left} left, {} rounds", w.progress.phase, w.progress.seconds, w.plan.escort.as_ref().unwrap().done(), lost, w.rounds_left);
+        assert_eq!(w.progress.phase, mission::Phase::Complete);
+    }
+
+    /// Vehicles drive without jumps, and none inside another.
+    #[test]
+    fn it_drives_smoothly() {
+        let mut w = sortie();
+        w.progress.phase = mission::Phase::Engage;
+        for _ in 0..(200.0 * TICK_HZ) as usize {
+            w.escort(&Flat(0.0), 1.0 / TICK_HZ);
+            let on: Vec<_> = w.plan.targets.iter().filter(|t| t.standing() && t.kind != TargetKind::Man).collect();
+            for (i, t) in on.iter().enumerate() {
+                assert!(t.velocity().length() < 34.0, "{:?} at {} m/s", t.kind, t.velocity().length());
+                for o in &on[..i] { assert!(t.pos.distance(o.pos) > 2.4, "{:?} {:?} {} apart at {:.0}", t.kind, o.kind, t.pos.distance(o.pos), w.plan.escort.as_ref().unwrap().s); }
+            }
+            let car = w.plan.escort.as_ref().unwrap().car;
+            w.plan.targets[car].health = 1.0;
+        }
+    }
+}
