@@ -37,7 +37,7 @@ impl Fate {
         for _ in 0..4 { any(0.0, 1.0); }
         let (smokes, flames, aside) = (any(0.55, 0.75), any(0.25, 0.42), any(-1.6, 1.6));
         // Neighbours are never the same kind of wreck.
-        let way = if kind == TargetKind::Aa { 1 } else { (seed as usize + k) % 3 };
+        let way = if kind == TargetKind::Car { 0 } else if kind == TargetKind::Aa { 1 } else { (seed as usize + k) % 3 };
         let (blast, fuel, fire, burns, every, wide, grey) = match way {
             // A full tank: one great ball of fire and thick black smoke.
             0 => (any(12.0, 16.0), Some((any(0.15, 0.9), any(19.0, 25.0))), any(2.4, 3.2), any(90.0, 200.0), 5, any(1.1, 1.4), any(0.0, 0.12)),

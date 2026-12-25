@@ -1,6 +1,7 @@
 //! The sortie, read from `data/mission.luau`: checklist, route, objective
 //! and targets. The definition gives places as bearing and distance from
 //! the base; the game resolves them on its terrain into a [`Plan`].
+use crate::escort::{self, Escort};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -23,9 +24,18 @@ impl Place {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
-pub enum TargetKind { Truck, Aa }
+pub enum TargetKind {
+    Truck,
+    Aa,
+    /// A pick-up with a gun on the bed.
+    Pickup,
+    /// A man with a rifle.
+    Man,
+    /// The car to protect.
+    Car,
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct TargetDef { pub kind: TargetKind, pub east: f32, pub north: f32, #[serde(default)] pub heading: f32 }
@@ -46,6 +56,8 @@ pub struct Definition {
     pub objective: Place,
     pub targets: Vec<TargetDef>,
     #[serde(default)] pub scenery: Vec<SceneryDef>,
+    /// The other sortie in this land.
+    #[serde(default)] pub escort: Option<escort::Definition>,
 }
 
 pub const CHECKS: &[&str] = &["battery", "anti_collision", "boost_pump", "apu_running", "mfds", "rotor_brake_off", "eng1_idle", "eng2_idle",
@@ -75,13 +87,32 @@ pub struct Waypoint { pub name: String, pub pos: Vec3 }
 pub struct Target { pub kind: TargetKind, pub pos: Vec3, pub heading: f32, /// What is left of it, 1 when whole.
     pub health: f32,
     /// Seconds since it was destroyed.
-    pub dead: f32 }
+    pub dead: f32,
+    /// Part of this sortie, and there by now.
+    pub present: bool,
+    /// Nose up, radians, and where it was a tick ago: place, heading, slope.
+    pub slope: f32,
+    #[serde(skip)] pub prev: (Vec3, f32, f32) }
 impl Target {
-    pub fn alive(&self) -> bool { self.health > 0.0 }
+    pub fn new(kind: TargetKind, pos: Vec3, heading: f32) -> Self { Self { kind, pos, heading, health: 1.0, dead: 0.0, present: true, slope: 0.0, prev: (pos, heading, 0.0) } }
+    /// An enemy that can still do harm: to be shot at.
+    pub fn alive(&self) -> bool { self.standing() && self.kind != TargetKind::Car }
+    /// There and in one piece, whoever's it is.
+    pub fn standing(&self) -> bool { self.present && self.health > 0.0 }
+    pub fn wrecked(&self) -> bool { self.present && self.health <= 0.0 }
     /// Its armour: damage is divided by it.
-    pub fn armour(&self) -> f32 { match self.kind { TargetKind::Truck => 2.0, TargetKind::Aa => 2.6 } }
+    pub fn armour(&self) -> f32 { match self.kind { TargetKind::Truck => 2.0, TargetKind::Aa => 2.6, TargetKind::Pickup => 1.2, TargetKind::Man => 0.12, TargetKind::Car => 4.0 } }
     /// The middle of its body, what a sight aims at.
-    pub fn centre(&self) -> Vec3 { self.pos + Vec3::Y * 1.2 }
+    pub fn centre(&self) -> Vec3 { self.pos + Vec3::Y * if self.kind == TargetKind::Man { 0.9 } else { 1.2 } }
+    /// Move it there, this tick.
+    pub fn put(&mut self, pos: Vec3, heading: f32, slope: f32) {
+        self.prev = (self.pos, self.heading, self.slope);
+        (self.pos, self.heading, self.slope) = (pos, heading, slope);
+    }
+    /// It stands where it stands: nothing between two ticks.
+    pub fn still(&mut self) { self.prev = (self.pos, self.heading, self.slope); }
+    /// Metres a second.
+    pub fn velocity(&self) -> Vec3 { (self.pos - self.prev.0) * crate::TICK_HZ }
 }
 
 /// A sortie placed on the ground.
@@ -100,6 +131,8 @@ pub struct Plan {
     pub targets: Vec<Target>,
     /// Kind, place on the ground and heading.
     pub scenery: Vec<(SceneryKind, Vec3, f32)>,
+    /// The car to bring home, when that is the sortie ([`Plan::with_escort`]).
+    pub escort: Option<Escort>,
 }
 
 /// Metres between two rings, from the pad to the first, and from the last to
@@ -176,6 +209,46 @@ pub fn route(base: Vec3, objective: Vec3, ground: impl Fn(f32, f32) -> f32) -> V
     rings
 }
 
+/// A road from `from` along the valleys to somewhere about `far` metres of
+/// driving away: gentle, out of the water (`land` gives a height and whether
+/// it is wet), and the best such place there is. A point every 40 m.
+pub fn valley_road(from: Vec2, far: f32, land: impl Fn(Vec2) -> (f32, bool)) -> Vec<Vec2> {
+    const STEP: f32 = 40.0;
+    let half = (far * 0.8 / STEP).ceil() as usize;
+    let w = half * 2 + 1;
+    let place = |i: usize| from + (Vec2::new((i % w) as f32, (i / w) as f32) - Vec2::splat(half as f32)) * STEP;
+    let spots: Vec<(f32, bool)> = (0..w * w).map(|i| land(place(i))).collect();
+    let start = half * w + half;
+    let mut best = vec![(u64::MAX, 0.0f32); w * w];
+    let mut back = vec![start; w * w];
+    let mut open = std::collections::BinaryHeap::from([(std::cmp::Reverse(0u64), start)]);
+    best[start] = (0, 0.0);
+    while let Some((std::cmp::Reverse(cost), i)) = open.pop() {
+        if cost > best[i].0 { continue; }
+        for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1), (2, 1), (1, 2), (-2, 1), (-1, 2), (2, -1), (1, -2), (-2, -1), (-1, -2)] {
+            let (x, y) = ((i % w) as i32 + dx, (i / w) as i32 + dy);
+            if x < 0 || y < 0 || x >= w as i32 || y >= w as i32 { continue; }
+            let j = y as usize * w + x as usize;
+            let run = Vec2::new(dx as f32, dy as f32).length() * STEP;
+            let grade = (spots[j].0 - spots[i].0).abs() / run;
+            // Up to 5 % is nothing, 10 % is worth twice the way round.
+            let toll = 1.0 + (grade / 0.06).powi(3) + if spots[j].1 { 25.0 } else { 0.0 };
+            let next = cost + (run * toll * 100.0) as u64;
+            if next < best[j].0 { best[j] = (next, best[i].1 + run); back[j] = i; open.push((std::cmp::Reverse(next), j)); }
+        }
+    }
+    // The cheapest per metre of those far enough, and a way off as the crow flies.
+    let end = (0..w * w).filter(|&i| (far..far * 1.25).contains(&best[i].1) && !spots[i].1)
+        .min_by(|&a, &b| { let price = |i: usize| best[i].0 as f32 / best[i].1 / (0.4 + place(i).distance(from) / far); price(a).total_cmp(&price(b)) });
+    let Some(end) = end else { return vec![from, from + Vec2::X * STEP] };
+    let mut way = vec![place(end)];
+    let mut i = end;
+    while i != start { i = back[i]; way.push(place(i)); }
+    way.reverse();
+    for _ in 0..3 { for k in 1..way.len() - 1 { way[k] = (way[k - 1] + way[k] * 2.0 + way[k + 1]) * 0.25; } }
+    way
+}
+
 impl Plan {
     /// Place the definition around `base`, with `ground(x, z)` for heights.
     pub fn place(def: &Definition, base: Vec3, base_heading: f32, ground: impl Fn(f32, f32) -> f32) -> Self {
@@ -189,14 +262,30 @@ impl Plan {
         waypoints.push(Waypoint { name: def.objective.name.clone(), pos: objective });
         let targets = def.targets.iter().map(|t| {
             let (x, z) = (objective.x + t.east, objective.z - t.north);
-            Target { kind: t.kind, pos: Vec3::new(x, ground(x, z), z), heading: t.heading.to_radians(), health: 1.0, dead: 0.0 }
+            Target::new(t.kind, Vec3::new(x, ground(x, z), z), t.heading.to_radians())
         }).collect();
         let scenery = def.scenery.iter().map(|s| {
             let (x, z) = (objective.x + s.east, objective.z - s.north);
             (s.kind, Vec3::new(x, ground(x, z), z), s.heading.to_radians())
         }).collect();
         Plan { name: def.name.clone(), briefing: def.briefing.clone(), checklist: def.checklist.clone(), base, base_heading,
-            waypoints, objective, objective_radius: def.objective.radius, targets, scenery }
+            waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None }
+    }
+
+    /// Add the escort's people on `road` to the targets, so that the picture
+    /// of either sortie has them. It is the sortie when `on`; else nobody of
+    /// it is there.
+    pub fn with_escort(mut self, def: &escort::Definition, road: escort::Road, on: bool, ground: impl Fn(f32, f32) -> f32) -> Self {
+        let escort = Escort::place(def, road, &mut self.targets, ground);
+        if !on { return self; }
+        escort.begin(&mut self.targets);
+        self.name = escort.name.clone();
+        self.briefing = escort.briefing.clone();
+        self.objective = self.targets[escort.car].pos;
+        self.objective_radius = 60.0;
+        self.waypoints = vec![Waypoint { name: "THE CAR".into(), pos: self.objective }];
+        self.escort = Some(escort);
+        self
     }
 }
 

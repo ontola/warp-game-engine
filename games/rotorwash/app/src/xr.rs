@@ -435,6 +435,7 @@ impl VrGame {
             for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, -1.0)] { list.line([p[0] + dx * 6.0, p[1] + dy * 6.0], [p[0] + dx * 14.0, p[1] + dy * 14.0], 1.8, green, clip); }
         } }
         super::pull_up(list, world, [cx, cy - 175.0], 34.0, clip);
+        super::car_bar(list, world, [cx, cy - 116.0], 1.0, clip);
         // What the controls do right now, whatever moves them: power up and
         // down with a notch where it hovers, the stick, and the pedals.
         if world.flying == Some(g.views[0].seat) {
@@ -742,6 +743,7 @@ impl warp_xr::Game for VrGame {
             let aim = if g.world.steady() { quad.cross(head.position, g.world.sight_point() - head.position) }
                 else { quad.cross(head.position, rig::aircraft(&g.world, alpha).transform_vector3(rotorwash::turret_direction(rotorwash::angles(self.gaze) + self.lean))) };
             super::regard_mark(&mut hud, &g.world, [c[0], c[1] * 1.72], 85.0, 1.0, clip);
+            super::car_bar(&mut hud, &g.world, [c[0], c[1] * 0.5], 1.0, clip);
             if let Some(p) = aim {
                 let green = [0.35, 1.0, 0.47, 0.92];
                 for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] { hud.line([p[0] + dx * 10.0, p[1] + dy * 10.0], [p[0] + dx * 28.0, p[1] + dy * 28.0], 2.5, green, clip); }
