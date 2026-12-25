@@ -3623,6 +3623,7 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
     field_sun = 1.0;
     field_grass = 0.0;
     field_crown = 0.0;
+    field_corner_y = vec3<f32>(pos_of(vi[0]).y, pos_of(vi[1]).y, pos_of(vi[2]).y);
     let so = field_surface(si, m.layer);
     textureStore(terrain_coarse_out, cx, coarse_pack(so, field_sun, sun_transmittance, rep));
 }
@@ -4605,6 +4606,7 @@ fn terrain_material(g: FullPixel) -> FullSurface {
     }
     if (mat_flags & 32768u) != 0u {
         let si = surface_in_at(g, n, rough_m, metal);
+        field_corner_y = vec3<f32>(pos_of(g.vi[0]).y, pos_of(g.vi[1]).y, pos_of(g.vi[2]).y);
         var so: SurfaceOut;
         var coarse: CoarseSurface;
         if TERRAIN_COARSE && max(length(fp.dx), length(fp.dy)) > COARSE_FOOTPRINT_M && !far_forest_full_res(p, g.m.scale) { coarse = coarse_surface(px, depth); }
@@ -5439,6 +5441,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             let si = SurfaceIn(u32(max(-2 - source_layer(m.layer), 0)), vis.x, p, local, n, dir, vec3<f32>(b0,b1,b2), uvs[0],uvs[1],uvs[2],
                                fp.dx, fp.dy, m.tint, m.roughness, m.metal, m.scale, light.anim.x);
             var surface: SurfaceOut;
+            field_corner_y = vec3<f32>(local_points[0].y, local_points[1].y, local_points[2].y);
             if (m.flags & 2u) != 0u { surface = field_surface(si, m.layer); gloss_rough = surface.rough; }
             else { surface = game_surface(si); }
             base = surface.albedo;

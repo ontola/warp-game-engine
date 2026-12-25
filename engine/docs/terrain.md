@@ -187,7 +187,10 @@ detail. A strip thinner than the cell widens to it and thins in proportion,
 so the share of water is the same at every LOD (test
 `water_keeps_its_share_at_every_cut`). Wet banks blend the same way. Close
 to a ditch the surface shader also draws it per pixel (`field_ditch`), so
-its edge does not step along triangle edges. Physics, the forest and
+its edge does not step along triangle edges. Beside open water a dry corner
+counts as far below zero as it stands above the water (`field_shore`), so the
+shore of a lake crosses the triangles where the level meets the bank instead of
+running along the mesh in teeth. Physics, the forest and
 placement read the real `water` value and ignore the film.
 
 ## Constraints: roads, pads, plots, regions, zones

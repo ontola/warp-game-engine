@@ -91,6 +91,12 @@ fn slides(i: i32, j: i32, morph: u32) -> bool {
     return true;
 }
 
+// Metres of water at a point: its film over the share of the cell it covers,
+// or real water, which is never as thin as a film (0.04 at most).
+fn field_water(e: TerrainSample) -> f32 {
+    return max(select(e.water, max(e.water, 0.053), e.water > 0.02), 0.04 * e.film);
+}
+
 @compute @workgroup_size(128)
 fn build(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index) t: u32) {
     let job_index = wid.x + wid.y * 65535u;
@@ -108,7 +114,7 @@ fn build(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index)
         attr[t] = vec4<f32>(e.rock, e.scree, e.wet, e.up);
         // Water too narrow for this patch's cells to carve stays as a thin
         // film over its share of them (terrain_surface.wgsl WATER_FILM).
-        attr2[t] = vec4<f32>(max(e.water, 0.04 * e.film), e.moor, e.snow, e.rapids);
+        attr2[t] = vec4<f32>(field_water(e), e.moor, e.snow, e.rapids);
         flow[t] = e.current;
         start[t] = e.pos;
         start_attr[t] = attr[t];
@@ -128,7 +134,7 @@ fn build(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_index)
                 let o = terrain_eval_world(x, z, f * cut_at(i, j, s, job.mask), params.seed, params.style);
                 start[t] = o.pos;
                 start_attr[t] = vec4<f32>(o.rock, o.scree, o.wet, o.up);
-                start_attr2[t] = vec4<f32>(max(o.water, 0.04 * o.film), o.moor, o.snow, o.rapids);
+                start_attr2[t] = vec4<f32>(field_water(o), o.moor, o.snow, o.rapids);
                 start_flow[t] = o.current;
             }
         }
