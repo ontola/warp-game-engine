@@ -9801,6 +9801,39 @@ mod raster_split_tests {
         assert!(narrower.iter().filter(|&&covered| covered).count() < kept / 2);
     }
 
+    #[test]
+    #[ignore = "exclusive GPU fixture"]
+    fn gpu_flat_spray_dissolves_along_its_plane_and_other_cards_do_not() {
+        use crate::scene::THIN_FOLIAGE;
+        let gpu = crate::Gpu::new().unwrap();
+        let light = Lighting { gi: 0., sun_lux: 0., shadow_strength: 0., ..Default::default() };
+        // Degrees between the view ray and the card's plane.
+        let covered = |spray: f32, degrees: f32| {
+            let mut scene = Scene::default();
+            let layer = scene.add_image("solid spray", image::RgbaImage::from_pixel(256, 256, image::Rgba([40, 120, 60, 255])));
+            let material = scene.add_material(Material {
+                tint: [1.; 3], layer, roughness: 1., flags: ALPHA_TEST | THIN_FOLIAGE, scale: 1., metal: spray,
+            });
+            let card = scene.add_mesh(&crate::primitives::quad(material).mesh());
+            scene.add_instance(card, Affine3A::from_rotation_y((90. - degrees).to_radians()));
+            let renderer = Renderer::new(&gpu, &scene, &light);
+            let cam = Camera { pos: Vec3::new(0., 0., 20.), target: Vec3::ZERO, fov_y: 0.06, near: 0.05 };
+            let views = [ViewRect { cam, x: 0, y: 0, w: 256, h: 256 }];
+            let (_, stats) = renderer.capture_visibility(&gpu, &views, &light, 256, 256).unwrap();
+            stats.visibility[0].ids.chunks_exact(4).filter(|id| *id != [255; 4]).count()
+        };
+        for degrees in [6., 17., 40.] {
+            let whole = covered(0., degrees);
+            let spray = covered(1., degrees);
+            assert!(whole > 1000, "the card covers {whole} pixels at {degrees} degrees");
+            match degrees as u32 {
+                6 => assert_eq!(spray, 0, "a spray along its plane is gone"),
+                17 => assert!(spray > whole / 4 && spray < whole * 3 / 4, "half gone: {spray} of {whole}"),
+                _ => assert_eq!(spray, whole, "a spray facing the camera is whole"),
+            }
+        }
+    }
+
     // Opaque and alpha-tested clusters draw through different pipelines. The
     // cutout must still cut (the wall shows through its holes), and each
     // pixel must have the same owner as with the single discard pipeline.

@@ -567,6 +567,13 @@ in `Scene::halftone_layers` get mips of whole texels instead, spread by error
 diffusion so that every spot keeps its own cover (`texture_mips.rs`). Only the
 card forest asks for it so far; the baked trees of other games can.
 
+Those sprays are flat cards, and one seen along its plane looks like a plank.
+A thin foliage material with a texture and `metal` 1 dissolves there: between
+27 and 9 degrees from its plane the card drops out in cells of texels
+(`alpha_cut` in `raster.wgsl`). Shadow maps keep the whole card. Also only the
+card forest so far. Don't set it on plants of upright cards alone in a game
+seen from above: they would vanish.
+
 ### Wind on baked trees
 
 The full renderer layers three movements on a registered tree.

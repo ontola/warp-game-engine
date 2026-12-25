@@ -52,7 +52,7 @@ struct Material {
     roughness: f32,
     flags: u32,
     scale: f32,
-    pad: f32,
+    metal: f32,
 };
 
 // Cluster geometry in one buffer (topology.rs): vertices from word 0, then
@@ -285,6 +285,15 @@ fn alpha_cut(in: VOut, uv: vec2<f32>) -> bool {
             let ray = select(view.cam.xyz - in.world, sun, ortho);
             return a < tree_strip_cutoff(px, py, ray, ortho || view.extra.y > 1.5);
         }
+        // A spray of needles painted on a flat card (`metal`, see THIN_FOLIAGE)
+        // is a plank when seen along its plane. Let it dissolve there, by cells
+        // of texels that stay on the card. Its shadow keeps the whole card.
+        if foliage && m.metal > 0.5 && view.params.z < 0.5 && view.extra.y < 1.5 {
+            let facing = abs(dot(normalize(cross(px, py)), normalize(view.cam.xyz - in.world)));
+            let cell = floor(in.uv * vec2<f32>(textureDimensions(albedo)) * 0.25);
+            let roll = fract(52.9829189 * fract(dot(cell, vec2<f32>(0.06711056, 0.00583715))));
+            if facing < 0.15 + 0.3 * roll { return true; }
+        }
         // Grass density is a world-cell decision, not screen-space noise.
         // Keep its photo silhouette threshold fixed while TAA jitters geometry.
         let threshold = select(view.extra.x, 0.5, foliage || (m.flags & 64u) != 0u);
@@ -345,7 +354,7 @@ fn fs_rsm(in: VOut) -> @location(0) u32 {
         let uv = select(mapped, in.world.xz * m.scale, (m.flags & 16u) != 0u);
         base *= textureSampleLevel(albedo, samp, uv, m.layer, max(2.0, albedo_lod_floor(m.layer))).rgb;
     }
-    base *= 1.0 - clamp(m.pad, 0.0, 1.0);
+    if (m.flags & 512u) == 0u { base *= 1.0 - clamp(m.metal, 0.0, 1.0); }
     let gn = g / max(length(g), 1e-12);
     let n = select(-gn, gn, dot(gn, view.cam.xyz - in.world) >= 0.0);
     let o = n.xy / (abs(n.x) + abs(n.y) + abs(n.z));

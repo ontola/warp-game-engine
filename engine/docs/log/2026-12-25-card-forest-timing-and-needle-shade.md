@@ -142,3 +142,11 @@ kernel larger. `far_tree_cast` changed no pixel by more than 1 of 255: the
 cached sun levels already reach every drawn tree. It is now compiled out there,
 and the painted trees' shadows moved to the coarse pass (largest difference on
 lavapipe 26 of 255, mean 0.07; both terrain passes 1700 to 1110 ms).
+
+## Planks in the near pines
+
+Sprays seen along their plane stood in the crowns as flat planks. They now
+dissolve between 27 and 9 degrees from their plane, by cells of 4 texels that
+stay on the card. Tried first at 18 to 7 degrees: fewer planks, but the widest
+ones stayed. Judged on stills at 2560x1440, terrain_fly seed 1, `--at
+0,0,3,0.4,0 --hour 13`, lavapipe.

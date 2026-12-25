@@ -355,7 +355,7 @@ fn shade(in:Out)->vec4<f32> {
  var n=normalize(in.normal);
  if (m.flags&8u)!=0u && dot(n,u.camera.xyz-p)<0.0 {n=-n;}
  var emit=vec3<f32>(0.0);
- var rough=m.roughness;var metal=select(m.metal,0.0,m.layer==-3 && (m.flags&32768u)==0u);var coat=0.0;
+ var rough=m.roughness;var metal=select(m.metal,0.0,(m.layer==-3 && (m.flags&32768u)==0u) || (m.flags&512u)!=0u);var coat=0.0;
  // A game's own surface (SURFACE): its game_surface sees the pixel as the
  // shade pass shows it; the interpolated uv stands in for the three corners.
  if (m.flags&32768u)!=0u {
