@@ -29,7 +29,7 @@ pub(super) fn wanted() -> bool { render::switches::FOREST_CARDS.on() }
 /// The shrubs of `engine/assets/shrubs`: one light model each, then strips.
 fn shrub(species: &str) -> bool { matches!(species, "juniper" | "shrub" | "dwarf_birch" | "desert_shrub") }
 
-fn shrub_dir() -> std::path::PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/shrubs") }
+fn shrub_dir() -> std::path::PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../engine/assets/shrubs") }
 
 /// The tree model that stands in for a species.
 fn model(species: &str) -> Option<&'static str> {
