@@ -44,7 +44,6 @@ pub mod frame_rate;
 pub mod machine;
 pub mod back_chord;
 pub mod bench;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod costs;
 #[cfg(any(target_arch = "wasm32", test))]
 mod room_lighting;

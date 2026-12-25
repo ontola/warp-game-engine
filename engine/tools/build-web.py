@@ -19,6 +19,10 @@ out (engine/crates/warp/examples/warp_web.rs: the games and a picker). Luau is C
 C++ standard library: wasi-libc and libc++ for wasm32 (Debian/Ubuntu:
 apt install wasi-libc libc++-dev-wasm32 libclang-rt-dev-wasm32, or
 WASI_SYSROOT=a wasi-sdk share/wasi-sysroot).
+
+    build-web.py --warp --check
+only compiles that build's Rust and writes nothing: the CI check on pull
+requests, about three minutes from cold.
 """
 import argparse
 import hashlib
@@ -175,6 +179,7 @@ fetch('version.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).t
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument('--serve', action='store_true', help='serve build/web after building')
 parser.add_argument('--no-build', action='store_true', help='only serve what is there')
+parser.add_argument('--check', action='store_true', help='with --warp: only check that the Rust compiles for the browser')
 parser.add_argument('--port', type=int, default=8790)
 parser.add_argument('--package', default='app', help='crate of the example (default app)')
 parser.add_argument('--example', default='terrain_fly', help='example to build (default terrain_fly)')
@@ -193,6 +198,8 @@ parser.add_argument('--assets-only', metavar='DIR', help="with --warp: only the 
 args = parser.parse_args()
 if args.local_playtest and (not args.warp or args.production_shelf or args.bare or args.assets_only):
     parser.error('--local-playtest requires a local --warp Game Room build')
+if args.check and not args.warp:
+    parser.error('--check requires --warp')
 custom_shelf = bool(args.web_game or args.luau_only or args.games != ','.join(WARP_GAMES))
 if args.sideways:
     if args.warp or args.production_shelf or args.assets_only or args.bare or custom_shelf:
@@ -438,6 +445,13 @@ def copy_games(names):
         bench = {gpu: m['games'][game['id']] for gpu, m in fit.items() if game['id'] in m['games']}
         if bench: game['bench'] = bench
     (out / 'library.json').write_text(json.dumps(library))
+
+if args.check:
+    env = dict(os.environ, RUSTFLAGS='--cfg getrandom_backend="wasm_js"')
+    luau_env(env)
+    subprocess.run(['cargo', 'check', '--locked', '--target', 'wasm32-unknown-unknown', '-p', args.package,
+                    *(['--example', args.example] if args.bare else ['--lib'])], cwd=ROOT, env=env, check=True)
+    sys.exit(0)
 
 if args.assets_only:
     # What the Android host fetches from its APK (app::android::fetch): the

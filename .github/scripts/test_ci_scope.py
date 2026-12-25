@@ -71,6 +71,12 @@ class CiScope(unittest.TestCase):
         self.assertFalse(scope['windows'])
         self.assertIn('warp', self.scope('engine/docs/kit.md')['packages'])
 
+    def test_browser_build_for_everything_the_lobby_compiles(self):
+        for path in ('engine/crates/app/src/costs.rs', 'games/spaceracer/sim/src/lib.rs', 'engine/tools/build-web.py', 'Cargo.lock'):
+            self.assertTrue(self.scope(path)['web'], path)
+        for path in ('games/hexstead/main.luau', 'engine/docs/status.md', 'engine/crates/warp/tests/online.rs'):
+            self.assertFalse(self.scope(path)['web'], path)
+
     def test_luau_lab_and_published_games(self):
         scope = self.scope('games/human-portraits/main.luau')
         self.assertFalse(scope['workspace'] or scope['windows'] or scope['page'])

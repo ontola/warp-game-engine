@@ -52,6 +52,27 @@ jobs:
       - name: Page test
         # A concurrent browser launch can stall the worker heartbeat test.
         run: node --test --test-concurrency=1 engine/tools/test_*.cjs
+  # The Game Room's Rust for wasm32: code behind a cfg can compile natively
+  # and break /play/, whose own build only runs on main.
+  browser-build:
+    name: Browser build compiles
+    needs: scope
+    if: fromJSON(needs.scope.outputs.plan).web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain (wasm32 and Luau's C++ library)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang lld llvm wasi-libc libc++-dev-wasm32 libclang-rt-dev-wasm32
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: browser-check
+          save-if: ${{ github.event_name == 'push' }}
+      - run: python3 engine/tools/build-web.py --warp --check
   # Affected packages on pushes and PRs, the whole workspace nightly.
   # Mesa's lavapipe gives the GPU tests a real
   # (software) Vulkan device, where the Windows runner's WARP adapter takes
@@ -224,7 +245,7 @@ jobs:
   # was not needed for this change.
   passed:
     name: CI passed
-    needs: [scope, browser-page, tests, native]
+    needs: [scope, browser-page, browser-build, tests, native]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

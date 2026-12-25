@@ -168,6 +168,7 @@ pub const SPLIT_SELECTION_TIMING: Switch = Switch::new("KERN_SPLIT_SELECTION_TIM
 pub const SSSR: Switch = Switch::new("KERN_SSSR");
 pub const STARTUP_PROFILE: Switch = Switch::new("KERN_STARTUP_PROFILE");
 pub const STATIC_SUN_CACHE: Switch = Switch::new("KERN_STATIC_SUN_CACHE");
+pub const STILL_SUN_STRIPS: Switch = Switch::new("KERN_STILL_SUN_STRIPS");
 pub const SUN_CACHE_GUARD_METRES: Switch = Switch::new("KERN_SUN_CACHE_GUARD_METRES");
 pub const SUN_CLIPMAP: Switch = Switch::new("KERN_SUN_CLIPMAP");
 pub const SUN_DAMAGE_REPORT: Switch = Switch::new("KERN_SUN_DAMAGE_REPORT");
@@ -346,6 +347,7 @@ pub const ALL: &[&Switch] = &[
     &SSSR,
     &STARTUP_PROFILE,
     &STATIC_SUN_CACHE,
+    &STILL_SUN_STRIPS,
     &SUN_SKINNED_M,
     &SHARED_SUN_EVERY,
     &SUN_CACHE_GUARD_METRES,

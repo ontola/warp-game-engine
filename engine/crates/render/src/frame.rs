@@ -625,11 +625,14 @@ pub(crate) fn sun_clipmap_requested() -> bool {
 }
 /// Clipmap redraw schedule: level 0 every frame, 1 every other frame, 2
 /// every fourth, 3 and up every eighth on different frames (at most three
-/// levels per frame). Between redraws a level collects its damage.
+/// levels per frame). Between redraws a level collects its damage. Split-screen
+/// views take turns, so four views draw five outer levels in every frame
+/// instead of the same ones all at once.
 /// KERN_SUN_STAGGER=0 redraws every level every frame.
-fn clipmap_level_due(k: usize, frame: u64) -> bool {
+fn clipmap_level_due(k: usize, view: usize, frame: u64) -> bool {
     static STAGGER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if k == 0 || !*STAGGER.get_or_init(|| !crate::switches::SUN_STAGGER.off()) { return true; }
+    let frame = frame.wrapping_add(view as u64);
     match k { 1 => frame % 2 == 0, 2 => frame % 4 == 1, _ => frame % 8 == [3, 7, 5, 1][(k - 3) % 4] }
 }
 /// Snapping grid (`resolution` of stable_shadow) of level `k`: the clipmap's
@@ -1971,7 +1974,6 @@ pub struct Renderer {
     frame: std::sync::atomic::AtomicU32,
     shadow_cache: std::sync::Mutex<Option<ShadowCache>>,
     static_sun: Option<std::sync::Mutex<crate::static_sun::StaticSun>>,
-    sun_owner_buffer: wgpu::Buffer,
     cull_tables: crate::cull_tables::CullTables,
     static_sun_targets: std::sync::Mutex<Option<ViewTargets>>,
     reuse_sun_texture: bool,
@@ -1984,7 +1986,7 @@ pub struct Renderer {
 }
 
 #[derive(Clone, Copy)]
-enum RasterPass { Color, Broadcast, Sun, SunStatic(u32), SunDynamic(u32), FarSun, FoliagePage, Headlight }
+enum RasterPass { Color, Broadcast, Sun, SunStatic(u32), SunStrip(u32), SunDynamic(u32), FarSun, FoliagePage, Headlight }
 
 /// A shadow raster into one tile of a layer (clustered light shadows):
 /// texel rectangle (x, y, size), and whether its passes are timed.
@@ -2034,6 +2036,20 @@ fn resolve_lighting_focus(views:&[ViewRect], requested:&[Vec3])->Result<Vec<Vec3
     let points=if requested.is_empty(){views.iter().map(|v|v.cam.pos).collect()} else {requested.to_vec()};
     if points.iter().any(|p|!p.is_finite()) {return Err("nonfinite lighting receiver".into());}
     Ok(points)
+}
+
+/// How many frames the next still sun map is spread over (static_sun.rs
+/// Ahead): KERN_STILL_SUN_STRIPS, 1 draws every map whole in one frame.
+fn still_sun_strips() -> u32 {
+    static STRIPS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *STRIPS.get_or_init(|| crate::switches::STILL_SUN_STRIPS.parse::<u32>().unwrap_or(4).clamp(1, 16))
+}
+
+/// Metres the cameras can still go before one is more than the guard from
+/// where the still trees were pinned.
+fn pin_slack(pinned: &[Vec3], cameras: &[Vec3], guard_m: f32) -> f32 {
+    if pinned.len() != cameras.len() { return -1.0; }
+    guard_m - pinned.iter().zip(cameras).map(|(a, b)| glam::Vec2::new(a.x - b.x, a.z - b.z).length()).fold(0.0, f32::max)
 }
 
 /// For each view the first view with the same lighting receiver: that one
@@ -3700,7 +3716,7 @@ impl Renderer {
             (make("cull_cached_sun"),make("cull_spatial_cached_sun"))
         });
         let static_sun = if still_sun {
-            Some(crate::static_sun::StaticSun::new(gpu, scene, SHADOW_SIZE)
+            Some(crate::static_sun::StaticSun::new(gpu, scene, SHADOW_SIZE, still_sun_strips() > 1)
                 .expect("static sun cache exceeds device/source limits"))
         } else { None };
         let split_sun_cull = static_sun.as_ref().filter(|_| vb).map(|_| (cull_compute("cull_sun_static"), cull_compute("cull_sun_dynamic")));
@@ -4271,7 +4287,6 @@ impl Renderer {
             frame: Default::default(),
             shadow_cache: Default::default(),
             static_sun: static_sun.map(std::sync::Mutex::new),
-            sun_owner_buffer,
             cull_tables,
             static_sun_targets: Default::default(),
             // Explicit reference switches for paired captures; both preserve
@@ -4584,7 +4599,7 @@ impl Renderer {
                 let cached=self.cached_sun_cull.as_ref().expect("sun damage culling");
                 if compact.is_some() {&cached.1}else{&cached.0}
             }else{match kind {
-                RasterPass::SunStatic(_) => &self.split_sun_cull.as_ref().expect("enabled static sun cull").0,
+                RasterPass::SunStatic(_) | RasterPass::SunStrip(_) => &self.split_sun_cull.as_ref().expect("enabled static sun cull").0,
                 RasterPass::SunDynamic(_) => &self.split_sun_cull.as_ref().expect("enabled dynamic sun cull").1,
                 _ => if recover {self.recover_tree_clusters.as_ref().unwrap()}else{compact.map_or(&*self.cull, |(_, _, cull)| cull)},
             }};
@@ -4600,7 +4615,7 @@ impl Renderer {
             if compact.is_some() || recover {
                 pass.dispatch_workgroups_indirect(v.instance_dispatch.as_ref().unwrap(), 0);
             } else {
-                let n = match kind { RasterPass::SunStatic(n) | RasterPass::SunDynamic(n) => n, _ => self.instances };
+                let n = match kind { RasterPass::SunStatic(n) | RasterPass::SunStrip(n) | RasterPass::SunDynamic(n) => n, _ => self.instances };
                 let n=if self.simple_cull {n.div_ceil(64)} else {n};
                 pass.dispatch_workgroups(n.min(65535), n.div_ceil(65535), 1);
             }
@@ -4643,7 +4658,7 @@ impl Renderer {
             names.push(if name=="occluder cull" {"occluder raster"} else if name=="remaining cull" {"remaining raster"} else if name=="probe cull" {"probe raster"} else if color.is_some() && !matches!(kind,RasterPass::Headlight) { "raster" } else if name == "near shadow cull" { "near shadow raster" }
                 else if name=="headlight shadow cull" {"headlight shadow raster"}
                 else if name=="clustered shadow cull" {"clustered shadow raster"}
-                else if matches!(kind,RasterPass::SunStatic(_)) {"static sun raster"}
+                else if matches!(kind,RasterPass::SunStatic(_) | RasterPass::SunStrip(_)) {"static sun raster"}
                 else if matches!(kind,RasterPass::SunDynamic(_)) {"dynamic sun raster"}
                 else if name=="far sun cull" {"far sun raster"} else if name=="foliage page cull" {"foliage page raster"} else { "shadow raster" });
         }
@@ -4670,7 +4685,7 @@ impl Renderer {
             color_attachments: if color.is_some() { &attachments } else { &[] },
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth,
-                depth_ops: Some(wgpu::Operations { load: if tile.is_some() || damage.is_some() || append || matches!(kind,RasterPass::SunDynamic(_)) {wgpu::LoadOp::Load} else {wgpu::LoadOp::Clear(if color.is_some() { 0.0 } else { 1.0 })}, store: wgpu::StoreOp::Store }),
+                depth_ops: Some(wgpu::Operations { load: if tile.is_some() || damage.is_some() || append || matches!(kind,RasterPass::SunStrip(_) | RasterPass::SunDynamic(_)) {wgpu::LoadOp::Load} else {wgpu::LoadOp::Clear(if color.is_some() { 0.0 } else { 1.0 })}, store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
             timestamp_writes: t.map(|(qs, i)| wgpu::RenderPassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }),
@@ -4680,7 +4695,7 @@ impl Renderer {
         let masked:&wgpu::RenderPipeline=if damage.is_some(){self.raster_cached_sun.as_ref().expect("cached sun pipeline")}else{match kind {
             RasterPass::Broadcast => self.broadcast_raster.as_ref().unwrap(),
             RasterPass::Color => &self.raster,
-            RasterPass::Sun | RasterPass::SunStatic(_) | RasterPass::SunDynamic(_) => self.raster_sun_depth.as_ref().unwrap_or(&self.raster_depth),
+            RasterPass::Sun | RasterPass::SunStatic(_) | RasterPass::SunStrip(_) | RasterPass::SunDynamic(_) => self.raster_sun_depth.as_ref().unwrap_or(&self.raster_depth),
             RasterPass::FarSun => self.raster_far_sun_depth.as_ref().expect("enabled far sun pipeline"),
             RasterPass::FoliagePage => self.raster_far_sun_depth.as_ref().expect("enabled foliage page pipeline"),
             // A clustered tile with its reflective shadow map.
@@ -4691,7 +4706,7 @@ impl Renderer {
         let opaque=self.raster_opaque.as_ref().map(|p|if damage.is_some() {None} else {match kind {
             RasterPass::Broadcast => None,
             RasterPass::Color => p[0].as_ref(),
-            RasterPass::Sun | RasterPass::SunStatic(_) | RasterPass::SunDynamic(_) => if self.raster_sun_depth.is_some() {p[2].as_ref()} else {p[1].as_ref()},
+            RasterPass::Sun | RasterPass::SunStatic(_) | RasterPass::SunStrip(_) | RasterPass::SunDynamic(_) => if self.raster_sun_depth.is_some() {p[2].as_ref()} else {p[1].as_ref()},
             RasterPass::FarSun | RasterPass::FoliagePage => p[3].as_ref(),
             RasterPass::Headlight => if color.is_some() {None} else {p[1].as_ref()},
         }}.unwrap_or(masked));
@@ -6574,13 +6589,35 @@ impl Renderer {
         // This switch is independent of the split cache so its cost can be
         // measured with IDENTICAL guarded projections in both A/B variants.
         // Per-view near maps below keep their original projection and Z range.
-        let (shared_centre,guard_recentered)=if self.sun_cache_guard_m>0.0 {
-            self.sun_cache_anchor.lock().unwrap().update(&anchors,light.sun_dir,extent,full_reach,SHADOW_SIZE)?
-        } else {(centre,false)};
         let guard_depth=self.sun_guard_bounds.as_ref().map(|b|b.lock().unwrap().depth_range(light.sun_dir,&anchors));
-        let svp=if let Some(range)=guard_depth {
-            crate::stability::stable_shadow_depth(shared_centre,light.sun_dir,extent,SHADOW_SIZE,range)
-        } else {sun_projection(centre,extent,SHADOW_SIZE)};
+        // The next still map (static_sun.rs Ahead): in use as soon as it is
+        // whole, if it still is the map this frame would draw round it.
+        let still_vp=|anchor:Vec3|guard_depth.map(|range|crate::stability::stable_shadow_depth(anchor,light.sun_dir,extent,SHADOW_SIZE,range));
+        let still_key=|vp|crate::static_sun::SunRasterKey::new(vp,light.alpha_cut,shadow_lod,self.shader_generation).ok();
+        let still_cameras:Vec<Vec3>=views.iter().map(|v|v.cam.pos).collect();
+        let still_freeze=self.wind_freeze.lock().unwrap().filter(|_|still_cameras.len()<=crate::wind::MAX_FREEZE_CAMERAS).map(|f|f.frozen_beyond);
+        let mut still_adopted=false;
+        if let Some(split)=self.static_sun.as_ref().filter(|_|guard_depth.is_some()) {
+            let mut split=split.lock().unwrap();
+            if let Some((ahead,..))=split.ahead() {
+                let pinned=match (&ahead.pin,still_freeze) {
+                    (Some((radius,at)),Some(freeze))=>*radius==freeze && pin_slack(at,&still_cameras,self.sun_cache_guard_m)>=0.0,
+                    (None,None)=>true,
+                    _=>false,
+                };
+                if !pinned || still_vp(ahead.anchor).and_then(still_key)!=Some(ahead.key) {split.drop_ahead();}
+            }
+            if let Some(ahead)=split.adopt_ahead() {
+                self.sun_cache_anchor.lock().unwrap().adopt(ahead.anchor,light.sun_dir,extent);
+                if ahead.pin.is_some() {*self.wind_freeze_pin.lock().unwrap()=ahead.pin;}
+                still_adopted=true;
+            }
+        }
+        let (shared_centre,guard_recentered)=if self.sun_cache_guard_m>0.0 {
+            let (anchor,recentred)=self.sun_cache_anchor.lock().unwrap().update(&anchors,light.sun_dir,extent,full_reach,SHADOW_SIZE)?;
+            (anchor,recentred || still_adopted)
+        } else {(centre,false)};
+        let svp=still_vp(shared_centre).unwrap_or_else(||sun_projection(centre,extent,SHADOW_SIZE));
         // Phones and tablets redraw the shared map every other frame
         // (KERN_SHARED_SUN_EVERY=N): between redraws the last map and its
         // projection stay, so they still agree. Moving people are not in it
@@ -6768,6 +6805,30 @@ impl Renderer {
             || self.receiver_demand.enabled() || self.skinning.is_some() || self.crowd.is_some() || self.swarm.is_some();
         let draw_main_sun = sun_needed && !clipmap_frame && held_sun.is_none() && (tile_cache_enabled || !reuse || static_plan.is_some_and(|p|p.redraw_static));
         let draw_static_sun = draw_main_sun && static_plan.is_some_and(|p|p.redraw_static);
+        // Draw a strip of the next still map, or start it when a camera nears
+        // the edge of the guard. A whole redraw this frame replaces it.
+        let mut still_strip=None;
+        if let Some(split)=static_sun.as_mut().filter(|_|guard_depth.is_some()) {
+            let moved=split.moved(&cameras);
+            if draw_static_sun || !sun_needed || clipmap_frame || held_sun.is_some() {split.drop_ahead();}
+            else if split.ahead().is_none() && still_sun_strips()>1 {
+                let strips=still_sun_strips();
+                let guard=self.sun_cache_guard_m;
+                let lead=crate::static_sun::ahead_metres(moved,strips,guard);
+                let map=self.sun_cache_anchor.lock().unwrap().slack(&anchors,light.sun_dir,extent,full_reach).unwrap_or(f32::INFINITY);
+                let trees=self.wind_freeze_pin.lock().unwrap().as_ref().map_or(f32::INFINITY,|(_,at)|pin_slack(at,&cameras,guard));
+                if map.min(trees)<lead {
+                    if let Some(key)=still_vp(centre).and_then(still_key) {
+                        split.begin_ahead(gpu,key,centre,still_freeze.map(|radius|(radius,cameras.clone())),guard,strips);
+                    }
+                }
+            }
+            if let Some((ahead,depth,owners))=split.ahead() {
+                if let Some((strip,strips))=ahead.next_strip() {
+                    still_strip=Some((ahead.anchor,ahead.static_casters(),strip,strips,depth.create_view(&Default::default()),owners.clone()));
+                }
+            }
+        }
         let static_counts = static_sun.as_ref().map_or(Default::default(),|s|s.counts());
         let mut split_stats = FrameStats {
             cluster_buckets:self.cluster_buckets,early_grass_cull:self.early_grass_cull,
@@ -6837,6 +6898,17 @@ impl Renderer {
         if draw_static_sun {
             let target = static_targets.get_or_insert_with(||self.view_targets_capacity(gpu,"static shared sun",self.shadow_capacity,RasterPass::Sun,false));
             gpu.queue.write_buffer(&target.uniform,0,bytemuck::bytes_of(&shadow_uniform));
+        }
+        if let Some((anchor,_,strip,strips,..))=&still_strip {
+            let (vp,range)=(still_vp(*anchor).unwrap(),guard_depth.unwrap());
+            let mut uniform=view_uniform(vp,crate::stability::shadow_eye(*anchor,light.sun_dir,range),SHADOW_SIZE as f32/(2.0*extent),
+                [shadow_lod,1.0,1.0,MAX_VISIBLE as f32],[SHADOW_SIZE as f32;4],light.alpha_cut);
+            configure_sun_terrain_error(&mut uniform,self.sun_terrain_error);
+            uniform.fog_cull[3]=shadow_uniform.fog_cull[3];
+            uniform.extra=shadow_uniform.extra;
+            uniform.planes[..2].copy_from_slice(&crate::static_sun::strip_planes(vp,*strip,*strips));
+            let target=static_targets.get_or_insert_with(||self.view_targets_capacity(gpu,"static shared sun",self.shadow_capacity,RasterPass::Sun,false));
+            gpu.queue.write_buffer(&target.uniform,0,bytemuck::bytes_of(&uniform));
         }
         if let Some(target)=static_targets.as_ref() {
             split_stats.static_sun_gpu_bytes += [&target.uniform,&target.foliage_selection,&target.visible,
@@ -7027,7 +7099,7 @@ impl Renderer {
         // Cull reads the refitted groups and the sun owner lists from its
         // tables (cull_tables.rs).
         self.cull_tables.copy(&mut enc,crate::cull_tables::GROUPS,&self.instance_groups.groups);
-        if self.static_sun.is_some() {self.cull_tables.copy(&mut enc,crate::cull_tables::SUN_OWNERS,&self.sun_owner_buffer);}
+        if let Some(split)=static_sun.as_ref() {self.cull_tables.copy(&mut enc,crate::cull_tables::SUN_OWNERS,split.owner_buffer());}
         if self.receiver_demand.enabled() && sun_needed {
             use crate::receiver_shadow_demand::{ReceiverCamera,ShadowMap};
             let near_enabled=light.near_shadows>0.5&&light.shadow_strength>0.0&&light.sun_lux>0.0;
@@ -7247,7 +7319,7 @@ impl Renderer {
                     // Outer levels collect damage every frame and redraw it on
                     // a stagger, or as soon as they move.
                     maps.push(crate::shadow_damage::MapRequest {slot:clipmap_slot(vi,k),vp:vps[k],size:NEAR_SHADOW_SIZE,depth:Some((&near_shadows[vi].tex,k as u32)),
-                        defer:k>0 && !(k==1 && clipmap_close && clipmap_bases[vi]==0) && !clipmap_level_due(k,render_sequence)});
+                        defer:k>0 && !(k==1 && clipmap_close && clipmap_bases[vi]==0) && !clipmap_level_due(k,vi,render_sequence)});
                 }}
             }
             if draw_main_sun {maps[0].defer=false;}
@@ -7288,6 +7360,13 @@ impl Renderer {
                 forest.render_sun(gpu,&mut enc,&shadow_t.foliage_selection,crate::voxel_forest::SunSplatView {
                     damage:damage_bind.as_ref(),depth:&shadow_v,view_proj:svp,planes:shadow_uniform.planes,direction:light.sun_dir,texel_m:sun_voxel_m(texel,SHARED_SUN_VOXEL_M),map_size:SHADOW_SIZE},times)?;
             }
+        }
+        // After the shared map: its owner list takes the place of the current
+        // one in the cull tables, which every frame fills again.
+        if let Some((_,casters,strip,_,depth,owners))=&still_strip {
+            self.cull_tables.copy(&mut enc,crate::cull_tables::SUN_OWNERS,owners);
+            self.cull_and_raster(&mut enc,gpu,static_targets.as_ref().unwrap(),None,depth,&mut ts,&mut names,"static sun cull",
+                if *strip==0 {RasterPass::SunStatic(*casters)} else {RasterPass::SunStrip(*casters)});
         }
         if far_updated {
             self.cull_and_raster(&mut enc,gpu,far_targets.as_ref().unwrap(),None,&self.far_sun.target,
@@ -8620,7 +8699,7 @@ impl Renderer {
             *self.headlight_diagnostics.lock().unwrap()=crate::shadow_diagnostics::State {context:Some(profile_context),passes:lamp_passes};
             if let Some(meadow) = &self.meadow { meadow.group_cache_submitted(); }
             if draw_main_sun { cache.as_mut().unwrap().content.submitted(); }
-            if let (Some(split),Some(plan)) = (static_sun.as_mut(),static_plan) { split.submitted(plan); }
+            if let (Some(split),Some(plan)) = (static_sun.as_mut(),static_plan) { split.submitted(plan); if still_strip.is_some() {split.ahead_submitted();} }
             color_diagnostics.submitted(profile_context, views, &keep,self.geometry_diagnostics.owners());
             if let Some(ticket) = async_ticket { ticket.submitted(); }
             // The ordered queue renders/clears every pending page before any
@@ -8664,7 +8743,7 @@ impl Renderer {
         *self.headlight_diagnostics.lock().unwrap()=crate::shadow_diagnostics::State {context:Some(profile_context),passes:lamp_passes};
         if let Some(meadow) = &self.meadow { meadow.group_cache_submitted(); }
         if draw_main_sun { cache.as_mut().unwrap().content.submitted(); }
-        if let (Some(split),Some(plan)) = (static_sun.as_mut(),static_plan) { split.submitted(plan); }
+        if let (Some(split),Some(plan)) = (static_sun.as_mut(),static_plan) { split.submitted(plan); if still_strip.is_some() {split.ahead_submitted();} }
         color_diagnostics.submitted(profile_context, views, &keep,self.geometry_diagnostics.owners());
         if let Some(ticket) = async_ticket { ticket.submitted(); }
         if far_updated {self.far_sun.submitted();}
@@ -9074,7 +9153,7 @@ mod layout_tests {
     #[test]
     fn large_first_changes_only_camera_order_not_indirect_records_or_triangle_ids() {
         use super::{raster_bucket_order,RasterPass};
-        for kind in [RasterPass::Color,RasterPass::Sun,RasterPass::SunStatic(10),RasterPass::SunDynamic(10),RasterPass::FarSun,RasterPass::FoliagePage,RasterPass::Headlight] {
+        for kind in [RasterPass::Color,RasterPass::Sun,RasterPass::SunStatic(10),RasterPass::SunStrip(10),RasterPass::SunDynamic(10),RasterPass::FarSun,RasterPass::FoliagePage,RasterPass::Headlight] {
             assert_eq!(raster_bucket_order(false,true,kind),[0]);
             assert_eq!(raster_bucket_order(true,false,kind),[0,1,2,3]);
             let order=raster_bucket_order(true,true,kind);
@@ -9513,6 +9592,19 @@ mod layout_tests {
             for k in 2..4 { assert!((0..4).filter(|view| near_level_due(k, *view, frame)).count() <= 1); }
             assert_eq!((0..4).filter(|view| near_level_due(1, *view, frame)).count(), 2);
         }
+    }
+    #[test]
+    fn clipmap_views_take_turns() {
+        use super::clipmap_level_due;
+        for frame in 0..16 {
+            let drawn = |views: usize| (0..views).map(|view| (1..7).filter(|k| clipmap_level_due(*k, view, frame)).count()).sum::<usize>();
+            assert_eq!(drawn(4), 5);
+            assert!(drawn(2) <= 3 && drawn(1) <= 2);
+        }
+        // Every level of every view still gets its turn.
+        for view in 0..4 { for (k, times) in [(1, 4), (2, 2), (3, 1), (4, 1), (5, 1), (6, 1)] {
+            assert_eq!((0..8).filter(|frame| clipmap_level_due(k, view, *frame)).count(), times);
+        }}
     }
     #[test]
     fn far_levels_with_movers_take_turns_and_near_ones_always_follow() {
