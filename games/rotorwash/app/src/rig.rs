@@ -50,12 +50,11 @@ enum Pose {
     World,
     /// The same vehicle as the thermal sight sees it: hot, in thermal views only.
     HotTarget(usize, usize),
-    /// The man on foot who is target `k`, whole, and piece `.1` of him once he
-    /// is down, as an eye and as a thermal sight (`hot`) sees him; his blood.
-    Man { k: usize, i: usize, hot: bool },
+    /// Skin `n` of the living enemy, on foot or on the bed of a truck; piece `i`
+    /// of target `k` once he is down; his blood. Each as an eye and as a
+    /// thermal sight (`hot`) sees it.
+    Man { n: usize, hot: bool },
     Limb { k: usize, i: usize, hot: bool },
-    /// The man on the bed of pick-up `k`, while he stands there.
-    Aboard { k: usize, hot: bool },
     Blood { k: usize, hot: bool },
     /// A sign or banner of the march.
     Sign { n: Option<usize>, k: usize },
@@ -108,6 +107,19 @@ struct Piece {
     shadow: bool,
 }
 
+/// The skins of the living enemy, in the order of the scene's skinned actors.
+struct Soldiers {
+    /// The targets who may wear each of them, never two at once.
+    of: Vec<Vec<usize>>,
+    /// Which man each of them is.
+    men: Vec<usize>,
+}
+
+impl Soldiers {
+    /// Who wears skin `n` now.
+    fn wears(&self, n: usize, world: &World, wrecks: &Wrecks) -> Option<usize> { self.of[n].iter().copied().find(|&k| world.plan.targets[k].standing() && !wrecks.bodies.down(k)) }
+}
+
 /// What the scene build hands back for posing.
 pub struct Layout {
     first: usize,
@@ -131,6 +143,7 @@ pub struct Layout {
     /// Which pieces are the crew-view and outside-view airframes.
     /// The men's meshes for each step they cool by.
     men: Vec<crate::soldiers::Meshes>,
+    soldiers: Soldiers,
     blood: Vec<crate::soldiers::Stain>,
     /// The town's people.
     pub people: Option<render::crowd::Crowd>,
@@ -367,6 +380,16 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         for (i, m) in parts.iter().enumerate() { pieces.push(Piece { shadow: !hot, ..piece(m[usize::from(hot)], Pose::Limb { k, i, hot }) }); }
         pieces.push(piece(blood[k % blood.len()][usize::from(hot)], Pose::Blood { k, hot }));
     };
+    // The skins of the living enemy. The instances come after everything
+    // else, so who is drawn by which is known by its place.
+    let first = scene.instances.len();
+    let (worn, skins) = crate::soldiers::skins(&world.plan.targets, &world.plan.sorties);
+    for (n, &man) in skins.iter().enumerate() {
+        let seen = men[man].alive(scene, man, first + pieces.len()).ok_or("one of the enemy without a skin")?;
+        for hot in [false, true] { pieces.push(Piece { shadow: !hot, ..piece(seen[usize::from(hot)], Pose::Man { n, hot }) }); }
+    }
+    if std::env::var_os("RW_COUNT").is_some() { eprintln!("skins: {}, {} vertices of {}", skins.len(), scene.skinning.actors.iter().map(|a| a.vertex_count).sum::<u32>(), scene.vertices.len()); }
+    let soldiers = Soldiers { of: (0..skins.len()).map(|n| (0..worn.len()).filter(|k| worn[*k] == Some(n)).collect()).collect(), men: skins };
     // The town's people once they are down.
     if town.is_some() { for n in 0..crate::soldiers::CIVILIANS { for hot in [false, true] {
         let (man, shirt) = crate::soldiers::citizen(n);
@@ -376,21 +399,11 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     let mut dressed = std::collections::HashMap::new();
     for (k, t) in world.plan.targets.iter().enumerate() {
         if t.kind == TargetKind::Man {
-            let man = &men[crate::soldiers::who(k, t.kind)];
-            for hot in [false, true] {
-                let first = usize::from(hot);
-                for (i, m) in man.living.iter().flatten().enumerate() { pieces.push(Piece { shadow: !hot, ..piece(m[first], Pose::Man { k, i, hot }) }); }
-                remains(&mut pieces, &man.pieces, k, hot);
-            }
+            for hot in [false, true] { remains(&mut pieces, &men[crate::soldiers::who(k, t.kind)].pieces, k, hot); }
             continue;
         }
         // The man on the bed of a pick-up.
-        if let Some(aboard) = men[crate::soldiers::who(k, t.kind)].aboard.filter(|_| matches!(t.kind, TargetKind::Pickup | TargetKind::Rocket)) {
-            for hot in [false, true] {
-                pieces.push(Piece { shadow: !hot, ..piece(aboard[usize::from(hot)], Pose::Aboard { k, hot }) });
-                remains(&mut pieces, &men[crate::soldiers::who(k, t.kind)].pieces, k, hot);
-            }
-        }
+        if matches!(t.kind, TargetKind::Pickup | TargetKind::Rocket) { for hot in [false, true] { remains(&mut pieces, &men[crate::soldiers::who(k, t.kind)].pieces, k, hot); } }
         let (shape, coat) = match t.kind {
             TargetKind::Truck => (models::truck as Shape, painted),
             TargetKind::Aa => (models::gun as Shape, painted),
@@ -516,7 +529,12 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     // What a vehicle blown up scatters: bits of its paint, soot and bare metal.
     let shards: Vec<usize> = [painted.body, burnt.body, burnt.metal, burnt.canvas, painted.metal].map(|mat| scene.add_mesh(&primitives::cube(mat).mesh())).into();
 
-    let first = render::slots::Slots::reserve(scene, pieces.len()).first;
+    if scene.instances.len() != first { return Err("instances added before the vehicles' own".into()); }
+    let reserved = render::slots::Slots::reserve(scene, pieces.len()).first;
+    debug_assert_eq!(first, reserved);
+    for (n, p) in pieces.iter().enumerate() {
+        if matches!(p.pose, Pose::Man { .. }) { scene.instances[first + n] = Scene::instance(&scene.meshes[p.mesh], Affine3A::from_translation(Vec3::Y * -1e4), render::scene::SKINNED); }
+    }
     // They bounce on the objective's levelled yard.
     let yard = world.plan.objective;
     let mut debris = Debris::reserve(scene, SHARDS, camp_floor(yard), false);
@@ -524,7 +542,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     debris.tuning.gravity = 11.0;
     let people = town.map(|(_, count)| city::people(scene, count + rotorwash::escort::RIDERS));
     let meshes = Scene { meshes: scene.meshes.iter().map(copy).collect(), ..Scene::default() };
-    Ok(Layout { hints, people, men, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
+    Ok(Layout { hints, people, men, soldiers, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
 }
 
 /// Rings of the route shown at once, the sides each is drawn with, and its
@@ -799,17 +817,10 @@ impl Layout {
                     }
                     Some(at * p.local)
                 }
-                Pose::Man { k, i, hot } => {
-                    let t = &world.plan.targets[k];
-                    if !t.standing() || wrecks.bodies.down(k) { out.push(empty); continue; }
+                Pose::Man { n, hot } => {
+                    let Some(k) = self.soldiers.wears(n, world, wrecks) else { out.push(empty); continue };
                     hide |= if hot { !flir_views } else { flir_views };
-                    Some(crate::wrecks::between(t, alpha) * wrecks.bodies.living(k, i, alpha))
-                }
-                Pose::Aboard { k, hot } => {
-                    let t = &world.plan.targets[k];
-                    if !t.standing() || wrecks.bodies.down(k) { out.push(empty); continue; }
-                    hide |= if hot { !flir_views } else { flir_views };
-                    Some(crate::soldiers::post(crate::wrecks::between(t, alpha), t.kind, wrecks.bodies.swing(k, alpha)))
+                    Some(wrecks.bodies.stands(k, &world.plan.targets[k], alpha))
                 }
                 Pose::Limb { k, hot, .. } | Pose::Blood { k, hot } => {
                     let (at, meshes) = match p.pose {
@@ -881,6 +892,7 @@ impl Layout {
             };
             let Some(xf) = xf else { out.push(empty); continue; };
             let mut flags = if p.shadow { 0 } else { render::scene::NO_SHADOW };
+            if matches!(p.pose, Pose::Man { .. }) { flags |= render::scene::SKINNED; }
             flags |= u32::from(hide) << render::scene::HIDE_IN_VIEW_SHIFT;
             out.push(Scene::instance(&self.meshes.meshes[mesh], xf, flags));
         }
@@ -888,6 +900,15 @@ impl Layout {
     }
 
     pub fn first(&self) -> usize { self.first }
+
+    /// Bend the living men the way they hold themselves now.
+    pub fn bend(&self, gpu: &render::Gpu, renderer: &render::Renderer, world: &World, wrecks: &Wrecks, alpha: f32) -> Result<(), String> {
+        let palettes: Vec<_> = self.soldiers.men.iter().enumerate().map(|(n, &man)| match self.soldiers.wears(n, world, wrecks) {
+            Some(k) => wrecks.bodies.palette(k, world.plan.targets[k].kind, alpha),
+            None => crate::soldiers::Bodies::unworn(man),
+        }).collect();
+        renderer.set_skinning_palettes(gpu, palettes.iter().map(Vec::as_slice))
+    }
 }
 
 /// Body-frame direction a helmet looks with `yaw` (left positive) and `pitch`.

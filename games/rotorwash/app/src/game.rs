@@ -1402,7 +1402,7 @@ impl Rotorwash {
         self.burn();
         let fly = &self.fly;
         let shots = self.world.events.iter().filter_map(|e| match e { Event::EnemyShot { target } => Some(*target), _ => None });
-        self.wrecks.bodies.watch(&self.world.plan.targets, |k| self.world.threatens(k), self.world.body.pos, shots);
+        self.wrecks.bodies.watch(&self.world.plan.targets, |k| self.world.aims_at(k), self.world.body.pos, shots);
         self.wrecks.tick(|x, z| fly.ground(x, z));
         // Hellfires draw a line of smoke through the sky.
         if self.world.tick % 2 == 0 { for r in self.world.hydras.iter().filter(|r| r.burning()) { self.fx.exhaust_smoke(time, r.pos - r.vel.normalize_or_zero(), 0.45); } }
@@ -1647,6 +1647,7 @@ impl Rotorwash {
             }
             let instances = layout.pose(&self.world, alpha, &watch, &self.wake, &self.wrecks, time);
             renderer.update_instances(frame.gpu, layout.first(), &instances)?;
+            layout.bend(frame.gpu, renderer, &self.world, &self.wrecks, alpha)?;
             clock.lap("aircraft and vehicles");
             renderer.set_camera_up_axes(&views.iter().map(|v| v.1).collect::<Vec<_>>());
             if !self.fx_ready {

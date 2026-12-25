@@ -464,6 +464,7 @@ impl Plan {
     /// is the height of the land round it.
     pub fn with_city(mut self, def: &Definition, site: Site, on: bool, way: &[Vec3], ground: impl Fn(f32, f32) -> f32) -> Self {
         let first = self.targets.len();
+        self.sorties.push(first);
         let mut groups = Vec::new();
         let square = def.square();
         let mut hunt = false;

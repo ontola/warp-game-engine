@@ -32,6 +32,8 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
         plan = plan.with_escort(e, road, false, |_, _| 0.0);
         for (k, t) in plan.targets.iter_mut().enumerate().skip(first) { t.present = true; t.put(Vec3::new(-300.0 + (k - first) as f32 * 4.0, 0.0, -60.0), 0.5, 0.0); t.still(); }
     }
+    // Here all of them are there at once.
+    plan.sorties.clear();
     // One of every house.
     use rotorwash::village::{House, HouseKind};
     plan.houses = [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Hotel, HouseKind::Flats, HouseKind::Tower, HouseKind::Terrace, HouseKind::Office].into_iter().enumerate()
@@ -105,6 +107,12 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 for _ in 0..(number(3)? * rotorwash::TICK_HZ) as usize { wrecks.bodies.tick(&|_, _| floor); }
                 continue;
             }
+            // `idle SECONDS [near]`: the men live on, the helicopter far off or near.
+            "idle" => {
+                let eye = world.plan.targets.last().unwrap().pos + if parts.get(2) == Some(&"near") { Vec3::new(120.0, 60.0, -160.0) } else { Vec3::X * 5_000.0 };
+                for _ in 0..(number(1)? * rotorwash::TICK_HZ) as usize { wrecks.bodies.watch(&world.plan.targets, |_| None, eye, std::iter::empty()); }
+                continue;
+            }
             "cold" => { wake = Wake::default(); world = World::new(cockpit.clone(), world.plan.clone()); wake.tick(&world); continue; }
             "press" => {
                 let seat = if parts[1] == "gunner" { Seat::Gunner } else { Seat::Pilot };
@@ -174,6 +182,7 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
         let path = if matches!(parts[0], "pilot" | "gunner" | "man") { parts.get(3) } else { parts.get(2) }.ok_or(format!("{shot}: no path"))?;
         tick += 0.35;
         renderer.update_instances(&gpu, layout.first(), &layout.pose(&world, 1.0, &watch, &wake, &wrecks, tick))?;
+        layout.bend(&gpu, &renderer, &world, &wrecks, 1.0)?;
         renderer.set_camera_up_axes(&[up]);
         renderer.set_local_lights(&rig::strobe_lights(&world))?;
         for k in 0..8 {

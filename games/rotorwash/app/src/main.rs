@@ -26,6 +26,7 @@ mod hands;
 mod kit;
 mod land;
 mod menu;
+mod posture;
 mod models;
 mod rig;
 mod soldiers;

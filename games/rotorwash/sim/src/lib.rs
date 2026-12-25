@@ -1202,6 +1202,17 @@ impl World {
             c.site.place(city::Site::block(city::SQUARES[2]) + Vec2::new(ahead.x * 0.7, 10.0)) + Vec3::Y * match s.mood { city::Mood::Calm => 0.0, city::Mood::Warned if k % 5 == 0 => 24.0, _ => 1.4 }
         })
     }
+    /// What one of the enemy has his weapon on, other than the aircraft: the
+    /// people of the town, or the car he waits for.
+    pub fn aims_at(&self, k: usize) -> Option<Vec3> {
+        if let Some(e) = &self.plan.escort {
+            let (car, t) = (&self.plan.targets[e.car], &self.plan.targets[k]);
+            let far = car.pos.distance(t.pos);
+            // Once it is near it comes first; until then whoever is nearest.
+            if car.standing() && (far < 130.0 || far < 330.0 && far < self.body.pos.distance(t.pos)) { return Some(car.centre()); }
+        }
+        self.threatens(k)
+    }
     /// Nobody may shoot at the soldiers yet.
     pub fn hold_fire(&self) -> bool { self.plan.city.as_ref().is_some_and(|c| c.hold_fire()) }
 
