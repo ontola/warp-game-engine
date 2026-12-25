@@ -157,6 +157,7 @@ fn warp_fbmd(p: vec2<f32>, fw: f32) -> vec3<f32> {
         amp *= 0.5;
     }
     return sum / select(0.9375, 0.75, SURFACE_LOW_DETAIL);
+}
 
 // The cell centres round p: the way to p from the nearest one and from the
 // second nearest, their squared lengths, and the nearest one's cell.
