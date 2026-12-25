@@ -1,7 +1,8 @@
 # Store media
 
 `gamenight-publish.py store` uploads these to the store page of `downhill-rush`.
-Every picture is a real race of bots (seed 7); only the cover's title is added.
+Every picture is a real race of bots (seed 7, the clip's snow cut seed 11);
+only the cover's title is added.
 
 | File | What | Made with |
 | --- | --- | --- |
