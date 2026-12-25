@@ -35,7 +35,9 @@ and the measurements and dead ends are in the [development log](log/README.md).
   (`shaders/shade.wgsl`).
 - **Shader specialisation.** The shade pipeline compiles only the paths the
   scene's materials and resources can reach (`shade_features.rs`); images
-  are pixel-identical to compiling everything. A pipeline cache shortens
+  are pixel-identical to compiling everything. Give a new kind of material
+  in `object_material` its own `FEATURE_*` too: code no pixel reaches still
+  takes registers from every pixel. A pipeline cache shortens
   later starts. Each pipeline of the shade module gets only the override
   constants its entry point can read (naga's compaction to that entry,
   `shaders::GameFree::constants`), so kernels such as classify, the sky
