@@ -80,6 +80,7 @@ session will hit too; remove it when the cause is fixed.
 | --- | --- |
 | One frame of about 250 ms every five minutes on Mancave, one of 50 ms a second before it, in any game | The TV. Without input Windows turns the screen off after 300 s, the TV drops off its cable, and setting it up again blocks the queue. `app::awake::keep_screen_on` holds it on; `run_headless` and Chopper Duo's headset runs call it, a benchmark with its own loop should too. |
 | Single frames of 0.1 to 8 s on Mancave, in the middle of play or a benchmark, mostly inside `queue.submit` | Another session compiles: `rustc` takes all 24 threads and the game's thread does not get its turn. `app::awake::go_first` puts the game before ordinary programs (Chopper Duo's headset runs call it). Do not trust numbers measured during a build, and do not compile while somebody plays. |
+| A loading screen stutters (30 to 260 ms) while another thread builds the scene or renderer | wgpu keeps uploads until the next submit, whichever thread makes it: the loading screen's frame carries hundreds of MB. Upload in pieces with `Gpu::write_pieces` or call `Gpu::settle` every `Gpu::PIECE`. And the builders take every processor: `app::awake::go_first` on the frame thread. |
 | A red test looks green | A pipe hid the exit code. `set -o pipefail`. |
 | Wikimedia answers 429 | Wait about 30 s between searches, and use the standard thumbnail widths. |
 | Innerscene models arrive as a dummy file | It blocks bulk downloads after about 14. Ask a person to download more; do not work around it. |

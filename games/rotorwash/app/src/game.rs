@@ -510,7 +510,7 @@ impl Rotorwash {
         // What an explosion needs, compiled while the scene loads and not in
         // the first hit's frame.
         let sparks = game.sparks.capacity();
-        game.fly.warm = Some(Arc::new(move |gpu, renderer| {
+        game.fly.warm = Some(Arc::new(move |gpu, renderer, _| {
             full_blasts(renderer);
             renderer.prepare_gpu_particles(gpu, sparks);
             renderer.prepare_explosions(gpu)

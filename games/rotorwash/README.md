@@ -211,7 +211,7 @@ pixels wide alike: a view more is fixed work.
 
 The game reuses `engine/crates/app/examples/terrain_fly.rs` as a module: it sets
 `Fly::pads` (levelled bare ground), `Fly::scene_extra` (adds its own meshes to
-the scene on the build thread), `Fly::warm` (compiles the explosions there) and
+the scene on the build thread), `Fly::warm` (compiles the explosions there; in a headset it also draws one unseen frame) and
 `Fly::views` (cameras for the terrain update), and turns `World::buildings` off.
 
 ## Headless checks
