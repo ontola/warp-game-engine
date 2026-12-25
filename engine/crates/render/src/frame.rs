@@ -8359,9 +8359,10 @@ impl Renderer {
                         if let Some((qs,i))=timer { enc.write_timestamp(qs,i+1); }
                     }
                     if let Some(transparency) = self.transparency.as_ref().filter(|_|debug_options.transparency_enabled) {
-                        let t = self.query.as_ref().map(|(qs, _, _)| { let i = timestamp_pair(&mut ts); (qs, i) });
-                        if t.is_some() { names.push("transparency"); }
-                        transparency.render(gpu, &mut enc, vi, cam, &self.scene_bind, &[
+                        // Taken only when it drew: a reserved pair nobody writes
+                        // reads back as some pass of an earlier frame.
+                        let t = self.query.as_ref().map(|(qs, _, _)| (qs, ts));
+                        let drew = transparency.render(gpu, &mut enc, vi, cam, &self.scene_bind, &[
                             (0, main.uniform.as_entire_binding()), (2, light_buf.as_entire_binding()),
                             (5, wgpu::BindingResource::TextureView(&shadow_v)),
                             (6, wgpu::BindingResource::Sampler(&self.shadow_samp)),
@@ -8376,6 +8377,7 @@ impl Renderer {
                             (30, wgpu::BindingResource::TextureView(fog_shade[1])),
                         ], &hdr_v, &depth_v, vegetation_depth.as_ref(),
                             t.map(|(qs, i)| wgpu::RenderPassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }), motion_on,geometry_diagnostic.excluded_mask);
+                        if drew && t.is_some() { timestamp_pair(&mut ts); names.push("transparency"); }
                     }
                     far_motion_layer = far_grass;
                 }

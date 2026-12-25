@@ -618,6 +618,7 @@ impl Transparency {
         self.geometry.lock().unwrap().update(first, instances);
     }
 
+    /// Whether it drew: a view with nothing transparent writes no timestamps.
     pub(crate) fn render(
         &self,
         gpu: &Gpu,
@@ -632,7 +633,7 @@ impl Transparency {
         timestamps: Option<wgpu::RenderPassTimestampWrites<'_>>,
         motion: bool,
         excluded_categories: u32,
-    ) {
+    ) -> bool {
         let mut geometry = self.geometry.lock().unwrap();
         let mut draws = self.draws.lock().unwrap();
         if geometry.topology_changed { *draws = geometry.upload(gpu); }
@@ -641,7 +642,7 @@ impl Transparency {
         drop(geometry);
         if indices.is_empty() {
             if let Some(layer) = self.motion_targets.lock().unwrap().get_mut(view_index) { *layer = None; }
-            return;
+            return false;
         }
         while orders.len() <= view_index {
             let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -805,12 +806,13 @@ impl Transparency {
         };
         if !split {
             draw_pass(encoder, true, 0..n, stamp(true, true));
-            return;
+            return true;
         }
         draw_pass(encoder, true, 0..n, None);
         let (color, _, _) = refraction_bind.as_ref().unwrap();
         encoder.copy_texture_to_texture(hdr.texture().as_image_copy(), color.as_image_copy(), size);
         draw_pass(encoder, false, n..2 * n + r, stamp(false, true));
+        true
     }
 
     pub(crate) fn motion_layer(&self,view:usize)->Option<wgpu::TextureView> {
@@ -1035,5 +1037,40 @@ mod tests {
         scene.set_material_additive(energy, -1.0, true);
         assert!(scene.blended_materials[&energy].additive);
         assert_eq!(scene.blended_materials[&energy].alpha, 0.0);
+    }
+
+    /// A view with nothing transparent must report no transparency: a reserved
+    /// timestamp pair nobody writes reads back as a pass of an earlier frame.
+    #[test]
+    #[ignore = "needs a GPU adapter"]
+    fn a_view_without_glass_reports_no_transparency_time() {
+        use crate::cluster::{ClusterMesh, Part, Vertex};
+        use crate::scene::{Material, Scene, TWO_SIDED};
+        let gpu = Gpu::new().expect("GPU");
+        let reported = |hidden: u8| {
+            let mut scene = Scene::default();
+            let quad = |scene: &mut Scene, material: u32, z: f32| {
+                let vertices = [[-2.0, -2.0, z], [2.0, -2.0, z], [2.0, 2.0, z], [-2.0, 2.0, z]]
+                    .map(|pos| Vertex { pos, normal: [0.0, 0.0, 1.0], uv: [0.0; 2] });
+                scene.add_mesh(&ClusterMesh::build(&[Part { vertices: &vertices, indices: &[0, 1, 2, 0, 2, 3], material }]))
+            };
+            let plain = Material { tint: [0.5; 3], layer: -1, roughness: 1.0, flags: TWO_SIDED, scale: 1.0, metal: 0.0 };
+            let (wall, glass) = (scene.add_material(plain), scene.add_material(plain));
+            scene.set_material_blend(glass, 0.4, true);
+            let (wall, glass) = (quad(&mut scene, wall, -4.0), quad(&mut scene, glass, -2.0));
+            scene.add_instance(wall, glam::Affine3A::IDENTITY);
+            scene.add_instance(glass, glam::Affine3A::IDENTITY);
+            scene.instances.last_mut().unwrap().hide_in_views(hidden);
+            let light = crate::Lighting { gi: 0.0, ..Default::default() };
+            let renderer = crate::Renderer::new(&gpu, &scene, &light);
+            let camera = Camera { pos: Vec3::ZERO, target: Vec3::NEG_Z, fov_y: 1.0, near: 0.1 };
+            let names = |stats: crate::FrameStats| stats.gpu_ms.iter().map(|pass| pass.0).collect::<Vec<_>>();
+            renderer.render(&gpu, &camera, &light, 64, 64);
+            names(renderer.render(&gpu, &camera, &light, 64, 64).1)
+        };
+        let (shown, hidden) = (reported(0), reported(1));
+        if shown.is_empty() { return; } // an adapter without timestamps
+        assert!(shown.contains(&"transparency"), "{shown:?}");
+        assert!(!hidden.contains(&"transparency"), "{hidden:?}");
     }
 }
