@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Where a Luau tick goes, and debris bursts, 25 December](2026-12-25-luau-tick-and-debris.md)
 - [What every large game costs, and what came out of it, 24 December](2026-12-24-render-costs-all-games.md)
 - [Card forest: timing in motion, and shade between needles, 25 December](2026-12-25-card-forest-timing-and-needle-shade.md)
 - [Voxel forest against baked card trees, 24 December](2026-12-24-forest-voxels-or-cards.md)

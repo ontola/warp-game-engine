@@ -132,8 +132,11 @@ local function controls(fleet,car,dt)
 	-- actual braking ability. Rapier handles the ensuing contacts and damage.
 	local following=if p then 5.4-2*d.risk else 7
 	for _,other in fleet.vehicles do
+		-- Nearly every car is out of reach: the cheap test on one axis first.
+		local at=other.pos
+		if math.abs(at.x-pos.x)>10 or math.abs(at.z-pos.z)>10 or car==other then continue end
 		local width=if other.auto or other.owner then 2.1 else 1.9
-		if car~=other and math.abs(other.pos.y-pos.y)<2.5 and inLane(other.pos,following,width) then target=0 end
+		if math.abs(at.y-pos.y)<2.5 and inLane(at,following,width) then target=0 end
 	end
 	for _,rider in fleet.players do
 		if rider.mode=="walk" and inLane(rider.pos,if p then following-.9 else 7,1.65) then target=0 end

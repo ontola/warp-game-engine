@@ -119,24 +119,25 @@ struct Rays<'a> {
     entities: Vec<(u32, &'a Entity)>,
     /// Indices into `entities`, ascending, per cell near a walker.
     cells: Cells<Vec<u32>>,
-    /// Entities without a bounding sphere or too big to bin (terrain, parented).
+    /// Entities without a bounding sphere or too big to bin (terrain).
     always: Vec<u32>,
-    /// Indices of every entity the filter sees, for rays outside `cells`.
-    all: Vec<u32>,
+    /// A ray that leaves `cells` asks the world.
+    world: &'a World,
+    filter: &'a Filter,
 }
 
 const RAY_CELL: f32 = 8.0;
 /// An entity spanning more cells than this is tested by every ray.
 const MAX_SPAN: i32 = 6;
 /// Sidesteps rarely reach this far from a walker's base; a ray that does
-/// leaves the binned cells and tests every entity.
+/// leaves the binned cells and asks the world.
 const PAD: f32 = 4.0;
 
 fn ray_cell(x: f32) -> i32 { (x / RAY_CELL).floor() as i32 }
 
 impl<'a> Rays<'a> {
-    fn new(world: &'a World, filter: &Filter, walkers: &[Walker]) -> Self {
-        let mut rays = Rays { entities: Vec::new(), cells: Cells::default(), always: Vec::new(), all: Vec::new() };
+    fn new(world: &'a World, filter: &'a Filter, walkers: &[Walker]) -> Self {
+        let mut rays = Rays { entities: Vec::new(), cells: Cells::default(), always: Vec::new(), world, filter };
         for w in walkers {
             let pad = PAD + w.radius + (w.pos - w.base).length();
             if !pad.is_finite() { continue; }
@@ -145,19 +146,21 @@ impl<'a> Rays<'a> {
             }
         }
         if rays.cells.is_empty() { return rays; }
-        for (&id, e) in &world.entities {
+        // The cells an entity is in; None for one that every ray tests.
+        let span = |c: Vec3, r: f32| {
+            let (x0, x1, z0, z1) = (ray_cell(c.x - r), ray_cell(c.x + r), ray_cell(c.z - r), ray_cell(c.z + r));
+            (r.is_finite() && x1 - x0 <= MAX_SPAN && z1 - z0 <= MAX_SPAN).then_some((x0..=x1, z0..=z1))
+        };
+        let near = world.near.select(filter.all, |c, r| span(c, r).is_none_or(|(xs, zs)|
+            xs.into_iter().any(|x| zs.clone().any(|z| rays.cells.contains_key(&(x, z))))));
+        for id in near {
+            let e = &world.entities[&id];
             if !filter.wants(id, e, true) { continue; }
             let index = rays.entities.len() as u32;
             rays.entities.push((id, e));
-            rays.all.push(index);
-            let Some((c, r)) = e.reach() else { rays.always.push(index); continue };
-            let (x0, x1, z0, z1) = (ray_cell(c.x - r), ray_cell(c.x + r), ray_cell(c.z - r), ray_cell(c.z + r));
-            if x1 - x0 > MAX_SPAN || z1 - z0 > MAX_SPAN {
-                rays.always.push(index);
-                continue;
-            }
-            for x in x0..=x1 {
-                for z in z0..=z1 {
+            let Some((xs, zs)) = e.sphere().and_then(|(c, r)| span(c, r)) else { rays.always.push(index); continue };
+            for x in xs {
+                for z in zs.clone() {
                     if let Some(list) = rays.cells.get_mut(&(x, z)) { list.push(index); }
                 }
             }
@@ -173,14 +176,12 @@ impl<'a> Rays<'a> {
         let (z0, z1) = (ray_cell(origin.z.min(end.z)), ray_cell(origin.z.max(end.z)));
         let mut best = None;
         let mut candidates = self.always.clone();
-        'cells: for x in x0..=x1 {
+        if x1 - x0 > MAX_SPAN || z1 - z0 > MAX_SPAN { return self.world.raycast(origin, dir, max, self.filter); }
+        for x in x0..=x1 {
             for z in z0..=z1 {
                 match self.cells.get(&(x, z)) {
-                    Some(list) if x1 - x0 <= MAX_SPAN && z1 - z0 <= MAX_SPAN => candidates.extend_from_slice(list),
-                    _ => {
-                        candidates.clone_from(&self.all);
-                        break 'cells;
-                    }
+                    Some(list) => candidates.extend_from_slice(list),
+                    None => return self.world.raycast(origin, dir, max, self.filter),
                 }
             }
         }
