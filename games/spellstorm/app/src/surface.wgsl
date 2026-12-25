@@ -461,6 +461,8 @@ fn ss_bounds_at(l: u32, p: vec2<f32>) -> f32 {
         + g1.y * (g0.x * ss_bounds_lin(l, vec2<f32>(h0.x, h1.y)) + g1.x * ss_bounds_lin(l, vec2<f32>(h1.x, h1.y)));
 }
 
+fn gravel_bed(p: vec2<f32>) -> f32 { return ss_noise2(SS_ROT * p * 5.5); }
+
 struct FloorAt { col: vec3<f32>, h: f32, rough: f32, glow: vec3<f32> };
 
 fn ss_floor_at(p: vec2<f32>, o: u32, time: f32) -> FloorAt {
@@ -684,14 +686,25 @@ fn ss_floor_at(p: vec2<f32>, o: u32, time: f32) -> FloorAt {
         var wc = mix(water_a, water_b, w1 * 0.8 + w2 * 0.4);
         wc *= mix(1.0, 0.55, smoothstep(0.5, 6.0, shore));
         let ripples = ss_noise2(p * 7.5 + w2 * 1.8);
-        let crest = abs(shore - 0.15 - 0.11 * sin(time * 1.4 + w1 * 8.0) + (ripples - 0.5) * 0.19);
-        let foam = (1.0 - smoothstep(0.01, 0.22, crest)) * smoothstep(0.32, 0.74, w2 + 0.26 * ripples);
+        // The bed shows through where it is shallow, under a web of light.
+        let shallow = 1.0 - smoothstep(0.1, 2.3, shore + (w1 - 0.5) * 1.4);
+        let web_a = ss_noise2(p * 2.3 + vec2<f32>(time * 0.21, w2 * 1.6));
+        let web_b = ss_noise2(SS_ROT * p * 2.9 - vec2<f32>(w1 * 1.7, time * 0.17));
+        let web = pow(1.0 - abs(web_a + web_b - 1.0), 9.0);
+        wc = mix(wc, vec3<f32>(0.010, 0.037, 0.035) * (0.55 + 0.6 * gravel_bed(p)), shallow * 0.75);
+        wc += vec3<f32>(0.018, 0.058, 0.052) * web * (0.09 + 0.91 * shallow);
+        // Two swells a step apart: the wash on the sand and the one behind it.
+        let swell = shore - 0.15 - 0.11 * sin(time * 1.4 + w1 * 8.0) + (ripples - 0.5) * 0.19;
+        let broken = smoothstep(0.32, 0.74, w2 + 0.26 * ripples);
+        let foam = (1.0 - smoothstep(0.01, 0.22, abs(swell))) * broken
+            + (1.0 - smoothstep(0.0, 0.10, abs(swell - 0.62 + 0.2 * w2))) * broken * 0.45;
         wc *= 0.83 + 0.36 * ripples;
         col = mix(col, wc, smoothstep(0.0, 0.34, shore));
-        col = mix(col, vec3<f32>(0.31, 0.39, 0.37), foam * 0.31);
+        col = mix(col, vec3<f32>(0.31, 0.39, 0.37), min(foam, 1.0) * 0.42);
         rough = 0.08;
-        h = w2 * 0.4;
-        glow = water_b * 0.12 * (0.6 + w2);
+        // Ripples steep enough to break the lamps and the moon into glints.
+        h = w2 * 0.4 + (web_a - web_b) * 0.55 + ripples * 0.16;
+        glow = water_b * 0.12 * (0.6 + w2) + vec3<f32>(0.004, 0.016, 0.015) * web * (0.14 + 0.86 * shallow);
     } else if on_path > 0.0 {
         var pc: vec3<f32>;
         if path_style == 1 {

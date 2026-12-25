@@ -397,7 +397,8 @@ Both games use [batched masonry](kit.md#kitmasonry) for architectural details.
   with bots only, not yet played by a person or timed on a GPU.
 - **Bombing Bugs:** the Godot game ported to Luau (`games/bombing-bugs`):
   playable with bots, all five gardens, the power-ups, curses, gloats and
-  the winner's close-up; synth sound. Checked headless and on lavapipe only,
+  the winner's close-up; synth sound; a lush lawn, an earth bank and rippled
+  sand round the pit. Checked headless and on lavapipe only,
   not yet played by a person or timed on a GPU.
 - Luau-only games (`hello-warp`, `neon-siege`, `neon-trails`,
   `stack-together`, `downhill-rush`, `bombing-bugs`) run with the

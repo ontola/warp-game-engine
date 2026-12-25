@@ -6,6 +6,7 @@
 //!   warp run DIR [--players N] [--bots N] [--live [PORT]] [--sky SKY] [--seed N] [--size WxH] [--fullscreen] [--frames N]
 //!   warp script DIR FILE.json --out OUT [--players N] [--sky SKY] [--seed N]
 //!   warp costs DIR [--size WxH] [--ticks N] [--cmd COMMAND] [--samples N] [--json FILE] [--players N] [--sky SKY] [--seed N]
+//!   warp profile DIR [--ticks N] [--warmup N] [--cmd COMMAND] [--hold BUTTONS] [--players N] [--seed N]
 //!   warp serve DIR [--live [PORT]] [--seconds T] [--size WxH] [--sky SKY] [--seed N]
 //!   warp check DIR [--ticks N]
 //!   warp audio render FILE.luau [options] | check FILES | units
@@ -32,6 +33,8 @@ const USAGE: &str = "warp: run a game made of Luau scripts, synth patches and as
   warp costs DIR [--size WxH] [--ticks N] [--cmd COMMAND] [--samples N] [--json FILE] [--players N] [--sky SKY] [--seed N]
       what a frame costs the GPU per pass, and inside the shading passes per step: textures, sun shadow,
       reflections, fog and so on (engine/docs/render-costs.md). Needs a real GPU for real numbers.
+  warp profile DIR [--ticks N] [--warmup N] [--cmd COMMAND] [--hold BUTTONS] [--players N] [--seed N]
+      where the scripts' time goes in a tick, per function and per line; without a GPU
   warp serve DIR [--live [PORT]] [--seconds T] [--size WxH]
       headless in real time with live control (default port 7878)
   warp check DIR [--ticks N]
@@ -116,6 +119,7 @@ fn run(args: Vec<String>) -> Result<(), String> {
         Some("run") => play(&args),
         Some("script") => script(&args),
         Some("costs") => costs(&args),
+        Some("profile") => profile(&args),
         Some("serve") => serve(&args),
         Some("check") => check(&args),
         Some("nettest") => nettest(&args),
@@ -252,6 +256,38 @@ fn costs(args: &[String]) -> Result<(), String> {
         std::fs::write(&file, serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?).map_err(|e| format!("{file}: {e}"))?;
     }
     Ok(())
+}
+
+/// Script time per tick by function and line. An engine call counts for the
+/// line that made it, or the next few. Everybody stands still unless `--hold
+/// LT,RT` keeps buttons down for all; `--cmd` sets up a busier scene.
+fn profile(args: &[String]) -> Result<(), String> {
+    use app::Game;
+    let mut game = load_game(&dir(args)?, args, None, false)?;
+    let ticks = parse(args, "--ticks")?.unwrap_or(300u32).max(1);
+    let mut hands = app::Controls::default();
+    for w in args.windows(2).filter(|w| w[0] == "--hold") {
+        for name in w[1].split(',') { hands.held.0 |= app::script::button(name)?; }
+    }
+    let idle = |game: &mut LuaGame, n: u32| for _ in 0..n { let players = game.local_players(); game.tick(&vec![hands; players]); };
+    idle(&mut game, 1);
+    for w in args.windows(2).filter(|w| w[0] == "--cmd") { println!("{}", game.script_command(&w[1])?); }
+    idle(&mut game, parse(args, "--warmup")?.unwrap_or(120));
+    // The whole tick, engine included, before the profiler slows it down.
+    let mut whole: Vec<f64> = (0..ticks).map(|_| { let t = std::time::Instant::now(); idle(&mut game, 1); t.elapsed().as_secs_f64() * 1e3 }).collect();
+    whole.sort_by(f64::total_cmp);
+    let at = |p: f64| whole[((whole.len() - 1) as f64 * p).round() as usize];
+    println!("tick {:.2} ms median, {:.2} p95, {:.2} longest (scripts and engine, {ticks} ticks, not profiled)", at(0.5), at(0.95), at(1.0));
+    let profile = game.profile_scripts();
+    profile.clear();
+    idle(&mut game, ticks);
+    let ms = |seconds: f64| seconds * 1e3 / ticks as f64;
+    println!("scripts {:.2} ms a tick while profiled\n\n{:>8} {:>8}  function", ms(profile.seconds()), "total", "own");
+    for r in profile.functions().iter().take(40) { println!("{:>8.3} {:>8.3}  {}", ms(r.total), ms(r.own), r.name); }
+    println!("\n{:>8} {:>8}  line", "own", "total");
+    for r in profile.lines().iter().take(40) { println!("{:>8.3} {:>8.3}  {}", ms(r.own), ms(r.total), r.name); }
+    let errors = game.errors();
+    if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
 }
 
 fn serve(args: &[String]) -> Result<(), String> {

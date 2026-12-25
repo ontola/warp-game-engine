@@ -20,6 +20,43 @@ fn pm_band(distance: f32, half_width: f32, aa: f32) -> f32 {
     return 1.0-smoothstep(half_width-aa,half_width+aa,abs(distance));
 }
 
+// Years of traffic on the roadway: x multiplies the asphalt, y is how much of
+// the painted marking is left. Broad blotches and repairs hold from afar;
+// cracks and grit fade out before they are finer than a pixel.
+fn pm_road_wear(p: vec2<f32>, across: f32, aa: f32) -> vec2<f32> {
+    let blot=warp_fbm(p*.21,aa*.21);
+    var k=.74+.52*blot;
+    // Repairs: rectangles of younger, darker tar with a sealed seam round them.
+    let size=vec2<f32>(9.3,7.1);
+    let cell=floor(p/size);
+    let pick=pm_hash(cell+7.);
+    if pick>.66 {
+        let half=vec2<f32>(.9+1.5*pm_hash(cell+11.),.7+1.3*pm_hash(cell+19.));
+        let mid=(cell+.5)*size+(vec2<f32>(pm_hash(cell+3.),pm_hash(cell+5.))-.5)*(size-2.*half);
+        let d=abs(p-mid)-half;
+        let edge=max(d.x,d.y);
+        k*=1.-.26*(1.-smoothstep(-aa,aa,edge));
+        k*=1.-.35*pm_band(edge,.035,max(aa,.01))*warp_fade(.07,aa);
+    }
+    // Drips where cars stand and queue: the parking bays and lane centres.
+    let lane=max(pm_band(across-4.9,.6,.5),.6*pm_band(across-2.85,.35,.4));
+    k*=1.-.42*lane*smoothstep(.62,.80,warp_noise(p*1.1+31.))*warp_fade(.9,aa);
+    if aa<.05 {
+        let crack=warp_cracks(p,2.6,.012,aa,.22+.4*(1.-blot));
+        k*=1.-.62*crack;
+    }
+    let paint=1.-.75*smoothstep(.50,.78,warp_noise(p*2.7+4.))*warp_fade(.4,aa)
+        *(.45+.55*blot);
+    return vec2<f32>(k,paint);
+}
+
+// Foot traffic on paving: grime in broad drifts, a few dark spills.
+fn pm_walk_wear(p: vec2<f32>, aa: f32) -> f32 {
+    let grime=warp_fbm(p*.34+13.,aa*.34);
+    let spill=smoothstep(.74,.86,warp_noise(p*.8+57.))*warp_fade(1.2,aa);
+    return (.72+.52*grime)*(1.-.30*spill);
+}
+
 fn pm_street(p: vec2<f32>, tint: vec3<f32>, aa: f32) -> vec3<f32> {
     let curb=abs(p-56.0*round(p/56.0));
     let street=min(curb.x,curb.y);
@@ -53,7 +90,7 @@ fn pm_street(p: vec2<f32>, tint: vec3<f32>, aa: f32) -> vec3<f32> {
                 let joint=pm_band(fract(p.y+.5)-.5,.015,aa);
                 yard=vec3<f32>(.52,.47,.36)*(1.-.20*max(joint,pm_band(entry-1.56,.045,aa)));
             }
-            return yard;
+            return yard*pm_walk_wear(p,aa);
         }
         let grid=abs(fract(p/.85+0.5)-0.5)*.85;
         let seam=pm_band(min(grid.x,grid.y),0.014,aa)*(1.-smoothstep(.10,.36,aa));
@@ -67,10 +104,11 @@ fn pm_street(p: vec2<f32>, tint: vec3<f32>, aa: f32) -> vec3<f32> {
             let lip=pm_band(street-6.24,.018,min(aa,.4));
             return vec3<f32>(.68,.64,.53)*(1.0-.33*max(joint,lip));
         }
-        return mix(walk,vec3<f32>(0.24,0.27,0.25),seam*0.55);
+        return mix(walk,vec3<f32>(0.24,0.27,0.25),seam*0.55)*pm_walk_wear(p,aa);
     }
     let aggregate=pm_hash(floor(p*9.0))*(1.0-smoothstep(0.03,0.17,aa));
-    var asphalt=tint*(0.70+aggregate*0.12);
+    let wear=pm_road_wear(p,across,aa);
+    var asphalt=tint*(0.70+aggregate*0.12)*wear.x;
     // A shallow gutter, a painted curb, and worn tyre lines establish scale.
     asphalt *= 1.0-0.14*pm_band(abs(across-2.85)-0.76,0.22,aa);
     let gutter=pm_band(across-5.81,0.16,aa);
@@ -79,13 +117,13 @@ fn pm_street(p: vec2<f32>, tint: vec3<f32>, aa: f32) -> vec3<f32> {
         let arterial=min(abs(p.x),abs(p.y))<6.0;
         var stripe=pm_band(across,0.08,aa)*step(0.40,fract(along/7.0));
         if arterial { stripe=pm_band(across-0.14,0.055,aa); }
-        asphalt=mix(asphalt,vec3<f32>(0.73,0.51,0.20),stripe);
+        asphalt=mix(asphalt,vec3<f32>(0.73,0.51,0.20),stripe*wear.y);
         let bay=pm_band(across-4.65,0.065,aa);
-        asphalt=mix(asphalt,vec3<f32>(0.55,0.54,0.46),bay*0.8);
+        asphalt=mix(asphalt,vec3<f32>(0.55,0.54,0.46),bay*0.8*wear.y);
     }
     if along_dist>6.3 && along_dist<8.2 {
         let zebra=pm_band((fract(across/1.25+0.5)-0.5)*1.25,0.31,aa);
-        asphalt=mix(asphalt,vec3<f32>(0.73,0.72,0.65),zebra*(1.0-smoothstep(4.9,5.7,across)));
+        asphalt=mix(asphalt,vec3<f32>(0.73,0.72,0.65),zebra*wear.y*(1.0-smoothstep(4.9,5.7,across)));
     }
     return asphalt;
 }

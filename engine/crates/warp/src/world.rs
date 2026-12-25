@@ -11,6 +11,7 @@ mod blast;
 mod debris;
 mod vehicle_grass;
 mod dents;
+mod near;
 mod separate;
 pub use separate::Walker;
 pub(crate) mod geometry;
@@ -156,6 +157,15 @@ impl Entity {
         if self.frame.is_some() || self.crush_hinge != Vec3::ZERO || self.terrain.is_some() { return None; }
         let (offset, half) = self.local;
         Some((self.pos, (offset * self.size).length() + (half * self.size.abs()).length()))
+    }
+
+    /// A sphere that holds the collision box wherever the entity is mounted;
+    /// None for terrain and crushed entities.
+    fn sphere(&self) -> Option<(Vec3, f32)> {
+        if self.crush_hinge != Vec3::ZERO || self.terrain.is_some() { return None; }
+        let (offset, half) = self.local;
+        let pos = self.frame.map_or(self.pos, |(rot, pos)| pos + rot * self.pos);
+        Some((pos, (offset * self.size).length() + (half * self.size.abs()).length()))
     }
 
     /// The collision box: rotated about Y only (pitch and roll are ignored).
@@ -356,6 +366,8 @@ pub struct World {
     /// Breakable props (`props`), knocked by the fleet's cars and blasts.
     pub(crate) props: crate::props::Props,
     pub entities: BTreeMap<u32, Entity>,
+    /// Where each of them can be touched; kept with every change.
+    near: near::Near,
     next: u32,
     pub scene: Scene,
     slots: Slots,
@@ -447,7 +459,7 @@ impl World {
         let m = scene.add_material(material(&Look::default()));
         let cube = scene.add_mesh(&primitives::cube(m).mesh());
         let slots = Slots::reserve(&mut scene, max_entities);
-        let mut w = World { fleet: None, props: Default::default(), entities: BTreeMap::new(), next: 1, scene, slots, materials: HashMap::new(), meshes: HashMap::new(), models: HashMap::new(), shared_geometry: HashMap::new(), geometry: Default::default(), faces: Default::default(), dents: Default::default(), warmed: BTreeMap::new(), rebuild: true, added: Vec::new(), dir: dir.to_path_buf(), fx: Fx::default(), water_active: false, water_wakes: Default::default(), water_drawn: false, explosions: None, baked_explosion_smoke: false, explosion_budget: render::fx::ExplosionBudget::LOW, sparks: None, draws_gpu_particles: true, explosions_prepared: None, lens_prepared: None, debris_live: false };
+        let mut w = World { fleet: None, props: Default::default(), entities: BTreeMap::new(), near: Default::default(), next: 1, scene, slots, materials: HashMap::new(), meshes: HashMap::new(), models: HashMap::new(), shared_geometry: HashMap::new(), geometry: Default::default(), faces: Default::default(), dents: Default::default(), warmed: BTreeMap::new(), rebuild: true, added: Vec::new(), dir: dir.to_path_buf(), fx: Fx::default(), water_active: false, water_wakes: Default::default(), water_drawn: false, explosions: None, baked_explosion_smoke: false, explosion_budget: render::fx::ExplosionBudget::LOW, sparks: None, draws_gpu_particles: true, explosions_prepared: None, lens_prepared: None, debris_live: false };
         w.materials.insert(Look::default().key(), m);
         w.meshes.insert((0, m), cube);
         w
@@ -709,6 +721,7 @@ impl World {
         let mut e = Entity { terrain: None, crush_hinge: self.crush_hinge(&s.shape), parent: s.parent, frame, children: Vec::new(), shape: s.shape, look: s.look, pos: s.pos, rot: s.rot, size: s.size, solid: s.solid, visible: s.visible, shadow_only: s.shadow_only, hide_views: s.hide_views, tag: s.tag, wire: s.wire, slot: None, edge_slots: Vec::new(), mesh, local };
         show(&mut self.slots, &mut self.scene, &mut e);
         if let Some(parent) = s.parent { self.entities.get_mut(&parent).unwrap().children.push(id); }
+        self.near.put(id, &e);
         self.entities.insert(id, e);
         Ok(id)
     }
@@ -731,7 +744,9 @@ impl World {
         let pos = origin + grid.center_offset();
         if !pos.is_finite() { return Err("heightfield origin and extent must be finite".into()); }
         let id = self.spawn(Spawn { pos, visible: false, solid: true, tag, ..Default::default() })?;
-        self.entities.get_mut(&id).unwrap().terrain = Some(std::sync::Arc::new(grid));
+        let e = self.entities.get_mut(&id).unwrap();
+        e.terrain = Some(std::sync::Arc::new(grid));
+        self.near.put(id, e);
         Ok(id)
     }
 
@@ -796,6 +811,7 @@ impl World {
         }
         if let Some(w) = &e.wire { e.local = w.bounds(); }
         show(&mut self.slots, &mut self.scene, &mut e);
+        self.near.put(id, &e);
         self.entities.insert(id, e);
         if moved_children { self.refresh_children(id); }
         Ok(())
@@ -818,6 +834,7 @@ impl World {
         e.parent = parent;
         e.frame = frame;
         show(&mut self.slots, &mut self.scene, e);
+        self.near.put(id, e);
         if !e.children.is_empty() { self.refresh_children(id); }
         Ok(())
     }
@@ -834,12 +851,14 @@ impl World {
                 let e = self.entities.get_mut(child).unwrap();
                 e.frame = Some(frame);
                 show(&mut self.slots, &mut self.scene, e);
+                self.near.put(*child, e);
             }
         }
     }
 
     pub fn remove(&mut self, id: u32) -> bool {
         let Some(root) = self.entities.remove(&id) else { return false };
+        self.near.drop(id);
         self.release_dent(id);
         if let Some(p) = root.parent { self.entities.get_mut(&p).unwrap().children.retain(|&i| i != id); }
         let mut pending = Vec::new();
@@ -849,7 +868,7 @@ impl World {
             pending.extend(e.children);
             if let Some(slot) = e.slot { self.slots.remove(&mut self.scene, slot); }
             for slot in e.edge_slots { self.slots.remove(&mut self.scene, slot); }
-            next = pending.pop().and_then(|i| { self.release_dent(i); self.entities.remove(&i) });
+            next = pending.pop().and_then(|i| { self.release_dent(i); self.near.drop(i); self.entities.remove(&i) });
         }
         true
     }
@@ -904,6 +923,7 @@ impl World {
         f(e);
         if e.wire.is_some() { show(&mut self.slots, &mut self.scene, e); }
         else if let Some(slot) = e.slot { let (mesh, t) = (e.mesh, e.transform()); self.slots.set(&mut self.scene, slot, mesh, t); }
+        self.near.put(id, e);
         if !e.children.is_empty() { self.refresh_children(id); }
         Ok(())
     }
@@ -1003,7 +1023,8 @@ impl World {
     pub fn raycast(&self, origin: Vec3, dir: Vec3, max: f32, filter: &Filter) -> Option<Hit> {
         let dir = dir.try_normalize()?;
         let mut best: Option<Hit> = None;
-        for (&id, e) in &self.entities {
+        for id in self.near.along(origin, dir, max, filter.all) {
+            let e = &self.entities[&id];
             if !filter.wants(id, e, true) { continue; }
             ray_entity(id, e, origin, dir, max, &mut best);
         }
@@ -1012,7 +1033,7 @@ impl World {
 
     /// Entities (solid or not) whose box touches a sphere, in id order.
     pub fn overlap(&self, center: Vec3, radius: f32, filter: &Filter) -> Vec<u32> {
-        self.entities.iter().filter(|&(&id, e)| filter.wants(id, e, false) && e.terrain().map_or_else(|| sphere_touches(&e.bounds(), center, radius), |g| g.touches(center, radius))).map(|(&id, _)| id).collect()
+        self.near.around(center, radius, true).into_iter().map(|id| (id, &self.entities[&id])).filter(|&(id, e)| filter.wants(id, e, false) && e.terrain().map_or_else(|| sphere_touches(&e.bounds(), center, radius), |g| g.touches(center, radius))).map(|(id, _)| id).collect()
     }
 
     /// Move an upright cylinder (`center`, `radius`, `height`) by `vel * dt`,
@@ -1022,7 +1043,7 @@ impl World {
         let mut grids = Vec::new();
         // Nothing beyond the move, the body and a step up can be touched.
         let reach = vel.length() * dt + radius + height + filter.step_height + 1.0;
-        let boxes: Vec<YawBox> = self.entities.iter().filter(|&(&id, e)| filter.wants(id, e, true))
+        let boxes: Vec<YawBox> = self.near.around(center, reach, filter.all).into_iter().map(|id| (id, &self.entities[&id])).filter(|&(id, e)| filter.wants(id, e, true))
             .filter(|(_, e)| e.reach().is_none_or(|(c, r)| c.distance_squared(center) <= (r + reach) * (r + reach)))
             .filter_map(|(_,e)| {
                 if let Some(grid) = e.terrain() { grids.push(grid); None } else { Some(e.bounds()) }

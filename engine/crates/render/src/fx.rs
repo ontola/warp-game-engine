@@ -252,7 +252,7 @@ impl Puff {
 
 /// A point light that flashes and fades (Godot's blast lights).
 #[derive(Clone, Copy, Debug)]
-pub struct LightPop { pub pos: Vec3, pub birth: f32, pub kind: u8, pub radius: f32, pub color: Vec3, pub light_range: Option<f32> }
+pub struct LightPop { pub pos: Vec3, pub birth: f32, pub kind: u8, pub radius: f32, pub color: Vec3, pub light_range: Option<f32>, /** Share of the full flash (an explosion's heat). */ pub heat: f32 }
 
 /// Godot TRANS_EXPO EASE_OUT.
 fn expo_out(t: f32) -> f32 { if t >= 1.0 { 1.0 } else { 1.0 - 2f32.powf(-10.0 * t) } }
@@ -387,13 +387,13 @@ impl Effects {
     /// smoke, fireball, flame tongues, embers, heat shell and lights.
     /// `color` tints embers (Godot passes the bullet colour). `smoke` is the
     /// share of the normal smoke (0 to 1).
-    fn full_explosion(&mut self, time: f32, pos: Vec3, radius: f32, color: Vec3, light_range: Option<f32>, smoke: f32) {
+    fn full_explosion(&mut self, time: f32, pos: Vec3, radius: f32, color: Vec3, light_range: Option<f32>, smoke: f32, heat: f32) {
         let r = radius.max(0.5);
         // Consume the same recipe RNG in either mode: enabling volume smoke
         // must not change the subsequent fire, embers or their trajectories.
         let smoke_start = self.puffs.len();
         let n = ((r * 1.1) as i32).clamp(8, 24) as usize;
-        self.billows(time, pos, r, n, false, 0.5 + r * 0.13, 0.5, 1.3, r * 0.7, 1.0, 0.0, Vec3::ONE, 1.0, 1.0);
+        self.billows(time, pos, r, n, false, 0.5 + r * 0.13, 0.5, 1.3, r * 0.7, 1.0, 0.0, Vec3::ONE, 1.0, heat);
         // Less smoke: fewer billows (the RNG still ran for all of them).
         self.puffs.truncate(smoke_start + (n as f32 * smoke).round() as usize);
         if self.baked_smoke {
@@ -414,21 +414,32 @@ impl Effects {
             }); }
         }
         // Fireball (spawn_blast_fire_clouds).
+        let fire_start = self.puffs.len();
         let n = ((r * 0.8) as i32).clamp(6, 18) as usize;
         self.billows(time, pos, r, n, true, 0.35 + r * 0.055, 0.3, 0.7, r * 0.3, 1.0, 0.0, Vec3::ONE, 1.0, 0.0);
         // Flame tongues: stretched fire puffs, a beat later (spawn_blast_flame_shards).
         let n = ((r * 0.7) as i32).clamp(5, 12) as usize;
         self.billows(time, pos, r, n, true, 0.34 + r * 0.05, 0.28, 0.6, r * 0.28, 2.6, 0.14, Vec3::ONE, 1.0, 0.0);
         self.embers(time, pos, r, color);
+        self.set_heat(fire_start, heat);
         if r >= DISTORTION_MIN_RADIUS {
             let duration = (0.42 + r * 0.018).clamp(0.42, 0.95);
             let strength = (r * 0.026).clamp(0.11, 0.26);
             self.puffs.push(Puff { center_kind: pos.extend(HEAT).to_array(), ax: [r * 2.2, 0.0, 0.0, 0.0], timing: [time, duration, 0.0, 0.0],
                 extra: [strength, 0.0, 0.0, 0.0], body: [0.0, 0.0, 0.0, 1.0], ..Default::default() });
         }
-        self.pops.push(LightPop { pos, birth: time, kind: 0, radius: r, color, light_range });
-        self.pops.push(LightPop { pos, birth: time, kind: 1, radius: r, color, light_range });
+        self.pops.push(LightPop { pos, birth: time, kind: 0, radius: r, color, light_range, heat });
+        self.pops.push(LightPop { pos, birth: time, kind: 1, radius: r, color, light_range, heat });
         self.changed = true;
+    }
+
+    /// How hot the fire and embers from `start` on burn: 1 is white hot at the
+    /// core, lower stays orange (a sunlit scene is exposed for daylight, where
+    /// white-hot fire is a white blot). The shader reads it from `extra.x`.
+    fn set_heat(&mut self, start: usize, heat: f32) {
+        for p in &mut self.puffs[start..] { if p.kind() == FIRE as u32 { p.extra[0] = heat; }
+            // Embers carry their colour: dimmer and redder.
+            if heat < 1.0 && p.kind() == EMBER as u32 { p.body[1] *= heat; p.body[2] *= heat * heat; p.body[3] *= heat; } }
     }
 
     /// A sparse attached emitter; callers provide positions at their own fixed
@@ -585,7 +596,8 @@ impl Effects {
             let dist = r * self.range(0.8, 2.0);
             let drop = r * self.range(0.2, 0.7);
             let travel = dir * dist + Vec3::NEG_Y * drop;
-            let sz = self.range(0.4, 1.15);
+            // Full-size chunks belong to a blast of 3 m and up.
+            let sz = self.range(0.4, 1.15) * (r / 3.0).clamp(0.3, 1.0);
             let streak = 1.0 + (dist / r).clamp(0.0, 2.0) * self.range(1.6, 3.6);
             let delay = self.range(0.0, 0.15);
             let bright = self.range(0.6, 1.0);
@@ -633,6 +645,10 @@ impl Effects {
                 let range = (r * 0.58 * 2.6).clamp(14.0, 64.0);
                 (e, c, range)
             };
+            // Cooler fire sheds far less light, and warmer: near its own ground
+            // the full flash is many times the sun.
+            let energy = energy * p.heat.powi(3);
+            let color = color.lerp(color * warm, 1.0 - p.heat);
             if energy <= 0.0 { continue; }
             // With a specified light radius the flash falls off physically
             // (inverse square) and ends at that reach, but is as bright as the
@@ -1038,7 +1054,7 @@ impl FxRenderer {
         let light = crate::Lighting::default();
         let mut sample = Effects::default();
         sample.set_baked_smoke(baked);
-        sample.full_explosion(0., Vec3::new(0., -1., -12.), 6., Vec3::ONE, None, 1.);
+        sample.full_explosion(0., Vec3::new(0., -1., -12.), 6., Vec3::ONE, None, 1., 1.);
         let saved_source = std::mem::take(&mut self.source);
         let saved_time = self.time;
         self.set(gpu, 0.12, Some(&sample.puffs));
@@ -1337,7 +1353,7 @@ mod tests {
     fn fireball_light_has_stable_reach_and_a_soft_short_tail() {
         for radius in [0.5, 6.5, 24.0, 50.0] {
             let mut fx = Effects::default();
-            fx.pops.push(LightPop { pos: Vec3::ZERO, birth: 0.0, kind: 1, radius, color: Vec3::ONE, light_range: None });
+            fx.pops.push(LightPop { pos: Vec3::ZERO, birth: 0.0, kind: 1, radius, color: Vec3::ONE, light_range: None, heat: 1.0 });
             let life = (0.25_f32 + radius * 0.02).clamp(0.30, 0.75);
             let first = fx.lights(0.0)[0];
             let mut previous = first.intensity_cd.length();
