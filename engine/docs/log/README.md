@@ -21,6 +21,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   in the same commit. The log is not a substitute for that.
 - [Voxel forest against baked card trees, 24 December](2026-12-24-forest-voxels-or-cards.md)
 - [Downhill Rush: ground that is sharp from the race camera, 24 December](2026-12-24-downhill-rush-crisp-ground.md)
+- [Downhill Rush on a phone: 45 to 60 fps, 24 December](2026-12-24-downhill-rush-phone.md)
 - [Downhill Rush made realistic, 24 December](2026-12-24-downhill-rush-realism.md)
 - [What slows sessions down: red CI and lookups, 24 December](2026-12-24-session-friction.md)
 - [Neural TAA against tree shimmer, 24 December](2026-12-24-neural-taa.md)
