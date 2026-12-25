@@ -224,6 +224,8 @@ impl LuaGame {
     /// Run the game's `draw` for a follower's screen: its people look through
     /// its split, everyone else's HUD lands off screen and is dropped.
     fn draw_for(&mut self, client: u64, screen: [u32; 2]) -> Vec<HudItem> {
+        // It joined minimised: nothing to draw until it reports a real size.
+        if !crate::game::has_picture(screen) { return Vec::new(); }
         let split = self.split();
         let saved = {
             let mut c = self.core();
