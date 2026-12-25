@@ -17,10 +17,12 @@
 mod fly;
 mod art;
 mod bake;
+mod camp;
 mod displays;
 mod game;
 mod hands;
 mod kit;
+mod land;
 mod menu;
 mod models;
 mod rig;
