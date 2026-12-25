@@ -438,7 +438,7 @@ impl Resources {
                 entry(0, uniform_ty),
                 entry(1, wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Storage { read_only: false }, has_dynamic_offset: false, min_binding_size: None }),
             ] });
-            let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("clustered light bin"),
+            let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("clustered light bin"),
                 source: wgpu::ShaderSource::Wgsl(include_str!("shaders/clustered_bin.wgsl").into()) });
             let pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("clustered light bin"), bind_group_layouts: &[Some(&bin_layout)], immediate_size: 0 });
             let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("clustered light bin"), layout: Some(&pl), module: &module,
@@ -450,7 +450,7 @@ impl Resources {
             (pipeline, bind)
         });
         let clear_tile = (enabled && budget.layers > 0).then(|| {
-            let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("clear shadow tile"),
+            let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("clear shadow tile"),
                 source: wgpu::ShaderSource::Wgsl(CLEAR_TILE.into()) });
             let pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("clear shadow tile"), bind_group_layouts: &[], immediate_size: 0 });
             gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: Some("clear shadow tile"), layout: Some(&pl),

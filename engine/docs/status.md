@@ -420,7 +420,7 @@ Both games use [batched masonry](kit.md#kitmasonry) for architectural details.
   (`render::portable`).
 - Phones and tablets (Android host, Vulkan): three [graphics tiers](graphics-tiers.md).
   The Android host defaults to `KERN_FORWARD=auto`: the low tier (one forward
-  pass, no shadows) for the Game Room, Spellstorm, Dead Miles and Space Racer's
+  pass; sun shadows only in a game that asks for them) for the Game Room, Spellstorm, Dead Miles and Space Racer's
   city and desert; scenes with crowds, foliage or terrain (Donut Patrol,
   Space Racer's forest) stay on the medium tier. A low-tier renderer makes
   only the pipelines its forward frame draws with, for its one output format

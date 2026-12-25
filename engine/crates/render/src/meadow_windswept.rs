@@ -328,7 +328,7 @@ mod tests {
     #[ignore = "serial GPU fixture; requires an idle adapter"]
     fn species_selector_gpu_preserves_default_identity_and_coherent_groups() {
         let gpu=crate::Gpu::new().expect("headless GPU");
-        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
             label:Some("production species selector"),source:wgpu::ShaderSource::Wgsl(species_selector_source().into()) });
         let pipeline=gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label:Some("species identity oracle"),layout:None,module:&module,entry_point:Some("verify"),

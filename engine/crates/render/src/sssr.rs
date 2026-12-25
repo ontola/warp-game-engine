@@ -79,7 +79,7 @@ fn texture(gpu: &Gpu, label: &str, (w, h): (u32, u32), format: wgpu::TextureForm
 
 impl Sssr {
     pub fn new(gpu: &Gpu) -> Self {
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("sssr"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/sssr.wgsl").into()) });
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("sssr"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/sssr.wgsl").into()) });
         let compute = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: None, module: &module,
             entry_point: Some(entry), compilation_options: Default::default(), cache: gpu.pipeline_cache() });
         let add = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add };

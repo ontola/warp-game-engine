@@ -72,7 +72,7 @@ impl Portable {
             entry(4, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2Array, multisampled: false }),
             entry(5, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
         ] });
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("portable"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/portable.wgsl").into()) });
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("portable"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/portable.wgsl").into()) });
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("portable"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let pipeline = |label, vs, fs, depth_write| gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label), layout: Some(&pipeline_layout),

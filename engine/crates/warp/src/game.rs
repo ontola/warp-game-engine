@@ -1544,6 +1544,8 @@ impl LuaGame {
         if let Some(s) = o.sun { l.sun_dir = s; }
         if let Some(v) = o.sun_lux { l.sun_lux = v; }
         if let Some(v) = o.sky_lux { l.sky_lux = v; }
+        if let Some(v) = o.low_shadows { l.low_tier_shadow_m = v; }
+        if let Some(v) = o.reflections { l.traced_reflections = f32::from(v); }
         if let Some(v) = o.ev100 { l.ev100 = v; }
         if let Some(a) = o.auto { l.auto_exposure = Some(a); }
         if let Some(v) = o.fog[0] { l.fog_start = v; }

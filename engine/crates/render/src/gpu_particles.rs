@@ -406,8 +406,8 @@ impl ParticleRenderer {
         let draw_layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("gpu particles draw"), entries: &[
             entry(0, vf, buf(wgpu::BufferBindingType::Uniform)), entry(1, wgpu::ShaderStages::VERTEX, st(true)), entry(2, wgpu::ShaderStages::VERTEX, st(true)),
             entry(3, wgpu::ShaderStages::FRAGMENT, wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Depth, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false })] });
-        let sim_module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("gpu particles sim"), source: wgpu::ShaderSource::Wgsl(sim_source().into()) });
-        let draw_module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("gpu particles draw"), source: wgpu::ShaderSource::Wgsl(draw_source().into()) });
+        let sim_module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("gpu particles sim"), source: wgpu::ShaderSource::Wgsl(sim_source().into()) });
+        let draw_module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("gpu particles draw"), source: wgpu::ShaderSource::Wgsl(draw_source().into()) });
         let sim_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("gpu particles sim"), bind_group_layouts: &[Some(&sim_layout), Some(&ground_layout)], immediate_size: 0 });
         let draw_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("gpu particles draw"), bind_group_layouts: &[Some(&draw_layout)], immediate_size: 0 });
         let pipe = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&sim_pl),

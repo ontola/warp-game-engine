@@ -59,26 +59,44 @@ fn warp_h33(p: vec3<f32>) -> vec3<f32> {
 
 // ---- Noise, cells, cracks ----
 
+// warp_h21 at a lattice cell's four corners: i, one along x, one along y and
+// both. They share most of the sums, so this costs little over half of four
+// calls. Noise is what a ground is made of: a few dozen look-ups per pixel.
+fn warp_corners(i: vec2<f32>) -> vec4<f32> {
+    let a = fract(vec2<f32>(i.x, i.x + 1.0) * 0.1031).xyxy;
+    let b = fract(vec2<f32>(i.y, i.y + 1.0) * 0.1031).xxyy;
+    let k = a * (2.0 * b + a + 66.66) + 33.33 * b;
+    return fract((a + b + 2.0 * k) * (a + k));
+}
+// warp_h31 at the same four corners of a cube, near face and far face (z + 1).
+struct WarpCube { near: vec4<f32>, far: vec4<f32> };
+fn warp_cube(i: vec3<f32>) -> WarpCube {
+    let a = fract(vec2<f32>(i.x, i.x + 1.0) * 0.1031).xyxy;
+    let b = fract(vec2<f32>(i.y, i.y + 1.0) * 0.1031).xxyy;
+    let c = fract(vec2<f32>(i.z, i.z + 1.0) * 0.1031);
+    let ab = a + b;
+    let flat_k = b * b + 31.32 * ab;
+    let rise = 2.0 * a + 31.32;
+    let k0 = flat_k + c.x * rise;
+    let k1 = flat_k + c.y * rise;
+    return WarpCube(fract((ab + 2.0 * k0) * (c.x + k0)), fract((ab + 2.0 * k1) * (c.y + k1)));
+}
+
 fn warp_noise(p: vec2<f32>) -> f32 {
-    let i = floor(p);
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
-    let a = warp_h21(i);
-    let b = warp_h21(i + vec2<f32>(1.0, 0.0));
-    let c = warp_h21(i + vec2<f32>(0.0, 1.0));
-    let d = warp_h21(i + vec2<f32>(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    let h = warp_corners(floor(p));
+    let x = mix(h.xz, h.yw, u.x);
+    return mix(x.x, x.y, u.y);
 }
 
 fn warp_noise3(p: vec3<f32>) -> f32 {
-    let i = floor(p);
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
-    let a = mix(warp_h31(i), warp_h31(i + vec3<f32>(1.0, 0.0, 0.0)), u.x);
-    let b = mix(warp_h31(i + vec3<f32>(0.0, 1.0, 0.0)), warp_h31(i + vec3<f32>(1.0, 1.0, 0.0)), u.x);
-    let c = mix(warp_h31(i + vec3<f32>(0.0, 0.0, 1.0)), warp_h31(i + vec3<f32>(1.0, 0.0, 1.0)), u.x);
-    let d = mix(warp_h31(i + vec3<f32>(0.0, 1.0, 1.0)), warp_h31(i + vec3<f32>(1.0, 1.0, 1.0)), u.x);
-    return mix(mix(a, b, u.y), mix(c, d, u.y), u.z);
+    let h = warp_cube(floor(p));
+    let z = mix(h.near, h.far, u.z);
+    let x = mix(z.xz, z.yw, u.x);
+    return mix(x.x, x.y, u.y);
 }
 
 // Detail that fades to its average once a pixel covers `size` metres or
@@ -97,7 +115,10 @@ fn warp_fbm(p: vec2<f32>, fw: f32) -> f32 {
     let octaves = select(4, 2, SURFACE_LOW_DETAIL);
     for (var i = 0; i < octaves; i++) {
         let k = 1.0 - smoothstep(0.3, 1.0, f);
-        sum += amp * mix(0.5, warp_noise(q), k);
+        // Far off most octaves are gone: do not work them out.
+        var v = 0.5;
+        if k > 0.0 { v = mix(0.5, warp_noise(q), k); }
+        sum += amp * v;
         q = q * 2.03 + vec2<f32>(17.1, 9.4);
         f *= 2.03;
         amp *= 0.5;
@@ -105,23 +126,45 @@ fn warp_fbm(p: vec2<f32>, fw: f32) -> f32 {
     return sum / select(0.9375, 0.75, SURFACE_LOW_DETAIL);
 }
 
+// The cell centres round p: the way to p from the nearest one and from the
+// second nearest, their squared lengths, and the nearest one's cell.
+struct WarpNear { a: vec2<f32>, b: vec2<f32>, d: vec2<f32>, id: vec2<f32> };
+fn warp_nearer(n: WarpNear, v: vec2<f32>, d: f32, id: vec2<f32>) -> WarpNear {
+    if d < n.d.x { return WarpNear(v, n.a, vec2<f32>(d, n.d.x), id); }
+    if d < n.d.y { return WarpNear(n.a, v, vec2<f32>(n.d.x, d), n.id); }
+    return n;
+}
+// One row of three cells, their warp_h22 worked out together.
+fn warp_near_row(n: WarpNear, i: vec2<f32>, f: vec2<f32>, y: f32, a: vec3<f32>, c: vec3<f32>, k: vec3<f32>) -> WarpNear {
+    let b = fract((i.y + y) * 0.1030);
+    let ac = a + c;
+    let h = k + b * (ac + 33.33);
+    let vx = f.x - vec3<f32>(-1.0, 0.0, 1.0) - fract((a + b + 2.0 * h) * (c + h));
+    let vy = f.y - y - fract((ac + 2.0 * h) * (b + h));
+    let d = vx * vx + vy * vy;
+    let one = warp_nearer(n, vec2<f32>(vx.x, vy.x), d.x, i + vec2<f32>(-1.0, y));
+    let two = warp_nearer(one, vec2<f32>(vx.y, vy.y), d.y, i + vec2<f32>(0.0, y));
+    return warp_nearer(two, vec2<f32>(vx.z, vy.z), d.z, i + vec2<f32>(1.0, y));
+}
+fn warp_near(p: vec2<f32>) -> WarpNear {
+    let i = floor(p);
+    let f = fract(p);
+    let x = i.x + vec3<f32>(-1.0, 0.0, 1.0);
+    let a = fract(x * 0.1031);
+    let c = fract(x * 0.0973);
+    let k = a * c + 33.33 * (a + c);
+    var n = WarpNear(vec2<f32>(9.0), vec2<f32>(9.0), vec2<f32>(81.0), vec2<f32>(0.0));
+    n = warp_near_row(n, i, f, -1.0, a, c, k);
+    n = warp_near_row(n, i, f, 0.0, a, c, k);
+    return warp_near_row(n, i, f, 1.0, a, c, k);
+}
+
 // Cells: x the distance to the nearest centre, y the gap to the second
 // nearest (0 on an edge between two cells), z a number per cell.
 fn warp_cells(p: vec2<f32>) -> vec3<f32> {
-    let i = floor(p);
-    let f = fract(p);
-    var d1 = 9.0;
-    var d2 = 9.0;
-    var id = vec2<f32>(0.0);
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let o = vec2<f32>(f32(x), f32(y));
-            let c = o + warp_h22(i + o);
-            let d = length(c - f);
-            if d < d1 { d2 = d1; d1 = d; id = i + o; } else if d < d2 { d2 = d; }
-        }
-    }
-    return vec3<f32>(d1, d2 - d1, warp_h21(id + 3.7));
+    let n = warp_near(p);
+    let d = sqrt(n.d);
+    return vec3<f32>(d.x, d.y - d.x, warp_h21(n.id + 3.7));
 }
 
 // Thin, broken crack lines over cells of `size` metres.

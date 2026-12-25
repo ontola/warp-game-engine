@@ -7,7 +7,7 @@ pub(crate) struct CameraDepth<'a> {pub projection:Mat4,pub pyramid:&'a wgpu::Tex
 pub(crate) struct Visibility {pipeline:wgpu::ComputePipeline,layout:wgpu::BindGroupLayout,uniform:wgpu::Buffer,stride:u64,binds:std::sync::Mutex<crate::frame::resource_cache::BindGroups<32>>}
 impl Visibility {
  pub fn new(gpu:&Gpu)->Self {
-  let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("foliage seed visibility"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/foliage_seed_visibility.wgsl").into())});
+  let shader=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("foliage seed visibility"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/foliage_seed_visibility.wgsl").into())});
   let pipeline=gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some("foliage seed visibility"),layout:None,module:&shader,entry_point:Some("classify"),compilation_options:Default::default(),cache:gpu.pipeline_cache()});
   let layout=pipeline.get_bind_group_layout(0);
   let stride=u64::from(gpu.device.limits().min_uniform_buffer_offset_alignment.max(256));

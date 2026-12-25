@@ -516,7 +516,7 @@ fn brick_cull_constants(cull: Option<bool>) -> Vec<(&'static str, f64)> {
 fn splat_selection_pipelines(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str, cull: Option<bool>) -> Option<[wgpu::ComputePipeline;3]> {
     cull?;
     let constants = brick_cull_constants(cull);
-    let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
         label:Some("voxel brick culling"),source:wgpu::ShaderSource::Wgsl(source.into()) });
     Some(["voxel_splat_tree_list","voxel_splat_cull_base","voxel_splat_cull_rest"].map(|entry|gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label:Some(entry),layout:Some(layout),module:&module,entry_point:Some(entry),
@@ -525,7 +525,7 @@ fn splat_selection_pipelines(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &
 }
 fn second_splat_pipeline(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str, paged: bool) -> wgpu::ComputePipeline {
     let constants = brick_cull_constants(Some(paged));
-    let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
         label: Some("voxel brick culling"), source: wgpu::ShaderSource::Wgsl(source.into()) });
     gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("voxel brick second pass"), layout: Some(layout), module: &module,
@@ -540,7 +540,7 @@ fn surface_pipeline(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str) -> w
     if let Some(value) = crate::switches::VOXEL_LEAF_PARITY.parse::<f64>() {
         constants.push(("VOXEL_LEAF_PARITY", value));
     }
-    let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
         label: Some("voxel surface"), source: wgpu::ShaderSource::Wgsl(source.into()) });
     gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
         label: Some("voxel_splat_gbuffer"), layout: Some(layout), module: &module,
@@ -548,7 +548,7 @@ fn surface_pipeline(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str) -> w
             constants: &constants, ..Default::default() }, cache: gpu.pipeline_cache() })
 }
 fn sun_splat_pipeline(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str, cached:bool) -> wgpu::ComputePipeline {
-    let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
         label: Some("voxel sun splats"), source: wgpu::ShaderSource::Wgsl(source.into()) });
     gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("voxel_sun_splats"), layout: Some(layout),
         module: &module, entry_point: Some(if cached {"voxel_cached_sun_splats"}else{"voxel_sun_splats"}), compilation_options: Default::default(), cache: gpu.pipeline_cache() })
@@ -560,7 +560,7 @@ fn splat_raster(gpu: &Gpu, cells: &[[u32; 2]], capacity: u64, scene_layout: &wgp
             count: None }) });
     let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("voxel splat raster"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-    let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("voxel splat raster"),
+    let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("voxel splat raster"),
         source: wgpu::ShaderSource::Wgsl(include_str!("shaders/voxel_splat_raster.wgsl").into()) });
     let primitive = wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() };
     let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -629,7 +629,7 @@ fn splat_raster(gpu: &Gpu, cells: &[[u32; 2]], capacity: u64, scene_layout: &wgp
 fn pipelines(gpu: &Gpu, layout: &PassSet<wgpu::PipelineLayout>, source: &str, active_tiles: bool,global_intervals:bool,cull:Option<bool>) -> [wgpu::ComputePipeline; 8] {
     let mut splat_constants = brick_cull_constants(cull);
     if cull.is_some() {splat_constants.push(("VOXEL_COMPACT", 1.0));}
-    let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
         label: Some("voxel forest"), source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     ["voxel_bins", "voxel_tiles", "voxel_clear", match (active_tiles,global_intervals) {
@@ -977,9 +977,7 @@ impl VoxelRenderer {
                 bind_group_layouts: &[Some(&composite_layout)],
                 immediate_size: 0,
             });
-        let module = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label: Some("voxel composite"),
                 source: wgpu::ShaderSource::Wgsl(
                     include_str!("shaders/voxel_composite.wgsl").into(),
@@ -2238,7 +2236,7 @@ mod tests {
             let declaration=source.lines().find(|line|line.contains(&format!(" {key}:"))).unwrap().split_once(" var").unwrap().1;
             let shader=format!("@group(0) @binding(0) var{declaration}\n@group(0) @binding(1) var<storage,read_write> result:array<vec4<u32>>;\n{}\n{}\n{}\n@compute @workgroup_size(1) fn main(@builtin(global_invocation_id) id:vec3<u32>) {{let indices=array<u32,6>(0u,16383u,16384u,32767u,32768u,65536u);result[id.x]={lookup}(indices[id.x]);}}",
                 function(source,"selection_unpack"),function(source,lookup),extra.map(|f|function(source,f)).unwrap_or_default());
-            let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("production choice lookup oracle"),source:wgpu::ShaderSource::Wgsl(shader.into())});
+            let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("production choice lookup oracle"),source:wgpu::ShaderSource::Wgsl(shader.into())});
             let pipeline=gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:None,layout:None,module:&module,entry_point:Some("main"),compilation_options:Default::default(),cache:None});
             let output=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:None,size:96,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_SRC,mapped_at_creation:false});
             let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:None,size:96,usage:wgpu::BufferUsages::MAP_READ|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});

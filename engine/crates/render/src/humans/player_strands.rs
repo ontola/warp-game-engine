@@ -24,6 +24,8 @@ pub(crate) struct PlayerStrands {
     camera: wgpu::Buffer,
     commands: wgpu::Buffer,
     count: u32,
+    /// Per head, in the order of the shader's `heads`.
+    bounds: Vec<HeadBound>,
     select: wgpu::ComputePipeline,
     render: wgpu::RenderPipeline,
     cull_group: wgpu::BindGroup,
@@ -42,12 +44,47 @@ pub(crate) struct PlayerStrands {
 /// Points per grown strand (assets' warp_hair::POINTS; the shader's 10).
 const GROWN_POINTS: usize = 10;
 
+/// Whose head it is, and when it has strands to draw.
+struct HeadBound {
+    owner: usize,
+    instance: crate::scene::GpuInstance,
+    /// Smaller than this it draws none (`choose` in the shader).
+    least_pixels: f32,
+    /// Its strands show in the sun maps (`casts` in the shader).
+    casts: bool,
+}
+
+impl HeadBound {
+    fn new(groom: &Groom, instances: &[crate::scene::GpuInstance]) -> Self {
+        let owner = groom.info[0] as usize;
+        let least_pixels = match groom.info[2] { 3 => groom.weights[3], 0..3 => 24.0, _ => 8.0 };
+        Self { owner, instance: instances[owner], least_pixels, casts: groom.info[2] == 3 && groom.weights[3] <= 4.0 }
+    }
+
+    /// Whether the head can draw a strand in this view: `choose` on the
+    /// person's bounding sphere, which holds the head. `slot` as there.
+    fn seen(&self, vp: Mat4, focal: f32, slot: usize) -> bool {
+        let sun = slot >= 16;
+        let i = &self.instance;
+        if i.cluster_count == 0 || (sun && !self.casts) || (!sun && i.flags & (256u32 << slot) != 0) { return false; }
+        let rows: [glam::Vec4; 4] = std::array::from_fn(|i| vp.row(i));
+        let [x, y, z, r] = i.sphere;
+        let centre = Vec3::new(x, y, z).extend(1.0);
+        // Hair reaches 0.4 m from the middle of the head.
+        let inside = |plane: glam::Vec4| plane.dot(centre) >= -(r + 0.4) * plane.truncate().length();
+        let nearest = rows[3].dot(centre) - r * rows[3].truncate().length();
+        [rows[3] + rows[0], rows[3] - rows[0], rows[3] + rows[1], rows[3] - rows[1]].into_iter().all(inside)
+            && 0.24 * focal > self.least_pixels * nearest
+    }
+}
+
 impl PlayerStrands {
     pub(crate) fn new(
         gpu: &Gpu,
         descriptors: &[(usize, usize, Groom)],
         grown: &[[u32; 4]],
         actors: &[crate::skinning::Actor],
+        instances: &[crate::scene::GpuInstance],
         owners: &wgpu::Buffer,
         palette: &wgpu::Buffer,
     ) -> Self {
@@ -81,6 +118,7 @@ impl PlayerStrands {
             })
             .collect();
         let count = data.len() as u32;
+        let bounds = data.iter().map(|g| HeadBound::new(g, instances)).collect();
         use wgpu::BufferUsages as U;
         let buffer = |label, size, usage| {
             gpu.device.create_buffer(&wgpu::BufferDescriptor {
@@ -108,9 +146,7 @@ impl PlayerStrands {
                 contents: bytemuck::cast_slice(if grown.is_empty() { &[[0u32; 4]] } else { grown }),
                 usage: U::STORAGE,
             });
-        let module = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label: Some("procedural player hair"),
                 source: wgpu::ShaderSource::Wgsl(
                     PLAYER_SHADER.into(),
@@ -279,6 +315,7 @@ impl PlayerStrands {
             camera,
             commands,
             count,
+            bounds,
             select,
             render,
             shadow,
@@ -294,9 +331,24 @@ impl PlayerStrands {
         }
     }
 
+    /// Follow the people these heads belong to ([`Self::seen`]).
+    pub(crate) fn update(&mut self, first: usize, instances: &[crate::scene::GpuInstance]) {
+        for head in &mut self.bounds {
+            if let Some(now) = head.owner.checked_sub(first).and_then(|i| instances.get(i)) { head.instance = *now; }
+        }
+    }
+
+    /// Whether any head can have hair to draw in this view. The passes load
+    /// and store the whole image, so with nobody near they cost a quarter of
+    /// a millisecond at 4K for nothing.
+    fn seen(&self, vp: Mat4, focal: f32, slot: usize) -> bool {
+        self.bounds.iter().any(|head| head.seen(vp, focal, slot))
+    }
+
     /// Casts grown hair into a sun map: `vp` its projection, `texels` per
     /// metre. A quarter of the strands (the shader's SUN_SHARE), a texel wide.
     pub(crate) fn cast(&self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, vp: Mat4, texels: f32, time: f32, depth: &wgpu::TextureView) {
+        if !self.seen(vp, texels, 16) { return; }
         self.choose(gpu, enc, vp, texels, 16, time);
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("hair sun shadow"),
@@ -351,6 +403,7 @@ impl PlayerStrands {
         color: &wgpu::TextureView,
         depth: &wgpu::TextureView,
     ) {
+        if !self.seen(vp, focal, slot) { return; }
         self.choose(gpu, enc, vp, focal, slot, time);
         let view = self.front_view.get(gpu, &self.front_view_layout, "front strand lighting", bindings);
         {
@@ -430,4 +483,41 @@ fn validate_player_strands() {
         naga::valid::ValidationFlags::all(),
         naga::valid::Capabilities::all(),
     ).validate(&module).unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hair_passes_only_run_with_a_head_near_enough_and_in_view() {
+        let person = |x: f32, z: f32| crate::scene::GpuInstance { sphere: [x, 1.0, z, 1.1], cluster_count: 9, ..Zeroable::zeroed() };
+        let mut groom = Groom { info: [0, 0, 3, 0], ..Zeroable::zeroed() };
+        groom.weights[3] = 4.0;
+        let vp = Mat4::perspective_infinite_reverse_rh(0.8, 1.6, 0.1);
+        let head = |g: &Groom, i| HeadBound::new(g, &[i]);
+        let focal = 1000.0;
+        // A head is four pixels at 60 m; the body around it a metre nearer.
+        assert!(head(&groom, person(0.0, -60.0)).seen(vp, focal, 0));
+        assert!(!head(&groom, person(0.0, -62.0)).seen(vp, focal, 0));
+        // Behind the camera and beside the picture, but not when half in it.
+        assert!(!head(&groom, person(0.0, 5.0)).seen(vp, focal, 0));
+        assert!(!head(&groom, person(12.0, -10.0)).seen(vp, focal, 0));
+        assert!(head(&groom, person(7.0, -10.0)).seen(vp, focal, 0));
+        assert!(head(&groom, person(0.0, 0.0)).seen(vp, focal, 0));
+        // Hidden from this view, or gone.
+        let mut own = person(0.0, -5.0);
+        own.flags = 256 << 1;
+        assert!(head(&groom, own).seen(vp, focal, 0) && !head(&groom, own).seen(vp, focal, 1));
+        own.cluster_count = 0;
+        assert!(!head(&groom, own).seen(vp, focal, 0));
+        // Under a helmet: brows from nearby, no shadow of their own.
+        let sun = Mat4::orthographic_rh(-6.0, 6.0, -6.0, 6.0, 0.1, 100.0);
+        assert!(head(&groom, person(0.0, -20.0)).seen(sun, 170.0, 16));
+        assert!(!head(&groom, person(30.0, -20.0)).seen(sun, 170.0, 16));
+        groom.weights[3] = 40.0;
+        assert!(!head(&groom, person(0.0, -20.0)).seen(sun, 170.0, 16));
+        assert!(!head(&groom, person(0.0, -20.0)).seen(vp, focal, 0));
+        assert!(head(&groom, person(0.0, -4.0)).seen(vp, focal, 0));
+    }
 }

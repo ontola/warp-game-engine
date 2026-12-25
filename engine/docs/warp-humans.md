@@ -254,6 +254,10 @@ dark lenses to the head. `beard` says what a close-up face wears: `"none"`,
 from 0 to 1 and adds abdominal fullness to the existing body shape. On
 close-up profiles, `haircut` selects a grown style such as `"swept_back"`,
 `"side_part"`, `"crop"` or `"buzz"` with the person's own hairline and greying.
+`helmet = true` grows no hair on the scalp, for people who wear a helmet or a
+closed hat the game puts on them: only brows, lashes and beard are left, which
+draw from a head of 40 pixels. The hair passes run only in a view with a head
+large enough to show strands.
 Omitting the table preserves the seeded appearance.
 
 For a comic portrait, set `tailoring = { caricature = 1.0 }`. The control

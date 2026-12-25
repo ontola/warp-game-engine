@@ -101,7 +101,7 @@ DLSS and the portable upscaler (no history in those paths yet), in the
 simple lighting path and on the first frame after a resize.
 
 Switches: `KERN_TRACED_REFLECTIONS=0` (renderer-switches.md) or
-`Lighting::traced_reflections = 0` (`--light traced_reflections=0`).
+`Lighting::traced_reflections = 0` (`--light traced_reflections=0`, Luau `light.set{reflections = false}`).
 
 Known limits of the screen trace:
 

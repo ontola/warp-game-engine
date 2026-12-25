@@ -216,7 +216,7 @@ fn main() {{
         let mut words=vec![0u32;4];words.extend_from_slice(bytemuck::cast_slice(&bounds));
         let input=gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label:Some("brick oracle bounds"),contents:bytemuck::cast_slice(&words),usage:wgpu::BufferUsages::STORAGE});
-        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:None,source:wgpu::ShaderSource::Wgsl(shader.into())});
+        let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:None,source:wgpu::ShaderSource::Wgsl(shader.into())});
         let data_layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {label:None,entries:&[
             wgpu::BindGroupLayoutEntry {binding:0,visibility:wgpu::ShaderStages::COMPUTE,ty:wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Storage {read_only:false},has_dynamic_offset:false,min_binding_size:None},count:None},
             wgpu::BindGroupLayoutEntry {binding:1,visibility:wgpu::ShaderStages::COMPUTE,ty:wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Storage {read_only:true},has_dynamic_offset:false,min_binding_size:None},count:None}]});

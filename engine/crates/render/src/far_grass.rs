@@ -71,7 +71,7 @@ pub(crate) struct FarGrassRenderer {
 }
 pub(crate) struct Reload { pipeline: wgpu::ComputePipeline, source: String }
 fn pipeline(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str) -> wgpu::ComputePipeline {
-    let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
         label: Some("far grass"), source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {

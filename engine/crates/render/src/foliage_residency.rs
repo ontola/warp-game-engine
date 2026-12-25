@@ -93,7 +93,7 @@ impl Residency {
                 3 => selector.fallback.binding(), 4 => slots.as_entire_binding(), 5 => table.as_entire_binding(), 6 => request_slots.as_entire_binding(),
                 8 => counters.as_entire_binding(), 9 => selector.asset_pages.as_entire_binding(), _ => consumer_union.as_entire_binding(),
             };
-            let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label: Some("GPU branch residency"),
                 source: wgpu::ShaderSource::Wgsl(include_str!("shaders/foliage_residency.wgsl").into()),
             });

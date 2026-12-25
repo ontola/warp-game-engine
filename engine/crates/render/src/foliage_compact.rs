@@ -134,9 +134,7 @@ impl Compactor {
                 bind_group_layouts: &[Some(&selection_layout)],
                 immediate_size: 0,
             });
-        let shader = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label: Some("foliage compact"),
                 source: wgpu::ShaderSource::Wgsl(shader_source().into()),
             });
@@ -343,9 +341,7 @@ fn probe_select(@builtin(global_invocation_id) id:vec3<u32>,
                 bind_group_layouts: &[Some(&compact.selection_layout), Some(&mode_layout)],
                 immediate_size: 0,
             });
-        let shader = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label: Some("compact probe"),
                 source: wgpu::ShaderSource::Wgsl(
                     format!("{}\n{}", shader_source(), PROBE_SELECTOR).into(),

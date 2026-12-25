@@ -183,9 +183,7 @@ impl GpuRadianceCache {
                     })
                     .collect::<Vec<_>>(),
             });
-        let module = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label: Some("radiance cache sampling"),
                 source: wgpu::ShaderSource::Wgsl(SHADER.into()),
             });
