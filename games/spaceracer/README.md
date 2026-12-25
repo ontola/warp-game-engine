@@ -356,20 +356,33 @@ cargo run --locked -p spaceracer-app --bin spaceracer -- --demo --seed 31 --play
 cargo run --locked -p spaceracer-app --bin spaceracer -- --script games/spaceracer/scenarios/native-race.json --out build/spaceracer-flow
 ```
 
-Desktop propulsion audio runs on Warp's audio callback. Each local ship has a
-turbine, throttle-driven exhaust and speed-dependent air rush. Boost pads and
-manual boosts trigger ignition, sustained thrust and a release vent. Pausing
-fades the engines out. Headless scripts can capture the same mix with an
-`audio` step. Run `scenarios/propulsion.json` with `--script` to capture
-idle, throttle, boost, coast and pause separately.
+Desktop propulsion audio runs on Warp's audio callback (`app/src/propulsion.rs`).
+Every ship has a turbine, throttle-driven exhaust and speed-dependent air rush.
+The players' own ships play on the front speakers, with only the air of their
+exhaust behind. Every other racer plays from where it flies around the nearest
+cockpit, with distance and Doppler: on 5.1 and 7.1 a ship behind you comes from
+the rear speakers. Stereo folds that onto left and right.
+
+A boost adds a steady roar and electricity for exactly as long as it shows
+(`propulsion::boosting` drives both the lightning and the sound), without a hit
+at the start. Pausing fades the engines out. Headless scripts can capture the
+stereo mix with an `audio` step: `scenarios/propulsion.json` records idle,
+throttle, boost, coast and pause separately. For 12 s with a boost and a rival
+overtaking, without a renderer (6 channels for 5.1):
+
+```sh
+SPACERACER_AUDIO_PREVIEW=/tmp/jets.wav SPACERACER_AUDIO_CHANNELS=6 cargo test --locked -p spaceracer-app --lib flyby_preview
+```
 
 The fan and compressor turn at different speeds. The compressor keeps spinning
-after throttle release. Rebuild the seven original mono stems in `app/sounds`
-with `python games/spaceracer/tools/render-jets.py` (NumPy) before compiling
-if you change the sound design. The executable embeds the WAVs.
+after throttle release. Rebuild the four turbine stems in `app/sounds` with
+`python games/spaceracer/tools/render-jets.py` (NumPy), and the two boost loops,
+made of CC0 recordings (`app/sounds/CREDITS.md`), with
+`python games/spaceracer/tools/pick-boost.py build`. The executable embeds the WAVs.
 
 The desktop race mix shares the countdown and finish across all views.
-World effects use the closest local cockpit for distance and stereo placement.
+World effects use the closest local cockpit for distance and placement, all
+around on a surround output.
 Run `scenarios/race-audio.json` with `--script` to capture the start sequence,
 six pickups in action, finish and pause. Regenerate the 19 effects
 in `app/sounds/cues` with `python games/spaceracer/tools/render-cues.py`

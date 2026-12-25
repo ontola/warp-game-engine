@@ -1,7 +1,19 @@
 //! One set of race signals per TV. World effects follow the closest cockpit.
 use super::{Race, Weapon};
-use audio::sfx::{self, Clip, Listener, Play, SfxSender};
+use audio::sfx::{self, Clip, Play, SfxSender};
+use audio::synth::spatial::Ear;
 use spaceracer::handling::DT;
+
+/// A cockpit's ears. A ship's frame has x to its left (y up, z ahead), so
+/// what the driver sees on the right of the screen is at -x.
+pub(super) fn ear(race: &Race, seat: usize) -> Ear {
+    let pose = race.pose(seat);
+    Ear {
+        pos: pose.origin.to_array(),
+        forward: pose.basis.z_axis.to_array(),
+        right: (-pose.basis.x_axis).to_array(),
+    }
+}
 
 macro_rules! bank {
     ($($name:ident),+) => {
@@ -103,18 +115,9 @@ impl Cues {
         let mut listeners = None;
         let mut world = |clip: &Clip, at: glam::Vec3, db: f32, pitch: f32| {
             let ears = listeners.get_or_insert_with(|| {
-                seats
-                    .iter()
-                    .map(|&i| {
-                        let pose = race.pose(i);
-                        Listener {
-                            pos: pose.origin.to_array(),
-                            right: pose.basis.x_axis.to_array(),
-                        }
-                    })
-                    .collect::<Vec<_>>()
+                seats.iter().map(|&i| ear(race, i)).collect::<Vec<_>>()
             });
-            let play = sfx::spatial(at.to_array(), ears, 38.);
+            let play = sfx::surround(at.to_array(), ears, 38.);
             if play.gain > 0.065 {
                 self.tx.play(clip, play.db(db).pitch(pitch));
             }
@@ -252,6 +255,17 @@ mod tests {
         cues.update(&race, seats);
         fx.render_stereo(0.01);
         assert_eq!(fx.active(), 2);
+    }
+
+    #[test]
+    fn the_right_ear_is_on_the_right_of_the_screen() {
+        let race = Race::new(35, "normal", "city", 1, 3);
+        let pose = race.pose(0);
+        let mut camera = spaceracer::chase::Chase::default();
+        camera.update(pose, 0., false, 0., 0.01, true, false, 16. / 9.);
+        let ear = ear(&race, 0);
+        assert!(camera.frame.x_axis.dot(ear.right.into()) > 0.9);
+        assert!(camera.forward().dot(ear.forward.into()) > 0.9);
     }
 
     #[test]
