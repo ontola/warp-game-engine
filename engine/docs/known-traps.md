@@ -49,6 +49,7 @@ session will hit too; remove it when the cause is fixed.
 | --- | --- |
 | A headless picture is blurred or shadows look stale | Only capture steps draw. Put `{"bench": 10}` before `capture`. |
 | Buffer binding error on lavapipe, a phone or in a browser | One storage binding is at most 128 MB there. Share geometry between paint variants (`World::shared_geometry`) and make models smaller. |
+| Rock and slopes look smeared along one direction in a lavapipe picture | Software anisotropic filtering, not the material: the same view on a real GPU is sharp. Judge texture detail on a GPU. |
 | Fine in one view, wrong or a panic with several | Set one lighting focus per view (`set_lighting_focus`). |
 | A baked model smears or turns black at a distance | Cluster LOD collapsed its UV seams. Set the glTF material extra `warpPreserveShading`, and write `NAME.lods.json` for authored levels. |
 | Raised letters or trim vanish at a distance | Details of about 2 pixels are within the LOD error. Put them in a texture. |
