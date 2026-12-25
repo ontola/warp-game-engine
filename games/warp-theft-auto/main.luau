@@ -30,6 +30,7 @@ local cruiser = require("cruiser")
 local station = require("station")
 local breakables = require("breakables")
 local doors = require("doors")
+local partnerTip = require("partner_tip")
 
 local function join(player)
 	mobility.join(state.fleet, player.id)
@@ -96,6 +97,7 @@ local function init()
 	if fresh then
 		duty.start(state,"watch")
 		cruiser.tick(state.fleet,false)
+		partnerTip.start(state)
 	end
 	waypoint.update(state)
 	outdoorExposure(state.clock)
@@ -123,6 +125,7 @@ local function tick(dt, input)
 	mobility.cameras(state.fleet,dt,input)
 	cinematic.tick(state,movie,dt)
 	director.tick(state,dt)
+	partnerTip.tick(state,dt)
 	state.population.scene = if movie and not movie.done then movie else nil
 	doors.tick(state.doors, state.city, state.fleet.players, state.population, dt)
 	population.tick(state.population, state.city, state.fleet.players, dt, state.clock.hour, state.interiors)
@@ -155,7 +158,9 @@ local function draw()
 	for _, player in players.list() do
 		if player.bot then continue end
 		local x,y,w,h=hud.view(player.id)
-		if not director.draw(state,player.id,x,y,w,h) then instruments.draw(state.city, state.fleet, state.job, player, state.story, state.storyBoard, stories.titles, state.combat.players[player.id]) end
+		if director.draw(state,player.id,x,y,w,h) then continue end
+		instruments.draw(state.city, state.fleet, state.job, player, state.story, state.storyBoard, stories.titles, state.combat.players[player.id])
+		partnerTip.draw(state,x,y,w,h)
 	end
 end
 

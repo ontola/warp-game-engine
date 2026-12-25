@@ -120,7 +120,7 @@ from the unsplit kernel without local lights, which they replace, by at
 most 1/255: the known split against one kernel difference (27 November).
 Details: `log/2026-12-10-split-shade-sharing.md`.
 
-Native default since 22 December 2026. Warp Theft Auto on an RTX 5070 Ti,
+Native default since 22 December 2026. Collateral Damage on an RTX 5070 Ti,
 four views of 1920x1080, ms per view, the same idle scene in different runs
 (the pipelines without local lights come in on a thread, so some runs never
 got them):
@@ -185,7 +185,7 @@ Play to ready:
 | Growing Guns | 27.5 [15.0-28.6] | 15.2 [14.0-23.9] |
 | Spellstorm | 21.1 [15.8-26.9] | 15.9 [14.9-27.1] |
 | Space Racer | 5.0 [3.7-5.6] | 3.8 [3.5-4.9] |
-| Warp Theft Auto | 27.6 [24.0-36.5] | 27.0 [25.0-44.5] |
+| Collateral Damage | 27.6 [24.0-36.5] | 27.0 [25.0-44.5] |
 | Neon Siege | 1.2 [1.1-1.3] | 1.5 [1.3-1.8] |
 
 Only Sideways is outside the noise. No GPU or console errors. The first run of

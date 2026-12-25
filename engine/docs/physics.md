@@ -9,7 +9,7 @@ Warp has two layers of physics, and a game uses whichever it needs:
 
 ## Four-wheel vehicles
 
-Sideways and Warp Theft Auto use the same `physics::vehicle::Car`. It casts
+Sideways and Collateral Damage use the same `physics::vehicle::Car`. It casts
 four tyres, integrates spring and damper loads, and solves combined tyre slip,
 clutch, differential and gearing at four substeps per 120 Hz physics tick.
 A Rust game supplies a `CarSpec`, `Ground` and `Surfaces` to the solver.
@@ -52,7 +52,7 @@ After `vehicles.reset`, a Luau game can register named handling profiles with `v
 than 45 m from all of them finds the ground under each wheel with one ray
 instead of sweeping the tyre's cylinder, until it comes back within 35 m: the
 same suspension on level ground, a fraction of the cost (the sweeps were most
-of Warp Theft Auto's car physics). Without points every car stays in full detail.
+of Collateral Damage's car physics). Without points every car stays in full detail.
 
 `vehicles.drive` accepts throttle, brake and handbrake in 0–1, plus steer in
 −1–1. Passing nil parks the car when it comes to rest. `step` accepts simulation
@@ -263,7 +263,7 @@ Luau games get it as `props` (the fleet's cars are read for them):
 impulse}` for sounds and effects (it applies the impulses to the cars unless
 `push=false`), `props.blast(pos, radius)`, `props.restore_away(points,
 seconds, radius, max)` to put props back out of sight, `props.count()` and
-`props.standing(entity)`. Donut Patrol's street (`breakables.module.luau`)
+`props.standing(entity)`. Collateral Damage's street (`breakables.module.luau`)
 uses it with 751 props; Sideways' hay bales, folding boards and start cones use the Rust
 module directly and leave the race physics alone.
 

@@ -228,3 +228,66 @@ fn finish_reads_the_visible_part_and_clamps_samples_to_each_view() {
     channel(200, 50, 1);  // Untagged foreground covers that wall.
     channel(200, 164, 2); // Second view reads its own left edge.
 }
+
+/// A frame as the window draws it, up to the HUD the renderer accepts. The
+/// 3D picture is left out: some CPU rasterisers crash on one this small.
+fn draw_hud(game: &mut warp::LuaGame, gpu: &render::Gpu, renderer: &mut Option<render::Renderer>, hud: &mut render::hud::HudRenderer, size: [u32; 2]) -> Result<(), String> {
+    let draw = app::Game::draw(game, &mut app::Frame::new(gpu, renderer, size, 1.0 / 60.0, 1.0))?;
+    hud.prepare(gpu, &draw.hud).map(|_| ())
+}
+
+/// A minimised window is drawn at 1x1. Neon Trails clamped a name tag to the
+/// screen there, which stopped its HUD for good, and the error's own text
+/// (a negative width) then ended the game (25 December 2026).
+#[test]
+fn a_minimised_window_runs_no_draw_hooks() {
+    let dir = folder("minimised");
+    std::fs::write(dir.join("main.luau"), r#"
+        state.drawn = 0
+        return {
+            init = function() world.spawn("cube", { pos = vector.create(0, 0, 0) }) end,
+            draw = function()
+                local w = hud.size()
+                hud.text("name", math.clamp(w / 2, 40, w - 40), 10)
+                state.drawn += 1
+                state.width = w
+            end,
+            tick = function() state.width = hud.size() end,
+        }
+    "#).unwrap();
+    let mut game = warp::LuaGame::load(&dir, &warp::Overrides::default(), None).unwrap();
+    game.echo = false;
+    let gpu = render::Gpu::new().unwrap();
+    let (mut renderer, mut hud) = (None, render::hud::HudRenderer::new(&gpu, render::present::HDR_HUD_FORMAT).unwrap());
+    let mut frame = |game: &mut warp::LuaGame, size: [u32; 2]| {
+        draw_hud(game, &gpu, &mut renderer, &mut hud, size).unwrap();
+        // A tick sees the screen the last frame left.
+        app::Game::tick(game, &[app::Controls::default()]);
+        assert_eq!(game.errors(), Vec::<String>::new());
+        game.state_json()["state"].clone()
+    };
+    assert_eq!(frame(&mut game, [320, 180]), json!({ "drawn": 1, "width": 320 }));
+    for minimised in [[1, 1], [1, 180], [320, 1]] {
+        assert_eq!(frame(&mut game, minimised), json!({ "drawn": 1, "width": 320 }), "{minimised:?}: no hook, and scripts keep the last real screen");
+    }
+    assert_eq!(frame(&mut game, [400, 200]), json!({ "drawn": 2, "width": 400 }), "drawn again once restored");
+}
+
+/// A script's error is shown in any window, also one narrower than its
+/// margins, and never ends the game.
+#[test]
+fn a_script_error_in_a_tiny_window_keeps_the_game_running() {
+    let dir = folder("tiny-error");
+    std::fs::write(dir.join("main.luau"), r#"return {
+        init = function() world.spawn("cube", { pos = vector.create(0, 0, 0) }) end,
+        draw = function() error("broken") end,
+    }"#).unwrap();
+    let mut game = warp::LuaGame::load(&dir, &warp::Overrides::default(), None).unwrap();
+    game.echo = false;
+    let gpu = render::Gpu::new().unwrap();
+    let (mut renderer, mut hud) = (None, render::hud::HudRenderer::new(&gpu, render::present::HDR_HUD_FORMAT).unwrap());
+    for size in [[8, 8], [1, 1], [320, 180]] {
+        draw_hud(&mut game, &gpu, &mut renderer, &mut hud, size).unwrap_or_else(|e| panic!("{size:?}: {e}"));
+        assert_eq!(game.errors().len(), 1);
+    }
+}

@@ -1,4 +1,4 @@
--- The camera work for Donut Patrol's cases, stories and street calls.
+-- The camera work for Collateral Damage's cases, stories and street calls.
 -- Every shot follows live actors, so the getaway wagon, the Apache and
 -- the officers are where the simulation has them. Nothing is staged.
 local director=require("director")

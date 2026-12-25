@@ -134,3 +134,44 @@ fn the_robber_makes_the_car_and_the_crew_gives_up_on_foot() {
         assert(not state.job.chase and not state.fleet.drivers.people.loot)
     "#);
 }
+
+fn fresh_start(players: usize) -> LuaGame {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/warp-theft-auto");
+    let options = Overrides { players: Some(players), fresh: true, ..Default::default() };
+    let mut game = LuaGame::load(&dir, &options, None).unwrap();
+    game.echo = false;
+    game
+}
+
+#[test]
+fn a_solo_start_suggests_a_partner_once_without_holding_up_play() {
+    let mut game = fresh_start(1);
+    tick(&mut game, 60);
+    eval(&mut game, r#"
+        assert(game.title()=="Collateral Damage")
+        assert(state.partnerTip and not state.partnerTip.hidden,"alone at the start: the card shows")
+        draw()
+    "#);
+    // The case board opens at once, and the card waits behind it.
+    game.tick(&[Controls { pressed: Buttons(Buttons::NORTH), ..Default::default() }]);
+    tick(&mut game, 2);
+    eval(&mut game, r#"
+        assert(state.storyBoard.owner==1 and state.partnerTip.hidden)
+        state.left=state.partnerTip.left
+        draw()
+    "#);
+    tick(&mut game, 60);
+    eval(&mut game, r#"
+        assert(state.partnerTip.left==state.left,"time only runs while the card can be read")
+        state.storyBoard.owner=nil
+    "#);
+    tick(&mut game, 60 * 9);
+    eval(&mut game, r#"assert(state.partnerTip==nil,"the card leaves by itself"); draw()"#);
+}
+
+#[test]
+fn a_crew_gets_no_partner_card() {
+    let mut game = fresh_start(2);
+    tick(&mut game, 2);
+    eval(&mut game, "assert(state.partnerTip==nil)");
+}

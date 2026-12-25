@@ -36,7 +36,7 @@ build. The workflow splits one candidate over parallel jobs:
 - `bundle`: `play-release.py build --bundle-only` builds the Game Room on a
   clean checkout, checks its files (`version` to `wta-apache` below) and
   packages the archive before any other check runs.
-- `native`: `play-release.py native`, the Warp Theft Auto crew tests
+- `native`: `play-release.py native`, the Collateral Damage crew tests
   against the bundled game.
 - `smoke` (one job per shard, `SHARDS` in `play-release.py`):
   `play-release.py smoke --shard NAME`. On SwiftShader Sideways and Space
@@ -76,12 +76,12 @@ Release checks (`play-release.py`, each a line in `release.json`):
 | `shelf` | games/library.json has every default game (WARP_GAMES and RUST_GAMES in build-web.py) |
 | `sideways-web` | Sideways is registered as a built-in Rust game in the Game Room. |
 | `files:<game>` | each Luau game ships its tracked runtime files byte for byte. Only [locked recordings](audio.md#required-voices-and-private-originals) can add files. Missing clips, extra paths and SHA-256 mismatches fail the check. |
-| `wta-apache` | Warp Theft Auto has the two-seat Apache with all eight `assets/apache` files, glTF buffers, `apache_hud`, the airframe and seat mounts in `vehicles`, both boarding roles in `mobility` and the crew display in `instruments`. |
+| `wta-apache` | Collateral Damage has the two-seat Apache with all eight `assets/apache` files, glTF buffers, `apache_hud`, the airframe and seat mounts in `vehicles`, both boarding roles in `mobility` and the crew display in `instruments`. |
 | `browser:room`, `browser:<game>` | `play-smoke.cjs`: Chromium with WebGPU (SwiftShader, in a virtual X display) boots the Game Room, then plays every game on the shelf and goes back, failing on a panic, GPU error, console or page error, failed request, the crash notice, no first frame, or a blank picture. Screenshots in the run's `play-smoke` artifact |
 | `firefox:room`, `firefox:<game>` | the same smoke test in Playwright's Firefox with WebGPU switched on (`dom.webgpu.enabled`), on Mesa's lavapipe Vulkan: Firefox's and Zen's wgpu and naga instead of Chrome's Dawn and Tint. A grey or one-colour picture fails (fewer than 8 colours on a 32x32 grid). Screenshots in `shots-firefox` |
 | `webkit:*` (not blocking yet) | [its own workflow](../../.github/workflows/webkit-smoke.yml) on a `macos-26` runner runs, after each published candidate, the same smoke test in Playwright's WebKit (Safari's engine, WebGPU on Metal; Linux WebKit has no WebGPU). It reports in the run summary and the `webkit-smoke` artifact; the candidate is published without it until it has passed reliably. Real Safari through safaridriver gets no WebGPU adapter on the runner, so this is WebKit 26.x, not the newest Safari |
 | `hlsl` | `hlsl-check.py`: every WGSL module the browser compiled in that run goes through naga's HLSL output and DXC, as Firefox does on Windows (the 26 November Zen failure) |
-| `native:…` | The Warp Theft Auto crew tests cover pilot, gunner and vehicle handover. Two more tests play both Donut Patrol arrests from the bundled game with an empty audio cache, checking voice start, jaw curves and subtitle timing. |
+| `native:…` | The Collateral Damage crew tests cover pilot, gunner and vehicle handover. Two more tests play both Collateral Damage arrests from the bundled game with an empty audio cache, checking voice start, jaw curves and subtitle timing. |
 
 The 26 November regression (release `56346853…`: the Apache built from
 primitives, the meshes and optic missing) fails `wta-apache`. A game that

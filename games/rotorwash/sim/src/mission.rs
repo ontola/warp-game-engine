@@ -31,6 +31,8 @@ pub enum TargetKind {
     Aa,
     /// A pick-up with a gun on the bed.
     Pickup,
+    /// A pick-up with a man on the bed who shoots rockets.
+    Rocket,
     /// A man with a rifle.
     Man,
     /// The car to protect.
@@ -101,7 +103,7 @@ impl Target {
     pub fn standing(&self) -> bool { self.present && self.health > 0.0 }
     pub fn wrecked(&self) -> bool { self.present && self.health <= 0.0 }
     /// Its armour: damage is divided by it.
-    pub fn armour(&self) -> f32 { match self.kind { TargetKind::Truck => 2.0, TargetKind::Aa => 2.6, TargetKind::Pickup => 1.2, TargetKind::Man => 0.12, TargetKind::Car => 4.0 } }
+    pub fn armour(&self) -> f32 { match self.kind { TargetKind::Truck => 2.0, TargetKind::Aa => 2.6, TargetKind::Pickup | TargetKind::Rocket => 1.2, TargetKind::Man => 0.12, TargetKind::Car => 4.0 } }
     /// The middle of its body, what a sight aims at.
     pub fn centre(&self) -> Vec3 { self.pos + Vec3::Y * if self.kind == TargetKind::Man { 0.9 } else { 1.2 } }
     /// Move it there, this tick.
@@ -133,6 +135,10 @@ pub struct Plan {
     pub scenery: Vec<(SceneryKind, Vec3, f32)>,
     /// The car to bring home, when that is the sortie ([`Plan::with_escort`]).
     pub escort: Option<Escort>,
+    /// The village on the valley road, whatever the sortie.
+    pub houses: Vec<crate::village::House>,
+    /// Where it lies on the road, 0 to 1.
+    pub village: Option<f32>,
 }
 
 /// Metres between two rings, from the pad to the first, and from the last to
@@ -211,8 +217,9 @@ pub fn route(base: Vec3, objective: Vec3, ground: impl Fn(f32, f32) -> f32) -> V
 
 /// A road from `from` along the valleys to somewhere about `far` metres of
 /// driving away: gentle, out of the water (`land` gives a height and whether
-/// it is wet), and the best such place there is. A point every 40 m.
-pub fn valley_road(from: Vec2, far: f32, land: impl Fn(Vec2) -> (f32, bool)) -> Vec<Vec2> {
+/// it is wet), and the best such place there is. `village` is the part of the
+/// way that should pass a meadow wide enough for houses. A point every 40 m.
+pub fn valley_road(from: Vec2, far: f32, village: [f32; 2], land: impl Fn(Vec2) -> (f32, bool)) -> Vec<Vec2> {
     const STEP: f32 = 40.0;
     let half = (far * 0.8 / STEP).ceil() as usize;
     let w = half * 2 + 1;
@@ -237,9 +244,21 @@ pub fn valley_road(from: Vec2, far: f32, land: impl Fn(Vec2) -> (f32, bool)) -> 
             if next < best[j].0 { best[j] = (next, best[i].1 + run); back[j] = i; open.push((std::cmp::Reverse(next), j)); }
         }
     }
+    // How much of the land within 160 m is dry and about as high: 0 to 1.
+    let meadow: Vec<f32> = (0..w * w).map(|i| {
+        let (x, y) = (i % w, i / w);
+        if x < 4 || y < 4 || x + 4 >= w || y + 4 >= w { return 0.0; }
+        let level = |dx: usize, dy: usize| { let s = spots[(y + dy - 4) * w + x + dx - 4]; !s.1 && (s.0 - spots[i].0).abs() < 9.0 };
+        (0..81).filter(|k| level(k % 9, k / 9)).count() as f32 / 81.0
+    }).collect();
+    let passes = |end: usize| {
+        let (mut i, mut most) = (end, 0.0f32);
+        while i != start { if (village[0]..village[1]).contains(&(best[i].1 / best[end].1)) { most = most.max(meadow[i]); } i = back[i]; }
+        most
+    };
     // The cheapest per metre of those far enough, and a way off as the crow flies.
     let end = (0..w * w).filter(|&i| (far..far * 1.25).contains(&best[i].1) && !spots[i].1)
-        .min_by(|&a, &b| { let price = |i: usize| best[i].0 as f32 / best[i].1 / (0.4 + place(i).distance(from) / far); price(a).total_cmp(&price(b)) });
+        .min_by(|&a, &b| { let price = |i: usize| best[i].0 as f32 / best[i].1 / (0.4 + place(i).distance(from) / far) / (0.2 + passes(i)).powi(2); price(a).total_cmp(&price(b)) });
     let Some(end) = end else { return vec![from, from + Vec2::X * STEP] };
     let mut way = vec![place(end)];
     let mut i = end;
@@ -269,7 +288,7 @@ impl Plan {
             (s.kind, Vec3::new(x, ground(x, z), z), s.heading.to_radians())
         }).collect();
         Plan { name: def.name.clone(), briefing: def.briefing.clone(), checklist: def.checklist.clone(), base, base_heading,
-            waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None }
+            waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None, houses: Vec::new(), village: None }
     }
 
     /// Add the escort's people on `road` to the targets, so that the picture

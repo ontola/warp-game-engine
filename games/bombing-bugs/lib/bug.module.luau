@@ -479,15 +479,23 @@ function M.new(index: number)
 		end
 	end
 
+	-- How big the dance is. Joep (25 December 2026): at 1 the bugs moved too
+	-- wildly.
+	local DANCE = 0.4
+	-- A walking bug sways from side to side, one way on every beat: metres, and
+	-- radians of roll.
+	local SWAY, ROLL = 0.035, 0.07
 	-- To the music (`music.groove`): into the knees on every beat, the weight
 	-- from side to side, and the legs of a walking bug on the beat.
 	local function dance(g: any, moving: boolean, who: number)
-		local a = g.amount
+		local a = g.amount * DANCE
 		if a <= 0 then return end
 		local dip = (1 - g.phase) * (1 - g.phase) * a
 		local side = cos(g.beats * pi + who * pi) * a
 		if moving then
-			body.pos -= vec(0, 0.025 * dip, 0)
+			local sway = cos(g.beats * pi + who * pi) * g.amount
+			body.pos -= vec(sway * SWAY, 0.025 * dip, 0)
+			body.rot = vec(body.rot.x, body.rot.y, body.rot.z + sway * ROLL)
 			return
 		end
 		body.pos -= vec(side * 0.03, 0.05 * dip, 0)

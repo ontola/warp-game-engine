@@ -52,9 +52,10 @@ fire.
 There are two sorties in the same valley; the start menu changes from one to
 the other, `--escort` begins with the second. **Ridge Watch** flies to a camp
 and clears it. **Road Home** protects a white car that drives five kilometres
-over the valley road: pick-ups with a gun on the bed come after it from behind
-and from side roads, and men with rifles wait along the way, to be taken out
-before the car gets there. A bar shows how the car is doing and how much road
+over the valley road and through a village: pick-ups with a gun on the bed come
+after it from behind and from the sides, now and then one with a rocket
+launcher, and men with rifles wait along the way, to be taken out before the
+car gets there. The driver calls out on the radio what comes from where. A bar shows how the car is doing and how much road
 is left; it is lost at zero. The computer crew can play either seat of both.
 
 In the headset the hands work the cockpit: a fingertip pushes keys and throws
@@ -187,9 +188,10 @@ pixels wide alike: a view more is fixed work.
 | `data/mission.luau` | checklist, objective, targets and what stands round them (`scenery`, shapes in `app/src/camp.rs`; a change there shows after a restart). |
 | `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), the camp (`camp.rs`), the worn ground and dirt roads of camp and base (`yard.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), how the machine answers the start-up (`wake.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
 | `sim/src/escort.rs` | Road Home: the car, the pick-ups and the men, all moved in metres along the road. Who comes when stands under `escort` in `data/mission.luau`. The road is found at the start (`mission::valley_road`: the flattest way from the pad through the valley) and laid into the ground as a `Track`. |
+| `sim/src/village.rs`, `app/src/village.rs` | The village: where its houses stand along the road (each on a level plot, none in the way), what of them stops a helicopter, a round or the laser; and their shapes: chalet, stone house, barn, chapel. `--studio "house 0 a.png"` shows one, `--do "village 130 26"` hangs before the village. |
 | `sim/src/crew.rs` | the computer crew: an AI pilot that works the checklist, lifts off and flies the route to a hold short of the objective; an AI gunner that finds and shoots targets. | |
 | `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Judge a change with `warp-audio render FILE --sound NAME`. The rotor and the engines are held to recordings of real helicopters, by octave and by pulse (noise bursts at 19 Hz, no clean tones); the recordings are on branch `claude/rotorwash-media`, `ref/`. |
-| `assets/apache/` | the airframe, copied from Donut Patrol (CC BY 4.0, see its CREDITS.md). |
+| `assets/apache/` | the airframe, copied from Collateral Damage (CC BY 4.0, see its CREDITS.md). |
 
 The game reuses `engine/crates/app/examples/terrain_fly.rs` as a module: it sets
 `Fly::pads` (levelled bare ground), `Fly::scene_extra` (adds its own meshes to

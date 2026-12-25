@@ -83,7 +83,7 @@ QUIC) on native builds; the format does not depend on it.
     held hands, aim pitch, position in millimetres) and removed ids. A
     limp person carries its ragdoll's joints, so a body knocked down on
     the host falls the same way on the follower. Street crowd pools send a shared snapshot of their
-    walking paths when replaced (every 0.4 s in Warp Theft Auto). A couch
+    walking paths when replaced (every 0.4 s in Collateral Damage). A couch
     joining mid-walk starts at the elapsed time in that snapshot. Hiding or
     fitting residents sends their visibility flags and keeps the current
     walking interval. Emptying a pool clears it on every couch.

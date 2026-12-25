@@ -406,7 +406,7 @@ are made in the workers. After that:
   spent 1.3 s on them, twice: the stand-in no longer makes any.
 
 The test `a_game_made_ahead_is_the_same_game` (warp, `ahead.rs`) checks that
-Warp Theft Auto's scene is byte for byte the one built in a single call.
+Collateral Damage's scene is byte for byte the one built in a single call.
 On a 4-core cloud machine with a software GPU the longest step on the page went
 from 7.1 s to 0.9 s (the real renderer: skinning buffers and texture mips).
 
@@ -528,7 +528,7 @@ after going fullscreen a picture cropped to the old window size all that
 time (3 December 2026). There the prewarm asks for them one at a time,
 each after the one before is done and a frame is painted
 (`wgpu::webgpu::set_prewarm_serial`, `?serial=on|off`). The longest pause
-is then one pipeline's compile. Warp Theft Auto from the room in
+is then one pipeline's compile. Collateral Damage from the room in
 Playwright Firefox (lavapipe): longest still room 9.4 s -> 3.2 s, its
 first frame 25.8 s -> 5.0 s; the compile itself takes longer (9 s -> 19 s)
 as the room draws between pipelines.
@@ -556,7 +556,7 @@ screen before it had loaded). Leaving it grabs its canvas for the room's
 TV (`takeShot`). `play-smoke.cjs` counts room pauses only while the
 curtain does not cover it, and takes pictures of the curtain while the
 game compiles: Playwright Firefox (lavapipe), 3 December 2026, Stack
-Together, Warp Theft Auto, Spellstorm, Dead Miles, Neon Siege: longest room
+Together, Collateral Damage, Spellstorm, Dead Miles, Neon Siege: longest room
 pause 356-475 ms (the room's own frame time there, 300-450 ms), before 1.2-17.5 s;
 every curtain picture differs from the one before. Not Sideways there: a
 software GPU takes 16 s for each of its frames, and the curtain stood

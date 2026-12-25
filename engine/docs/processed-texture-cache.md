@@ -39,7 +39,7 @@ checksum checks) under a key derived from its mips' key and the encoder
 settings: a warm start looks the blocks up first and reads neither mips nor
 source processing. RGBA8 arrays (browser, phones, screen layers) keep the
 mips: storing both would take four times the bytes, and a game with
-170 layers (Warp Theft Auto) would evict on every start what the next one
+170 layers (Collateral Damage) would evict on every start what the next one
 needs.
 
 Generated layers (Warp Humans' faces, `Scene::generated_textures`) are cached

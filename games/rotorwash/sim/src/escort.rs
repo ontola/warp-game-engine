@@ -46,6 +46,8 @@ pub struct Foe {
     /// the car gets there.
     pub at: f32,
     pub from: From,
+    /// In the village, wherever that came to lie: `at` counts from there.
+    #[serde(default)] pub village: bool,
     /// How many, a few metres or a few seconds apart.
     #[serde(default = "one")] pub count: usize,
 }
@@ -57,7 +59,16 @@ pub struct Definition {
     pub briefing: String,
     /// The car's speed, metres a second.
     pub speed: f32,
+    /// The part of the road where the village may lie, 0 to 1.
+    pub village: [f32; 2],
     pub foes: Vec<Foe>,
+}
+
+impl Definition {
+    /// The village lies there: its foes go with it.
+    pub fn settle(&mut self, village: f32) {
+        for f in self.foes.iter_mut().filter(|f| f.village) { f.at = (f.at + village).clamp(0.0, 1.0); f.village = false; }
+    }
 }
 
 /// What moves a target of the escort.
@@ -90,17 +101,33 @@ pub struct Escort {
     movers: Vec<Mover>,
     /// Seconds since the car was last hit.
     pub since_hit: f32,
+    /// What the driver has called out already, a bit each, and what is new.
+    told: u32,
+    pub calls: Vec<Call>,
 }
+
+/// What the driver says over the radio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Call { Rolling, Behind, Left, Right, Rockets, MenLeft, MenRight, Village, Hurt, Dying }
 
 /// A shot at the car or at the aircraft: who, from where, to where.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Shot { pub target: usize, pub from: Vec3, pub at: Vec3 }
+pub struct Shot { pub target: usize, pub from: Vec3, pub at: Vec3, /// A rocket instead of a round.
+    pub rocket: bool }
+
+/// Metres a second of a rocket.
+pub const ROCKET_SPEED: f32 = 85.0;
 
 /// How near the car its enemies shoot, and what a hit costs it.
 const REACH: f32 = 150.0;
 const MEN_REACH: f32 = 190.0;
 const HIT: f32 = 0.0016;
 const MAN_HIT: f32 = 0.0009;
+/// What a rocket that lands on the car costs it, the seconds from one to the
+/// next, and to the first once in reach.
+pub const ROCKET_HIT: f32 = 0.17;
+const RELOAD: f32 = 6.5;
+const TAKES_AIM: f32 = 3.0;
 /// They shoot at an aircraft nearer than this when the car is out of reach.
 const ALOFT: f32 = 450.0;
 /// A pick-up's top speed, and how far behind the car it comes into the plan.
@@ -130,10 +157,10 @@ impl Escort {
                     _ => (0.0, side * ASIDE),
                 };
                 if foe.kind != TargetKind::Man { rank += 1; }
-                movers.push(Mover { target, s, lane, speed: 0.0, starts: at, slot, next: 0.5 + n as f32 * 0.37 });
+                movers.push(Mover { target, s, lane, speed: 0.0, starts: at, slot, next: if foe.kind == TargetKind::Rocket { TAKES_AIM } else { 0.5 + n as f32 * 0.37 } });
             }
         }
-        let mut escort = Self { name: def.name.clone(), briefing: def.briefing.clone(), road, car, s: 0.0, lane: 0.0, speed: 0.0, cruise: def.speed, movers, since_hit: 9.0 };
+        let mut escort = Self { name: def.name.clone(), briefing: def.briefing.clone(), road, car, s: 0.0, lane: 0.0, speed: 0.0, cruise: def.speed, movers, since_hit: 9.0, told: 0, calls: Vec::new() };
         for m in 0..escort.movers.len() { escort.stand(m, targets, &ground); }
         escort.park(targets, &ground);
         escort
@@ -173,6 +200,29 @@ impl Escort {
         targets[self.car].put(pos, heading, slope);
     }
 
+    /// Say it, once a sortie for each `bit`.
+    fn call(&mut self, bit: u32, call: Call) {
+        if self.told >> bit & 1 == 0 { self.told |= 1 << bit; self.calls.push(call); }
+    }
+
+    /// The driver sees what comes and says so.
+    fn watch(&mut self, targets: &[Target], village: Option<f32>) {
+        let car = &targets[self.car];
+        if car.health <= 0.0 { return; }
+        if self.speed > 1.0 { self.call(0, Call::Rolling); }
+        if car.health < 0.55 { self.call(1, Call::Hurt); }
+        if car.health < 0.28 { self.call(2, Call::Dying); }
+        if village.is_some_and(|v| (0.0..420.0).contains(&(v * self.road.length() - self.s))) { self.call(3, Call::Village); }
+        for i in 0..self.movers.len() {
+            let (m, t) = (self.movers[i], &targets[self.movers[i].target]);
+            // Of men who wait together only the first is called.
+            if t.kind == TargetKind::Man && t.alive() && m.s > self.s && m.s - self.s < 330.0 {
+                let first = self.movers[..i].iter().all(|o| targets[o.target].kind != TargetKind::Man || (o.s - m.s).abs() > 60.0 || o.lane * m.lane < 0.0);
+                if first && i < 28 { self.call(4 + i as u32, if m.lane < 0.0 { Call::MenLeft } else { Call::MenRight }); }
+            }
+        }
+    }
+
     /// One tick; `go` once the car may leave. Gives the shots fired.
     pub fn step(&mut self, targets: &mut [Target], aircraft: Vec3, go: bool, dt: f32, ground: impl Fn(f32, f32) -> f32) -> Vec<Shot> {
         self.since_hit += dt;
@@ -205,6 +255,7 @@ impl Escort {
                 self.movers[i] = m;
                 self.stand(i, targets, &ground);
                 targets[m.target].still();
+                self.calls.push(if targets[m.target].kind == TargetKind::Rocket { Call::Rockets } else if m.lane < -10.0 { Call::Left } else if m.lane > 10.0 { Call::Right } else { Call::Behind });
             }
             if !targets[m.target].alive() { self.movers[i] = m; continue; }
             if !man {
@@ -221,6 +272,23 @@ impl Escort {
             }
             // Bursts of a second, a breath in between.
             let from = targets[m.target].pos + Vec3::Y * if man { 1.4 } else { 2.1 };
+            if targets[m.target].kind == TargetKind::Rocket {
+                // One rocket at a time: at the car, or at an aircraft that
+                // hangs nearer than the car.
+                let near = car.pos.distance(from) < REACH && car.health > 0.0;
+                let up = aircraft + Vec3::Y * 0.5;
+                if near || up.distance(from) < ALOFT * 0.6 { m.next -= dt; }
+                if m.next <= 0.0 {
+                    m.next = RELOAD;
+                    let at = if near && car.pos.distance(from) < up.distance(from) * 1.6 {
+                        // Where the car will be.
+                        car.centre() + car.velocity() * (car.pos.distance(from) / ROCKET_SPEED)
+                    } else { up };
+                    shots.push(Shot { target: m.target, from: from + Vec3::Y * 0.3, at, rocket: true });
+                }
+                self.movers[i] = m;
+                continue;
+            }
             m.next -= dt;
             if m.next <= 0.0 && car.health > 0.0 {
                 let reach = if man { MEN_REACH } else { REACH };
@@ -233,12 +301,18 @@ impl Escort {
                     let wounded = &mut targets[self.car];
                     wounded.health -= if man { MAN_HIT } else { HIT };
                     self.since_hit = 0.0;
-                    shots.push(Shot { target: m.target, from, at: car.centre() });
-                } else if !near && !pause && up.distance(from) < ALOFT { shots.push(Shot { target: m.target, from, at: up }); }
+                    shots.push(Shot { target: m.target, from, at: car.centre(), rocket: false });
+                } else if !near && !pause && up.distance(from) < if man { ALOFT * 0.6 } else { ALOFT } { shots.push(Shot { target: m.target, from, at: up, rocket: false }); }
             }
             self.movers[i] = m;
         }
         shots
+    }
+
+    /// What is new on the radio; `village` is where it lies on the road.
+    pub fn radio(&mut self, targets: &[Target], village: Option<f32>) -> Vec<Call> {
+        self.watch(targets, village);
+        std::mem::take(&mut self.calls)
     }
 }
 

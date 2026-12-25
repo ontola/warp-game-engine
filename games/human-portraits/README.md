@@ -25,5 +25,5 @@ run `cargo run --locked -p warp --example human_portraits -- build/portraits`.
 The first four frames use directed profiles. Frames 05 to 12 show the
 unfiltered sample. The first portrait uses seed 118 and body index zero.
 The same settings can be used in a different pool with the same seed,
-including the local player in Warp Theft Auto. Keep that pool's count,
+including the local player in Collateral Damage. Keep that pool's count,
 reservation, variety and grip settings.
