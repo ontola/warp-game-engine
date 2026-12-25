@@ -104,6 +104,8 @@ pub struct Rotorwash {
     /// Explosions, thrown dust, and the wrecks' fire and smoke.
     fx: render::fx::Effects,
     fx_ready: bool,
+    /// Frames left of [`Self::rehearse`].
+    rehearsal: u8,
     /// What headless commands hold down for the gunner.
     script: SeatInput,
     /// The computer crew, one per seat (used for seats nobody sits in).
@@ -281,7 +283,7 @@ impl Rotorwash {
         let base = Vec3::new(site.x, fly.ground(site.x, site.y) - frame.wheels[0].y + 0.02, site.y);
         let plan = Plan::place(&def, base, heading, |x, z| fly.ground(x, z));
         let mut game = Self { world: World::new(cockpit.clone(), plan), fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 7],
-            relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: [TargetKind::Truck, TargetKind::Aa].map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::default(), since_hit: 9.0, autocrew: false, fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
+            relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: [TargetKind::Truck, TargetKind::Aa].map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::default(), since_hit: 9.0, autocrew: false, fx: Default::default(), fx_ready: false, rehearsal: 0, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
         game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
         if game.opts.remember { game.settings = Settings::load(); }
         game.start_sortie();
@@ -769,6 +771,31 @@ impl Rotorwash {
         let ground = |at: Vec3, reach: f32| { let h = fly.ground(at.x, at.z); (at.y >= h - 0.5 && at.y - h <= reach).then_some(h) };
         render::blast::explode(&mut self.fx, Some(&mut self.sparks), time, &blast, &ground);
     }
+    /// An explosion with its light, its smoke and its sparks, deep under the
+    /// ground `eye` looks at, in the first frames of a scene. Making the
+    /// pipelines ahead is not enough: a driver finishes them when they first
+    /// draw, and that took 30 ms at the first shot of a sortie.
+    fn rehearse(&mut self, time: f32, eye: Camera) {
+        match self.rehearsal {
+            0 => return,
+            4 if self.fx_ready => {
+                let pos = eye.pos + (eye.target - eye.pos).normalize_or(Vec3::NEG_Z) * 45.0;
+                let pos = pos.with_y(self.fly.ground(pos.x, pos.z).min(pos.y) - 8.0);
+                self.blast(pos, 2.0, 0.25, 5.0);
+                self.dirt(time, pos, 0.5);
+                self.sparks.emit(time, &Emitter { position: pos, count: 60, speed: [1.0, 3.0], ..Emitter::sparks() });
+                self.fx.flame(time, pos, 0.8, 2.0, 0.6);
+                if let Some(l) = &mut self.layout { l.debris.burst(&l.meshes, &BurstSpec::chips(pos, 0.5, 8, 0.1, &l.shards)); }
+            }
+            1 => {
+                self.fx.clear();
+                self.sparks.clear();
+                if let Some(l) = &mut self.layout { l.debris.clear(); }
+            }
+            _ => {}
+        }
+        if self.fx_ready { self.rehearsal -= 1; }
+    }
     /// Earth thrown up, `size` metres wide at its foot and several times as high.
     fn dirt(&mut self, time: f32, pos: Vec3, size: f32) {
         self.sparks.emit(time, &Emitter { position: pos, radius: 0.25 * size, spread: 0.42, speed: [3.0 * size.sqrt(), 13.0 * size.sqrt()], count: (240.0 * size) as u32, life: [0.7, 1.7], size: [0.10 * size.sqrt(), 0.34 * size.sqrt()],
@@ -871,6 +898,7 @@ impl Rotorwash {
         watch.next = self.next_switch();
         // The headset shades cheaply for its frame rate, on a fast GPU:
         // explosions stay whole (RW_FULL_BLASTS=0 for measuring).
+        self.rehearse(time, views[0].0);
         if let Some(r) = frame.renderer_mut().filter(|_| !self.fx_ready) { r.set_full_explosions(std::env::var("RW_FULL_BLASTS").as_deref() != Ok("0")); }
         if let (Some(layout), Some(renderer)) = (&mut self.layout, frame.renderer()) {
             let instances = layout.pose(&self.world, alpha, &watch, &self.wrecks, time);
@@ -886,6 +914,8 @@ impl Rotorwash {
                 renderer.prepare_explosions(frame.gpu)?;
                 self.fx.renderer_replaced();
                 self.fx_ready = true;
+                // Not over effects that a script has already set off.
+                self.rehearsal = if self.fx.is_empty() && !self.sparks.busy(time) { 4 } else { 0 };
             }
             self.fx.flush(frame.gpu, renderer, time)?;
             self.sparks.flush(frame.gpu, renderer, time)?;

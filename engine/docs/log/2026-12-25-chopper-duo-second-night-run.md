@@ -34,10 +34,12 @@ with 8573, 10232 and 13163 patches; pad 5.20, 5.20 and 5.21 ms.
   this is what blocks the submit follows from the times, it was not traced in the
   driver. Headless runs and the headset now ask Windows to keep the screen on
   (`app::awake`); that this ends it is not tested yet.
-- **24 to 33 ms at 180.2 s**, in every run, when the gunner's camera feed comes on
-  in the Engage phase. It comes on 43 times a mission and costs nothing extra the
-  other times, also now that its buffers are made behind the loading screen. Not
-  found.
+- **24 to 33 ms at 180.2 s**, in every run, in the Engage phase, over two frames.
+  Not the gunner's camera feed, as it first seemed: with an earlier build the same
+  pair came 15 frames after the feed. No game system is above 5 ms in them and the
+  card is busy for 5 ms only. Likely the first shot: a driver finishes pipelines
+  when they first draw. The game now sets off a small explosion under the ground in
+  a scene's first frames (`rehearse`); not measured yet.
 - After the landing the displays' alphabets were rasterized in play, 2 to 4 ms
   each, because `HudRenderer` only warmed a size that two draws in a row shared
   and the displays take turns. Sizes now count over the draws `keep_text` spans.
