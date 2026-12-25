@@ -560,6 +560,16 @@ views have rendered. Both cameras can then use the same resident mesh.
 The embedded CPU reference stays available for the lifetime of the executable.
 This experiment has one detail page and no eviction.
 
+Beyond 170 pixels three bodies share that page: 9,300 triangles up to 340
+projected pixels, 21,900 up to 1,000, and the full 58,918 above that. The two
+smaller ones are triangle lists over the vertices of the full body
+(`engine/assets/humans/person-reduced.bin`), at most 0.3% and 0.1% of the body
+height off, so about a pixel at the largest size they are drawn at. Eyes, brows
+and the skin under them stay whole. After cooking `person.bin`, write them
+again: `cargo test -p render --lib write_reduced_bodies -- --ignored`; a test
+fails when they are stale. People outside the view are dropped by a sphere of
+one body height, and the largest are drawn first, so they hide the ones behind.
+
 The report includes the selected instance counts, per-view GPU selection and
 raster time when timestamp queries are supported, allocated geometry and work
 buffer bytes, and request-to-first-detailed-frame latency. Atlas bytes and colour and depth

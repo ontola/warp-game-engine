@@ -63,11 +63,22 @@ impl Vertex {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
 }
+/// The anatomical body with fewer triangles, for a person who is not close:
+/// the bin that draws it, and how far its surface may lie from the full body
+/// in body heights, which is about one pixel at the largest size it is
+/// drawn at (`reserve_slot` in humans.wgsl).
+pub(super) const REDUCED: [(u32, f32); 2] = [(5, 0.003), (6, 0.001)];
+/// person-reduced.bin starts with a SHA-256 of what it was made from.
+const SOURCE_BYTES: usize = 32;
+#[cfg(test)]
+const EYE: u32 = 6;
+#[cfg(test)]
+const BROW: u32 = 13;
 const PULLOVER: u32 = 12 | (1 << 5);
 const PULLOVER_PANTS: u32 = 14 | (1 << 5);
 
@@ -163,7 +174,7 @@ impl Mesh {
             (0.829, 0.045, 0.042),
             (0.840, 0.041, 0.038),
         ];
-        let sides = if bin == 4 { 24 } else { 12 };
+        let sides = if bin >= 4 { 24 } else { 12 };
         let first = self.vertices.len() as u32;
         for (j, &(y, rx, rz)) in rings.iter().enumerate() {
             let (prev, next) = (
@@ -265,6 +276,38 @@ impl Mesh {
             v.pos = (p + n * (free * (room + trim + fold * wave))).into();
             v.normal = (n - free * (grad - n * n.dot(grad))).normalize_or(n).into();
         }
+    }
+
+    /// The full body and its [`REDUCED`] versions, in the order of bins 4 to 6.
+    pub(super) fn anatomical_levels() -> [Self; 3] {
+        let full = Self::anatomical();
+        let bytes = include_bytes!("../../../../assets/humans/person-reduced.bin");
+        let word = |i: usize| u32::from_le_bytes(bytes[SOURCE_BYTES + i * 4..][..4].try_into().unwrap()) as usize;
+        let mut cursor = SOURCE_BYTES + 4 * REDUCED.len();
+        let reduced = std::array::from_fn::<_, 2, _>(|level| {
+            let end = cursor + 2 * word(level);
+            let indices: Vec<u32> = bytes[cursor..end].chunks_exact(2).map(|v| u32::from(u16::from_le_bytes([v[0], v[1]]))).collect();
+            cursor = end;
+            full.subset(&indices, REDUCED[level].0)
+        });
+        assert_eq!(cursor, bytes.len());
+        let [middle, near] = reduced;
+        [full, middle, near]
+    }
+
+    /// Only the vertices these triangles use, tagged for `bin`.
+    fn subset(&self, indices: &[u32], bin: u32) -> Self {
+        let mut place = vec![u32::MAX; self.vertices.len()];
+        let mut out = Self::default();
+        for &i in indices {
+            let slot = &mut place[i as usize];
+            if *slot == u32::MAX {
+                *slot = out.vertices.len() as u32;
+                out.vertices.push(Vertex { bin, ..self.vertices[i as usize] });
+            }
+            out.indices.push(*slot);
+        }
+        out
     }
 
     pub(super) fn anatomical() -> Self {
@@ -577,11 +620,8 @@ pub(super) fn stand() -> Mesh {
 }
 
 // The same part centres drive the silhouette, hand path and colour assignment at every level.
-pub(super) fn person(bin: u32, far: Far, detailed: bool) -> Mesh {
+pub(super) fn person(bin: u32, far: Far) -> Mesh {
     let mut m = Mesh::default();
-    if detailed {
-        return Mesh::anatomical();
-    }
     let mut part = |center: [f32; 3], radius: [f32; 3], material, arm| {
         let mut scale = Vec3::from(radius);
         let (shape, mult) = match (bin, far) {
@@ -632,10 +672,68 @@ pub(super) fn person(bin: u32, far: Far, detailed: bool) -> Mesh {
 mod tests {
     use super::*;
 
+    /// What the reduced bodies depend on. Another compiler may round the
+    /// simplifier differently, so their own bytes are no test of freshness.
+    fn reduced_source() -> [u8; SOURCE_BYTES] {
+        use sha2::Digest;
+        let mut hash = sha2::Sha256::new();
+        hash.update(include_bytes!("../../../../assets/humans/person.bin"));
+        for (bin, error) in REDUCED { hash.update(bin.to_le_bytes()); hash.update(error.to_le_bytes()); }
+        hash.finalize().into()
+    }
+
+    /// person-reduced.bin: its source, two u32 counts, then u16 indices into
+    /// person.bin's vertices.
+    fn cook_reduced() -> Vec<u8> {
+        let full = Mesh::anatomical();
+        let positions: Vec<[f32; 3]> = full.vertices.iter().map(|v| v.pos).collect();
+        let adapter = meshopt::VertexDataAdapter::new(bytemuck::cast_slice(&positions), 12, 0).unwrap();
+        // The atlas coordinates carry the face, the hair strands and the iris.
+        let uv: Vec<[f32; 2]> = full.vertices.iter().map(|v| [v.center[0], v.center[1]]).collect();
+        // A face is recognized by its eyes and brows. They are small and
+        // thin, so they stay whole, with the skin they rest on.
+        let features: Vec<Vec3> = full.vertices.iter().filter(|v| matches!(v.material & 31, EYE | BROW)).map(|v| v.pos.into()).collect();
+        let kept: Vec<bool> = positions.iter().map(|&p| features.iter().any(|e| e.distance_squared(p.into()) < 0.003f32.powi(2))).collect();
+        let levels = REDUCED.map(|(_, error)| {
+            let indices = meshopt::simplify_with_attributes_and_locks(&full.indices, &adapter, bytemuck::cast_slice(&uv),
+                &[0.1; 2], 8, &kept, 0, error, meshopt::SimplifyOptions::ErrorAbsolute, None);
+            println!("within {error}: {} of {} triangles", indices.len() / 3, full.indices.len() / 3);
+            meshopt::optimize_vertex_cache(&indices, positions.len())
+        });
+        let mut bytes = reduced_source().to_vec();
+        bytes.extend(levels.iter().flat_map(|l| (l.len() as u32).to_le_bytes()));
+        bytes.extend(levels.iter().flatten().flat_map(|&i| (i as u16).to_le_bytes()));
+        bytes
+    }
+
+    /// Run after cooking person.bin.
+    #[test]
+    #[ignore = "writes person-reduced.bin"]
+    fn write_reduced_bodies() {
+        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/humans/person-reduced.bin"), cook_reduced()).unwrap();
+    }
+
+    #[test]
+    fn reduced_bodies_match_the_cooked_person_and_cost_a_fraction() {
+        assert_eq!(reduced_source(), include_bytes!("../../../../assets/humans/person-reduced.bin")[..SOURCE_BYTES],
+            "person.bin or the reduction changed: run write_reduced_bodies");
+        let [full, middle, near] = Mesh::anatomical_levels();
+        assert!(middle.indices.len() * 6 < full.indices.len() && near.indices.len() * 5 < full.indices.len() * 2);
+        let face = |m: &Mesh| m.indices.chunks_exact(3).filter(|t| matches!(m.vertices[t[0] as usize].material & 31, EYE | BROW)).count();
+        for mesh in [&middle, &near] {
+            assert_eq!(face(mesh), face(&full), "eyes and brows stay whole");
+            assert!(mesh.vertices.len() < full.vertices.len() / 2);
+            // Every surface survives: face, eyes, skin, clothes, shoes and hair.
+            for material in full.vertices.iter().map(|v| v.material & 31).collect::<std::collections::BTreeSet<_>>() {
+                assert!(mesh.vertices.iter().any(|v| v.material & 31 == material), "material {material}");
+            }
+        }
+    }
+
     #[test]
     fn coarse_trousers_share_a_full_knee_and_clear_the_shirt() {
         for (bin, far) in [(1, Far::Cells), (1, Far::Mesh), (1, Far::Impostor), (2, Far::Mesh)] {
-            let mesh = person(bin, far, false);
+            let mesh = person(bin, far);
             let mut rows = [0; 2];
             for (index, v) in mesh.vertices.iter().enumerate() {
                 if v.material == 1 && v.arm == 0. {

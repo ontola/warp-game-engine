@@ -1462,6 +1462,17 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
         f.scree = min(1.0, f.scree * bare);
     }
 
+    // A cell knows its rock only at its corners, so in the distance the edge
+    // of a cliff follows the triangles in wedges. Between a bare corner and a
+    // green one the noise decides instead.
+    let between = 4.0 * f.rock * (1.0 - f.rock) * smoothstep(0.08, 0.40, fw);
+    if between > 0.0 {
+        let q = p.xz + p.y * vec2<f32>(0.71, -0.53);
+        let ragged = fs_noised(q / 23.0, u32(s.metal + 0.5) + 116u).x * (1.0 - smoothstep(6.0, 12.0, fw))
+            + 0.6 * fs_noised(q / 9.0, u32(s.metal + 0.5) + 117u).x * (1.0 - smoothstep(2.2, 4.5, fw));
+        f.rock = clamp(f.rock + 1.1 * between * ragged, 0.0, 1.0);
+    }
+
     // Ground cover on gentle soil: grass, with moss and heather on moor.
     // The grass texture is dry; tint it to wet upland pasture, lusher in
     // hollows and near water, paler on dry patches.
