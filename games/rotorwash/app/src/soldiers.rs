@@ -10,7 +10,7 @@ use body::reach::{LimbPart, Reach, TwoHandHold};
 use glam::{Affine3A, Mat4, Quat, Vec3};
 use physics::ragdoll::{human, Ragdoll, Segment};
 use physics::{Physics, Static};
-use render::cluster::{ClusterMesh, Part, Vertex};
+use render::cluster::{ClusterMesh, Part};
 use render::primitives::Primitive;
 use render::scene::{Material, EMISSIVE};
 use render::Scene;
@@ -35,6 +35,8 @@ const SETTLES: f32 = 9.0;
 /// This violent and nothing hangs together; and enough to lose a limb.
 const BURSTS: f32 = 0.72;
 const MAIMS: f32 = 0.45;
+/// Different splashes of blood.
+pub const SPLASHES: usize = 3;
 /// Different men.
 pub const MEN: usize = 3;
 
@@ -176,17 +178,19 @@ pub struct Meshes { pub whole: [usize; 2], pub pieces: Vec<[usize; 1 + HEAT]> }
 /// Blood on the ground: cold, and warm in each step.
 pub type Stain = [usize; 1 + HEAT];
 
-pub fn add(scene: &mut Scene, coat: i32, cloth: i32) -> (Vec<Meshes>, Stain) {
+pub fn add(scene: &mut Scene, coat: i32, cloth: i32) -> (Vec<Meshes>, Vec<Stain>) {
     let mut plain = |tint: [f32; 3], layer: i32, roughness: f32| scene.add_material(Material { tint, layer, roughness, flags: 0, scale: 1.0, metal: 0.0 });
     let flesh = plain([0.15, 0.009, 0.006], -1, 0.6);
-    let blood = plain([0.075, 0.004, 0.003], -1, 0.35);
+    // A film dries brownish, the pool is nearly black and wet.
+    let blood = [([0.085, 0.026, 0.009], 0.95), ([0.090, 0.011, 0.004], 0.85), ([0.065, 0.0045, 0.002], 0.65), ([0.036, 0.002, 0.001], 0.5), ([0.014, 0.0008, 0.0005], 0.32)].map(|(tint, roughness)| plain(tint, -1, roughness));
     let gear = [plain([0.10, 0.11, 0.065], coat, 0.85), plain([0.13, 0.115, 0.07], cloth, 0.95), plain([0.022, 0.022, 0.024], -1, 0.5)];
     // Clothes keep some of the heat in; faces, hands and open flesh do not.
-    let mut warm = |nits: f32| scene.add_material(Material { tint: [1.0; 3], layer: -1, roughness: nits, flags: EMISSIVE, scale: 1.0, metal: 0.0 });
+    // `sheen` is how much daylight still shapes them on top of the glow.
+    let mut warm = |nits: f32, sheen: f32| scene.add_material(Material { tint: [sheen; 3], layer: -1, roughness: 0.9, flags: EMISSIVE, scale: nits / sheen, metal: 0.0 });
     let steps = [1.0f32, 0.62, 0.42, 0.32];
-    let bare: [u32; HEAT] = steps.map(|s| warm(24_000.0 * s));
-    let dressed: [u32; HEAT] = steps.map(|s| warm(13_000.0 * s));
-    let steel = warm(5_000.0);
+    let bare: [u32; HEAT] = steps.map(|s| warm(24_000.0 * s, 0.25));
+    let dressed: [u32; HEAT] = steps.map(|s| warm(13_000.0 * s, 0.25));
+    let steel = warm(5_000.0, 0.25);
     let all = men().iter().map(|man| {
         let own = man.model.surface_materials(scene);
         let day = |m: u32| match m { cut::CAP => flesh, m if m >= GEAR => gear[(m - GEAR) as usize], m => own[m as usize] };
@@ -195,8 +199,10 @@ pub fn add(scene: &mut Scene, coat: i32, cloth: i32) -> (Vec<Meshes>, Stain) {
         Meshes { whole: [add(&man.whole, &day), add(&man.whole, &|m| hot(m, 0))],
             pieces: man.pieces.iter().zip(&man.warm).map(|((mesh, _), warm)| std::array::from_fn(|n| if n == 0 { add(mesh, &day) } else { add(warm, &|m| hot(m, n - 1)) })).collect() }
     }).collect();
-    let stain = std::array::from_fn(|n| { let p = splash(if n == 0 { blood } else { bare[n - 1] }); scene.add_mesh(&p.mesh()) });
-    (all, stain)
+    // A thin film is as cold as the grass almost at once, the pool stays warm.
+    let glow: [[u32; crate::blood::SHADES]; HEAT] = steps.map(|s| [0.26, 0.36, 0.50, 0.70, 0.95].map(|thick| scene.add_material(Material { tint: [0.05; 3], layer: -1, roughness: 0.95, flags: EMISSIVE, scale: 24_000.0 * s * thick / 0.05, metal: 0.0 })));
+    let stains = (0..SPLASHES as u32).map(|k| std::array::from_fn(|n| scene.add_mesh(&crate::blood::splash(k + 1, if n == 0 { blood } else { glow[n - 1] })))).collect();
+    (all, stains)
 }
 
 /// The mesh shifted: a warm piece is drawn where the other one is.
@@ -210,28 +216,6 @@ fn moved(mut m: ClusterMesh, by: Vec3) -> ClusterMesh {
 
 fn copy(m: &ClusterMesh) -> ClusterMesh {
     ClusterMesh { vertices: m.vertices.clone(), cluster_verts: m.cluster_verts.clone(), tris: m.tris.clone(), clusters: m.clusters.clone(), sphere: m.sphere, levels: m.levels }
-}
-
-/// Spilt blood about a metre round: a pool with arms, and drops beyond it.
-fn splash(material: u32) -> Primitive {
-    let mut p = Primitive { material, ..Default::default() };
-    let mut blot = |c: Vec3, n: u32, radius: &dyn Fn(f32) -> f32| {
-        let base = p.vertices.len() as u32;
-        let vertex = |pos: Vec3| Vertex { pos: pos.to_array(), normal: [0.0, 1.0, 0.0], uv: [0.0; 2] };
-        p.vertices.push(vertex(c));
-        for i in 0..n {
-            let a = i as f32 / n as f32 * std::f32::consts::TAU;
-            p.vertices.push(vertex(c + Vec3::new(a.cos(), 0.0, a.sin()) * radius(a)));
-            p.indices.extend([base, base + (i + 1) % n + 1, base + i + 1]);
-        }
-    };
-    blot(Vec3::ZERO, 48, &|a| 0.52 + 0.10 * (a * 3.0).sin() + 0.16 * (a * 7.0 + 1.0).sin().max(0.0).powi(3) * 2.0 + 0.05 * (a * 13.0).cos());
-    for k in 0..14 {
-        let (a, r) = (k as f32 * 2.4, 0.85 + 0.55 * ((k * 7 % 11) as f32 / 11.0));
-        let size = 0.035 + 0.06 * ((k * 5 % 9) as f32 / 9.0);
-        blot(Vec3::new(a.cos() * r, 0.0, a.sin() * r), 9, &|b| size * (1.0 + 0.7 * (b - a).cos().max(0.0).powi(4)));
-    }
-    p
 }
 
 /// A piece on its own.
@@ -249,6 +233,8 @@ struct Corpse {
     age: f32,
     /// The middle of the blood, the ground's slope there, and how wide.
     stain: (Vec3, Vec3, f32),
+    /// The way it was thrown, about the vertical.
+    thrown: f32,
 }
 
 /// Those who went down, by target.
@@ -282,7 +268,7 @@ impl Bodies {
         let away = ((t.centre() - from) * Vec3::new(1.0, 0.0, 1.0)).normalize_or(stood.transform_vector3(Vec3::Z));
         let (at, up) = lie(t.pos + away * if force > MAIMS { 0.5 } else { 0.0 }, &ground);
         self.corpses[k] = Some(Corpse { man: who(k), stood, rig: None, moved: [[Mat4::IDENTITY; 2]; SEGMENTS], loose: [None; PIECES], age: 0.0,
-            stain: (at, up, if force >= BURSTS { 1.7 } else if force > MAIMS { 1.1 } else { 0.7 }) });
+            stain: (at, up, if force >= BURSTS { 1.7 } else if force > MAIMS { 1.1 } else { 0.7 }), thrown: away.x.atan2(away.z) });
         if force >= BURSTS { self.tear(k, from, 5.5 + 3.5 * force.min(1.5), 0..PIECES); return 1.0; }
         let speed = 2.0 + 9.0 * force;
         let r: [f32; 4] = std::array::from_fn(|_| self.random());
@@ -418,7 +404,7 @@ impl Bodies {
         let (at, up, wide) = c.stain;
         // It spreads, first at once and then slowly.
         let wide = wide * (0.35 + 0.45 * (c.age * 6.0).min(1.0) + 0.20 * (c.age / 6.0).min(1.0));
-        let turn = Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(k as f32 * 2.1);
+        let turn = Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(c.thrown);
         Some((Affine3A::from_scale_rotation_translation(Vec3::new(wide, 1.0, wide), turn, at + up * 0.045), step(c.age, &DRIES)))
     }
 }

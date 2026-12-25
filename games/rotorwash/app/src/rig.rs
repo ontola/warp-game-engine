@@ -122,7 +122,7 @@ pub struct Layout {
     /// Which pieces are the crew-view and outside-view airframes.
     /// The men's meshes for each step they cool by.
     men: Vec<crate::soldiers::Meshes>,
-    blood: crate::soldiers::Stain,
+    blood: Vec<crate::soldiers::Stain>,
     crew_body: usize,
     outside_body: usize,
     /// The cockpits' own parts: only for views from a seat.
@@ -360,7 +360,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
                 let first = usize::from(hot);
                 pieces.push(Piece { shadow: !hot, ..piece(man.whole[first], Pose::Man { k, hot }) });
                 for (i, m) in man.pieces.iter().enumerate() { pieces.push(Piece { shadow: !hot, ..piece(m[first], Pose::Limb { k, i, hot }) }); }
-                pieces.push(piece(blood[first], Pose::Blood { k, hot }));
+                pieces.push(piece(blood[k % blood.len()][first], Pose::Blood { k, hot }));
             }
             continue;
         }
@@ -708,7 +708,7 @@ impl Layout {
                 Pose::Limb { k, hot, .. } | Pose::Blood { k, hot } => {
                     let (at, meshes) = match p.pose {
                         Pose::Limb { i, .. } => (wrecks.bodies.piece(k, i, alpha), &self.men[crate::soldiers::who(k)].pieces[i]),
-                        _ => (wrecks.bodies.stain(k), &self.blood),
+                        _ => (wrecks.bodies.stain(k), &self.blood[k % self.blood.len()]),
                     };
                     let Some((at, cold)) = at else { out.push(empty); continue };
                     // Cooled down to the ground's own warmth it looks as cold.

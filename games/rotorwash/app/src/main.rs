@@ -17,6 +17,7 @@
 mod fly;
 mod art;
 mod bake;
+mod blood;
 mod camp;
 mod displays;
 mod fate;
