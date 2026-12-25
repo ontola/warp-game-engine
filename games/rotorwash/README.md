@@ -206,7 +206,8 @@ Open:
 - VR: 90 frames a second is not steady, and the trees are why. Low over the forest at
   1822x1962 an eye, native, compact shade (RTX 5070 Ti, headless): GPU p50/p95 13.1/15.6 ms,
   without trees 5.4/6.4; voxel budgets, error scale and tree radius win 1 ms at most. The headset
-  runs with `KERN_COMPACT_SHADE=1 KERN_FOOTPRINT_LOD=1 KERN_FOREST_CARDS=1`, native, scale 0.73 and no clouds unless
+  runs with `KERN_COMPACT_SHADE=1 KERN_FOOTPRINT_LOD=1 KERN_FOREST_CARDS=1
+  KERN_COMPACT_MIRROR=1`, native, scale 0.73 and no clouds unless
   a variable says otherwise. `RW_FULL_BLASTS=0` lowers the explosions for measuring. Before that, headless on an RTX 5070 Ti at 1728x1824 an
   eye, `temporal-quality`, p50/p95 GPU ms: in flight 8.3/10.7, gunner's cockpit
   10.6/13.1, on the pad among the trees 13.0/16.4 (11.1 is 90). In the headset the last
