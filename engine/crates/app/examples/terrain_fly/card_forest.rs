@@ -267,6 +267,16 @@ impl CardForest {
     }
 }
 
+impl CardForest {
+    /// Move single trees (felling.rs). One write each: their slots lie apart.
+    pub(super) fn pose(&mut self, gpu: &Gpu, renderer: &Renderer, trees: &[(u64, Affine3A)]) -> Result<(), String> {
+        for &(id, xf) in trees {
+            if self.trees.pose(&mut self.scene, id, xf) { self.trees.pool.flush(gpu, renderer, &self.scene)?; }
+        }
+        Ok(())
+    }
+}
+
 /// The far edge follows the camera, whatever the worker is doing.
 pub(super) fn follow(fade: &mut StripFade, gpu: &Gpu, renderer: &Renderer, eye: Vec3) -> Result<(), String> {
     if let Some((i, material)) = fade.move_to([eye.x, eye.z]) { renderer.update_materials(gpu, i, &[material])?; }
@@ -300,6 +310,11 @@ mod tests {
         // shade in their atlas, less than their colour alone would ask.
         let dimmed = scene.materials.iter().enumerate().filter(|(i, _)| tree_impostor::is_material(&scene, *i as u32));
         assert!(dimmed.map(|(_, m)| m.tint[0]).all(|gain| (1.0..2.2).contains(&gain)));
+        // A felled tree keeps its lie when its neighbours are replanted.
+        let lie = Affine3A::from_translation(Vec3::new(1.0, 2.0, 3.0));
+        assert!(forest.trees.pose(&mut forest.scene, 7, lie) && !forest.trees.pose(&mut forest.scene, 99, lie));
+        forest.replant(&(5..15).map(root).collect::<Vec<_>>()).unwrap();
+        assert!(at(&forest.scene, 1.0).is_some() && at(&forest.scene, 63.0).is_none());
         // Crowns for the terrain, one per placed species.
         let canopy = forest.canopy(&[1.0]).unwrap()[0].0;
         assert!((canopy.height / lands.species()[0].1.height - 1.0).abs() < 0.1 && canopy.area > 2.0, "{} m, {} m2", canopy.height, canopy.area);
