@@ -6166,6 +6166,12 @@ impl Renderer {
         Ok(())
     }
 
+    /// Somebody in the crowd walks (`crowd::Crowd::set_walk`): their shadows
+    /// are drawn from now on.
+    pub(crate) fn crowd_walks(&self, gpu: &Gpu) {
+        if let Some(h) = self.humans.lock().unwrap().as_mut() { h.walkers(gpu, &self.instance_buffer); }
+    }
+
     /// Preload the shared human mesh and atlas for a small crowd seen up
     /// close. Call on the scene worker after the first `Crowd::flush`. The
     /// cutoff is projected body height in render pixels (minimum 32).
@@ -6897,8 +6903,10 @@ impl Renderer {
         let reuse = sun_needed && !self.receiver_demand.enabled() && self.swarm.is_none()
             && cache.as_ref().is_some_and(|c| c.content.reusable(svp, light.alpha_cut, shadow_lod));
         let tile_cache_enabled=(self.gpu_forest.is_some() || self.sun_clipmap) && static_sun.is_none();
+        // A crowd's instances cast no shadow (`Crowd::reserve`): they keep the
+        // sun's maps, though the GPU moves them.
         let damage_force=cache.as_ref().is_none_or(|c|!c.content.valid || c.content.alpha_cut.to_bits()!=light.alpha_cut.to_bits() || c.content.lod_pixels.to_bits()!=shadow_lod.to_bits()) || !self.reuse_sun_texture
-            || self.receiver_demand.enabled() || self.skinning.is_some() || self.crowd.is_some() || self.swarm.is_some();
+            || self.receiver_demand.enabled() || self.skinning.is_some() || self.swarm.is_some();
         let draw_main_sun = sun_needed && !clipmap_frame && held_sun.is_none() && (tile_cache_enabled || !reuse || static_plan.is_some_and(|p|p.redraw_static));
         let draw_static_sun = draw_main_sun && static_plan.is_some_and(|p|p.redraw_static);
         // Draw a strip of the next still map, or start it when a camera nears
@@ -7362,7 +7370,7 @@ impl Renderer {
             // about them while it is not drawn.
             let policy=(light.alpha_cut.to_bits(),(light.lod_pixels*near_shadow_lod()).to_bits(),sun_camera_lod(light.sun_camera_lod).unwrap_or(0.0).to_bits());
             let mut drawn_policy=self.clipmap_policy.lock().unwrap();
-            if *drawn_policy!=Some(policy) || !self.reuse_sun_texture || self.receiver_demand.enabled() || self.skinning.is_some() || self.crowd.is_some() || self.swarm.is_some() {
+            if *drawn_policy!=Some(policy) || !self.reuse_sun_texture || self.receiver_demand.enabled() || self.skinning.is_some() || self.swarm.is_some() {
                 for slot in 1..crate::shadow_damage::MAX_MAPS {damage.invalidate_slot(slot);}
             }
             *drawn_policy=near_cached.then_some(policy);
@@ -8265,6 +8273,8 @@ impl Renderer {
                             .map(|(qs, _, _)| { names.push("warp humans"); (qs, timestamp_pair(&mut ts)) });
                         if let Some((qs, i)) = time { enc.write_timestamp(qs, i); }
                         let crowd = self.crowd.as_ref().expect("human crowd");
+                        // Bare skin as warm as `scene::EMISSIVE` bodies are drawn (nits).
+                        humans.warm = if light.view_looks.get(vi).is_some_and(|l| l.thermal) { crate::crowd::WARM_SKIN } else { 0.0 };
                         let lamps = &[
                             (5, wgpu::BindingResource::TextureView(&shadow_v)),
                             (6, wgpu::BindingResource::Sampler(&self.shadow_samp)),

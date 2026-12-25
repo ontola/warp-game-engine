@@ -25,6 +25,7 @@ fn row_direction(s:Seat)->vec2<f32> {
 }
 struct BodyPose { origin:vec3<f32>, up:f32, crouch:f32, shear:f32 }
 fn body_pose(s:Seat,r:Reaction,time:f32,mood:vec2<f32>)->BodyPose {
+    if walks(s) {return BodyPose(walk_at(s,time).at,0.,1.,0.);}
     let t=time*(1.4+s.params.z*2.2)+s.params.y*6.2832;
     let up=max(max(sin(t),0.),max(sin(t*1.93+1.7),0.)*mood.x);
     let hop=(s.params.w+mood.x*0.22)*(1.+mood.x*0.8)*(1.-mood.y);
