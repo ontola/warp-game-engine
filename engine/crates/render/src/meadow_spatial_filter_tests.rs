@@ -179,7 +179,7 @@ struct View {
 fn spatial_filter_gpu_preserves_coverage_and_rejects_foreground() {
     let gpu=crate::Gpu::new().unwrap();
     let source=compute_source();
-    let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("spatial meadow filter oracle"),source:wgpu::ShaderSource::Wgsl(source.into())});
+    let shader=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("spatial meadow filter oracle"),source:wgpu::ShaderSource::Wgsl(source.into())});
     let texture=super::super::texture(wgpu::TextureSampleType::Float {filterable:false},wgpu::TextureViewDimension::D2);
     let layout=super::super::layout(&gpu,"filter oracle",&[
         (0,texture),(1,texture),(2,texture),(3,super::super::uniform()),
@@ -243,7 +243,7 @@ fn spatial_filter_gpu_preserves_coverage_and_rejects_foreground() {
         ]});
         let mut encoder=gpu.device.create_command_encoder(&Default::default());
         {let mut pass=encoder.begin_compute_pass(&Default::default());pass.set_pipeline(&pipeline);pass.set_bind_group(0,&bind,&[]);pass.dispatch_workgroups((SIZE as u32).div_ceil(8),(SIZE as u32).div_ceil(8),1);}
-        encoder.copy_buffer_to_buffer(&output,0,&read,0,bytes);gpu.queue.submit([encoder.finish()]);
+        encoder.copy_buffer_to_buffer(&output,0,&read,0,bytes);gpu.submit([encoder.finish()]);
         read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let data=read.slice(..).get_mapped_range().unwrap();let actual:&[[f32;4]]=bytemuck::cast_slice(&data);
         for (pixel,((actual,expected),original)) in actual.iter().zip(case.oracle()).zip(&case.color).enumerate() {

@@ -252,7 +252,7 @@ impl Puff {
 
 /// A point light that flashes and fades (Godot's blast lights).
 #[derive(Clone, Copy, Debug)]
-pub struct LightPop { pub pos: Vec3, pub birth: f32, pub kind: u8, pub radius: f32, pub color: Vec3, pub light_range: Option<f32> }
+pub struct LightPop { pub pos: Vec3, pub birth: f32, pub kind: u8, pub radius: f32, pub color: Vec3, pub light_range: Option<f32>, /** Share of the full flash (an explosion's heat). */ pub heat: f32 }
 
 /// Godot TRANS_EXPO EASE_OUT.
 fn expo_out(t: f32) -> f32 { if t >= 1.0 { 1.0 } else { 1.0 - 2f32.powf(-10.0 * t) } }
@@ -387,13 +387,13 @@ impl Effects {
     /// smoke, fireball, flame tongues, embers, heat shell and lights.
     /// `color` tints embers (Godot passes the bullet colour). `smoke` is the
     /// share of the normal smoke (0 to 1).
-    fn full_explosion(&mut self, time: f32, pos: Vec3, radius: f32, color: Vec3, light_range: Option<f32>, smoke: f32) {
+    fn full_explosion(&mut self, time: f32, pos: Vec3, radius: f32, color: Vec3, light_range: Option<f32>, smoke: f32, heat: f32) {
         let r = radius.max(0.5);
         // Consume the same recipe RNG in either mode: enabling volume smoke
         // must not change the subsequent fire, embers or their trajectories.
         let smoke_start = self.puffs.len();
         let n = ((r * 1.1) as i32).clamp(8, 24) as usize;
-        self.billows(time, pos, r, n, false, 0.5 + r * 0.13, 0.5, 1.3, r * 0.7, 1.0, 0.0, Vec3::ONE, 1.0, 1.0);
+        self.billows(time, pos, r, n, false, 0.5 + r * 0.13, 0.5, 1.3, r * 0.7, 1.0, 0.0, Vec3::ONE, 1.0, heat);
         // Less smoke: fewer billows (the RNG still ran for all of them).
         self.puffs.truncate(smoke_start + (n as f32 * smoke).round() as usize);
         if self.baked_smoke {
@@ -414,21 +414,32 @@ impl Effects {
             }); }
         }
         // Fireball (spawn_blast_fire_clouds).
+        let fire_start = self.puffs.len();
         let n = ((r * 0.8) as i32).clamp(6, 18) as usize;
         self.billows(time, pos, r, n, true, 0.35 + r * 0.055, 0.3, 0.7, r * 0.3, 1.0, 0.0, Vec3::ONE, 1.0, 0.0);
         // Flame tongues: stretched fire puffs, a beat later (spawn_blast_flame_shards).
         let n = ((r * 0.7) as i32).clamp(5, 12) as usize;
         self.billows(time, pos, r, n, true, 0.34 + r * 0.05, 0.28, 0.6, r * 0.28, 2.6, 0.14, Vec3::ONE, 1.0, 0.0);
         self.embers(time, pos, r, color);
+        self.set_heat(fire_start, heat);
         if r >= DISTORTION_MIN_RADIUS {
             let duration = (0.42 + r * 0.018).clamp(0.42, 0.95);
             let strength = (r * 0.026).clamp(0.11, 0.26);
             self.puffs.push(Puff { center_kind: pos.extend(HEAT).to_array(), ax: [r * 2.2, 0.0, 0.0, 0.0], timing: [time, duration, 0.0, 0.0],
                 extra: [strength, 0.0, 0.0, 0.0], body: [0.0, 0.0, 0.0, 1.0], ..Default::default() });
         }
-        self.pops.push(LightPop { pos, birth: time, kind: 0, radius: r, color, light_range });
-        self.pops.push(LightPop { pos, birth: time, kind: 1, radius: r, color, light_range });
+        self.pops.push(LightPop { pos, birth: time, kind: 0, radius: r, color, light_range, heat });
+        self.pops.push(LightPop { pos, birth: time, kind: 1, radius: r, color, light_range, heat });
         self.changed = true;
+    }
+
+    /// How hot the fire and embers from `start` on burn: 1 is white hot at the
+    /// core, lower stays orange (a sunlit scene is exposed for daylight, where
+    /// white-hot fire is a white blot). The shader reads it from `extra.x`.
+    fn set_heat(&mut self, start: usize, heat: f32) {
+        for p in &mut self.puffs[start..] { if p.kind() == FIRE as u32 { p.extra[0] = heat; }
+            // Embers carry their colour: dimmer and redder.
+            if heat < 1.0 && p.kind() == EMBER as u32 { p.body[1] *= heat; p.body[2] *= heat * heat; p.body[3] *= heat; } }
     }
 
     /// A sparse attached emitter; callers provide positions at their own fixed
@@ -496,6 +507,8 @@ impl Effects {
                 az: [sin * side, 0.0, cos * side, 0.0],
                 body: tint.clamp(Vec3::ZERO, Vec3::ONE).extend(14.0 * density).to_array(),
                 timing: [time, SMOKE_LIFETIME, 0.0, 0.0],
+                // No blast behind it: its core doesn't burn.
+                extra: [0.0, 0.0, 1.0, 0.0],
                 ..Default::default()
             });
         } else {
@@ -583,7 +596,8 @@ impl Effects {
             let dist = r * self.range(0.8, 2.0);
             let drop = r * self.range(0.2, 0.7);
             let travel = dir * dist + Vec3::NEG_Y * drop;
-            let sz = self.range(0.4, 1.15);
+            // Full-size chunks belong to a blast of 3 m and up.
+            let sz = self.range(0.4, 1.15) * (r / 3.0).clamp(0.3, 1.0);
             let streak = 1.0 + (dist / r).clamp(0.0, 2.0) * self.range(1.6, 3.6);
             let delay = self.range(0.0, 0.15);
             let bright = self.range(0.6, 1.0);
@@ -631,6 +645,10 @@ impl Effects {
                 let range = (r * 0.58 * 2.6).clamp(14.0, 64.0);
                 (e, c, range)
             };
+            // Cooler fire sheds far less light, and warmer: near its own ground
+            // the full flash is many times the sun.
+            let energy = energy * p.heat.powi(3);
+            let color = color.lerp(color * warm, 1.0 - p.heat);
             if energy <= 0.0 { continue; }
             // With a specified light radius the flash falls off physically
             // (inverse square) and ends at that reach, but is as bright as the
@@ -675,9 +693,21 @@ impl Effects {
     }
 }
 
+/// Maps a pixel's ray in one projection to another projection of the same
+/// view (they differ by the temporal jitter). The camera's position cancels
+/// out, so it is left out before inverting: with it in, kilometres times a
+/// zoomed sight's focal length cost 32-bit floats over ten pixels.
+fn between_projections(to:Mat4,from:Mat4,near:f32)->Mat4 {
+    at_camera(to,near)*at_camera(from,near).inverse()
+}
+
+/// `view_projection` for positions relative to the camera. At the camera
+/// itself an infinite reverse projection gives (0,0,near,0).
+fn at_camera(m:Mat4,near:f32)->Mat4 { Mat4::from_cols(m.x_axis,m.y_axis,m.z_axis,glam::Vec4::new(0.0,0.0,near,0.0)) }
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct Uniform { view_proj: [[f32; 4]; 4], inverse_view_proj: [[f32; 4]; 4], depth_vp: [[f32; 4]; 4], view: [[f32; 4]; 4], camera_near: [f32; 4], size: [f32; 4], clock: [f32; 4], smoke: [f32; 4], depth_from_output: [[f32;4];4], ambient: [f32;4], sunlight: [f32;4], fog: [f32;4], horizon: [f32;4], sun_vp: [[f32;4];4], fog_scattering: [f32;4], sun_direction: [f32;4], sky_mean: [f32;4], sky_volume: [f32;4] }
+struct Uniform { view_proj: [[f32; 4]; 4], ray_from_clip: [[f32; 4]; 4], depth_vp: [[f32; 4]; 4], view: [[f32; 4]; 4], camera_near: [f32; 4], size: [f32; 4], clock: [f32; 4], smoke: [f32; 4], depth_from_output: [[f32;4];4], ambient: [f32;4], sunlight: [f32;4], fog: [f32;4], horizon: [f32;4], sun_vp: [[f32;4];4], fog_scattering: [f32;4], sun_direction: [f32;4], sky_mean: [f32;4], sky_volume: [f32;4] }
 
 // The budget counts full-resolution pixel layers, so approaching a plume or
 // overlapping more plumes lowers raymarch resolution before work is submitted.
@@ -923,7 +953,7 @@ impl FxRenderer {
             } }).collect();
         let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("fx"), entries: &entries });
         let pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("fx"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("fx"), source: wgpu::ShaderSource::Wgsl(shader_source().into()) });
+        let shader = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("fx"), source: wgpu::ShaderSource::Wgsl(shader_source().into()) });
         let additive = wgpu::BlendState { color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add } };
         let pipe = |vertex: &str, entry: &str, blend: wgpu::BlendState| gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: Some(entry), layout: Some(&pl),
@@ -954,7 +984,7 @@ impl FxRenderer {
                 wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Depth,view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},count:None},
             ]});
         let composite_pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("soft FX composite"),bind_group_layouts:&[Some(&composite_layout)],immediate_size:0});
-        let composite_shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("soft FX composite"),source:wgpu::ShaderSource::Wgsl(composite_shader_source().into())});
+        let composite_shader=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor{label:Some("soft FX composite"),source:wgpu::ShaderSource::Wgsl(composite_shader_source().into())});
         let composite=gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("soft FX depth-aware upsample"),layout:Some(&composite_pl),
             vertex:wgpu::VertexState{module:&composite_shader,entry_point:Some("fullscreen"),compilation_options:Default::default(),buffers:&[]},
             primitive:Default::default(),depth_stencil:None,multisample:Default::default(),
@@ -966,7 +996,7 @@ impl FxRenderer {
     }
 
     fn ldr_pipelines(&self,gpu:&Gpu,format:wgpu::TextureFormat)->[wgpu::RenderPipeline;6] {
-        let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("minimum gameplay FX"),source:wgpu::ShaderSource::Wgsl(shader_source().into())});
+        let shader=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor{label:Some("minimum gameplay FX"),source:wgpu::ShaderSource::Wgsl(shader_source().into())});
         let layout=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:None,bind_group_layouts:&[Some(&self.layout)],immediate_size:0});
         let additive=wgpu::BlendState{color:wgpu::BlendComponent{src_factor:wgpu::BlendFactor::One,dst_factor:wgpu::BlendFactor::One,operation:wgpu::BlendOperation::Add},alpha:wgpu::BlendComponent{src_factor:wgpu::BlendFactor::Zero,dst_factor:wgpu::BlendFactor::One,operation:wgpu::BlendOperation::Add}};
         [("fx_min_billow_vs","fx_min_billow",wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),("fx_vs","fx_ember",additive),("fx_column_vs","fx_column",additive),("fx_streak_vs","fx_streak",additive),("fx_mote_vs","fx_mote",additive),("fx_smoke_vs","fx_smoke",wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)].map(|(vertex,fragment,blend)|
@@ -1024,7 +1054,7 @@ impl FxRenderer {
         let light = crate::Lighting::default();
         let mut sample = Effects::default();
         sample.set_baked_smoke(baked);
-        sample.full_explosion(0., Vec3::new(0., -1., -12.), 6., Vec3::ONE, None, 1.);
+        sample.full_explosion(0., Vec3::new(0., -1., -12.), 6., Vec3::ONE, None, 1., 1.);
         let saved_source = std::mem::take(&mut self.source);
         let saved_time = self.time;
         self.set(gpu, 0.12, Some(&sample.puffs));
@@ -1043,7 +1073,7 @@ impl FxRenderer {
                 });
                 self.render_output(gpu, &mut enc, index, &color, &depth, camera, Mat4::IDENTITY,
                     projection, projection, 1., if minimal { 1. } else { 0. }, &light, Vec3::ONE, Vec3::ONE, 1., None, None)?;
-                gpu.queue.submit([enc.finish()]);
+                gpu.submit([enc.finish()]);
             }
             // Web's first-visible-frame queue callback also covers these earlier submits.
             #[cfg(not(target_arch = "wasm32"))]
@@ -1137,9 +1167,9 @@ impl FxRenderer {
                 t.soft[slot]=Some(SoftTarget{_texture:texture,view,size:small,binds:Default::default()});
             }
         }
-        let depth_from_output=(depth_vp*output_vp.inverse()).to_cols_array_2d();
+        let depth_from_output=between_projections(depth_vp,output_vp,camera.near).to_cols_array_2d();
         let soft_size=t.quality_stats.soft_size;
-        let uniform = Uniform { view_proj: output_vp.to_cols_array_2d(), inverse_view_proj: output_vp.inverse().to_cols_array_2d(), depth_vp: depth_vp.to_cols_array_2d(), view: view.to_cols_array_2d(),
+        let uniform = Uniform { view_proj: output_vp.to_cols_array_2d(), ray_from_clip: at_camera(output_vp,camera.near).inverse().to_cols_array_2d(), depth_vp: depth_vp.to_cols_array_2d(), view: view.to_cols_array_2d(),
             camera_near: camera.pos.extend(camera.near).to_array(), size: [size.0 as f32, size.1 as f32, 1.0 / size.0 as f32, 1.0 / size.1 as f32],
             clock: [self.time, white, exposure, if input.format().is_srgb(){1.0}else{0.0}],
             smoke: [samples,divisor as f32,1.0/soft_size[0] as f32,1.0/soft_size[1] as f32], depth_from_output,
@@ -1260,6 +1290,23 @@ mod tests {
 
     use super::*;
 
+    /// A sight's narrow field far from the world's origin still finds its own
+    /// pixels in the depth buffer (it was off by up to 14 of 720 lines).
+    #[test]
+    fn a_zoomed_view_far_from_the_origin_keeps_its_depth_pixels() {
+        let near=0.5;
+        let projection=|jitter:f32| { let mut p=Mat4::perspective_infinite_reverse_rh(0.02,16.0/9.0,near); p.z_axis.x+=jitter; p };
+        let eye=Vec3::new(-5321.7,1873.3,6210.9);
+        let view=Mat4::look_at_rh(eye,eye+Vec3::new(0.6,-0.15,-0.7),Vec3::Y);
+        let jitter=0.5/1280.0;
+        let m=between_projections(projection(jitter)*view,projection(0.0)*view,near);
+        for (x,y) in [(0.0f32,0.0f32),(0.7,-0.4),(-0.95,0.9)] {
+            let q=m*glam::Vec4::new(x,y,1.0,1.0);
+            let off=[(q.x/q.w-(x-jitter)).abs()*640.0,(q.y/q.w-y).abs()*360.0];
+            assert!(off[0]<0.1 && off[1]<0.1,"{off:?} pixels off at {x},{y}");
+        }
+    }
+
     #[test]
     fn minimum_overlap_keeps_one_fire_and_all_gameplay_warnings_in_both_eyes() {
         let mut fx=Effects::with_explosion_budget(ExplosionBudget::MINIMUM);
@@ -1306,7 +1353,7 @@ mod tests {
     fn fireball_light_has_stable_reach_and_a_soft_short_tail() {
         for radius in [0.5, 6.5, 24.0, 50.0] {
             let mut fx = Effects::default();
-            fx.pops.push(LightPop { pos: Vec3::ZERO, birth: 0.0, kind: 1, radius, color: Vec3::ONE, light_range: None });
+            fx.pops.push(LightPop { pos: Vec3::ZERO, birth: 0.0, kind: 1, radius, color: Vec3::ONE, light_range: None, heat: 1.0 });
             let life = (0.25_f32 + radius * 0.02).clamp(0.30, 0.75);
             let first = fx.lights(0.0)[0];
             let mut previous = first.intensity_cd.length();

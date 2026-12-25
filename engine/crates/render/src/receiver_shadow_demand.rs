@@ -174,7 +174,7 @@ impl Resources {
                     has_dynamic_offset:false,min_binding_size:None},count:None}).collect::<Vec<_>>();
             let layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {label:Some("receiver demand"),entries:&entries});
             let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("receiver demand"),bind_group_layouts:&[Some(&layout)],immediate_size:0});
-            let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("receiver demand"),source:wgpu::ShaderSource::Wgsl(builder_source().into())});
+            let shader=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("receiver demand"),source:wgpu::ShaderSource::Wgsl(builder_source().into())});
             let pipelines=ENTRIES.map(|entry|gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some(entry),layout:Some(&pl),module:&shader,
                 entry_point:Some(entry),compilation_options:Default::default(),cache:gpu.pipeline_cache()})).into_iter().collect();
             let buffers=[&config,instances,wind,&extra,&words,clusters];
@@ -212,7 +212,7 @@ impl Resources {
         let target=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("receiver demand capture"),size:self.words.size(),
             usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let mut encoder=gpu.device.create_command_encoder(&Default::default());
-        encoder.copy_buffer_to_buffer(&self.words,0,&target,0,self.words.size());gpu.queue.submit([encoder.finish()]);
+        encoder.copy_buffer_to_buffer(&self.words,0,&target,0,self.words.size());gpu.submit([encoder.finish()]);
         target.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let bytes=target.slice(..).get_mapped_range().map_err(|e|e.to_string())?;
         let words=bytes.chunks_exact(4).map(|b|u32::from_le_bytes(b.try_into().unwrap())).collect::<Vec<_>>();

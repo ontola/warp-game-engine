@@ -196,7 +196,7 @@ impl MeadowBrickField {
             label: Some("meadow brick producer"), layout: &layout, entries: &bindings });
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("meadow brick pipeline"), bind_group_layouts: &[Some(generation_layout), Some(view_layout), Some(&layout)], immediate_size: 0 });
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
             label: Some("meadow brick source-derived production"), source: wgpu::ShaderSource::Wgsl(shader_source().into()) });
         let pipelines = ["brick_clear", "brick_roots", "brick_bin", "brick_reduce", "brick_mip1", "brick_mip2", "brick_mip3", "brick_publish"]
             .map(|entry| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {

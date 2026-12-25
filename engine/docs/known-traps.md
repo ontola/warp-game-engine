@@ -12,6 +12,7 @@ session will hit too; remove it when the cause is fixed.
 | `test_override_registry_matches_renderer...` | A shader was added to or removed from `BUILT_IN` in `render/src/shaders.rs`, but not from `SHADER_OVERRIDE_NAMES` in `engine/tools/run-frame-scenario.py`. `preflight.py --fix` does it. |
 | `could not compile render (example ...)`, `missing field`, `cannot find type` | A public struct or import changed and an example was not updated. `cargo check --locked -p render --all-targets`. Also check `sideways-web`, which includes Sideways' app sources by path. |
 | Passes on your branch, fails in CI | CI tests the merge with `main`. Merge `origin/main` and run it again. |
+| A Donut Patrol test is red once and green on a re-run | Tests with `fresh: true` draw their seed from the clock, so every run plays another city. It is not a flake: some cities show a real bug. Make `fresh_seed` in `warp/src/game.rs` return a number from an environment variable for a moment and run seeds 1 to 60. |
 | The same test is red on `main` | Not yours, but it blocks everyone: fix main first. |
 | `theft_auto_architecture`, `theft_auto_ruins`, `theft_auto_interiors` fail on a count | Donut Patrol's entity budget. The tests need about 300 free entities with four interiors open. Raise `max_entities` in its `game.toml` (with the reason) and the test's peak. |
 | `no_mixed_operators_in_any_shader` | WGSL such as `a * b ^ c * d` needs parentheses. naga accepts it, no browser does. |
@@ -49,6 +50,7 @@ session will hit too; remove it when the cause is fixed.
 | --- | --- |
 | A headless picture is blurred or shadows look stale | Only capture steps draw. Put `{"bench": 10}` before `capture`. |
 | Buffer binding error on lavapipe, a phone or in a browser | One storage binding is at most 128 MB there. Share geometry between paint variants (`World::shared_geometry`) and make models smaller. |
+| Rock and slopes look smeared along one direction in a lavapipe picture | Software anisotropic filtering, not the material: the same view on a real GPU is sharp. Judge texture detail on a GPU. |
 | Fine in one view, wrong or a panic with several | Set one lighting focus per view (`set_lighting_focus`). |
 | A baked model smears or turns black at a distance | Cluster LOD collapsed its UV seams. Set the glTF material extra `warpPreserveShading`, and write `NAME.lods.json` for authored levels. |
 | Raised letters or trim vanish at a distance | Details of about 2 pixels are within the LOD error. Put them in a texture. |
@@ -57,6 +59,9 @@ session will hit too; remove it when the cause is fixed.
 | GI or transmittance goes black over terrain | Keep heightfield heights at the -1e9 sentinel for procedural terrain. |
 | A switch changes nothing in a comparison | The scene fell back to another kernel or tier. `KERN_PIPELINE_LOG=FILE` lists what was compiled. |
 | A surface works on a PC, not on the low tier | The low tier compiles only surfaces that avoid the shared noise and wave functions. Test with `WARP_GRAPHICS=minimum`. |
+| The ground is coloured stripes on a phone, Quest or with `KERN_FORWARD=1` | The surface unpacks numbers from an interpolated uv. Unpack them in `game_corner` ([materials.md](materials.md#numbers-packed-into-uvs)). |
+| The Android host's log says `encode` takes 16 ms or more | That figure includes waiting for the GPU. Read `cpu_ms` and `gpu_ms` in the `BENCH` line (`bench=1`) before blaming the CPU. |
+| A game surface is fast on a PC and halves a phone's frame rate | `SURFACE_LOW_DETAIL` inside `warp_fbm` only cuts octaves. Give the low tier its own path that shares a few look-ups between materials (Downhill Rush, `dr_blend_low`). |
 | Conifers look like ivy or maple up close or half a screen away | Loose needles in an alpha-tested card close into solid patches in the smaller mips. Draw boughs as twigs with gaps several needles wide: `games/hidden-armies/tools/sculpt/spruce.py`. |
 | Giant trees turn into round blobs | The GPU forest is tuned for trees of 10 to 15 m. Use card trees for much larger ones. |
 | A face looks wrong in one picture | Test six light directions, from 1.5 m with a narrow lens. Skin colours are albedo: fair is about `#cb9579`. |
@@ -73,7 +78,9 @@ session will hit too; remove it when the cause is fixed.
 
 | Symptom | Cause and fix |
 | --- | --- |
+| One frame of about 250 ms every five minutes on Mancave, one of 50 ms a second before it, in any game | The TV. Without input Windows turns the screen off after 300 s, the TV drops off its cable, and setting it up again blocks the queue. `app::awake::keep_screen_on` holds it on; `run_headless` and Chopper Duo's headset runs call it, a benchmark with its own loop should too. |
 | A red test looks green | A pipe hid the exit code. `set -o pipefail`. |
 | Wikimedia answers 429 | Wait about 30 s between searches, and use the standard thumbnail widths. |
 | Innerscene models arrive as a dummy file | It blocks bulk downloads after about 14. Ask a person to download more; do not work around it. |
+| A mountain or hill model has a black rim along its crests | Its material is two-sided, so the engine turns the smooth normal over where it points away from the eye. Export land single-sided (`use_backface_culling`), and in `surface.wgsl` keep the normal facing the eye (`ha_mountain`). |
 | A Blender bake leaves holes or black faces | Update normals before triangulating (`bm.normal_update()`), and keep source surfaces slightly proud of the low-poly face. |

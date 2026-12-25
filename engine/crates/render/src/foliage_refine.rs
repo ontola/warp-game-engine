@@ -92,7 +92,7 @@ impl Refiner {
         let fast_pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("layout refine"),bind_group_layouts:&[Some(&layout)],immediate_size:0});
         let budgeted=gpu.device.limits().max_storage_buffers_per_shader_stage>=Self::BUDGET_STORAGE_BUFFERS;
         let budget_pl=budgeted.then(||gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("layout refine budget"),bind_group_layouts:&[Some(&layout),Some(&budget_layout)],immediate_size:0}));
-        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("foliage incremental admission"),source:wgpu::ShaderSource::Wgsl(refine_source().into())});
+        let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("foliage incremental admission"),source:wgpu::ShaderSource::Wgsl(refine_source().into())});
         let budget:Vec<bool>=Self::ENTRIES.iter().map(|entry|Self::BUDGET.contains(entry)).collect();
         let pipelines=Self::ENTRIES.iter().zip(&budget).map(|(&entry,&budget)|(if budget {budget_pl.as_ref()} else {Some(&fast_pl)}).map(|pl|
             gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some(entry),layout:Some(pl),module:&module,entry_point:Some(entry),compilation_options:Default::default(),cache:gpu.pipeline_cache()}))).collect();
@@ -135,7 +135,7 @@ impl Refiner {
         if r.encoded!=0 {
             let (encoded,frame)=(r.encoded,r.frame);
             if let Some(slot)=r.slots.iter_mut().find(|s|s.pending.is_none()) {
-                let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(&self.worked,0,&slot.buffer,0,4);gpu.queue.submit([enc.finish()]);
+                let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(&self.worked,0,&slot.buffer,0,4);gpu.submit([enc.finish()]);
                 let (tx,rx)=std::sync::mpsc::sync_channel(1);slot.buffer.slice(..).map_async(wgpu::MapMode::Read,move|v|{let _=tx.send(v);});
                 slot.pending=Some(rx);slot.encoded=encoded;slot.frame=frame;
             }
@@ -242,7 +242,7 @@ impl Refiner {
         enc.copy_buffer_to_buffer(&self.state,STATE_OFFSET,&state,STATE_OFFSET,self.state.size()-STATE_OFFSET);enc.copy_buffer_to_buffer(&self.state,STATE_OFFSET,&state,STATE_OFFSET+16,12);enc.copy_buffer_to_buffer(&self.state,STATE_OFFSET+69*4,&state,STATE_OFFSET+70*4,4);
         enc.copy_buffer_to_buffer(&count,0,&state,STATE_OFFSET+12,4);enc.copy_buffer_to_buffer(&s.asset_pages,0,&pages,0,pages.size());
         self.dispatch(&mut enc,&bind,3,Some((tasks.len()as u32).div_ceil(64)),0);
-        enc.copy_buffer_to_buffer(&proposals,0,&out,0,proposals.size());gpu.queue.submit([enc.finish()]);
+        enc.copy_buffer_to_buffer(&proposals,0,&out,0,proposals.size());gpu.submit([enc.finish()]);
         let(tx,rx)=std::sync::mpsc::sync_channel(1);out.slice(..).map_async(wgpu::MapMode::Read,move|r|{let _=tx.send(r);});gpu.wait();rx.recv().map_err(|e|e.to_string())?.map_err(|e|e.to_string())?;
         let data=out.slice(..).get_mapped_range().map_err(|e|e.to_string())?;
         Ok(data.chunks_exact(96).map(bytemuck::pod_read_unaligned).collect())
@@ -339,19 +339,19 @@ impl Refiner {
         gpu.queue.write_buffer(&r.state,STATE_OFFSET+29*4,bytemuck::cast_slice(&[2u32]));
         fn read(gpu:&crate::Gpu,b:&wgpu::Buffer)->Vec<u32> {
             let out=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:None,size:b.size(),usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
-            let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(b,0,&out,0,b.size());let submission=gpu.queue.submit([enc.finish()]);
+            let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(b,0,&out,0,b.size());let submission=gpu.submit([enc.finish()]);
             let(tx,rx)=std::sync::mpsc::sync_channel(1);out.slice(..).map_async(wgpu::MapMode::Read,move|v|{let _=tx.send(v);});
             gpu.device.poll(wgpu::PollType::Wait {submission_index:Some(submission),timeout:Some(std::time::Duration::from_secs(30))}).unwrap();rx.recv().unwrap().unwrap();
             let bytes=out.slice(..).get_mapped_range().unwrap();bytes.chunks_exact(4).map(bytemuck::pod_read_unaligned).collect()
         }
         for (root,role,pending) in [(0,256,1),(1,512,0)] {
             gpu.queue.write_buffer(&r.state,STATE_OFFSET+3*4,bytemuck::cast_slice(&[0u32]));
-            let mut enc=gpu.device.create_command_encoder(&Default::default());r.prepare(&mut enc,&bind);gpu.queue.submit([enc.finish()]);
+            let mut enc=gpu.device.create_command_encoder(&Default::default());r.prepare(&mut enc,&bind);gpu.submit([enc.finish()]);
             let state=read(&gpu,&r.state)[(STATE_OFFSET/4) as usize..].to_vec();assert_eq!(state[3],1);assert_eq!(state[30],pending);
             let queue=read(&gpu,&r.queue);assert_eq!(&queue[..4],&[root,0,role,root+2]);
         }
         gpu.queue.write_buffer(&r.state,STATE_OFFSET+3*4,bytemuck::cast_slice(&[0u32]));
-        let mut enc=gpu.device.create_command_encoder(&Default::default());r.prepare(&mut enc,&bind);gpu.queue.submit([enc.finish()]);
+        let mut enc=gpu.device.create_command_encoder(&Default::default());r.prepare(&mut enc,&bind);gpu.submit([enc.finish()]);
         let state=read(&gpu,&r.state)[(STATE_OFFSET/4) as usize..].to_vec();assert_eq!(state[3],0);assert_eq!(state[60],2,"no repeated wake without new work or capacity changes");
     }
     #[test]
@@ -367,7 +367,7 @@ impl Refiner {
         gpu.queue.write_buffer(&r.state,STATE_OFFSET+3*4,bytemuck::cast_slice(&[1u32]));gpu.queue.write_buffer(&r.state,STATE_OFFSET+31*4,bytemuck::cast_slice(&[2u32]));
         let mut enc=gpu.device.create_command_encoder(&Default::default());r.dispatch(&mut enc,&r.bind(&gpu,&selector,0),9,Some(1),0);
         let out=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:None,size:4,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
-        enc.copy_buffer_to_buffer(&selector.direct.buffer,selector.direct.offset,&out,0,4);gpu.queue.submit([enc.finish()]);out.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+        enc.copy_buffer_to_buffer(&selector.direct.buffer,selector.direct.offset,&out,0,4);gpu.submit([enc.finish()]);out.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         assert_eq!(bytemuck::pod_read_unaligned::<u32>(&out.slice(..).get_mapped_range().unwrap()),1,"full parked storage must publish the complete resident ancestor");
     }
     #[test]
@@ -385,7 +385,7 @@ impl Refiner {
             let mut enc=gpu.device.create_command_encoder(&Default::default());selector.union_consumers(&gpu,&mut enc,&[ConsumerView::camera(projection(1.)),ConsumerView::shadow(projection(0.1))],1.,8,&empty).unwrap();
             let bind=r.bind(&gpu,&selector,0);enc.clear_buffer(&r.state,0,None);r.dispatch(&mut enc,&bind,0,Some(3),0);r.dispatch(&mut enc,&bind,1,Some(1),0);r.dispatch(&mut enc,&bind,16,Some(9),0);
             let out=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:None,size:96,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
-            enc.copy_buffer_to_buffer(&r.state,STATE_OFFSET,&out,0,16);enc.copy_buffer_to_buffer(&r.queue,0,&out,16,80);gpu.queue.submit([enc.finish()]);out.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+            enc.copy_buffer_to_buffer(&r.state,STATE_OFFSET,&out,0,16);enc.copy_buffer_to_buffer(&r.queue,0,&out,16,80);gpu.submit([enc.finish()]);out.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
             let bytes=out.slice(..).get_mapped_range().unwrap();let words:&[u32]=bytemuck::cast_slice(&bytes);
             if empty_world {assert_eq!(&words[..4],&[0,0,0,0]);}else {
                 assert_eq!(&words[..4],&[0,6,15,5]);
@@ -405,7 +405,7 @@ impl Refiner {
         for (cost,expected) in [([0u32,0,0],1u32),([1,0,0],2),([0,0,1],1)] {
             let mut proposal=[0u32;20];proposal[4..7].copy_from_slice(&cost);proposal[13]=1;gpu.queue.write_buffer(&r.budget_scratch(&gpu).proposals,0,bytemuck::cast_slice(&proposal));
             let out=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:None,size:4,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
-            let mut enc=gpu.device.create_command_encoder(&Default::default());r.dispatch(&mut enc,&r.bind(&gpu,&selector,0),6,Some(1),0);enc.copy_buffer_to_buffer(&r.budget_scratch(&gpu).proposals,60,&out,0,4);gpu.queue.submit([enc.finish()]);out.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+            let mut enc=gpu.device.create_command_encoder(&Default::default());r.dispatch(&mut enc,&r.bind(&gpu,&selector,0),6,Some(1),0);enc.copy_buffer_to_buffer(&r.budget_scratch(&gpu).proposals,60,&out,0,4);gpu.submit([enc.finish()]);out.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
             assert_eq!(bytemuck::pod_read_unaligned::<u32>(&out.slice(..).get_mapped_range().unwrap()),expected);
         }
     }

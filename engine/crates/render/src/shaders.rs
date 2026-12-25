@@ -160,6 +160,13 @@ static GAME_SURFACE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(No
 /// colour becomes `lit * (1 - a) + rgb`: `a = 0` only adds light, `a = 1`
 /// replaces the surface (bright additive colour washes out to cream under
 /// the tonemapper; replacing keeps an ember edge saturated).
+///
+/// A surface that packs numbers into uvs (colours, material weights) defines
+/// `fn game_corner(kind: u32, uv: vec2<f32>) -> SurfaceCorner`, which unpacks
+/// one corner into four vec4s, and reads them blended over the triangle with
+/// `surface_corner(s)`. The low tier has no corners in its fragment, only the
+/// interpolated uv, in which packed numbers are noise; there the vertex stage
+/// does the unpacking ([`has_corner`]).
 pub fn set_game_surface(source: &str) {
     *GAME_SURFACE.lock().unwrap() = Some(source.to_owned());
 }
@@ -185,8 +192,29 @@ fn forward_lit_with(surface: String) -> Result<String, String> {
 }
 
 fn forward_lit_text(surface: &str) -> String {
-    format!("{}\n{}\n{}\n{}", include_str!("shaders/lod_coverage.wgsl"), include_str!("shaders/forward_surface.wgsl"), surface, include_str!("shaders/forward_lit.wgsl"))
+    let base = include_str!("shaders/forward_lit.wgsl");
+    let (surface, corner) = if has_corner(surface) {
+        (surface.replace(CORNER_BLEND, ""), include_str!("shaders/forward_corner.wgsl"))
+    } else { (surface.to_owned(), "") };
+    format!("{}\n{}\n{surface}\n{base}{corner}", include_str!("shaders/lod_coverage.wgsl"), include_str!("shaders/forward_surface.wgsl"))
 }
+
+/// Whether a surface unpacks its uvs per corner (`game_corner`): the low
+/// tier then shades with the entries of forward_corner.wgsl.
+pub(crate) fn has_corner(surface: &str) -> bool { surface.contains("fn game_corner(") }
+
+/// What `game_corner` returns.
+const CORNER_STRUCT: &str = "\nstruct SurfaceCorner { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };\n";
+/// `surface_corner` where the shade pass knows the triangle's three corners.
+const CORNER_BLEND: &str = "
+fn surface_corner(s: SurfaceIn) -> SurfaceCorner {
+    let i = game_corner(s.kind, s.uv0);
+    let j = game_corner(s.kind, s.uv1);
+    let k = game_corner(s.kind, s.uv2);
+    return SurfaceCorner(i.a * s.bary.x + j.a * s.bary.y + k.a * s.bary.z, i.b * s.bary.x + j.b * s.bary.y + k.b * s.bary.z,
+        i.c * s.bary.x + j.c * s.bary.y + k.c * s.bary.z, i.d * s.bary.x + j.d * s.bary.y + k.d * s.bary.z);
+}
+";
 
 /// The low tier's shader with the engine's own surface: the same text in
 /// every game (and the room's own when it has no surface). The low tier's
@@ -210,7 +238,8 @@ pub(crate) const SURFACE_LIB: &str = include_str!("shaders/surface_lib.wgsl");
 pub(crate) const WATER_LIB: &str = include_str!("shaders/water_surface.wgsl");
 
 /// A game surface without its own `game_glow` gets the one that adds none,
-/// and every surface gets the `warp_` library in front of it.
+/// and every surface gets the `warp_` library in front of it. One that
+/// unpacks its corners gets the blend of them.
 fn with_glow(mut source: String) -> String {
     source.insert_str(0, "\n");
     source.insert_str(0, WATER_LIB);
@@ -218,6 +247,10 @@ fn with_glow(mut source: String) -> String {
     source.insert_str(0, SURFACE_LIB);
     if !source.contains("fn game_glow(") {
         source.push_str("\nfn game_glow(p: vec3<f32>, instance: u32, material: u32) -> vec4<f32> { return vec4<f32>(0.0); }\n");
+    }
+    if has_corner(&source) {
+        source.push_str(CORNER_STRUCT);
+        source.push_str(CORNER_BLEND);
     }
     source
 }
@@ -582,7 +615,7 @@ mod tests {
     /// SURFACE_LOW_DETAIL switch, and small (it is parsed for every game).
     #[test]
     fn surface_library_is_pure_and_small() {
-        assert!(SURFACE_LIB.lines().count() <= 450, "surface_lib.wgsl grew to {} lines", SURFACE_LIB.lines().count());
+        assert!(SURFACE_LIB.lines().count() <= 520, "surface_lib.wgsl grew to {} lines", SURFACE_LIB.lines().count());
         for banned in ["@group", "var<uniform", "var<storage", "textureSample", "override "] {
             assert!(!SURFACE_LIB.contains(banned), "surface_lib.wgsl uses {banned}");
         }
@@ -601,6 +634,20 @@ mod tests {
             let module = naga::front::wgsl::parse_str(&source).unwrap();
             assert!(module.global_variables.is_empty());
             for (_, f) in module.functions.iter() { assert!(f.name.as_deref().unwrap().starts_with("warp_water")); }
+        }
+    }
+
+    /// Numbers packed into a uv are noise once interpolated, which is all the
+    /// low tier's fragment has: a surface that unpacks them there drew
+    /// Downhill Rush's ground in coloured stripes (24 December 2026).
+    #[test]
+    fn packed_uvs_are_unpacked_per_corner() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../games/");
+        for name in ["downhill-rush", "bombing-bugs", "hexstead"] {
+            let text = std::fs::read_to_string(format!("{root}{name}/surface.wgsl")).unwrap();
+            let low = forward_lit_with(with_glow(text)).unwrap();
+            for entry in ["fn vs_corner(", "fn fs_corner(", "fn fs_corner_srgb("] { assert!(low.contains(entry), "{name}: {entry}"); }
+            assert!(low.contains("return corner_smooth;") && !low.contains(CORNER_BLEND), "{name}");
         }
     }
 
@@ -857,7 +904,7 @@ mod game_free {
             // material (object_material, game_surface), only the light stage
             // (full_light) the glow and the styled light.
             ("shade_full_surface", SURFACE), ("shade_full_game_surface", SURFACE), ("shade_full_terrain_surface", NONE),
-            ("shade_full_terms", NONE), ("shade_full_light", GLOW_LIGHT), ("shade_full_light_terms", GLOW_LIGHT),
+            ("shade_full_terms", NONE), ("shade_full_terms_ao", NONE), ("shade_half_ao", NONE), ("shade_full_light", GLOW_LIGHT), ("shade_full_light_terms", GLOW_LIGHT),
             ("shade", ALL), ("shade_simple", ALL), ("shade_compact", ALL), ("shade_compact_surface", ALL),
         ] {
             assert_eq!(t.get(entry), Some(&hooks), "{entry}");
@@ -900,6 +947,7 @@ mod game_free {
             for entry in ["fs", "fs_srgb"] {
                 assert!(t[entry].surface && t[entry].glow, "{name}: {entry} should reach the surface");
             }
+            assert_eq!(t.contains_key("vs_corner"), super::has_corner(&game(name)), "{name}");
         }
     }
 
@@ -955,7 +1003,7 @@ mod game_free {
         assert!(g.text.is_some() && g.wants("classify") && g.wants("shade_compact_light") && !g.wants("shade") && !g.wants("shade_full_surface"));
         // A custom surface with the default glow and lighting: the full
         // split's light and terms kernels are shared.
-        assert!(["shade_full_terms", "shade_full_light", "shade_full_light_terms"].iter().all(|e| g.wants(e)));
+        assert!(["shade_full_terms", "shade_full_terms_ao", "shade_half_ao", "shade_full_light", "shade_full_light_terms"].iter().all(|e| g.wants(e)));
     }
 
     fn built_in_surface_with(albedo: &str) -> String {
@@ -1029,7 +1077,7 @@ mod game_free {
         assert!(features("shade").len() >= 16, "shade: {:?}", features("shade"));
         // The split kernels read only their own stage's features, a subset
         // of the unsplit kernel's.
-        for entry in ["shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
+        for entry in ["shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_terms_ao", "shade_half_ao", "shade_full_light", "shade_full_light_terms"] {
             assert!(features(entry).iter().all(|f| features("shade").contains(f)), "{entry}: {:?}", features(entry));
             assert!(features(entry).len() < features("shade").len(), "{entry}: {:?}", features(entry));
         }
@@ -1064,7 +1112,7 @@ mod game_free {
             let text = s.lighting(lighting.as_deref()).shade;
             let module = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}: {}", game.display(), e.emit_to_string(&text)));
             let own = crate::slowly::at_once(override_table(&module));
-            for entry in ["shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
+            for entry in ["shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_terms_ao", "shade_half_ao", "shade_full_light", "shade_full_light_terms"] {
                 assert_eq!(reads(&own, entry), reads(&base, entry), "{} {entry}", game.display());
             }
             texts += 1;
@@ -1118,7 +1166,7 @@ mod game_free {
             .validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
         for entry in ["classify", "bake_sky_visibility", "fog_inject", "shade_probe_fog", "terrain_coarse", "rsm_gather", "rsm_filter1", "rsm_filter2", "rsm_filter4",
             "shade_compact_ambient", "shade_compact_light", "shade_compact_lamps", "shade_voxels",
-            "shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
+            "shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_terms_ao", "shade_half_ao", "shade_full_light", "shade_full_light_terms"] {
             for light_tiles in [0.0, 1.0] {
                 let mut constants = naga::back::PipelineConstants::default();
                 constants.insert("LIGHT_TILES".into(), light_tiles);

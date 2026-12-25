@@ -508,6 +508,7 @@ mod tests {
                 beard: None,
                 makeup: false,
                 haircut: None,
+                helmet: false,
                 riding: None,
                 anatomy: None,
                 look: None,

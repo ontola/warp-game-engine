@@ -64,10 +64,6 @@ impl Occupancy {
         self.index(self.voxel_of(p)).is_some_and(|i| self.bits[i >> 5] >> (i & 31) & 1 == 1)
     }
 
-    fn touch(&mut self, word: usize) {
-        self.dirty = Some(self.dirty.map_or((word, word + 1), |(a, b)| (a.min(word), b.max(word + 1))));
-    }
-
     /// Set every voxel whose centre lies inside a box rotated about +Y.
     pub fn fill_box(&mut self, center: Vec3, half: Vec3, yaw: f32, solid: bool) {
         let rot = Quat::from_rotation_y(yaw);
@@ -79,17 +75,30 @@ impl Occupancy {
         let lo = self.voxel_of(center - ext);
         let hi = self.voxel_of(center + ext);
         let d = self.dims.map(i64::from);
+        // The box only turns about +Y, so a voxel's height decides on its own
+        // and x and z decide for a whole column: each is tested once.
+        let local = |x: i64, y: i64, z: i64| inv * (self.origin + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * self.voxel - center);
+        let (x0, x1) = (lo[0].max(0), hi[0].min(d[0] - 1));
+        let (y0, y1) = (lo[1].max(0), hi[1].min(d[1] - 1));
+        if x0 > x1 || y0 > y1 { return; }
+        // Heights inside form one run.
+        let inside = |y: &i64| local(x0, *y, lo[2]).y.abs() <= half.y;
+        let (Some(y0), Some(y1)) = ((y0..=y1).find(inside), (y0..=y1).rev().find(inside)) else { return };
         for z in lo[2].max(0)..=hi[2].min(d[2] - 1) {
-            for y in lo[1].max(0)..=hi[1].min(d[1] - 1) {
-                for x in lo[0].max(0)..=hi[0].min(d[0] - 1) {
-                    let c = self.origin + (Vec3::new(x as f32, y as f32, z as f32) + 0.5) * self.voxel;
-                    let l = inv * (c - center);
-                    if l.x.abs() > half.x || l.y.abs() > half.y || l.z.abs() > half.z { continue; }
-                    let i = (x + y * d[0] + z * d[0] * d[1]) as usize;
-                    let (w, b) = (i >> 5, 1u32 << (i & 31));
+            // So do the voxels of a row: a line crosses a box once.
+            let inside = |x: &i64| { let l = local(*x, y0, z); l.x.abs() <= half.x && l.z.abs() <= half.z };
+            let (Some(a), Some(b)) = ((x0..=x1).find(inside), (x0..=x1).rev().find(inside)) else { continue };
+            for y in y0..=y1 {
+                let row = y * d[0] + z * d[0] * d[1];
+                let (first, last) = ((row + a) as usize, (row + b) as usize);
+                for w in first >> 5..=last >> 5 {
+                    let from = if w == first >> 5 { u32::MAX << (first & 31) } else { u32::MAX };
+                    let to = if w == last >> 5 { u32::MAX >> (31 - (last & 31)) } else { u32::MAX };
                     let old = self.bits[w];
-                    self.bits[w] = if solid { old | b } else { old & !b };
-                    if self.bits[w] != old { self.touch(w); }
+                    self.bits[w] = if solid { old | (from & to) } else { old & !(from & to) };
+                    if self.bits[w] != old {
+                        self.dirty = Some(self.dirty.map_or((w, w + 1), |(a, b)| (a.min(w), b.max(w + 1))));
+                    }
                 }
             }
         }
@@ -167,6 +176,14 @@ pub struct Debris {
     occupancy: Occupancy,
     meta_dirty: bool,
     pending: Vec<Shard>,
+    /// Per slot, where its shard waits in `pending`: a hint, right only when
+    /// the shard found there names the slot.
+    waiting: Vec<u32>,
+    /// The time at which a look at every slot found none free.
+    full_at: f64,
+    /// Slots that may be recycled at `recycle_at`, the smallest shard last.
+    recycle: Vec<(f32, u32)>,
+    recycle_at: f64,
     cursor: usize,
     gradual_recycling: bool,
     spawn_allowance: usize,
@@ -197,7 +214,7 @@ impl Debris {
             if !shadows { i.flags |= NO_SHADOW; }
         }
         scene.debris = Some(DebrisSpec { first: first as u32, capacity: capacity as u32, occupancy_words: occupancy.words() as u32 });
-        Debris { first, capacity, tuning: Tuning::default(), occupancy, meta_dirty: true, pending: Vec::new(), cursor: 0, gradual_recycling: false, spawn_allowance: capacity, dies: vec![0.0; capacity], born: vec![0.0; capacity], volumes: vec![0.0; capacity],
+        Debris { first, capacity, tuning: Tuning::default(), occupancy, meta_dirty: true, pending: Vec::new(), waiting: vec![0; capacity], full_at: -1.0, recycle: Vec::new(), recycle_at: -1.0, cursor: 0, gradual_recycling: false, spawn_allowance: capacity, dies: vec![0.0; capacity], born: vec![0.0; capacity], volumes: vec![0.0; capacity],
             time: 0.0, unsimulated: 0.0, reset: false, rng: 0x9E37_79B9_7F4A_7C15, spawned: 0 }
     }
 
@@ -224,6 +241,7 @@ impl Debris {
             (slot, self.dies[slot])
         }).collect();
         self.dies.fill(0.0);
+        self.full_at = -1.0;
         for (slot, dies) in queued { self.dies[slot] = dies; }
         // The new GPU pool is already empty. A pending reset would run after
         // the spawn dispatch and kill the queued shards along with old ones.
@@ -245,6 +263,7 @@ impl Debris {
     pub fn clear(&mut self) {
         self.pending.clear();
         self.dies.iter_mut().for_each(|t| *t = 0.0);
+        self.full_at = -1.0;
         self.reset = true;
         self.spawn_allowance = if self.gradual_recycling { self.capacity.div_ceil(4) } else { self.capacity };
     }
@@ -268,17 +287,26 @@ impl Debris {
         if self.capacity == 0 || (self.gradual_recycling && self.spawn_allowance == 0) { return; }
         // Prefer a dead slot near the cursor, else take the cursor's.
         let mut slot = self.cursor;
-        for k in 0..if self.gradual_recycling { self.capacity } else { self.capacity.min(64) } {
+        // Nothing dies within a tick: a pool found full stays full until the next.
+        let look = if !self.gradual_recycling { self.capacity.min(64) } else if self.full_at == self.time { 0 } else { self.capacity };
+        for k in 0..look {
             let s = (self.cursor + k) % self.capacity;
             if self.dies[s] <= self.time { slot = s; break; }
         }
         if self.gradual_recycling {
             if self.dies[slot] > self.time {
-                let Some(old) = (0..self.capacity).map(|k| (self.cursor + k) % self.capacity)
-                    .filter(|&s| self.time - self.born[s] >= 0.8)
-                    .min_by(|&a, &b| self.volumes[a].total_cmp(&self.volumes[b])) else { return; };
-                if (size.x * size.y * size.z).abs() < self.volumes[old] { return; }
-                slot = old;
+                self.full_at = self.time;
+                if self.recycle_at != self.time {
+                    // One look at the pool serves every shard of this tick.
+                    self.recycle_at = self.time;
+                    self.recycle.clear();
+                    self.recycle.extend((0..self.capacity).filter(|&s| self.time - self.born[s] >= 0.8).map(|s| (self.volumes[s], s as u32)));
+                    self.recycle.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
+                }
+                let Some(&(volume, old)) = self.recycle.last() else { return; };
+                if (size.x * size.y * size.z).abs() < volume { return; }
+                self.recycle.pop();
+                slot = old as usize;
             }
             self.spawn_allowance -= 1;
         }
@@ -289,14 +317,18 @@ impl Debris {
         let m = &scene.meshes[mesh];
         let axis = Vec3::new(self.f() - 0.5, self.f() - 0.5, self.f() - 0.5).normalize_or(Vec3::Y);
         let angle = self.f() * std::f32::consts::TAU;
-        self.pending.retain(|s| s.mesh[3] != slot as u32);
-        self.pending.push(Shard {
+        let shard = Shard {
             pos_age: pos.extend(0.0).to_array(),
             vel_life: vel.extend(life).to_array(),
             size_angle: size.extend(angle).to_array(),
             axis_spin: axis.extend(spin).to_array(),
             mesh: [m.first_cluster, m.cluster_count, (m.sphere[3] + Vec3::from_slice(&m.sphere[..3]).length()).to_bits(), slot as u32],
-        });
+        };
+        // One waiting shard per slot: the later one takes its place.
+        match self.pending.get_mut(self.waiting[slot] as usize) {
+            Some(waiting) if waiting.mesh[3] == slot as u32 => *waiting = shard,
+            _ => { self.waiting[slot] = self.pending.len() as u32; self.pending.push(shard); }
+        }
         self.spawned += 1;
     }
 
@@ -400,7 +432,7 @@ struct PendingState { uniform: Option<Uniform>, spawn_batches: Vec<Vec<Shard>>, 
 
 impl DebrisRenderer {
     pub fn new(gpu: &Gpu, spec: DebrisSpec, instances: &wgpu::Buffer) -> Self {
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("debris"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("debris"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let buffer = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None }, count: None };
         let st = |read_only| wgpu::BufferBindingType::Storage { read_only };
@@ -460,7 +492,7 @@ impl DebrisRenderer {
         let read = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("debris readback"), size: bytes.max(4), usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(instances, self.spec.first as u64 * size, &read, 0, bytes);
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         read.slice(..).map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
         gpu.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| format!("{e:?}"))?;
@@ -707,6 +739,31 @@ mod tests {
         o.fill_box(Vec3::ZERO, Vec3::new(2.0, 1.0, 0.5), 0.0, false);
         assert!(!o.solid(Vec3::new(1.9, 0.9, 0.4)));
         assert!(!o.solid(Vec3::splat(50.0)), "outside is empty");
+    }
+
+    /// Runs of whole words give what testing every voxel gives, also for
+    /// boxes that stick out of the grid or miss every voxel centre.
+    #[test]
+    fn a_filled_box_is_every_voxel_whose_centre_is_inside() {
+        let mut fast = Occupancy::new(Vec3::new(-9.7, -3.0, -8.1), Vec3::new(9.0, 5.0, 11.0), 0.25);
+        let mut plain = fast.bits.clone();
+        let d = fast.dims.map(|n| n as usize);
+        for i in 0..240u32 {
+            let r = |k: u32| ((i * 7919 + k * 104729) % 1009) as f32 / 1009.0;
+            let center = Vec3::new(r(1) * 24.0 - 12.0, r(2) * 10.0 - 4.0, r(3) * 24.0 - 11.0);
+            let half = Vec3::new(0.05 + r(4) * 2.5, 0.05 + r(5) * 1.5, 0.05 + r(6) * 2.5);
+            let (yaw, solid) = (if i % 4 == 0 { 0.0 } else { r(7) * 7.0 - 3.5 }, i % 3 != 0);
+            fast.fill_box(center, half, yaw, solid);
+            let inv = Quat::from_rotation_y(yaw).inverse();
+            for v in 0..d[0] * d[1] * d[2] {
+                let at = Vec3::new((v % d[0]) as f32, (v / d[0] % d[1]) as f32, (v / d[0] / d[1]) as f32);
+                let l = (inv * (fast.origin + (at + 0.5) * fast.voxel - center)).abs();
+                if l.x > half.x || l.y > half.y || l.z > half.z { continue; }
+                if solid { plain[v >> 5] |= 1 << (v & 31); } else { plain[v >> 5] &= !(1 << (v & 31)); }
+            }
+            assert_eq!(fast.bits, plain, "box {i}: {center} {half} yaw {yaw}");
+        }
+        assert!(fast.count() > 1000);
     }
 
     #[test]

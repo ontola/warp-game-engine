@@ -26,7 +26,7 @@ impl Resources {
             let hierarchy=GpuHierarchy::new(gpu,&scene.heightfield,coverage,Some(height_view))?;
             let mut encoder=gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor{label:Some("world terrain hierarchy once")});
             hierarchy.encode_build(&mut encoder);
-            gpu.queue.submit([encoder.finish()]);
+            gpu.submit([encoder.finish()]);
             hierarchy.buffer.clone()
         } else {
             // Header304 + one vec2 node, rounded to the struct's16-byte

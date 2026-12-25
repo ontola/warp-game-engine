@@ -31,6 +31,11 @@ Warp samples grain and relief on the undeformed mesh, using the length of
 each transformed axis to keep the pattern in metres. The branch and wind
 transforms carry relief normals with the wood.
 
+Bark fades to its mean colour where a pixel covers more than about a fifth of a
+plate (gone at four fifths), so far trunks do not speckle and skip the cell
+search. The scale is in metres of the placed tree: for trees scaled far beyond
+life size, scale the material's plates along.
+
 ## Procedural car surfaces
 
 Set `"extras": {"warpCar": {...}}` on an opaque, untextured or textured glTF
@@ -120,6 +125,25 @@ The kernels that run `game_surface` (`shade`, `shade_simple`,
 `shade_compact` and the surface kernels) use the game's module when the
 game has its own surface.
 
+### Numbers packed into uvs
+
+A surface that packs colours or weights into a vertex's uv must not unpack
+`s.uv0`, `s.uv1` and `s.uv2` itself: the low tier has only the interpolated
+uv, in which packed numbers are noise. Define
+
+```wgsl
+fn game_corner(kind: u32, uv: vec2<f32>) -> SurfaceCorner {
+    return SurfaceCorner(vec4<f32>(unpack(uv.x), uv.y), vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0));
+}
+```
+
+and read `surface_corner(s).a` to `.d`: the three corners unpacked, then
+blended over the triangle. The shade pass does that per pixel, the low tier
+in its vertex stage (`forward_corner.wgsl`). Something that is all or nothing
+(asphalt, sand) becomes a weight of 0 or 1 to compare with a half. Downhill
+Rush, Hexstead and Bombing Bugs do this. A value that is the same on all
+three corners may still be read from `s.uv0`.
+
 ### The warp_ library
 
 Every game surface, on all three tiers, gets `shaders/surface_lib.wgsl` put in
@@ -154,9 +178,12 @@ Hashes, `warp_hIO` takes I numbers and returns O numbers, all in 0..1:
 Noise and patterns:
 
 - `warp_noise(vec2) -> f32`, `warp_noise3(vec3) -> f32`: smooth value noise, 0..1, one cell per unit.
+- `warp_corners(cell) -> vec4`, `warp_cube(cell) -> WarpCube`: `warp_h21` and `warp_h31` at a lattice cell's corners, for about half the sums of separate calls. For noise of your own, such as one that also gives its slope.
 - `warp_fade(size, fw) -> f32`: 1 while detail of `size` metres is resolved, 0 once a pixel covers it; multiply fine detail by it.
 - `warp_fbm(p, fw) -> f32`: four octaves of noise (two on phones), 0..1, octaves dropped as they get finer than a pixel.
+- `warp_noised(vec2) -> vec3`, `warp_fbmd(p, fw) -> vec3`: the same two with their slope in `yz`, per unit of `p`. Use these for bumps: one look-up instead of three height differences.
 - `warp_cells(p) -> vec3`: cellular noise, x distance to the nearest centre, y gap to the second nearest (0 on an edge), z a number per cell.
+- `warp_near(p) -> WarpNear`: the same search, giving the way to the two nearest centres (`a`, `b`) and the cell (`id`), for bumps without searching again.
 - `warp_cracks(uv, size, width, fw, amount) -> f32`: thin broken crack lines over cells of `size` metres, 0..1.
 
 Colour and bumps:

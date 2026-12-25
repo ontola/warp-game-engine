@@ -52,7 +52,7 @@ impl Mode {
     }
 }
 
-pub(crate) fn is_material(scene: &Scene, material: u32) -> bool {
+pub fn is_material(scene: &Scene, material: u32) -> bool {
     scene
         .materials
         .get(material as usize)
@@ -210,6 +210,35 @@ pub fn crown_projection(
         size: hi - lo,
         centre: (hi + lo) * 0.5 - root,
     })
+}
+
+/// What the painted far forest needs of a baked tree: its masks, and the
+/// means its unresolved crowns shade with. The voxel forest measures the
+/// same numbers from a plant's proxy (`ForestStyle::measured`).
+#[derive(Clone, Copy)]
+pub struct Canopy {
+    pub mask: CrownProjection,
+    /// Mean linear albedo of the crown seen from above.
+    pub colour: Vec3,
+    /// Crown area seen from above (m2).
+    pub area: f32,
+    pub height: f32,
+}
+
+/// [`crown_projection`] with the colour and cover of its top view, read from
+/// the strips' own atlas so near and far trees cannot drift apart.
+pub fn canopy(scene: &Scene, parts: &[Part<'_>], strips: &ClusterMesh, form: usize, count: usize) -> Option<Canopy> {
+    let mask = crown_projection(scene, parts, strips, form, count)?;
+    let atlas = &scene.textures.get(mask.layer as usize)?.rgba;
+    let [x, y, side] = mask.top.map(|v| (v * atlas.width() as f32).round() as u32);
+    let (mut colour, mut cover) = (Vec3::ZERO, 0.0);
+    for p in (0..side * side).map(|i| atlas.get_pixel(x + i % side, y + i / side).0) {
+        let a = f32::from(p[3]) / 255.0;
+        colour += a * Vec3::from_array(std::array::from_fn(|k| crate::cutout_mips::linear(p[k])));
+        cover += a;
+    }
+    if cover <= 0.0 { return None; }
+    Some(Canopy { mask, colour: colour / cover, area: cover / (side * side) as f32 * mask.size.x * mask.size.z, height: mask.size.y })
 }
 
 /// Produce one terminal mesh per tree with a shared albedo layer. Both

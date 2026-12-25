@@ -77,6 +77,9 @@ sudo apt install wasi-libc libc++-dev-wasm32 libclang-rt-dev-wasm32   # Luau's C
 python3 engine/tools/build-web.py --warp --serve
 ```
 
+`build-web.py --warp --check` only compiles it, without wasm-bindgen: CI
+runs that on every pull request that touches what the lobby is made of.
+
 Open http://localhost:8790/ (`?players=3` for three seats at the start,
 default none: until someone joins, the page asks for a controller or the
 QR code; `?game=neon-siege` starts in that game; `?cloud=URL` names the

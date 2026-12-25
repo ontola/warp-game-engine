@@ -121,7 +121,7 @@ impl Damage {
             }).collect::<Vec<_>>()});
             let bind=gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {label:Some("shadow damage"),layout:&layout,entries:&[&uniform,sources,volumes,choices,&history,&mask].iter().enumerate().map(|(i,b)|wgpu::BindGroupEntry {binding:i as u32,resource:b.as_entire_binding()}).collect::<Vec<_>>()});
             let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("shadow damage"),bind_group_layouts:&[Some(&layout)],immediate_size:0});
-            let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("shadow damage"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/shadow_damage.wgsl").into())});
+            let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("shadow damage"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/shadow_damage.wgsl").into())});
             let constants=[
                 ("TERRAIN_LOD_DAMAGE",if crate::switches::SUN_TERRAIN_LOD_DAMAGE.on() {1.0} else {0.0}),
                 ("REPORT_CHANGED_CASTERS",if report_enabled {1.0} else {0.0}),
@@ -129,7 +129,7 @@ impl Damage {
             let pipeline=|entry|gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some(entry),layout:Some(&pl),module:&module,entry_point:Some(entry),compilation_options:wgpu::PipelineCompilationOptions {constants:&constants,..Default::default()},cache:gpu.pipeline_cache()});
             let clear_layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {label:Some("shadow damage clear"),entries:&[wgpu::BindGroupLayoutEntry {binding:0,visibility:wgpu::ShaderStages::VERTEX,count:None,ty:wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:None}}]});
             let clear_pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("shadow damage clear"),bind_group_layouts:&[Some(&clear_layout)],immediate_size:0});
-            let clear_module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("shadow damage clear"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/shadow_damage_clear.wgsl").into())});
+            let clear_module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("shadow damage clear"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/shadow_damage_clear.wgsl").into())});
             let clear=gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label:Some("shadow damage clear"),layout:Some(&clear_pl),vertex:wgpu::VertexState {module:&clear_module,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[]},primitive:Default::default(),
                 depth_stencil:Some(wgpu::DepthStencilState {format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::Always),stencil:Default::default(),bias:Default::default()}),
@@ -146,7 +146,7 @@ impl Damage {
                 wgpu::BindGroupLayoutEntry {binding:1,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture {sample_type:wgpu::TextureSampleType::Depth,view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},count:None},
             ]});
             let scroll_pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("shadow scroll"),bind_group_layouts:&[Some(&scroll_layout)],immediate_size:0});
-            let scroll_module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("shadow scroll"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/shadow_damage_scroll.wgsl").into())});
+            let scroll_module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("shadow scroll"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/shadow_damage_scroll.wgsl").into())});
             let scroll=gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label:Some("shadow scroll"),layout:Some(&scroll_pl),vertex:wgpu::VertexState {module:&scroll_module,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[]},primitive:Default::default(),
                 depth_stencil:Some(wgpu::DepthStencilState {format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::Always),stencil:Default::default(),bias:Default::default()}),
@@ -329,7 +329,7 @@ impl Damage {
             {let _pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor {label:Some("oracle retained depth"),color_attachments:&[],depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment {view:&depth_view,depth_ops:Some(wgpu::Operations {load:wgpu::LoadOp::Clear(0.25),store:wgpu::StoreOp::Store}),stencil_ops:None}),timestamp_writes:None,occlusion_query_set:None,multiview_mask:None});}
             damage.clear_tiles(&mut enc,&depth_view);
             enc.copy_texture_to_buffer(wgpu::TexelCopyTextureInfo {texture:&depth,mip_level:0,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::DepthOnly},wgpu::TexelCopyBufferInfo {buffer:&depth_read,layout:wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(256),rows_per_image:Some(64)}},wgpu::Extent3d {width:64,height:64,depth_or_array_layers:1});
-            let submission=gpu.queue.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::channel();read.slice(..).map_async(wgpu::MapMode::Read,move|r|{tx.send(r).unwrap();});
+            let submission=gpu.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::channel();read.slice(..).map_async(wgpu::MapMode::Read,move|r|{tx.send(r).unwrap();});
             gpu.device.poll(wgpu::PollType::Wait {submission_index:Some(submission),timeout:Some(std::time::Duration::from_secs(30))}).unwrap();rx.recv().unwrap().unwrap();
             let words=bytemuck::cast_slice::<u8,u32>(&read.slice(..).get_mapped_range().unwrap()).to_vec();read.unmap();
             let(tx,rx)=std::sync::mpsc::channel();depth_read.slice(..).map_async(wgpu::MapMode::Read,move|r|{tx.send(r).unwrap();});gpu.wait();rx.recv().unwrap().unwrap();
@@ -401,7 +401,7 @@ impl Damage {
                 let mut enc=gpu.device.create_command_encoder(&Default::default());
                 damage.encode(&gpu,&mut enc,Mat4::IDENTITY,1,64).unwrap();
                 enc.copy_buffer_to_buffer(&damage.mask,MAX_MAPS as u64*MASK_BYTES,&read,0,COUNTER_BYTES);
-                gpu.queue.submit([enc.finish()]);
+                gpu.submit([enc.finish()]);
                 let (tx,rx)=std::sync::mpsc::channel();
                 read.slice(..).map_async(wgpu::MapMode::Read,move|r|{tx.send(r).unwrap();});gpu.wait();rx.recv().unwrap().unwrap();
                 let mut expected=[0u32;16];
@@ -436,7 +436,7 @@ impl Damage {
     result[id.x]=vec2<u32>(u32(shadow_damage_rect(r.xy,r.zw)),u32(shadow_damage_bounds(identity,4096.,low,high)));
 }
 "#);
-        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("dirty bounds oracle"),source:wgpu::ShaderSource::Wgsl(src.into())});
+        let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("dirty bounds oracle"),source:wgpu::ShaderSource::Wgsl(src.into())});
         let pipeline=gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some("dirty bounds oracle"),layout:None,module:&module,entry_point:Some("check"),compilation_options:Default::default(),cache:gpu.pipeline_cache()});
         let buffer=|label,size,usage|gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some(label),size,usage,mapped_at_creation:false});
         let mask=buffer("query mask",512,wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST);
@@ -449,7 +449,7 @@ impl Damage {
             gpu.queue.write_buffer(&mask,0,bytemuck::cast_slice(&words));
             let mut enc=gpu.device.create_command_encoder(&Default::default());
             {let mut pass=enc.begin_compute_pass(&Default::default());pass.set_pipeline(&pipeline);pass.set_bind_group(0,&bind,&[]);pass.dispatch_workgroups((rects.len()as u32).div_ceil(64),1,1);}
-            enc.copy_buffer_to_buffer(&output,0,&read,0,read.size());gpu.queue.submit([enc.finish()]);
+            enc.copy_buffer_to_buffer(&output,0,&read,0,read.size());gpu.submit([enc.finish()]);
             let(tx,rx)=std::sync::mpsc::channel();read.slice(..).map_async(wgpu::MapMode::Read,move|v|{tx.send(v).unwrap();});gpu.wait();rx.recv().unwrap().unwrap();
             {let data=read.slice(..).get_mapped_range().unwrap();let actual:&[[u32;2]]=bytemuck::cast_slice(&data);
             for (i,r) in rects.iter().enumerate() {
@@ -481,7 +481,7 @@ impl Damage {
             if let Some(depth)=seed {let _pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor {label:Some("seed layer"),color_attachments:&[],depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment {view:&layer,depth_ops:Some(wgpu::Operations {load:wgpu::LoadOp::Clear(depth),store:wgpu::StoreOp::Store}),stencil_ops:None}),timestamp_writes:None,occlusion_query_set:None,multiview_mask:None});}
             enc.copy_buffer_to_buffer(&damage.mask,0,&read,0,MASK_BYTES*3);
             enc.copy_texture_to_buffer(wgpu::TexelCopyTextureInfo {texture:&array,mip_level:0,origin:wgpu::Origin3d {x:0,y:0,z:1},aspect:wgpu::TextureAspect::DepthOnly},wgpu::TexelCopyBufferInfo {buffer:&texels,layout:wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(512),rows_per_image:Some(128)}},wgpu::Extent3d {width:128,height:128,depth_or_array_layers:1});
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
             let (tx,rx)=std::sync::mpsc::channel();let tx2=tx.clone();
             read.slice(..).map_async(wgpu::MapMode::Read,move|r|{tx.send(r).unwrap();});texels.slice(..).map_async(wgpu::MapMode::Read,move|r|{tx2.send(r).unwrap();});
             gpu.wait();rx.recv().unwrap().unwrap();rx.recv().unwrap().unwrap();
@@ -531,7 +531,7 @@ impl Damage {
         let mut run=|vp:Mat4,defer:bool|->(bool,Vec<u32>) {
             let mut enc=gpu.device.create_command_encoder(&Default::default());
             let drawn=damage.encode_maps(&gpu,&mut enc,1,&[MapRequest {slot:1,vp,size:128,depth:Some((&depth,0)),defer}]).unwrap();
-            enc.copy_buffer_to_buffer(&damage.mask,0,&read,0,MASK_BYTES*2);gpu.queue.submit([enc.finish()]);
+            enc.copy_buffer_to_buffer(&damage.mask,0,&read,0,MASK_BYTES*2);gpu.submit([enc.finish()]);
             let(tx,rx)=std::sync::mpsc::channel();read.slice(..).map_async(wgpu::MapMode::Read,move|r|{tx.send(r).unwrap();});gpu.wait();rx.recv().unwrap().unwrap();
             let words=bytemuck::cast_slice::<u8,u32>(&read.slice(..).get_mapped_range().unwrap())[128..].to_vec();read.unmap();
             (drawn[0],words)
@@ -659,7 +659,7 @@ impl Damage {
 }
 @fragment fn fs(@builtin(position) p:vec4<f32>)->@builtin(frag_depth) f32 {return f32(u32(p.y)*64u+u32(p.x)+1u)/8192.;}
 "#;
-        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("distinct depth samples"),source:wgpu::ShaderSource::Wgsl(src.into())});
+        let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("distinct depth samples"),source:wgpu::ShaderSource::Wgsl(src.into())});
         let pipeline=gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {label:Some("distinct depth samples"),layout:None,vertex:wgpu::VertexState {module:&module,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[]},primitive:Default::default(),depth_stencil:Some(wgpu::DepthStencilState {format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::Always),stencil:Default::default(),bias:Default::default()}),multisample:Default::default(),fragment:Some(wgpu::FragmentState {module:&module,entry_point:Some("fs"),compilation_options:Default::default(),targets:&[]}),multiview_mask:None,cache:gpu.pipeline_cache()});
         // Simulated casters disappear from an asymmetric set of old tiles.
         // The full redraw oracle knows their new depth is 1, including where
@@ -673,18 +673,18 @@ impl Damage {
             let mut enc=gpu.device.create_command_encoder(&Default::default());
             damage.encode_scrolled(&gpu,&mut enc,Mat4::IDENTITY,1,64,&depth).unwrap();
             {let mut pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor {label:Some("seed depth pattern"),color_attachments:&[],depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment {view:&target,depth_ops:Some(wgpu::Operations {load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Store}),stencil_ops:None}),timestamp_writes:None,occlusion_query_set:None,multiview_mask:None});pass.set_pipeline(&pipeline);pass.draw(0..3,0..1);}
-            gpu.queue.submit([enc.finish()]);gpu.wait();
+            gpu.submit([enc.finish()]);gpu.wait();
             if pending {
                 let mut enc=gpu.device.create_command_encoder(&Default::default());
                 let drawn=damage.encode_maps(&gpu,&mut enc,1,&[MapRequest {slot:0,vp:Mat4::IDENTITY,size:64,depth:Some((&depth,0)),defer:true}]).unwrap();
-                assert!(!drawn[0]);gpu.queue.submit([enc.finish()]);
+                assert!(!drawn[0]);gpu.submit([enc.finish()]);
                 gpu.queue.write_buffer(&damage.mask,0,bytemuck::cast_slice(&pending_words));
             }
             let mut enc=gpu.device.create_command_encoder(&Default::default());
             let vp=Mat4::from_translation(glam::Vec3::new(dx as f32/32.,-dy as f32/32.,0.));
             damage.encode_scrolled(&gpu,&mut enc,vp,1,64,&depth).unwrap();damage.clear_tiles(&mut enc,&target);
             enc.copy_texture_to_buffer(wgpu::TexelCopyTextureInfo {texture:&depth,mip_level:0,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::DepthOnly},wgpu::TexelCopyBufferInfo {buffer:&read,layout:wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(256),rows_per_image:Some(64)}},depth.size());
-            gpu.queue.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::channel();read.slice(..).map_async(wgpu::MapMode::Read,move|r|{tx.send(r).unwrap();});gpu.wait();rx.recv().unwrap().unwrap();
+            gpu.submit([enc.finish()]);let(tx,rx)=std::sync::mpsc::channel();read.slice(..).map_async(wgpu::MapMode::Read,move|r|{tx.send(r).unwrap();});gpu.wait();rx.recv().unwrap().unwrap();
             {let data=read.slice(..).get_mapped_range().unwrap();let values:&[f32]=bytemuck::cast_slice(&data);
             for y in 0..64i32 {for x in 0..64i32 {
                 let (ox,oy)=(x-dx,y-dy);

@@ -380,7 +380,7 @@ fn capture(gpu: &render::Gpu, texture: &wgpu::Texture, done: Box<dyn FnOnce([u32
         wgpu::TexelCopyBufferInfo { buffer: &buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },
         wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
     );
-    gpu.queue.submit([enc.finish()]);
+    gpu.submit([enc.finish()]);
     let bgra = matches!(texture.format(), wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
     let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
     let flag = state.clone();
@@ -1217,7 +1217,7 @@ fn draw_loading() {
             });
             let _ = gfx.hud.render(&mut pass);
         }
-        gfx.gpu.queue.submit([enc.finish()]);
+        gfx.gpu.submit([enc.finish()]);
         gfx.gpu.queue.present(texture);
     });
 }

@@ -19,6 +19,16 @@ generated files to the shipped bundles without changing them. Sideways
 and Space Racer package identical standalone models. Warp Theft Auto
 groups the meshes into stands using the same materials.
 
+Only Sideways has the bake described here: with needle shadows in the leaf
+textures and the plant library's present greens. Space Racer and Warp Theft
+Auto still ship the bake before that, because the city's oaks turn too dark
+against the light. `--check` therefore lists their files as stale.
+
+The leaf atlas carries the shade needles cast on what lies behind them, at the
+scale of needles, twigs and shoots (`needle_light` in
+`render/examples/woodland/cards.rs`). A card has one plane to light, so
+without it a dense spray is one flat green. Each spray keeps its mean colour.
+
 To bake just a standalone bundle, run
 `python engine/tools/woodland.py --out DIR`. Repeat `--out` for more
 destinations. For just the city, run
@@ -327,6 +337,14 @@ with TAA off. Feedback goes under the demo folder's `build/screenshots/`.
   meadow spatial filter retain the single-sample source path. The extra
   colour and depth targets are allocated only for active multisampled
   views and released on the next single-sample draw.
+- Windswept grass draws fewer blades far away (`meadow_far_blades.wgsl`).
+  Under a mean blade width of 0.75 pixels in its own view, a patch lets some
+  of its blades narrow to nothing and widens the rest, so the covered area
+  stays the same. At a quarter of that width a quarter of the blades is left,
+  and the last source LOD holds only those. Split-screen views have fewer
+  pixels, so they start nearer. The blades of a patch are cooked in an order
+  in which any leading part is evenly spread. A road edge still drops blades
+  by their own root. `KERN_MEADOW_FAR_BLADES=0` draws them all.
 - In the automatic forest with voxel surfaces, the native path also
   checks the main visibility buffer during tone mapping. Pixels share
   display colour in square-root space when either belongs to a voxel
@@ -516,6 +534,53 @@ voxel renderer for failures or change the live procedural forest.
 Run `cargo run --locked -p assets --example tree_strips -- OUT_DIR` to
 compare the phone geometry, full boxes and fitted strips in a fixed view.
 The example forces one representation at a time for the whole hillside.
+
+### The streaming forest as baked cards
+
+`KERN_FOREST_CARDS=1` draws the forest of `terrain_fly` (and of Rotorwash,
+which embeds it) with the woodland models Sideways ships, on exactly the spots
+the GPU forest plants (`terrain_fly/card_forest.rs`). A tree is 680 to 1800
+triangles near, 109 to 190 further off, then a strip of at most 24. They are
+ordinary instances in `render::slots`: no voxels, branch selection or paging
+exist in such a scene. A worker replants the slots as the camera moves, trees
+that stay keep their slot. Trees stand within 1200 m; past that the terrain
+paints the forest from the same strip atlas (`tree_impostor::canopy`,
+`procedural_terrain::canopy_forest_sites`), and `StripFade` lets the strips
+dissolve on exactly the pixels the painted crowns take over.
+The crowns are painted per pixel (`forest_over`) on ground that comes from the
+2x2 coarse material, like the ground closer by.
+Their shadows on that ground come from the coarse pass too (`forest_shade`).
+
+The scene sets `Scene::sun_clipmap`, so every standing tree casts its own shadow
+from the cached sun levels, which reach 3 km. Only the levels to 24 m redraw each
+frame, for the sway; wider ones redraw tiles whose trees changed
+([sun shadows](rendering.md#sun-shadows)).
+
+The strip atlas shades a leaf by how far it hangs below the tip, which leaves a
+slim conifer about a third as bright as the light model it follows. The card
+forest gives the strips, and the painted crowns, that model's mean colour back.
+The painted crowns take the trees' own colours and light (`canopy_forest_sites`),
+not the landscape's palette and the self-shade of voxel trees
+(`recipe_forest_sites`), so no band shows where they take over.
+
+Shrubs come from `engine/assets/shrubs` (baked by `games/bake_woodland.py`):
+one model of at most 96 triangles, then strips. They stand within 400 m and
+appear there without a fade, about three pixels tall at 1440p. A scene with `--grass` still
+uses the GPU forest for both.
+
+Needles are finer than a texel a few metres away. The usual cutout mips scale
+alpha until as many texels pass as at full size, which fills the dense middle
+of a spray and drops its fringe: needles turn into broad flat leaves. Layers
+in `Scene::halftone_layers` get mips of whole texels instead, spread by error
+diffusion so that every spot keeps its own cover (`texture_mips.rs`). Only the
+card forest asks for it so far; the baked trees of other games can.
+
+Those sprays are flat cards, and one seen along its plane looks like a plank.
+A thin foliage material with a texture and `metal` 1 dissolves there: between
+27 and 9 degrees from its plane the card drops out in cells of texels
+(`alpha_cut` in `raster.wgsl`). Shadow maps keep the whole card. Also only the
+card forest so far. Don't set it on plants of upright cards alone in a game
+seen from above: they would vanish.
 
 ### Wind on baked trees
 

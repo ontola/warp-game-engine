@@ -43,7 +43,7 @@ impl CullTables {
         let tables = CullTables { buffer, regions };
         let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("cull table copies") });
         for (i, source) in sources.iter().enumerate() { tables.copy(&mut enc, i, source); }
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         tables
     }
 

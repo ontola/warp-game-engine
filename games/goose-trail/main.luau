@@ -1,14 +1,14 @@
 --!strict
 -- Goose Trail: the old goose game on a spiral of stepping stones round an
 -- island, for the whole family. Throw the two dice from your phone (or A on
--- a controller); your clay goose in your lobby colour hops along, flies on
+-- a controller); your goose, in a scarf of your lobby colour, hops along, flies on
 -- from the goose stones, rests at the inn, falls in the well, gets lost in
 -- the maze and fears the skeleton. First exactly on 63 wins.
 local R = require("lib/rules")
 local T = require("lib/trail")
 local P = require("lib/pieces")
 local Show = require("lib/show")
-local Clay = require("lib/clay")
+local Tv = require("lib/tv")
 local rules_test = require("lib/rules_test")
 local v = vector.create
 
@@ -35,6 +35,17 @@ local function is_bot(i: number): boolean
 	return p == nil or p.bot
 end
 
+-- Where every square lies on the phone's map (phone/art/map.webp, a picture
+-- from above, MAP_WIDTH metres across, made with scripts/map.json), in percent.
+local MAP_WIDTH = 34
+local function trail(): { number }
+	local out = {}
+	for q = 0, R.LAST do
+		local at = T.spot(q)
+		for _, x in { at.x, at.z } do table.insert(out, math.floor((x / MAP_WIDTH + 0.5) * 10000 + 0.5) / 100) end
+	end
+	return out
+end
 local function view(p): any
 	local g = state.g
 	local me = seat_of(p.id)
@@ -50,7 +61,7 @@ local function view(p): any
 	return {
 		type = "state", revision = g.revision, phase = g.phase, you = me or 0, turn = g.turn, busy = state.show.busy,
 		yours = me ~= nil and me == g.turn and g.phase == "play" and not state.show.busy,
-		players = list, last = last, winner = g.winner,
+		players = list, last = last, winner = g.winner, trail = trail(),
 	}
 end
 
@@ -61,7 +72,6 @@ local function publish()
 end
 
 local function new_game()
-	for _, id in world.find("goose") do world.remove(id) end
 	local ids, names, colors = {}, {}, {}
 	for _, p in players.list() do
 		if #ids >= 6 then break end
@@ -72,15 +82,35 @@ local function new_game()
 	state.g = R.new(ids)
 	state.names, state.colors = names, colors
 	state.show = Show.new()
-	state.geese = {}
-	for i, c in colors do
-		state.geese[i] = P.goose(Clay.hex(c))
+	-- The same company plays on with the geese it has: making them again
+	-- would stall the picture.
+	local flock = table.concat(colors, " ")
+	if state.flock ~= flock then
+		for _, id in world.find("goose") do world.remove(id) end
+		state.geese, state.flock = {}, flock
+		for i, c in colors do
+			state.geese[i] = P.goose(c, i)
+		end
 	end
 	state.bot_at = 0
 	state.turn_at = game.time()
 	state.over_at = 0
-	Show.say(state, "Goose Trail", "First exactly on 63 wins", "goose")
 	publish()
+end
+
+-- Picture slots: 1..6 each goose's medal, 7 the leader on the pavilion.
+local LEADER = 7
+local function show_faces()
+	local best, lead = 0, nil
+	for i = 1, LEADER - 1 do
+		local p = state.g.players[i]
+		players.show_face(i, if p and players.get(p.id) then p.id else nil)
+		if p then
+			local pos = Show.shown(state, i)
+			if pos > best then best, lead = pos, p.id end
+		end
+	end
+	players.show_face(LEADER, if lead and players.get(lead) then lead else nil)
 end
 
 local function throw(i: number): string?
@@ -97,11 +127,17 @@ local function throw(i: number): string?
 end
 
 local function init()
-	sky.set("morning:clear")
-	post.set({ bloom = 0.22, vignette = 0.25, saturation = 1.1, contrast = 1.03 })
+	sky.set("afternoon:clear")
+	light.set({ sun = T.SUN, exposure = 13.65, fog_start = 26, fog_end = 190, fog_density = 0.0020 })
+	post.set({ bloom = 0.3, vignette = 0.28, saturation = 1.08, contrast = 1.12 })
 	T.build(11)
-	state.dice = { P.die(Clay.hex("fbf6ea"), Clay.hex("c23b2a")), P.die(Clay.hex("fbf6ea"), Clay.hex("1d1d22")) }
-	for _, id in state.dice do world.set(id, { visible = false }) end
+	T.medallions(LEADER)
+	P.warm()
+	fx.warm_explosions()
+	state.dice = { P.die(), P.die() }
+	state.cage = world.spawn("assets/isle/cage.glb", { visible = false, solid = false, tag = "scenery" })
+	state.skeleton = world.spawn("assets/isle/skeleton.glb", { visible = false, solid = false, tag = "scenery" })
+	camera.warm_lens()
 	new_game()
 end
 
@@ -137,6 +173,7 @@ local function tick(dt: number, input)
 	end
 	local was = state.show.busy
 	Show.tick(state, dt)
+	show_faces()
 	if was and not state.show.busy then
 		state.turn_at = game.time()
 		if g.phase == "over" then state.over_at = game.time() end
@@ -164,7 +201,7 @@ local function phone_message(p, data)
 			phone.send(p.id, { type = "error", text = err })
 			return
 		end
-	elseif data.action == "again" and state.g.phase == "over" then
+	elseif data.action == "again" and state.g.phase == "over" and not state.show.busy then
 		new_game()
 		return
 	end
@@ -192,14 +229,31 @@ end
 return {
 	init = init,
 	tick = tick,
-	draw = function() Show.draw(state, whose) end,
+	draw = function()
+		if not state.plain then Tv.draw(state, whose) end
+	end,
 	phone_message = phone_message,
 	phone_changed = phone_changed,
 	players_changed = players_changed,
 	controls = { { "A", "Throw the dice" } },
 	debug = {
+	-- The camera for scripts/map.json: straight down, no geese, no overlay.
+	map = function()
+		local high = 160
+		for _, id in world.find("goose") do world.set(id, { visible = false }) end
+		state.look = { pos = v(0, high, 0.02), target = v(0, 0, 0), fov = math.deg(2 * math.atan(MAP_WIDTH / 2 / high)) }
+		light.set({ sun = T.SUN, exposure = 13.2, fog_start = 900, fog_end = 1000, fog_density = 0 })
+		state.plain = true
+	end,
+	trail = function() return trail() end,
 		new_game = new_game,
 		selftest = rules_test.run,
+		-- A fixed shot at a square: metres out from the middle, up and along
+		-- the trail for the eye, then for what it looks at.
+		look = function(square: number, eye: { number }, at: { number }, fov: number?)
+			local function off(o: { number }): vector return T.spot(square) + T.out(square) * o[1] + v(0, o[2], 0) + T.dir(square) * (o[3] or 0) end
+			state.look = { pos = off(eye), target = off(at), fov = fov or 45 }
+		end,
 		-- Force a throw for shots: debug.throw(a, b) for whoever's turn it is.
 		throw = function(a: number, b: number, at: number?)
 			local g = state.g

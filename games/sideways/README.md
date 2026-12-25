@@ -1,7 +1,10 @@
 # Sideways
 
 A mixed-surface rally game for Splitscreen Club, running on [Warp](../../engine/README.md).
-Up to four players share a 4K output. The 120 FPS target is not yet reached.
+Up to four players share a 4K output. The 120 FPS target is not yet reached:
+in play the render resolution and grass follow the frame rate, towards 120 fps
+for one or two players and a steady 60 for three or four (`SIDEWAYS_FPS_TARGET`
+overrides, 0 keeps full quality).
 
 `app/` contains the native application, HUD, visuals and Splitscreen Club adapter.
 `sim/` contains stages, physics, AI and race state. `determinism/` retains

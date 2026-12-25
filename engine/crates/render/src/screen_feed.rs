@@ -68,7 +68,7 @@ impl LiveScreens {
                     ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
             ],
         });
-        let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("live screen"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let shader = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("live screen"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("live screen"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("live screen"), layout: Some(&pipeline_layout),
@@ -222,7 +222,7 @@ mod tests {
             enc.copy_texture_to_texture(wgpu::TexelCopyTextureInfo { texture: &albedo, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
                 wgpu::TexelCopyTextureInfo { texture: &result, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
                 wgpu::Extent3d { width: side, height: side, depth_or_array_layers: 1 });
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
             let pixels = gpu.read_rgba8(&result);
             let i = ((side / 2 * side + side / 2) * 4) as usize;
             pixels[i..i + 4].to_vec()
@@ -230,7 +230,7 @@ mod tests {
         let first = make_source(16, [128, 128, 128, 255]);
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         screens.encode(&gpu, &mut enc, &first, &[view(0, 8), view(8, 8)]);
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         for mip in [2, 5, 11] {
             let px = read_mip(mip);
             assert!(px[..3].iter().all(|&c| c.abs_diff(128) <= 2), "gamma or crop at mip {mip}: {px:?}");
@@ -240,11 +240,11 @@ mod tests {
         assert!(screens.due(&[view(0, 16), view(16, 16)], &resized));
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         screens.encode(&gpu, &mut enc, &resized, &[view(0, 16), view(16, 16)]);
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         assert_eq!(read_mip(2), [0, 255, 0, 255]);
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         screens.encode(&gpu, &mut enc, &resized, &[view(0, 32)]);
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         assert_eq!(read_mip(2), [0, 0, 0, 255]);
         assert_eq!(read_mip(11), [0, 0, 0, 255]);
     }

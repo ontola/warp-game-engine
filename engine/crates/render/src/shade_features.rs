@@ -8,7 +8,7 @@
 //! construction. A disabled feature is exactly the path the shader would
 //! have taken anyway, so images do not change. `KERN_SHADE_FEATURES=all`
 //! restores the unspecialised pipeline for comparisons.
-use crate::scene::{Scene, ALPHA_TEST, CAR_MASK, GRASS, HAIR, SKIN, LAVA, ROAD, ROCK, SURFACE, TERRAIN, THIN_FOLIAGE};
+use crate::scene::{Scene, ALPHA_TEST, CAR_MASK, GRASS, HAIR, SKIN, LAVA, ROAD, ROCK, SURFACE, TERRAIN, THIN_FOLIAGE, TRIPLANAR, BARK_LAYER};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShadeFeatures {
@@ -45,6 +45,12 @@ pub struct ShadeFeatures {
     pub field_roads: bool,
     /// Skin and hair lighting (SKIN or HAIR materials).
     pub skin_hair: bool,
+    /// The dirt and asphalt road surface (ROAD materials).
+    pub road: bool,
+    /// Procedural bark (`BARK_LAYER` materials).
+    pub bark: bool,
+    /// Textures projected along the world axes (TRIPLANAR materials).
+    pub triplanar: bool,
 }
 
 /// The style blocks of the procedural terrain materials (TERRAIN | SURFACE
@@ -98,7 +104,7 @@ pub fn profiles_on(compact_shade: bool) -> bool {
 }
 
 impl ShadeFeatures {
-    pub const ALL: Self = Self { low_surface_detail: false, cars: true, grass: true, grass_shade: true, tracks: true, world_terrain: true, foliage_pages: true, meadow: true, terrain: true, foliage: true, procedural: true, irradiance: true, field_regions: true, field_roads: true, skin_hair: true };
+    pub const ALL: Self = Self { low_surface_detail: false, cars: true, grass: true, grass_shade: true, tracks: true, world_terrain: true, foliage_pages: true, meadow: true, terrain: true, foliage: true, procedural: true, irradiance: true, field_regions: true, field_roads: true, skin_hair: true, road: true, bark: true, triplanar: true };
 
     pub fn for_scene(scene: &Scene, world_terrain: bool, foliage_pages: bool, meadow: bool) -> Self {
         let low_surface_detail = scene.graphics.low_surface_detail;
@@ -124,6 +130,9 @@ impl ShadeFeatures {
             field_regions: field_style_blocks(scene).iter().any(|&b| scene.materials.get(b + REGION_WORD).is_some_and(|m| m.roughness >= 0.5)),
             field_roads: field_style_blocks(scene).iter().any(|&b| scene.materials.get(b + ROAD_WORD).is_some_and(|m| m.metal >= 0.5)),
             skin_hair: any(SKIN | HAIR),
+            road: any(ROAD),
+            bark: scene.materials.iter().any(|m| m.layer == BARK_LAYER),
+            triplanar: any(TRIPLANAR),
         };
         if off("cars") { features.cars = false; }
         if off("foliage") { features.foliage = false; }
@@ -147,6 +156,7 @@ impl ShadeFeatures {
                 "terrain" => self.terrain = true, "foliage" => self.foliage = true, "procedural" => self.procedural = true,
                 "irradiance" => self.irradiance = true, "field_regions" => self.field_regions = true,
                 "field_roads" => self.field_roads = true, "skin_hair" => self.skin_hair = true,
+                "road" => self.road = true, "bark" => self.bark = true, "triplanar" => self.triplanar = true,
                 _ => {}
             }
         }
@@ -179,7 +189,10 @@ impl ShadeFeatures {
     pub fn profile(&self) -> (&'static str, Self) {
         let need = self.roundable();
         match PROFILES.iter().find(|(_, has)| need.iter().zip(has).all(|(n, h)| !n || *h)) {
-            Some((name, has)) => (name, self.with_roundable(*has)),
+            // Bark and triplanar textures are behind a material's own layer or
+            // flag, so a profile compiles them for all its scenes. A road
+            // brings tyre tracks, which no profile has.
+            Some((name, has)) => (name, Self { bark: true, triplanar: true, ..self.with_roundable(*has) }),
             // No profile holds it: the scene's own features.
             None => ("exact", *self),
         }
@@ -206,6 +219,9 @@ impl ShadeFeatures {
             ("FEATURE_FIELD_REGIONS", b(self.field_regions)),
             ("FEATURE_FIELD_ROADS", b(self.field_roads)),
             ("FEATURE_SKIN_HAIR", b(self.skin_hair)),
+            ("FEATURE_ROAD", b(self.road)),
+            ("FEATURE_BARK", b(self.bark)),
+            ("FEATURE_TRIPLANAR", b(self.triplanar)),
         ]
     }
 }
@@ -239,6 +255,7 @@ mod tests {
         scene.add_material(Material { tint: [0.5; 3], layer: -1, roughness: 0.8, flags: ROAD, scale: 1.0, metal: 0.0 });
         let f = ShadeFeatures::for_scene(&scene, false, false, true);
         // A road alone has no grass to light or to shade it.
+        assert!(f.road && !f.bark && !f.triplanar);
         assert!(!f.grass && !f.grass_shade && f.tracks && !f.cars && f.meadow);
         scene.add_material(Material { tint: [0.5; 3], layer: -1, roughness: 0.8, flags: GRASS, scale: 1.0, metal: 0.0 });
         assert!(ShadeFeatures::for_scene(&scene, false, false, true).grass);
@@ -255,7 +272,7 @@ mod tests {
     fn from_roundable(r: [bool; ROUNDABLE]) -> ShadeFeatures {
         ShadeFeatures { low_surface_detail: false, cars: false, grass: false, grass_shade: false, tracks: false, world_terrain: false,
             foliage_pages: false, meadow: false, terrain: false, foliage: false, procedural: false, irradiance: false,
-            field_regions: false, field_roads: false, skin_hair: false }.with_roundable(r)
+            field_regions: false, field_roads: false, skin_hair: false, road: false, bark: false, triplanar: false }.with_roundable(r)
     }
     fn subset(a: &[bool; ROUNDABLE], b: &[bool; ROUNDABLE]) -> bool { a.iter().zip(b).all(|(x, y)| !x || *y) }
 

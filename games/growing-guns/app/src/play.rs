@@ -122,8 +122,10 @@ pub struct Gg {
     sky: crate::sky::Sky,
     /// A baked sky waiting for the renderer (`Renderer::update_sky`).
     sky_upload: Option<render::sky::PreparedSky>,
-    /// The light a blackout round replaced.
-    before_blackout: Option<Lighting>,
+    /// The modifier that changes this round's light (a blackout or fog), and
+    /// the light it replaced.
+    lit_for: Option<growing_guns::Modifier>,
+    before_modifier: Option<Lighting>,
     /// `light KEY=VALUE` settings, applied again over every sky change.
     light_overrides: Vec<String>,
     /// Scatter weights of the stadium's lights (`light flood_scatter=..`).
@@ -176,7 +178,7 @@ impl Gg {
         vis.hide_own_bodies(&slots);
         Gg { recorder: Default::default(), replay: None, replay_size: [1600, 900], replay_alpha: 1.0, prev: view::Pose::all(&world), stepped: true, xr_gun: None, xr_aim: None, xr_stereo: false, vis, light: view::lighting(),
             hud: hud::Hud::new(&world), ui: Default::default(), plates: Default::default(), start_seats: Vec::new(), world, session, slots, since_snap: 0.0, since_poll: 0, rebuild: true, settling: 0, ready_due: false, environment_dirty: false, split_hint_left: 0.0, inferno: false, sounds: None, crowd_tx: None, crowd_audible: true, music: None, menus: Vec::new(), pointer: Default::default(), quit: false, no_kbm: false, scripts, beat: beat::Source::from_env(), groove: Default::default(), party: None, music_db: None, settings_file: None, gn_preview: None, names: Vec::new(), party_colors: Vec::new(), roster_seed, aim_synced: Vec::new(), live: None,
-            sky: crate::sky::Sky::new(crate::sky::SkyChoice::Godot), sky_upload: None, before_blackout: None, light_overrides: Vec::new(), scatter: Default::default(),
+            sky: crate::sky::Sky::new(crate::sky::SkyChoice::Godot), sky_upload: None, lit_for: None, before_modifier: None, light_overrides: Vec::new(), scatter: Default::default(),
             split: false, binding: Vec::new(), connected: Vec::new(), last_pad: None, pad_last: false, joined_now: Vec::new(), player_menu: None, joining: None, saved_name: String::new(), probe_tries: Vec::new(), lan: false, lan_hosts: None, lan_beacon: None, xr_head: None, explosions:crate::explosion_editor::ExplosionEditor::new(), debug: Default::default(), speaker: None }
             .with_split()
     }
@@ -460,7 +462,7 @@ impl Gg {
     /// engine/docs/live-sky-controls.md for the cost). Godot's sky needs a
     /// renderer rebuild; a procedural one updates the renderer in place.
     fn apply_sky(&mut self) -> Result<(), String> {
-        match self.sky.choice.for_arena(self.world.round, self.world.tick as f32 * DT, self.world.arena.seed, self.world.modifier == Some(growing_guns::Modifier::Blackout)) {
+        match self.sky.choice.for_arena(self.world.round, self.world.tick as f32 * DT, self.world.arena.seed, self.world.modifier) {
             None if self.sky.applied.is_some() => {
                 self.vis.scene.sky = Some(view::sky_for(self.inferno));
                 self.vis.scene.sky_physical = false;
@@ -468,7 +470,7 @@ impl Gg {
                 self.light = Lighting { taa, ..view::lighting_for(self.inferno) };
                 self.vis.set_floodlights(1.0);
                 self.apply_light_overrides();
-                self.keep_blackout();
+                self.keep_modifier_light();
                 self.sky.applied = None;
                 self.sky_upload = None;
                 self.environment_dirty = true;
@@ -496,33 +498,32 @@ impl Gg {
         let taa = self.light.taa;
         self.light = Lighting { taa, ..view::lighting_for(inferno) };
         self.apply_light_overrides();
-        self.keep_blackout();
+        self.keep_modifier_light();
         self.environment_dirty = true;
     }
 
-    /// A blackout round darkens the scene's light (the sky's light is baked
-    /// into the scene, so it rebuilds; a new round rebuilds anyway).
-    fn sync_blackout(&mut self) {
-        let on = self.world.modifier == Some(growing_guns::Modifier::Blackout);
-        if on == self.vis.blackout { return; }
-        self.vis.blackout = on;
-        if on {
-            self.before_blackout = Some(self.light.clone());
-            blackout_light(&mut self.light);
-        } else if let Some(l) = self.before_blackout.take() {
-            self.light = Lighting { taa: self.light.taa, ..l };
-        }
+    /// A blackout round darkens the scene's light and a fog round thickens the
+    /// air (the sky's light is baked into the scene, so it rebuilds; a new
+    /// round rebuilds anyway).
+    fn sync_modifier_light(&mut self) {
+        let on = self.world.modifier.filter(|&m| changes_light(m));
+        if on == self.lit_for { return; }
+        self.lit_for = on;
+        self.vis.blackout = on == Some(growing_guns::Modifier::Blackout);
+        if let Some(l) = self.before_modifier.take() { self.light = Lighting { taa: self.light.taa, ..l }; }
+        self.keep_modifier_light();
         // Replace the visible sky as well as its illumination. Do not leave a
         // daylight sky visible while the asynchronous next bake is pending.
-        if let Err(e)=self.apply_sky() { eprintln!("blackout sky: {e}"); }
+        if let Err(e)=self.apply_sky() { eprintln!("modifier sky: {e}"); }
         self.environment_dirty = true;
     }
 
-    /// The light was replaced during a blackout: that is the light to come back to.
-    fn keep_blackout(&mut self) {
-        if !self.vis.blackout { return; }
-        self.before_blackout = Some(self.light.clone());
-        blackout_light(&mut self.light);
+    /// The light was replaced: that is the light to come back to after a
+    /// blackout or fog round.
+    fn keep_modifier_light(&mut self) {
+        let Some(m) = self.lit_for else { return };
+        self.before_modifier = Some(self.light.clone());
+        modifier_light(m, &mut self.light);
     }
 
     fn show_sky(&mut self, prepared: render::sky::PreparedSky) {
@@ -531,7 +532,7 @@ impl Gg {
         self.light.volumetric = crate::sky::volumetric(&prepared.settings);
         self.light.indirect_fill_lux = crate::sky::indirect_fill(prepared.settings.solar().elevation_degrees);
         self.apply_light_overrides();
-        self.keep_blackout();
+        self.keep_modifier_light();
         self.sky.applied = Some(prepared.settings);
         if let Some(live) = &mut self.sky.live { live.accepted(prepared.clone()); }
         self.sky_upload = Some(prepared);
@@ -587,7 +588,7 @@ impl Gg {
     /// Rounds and the cycle: request the sky for this round and the game
     /// clock off the frame loop (a bake is ~0.2 s), take finished bakes.
     fn cycle_sky(&mut self) {
-        let Some(want) = self.sky.choice.for_arena(self.world.round, self.world.tick as f32 * DT, self.world.arena.seed, self.world.modifier == Some(growing_guns::Modifier::Blackout)) else { return };
+        let Some(want) = self.sky.choice.for_arena(self.world.round, self.world.tick as f32 * DT, self.world.arena.seed, self.world.modifier) else { return };
         let now = web_time::Instant::now();
         let Some(live) = &mut self.sky.live else { return };
         if live.desired() != want && let Err(e) = live.request(want, now) { eprintln!("sky: {e}"); }
@@ -628,6 +629,39 @@ fn blackout_light(light: &mut Lighting) {
     light.ev100 = *BLACKOUT_EV100;
     light.fx_white_floor = light.fx_white_floor.max(1.0);
 }
+
+/// The modifiers that change the round's light.
+fn changes_light(m: growing_guns::Modifier) -> bool { matches!(m, growing_guns::Modifier::Blackout | growing_guns::Modifier::Fog) }
+
+fn modifier_light(m: growing_guns::Modifier, light: &mut Lighting) {
+    match m {
+        growing_guns::Modifier::Blackout => blackout_light(light),
+        growing_guns::Modifier::Fog => fog_light(light),
+        _ => {}
+    }
+}
+
+/// A fog round: air thick enough that someone 20 m away is a shape and
+/// someone across the arena is gone. The sky is a misty one
+/// (`SkyChoice::for_arena`), so the air has the colour of its light.
+fn fog_light(light: &mut Lighting) {
+    if light.fog_height_m > 0.0 {
+        light.fog_density = FOG_DENSITY;
+        light.fog_height_m = FOG_HEIGHT_M;
+    } else {
+        // Godot's sky has no aerosol model: fog by distance.
+        light.fog_density = FOG_DENSITY;
+        light.fog_start = 0.0;
+        light.fog_end = 3.5 / FOG_DENSITY;
+    }
+    // At night the floodlights light it: beams stop where the air closes.
+    if let Some(v) = &mut light.volumetric { v.density = v.density.max(FOG_NIGHT_SCATTER); }
+}
+/// Extinction per metre: 3 % of a surface's light is left after 60 m.
+const FOG_DENSITY: f32 = 0.055;
+/// The fog bank thins above the arena, so the top of the stands clears.
+const FOG_HEIGHT_M: f32 = 40.0;
+const FOG_NIGHT_SCATTER: f32 = 0.004;
 
 /// Blackout's sky and fill, in lux: under 0.1 % of white at EV 8.
 const BLACKOUT_STARLIGHT_LUX: f32 = 0.3;
@@ -1325,7 +1359,7 @@ impl app::Game for Gg {
         self.vis.set_tilt(self.ui.tilt && !self.xr_stereo);
 
         self.vis.pose(&self.world, &self.prev, alpha, frame.dt);
-        self.sync_blackout();
+        self.sync_modifier_light();
         if self.recorder.disabled { self.apply_sky()?; self.sky.live = None; }
         else if self.sky.live.is_some() { self.cycle_sky(); }
         self.sync_atmosphere();
@@ -1443,6 +1477,9 @@ impl app::Game for Gg {
     fn title(&self) -> Option<String> { Some(format!("round {}", self.world.round)) }
     fn wants_capture(&self) -> bool { crate::live::wants_capture(self) }
     fn captured(&mut self, size: [u32; 2], rgba: Vec<u8>) { crate::live::captured(self, size, rgba) }
+    fn wants_costs(&self) -> Option<u32> { self.live.as_ref().and_then(|l| l.live.wants_costs()) }
+    fn costs_progress(&mut self, status: String) { if let Some(l) = &mut self.live { l.live.costs_progress(status); } }
+    fn costs(&mut self, report: Result<app::costs::Report, String>) { if let Some(l) = &mut self.live { l.live.costs(report.map(|r| r.table())); } }
 
     fn loading(&mut self, percent: u32, step: &str) { if let Some(p) = self.party.as_mut() { p.loading(percent, step); } }
     fn first_scene(&self) -> Option<(&render::Scene, render::Lighting)> { self.rebuild.then(|| (&self.vis.scene, self.light.clone())) }
@@ -2116,7 +2153,7 @@ mod tests {
         let first = game.sky.applied;
         game.command("round").unwrap();
         assert_ne!(game.sky.applied, first);
-        assert_eq!(game.sky.applied, choice.for_arena(game.world.round, 0., game.world.arena.seed, false));
+        assert_eq!(game.sky.applied, choice.for_arena(game.world.round, 0., game.world.arena.seed, None));
         assert!(game.sky.live.is_none());
         assert!(game.quality_policy().resolution_only);
     }

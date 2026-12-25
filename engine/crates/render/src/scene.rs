@@ -31,6 +31,8 @@ pub const NO_AMBIENT_OCCLUSION: u32 = 128;
 pub const BLEND: u32 = 256;
 /// Leaf or needle material with diffuse transmission. May also use alpha-tested coverage.
 /// `metal` is its breadth: 0 needles, 1 broad leaves, which pass more light.
+/// With an alpha-tested texture it says what the card is instead: 1 for a spray
+/// painted on a flat card, which dissolves when the camera looks along it.
 pub const THIN_FOLIAGE: u32 = 512;
 /// Self-lit surface (lava, lamps, tracers): adds `tint * scale` nits of
 /// radiance; `scale` is the emission, not a repeat. With a texture `layer`
@@ -613,6 +615,15 @@ pub struct Graphics {
     /// `KERN_INSTANCE_GROUPS`, `KERN_SUN_INSTANCE_GROUPS` and
     /// `KERN_HEADLIGHT_INSTANCE_GROUPS` (1 or 0) override per pass.
     pub instance_groups: bool,
+    /// Above 0: keep the shared sun map's still casters (everything outside
+    /// `dynamic_instances`, wind and skinning) from frame to frame and draw
+    /// only what moves over a copy of them. The value is how many metres the
+    /// cameras may travel before the still casters are drawn again (0 to 128);
+    /// the map covers that much more ground, so its texels grow with it. For
+    /// scenes whose sun map is mostly still, without a GPU forest: a fixed
+    /// stage with large trees or buildings. `KERN_STATIC_SUN_CACHE` (1 or 0)
+    /// and `KERN_SUN_CACHE_GUARD_METRES` override.
+    pub still_sun_guard_m: f32,
 }
 
 /// Optional game-authored WGSL, installed with this scene.
@@ -674,6 +685,10 @@ pub struct Scene {
     /// level and sunlight state. Dynamic slots stay in the live shadow maps.
     /// One shared 4096-square Depth32Float map adds 64 MiB, independent of views.
     pub stage_sun: bool,
+    /// Sun shadows from cached levels, 24 m to 3 km, that redraw only the
+    /// tiles whose casters changed. Streamed GPU-forest worlds always have
+    /// them; this asks for them in an open world of ordinary instances.
+    pub sun_clipmap: bool,
     /// Live transform pools excluded from stage-static shadow ownership.
     /// Slots::reserve registers these, including currently empty slots.
     pub dynamic_instances: Vec<std::ops::Range<usize>>,
@@ -800,12 +815,20 @@ pub struct Scene {
     pub textures: Vec<TextureSource>,
     /// Layers sampled as continuous coverage, without alpha-test mip rescaling.
     pub continuous_alpha_layers: Vec<i32>,
+    /// Alpha-tested layers of needles, leaves or hair finer than a texel in
+    /// the distance. Their mips stay a loose texture of whole texels with the
+    /// cover of each spot, where the usual balancing closes a spray up into
+    /// one smooth leaf.
+    pub halftone_layers: Vec<i32>,
     /// Full-resolution sources generated at upload time. The corresponding
     /// entries in `textures` hold small previews for CPU sampling and mip tails.
     pub generated_textures: std::collections::BTreeMap<u32, GeneratedTexture>,
     /// Albedo layers drawn at runtime (`add_screen_texture`): they keep the
     /// albedo array uncompressed, since a compressed one cannot be drawn to.
     pub screen_layers: Vec<u32>,
+    /// Albedo layers whose picture arrives later (`add_picture_texture`):
+    /// never streamed, so no older bake can land on top of a newer picture.
+    pub picture_layers: Vec<u32>,
     /// Weathering per material index (`set_material_layers`); materials
     /// past its end take `MaterialLayers::default()`.
     pub material_layers: Vec<crate::material_maps::MaterialLayers>,
@@ -876,7 +899,7 @@ impl Scene {
     /// dynamic instance/material/auxiliary values; those still need restoring.
     pub fn same_reserved_geometry(&self, other: &Self) -> bool {
         self.graphics.sharp_sprites == other.graphics.sharp_sprites && self.graphics.instance_groups == other.graphics.instance_groups
-            && self.stage_sun == other.stage_sun && self.dynamic_instances == other.dynamic_instances
+            && self.stage_sun == other.stage_sun && self.sun_clipmap == other.sun_clipmap && self.dynamic_instances == other.dynamic_instances
             && self.swarm == other.swarm
             && self.tree_rig == other.tree_rig && self.tree_wind_bounds == other.tree_wind_bounds
             && self.tree_wind_meshes == other.tree_wind_meshes
@@ -1175,7 +1198,9 @@ impl Scene {
     /// `aux` data is in place; one volume per scene.
     pub fn reserve_irradiance_volume(&mut self, grid: crate::irradiance_volume::Grid) -> Result<(), String> {
         if self.irradiance_volume.is_some() || self.irradiance_atlas.is_some() { return Err("the scene already has an irradiance volume".into()); }
-        let words = crate::irradiance_volume::pack(&grid, &vec![Default::default(); grid.count()])?;
+        let mut words = crate::irradiance_volume::pack(&grid, &vec![Default::default(); grid.count()])?;
+        // Plain, not UNIFORM: a game may write its probes behind this header.
+        words[7] = 0;
         // Offset 0 means "no volume" to the shader.
         if self.aux.is_empty() { self.aux.push(0); }
         if self.aux.len() + words.len() >= 1 << 24 { return Err("aux too large for an irradiance volume offset".into()); }
@@ -1242,6 +1267,16 @@ impl Scene {
     pub fn add_screen_texture(&mut self, name: &str) -> i32 {
         self.screen_layers.push(self.textures.len() as u32);
         self.add_image(name, image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255])))
+    }
+
+    /// Reserve an albedo layer for pictures that arrive or change at runtime
+    /// (player portraits): empty, all transparent, until
+    /// `Renderer::upload_picture`. Unlike a screen layer it leaves the array
+    /// compressed and at its budgeted size, at the price of a CPU bake per
+    /// change (`picture_bake`, safe on any thread).
+    pub fn add_picture_texture(&mut self, name: &str) -> i32 {
+        self.picture_layers.push(self.textures.len() as u32);
+        self.add_image(name, image::RgbaImage::new(1, 1))
     }
 
     /// Broadcast a completed scene view to this layer at up to 30 Hz, before

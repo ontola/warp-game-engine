@@ -1,0 +1,33 @@
+{
+ "phases": [
+  {
+   "name": "setup",
+   "warmup": 240,
+   "frames": 180
+  },
+  {
+   "name": "board",
+   "warmup": 480,
+   "frames": 240,
+   "setup": [
+    "lua state.teams[1].ready=true state.teams[2].ready=true debug.go()"
+   ]
+  },
+  {
+   "name": "wizard duel",
+   "warmup": 60,
+   "frames": 720,
+   "setup": [
+    "lua local r=debug.duel('wizard','knight') assert(r=='ok',r)"
+   ]
+  },
+  {
+   "name": "dragon duel",
+   "warmup": 60,
+   "frames": 720,
+   "setup": [
+    "lua local r=debug.duel('dragon','captain') assert(r=='ok',r)"
+   ]
+  }
+ ]
+}

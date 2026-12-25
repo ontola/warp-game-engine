@@ -237,6 +237,11 @@ override FEATURE_FIELD_ROADS: bool = true;
 // SKIN and HAIR materials (scene.rs, skin_hair below). Off unless a scene
 // has one, so other scenes compile none of it.
 override FEATURE_SKIN_HAIR: bool = true;
+// Roads, procedural bark and textures projected along the world axes. Each
+// costs every pixel of a scene without them registers while it is compiled in.
+override FEATURE_ROAD: bool = true;
+override FEATURE_BARK: bool = true;
+override FEATURE_TRIPLANAR: bool = true;
 override SKIP_HIDDEN_MEADOW:bool=false;
 var<workgroup> hidden_meadow_count:atomic<u32>;
 // Sky tiles: `classify` writes the sky of 8x8 tiles without geometry and
@@ -262,21 +267,24 @@ override VOXEL_PASS: bool = false;
 // Like the voxel pass: the kernel's size, not its work, set the pace.
 override SHADE_CLASS: u32 = 0u;
 override SHADE_DIAGNOSTICS: bool = true;
-// KERN_SHADE_PROBE=N (frame.rs): the simple/compact pass stops after stage N
-// and stores what it has, to time each stage on a device. The full pass
-// (`shade`) stops at 2 after triangle and normal, 3 after the material
-// (textures, weathering, wounds, car paint, game surfaces), 4 after the sun
-// shadow, 5 after direct, indirect and specular light; 0 the whole pass.
-// Inside the light stage (after 4): 6 + sky visibility, 7 + screen-space AO
-// and contact rays, 8 + reflected visibility, 9 + ambient and irradiance
-// volume, 10 + reflection probes, traced reflections and sun. 11: the whole
-// pass with SSAO, contact rays and the irradiance volume replaced by
-// constants (what a pass that reads them from a prepass would cost). 12:
-// the whole pass without the material stage's work.
-// For the simple/compact pass: 1 the visibility
-// and depth reads, 2 + triangle and normal, 3 + material, surfaces and sun,
-// 4 + albedo texture and ambient/GI, 5 + local lights, 6 + the game's light
-// styling. 0 the whole pass (6 + flash, glow and fog).
+// Stops a shade kernel after a step and stores what it has, to time each step
+// (shade_stages.rs names the steps of every kernel and measures them beside
+// the running picture; KERN_SHADE_PROBE=N puts one in the picture's place).
+// Every step includes the ones before it, 0 is the whole kernel.
+// The full pass, in the order it runs: 1 visibility and depth reads, 2
+// triangle and normal, 3 material (textures, weathering, wounds, car paint,
+// game surfaces), 4 sun shadow, 6 sky visibility, 7 screen-space AO and
+// contact rays, 8 sun bounce and reflected visibility, 9 ambient and
+// irradiance volume (all of a leaf's or grass blade's light), 10 reflections
+// and sun, 5 skin, coat and local lights, 13 emission, styling, flash and
+// glow, 0 fog. In the full split each kernel has the steps it holds.
+// Not steps: 11 the whole pass with SSAO, contact rays and the irradiance
+// volume replaced by constants (what a pass that reads them from a prepass
+// would cost), 12 the whole pass without the material's work.
+// The simple/compact pass: 1 the visibility and depth reads, 2 triangle and
+// normal, 8 material and game surface, 3 sun shadow, 9 albedo texture, 4
+// ambient/GI and sun, 5 local lights, 6 the game's light styling, 0 flash,
+// glow and fog. Not a step: 7 the whole pass without the albedo texture.
 override SHADE_PROBE: u32 = 0u;
 // KERN_PHONE_GI=1 (the Android phone host's default): the irradiance volume
 // blends its eight probes by distance and facing only, without the DDGI
@@ -684,7 +692,9 @@ fn dfao_visibility(p: vec3<f32>, n: vec3<f32>, refl: vec3<f32>) -> vec2<f32> {
 // in front (a wall edge, the gun) does not darken what is behind it, and
 // flat surfaces never occlude themselves. Room corners, the floor under a
 // couch and creases darken; a three-way ceiling corner stays continuous.
-fn screen_space_ao(px: vec2<i32>, size: vec2<u32>, p: vec3<f32>, n: vec3<f32>, dist: f32) -> f32 {
+// `grain`: the pixel the noise is taken at, the half-resolution pass's own
+// texel, so that neighbours there cover the noise as neighbours here do.
+fn screen_space_ao(px: vec2<i32>, size: vec2<u32>, p: vec3<f32>, n: vec3<f32>, dist: f32, grain: vec2<i32>) -> f32 {
     if gi.params.x < 0.5 || dist >= 48.0 { return 1.0; }
     let d0 = textureLoad(depth_tex, px, 0);
     if d0 <= 0.0001 { return 1.0; }
@@ -696,7 +706,7 @@ fn screen_space_ao(px: vec2<i32>, size: vec2<u32>, p: vec3<f32>, n: vec3<f32>, d
     // At native resolution without TAA, keep the sampling pattern fixed
     // between frames while evaluating the current depth and normals.
     let temporal = light.fog_sampling.y != 0.0;
-    let xi = trace_hash(px, select(7.0, light.fog_sampling.x * 16.0 + 7.0, temporal));
+    let xi = trace_hash(grain, select(7.0, light.fog_sampling.x * 16.0 + 7.0, temporal));
     var occlusion = 0.0;
     for (var dir_i = 0u; dir_i < 2u; dir_i++) {
         let angle = (xi.x + f32(dir_i) * 0.5) * PI;
@@ -760,14 +770,29 @@ fn local_contact_shadow(p:vec3<f32>, normal:vec3<f32>, towards:vec3<f32>, size:v
     return 1.0-occlusion*(1.0-smoothstep(22.0,32.0,dist));
 }
 
+// Bit i: local light i may reach this pixel (local_light_tile).
+var<private> tile_lamps: u32 = 0xffffffffu;
 fn contact_headlight_radiance(p:vec3<f32>,n:vec3<f32>,surface_n:vec3<f32>,v:vec3<f32>,diffuse:vec3<f32>,rough:f32,f0:vec3<f32>,size:vec2<u32>,dist:f32)->vec3<f32> {
     var result=vec3<f32>(0.0);
-    for(var index=0u;index<incident_light_count(p);index++) {
-        if dot(n,incident_light_position(index)-p)<=0.0 {continue;}
-        let sample=incident_light_sample(index,p,surface_n);
+    let spots=min(headlights.count.x,8u);
+    let count=incident_light_count(p);
+    var index=0u;
+    // The lamps that reach this pixel's tile, lowest first.
+    var lamps=tile_lamps;
+    loop {
+        if index>=spots {
+            if lamps==0u {break;}
+            index=spots+firstTrailingBit(lamps);
+            lamps&=lamps-1u;
+        }
+        if index>=count {break;}
+        let at=index;
+        index++;
+        if dot(n,incident_light_position(at)-p)<=0.0 {continue;}
+        let sample=incident_light_sample(at,p,surface_n);
         if all(sample.irradiance==vec3<f32>(0.0)) {continue;}
         var contact=1.0;
-        if index<min(headlights.count.x,8u) {contact=local_contact_shadow(p,surface_n,sample.direction,size,dist);}
+        if at<spots {contact=local_contact_shadow(p,surface_n,sample.direction,size,dist);}
         result+=sample.irradiance*contact*(diffuse*max(dot(n,sample.direction),0.0)+ggx(n,v,sample.direction,rough,f0));
     }
     return result;
@@ -949,6 +974,24 @@ fn receiver_sky(p: vec3<f32>, n: vec3<f32>, crown: f32) -> f32 {
     v += transmittance(o, normalize(n + t2 * 1.2), 40.0);
     v += transmittance(o, normalize(n - t2 * 1.2), 40.0);
     return canopy_light(v / 6.0);
+}
+
+// 0..1 sky left along r past mountains far away. Procedural terrain keeps
+// its coarse heights 131072 m down (procedural_terrain.rs FAR_LAND), out of
+// reach of the ground tests; -1e9 stays unknown.
+fn land_opens(p: vec3<f32>, r: vec3<f32>) -> f32 {
+    if ground_at(p.xz) < -2.0e5 || ground_at(p.xz) > -6.0e4 { return 1.0; }
+    var open = 1.0;
+    var t = 60.0;
+    for (var k = 0; k < 12; k++) {
+        let q = p + r * t;
+        // Soft over a few degrees: the grid is coarse, and its steps must
+        // not show in the water.
+        open = min(open, smoothstep(-0.05, 0.05, (q.y - ground_at(q.xz) - 131072.0) / t));
+        t *= 1.42;
+        if open <= 0.0 { break; }
+    }
+    return open;
 }
 
 // Only glossy surfaces need this longer direction-aware query. A diffuse
@@ -1574,6 +1617,14 @@ fn unpack_emission(word: u32) -> vec3<f32> {
 // the extent of a body. Keep fixed room surfaces on their exact side.
 var<private> irradiance_receiver_radius: f32;
 var<private> irradiance_boundary_weight: f32;
+// How a grid's probes are stored (its header's last word): 0 plain ambient
+// cubes, 1 to 7 sky transport of growing detail. IRRADIANCE_UNIFORM is a plain
+// grid whose probes are all the same (irradiance_volume::pack).
+const IRRADIANCE_UNIFORM: u32 = 9u;
+fn irradiance_mode(o: u32) -> u32 {
+    let mode = aux_word(o + 7u);
+    return select(mode, 0u, mode == IRRADIANCE_UNIFORM);
+}
 fn irradiance_grid_at(p: vec3<f32>) -> u32 {
     irradiance_boundary_weight = 1.0;
     let root=u32(gi.params.w);
@@ -1698,9 +1749,9 @@ fn irradiance_sample_at(o: u32, p: vec3<f32>, surface: vec3<f32>, n: vec3<f32>) 
     let soft=select(0.15,0.02,any(p!=surface));
     let ddgi=gi.trace.w>0.5;
     if !FEATURE_IRRADIANCE || o == 0u { return IrradianceSample(vec4<f32>(0.0),vec3<f32>(0.0)); }
-    let transport = aux_word(o + 7u) >= 2u;
-    let sun_transport = aux_word(o + 7u) == 3u;
-    let visibility = aux_word(o + 7u) >= 1u;
+    let transport = irradiance_mode(o) >= 2u;
+    let sun_transport = irradiance_mode(o) == 3u;
+    let visibility = irradiance_mode(o) >= 1u;
     let origin = vec3<f32>(aux_f32(o), aux_f32(o + 1u), aux_f32(o + 2u));
     let cell = aux_f32(o + 3u);
     let dims = vec3<u32>(aux_word(o + 4u), aux_word(o + 5u), aux_word(o + 6u));
@@ -1714,6 +1765,10 @@ fn irradiance_sample_at(o: u32, p: vec3<f32>, surface: vec3<f32>, n: vec3<f32>) 
     let t = fc - cell0;
     let n2 = n * n;
     let axis = vec3<u32>(select(1u, 0u, n.x >= 0.0), select(3u, 2u, n.y >= 0.0), select(5u, 4u, n.z >= 0.0)) * 3u;
+    if aux_word(o + 7u) == IRRADIANCE_UNIFORM {
+        let e = probe_axis(o + 8u + axis.x, false) * n2.x + probe_axis(o + 8u + axis.y, false) * n2.y + probe_axis(o + 8u + axis.z, false) * n2.z;
+        return IrradianceSample(vec4<f32>(e / max(n2.x + n2.y + n2.z, 1e-12), weight), vec3<f32>(0.0));
+    }
     if visibility {
         // Trilinear over the cell's eight probes. A probe counts only if it
         // is on the shaded side: in front of the surface (backface weight,
@@ -1854,7 +1909,7 @@ fn jittered_irradiance(p: vec3<f32>, px: vec2<i32>, visibility_n: vec3<f32>, n: 
     let t1 = normalize(select(cross(visibility_n, vec3<f32>(0.0, 1.0, 0.0)), cross(visibility_n, vec3<f32>(1.0, 0.0, 0.0)), abs(visibility_n.y) > 0.9));
     let t2 = cross(visibility_n, t1);
     let radius = irradiance_filter_radius(o);
-    if radius <= 0.0 {
+    if radius <= 0.0 || aux_word(o + 7u) == IRRADIANCE_UNIFORM {
         irradiance_coverage = 1.0;
         return irradiance_sample_at(o, p, p, n);
     }
@@ -1892,7 +1947,7 @@ fn irradiance_tap(o: u32, p: vec3<f32>, moved_to: vec3<f32>, n: vec3<f32>) -> Ir
     // next cell holds the adjoining wall's probes and those beyond it, which
     // showed as a bright dotted line along every edge of a room; in open
     // space the move still blurs the cell steps.
-    if FEATURE_IRRADIANCE && aux_word(o + 7u) >= 4u && gi.trace.w <= 0.5 {
+    if FEATURE_IRRADIANCE && irradiance_mode(o) >= 4u && gi.trace.w <= 0.5 {
         let origin = vec3<f32>(aux_f32(o), aux_f32(o + 1u), aux_f32(o + 2u));
         let cell = aux_f32(o + 3u);
         let dims = vec3<u32>(aux_word(o + 4u), aux_word(o + 5u), aux_word(o + 6u));
@@ -2055,14 +2110,20 @@ fn shadow_filter(map: texture_depth_2d, projection: mat4x4<f32>, world_texel: f3
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || c.z < 0.0 || c.z > 1.0 {
         return 1.0;
     }
-    let texel = 1.0 / vec2<f32>(textureDimensions(map));
-    var lit = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            lit += textureSampleCompareLevel(map, shadow_samp, uv + vec2<f32>(f32(x), f32(y)) * texel, c.z);
-        }
-    }
-    return lit / 9.0;
+    // A tent four texels wide (Castano, "Shadow Mapping Summary"): as sharp as
+    // nine taps in a square, which drew leaf shadows in blocks.
+    let size = vec2<f32>(textureDimensions(map));
+    let at = uv * size + 0.5;
+    let s = fract(at);
+    let base = floor(at) - 0.5;
+    let w0 = 3.0 - 2.0 * s;
+    let w1 = 1.0 + 2.0 * s;
+    let t0 = (base + (2.0 - s) / w0 - 1.0) / size;
+    let t1 = (base + s / w1 + 1.0) / size;
+    return (w0.x * w0.y * textureSampleCompareLevel(map, shadow_samp, t0, c.z)
+        + w1.x * w0.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t1.x, t0.y), c.z)
+        + w0.x * w1.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t0.x, t1.y), c.z)
+        + w1.x * w1.y * textureSampleCompareLevel(map, shadow_samp, t1, c.z)) / 16.0;
 }
 
 // The same on a sun clipmap level (near_shadow_tex layer `layer`).
@@ -2134,14 +2195,19 @@ fn shadow_filter_layer(map: texture_depth_2d_array, layer: i32, projection: mat4
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || c.z < 0.0 || c.z > 1.0 {
         return 1.0;
     }
-    let texel = 1.0 / vec2<f32>(textureDimensions(map));
-    var lit = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            lit += textureSampleCompareLevel(map, shadow_samp, uv + vec2<f32>(f32(x), f32(y)) * texel, layer, c.z);
-        }
-    }
-    return lit / 9.0;
+    // The tent of shadow_filter.
+    let size = vec2<f32>(textureDimensions(map));
+    let at = uv * size + 0.5;
+    let s = fract(at);
+    let base = floor(at) - 0.5;
+    let w0 = 3.0 - 2.0 * s;
+    let w1 = 1.0 + 2.0 * s;
+    let t0 = (base + (2.0 - s) / w0 - 1.0) / size;
+    let t1 = (base + s / w1 + 1.0) / size;
+    return (w0.x * w0.y * textureSampleCompareLevel(map, shadow_samp, t0, layer, c.z)
+        + w1.x * w0.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t1.x, t0.y), layer, c.z)
+        + w0.x * w1.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t0.x, t1.y), layer, c.z)
+        + w1.x * w1.y * textureSampleCompareLevel(map, shadow_samp, t1, layer, c.z)) / 16.0;
 }
 
 fn sun_coverage_fade(projection: mat4x4<f32>, p: vec3<f32>, blend_start: f32) -> f32 {
@@ -2187,13 +2253,21 @@ fn stage_sun_visibility(p:vec3<f32>,plane_n:vec3<f32>)->f32 {
     // A 4x4 tent (two texels each way) instead of a 2x2 bilinear footprint:
     // with metre-wide texels the bilinear edge stair-stepped into sharp,
     // jagged teeth on far canyon walls (Joep, 10 December 2026).
+    // Taps past the receiver's own triangle count too, on its plane with room
+    // for a fold of the ground there (a texel's worth of depth). Leaving them
+    // out gave every triangle of a hill its own answer, and a tree's shadow
+    // edge fell apart into lit and dark triangles. Not on faces steep to the
+    // sun, whose plane runs away within a texel.
+    let fold=far_sun.params.x*length(row_z);
+    let gentle=dot(gradient,gradient)<4.*fold*fold;
     var lit=0.;var total=0.;
     for(var y=-1;y<3;y++){for(var x=-1;x<3;x++){
         let pixel=clamp(base+vec2<i32>(x,y),vec2<i32>(0),size-1);
-        if clipped && (orientation==0. || !shadow_triangle_contains(vec2<f32>(pixel),triangle[0],triangle[1],triangle[2],orientation)){continue;}
+        let outside=clipped && (orientation==0. || !shadow_triangle_contains(vec2<f32>(pixel),triangle[0],triangle[1],triangle[2],orientation));
+        if outside && !gentle {continue;}
         let away=abs(vec2<f32>(base+vec2<i32>(x,y))-q);
         let weight=max(0.,2.-away.x)*max(0.,2.-away.y);
-        let reference=c.z+dot(gradient,vec2<f32>(pixel)-q)-epsilon;
+        let reference=c.z+dot(gradient,vec2<f32>(pixel)-q)-epsilon-select(0.,fold,outside);
         lit+=weight*select(0.,1.,reference<=textureLoad(far_sun_tex,pixel,0,0));total+=weight;
     }}
     if total>1e-8 {return lit/total;}
@@ -2286,6 +2360,10 @@ fn near_level_texel(k: i32) -> f32 {
 // Virtual leaves and their voxel replacements share the same casters.
 const NEAR_SUN_VOXEL_M: f32 = 0.25;
 const SUN_VOXEL_BIAS: f32 = 0.75;
+// A leaf card's own tree shades it. The usual bias grows with the texel, and
+// on a level with half-metre texels it lifts the leaf clear out of its crown.
+const LEAF_SUN_BIAS_M: f32 = 0.15;
+var<private> sun_leaf_receiver: bool;
 fn near_level_visibility(k: i32, p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, voxel_receiver: bool) -> f32 {
     let texel = near_level_texel(k);
     var receiver = p;
@@ -2296,7 +2374,8 @@ fn near_level_visibility(k: i32, p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>,
         // would move the receiver past other leaves on coarse levels.
         receiver += light.sun_dir.xyz * (SUN_VOXEL_BIAS * min(cell, 0.5));
     }
-    let bias = select(texel, 0.0, voxel_receiver && light.near_shadow.w <= 0.5);
+    let lift = select(texel, min(texel, LEAF_SUN_BIAS_M), sun_leaf_receiver);
+    let bias = select(lift, 0.0, voxel_receiver && light.near_shadow.w <= 0.5);
     return shadow_filter_layer(near_shadow_tex, k, near_level_projection(k), bias, receiver, n, plane_n);
 }
 // How fully the sun clipmap's levels cover p (0 when near maps are off).
@@ -2325,6 +2404,8 @@ fn near_sharp_cover_maps(p: vec3<f32>) -> f32 {
 }
 // KERN_FAR_TREE_SHADOWS=0: the coarse maps shade the far forest ground.
 override FAR_TREE_SHADOWS: bool = true;
+// Off where the sun maps reach every drawn tree (frame.rs sun_maps_reach_the_trees).
+override FAR_TREE_CAST: bool = true;
 // Where in the shared map (its clip-space radius) per-tree ground shadows
 // start to take over.
 override FAR_TREE_SHADOW_FROM: f32 = 0.35;
@@ -2336,6 +2417,14 @@ override VOXEL_OWN_IN_CLIPMAP: f32 = 0.0;
 // far_tree_cast for this pixel's terrain (-1: none, or not evaluated).
 var<private> far_tree_shadow: f32 = -1.0;
 
+// Metres from p up the sun ray to the top of the separate levels' sun box
+// (at least 3, for a receiver outside it).
+fn near_box_top(p: vec3<f32>) -> f32 {
+    let m = light.near_shadow_view_proj;
+    let depth = vec3<f32>(m[0].z, m[1].z, m[2].z);
+    return max(3.0, (dot(depth, p) + m[3].z) / max(length(depth), 1e-12));
+}
+
 fn shadow_detail_receiver(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, voxel_receiver: bool) -> f32 {
     // The finest clipmap level that covers p in full; coarser ones only
     // matter outside it.
@@ -2346,14 +2435,19 @@ fn shadow_detail_receiver(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, voxel_
         weights[k] = near_level_weight(k, p);
         if weights[k] >= 1.0 { full = k; break; }
     }
-    // Separate levels have shallow sun boxes. Retain distant blockers
-    // from the shared map, lifted 3 m up the ray to avoid self-shadow.
-    // Apply this to both full and partial levels: the sample must still
-    // contribute just outside each full-coverage boundary. The unified
-    // clipmap already covers the scene's entire sun depth.
+    // A separate level holds every caster up to the top of its sun box, some
+    // 400 m up the ray. The shared map only adds what stands past that top:
+    // asked any closer it would overrule the level with its own coarser copy
+    // of the same trees and close the light between them (Sideways, four
+    // views). For both full and partial levels, so the sample contributes on
+    // both sides of each full-coverage boundary. The unified clipmap already
+    // covers the scene's entire sun depth.
     var blocker = 1.0;
     if light.near_levels.y < 0.5 && levels > 0 && (full < levels || weights[levels - 1] > 0.0) {
-        blocker = shadow_filter(shadow_tex, light.shadow_view_proj, light.sky.w, p + light.sun_dir.xyz * 3.0, n, plane_n);
+        let past = p + light.sun_dir.xyz * near_box_top(p);
+        if (light.shadow_view_proj * vec4<f32>(past, 1.0)).z > 0.0 {
+            blocker = shadow_filter(shadow_tex, light.shadow_view_proj, light.sky.w, past, n, plane_n);
+        }
     }
     var vis = 1.0;
     if full < levels {
@@ -2899,6 +2993,14 @@ fn bark_surface(p: vec3<f32>, n: vec3<f32>, plate: f32, tint: vec3<f32>, kind: f
     let q = p / max(plate, 0.01);
     if kind >= 1.0 { return smooth_bark(q, n, tint, kind - 1.0); }
     let depth = 1.0 - kind;
+    // Once a pixel covers a good part of a plate, single samples of plate or
+    // furrow speckle the trunk: fade to the bark's mean colour (the averages
+    // below, over 300,000 points of this pattern). Far trunks skip the
+    // cell search altogether.
+    let blur = smoothstep(0.2, 0.8, max(length(fp.dx), length(fp.dy)) / max(plate, 0.01));
+    let mean_plate = min(vec3<f32>(0.130, 0.086, 0.068) * tint / vec3<f32>(0.11, 0.065, 0.045), vec3<f32>(0.85));
+    let far = Bark(mix(mean_plate, vec3<f32>(0.057, 0.032, 0.019), 0.255 * depth), n, 0.89, 1.0 - 0.16 * depth);
+    if blur >= 1.0 { return far; }
     let h = bark_height(q);
     let t1 = normalize(cross(n, vec3<f32>(0.0, 1.0, 0.0)) + vec3<f32>(1e-4, 0.0, 0.0));
     let t2 = cross(n, t1);
@@ -2922,7 +3024,8 @@ fn bark_surface(p: vec3<f32>, n: vec3<f32>, plate: f32, tint: vec3<f32>, kind: f
     let furrow = mix(vec3<f32>(0.02, 0.015, 0.012), vec3<f32>(0.12, 0.06, 0.03), fibre);
     let albedo = mix(plates, furrow, smoothstep(0.2, 0.7, h.z) * depth);
     let normal = normalize(n - (t1 * d1 + t2 * d2) * 0.07 * depth);
-    return Bark(albedo, normal, mix(0.86, 0.98, h.z), mix(1.0, 0.35, h.z * depth));
+    return Bark(mix(albedo, far.albedo, blur), normalize(mix(normal, n, blur)),
+                mix(mix(0.86, 0.98, h.z), far.rough, blur), mix(mix(1.0, 0.35, h.z * depth), far.ao, blur));
 }
 // Rest vertices are shared by the static mesh and all posed branches. Both
 // visibility paths interpolate them on the actual deformed triangle.
@@ -3469,15 +3572,16 @@ fn oct_decode(e: vec2<f32>) -> vec3<f32> {
 
 // The low two bits of normal X hold the quad sample index. Low bits
 // of Y store crown coverage, leaving 11 bits for the direction.
-fn coarse_pack(so: SurfaceOut, sun: f32, sun_transmittance: f32, rep: u32) -> vec4<u32> {
+// `forest`: forest_shade, three times UNORM8 beside the ground's own sun.
+fn coarse_pack(so: SurfaceOut, sun: f32, sun_transmittance: f32, rep: u32, forest: vec3<f32>) -> vec4<u32> {
     // The upper half of y holds UNORM10 roughness and UNORM5 grass
     // coverage. Bit 31 stays reserved for an invalid terrain sample.
     let rough = u32(clamp(so.rough, 0.0, 1.0) * 1023.0 + 0.5);
     let grass = u32(clamp(field_grass, 0.0, 1.0) * 31.0 + 0.5);
     let crown = u32(clamp(field_crown, 0.0, 1.0) * 31.0 + 0.5);
-    let blue = pack2x16float(vec2<f32>(so.albedo.b, 0.0));
-    return vec4<u32>(pack2x16float(so.albedo.rg), blue | (rough << 16u) | (grass << 26u),
-        (pack2x16snorm(oct_encode(so.normal)) & ~0x001f0003u) | (crown << 16u) | rep, pack2x16float(vec2<f32>(sun, sun_transmittance)));
+    let shares = pack4x8unorm(vec4<f32>(sun, forest));
+    return vec4<u32>(pack_rgb9e5(so.albedo), (shares >> 16u) | (rough << 16u) | (grass << 26u),
+        (pack2x16snorm(oct_encode(so.normal)) & ~0x001f0003u) | (crown << 16u) | rep, (shares & 0xffffu) | (pack2x16float(vec2<f32>(0.0, sun_transmittance)) & 0xffff0000u));
 }
 
 fn coarse_rep(c: vec2<i32>, t: vec4<u32>) -> vec2<i32> {
@@ -3585,9 +3689,7 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
     if gi.vol_dims.w != 0u && (gi.vol_dims.w & 4u) == 0u && sun_coverage_fade(light.shadow_view_proj, p, 0.45) > 0.0 {
         sun_transmittance = transmittance(p + n * sign(dot(n, l) + 1e-4) * 0.2, l, 50.0);
     }
-    // The projected forest is evaluated at full resolution. Keep its sun
-    // sample but skip walking the crown strips a second time here.
-    if (m.flags & 32768u) == 0u || far_forest_full_res(p, m.scale) {
+    if (m.flags & 32768u) == 0u {
         var out = invalid;
         out.z = rep;
         out.w = pack2x16float(vec2<f32>(1.0, sun_transmittance));
@@ -3603,11 +3705,17 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
     field_sun = 1.0;
     field_grass = 0.0;
     field_crown = 0.0;
+    field_corner_y = vec3<f32>(pos_of(vi[0]).y, pos_of(vi[1]).y, pos_of(vi[2]).y);
+    // The projected forest is evaluated at full resolution (forest_over).
+    field_bare = far_forest_full_res(p, m.scale);
     let so = field_surface(si, m.layer);
-    textureStore(terrain_coarse_out, cx, coarse_pack(so, field_sun, sun_transmittance, rep));
+    let ground_sun = field_sun;
+    var forest = vec3<f32>(0.0);
+    if field_bare { forest = forest_shade(si); }
+    textureStore(terrain_coarse_out, cx, coarse_pack(so, ground_sun, sun_transmittance, rep, forest));
 }
 
-struct CoarseSurface { ok: bool, so: SurfaceOut, sun: f32, grass: f32, crown: f32 };
+struct CoarseSurface { ok: bool, so: SurfaceOut, sun: f32, grass: f32, crown: f32, forest: vec3<f32> };
 // The coarse material at full-resolution pixel `px` (depth `depth`): the
 // four nearest quad centres, bilinear, if all are terrain on the same
 // surface (depth within 2 %); else not ok and the pixel evaluates its own.
@@ -3625,18 +3733,18 @@ fn coarse_surface(px: vec2<i32>, depth: f32) -> CoarseSurface {
         let o = vec2<i32>(k & 1, k >> 1);
         let c = clamp(base + o, vec2<i32>(0), dims - 1);
         let t = textureLoad(terrain_coarse_tex, c, 0);
-        let ab = unpack2x16float(t.y);
         if (t.y & 0x80000000u) != 0u { return out; }
         let d = textureLoad(depth_tex, coarse_rep(c, t), 0);
         if abs(d - depth) > 0.02 * depth { return out; }
         let wgt = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
-        let suns = unpack2x16float(t.w);
-        albedo += vec3<f32>(unpack2x16float(t.x), ab.x) * wgt;
+        let shares = unpack4x8unorm((t.w & 0xffffu) | (t.y << 16u));
+        albedo += unpack_rgb9e5(t.x) * wgt;
         rough += f32((t.y >> 16u) & 1023u) * (wgt / 1023.0);
         out.grass += f32(t.y >> 26u) * (wgt / 31.0);
         out.crown += f32((t.z >> 16u) & 31u) * (wgt / 31.0);
         normal += oct_decode(unpack2x16snorm((t.z & ~0x001f0000u) | 0x00100000u)) * wgt;
-        sun += suns.x * wgt;
+        sun += shares.x * wgt;
+        out.forest += shares.yzw * wgt;
     }
     out.ok = true;
     out.so = SurfaceOut(albedo, normalize(normal), rough, 0.0, vec3<f32>(0.0));
@@ -3764,6 +3872,7 @@ struct FullSurface {
 
 @compute @workgroup_size(8, 8)
 fn shade(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) local:u32) {
+    find_tile_lamps(wid, lid, local);
     let g = full_pixel(wid, lid, local);
     if VOXEL_SURFACE && g.voxel { shade_voxel(g.px, g.size, g.dir, g.depth); }
     if !g.ok { return; }
@@ -3771,7 +3880,7 @@ fn shade(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) li
     if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(s.base,vec3<f32>(65504.0)),1.0)); return; }
     let q = light_point(g, s);
     let sky = sky_seen(g, q);
-    full_light(g, s, q, sun_shadows(g, s, q), contact_terms(g, s, q, sky.x), sky);
+    full_light(g, s, q, sun_shadows(g, s, q), contact_terms(g, s, q, sky.x, pixel_ao(g)), sky);
     if SHADE_DIAGNOSTICS { shade_diagnostics(g, s, q); }
 }
 
@@ -3803,13 +3912,18 @@ fn shade_full_game_surface(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local
 // unused, so they put it there: a car part no albedo alpha (its coat) and no
 // emission (the coat's normal, the glint), terrain no albedo alpha (grass and
 // meadow cover) and no coat (sun and tree shadow of its own field).
+// A share in 8 bits, rounded up. The light kernel compares roughness with
+// thresholds (0.55, `gi.trace.y`) and a coat with 0: a material authored at
+// exactly 0.55 must not come back as 140/255 and take the other branch.
+fn share_up(v: f32) -> f32 { return ceil(clamp(v, 0.0, 1.0) * 255.0 - 0.01) / 255.0; }
+
 fn store_full_surface(g: FullPixel, s: FullSurface) {
     if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(s.base,vec3<f32>(65504.0)),1.0)); return; }
     var blue = pack2x16float(vec2<f32>(s.base.b, s.tex_alpha));
     let e = min(s.emit, vec3<f32>(65504.0));
     var more = vec2<u32>(pack2x16float(e.rg), pack2x16float(vec2<f32>(e.b, s.coat)));
     if FEATURE_CARS && (g.m.flags & 0x3fff0000u) != 0u {
-        blue = (blue & 0xffffu) | (pack4x8unorm(vec4<f32>(0.0, 0.0, s.coat, s.coat_rough)) & 0xffff0000u);
+        blue = (blue & 0xffffu) | (pack4x8unorm(vec4<f32>(0.0, 0.0, share_up(s.coat), s.coat_rough)) & 0xffff0000u);
         more = vec2<u32>(pack2x16snorm(oct_encode(s.coat_n)), pack_rgb9e5(s.glint));
     } else if FEATURE_TERRAIN && (g.m.flags & 2u) != 0u {
         // Only SURFACE terrain has crowns, only the other kind has the meadow sky term.
@@ -3818,7 +3932,7 @@ fn store_full_surface(g: FullPixel, s: FullSurface) {
         more = vec2<u32>(pack_rgb9e5(e), pack2x16float(vec2<f32>(field_sun, far_tree_shadow)));
     }
     textureStore(surface_out, g.px, vec4<u32>(pack2x16float(s.base.rg), blue,
-        pack2x16snorm(oct_encode(s.n)), pack4x8unorm(vec4<f32>(s.rough, s.metal, s.occlusion * s.bark_ao, s.gloss))));
+        pack2x16snorm(oct_encode(s.n)), pack4x8unorm(vec4<f32>(share_up(s.rough), s.metal, s.occlusion * s.bark_ao, s.gloss))));
     split_emit_out[u32(g.px.y) * u32(g.size.x) + u32(g.px.x)] = more;
 }
 
@@ -3861,21 +3975,104 @@ fn unpack_shares(w: u32) -> vec3<f32> {
     return v * v;
 }
 
+fn pixel_ao(g: FullPixel) -> f32 {
+    if SHADE_PROBE == 11u || SHADE_PROBE == 4u || SHADE_PROBE == 6u { return 1.0; }
+    return screen_space_ao(g.px, g.size, g.p, g.n, g.dist, g.px);
+}
+
 @compute @workgroup_size(8, 8)
 fn shade_full_terms(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
     let g = surface_pixel(wid, lid, ALL_PIXELS);
     if !g.ok || SHADE_PROBE == 3u { return; }
+    store_full_terms(g, pixel_ao(g));
+}
+
+fn store_full_terms(g: FullPixel, screen_ao: f32) {
     let s = load_full_surface(g);
     let q = light_point(g, s);
-    let sky = sky_seen(g, q);
+    var sky = vec2<f32>(1.0);
+    if SHADE_PROBE != 4u { sky = sky_seen(g, q); }
     let sun_vis = sun_shadows(g, s, q);
-    let contact = contact_terms(g, s, q, sky.x);
+    let contact = contact_terms(g, s, q, sky.x, screen_ao);
     split_terms_out[u32(g.px.y) * u32(g.size.x) + u32(g.px.x)] =
         vec2<u32>(pack_shares(vec3<f32>(sun_vis, sky.x)), pack_shares(vec3<f32>(contact, sky.y)));
 }
 
+// KERN_HALF_AO: screen_space_ao once per 2x2 pixels, before the terms, from
+// the depth alone. A texel holds the occluded share and the distance of its
+// block's first pixel as halves; zero is open sky.
+@group(3) @binding(41) var half_ao_out: texture_storage_2d<r32uint, write>;
+@group(3) @binding(42) var half_ao_in: texture_2d<u32>;
+
+fn depth_point(px: vec2<i32>, size: vec2<u32>, depth: f32) -> vec3<f32> {
+    let ndc = (vec2<f32>(px) + 0.5) / vec2<f32>(size) * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
+    let h = view.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
+    return h.xyz / h.w;
+}
+
+// The step along one screen axis on the surface under px: to the neighbour
+// nearer in depth, so an edge does not bend it.
+fn depth_step(px: vec2<i32>, axis: vec2<i32>, size: vec2<u32>, depth: f32, p: vec3<f32>) -> vec3<f32> {
+    let last = vec2<i32>(size) - 1;
+    let ahead = min(px + axis, last);
+    let behind = max(px - axis, vec2<i32>(0));
+    let da = textureLoad(depth_tex, ahead, 0);
+    let db = textureLoad(depth_tex, behind, 0);
+    if all(behind == px) || (any(ahead != px) && abs(da - depth) < abs(db - depth)) {
+        return depth_point(ahead, size, max(da, 1e-6)) - p;
+    }
+    return p - depth_point(behind, size, max(db, 1e-6));
+}
+
+@compute @workgroup_size(8, 8)
+fn shade_half_ao(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let size = vec2<u32>(view.size.xy);
+    if any(gid.xy * 2u >= size) { return; }
+    let px = vec2<i32>(gid.xy * 2u);
+    let depth = textureLoad(depth_tex, px, 0);
+    var texel = vec2<f32>(0.0);
+    if depth > 0.0001 {
+        let p = depth_point(px, size, depth);
+        let to_eye = view.cam.xyz - p;
+        let dist = length(to_eye);
+        var n = normalize(cross(depth_step(px, vec2<i32>(1, 0), size, depth, p), depth_step(px, vec2<i32>(0, 1), size, depth, p)));
+        if dot(n, to_eye) < 0.0 { n = -n; }
+        texel = vec2<f32>(1.0 - screen_space_ao(px, size, p, n, dist, vec2<i32>(gid.xy)), min(dist, 60000.0));
+    }
+    textureStore(half_ao_out, vec2<i32>(gid.xy), vec4<u32>(pack2x16float(texel), 0u, 0u, 0u));
+}
+
+// The nine half-resolution texels around a pixel, those at its own distance
+// first: enough of them to average the noise of four rays each.
+fn half_ao(g: FullPixel) -> f32 {
+    let at = vec2<f32>(g.px) * 0.5;
+    let base = vec2<i32>(round(at));
+    let last = vec2<i32>((g.size + 1u) / 2u) - 1;
+    var sum = vec2<f32>(0.0, 0.0);
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let q = base + vec2<i32>(x, y);
+            let texel = unpack2x16float(textureLoad(half_ao_in, clamp(q, vec2<i32>(0), last), 0).r);
+            let tent = max(1.5 - abs(vec2<f32>(q) - at), vec2<f32>(0.0));
+            let off = abs(texel.y - g.dist) / (0.02 * g.dist + 0.01);
+            // Never quite zero: a pixel thinner than the blocks takes what is there.
+            let w = (tent.x * tent.y + 1e-3) * max(exp2(-off * off), 1e-4);
+            sum += vec2<f32>(texel.x, 1.0) * w;
+        }
+    }
+    return 1.0 - sum.x / sum.y;
+}
+
+@compute @workgroup_size(8, 8)
+fn shade_full_terms_ao(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let g = surface_pixel(wid, lid, ALL_PIXELS);
+    if !g.ok || SHADE_PROBE == 3u { return; }
+    store_full_terms(g, half_ao(g));
+}
+
 @compute @workgroup_size(8, 8)
 fn shade_full_light_terms(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) local:u32) {
+    find_tile_lamps(wid, lid, local);
     let g = full_pixel(wid, lid, local);
     if !g.ok { return; }
     if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(g.m.tint,vec3<f32>(65504.0)),1.0)); return; }
@@ -3888,13 +4085,14 @@ fn shade_full_light_terms(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_
 
 @compute @workgroup_size(8, 8)
 fn shade_full_light(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>, @builtin(local_invocation_index) local:u32) {
+    find_tile_lamps(wid, lid, local);
     let g = full_pixel(wid, lid, local);
     if !g.ok { return; }
     if SHADE_PROBE == 3u { textureStore(out_hdr,g.px,vec4<f32>(min(g.m.tint,vec3<f32>(65504.0)),1.0)); return; }
     let s = load_full_surface(g);
     let q = light_point(g, s);
     let sky = sky_seen(g, q);
-    full_light(g, s, q, sun_shadows(g, s, q), contact_terms(g, s, q, sky.x), sky);
+    full_light(g, s, q, sun_shadows(g, s, q), contact_terms(g, s, q, sky.x, pixel_ao(g)), sky);
 }
 
 // The six local vertices of live_blades::ovate_leaves have a fixed
@@ -3921,17 +4119,25 @@ fn hidden_by_meadow(at: vec2<u32>, size: vec2<u32>) -> bool {
 }
 
 // The triangle and point under the pixel of workgroup `wid`, thread `lid`.
+// The 8x8 tile a workgroup lights. With sky tiles the dispatch walks the
+// list of tiles with geometry.
+fn shade_tile(wid: vec3<u32>) -> vec2<u32> {
+    if !SKY_TILES { return wid.xy; }
+    let t = shade_scratch.words[shade_scratch.tiles_at + wid.x];
+    let across = (u32(view.size.x) + 7u) / 8u;
+    return vec2<u32>(t % across, t / across);
+}
+// Which lamps `full_light` walks for this tile. First in an entry point,
+// before any return (barriers).
+fn find_tile_lamps(wid: vec3<u32>, lid: vec3<u32>, lane: u32) {
+    if FEATURE_LOCAL_LIGHTS && LIGHT_TILES && headlights.count.y > 0u {
+        tile_lamps = local_light_tile(vec3<u32>(shade_tile(wid) * 8u + lid.xy, 0u), lane);
+    }
+}
 fn full_pixel(wid: vec3<u32>, lid: vec3<u32>, local: u32) -> FullPixel {
     var out: FullPixel;
     let size = vec2<u32>(view.size.xy);
-    // With sky tiles the dispatch walks the list of tiles with geometry.
-    var tile = wid.xy;
-    if SKY_TILES {
-        let t = shade_scratch.words[shade_scratch.tiles_at + wid.x];
-        let across = (size.x + 7u) / 8u;
-        tile = vec2<u32>(t % across, t / across);
-    }
-    let gid = vec3<u32>(tile * 8u + lid.xy, 0u);
+    let gid = vec3<u32>(shade_tile(wid) * 8u + lid.xy, 0u);
     var hidden=false;
     if SKIP_HIDDEN_MEADOW {
         // All invocations participate in barriers, including edge workgroups.
@@ -4040,6 +4246,7 @@ fn pixel_point(px: vec2<i32>, size: vec2<u32>, ndc: vec2<f32>, dir: vec3<f32>, d
     let cl = clusters[vis.y];
     terrain_pixel = terrain_flags(material(cl.material).flags);
     if SHADE_CLASS != 0u && terrain_pixel != (SHADE_CLASS == 1u) { return out; }
+    if SHADE_PROBE == 1u { textureStore(out_hdr,px,vec4<f32>(vec3<f32>(f32(id&255u)/255.0),1.0)); return out; }
     let owner = instance_at(vis.x);
     let inst = baked_branch(owner, cl.pad, tri, wind_coefficients[member_slot(vis.x)].w);
     irradiance_receiver_radius = select(0.0, 0.5, (inst.flags & 64u) != 0u);
@@ -4211,7 +4418,7 @@ fn object_material(g: FullPixel) -> FullSurface {
     // How much of its sheen a SKIN surface shows: its normal map's alpha
     // (0 where hair stands over it, the scalp of a head of grown hair).
     var gloss = 1.0;
-    if (mat_flags & 4u) != 0u {
+    if FEATURE_ROAD && (mat_flags & 4u) != 0u {
         // Road UVs are signed lane fraction across and metres along. All
         // aggregate stays at fixed world scales, even at eroded boundaries.
         let wuv = p.xz;
@@ -4288,6 +4495,40 @@ fn object_material(g: FullPixel) -> FullSurface {
         rn = mix(rn, nrm_xz(mat_layer + 1, wuv / 2.2, 2.2), max(edge, shoulder));
         rn *= (1.0 - far_d * 0.6) * (1.0 - worn * 0.7) * (1.0 - asphalt * 0.6) * (1.0 - soil * 0.4) * (1.0 - pool * 0.7);
         nn = perturb_xz(n, rn);
+        // Loose stones a few centimetres across, thrown out of the wheel
+        // lines to the middle and the sides: rounded, with a dark seat where
+        // they meet the ground. Gone before a pixel is too big to hold one.
+        let stone_fw = max(abs(duv_x.y), abs(duv_y.y));
+        let strewn = (0.24 + 0.46 * max(ridge, edge)) * (1.0 - 0.85 * worn) * (1.0 - asphalt) * (1.0 - 0.7 * muddy)
+            * (1.0 - smoothstep(1.0, 1.25, a)) * (1.0 - smoothstep(0.03, 0.08, stone_fw));
+        if strewn > 0.02 {
+            let q = wuv / 0.13;
+            let cell = floor(q);
+            var top = 0.0;
+            var seat = 0.0;
+            var tone = 0.0;
+            var lean = vec2<f32>(0.0);
+            for (var y = -1; y <= 1; y++) {
+                for (var x = -1; x <= 1; x++) {
+                    let k = cell + vec2<f32>(f32(x), f32(y));
+                    if field_hash(k + 913.0) > strewn { continue; }
+                    let r = 0.14 + 0.30 * field_hash(k + 101.0) * field_hash(k + 29.0);
+                    let off = q - k - vec2<f32>(field_hash(k + 17.0), field_hash(k + 53.0));
+                    // Longer one way than the other, each turned its own way.
+                    let turn = 6.283 * field_hash(k + 71.0);
+                    let axis = vec2<f32>(cos(turn), sin(turn));
+                    let d = length(vec2<f32>(dot(off, axis), 1.35 * dot(off, vec2<f32>(-axis.y, axis.x)))) / r;
+                    seat = max(seat, 1.0 - smoothstep(0.85, 1.5, d));
+                    let cover = 1.0 - smoothstep(0.82, 1.0, d);
+                    if cover > top { top = cover; tone = field_hash(k + 211.0); lean = off / r * d; }
+                }
+            }
+            base *= 1.0 - 0.45 * seat * (1.0 - top);
+            // Stone of the road's own grey, dusted with the soil it lies in.
+            let stone = mix(vec3<f32>(dot(gr, vec3<f32>(0.3, 0.59, 0.11))), gr, 0.5) * (0.34 + 0.46 * tone) * (1.0 - 0.38 * road_wet) * m.tint;
+            base = mix(base, mix(stone, base, 0.3), top);
+            nn = safe_normalize(mix(nn, normalize(n + vec3<f32>(lean.x, 0.0, lean.y) * 0.9), top));
+        }
         let join_noise = mottle * 0.08 * (1.0 - smoothstep(1.0, 1.2, a));
         let join = smoothstep(0.82, 1.22, a + join_noise);
         if join > 0.0 {
@@ -4305,7 +4546,7 @@ fn object_material(g: FullPixel) -> FullSurface {
         base = textureSampleGrad(albedo, plant_samp, uv, mat_layer, duv_x * k, duv_y * k).rgb * m.tint;
         base *= mix(0.8, 1.0, height) * 1.25 * (1.0 - light.fog.w * 0.25);
         nn = vec3<f32>(0.0, 1.0, 0.0);
-    } else if (mat_flags & 16u) != 0u && mat_layer >= 0 {
+    } else if FEATURE_TRIPLANAR && (mat_flags & 16u) != 0u && mat_layer >= 0 {
         var tw = pow(abs(n), vec3<f32>(4.0));
         tw /= tw.x + tw.y + tw.z;
         base = triplanar(mat_layer, p, tw, m.scale, mat2x2<f32>(1.0, 0.0, 0.0, 1.0), 0.0) * m.tint;
@@ -4369,7 +4610,7 @@ fn object_material(g: FullPixel) -> FullSurface {
     // Procedural bark (scene.rs BARK_LAYER): scale is the plate size in metres.
     // Not a game surface: their layer -2 - kind is -3 for kind 1.
     var bark_ao = 1.0;
-    if mat_layer == -3 && (mat_flags & (4608u | 32768u)) == 0u {
+    if FEATURE_BARK && mat_layer == -3 && (mat_flags & (4608u | 32768u)) == 0u {
         let rest = pos_of(vi[0]) * b0 + pos_of(vi[1]) * b1 + pos_of(vi[2]) * b2;
         let b = posed_bark(rest, authored_normal, inst, gust, n, m.scale, m.tint, m.metal);
         base = b.albedo;
@@ -4583,14 +4824,16 @@ fn terrain_material(g: FullPixel) -> FullSurface {
     }
     if (mat_flags & 32768u) != 0u {
         let si = surface_in_at(g, n, rough_m, metal);
+        field_corner_y = vec3<f32>(pos_of(g.vi[0]).y, pos_of(g.vi[1]).y, pos_of(g.vi[2]).y);
         var so: SurfaceOut;
         var coarse: CoarseSurface;
-        if TERRAIN_COARSE && max(length(fp.dx), length(fp.dy)) > COARSE_FOOTPRINT_M && !far_forest_full_res(p, g.m.scale) { coarse = coarse_surface(px, depth); }
+        if TERRAIN_COARSE && max(length(fp.dx), length(fp.dy)) > COARSE_FOOTPRINT_M { coarse = coarse_surface(px, depth); }
         if coarse.ok {
             so = coarse.so;
             field_sun = coarse.sun;
             field_grass = coarse.grass;
             field_crown = coarse.crown;
+            if far_forest_full_res(p, g.m.scale) { so = forest_over(si, so, coarse.forest); }
         } else { so = field_surface(si, mat_layer); }
         if field_grass > 0.0 {
             // A tuft has many blade orientations. Suppress the continuous
@@ -4609,7 +4852,7 @@ fn terrain_material(g: FullPixel) -> FullSurface {
             }
         }
         gloss = max(0.0, gloss - 0.96 * field_crown);
-        if FAR_TREE_SHADOWS && far_tree_shadow < 0.0 && near_sharp_cover(p) < 1.0 { far_tree_shadow = far_tree_cast(si); }
+        if FAR_TREE_SHADOWS && FAR_TREE_CAST && far_tree_shadow < 0.0 && near_sharp_cover(p) < 1.0 { far_tree_shadow = far_tree_cast(si); }
         base = so.albedo;
         n = so.normal;
         rough_m = so.rough;
@@ -4808,6 +5051,7 @@ fn sun_shadows(g: FullPixel, s: FullSurface, q: LightPoint) -> vec2<f32> {
         far_shadow = mix(1.0, far_shadow, light.sun_color.w);
     }
     if sun > 0.0 || needles || (gi.vol_dims.w != 0u && (gi.vol_dims.w & 4u) == 0u) || coat > 0.0 || rough_m < 0.55 || skin + hair > 0.0 {
+        sun_leaf_receiver = needles && light.near_shadow.w <= 0.5;
         var s_map = shadow_at_caster(shadow_p, surface_n * sign(dot(surface_n, l) + 1e-4), geo_n, terrain_error, voxel_leaf);
         // Forest ground past the sharp sun maps: each drawn tree's own
         // shadow (far_tree_cast) instead of the coarse maps' stand blobs.
@@ -4831,13 +5075,14 @@ fn sun_shadows(g: FullPixel, s: FullSurface, q: LightPoint) -> vec2<f32> {
 
 // Contact and screen-space occlusion of the diffuse light (x) and of the
 // reflection (y). `sky_vis`: read for a procedural leaf only.
-fn contact_terms(g: FullPixel, s: FullSurface, q: LightPoint, sky_vis: f32) -> vec2<f32> {
+// `screen_ao`: screen_space_ao here, or its half-resolution pass.
+fn contact_terms(g: FullPixel, s: FullSurface, q: LightPoint, sky_vis: f32, screen_ao: f32) -> vec2<f32> {
     if SHADE_PROBE == 11u || SHADE_PROBE == 4u || SHADE_PROBE == 6u { return vec2<f32>(0.8, 0.9); }
     let p = g.p; let visibility_n = g.n;
     let refl = reflect(g.dir, s.n);
     // Restore local contrast in gaps. A dense spray already absorbs
     // the sky, so only its open fraction needs screen-space occlusion.
-    var ssao = screen_space_ao(g.px, g.size, p, visibility_n, g.dist);
+    var ssao = screen_ao;
     // A broad leaf is a surface like any other: nothing in it absorbs yet.
     if q.procedural_leaf { ssao = mix(1.0, ssao, max(sky_vis, broad_leaf(g.m))); }
     return contact_visibility(p + visibility_n * 0.025, visibility_n, refl, g.vis.x) * vec2<f32>(ssao, mix(1.0, ssao, 0.65));
@@ -4924,7 +5169,7 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
     var reflection_vis = sky_vis;
     if coat > 0.0 || rough < 0.55 {
         if procedural_leaf { reflection_vis = leaf_mirror_sky(p + visibility_n * 0.06, refl, sky_vis); }
-        else { reflection_vis = reflected_visibility(p, visibility_n, refl); }
+        else { reflection_vis = reflected_visibility(p, visibility_n, refl) * land_opens(p, refl); }
     }
     if SHADE_PROBE == 8u { textureStore(out_hdr,px,vec4<f32>(min(base*(0.2+sun*shadow)*sky_vis*contact.x*reflection_vis,vec3<f32>(65504.0)),1.0)); return; }
     var direct:vec3<f32>;
@@ -4966,7 +5211,7 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
         if SHADE_PROBE != 11u { cached=jittered_irradiance(p+visibility_n*0.05,px,visibility_n,n); }
         let room=cached.value;
         if FEATURE_IRRADIANCE && room.w>0.0 {
-          if aux_word(u32(gi.params.w)+7u) >= 1u {
+          if irradiance_mode(u32(gi.params.w)) >= 1u {
             let access=clamp(room.x,0.0,1.0);
             // Attenuate only sky. Preserve the existing bounce term and add
             // the cached diffuse return from static surfaces under unit sky.
@@ -5045,6 +5290,8 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
         // environment where rays miss), so shade leaves the term out.
         if stochastic { sssr_write(px,size,p,visibility_n,v,rough,env_brdf(f0,rough,ndv)*ao*gloss,env,dist); specular=vec3<f32>(0.0); }
     }
+    // A leaf and a grass blade, whose light is one response, stop here for both.
+    if SHADE_PROBE == 9u || SHADE_PROBE == 10u { textureStore(out_hdr,px,vec4<f32>(min(direct+indirect+specular,vec3<f32>(65504.0)),1.0)); return; }
     // Flake and swirl-mark glints sit under (or in) the coat. Non-car
     // materials retain a zero glint and their existing material coat.
     direct += sun_e * glint;
@@ -5127,6 +5374,7 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
     // A game's own glow on any surface (set_game_surface's game_glow).
     let glow = game_glow(p, vis.x, g.cl_material);
     rad = rad * (1.0 - glow.a) + glow.rgb;
+    if SHADE_PROBE == 13u { textureStore(out_hdr,px,vec4<f32>(min(rad,vec3<f32>(65504.0)),1.0)); return; }
     rad = apply_distance_fog(rad, dist, dir);
     // Froxel fog: the surface seen through the medium, plus what it scatters.
     // A probe's capture (fog.w 3) has no grid: `shade_probe_fog` after this.
@@ -5252,7 +5500,7 @@ fn bake_sky_visibility(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 
 // Low-cost material lighting for the shared low graphics profile.
-// The compact pass's local lights by 8x8 tile (KERN_LIGHT_TILES=0 off):
+// Local lights by 8x8 tile in the compact and full passes (KERN_LIGHT_TILES=0 off):
 // the workgroup bounds its pixels' depth-reconstructed positions, each of
 // the first 32 lanes tests one light's sphere against those bounds, and a
 // pixel then walks only the lights that reach its tile. Without it every
@@ -5264,6 +5512,10 @@ override LIGHT_TILES: bool = true;
 // nearer than 33 m (shimmer, uncached reads). KERN_FOOTPRINT_LOD=1 opts in:
 // on an Adreno 740 it made the pass 3.4x slower (2026-11-25, cause open).
 override FOOTPRINT_LOD: bool = false;
+// KERN_COMPACT_MIRROR=1: water, metal and paint in the compact pass mirror
+// the sky and catch the sun (`simple_mirror`). Opt-in: more registers than
+// a phone's shade pass can spare.
+override COMPACT_MIRROR: bool = false;
 // KERN_SPLIT_SHADE=1 (the Android phone host's default): the compact pass
 // as two smaller kernels, the surface (triangle, material, albedo, sun) into
 // `surface_out` and then the light (GI, lamps, styling, fog) from it. One
@@ -5338,6 +5590,21 @@ fn local_light_tile(gid: vec3<u32>, lane: u32) -> u32 {
     return atomicLoad(&light_tile_mask);
 }
 
+// What a glossy surface of the compact pass mirrors: the full pass's
+// environment and sun glint, without its traced reflections. It travels as
+// emission, so the caller divides by light.anim.y, which the light half
+// multiplies by.
+fn simple_mirror(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, dir: vec3<f32>, rough: f32, f0: vec3<f32>, sun_vis: f32) -> vec3<f32> {
+    let refl = reflect(dir, n);
+    let bounce = surface_bounce(1.0, sun_vis);
+    // The march over the terrain only for a reflection sharp enough to show it.
+    var open = 1.0;
+    if rough < 0.55 { open = reflected_visibility(p, plane_n, refl) * land_opens(p, refl); }
+    let env = mix(bounce / PI, environment(refl, rough, bounce), open);
+    return env * env_brdf(f0, rough, max(dot(n, -dir), 1e-4))
+        + light.sun_color.rgb * light.sun_dir.w * sun_vis * ggx(n, -dir, light.sun_dir.xyz, rough, f0);
+}
+
 struct SimpleSurface { ok: bool, words: vec4<u32> };
 // The simple/compact pass for one pixel; with `split` it returns the
 // surface instead of lighting it (KERN_SPLIT_SHADE, the surface half).
@@ -5384,6 +5651,8 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
     var base=m.tint;
     var surface_emit = vec3<f32>(0.0);
     var sun_vis = 1.0;
+    // Below 0.5: open water, which mirrors the sky (terrain only).
+    var gloss_rough = 1.0;
     if terrain_lighting {
         let geometric_n = safe_normalize(cross(e1, e2));
         let plane_n = faceForward(geometric_n, dir, geometric_n);
@@ -5393,7 +5662,8 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             let si = SurfaceIn(u32(max(-2 - source_layer(m.layer), 0)), vis.x, p, local, n, dir, vec3<f32>(b0,b1,b2), uvs[0],uvs[1],uvs[2],
                                fp.dx, fp.dy, m.tint, m.roughness, m.metal, m.scale, light.anim.x);
             var surface: SurfaceOut;
-            if (m.flags & 2u) != 0u { surface = field_surface(si, m.layer); }
+            field_corner_y = vec3<f32>(local_points[0].y, local_points[1].y, local_points[2].y);
+            if (m.flags & 2u) != 0u { surface = field_surface(si, m.layer); gloss_rough = surface.rough; }
             else { surface = game_surface(si); }
             base = surface.albedo;
             n = surface.normal;
@@ -5404,14 +5674,23 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             base = bark.albedo;
             n = bark.normal;
         }
+        if SHADE_PROBE == 8u { textureStore(out_hdr,px,vec4<f32>(base+surface_emit,1.0)); return SimpleSurface(); }
         if sun_visibility_required() {
             sun_vis = shadow_detail_receiver(p, n, plane_n, false);
             if world_visibility.params.w > 0.5 { sun_vis = min(sun_vis, world_terrain_baked_sun(p)); }
         }
         sun_vis *= cloud_sun_transmittance(p, light.sun_dir.xyz, light.clouds, light.cloud_motion);
+        if COMPACT_MIRROR && gloss_rough < 0.5 && light.anim.y > 0.0 {
+            // Water without its sky is a dark hole in the landscape.
+            let mirror = simple_mirror(p, n, plane_n, dir, max(gloss_rough, 0.04), vec3<f32>(0.02), sun_vis);
+            // Banks and wet stone keep their own colour; only open water mirrors.
+            surface_emit += mirror * (1.0 - smoothstep(0.3, 0.5, gloss_rough)) / light.anim.y;
+        }
     }
     if SHADE_PROBE == 3u { textureStore(out_hdr,px,vec4<f32>(base*(0.2+sun_vis)+surface_emit,1.0)); return SimpleSurface(); }
     if m.layer>=0 && !(terrain_lighting && (m.flags&32770u)==32770u) {
+        // A LIVE_SCREEN holds nothing above mip 2.
+        let lod_floor = max(albedo_lod_floor(m.layer), select(0.0, 2.0, (m.flags & 16384u) != 0u));
         var uv=uvs[0]*b0+uvs[1]*b1+uvs[2]*b2;
         if has_leaf_map(m.flags, m.layer, m.scale) {
             let shift_uv = leaf_sample(normal_tex, samp, m.layer, uv, normal_lod_floor(m.layer),
@@ -5429,10 +5708,30 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             // two axes keeps slanted floors' planks (the longer axis blurred
             // them away) and aliases a little along them.
             let texels = sqrt(length(gx) * length(gy)) * f32(textureDimensions(albedo).x);
-            base*=textureSampleLevel(albedo,samp,uv,m.layer,max(log2(max(texels,1.0)),albedo_lod_floor(m.layer))).rgb;
+            base*=textureSampleLevel(albedo,samp,uv,m.layer,max(log2(max(texels,1.0)),lod_floor)).rgb;
         } else {
-            if SHADE_PROBE != 7u { base*=textureSampleLevel(albedo,samp,uv,m.layer,max(log2(max(distance(p,view.cam.xyz)*0.03,1.0))+ALBEDO_LOD_BIAS,albedo_lod_floor(m.layer))).rgb; }
+            if SHADE_PROBE != 7u { base*=textureSampleLevel(albedo,samp,uv,m.layer,max(log2(max(distance(p,view.cam.xyz)*0.03,1.0))+ALBEDO_LOD_BIAS,lod_floor)).rgb; }
         }}
+    // Paint, plastic and metal: a sheen of sky and the sun's highlight. Bare
+    // metal has no diffuse colour; lit as paint it came out white. The metal
+    // word means something else on terrain, foliage, bark and game surfaces.
+    // Not on what glows: a sheen over a display washes it out.
+    if COMPACT_MIRROR && terrain_lighting && m.layer != -3 && (m.flags & (2u | 512u | 1024u | 4096u | 32768u)) == 0u && light.anim.y > 0.0 {
+        let metal = clamp(m.metal, 0.0, 1.0);
+        let geometric_n = safe_normalize(cross(e1, e2));
+        surface_emit += simple_mirror(p, n, faceForward(geometric_n, dir, geometric_n), dir, clamp(m.roughness, 0.04, 1.0),
+            mix(vec3<f32>(0.04), base, metal), sun_vis) / light.anim.y;
+        base *= 1.0 - metal;
+    }
+    if terrain_lighting && (m.flags & 513u) == 512u {
+        // Needles shade each other inside a brush, as in the full pass
+        // (`light_point`, `full_light`): the sky a little, the sun more.
+        let brush_sun = mix(NEEDLE_BRUSH_OWN, 1.0, select(0.0, clamp(m.metal, 0.0, 1.0), m.layer == -1));
+        let brush_sky = 0.25 + 0.75 * sqrt(brush_sun);
+        base *= brush_sky;
+        sun_vis *= brush_sun / brush_sky;
+    }
+    if SHADE_PROBE == 9u { textureStore(out_hdr,px,vec4<f32>(base*(0.2+sun_vis)+surface_emit,1.0)); return SimpleSurface(); }
     if split { return SimpleSurface(true, pack_surface(base, sun_vis, n, surface_emit)); }
     light_simple_surface(px, p, n, dir, base, sun_vis, surface_emit, m, inst.flags, vis.x, cl.material, tile_lights);
     return SimpleSurface();
@@ -5453,7 +5752,7 @@ fn simple_ambient_radiance(p:vec3<f32>, n:vec3<f32>, base:vec3<f32>, sun_vis:f32
         let room=cached.value;
         if room.w>0.0 {
             var corrected=room.rgb;
-            if aux_word(u32(gi.params.w)+7u)>=1u {
+            if irradiance_mode(u32(gi.params.w))>=1u {
                 corrected=ambient*clamp(room.x,0.0,1.0) + sky_irradiance(vec3<f32>(0.0,1.0,0.0))*room.y
                     + light.sun_color.rgb*light.sun_dir.w*max(room.z,0.0) + cached.emission*light.anim.y;
             }

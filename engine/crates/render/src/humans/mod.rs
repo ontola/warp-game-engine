@@ -645,9 +645,7 @@ impl ReviewRenderer {
                     buffer(16, U::QUERY_RESOLVE | U::COPY_SRC),
                 )
             });
-        let shader = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label: Some("warp humans"),
                 source: wgpu::ShaderSource::Wgsl(HUMAN_SHADER.into()),
             });
@@ -1076,7 +1074,7 @@ impl ReviewRenderer {
             enc.copy_buffer_to_buffer(b, 0, &self.read, 120, 16);
         }
         enc.copy_buffer_to_buffer(&self.args, 0, &self.read, 0, DRAW_BYTES);
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         self.read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         gpu.wait();
         let data = self

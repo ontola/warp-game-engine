@@ -45,7 +45,7 @@ impl Default for Airframe {
             rotor_radius: 3.64 * s,
             hub: Vec3::new(0.0, 1.25 * s, -0.46 * s),
             hover_collective: 0.55,
-            drag_area: Vec3::new(26.0, 70.0, 4.5),
+            drag_area: Vec3::new(26.0, 36.0, 4.5),
             wheels: [Vec3::new(-0.62 * s, -s, -1.05 * s), Vec3::new(0.62 * s, -s, -1.05 * s), Vec3::new(0.0, -0.86 * s, 3.9 * s)],
             hard_points: vec![
                 Vec3::new(0.0, -0.55 * s, -3.15 * s), // nose sensor
@@ -100,6 +100,9 @@ impl Body {
 /// What the ground under a point is.
 pub trait Ground {
     fn height(&self, x: f32, z: f32) -> f32;
+    /// About as high: cheaper, for the computer crew's look at the land,
+    /// which keeps metres clear of it.
+    fn about(&self, x: f32, z: f32) -> f32 { self.height(x, z) }
     /// Water surface at (x, z), if any, above the ground.
     fn water(&self, _x: f32, _z: f32) -> Option<f32> { None }
     fn normal(&self, x: f32, z: f32) -> Vec3 {
@@ -125,6 +128,10 @@ pub struct Contact {
     pub struck: bool,
 }
 
+/// How fast full stick turns the aircraft with the SAS on, radians a second.
+pub const PITCH_RATE: f32 = 1.0;
+pub const ROLL_RATE: f32 = 1.7;
+
 /// Everything the flight model needs from the rest of the aircraft.
 #[derive(Clone, Copy, Debug)]
 pub struct Drive {
@@ -133,12 +140,20 @@ pub struct Drive {
     /// Stability augmentation engaged.
     pub sas: bool,
     pub wheel_brakes: bool,
+    /// Its weight is on the wheels.
+    pub on_wheels: bool,
 }
 
 /// Thrust of the main rotor at collective `c` and rotor speed `nr`, in g.
 pub fn thrust_g(frame: &Airframe, c: f32, nr: f32) -> f32 {
     let lift = |c: f32| 0.12 + 0.88 * c;
     nr * nr * lift(c.clamp(0.0, 1.0)) / lift(frame.hover_collective)
+}
+
+/// The collective that gives `g` of thrust at rotor speed `nr` ([`thrust_g`]'s inverse).
+pub fn collective_for(frame: &Airframe, g: f32, nr: f32) -> f32 {
+    let lift = g * (0.12 + 0.88 * frame.hover_collective) / (nr * nr).max(0.05);
+    ((lift - 0.12) / 0.88).clamp(0.0, 1.0)
 }
 
 /// Rotor load torque (1 = both engines at full torque) for collective `c`.
@@ -152,7 +167,7 @@ fn ground_effect(height_above: f32, radius: f32) -> f32 {
     1.0 + 0.22 * t * t
 }
 
-fn smooth(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+pub fn smooth(a: f32, b: f32, x: f32) -> f32 { let t = ((x - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
 
 /// Advance the body by `dt` seconds. Returns contact information.
 pub fn step(frame: &Airframe, body: &mut Body, c: &Controls, drive: Drive, ground: &dyn Ground, dt: f32) -> Contact {
@@ -176,20 +191,24 @@ pub fn step(frame: &Airframe, body: &mut Body, c: &Controls, drive: Drive, groun
     let mut alpha = Vec3::ZERO;
     let yaw_rate_cmd = -c.pedals * 0.85;
     if drive.sas {
-        // Attitude command: the cyclic sets pitch and bank, release levels.
-        let pitch_cmd = -c.cyclic.y * 0.30;
-        let bank_cmd = c.cyclic.x * 0.52;
-        let rate_x = (pitch_cmd - body.pitch()) * 1.6;
-        let rate_z = -(bank_cmd - body.bank()) * 1.8;
-        alpha.x = (rate_x - body.omega.x) * 3.2;
-        alpha.z = (rate_z - body.omega.z) * 3.6;
-        alpha.y = (yaw_rate_cmd - body.omega.y) * 2.4;
-        // Coordinated turns: bank turns the nose with forward speed.
-        let fwd = (-v_body.z).max(0.0);
-        if fwd > 12.0 && c.pedals.abs() < 0.2 {
-            let turn = GRAVITY * body.bank().tan() / fwd;
-            alpha.y += (-turn - body.omega.y) * 1.2 * smooth(12.0, 25.0, fwd);
+        // The cyclic turns the aircraft about its own axes, and it stays as
+        // it is when let go: hold the stick forward and it keeps tilting,
+        // through a loop if you like.
+        let mut rate = Vec3::new(-c.cyclic.y * PITCH_RATE, yaw_rate_cmd, -c.cyclic.x * ROLL_RATE);
+        if drive.on_wheels {
+            // On its wheels the stick only leans it a little and lets it sit.
+            rate.x = (-c.cyclic.y * 0.12 - body.pitch()) * 1.6;
+            rate.z = -(c.cyclic.x * 0.10 - body.bank()) * 1.8;
         }
+        // A banked aircraft with speed turns its nose along the curve, about
+        // the world's vertical, so pitch and bank stay as they are.
+        let fwd = (-v_body.z).max(0.0);
+        let up = body.up().y;
+        if fwd > 8.0 && up > 0.25 && c.pedals.abs() < 0.2 {
+            let turn = -GRAVITY * body.bank().tan() / fwd.max(16.0) * smooth(8.0, 22.0, fwd) * smooth(0.25, 0.5, up);
+            rate += inv_rot * Vec3::new(0.0, turn, 0.0);
+        }
+        alpha = (rate - body.omega) * Vec3::new(5.0, 3.5, 6.0);
     } else {
         // Rate command with light damping: the aircraft wanders if left alone.
         alpha.x = -c.cyclic.y * 1.1 - body.omega.x * 0.9 + 0.004 * (-v_body.z);
@@ -275,7 +294,7 @@ mod tests {
     fn parked_aircraft_rests_on_three_wheels() {
         let frame = Airframe::default();
         let mut body = Body::parked(Vec3::new(0.0, 1.75, 0.0), 0.0);
-        let c = settle(&frame, &mut body, &Controls::default(), Drive { nr: 0.0, sas: false, wheel_brakes: true }, &Flat(0.0), 6.0);
+        let c = settle(&frame, &mut body, &Controls::default(), Drive { nr: 0.0, sas: false, wheel_brakes: true, on_wheels: false }, &Flat(0.0), 6.0);
         assert_eq!(c.wheels_down, 3);
         assert!(!c.struck);
         assert!(body.vel.length() < 0.01, "{:?}", body.vel);
@@ -287,31 +306,62 @@ mod tests {
         let frame = Airframe::default();
         let mut body = Body::parked(Vec3::new(0.0, 300.0, 0.0), 0.0);
         let c = Controls { collective: frame.hover_collective, ..Default::default() };
-        settle(&frame, &mut body, &c, Drive { nr: 1.0, sas: true, wheel_brakes: false }, &Flat(0.0), 5.0);
+        settle(&frame, &mut body, &c, Drive { nr: 1.0, sas: true, wheel_brakes: false, on_wheels: false }, &Flat(0.0), 5.0);
         assert!(body.vel.y.abs() < 0.6, "climb {}", body.vel.y);
         assert!(body.up().y > 0.99);
     }
 
     #[test]
-    fn forward_cyclic_with_sas_flies_forward_and_levels_on_release() {
+    fn a_tilt_stays_when_the_stick_is_let_go() {
         let frame = Airframe::default();
-        let mut body = Body::parked(Vec3::new(0.0, 300.0, 0.0), 0.0);
-        let drive = Drive { nr: 1.0, sas: true, wheel_brakes: false };
-        let mut c = Controls { collective: 0.6, cyclic: Vec2::new(0.0, 1.0), ..Default::default() };
-        settle(&frame, &mut body, &c, drive, &Flat(0.0), 12.0);
-        let fwd = body.vel.dot(body.forward().with_y(0.0).normalize());
-        assert!(fwd > 30.0, "forward speed {fwd}");
+        let mut body = Body::parked(Vec3::new(0.0, 900.0, 0.0), 0.0);
+        let drive = Drive { nr: 1.0, sas: true, wheel_brakes: false, on_wheels: false };
+        let mut c = Controls { collective: 0.65, cyclic: Vec2::new(0.0, 0.8), ..Default::default() };
+        settle(&frame, &mut body, &c, drive, &Flat(0.0), 0.5);
+        let tilt = body.pitch();
+        assert!(tilt < -0.2, "pitch {tilt}");
         c.cyclic = Vec2::ZERO;
+        settle(&frame, &mut body, &c, drive, &Flat(0.0), 8.0);
+        assert!((body.pitch() - tilt).abs() < 0.15, "{} from {tilt}", body.pitch());
+        assert!(body.vel.dot(body.forward().with_y(0.0).normalize()) > 25.0, "{:?}", body.vel);
+    }
+
+    #[test]
+    fn holding_the_stick_back_flies_a_loop() {
+        let frame = Airframe::default();
+        let mut body = Body::parked(Vec3::new(0.0, 600.0, 0.0), 0.0);
+        body.vel = Vec3::new(0.0, 0.0, -60.0);
+        let drive = Drive { nr: 1.0, sas: true, wheel_brakes: false, on_wheels: false };
+        let c = Controls { collective: 0.9, cyclic: Vec2::new(0.0, -1.0), ..Default::default() };
+        let (mut over, mut round) = (false, false);
+        for _ in 0..16 {
+            settle(&frame, &mut body, &c, drive, &Flat(0.0), 0.5);
+            over |= body.up().y < -0.8;
+            round |= over && body.up().y > 0.8;
+        }
+        assert!(round && body.pos.y > 100.0, "over {over}, {:?}", body.pos);
+    }
+
+    #[test]
+    fn a_bank_carries_it_round_a_turn() {
+        let frame = Airframe::default();
+        let mut body = Body::parked(Vec3::new(0.0, 900.0, 0.0), 0.0);
+        body.vel = Vec3::new(0.0, 0.0, -40.0);
+        body.rot *= Quat::from_rotation_z(-0.7);
+        let drive = Drive { nr: 1.0, sas: true, wheel_brakes: false, on_wheels: false };
+        let bank = body.bank();
+        let c = Controls { collective: collective_for(&frame, 1.0 / 0.76, 1.0), ..Default::default() };
         settle(&frame, &mut body, &c, drive, &Flat(0.0), 4.0);
-        assert!(body.pitch().abs() < 0.05, "pitch {}", body.pitch());
-        assert!(body.bank().abs() < 0.05, "bank {}", body.bank());
+        assert!((body.bank() - bank).abs() < 0.15, "bank {} from {bank}", body.bank());
+        assert!(body.heading() > 0.5, "turned right: {}", body.heading());
+        assert!(body.vel.dot(body.forward()) > 0.9 * body.vel.length(), "the nose follows the curve");
     }
 
     #[test]
     fn no_rotor_means_no_lift() {
         let frame = Airframe::default();
         let mut body = Body::parked(Vec3::new(0.0, 50.0, 0.0), 0.0);
-        settle(&frame, &mut body, &Controls { collective: 1.0, ..Default::default() }, Drive { nr: 0.0, sas: true, wheel_brakes: false }, &Flat(0.0), 1.0);
+        settle(&frame, &mut body, &Controls { collective: 1.0, ..Default::default() }, Drive { nr: 0.0, sas: true, wheel_brakes: false, on_wheels: false }, &Flat(0.0), 1.0);
         assert!(body.vel.y < -8.0);
     }
 
@@ -320,7 +370,7 @@ mod tests {
         let frame = Airframe::default();
         let mut body = Body::parked(Vec3::new(0.0, 2.2, 0.0), 0.0);
         body.rot *= Quat::from_rotation_z(0.9);
-        let c = step(&frame, &mut body, &Controls::default(), Drive { nr: 1.0, sas: true, wheel_brakes: false }, &Flat(0.0), 1.0 / 480.0);
+        let c = step(&frame, &mut body, &Controls::default(), Drive { nr: 1.0, sas: true, wheel_brakes: false, on_wheels: false }, &Flat(0.0), 1.0 / 480.0);
         assert!(c.struck);
     }
 }

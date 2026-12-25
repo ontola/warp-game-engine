@@ -122,9 +122,7 @@ impl Reactions {
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
-        let module = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label: Some("crowd contacts"),
                 source: wgpu::ShaderSource::Wgsl(REACT.into()),
             });
@@ -230,7 +228,7 @@ impl Reactions {
                 reads.push((read, chunk.to_vec()));
             }
         }
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         reads
             .into_iter()
             .map(|(buffer, events)| {

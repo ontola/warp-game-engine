@@ -99,9 +99,7 @@ impl Pass {
                 },
             ],
         });
-        let shader = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label: Some("HUD optics"),
                 source: wgpu::ShaderSource::Wgsl(include_str!("shaders/hud_optics.wgsl").into()),
             });
@@ -199,7 +197,7 @@ impl Pass {
             });
             self.hud.render(&mut pass)?;
         }
-        gpu.queue.submit([encoder.finish()]);
+        gpu.submit([encoder.finish()]);
         Ok((stats,screen_space))
     }
     pub fn render(&self, pass: &mut wgpu::RenderPass<'_>) {

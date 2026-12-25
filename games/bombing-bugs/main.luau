@@ -265,7 +265,8 @@ local function init()
 	garden = Garden.new()
 	for i = 1, 4 do views[i] = Bug.new(i) end
 	sky.set("afternoon:clear")
-	light.set({ sun = Garden.sun_dir(), exposure = 13.8 })
+	-- Clay, earth and leaves are all matte: no reflections to trace.
+	light.set({ sun = Garden.sun_dir(), exposure = 13.8, low_shadows = CAMERA_DISTANCE + 15, reflections = false })
 	-- The Godot garden used a linear tonemap and only let HDR fire bloom.
 	post.set({ bloom = 0.6, bloom_threshold = 3.0, saturation = 1.15, contrast = 1.05 })
 	frame_camera(13, 11)

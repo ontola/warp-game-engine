@@ -80,6 +80,8 @@ impl LiveSettings {
     /// Keep the sun (preset or custom) and set only the exposure, e.g. a
     /// game whose own lamps or emissive surfaces set the night exposure.
     pub fn with_exposure(self,ev100:f32)->Self {Self {exposure_override:Some(ev100),..self}}
+    /// The same sun and exposure under other weather.
+    pub fn with_atmosphere(self,atmosphere:WeatherLook)->Self {Self {atmosphere,..self}}
     pub fn changed(self,key:&str,value:&serde_json::Value)->Result<Self,String> {
         let value=value.as_str().ok_or("live sky setting must be a string")?;
         match key {"sky_time" if value=="current"=>Ok(self),

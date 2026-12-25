@@ -197,7 +197,8 @@ impl World {
         }
         let before: usize = g.source[..part].iter().map(|p| p.vertices.len()).sum();
         let at = g.vertices.start + before + first;
-        self.scene.vertices[at..at + vertices.len()].copy_from_slice(vertices);
+        let face = g.source[part].look.face;
+        for (to, v) in self.scene.vertices[at..at + vertices.len()].iter_mut().zip(vertices) { *to = super::faces::vertex(face, *v); }
         // The source rebuilds this mesh in a fresh scene: keep it current.
         if Arc::get_mut(&mut g.source).is_none() {
             g.source = g.source.iter().cloned().collect();
@@ -219,12 +220,16 @@ impl World {
 
     fn install_geometry(&mut self, key: u32, source: Arc<[MeshPart]>, reshape: Option<f32>) {
         let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-        let palette: Vec<_> = source.iter().map(|p| super::material(&p.look)).collect();
+        let palette: Vec<_> = source.iter().map(|p| match p.look.face {
+            Some(_) => self.faces.material(&mut self.scene, &p.look),
+            None => super::material(&p.look),
+        }).collect();
         let materials = self
             .geometry
             .materials
             .put(&mut self.scene.materials, &palette);
         let mut parts = Vec::with_capacity(source.len());
+        let shown: Vec<Vec<Vertex>> = source.iter().map(|p| if p.look.face.is_some() { p.vertices.iter().map(|v| super::faces::vertex(p.look.face, *v)).collect() } else { Vec::new() }).collect();
         for (slot, part) in source.iter().enumerate() {
             for v in &part.vertices {
                 let pos = Vec3::from(v.pos);
@@ -232,7 +237,7 @@ impl World {
                 hi = hi.max(pos);
             }
             parts.push(Part {
-                vertices: &part.vertices,
+                vertices: if part.look.face.is_some() { &shown[slot] } else { &part.vertices },
                 indices: &part.indices,
                 material: (materials.start + slot) as u32,
             });

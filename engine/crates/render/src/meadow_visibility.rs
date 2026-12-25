@@ -46,8 +46,9 @@ pub(super) struct Coverage {
     pub skipped: u64,
 }
 fn source() -> String {
-    format!("enable primitive_index;\n{}\n{}\n{}\n{}\n{}", crate::wind::shade_source(),
-        include_str!("shaders/meadow_common.wgsl"), include_str!("shaders/meadow_transition.wgsl"), include_str!("shaders/meadow_render.wgsl"),
+    format!("enable primitive_index;\n{}\n{}\n{}\n{}\n{}\n{}", crate::wind::shade_source(),
+        include_str!("shaders/meadow_common.wgsl"), include_str!("shaders/meadow_transition.wgsl"),
+        include_str!("shaders/meadow_far_blades.wgsl"), include_str!("shaders/meadow_render.wgsl"),
         include_str!("shaders/meadow_visibility.wgsl"))
 }
 impl Renderer {
@@ -178,7 +179,7 @@ pub(super) fn read_coverage(gpu:&Gpu,target:&Target,capacity:u32,vertices:[u32;3
         layout:wgpu::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(row),rows_per_image:Some(target.size.1)}},
         wgpu::Extent3d{width:target.size.0,height:target.size.1,depth_or_array_layers:1});
     if let Some(hidden)=&target.hidden {encoder.copy_buffer_to_buffer(hidden,0,&read,image_bytes,4);}
-    gpu.queue.submit([encoder.finish()]);read.slice(..).map_async(wgpu::MapMode::Read, |_|{});gpu.wait();
+    gpu.submit([encoder.finish()]);read.slice(..).map_async(wgpu::MapMode::Read, |_|{});gpu.wait();
     let data=read.slice(..).get_mapped_range().map_err(|e|format!("meadow visibility readback: {e}"))?;
     let mut result=coverage(data[..image_bytes as usize].chunks_exact(row as usize).flat_map(|line|line[..target.size.0 as usize*8].chunks_exact(8))
         .map(|p|[u32::from_le_bytes(p[..4].try_into().unwrap()),u32::from_le_bytes(p[4..].try_into().unwrap())]),capacity,vertices);

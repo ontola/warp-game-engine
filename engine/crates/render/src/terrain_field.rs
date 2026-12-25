@@ -44,6 +44,14 @@ pub struct Sample {
     pub tors: f32,
     /// Horizontal current (x, z) in m/s. Zero on dry land and still water.
     pub current: Vec2,
+    /// Roughly how far the nearest edge of a lake or river is (metres), for
+    /// the detail along it; the GPU's sampler has no such field.
+    pub shore: f32,
+    /// Signed metres from the middle of the river's channel, `f32::MAX`
+    /// where none flows, and the level its water has here: what
+    /// `crate::rivers` traces. The GPU's sampler has neither.
+    pub channel: f32,
+    pub river_level: f32,
     /// Blend of the river's rock bed. Streams and glacial pools have none.
     pub rapids: f32,
 }
@@ -630,6 +638,11 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
         water_p = ((y_base - 0.35) - y).max(0.0) * pond.min(1.0);
     }
     y -= 8.0 * basin * basin;
+    // Waves wash away soil that only just breaks a lake's surface: what stands
+    // out of the water is rock, or a real hill. Without this the bed's bumps
+    // came up as flat scraps of grass all over the shallows.
+    let proud = y - (river_level - 0.35);
+    if basin > 0.0 && proud > 0.0 { y -= proud * smooth(0.02, 0.14, basin) * (1.0 - smooth(0.2, 0.6, rock)) * smooth(3.0, 1.5, proud); }
     // Anchor the stones in the bed before filling it. Keep the centre
     // and shallow margins in the same field, tapering out on dry land.
     let rapids = st.glacial * st.boulders.min(1.0) * (1.0 - bench) * channel * smooth(0.96, 0.52, bank);
@@ -640,6 +653,8 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
         cap = rapids * smooth(-0.15, 0.04, height);
         rock = rock.max(cap);
     }
+    // A lake's bank climbs about one in four.
+    let shore = (ch - ch_w).abs().min(if basin > 0.0 { 4.0 * (river_level - y).abs() } else { f32::MAX });
     let lake = if basin > 0.0 { (river_level - y).max(0.0) } else { 0.0 };
     let water_r = if ch < ch_w { (river_level - y).max(0.0) } else { 0.0 };
     let water_s = if stream_line < 1.2 && notch > 0.0 { (stream_level - y).max(0.0) * notch } else { 0.0 };
@@ -692,7 +707,7 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
         flow = current(Vec2::new(-bank_normal.y, bank_normal.x), fall) * mix(0.55, 1.0, smooth(0.0, 0.42, water));
     }
     let rapids = if water_r >= water_s && lake == 0.0 { rapids } else { 0.0 };
-    Sample { pos, up, rock, scree: scree.clamp(0.0, 1.0), wet, water, film, moor, snow, amp, tors: tor_amp, current: flow, rapids }
+    Sample { pos, up, rock, scree: scree.clamp(0.0, 1.0), wet, water, film, moor, snow, amp, tors: tor_amp, current: flow, shore, channel: if inactive < 2.0 { offset - turn.x } else { f32::MAX }, river_level, rapids }
 }
 
 /// Ground height under world (x, z) at full detail, for physics. The strata
@@ -886,7 +901,7 @@ struct Params { seed: u32, cut: f32, pad0: u32, pad1: u32, style: TerrainStyle }
     out[2u * gid.x] = vec4<f32>(s.pos.y, s.water, s.wet, s.film);
     out[2u * gid.x + 1u] = vec4<f32>(s.current, s.rock, s.rapids);
 }"#);
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(shader.into()) });
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(shader.into()) });
         let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module,
             entry_point: Some("main"), compilation_options: Default::default(), cache: None });
         let points: Vec<[f32; 2]> = (0..4096).map(|i| [(i % 64) as f32 * 13.7 - 400.0, (i / 64) as f32 * 11.3 - 300.0]).collect();
@@ -924,7 +939,7 @@ struct Params { seed: u32, cut: f32, pad0: u32, pad1: u32, style: TerrainStyle }
                     pass.dispatch_workgroups((points.len() as u32).div_ceil(64), 1, 1);
                 }
                 enc.copy_buffer_to_buffer(&output, 0, &read, 0, size);
-                gpu.queue.submit([enc.finish()]);
+                gpu.submit([enc.finish()]);
                 read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
                 let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
                 let got: Vec<[f32; 8]> = bytemuck::cast_slice(&read.slice(..).get_mapped_range().unwrap()).to_vec();

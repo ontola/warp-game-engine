@@ -168,14 +168,45 @@ pub fn tube(material: u32, path: &[Vec3], r: f32, sides: u32) -> Primitive {
 pub struct Ring { pub c: Vec3, pub rx: f32, pub rz: f32, pub square: f32 }
 pub fn ring(x: f32, y: f32, z: f32, rx: f32, rz: f32, square: f32) -> Ring { Ring { c: Vec3::new(x, y, z), rx, rz, square } }
 
+impl Ring {
+    /// The point of its outline at `angle` (0 along X, a quarter turn along Z).
+    pub fn point(&self, angle: f32) -> Vec3 {
+        let (s, c) = angle.sin_cos();
+        let e = 2.0 / self.square;
+        self.c + Vec3::new(c.abs().powf(e) * c.signum() * self.rx, 0.0, s.abs().powf(e) * s.signum() * self.rz)
+    }
+}
+
+/// A patch lying on a loft through `rings`: between two angles and two
+/// heights, `thick` at its middle and down on the skin at its rim. `cells`
+/// across and up. Tape, straps, pads.
+pub fn patch(material: u32, rings: &[Ring], angle: [f32; 2], y: [f32; 2], thick: f32, cells: [u32; 2]) -> Primitive {
+    let skin = |a: f32, y: f32| {
+        let k = rings.iter().rposition(|r| r.c.y <= y).unwrap_or(0).min(rings.len() - 2);
+        let (p, q) = (rings[k].point(a), rings[k + 1].point(a));
+        p.lerp(q, ((y - p.y) / (q.y - p.y)).clamp(0.0, 1.0))
+    };
+    let mut p = Primitive { material, ..Default::default() };
+    // Its outermost cells stand up from the skin, the rest lies level.
+    let share = |i: u32, n: u32| if i == 0 { 0.0 } else if i == n { 1.0 } else { 0.03 + 0.94 * (i - 1) as f32 / (n - 2).max(1) as f32 };
+    for j in 0..=cells[1] {
+        for i in 0..=cells[0] {
+            let (a, h) = (angle[0] + (angle[1] - angle[0]) * share(i, cells[0]), y[0] + (y[1] - y[0]) * share(j, cells[1]));
+            let n = (skin(a + 0.02, h) - skin(a - 0.02, h)).cross(skin(a, h + 0.004) - skin(a, h - 0.004)).normalize_or(Vec3::Y);
+            let here = skin(a, h);
+            let n = if n.dot(here - rings[0].c.with_y(h)) < 0.0 { -n } else { n };
+            let rim = i == 0 || j == 0 || i == cells[0] || j == cells[1];
+            p.vertices.push(vertex(here + n * if rim { -0.001 } else { thick }, n, Vec2::new(a * 0.13, h) / TILE));
+        }
+    }
+    grid(&mut p, 0, cells[0] + 1, cells[1] + 1);
+    p.along_normals()
+}
+
 /// A closed skin over sections stacked along Y: grips, helmets, limbs.
 pub fn loft(material: u32, rings: &[Ring], sides: u32, xf: Affine3A) -> Primitive {
     let mut p = Primitive { material, ..Default::default() };
-    let at = |r: &Ring, k: u32| {
-        let (s, c) = (k as f32 / sides as f32 * std::f32::consts::TAU).sin_cos();
-        let e = 2.0 / r.square;
-        r.c + Vec3::new(c.abs().powf(e) * c.signum() * r.rx, 0.0, s.abs().powf(e) * s.signum() * r.rz)
-    };
+    let at = |r: &Ring, k: u32| r.point(k as f32 / sides as f32 * std::f32::consts::TAU);
     let w = sides + 1;
     let mut along = 0.0;
     for (i, r) in rings.iter().enumerate() {

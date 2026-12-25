@@ -152,7 +152,7 @@ impl Canvas {
                 depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None });
             self.hud.render(&mut pass)?;
         }
-        gpu.queue.submit([encoder.finish()]);
+        gpu.submit([encoder.finish()]);
         Ok(())
     }
 }
@@ -204,7 +204,7 @@ impl SpriteRenderer {
     /// version of it that is.
     fn pipeline(gpu: &Gpu, layout: &wgpu::BindGroupLayout, image_layout: &wgpu::BindGroupLayout, format:wgpu::TextureFormat) -> (u64, wgpu::RenderPipeline) {
         let (game, source) = { let g = GAME_SPRITE.lock().unwrap(); (g.0, shader_with(g.1.as_deref())) };
-        let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("sprites"), source: wgpu::ShaderSource::Wgsl(source.into()) });
+        let shader = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("sprites"), source: wgpu::ShaderSource::Wgsl(source.into()) });
         let pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("sprites"), bind_group_layouts: &[Some(layout), Some(image_layout)], immediate_size: 0 });
         (game, gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor { label: Some("sprites"), layout: Some(&pl),
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
@@ -378,7 +378,7 @@ pub fn shader_source_with(game: &str) -> String {
 /// the shader in use stays. Sprites pick it up on their next frame.
 pub fn set_game_sprite(gpu: &Gpu, source: &str) -> Result<(), String> {
     let full = shader_with(Some(source));
-    crate::shaders::checked(gpu, || gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("game sprites"), source: wgpu::ShaderSource::Wgsl(full.into()) }))?;
+    crate::shaders::checked(gpu, || crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("game sprites"), source: wgpu::ShaderSource::Wgsl(full.into()) }))?;
     let mut g = GAME_SPRITE.lock().unwrap();
     g.0 += 1;
     g.1 = Some(source.to_owned());

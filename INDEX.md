@@ -37,6 +37,7 @@ Use these before writing your own. A game's own `kit/NAME.module.luau` overrides
 | `bot` | bot inputs shaped like a player's (`walk_to`, ...) |
 | `timer` | timers, cooldowns, tweens, easing on game time |
 | `weapon` | hitscan guns (rate, spread, ammo, reload), health, tracers |
+| `face` | the players' profile pictures on 3D things: discs, medals, waving banners, any cloth |
 | `util` | `forward(yaw)`, `right(yaw)`, constants |
 | `footprint` | floor plans as convex cells and edges in metres |
 | `building` | walls, stairs, levels from footprints (`engine/docs/building.md`) |
@@ -73,7 +74,7 @@ Climb, tower of coins). No template: `engine/crates/warp/starter/` (same as
 | Wheel dust and gravel, tyre marks | `render::wheel_particles`, `tracks`, `physics::vehicle::wheel_fx` | `engine/docs/wheel-particles.md`, `persistent-tyre-marks.md` |
 | Car physics (tyre file, surfaces, ESC) | `physics::vehicle` | `engine/docs/physics.md` |
 | Breakable props, ragdolls | `physics::knockdown`, `physics::ragdoll` | `engine/docs/physics.md` |
-| Procedural terrain, regions, zones, overrides | `render::procedural_terrain`, `terrain_field`, `regions`, `zones`, `overrides` | `engine/docs/terrain.md` |
+| Procedural terrain, regions, zones, rivers that run downhill, overrides | `render::procedural_terrain`, `terrain_field`, `regions`, `zones`, `rivers`, `overrides` | `engine/docs/terrain.md` |
 | Forests, grown plants, grass, far forest | `render::recipe_forest`, `plant_growth`, `meadow`, `far_trees` | `engine/docs/vegetation-architecture.md` |
 | Stone walls and surfaces, rock dents | `render::masonry`, `quarried_block`, `stone_surface`, `dents` | `engine/docs/stadium-masonry.md`, `stone-surfaces.md` |
 | Water | `render::water` | `engine/docs/water.md` |
@@ -102,7 +103,7 @@ Packages `sideways` (sim), `cli` (bin `sideways`), `gdcompat`, `sideways-web`. C
 
 - **Assets**
   - Cars `assets/cars/{asti_stradale,mv6,toyama_xr}.glb` (CC BY 4.0, attribution), paints in `data/car_materials.luau`, specs in `data/cars.luau`. Donut Patrol already reuses them. [reusable]
-  - Trees: 8 card trees `assets/trees/cards/*.glb` (made by `games/bake_woodland.py`), fir `.kmesh`, bark/twig/impostor textures. [reusable]
+  - Trees: 8 card trees `assets/trees/cards/*.glb` (made by `games/bake_woodland.py`; planted as a streaming forest by `engine/crates/app/examples/terrain_fly/card_forest.rs`), fir `.kmesh`, bark/twig/impostor textures. [reusable]
   - Props `assets/props/` fern, mossy rocks, stump (Poly Haven CC0). Ground PBR `assets/textures/*.jpg` (23, CC0). Grass clump atlas `assets/grass/` (CC0). HDR sky `assets/sky/sky_2k.hdr` (CC0). [reusable]
 - **Logic**
   - Handling re-exports `physics::vehicle` [shared]; handling bench `sim/src/bench.rs`; pure-pursuit racing bot `sim/src/ai.rs` [reusable].
@@ -184,16 +185,19 @@ Package id stays `warp-theft-auto`. The biggest asset library in the repo. Credi
   - `map_edit`: F2 live layout editor.
 - **Scripts** (`scripts/`): `mesh_glb.py` (texture-free glTF writer) [reusable], car bakers (`split_sedan.py`, `bake_fleet.py`, `bake_sideways_car.py`, `bake_van.py`, `bake_stock_wheel.py`), world bakers (`bake_street.py`, `bake_building_shell.py`, `bake_lounge.py`, `bake_plants.py`, `bake_forest.py`, `bake_cape.py`), audio (`bake_street_audio.py`, `bake_movie_audio.py`). Most take `--check`.
 
-### Rotorwash (`games/rotorwash`): two-seat helicopter sim, pilot and gunner
+### Chopper Duo (`games/rotorwash`): two-seat helicopter sim, pilot and gunner
 
 Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/apache/CREDITS.md`.
 
 - **Assets**
   - `assets/apache/`: copy of Donut Patrol's helicopter (CC BY 4.0).
   - Cockpit layout and mission as Luau data: `data/cockpit.luau`, `data/mission.luau`.
+  - Army camp generated in code, `app/src/camp.rs`: ridge tent, crates under a camouflage net, sandbag ring, fuel drums, lattice mast [reusable, with `kit.rs`]; army lorry and twin gun in `models.rs`.
 - **Logic**
+  - Vehicles that come apart: parts blacken, are shot off, fly, bounce and lie burnt, `app/src/wrecks.rs`, with the parts of a truck and an anti-aircraft gun in `app/src/models.rs` [reusable].
+  - A flying route along valleys (Dijkstra over the ground's height, rings in the air) `sim/src/mission.rs` `route` [reusable].
   - Helicopter flight model (thrust along the mast, ground effect, ETL, SAS, wheels, rotor strikes) `sim/src/flight.rs` [reusable].
-  - Aircraft systems: battery, APU, two turbine starts, generators, rotor governor, cautions `sim/src/systems.rs` [reusable for any vehicle start-up].
+  - Aircraft systems: battery, APU, two turbine starts, generators, rotor governor, cautions `sim/src/systems.rs` [reusable for any vehicle start-up]; what each step sounds, looks and feels like `app/src/wake.rs`.
   - Clickable cockpit: switches as data, ray picking per seat, guards and levers `sim/src/cockpit.rs` [reusable].
   - MFD pages drawn into screen textures (moving map with shaded relief) `app/src/displays.rs` [reusable].
   - Embeds `terrain_fly` as a module (pads, scene_extra hook) `app/src/game.rs`.
@@ -201,7 +205,9 @@ Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/a
   - Hard-surface modelling kit: rounded boxes, lathes, tubes, lofts, rivets, UVs in metres `app/src/kit.rs` [reusable].
   - Surfaces baked on the CPU with normal and roughness maps: worn paint, webbing, tread plate, and printed panels (labels, fasteners, hazard stripes) packed into sheets `app/src/bake.rs` [reusable].
   - Two attack helicopter cockpits `app/src/art.rs`; seated crew, pointing glove, army lorry, twin AA gun (also as thermal picture) `app/src/models.rs` [reusable].
-  - PC VR with the full renderer (OpenXR via `warp_xr::run_desktop`), sensor picture laid into both eyes as a window at infinity `app/src/xr.rs` [reusable pattern].
+  - PC VR with the full renderer (OpenXR via `warp_xr::run_desktop`), a camera's picture as all a player sees, steered with the head, and flight data standing in the windscreen instead of on the head `app/src/xr.rs` [reusable pattern].
+  - Start menu for headset pointer, pad and keyboard with saved settings `app/src/menu.rs` [reusable pattern].
+- **Sounds** (synth patches in Luau, `sounds/`): APU, turbine, helicopter rotor with blade slap, wind, avionics hum; toggles, keys, levers, contactor, caution, horn; boost pump, generator, servos, brake releases, light-off, pen on paper, ready cue; chain gun, shell burst, explosion, flak, hits [reusable].
 
 ### Hollowhearth (`games/hollowhearth`): paper-diorama co-op survival sandbox
 
@@ -249,22 +255,24 @@ All art is Warp primitives; 9 synth patches `sounds/*.luau`.
 ### Hexstead (`games/hexstead`): hex-island settling board game, 1-6 with phones
 
 - **Assets**: Warp Vegetation card trees in six forms per species (`assets/trees`, made by `tools/tree_forms.py`) [reusable]. Phone companion `phone/` with trading and a fanned hand of painted cards. Goods cards as glb and WebP plus SVG emblems, made by `tools/make_cards.js` and `tools/cards_glb.py` from renders of the game itself [reusable pattern]. Alegreya HUD fonts `fonts/` (game.toml `fonts`, the first game with its own HUD font). Synth patches `sounds/cues.luau` (dice clatter, thunder, fireworks, fanfare) [reusable].
-- **Logic** (`lib/`): `rules` (hex board, setup snake, dice, storm, trades between players, harbours, Long Road, phone views) [reusable for hex board games], `rules_test`, `bot`, `terrain` (hex field heights with beaches), `island` (chunked packed ground, sea and lake meshes, built in steps), `decor` (field dressing), `pieces` (villages and roads that rise, build hints), `die` (a die as real geometry with hollow pips, any size) [reusable], `life` (villagers and ox carts on a road graph, sailing boats, a gull flock in one reshape mesh, leaping dolphins) [reusable], `show` (giant dice with chosen faces, 3D cards that rise and fly, storm cloud with lightning, fireworks) [reusable], `tv` (event camera and board-game overlay) [reusable pattern], `mk` (flat mesh builder with colour and finish in uv) [reusable].
-- **Shader**: blended field materials with verges, depth-coloured water with surf, plaster/wood/tile props, dice pips.
+- **Logic** (`lib/`): `rules` (hex board, setup snake, dice, storm, trades between players, harbours, Long Road, phone views) [reusable for hex board games], `rules_test`, `bot`, `terrain` (hex field heights with beaches), `island` (chunked packed ground, sea and lake meshes, built in steps), `decor` (field dressing), `pieces` (villages and roads that rise, build hints), `die` (a die as real geometry with hollow pips, any size) [reusable], `life` (villagers and ox carts on a road graph, a ship per player with their colours on the sail, a gull flock in one reshape mesh, leaping dolphins) [reusable], `flags` (cloth banners and sails with folds, border and a round medallion that turn to the camera) [reusable], `pool` (generated meshes made in init and rewritten later, so a new level never rebuilds the renderer) [reusable], `show` (giant dice with chosen faces, 3D cards that rise and fly, storm cloud with lightning, fireworks) [reusable], `tv` (event camera and board-game overlay) [reusable pattern], `mk` (mesh builder, four vertices a face, colour and finish in uv) [reusable], `house` (timber-framed house with shutters, eaves and chimney at any size) [reusable].
+- **Shader**: blended field materials with verges, rock with its own relief (`hx_ridge`, noise and its slope in one look-up) [reusable], depth-coloured water with surf, plaster/wood/tile/stone/cobble props, a thunderhead, dice pips.
 
 ### Hidden Armies (`games/hidden-armies`): hidden-rank battle board game, 1-6 with phones
 
 Two armies of 16 sculpted figures on an 8 x 8 stone dais between two castles; each phone shows its own side's ranks, the TV shows hooded standard bearers until a battle turns both pieces face up and plays a short film. People split into two teams that share an army.
 
 - **Assets**: made by this game's own Blender scripts `tools/sculpt` [reusable: posed humans from MakeHuman's CC0 body, plate armour, simulated cloaks, hoods, shields, a dragon, one-call bake to colour/normal/ORM]. `assets/pieces` (eleven figures x two armies: dragon, wizard, captain, knight, soldier, sapper, scout, spy, standard bearer, powder trap, crown; about 12k triangles, 1024 px maps, `_low` versions for phones) [reusable], `assets/court` (dais with pools, two castles, ruined colonnade, fire basket, flagstone ground, ring of snow peaks) [reusable], `assets/trees` (four spruces of needle-drawn bough cards, `tools/sculpt/spruce.py`, 1,540 leaf triangles or 636 for phones; hold up close to the camera, no wind) [reusable]. Walls use Sideways' CC0 `stone_wall_04` and `rock_face_03`. Fonts Cinzel and Alegreya Sans (SIL OFL). Synth patches `sounds/*.luau` copied from Growing Guns (melee, card flip, explosion, ion burst, sizzle, pling) and Hollowhearth (roar, step, tumble, hit). Phone page `phone/` (board grid with figure portraits, setup swaps, legal-move taps, stone-and-metal plaques) [reusable template for phone board games].
-- **Logic** (`lib/`): `rules` (pure hidden-rank rules: battles, scouts, lakes, two-square rule, private views per side) [reusable], `rules_test`, `bot` (plays from its own side's view only) [reusable pattern], `figures` (model per rank and army), `board` (the court; `fire`: soft GPU-particle fire) [fire reusable], `show` (moves, battle films per winner kind: dragon fire, wizard bolt, powder trap, sapper, spy, steel; picks the sunny camera side and clears the shot; light flashes, camera shake) [reusable pattern for board-game battles], `tv` (cut-corner plaques, heater shields, crests, battle card with `hud.polygon`) [reusable]. `rng` is a copy of Bombing Bugs'.
+- **Logic** (`lib/`): `rules` (pure hidden-rank rules: battles, scouts, lakes, two-square rule, private views per side) [reusable], `rules_test`, `bot` (plays from its own side's view only) [reusable pattern], `figures` (model per rank and army, the players' heads on every flag, turned poles) [`standard` reusable], `board` (the court; `fire`: soft GPU-particle fire) [fire reusable], `show` (moves, battle films per winner kind: dragon fire, wizard bolt, powder trap, sapper, spy, steel; picks the sunny camera side and clears the shot; light flashes, camera shake) [reusable pattern for board-game battles], `tv` (cut-corner plaques, heater shields, crests, battle card with `hud.polygon`) [reusable]. `rng` is a copy of Bombing Bugs'.
 - **Shader**: marble and slate slabs, pool water over a mosaic floor, carved stone, flagstones and grass, rock and snow, gold and silver.
 
 ### Goose Trail (`games/goose-trail`): the goose game (ganzenbord), 1-6 with phones
 
-- **Assets**: no model files, all procedural clay. Synth patches copied from Growing Guns, Hollowhearth and Bombing Bugs, plus its own `sounds/honk.luau` (goose honk) [reusable]. Phone page `phone/` (one big Throw button, dice, standings) [reusable for dice games].
-- **Logic** (`lib/`): `rules` (complete traditional goose game, pure data) [reusable], `rules_test`, `trail` (spiral path of 64 stones on an island, a scene per special square), `pieces` (clay geese with flapping wings, dice with `UPRIGHT` face rotations) [reusable], `show` (dice throw, hops, flights, camera, HUD), `shapes` (clay shape helpers). `clay` and `rng` are copies of Bombing Bugs'.
-- **Shader**: Bombing Bugs' clay plus animated lake water (kind 3).
+64 stones spiral over an island in a mountain lake to a golden pavilion; the TV plays every throw as a film (bridge, inn, maze, well, cage, skeleton).
+
+- **Assets**: made by Blender scripts `tools/sculpt` on Hidden Armies' kit [reusable: feathers laid row by row, stone walls and arches, timber frames, tiled roofs, hedges with folded box leaves (`isle.py` `leaves`), lettering inlaid in stone]. `assets/goose` (white goose standing and flying, spread wing; 1024 px bakes) [reusable], `assets/isle` (64 numbered stones, village: gate, jetty, boat, inn, prison tower, well, graves, pavilion; bridge, hedge maze, rocks, skeleton, bone die, iron cage, lake and snow peaks) [die, cage, skeleton, inn, well reusable]. Spruces from Hidden Armies, birch and broadleaf from Hexstead. Fonts Cinzel and Alegreya Sans (SIL OFL). Synth patches copied from Growing Guns, Hollowhearth and Bombing Bugs, plus its own `sounds/honk.luau` [reusable]. Phone page `phone/` (Throw button, dice, a map photographed from the game with every player on it, a goose whose scarf is dyed by a CSS mask) [reusable for race and dice games].
+- **Logic** (`lib/`): `rules` (complete traditional goose game, pure data) [reusable], `rules_test`, `trail` (spiral path, scenery, and `SHOT`: a camera side per square that keeps clear of what stands there and turns smoothly along the path) [reusable pattern], `pieces` (goose with two poses, flapping wings and a scarf mesh per player colour; a medal with the player's portrait, dice with `UPRIGHT` face rotations) [reusable], `show` (throws as films, camera; `shown` keeps the boards from giving away the end), `tv` (oak and brass boards, name tags, headlines) [reusable]. `rng` is a copy of Bombing Bugs'.
+- **Shader**: limestone and slate slabs with cracks, walls, tiles, plaster, timber, hedge, gravel path in grass, lake with `warp_water`, forested snow peaks.
 
 ### Neon Siege (`games/neon-siege`): co-op twin-stick shooter, 24 waves
 
@@ -290,7 +298,7 @@ Capsules collect orbs, split screen, bot chases nearest orb. Same files as the `
 - `games/human-portraits`: twelve portraits; its `game.toml` documents every `[humans.*]` profile field.
 - `games/motion-lab`: spider, walker on stairs, runner, GPU swarm of 1000 (`engine/docs/motion.md`).
 - `games/pine-lab`: Jeffrey pine growth tuning panel; values go into `Species::jeffrey_pine()` in `render/src/plant_growth.rs`.
-- `games/bake_woodland.py`: bakes the shared trees once into Sideways, SpaceRacer and Donut Patrol (`--check`).
+- `games/bake_woodland.py`: bakes the shared trees once into Sideways, SpaceRacer and Donut Patrol, and juniper, shrub, dwarf birch and desert shrub into `engine/assets/shrubs` (`--check`).
 - `examples/hollowhearth-mods`: reference mod for the Hollowhearth mod API.
 
 ## Lobby
@@ -326,12 +334,11 @@ Known copies and look-alikes. When you touch one, consider lifting it into the
 kit or engine and update this list.
 
 - Seeded RNG: `games/bombing-bugs/lib/rng.module.luau`, `games/downhill-rush/lib/rng.module.luau` `games/hidden-armies/lib/rng.module.luau` and `games/goose-trail/lib/rng.module.luau` are the same xorshift32; Pocket Aces has its own. Candidate `kit/rng`.
-- Packed-colour mesh builders: `bombing-bugs/lib/clay` (smooth; copied into `goose-trail/lib/clay`) and `downhill-rush/lib/lowpoly` (flat) write the same `world.reshape` layout, each with its own WGSL unpack. Candidate `kit/mesh` plus a shared WGSL snippet.
+- Packed-colour mesh builders: `bombing-bugs/lib/clay` (smooth) and `downhill-rush/lib/lowpoly` (flat) write the same `world.reshape` layout, each with its own WGSL unpack. Candidate `kit/mesh` plus a shared WGSL snippet.
 - Round flow (countdown, play, results, first to N) is rewritten in Bombing Bugs, Downhill Rush, Neon Trails, Stack Together and Hello Warp instead of `kit/round`.
 - Box people and Human/box LOD: `dead-miles/lib/figure` and `lib/body`; compare `kit/crowd`.
 - Card trees: `games/sideways/assets/trees/cards/*.glb` and `games/spaceracer/assets/trees/*.glb` are byte-identical. Candidate engine asset folder.
 - `gdcompat` lives in `games/sideways/determinism` but Sideways, SpaceRacer and Spellstorm use it. Growing Guns has a second PCG32. Candidate `engine/crates`.
-- Clay shape helpers (`cyl`, `lathe`, `box`, `panel`, `pack`): `goose-trail/lib/shapes`. Candidate `kit/mesh` with the clay builder.
 - Splitscreen Club adapters: one per Rust game (`sideways/app/src/splitscreen_club.rs`, `*/app/src/party.rs`).
 - Luau sound-patch hosts: `growing-guns/app/src/sounds.rs` and `spellstorm/app/src/sound.rs`. Candidate `audio` crate.
 - Racing pieces: chase cameras and race HUDs in Sideways and SpaceRacer.
@@ -342,6 +349,7 @@ kit or engine and update this list.
 ## Find by need
 
 - **A car to drive or crash**: engine `vehicles` + Donut Patrol `assets/cars/` + `vehicles`/`detachment` modules; Rust: `physics::vehicle`, Sideways car visuals.
+- **A player's picture in the world**: `kit/face` with `players.show_face`; flags in Hidden Armies `figures`, medals in Goose Trail `pieces`.
 - **People**: Warp Humans (`humans`, `kit/crowd`); crowds in stands `render::crowd`; panic and traffic in Donut Patrol; body language at a table in Pocket Aces `acting`.
 - **A city or village**: `kit/building`/`footprint`/`masonry`, `games/hill-town`, Donut Patrol `world`, `room`, `facade`, `doors`, street props; Dead Miles `land`/`interior` for quick box towns.
 - **Outdoor nature**: engine terrain and vegetation, Sideways scenery generators, Downhill Rush `course`/`mountain` for one analytic slope.
@@ -350,6 +358,6 @@ kit or engine and update this list.
 - **Sound**: `sounds/*.luau` patches in Growing Guns, Hollowhearth, Donut Patrol, Dead Miles; recorded CC0 sets in Spellstorm (fantasy), SpaceRacer (sci-fi), Growing Guns (crowd), Donut Patrol (panic, guns), Game Room (UI).
 - **Platforming**: `kit/controller` platformer, Relay Keepers `jump`, Game Room `sim`.
 - **Card and table games**: Pocket Aces `rules`, cards and chips generator, phone companion.
-- **Board games with phones**: Hidden Armies `rules` (hidden information per side), `phone/` board grid, `show` battle films; Goose Trail dice (`pieces.die`), spiral track, Throw-button phone page. Hexstead: hex board with phone picker and trading, glossy dice with hollow pips (`die`), painted goods cards (`tools/make_cards.js`), villagers, boats and gulls (`life`).
+- **Board games with phones**: Hidden Armies `rules` (hidden information per side), `phone/` board grid, `show` battle films; Goose Trail dice (`pieces.die`), spiral track, Throw-button phone page. Hexstead: hex board with phone picker and trading, glossy dice with hollow pips (`die`), painted goods cards (`tools/make_cards.js`), villagers, ships and gulls (`life`), player banners (`flags`), timber-framed houses from one call (`house`), a storm cloud mesh (`show`).
 - **Modding**: Hollowhearth `lib/mod*`, Growing Guns `mods/`, Spellstorm `mods/`, `engine/docs/mods.md`.
 - **UI**: `lobbies/game-room/DESIGN.md` first, then `kit/ui`.

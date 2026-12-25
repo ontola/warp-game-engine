@@ -146,7 +146,7 @@ pub(super) fn read(gpu: &Gpu, inputs: Vec<Input>) -> Result<Vec<MeadowAggregateR
             pending.push(Pending { output, name, format, size: input.size, bytes_per_pixel, layout, buffer });
         }
     }
-    gpu.queue.submit([encoder.finish()]);
+    gpu.submit([encoder.finish()]);
     let (tx, rx) = std::sync::mpsc::channel();
     for (index, read) in pending.iter().enumerate() {
         let tx = tx.clone();

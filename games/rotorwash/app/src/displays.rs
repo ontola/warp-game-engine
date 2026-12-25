@@ -10,9 +10,11 @@ use glam::{Vec2, Vec3};
 use render::hud::{FontFace, HudDrawList, HudImage, ImageFilter, TextAlign, TextRun};
 use render::picture::Picture;
 use crate::art;
-use rotorwash::cockpit::Seat;
+use crate::wake::{Waiting, Wake};
+use rotorwash::mission::Phase;
+use rotorwash::cockpit::{Kind, Seat};
 use rotorwash::systems::{EngineState, Lever};
-use rotorwash::{Page, World};
+use rotorwash::{Page, Sight, World};
 use std::sync::Arc;
 
 const MAP: HudImage = HudImage(0x524f_544f_0001);
@@ -26,6 +28,7 @@ const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 const AMBER: [f32; 4] = [1.0, 0.72, 0.2, 1.0];
 const RED: [f32; 4] = [1.0, 0.25, 0.2, 1.0];
 const WHITE: [f32; 4] = [0.9, 0.95, 0.9, 1.0];
+const TIP: [f32; 4] = [0.012, 0.020, 0.016, 1.0];
 const CYAN: [f32; 4] = [0.4, 0.85, 1.0, 1.0];
 const MAGENTA: [f32; 4] = [1.0, 0.4, 0.9, 1.0];
 
@@ -63,9 +66,11 @@ impl Relief {
 
 struct Pen<'a> { list: &'a mut HudDrawList, k: f32, clip: [f32; 4], id: u64 }
 impl<'a> Pen<'a> {
-    fn new(list: &'a mut HudDrawList) -> Self {
+    /// `page`: which display this is. Its texts keep their own ids, so the
+    /// screen they take turns on need not shape them again.
+    fn new(list: &'a mut HudDrawList, page: u64) -> Self {
         let size = list.size[0] as f32;
-        Self { k: size / S, clip: [0.0, 0.0, size, size], id: 0, list }
+        Self { k: size / S, clip: [0.0, 0.0, size, size], id: page << 16, list }
     }
     /// Draw only inside `[x, y, w, h]` until the next call.
     fn within(&mut self, r: [f32; 4]) { self.clip = r.map(|v| v * self.k); }
@@ -79,13 +84,15 @@ impl<'a> Pen<'a> {
     fn fill(&mut self, p: &[Vec2], c: [f32; 4]) { let p: Vec<[f32; 2]> = p.iter().map(|q| (*q * self.k).to_array()).collect(); self.list.smooth_polygon(&p, c, self.clip); }
     fn ring(&mut self, at: Vec2, r: f32, w: f32, c: [f32; 4]) { self.list.ring((at * self.k).to_array(), r * self.k, w * self.k, c, self.clip); }
     fn arc(&mut self, at: Vec2, r: f32, from: f32, to: f32, w: f32, c: [f32; 4]) { self.list.arc((at * self.k).to_array(), r * self.k, from, to, w * self.k, c, self.clip); }
-    /// Text with its capitals centred on `at`'s height.
+    /// Text with its capitals centred on `at`'s height. On whole pixels: the
+    /// glyph atlas keeps a picture of a letter for every quarter of a pixel
+    /// it is drawn at, and names that glide over the map would fill it.
     fn text(&mut self, s: impl Into<String>, at: [f32; 2], size: f32, c: [f32; 4], align: TextAlign) {
         self.id += 1;
         let c = c.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
         let x = match align { TextAlign::Left => at[0], TextAlign::Center => at[0] - 300.0, TextAlign::Right => at[0] - 600.0 };
         let b = self.clip;
-        self.list.text.push(TextRun { id: self.id, text: s.into(), position: [x * self.k, (at[1] - size * 0.62) * self.k], bounds: [b[0], b[1], b[0] + b[2], b[1] + b[3]],
+        self.list.text.push(TextRun { id: self.id, text: s.into(), position: [(x * self.k).round(), ((at[1] - size * 0.62) * self.k).round()], bounds: [b[0], b[1], b[0] + b[2], b[1] + b[3]],
             font_size: size * self.k, color: c, font: FontFace::Body, align, width: 600.0 * self.k });
     }
     /// A framed value on black.
@@ -133,7 +140,7 @@ fn degrees(heading: f32) -> i32 { heading.to_degrees().rem_euclid(360.0).round()
 
 /// Draw display `side` of `seat`'s cockpit.
 pub fn draw(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, relief: Option<&Relief>) {
-    let mut pen = Pen::new(list);
+    let mut pen = Pen::new(list, (seat.index() * 2 + side) as u64);
     let sys = &world.systems;
     let mfd = world.mfd[seat.index()][side];
     if !sys.mfd_on(seat.index(), side) {
@@ -141,6 +148,12 @@ pub fn draw(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, reli
             pen.text("SELF TEST", [256.0, 226.0], 40.0, GREEN, TextAlign::Center);
             pen.frame([136.0, 266.0, 240.0, 22.0], 2.0, DIM);
             pen.rect([140.0, 270.0, 232.0 * (sys.avionics / 3.0).clamp(0.0, 1.0), 14.0], GREEN);
+            // Its tests tick off one by one.
+            for (k, name) in ["MEMORY", "GRAPHICS", "NAVIGATION", "SENSORS"].into_iter().enumerate() {
+                let y = 322.0 + k as f32 * 30.0;
+                if sys.avionics > 0.35 + k as f32 * 0.6 { pen.text(name, [140.0, y], 24.0, DIM, TextAlign::Left); }
+                if sys.avionics > 0.8 + k as f32 * 0.6 { pen.text("OK", [372.0, y], 24.0, GREEN, TextAlign::Right); }
+            }
         }
         return;
     }
@@ -149,18 +162,58 @@ pub fn draw(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, reli
         Page::Tsd => map_page(&mut pen, world, mfd.range, relief),
         Page::Flt => flight_page(&mut pen, world),
         Page::Chk => checklist_page(&mut pen, world),
+        Page::Cam => camera_page(&mut pen, world),
     }
     pen.all();
     // The page's name beside its key, cautions along the bottom.
-    let name = match mfd.page { Page::Eng => "ENG", Page::Tsd => "TSD", Page::Flt => "FLT", Page::Chk => "CHK" };
+    let name = match mfd.page { Page::Eng => "ENG", Page::Tsd => "TSD", Page::Flt => "FLT", Page::Chk => "CHK", Page::Cam => "CAM" };
     pen.boxed(name, [44.0, 30.0], 76.0, 30.0, WHITE);
-    let shown: Vec<_> = sys.cautions.iter().rev().take(2).collect();
+    let shown: Vec<_> = sys.cautions.iter().rev().take(if mfd.page == Page::Cam { 1 } else { 2 }).collect();
     for (k, c) in shown.iter().enumerate() {
         let y = 490.0 - k as f32 * 36.0;
         let colour = if c.warning() { RED } else { AMBER };
         pen.rect([0.0, y - 18.0, S, 36.0], [0.0, 0.0, 0.0, 0.86]);
         pen.text(c.text(), [256.0, y], 26.0, colour, TextAlign::Center);
     }
+}
+
+/// The gunner's camera for the pilot. The live picture (`rig`) covers the
+/// middle while the pilot looks this way; without it, where the gunner looks.
+fn camera_page(pen: &mut Pen, world: &World) {
+    let armed = world.systems.master_arm && world.systems.gun;
+    pen.text("GUNNER", [96.0, 30.0], 30.0, GREEN, TextAlign::Left);
+    pen.text(if armed { format!("GUN {}", world.rounds_left) } else { "SAFE".into() }, [498.0, 30.0], 30.0, if armed { AMBER } else { DIM }, TextAlign::Right);
+    regard(pen, world, Vec2::new(256.0, 256.0), Vec2::new(210.0, 115.0), world.gunner_line(1.0).0);
+}
+
+/// Half the height of the frame that stands for the gunner's picture, as a
+/// share of half the width of all they can reach: a clear step for each zoom.
+/// To scale the two closest would vanish.
+pub fn footprint(zoom: f32) -> f32 {
+    const SHARE: [f32; 4] = [0.235, 0.13, 0.076, 0.045];
+    let (i, t) = ((zoom.max(0.0) as usize).min(2), zoom.clamp(0.0, 3.0));
+    SHARE[i] + (SHARE[i + 1] - SHARE[i]) * (t - i as f32)
+}
+
+/// How much closer than the widest a zoom step looks.
+pub fn magnified(zoom: f32) -> f32 { let k = rotorwash::TADS_FOV; k[0] / k[(zoom.round().max(0.0) as usize).min(k.len() - 1)] }
+
+/// The nose sight's field of regard: the camera's footprint and the gun's cross.
+fn regard(pen: &mut Pen, world: &World, c: Vec2, r: Vec2, line: Vec2) {
+    let (rx, ry) = (r.x, r.y);
+    pen.frame([c.x - rx, c.y - ry, rx * 2.0, ry * 2.0], 2.0, DIM);
+    let (lo, hi) = rotorwash::ELEVATION_LIMITS;
+    let place = |a: Vec2| c + Vec2::new(a.x / rotorwash::AZIMUTH_LIMIT * rx, (0.5 - (a.y - lo) / (hi - lo)) * 2.0 * ry);
+    let zero = place(Vec2::ZERO);
+    pen.line(Vec2::new(c.x - rx, zero.y), Vec2::new(c.x + rx, zero.y), 1.5, FAINT);
+    pen.line(Vec2::new(c.x, c.y - ry), Vec2::new(c.x, c.y + ry), 1.5, FAINT);
+    let eye = place(line);
+    let half = footprint(world.zoom) * rx;
+    pen.frame([eye.x - half * 1.33, eye.y - half, half * 2.66, half * 2.0], 3.0, GREEN);
+    let g = place(world.turret);
+    let gun = if world.systems.master_arm && world.systems.gun { AMBER } else { DIM };
+    pen.line(g - Vec2::X * 14.0, g + Vec2::X * 14.0, 3.0, gun);
+    pen.line(g - Vec2::Y * 14.0, g + Vec2::Y * 14.0, 3.0, gun);
 }
 
 fn engine_page(pen: &mut Pen, world: &World) {
@@ -234,9 +287,10 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
         pen.line(last, p, 3.5, colour);
         if i + 1 == world.plan.waypoints.len() { pen.ring(p, (world.plan.objective_radius * px).max(12.0), 3.0, colour); }
         else { for k in 0..4 { let q = |k: i32| p + [Vec2::Y, Vec2::X, -Vec2::Y, -Vec2::X][k as usize % 4] * 12.0; pen.line(q(k), q(k + 1), 3.0, colour); } }
-        let short = w.name.split(' ').next().unwrap_or(&w.name);
-        // Not under the block at the top right that names the active one.
-        if p.x < 330.0 || p.y > 110.0 { pen.text(short, [p.x + 18.0, p.y - 14.0], 26.0, colour, TextAlign::Left); }
+        // Only where to now and where it ends, and not under the block at the
+        // top right that names the active one.
+        let named = active || i + 1 == world.plan.waypoints.len();
+        if named && (p.x < 330.0 || p.y > 110.0) { pen.text(w.name.as_str(), [p.x + 18.0, p.y - 14.0], 26.0, colour, TextAlign::Left); }
         last = p;
     }
     // Known targets near the objective, once within 3 km.
@@ -326,11 +380,94 @@ fn checklist_page(pen: &mut Pen, world: &World) {
     }
 }
 
+/// What a clean sheet is painted with.
+pub const PAPER: [f32; 4] = [0.93, 0.91, 0.83, 1.0];
+
+/// How a switch stands, in a word; empty for one without a state.
+pub fn state(world: &World, seat: Seat, i: usize) -> String {
+    let (sw, look) = (&world.cockpit.switches[i], world.look(i));
+    match sw.kind {
+        Kind::Lever => ["OFF", "IDLE", "FLY"][look.position as usize].into(),
+        Kind::Guarded if !look.guard_open => "GUARD CLOSED".into(),
+        Kind::Toggle | Kind::Guarded => if look.position > 0.5 { "ON" } else { "OFF" }.into(),
+        Kind::Grip if sw.id == "cyclic" => if world.flying == Some(seat) { "YOU FLY" } else { "FREE" }.into(),
+        _ => match sw.id.as_str() {
+            "sight" => if world.sight == Sight::Tads { "CAMERA" } else { "EYES" }.into(),
+            "head_aim" => if world.head_aim { "ON" } else { "OFF" }.into(),
+            "tads_lock" => if world.locked().is_some() { "LOCKED" } else { "FREE" }.into(),
+            "vision" => world.vision[seat.index()].label().into(),
+            "tads_zoom" => ["WIDE", "MEDIUM", "NARROW", "CLOSE"][world.tads_fov].into(),
+            _ => String::new(),
+        },
+    }
+}
+
+/// `text` in lines of at most `most` letters.
+pub fn wrap(text: &str, most: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split_whitespace() {
+        let line = lines.last_mut().unwrap();
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > most { lines.push(word.into()); }
+        else { if !line.is_empty() { line.push(' '); } line.push_str(word); }
+    }
+    lines
+}
+
+/// The card beside the switch a hand points at: its name and how it stands on
+/// the first [`TIP_ROWS`]`[0]` units, and below that how it works.
+pub const TIP_ROWS: [f32; 2] = [52.0, 176.0];
+pub fn tip(list: &mut HudDrawList, world: &World, i: usize, more: bool) {
+    let sw = &world.cockpit.switches[i];
+    let mut pen = Pen::new(list, 7);
+    pen.rect([0.0, 0.0, S, TIP_ROWS[1]], TIP);
+    pen.frame([0.0, 0.0, S, TIP_ROWS[usize::from(more)]], 3.0, DIM);
+    pen.text(sw.name.clone(), [18.0, 27.0], 31.0, WHITE, TextAlign::Left);
+    pen.text(state(world, sw.seat, i), [S - 18.0, 27.0], 26.0, GREEN, TextAlign::Right);
+    if !more { return; }
+    let lines = wrap(&sw.help, 46);
+    for (k, line) in lines.into_iter().enumerate() { pen.text(line, [18.0, 70.0 + k as f32 * 26.0], 23.0, WHITE, TextAlign::Left); }
+}
+
+/// The start-up checklist on paper: printed once, each finished step struck
+/// through in pen. 384 by 512 units of the layer.
+pub fn paper(list: &mut HudDrawList, world: &World, wake: &Wake) {
+    const INK: [f32; 4] = [0.10, 0.10, 0.11, 1.0];
+    const GREY: [f32; 4] = [0.42, 0.41, 0.38, 1.0];
+    const PEN: [f32; 4] = [0.08, 0.14, 0.55, 1.0];
+    const W: f32 = 384.0;
+    let mut pen = Pen::new(list, 6);
+    pen.text("START-UP", [20.0, 34.0], 28.0, INK, TextAlign::Left);
+    pen.text("L / R: CONSOLE", [W - 20.0, 36.0], 15.0, GREY, TextAlign::Right);
+    pen.rect([18.0, 54.0, W - 36.0, 2.5], INK);
+    let steps = &world.plan.checklist;
+    let extra = steps.iter().filter(|s| s.text.contains(". ")).count() as f32;
+    let row = (440.0 / (steps.len() as f32 + extra * 0.72)).min(30.0);
+    let mut y = 60.0 + row * 0.6;
+    for (i, step) in steps.iter().enumerate() {
+        let (what, more) = step.text.split_once(". ").unwrap_or((&step.text, ""));
+        let (name, action) = what.split_once(" - ").unwrap_or((what, ""));
+        let size = row * 0.86;
+        pen.text(step.side.clone(), [24.0, y], size * 0.8, GREY, TextAlign::Center);
+        pen.text(name, [40.0, y], size, INK, TextAlign::Left);
+        pen.text(action, [W - 18.0, y], size, INK, TextAlign::Right);
+        let top = y;
+        if !more.is_empty() { y += row * 0.72; pen.text(more, [W - 18.0, y], size * 0.72, INK, TextAlign::Right); }
+        if world.progress.done[i] {
+            // One quick stroke by hand: never quite level, never quite straight.
+            let wild = |k: usize| ((i * 7 + k * 13) as f32 * 1.7).sin();
+            let (a, b) = (Vec2::new(32.0 + wild(0) * 5.0, top + wild(1) * 3.0), Vec2::new(W - 16.0 + wild(2) * 6.0, top + wild(3) * 3.5));
+            let at = |t: f32| a.lerp(b, t) + Vec2::Y * ((t * 3.1 + i as f32).sin() * 1.6);
+            for k in 0..(wake.stroke(i) * 12.0).ceil() as usize { pen.line(at(k as f32 / 12.0), at((k + 1) as f32 / 12.0), 2.6, PEN); }
+        }
+        y += row;
+    }
+}
+
 /// The up-front display (the layer's top strip) and the standby gauges.
-pub fn aux(list: &mut HudDrawList, world: &World) {
-    let mut pen = Pen::new(list);
+pub fn aux(list: &mut HudDrawList, world: &World, wake: &Wake) {
+    let mut pen = Pen::new(list, 4);
     let sys = &world.systems;
-    if sys.dc() {
+    if sys.dc() && !wake.dip() {
         // Amber text, three columns as on the real one: warnings, cautions, advice.
         let deep = art::UFD[3] * S;
         let columns = [("WARN", true), ("CAUTION", false)];
@@ -338,17 +475,31 @@ pub fn aux(list: &mut HudDrawList, world: &World) {
             let x = 10.0 + k as f32 * 178.0;
             let list: Vec<_> = sys.cautions.iter().filter(|c| c.warning() == warning).collect();
             pen.text(title, [x, 14.0], 15.0, DIM, TextAlign::Left);
+            if wake.lamp_test() { pen.text("LAMP TEST", [x, 40.0], 24.0, if warning { RED } else { AMBER }, TextAlign::Left); continue; }
             for (row, c) in list.iter().rev().take(3).enumerate() {
                 let short = c.text().split([':', '-']).next().unwrap_or("").trim().to_string();
                 pen.text(short, [x, 34.0 + row as f32 * 20.0], 19.0, if warning { RED } else { AMBER }, TextAlign::Left);
             }
             pen.line(Vec2::new(x + 168.0, 6.0), Vec2::new(x + 168.0, deep - 6.0), 1.0, DIM);
         }
-        let radio = [("LINK", if world.flying.is_some() { "ON CTRL" } else { "NO CTRL" }.to_string()), ("ROUNDS", world.rounds_left.to_string()), ("TIME", { let t = world.tick as u32 / 120; format!("{:02}:{:02}", t / 60, t % 60) })];
-        for (row, (name, value)) in radio.into_iter().enumerate() {
+        let time = { let t = world.tick as u32 / 120; ("TIME", format!("{:02}:{:02}", t / 60, t % 60), GREEN) };
+        let rows = if world.progress.phase == Phase::StartUp {
+            // While it wakes: the fuel, and what the crew is waiting for or
+            // which lever wants moving now.
+            let psi = wake.fuel * 32.0;
+            let busy = match Wake::waiting(world) {
+                Some(Waiting::For(name, share)) => (name, format!("{:.0} %", share * 100.0), AMBER),
+                Some(Waiting::Lever(i)) => ("", format!("PWR {} IDLE", i + 1), if world.tick / 20 % 2 == 0 { GREEN } else { DIM }),
+                None => ("LINK", if world.flying.is_some() { "ON CTRL" } else { "NO CTRL" }.to_string(), GREEN),
+            };
+            [("FUEL", format!("{psi:.0} PSI"), if psi > 28.0 { GREEN } else { AMBER }), busy, time]
+        } else {
+            [("LINK", if world.flying.is_some() { "ON CTRL" } else { "NO CTRL" }.to_string(), GREEN), ("ROUNDS", world.rounds_left.to_string(), GREEN), time]
+        };
+        for (row, (name, value, colour)) in rows.into_iter().enumerate() {
             let y = 18.0 + row as f32 * 26.0;
             pen.text(name, [366.0, y], 17.0, DIM, TextAlign::Left);
-            pen.text(value, [504.0, y], 21.0, GREEN, TextAlign::Right);
+            pen.text(value, [504.0, y], 21.0, colour, TextAlign::Right);
         }
     }
     // Standby attitude: a gyro of its own, so always alive.
@@ -386,27 +537,13 @@ pub fn aux(list: &mut HudDrawList, world: &World) {
 /// The gunner's sight page: where the sight looks, what it is set to and
 /// the gun, shown while no live picture is rendered for the display.
 pub fn tedac(list: &mut HudDrawList, world: &World) {
-    let mut pen = Pen::new(list);
+    let mut pen = Pen::new(list, 5);
     let sys = &world.systems;
     if !sys.ac() { return; }
     let (w, h) = (S, S * art::TEDAC_UV[3]);
-    let c = Vec2::new(w * 0.5, h * 0.46);
-    // The field of regard with the sight's footprint and the gun's cross.
-    let (rx, ry) = (190.0, 104.0);
-    pen.frame([c.x - rx, c.y - ry, rx * 2.0, ry * 2.0], 2.0, DIM);
-    let (lo, hi) = rotorwash::ELEVATION_LIMITS;
-    let place = |a: Vec2| c + Vec2::new(a.x / rotorwash::AZIMUTH_LIMIT * rx, (0.5 - (a.y - lo) / (hi - lo)) * 2.0 * ry);
-    let zero = place(Vec2::ZERO);
-    pen.line(Vec2::new(c.x - rx, zero.y), Vec2::new(c.x + rx, zero.y), 1.5, FAINT);
-    pen.line(Vec2::new(c.x, c.y - ry), Vec2::new(c.x, c.y + ry), 1.5, FAINT);
-    let eye = place(world.tads);
-    let half = (rotorwash::TADS_FOV[world.tads_fov] / rotorwash::AZIMUTH_LIMIT * rx * 0.5).max(7.0);
-    pen.frame([eye.x - half * 1.33, eye.y - half, half * 2.66, half * 2.0], 3.0, GREEN);
-    let g = place(world.turret);
+    regard(&mut pen, world, Vec2::new(w * 0.5, h * 0.46), Vec2::new(190.0, 104.0), world.gunner_line(1.0).0);
     let armed = sys.master_arm && sys.gun;
     let gun = if armed { AMBER } else { DIM };
-    pen.line(g - Vec2::X * 14.0, g + Vec2::X * 14.0, 3.0, gun);
-    pen.line(g - Vec2::Y * 14.0, g + Vec2::Y * 14.0, 3.0, gun);
     let head = world.sight == rotorwash::Sight::Head;
     pen.text(if head { "SIGHT HEAD" } else { "SIGHT TADS" }, [14.0, 26.0], 32.0, GREEN, TextAlign::Left);
     pen.text(world.vision[Seat::Gunner.index()].label(), [498.0, 26.0], 32.0, GREEN, TextAlign::Right);

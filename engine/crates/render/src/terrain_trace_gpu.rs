@@ -58,7 +58,7 @@ fn bind(gpu:&Gpu,layout:&wgpu::BindGroupLayout,items:&[(u32,wgpu::BindingResourc
     gpu.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("terrain trace"),layout,entries:&items.iter().map(|(binding,resource)|wgpu::BindGroupEntry{binding:*binding,resource:resource.clone()}).collect::<Vec<_>>()})
 }
 fn pipeline(gpu:&Gpu,layout:&wgpu::BindGroupLayout,source:&str,entry:&str)->wgpu::ComputePipeline{
-    let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some(entry),source:wgpu::ShaderSource::Wgsl(source.into())});
+    let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor{label:Some(entry),source:wgpu::ShaderSource::Wgsl(source.into())});
     let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some(entry),bind_group_layouts:&[Some(layout)],immediate_size:0});
     gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor{label:Some(entry),layout:Some(&pl),module:&module,entry_point:Some(entry),compilation_options:Default::default(),cache: gpu.pipeline_cache()})
 }
@@ -104,7 +104,7 @@ impl GpuHierarchy {
     }
     pub fn read_packed(&self,gpu:&Gpu)->Vec<u8>{
         let read=gpu.device.create_buffer(&wgpu::BufferDescriptor{label:Some("terrain hierarchy proof"),size:self.buffer.size(),usage:wgpu::BufferUsages::MAP_READ|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
-        let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(&self.buffer,0,&read,0,self.buffer.size());gpu.queue.submit([enc.finish()]);
+        let mut enc=gpu.device.create_command_encoder(&Default::default());enc.copy_buffer_to_buffer(&self.buffer,0,&read,0,self.buffer.size());gpu.submit([enc.finish()]);
         read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();let out=read.slice(..).get_mapped_range().unwrap().to_vec();read.unmap();out
     }
 }

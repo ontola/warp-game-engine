@@ -96,7 +96,7 @@ impl Presenter {
             wgpu::TexelCopyTextureInfo{texture:&target,mip_level:0,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::All},
             wgpu::TexelCopyBufferInfo{buffer:&readback,layout:wgpu::TexelCopyBufferLayout{offset:0,bytes_per_row:Some(row),rows_per_image:Some(height)}},
             target.size());
-        let submission=gpu.queue.submit([encoder.finish()]);
+        let submission=gpu.submit([encoder.finish()]);
         let (sender,receiver)=std::sync::mpsc::channel();
         readback.slice(..).map_async(wgpu::MapMode::Read,move|result|{let _=sender.send(result);});
         gpu.device.poll(wgpu::PollType::Wait{submission_index:Some(submission),timeout:Some(std::time::Duration::from_secs(5))}).map_err(|e|format!("Screenshot GPU wait: {e:?}"))?;
@@ -121,7 +121,7 @@ impl Presenter {
                 wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
             ],
         });
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("live presentation"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/present.wgsl").into()) });
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("live presentation"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/present.wgsl").into()) });
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("live presentation"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("live presentation"), layout: Some(&pipeline_layout),
@@ -213,7 +213,7 @@ impl Presenter {
             pass.draw(0..3, 0..1);
         }
         if layer.is_some() { if let Some(profile) = profile.as_mut() { profile.resolve(&mut encoder)?; } }
-        gpu.queue.submit([encoder.finish()]);
+        gpu.submit([encoder.finish()]);
         Ok(())
     }
 
@@ -312,7 +312,7 @@ impl Presenter {
             hud.render(&mut pass)?;
         }
         if hud.is_some() { if let Some(profile) = profile.as_mut() { profile.resolve(&mut encoder)?; } }
-        gpu.queue.submit([encoder.finish()]);
+        gpu.submit([encoder.finish()]);
         Ok(())
     }
 }
@@ -327,7 +327,7 @@ impl HdrComposite {
             wgpu::BindGroupLayoutEntry { binding: 2, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None }, count: None },
             texture(3), texture(4),
         ]});
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("HDR presentation"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/present_hdr.wgsl").into()) });
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("HDR presentation"), source: wgpu::ShaderSource::Wgsl(include_str!("shaders/present_hdr.wgsl").into()) });
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("HDR presentation"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("HDR presentation"), layout: Some(&pipeline_layout),

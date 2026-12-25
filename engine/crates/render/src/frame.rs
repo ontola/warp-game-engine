@@ -51,10 +51,14 @@ struct SplitFullShade {
     surface_pl: wgpu::PipelineLayout,
     light_pl: wgpu::PipelineLayout,
     terms_pl: Option<wgpu::PipelineLayout>,
+    /// KERN_HALF_AO: ambient occlusion at half resolution before the terms.
+    half_ao: Option<HalfAo>,
     /// The constants its kernels are made with: the shade constants for
     /// terrain and the rest together (no `SHADE_CLASS`).
     constants: Vec<(&'static str, f64)>,
 }
+
+struct HalfAo { pipeline: wgpu::ComputePipeline, layout: wgpu::BindGroupLayout, pl: wgpu::PipelineLayout }
 
 /// A kernel of the full split: (label, entry point).
 type SplitKernel = (&'static str, &'static str);
@@ -62,12 +66,16 @@ const SPLIT_SURFACE: SplitKernel = ("shade surface", "shade_full_surface");
 const SPLIT_TERRAIN_SURFACE: SplitKernel = ("shade terrain surface", "shade_full_terrain_surface");
 const SPLIT_GAME_SURFACE: SplitKernel = ("shade game surface", "shade_full_game_surface");
 const SPLIT_TERMS: SplitKernel = ("shade terms", "shade_full_terms");
+/// KERN_HALF_AO: the terms with ambient occlusion from [`SPLIT_HALF_AO`].
+const SPLIT_TERMS_AO: SplitKernel = ("shade terms", "shade_full_terms_ao");
+const SPLIT_HALF_AO: SplitKernel = ("shade ao", "shade_half_ao");
 const SPLIT_LIGHT_TERMS: SplitKernel = ("shade", "shade_full_light_terms");
 const SPLIT_LIGHT: SplitKernel = ("shade", "shade_full_light");
 
 impl SplitFullShade {
     /// The light kernel this split runs (with or without a terms pass).
     fn light_kernel(&self) -> SplitKernel { if self.terms.is_some() { SPLIT_LIGHT_TERMS } else { SPLIT_LIGHT } }
+    fn terms_kernel(&self) -> SplitKernel { if self.half_ao.is_some() { SPLIT_TERMS_AO } else { SPLIT_TERMS } }
 }
 
 /// Gives each [`Renderer`] its id.
@@ -86,6 +94,7 @@ struct SplitBuilt {
     game_surface: Option<wgpu::ComputePipeline>,
     light: wgpu::ComputePipeline,
     terms: Option<wgpu::ComputePipeline>,
+    half_ao: Option<wgpu::ComputePipeline>,
 }
 
 /// What a [`SplitBuilt`] is made from.
@@ -93,6 +102,8 @@ struct SplitJob {
     surface_pl: wgpu::PipelineLayout,
     light_pl: wgpu::PipelineLayout,
     terms_pl: Option<wgpu::PipelineLayout>,
+    half_ao_pl: Option<wgpu::PipelineLayout>,
+    terms_kernel: SplitKernel,
     light_kernel: SplitKernel,
     terrain: bool,
     constants: Vec<(&'static str, f64)>,
@@ -119,8 +130,8 @@ impl ShadeJob {
     fn build(&self) -> Result<ShadeBuilt, String> {
         let (gpu, game_free, constants) = (&self.gpu, &self.game_free, &self.constants);
         crate::shaders::checked(gpu, || {
-            let game_module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade"), source: wgpu::ShaderSource::Wgsl(self.text.as_str().into()) });
-            let free_module = game_free.text.as_deref().map(|text| gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade game-free"), source: wgpu::ShaderSource::Wgsl(text.into()) }));
+            let game_module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("shade"), source: wgpu::ShaderSource::Wgsl(self.text.as_str().into()) });
+            let free_module = game_free.text.as_deref().map(|text| crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("shade game-free"), source: wgpu::ShaderSource::Wgsl(text.into()) }));
             let module_for = |entry: &str| match &free_module { Some(free) if game_free.wants(entry) => free, _ => &game_module };
             let make = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
@@ -142,7 +153,8 @@ impl ShadeJob {
                     terrain_surface: job.terrain.then(|| kernel(&job.surface_pl, SPLIT_TERRAIN_SURFACE)),
                     game_surface: game_free.game_surface().then(|| kernel(&job.surface_pl, SPLIT_GAME_SURFACE)),
                     light: kernel(&job.light_pl, job.light_kernel),
-                    terms: job.terms_pl.as_ref().map(|layout| kernel(layout, SPLIT_TERMS)),
+                    terms: job.terms_pl.as_ref().map(|layout| kernel(layout, job.terms_kernel)),
+                    half_ao: job.half_ao_pl.as_ref().map(|layout| kernel(layout, SPLIT_HALF_AO)),
                 }
             });
             (self.entry.map(make), split, make("classify"),
@@ -193,14 +205,33 @@ fn shade_kernel(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>, layo
 /// One kernel of the full split ([`shade_kernel`]).
 fn split_full_kernel(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule,
         game_free: &crate::shaders::GameFree, (label, entry): SplitKernel, constants: &[(&str, f64)]) -> wgpu::ComputePipeline {
+    shade_kernel(device, cache, layout, module, game_free, label, entry, &split_constants_for(entry, constants))
+}
+
+/// What KERN_HALF_AO's pass writes for the terms kernel (shade.wgsl half_ao_in).
+fn half_ao_target(gpu: &Gpu, width: u32, height: u32) -> (wgpu::Texture, wgpu::TextureView) {
+    let tex = gpu.device.create_texture(&wgpu::TextureDescriptor { label: Some("shade half ao"), size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::R32Uint,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] });
+    let view = tex.create_view(&Default::default());
+    (tex, view)
+}
+
+/// The split's constants as its kernel `entry` gets them.
+fn split_constants_for<'a>(entry: &str, constants: &[(&'a str, f64)]) -> Vec<(&'a str, f64)> {
     let terrain = entry == SPLIT_TERRAIN_SURFACE.1;
-    let constants: Vec<(&str, f64)> = constants.iter().map(|&(k, v)| if terrain && NOT_ON_TERRAIN.contains(&k) { (k, 0.0) } else { (k, v) })
-        .chain((entry == SPLIT_GAME_SURFACE.1).then_some(("GAME_PIXELS", 1.0))).collect();
-    shade_kernel(device, cache, layout, module, game_free, label, entry, &constants)
+    constants.iter().map(|&(k, v)| if terrain && NOT_ON_TERRAIN.contains(&k) { (k, 0.0) } else { (k, v) })
+        .chain((entry == SPLIT_GAME_SURFACE.1).then_some(("GAME_PIXELS", 1.0))).collect()
 }
 
 /// Scene features no terrain pixel reaches.
-const NOT_ON_TERRAIN: [&str; 4] = ["FEATURE_CARS", "FEATURE_FOLIAGE", "FEATURE_PROCEDURAL", "FEATURE_GRASS"];
+const NOT_ON_TERRAIN: [&str; 7] = ["FEATURE_CARS", "FEATURE_FOLIAGE", "FEATURE_PROCEDURAL", "FEATURE_GRASS", "FEATURE_ROAD", "FEATURE_BARK", "FEATURE_TRIPLANAR"];
+
+/// The terrain class's constants (`shade terrain`) from those of the rest.
+fn terrain_class(constants: &[(&'static str, f64)]) -> Vec<(&'static str, f64)> {
+    constants.iter().map(|&(k, v)| match k {
+        k if NOT_ON_TERRAIN.contains(&k) => (k, 0.0), "FEATURE_TERRAIN" => (k, 1.0), "SHADE_CLASS" => (k, 1.0), _ => (k, v) }).collect()
+}
 
 /// `constants` for frames without spot or local lights: the local light
 /// loop and the clustered lights compiled out (about 0.5 ms of shading at
@@ -259,14 +290,11 @@ fn split_full_shade_mode() -> u32 {
 
 /// KERN_SPLIT_CLASSES: the full split also in scenes with terrain, grass,
 /// tracks, a meadow or cars, the terrain's surface in a kernel of its own.
-/// Default on in a browser, where load time is the point (Sideways waited
-/// 19 of its 25 s for one kernel that holds everything, RTX 5070 Ti,
-/// 22 December 2026); off natively, where the GPU time is the same
-/// (Sideways 13.6 against 13.9 ms at 1440p, shade-split-plan.md).
-fn split_classes() -> bool {
-    let sw = &crate::switches::SPLIT_CLASSES;
-    if sw.on() { true } else if sw.off() { false } else { cfg!(target_arch = "wasm32") }
-}
+/// On: in a browser for load time (Sideways waited 19 of its 25 s for one
+/// kernel that holds everything, RTX 5070 Ti, 22 December 2026), natively
+/// for GPU time too (Donut Patrol, four players in 4K on that card: 1.9 to
+/// 2.2 ms less a frame, 24 December 2026). 0: one kernel in those scenes.
+fn split_classes() -> bool { !crate::switches::SPLIT_CLASSES.off() }
 
 /// The browser has no environment: `?split_shade=0|1|2` there sets
 /// [`split_full_shade_mode`] through this (app::web), to measure whether
@@ -324,6 +352,7 @@ struct FrameResources {
     split_ambient: Option<(wgpu::Texture, wgpu::TextureView)>,
     split_emit: Option<wgpu::Buffer>,
     split_terms: Option<wgpu::Buffer>,
+    half_ao: Option<(wgpu::Texture, wgpu::TextureView)>,
     split_bind: resource_cache::BindGroups<4>,
     style_input: Option<(wgpu::Texture, wgpu::TextureView)>,
     style_bind: resource_cache::BindGroups<1>,
@@ -448,6 +477,11 @@ fn clipmap_base(above: f32, prev: Option<usize>) -> usize {
         _ => target(above),
     }
 }
+/// Share of a level's half extent it covers in full in a scene without voxel
+/// casters. Voxel shadows are soft enough to need the wide fade from 0.45;
+/// trees of ordinary triangles keep more of their own shade when the finer
+/// level lasts longer.
+const PLAIN_LEVEL_FULL: f32 = 0.75;
 fn near_levels_for(clipmap: bool) -> usize {
     static LEVELS: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
     LEVELS.get_or_init(|| crate::switches::SUN_LEVELS.parse())
@@ -455,6 +489,15 @@ fn near_levels_for(clipmap: bool) -> usize {
 }
 /// Half extent of clipmap level `k` (metres).
 fn near_level_extent(k: usize) -> f32 { NEAR_SHADOW_EXTENT * (1u32 << k) as f32 }
+/// Whether `levels` sun levels of a scene of plain instances cover every tree
+/// drawn before the terrain paints the forest (`far_forest_handover`) in full.
+/// The terrain then needs no shadows of its own for them (`far_tree_cast`).
+fn sun_maps_reach_the_trees(scene: &Scene, levels: usize) -> bool {
+    use crate::scene::{SURFACE, TERRAIN};
+    let reach = if levels == 0 { 0.0 } else { PLAIN_LEVEL_FULL * near_level_extent(levels - 1) };
+    scene.materials.iter().filter(|m| m.flags & (TERRAIN | SURFACE) == TERRAIN | SURFACE && m.scale < 0.0)
+        .all(|m| scene.materials.get((-m.scale - 0.5) as usize + 2).is_some_and(|forest| forest.tint[1] <= 0.0 || forest.scale <= reach))
+}
 /// Half extents of the clipmap's levels in a scene with skin, seen from the
 /// ground (base 0): people are looked at from a metre away, where the
 /// doubling ladder's first level (24 m, 2.3 cm a texel) draws the shadow of
@@ -515,6 +558,22 @@ impl CloseCasterChanges {
         })
     }
 }
+/// How many of the separate near levels a view draws. The outermost ones stop
+/// where the shared map behind them is about as fine and reaches as far: at
+/// 180 m of reach it has 9.4 cm texels, so the levels of 96 and 192 m (9.4 and
+/// 18.8 cm) only repeated it. With players far apart that map grows and they
+/// come back; a game with a short reach keeps them for the ground past it.
+/// `extent`: half extent of a level, `shared`: of the shared map, `reaches`:
+/// metres it covers round this view, all in metres.
+fn levels_finer_than_shared(levels: usize, extent: impl Fn(usize) -> f32, shared: f32, reaches: f32) -> usize {
+    if crate::switches::SUN_REPEAT_LEVELS.on() { return levels; }
+    let repeats = |k: usize| {
+        let (texel, shared_texel) = (extent(k) / NEAR_SHADOW_SIZE as f32, shared / SHADOW_SIZE as f32);
+        // A level is read to 0.45 to 0.95 of its half extent.
+        texel * 1.5 > shared_texel && reaches >= 0.7 * extent(k)
+    };
+    (1..levels).rev().find(|k| !repeats(*k)).map_or(1, |k| k + 1).min(levels)
+}
 /// How often a level with movers in it redraws (Graphics::shadows_follow_movers).
 /// The 3 m and 12 m levels always follow. Farther out, with three or more
 /// views on the screen, each view draws its levels in turn: a shadow over
@@ -541,9 +600,12 @@ fn level_jumped(drawn: Mat4, now: Mat4) -> bool {
 /// per frame. All
 /// four every frame cost ~6.5 ms at 4K-class settings (Mancave, f5af817).
 /// KERN_SUN_STAGGER=0 redraws every level every frame.
-fn near_level_due(k: usize, frame: u64) -> bool {
+/// Each view counts from its own frame, so split screen spreads the outer
+/// levels instead of drawing one level for every view at once.
+fn near_level_due(k: usize, view: usize, frame: u64) -> bool {
     static STAGGER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if k == 0 || !*STAGGER.get_or_init(|| !crate::switches::SUN_STAGGER.off()) { return true; }
+    let frame = frame.wrapping_add(view as u64);
     match k { 1 => frame % 2 == 0, 2 => frame % 4 == 1, _ => frame % 8 == 3 }
 }
 /// One sun shadow system (on by default since 9 November, KERN_SUN_CLIPMAP=0
@@ -563,11 +625,14 @@ pub(crate) fn sun_clipmap_requested() -> bool {
 }
 /// Clipmap redraw schedule: level 0 every frame, 1 every other frame, 2
 /// every fourth, 3 and up every eighth on different frames (at most three
-/// levels per frame). Between redraws a level collects its damage.
+/// levels per frame). Between redraws a level collects its damage. Split-screen
+/// views take turns, so four views draw five outer levels in every frame
+/// instead of the same ones all at once.
 /// KERN_SUN_STAGGER=0 redraws every level every frame.
-fn clipmap_level_due(k: usize, frame: u64) -> bool {
+fn clipmap_level_due(k: usize, view: usize, frame: u64) -> bool {
     static STAGGER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if k == 0 || !*STAGGER.get_or_init(|| !crate::switches::SUN_STAGGER.off()) { return true; }
+    let frame = frame.wrapping_add(view as u64);
     match k { 1 => frame % 2 == 0, 2 => frame % 4 == 1, _ => frame % 8 == [3, 7, 5, 1][(k - 3) % 4] }
 }
 /// Snapping grid (`resolution` of stable_shadow) of level `k`: the clipmap's
@@ -997,6 +1062,10 @@ pub struct Lighting {
     /// one screen pixel of the nearest camera spans at their distance. 0 is
     /// off; `KERN_SHADOW_DISTANCE_LOD=F` overrides (0 turns it off).
     pub shadow_distance_lod: f32,
+    /// The low tier (phones, Quest) draws the sun's shadows up to this many
+    /// metres from the camera, in one map. 0 is none, which costs nothing;
+    /// `KERN_LOW_SHADOW_M=F` overrides.
+    pub low_tier_shadow_m: f32,
     /// Sun levels (near map and its outer levels) select casters at least as
     /// fine as each view's camera sees them there, times this; terrain and
     /// road take exactly the camera's cut. Outer levels' wider texels
@@ -1120,6 +1189,7 @@ impl Lighting {
             "emissive_compensation" if (0.0..=1.0).contains(&f) => self.emissive_compensation = f,
             "emissive_ev100" if f.is_finite() => self.emissive_ev100 = f,
             "fx_white_floor" if f.is_finite() && f >= 0.0 => self.fx_white_floor = f,
+            "low_tier_shadow_m" if (0.0..=1000.0).contains(&f) => self.low_tier_shadow_m = f,
             "fog_start" => self.fog_start = f,
             "fog_end" => self.fog_end = f,
             "fog_density" => self.fog_density = f,
@@ -1213,6 +1283,7 @@ impl Default for Lighting {
             saturation: 1.0,
             lod_pixels: 1.0,
             shadow_distance_lod: 0.0,
+            low_tier_shadow_m: 0.0,
             sun_camera_lod: 0.0,
             gi: 1.0,
             indirect_fill_lux: 0.0,
@@ -1554,6 +1625,7 @@ pub struct Renderer {
     camera_projections: std::sync::Mutex<Vec<Mat4>>,
     resource_device: wgpu::Device,
     albedo_array: wgpu::Texture,
+    albedo_encoding: crate::texture_stream::Encoding,
     /// Normal maps, then material maps (`material_maps`).
     normal_array: wgpu::Texture,
     /// Full texture chains still on their way (`Scene::texture_streaming`).
@@ -1683,6 +1755,8 @@ pub struct Renderer {
     occlusion: crate::occlusion::Resources,
     cluster_buckets: bool,
     simple_lighting: bool,
+    /// Full explosions whatever the shading ([`Renderer::set_full_explosions`]).
+    full_explosions: bool,
     compact_shade_scene: Option<wgpu::BindGroup>,
     sharp_sprites: bool,
     fx_over_sprites: bool,
@@ -1707,6 +1781,8 @@ pub struct Renderer {
     raster_cached_sun:Option<wgpu::RenderPipeline>,
     shadow_damage:std::sync::Mutex<Option<crate::shadow_damage::Damage>>,
     legacy_shadow_wind:bool,
+    /// Whole-tree wind moved its casters since the clipmap last drew them.
+    swayed:std::sync::atomic::AtomicBool,
     close_caster_changes: Option<std::sync::Mutex<CloseCasterChanges>>,
     /// Graphics::shadows_follow_movers.
     shadows_follow_movers: bool,
@@ -1808,6 +1884,8 @@ pub struct Renderer {
     /// region ground and roads (update_materials must not turn either on).
     field_features: (Vec<usize>, bool, bool),
     shade_unlit: std::sync::Mutex<Option<std::sync::Arc<std::sync::OnceLock<UnlitShade>>>>,
+    /// What each step of the shading passes costs ([`Self::set_shade_stages`]).
+    shade_stages: crate::shade_stages::ShadeStages,
     /// Coarse terrain material (shade.wgsl terrain_coarse; KERN_TERRAIN_COARSE=0
     /// turns it off), its half-resolution target per view, the stand-in
     /// bound while it is written, and its output layout.
@@ -1896,7 +1974,6 @@ pub struct Renderer {
     frame: std::sync::atomic::AtomicU32,
     shadow_cache: std::sync::Mutex<Option<ShadowCache>>,
     static_sun: Option<std::sync::Mutex<crate::static_sun::StaticSun>>,
-    sun_owner_buffer: wgpu::Buffer,
     cull_tables: crate::cull_tables::CullTables,
     static_sun_targets: std::sync::Mutex<Option<ViewTargets>>,
     reuse_sun_texture: bool,
@@ -1909,7 +1986,7 @@ pub struct Renderer {
 }
 
 #[derive(Clone, Copy)]
-enum RasterPass { Color, Broadcast, Sun, SunStatic(u32), SunDynamic(u32), FarSun, FoliagePage, Headlight }
+enum RasterPass { Color, Broadcast, Sun, SunStatic(u32), SunStrip(u32), SunDynamic(u32), FarSun, FoliagePage, Headlight }
 
 /// A shadow raster into one tile of a layer (clustered light shadows):
 /// texel rectangle (x, y, size), and whether its passes are timed.
@@ -1932,6 +2009,26 @@ fn raster_bucket_order(bucketed:bool,large_first:bool,kind:RasterPass)->&'static
     if large_first && matches!(kind,RasterPass::Color) {&[3,2,1,0]} else {&[0,1,2,3]}
 }
 
+/// How many leading views are where they were last frame, so that what is
+/// kept per view still belongs to them. One view and several differ in
+/// how each is drawn: then none.
+fn kept_views(last: &[(u32, u32, u32, u32)], now: &[(u32, u32, u32, u32)]) -> usize {
+    if (last.len() > 1) != (now.len() > 1) { return 0; }
+    last.iter().zip(now).take_while(|(a, b)| a == b).count()
+}
+
+#[cfg(test)]
+#[test]
+fn views_keep_their_history_beside_one_that_comes_and_goes() {
+    let (left, right, feed) = ((0, 0, 100, 90), (100, 0, 100, 90), (200, 0, 32, 24));
+    assert_eq!(kept_views(&[left, right], &[left, right]), 2);
+    assert_eq!(kept_views(&[left, right], &[left, right, feed]), 2);
+    assert_eq!(kept_views(&[left, right, feed], &[left, right]), 2);
+    assert_eq!(kept_views(&[left, right, feed], &[left, right, (200, 0, 64, 48)]), 2);
+    assert_eq!(kept_views(&[left], &[left, right]), 0, "one view is drawn differently");
+    assert_eq!(kept_views(&[left, right], &[(0, 0, 50, 45), right]), 0);
+}
+
 fn resolve_lighting_focus(views:&[ViewRect], requested:&[Vec3])->Result<Vec<Vec3>,String> {
     if !requested.is_empty() && requested.len()!=views.len() {
         return Err(format!("{} lighting receivers for {} views",requested.len(),views.len()));
@@ -1939,6 +2036,26 @@ fn resolve_lighting_focus(views:&[ViewRect], requested:&[Vec3])->Result<Vec<Vec3
     let points=if requested.is_empty(){views.iter().map(|v|v.cam.pos).collect()} else {requested.to_vec()};
     if points.iter().any(|p|!p.is_finite()) {return Err("nonfinite lighting receiver".into());}
     Ok(points)
+}
+
+/// How many frames the next still sun map is spread over (static_sun.rs
+/// Ahead): KERN_STILL_SUN_STRIPS, 1 draws every map whole in one frame.
+fn still_sun_strips() -> u32 {
+    static STRIPS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *STRIPS.get_or_init(|| crate::switches::STILL_SUN_STRIPS.parse::<u32>().unwrap_or(4).clamp(1, 16))
+}
+
+/// Metres the cameras can still go before one is more than the guard from
+/// where the still trees were pinned.
+fn pin_slack(pinned: &[Vec3], cameras: &[Vec3], guard_m: f32) -> f32 {
+    if pinned.len() != cameras.len() { return -1.0; }
+    guard_m - pinned.iter().zip(cameras).map(|(a, b)| glam::Vec2::new(a.x - b.x, a.z - b.z).length()).fold(0.0, f32::max)
+}
+
+/// For each view the first view with the same lighting receiver: that one
+/// draws the sun maps both read. Every view its own when not `shared`.
+fn sun_map_owners(focus:&[Vec3], shared:bool)->Vec<usize> {
+    (0..focus.len()).map(|v|if shared {focus.iter().position(|p|*p==focus[v]).unwrap_or(v)} else {v}).collect()
 }
 
 pub(crate) fn storage(read_only: bool) -> wgpu::BindingType {
@@ -2175,7 +2292,7 @@ fn texture_array_bytes(layers: usize, size: u32, encoding: crate::texture_stream
     layers.max(1) as u64 * u64::from(size) * u64::from(size) * texel * 4 / 3
 }
 
-async fn texture_array(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaImage>], size: u32, format: wgpu::TextureFormat, encoding: crate::texture_stream::Encoding, fill: [u8; 4], cutout_layers: &[bool], tail: &[bool], profile: &mut crate::startup_profile::Trace) -> wgpu::Texture {
+async fn texture_array(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaImage>], size: u32, format: wgpu::TextureFormat, encoding: crate::texture_stream::Encoding, fill: [u8; 4], cutout_layers: &[crate::texture_cache::Cutout], tail: &[bool], profile: &mut crate::startup_profile::Trace) -> wgpu::Texture {
     #[cfg(target_arch = "wasm32")]
     {
         use std::hash::{Hash, Hasher};
@@ -2202,7 +2319,7 @@ async fn texture_array(gpu: &Gpu, label: &'static str, images: &[Option<&image::
     texture_array_built(gpu, label, images, size, format, encoding, fill, cutout_layers, tail, profile).await
 }
 
-async fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaImage>], size: u32, format: wgpu::TextureFormat, encoding: crate::texture_stream::Encoding, fill: [u8; 4], cutout_layers: &[bool], tail: &[bool], profile: &mut crate::startup_profile::Trace) -> wgpu::Texture {
+async fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&image::RgbaImage>], size: u32, format: wgpu::TextureFormat, encoding: crate::texture_stream::Encoding, fill: [u8; 4], cutout_layers: &[crate::texture_cache::Cutout], tail: &[bool], profile: &mut crate::startup_profile::Trace) -> wgpu::Texture {
     let enabled=profile.enabled();
     let allocation_start=enabled.then(web_time::Instant::now);
     // A browser bakes on the page's one thread, where this pass took
@@ -2226,10 +2343,10 @@ async fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&i
     });
     let allocation_cpu_ms=crate::startup_profile::elapsed(allocation_start);
     let cache=crate::texture_cache::Cache::from_env();
-    let chain = |src: Option<&image::RgbaImage>, preserve_alpha: bool, layer:usize| {
+    let chain = |src: Option<&image::RgbaImage>, cutout: crate::texture_cache::Cutout, layer:usize| {
         let tail_only = tail.get(layer).copied().unwrap_or(false);
         let size = if tail_only { crate::texture_stream::TAIL.min(size) } else { size };
-        let settings=crate::texture_cache::Settings{size,format,fill,preserve_alpha,linear_cutout_rgb};
+        let settings=crate::texture_cache::Settings{size,format,fill,cutout,linear_cutout_rgb};
         let total=enabled.then(web_time::Instant::now);
         let mut cache_profile=crate::startup_profile::TextureCacheProfile::default();
         let source_size=src.map_or([0,0],|s|[s.width(),s.height()]);
@@ -2270,7 +2387,7 @@ async fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&i
         let _ = next;
         let mut all = Vec::new();
         for (layer, image) in images.iter().enumerate() {
-            all.push(chain(*image, cutout_layers.get(layer).copied().unwrap_or(false), layer));
+            all.push(chain(*image, cutout_layers.get(layer).copied().unwrap_or(crate::texture_cache::Cutout::No), layer));
             crate::slowly::pause().await;
         }
         all
@@ -2283,7 +2400,7 @@ async fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&i
             loop {
                 let layer = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(image) = images.get(layer) else { break done };
-                done.push((layer, chain(*image, cutout_layers.get(layer).copied().unwrap_or(false), layer)));
+                done.push((layer, chain(*image, cutout_layers.get(layer).copied().unwrap_or(crate::texture_cache::Cutout::No), layer)));
             }
         })).collect();
         let mut all: Vec<_> = handles.into_iter().flat_map(|h| h.join().unwrap()).collect();
@@ -2532,6 +2649,23 @@ impl Renderer {
     /// layers are redrawn through `screen::Screen`; do not resize it.
     pub fn albedo_array(&self) -> &wgpu::Texture { &self.albedo_array }
 
+    /// How a picture for a `Scene::add_picture_texture` layer must be baked
+    /// for this renderer: run `PictureBake::bake` on any thread, then
+    /// `upload_picture`.
+    pub fn picture_bake(&self) -> crate::texture_stream::PictureBake {
+        crate::texture_stream::PictureBake { size: self.albedo_array.width(), encoding: self.albedo_encoding }
+    }
+
+    /// Put a baked picture in its albedo layer. False when it was baked for
+    /// a renderer with another layer size or encoding: bake it again.
+    pub fn upload_picture(&self, gpu: &Gpu, layer: i32, picture: &crate::texture_stream::BakedPicture) -> Result<bool, String> {
+        if pipelines_only() { return Ok(true); }
+        if layer < 0 || layer as u32 >= self.albedo_array.depth_or_array_layers() { return Err(format!("picture layer {layer} is not in the albedo array")); }
+        if picture.bake != self.picture_bake() { return Ok(false); }
+        crate::texture_stream::upload(gpu, &self.albedo_array, layer as u32, 0, &picture.levels, self.albedo_encoding);
+        Ok(true)
+    }
+
     /// Texture layers still streaming in (`Scene::texture_streaming`); 0
     /// once every layer has its full mip chain.
     pub fn textures_streaming(&self) -> usize { self.texture_stream.as_ref().map_or(0, |s| s.remaining()) }
@@ -2654,7 +2788,7 @@ impl Renderer {
         let (offset,grid)=self.irradiance_volume.ok_or("no reserved probe volume")?;
         let header=[grid.origin.x.to_bits(),grid.origin.y.to_bits(),grid.origin.z.to_bits(),grid.cell.to_bits(),grid.dims[0],grid.dims[1],grid.dims[2]];
         if words.len()!=crate::irradiance_volume::HEADER_WORDS+grid.count()*crate::irradiance_volume::PROBE_WORDS
-            || words[..7]!=header || words[7]>7 { return Err("packed irradiance grid mismatch".into()); }
+            || words[..7]!=header || (words[7]>7 && words[7]!=crate::irradiance_volume::UNIFORM) { return Err("packed irradiance grid mismatch".into()); }
         self.scene_tables.write_aux(gpu, offset, words)?;
         Ok(())
     }
@@ -2699,7 +2833,7 @@ impl Renderer {
     }
 
     /// Reflection probes, one box per room (`reflection_probes::ProbeBox`):
-    /// the renderer captures them itself, a cube face per frame, and glossy
+    /// the renderer captures them itself, one probe per frame, and glossy
     /// surfaces inside a box reflect it where screen-space reflections miss.
     /// An empty list turns them off. A moved box is captured anew.
     pub fn set_reflection_probes(&self, boxes: &[crate::reflection_probes::ProbeBox]) -> Result<(), String> { self.probes.set(boxes) }
@@ -2708,6 +2842,12 @@ impl Renderer {
     /// (default one). New or moved boxes still get their first capture on
     /// successive frames, including while periodic refreshes are waiting.
     pub fn set_reflection_probe_interval(&self, frames: u32) { self.probes.set_interval(frames); }
+
+    /// Faces drawn per frame (1 to 6, default 6) when a probe is captured
+    /// again. Fewer spreads its cost over frames, for captures of things that
+    /// stand still; the last whole capture stays in use until the new one is
+    /// complete. A probe's first capture always takes one frame.
+    pub fn set_reflection_probe_faces(&self, faces: usize) { self.probes.set_faces(faces); }
 
     /// Draw one probe's six faces: cull, raster and shade as views, with
     /// view 0's lights, shadow maps and gi, no temporal state; then into
@@ -2738,7 +2878,7 @@ impl Renderer {
         let gi_buf = self.view_uniform(gpu, UNIFORMS, 0, "probe gi", bytemuck::bytes_of(&gi));
         let (rsm_store, rsm_none) = { let r = self.rsm.lock().unwrap(); (r.fallback_storage.clone(), r.fallback.clone()) };
         let fog_none = self.froxels.lock().unwrap().fallback.clone();
-        for (face, targets) in all.iter().enumerate() {
+        for (face, targets) in all.iter().enumerate().filter(|(face, _)| job.faces.contains(face)) {
         let mut u = view_uniform(crate::reflection_probes::face_view_proj(job.bounds.capture, face), job.bounds.capture, f * 0.5,
             [light.lod_pixels, NEAR, 0.0, CAPACITY as f32], [f, f, 1.0 / f, 1.0 / f], light.alpha_cut);
         u.fog_cull = camera_fog_cull(light);
@@ -2810,9 +2950,14 @@ impl Renderer {
                 let (emit, terms) = (words("probe shade emission"), words("probe shade terms"));
                 let write = bind(gpu, &split.write_layout, &[(33, wgpu::BindingResource::TextureView(&view)), (37, emit.as_entire_binding())]);
                 match &split.terms {
-                    Some((_, terms_layout)) => [write,
-                        bind(gpu, terms_layout, &[(34, wgpu::BindingResource::TextureView(&view)), (38, emit.as_entire_binding()), (39, terms.as_entire_binding())]),
-                        bind(gpu, &split.read_layout, &[(34, wgpu::BindingResource::TextureView(&view)), (38, emit.as_entire_binding()), (40, terms.as_entire_binding())])],
+                    Some((_, terms_layout)) => {
+                        let mut entries = vec![(34, wgpu::BindingResource::TextureView(&view)), (38, emit.as_entire_binding()), (39, terms.as_entire_binding())];
+                        // A capture has no half-resolution occlusion: zero is none.
+                        let open = split.half_ao.as_ref().map(|_| half_ao_target(gpu, 1, 1));
+                        if let Some((_, view)) = &open { entries.push((42, wgpu::BindingResource::TextureView(view))); }
+                        [write, bind(gpu, terms_layout, &entries),
+                        bind(gpu, &split.read_layout, &[(34, wgpu::BindingResource::TextureView(&view)), (38, emit.as_entire_binding()), (40, terms.as_entire_binding())])]
+                    }
                     None => {
                         let read = bind(gpu, &split.read_layout, &[(34, wgpu::BindingResource::TextureView(&view)), (38, emit.as_entire_binding())]);
                         [write, read.clone(), read]
@@ -2842,7 +2987,7 @@ impl Renderer {
         if gi.fog[0] > 0.0 && self.shade_entry == "shade" {
             let pipe = self.probe_fog.get_or_init(|| {
                 let free = self.shade_game_free.text.as_deref().filter(|_| self.shade_game_free.wants("shade_probe_fog"));
-                let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(if free.is_some() { "shade game-free" } else { "shade" }),
+                let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some(if free.is_some() { "shade game-free" } else { "shade" }),
                     source: wgpu::ShaderSource::Wgsl(free.unwrap_or(&self.shade_text).into()) });
                 shade_kernel(&gpu.device, gpu.pipeline_cache(), &self.probe_fog_layout.0, &module, &self.shade_game_free, "probe fog", "shade_probe_fog", &self.shade_constants)
             });
@@ -2856,6 +3001,7 @@ impl Renderer {
         }
         self.probes.copy_face(enc, job.probe, face);
         }
+        if job.faces.end < 6 { return; }
         let t = self.query.as_ref().map(|(qs, _, _)| { names.push("probe filter"); (qs, timestamp_pair(ts)) });
         self.probes.finish(gpu, enc, job, t);
     }
@@ -2956,20 +3102,24 @@ impl Renderer {
         let albedo_src: Vec<Option<&image::RgbaImage>> = scene.textures.iter().map(|t| Some(&t.rgba)).collect();
         // Continuous alpha must average coverage naturally. Applying foliage's
         // threshold-preserving mip scale to glass/decals changes their opacity.
-        let mut cutout_layers = vec![true; scene.textures.len()];
+        use crate::texture_cache::Cutout;
+        let mut cutout_layers = vec![Cutout::Balanced; scene.textures.len()];
+        for &layer in &scene.halftone_layers {
+            if let Some(cutout) = cutout_layers.get_mut(layer as usize) { *cutout = Cutout::Halftone; }
+        }
         for &layer in &scene.continuous_alpha_layers {
-            if let Some(cutout) = cutout_layers.get_mut(layer as usize) { *cutout = false; }
+            if let Some(cutout) = cutout_layers.get_mut(layer as usize) { *cutout = Cutout::No; }
         }
         for &material in scene.blended_materials.keys() {
             let layer = scene.materials[material as usize].layer;
-            if layer >= 0 { cutout_layers[layer as usize] = false; }
+            if layer >= 0 { cutout_layers[layer as usize] = Cutout::No; }
         }
         // Nor is the alpha of SKIN with HAIR a hole: it says which of the two a
         // texel is, and hair (0) keeps its own colour. Taken for a cutout, a
         // head's scalp was filled in with the skin round it.
         for m in &scene.materials {
             if m.layer >= 0 && m.flags & (crate::scene::SKIN | crate::scene::HAIR) == crate::scene::SKIN | crate::scene::HAIR {
-                cutout_layers[m.layer as usize] = false;
+                cutout_layers[m.layer as usize] = Cutout::No;
             }
         }
         // BC7 where the device has it; screen layers are drawn into (RGBA8).
@@ -2993,7 +3143,7 @@ impl Renderer {
             && !(scene.procedural_terrain.is_some() && crate::portable::wanted(gpu));
         let streamed: Vec<bool> = (0..scene.textures.len()).map(|l| {
             let layer = l as u32;
-            can_stream && !scene.screen_layers.contains(&layer)
+            can_stream && !scene.screen_layers.contains(&layer) && !scene.picture_layers.contains(&layer)
                 && (stream_scene || (stream_generated && scene.generated_textures.contains_key(&layer)))
         }).collect();
         // Generated layers keep compact previews in the scene. Initialize only
@@ -3023,7 +3173,7 @@ impl Renderer {
         let normal_size = NORMAL_SIZE >> bias;
         let pipelines_only = PIPELINES_ONLY.load(std::sync::atomic::Ordering::Relaxed);
         let albedo = if pipelines_only {
-            texture_array_built(gpu, "albedo", &[None], albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &[true], &[false], &mut startup).await
+            texture_array_built(gpu, "albedo", &[None], albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &[Cutout::Balanced], &[false], &mut startup).await
         } else {
             texture_array(gpu, "albedo", &albedo_src, albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, albedo_encoding, [255; 4], &cutout_layers, &tails, &mut startup).await
         };
@@ -3055,7 +3205,7 @@ impl Renderer {
         // A browser bakes on the page's one thread, where this pass took
     // over a second a cutout layer: it keeps the plain mips.
     let linear_cutout_rgb = !crate::switches::CUTOUT_LINEAR_RGB.off() && !cfg!(target_arch = "wasm32");
-        let settings = |size, format, fill, preserve_alpha| crate::texture_cache::Settings { size, format, fill, preserve_alpha, linear_cutout_rgb };
+        let settings = |size, format, fill, cutout| crate::texture_cache::Settings { size, format, fill, cutout, linear_cutout_rgb };
         let encodings = [albedo_encoding, encoding];
         let mut jobs = Vec::new();
         let mut baked_now = Vec::new();
@@ -3064,7 +3214,7 @@ impl Renderer {
             let generate = scene.generated_textures.get(&layer).cloned();
             if pipelines_only || (!streamed[l] && generate.is_none()) { continue; }
             let (rgba, normal) = if generate.is_some() { (None, None) } else { (Some(t.rgba.clone()), t.normal.clone()) };
-            let normal_settings = settings(normal_size, wgpu::TextureFormat::Rgba8Unorm, [128, 128, 255, 255], false);
+            let normal_settings = settings(normal_size, wgpu::TextureFormat::Rgba8Unorm, [128, 128, 255, 255], Cutout::No);
             let albedo_settings = settings(albedo_size, wgpu::TextureFormat::Rgba8UnormSrgb, [255; 4], cutout_layers[l]);
             // A generated layer is cached by its recipe (name, preview, build).
             let key = |s| generate.as_ref().and_then(|_| crate::texture_cache::generated_key(&t.name, &t.rgba, t.normal.as_ref(), s));
@@ -3086,7 +3236,7 @@ impl Renderer {
         #[cfg(target_arch = "wasm32")]
         for job in baked_now.drain(..) {
             job.build(encodings).upload(gpu, &albedo, &normals, encodings);
-            gpu.queue.submit([]);
+            gpu.submit([]);
             crate::slowly::pause().await;
         }
         if !baked_now.is_empty() {
@@ -3104,7 +3254,7 @@ impl Renderer {
                 drop(send);
                 for ready in done {
                     ready.upload(gpu, &albedo, &normals, encodings);
-                    gpu.queue.submit([]);
+                    gpu.submit([]);
                 }
             });
         }
@@ -3181,6 +3331,12 @@ impl Renderer {
             .transpose().expect("invalid GPU forest runtime");
         let shadow_damage=scene.gpu_forest.as_ref().map(|spec|crate::shadow_damage::Damage::new(gpu,&instances,voxel_forest.as_ref().unwrap().tree_buffer(),&gpu_forest.as_ref().unwrap().0.choices,
             [scene.instances.len()as u32,(voxel_forest.as_ref().unwrap().tree_buffer().size()/96)as u32,spec.slots,spec.first_owner])).transpose().expect("invalid forest shadow damage cache");
+        // Scene::sun_clipmap: the same cache for instances alone, without a forest.
+        let shadow_damage=shadow_damage.or_else(||(scene.sun_clipmap && sun_clipmap_requested() && vb && !scene.instances.is_empty()).then(|| {
+            let empty=|label|gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some(label),size:96,usage:wgpu::BufferUsages::STORAGE,mapped_at_creation:false});
+            crate::shadow_damage::Damage::new(gpu,&instances,&empty("no voxel casters"),&empty("no branch slots"),[scene.instances.len() as u32,0,0,0])
+                .inspect_err(|e|eprintln!("Scene::sun_clipmap: {e}; using the separate sun maps")).ok()
+        }).flatten());
         let legacy_shadow_wind=!scene.tree_wind_meshes.is_empty() || !scene.tree_wind_batches.is_empty() || !scene.tree_wind_ranges.is_empty() || scene.instances.iter().any(|i|i.sphere[3]>=0. && (i.first_cluster!=0 || i.cluster_count!=0) && i.flags&crate::scene::PART_WIND==0 && i.flags&(crate::scene::FOLIAGE|crate::scene::WIND_GRASS)!=0);
         if let (Some(voxels),Some((forest,_)))=(&voxel_forest,&gpu_forest){voxels.initialize_pages(gpu,forest).expect("invalid voxel cache publication");}
         let foliage_world=scene.foliage_world.as_ref().map(|field|
@@ -3214,7 +3370,7 @@ impl Renderer {
         // Strand hair draws in the visibility buffer's frame only.
         let hair = skinning.as_ref().filter(|_| vb && !scene.hair_grooms.is_empty()).map(|s| {
             std::sync::Mutex::new(crate::humans::PlayerStrands::new(gpu, &scene.hair_grooms, &scene.hair_strands,
-                &scene.skinning.actors, &instances, s.palette_buffer()))
+                &scene.skinning.actors, &scene.instances, &instances, s.palette_buffer()))
         });
         let debris = scene.debris.map(|spec| crate::debris::DebrisRenderer::new(gpu, spec, &instances));
         let crowd = scene.crowd.map(|spec| crate::crowd::CrowdRenderer::new(gpu, &spec, &instances));
@@ -3279,7 +3435,7 @@ impl Renderer {
             // A disabled or baked hierarchy is a placeholder that shading never reads.
             if world_visibility.enabled && !world_visibility.baked { scene_tables.copy_in(&mut enc, &world_visibility.buffer, scene_tables.terrain); }
             if foliage_sun_pages.enabled { scene_tables.copy_in(&mut enc, &foliage_sun_pages.metadata, scene_tables.sun); }
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
         }
         startup.mark("foliage_sun_page_resources");
         crate::slowly::pause().await;
@@ -3394,7 +3550,7 @@ impl Renderer {
         let view_raster_layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("view raster"), entries: &view_raster_entries });
         let shade_layout = layout(gpu, "shade", &shade_subset(&shade_layout_bindings(), compact_shade, COMPACT_SHADE_VIEW));
         let simple_lighting=compact_shade || crate::switches::SIMPLE_LIGHTING.var().map_or(scene.graphics.simple_lighting,|v|v=="1");
-        let empty_gi_volume = scene.heightfield.heights.iter().all(|&h| h <= -1e8) && scene.voxel_forest.is_none() && scene.foliage_world.is_none()
+        let empty_gi_volume = scene.heightfield.heights.iter().all(|&h| h <= -6e4) && scene.voxel_forest.is_none() && scene.foliage_world.is_none()
             && !scene.instances.iter().any(|i| i.flags & crate::scene::FOLIAGE != 0);
         // The atomic grid adds one storage buffer to the full shade layout.
         // Reserve only its 24 rows and only where the pipelines can run.
@@ -3435,7 +3591,7 @@ impl Renderer {
                 (7, float_tex(false)),
             ],
         );
-        let module = |name: &str, src: &str| gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(src.into()) });
+        let module = |name: &str, src: &str| crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(src.into()) });
         startup.mark("postprocess_layouts");
         // On the low tier (`vb` false) none of these modules is made; every
         // pipeline below that would read one is `VbOnly(None)` or `None`.
@@ -3500,9 +3656,12 @@ impl Renderer {
         // identical assets, LOD thresholds, lighting and camera inputs.
         let cluster_buckets = !crate::switches::CLUSTER_BUCKETS.off();
         let occlusion = crate::occlusion::Resources::new(gpu,cluster_buckets,scene.gpu_forest.is_some(),vb);
+        // Graphics::still_sun_guard_m, or the switch.
+        let still_sun = crate::switches::STATIC_SUN_CACHE.on()
+            || (vb && scene.graphics.still_sun_guard_m > 0.0 && scene.gpu_forest.is_none() && !crate::switches::STATIC_SUN_CACHE.off());
         let simple_cull=crate::switches::SIMPLE_CULL.var().map_or(scene.graphics.simple_mesh_culling,|v|v=="1")
-            && plain_meshes && !instance_groups.allocated() && !cluster_traversal.enabled && !occlusion.enabled
-            && !crate::switches::STATIC_SUN_CACHE.on()
+            && plain_meshes && shadow_damage.is_none() && !instance_groups.allocated() && !cluster_traversal.enabled && !occlusion.enabled
+            && !still_sun
             && !crate::switches::INSTANCE_BROADPHASE.on();
         let early_grass_cull = !crate::switches::EARLY_GRASS_CULL.off();
         let far_trees = if scene.voxel_forest.is_some() { f64::from(scene.voxel_far_distance_m) } else { 0.0 };
@@ -3548,8 +3707,7 @@ impl Renderer {
             cache: gpu.pipeline_cache(),
         });
         let cull = VbOnly(vb.then(|| cull_compute(if simple_cull {"cull_simple"} else {"cull"})));
-        let cached_sun_cull=scene.gpu_forest.as_ref().filter(|_| vb).map(|_| {
-            assert!(!simple_cull,"GPU forest requires cooperative cluster culling");
+        let cached_sun_cull=(shadow_damage.is_some() && vb).then(|| {
             let layout=pl(&[&cull_scene_layout,&view_cull_layout,&crate::shadow_damage::mask_layout(gpu)]);
             let make=|entry|gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label:Some(entry),layout:Some(&layout),module:cull_mod(),entry_point:Some(entry),
@@ -3557,8 +3715,8 @@ impl Renderer {
             });
             (make("cull_cached_sun"),make("cull_spatial_cached_sun"))
         });
-        let static_sun = if crate::switches::STATIC_SUN_CACHE.on() {
-            Some(crate::static_sun::StaticSun::new(gpu, scene, SHADOW_SIZE)
+        let static_sun = if still_sun {
+            Some(crate::static_sun::StaticSun::new(gpu, scene, SHADOW_SIZE, still_sun_strips() > 1)
                 .expect("static sun cache exceeds device/source limits"))
         } else { None };
         let split_sun_cull = static_sun.as_ref().filter(|_| vb).map(|_| (cull_compute("cull_sun_static"), cull_compute("cull_sun_dynamic")));
@@ -3613,7 +3771,7 @@ impl Renderer {
         let raster_sun_depth = (vb && crate::switches::SUN_RECEIVER_PLANE.on())
             .then(|| raster_pipe(false, true,false));
         let raster_far_sun_depth=(vb && (far_sun.enabled || foliage_sun_pages.enabled)).then(||raster_pipe(false,true,false));
-        let raster_cached_sun=gpu_forest.as_ref().filter(|_| vb).map(|_|raster_pipe(false,raster_sun_depth.is_some(),true));
+        let raster_cached_sun=(shadow_damage.is_some() && vb).then(||raster_pipe(false,raster_sun_depth.is_some(),true));
         // Clustered shadow tiles: depth as the shadow raster, plus the
         // reflective shadow map (raster.wgsl fs_rsm, clustered_lights rsm).
         let raster_rsm=clustered.rsm.as_ref().filter(|_| vb).map(|_|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -3636,10 +3794,13 @@ impl Renderer {
         // ray: the fixed 400 m reach toward the sun clipped a Space Racer
         // looping, so its shadow on a canyon wall vanished as the camera came
         // near (Joep, 10 December 2026). Its caster bounds give the depth.
-        let sun_scene_bounds = (scene.gpu_forest.is_some() || (scene.stage_sun && !crate::switches::SUN_SCENE_DEPTH.off())
+        let sun_scene_bounds = (shadow_damage.is_some() || (scene.stage_sun && !crate::switches::SUN_SCENE_DEPTH.off())
             || crate::switches::SUN_SCENE_DEPTH.on())
             .then(|| std::sync::Mutex::new(crate::stability::SunSceneBounds::from_scene(scene)));
-        let sun_cache_guard_m=crate::static_sun::configured_guard(crate::switches::SUN_CACHE_GUARD_METRES.get().as_deref());
+        let sun_cache_guard_m=match crate::switches::SUN_CACHE_GUARD_METRES.get() {
+            None if still_sun => scene.graphics.still_sun_guard_m.clamp(0.0, 128.0),
+            value => crate::static_sun::configured_guard(value.as_deref()),
+        };
         let sun_guard_bounds=(sun_cache_guard_m>0.0)
             .then(||std::sync::Mutex::new(crate::stability::SunSceneBounds::from_scene(scene)));
         startup.mark("sun_scene_bounds");
@@ -3675,6 +3836,8 @@ impl Renderer {
         shade_constants.push(("VOXEL_PASS", if voxel_pass_on {1.0} else {0.0}));
         let terrain_coarse_on = vb && !simple_lighting && shade_features.terrain && !crate::switches::TERRAIN_COARSE.off();
         shade_constants.push(("TERRAIN_COARSE", if terrain_coarse_on {1.0} else {0.0}));
+        let sun_levels = if scene.sun_clipmap && shadow_damage.is_some() && static_sun.is_none() { near_levels_for(true) } else { 0 };
+        if sun_maps_reach_the_trees(scene, sun_levels) { shade_constants.push(("FAR_TREE_CAST", 0.0)); }
         if let Some(m) = crate::switches::COARSE_FOOTPRINT_M.parse::<f64>() { shade_constants.push(("COARSE_FOOTPRINT_M", m)); }
         shade_constants.extend(far_crown_constants());
         // KERN_SHADE_CLASSES=0: one shade pipeline for terrain and the rest.
@@ -3700,6 +3863,7 @@ impl Renderer {
         if crate::switches::PHONE_GI.on() { shade_constants.push(("GI_PHONE", 1.0)); }
         if crate::switches::LIGHT_TILES.off() { shade_constants.push(("LIGHT_TILES", 0.0)); }
         if crate::switches::FOOTPRINT_LOD.on() { shade_constants.push(("FOOTPRINT_LOD", 1.0)); }
+        if crate::switches::COMPACT_MIRROR.on() { shade_constants.push(("COMPACT_MIRROR", 1.0)); }
         if let Some(bias) = crate::switches::ALBEDO_LOD_BIAS.parse::<f64>() { shade_constants.push(("ALBEDO_LOD_BIAS", bias)); }
         split_constants.extend(shade_constants[split_constants.len()..].iter().map(|&(k, v)| if k == "SHADE_CLASS" { (k, 0.0) } else { (k, v) }));
         let shade_entry = if compact_shade {"shade_compact"} else if simple_lighting {"shade_simple"} else {"shade"};
@@ -3745,11 +3909,20 @@ impl Renderer {
             let make = |layout: &wgpu::PipelineLayout, kernel: SplitKernel|
                 split_full_kernel(&gpu.device, gpu.pipeline_cache(), layout, shade_mod_for(kernel.1), &game_free, kernel, &split_constants);
             let (surface_pl, light_pl) = (group3_pl(&write_layout), group3_pl(&read_layout));
-            let terms_layout = with_terms.then(|| layout(gpu, "shade full terms", &[surface_in, (38, buffer(true)), (39, buffer(false))]));
+            let half_ao = (with_terms && !crate::switches::HALF_AO.off()).then(|| {
+                let layout = layout(gpu, "shade half ao", &[(41, wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: wgpu::TextureFormat::R32Uint, view_dimension: wgpu::TextureViewDimension::D2 })]);
+                let pl = group3_pl(&layout);
+                HalfAo { pipeline: make(&pl, SPLIT_HALF_AO), layout, pl }
+            });
+            let terms_layout = with_terms.then(|| {
+                let mut entries = vec![surface_in, (38, buffer(true)), (39, buffer(false))];
+                if half_ao.is_some() { entries.push((42, surface_in.1)); }
+                layout(gpu, "shade full terms", &entries)
+            });
             let terms_pl = terms_layout.as_ref().map(group3_pl);
-            let terms = terms_layout.map(|terms_layout| (make(terms_pl.as_ref().unwrap(), SPLIT_TERMS), terms_layout));
+            let terms = terms_layout.map(|terms_layout| (make(terms_pl.as_ref().unwrap(), if half_ao.is_some() { SPLIT_TERMS_AO } else { SPLIT_TERMS }), terms_layout));
             SplitFullShade { surface: make(&surface_pl, SPLIT_SURFACE), terrain_surface: shade_features.terrain.then(|| make(&surface_pl, SPLIT_TERRAIN_SURFACE)), game_surface: game_free.game_surface().then(|| make(&surface_pl, SPLIT_GAME_SURFACE)), light: make(&light_pl, if with_terms { SPLIT_LIGHT_TERMS } else { SPLIT_LIGHT }),
-                write_layout, read_layout, terms, surface_pl, light_pl, terms_pl, constants: split_constants.clone() }
+                write_layout, read_layout, terms, surface_pl, light_pl, terms_pl, half_ao, constants: split_constants.clone() }
         });
         // The one-kernel shade. With the full split and KERN_SPLIT_UNLIT no
         // frame runs it (frames without local lights run the split too, a
@@ -3795,6 +3968,7 @@ impl Renderer {
         let terrain_shade = (vb && shade_classes && !unlit_split).then(|| {
             let mut constants = terrain_constants.clone();
             constants.push(("SHADE_DIAGNOSTICS", 0.0));
+            if let Some(stage) = crate::switches::SHADE_PROBE.parse::<u32>() { constants.push(("SHADE_PROBE", f64::from(stage))); }
             gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label:Some("shade terrain"),layout:Some(&shade_pl),module:shade_mod_for("shade"),entry_point:Some("shade"),
                 compilation_options:wgpu::PipelineCompilationOptions {constants:&game_free.constants("shade", &constants),..Default::default()},cache: gpu.pipeline_cache(),
@@ -3873,6 +4047,7 @@ impl Renderer {
         let mut renderer=Renderer {
             resource_device: gpu.device.clone(),
             albedo_array: albedo.clone(),
+            albedo_encoding,
             normal_array: normals.clone(),
             texture_stream,
             live_screens: (!scene.live_screen_feeds.is_empty()).then(|| std::sync::Mutex::new(crate::screen_feed::LiveScreens::new(gpu, &albedo, &scene.live_screen_feeds))),
@@ -4001,7 +4176,7 @@ impl Renderer {
             prepare_tree_phase,recover_tree_clusters,
             occlusion,
             cluster_buckets,
-            simple_lighting, compact_shade_scene,
+            simple_lighting, full_explosions: false, compact_shade_scene,
             terrain_shadow_sun: std::sync::Mutex::new(light.terrain_shadow_sun()),
             sharp_sprites: scene.graphics.sharp_sprites,
             fx_over_sprites: scene.graphics.fx_over_sprites,
@@ -4020,7 +4195,7 @@ impl Renderer {
             close_caster_changes: ((scene.graphics.shadows_follow_movers || shade_features.skin_hair && !crate::switches::SUN_CLOSE.off())
                 && !(sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none()))
                 .then(||std::sync::Mutex::new(CloseCasterChanges {previous:scene.instances.clone(),changed:Vec::new(),overflow:false})),
-            raster_cached_sun,sun_clipmap:sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none(),clipmap_policy:std::sync::Mutex::new(None),clipmap_log:Default::default(),clipmap_bases:std::sync::Mutex::new(Vec::new()),clipmap_extents:std::sync::Mutex::new(Vec::new()),shadow_damage:std::sync::Mutex::new(shadow_damage),legacy_shadow_wind,
+            raster_cached_sun,sun_clipmap:sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none(),clipmap_policy:std::sync::Mutex::new(None),clipmap_log:Default::default(),clipmap_bases:std::sync::Mutex::new(Vec::new()),clipmap_extents:std::sync::Mutex::new(Vec::new()),shadow_damage:std::sync::Mutex::new(shadow_damage),legacy_shadow_wind,swayed:Default::default(),
             raster_far_sun_depth,
             raster_rsm,
             probes: crate::reflection_probes::Probes::new(gpu, vb), probe_view: std::sync::OnceLock::new(), probe_split: std::sync::OnceLock::new(), probe_fog: std::sync::OnceLock::new(), probe_fog_layout,
@@ -4048,6 +4223,7 @@ impl Renderer {
             shade_diagnostic: std::sync::OnceLock::new(),
             field_features: (crate::shade_features::field_style_blocks(scene), shade_features.field_regions, shade_features.field_roads),
             shade_unlit: std::sync::Mutex::new(None),
+            shade_stages: Default::default(),
             history_fallback: gpu.device.create_texture(&wgpu::TextureDescriptor { label: Some("no reflection history"),
                 size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
                 dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba16Float,
@@ -4111,7 +4287,6 @@ impl Renderer {
             frame: Default::default(),
             shadow_cache: Default::default(),
             static_sun: static_sun.map(std::sync::Mutex::new),
-            sun_owner_buffer,
             cull_tables,
             static_sun_targets: Default::default(),
             // Explicit reference switches for paired captures; both preserve
@@ -4162,7 +4337,7 @@ impl Renderer {
                 size: bytes, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false});
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             enc.copy_buffer_to_buffer(source, 0, &dst, 0, bytes);
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
             dst.slice(..).map_async(wgpu::MapMode::Read, |_| {}); gpu.wait();
             let result = dst.slice(..).get_mapped_range().map_err(|e|e.to_string())?.to_vec();
             dst.unmap(); Ok(result)
@@ -4242,7 +4417,7 @@ impl Renderer {
         let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("seed counters"),size:192,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let mut enc=gpu.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(&target.targets.counter,0,&read,0,192);
-        gpu.queue.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+        gpu.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let words=bytemuck::cast_slice::<u8,u32>(&read.slice(..).get_mapped_range().map_err(|e|e.to_string())?).to_vec();
         read.unmap();Ok(words)
     }
@@ -4256,7 +4431,7 @@ impl Renderer {
             size:crate::occlusion::COUNTER_BYTES,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let mut enc=gpu.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(&target.counter,0,&read,0,crate::occlusion::COUNTER_BYTES);
-        gpu.queue.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+        gpu.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let result={let mapped=read.slice(..).get_mapped_range().map_err(|e|e.to_string())?;
             let words:&[u32]=bytemuck::cast_slice(&mapped);
             if words[0]>MAX_VISIBLE {return Err("visible-cluster capacity exceeded".into());}
@@ -4270,7 +4445,7 @@ impl Renderer {
             size:bytes,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let mut enc=gpu.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(&target.counter,crate::cluster_traversal::COUNTER_OFFSET,&traversal_read,0,bytes);
-        gpu.queue.submit([enc.finish()]);traversal_read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+        gpu.submit([enc.finish()]);traversal_read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let decoded={let mapped=traversal_read.slice(..).get_mapped_range().map_err(|e|e.to_string())?;
             self.cluster_traversal.diagnostics(bytemuck::cast_slice(&mapped))};
         traversal_read.unmap();result.cluster_traversal=Some(decoded?);Ok(result)
@@ -4421,10 +4596,10 @@ impl Renderer {
                 timestamp_writes: t.map(|(qs, i)| wgpu::ComputePassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }),
             });
             let cull_pipeline = if damage.is_some() {
-                let cached=self.cached_sun_cull.as_ref().expect("GPU forest shadow damage culling");
+                let cached=self.cached_sun_cull.as_ref().expect("sun damage culling");
                 if compact.is_some() {&cached.1}else{&cached.0}
             }else{match kind {
-                RasterPass::SunStatic(_) => &self.split_sun_cull.as_ref().expect("enabled static sun cull").0,
+                RasterPass::SunStatic(_) | RasterPass::SunStrip(_) => &self.split_sun_cull.as_ref().expect("enabled static sun cull").0,
                 RasterPass::SunDynamic(_) => &self.split_sun_cull.as_ref().expect("enabled dynamic sun cull").1,
                 _ => if recover {self.recover_tree_clusters.as_ref().unwrap()}else{compact.map_or(&*self.cull, |(_, _, cull)| cull)},
             }};
@@ -4440,7 +4615,7 @@ impl Renderer {
             if compact.is_some() || recover {
                 pass.dispatch_workgroups_indirect(v.instance_dispatch.as_ref().unwrap(), 0);
             } else {
-                let n = match kind { RasterPass::SunStatic(n) | RasterPass::SunDynamic(n) => n, _ => self.instances };
+                let n = match kind { RasterPass::SunStatic(n) | RasterPass::SunStrip(n) | RasterPass::SunDynamic(n) => n, _ => self.instances };
                 let n=if self.simple_cull {n.div_ceil(64)} else {n};
                 pass.dispatch_workgroups(n.min(65535), n.div_ceil(65535), 1);
             }
@@ -4483,7 +4658,7 @@ impl Renderer {
             names.push(if name=="occluder cull" {"occluder raster"} else if name=="remaining cull" {"remaining raster"} else if name=="probe cull" {"probe raster"} else if color.is_some() && !matches!(kind,RasterPass::Headlight) { "raster" } else if name == "near shadow cull" { "near shadow raster" }
                 else if name=="headlight shadow cull" {"headlight shadow raster"}
                 else if name=="clustered shadow cull" {"clustered shadow raster"}
-                else if matches!(kind,RasterPass::SunStatic(_)) {"static sun raster"}
+                else if matches!(kind,RasterPass::SunStatic(_) | RasterPass::SunStrip(_)) {"static sun raster"}
                 else if matches!(kind,RasterPass::SunDynamic(_)) {"dynamic sun raster"}
                 else if name=="far sun cull" {"far sun raster"} else if name=="foliage page cull" {"foliage page raster"} else { "shadow raster" });
         }
@@ -4493,7 +4668,7 @@ impl Renderer {
                 usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
             enc.copy_buffer_to_buffer(&v.counter,ARGS,&read,0,ARGS_BYTES);
             let pending=std::mem::replace(enc,gpu.device.create_command_encoder(&Default::default()));
-            gpu.queue.submit([pending.finish()]);
+            gpu.submit([pending.finish()]);
             read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
             let words:Vec<u32>=bytemuck::cast_slice(&read.slice(..).get_mapped_range().expect("draw arguments")).to_vec();
             read.unmap();eprintln!("direct draw {name}: {words:?}");Some(words)
@@ -4510,17 +4685,17 @@ impl Renderer {
             color_attachments: if color.is_some() { &attachments } else { &[] },
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: depth,
-                depth_ops: Some(wgpu::Operations { load: if tile.is_some() || damage.is_some() || append || matches!(kind,RasterPass::SunDynamic(_)) {wgpu::LoadOp::Load} else {wgpu::LoadOp::Clear(if color.is_some() { 0.0 } else { 1.0 })}, store: wgpu::StoreOp::Store }),
+                depth_ops: Some(wgpu::Operations { load: if tile.is_some() || damage.is_some() || append || matches!(kind,RasterPass::SunStrip(_) | RasterPass::SunDynamic(_)) {wgpu::LoadOp::Load} else {wgpu::LoadOp::Clear(if color.is_some() { 0.0 } else { 1.0 })}, store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
             timestamp_writes: t.map(|(qs, i)| wgpu::RenderPassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }),
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        let masked:&wgpu::RenderPipeline=if damage.is_some(){self.raster_cached_sun.as_ref().expect("GPU forest cached sun pipeline")}else{match kind {
+        let masked:&wgpu::RenderPipeline=if damage.is_some(){self.raster_cached_sun.as_ref().expect("cached sun pipeline")}else{match kind {
             RasterPass::Broadcast => self.broadcast_raster.as_ref().unwrap(),
             RasterPass::Color => &self.raster,
-            RasterPass::Sun | RasterPass::SunStatic(_) | RasterPass::SunDynamic(_) => self.raster_sun_depth.as_ref().unwrap_or(&self.raster_depth),
+            RasterPass::Sun | RasterPass::SunStatic(_) | RasterPass::SunStrip(_) | RasterPass::SunDynamic(_) => self.raster_sun_depth.as_ref().unwrap_or(&self.raster_depth),
             RasterPass::FarSun => self.raster_far_sun_depth.as_ref().expect("enabled far sun pipeline"),
             RasterPass::FoliagePage => self.raster_far_sun_depth.as_ref().expect("enabled foliage page pipeline"),
             // A clustered tile with its reflective shadow map.
@@ -4531,7 +4706,7 @@ impl Renderer {
         let opaque=self.raster_opaque.as_ref().map(|p|if damage.is_some() {None} else {match kind {
             RasterPass::Broadcast => None,
             RasterPass::Color => p[0].as_ref(),
-            RasterPass::Sun | RasterPass::SunStatic(_) | RasterPass::SunDynamic(_) => if self.raster_sun_depth.is_some() {p[2].as_ref()} else {p[1].as_ref()},
+            RasterPass::Sun | RasterPass::SunStatic(_) | RasterPass::SunStrip(_) | RasterPass::SunDynamic(_) => if self.raster_sun_depth.is_some() {p[2].as_ref()} else {p[1].as_ref()},
             RasterPass::FarSun | RasterPass::FoliagePage => p[3].as_ref(),
             RasterPass::Headlight => if color.is_some() {None} else {p[1].as_ref()},
         }}.unwrap_or(masked));
@@ -4746,6 +4921,8 @@ impl Renderer {
     /// camera targets. Orbiting a stationary receiver must not move its sun
     /// projection or density grids. Empty uses each camera position. A supplied
     /// list must match the next frame's views; stale split-screen mappings fail.
+    /// Views given the very same point share one set of sun maps: give both eyes
+    /// of a headset one point and the sun is drawn once.
     pub fn set_lighting_focus(&self, points:&[Vec3])->Result<(),String> {
         if points.iter().any(|p|!p.is_finite()) {
             return Err("lighting focus must contain finite world positions".into());
@@ -4860,7 +5037,10 @@ impl Renderer {
             self.foliage_world_valid.store(false,std::sync::atomic::Ordering::Relaxed);
         }
         if let Some((forest,_))=&self.gpu_forest {forest.set_wind(state)?;}
-        if self.wind.update(gpu, state)? && (self.gpu_forest.is_none() || self.legacy_shadow_wind) { self.invalidate_dynamic_shadow(); }
+        if self.wind.update(gpu, state)? && (self.gpu_forest.is_none() || self.legacy_shadow_wind) {
+            self.invalidate_dynamic_shadow();
+            self.swayed.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         if let Some(parts) = &self.part_wind {
             // Branch wind moves the shared sun map's casters only when they
             // cast as source: with voxel casting their groups splat 1 m cells
@@ -4899,8 +5079,6 @@ impl Renderer {
         *self.terrain_shadow_sun.lock().unwrap()
     }
 
-    /// Hold the last published forest (cut, poses and owners) during an offline
-    /// camera replay, so geometry changes can be isolated from disocclusion.
     /// Diagnostic: use this projection jitter (render pixels, as frame.rs
     /// `jx, jy`) instead of the mode's Halton sequence, also without TAA.
     pub fn set_debug_jitter(&self, jitter: Option<[f32; 2]>) { *self.debug_jitter.lock().unwrap() = jitter; }
@@ -4914,6 +5092,8 @@ impl Renderer {
         Ok(Some((jitter, exposure, capture.read(gpu)?)))
     }
 
+    /// Hold the last published forest (cut, poses and owners) during an offline
+    /// camera replay, so geometry changes can be isolated from disocclusion.
     pub fn freeze_forest_snapshot(&self, frozen: bool) {
         self.forest_snapshot_frozen.store(frozen, std::sync::atomic::Ordering::Relaxed);
     }
@@ -5006,7 +5186,7 @@ impl Renderer {
     fn shade_pipeline(&self, gpu: &Gpu) -> &wgpu::ComputePipeline {
         self.shade.get_or_init(|| {
             let free = self.shade_game_free.text.as_deref().filter(|_| self.shade_game_free.wants(self.shade_entry));
-            let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(if free.is_some() { "shade game-free" } else { "shade" }),
+            let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some(if free.is_some() { "shade game-free" } else { "shade" }),
                 source: wgpu::ShaderSource::Wgsl(free.unwrap_or(&self.shade_text).into()) });
             shade_kernel(&gpu.device, gpu.pipeline_cache(), &self.shade_pl, &module, &self.shade_game_free, "shade", self.shade_entry, &self.shade_constants)
         })
@@ -5043,7 +5223,7 @@ impl Renderer {
         debug_assert!(!reads_lights(SPLIT_SURFACE), "the split surface kernel reads a local light constant");
         // The light kernel always reads them (its local light loop).
         debug_assert!(reads_lights(split.light_kernel()));
-        (split.terms_pl.as_ref().filter(|_| reads_lights(SPLIT_TERMS)).map(|layout| kernel(layout, SPLIT_TERMS)),
+        (split.terms_pl.as_ref().filter(|_| reads_lights(split.terms_kernel())).map(|layout| kernel(layout, split.terms_kernel())),
             kernel(&split.light_pl, split.light_kernel()))
     }
 
@@ -5075,7 +5255,7 @@ impl Renderer {
                             let mut modules: Vec<(String, wgpu::ShaderModule)> = Vec::new();
                             let mut make = |UnlitKernel { layout, label, text, kernel }: UnlitKernel| {
                                 let at = modules.iter().position(|(t, _)| *t == text).unwrap_or_else(|| {
-                                    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label),
+                                    let module = crate::gpu::shader_module(&device, wgpu::ShaderModuleDescriptor { label: Some(label),
                                         source: wgpu::ShaderSource::Wgsl(text.as_str().into()) });
                                     modules.push((text, module));
                                     modules.len() - 1
@@ -5089,15 +5269,13 @@ impl Renderer {
                     None => {
                         let unlit=[("SHADE_DIAGNOSTICS",0.0),("FEATURE_LOCAL_LIGHTS",0.0),("FEATURE_CLUSTERED_LIGHTS",0.0)];
                         let rest: Vec<(&'static str, f64)> = self.diagnostic_constants.iter().copied().filter(|c|c.0!="FEATURE_CLUSTERED_LIGHTS").chain(unlit).collect();
-                        let terrain: Vec<(&'static str, f64)> = self.diagnostic_constants.iter().filter(|c|c.0!="FEATURE_CLUSTERED_LIGHTS").map(|&(k, v)| match k {
-                            k if NOT_ON_TERRAIN.contains(&k) => (k, 0.0), "FEATURE_TERRAIN" => (k, 1.0),
-                            "SHADE_CLASS" => (k, 1.0), _ => (k, v) }).chain(unlit).collect();
+                        let terrain = terrain_class(&rest);
                         // Cut to what `shade` reads like the full pipelines: with
                         // profiles, the same key in every game of a profile.
                         let (rest, terrain) = (self.shade_game_free.constants("shade", &rest), self.shade_game_free.constants("shade", &terrain));
                         let (layout, text, with_terrain) = (self.shade_pl.clone(), self.shade_text.clone(), self.shade_classes);
                         Box::new(move || {
-                            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade without local lights"),
+                            let module = crate::gpu::shader_module(&device, wgpu::ShaderModuleDescriptor { label: Some("shade without local lights"),
                                 source: wgpu::ShaderSource::Wgsl(text.as_str().into()) });
                             let make = |label: &'static str, constants: &[(&str, f64)]| device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                                 label: Some(label), layout: Some(&layout), module: &module, entry_point: Some("shade"),
@@ -5114,6 +5292,55 @@ impl Renderer {
                 build();
                 cell
             }).clone()
+    }
+
+    /// Time the steps inside the shading passes (triangle, material, sun
+    /// shadow, reflections, fog and so on; [`crate::shade_stages`]): one of
+    /// every `every` frames also runs a shading pass up to one step, before
+    /// the real one, which leaves the picture as it is. That frame's GPU cost
+    /// rises by at most that pass. The times come with the asynchronous GPU
+    /// profile ([`Self::set_async_gpu_profiling`],
+    /// [`crate::gpu_profile::GpuProfileSample::stage`]). 0 turns it off and
+    /// frees its pipelines. Cheap to call every frame.
+    pub fn set_shade_stages(&self, every: u32) { self.shade_stages.set(every); }
+
+    /// How far [`Self::set_shade_stages`] is.
+    pub fn shade_stage_state(&self) -> crate::shade_stages::StageState {
+        use crate::shade_stages::StageState;
+        match self.shade_stages.state() {
+            StageState::Off if self.minimal_forward.is_some() || self.portable.is_some() => StageState::Unsupported,
+            state => state,
+        }
+    }
+
+    /// What the steps of the shading passes are compiled from, for frames
+    /// lit `way`: the kernels those frames run, with the same constants.
+    fn shade_stage_recipes(&self, way: crate::shade_stages::Way) -> Vec<crate::shade_stages::Recipe> {
+        use crate::shade_stages::Recipe;
+        // Kernels of its own that the steps do not cover.
+        if self.split_shade.is_some() { return Vec::new(); }
+        let game: std::sync::Arc<str> = self.shade_text.as_str().into();
+        let free: Option<std::sync::Arc<str>> = self.shade_game_free.text.as_deref().map(Into::into);
+        let recipe = |pass, entry: &'static str, layout: &wgpu::PipelineLayout, constants: &[(&'static str, f64)]| Recipe { pass, entry, layout: layout.clone(),
+            text: free.as_ref().filter(|_| self.shade_game_free.wants(entry)).unwrap_or(&game).clone(), constants: self.shade_game_free.constants(entry, constants) };
+        let lit = |constants: &[(&'static str, f64)]| if way.lights { constants.to_vec() } else { unlit_constants(constants) };
+        if let Some(split) = self.split_full_shade.as_ref().filter(|_| way.split) {
+            let kernel = |layout: &wgpu::PipelineLayout, (pass, entry): SplitKernel, constants: &[(&'static str, f64)]|
+                recipe(pass, entry, layout, &split_constants_for(entry, constants));
+            let light = lit(&split.constants);
+            let mut all = vec![kernel(&split.surface_pl, SPLIT_SURFACE, &split.constants)];
+            if split.terrain_surface.is_some() { all.push(kernel(&split.surface_pl, SPLIT_TERRAIN_SURFACE, &split.constants)); }
+            if split.game_surface.is_some() { all.push(kernel(&split.surface_pl, SPLIT_GAME_SURFACE, &split.constants)); }
+            if let Some(layout) = &split.terms_pl { all.push(kernel(layout, split.terms_kernel(), &light)); }
+            all.push(kernel(&split.light_pl, split.light_kernel(), &light));
+            return all;
+        }
+        let rest = lit(&self.shade_constants);
+        let mut all = Vec::new();
+        if self.shade_classes { all.push(recipe("shade terrain", "shade", &self.shade_pl, &terrain_class(&rest))); }
+        // With sky tiles `shade` is an indirect dispatch behind its classify.
+        if !self.sky_tiles { all.push(recipe("shade", self.shade_entry, &self.shade_pl, &rest)); }
+        all
     }
 
     /// Whether frames without local lights switch to their own shade
@@ -5208,7 +5435,7 @@ impl Renderer {
         let job = (self.minimal_forward.is_none() && (sources.shade != self.shade_text || game_free.text != self.shade_game_free.text)).then(|| ShadeJob {
             gpu: gpu.clone(), layout: self.shade_pl.clone(), entry: self.shade.get().map(|_| self.shade_entry),
             split: self.split_full_shade.as_ref().map(|split| SplitJob {
-                surface_pl: split.surface_pl.clone(), light_pl: split.light_pl.clone(), terms_pl: split.terms_pl.clone(), light_kernel: split.light_kernel(),
+                surface_pl: split.surface_pl.clone(), light_pl: split.light_pl.clone(), terms_pl: split.terms_pl.clone(), half_ao_pl: split.half_ao.as_ref().map(|ao| ao.pl.clone()), terms_kernel: split.terms_kernel(), light_kernel: split.light_kernel(),
                 terrain: split.terrain_surface.is_some(), constants: split.constants.clone() }),
             rsm: self.rsm_gather.is_some(), fog: self.fog_inject.as_ref().map(|_| self.fog_inject_pl.clone()),
             constants: self.shade_constants.clone(), text: sources.shade.clone(), game_free: game_free.clone(),
@@ -5240,10 +5467,12 @@ impl Renderer {
                 live.game_surface = made.game_surface;
                 live.light = made.light;
                 if let (Some(t), Some(terms)) = (live.terms.as_mut(), made.terms) { t.0 = terms; }
+                if let (Some(ao), Some(pipeline)) = (live.half_ao.as_mut(), made.half_ao) { ao.pipeline = pipeline; }
             }
             self.shade_classify = VbOnly(Some(classify)); self.rsm_gather = gather; self.fog_inject = fog; self.shade_text = sources.shade; self.shade_game_free = game_free;
             // Made again from the new text when next asked for.
             *self.shade_unlit.lock().unwrap() = None;
+            self.shade_stages.forget();
             self.shade_diagnostic = std::sync::OnceLock::new();
             self.probe_fog = std::sync::OnceLock::new();
         }
@@ -5451,7 +5680,7 @@ impl Renderer {
     pub fn advance_replay_debris(&self, gpu: &Gpu) {
         if let Some(debris) = &self.debris {
             let mut enc = gpu.device.create_command_encoder(&Default::default());
-            if debris.encode(gpu, &mut enc, None) { gpu.queue.submit(Some(enc.finish())); }
+            if debris.encode(gpu, &mut enc, None) { gpu.submit(Some(enc.finish())); }
         }
     }
 
@@ -5778,15 +6007,21 @@ impl Renderer {
 
     /// Whether the current lighting path and requested device limits support the smoke volume.
     pub fn supports_baked_explosion_smoke(&self, gpu: &Gpu) -> bool {
-        !self.simple_lighting && self.minimal_forward.is_none()
+        (!self.simple_lighting || self.full_explosions) && self.minimal_forward.is_none()
             && crate::fx::baked_smoke_fits(gpu.device.limits().max_texture_dimension_3d)
     }
+
+    /// Explosions as on desktop lighting, baked smoke included, also with the
+    /// simple or compact shade pass: for a game that shades cheaply on a fast
+    /// GPU (a headset's frame rate), not on a weak one. Before
+    /// [`Self::prepare_explosions`].
+    pub fn set_full_explosions(&mut self, on: bool) { self.full_explosions = on; }
 
     /// The explosion budget of this lighting profile: full on desktop
     /// lighting, low on simple lighting, minimum on the minimal forward path.
     pub fn explosion_budget(&self) -> crate::fx::ExplosionBudget {
         if self.minimal_forward.is_some() { crate::fx::ExplosionBudget::MINIMUM }
-        else if self.simple_lighting { crate::fx::ExplosionBudget::LOW }
+        else if self.simple_lighting && !self.full_explosions { crate::fx::ExplosionBudget::LOW }
         else { crate::fx::ExplosionBudget::FULL }
     }
 
@@ -6051,6 +6286,7 @@ impl Renderer {
         if let Some(bounds)=&self.direct_bounds {bounds.lock().unwrap().update(first,instances)?;}
         if let Some(forward)=&self.minimal_forward {forward.lock().unwrap().update(first,instances)?;}
         if let Some(portable)=&self.portable {portable.lock().unwrap().update(first,instances);}
+        if let Some(hair)=&self.hair {hair.lock().unwrap().update(first,instances);}
         if let Some(cache) = &self.static_sun { cache.lock().unwrap().update_instances(gpu,first,instances)?; }
         if !instances.is_empty() {
             let changed_caster = self.close_caster_changes.as_ref().map(|c| c.lock().unwrap().update(first,instances));
@@ -6142,13 +6378,14 @@ impl Renderer {
                 skinning.encode(&mut enc,None);
                 let (topology,_,ranges)=&self.motion_geometry;
                 forward.copy_skinned(&mut enc,&topology.buffer,topology.regions[0].0,ranges);
-                gpu.queue.submit([enc.finish()]);
+                gpu.submit([enc.finish()]);
             }
             if forward.lit() {
-                // The HDR bloom's strength, on the 8-bit image (tuned by eye on the Game Room).
+                // The HDR bloom's strength, on the 8-bit image (tuned by eye on the Game Room), from
+                // the brightness on screen that the HDR threshold comes out at.
                 let options=self.debug_options();
                 forward.set_sky_sh(self.sky_sh);
-                forward.set_glow(if options.bloom_enabled {options.bloom_strength*4.0} else {0.0},0.5);
+                forward.set_glow(if options.bloom_enabled {options.bloom_strength*4.0} else {0.0},crate::forward::glow_threshold(options.bloom_threshold.min(light.bloom_threshold)));
                 let spots=if options.headlights_enabled {self.headlight_state.lock().unwrap().clone()} else {Vec::new()};
                 let spot_falloff=self.spot_falloff.lock().unwrap().clone();
                 // The low tier has no light clusters: it takes the local lights
@@ -6222,9 +6459,9 @@ impl Renderer {
         gpu.queue.write_buffer(&self.meadow_substrate_buffer, 0, bytemuck::bytes_of(&meadow_substrate_settings));
         let render_sequence = self.profile_sequence.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let frame_id = self.profile_frame_id.swap(u64::MAX, std::sync::atomic::Ordering::Relaxed);
-        let profile_context = crate::gpu_profile::Context {
+        let mut profile_context = crate::gpu_profile::Context {
             frame_id: if frame_id == u64::MAX { render_sequence } else { frame_id },
-            render_sequence, output_size: [out_w, out_h], views: views.len() as u32,
+            render_sequence, output_size: [out_w, out_h], views: views.len() as u32, stage: None,
         };
         let tex2d = |label: &str, w: u32, h: u32, format, usage| {
             gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -6274,10 +6511,12 @@ impl Renderer {
         let motion_on = up.motion.is_some();
         let mode = up.mode;
         let view_layout: Vec<_> = views.iter().map(|v| (v.x, v.y, v.w, v.h)).collect();
-        let layout_changed = up.layout != view_layout;
-        if layout_changed {
-            if let Some(motion) = &up.motion { motion.reset(); }
-            if let Some(portable) = &mut up.portable { portable.reset(); }
+        // Views that stay where they were keep their history when one is added
+        // or leaves behind them (a camera feed that comes and goes).
+        let kept = kept_views(&up.layout, &view_layout);
+        if up.layout != view_layout {
+            if let Some(motion) = &up.motion { motion.keep(kept); }
+            if let Some(portable) = &mut up.portable { portable.keep(kept); }
         }
         let mut upscale_views = Vec::with_capacity(views.len());
         // Integrate subpixel coverage by shifting sample positions. The opacity
@@ -6320,14 +6559,21 @@ impl Renderer {
         // 180 m Warp Theft Auto's sun map was 1.5-2.5 M triangles by day.
         let set_reach={let r=*self.shadow_reach.lock().unwrap(); if r>0.0 {r} else if cfg!(target_os="android") {64.0} else {0.0}};
         let reach = crate::switches::SHADOW_REACH.parse::<f32>().unwrap_or(if set_reach>0.0 {set_reach} else {180.0});
+        // A guarded map covers what the plain one covers in full (0.75 of its
+        // reach round the cameras) wherever they stand within the guard.
+        let full_reach = reach*crate::static_sun::FULL_COVERAGE_NDC;
         let required_extent = if self.sun_cache_guard_m>0.0 {
-            (reach+spread+self.sun_cache_guard_m)/crate::static_sun::FULL_COVERAGE_NDC
+            reach+(spread+self.sun_cache_guard_m)/crate::static_sun::FULL_COVERAGE_NDC+0.5
         } else {reach+spread};
         let explicit = crate::switches::SHADOW_REACH.parse::<f32>().is_some() || set_reach>0.0;
         let extent = if explicit {crate::stability::stable_shadow_extent_set(required_extent, *previous_extent)}
             else {crate::stability::stable_shadow_extent(required_extent, *previous_extent)};
         *previous_extent = extent;
         drop(previous_extent);
+        // The guard's extra ground makes the texels larger, not the casters
+        // coarser: their detail stays that of the map without a guard.
+        let guard_share = self.sun_cache_guard_m/crate::static_sun::FULL_COVERAGE_NDC/extent;
+        let shadow_lod = light.lod_pixels*2.0*(1.0-guard_share);
         let texel = 2.0 * extent / SHADOW_SIZE as f32;
         // One conservative Z range for every sun map, including animated
         // caster bounds. XY coverage/snapping/LOD remain exactly independent.
@@ -6343,13 +6589,35 @@ impl Renderer {
         // This switch is independent of the split cache so its cost can be
         // measured with IDENTICAL guarded projections in both A/B variants.
         // Per-view near maps below keep their original projection and Z range.
-        let (shared_centre,guard_recentered)=if self.sun_cache_guard_m>0.0 {
-            self.sun_cache_anchor.lock().unwrap().update(&anchors,light.sun_dir,extent,90.0,SHADOW_SIZE)?
-        } else {(centre,false)};
         let guard_depth=self.sun_guard_bounds.as_ref().map(|b|b.lock().unwrap().depth_range(light.sun_dir,&anchors));
-        let svp=if let Some(range)=guard_depth {
-            crate::stability::stable_shadow_depth(shared_centre,light.sun_dir,extent,SHADOW_SIZE,range)
-        } else {sun_projection(centre,extent,SHADOW_SIZE)};
+        // The next still map (static_sun.rs Ahead): in use as soon as it is
+        // whole, if it still is the map this frame would draw round it.
+        let still_vp=|anchor:Vec3|guard_depth.map(|range|crate::stability::stable_shadow_depth(anchor,light.sun_dir,extent,SHADOW_SIZE,range));
+        let still_key=|vp|crate::static_sun::SunRasterKey::new(vp,light.alpha_cut,shadow_lod,self.shader_generation).ok();
+        let still_cameras:Vec<Vec3>=views.iter().map(|v|v.cam.pos).collect();
+        let still_freeze=self.wind_freeze.lock().unwrap().filter(|_|still_cameras.len()<=crate::wind::MAX_FREEZE_CAMERAS).map(|f|f.frozen_beyond);
+        let mut still_adopted=false;
+        if let Some(split)=self.static_sun.as_ref().filter(|_|guard_depth.is_some()) {
+            let mut split=split.lock().unwrap();
+            if let Some((ahead,..))=split.ahead() {
+                let pinned=match (&ahead.pin,still_freeze) {
+                    (Some((radius,at)),Some(freeze))=>*radius==freeze && pin_slack(at,&still_cameras,self.sun_cache_guard_m)>=0.0,
+                    (None,None)=>true,
+                    _=>false,
+                };
+                if !pinned || still_vp(ahead.anchor).and_then(still_key)!=Some(ahead.key) {split.drop_ahead();}
+            }
+            if let Some(ahead)=split.adopt_ahead() {
+                self.sun_cache_anchor.lock().unwrap().adopt(ahead.anchor,light.sun_dir,extent);
+                if ahead.pin.is_some() {*self.wind_freeze_pin.lock().unwrap()=ahead.pin;}
+                still_adopted=true;
+            }
+        }
+        let (shared_centre,guard_recentered)=if self.sun_cache_guard_m>0.0 {
+            let (anchor,recentred)=self.sun_cache_anchor.lock().unwrap().update(&anchors,light.sun_dir,extent,full_reach,SHADOW_SIZE)?;
+            (anchor,recentred || still_adopted)
+        } else {(centre,false)};
+        let svp=still_vp(shared_centre).unwrap_or_else(||sun_projection(centre,extent,SHADOW_SIZE));
         // Phones and tablets redraw the shared map every other frame
         // (KERN_SHARED_SUN_EVERY=N): between redraws the last map and its
         // projection stay, so they still agree. Moving people are not in it
@@ -6358,7 +6626,7 @@ impl Renderer {
         let held_sun = match shared_sun_every() {
             n if n > 1 && frame % n != 0 => self.shadow_cache.lock().unwrap().as_ref()
                 .filter(|c| c.content.drawn && c.content.alpha_cut.to_bits() == light.alpha_cut.to_bits()
-                    && c.content.lod_pixels.to_bits() == (light.lod_pixels * 2.0).to_bits())
+                    && c.content.lod_pixels.to_bits() == shadow_lod.to_bits())
                 .map(|c| c.content.view_proj),
             _ => None,
         };
@@ -6375,10 +6643,16 @@ impl Renderer {
         // with or without the clipmap (the separate maps' levels: 3, 12, 24, 48 m).
         let clipmap_close = self.shade_features.skin_hair && !crate::switches::SUN_CLOSE.off();
         let close_ahead = clipmap_close && self.lighting_focus.lock().unwrap().is_empty() && diagnostic_sun.is_empty() && !self.legacy_light_lookahead;
+        // Views with one receiver (a headset's two eyes, a picture in picture)
+        // need one set of sun maps: the first of them draws it, the others read it.
+        let sun_owner = sun_map_owners(&focus, clipmap_frame && !close_ahead && diagnostic_sun.is_empty()
+            && !self.legacy_light_lookahead && !self.receiver_demand.enabled());
         // Level k of view v covers clipmap_extent(k, bases[v], clipmap_close).
         let clipmap_bases: Vec<usize> = {
             let mut kept = self.clipmap_bases.lock().unwrap();
-            let bases: Vec<usize> = views.iter().enumerate().map(|(vi, view)| {
+            let bases: Vec<usize> = (0..views.len()).map(|v| {
+                let vi = sun_owner[v];
+                let view = &views[vi];
                 if !clipmap_frame || !diagnostic_sun.is_empty() || self.legacy_light_lookahead {return 0;}
                 clipmap_base(view.cam.pos.y - focus[vi].y, kept.get(vi).copied())
             }).collect();
@@ -6406,7 +6680,7 @@ impl Renderer {
             }
             if sun_needed && !clipmap_frame {part_animation_views.push(AnimationView {view_projection:svp,viewport:[SHADOW_SIZE;2]});}
             if light.near_shadows>0.5 && light.shadow_strength>0.0 && light.sun_lux>0.0 {
-                for (vi,view) in views.iter().enumerate() {
+                for (vi,view) in views.iter().enumerate().filter(|(vi,_)|sun_owner[*vi]==*vi) {
                     let center=if !diagnostic_sun.is_empty(){anchors[vi]}
                         else if self.legacy_light_lookahead{view.cam.target}else{focus[vi]};
                     // Every clipmap level is a shadow consumer: its casters
@@ -6518,7 +6792,6 @@ impl Renderer {
         }
         let mut static_targets = self.static_sun_targets.lock().unwrap();
         let mut cache = self.shadow_cache.lock().unwrap();
-        let shadow_lod = light.lod_pixels * 2.0;
         let static_plan = if sun_needed {
             static_sun.as_ref().map(|s| crate::static_sun::SunRasterKey::new(svp,light.alpha_cut,shadow_lod,self.shader_generation)
                 .map(|key| s.prepare(key))).transpose()?
@@ -6527,11 +6800,35 @@ impl Renderer {
         // fixed. Old partial depth never certifies newly requested tiles.
         let reuse = sun_needed && !self.receiver_demand.enabled() && self.swarm.is_none()
             && cache.as_ref().is_some_and(|c| c.content.reusable(svp, light.alpha_cut, shadow_lod));
-        let tile_cache_enabled=self.gpu_forest.is_some() && static_sun.is_none();
+        let tile_cache_enabled=(self.gpu_forest.is_some() || self.sun_clipmap) && static_sun.is_none();
         let damage_force=cache.as_ref().is_none_or(|c|!c.content.valid || c.content.alpha_cut.to_bits()!=light.alpha_cut.to_bits() || c.content.lod_pixels.to_bits()!=shadow_lod.to_bits()) || !self.reuse_sun_texture
             || self.receiver_demand.enabled() || self.skinning.is_some() || self.crowd.is_some() || self.swarm.is_some();
         let draw_main_sun = sun_needed && !clipmap_frame && held_sun.is_none() && (tile_cache_enabled || !reuse || static_plan.is_some_and(|p|p.redraw_static));
         let draw_static_sun = draw_main_sun && static_plan.is_some_and(|p|p.redraw_static);
+        // Draw a strip of the next still map, or start it when a camera nears
+        // the edge of the guard. A whole redraw this frame replaces it.
+        let mut still_strip=None;
+        if let Some(split)=static_sun.as_mut().filter(|_|guard_depth.is_some()) {
+            let moved=split.moved(&cameras);
+            if draw_static_sun || !sun_needed || clipmap_frame || held_sun.is_some() {split.drop_ahead();}
+            else if split.ahead().is_none() && still_sun_strips()>1 {
+                let strips=still_sun_strips();
+                let guard=self.sun_cache_guard_m;
+                let lead=crate::static_sun::ahead_metres(moved,strips,guard);
+                let map=self.sun_cache_anchor.lock().unwrap().slack(&anchors,light.sun_dir,extent,full_reach).unwrap_or(f32::INFINITY);
+                let trees=self.wind_freeze_pin.lock().unwrap().as_ref().map_or(f32::INFINITY,|(_,at)|pin_slack(at,&cameras,guard));
+                if map.min(trees)<lead {
+                    if let Some(key)=still_vp(centre).and_then(still_key) {
+                        split.begin_ahead(gpu,key,centre,still_freeze.map(|radius|(radius,cameras.clone())),guard,strips);
+                    }
+                }
+            }
+            if let Some((ahead,depth,owners))=split.ahead() {
+                if let Some((strip,strips))=ahead.next_strip() {
+                    still_strip=Some((ahead.anchor,ahead.static_casters(),strip,strips,depth.create_view(&Default::default()),owners.clone()));
+                }
+            }
+        }
         let static_counts = static_sun.as_ref().map_or(Default::default(),|s|s.counts());
         let mut split_stats = FrameStats {
             cluster_buckets:self.cluster_buckets,early_grass_cull:self.early_grass_cull,
@@ -6602,6 +6899,17 @@ impl Renderer {
             let target = static_targets.get_or_insert_with(||self.view_targets_capacity(gpu,"static shared sun",self.shadow_capacity,RasterPass::Sun,false));
             gpu.queue.write_buffer(&target.uniform,0,bytemuck::bytes_of(&shadow_uniform));
         }
+        if let Some((anchor,_,strip,strips,..))=&still_strip {
+            let (vp,range)=(still_vp(*anchor).unwrap(),guard_depth.unwrap());
+            let mut uniform=view_uniform(vp,crate::stability::shadow_eye(*anchor,light.sun_dir,range),SHADOW_SIZE as f32/(2.0*extent),
+                [shadow_lod,1.0,1.0,MAX_VISIBLE as f32],[SHADOW_SIZE as f32;4],light.alpha_cut);
+            configure_sun_terrain_error(&mut uniform,self.sun_terrain_error);
+            uniform.fog_cull[3]=shadow_uniform.fog_cull[3];
+            uniform.extra=shadow_uniform.extra;
+            uniform.planes[..2].copy_from_slice(&crate::static_sun::strip_planes(vp,*strip,*strips));
+            let target=static_targets.get_or_insert_with(||self.view_targets_capacity(gpu,"static shared sun",self.shadow_capacity,RasterPass::Sun,false));
+            gpu.queue.write_buffer(&target.uniform,0,bytemuck::bytes_of(&uniform));
+        }
         if let Some(target)=static_targets.as_ref() {
             split_stats.static_sun_gpu_bytes += [&target.uniform,&target.foliage_selection,&target.visible,
                 &target.counter,&target.spatial_owners].iter().map(|b|b.size()).sum::<u64>()
@@ -6630,7 +6938,7 @@ impl Renderer {
                 light.fog_scattering_albedo.z, light.fog_phase_g],
             sh,
             near_shadow_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
-            near_shadow: [2.0 * NEAR_SHADOW_EXTENT / NEAR_SHADOW_SIZE as f32, 0.45, 0.0, if self.raster_sun_depth.is_some() {1.0} else {0.0}],
+            near_shadow: [2.0 * NEAR_SHADOW_EXTENT / NEAR_SHADOW_SIZE as f32, if self.sun_clipmap && self.gpu_forest.is_none() {PLAIN_LEVEL_FULL} else {0.45}, 0.0, if self.raster_sun_depth.is_some() {1.0} else {0.0}],
             night_stars: [light.night_stars[0], light.night_stars[1],
                 if self.zero_sun_fast_path {1.0} else {0.0}, light.night_stars[3]],
             anim: [light.time, light.emissive_scale(), 1.2 * 2f32.powf(light.ev100), if light.sun_disc {light.sun_radius} else {0.0}],
@@ -6791,7 +7099,7 @@ impl Renderer {
         // Cull reads the refitted groups and the sun owner lists from its
         // tables (cull_tables.rs).
         self.cull_tables.copy(&mut enc,crate::cull_tables::GROUPS,&self.instance_groups.groups);
-        if self.static_sun.is_some() {self.cull_tables.copy(&mut enc,crate::cull_tables::SUN_OWNERS,&self.sun_owner_buffer);}
+        if let Some(split)=static_sun.as_ref() {self.cull_tables.copy(&mut enc,crate::cull_tables::SUN_OWNERS,split.owner_buffer());}
         if self.receiver_demand.enabled() && sun_needed {
             use crate::receiver_shadow_demand::{ReceiverCamera,ShadowMap};
             let near_enabled=light.near_shadows>0.5&&light.shadow_strength>0.0&&light.sun_lux>0.0;
@@ -6884,7 +7192,8 @@ impl Renderer {
         let mut new_near_views = Vec::new();
         let mut near_shadows = self.near_shadows.lock().unwrap();
         if near_enabled {
-            while near_shadows.len() < views.len() {
+            // Up to the last view that draws its own.
+            while near_shadows.len() <= sun_owner.iter().copied().max().unwrap_or(0) {
                 new_near_views.push(near_shadows.len());
                 let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
                         label: Some("near sun shadow"),
@@ -6932,11 +7241,25 @@ impl Renderer {
             changes.overflow=false;
         }
         let near_cached = clipmap_frame;
+        // Separate levels stop where the shared map is as fine. Not with
+        // voxel casters (their cells differ per map) or bodies that only the
+        // levels hold (KERN_SUN_SKINNED_M).
+        let view_levels:Vec<usize>=near_vps.iter().enumerate().map(|(vi,vps)|{
+            if near_cached || self.voxel_forest.is_some() || self.gpu_forest.is_some() || sun_skinned_metres().is_some() {return self.near_levels();}
+            let at=svp.project_point3(vps[0].inverse().project_point3(Vec3::new(0.0,0.0,0.5)));
+            let shared=lu.sky[3]*SHADOW_SIZE as f32*0.5;
+            levels_finer_than_shared(self.near_levels(),|k|clipmap_extent(k,clipmap_bases[vi],clipmap_close),
+                shared,shared*(1.0-at.x.abs().max(at.y.abs())))
+        }).collect();
         // Clipmap levels that redraw their damaged tiles this frame.
         let mut level_drawn = vec![[false; NEAR_LEVELS_MAX]; views.len()];
+        // Of those, the ones that redraw whole. They clear and draw like any
+        // sun map: the damage mask needs a fragment shader on every caster,
+        // also on the opaque ground that otherwise has none.
+        let mut level_whole = vec![[false; NEAR_LEVELS_MAX]; views.len()];
         let mut shadow_damage=self.shadow_damage.lock().unwrap();
         let damage_bind=if tile_cache_enabled && (draw_main_sun || near_cached) {
-            let damage=shadow_damage.as_mut().expect("GPU forest damage cache");
+            let damage=shadow_damage.as_mut().expect("sun damage cache");
             if damage_force {damage.invalidate_slot(0);}
             // The levels' own policy: the shared map's validity says nothing
             // about them while it is not drawn.
@@ -6946,6 +7269,19 @@ impl Renderer {
                 for slot in 1..crate::shadow_damage::MAX_MAPS {damage.invalidate_slot(slot);}
             }
             *drawn_policy=near_cached.then_some(policy);
+            // A view reading another's maps leaves its own undrawn: start over
+            // when it draws again.
+            for vi in (0..).take_while(|&vi|clipmap_slot(vi,NEAR_LEVELS_MAX-1)<crate::shadow_damage::MAX_MAPS).filter(|&vi|sun_owner.get(vi)!=Some(&vi)) {
+                for k in 0..NEAR_LEVELS_MAX {damage.invalidate_slot(clipmap_slot(vi,k));}
+            }
+            // Damage compares instances, which whole-tree wind leaves alone.
+            // Levels to 24 m follow the sway; wider ones, the only ones from
+            // high up, keep the pose they were drawn in.
+            if near_cached && self.swayed.swap(false,std::sync::atomic::Ordering::Relaxed) && self.gpu_forest.is_none() {
+                for vi in (0..views.len()).filter(|&vi|sun_owner[vi]==vi) {
+                    for k in (0..NEAR_LEVELS_MAX).filter(|&k|clipmap_extent(k,clipmap_bases[vi],clipmap_close)<=NEAR_SHADOW_EXTENT) {damage.invalidate_slot(clipmap_slot(vi,k));}
+                }
+            }
             for &vi in &new_near_views {for k in 0..NEAR_LEVELS_MAX {damage.invalidate_slot(clipmap_slot(vi,k));}}
             // The clipmap's first level changed (the camera climbed or came
             // down): every level whose extent is still in the ladder keeps
@@ -6955,7 +7291,7 @@ impl Renderer {
                 let levels=self.near_levels();
                 let mut drawn_extents=self.clipmap_extents.lock().unwrap();
                 let extents:Vec<[f32;NEAR_LEVELS_MAX]>=if near_cached {(0..views.len()).map(|vi|std::array::from_fn(|k|clipmap_extent(k,clipmap_bases[vi],clipmap_close))).collect()} else {Vec::new()};
-                for (vi,now) in extents.iter().enumerate() {
+                for (vi,now) in extents.iter().enumerate().filter(|(vi,_)|sun_owner[*vi]==*vi) {
                     let Some(old)=drawn_extents.get(vi).filter(|old|*old!=now && !new_near_views.contains(&vi)) else {continue;};
                     let sources:Vec<Option<usize>>=now[..levels].iter().map(|e|old[..levels].iter().position(|o|o==e)).collect();
                     damage.renumber_slots(gpu,&mut enc,clipmap_slot(vi,0),&sources)?;
@@ -6979,11 +7315,11 @@ impl Renderer {
             let mut maps=Vec::new();
             if draw_main_sun {maps.push(crate::shadow_damage::MapRequest {slot:0,vp:svp,size:SHADOW_SIZE,depth:Some((&cache.as_ref().unwrap().tex,0)),defer:false});}
             if near_cached {
-                for (vi,vps) in near_vps.iter().enumerate() {for k in 0..self.near_levels() {
+                for (vi,vps) in near_vps.iter().enumerate().filter(|(vi,_)|sun_owner[*vi]==*vi) {for k in 0..self.near_levels() {
                     // Outer levels collect damage every frame and redraw it on
                     // a stagger, or as soon as they move.
                     maps.push(crate::shadow_damage::MapRequest {slot:clipmap_slot(vi,k),vp:vps[k],size:NEAR_SHADOW_SIZE,depth:Some((&near_shadows[vi].tex,k as u32)),
-                        defer:k>0 && !(k==1 && clipmap_close && clipmap_bases[vi]==0) && !clipmap_level_due(k,render_sequence)});
+                        defer:k>0 && !(k==1 && clipmap_close && clipmap_bases[vi]==0) && !clipmap_level_due(k,vi,render_sequence)});
                 }}
             }
             if draw_main_sun {maps[0].defer=false;}
@@ -6991,10 +7327,11 @@ impl Renderer {
             *self.clipmap_log.lock().unwrap()=maps.iter().zip(&drawn).zip(&damage.last_force).filter(|((m,_),_)|m.slot>0 && m.slot<=NEAR_LEVELS_MAX)
                 .map(|((m,&drawn),&(force,shift))|SunLevelLog {level:(m.slot-1) as u32,deferred:m.defer,drawn,force,shift,origin:[m.vp.w_axis.x,m.vp.w_axis.y,m.vp.w_axis.z]}).collect();
             if draw_main_sun {damage.clear_tiles(&mut enc,&shadow_v);}
-            for (map,&draw) in maps.iter().zip(&drawn) {
+            for ((map,&draw),&(force,_)) in maps.iter().zip(&drawn).zip(&damage.last_force) {
                 if map.slot==0 || !draw {continue;}
                 let (vi,k)=((map.slot-1)/NEAR_LEVELS_MAX,(map.slot-1)%NEAR_LEVELS_MAX);
                 level_drawn[vi][k]=true;
+                if force && self.gpu_forest.is_none() {level_whole[vi][k]=true;continue;}
                 damage.clear_slot(&mut enc,map.slot,&near_shadows[vi].layers[k]);
             }
             if let Some((q,i))=time {enc.write_timestamp(q,i+1);}
@@ -7023,6 +7360,13 @@ impl Renderer {
                 forest.render_sun(gpu,&mut enc,&shadow_t.foliage_selection,crate::voxel_forest::SunSplatView {
                     damage:damage_bind.as_ref(),depth:&shadow_v,view_proj:svp,planes:shadow_uniform.planes,direction:light.sun_dir,texel_m:sun_voxel_m(texel,SHARED_SUN_VOXEL_M),map_size:SHADOW_SIZE},times)?;
             }
+        }
+        // After the shared map: its owner list takes the place of the current
+        // one in the cull tables, which every frame fills again.
+        if let Some((_,casters,strip,_,depth,owners))=&still_strip {
+            self.cull_tables.copy(&mut enc,crate::cull_tables::SUN_OWNERS,owners);
+            self.cull_and_raster(&mut enc,gpu,static_targets.as_ref().unwrap(),None,depth,&mut ts,&mut names,"static sun cull",
+                if *strip==0 {RasterPass::SunStatic(*casters)} else {RasterPass::SunStrip(*casters)});
         }
         if far_updated {
             self.cull_and_raster(&mut enc,gpu,far_targets.as_ref().unwrap(),None,&self.far_sun.target,
@@ -7055,7 +7399,7 @@ impl Renderer {
         if let Some(forest) = &self.voxel_forest { forest.set_view_count(views.len()); }
         if let Some(forest) = &self.foliage_world { forest.set_view_count(views.len()); }
         let mut foliage_planners = self.foliage_planners.lock().unwrap();
-        if layout_changed { foliage_planners.clear(); }
+        foliage_planners.truncate(kept);
         foliage_planners.resize_with(views.len(), Default::default);
         cpu.mark("shadows and prepasses");
         let mut keep = Vec::new(); // per view: targets and textures, alive until the readback
@@ -7070,6 +7414,8 @@ impl Renderer {
         // probes reflect.
         let (probe_boxes, probe_count) = self.probes.uniform();
         let mut probe_ctx: Option<(wgpu::Buffer, wgpu::TextureView, wgpu::TextureView, wgpu::TextureView, GiUniform)> = None;
+        // The step of a shading pass this frame measures, chosen by the first view.
+        let mut stage_turn: Option<Option<crate::shade_stages::Turn>> = None;
         for (vi, view) in views.iter().enumerate() {
             // One view finishes faster alone than split across threads.
             if views.len() > 1 { segments.cut(&gpu.device, &mut enc); }
@@ -7183,7 +7529,16 @@ impl Renderer {
                 }
             }
             let mut view_light = lu;
-            let (near_view, near_layer0) = if near_enabled {
+            let (near_view, near_layer0) = if near_enabled && sun_owner[vi] != vi {
+                // Drawn for an earlier view of this frame.
+                let near = &near_shadows[sun_owner[vi]];
+                for k in 0..view_levels[sun_owner[vi]] {
+                    let vp = near_vps[vi][k].to_cols_array_2d();
+                    if k == 0 { view_light.near_shadow_view_proj = vp; view_light.near_shadow[2] = 1.0; } else { view_light.near_levels_view_proj[k - 1] = vp; }
+                }
+                view_light.near_levels[0] = view_levels[sun_owner[vi]] as f32;
+                (near.array.clone(), near.layers[0].clone())
+            } else if near_enabled {
                 let near = &near_shadows[vi];
                 let near_centre=if !diagnostic_sun.is_empty() {anchors[vi]}
                     else if self.legacy_light_lookahead {cam.target} else {focus[vi]};
@@ -7194,7 +7549,9 @@ impl Renderer {
                 // keeps the source, for A/B runs.
                 let voxel_casters=self.voxel_forest.as_ref().is_some_and(|f|f.casts_sun())&&!near_sun_source();
                 let mut layer0 = None;
-                for k in 0..self.near_levels() {
+                // A level that comes back is drawn at once.
+                for drawn in &near.drawn[view_levels[vi]..] { drawn.set(None); }
+                for k in 0..view_levels[vi] {
                     let extent = clipmap_extent(k, clipmap_bases[vi], clipmap_close);
                     let targets = if k == 0 { &near.targets } else { &near.outer[k - 1] };
                     if near_cached && !level_drawn[vi][k] {
@@ -7202,12 +7559,12 @@ impl Renderer {
                         view_light.near_levels_view_proj[k - 1] = near_vps[vi][k].to_cols_array_2d();
                         continue;
                     }
-                    if let Some(vp) = near.drawn[k].get().filter(|_| !near_cached && !level_dirty[vi][k] && !near_level_due(k, render_sequence)) {
+                    if let Some(vp) = near.drawn[k].get().filter(|_| !near_cached && !level_dirty[vi][k] && !near_level_due(k, vi, render_sequence)) {
                         view_light.near_levels_view_proj[k - 1] = vp.to_cols_array_2d();
                         continue;
                     }
                     let near_vp = near_vps[vi][k];
-                    let level_damage = if near_cached {shadow_damage.as_ref().map(|d|d.raster_bind(clipmap_slot(vi,k)).clone())} else {None};
+                    let level_damage = if near_cached && !level_whole[vi][k] {shadow_damage.as_ref().map(|d|d.raster_bind(clipmap_slot(vi,k)).clone())} else {None};
                     near.drawn[k].set(Some(near_vp));
                     near.stale[k].set(false);
                     let mut near_uniform=view_uniform(
@@ -7218,9 +7575,13 @@ impl Renderer {
                     // Lighting::sun_camera_lod: this view's camera sets the
                     // casters' finest LOD (cull.wgsl projected_for).
                     if let Some(factor)=sun_camera_lod(light.sun_camera_lod) {
-                        let angle=2.0*(cam.fov_y*0.5).tan()/view.h.max(1) as f32;
-                        near_uniform.lod_cams[0]=[cam.pos.x,cam.pos.y,cam.pos.z,angle];
-                        near_uniform.lod=[1.0,-factor,0.0,0.0];
+                        let mut readers=0;
+                        for v in views.iter().zip(&sun_owner).filter(|(_,owner)|**owner==vi).map(|(v,_)|v).take(near_uniform.lod_cams.len()) {
+                            let angle=2.0*(v.cam.fov_y*0.5).tan()/v.h.max(1) as f32;
+                            near_uniform.lod_cams[readers]=[v.cam.pos.x,v.cam.pos.y,v.cam.pos.z,angle];
+                            readers+=1;
+                        }
+                        near_uniform.lod=[readers as f32,-factor,0.0,0.0];
                     }
                     if self.receiver_demand.enabled() && k == 0 {near_uniform.extra[2]=-((vi+2)as f32);}
                     gpu.queue.write_buffer(&targets.uniform, 0, bytemuck::bytes_of(&near_uniform));
@@ -7256,7 +7617,7 @@ impl Renderer {
                         view_light.near_levels_view_proj[k - 1] = near_vp.to_cols_array_2d();
                     }
                 }
-                view_light.near_levels[0] = self.near_levels() as f32;
+                view_light.near_levels[0] = view_levels[vi] as f32;
                 (near.array.clone(), layer0.unwrap())
             } else {
                 // Valid but unused binding when the feature is disabled.
@@ -7274,7 +7635,7 @@ impl Renderer {
                 // Level 0's texel and the base level (shade.wgsl near_level_visibility).
                 view_light.near_shadow[0] = 2.0 * clipmap_extent(0, clipmap_bases[vi], clipmap_close) / NEAR_SHADOW_SIZE as f32;
                 view_light.near_levels[2] = clipmap_bases[vi] as f32;
-                near_shadows[vi].layers[outer].clone()
+                near_shadows[sun_owner[vi]].layers[outer].clone()
             } else { shadow_v.clone() };
             let light_buf = self.view_uniform(gpu, vi, 1, "view light", bytemuck::bytes_of(&view_light));
             // Per-view targets live across frames while the view keeps its size:
@@ -7489,7 +7850,7 @@ impl Renderer {
                     volume_view.as_ref().unwrap(),&hdr_v,&main.foliage_selection,
                     up.motion.as_ref().filter(|_|motion_on && forest.has_temporal()).map(|motion|crate::voxel_forest::TemporalInputs {
                         previous_instances:motion.previous_instances(),snapshot_valid:motion.snapshot_valid()}),voxel_times.unwrap(),
-                    crate::voxel_forest::Stage::Splats, self.voxel_surface.then_some((&vis_v, &depth_v)))?;
+                    crate::voxel_forest::Stage::Splats, self.voxel_surface.then_some((&vis_v, &depth_v)), &depth_v)?;
             }
             // The first view's stored camera splats calibrate next frame's booking.
             if vi==0 {if let (Some(voxels),Some((forest,_)))=(&self.voxel_forest,&self.gpu_forest) {
@@ -7592,14 +7953,12 @@ impl Renderer {
             }
             if let (Some(p), Some((bind, out))) = (&self.fog_inject, &fog_bind) { passes.push(("fog inject", p, vec![&self.scene_bind, bind, &self.clustered.bind, out])); }
             let diagnostic = (light.debug != 0.0 && !self.simple_lighting).then(|| self.shade_diagnostic.get_or_init(|| {
-                let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade diagnostics"),
+                let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("shade diagnostics"),
                     source: wgpu::ShaderSource::Wgsl(self.shade_text.as_str().into()) });
                 let make = |constants: &[(&str, f64)]| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                     label: Some("shade diagnostics"), layout: Some(&self.shade_pl), module: &module, entry_point: Some("shade"),
                     compilation_options: wgpu::PipelineCompilationOptions { constants, ..Default::default() }, cache: gpu.pipeline_cache() });
-                let terrain: Vec<(&str, f64)> = self.diagnostic_constants.iter().map(|&(k, v)| match k {
-                    k if NOT_ON_TERRAIN.contains(&k) => (k, 0.0), "FEATURE_TERRAIN" => (k, 1.0),
-                    "SHADE_CLASS" => (k, 1.0), _ => (k, v) }).collect();
+                let terrain = terrain_class(&self.diagnostic_constants);
                 (make(&self.diagnostic_constants), self.shade_classes.then(|| make(&terrain)))
             }));
             // No spot or local light this frame: the pipelines without them.
@@ -7657,24 +8016,35 @@ impl Renderer {
                 }
                 let (surface_v, emit) = (&resources.split_target.as_ref().unwrap().1, resources.split_emit.as_ref().unwrap());
                 let write = resources.split_bind.get(gpu, &split.write_layout, "shade full surface out", &[(33, wgpu::BindingResource::TextureView(surface_v)), (37, emit.as_entire_binding())]);
+                let (aw, ah) = (w.div_ceil(2), h.div_ceil(2));
+                if split.half_ao.is_some() && resources.half_ao.as_ref().is_none_or(|(t, _)| t.width() != aw || t.height() != ah) {
+                    resources.half_ao = Some(half_ao_target(gpu, aw, ah));
+                }
+                let half_ao = split.half_ao.as_ref().zip(resources.half_ao.as_ref()).map(|(ao, (_, view))|
+                    (&ao.pipeline, resources.split_bind.get(gpu, &ao.layout, "shade half ao", &[(41, wgpu::BindingResource::TextureView(view))])));
                 let (read, terms) = match (&split.terms, resources.split_terms.as_ref()) {
                     (Some((pipe, terms_layout)), Some(t)) => {
-                        let terms = resources.split_bind.get(gpu, terms_layout, "shade full terms", &[(34, wgpu::BindingResource::TextureView(surface_v)), (38, emit.as_entire_binding()), (39, t.as_entire_binding())]);
+                        let mut entries = vec![(34, wgpu::BindingResource::TextureView(surface_v)), (38, emit.as_entire_binding()), (39, t.as_entire_binding())];
+                        if let Some((_, view)) = resources.half_ao.as_ref().filter(|_| half_ao.is_some()) { entries.push((42, wgpu::BindingResource::TextureView(view))); }
+                        let terms = resources.split_bind.get(gpu, terms_layout, "shade full terms", &entries);
                         let read = resources.split_bind.get(gpu, &split.read_layout, "shade full light in", &[(34, wgpu::BindingResource::TextureView(surface_v)), (38, emit.as_entire_binding()), (40, t.as_entire_binding())]);
                         (read, Some((pipe, terms)))
                     }
                     _ => (resources.split_bind.get(gpu, &split.read_layout, "shade full surface in", &[(34, wgpu::BindingResource::TextureView(surface_v)), (38, emit.as_entire_binding())]), None),
                 };
-                (split, write, read, terms)
+                (split, write, read, terms, half_ao)
             });
             let shade_scene = self.compact_shade_scene.as_ref().unwrap_or(&self.scene_bind);
-            if let Some((split, write, read, terms)) = &split_full {
+            if let Some((split, write, read, terms, half_ao)) = &split_full {
                 passes.push(("shade surface", &split.surface, vec![shade_scene, &shade_bind, &self.clustered.bind, write]));
                 if let Some(pipe) = &split.terrain_surface {
                     passes.push((SPLIT_TERRAIN_SURFACE.0, pipe, vec![shade_scene, &shade_bind, &self.clustered.bind, write]));
                 }
                 if let Some(pipe) = &split.game_surface {
                     passes.push(("shade game surface", pipe, vec![shade_scene, &shade_bind, &self.clustered.bind, write]));
+                }
+                if let Some((pipe, bind)) = half_ao {
+                    passes.push((SPLIT_HALF_AO.0, *pipe, vec![shade_scene, &shade_bind, &self.clustered.bind, bind]));
                 }
                 // Without local lights (KERN_SPLIT_UNLIT) their own terms
                 // (when that kernel reads them) and light kernels.
@@ -7695,7 +8065,27 @@ impl Renderer {
                 passes.push(("shade", diagnostic.map(|d| &d.0).or(unlit.map(|u| u.0)).unwrap_or_else(|| self.shade_pipeline(gpu)), vec![shade_scene, &shade_bind, &self.clustered.bind]));
             }
             let mut far_motion_layer = None;
+            let stage_turn = stage_turn.get_or_insert_with(|| {
+                if self.query.is_none() || diagnostic.is_some() { return None; }
+                let way = crate::shade_stages::Way { split: split_on, lights: unlit.is_none() && unlit_split.is_none() };
+                let turn = self.shade_stages.turn(gpu, way, || self.shade_stage_recipes(way));
+                profile_context.stage = turn.as_ref().map(|t| t.id());
+                turn
+            });
             for (label, pipe, bindings) in passes {
+                // The same pass cut short, for its time only: the pass itself
+                // writes every pixel this one does.
+                if let (Some(turn), Some((qs, _, _))) = (stage_turn.as_ref().filter(|t| t.id().pass == label), &self.query) {
+                    names.push(crate::shade_stages::PASS);
+                    let i = timestamp_pair(&mut ts);
+                    let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                        label: Some(crate::shade_stages::PASS),
+                        timestamp_writes: Some(wgpu::ComputePassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }),
+                    });
+                    for (k, b) in bindings.iter().enumerate() { pass.set_bind_group(k as u32, *b, &[]); }
+                    pass.set_pipeline(turn.pipeline());
+                    pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+                }
                 let t = self.query.as_ref().map(|(qs, _, _)| {
                     let i = timestamp_pair(&mut ts);
                     (qs, i)
@@ -7730,7 +8120,7 @@ impl Renderer {
                     for (k, b) in bindings.iter().enumerate() { pass.set_bind_group(k as u32, *b, &[]); }
                     pass.set_pipeline(pipe);
                     // The coarse terrain pass runs one invocation per 2x2 pixels.
-                    let (dw, dh) = if label == "terrain coarse" { (w.div_ceil(2), h.div_ceil(2)) }
+                    let (dw, dh) = if label == "terrain coarse" || label == SPLIT_HALF_AO.0 { (w.div_ceil(2), h.div_ceil(2)) }
                         else if label == "rsm gather" || label == "rsm filter" { (w.div_ceil(crate::rsm::scale(h)), h.div_ceil(crate::rsm::scale(h))) } else { (w, h) };
                     if label == "fog inject" {
                         let g = crate::froxel_fog::GRID;
@@ -7762,7 +8152,7 @@ impl Renderer {
                             history_levels: crate::reflection_mips::LEVELS.min(32 - w.max(h).leading_zeros()), hdr: &hdr_v,
                             view_proj: vp, prev_view_proj: prev, camera: cam.pos, proj_scale: proj.y_axis.y, frame: frame as u32,
                             motion: crate::sssr::Motion { visibility: &vis_v, visible: &main.visible, instances: &self.instance_buffer, wind: self.wind.buffer(),
-                                previous: up.motion.as_ref().filter(|m| m.snapshot_valid() && !layout_changed).map(|m| (m.previous_instances(), m.previous_wind())) } }, time);
+                                previous: up.motion.as_ref().filter(|m| m.snapshot_valid() && vi < kept).map(|m| (m.previous_instances(), m.previous_wind())) } }, time);
                     }
                     // People test against the shaded scene and write its opaque depth.
                     // Vegetation seeds private depth from that image, so nearer blades
@@ -7829,7 +8219,7 @@ impl Renderer {
                             volume_view.as_ref().unwrap(),&hdr_v,&main.foliage_selection,
                             up.motion.as_ref().filter(|_|motion_on && forest.has_temporal()).map(|motion|crate::voxel_forest::TemporalInputs {
                                 previous_instances:motion.previous_instances(),snapshot_valid:motion.snapshot_valid()}),voxel_times.unwrap(),
-                            crate::voxel_forest::Stage::Rest, self.voxel_surface.then_some((&vis_v, &depth_v)))?;
+                            crate::voxel_forest::Stage::Rest, self.voxel_surface.then_some((&vis_v, &depth_v)), &depth_v)?;
                     }
                     let mut vegetation_depth = None;
                     if let Some(grass) = self.grass.as_ref().filter(|_|geometry_diagnostic.grass_enabled()) {
@@ -7970,7 +8360,7 @@ impl Renderer {
                 let motion = up.motion.as_ref().unwrap().render(gpu, &mut enc, vi,
                     crate::motion::MotionView { key: vi as u64, size: (w, h),
                         inverse_jittered_view_proj: vp.inverse(), view_proj: camera.view_projection,
-                        camera: cam.pos, reset: layout_changed, split: views.len() > 1,
+                        camera: cam.pos, reset: vi >= kept, split: views.len() > 1,
                         grass_detail: self.grass_detail },
                     crate::motion::MotionInputs { opaque_depth: &depth_v, visibility: &vis_v,
                         visible: &main.visible, grass: grass_motion.as_ref(), transparency: glass_motion.as_ref(),
@@ -8076,7 +8466,7 @@ impl Renderer {
                     let time = self.query.as_ref().filter(|_|gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)).map(|(qs, _, _)| { names.push("sky volume"); (qs, timestamp_pair(&mut ts)) });
                     if let Some((qs, i)) = time { enc.write_timestamp(qs, i); }
                     let out = self.sky_volume.render(gpu, &mut enc, settings, crate::sky_volume::ViewInput { index: vi, input: &resolved,
-                        depth: &depth_v, depth_size: (w, h), camera: cam.pos, depth_vp: vp, view_proj: camera.view_projection, light, reset: layout_changed,
+                        depth: &depth_v, depth_size: (w, h), camera: cam.pos, depth_vp: vp, view_proj: camera.view_projection, light, reset: vi >= kept,
                         canopy: (&density_view, &self.density_sampler, &gi_buf) })?;
                     if let Some((qs, i)) = time { enc.write_timestamp(qs, i + 1); }
                     (out.0, Some(out.1))
@@ -8300,7 +8690,7 @@ impl Renderer {
                 Some(shadow_validation.as_mut().unwrap().encode(gpu,&mut enc,&pages)
                     .ok_or("foliage page validation queue unexpectedly full")?)
             };
-            gpu.queue.submit(segments.finish(enc));
+            gpu.submit(segments.finish(enc));
             if exposure_mirrored { self.auto_exposure.submitted(); }
             cpu.mark("submit");
             if let Some(ticket)=page_validation {shadow_validation.as_mut().unwrap().submitted(ticket);}
@@ -8309,7 +8699,7 @@ impl Renderer {
             *self.headlight_diagnostics.lock().unwrap()=crate::shadow_diagnostics::State {context:Some(profile_context),passes:lamp_passes};
             if let Some(meadow) = &self.meadow { meadow.group_cache_submitted(); }
             if draw_main_sun { cache.as_mut().unwrap().content.submitted(); }
-            if let (Some(split),Some(plan)) = (static_sun.as_mut(),static_plan) { split.submitted(plan); }
+            if let (Some(split),Some(plan)) = (static_sun.as_mut(),static_plan) { split.submitted(plan); if still_strip.is_some() {split.ahead_submitted();} }
             color_diagnostics.submitted(profile_context, views, &keep,self.geometry_diagnostics.owners());
             if let Some(ticket) = async_ticket { ticket.submitted(); }
             // The ordered queue renders/clears every pending page before any
@@ -8319,7 +8709,7 @@ impl Renderer {
             return Ok((ldr, Vec::new(), split_stats));
         }
         cpu.mark("diagnostics (slow path)");
-        let near_count = if near_enabled { views.len() } else { 0 };
+        let near_count = if near_enabled { views.len().min(near_shadows.len()) } else { 0 };
         let far_counter_index=views.len()+1+near_count+headlights.len();
         let page_counter_index=far_counter_index+usize::from(self.far_sun.enabled);
         let static_counter_index=page_counter_index+page_plan.updates.len();
@@ -8347,13 +8737,13 @@ impl Renderer {
             if async_ticket.is_none() { enc.resolve_query_set(qs, 0..ts, resolve, 0); }
             enc.copy_buffer_to_buffer(resolve, 0, read, 0, 8 * ts as u64);
         }
-        gpu.queue.submit(segments.finish(enc));
+        gpu.submit(segments.finish(enc));
         if exposure_mirrored { self.auto_exposure.submitted(); }
         *self.sun_diagnostics.lock().unwrap()=crate::shadow_diagnostics::State {context:Some(profile_context),passes:solar_passes};
         *self.headlight_diagnostics.lock().unwrap()=crate::shadow_diagnostics::State {context:Some(profile_context),passes:lamp_passes};
         if let Some(meadow) = &self.meadow { meadow.group_cache_submitted(); }
         if draw_main_sun { cache.as_mut().unwrap().content.submitted(); }
-        if let (Some(split),Some(plan)) = (static_sun.as_mut(),static_plan) { split.submitted(plan); }
+        if let (Some(split),Some(plan)) = (static_sun.as_mut(),static_plan) { split.submitted(plan); if still_strip.is_some() {split.ahead_submitted();} }
         color_diagnostics.submitted(profile_context, views, &keep,self.geometry_diagnostics.owners());
         if let Some(ticket) = async_ticket { ticket.submitted(); }
         if far_updated {self.far_sun.submitted();}
@@ -8363,7 +8753,7 @@ impl Renderer {
             for (view,(target,ids,..)) in views.iter().zip(&keep) {
                 submission.views.push(PendingVisibility::stage(gpu,&mut enc,view,ids,&target.visible));
             }
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
         }
         let pixels = if readback==Readback::ImageAndMetrics { gpu.read_rgba8(&ldr) } else { Vec::new() };
         let mut stats = FrameStats {
@@ -8406,7 +8796,7 @@ impl Renderer {
                 let vis_list = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: MAX_VISIBLE as u64 * 8, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
                 let mut pick_encoder = gpu.device.create_command_encoder(&Default::default());
                 pick_encoder.copy_buffer_to_buffer(&main.visible, 0, &vis_list, 0, MAX_VISIBLE as u64 * 8);
-                gpu.queue.submit([pick_encoder.finish()]);
+                gpu.submit([pick_encoder.finish()]);
                 vis_list.slice(..).map_async(wgpu::MapMode::Read, |_| {});
                 gpu.wait();
                 {
@@ -8763,7 +9153,7 @@ mod layout_tests {
     #[test]
     fn large_first_changes_only_camera_order_not_indirect_records_or_triangle_ids() {
         use super::{raster_bucket_order,RasterPass};
-        for kind in [RasterPass::Color,RasterPass::Sun,RasterPass::SunStatic(10),RasterPass::SunDynamic(10),RasterPass::FarSun,RasterPass::FoliagePage,RasterPass::Headlight] {
+        for kind in [RasterPass::Color,RasterPass::Sun,RasterPass::SunStatic(10),RasterPass::SunStrip(10),RasterPass::SunDynamic(10),RasterPass::FarSun,RasterPass::FoliagePage,RasterPass::Headlight] {
             assert_eq!(raster_bucket_order(false,true,kind),[0]);
             assert_eq!(raster_bucket_order(true,false,kind),[0,1,2,3]);
             let order=raster_bucket_order(true,true,kind);
@@ -9183,6 +9573,40 @@ mod layout_tests {
     }
 
     #[test]
+    fn levels_stop_where_the_shared_map_is_as_fine() {
+        use super::{clipmap_extent, levels_finer_than_shared, near_level_due};
+        // 24, 48, 96 and 192 m: 2.3, 4.7, 9.4 and 18.8 cm a texel.
+        let levels = |shared: f32, reaches: f32| levels_finer_than_shared(4, |k| clipmap_extent(k, 0, false), shared, reaches);
+        assert_eq!(levels(192.0, 180.0), 2);
+        // Sideways' guarded map with four cars, the camera off its centre.
+        assert_eq!(levels(224.0, 150.0), 2);
+        // Players far apart: the shared map grows, the levels come back.
+        assert_eq!(levels(400.0, 180.0), 3);
+        assert_eq!(levels(900.0, 180.0), 4);
+        // A short reach: the outer levels shade what lies past it.
+        assert_eq!(levels(96.0, 96.0), 4);
+        // The first level always stays.
+        assert_eq!(levels_finer_than_shared(3, |k| clipmap_extent(k, 0, false), 70.0, 70.0), 1);
+        // At most one of four views draws level 2 or 3 in a frame, two level 1.
+        for frame in 0..16 {
+            for k in 2..4 { assert!((0..4).filter(|view| near_level_due(k, *view, frame)).count() <= 1); }
+            assert_eq!((0..4).filter(|view| near_level_due(1, *view, frame)).count(), 2);
+        }
+    }
+    #[test]
+    fn clipmap_views_take_turns() {
+        use super::clipmap_level_due;
+        for frame in 0..16 {
+            let drawn = |views: usize| (0..views).map(|view| (1..7).filter(|k| clipmap_level_due(*k, view, frame)).count()).sum::<usize>();
+            assert_eq!(drawn(4), 5);
+            assert!(drawn(2) <= 3 && drawn(1) <= 2);
+        }
+        // Every level of every view still gets its turn.
+        for view in 0..4 { for (k, times) in [(1, 4), (2, 2), (3, 1), (4, 1), (5, 1), (6, 1)] {
+            assert_eq!((0..8).filter(|frame| clipmap_level_due(k, view, *frame)).count(), times);
+        }}
+    }
+    #[test]
     fn far_levels_with_movers_take_turns_and_near_ones_always_follow() {
         use super::{level_jumped, movers_turn};
         use glam::{Mat4, Vec3};
@@ -9235,6 +9659,14 @@ mod layout_tests {
         car.set_hit_flash(0.5); // proxy coverage shares this non-caster byte
         assert!(!changes.update(1, &[car]));
         assert!(changes.changed.is_empty());
+    }
+
+    #[test]
+    fn views_with_one_receiver_share_the_suns_maps() {
+        use glam::Vec3;
+        let (a,b)=(Vec3::new(1.0,2.0,3.0),Vec3::new(1.0,2.0,3.01));
+        assert_eq!(super::sun_map_owners(&[a,a,b,a,b],true),[0,0,2,0,2]);
+        assert_eq!(super::sun_map_owners(&[a,a,b],false),[0,1,2]);
     }
 
     #[test]
@@ -9461,6 +9893,39 @@ mod raster_split_tests {
         assert!(narrower.iter().filter(|&&covered| covered).count() < kept / 2);
     }
 
+    #[test]
+    #[ignore = "exclusive GPU fixture"]
+    fn gpu_flat_spray_dissolves_along_its_plane_and_other_cards_do_not() {
+        use crate::scene::THIN_FOLIAGE;
+        let gpu = crate::Gpu::new().unwrap();
+        let light = Lighting { gi: 0., sun_lux: 0., shadow_strength: 0., ..Default::default() };
+        // Degrees between the view ray and the card's plane.
+        let covered = |spray: f32, degrees: f32| {
+            let mut scene = Scene::default();
+            let layer = scene.add_image("solid spray", image::RgbaImage::from_pixel(256, 256, image::Rgba([40, 120, 60, 255])));
+            let material = scene.add_material(Material {
+                tint: [1.; 3], layer, roughness: 1., flags: ALPHA_TEST | THIN_FOLIAGE, scale: 1., metal: spray,
+            });
+            let card = scene.add_mesh(&crate::primitives::quad(material).mesh());
+            scene.add_instance(card, Affine3A::from_rotation_y((90. - degrees).to_radians()));
+            let renderer = Renderer::new(&gpu, &scene, &light);
+            let cam = Camera { pos: Vec3::new(0., 0., 20.), target: Vec3::ZERO, fov_y: 0.06, near: 0.05 };
+            let views = [ViewRect { cam, x: 0, y: 0, w: 256, h: 256 }];
+            let (_, stats) = renderer.capture_visibility(&gpu, &views, &light, 256, 256).unwrap();
+            stats.visibility[0].ids.chunks_exact(4).filter(|id| *id != [255; 4]).count()
+        };
+        for degrees in [6., 17., 40.] {
+            let whole = covered(0., degrees);
+            let spray = covered(1., degrees);
+            assert!(whole > 1000, "the card covers {whole} pixels at {degrees} degrees");
+            match degrees as u32 {
+                6 => assert_eq!(spray, 0, "a spray along its plane is gone"),
+                17 => assert!(spray > whole / 4 && spray < whole * 3 / 4, "half gone: {spray} of {whole}"),
+                _ => assert_eq!(spray, whole, "a spray facing the camera is whole"),
+            }
+        }
+    }
+
     // Opaque and alpha-tested clusters draw through different pipelines. The
     // cutout must still cut (the wall shows through its holes), and each
     // pixel must have the same owner as with the single discard pipeline.
@@ -9518,7 +9983,7 @@ mod split_unlit_tests {
     fn set(vars: &[(&str, Option<&str>)]) {
         for (k, v) in vars { unsafe { match v { Some(v) => std::env::set_var(k, v), None => std::env::remove_var(k) } } }
     }
-    const SWITCHES: [&str; 7] = ["KERN_SPLIT_FULL_SHADE", "KERN_SPLIT_UNLIT", "KERN_SPLIT_GAME_SURFACE", "KERN_SHADE_PROFILES", "KERN_SHADE_UNLIT", "KERN_SHADER_DIR", "KERN_SPLIT_CLASSES"];
+    const SWITCHES: [&str; 10] = ["KERN_HALF_AO", "KERN_LIGHT_TILES", "KERN_COMPACT_SHADE", "KERN_SPLIT_FULL_SHADE", "KERN_SPLIT_UNLIT", "KERN_SPLIT_GAME_SURFACE", "KERN_SHADE_PROFILES", "KERN_SHADE_UNLIT", "KERN_SHADER_DIR", "KERN_SPLIT_CLASSES"];
     fn clear() { set(&SWITCHES.map(|k| (k, None))); }
 
     /// A plain scene: a floor and a box; `foliage` adds an alpha-tested
@@ -9536,15 +10001,161 @@ mod split_unlit_tests {
         }
         scene
     }
+    /// Terrain, a car part, leaves and plain things.
+    fn mixed_scene() -> Scene {
+        let mut scene = scene(true);
+        for k in 0..6u8 {
+            let rgba = image::RgbaImage::from_fn(16, 16, |x, y| image::Rgba([90 + 10 * k + 4 * x as u8, 110, 60 + 5 * y as u8, 255]));
+            scene.textures.push(crate::scene::TextureSource { name: format!("soil {k}"), rgba, normal: None, orm: None });
+        }
+        let ground = scene.add_material(Material { tint: [0.5, 0.5, 0.4], layer: 0, roughness: 0.9, flags: crate::scene::TERRAIN, scale: 1.0, metal: 0.0 });
+        let car = scene.add_car_material(crate::scene::GpuCarMaterial { colour: [0.6, 0.05, 0.05, 0.0], second: [0.1, 0.2, 0.6, 1.0], surface: [0.4, 0.3, 1.0, 0.05],
+            flake: [0.6, 0.0006, 0.4, 0.3], wear: [0.2, 0.2, 0.2, 0.1], grime: [0.3, 0.2, 0.1, 3.0], dirt: [0.3, 0.25, 0.2, 0.3], body: [-0.5, 0.5, -0.5, 0.5], axles: [0.4, -0.4, 0.3, 0.4] });
+        let paint = scene.add_material(Material { tint: [0.6, 0.05, 0.05], layer: -1, roughness: 0.4, flags: car | 32, scale: 1.0, metal: 0.3 });
+        for (material, x) in [(ground, -1.4), (paint, 1.4)] {
+            let cube = scene.add_mesh(&crate::primitives::cube(material).mesh());
+            scene.add_instance(cube, Affine3A::from_translation(Vec3::new(x, 0.5, 0.0)));
+            // As streamed terrain patches: this bit is MOLTEN_DEBRIS on
+            // anything else, in scenes with rock or lava.
+            if material == ground { scene.instances.last_mut().unwrap().flags |= crate::procedural_terrain::PROCEDURAL; }
+        }
+        scene.add_material(Material { tint: [0.5; 3], layer: -1, roughness: 0.9, flags: crate::scene::ROCK, scale: 1.0, metal: 0.0 });
+        // A needle card and a broad leaf (THIN_FOLIAGE's metal word).
+        for (breadth, x) in [(0.0, -0.4), (1.0, 0.6)] {
+            let leaf = scene.add_material(Material { tint: [0.1, 0.3, 0.05], layer: -1, roughness: 0.5, flags: crate::scene::THIN_FOLIAGE | 8, scale: 1.0, metal: breadth });
+            let card = scene.add_mesh(&crate::primitives::quad(leaf).mesh());
+            scene.add_instance(card, Affine3A::from_translation(Vec3::new(x, 1.3, 1.0)));
+        }
+        scene
+    }
     fn light() -> Lighting { Lighting { taa: 0.0, sharpen: 0.0, ..Default::default() } }
     fn views() -> [ViewRect; 1] {
         [ViewRect { cam: Camera { pos: Vec3::new(3.0, 2.5, 5.0), target: Vec3::ZERO, fov_y: 1.0, near: 0.05 }, x: 0, y: 0, w: 96, h: 64 }]
     }
     fn frame(gpu: &Gpu, renderer: &Renderer) -> Vec<u8> { renderer.try_render_views(gpu, &views(), &light(), 96, 64, &[]).unwrap().0 }
+    /// Lamps by tile (KERN_LIGHT_TILES) leave the full shade's picture as it
+    /// was, in one kernel and in both splits.
+    #[test]
+    #[ignore = "exclusive GPU test: sets KERN_LIGHT_TILES, KERN_SPLIT_FULL_SHADE, KERN_SPLIT_CLASSES"]
+    fn lamps_by_tile_draw_the_same_picture() {
+        let gpu = Gpu::new().unwrap();
+        let lamps: Vec<_> = (0..24u32).map(|k| crate::headlights::LocalLight {
+            position: Vec3::new((k % 6) as f32 - 2.5, 0.4, (k / 6) as f32 - 1.5), direction: Vec3::NEG_Y,
+            intensity_cd: Vec3::new(9000.0, 7000.0, 4000.0), range_m: 1.2, inner_cos: -0.8, outer_cos: -1.0, source_radius_m: 0.05, falloff: 2.0,
+        }).collect();
+        for (split, classes) in [("0", "0"), ("1", "1"), ("2", "1")] {
+            let mut pictures = Vec::new();
+            for (tiles, lit) in [("1", true), ("0", true), ("1", false)] {
+                clear();
+                set(&[("KERN_SPLIT_FULL_SHADE", Some(split)), ("KERN_SPLIT_CLASSES", Some(classes)), ("KERN_LIGHT_TILES", Some(tiles))]);
+                let renderer = Renderer::new(&gpu, &mixed_scene(), &light());
+                if lit { renderer.set_local_lights(&lamps).unwrap(); }
+                for _ in 0..3 { frame(&gpu, &renderer); }
+                pictures.push(frame(&gpu, &renderer));
+            }
+            clear();
+            assert!(pictures[0] == pictures[1], "split {split}");
+            assert!(pictures[0] != pictures[2], "the lamps light the scene");
+        }
+    }
+    /// Ambient occlusion at half resolution (KERN_HALF_AO) stays close to
+    /// the picture with it at every pixel, and runs.
+    #[test]
+    #[ignore = "exclusive GPU test: sets KERN_HALF_AO, KERN_SPLIT_FULL_SHADE, KERN_SPLIT_CLASSES"]
+    fn half_ao_stays_close_to_full() {
+        let gpu = Gpu::new().unwrap();
+        let picture = |half: &str| {
+            clear();
+            set(&[("KERN_SPLIT_FULL_SHADE", Some("2")), ("KERN_SPLIT_CLASSES", Some("1")), ("KERN_HALF_AO", Some(half))]);
+            let renderer = Renderer::new(&gpu, &mixed_scene(), &light());
+            assert_eq!(renderer.split_full_shade.as_ref().unwrap().half_ao.is_some(), half == "1");
+            for _ in 0..3 { frame(&gpu, &renderer); }
+            frame(&gpu, &renderer)
+        };
+        let (full, half) = (picture("0"), picture("1"));
+        clear();
+        assert!(full != half, "the half-resolution pass runs");
+        let off = |limit: u8| full.iter().zip(&half).filter(|(a, b)| a.abs_diff(**b) > limit).count() as f64 / full.len() as f64;
+        println!("over 2: {:.4}, over 8: {:.4}, over 24: {:.4}", off(2), off(8), off(24));
+        assert!(off(24) < 0.01 && off(8) < 0.05);
+    }
     fn unlit_kind(renderer: &Renderer) -> Option<&'static str> {
         let cell = renderer.shade_unlit.lock().unwrap().clone()?;
         cell.get().map(|u| match u { UnlitShade::Whole(..) => "whole", UnlitShade::Split { .. } => "split" })
     }
+    /// The steps of the shading passes are timed beside the picture and never
+    /// change it: the same frames with and without, and every step of
+    /// `passes` gets its turn. One test per way to light a frame, each a
+    /// process of its own (they set environment switches) and minutes long on
+    /// a software GPU, which compiles every kernel once per step.
+    fn steps_leave_the_picture_alone(switches: &[(&str, Option<&str>)], passes: &[&str]) {
+        use crate::shade_stages::StageState;
+        clear();
+        set(switches);
+        let gpu = Gpu::new().unwrap();
+        if !gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY) { eprintln!("no timestamps on this device"); clear(); return; }
+        let renderer = Renderer::new(&gpu, &mixed_scene(), &light());
+        if renderer.shade_unlit_wanted() { until_unlit(&gpu, &renderer); }
+        let draw = || { renderer.reset_capture_sampling(); frame(&gpu, &renderer) };
+        for _ in 0..4 { draw(); }
+        let want = draw();
+        assert_eq!(draw(), want, "the scene is steady");
+        renderer.set_async_gpu_profiling(&gpu, true).unwrap();
+        renderer.set_shade_stages(1);
+        let mut waited = 0;
+        let steps = loop {
+            assert!(draw() == want, "while the kernels compile");
+            match renderer.shade_stage_state() {
+                StageState::Ready(n) => break n,
+                StageState::Compiling(..) if waited < 6000 => { waited += 1; std::thread::sleep(std::time::Duration::from_millis(20)); }
+                state => panic!("{state:?} after {waited} waits"),
+            }
+        };
+        renderer.drain_gpu_profiles(&gpu);
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..steps * 3 {
+            assert!(draw() == want, "a measured step changed the picture");
+            gpu.wait();
+            for sample in renderer.drain_gpu_profiles(&gpu).samples {
+                assert!(sample.gpu_ms.iter().all(|p| p.0 != crate::shade_stages::PASS));
+                if let Some((id, _)) = sample.stage { seen.insert(id); }
+            }
+        }
+        assert_eq!(seen.len(), steps as usize, "every step gets its turn: {seen:?}");
+        let mut measured: Vec<&str> = seen.iter().map(|id| id.pass).collect();
+        measured.dedup();
+        assert_eq!(measured, passes, "{switches:?}");
+        renderer.set_shade_stages(0);
+        frame(&gpu, &renderer);
+        assert_eq!(renderer.shade_stage_state(), StageState::Off);
+        clear();
+    }
+    #[test]
+    #[ignore = "exclusive: sets environment switches and compiles every kernel per step"]
+    fn measured_steps_classes() {
+        steps_leave_the_picture_alone(&[("KERN_SPLIT_CLASSES", Some("0")), ("KERN_SHADE_UNLIT", Some("0"))], &["shade", "shade terrain"]);
+    }
+    #[test]
+    #[ignore = "exclusive: sets environment switches and compiles every kernel per step"]
+    fn measured_steps_split_with_terms() {
+        steps_leave_the_picture_alone(&[("KERN_SPLIT_CLASSES", Some("1")), ("KERN_SHADE_UNLIT", Some("0"))], &["shade", "shade surface", "shade terms", "shade terrain surface"]);
+    }
+    #[test]
+    #[ignore = "exclusive: sets environment switches and compiles every kernel per step"]
+    fn measured_steps_split() {
+        steps_leave_the_picture_alone(&[("KERN_SPLIT_CLASSES", Some("1")), ("KERN_SHADE_UNLIT", Some("0")), ("KERN_SPLIT_FULL_SHADE", Some("1"))], &["shade", "shade surface", "shade terrain surface"]);
+    }
+    #[test]
+    #[ignore = "exclusive: sets environment switches and compiles every kernel per step"]
+    fn measured_steps_without_lights() {
+        steps_leave_the_picture_alone(&[("KERN_SPLIT_CLASSES", Some("0"))], &["shade", "shade terrain"]);
+    }
+    #[test]
+    #[ignore = "exclusive: sets environment switches and compiles every kernel per step"]
+    fn measured_steps_compact() {
+        steps_leave_the_picture_alone(&[("KERN_COMPACT_SHADE", Some("1"))], &["shade"]);
+    }
+
     /// Frames until the pipelines without local lights (a thread) are in:
     /// which they are, and how many frames that took.
     fn until_unlit(gpu: &Gpu, renderer: &Renderer) -> (&'static str, usize) {
@@ -9693,29 +10304,7 @@ mod split_unlit_tests {
     fn the_split_draws_terrain_and_cars() {
         let gpu = Gpu::new().unwrap();
         clear();
-        let mut scene = scene(true);
-        for k in 0..6u8 {
-            let rgba = image::RgbaImage::from_fn(16, 16, |x, y| image::Rgba([90 + 10 * k + 4 * x as u8, 110, 60 + 5 * y as u8, 255]));
-            scene.textures.push(crate::scene::TextureSource { name: format!("soil {k}"), rgba, normal: None, orm: None });
-        }
-        let ground = scene.add_material(Material { tint: [0.5, 0.5, 0.4], layer: 0, roughness: 0.9, flags: crate::scene::TERRAIN, scale: 1.0, metal: 0.0 });
-        let car = scene.add_car_material(crate::scene::GpuCarMaterial { colour: [0.6, 0.05, 0.05, 0.0], second: [0.1, 0.2, 0.6, 1.0], surface: [0.4, 0.3, 1.0, 0.05],
-            flake: [0.6, 0.0006, 0.4, 0.3], wear: [0.2, 0.2, 0.2, 0.1], grime: [0.3, 0.2, 0.1, 3.0], dirt: [0.3, 0.25, 0.2, 0.3], body: [-0.5, 0.5, -0.5, 0.5], axles: [0.4, -0.4, 0.3, 0.4] });
-        let paint = scene.add_material(Material { tint: [0.6, 0.05, 0.05], layer: -1, roughness: 0.4, flags: car | 32, scale: 1.0, metal: 0.3 });
-        for (material, x) in [(ground, -1.4), (paint, 1.4)] {
-            let cube = scene.add_mesh(&crate::primitives::cube(material).mesh());
-            scene.add_instance(cube, Affine3A::from_translation(Vec3::new(x, 0.5, 0.0)));
-            // As streamed terrain patches: this bit is MOLTEN_DEBRIS on
-            // anything else, in scenes with rock or lava.
-            if material == ground { scene.instances.last_mut().unwrap().flags |= crate::procedural_terrain::PROCEDURAL; }
-        }
-        scene.add_material(Material { tint: [0.5; 3], layer: -1, roughness: 0.9, flags: crate::scene::ROCK, scale: 1.0, metal: 0.0 });
-        // A needle card and a broad leaf (THIN_FOLIAGE's metal word).
-        for (breadth, x) in [(0.0, -0.4), (1.0, 0.6)] {
-            let leaf = scene.add_material(Material { tint: [0.1, 0.3, 0.05], layer: -1, roughness: 0.5, flags: crate::scene::THIN_FOLIAGE | 8, scale: 1.0, metal: breadth });
-            let card = scene.add_mesh(&crate::primitives::quad(leaf).mesh());
-            scene.add_instance(card, Affine3A::from_translation(Vec3::new(x, 1.3, 1.0)));
-        }
+        let scene = mixed_scene();
         let draw = |r: &Renderer| {
             for _ in 0..4 { frame(&gpu, r); }
             r.reset_capture_sampling();
@@ -9827,6 +10416,10 @@ mod split_unlit_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+#[path="sun_clipmap_tests.rs"]
+mod sun_clipmap_tests;
 
 /// Look tuning for the painted far forest (terrain_surface.wgsl far_crowns),
 /// A/B only: KERN_FAR_CROWN="base,area,sun_loss,sky_loss,opacity,filter,gap,size,shadow_opacity,shadow_size"

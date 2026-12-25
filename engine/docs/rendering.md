@@ -35,7 +35,9 @@ and the measurements and dead ends are in the [development log](log/README.md).
   (`shaders/shade.wgsl`).
 - **Shader specialisation.** The shade pipeline compiles only the paths the
   scene's materials and resources can reach (`shade_features.rs`); images
-  are pixel-identical to compiling everything. A pipeline cache shortens
+  are pixel-identical to compiling everything. Give a new kind of material
+  in `object_material` its own `FEATURE_*` too: code no pixel reaches still
+  takes registers from every pixel. A pipeline cache shortens
   later starts. Each pipeline of the shade module gets only the override
   constants its entry point can read (naga's compaction to that entry,
   `shaders::GameFree::constants`), so kernels such as classify, the sky
@@ -153,7 +155,12 @@ geometry, voxel splats, proxies) casts into:
   texel spans about the same share of the screen at every distance. Shading
   takes the finest level that covers a point and blends finer partial levels
   over it. Outer levels redraw on a stagger (`KERN_SUN_STAGGER`): every
-  second, fourth or eighth frame. With `Graphics::shadows_follow_movers`
+  second, fourth or eighth frame, each view on its own count so that split
+  screen spreads them. With the separate shared map below, the outermost levels
+  stop where that map is about as sharp and reaches as far: normally the levels
+  of 96 and 192 m (`levels_finer_than_shared` in frame.rs; scenes with people end at 48 m
+  and lose none). They come back when
+  players drive apart, because the shared map then grows. With `Graphics::shadows_follow_movers`
   (on in every Luau game) a level also redraws on any frame in which a
   shadow caster moved inside it, so the shadow of a rider or a car far from
   the camera stays under it instead of trailing up to eight frames behind.
@@ -162,8 +169,9 @@ geometry, voxel splats, proxies) casts into:
   Rust games leave it off until its cost in their scenes is measured.
   Shadow lists reserve room for the largest possible mesh in every
   mutable slot, including slots already occupied at upload. When levels
-  use a separate shared map, the same sample up the sun ray accounts
-  for distant blockers on both sides of each detail transition.
+  use a separate shared map, shading asks that map only for what stands past the
+  top of the levels' sun box (about 400 m up the ray), on both sides of each
+  detail transition. Closer casters are in the level itself, sharper.
 - **The shared map** (4096 texels, about 180 m around the focus), behind the
   levels. In streamed GPU-forest worlds it is cached: its projection snaps to
   whole texels, so camera movement scrolls the retained depth, and
@@ -172,17 +180,30 @@ geometry, voxel splats, proxies) casts into:
   tiles are cleared and redrawn.
 - Past it, a far map (below) or the coarse canopy transmittance.
 
-**One clipmap (default in GPU-forest worlds since 9 November; `KERN_SUN_CLIPMAP=0` restores the separate maps).** Eight
+Both read their map through a tent four texels wide, in four compare samples
+(`shadow_filter`): round, and no wider than the square of nine it replaced.
+
+**One clipmap (default in GPU-forest worlds since 9 November, and in any scene with `Scene::sun_clipmap`; `KERN_SUN_CLIPMAP=0` restores the separate maps).** Eight
 levels per view (24 m to 3072 m from the ground) replace the shared map and
 the anchored far map. From high up the first level grows with the camera's
 height over its lighting focus (`frame.rs` `clipmap_base`: half extent at
 least half the height, at most 384 m, kept within a band), so the levels
 cover the visible ground instead of texels far below a pixel, and the
-outermost reaches past the drawn trees. Every level is cached like the shared map: the same caster history marks
+outermost reaches past the drawn trees. Views given exactly the same lighting
+focus (`set_lighting_focus`: a headset's two eyes, a sight picture beside
+them) share one set: the first of them draws it, the others read it. Every level is cached like the shared map: the same caster history marks
 damaged tiles in every level (one pass for all maps, `shadow_damage::MAX_MAPS`
 slots), projections scroll, and only damaged tiles redraw. Level 0 redraws
 every frame; outer levels keep collecting damage between their staggered
-redraws and redraw at once when they move. On a translation by whole texels,
+redraws and redraw at once when they move. In a scene without a GPU forest,
+whole-tree wind redraws the levels to 24 m each frame; wider ones keep the pose
+they were drawn in. There each level also covers 0.75 of its half extent in
+full instead of 0.45, which keeps the trees' own shade crisper. A level that
+redraws whole there skips the damage mask, so opaque ground needs no fragment
+shader. Leaf cards take at most 0.15 m of receiver bias on any level: a full
+texel would lift them out of their own tree's shade far away. Where these
+levels cover every drawn tree in full, the terrain's own tree shadows
+(`far_tree_cast`) are compiled out (`sun_maps_reach_the_trees`). On a translation by whole texels,
 accumulated damage moves with the cached depth (a new tile is damaged when
 any old tile under it was). Only exposed strips and dirty tiles need fresh
 shadows. A new depth range along the same light axis remaps the cached depth
@@ -204,7 +225,21 @@ alone uses, and free slots, mark nothing, however often they are reassigned.
 `KERN_SUN_DAMAGE_REPORT=1` prints the dirty tiles per level and the changed
 casters ([measurements](log/2026-12-02-forest-flight-frame-times.md)).
 
-The optional static/dynamic split (`KERN_STATIC_SUN_CACHE=1`) includes both
+**Still scenery in the shared map.** `scene.graphics.still_sun_guard_m = 48.0`
+keeps the depth of everything that stands still and draws only the moving
+casters over a copy each frame. The still part is drawn again when a camera has
+travelled that many metres, so the map covers more ground and its texels grow
+(180 m of reach: 9.4 to 12.5 cm). That next map is drawn ahead in a second one,
+a quarter a frame (`KERN_STILL_SUN_STRIPS`), and swapped in when it is whole, so
+driving never draws all of it in one frame; a camera cut or a changed caster
+does. It costs 64 MiB more. Use it for a fixed stage whose casters fill the
+map in many layers, such as Space Racer's giant leaf-card trees, or a forest
+whose trees stand still past `KERN_WIND_FREEZE`'s distance (Sideways, 16 m); not
+where most casters sway in the wind, and it has no effect with a GPU forest. Things that
+never cast usefully (water, land under it) should carry `NO_SHADOW`: they stretch
+the stage-wide far map (`Scene::stage_sun`) and coarsen its texels.
+
+The same split (`KERN_STATIC_SUN_CACHE=1`, also with a GPU forest) includes both
 GPU-published source branches and voxel casters. Reserved branch slots stay
 in the dynamic candidate list even while their CPU placeholders are empty;
 GPU culling evaluates their current contents. Voxel depth is drawn after the

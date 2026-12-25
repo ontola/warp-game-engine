@@ -68,6 +68,20 @@ pub struct Overrides {
     pub seats: Option<Vec<SeatInfo>>,
 }
 
+/// `WARP_FACES=FILE` (a JSON list of profile payloads, or of objects with an
+/// `avatar`, like the Game Room's demo-faces.json) gives players without a
+/// lobby those pictures, to see a game's portraits in a script or window.
+fn preview_face(i: usize) -> String {
+    let Some(file) = std::env::var_os("WARP_FACES") else { return String::new() };
+    let list = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    let Some(list) = list.as_ref().and_then(|l| l.as_array()).filter(|l| !l.is_empty()) else {
+        eprintln!("[warp] WARP_FACES: no list of faces in {}", file.to_string_lossy());
+        return String::new();
+    };
+    let one = &list[i % list.len()];
+    match one.get("avatar").unwrap_or(one) { serde_json::Value::String(s) => s.clone(), other => other.to_string() }
+}
+
 /// A seed nobody chose: the clock, mixed with the last one.
 fn fresh_seed(last: u64) -> u64 {
     let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
@@ -267,6 +281,12 @@ const SLICE: std::time::Duration = std::time::Duration::from_millis(8);
 #[cfg(target_arch = "wasm32")]
 const MOST: std::time::Duration = std::time::Duration::from_millis(250);
 
+/// Whether the renderer must hear about the lenses this frame: while one is
+/// open, and once more when the last one closes. Remembers `open` in `was`.
+fn lens_due(was: &std::cell::Cell<bool>, open: bool) -> bool {
+    was.replace(open) || open
+}
+
 impl LuaGame {
     /// Load a game folder, or a one-file game (a `.luau` file whose `--!`
     /// header holds its settings; `sounds/` beside it still holds patches).
@@ -414,7 +434,7 @@ impl LuaGame {
         match &over.seats {
             Some(seats) => { let seats = g.with_bots(seats); g.seat_all(&seats, true); }
             None => {
-                let people: Vec<SeatInfo> = (0..g.cfg.players).map(|i| SeatInfo { seat: i, name: format!("Player {}", i + 1), color: None, bot: false, couch: None, skin: String::new(), avatar: String::new(), profile: String::new() }).collect();
+                let people: Vec<SeatInfo> = (0..g.cfg.players).map(|i| SeatInfo { seat: i, name: format!("Player {}", i + 1), color: None, bot: false, couch: None, skin: String::new(), avatar: preview_face(i), profile: String::new() }).collect();
                 let people = g.with_bots(&people);
                 g.seat_all(&people, false);
             }
@@ -429,6 +449,9 @@ impl LuaGame {
         g.mod_content();
         Ok(g)
     }
+
+    /// Measure from now on where the scripts' time goes (`warp profile`).
+    pub fn profile_scripts(&mut self) -> script::profile::Profile { self.host.profile() }
 
     pub fn core(&self) -> std::sync::MutexGuard<'_, Core> { api::lock(&self.core) }
 
@@ -1527,6 +1550,8 @@ impl LuaGame {
         if let Some(s) = o.sun { l.sun_dir = s; }
         if let Some(v) = o.sun_lux { l.sun_lux = v; }
         if let Some(v) = o.sky_lux { l.sky_lux = v; }
+        if let Some(v) = o.low_shadows { l.low_tier_shadow_m = v; }
+        if let Some(v) = o.reflections { l.traced_reflections = f32::from(v); }
         if let Some(v) = o.ev100 { l.ev100 = v; }
         if let Some(a) = o.auto { l.auto_exposure = Some(a); }
         if let Some(v) = o.fog[0] { l.fog_start = v; }
@@ -1691,7 +1716,7 @@ impl LuaGame {
             guide: "Call `knobs` first: the values the game marks as tweakable, set with `set_knob` (live, and saved in main.luau; `persist: false` changes only the running game until `keep` or `revert`). For anything else, edit the game with write_file in the `game` folder: main.luau holds init(), tick(dt, input) and draw(); sounds/NAME.luau is the patch `NAME`. A saved file reloads at once: the world and the `state` table stay, so change code without losing the play session; call `restart` to run init again. The Luau API is in the folder's types.d.luau. `state` is the game's JSON (its `state` field is main.luau's state table); `run_luau` runs Luau against the live game, with main.luau's globals and exports in scope (call its functions: export a `debug` table of helpers); `screenshot` shows the frame; `render_sound` measures a patch without speakers. Errors appear in `state.errors`, `logs` and on screen.".into(),
             tools,
             roots: vec![live::Root::new("game", &self.dir, live::Reload::Game, "The game folder: main.luau and other modules, sounds/*.luau patches, game.toml, types.d.luau. A write reloads the scripts and sounds and reports load errors.").extensions(&["luau", "toml", "md", "json", "wgsl"])],
-            features: live::Features { state: true, screenshot: true, luau: true, shaders: false, sound: true },
+            features: live::Features { state: true, screenshot: true, luau: true, shaders: false, sound: true, costs: true },
         };
         let live = live::start(cfg, manifest)?;
         if let (Some(party), Some(file)) = (self.party.as_mut(), live.token_file()) {
@@ -2065,6 +2090,15 @@ impl Game for LuaGame {
             .collect();
         c.world.choose_levels(&level_views);
         c.world.flush_at(frame.gpu, r, frame.alpha)?;
+        if c.world.faces.layer.is_some() {
+            let c = &mut *c;
+            let want = c.world.faces.slots.clone().map(|s| match s {
+                crate::world::faces::Slot::Empty => None,
+                crate::world::faces::Slot::Player(id) => c.roster.iter_mut().find(|p| p.id == id).and_then(crate::api::Player::picture),
+                crate::world::faces::Slot::House(face, _) => Some(face),
+            });
+            c.world.faces.flush(frame.gpu, r, want, rebuild)?;
+        }
         if c.world.scene.meadow.is_some() {
             let contacts = c.world.vehicle_footprints(&level_views, frame.alpha);
             r.set_meadow_pressure(gpu, render_time, &contacts)?;
@@ -2119,7 +2153,7 @@ impl Game for LuaGame {
         // script opens an aperture; closing every lens skips the passes.
         let lenses: Vec<_> = seen.iter().map(|(_, _, l)| l.settings()).collect();
         let open = lenses.iter().any(|l| l.active());
-        if open || self.lens_open.replace(open) {
+        if lens_due(&self.lens_open, open) {
             r.set_depth_of_field(frame.gpu, &lenses);
         }
         let cameras = seen.into_iter().map(|(_, k, _)| k).map(|k| Camera { pos: k.pos, target: k.target, fov_y: k.fov.to_radians(), near: k.near }).collect();
@@ -2158,6 +2192,10 @@ impl Game for LuaGame {
     fn wants_capture(&self) -> bool { self.live.as_ref().is_some_and(|l| l.wants_capture()) }
 
     fn captured(&mut self, size: [u32; 2], rgba: Vec<u8>) { if let Some(l) = &mut self.live { l.captured(size, rgba); } }
+
+    fn wants_costs(&self) -> Option<u32> { self.live.as_ref().and_then(|l| l.wants_costs()) }
+    fn costs_progress(&mut self, status: String) { if let Some(l) = &mut self.live { l.costs_progress(status); } }
+    fn costs(&mut self, report: Result<app::costs::Report, String>) { if let Some(l) = &mut self.live { l.costs(report.map(|r| r.table())); } }
 }
 
 impl live::LiveGame for LuaGame {
@@ -2223,6 +2261,15 @@ impl live::SoundHook for LuaGame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The last lens to close once left its blur pass running for good
+    /// (25 December 2026: 1.2 ms a frame at 4K after every battle film).
+    #[test]
+    fn a_closing_lens_reaches_the_renderer_once() {
+        let was = std::cell::Cell::new(false);
+        let due: Vec<bool> = [false, true, true, false, false, true, false].iter().map(|&open| lens_due(&was, open)).collect();
+        assert_eq!(due, [false, true, true, true, false, true, true]);
+    }
 
     #[test]
     fn water_contacts_follow_the_render_clock_and_clear_once() {

@@ -18,6 +18,32 @@ fn pct(v: &mut [f64], p: f64) -> f64 {
     v[((v.len() - 1) as f64 * p).round() as usize]
 }
 
+/// What the slowest twentieth of the frames spends more than the middle half,
+/// per pass, and which frames they are: a rhythm of 2, 4 or 8 frames is
+/// staggered work falling together, a run of neighbours is the scene.
+fn slow_frames(frames: &[(u64, f64, &[(&'static str, f64)])]) -> Vec<String> {
+    if frames.len() < 20 { return Vec::new(); }
+    let mut order: Vec<usize> = (0..frames.len()).collect();
+    order.sort_by(|&a, &b| frames[a].1.total_cmp(&frames[b].1));
+    let n = order.len();
+    let (middle, slow) = (&order[n / 4..n * 3 / 4], &order[n - n.div_ceil(20)..]);
+    let mean = |set: &[usize]| {
+        let mut passes: BTreeMap<&'static str, f64> = BTreeMap::new();
+        for &i in set { for &(name, ms) in frames[i].2 { *passes.entry(name).or_default() += ms / set.len() as f64; } }
+        passes
+    };
+    let (usual, mut extra) = (mean(middle), mean(slow));
+    for (name, ms) in &mut extra { *ms -= usual.get(name).copied().unwrap_or(0.0); }
+    let mut extra: Vec<_> = extra.into_iter().collect();
+    extra.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut ids: Vec<u64> = slow.iter().map(|&i| frames[i].0).collect();
+    ids.sort_unstable();
+    vec![
+        format!("slowest {} frames, extra ms over the middle half: {}", slow.len(), extra.iter().take(10).map(|(name, ms)| format!("{name} {ms:+.2}")).collect::<Vec<_>>().join(", ")),
+        format!("slowest frames: {ids:?}"),
+    ]
+}
+
 /// The game's CPU side without a GPU, as Godot's perf_benchmark measures
 /// it headless: four bots with a stacked build fight (health topped up each
 /// second), 3 s warmup then 15 s of 60 Hz ticks: simulation step, then the
@@ -48,6 +74,8 @@ pub fn sim(args: &Args) -> Result<(), String> {
     let prev = view::Pose::all(&world);
     let (warm, measure) = (3 * TICK_HZ as usize, 15 * TICK_HZ as usize);
     let (mut step, mut scene, mut total) = (Vec::new(), Vec::new(), Vec::new());
+    // Laying out the next arena is one long tick between rounds: apart.
+    let mut arenas = Vec::new();
     let (mut shots, mut booms, mut kills) = (0usize, 0usize, 0usize);
     let chunks0 = world.arena.alive_chunks();
     let mut chunks_at = chunks0;
@@ -57,7 +85,8 @@ pub fn sim(args: &Args) -> Result<(), String> {
         world.step(&[]);
         let a = ms(t);
         let t2 = Instant::now();
-        if world.events.contains(&growing_guns::Event::NewArena) { vis.set_arena(&world); }
+        if world.events.contains(&growing_guns::Event::NewArena) { vis.set_arena(&world); arenas.push(ms(t2)); }
+        let t2 = Instant::now();
         vis.absorb(&world, &[]);
         vis.pose(&world, &prev, 1.0, 1.0 / TICK_HZ as f32);
         let b = ms(t2);
@@ -78,6 +107,7 @@ pub fn sim(args: &Args) -> Result<(), String> {
         let mx = v.iter().cloned().fold(0.0, f64::max);
         println!("  {n:<13} {m:7.3} / {:7.3} / {:7.3} / {mx:7.3}", pct(&mut v.clone(), 0.5), pct(v, 0.95));
     }
+    if !arenas.is_empty() { println!("  new arena     {arenas:.1?} ms, not in the ticks above"); }
     println!("events per s: shots {:.0}, explosions {:.1}, kills {:.1}; chunks removed {} (~{:.0}/s); gore pieces {}",
         shots as f64 / secs, booms as f64 / secs, kills as f64 / secs, chunks_at.saturating_sub(world.arena.alive_chunks()), chunks_at.saturating_sub(world.arena.alive_chunks()) as f64 / secs, vis.gore_len());
     Ok(())
@@ -216,6 +246,7 @@ pub fn run(args: &Args) -> Result<(), String> {
         v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
         let line: Vec<String> = v.iter().take(14).map(|(n, t)| format!("{n} {t:.3}")).collect();
         println!("gpu passes ms ({samples} samples, {} distinct): {}", v.len(), line.join(", "));
+        for line in slow_frames(&profiles.values().map(|s| (s.frame_id, s.covered_union_ms, &s.gpu_ms[..])).collect::<Vec<_>>()) { println!("{line}"); }
     } else {
         println!("gpu passes: timestamp queries unavailable");
     }
@@ -755,4 +786,19 @@ fn game_loop(args: &Args) -> Result<(), String> {
     println!("game-loop tick CPU ms p50 {:.2}, p95 {:.2}, max {:.2}; explicit round commands ms {:?}; frame rendering includes readback and is not a GPU benchmark",
         pct(&mut ticks.clone(),0.5),pct(&mut ticks.clone(),0.95),pct(&mut ticks,1.0),transitions);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn slow_frames_name_the_pass_and_the_rhythm() {
+        let shade = [("shade", 5.0), ("shadow raster", 1.0)];
+        let level = [("shade", 5.0), ("shadow raster", 9.0)];
+        let frames: Vec<(u64, f64, &[(&'static str, f64)])> = (0..40u64)
+            .map(|f| if f % 20 == 4 { (f, 14.0, &level[..]) } else { (f, 6.0, &shade[..]) }).collect();
+        assert_eq!(super::slow_frames(&frames), [
+            "slowest 2 frames, extra ms over the middle half: shadow raster +8.00, shade +0.00",
+            "slowest frames: [4, 24]",
+        ]);
+    }
 }

@@ -46,7 +46,7 @@ impl Bloom {
             entries:&types.into_iter().enumerate().map(|(binding,ty)|wgpu::BindGroupLayoutEntry {binding:binding as u32,
                 visibility:wgpu::ShaderStages::COMPUTE,ty,count:None}).collect::<Vec<_>>()});
         let pipeline_layout=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("bloom"),bind_group_layouts:&[Some(&layout)],immediate_size:0});
-        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("bloom"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/bloom.wgsl").into())});
+        let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("bloom"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/bloom.wgsl").into())});
         let pipelines=["extract","horizontal","vertical"].map(|entry|gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label:Some(entry),layout:Some(&pipeline_layout),module:&module,entry_point:Some(entry),compilation_options:Default::default(),cache:gpu.pipeline_cache()}));
         let sampler=gpu.device.create_sampler(&wgpu::SamplerDescriptor {label:Some("view-local bloom filtering"),

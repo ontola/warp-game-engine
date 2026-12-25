@@ -601,6 +601,10 @@ impl app::Game for Spellstorm {
         self.live_captured(size, rgba)
     }
 
+    fn wants_costs(&self) -> Option<u32> { self.live.as_ref().and_then(|l| l.live.wants_costs()) }
+    fn costs_progress(&mut self, status: String) { if let Some(l) = &mut self.live { l.live.costs_progress(status); } }
+    fn costs(&mut self, report: Result<app::costs::Report, String>) { if let Some(l) = &mut self.live { l.live.costs(report.map(|r| r.table())); } }
+
     fn quit(&self) -> bool {
         self.quit
     }

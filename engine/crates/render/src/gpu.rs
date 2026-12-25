@@ -58,6 +58,8 @@ pub struct Gpu {
     pub features: wgpu::Features,
     pub limits: wgpu::Limits,
     pipeline_cache: std::sync::Arc<crate::pipeline_cache::Cache>,
+    /// Held while anyone uses the Vulkan queue ([`Gpu::queue_turn`]).
+    queue_turn: std::sync::Arc<std::sync::Mutex<()>>,
 }
 
 #[derive(Debug, Clone)]
@@ -67,6 +69,28 @@ pub struct GpuInfo {
     pub driver: String,
     pub device_type: String,
     pub timestamps: bool,
+}
+
+/// Every shader of the renderer is made here. wgpu's own default puts a
+/// counter in each loop, so that one that never ends stays defined; a driver
+/// then cannot unroll a loop over noise octaves, shadow taps or cells. A
+/// module with only counted `for` loops goes without; one with a `loop` or
+/// `while`, which may end on data, keeps the counters. `KERN_LOOP_BOUNDS=1`
+/// keeps them everywhere. Checks on buffer and array bounds always stay.
+pub fn shader_module(device: &wgpu::Device, desc: wgpu::ShaderModuleDescriptor<'_>) -> wgpu::ShaderModule {
+    let counted = match &desc.source { wgpu::ShaderSource::Wgsl(text) => counted_loops(text), _ => false };
+    if !counted || crate::switches::LOOP_BOUNDS.on() { return device.create_shader_module(desc); }
+    let checks = wgpu::ShaderRuntimeChecks { force_loop_bounding: false, ..wgpu::ShaderRuntimeChecks::checked() };
+    // SAFETY: every other check is on, and only `for` loops with a counter of
+    // their own are left without wgpu's.
+    unsafe { device.create_shader_module_trusted(desc, checks) }
+}
+
+/// No `loop` or `while` in the code (comments do not count).
+fn counted_loops(wgsl: &str) -> bool {
+    !wgsl.lines().map(|l| l.split("//").next().unwrap_or("")).any(|l| {
+        l.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|word| word == "loop" || word == "while")
+    })
 }
 
 /// The wgpu instance every window and tool starts from. On Windows only the
@@ -269,7 +293,7 @@ impl Gpu {
         }
         let pipeline_cache = std::sync::Arc::new(crate::pipeline_cache::Cache::new(&device, &info));
         let _ = ADAPTER_KIND.set(info.device_type);
-        Ok((Gpu { device, queue, info, features, limits, pipeline_cache }, adapter))
+        Ok((Gpu { device, queue, info, features, limits, pipeline_cache, queue_turn: Default::default() }, adapter))
     }
 
     /// Adopt a device created for an external compositor (e.g. OpenXR).
@@ -279,7 +303,7 @@ impl Gpu {
         let limits = device.limits();
         let pipeline_cache = std::sync::Arc::new(crate::pipeline_cache::Cache::new(&device, &info));
         let _ = ADAPTER_KIND.set(info.device_type);
-        Self { device, queue, info, features, limits, pipeline_cache }
+        Self { device, queue, info, features, limits, pipeline_cache, queue_turn: Default::default() }
     }
 
     /// One cache is shared by all views, stage workers and pipeline variants.
@@ -296,6 +320,22 @@ impl Gpu {
             device_type: format!("{:?}", self.info.device_type),
             timestamps: self.features.contains(wgpu::Features::TIMESTAMP_QUERY),
         }
+    }
+
+    /// Submit commands. Use this, not `queue.submit`: in a headset the OpenXR
+    /// runtime uses the same Vulkan queue, which only one thread may touch at
+    /// a time, while a renderer may be building on another.
+    pub fn submit<I: IntoIterator<Item = wgpu::CommandBuffer>>(&self, commands: I) -> wgpu::SubmissionIndex {
+        let _turn = self.queue_turn();
+        self.queue.submit(commands)
+    }
+
+    /// Exclusive use of the queue, for calls into a runtime that submits to it.
+    pub fn queue_turn(&self) -> std::sync::MutexGuard<'_, ()> { self.queue_turn.lock().unwrap_or_else(|e| e.into_inner()) }
+
+    /// Wait until the GPU has finished `submission` and all before it.
+    pub fn wait_for(&self, submission: wgpu::SubmissionIndex) {
+        let _ = self.device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: None });
     }
 
     pub fn wait(&self) {
@@ -333,7 +373,7 @@ impl Gpu {
             wgpu::TexelCopyBufferInfo { buffer: &buf, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
         );
-        self.queue.submit([enc.finish()]);
+        self.submit([enc.finish()]);
         buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         self.wait();
         let data = buf.slice(..).get_mapped_range().expect("mapped readback");
@@ -364,5 +404,17 @@ impl Stopwatch {
     }
     pub fn ms(&self) -> f64 {
         self.0.elapsed().as_secs_f64() * 1e3
+    }
+}
+
+#[cfg(test)]
+mod loop_tests {
+    use super::counted_loops;
+
+    #[test]
+    fn only_counted_loops_go_without_a_counter() {
+        assert!(counted_loops("fn a() { for (var i = 0; i < 4; i++) {} } // a loop\nfn loop_two() {}"));
+        assert!(!counted_loops("fn a() { loop { break; } }"));
+        assert!(!counted_loops("fn a() { while x<3u {x++;} }"));
     }
 }

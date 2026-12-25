@@ -5,7 +5,9 @@
 // the GPU from one clock; the CPU uploads births only when they change.
 struct FxUniform {
     view_proj: mat4x4<f32>,
-    inverse_view_proj: mat4x4<f32>,
+    // From clip space to metres relative to the camera (no world position:
+    // it would round away a zoomed view's rays).
+    ray_from_clip: mat4x4<f32>,
     depth_vp: mat4x4<f32>,
     view: mat4x4<f32>,
     // camera position, near plane
@@ -228,6 +230,13 @@ fn sphere_uv(v: u32, segments: u32, rings: u32) -> vec2<f32> {
 }
 
 // Godot's TRANS_EXPO / EASE_OUT.
+/// A point far along the ray through `clip`: a volume's fragments take their
+/// ray from the camera to it, and near the camera a world position is too
+/// coarse for that.
+fn sightline(clip: vec2<f32>) -> vec3<f32> {
+    let near = u.ray_from_clip * vec4<f32>(clip, 1.0, 1.0);
+    return u.camera_near.xyz + near.xyz / near.w * (1000.0 / u.camera_near.w);
+}
 fn expo_out(t: f32) -> f32 { return select(1.0 - pow(2.0, -10.0 * t), 1.0, t >= 1.0); }
 
 // Ground dust packs horizontal travel in extra.rgb. All other billows keep
@@ -371,8 +380,7 @@ fn fx_column_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32
     lo=clamp(lo,vec2<f32>(-1.0),vec2<f32>(1.0));hi=clamp(hi,vec2<f32>(-1.0),vec2<f32>(1.0));
     let corner=array<vec2<f32>,6>(vec2<f32>(0.0,0.0),vec2<f32>(1.0,0.0),vec2<f32>(1.0,1.0),vec2<f32>(0.0,0.0),vec2<f32>(1.0,1.0),vec2<f32>(0.0,1.0))[vi];
     let clip=mix(lo,hi,corner);
-    let point = u.inverse_view_proj * vec4<f32>(clip, 1.0, 1.0);
-    var out = additive_vertex(id, point.xyz / point.w, age);
+    var out = additive_vertex(id, sightline(clip), age);
     out.position = vec4<f32>(clip, 0.0, 1.0);
     return out;
 }
@@ -581,8 +589,10 @@ fn fx_billow(in: V) -> @location(0) vec4<f32> {
         let density = 0.75 + 0.25 * sin(q.x+q.y*0.7+p.ax.w*30.0) * sin(q.z-q.y);
         alpha *= facing * density;
     }
-    // Soft particles: dissolve where the puff meets solid geometry.
-    alpha *= clamp(gap / select(1.6,0.35,p.center_kind.w==0.0 && p.az.w>=3.0), 0.0, 1.0);
+    // Soft particles: dissolve where the puff meets solid geometry, over
+    // 1.6 m or, for a small puff, over part of its own size: a fire half a
+    // metre across at 1.6 m softness never showed above the ground.
+    alpha *= clamp(gap / select(min(1.6,0.6*length(p.ax.xyz)),0.35,p.center_kind.w==0.0 && p.az.w>=3.0), 0.0, 1.0);
     let cell = floor(in.uv * vec2<f32>(8.0, 5.0));
     let band = select((cell.x + cell.y) % 3.0 - 1.0, in.shade, continuous);
     var color: vec3<f32>;
@@ -590,7 +600,8 @@ fn fx_billow(in: V) -> @location(0) vec4<f32> {
         let heat = clamp(p.az.w - select(0.0, 2.0, continuous) + band * 0.06, 0.0, 1.0);
         let cool = 1.0 - smoothstep(0.0, 0.75, age);
         let fire = clamp(heat * 0.6 + facing * 0.25 + cool * 0.15, 0.0, 1.0);
-        color = fire_glow(fire);
+        // extra.x: the blast's heat. Below 1 the core is cooler and dimmer.
+        color = fire_glow(fire * p.extra.x) * p.extra.x;
     } else {
         // Smoke: patchy darkness from the lump noise, darker rims, 16 levels.
         var shade = 0.45 + 0.85 * (in.shade * 0.5 + 0.5);
@@ -717,8 +728,7 @@ fn fx_smoke_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32)
     let corner = array<vec2<f32>, 6>(vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0),
         vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0))[vi];
     let clip = mix(lo, hi, corner);
-    let point = u.inverse_view_proj * vec4<f32>(clip, 1.0, 1.0);
-    var out = additive_vertex(id, point.xyz / point.w, age);
+    var out = additive_vertex(id, sightline(clip), age);
     out.position = vec4<f32>(clip, 0.0, 1.0);
     return out;
 }
@@ -836,7 +846,8 @@ fn fx_smoke(in: V) -> @location(0) vec4<f32> {
         // The G channel is baked light transmittance through this same frame.
         // It provides self-shadowed form; it does not sample world shadows.
         var radiance = ambient_light + direct_light * pow(field.g, 1.3 * retirement);
-        let glow = smoke_incandescence(point, bake_time, density);
+        // `extra.z`: cold smoke, not a blast's.
+        let glow = smoke_incandescence(point, bake_time, density) * (1.0 - p.extra.z);
         if glow > 0.0 { radiance += fire_glow(glow) * u.clock.y; }
         weighted_dist += transmission * alpha * (full_entry + (f32(k) + 0.5) * step);
         color += transmission * alpha * radiance;
@@ -870,8 +881,8 @@ fn compact_billow(p:Puff)->vec4<f32> {
  if !front {lo=vec2<f32>(0.0);hi=vec2<f32>(0.0);}
  lo=clamp(lo,vec2<f32>(-1.0),vec2<f32>(1.0));hi=clamp(hi,vec2<f32>(-1.0),vec2<f32>(1.0));
  let uv=array<vec2<f32>,6>(vec2<f32>(0.0,0.0),vec2<f32>(1.0,0.0),vec2<f32>(1.0,1.0),vec2<f32>(0.0,0.0),vec2<f32>(1.0,1.0),vec2<f32>(0.0,1.0))[vi];
- let xy=mix(lo,hi,uv);let point=u.inverse_view_proj*vec4<f32>(xy,1.0,1.0);
- var out=additive_vertex(id,point.xyz/point.w,age);out.position=vec4<f32>(xy,0.0,1.0);return out;
+ let xy=mix(lo,hi,uv);
+ var out=additive_vertex(id,sightline(xy),age);out.position=vec4<f32>(xy,0.0,1.0);return out;
 }
 @fragment fn fx_min_billow(in:V)->@location(0) vec4<f32> {
  let p=puffs[in.id];let ball=compact_billow(p);if ball.w<=0.001 {discard;}
@@ -903,7 +914,7 @@ fn compact_billow(p:Puff)->vec4<f32> {
  let alpha=p.body.a*fade*density;
  var color=p.body.rgb*select(p.extra.rgb,vec3<f32>(1.0),p.center_kind.w==0.0 && p.az.w>=3.0)*0.6;
  if p.center_kind.w>0.5 {
-  color=mix(vec3<f32>(3.0,0.12,0.005),vec3<f32>(9.0,2.0,0.12),density*(1.0-age));
+  color=mix(vec3<f32>(3.0,0.12,0.005),vec3<f32>(9.0,2.0,0.12),density*(1.0-age))*p.extra.x;
   return fx_output(u.camera_near.xyz + ray * ((entry + exit) * 0.5), vec4<f32>(color*u.clock.y*fade*density,0.0));
  }
  return fx_output(u.camera_near.xyz + ray * ((entry + exit) * 0.5), vec4<f32>(color*u.clock.y*alpha,alpha));

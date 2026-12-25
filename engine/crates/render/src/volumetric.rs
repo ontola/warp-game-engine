@@ -249,7 +249,7 @@ struct Passes { scatter: wgpu::ComputePipeline, composite: wgpu::ComputePipeline
 
 impl Passes {
     fn new(gpu: &Gpu) -> Self {
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("volumetric"), source: wgpu::ShaderSource::Wgsl(shader_source().into()) });
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("volumetric"), source: wgpu::ShaderSource::Wgsl(shader_source().into()) });
         let pipe = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: None, module: &module,
             entry_point: Some(entry), compilation_options: Default::default(), cache: gpu.pipeline_cache() });
         let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor { label: Some("volumetric light shapes"),
@@ -562,7 +562,7 @@ mod tests {
         let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: (row * h) as u64, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
         let mut enc = gpu.device.create_command_encoder(&Default::default());
         enc.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buffer, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } }, texture.size());
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         gpu.wait();
         let bytes = buffer.slice(..).get_mapped_range().unwrap().to_vec();
@@ -602,7 +602,7 @@ mod tests {
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &depth_view, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Store }), stencil_ops: None }),
                 timestamp_writes: None, occlusion_query_set: None, multiview_mask: None }));
             let output = slot.render(&gpu, &mut enc, &medium, ViewInput { index: 0, input: &input, depth: &depth_view, depth_size: (w, h), camera, near: 0.1, depth_vp: vp, sun: (Vec3::Y, Vec3::ZERO), light_shapes: &crate::light_shapes::LightShapes::new(&gpu).view }).unwrap().unwrap();
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
             let half = read_rgba16(&gpu, &slot.0.lock().unwrap().passes.as_ref().unwrap().targets[0].as_ref().unwrap().scatter);
             let full = read_rgba16(&gpu, &output);
             let mut peak = 0f32;
@@ -664,7 +664,7 @@ mod tests {
             let vp = Mat4::perspective_infinite_reverse_rh(1.2, w as f32 / h as f32, 0.1) * Mat4::look_at_rh(camera, Vec3::new(0.0, 10.0, 0.0), Vec3::Y);
             let run = || { let mut enc = gpu.device.create_command_encoder(&Default::default());
                 slot.render(&gpu, &mut enc, &medium, ViewInput { index: 0, input: &input, depth: &depth_view, depth_size: (w, h), camera, near: 0.1, depth_vp: vp, sun: (Vec3::Y, Vec3::ZERO), light_shapes: &crate::light_shapes::LightShapes::new(&gpu).view }).unwrap();
-                gpu.queue.submit([enc.finish()]); gpu.wait(); };
+                gpu.submit([enc.finish()]); gpu.wait(); };
             run();
             let n = 3;
             let t = web_time::Instant::now();

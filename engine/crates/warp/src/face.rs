@@ -43,6 +43,23 @@ pub fn compose(art: &str, skin: &str, rim: [f32; 3]) -> Face {
     Face { side, px }
 }
 
+/// A bot's picture: a metal head with lit eyes and an aerial, rimmed in its
+/// lobby colour, as round as a person's.
+pub fn bot(rim: [f32; 3]) -> Face {
+    let mut face = compose("", "#aeb6bd", rim);
+    let rim = rim.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8);
+    let mut fill = |x0: u32, y0: u32, x1: u32, y1: u32, c: [u8; 3]| for y in y0..y1 { for x in x0..x1 { face.px[(y * face.side + x) as usize] = [c[0], c[1], c[2], 255]; } };
+    // Over the plain face: a dark visor with two lamps, a grille, an aerial.
+    fill(15, 23, 33, 30, [38, 44, 54]);
+    fill(17, 25, 21, 28, [140, 232, 255]);
+    fill(27, 25, 31, 28, [140, 232, 255]);
+    fill(18, 32, 30, 36, [92, 100, 110]);
+    for x in [20, 23, 26] { fill(x, 33, x + 2, 35, [38, 44, 54]); }
+    fill(23, 10, 25, 16, [92, 100, 110]);
+    fill(22, 7, 26, 11, rim);
+    face
+}
+
 impl Face {
     /// The same square crop as hud.face, capped at the native avatar
     /// size for companion messages. Never pass through uploaded data.

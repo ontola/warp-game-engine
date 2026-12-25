@@ -71,6 +71,15 @@ through the normal cluster pipeline (cull, raster, shade, shadow). All split
 screen views share one pool. Surface shading lives in
 `shaders/terrain_surface.wgsl`.
 
+Two things split a patch: an estimate of its error from one sample at its
+centre (`Sample::error`), and for cells of 2 m and up the measured distance
+between its triangles and the ground (`surface_error`), which may be
+`Settings::measured_error` times as large. The estimate alone misses the crest
+and the foot of a cliff, and far domes had teeth of 5 to 8 pixels. Measuring
+costs about 0.15 ms a patch, once, spread over threads when there are many. It
+is off in a browser, where the selection runs in the frame. With a full pool
+(a headset sees the whole circle) it is set to 3 instead of 2.
+
 When a camera crosses the movement or rotation threshold, the CPU selects
 the patches required by the view and its sun shadows. It propagates neighbour
 splits from fine levels to coarse levels to balance the quadtree. The balanced
@@ -83,6 +92,15 @@ the old patch's into the new one's over `morph_s`, at every distance.
 `select_in_background` runs the selection on a worker thread (Terrain Fly
 uses it): a frame plans from the last finished selection, so the patches
 trail a moving camera by a frame or two. On the web it stays inline.
+
+Out of a view's cone patches are 2.5 times coarser, which refines them in
+sight after a quick turn. For a headset pass `TerrainView::all_round`: every
+direction alike, so that a turning head changes nothing. That takes more
+patches; Chopper Duo uses `cell_pixels` 36 and `error_pixels` 2.25 to stay within
+the pool. A view narrower than 65 degrees counts as magnified: only the ground
+it shows is chosen for its pixels, and when the pool is full it gives up detail
+first, so that a zooming sight leaves the ground of the other views as it was.
+Give a small picture in the scene its own height, not the window's.
 
 ## Exposed stone
 
@@ -178,7 +196,15 @@ detail. A strip thinner than the cell widens to it and thins in proportion,
 so the share of water is the same at every LOD (test
 `water_keeps_its_share_at_every_cut`). Wet banks blend the same way. Close
 to a ditch the surface shader also draws it per pixel (`field_ditch`), so
-its edge does not step along triangle edges. Physics, the forest and
+its edge does not step along triangle edges. Beside open water a dry corner
+counts as far below zero as it stands above the water (`field_shore`), so the
+shore of a lake crosses the triangles where the level meets the bank instead of
+running along the mesh in teeth. Cells at the edge of a lake or river count for
+`Settings::shore_error` (0.25 of their size) of geometric error: coarser ones drew
+a far lake's bays as spikes and a river as loose bright spots. That is about a fifth
+more patches at Chopper Duo's camp by the lake. Soil that would only just stand out of a
+lake is lowered below its surface in the field itself, so that its shallows hold
+rocks and no scraps of grass. Physics, the forest and
 placement read the real `water` value and ignore the film.
 
 ## Constraints: roads, pads, plots, regions, zones
@@ -195,6 +221,14 @@ same function on both sides (`wc_*` in WGSL):
 - **Regions** (`render::regions`): a palette of up to 256 styles and a 64 m
   grid saying which hold where, blended between up to four per point. One
   style at full weight is bit for bit the single-style world.
+- **Rivers** (`render::rivers`): the noise gives a river the height of its
+  valley floor, so by itself it climbs wherever the floor does.
+  `Rivers::trace(seed, &style, centre, half)` follows the rivers over a
+  game's area and moves the land within 420 m of them so that they only
+  fall. Where one would cross a pass of over 120 m it runs dry, and a river
+  starts on either side. Trace once at load (14 km square takes about a
+  second) and give it to `Constraints::rivers`; Terrain Fly takes it as
+  `Fly::rivers`. Chopper Duo uses it.
 - **Zones** (`render::zones`): tagged outlines with soft density, wealth and
   age fields. They bend nothing; placement rules read them.
 
@@ -236,9 +270,11 @@ same function on both sides (`wc_*` in WGSL):
 ## Light on the land
 
 - Far mountain shadows are baked once per sun direction
-  (`procedural_terrain::sun_heightfield` into `Scene::terrain_sun`). Keep
-  heightfield heights at the `-1e9` sentinel for procedural terrain: real
-  coarse heights black out pixels in GI and transmittance.
+  (`procedural_terrain::sun_heightfield` into `Scene::terrain_sun`). The
+  heights beside it are kept `FAR_LAND` metres down: real coarse heights
+  black out pixels in GI and transmittance. Only the mirror of water and
+  other glossy surfaces adds them back (`land_opens` in `shade.wgsl`), so a
+  mountain behind a lake hides the sky in its reflection.
 - `render::terrain_trace` answers camera-independent visibility queries
   against a min/max hierarchy of the heightfield
   ([shared terrain visibility](terrain-world-visibility.md)).

@@ -65,7 +65,7 @@ impl warp_xr::Game for NativeGame {
         self.diagnostic=true;
         let head=Pose {position:Vec3::new(0.0,1.65,0.0),orientation:Quat::IDENTITY};
         let eyes=[-0.032,0.032].map(|x|Eye {pose:Pose {position:head.position+Vec3::X*x,..head},fov:[-0.8,0.8,0.8,-0.8]});
-        let t=Tracking {eyes,head,aim:Some(Pose {position:Vec3::new(0.25,1.3,-0.35),..head}),controls:Default::default(),turn:0.0,focused:false,recentered:false};
+        let t=Tracking {eyes,head,aim:Some(Pose {position:Vec3::new(0.25,1.3,-0.35),..head}),left_aim:None,hands:[None;2],controls:Default::default(),turn:0.0,focused:false,recentered:false};
         for (name, debug) in [("lit",0.0),("albedo",2.0),("normals",11.0)] {
             self.game.light_mut().debug=debug;
             let start=web_time::Instant::now();
@@ -157,7 +157,7 @@ impl warp_xr::Game for NativeGame {
                 renderer.set_gpu_profile_frame_id(self.profile_sequence);self.profile_sequence+=1;
             }
             renderer.try_render_eye_targets(gpu,&views,&draw.light,targets)?;
-            return Ok(warp_xr::FrameOutput {color:None,hud:draw.hud});
+            return Ok(warp_xr::FrameOutput {color:None,hud:draw.hud, hud_at: None});
         }
         if self.output.as_ref().is_none_or(|tex|tex.width()!=size[0]*2||tex.height()!=size[1]) {
             self.output=Some(render::Renderer::output_texture(gpu,size[0]*2,size[1]));
@@ -166,10 +166,10 @@ impl warp_xr::Game for NativeGame {
         if self.diagnostic {
             let (color, stats)=renderer.try_render_texture_profiled(gpu,&views,&draw.light,size[0]*2,size[1])?;
             eprintln!("XR GPU passes: {:?}; clusters {}, triangles {}, shadows {}; eye {:?}; projection {:?}",stats.gpu_ms,stats.clusters,stats.triangles,stats.shadow_clusters,views[0].cam,eyes[0].projection());
-            return Ok(warp_xr::FrameOutput {color:Some(color),hud:draw.hud});
+            return Ok(warp_xr::FrameOutput {color:Some(color),hud:draw.hud, hud_at: None});
         }
         renderer.try_render_into(gpu,&views,&draw.light,output)?;
-        Ok(warp_xr::FrameOutput {color:Some(output.clone()),hud:draw.hud})
+        Ok(warp_xr::FrameOutput {color:Some(output.clone()),hud:draw.hud, hud_at: None})
     }
 }
 
@@ -186,7 +186,7 @@ pub fn shot(args:&crate::Args)->Result<(),String> {
     let aim=Pose {position:Vec3::new(0.25,1.3,-0.35),orientation:Quat::from_rotation_x(0.1)};
     let mut controls=app::Controls::default();
     if args.flag("--fire") {controls.held.0|=app::Buttons::RIGHT_TRIGGER;}
-    let tracking=Tracking {eyes,head,aim:Some(aim),controls,turn:0.0,focused:true,recentered:false};
+    let tracking=Tracking {eyes,head,aim:Some(aim),left_aim:None,hands:[None;2],controls,turn:0.0,focused:true,recentered:false};
     // Real game logic and full card set, with the same rig used by Android.
     for _ in 0..90 {game.game.tick(&[Default::default()]);}
     let mut hud=render::hud::HudRenderer::new(&gpu,wgpu::TextureFormat::Rgba8UnormSrgb)?;

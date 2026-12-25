@@ -10,7 +10,8 @@
 //  3 props   houses, roofs, fences, boats, sheep: a colour per vertex, red
 //            and green in uv.x (r + 256 g), blue and the finish in uv.y
 //            (b + 256 finish: 0 matte, 1 glossy, 2 glowing marker, 3 lit
-//            window, 4 roof tiles, 5 plaster, 6 wood).
+//            window, 4 roof tiles, 5 plaster, 6 wood, 7 cloth, 8 stone,
+//            9 cobbles, 10 village green, 11 fleece and leaves, 12 cloud).
 //  4 dice    ivory with sunk pips: +y shows 1, -y 6, +x 2, -x 5, +z 3, -z 4.
 //
 // Functions are prefixed hx_ (the file is compiled with the engine's
@@ -84,6 +85,15 @@ fn hx_rgb(uv: vec2<f32>) -> vec3<f32> {
     return warp_srgb_to_linear(vec3<f32>(f32(i & 255u), f32((i >> 8u) & 255u), f32(j & 255u)) / 255.0);
 }
 
+// One corner's packed uv (engine: surface_corner blends the three): the
+// ground's six weights in a and b, a prop's colour in a.
+fn game_corner(kind: u32, uv: vec2<f32>) -> SurfaceCorner {
+    let o = vec4<f32>(0.0);
+    if kind == 1u { return SurfaceCorner(vec4<f32>(hx_fives(uv.x), 0.0), vec4<f32>(hx_fives(uv.y), 0.0), o, o); }
+    if kind == 3u { return SurfaceCorner(vec4<f32>(hx_rgb(uv), 0.0), o, o, o); }
+    return SurfaceCorner(o, o, o, o);
+}
+
 fn hx_lin(c: vec3<f32>) -> vec3<f32> { return warp_srgb_to_linear(c); }
 
 // The facet's own normal, towards the eye.
@@ -99,6 +109,49 @@ fn hx_up(s: SurfaceIn) -> vec3<f32> {
     let n = normalize(s.n);
     return select(n, -n, dot(n, s.dir) > 0.0);
 }
+
+// Value noise with its slope: x the value, yz the derivative. One look-up
+// gives a relief and the normal that goes with it.
+fn hx_relief(p: vec2<f32>) -> vec3<f32> {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    let du = 6.0 * f * (1.0 - f);
+    let a = warp_h21(i);
+    let b = warp_h21(i + vec2<f32>(1.0, 0.0));
+    let c = warp_h21(i + vec2<f32>(0.0, 1.0));
+    let d = warp_h21(i + vec2<f32>(1.0, 1.0));
+    let k = a - b - c + d;
+    return vec3<f32>(a + (b - a) * u.x + (c - a) * u.y + k * u.x * u.y, du * (vec2<f32>(b - a, c - a) + k * u.yx));
+}
+
+// The same in space, folded into ridges: x is 1 on the crest and 0 in the
+// hollows, yzw its slope. For rock, whose faces look every way.
+fn hx_ridge(p: vec3<f32>) -> vec4<f32> {
+    let i = floor(p);
+    let f = p - i;
+    let u = f * f * (3.0 - 2.0 * f);
+    let du = 6.0 * f * (1.0 - f);
+    let a = warp_h31(i);
+    let b = warp_h31(i + vec3<f32>(1.0, 0.0, 0.0));
+    let c = warp_h31(i + vec3<f32>(0.0, 1.0, 0.0));
+    let d = warp_h31(i + vec3<f32>(1.0, 1.0, 0.0));
+    let e = warp_h31(i + vec3<f32>(0.0, 0.0, 1.0));
+    let g = warp_h31(i + vec3<f32>(1.0, 0.0, 1.0));
+    let h = warp_h31(i + vec3<f32>(0.0, 1.0, 1.0));
+    let l = warp_h31(i + vec3<f32>(1.0, 1.0, 1.0));
+    let near = mix(vec2<f32>(a, c), vec2<f32>(b, d), u.x);
+    let far = mix(vec2<f32>(e, h), vec2<f32>(g, l), u.x);
+    let rows = mix(near, far, u.z);
+    let n = mix(rows.x, rows.y, u.y);
+    let gx = mix(mix(b - a, d - c, u.y), mix(g - e, l - h, u.y), u.z);
+    let gz = mix(far.x - near.x, far.y - near.y, u.y);
+    let s = n * 2.0 - 1.0;
+    return vec4<f32>(1.0 - abs(s), -2.0 * sign(s) * du * vec3<f32>(gx, rows.y - rows.x, gz));
+}
+
+// A normal bent by a relief that rises by `g` per metre.
+fn hx_bend(n: vec3<f32>, g: vec3<f32>) -> vec3<f32> { return normalize(n - (g - n * dot(g, n))); }
 
 struct HxGround { c: vec3<f32>, rough: f32, h: f32 };
 
@@ -148,11 +201,16 @@ fn hx_wheat(p: vec2<f32>, fw: f32, time: f32) -> HxGround {
     let dir = vec2<f32>(cos(a), sin(a));
     let along = dot(p, dir);
     let across = dot(p, vec2<f32>(-dir.y, dir.x));
-    let rows = 0.5 + 0.5 * sin(across * 4.1);
+    // Drilled rows 90 cm apart with dark earth between them, and single ears.
+    let rows = smoothstep(0.12, 0.34, abs(fract(across * 1.11) - 0.5) * -1.0 + 0.5);
+    let ears = warp_noise(vec2<f32>(across * 7.0, along * 3.4));
     let ripe = warp_h21(plot + 17.0);
     var c = mix(hx_lin(vec3<f32>(0.82, 0.62, 0.22)), hx_lin(vec3<f32>(0.9, 0.76, 0.34)), ripe);
     c = mix(c, hx_lin(vec3<f32>(0.56, 0.6, 0.2)), step(0.82, ripe) * 0.7);
-    c *= 0.84 + 0.2 * mix(0.5, rows, warp_fade(0.22, fw));
+    c *= mix(0.86, mix(0.5, 1.02, rows) * (0.66 + 0.58 * smoothstep(0.25, 0.7, ears)), warp_fade(0.3, fw));
+    // Swaths: long streaks along the rows, dense here and thin there.
+    let swath = warp_noise(vec2<f32>(across * 1.1, along * 0.16));
+    c *= 0.74 + 0.5 * swath;
     let gust = warp_noise(vec2<f32>(along * 0.05, across * 0.05) + vec2<f32>(0.0, 0.0));
     c *= 0.9 + 0.18 * gust;
     // Wind runs over the ears in bright waves.
@@ -164,19 +222,32 @@ fn hx_wheat(p: vec2<f32>, fw: f32, time: f32) -> HxGround {
     return HxGround(c, 0.85, rows * 0.4 + hedge);
 }
 
-// Mountain rock: grey stone in ledges, lichen, snow on the heights.
-fn hx_rock(p: vec3<f32>, n: vec3<f32>, fw: f32) -> HxGround {
-    let ledge = fract(p.y * 0.35 + warp_noise(p.xz * 0.12) * 1.2);
-    let strata = smoothstep(0.0, 0.12, ledge);
-    var c = mix(hx_lin(vec3<f32>(0.27, 0.27, 0.27)), hx_lin(vec3<f32>(0.46, 0.44, 0.41)), warp_fbm(p.xz * 0.11 + p.y * 0.07, fw * 0.11));
-    c *= 0.78 + 0.25 * strata;
-    let lichen = smoothstep(0.6, 0.75, warp_noise(p.xz * 0.5 + p.y * 0.3)) * smoothstep(0.5, 0.9, n.y);
-    c = mix(c, hx_lin(vec3<f32>(0.5, 0.52, 0.32)), lichen * 0.5);
-    let flat_ = smoothstep(0.55, 0.85, n.y);
-    let snowline = HX_SNOW + 6.0 * warp_noise(p.xz * 0.05);
-    let snow = smoothstep(snowline - 2.0, snowline + 2.0, p.y) * mix(0.35, 1.0, flat_);
-    c = mix(c, hx_lin(vec3<f32>(0.93, 0.95, 0.99)), snow);
-    return HxGround(c, mix(0.8, 0.55, snow), strata * 0.5);
+// Mountain rock: broken grey stone in tilted beds, darker in its clefts,
+// lichen on the ledges, snow where the heights lie flat enough to hold it.
+// `slope` is the rock's own relief for the normal.
+struct HxRock { c: vec3<f32>, rough: f32, slope: vec3<f32> };
+fn hx_rock(p: vec3<f32>, n: vec3<f32>, fw: f32) -> HxRock {
+    // Taller than wide: rock breaks into buttresses. The beds tilt.
+    let q = vec3<f32>(p.x, p.y * 0.55 + p.x * 0.18, p.z);
+    let big = hx_ridge(q * 0.26);
+    let mid = hx_ridge(q * 0.7 + 7.3);
+    let kf = warp_fade(0.45, fw);
+    var small = vec4<f32>(0.5, 0.0, 0.0, 0.0);
+    if kf > 0.0 { small = mix(small, hx_ridge(q * 2.1 + 3.1), kf); }
+    var slope = big.yzw * (0.26 * 1.5) + mid.yzw * (0.7 * 0.5) + small.yzw * (2.1 * 0.13);
+    let bed = warp_noise(vec2<f32>(dot(p, vec3<f32>(0.32, 1.0, 0.18)) * 0.8, (p.x + p.z) * 0.05));
+    let cleft = big.x * 0.45 + mid.x * 0.35 + small.x * 0.2;
+    var c = mix(hx_lin(vec3<f32>(0.36, 0.35, 0.35)), hx_lin(vec3<f32>(0.56, 0.52, 0.47)), bed);
+    c *= 0.5 + 0.8 * cleft;
+    let lie = smoothstep(0.5, 0.85, n.y);
+    let lichen = smoothstep(0.55, 0.8, warp_noise(p.xz * 0.45 + 3.0)) * lie;
+    c = mix(c, hx_lin(vec3<f32>(0.42, 0.45, 0.25)), lichen * 0.55);
+    // Snow fills the clefts first and leaves the crests bare.
+    let deep = smoothstep(HX_SNOW - 5.0, HX_SNOW + 5.0, p.y + (0.5 - cleft) * 7.0 + (n.y - 0.7) * 12.0);
+    let snow = smoothstep(0.35, 0.6, deep);
+    c = mix(c, hx_lin(vec3<f32>(0.9, 0.93, 0.98)), snow);
+    slope *= 1.0 - 0.8 * snow;
+    return HxRock(c, mix(0.86, 0.6, snow), slope);
 }
 
 // A beaten track of the island's own earth.
@@ -196,64 +267,90 @@ fn hx_clouds(p: vec2<f32>, time: f32) -> f32 {
 
 fn hx_ground(s: SurfaceIn) -> SurfaceOut {
     let fw = max(max(length(s.dx), length(s.dy)), 0.0005);
-    let a = hx_fives(s.uv0.x) * s.bary.x + hx_fives(s.uv1.x) * s.bary.y + hx_fives(s.uv2.x) * s.bary.z;
-    let b = hx_fives(s.uv0.y) * s.bary.x + hx_fives(s.uv1.y) * s.bary.y + hx_fives(s.uv2.y) * s.bary.z;
+    let corner = surface_corner(s);
+    let a = corner.a.xyz;
+    let b = corner.b.xyz;
+    let field = b.z;
     let up = hx_up(s);
     let p = s.p.xz;
-    // Height-blended mix: each material's own relief decides the border,
-    // so fields meet in ragged lines rather than smooth fades.
-    var w = array<f32, 6>(a.x, a.y, a.z, b.x, b.y, b.z);
-    var mats: array<HxGround, 6>;
-    var total = 0.0;
-    var c = vec3<f32>(0.0);
-    var rough = 0.0;
-    var h = 0.0;
-    let jitter = warp_noise(p * 0.9) * 0.35;
-    var top = 0.0;
-    for (var k = 0; k < 5; k++) { top = max(top, w[k]); }
-    for (var k = 0; k < 5; k++) {
-        if w[k] < 0.01 { continue; }
-        var m: HxGround;
-        if k == 0 { m = hx_pasture(p, fw); }
-        else if k == 1 { m = hx_forest(p, fw); }
-        else if k == 2 { m = hx_clay(p, s.p.y, fw); }
-        else if k == 3 { m = hx_wheat(p, fw, s.time); }
-        else if k == 4 { m = hx_rock(s.p, up, fw); }
-        else { m = hx_track(p, fw); }
-        let wk = smoothstep(top - 0.45, top + 0.05, w[k] + (m.h - 0.25) * 0.45 + jitter * 0.3);
-        c += m.c * wk;
-        rough += m.rough * wk;
-        h += m.h * wk;
-        total += wk;
-    }
-    c /= max(total, 1e-3);
-    rough /= max(total, 1e-3);
-    // The beach: sand near the sea, wet and dark at the waterline; only
-    // off the board's fields (the lake has a meadow shore).
-    let field = b.z;
     let shore = HX_SAND_TOP + 0.5 * warp_noise(p * 0.08);
-    let sand_c = hx_lin(vec3<f32>(0.86, 0.78, 0.6)) * (0.9 + 0.15 * warp_noise(p * 2.7));
+    // Sand near the sea, only off the board's fields.
     let sand = (1.0 - smoothstep(shore - 0.35, shore + 0.25, s.p.y)) * (1.0 - field);
-    let wet = 1.0 - smoothstep(-0.05, 0.35, s.p.y);
-    var sc = mix(sand_c, sand_c * vec3<f32>(0.55, 0.5, 0.42), wet);
-    // Under water the sand fades into deep blue-green.
-    sc = mix(sc, hx_lin(vec3<f32>(0.25, 0.34, 0.3)), smoothstep(-0.2, -4.0, s.p.y));
-    c = mix(c, sc, sand);
-    rough = mix(rough, mix(0.9, 0.35, wet), sand);
-    // Every border of the board is a grassy verge with a cart track, so
-    // the fields read as hexes and roads have somewhere to run.
-    let edge = hx_border(p);
-    let verge = (1.0 - smoothstep(0.9 + fw, 1.6 + fw * 2.0, edge)) * smoothstep(0.5, 0.95, field);
-    let rut = (1.0 - smoothstep(0.25, 0.55 + fw, abs(edge - 0.55))) * verge;
-    let track = hx_track(p, fw);
-    c = mix(c, hx_lin(vec3<f32>(0.3, 0.42, 0.15)) * (0.85 + 0.3 * warp_noise(p * 3.0)), verge * 0.8);
-    c = mix(c, track.c, rut * 0.75);
-    // Steep slopes show bare rock and earth whatever the field.
-    let steep = 1.0 - smoothstep(0.62, 0.8, up.y);
-    let bare = hx_rock(s.p, up, fw);
-    c = mix(c, bare.c * vec3<f32>(0.95, 0.9, 0.85), steep * (1.0 - sand) * (1.0 - b.y) * (1.0 - verge));
-    let fine = warp_noise(p * 6.0) * warp_fade(0.15, fw);
-    let n = warp_tilt(up, normalize(s.dx), normalize(s.dy), (fine - 0.5) * 0.18, (warp_noise(p * 6.0 + 9.1) - 0.5) * 0.18, 1.0 - sand * 0.6);
+    var c = vec3<f32>(0.0);
+    var rough = 0.9;
+    var n = up;
+    if sand < 0.995 {
+        // Height-blended mix: each material's own relief decides the border,
+        // so fields meet in ragged lines rather than smooth fades. Only the
+        // materials that are here are worked out.
+        let top = max(max(max(a.x, a.y), max(a.z, b.x)), b.y);
+        let jitter = warp_noise(p * 0.9) * 0.1;
+        var total = 0.0;
+        rough = 0.0;
+        let low = max(top - 0.45, 0.01);
+        if a.x > low * 0.5 {
+            let m = hx_pasture(p, fw);
+            let w = smoothstep(top - 0.45, top + 0.05, a.x + (m.h - 0.25) * 0.45 + jitter);
+            c += m.c * w; rough += m.rough * w; total += w;
+        }
+        if a.y > low * 0.5 {
+            let m = hx_forest(p, fw);
+            let w = smoothstep(top - 0.45, top + 0.05, a.y + (m.h - 0.25) * 0.45 + jitter);
+            c += m.c * w; rough += m.rough * w; total += w;
+        }
+        if a.z > low * 0.5 {
+            let m = hx_clay(p, s.p.y, fw);
+            let w = smoothstep(top - 0.45, top + 0.05, a.z + (m.h - 0.25) * 0.45 + jitter);
+            c += m.c * w; rough += m.rough * w; total += w;
+        }
+        if b.x > low * 0.5 {
+            let m = hx_wheat(p, fw, s.time);
+            let w = smoothstep(top - 0.45, top + 0.05, b.x + (m.h - 0.25) * 0.45 + jitter);
+            c += m.c * w; rough += m.rough * w; total += w;
+        }
+        c /= max(total, 1e-3);
+        rough /= max(total, 1e-3);
+        // Tufts and clods: a gentle roll of the turf that the low sun shows.
+        let tuft = hx_relief(p * 0.8);
+        n = hx_bend(up, vec3<f32>(tuft.y, 0.0, tuft.z) * (0.8 * 0.22));
+        c *= 0.88 + 0.24 * tuft.x;
+        // Rock on the massifs, and wherever the ground is steep.
+        let steep = (1.0 - smoothstep(0.5, 0.74, up.y)) * 0.9;
+        let edge = hx_border(p);
+        let verge = (1.0 - smoothstep(0.9 + fw, 1.6 + fw * 2.0, edge)) * smoothstep(0.5, 0.95, field);
+        let bare = max(b.y, steep) * (1.0 - verge);
+        if bare > 0.02 {
+            let r = hx_rock(s.p, up, fw);
+            let w = smoothstep(0.3, 0.62, bare + (tuft.x - 0.5) * 0.35);
+            c = mix(c, r.c, w);
+            rough = mix(rough, r.rough, w);
+            n = normalize(mix(n, hx_bend(up, r.slope), w));
+        }
+        // Every border of the board is a grassy verge with a cart track, so
+        // the fields read as hexes and roads have somewhere to run.
+        if verge > 0.0 {
+            let rut = (1.0 - smoothstep(0.25, 0.55 + fw, abs(edge - 0.55))) * verge;
+            c = mix(c, hx_lin(vec3<f32>(0.3, 0.42, 0.15)) * (0.85 + 0.3 * warp_noise(p * 3.0)), verge * 0.8);
+            c = mix(c, hx_track(p, fw).c, rut * 0.75);
+        }
+        // The lake's margin: wet earth and pebbles at the waterline.
+        let mud = (1.0 - smoothstep(2.0, 2.5, s.p.y + tuft.x * 0.3)) * smoothstep(0.7, 0.95, a.x) * field;
+        c = mix(c, hx_lin(vec3<f32>(0.33, 0.29, 0.2)) * (0.75 + 0.5 * tuft.x), mud);
+        rough = mix(rough, 0.6, mud);
+    }
+    if sand > 0.005 {
+        let wet = 1.0 - smoothstep(-0.05, 0.35, s.p.y);
+        // Ripples the wind and the tide leave, across the shore.
+        let ripple = hx_relief(vec2<f32>(p.x * 0.35 + p.y * 0.2, p.y * 1.5 - p.x * 0.6));
+        var sc = hx_lin(vec3<f32>(0.84, 0.75, 0.56)) * (0.86 + 0.16 * ripple.x + 0.1 * warp_noise(p * 2.7));
+        sc = mix(sc, sc * vec3<f32>(0.55, 0.5, 0.42), wet);
+        // Under water the sand fades into deep blue-green.
+        sc = mix(sc, hx_lin(vec3<f32>(0.25, 0.34, 0.3)), smoothstep(-0.2, -4.0, s.p.y));
+        c = mix(c, sc, sand);
+        rough = mix(rough, mix(0.9, 0.5, wet), sand);
+        let k = 0.1 * warp_fade(0.4, fw);
+        n = normalize(mix(n, hx_bend(up, vec3<f32>(ripple.y * 0.35 - ripple.z * 0.6, 0.0, ripple.y * 0.2 + ripple.z * 1.5) * k), sand));
+    }
     return SurfaceOut(c * hx_clouds(p, s.time), n, rough, 0.0, vec3<f32>(0.0));
 }
 
@@ -271,15 +368,20 @@ fn hx_water(s: SurfaceIn) -> SurfaceOut {
     let deep = hx_lin(vec3<f32>(0.01, 0.1, 0.24));
     var c = mix(shallow, mid, smoothstep(0.3, 3.5, depth));
     c = mix(c, deep, smoothstep(3.0, 16.0, depth));
-    // Sunlight caught by the ripples over the sand.
-    let c1 = warp_noise3(vec3<f32>(p * 0.9, s.time * 0.7));
-    let c2 = warp_noise3(vec3<f32>(p.yx * 1.1 + 7.0, s.time * 0.8));
-    let web = pow(1.0 - abs(c1 + c2 - 1.0), 8.0) * exp(-depth * 0.6) * warp_fade(0.5, fw);
-    c *= 1.0 + 0.8 * web;
+    // Sunlight caught by the ripples over the sand (gone 6 m down).
+    if depth < 6.0 {
+        let c1 = warp_noise3(vec3<f32>(p * 0.9, s.time * 0.7));
+        let c2 = warp_noise3(vec3<f32>(p.yx * 1.1 + 7.0, s.time * 0.8));
+        let web = pow(1.0 - abs(c1 + c2 - 1.0), 8.0) * exp(-depth * 0.6) * warp_fade(0.5, fw);
+        c *= 1.0 + 0.8 * web;
+    }
     // Surf: bands of foam that run up the beach.
     let surf_line = 1.0 - smoothstep(0.0, 0.9, depth);
-    let bands = 0.5 + 0.5 * sin(depth * 9.0 - s.time * 1.6 + warp_noise(p * 0.3) * 5.0);
-    let foam = clamp(surf_line * smoothstep(0.45, 0.9, bands + warp_noise(p * 1.7) * 0.4) + wave.z * 0.5, 0.0, 1.0);
+    var foam = clamp(wave.z * 0.5, 0.0, 1.0);
+    if surf_line > 0.0 {
+        let bands = 0.5 + 0.5 * sin(depth * 9.0 - s.time * 1.6 + warp_noise(p * 0.3) * 5.0);
+        foam = clamp(foam + surf_line * smoothstep(0.45, 0.9, bands + warp_noise(p * 1.7) * 0.4), 0.0, 1.0);
+    }
     c = mix(c, hx_lin(vec3<f32>(0.92, 0.95, 0.95)), foam * 0.85);
     return SurfaceOut(c * hx_clouds(p, s.time), n, mix(0.06, 0.7, foam), 0.0, vec3<f32>(0.0));
 }
@@ -291,38 +393,130 @@ fn hx_limewash(uv: vec2<f32>, tint: vec3<f32>, fw: f32) -> WarpMat {
     return WarpMat(c, 0.9, 0.0, 0.0);
 }
 
+// Roof tiles in courses: every tile its own shade, a shadow under each lip.
+struct HxProp { c: vec3<f32>, rough: f32, g: vec2<f32> };
+fn hx_roof(uv: vec2<f32>, tint: vec3<f32>, fw: f32) -> HxProp {
+    let k = warp_fade(0.16, fw);
+    let row = floor(uv.y / 0.34);
+    let fy = fract(uv.y / 0.34);
+    let x = uv.x / 0.3 + 0.5 * (row - 2.0 * floor(row * 0.5));
+    let id = warp_h21(vec2<f32>(floor(x), row));
+    let fx = fract(x);
+    let old = warp_noise(uv * 0.55 + 3.0);
+    var c = tint * (0.78 + 0.34 * mix(0.5, id, k) + 0.2 * (old - 0.5));
+    let lip = (1.0 - smoothstep(0.0, 0.22, fy)) * k;
+    let gap = (1.0 - smoothstep(0.0, 0.1, min(fx, 1.0 - fx))) * k;
+    c *= 1.0 - 0.5 * lip - 0.3 * gap;
+    return HxProp(c, 0.74, vec2<f32>(cos(fx * 3.14159) * 0.35, 0.22) * k);
+}
+
+// Stone in courses with pale joints, each block its own tone.
+fn hx_stone(uv: vec2<f32>, tint: vec3<f32>, fw: f32) -> HxProp {
+    let k = warp_fade(0.3, fw);
+    let row = floor(uv.y / 0.42);
+    let fy = fract(uv.y / 0.42);
+    let w = 0.6 + 0.35 * warp_h11(row + 0.5);
+    let x = uv.x / w + warp_h11(row * 1.7 + 4.0);
+    let id = warp_h21(vec2<f32>(floor(x), row));
+    let fx = fract(x);
+    let e = vec2<f32>(min(fx, 1.0 - fx) * w, min(fy, 1.0 - fy) * 0.42);
+    let joint = (1.0 - smoothstep(0.015, 0.055, min(e.x, e.y))) * k;
+    var c = tint * (0.8 + 0.34 * mix(0.5, id, k)) * (0.88 + 0.24 * warp_noise(uv * 2.3));
+    c = mix(c, tint * 0.5, joint * 0.75);
+    return HxProp(c, 0.86, vec2<f32>(0.0));
+}
+
+// Round cobbles set in earth.
+fn hx_cobble(uv: vec2<f32>, tint: vec3<f32>, fw: f32) -> HxProp {
+    let k = warp_fade(0.3, fw);
+    let cell = warp_cells(uv * 2.1);
+    let dome = 1.0 - smoothstep(0.12, 0.62, cell.x);
+    let c = tint * mix(0.95, 0.5 + 0.62 * dome, k) * (0.86 + 0.28 * mix(0.5, cell.z, k));
+    return HxProp(c, 0.8, vec2<f32>(0.0));
+}
+
 fn hx_props(s: SurfaceIn) -> SurfaceOut {
     let n = hx_facet(s);
-    let col = hx_rgb(s.uv0) * s.bary.x + hx_rgb(s.uv1) * s.bary.y + hx_rgb(s.uv2) * s.bary.z;
-    let finish = f32(u32(s.uv0.y + 0.5) >> 8u);
+    let col = surface_corner(s).a.rgb;
+    let finish = u32(s.uv0.y + 0.5) >> 8u;
     let fw = max(max(length(s.dx), length(s.dy)), 0.0005);
-    if finish > 1.5 && finish < 2.5 {
-        // Markers that must read in any light: they glow in their colour.
-        return SurfaceOut(col, n, 0.9, 0.0, col * 1.2);
+    let dark = vec3<f32>(0.0);
+    // The face's own frame: along its courses and up the slope.
+    let flat_ = abs(n.y) > 0.97;
+    let t = select(normalize(vec3<f32>(n.z, 0.0, -n.x) + vec3<f32>(1e-5, 0.0, 0.0)), vec3<f32>(1.0, 0.0, 0.0), flat_);
+    let up = cross(n, t);
+    let uv = vec2<f32>(dot(s.p, t), dot(s.p, up));
+    switch finish {
+        case 2u: {
+            // Markers that must read in any light: they glow in their colour.
+            return SurfaceOut(col, n, 0.9, 0.0, col * 1.2);
+        }
+        case 3u: {
+            // A window: warm lamp light behind small panes.
+            let g = fract(uv * 3.1);
+            let bar = step(0.13, min(g.x, g.y));
+            return SurfaceOut(col * 0.2, n, 0.5, 0.0, col * mix(0.8, bar, warp_fade(0.3, fw)) * s.tint.x * 3.0);
+        }
+        case 4u: {
+            let m = hx_roof(uv, col, fw);
+            return SurfaceOut(m.c, normalize(n + t * m.g.x + up * m.g.y), m.rough, 0.0, dark);
+        }
+        case 5u: {
+            let m = hx_limewash(uv, col, fw);
+            return SurfaceOut(m.albedo, n, m.rough, 0.0, dark);
+        }
+        case 6u: {
+            // Boards run along the thing itself, so a ship's planks sail
+            // with it.
+            let own = select(vec2<f32>(s.local.x + s.local.z, s.local.y), s.local.xz, abs(n.y) > 0.7);
+            let m = warp_wood(own * 0.7, col, fw * 0.7);
+            return SurfaceOut(m.albedo, n, max(m.rough, 0.6), 0.0, dark);
+        }
+        case 7u: {
+            // Cloth: a plain weave, shaded over its folds, with some daylight
+            // coming through from behind.
+            let w = s.local.xy * 26.0;
+            let weave = 0.5 + 0.25 * (sin(w.x) + sin(w.y));
+            let c = col * mix(1.0, 0.86 + 0.22 * weave, warp_fade(0.2, fw));
+            return SurfaceOut(c, hx_up(s), 0.92, 0.0, c * 0.06);
+        }
+        case 8u: {
+            let m = hx_stone(uv, col, fw);
+            return SurfaceOut(m.c, n, m.rough, 0.0, dark);
+        }
+        case 9u: {
+            let m = hx_cobble(s.p.xz, col, fw);
+            return SurfaceOut(m.c, n, m.rough, 0.0, dark);
+        }
+        case 10u: {
+            let m = hx_pasture(s.p.xz, fw);
+            let tuft = hx_relief(s.p.xz * 0.8);
+            return SurfaceOut(m.c * (0.88 + 0.24 * tuft.x), hx_bend(n, vec3<f32>(tuft.y, 0.0, tuft.z) * 0.18), m.rough, 0.0, dark);
+        }
+        case 11u: {
+            // A fleece, leaves, straw: soft lumps, lit round.
+            let q = s.local * 5.5;
+            let lump = warp_noise3(q);
+            let c = col * (0.7 + 0.5 * lump);
+            let e = vec3<f32>(lump, warp_noise3(q.yzx + 5.0), warp_noise3(q.zxy + 9.0)) - 0.5;
+            return SurfaceOut(c, normalize(hx_up(s) + e * 0.7 * warp_fade(0.25, fw)), 0.95, 0.0, dark);
+        }
+        case 12u: {
+            // The thunderhead: pale billows over a slate base. Light that
+            // got lost inside comes out again, so its shade is never black.
+            let up2 = hx_up(s);
+            let q = s.local * 0.55;
+            let e = vec3<f32>(warp_noise3(q), warp_noise3(q.yzx + 5.0), warp_noise3(q.zxy + 9.0)) - 0.5;
+            let f = vec3<f32>(warp_noise3(q * 2.7), warp_noise3(q.yzx * 2.7 + 5.0), warp_noise3(q.zxy * 2.7 + 9.0)) - 0.5;
+            let high = smoothstep(-1.5, 7.0, s.local.y + e.x * 3.0);
+            let c = col * mix(vec3<f32>(0.16, 0.18, 0.22), vec3<f32>(0.95, 0.96, 1.0), high);
+            return SurfaceOut(c, normalize(up2 + e * 0.9 + f * 0.6), 1.0, 0.0, c * 0.1);
+        }
+        default: {}
     }
-    if finish > 2.5 && finish < 3.5 {
-        // A window: warm lamp light behind small panes.
-        let g = fract(s.local.xy * 7.0 + s.local.zy * 7.0);
-        let bar = step(0.12, min(g.x, g.y));
-        return SurfaceOut(col * 0.2, n, 0.2, 0.0, col * bar * s.tint.x * 3.0);
-    }
-    let side = abs(n.y) < 0.7;
-    let uv = select(s.p.xz, vec2<f32>(s.p.x + s.p.z, s.p.y), side);
-    if finish > 3.5 && finish < 4.5 {
-        let m = warp_tiles(uv * 1.6, col, fw * 1.6);
-        return SurfaceOut(m.albedo, n, m.rough, 0.0, vec3<f32>(0.0));
-    }
-    if finish > 4.5 && finish < 5.5 {
-        let m = hx_limewash(uv, col, fw);
-        return SurfaceOut(m.albedo, n, m.rough, 0.0, vec3<f32>(0.0));
-    }
-    if finish > 5.5 && finish < 6.5 {
-        let m = warp_wood(uv * 0.7, col, fw * 0.7);
-        return SurfaceOut(m.albedo, n, m.rough, 0.0, vec3<f32>(0.0));
-    }
-    let glossy = finish > 0.5;
-    let grit = 0.94 + 0.1 * warp_h31(floor(s.p * 5.0));
-    return SurfaceOut(col * select(grit, 1.0, glossy), n, select(0.88, 0.25, glossy), 0.0, vec3<f32>(0.0));
+    let glossy = finish == 1u;
+    let grit = 0.94 + 0.1 * warp_h31(floor(s.local * 5.0));
+    return SurfaceOut(col * select(grit, 1.0, glossy), n, select(0.88, 0.25, glossy), 0.0, dark);
 }
 
 // One die (lib/die): polished ivory with glossy lacquer in the bowls that

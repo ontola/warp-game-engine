@@ -3,16 +3,21 @@
 //! layer's mips on the GPU. The surface is an ordinary material, so it gets
 //! depth, TAA and lighting; with EMISSIVE it glows like a TV.
 //!
-//! Draw only when the content changes; a layer redraw is one HUD pass at
+//! Draw only when the content changes (`HudDrawList::fingerprint`); a layer redraw is one HUD pass at
 //! `TEXTURE_SIZE` plus a short mip chain.
 use crate::frame::TEXTURE_SIZE;
-use crate::hud::{HudDrawList, HudImage, HudRenderer, ImageFilter};
+use crate::hud::{HudDrawList, HudImage, HudRenderer, HudStats, ImageFilter};
 use crate::{Gpu, Renderer};
 
 pub const SIZE: u32 = TEXTURE_SIZE;
 
+/// What one [`Screen::draw`] cost the CPU, milliseconds.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ScreenStats { pub hud: HudStats, pub record_ms: f64, pub submit_ms: f64 }
+
 pub struct Screen {
     hud: HudRenderer,
+    cost: ScreenStats,
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -21,13 +26,16 @@ pub struct Screen {
 impl Screen {
     pub fn new(gpu: &Gpu) -> Result<Self, String> {
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-        let hud = HudRenderer::new(gpu, format)?;
+        let mut hud = HudRenderer::new(gpu, format)?;
+        // One screen often serves several layers in turn: shaping a page of
+        // text again at every turn cost up to 3 ms.
+        hud.keep_text(16);
         let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("screen mip"), entries: &[
             wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
             wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
         ] });
-        let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("screen mip"), source: wgpu::ShaderSource::Wgsl(MIP_SHADER.into()) });
+        let shader = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("screen mip"), source: wgpu::ShaderSource::Wgsl(MIP_SHADER.into()) });
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("screen mip"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("screen mip"), layout: Some(&pipeline_layout),
@@ -38,23 +46,28 @@ impl Screen {
             multiview_mask: None, cache: gpu.pipeline_cache(),
         });
         let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor { label: Some("screen mip"), mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, ..Default::default() });
-        Ok(Self { hud, pipeline, layout, sampler })
+        Ok(Self { cost: ScreenStats::default(), hud, pipeline, layout, sampler })
     }
 
     /// Pictures for this screen's draw lists (separate from the main HUD's).
     pub fn set_image(&mut self, gpu: &Gpu, id: HudImage, picture: &crate::picture::Picture, filter: ImageFilter) { self.hud.set_image(gpu, id, picture, filter); }
     pub fn remove_image(&mut self, id: HudImage) { self.hud.remove_image(id); }
 
+    /// What the last [`Self::draw`] cost.
+    pub fn cost(&self) -> ScreenStats { self.cost }
+
     /// Draw `list` (sized `[SIZE, SIZE]`) over `background` (straight-alpha
     /// sRGB) into albedo `layer`, and rebuild its mips. Layer uv (0,0) is the
-    /// list's top-left.
+    /// list's top-left. Lists for different layers should use different text
+    /// ids, or each turn shapes all its text again.
     pub fn draw(&mut self, gpu: &Gpu, renderer: &Renderer, layer: i32, background: [f32; 4], list: &HudDrawList) -> Result<(), String> {
         let texture = renderer.albedo_array();
         // A stand-in made only for its pipelines has one layer: draw there.
         let layer = if crate::frame::pipelines_only() { 0 } else { layer };
         if layer < 0 || layer as u32 >= texture.depth_or_array_layers() { return Err(format!("screen layer {layer} is not in the albedo array")); }
         if list.size != [SIZE, SIZE] { return Err(format!("screen draw lists are {SIZE}x{SIZE}")); }
-        self.hud.prepare(gpu, list)?;
+        let hud = self.hud.prepare(gpu, list)?;
+        let begin = web_time::Instant::now();
         let view = |mip: u32| texture.create_view(&wgpu::TextureViewDescriptor { label: Some("screen layer"), dimension: Some(wgpu::TextureViewDimension::D2),
             base_mip_level: mip, mip_level_count: Some(1), base_array_layer: layer as u32, array_layer_count: Some(1), ..Default::default() });
         let linear = |c: f32| { let c = c.clamp(0.0, 1.0) as f64; if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) } };
@@ -83,7 +96,10 @@ impl Screen {
             pass.set_bind_group(0, &bind, &[]);
             pass.draw(0..3, 0..1);
         }
-        gpu.queue.submit([encoder.finish()]);
+        let commands = encoder.finish();
+        let recorded = web_time::Instant::now();
+        gpu.submit([commands]);
+        self.cost = ScreenStats { hud, record_ms: (recorded - begin).as_secs_f64() * 1000.0, submit_ms: recorded.elapsed().as_secs_f64() * 1000.0 };
         Ok(())
     }
 }

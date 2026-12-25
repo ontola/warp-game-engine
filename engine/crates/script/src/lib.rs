@@ -28,6 +28,7 @@ use std::time::SystemTime;
 pub mod web;
 mod imports;
 pub mod knobs;
+pub mod profile;
 pub mod data;
 use std::collections::BTreeSet;
 pub use mlua;
@@ -172,6 +173,7 @@ pub struct Host {
     /// Load only this module of the root (a one-file game).
     only: Option<String>,
     libraries: Option<imports::Libraries>,
+    profile: Option<profile::Profile>,
 }
 
 const BASE: &[&str] = &[
@@ -214,7 +216,7 @@ impl Host {
             Ok(base)
         })().map_err(err)?;
         let console = env(&lua, &base, &lua.create_table().map_err(err)?).map_err(err)?;
-        Ok(Host { lua, root: None, mods: None, base, console, modules: Vec::new(), steps, limits, log, generation: 0, hooks: Vec::new(), ignored: Vec::new(), only: None, libraries: None })
+        Ok(Host { lua, root: None, mods: None, base, console, modules: Vec::new(), steps, limits, log, generation: 0, hooks: Vec::new(), ignored: Vec::new(), only: None, libraries: None, profile: None })
     }
 
     /// Load every `*.luau` under `root` and watch it from now on ([`Host::poll`]).
@@ -355,7 +357,7 @@ impl Host {
         let name = m.name.clone();
         let mut dependencies = BTreeSet::new();
         let result = env(&self.lua, &self.base, &m.state).and_then(|e| {
-            self.steps.store(self.limits.steps, Ordering::Relaxed);
+            self.fresh_budget();
             let value = match &self.libraries {
                 Some(libs) => libs.eval(&self.lua, &self.base, &e, &name, source, &mut dependencies),
                 None => self.lua.load(source).set_name(format!("@{name}")).set_environment(e.clone()).eval::<Value>(),
@@ -391,6 +393,21 @@ impl Host {
 
     pub fn lua(&self) -> &Lua { &self.lua }
 
+    /// Measure from now on where script time goes, per function and line.
+    /// For tools: the step budget is off from here on.
+    pub fn profile(&mut self) -> profile::Profile {
+        let p = profile::Profile::default();
+        p.attach(&self.lua);
+        self.profile = Some(p.clone());
+        p
+    }
+
+    /// A script call begins.
+    fn fresh_budget(&self) {
+        self.steps.store(self.limits.steps, Ordering::Relaxed);
+        if let Some(p) = &self.profile { p.enter(); }
+    }
+
     /// Any loaded module exports a function under this name.
     pub fn has(&self, hook: &str) -> bool { self.hooks.binary_search_by(|h| h.as_str().cmp(hook)).is_ok() }
 
@@ -408,7 +425,7 @@ impl Host {
     /// that ran before it (the error stays shown until the next good load);
     /// otherwise the module's hooks are off until it reloads.
     pub fn run<R>(&mut self, module: usize, what: &str, f: impl FnOnce(&Lua) -> mlua::Result<R>) -> Option<R> {
-        self.steps.store(self.limits.steps, Ordering::Relaxed);
+        self.fresh_budget();
         let result = f(&self.lua);
         self.settle(module, what, result)
     }
@@ -418,7 +435,7 @@ impl Host {
     /// take. One step budget covers the whole call. Nothing else may run in
     /// this host meanwhile.
     pub async fn run_slowly(&mut self, module: usize, what: &str, f: &Function, mut slice: std::time::Duration, mut pause: impl AsyncFnMut() -> std::time::Duration) -> Option<()> {
-        self.steps.store(self.limits.steps, Ordering::Relaxed);
+        self.fresh_budget();
         let thread = match self.lua.create_thread(f.clone()) {
             Ok(t) => t,
             Err(e) => return self.settle(module, what, Err(e)),
@@ -478,7 +495,7 @@ impl Host {
     /// A trusted data-validation hook may reject an editor submission. Start
     /// it with a fresh budget without disabling the game's simulation hooks.
     pub fn with_call_budget<R>(&self, f: impl FnOnce(&Lua) -> mlua::Result<R>) -> Result<R, String> {
-        self.steps.store(self.limits.steps, Ordering::Relaxed);
+        self.fresh_budget();
         f(&self.lua).map_err(|e| short(&e))
     }
 
@@ -492,7 +509,7 @@ impl Host {
     /// in an environment that persists between lines. The game binds its
     /// live objects into [`Host::console`] around the call.
     pub fn console_line(&mut self, line: &str) -> Result<Function, String> {
-        self.steps.store(self.limits.steps, Ordering::Relaxed);
+        self.fresh_budget();
         let load = |src: &str| self.lua.load(src).set_name("=console").set_environment(self.console.clone()).into_function();
         load(&format!("return {line}")).or_else(|_| load(line)).map_err(|e| short(&e))
     }

@@ -216,7 +216,7 @@ fn main() {{
         let mut words=vec![0u32;4];words.extend_from_slice(bytemuck::cast_slice(&bounds));
         let input=gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label:Some("brick oracle bounds"),contents:bytemuck::cast_slice(&words),usage:wgpu::BufferUsages::STORAGE});
-        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:None,source:wgpu::ShaderSource::Wgsl(shader.into())});
+        let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:None,source:wgpu::ShaderSource::Wgsl(shader.into())});
         let data_layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {label:None,entries:&[
             wgpu::BindGroupLayoutEntry {binding:0,visibility:wgpu::ShaderStages::COMPUTE,ty:wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Storage {read_only:false},has_dynamic_offset:false,min_binding_size:None},count:None},
             wgpu::BindGroupLayoutEntry {binding:1,visibility:wgpu::ShaderStages::COMPUTE,ty:wgpu::BindingType::Buffer {ty:wgpu::BufferBindingType::Storage {read_only:true},has_dynamic_offset:false,min_binding_size:None},count:None}]});
@@ -231,7 +231,7 @@ fn main() {{
         let mut encoder=gpu.device.create_command_encoder(&Default::default());
         {let mut pass=encoder.begin_compute_pass(&Default::default());pass.set_pipeline(&pipeline);pass.set_bind_group(0,&bind,&[]);pass.dispatch_workgroups(1,1,1);}
         {let mut pass=encoder.begin_compute_pass(&Default::default());pass.set_pipeline(&reserve);pass.set_bind_group(0,&bind,&[]);pass.dispatch_workgroups(1,1,1);}
-        encoder.copy_buffer_to_buffer(&output,0,&read,0,output.size());let submission=gpu.queue.submit([encoder.finish()]);
+        encoder.copy_buffer_to_buffer(&output,0,&read,0,output.size());let submission=gpu.submit([encoder.finish()]);
         let (send,receive)=std::sync::mpsc::sync_channel(1);
         read.slice(..).map_async(wgpu::MapMode::Read,move |r|{let _=send.send(r);});
         gpu.device.poll(wgpu::PollType::Wait {submission_index:Some(submission),timeout:Some(std::time::Duration::from_secs(30))}).unwrap();

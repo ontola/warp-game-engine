@@ -247,9 +247,7 @@ impl WorldRenderer {
             });
         let source = shader_source()?;
         let (integrate, composite_layout, composite) = crate::shaders::checked(gpu, || {
-            let module = gpu
-                .device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
+            let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                     label: Some("world foliage"),
                     source: wgpu::ShaderSource::Wgsl(source.into()),
                 });
@@ -285,9 +283,7 @@ impl WorldRenderer {
                     bind_group_layouts: &[Some(&composite_layout)],
                     immediate_size: 0,
                 });
-            let module = gpu
-                .device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
+            let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                     label: Some("fractional volume composite"),
                     source: wgpu::ShaderSource::Wgsl(
                         include_str!("shaders/voxel_composite.wgsl").into(),
@@ -617,7 +613,7 @@ impl WorldRenderer {
                     depth_or_array_layers: 1,
                 },
             );
-            let submit = gpu.queue.submit([enc.finish()]);
+            let submit = gpu.submit([enc.finish()]);
             let raw = map_buffer(gpu, &read, submit)?;
             let mut packed = Vec::with_capacity((w * h * 8) as usize);
             for r in raw.chunks_exact(row as usize) {
@@ -712,7 +708,7 @@ fn read_buffer(
     });
     let mut enc = gpu.device.create_command_encoder(&Default::default());
     enc.copy_buffer_to_buffer(source, offset, &read, 0, size);
-    let submit = gpu.queue.submit([enc.finish()]);
+    let submit = gpu.submit([enc.finish()]);
     map_buffer(gpu, &read, submit)
 }
 #[cfg(test)]

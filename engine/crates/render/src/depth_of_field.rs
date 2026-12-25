@@ -87,7 +87,7 @@ fn entry(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
 
 impl Resources {
     pub fn new(gpu: &Gpu) -> Self {
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
             label: Some("depth of field"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/depth_of_field.wgsl").into()),
         });

@@ -175,7 +175,7 @@ fn volume(gpu: &Gpu, label: &str, size: [u32; 3], usage: wgpu::TextureUsages) ->
 
 impl FroxelVolumes {
     pub fn new(gpu: &Gpu) -> Self {
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("froxel fog integrate"), source: wgpu::ShaderSource::Wgsl(INTEGRATE.into()) });
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("froxel fog integrate"), source: wgpu::ShaderSource::Wgsl(INTEGRATE.into()) });
         let integrate = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("froxel fog integrate"), layout: None,
             module: &module, entry_point: Some("integrate"), compilation_options: Default::default(), cache: gpu.pipeline_cache() });
         let rw = wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING;

@@ -79,7 +79,7 @@ impl TemporalUpscaler {
         let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("temporal upscale"), entries: &entries });
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("temporal upscale"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
             label: Some("temporal upscale"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("temporal upscale"), layout: Some(&pipeline_layout), module: &module, entry_point: Some("main"),
@@ -93,6 +93,8 @@ impl TemporalUpscaler {
 
     /// Forget every view's history (mode change, layout change).
     pub fn reset(&mut self) { self.views.clear(); }
+    /// Forget the views from `count` on; the others are where they were.
+    pub(crate) fn keep(&mut self, count: usize) { self.views.truncate(count); }
 
     /// Record one view's reconstruction; returns the output-resolution HDR
     /// image, which stays valid until this view's next frame.
@@ -193,7 +195,7 @@ mod tests {
         enc.copy_texture_to_buffer(tex.as_image_copy(), wgpu::TexelCopyBufferInfo { buffer: &buf,
             layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) } },
             wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
-        gpu.queue.submit([enc.finish()]);
+        gpu.submit([enc.finish()]);
         buf.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         gpu.wait();
         let data = buf.slice(..).get_mapped_range().expect("mapped readback");
@@ -238,7 +240,7 @@ mod tests {
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             let out = upscaler.evaluate(&gpu, &mut enc, 0, input, output, Inputs { color: &color, depth: &depth, motion: &motion,
                 bias: &bias, jitter, reset, exposure: 0.5, min_blend: 0.05, clip_gamma: 1.5, exposure_state: None }, None).unwrap();
-            gpu.queue.submit([enc.finish()]);
+            gpu.submit([enc.finish()]);
             read_red(&gpu, &out)
         };
         let truth_out: Vec<f32> = (0..output.1).flat_map(|y| (0..output.0).map(move |x|

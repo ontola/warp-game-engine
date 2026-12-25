@@ -69,6 +69,7 @@ pub const FAR_SUN_SHADOW: Switch = Switch::new("KERN_FAR_SUN_SHADOW");
 pub const FAR_TREE_SHADOWS: Switch = Switch::new("KERN_FAR_TREE_SHADOWS");
 pub const FAR_TREE_SHADOW_FROM: Switch = Switch::new("KERN_FAR_TREE_SHADOW_FROM");
 pub const FAR_TREE_SHADOW_MIN_M: Switch = Switch::new("KERN_FAR_TREE_SHADOW_MIN_M");
+pub const FOREST_CARDS: Switch = Switch::new("KERN_FOREST_CARDS");
 pub const FOLIAGE_CUT: Switch = Switch::new("KERN_FOLIAGE_CUT");
 pub const FOLIAGE_OCCLUDERS: Switch = Switch::new("KERN_FOLIAGE_OCCLUDERS");
 pub const FOLIAGE_SUN_LOD: Switch = Switch::new("KERN_FOLIAGE_SUN_LOD");
@@ -83,11 +84,14 @@ pub const HEADLIGHT_INSTANCE_GROUPS: Switch = Switch::new("KERN_HEADLIGHT_INSTAN
 pub const INSTANCE_BROADPHASE: Switch = Switch::new("KERN_INSTANCE_BROADPHASE");
 pub const INSTANCE_GROUPS: Switch = Switch::new("KERN_INSTANCE_GROUPS");
 pub const LEGACY_LIGHT_LOOKAHEAD: Switch = Switch::new("KERN_LEGACY_LIGHT_LOOKAHEAD");
+/// Keep wgpu's counter in every shader loop (`gpu::shader_module`).
+pub const LOOP_BOUNDS: Switch = Switch::new("KERN_LOOP_BOUNDS");
 pub const MEADOW_AGGREGATE: Switch = Switch::new("KERN_MEADOW_AGGREGATE");
 pub const MEADOW_AGGREGATE_HALF_RES: Switch = Switch::new("KERN_MEADOW_AGGREGATE_HALF_RES");
 pub const MEADOW_AGGREGATE_SAMPLE_PRUNE: Switch = Switch::new("KERN_MEADOW_AGGREGATE_SAMPLE_PRUNE");
 pub const MEADOW_CONTACT_AO: Switch = Switch::new("KERN_MEADOW_CONTACT_AO");
 pub const MEADOW_EDGE_SHADOW: Switch = Switch::new("KERN_MEADOW_EDGE_SHADOW");
+pub const MEADOW_FAR_BLADES: Switch = Switch::new("KERN_MEADOW_FAR_BLADES");
 pub const MEADOW_GROUP_CACHE: Switch = Switch::new("KERN_MEADOW_GROUP_CACHE");
 pub const MEADOW_GROUP_REPLACE: Switch = Switch::new("KERN_MEADOW_GROUP_REPLACE");
 pub const MEADOW_INDEXED: Switch = Switch::new("KERN_MEADOW_INDEXED");
@@ -131,11 +135,13 @@ pub const SHADE_PROBE: Switch = Switch::new("KERN_SHADE_PROBE");
 pub const PHONE_GI: Switch = Switch::new("KERN_PHONE_GI");
 pub const LIGHT_TILES: Switch = Switch::new("KERN_LIGHT_TILES");
 pub const FOOTPRINT_LOD: Switch = Switch::new("KERN_FOOTPRINT_LOD");
+pub const COMPACT_MIRROR: Switch = Switch::new("KERN_COMPACT_MIRROR");
 pub const ALBEDO_LOD_BIAS: Switch = Switch::new("KERN_ALBEDO_LOD_BIAS");
 pub const SPLIT_SHADE: Switch = Switch::new("KERN_SPLIT_SHADE");
 pub const SPLIT_FULL_SHADE: Switch = Switch::new("KERN_SPLIT_FULL_SHADE");
 pub const SPLIT_UNLIT: Switch = Switch::new("KERN_SPLIT_UNLIT");
 pub const SPLIT_GAME_SURFACE: Switch = Switch::new("KERN_SPLIT_GAME_SURFACE");
+pub const HALF_AO: Switch = Switch::new("KERN_HALF_AO");
 pub const SPLIT_CLASSES: Switch = Switch::new("KERN_SPLIT_CLASSES");
 /// The low tier: the forward renderer (forward.rs) for plain mesh scenes,
 /// whatever the game asked for (1 on, 0 off; `auto`, the Android host's
@@ -146,6 +152,8 @@ pub const FORWARD: Switch = Switch::new("KERN_FORWARD");
 pub const FORWARD_ERROR_M: Switch = Switch::new("KERN_FORWARD_ERROR_M");
 pub const SHADOW_DISTANCE_LOD: Switch = Switch::new("KERN_SHADOW_DISTANCE_LOD");
 pub const SUN_CAMERA_LOD: Switch = Switch::new("KERN_SUN_CAMERA_LOD");
+/// Metres of sun shadow on the low tier (`Lighting::low_tier_shadow_m`).
+pub const LOW_SHADOW_M: Switch = Switch::new("KERN_LOW_SHADOW_M");
 pub const SHADOW_REACH: Switch = Switch::new("KERN_SHADOW_REACH");
 pub const SIMPLE_CULL: Switch = Switch::new("KERN_SIMPLE_CULL");
 pub const SIMPLE_LIGHTING: Switch = Switch::new("KERN_SIMPLE_LIGHTING");
@@ -161,6 +169,7 @@ pub const SPLIT_SELECTION_TIMING: Switch = Switch::new("KERN_SPLIT_SELECTION_TIM
 pub const SSSR: Switch = Switch::new("KERN_SSSR");
 pub const STARTUP_PROFILE: Switch = Switch::new("KERN_STARTUP_PROFILE");
 pub const STATIC_SUN_CACHE: Switch = Switch::new("KERN_STATIC_SUN_CACHE");
+pub const STILL_SUN_STRIPS: Switch = Switch::new("KERN_STILL_SUN_STRIPS");
 pub const SUN_CACHE_GUARD_METRES: Switch = Switch::new("KERN_SUN_CACHE_GUARD_METRES");
 pub const SUN_CLIPMAP: Switch = Switch::new("KERN_SUN_CLIPMAP");
 pub const SUN_DAMAGE_REPORT: Switch = Switch::new("KERN_SUN_DAMAGE_REPORT");
@@ -172,6 +181,7 @@ pub const SUN_MOVERS_EVERY: Switch = Switch::new("KERN_SUN_MOVERS_EVERY");
 pub const SUN_SKINNED_M: Switch = Switch::new("KERN_SUN_SKINNED_M");
 pub const SHARED_SUN_EVERY: Switch = Switch::new("KERN_SHARED_SUN_EVERY");
 pub const SUN_RECEIVER_PLANE: Switch = Switch::new("KERN_SUN_RECEIVER_PLANE");
+pub const SUN_REPEAT_LEVELS: Switch = Switch::new("KERN_SUN_REPEAT_LEVELS");
 pub const SUN_SCENE_DEPTH: Switch = Switch::new("KERN_SUN_SCENE_DEPTH");
 pub const SUN_STAGGER: Switch = Switch::new("KERN_SUN_STAGGER");
 pub const SUN_SURFACE_SOURCE: Switch = Switch::new("KERN_SUN_SURFACE_SOURCE");
@@ -251,6 +261,7 @@ pub const ALL: &[&Switch] = &[
     &FAR_TREE_SHADOWS,
     &FAR_TREE_SHADOW_FROM,
     &FAR_TREE_SHADOW_MIN_M,
+    &FOREST_CARDS,
     &FOLIAGE_CUT,
     &FOLIAGE_OCCLUDERS,
     &FOLIAGE_SUN_LOD,
@@ -265,11 +276,13 @@ pub const ALL: &[&Switch] = &[
     &INSTANCE_BROADPHASE,
     &INSTANCE_GROUPS,
     &LEGACY_LIGHT_LOOKAHEAD,
+    &LOOP_BOUNDS,
     &MEADOW_AGGREGATE,
     &MEADOW_AGGREGATE_HALF_RES,
     &MEADOW_AGGREGATE_SAMPLE_PRUNE,
     &MEADOW_CONTACT_AO,
     &MEADOW_EDGE_SHADOW,
+    &MEADOW_FAR_BLADES,
     &MEADOW_GROUP_CACHE,
     &MEADOW_GROUP_REPLACE,
     &MEADOW_INDEXED,
@@ -309,15 +322,18 @@ pub const ALL: &[&Switch] = &[
     &PHONE_GI,
     &LIGHT_TILES,
     &FOOTPRINT_LOD,
+    &COMPACT_MIRROR,
     &ALBEDO_LOD_BIAS,
     &SPLIT_SHADE,
     &SPLIT_FULL_SHADE,
     &SPLIT_UNLIT,
     &SPLIT_GAME_SURFACE,
+    &HALF_AO,
     &SPLIT_CLASSES,
     &FORWARD,
     &SHADOW_DISTANCE_LOD,
     &SUN_CAMERA_LOD,
+    &LOW_SHADOW_M,
     &SHADOW_REACH,
     &SIMPLE_CULL,
     &SIMPLE_LIGHTING,
@@ -333,6 +349,7 @@ pub const ALL: &[&Switch] = &[
     &SSSR,
     &STARTUP_PROFILE,
     &STATIC_SUN_CACHE,
+    &STILL_SUN_STRIPS,
     &SUN_SKINNED_M,
     &SHARED_SUN_EVERY,
     &SUN_CACHE_GUARD_METRES,
@@ -344,6 +361,7 @@ pub const ALL: &[&Switch] = &[
     &SUN_LEVELS,
     &SUN_MOVERS_EVERY,
     &SUN_RECEIVER_PLANE,
+    &SUN_REPEAT_LEVELS,
     &SUN_SCENE_DEPTH,
     &SUN_STAGGER,
     &SUN_SURFACE_SOURCE,

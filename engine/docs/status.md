@@ -56,7 +56,7 @@ a bonus. After the hearing, the player takes a seat in Port Donuts. The
 
 [Sideways roadside spectators](roadside-crowds.md) use Warp Humans by default on desktop and web. Groups at the gates and along the course share a pool of up to 256 people across all views. They cheer as cars approach. Roadside crowds preload the face mesh and use it above 56 internal pixels per person. Grass can hide people and water behind it.
 
-Sideways cars can knock over roadside markers and [spectators](roadside-crowds.md#vehicle-contact). The falling spectators use the shared Rapier human joint limits. Native and browser races blend worn road surfaces and shorten grass at the verge. The terrain material shades exposed beds of rock on steep cuts and damp gravel at the waterline. Streams have a local current, stones and rushes along the banks, and short wakes from moving wheel contacts.
+Sideways cars can knock over roadside markers and [spectators](roadside-crowds.md#vehicle-contact). The falling spectators use the shared Rapier human joint limits. Native and browser races blend worn road surfaces and shorten grass at the verge. Gravel roads carry loose stones a few centimetres across beside the wheel lines, drawn in the road material and gone where a pixel is too big to hold one. The terrain material shades exposed beds of rock on steep cuts and damp gravel at the waterline. Streams have a local current, stones and rushes along the banks, and short wakes from moving wheel contacts.
 
 Sideways draws a new route and season on desktop and web. The season sets tree colours, ground cover, snow on the ground and the snow line on distant mountains. Both HDR and procedural skies include the mountain ranges. The nearer wooded hills remain geometry. Woodland ferns and seasonal plants bend under passing cars. The timing gates have flags, marked towers and folding boards that cars can knock over.
 
@@ -89,9 +89,10 @@ close a game gets depends almost entirely on its content:
   5070 Ti, Vulkan, native 4K, no upscaling, four views: a full Growing Guns
   match with a packed crowd measured 8.39 to 8.63 ms median GPU time
   ([crowd density](log/2026-11-09-growing-guns-crowd-density.md), 9 November);
-  Space Racer's city, its heaviest biome, 8.96 ms p50 / 9.73 ms p95
-  ([native 4K](log/spaceracer-native4k-2026-11-01.md), 1 November); its other
-  biomes are cheaper. CPU submission tails are the open part there.
+  Space Racer is over it with four players: 11.90 ms p50 / 14.04 ms p95 in the city and 12.93 / 14.05 in
+  the forest, and 6.0 to 8.5 ms p50 with one player in its five worlds
+  ([numbers](log/2026-12-25-spaceracer-4k-after.md), 25 December). CPU
+  submission tails are also open there.
 - **Dense procedural vegetation: far over.** The Sideways forest and meadow
   route measured about 38 to 44.5 ms of GPU time with DLSS Quality (r27,
   October), and `terrain_fly` is in the same class. That is the cost of the
@@ -130,6 +131,13 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
   is now timed. **Open:** no async cluster/triangle counters yet (they need
   a non-blocking counter readback); not in the browser shell or Sideways'
   own shell; overlay cost not measured on a real GPU yet.
+- **Cost per shading step** (24 December): `warp costs`, the MCP tool
+  `render_costs` in a running game, a `costs` script
+  step and depth 4 of the F3 tree say what textures, sun shadow, sky,
+  reflections, lights and fog cost inside each shading pass
+  ([guide](render-costs.md)). Checked on an RTX 5070 Ti: the steps add up to
+  the pass's time ([log](log/2026-12-24-render-costs-all-games.md)). **Open:**
+  not on the low tier, the portable renderer or in a browser.
 - **Refraction** (8 November): blended materials with a `Refraction`
   bend the opaque scene behind them in screen space
   ([rendering overview](rendering.md)). Meant for thick or solid glass:
@@ -230,6 +238,7 @@ Owned by the foliage work; its working checklist is
   See [native vegetation costs](log/2026-12-22-vegetation-spatial-aa.md),
   [tree motion](log/2026-12-23-tree-motion.md) and
   [filtering gaps in moving crowns](log/2026-12-23-tree-coverage.md).
+- **Opt-in card forest.** `KERN_FOREST_CARDS=1` draws the forest of `terrain_fly` and Rotorwash as [baked card trees](vegetation-architecture.md#the-streaming-forest-as-baked-cards) without the GPU forest, in about half the frame time ([numbers](log/2026-12-25-card-forest-timing-and-needle-shade.md)). Open: headset timing, GPU time with shrubs, treetops in the shadow of a far ridge, use beside a meadow.
 - **Opt-in tree inspection.** [Terrain Fly's arboretum](vegetation-architecture.md#flying-through-the-arboretum) has F12 controls for four species, three ages, season, wind, detail and ground vegetation. The normal profile uses articulated mesh branches and voxel levels baked from the same trees. Low uses cards and strips. Streamed mesh trees retain their motion history. The desktop GPU cut and **Stroken** fade into the terrain every frame. Distant crowns use the trees' own side and overhead masks. Eye and sun projections use the planted elevations of both the streamed forest and the fixed grove. The sun pass preserves narrow trunk shadows. Close oak and birch leaves use curved two-sided blades. Leaf meshes and voxels share a directional sky response. The far forest uses the sun direction and overhead cover for lighting. Under slot pressure, retained branches and large streamed crowns entering view share priority. The GPU forest can preload fitting catalogs. Dense camera cuts retain fine voxels under mesh budget pressure and use narrow strips for resolved stems. Directional voxel footprints follow resolved twigs and leaves. Small joint rotations fade with projected travel independently of the geometry cut. Nearby branches retain mesh detail through small fluctuations in the error threshold. Streamed crowns resolve in groups. Leaf meshes and voxels share local sky sampling and bounded near shadow offsets. The automatic forest pairs distant crown projections and camera voxels per pixel. The meadow approaches the ground's blade pigment as it fades from 12 to 36 m, including camera height. Past the blades, the terrain material shades clumps and the shadows they cast on one another. Shrubs and flowers stay full size through the grass range and taper farther out at distances that vary by plant. High winds bend trunks more strongly in the shared renderer.
 - **Default in `terrain_fly`:** one GPU route for trees and terrain grass:
   shared assemblies, a Nanite-style error-driven GPU cut (each root refines
@@ -308,14 +317,17 @@ Owned by the foliage work; its working checklist is
   (`KERN_SPLIT_FULL_SHADE`). Growing Guns FULL 1440p on an M5 Pro: GPU
   median 20.2 to 18.1 ms, p95 32.4 to 24.8 ms. The browser splits
   too (`?split_shade=0` turns it off), also in scenes with cars, terrain,
-  grass, tracks or meadow (`KERN_SPLIT_CLASSES`); natively those still use
-  one kernel (same GPU time). With
+  grass, tracks or meadow (`KERN_SPLIT_CLASSES`), and natively those split
+  as well (Donut Patrol with four players in 4K: 16.3 to 14.4 ms), with
+  ambient occlusion at half resolution (`KERN_HALF_AO`, 0.4 to 0.6 ms). With
   `KERN_SPLIT_UNLIT` (default)
   frames without local lights run the split too and the unsplit `shade`
   is made only on demand.
-- **Opt-in static/dynamic sun split:** retains GPU source and voxel tree
+- **Static/dynamic sun split** (`Graphics::still_sun_guard_m`: Space Racer, and
+  Sideways, where it takes 2.8 ms off a 4K frame): retains GPU source and voxel tree
   casters; exact split/full depth oracle covers still, wind, removal and
-  restoration. Does not yet skip forest cull/splat work on unchanged pages.
+  restoration. The next map is drawn ahead in quarters, so driving never
+  draws a whole one in a single frame (`KERN_STILL_SUN_STRIPS`). Does not yet skip forest cull/splat work on unchanged pages.
 - Sun shadows: dynamic near maps (180 m reach), a camera-independent cached
   sun map for stage scenes (`Scene::stage_sun`) and a camera-anchored far map
   for streamed GPU-forest worlds, plus the forest's shadow tile cache.
@@ -326,7 +338,8 @@ Owned by the foliage work; its working checklist is
 - **One sun shadow system** (on by default since 9 November, `KERN_SUN_CLIPMAP=0` for the old maps): eight
   cached, scrolling clipmap levels per view (24 m to 3 km; first level
   grows with height) replace the
-  shared and far maps in GPU-forest worlds; one caster history marks damaged
+  shared and far maps in GPU-forest worlds and, with `Scene::sun_clipmap`, in
+  the card forest; one caster history marks damaged
   tiles in every level. **Open:** at 516 m up the clipmap's voxel splats
   cost about 1 ms more than the old maps and hit a refinement limit
   (Mancave, [log](log/2026-11-08-sun-clipmap.md)); Sideways (stage scenes, `far_sun`) and the paged
@@ -342,7 +355,7 @@ Owned by the foliage work; its working checklist is
 
 Native Luau games can opt into [versioned, schema-validated local storage](storage.md).
 
-[Rotorwash](../../games/rotorwash/README.md) is a two-seat helicopter sim on the `terrain_fly` landscape: a cold start by clickable cockpit switches, a flight model with ground effect and SAS, moving-map MFDs, split-screen pilot and gunner, and one mission. It embeds `terrain_fly` as a module through `Fly::pads`, `Fly::scene_extra` and `Fly::views`. Both cockpits are generated: modelled parts, baked paint and printed switch plates from `data/cockpit.luau`. An AI crew plays the empty seat; the gunner has a TADS sight with day, night vision and thermal pictures (`ViewLook` tint and contrast). It runs in a PC headset with `--vr` (OpenXR, `warp_xr::run_desktop`), not yet tried on a headset. Online co-op, sound and GPU timing are open.
+[Chopper Duo](../../games/rotorwash/README.md) is a two-seat helicopter sim on the `terrain_fly` landscape: a cold start by clickable cockpit switches, a flight model with ground effect and SAS, moving-map MFDs, split-screen pilot and gunner, and one mission. It embeds `terrain_fly` as a module through `Fly::pads`, `Fly::scene_extra` and `Fly::views`. Both cockpits are generated: modelled parts, baked paint and printed switch plates from `data/cockpit.luau`. An AI crew plays the empty seat; the gunner has a TADS sight with day, night vision and thermal pictures (`ViewLook` tint and contrast). It runs in a PC headset with `--vr` (OpenXR, `warp_xr::run_desktop`), first played on a Quest 2 through Virtual Desktop on 2026-12-24; 90 frames a second there is open, as is online co-op.
 
 Luau folder games support local library imports and dependency-aware hot reload ([guide](warp-cli.md#local-libraries)). Games can opt into [player mod data](mods.md#passing-content-to-a-luau-game) through the `mod_content` hook. [Hollowhearth](../../games/hollowhearth/MODS.md) accepts Luau registrations for shared charms, neighbours, quests, surface biomes and optional guardian fights. Terrain changes take effect in a new round.
 
@@ -376,7 +389,8 @@ Both games use [batched masonry](kit.md#kitmasonry) for architectural details.
 - **Loading progress.** Hosts measure steps and renderer sections, learn cold and warm timings and report per game, step and GPU ([loading progress](loading-progress.md)). The browser shows activity for steps of unknown duration and counts work when the total is known.
 - **Downhill Rush:** the Godot game ported to Luau (`games/downhill-rush`):
   playable with bots, all five landscapes; checked on the RTX 5070 Ti
-  (5.1 ms GPU at 4K with eight riders); synth sound, recordings being picked.
+  (10.0 to 11.4 ms GPU at 4K, desert 8.8) and a Xiaomi 15 (low tier, 60 fps at
+  1080 lines, 7 to 8 ms GPU, dips in busy scenes); not on a Quest; synth sound, recordings being picked.
   Its HUD stickers are tilted and animated with `hud.tilt` (any Luau game
   can turn and scale boxes, circles and text).
   Mountains mix seventeen kinds of section (forks, a ridge, one huge ramp,
@@ -385,7 +399,8 @@ Both games use [batched masonry](kit.md#kitmasonry) for architectural details.
   with bots only, not yet played by a person or timed on a GPU.
 - **Bombing Bugs:** the Godot game ported to Luau (`games/bombing-bugs`):
   playable with bots, all five gardens, the power-ups, curses, gloats and
-  the winner's close-up; synth sound. Checked headless and on lavapipe only,
+  the winner's close-up; synth sound; a lush lawn, an earth bank and rippled
+  sand round the pit. Checked headless and on lavapipe only,
   not yet played by a person or timed on a GPU.
 - Luau-only games (`hello-warp`, `neon-siege`, `neon-trails`,
   `stack-together`, `downhill-rush`, `bombing-bugs`) run with the
@@ -410,7 +425,7 @@ Both games use [batched masonry](kit.md#kitmasonry) for architectural details.
   (`render::portable`).
 - Phones and tablets (Android host, Vulkan): three [graphics tiers](graphics-tiers.md).
   The Android host defaults to `KERN_FORWARD=auto`: the low tier (one forward
-  pass, no shadows) for the Game Room, Spellstorm, Dead Miles and Space Racer's
+  pass; sun shadows only in a game that asks for them) for the Game Room, Spellstorm, Dead Miles and Space Racer's
   city and desert; scenes with crowds, foliage or terrain (Donut Patrol,
   Space Racer's forest) stay on the medium tier. A low-tier renderer makes
   only the pipelines its forward frame draws with, for its one output format

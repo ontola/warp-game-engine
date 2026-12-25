@@ -14,6 +14,7 @@ local timer = require("kit/timer")
 local util = require("kit/util")
 local weapon = require("kit/weapon")
 local footprint = require("kit/footprint")
+local face = require("kit/face")
 local building = require("kit/building")
 ```
 
@@ -175,6 +176,31 @@ for shutters, balconies, roof tiles and a terrace.
 A third argument to `crowd.new(pool, radius, seed)` assigns stable appearances. Set `distant` in the pool's TOML to reserve low-detail residents. At each selection, call `humans.distant(pool, streetRows, crowd.active, seconds)` with a dense array of candidates, their next feet position in `nextPos`, and their next heading in `nextYaw`. The renderer interpolates one shared set of unskinned bodies between these snapshots. A fitted resident keeps the same body dimensions, garment dyes, skin and hair. Each fitted slot is bound to one body (slot `i` holds body `i % variety`), so a busy body can run out of slots. A view then stops claiming at its first person who cannot be fitted: everyone nearer is fitted and everyone beyond is a silhouette, never a detailed person behind a nearer silhouette. Dense streets therefore fit fewer people than the pool holds. `crowd:promote(id, candidates, observers)` fits a resident for an immediate interaction. Set `externalPose` while another system drives that actor's pose.
 
 The fitted and distant versions advance the same stride phase from horizontal distance, filtered speed and the resident's height. A path refresh or detail change carries the previous tick's position, facing and gait into the next step. Walk, jog and sprint use captures aligned at left foot contact. Within 40 m of any camera the three closest moving silhouettes of each body type interpolate between poses, sharing that work across views. The remaining silhouettes select the closest of 16 frames in the dominant cycle.
+
+## kit/face
+
+A player's Splitscreen Club picture on things in the world. There are sixteen
+picture slots; meshes show a slot and `players.show_face(slot, who)` decides
+whose picture it holds: a player's id, a colour (a robot head rimmed in it, for
+a house opponent without a seat) or nil (nothing). Bots get the robot head too.
+
+```lua
+-- init: make every mesh once, one slot per seat
+local coin = world.mesh(face.medal(1, 0.5), { pos = v(0, 2, 0) })      -- a struck coin
+local spot = world.mesh({ face.disc(1, 0.3) }, { pos = v(1, 2, 0) })   -- the picture alone
+local flag = face.banner({ slot = 1, width = 1, height = 1.6, color = "#8e1f17", trim = "#d9a441" })
+world.set(flag.id, { pos = v(0, 3, 0) })                               -- the middle of its top edge
+-- tick
+players.show_face(1, p.id)
+flag.wave(game.time(), 1)                                              -- wind 1: a light breeze
+```
+
+For your own cloth or sail, `face.sheet(slot, at, cols, rows)` makes a mesh part
+from `at(u, v) -> position, normal` (u from the picture's left, v from its top,
+as the viewer sees it) a little off the surface it decorates. In a `reshape` mesh,
+rewrite it each tick with `face.data(at, cols, rows)`. All face -Z. Everything is
+lit, has mips and is clear around the head. `show_face` only uploads a picture,
+so call it whenever you like; making a mesh during play rebuilds the renderer.
 
 ## kit/daycycle
 

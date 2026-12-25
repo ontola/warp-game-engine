@@ -603,7 +603,7 @@ impl WindRenderer {
             label: Some("wind freeze"), contents: bytemuck::bytes_of(&FreezeUniform::zeroed()),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
             label: Some("plant wind"), source: wgpu::ShaderSource::Wgsl(SHADER.into()),
         });
         let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {

@@ -7,6 +7,7 @@
 -- Each `steps` entry is one tick's work.
 local Terrain = require("lib/terrain")
 local Mk = require("lib/mk")
+local House = require("lib/house")
 local v = vector.create
 
 local D = {}
@@ -86,51 +87,89 @@ local function scatter(tile, spacing: number, margin: number, r)
 	return out
 end
 
-local function spawn(isl, m, at: vector)
-	local id = m:spawn({ pos = isl.at + at })
-	if id then table.insert(isl.ids, id) end
+-- `room` (faces) for what is not always as large: every island must be able
+-- to use the last one's meshes.
+local function spawn(isl, m, at: vector, far: boolean?, room: number?)
+	local id = m:spawn({ pos = isl.at + at }, room, far)
+	table.insert(isl.ids, id)
 	return id
 end
 
 -- ------------------------------------------------------------ buildings
 
-local WALL = "#efe6d2"
+local WALL = House.WALL
 local TIMBER = "#6b4a2e"
-local ROOF = "#9a4a32"
+local ROOF = "#8f3f28"
+local THATCH = "#a98a4e"
 
--- A cottage at local (0, 0, 0): w x d walls h high, with a gable roof.
-function D.cottage(m, at: vector, w: number, d: number, h: number, yaw: number, roof: string, wall: string?)
-	m:box(at, v(w, h, d), yaw, wall or WALL, Mk.PLASTER)
-	m:roof(at + v(0, h, 0), w, d, d * 0.55, yaw, roof, wall or WALL)
-	-- Door and windows on the long side.
-	local front = Mk.turn(v(0, 0, d / 2 + 0.03), yaw)
-	m:box(at + front + Mk.turn(v(-w * 0.2, 0, 0), yaw), v(0.9, 1.9, 0.06), yaw, TIMBER, Mk.WOOD)
-	for _, x in { w * 0.1, w * 0.32 } do
-		m:box(at + front + Mk.turn(v(x, 1.0, 0), yaw), v(0.8, 0.8, 0.06), yaw, "#ffd890", Mk.WINDOW)
+-- A post-and-rail fence from a to b (local x, z), standing on the ground.
+local function fence(isl, m, at: vector, ax: number, az: number, bx: number, bz: number)
+	local len = math.sqrt((bx - ax) ^ 2 + (bz - az) ^ 2)
+	local n = math.max(1, math.floor(len / 2.4 + 0.5))
+	local yaw = math.atan2(bx - ax, bz - az)
+	local last
+	for k = 0, n do
+		local x, z = ax + (bx - ax) * k / n, az + (bz - az) * k / n
+		local p = v(x, Terrain.height(isl.t, at.x + x, at.z + z) - at.y, z)
+		m:box(p - v(0, 0.3, 0), v(0.18, 1.45, 0.18), yaw, TIMBER, Mk.WOOD)
+		if last then
+			for _, h in { 0.45, 0.9 } do
+				local side = v(math.cos(yaw), 0, -math.sin(yaw)) * 0.05
+				local lo, hi = v(0, h, 0), v(0, h + 0.14, 0)
+				m:quad(last + lo + side, p + lo + side, p + hi + side, last + hi + side, "#8a6a48", Mk.WOOD)
+				m:quad(p + lo - side, last + lo - side, last + hi - side, p + hi - side, "#8a6a48", Mk.WOOD)
+			end
+		end
+		last = p
 	end
-	-- A chimney.
-	m:box(at + Mk.turn(v(w * 0.3, h, -d * 0.1), yaw), v(0.6, d * 0.55 + 0.9, 0.6), yaw, "#8a7a6a")
 end
 
 local function windmill(isl, tile, x: number, z: number, yaw: number)
 	local y = Terrain.height(isl.t, x, z)
 	local m = Mk.new()
-	m:cylinder(v(0, -0.5, 0), 3.2, 2.1, 10.5, 10, WALL, Mk.PLASTER)
-	m:cylinder(v(0, 10, 0), 2.5, 0.2, 3.2, 10, "#5c4632", Mk.WOOD)
-	m:box(Mk.turn(v(0, 0, 3.1), yaw), v(1.1, 2.1, 0.3), yaw, TIMBER, Mk.WOOD)
+	-- A stone base with a gallery, a white tower, a thatched cap.
+	m:cylinder(v(0, -0.8, 0), 3.6, 3.15, 4.1, 18, House.STONE, Mk.STONE)
+	m:cylinder(v(0, 3.3, 0), 4.3, 4.3, 0.22, 18, "#8a6a48", Mk.WOOD)
+	for k = 0, 17 do
+		local a = k / 18 * math.pi * 2
+		local p = v(math.sin(a), 0, math.cos(a)) * 4.15
+		m:box(p + v(0, 3.5, 0), v(0.12, 0.95, 0.12), a, TIMBER, Mk.WOOD)
+		m:box(p + v(0, 4.35, 0), v(1.5, 0.12, 0.12), a, "#8a6a48", Mk.WOOD)
+	end
+	m:cylinder(v(0, 3.5, 0), 2.85, 2.05, 6.9, 18, WALL, Mk.PLASTER)
+	m:cylinder(v(0, 10.3, 0), 2.45, 2.35, 0.5, 18, TIMBER, Mk.WOOD)
+	m:cylinder(v(0, 10.8, 0), 2.4, 1.9, 1.3, 18, THATCH, Mk.TILES, false)
+	m:cylinder(v(0, 12.1, 0), 1.9, 0.15, 1.5, 18, THATCH, Mk.TILES)
+	House.panel(m, v(0, 0, 0), yaw, 3.52, -0.65, -0.4, 0.65, 2.1, TIMBER, Mk.WOOD)
+	for side = 0, 3 do
+		local a = yaw + math.pi / 4 + side * math.pi / 2
+		House.panel(m, v(0, 0, 0), a, 2.62, -0.45, 6.0, 0.45, 7.2, TIMBER, Mk.WOOD)
+		House.panel(m, v(0, 0, 0), a, 2.66, -0.32, 6.12, 0.32, 7.08, "#ffd890", Mk.WINDOW)
+	end
 	spawn(isl, m, v(x, y, z))
-	-- The sails turn: a separate mesh, spun in tick.
+	-- The sails turn: a separate mesh, spun in tick. Each is a lattice of
+	-- laths with canvas spread over it, seen from both sides.
 	local s = Mk.new()
 	for k = 0, 3 do
 		local a = k * math.pi / 2
 		local dir = v(math.cos(a), math.sin(a), 0)
 		local side = v(-math.sin(a), math.cos(a), 0)
-		local p0, p1 = dir * 1.0, dir * 8.5
-		s:quad(p0 + side * 0.15, p1 + side * 0.15, p1 - side * 0.15, p0 - side * 0.15, "#4a3828", Mk.WOOD)
-		s:quad(p0 * 1.6 + side * 0.2, p1 + side * 0.2, p1 + side * 1.6, p0 * 1.6 + side * 1.4, "#f2ecdc")
+		local function strip(r0: number, r1: number, s0: number, s1: number, depth: number, color: string, finish: number?)
+			local o = v(0, 0, depth)
+			local p, q, r, t = dir * r0 + side * s0 + o, dir * r1 + side * s0 + o, dir * r1 + side * s1 + o, dir * r0 + side * s1 + o
+			s:quad(p, q, r, t, color, finish)
+			s:quad(t, r, q, p, color, finish)
+		end
+		strip(0.4, 8.9, -0.16, 0.16, 0.1, "#4a3828", Mk.WOOD)
+		strip(1.6, 8.7, 0.16, 1.55, 0, "#efe6d0", Mk.CLOTH)
+		strip(1.6, 8.7, 1.5, 1.62, 0.05, "#6b4a2e", Mk.WOOD)
+		for j = 0, 6 do
+			local r = 1.6 + j * 1.18
+			strip(r, r + 0.12, -0.45, 1.6, 0.05, "#6b4a2e", Mk.WOOD)
+		end
 	end
-	s:box(v(0, -0.5, -0.4), v(1, 1, 1), 0, "#4a3828")
-	local hub = Mk.turn(v(0, 0, 2.6), yaw) + v(x, y + 10.6, z)
+	s:box(v(0, -0.5, -0.4), v(1, 1, 1), 0, "#4a3828", Mk.WOOD)
+	local hub = Mk.turn(v(0, 0, 2.75), yaw) + v(x, y + 10.9, z)
 	local id = s:spawn({ pos = isl.at + hub, rot = v(0, yaw, 0) })
 	if id then
 		table.insert(isl.ids, id)
@@ -141,45 +180,95 @@ end
 local function farmstead(isl, x: number, z: number, yaw: number, r)
 	local y = Terrain.height(isl.t, x, z)
 	local m = Mk.new()
-	D.cottage(m, v(0, -0.3, 0), 8, 5.5, 3.4, yaw, ROOF)
-	-- A barn with a big door.
-	local barn = Mk.turn(v(-11, -0.3, 2), yaw)
-	m:box(barn, v(9, 4.5, 7), yaw, "#8b3a2a", Mk.WOOD)
-	m:roof(barn + v(0, 4.5, 0), 9, 7, 3.4, yaw, "#5a5048", "#8b3a2a")
-	-- Hay bales.
-	for k = 1, 5 do
-		local p = Mk.turn(v(4 + k * 2.2, -0.2, 7 + r() * 3), yaw)
-		m:cylinder(p, 0.8, 0.8, 1.2, 8, "#d9b45a")
+	House.house(m, v(0, 0, 0), { w = 8, d = 5.2, h = 3.3, yaw = yaw, roof = ROOF, shutter = "#4d6b4a" })
+	-- A tarred barn with white trim and a double door with crossed braces.
+	local barn = Mk.turn(v(-10.5, 0, 2), yaw)
+	local red, trim = "#7a2c20", "#e9dfca"
+	m:box(barn - v(0, 0.6, 0), v(9.3, 1.0, 7.3), yaw, House.STONE, Mk.STONE)
+	m:box(barn, v(9, 4.3, 7), yaw, red, Mk.WOOD)
+	House.roof(m, barn + v(0, 4.3, 0), 9, 7, 4, yaw, "#6a5a4c", red, 0.5)
+	for _, a in { yaw, yaw + math.pi } do
+		House.panel(m, barn, a, 3.55, -1.75, 0, 1.75, 3.5, trim, Mk.WOOD)
+		for s = -1, 1, 2 do
+			local x0, x1 = math.min(s * 0.05, s * 1.6), math.max(s * 0.05, s * 1.6)
+			House.panel(m, barn, a, 3.6, x0, 0, x1, 3.35, "#8f3526", Mk.WOOD)
+			House.beam(m, barn, a, 3.65, x0 + 0.1, 0.1, x1 - 0.1, 3.25, 0.18, trim)
+			House.beam(m, barn, a, 3.66, x1 - 0.1, 0.1, x0 + 0.1, 3.25, 0.18, trim)
+			House.beam(m, barn, a, 3.55, s * 4.4, 0, s * 4.4, 4.3, 0.24, trim)
+		end
 	end
-	spawn(isl, m, v(x, y, z))
+	for _, a in { yaw + math.pi / 2, yaw - math.pi / 2 } do
+		House.panel(m, barn, a, 4.55, -0.7, 4.3, 0.7, 5.9, trim, Mk.WOOD)
+		House.panel(m, barn, a, 4.6, -0.55, 4.42, 0.55, 5.75, "#2a1c14", Mk.WOOD)
+	end
+	-- Sheaves of wheat standing in stooks, in rows beside the yard.
+	for k = 0, 11 do
+		local p = Mk.turn(v(-5 + (k % 4) * 3.1 + r() * 0.5, 0, 7.5 + (k // 4) * 2.6 + r() * 0.5), yaw)
+		local py = Terrain.height(isl.t, x + p.x, z + p.z) - y
+		if Terrain.inside(isl.t, x + p.x, z + p.z) < 3 then continue end
+		m:cylinder(p + v(0, py - 0.1, 0), 0.72, 0.24, 1.15, 7, "#d6ac4c", Mk.WOOL, false)
+		m:cylinder(p + v(0, py + 1.05, 0), 0.24, 0.55, 0.55, 7, "#e6c468", Mk.WOOL)
+	end
+	-- A paddock in front of the house.
+	local at = v(x, y, z)
+	local function F(ax: number, az: number, bx: number, bz: number)
+		local a, b = Mk.turn(v(ax, 0, az), yaw), Mk.turn(v(bx, 0, bz), yaw)
+		fence(isl, m, at, a.x, a.z, b.x, b.z)
+	end
+	F(5.5, -2.5, 11, -2.5)
+	F(11, -2.5, 11, 4)
+	F(11, 4, 5.5, 4)
+	spawn(isl, m, at, false, 464)
 end
 
 local function kiln(isl, x: number, z: number, yaw: number, r)
 	local y = Terrain.height(isl.t, x, z)
 	local m = Mk.new()
-	m:cylinder(v(0, -0.4, 0), 4.2, 2.6, 4.2, 12, "#a4533a", Mk.PLASTER)
-	m:cylinder(v(0, 3.8, 0), 2.6, 0.6, 1.8, 12, "#8f4632")
-	m:cylinder(v(1.6, 3.5, 0), 0.55, 0.45, 6.5, 6, "#7a3d2b")
-	-- Stacks of fresh bricks drying beside it.
+	-- A bottle kiln: brick, hooped with iron, its mouth aglow.
+	local brick = "#8f4229"
+	m:cylinder(v(0, -0.5, 0), 4.3, 3.9, 1.7, 18, brick, Mk.STONE, false)
+	m:cylinder(v(0, 1.2, 0), 3.9, 2.5, 3.0, 18, brick, Mk.STONE, false)
+	m:cylinder(v(0, 4.2, 0), 2.5, 1.2, 2.4, 18, brick, Mk.STONE, false)
+	m:cylinder(v(0, 6.6, 0), 1.2, 0.95, 2.2, 18, brick, Mk.STONE, false)
+	m:cylinder(v(0, 8.8, 0), 1.2, 1.2, 0.35, 18, "#6d3220", Mk.STONE)
+	m:cylinder(v(0, 1.1, 0), 4.0, 3.95, 0.22, 18, "#38322e", Mk.MATTE, false)
+	m:cylinder(v(0, 4.05, 0), 2.62, 2.55, 0.22, 18, "#38322e", Mk.MATTE, false)
+	House.panel(m, v(0, 0, 0), yaw, 4.36, -1.1, -0.2, 1.1, 1.9, "#4a2a1e", Mk.STONE)
+	House.panel(m, v(0, 0, 0), yaw, 4.42, -0.7, -0.2, 0.7, 1.45, "#ff9a3c", Mk.WINDOW)
+	-- Stacks of fresh bricks drying beside it, under boards.
 	for k = 0, 5 do
-		local p = Mk.turn(v(-7 + (k % 3) * 2.6, -0.2, 5 + (k // 3) * 2.6), yaw)
-		m:box(p, v(1.8, 1.0 + r() * 0.6, 1.8), yaw + 0.05, "#b5603f")
+		local p = Mk.turn(v(-7 + (k % 3) * 2.8, 0, 5 + (k // 3) * 2.8), yaw)
+		p += v(0, Terrain.height(isl.t, x + p.x, z + p.z) - y - 0.2, 0)
+		local h = 1.0 + r() * 0.7
+		m:box(p, v(1.9, h, 1.3), yaw + 0.05, "#a65334", Mk.STONE)
+		m:box(p + v(0, h, 0), v(2.2, 0.12, 1.6), yaw + 0.05, "#8a6a48", Mk.WOOD)
 	end
 	-- A shed.
-	D.cottage(m, Mk.turn(v(9, -0.3, -3), yaw), 6, 4, 2.8, yaw, "#5e5a52", "#cfc2a8")
+	local shed = Mk.turn(v(9, 0, -3), yaw)
+	shed += v(0, Terrain.height(isl.t, x + shed.x, z + shed.z) - y, 0)
+	House.house(m, shed, { w = 5.6, d = 3.8, h = 2.6, yaw = yaw, roof = "#5e4a3a", wall = "#cfb892" })
 	spawn(isl, m, v(x, y, z))
-	table.insert(isl.smokers, isl.at + v(x + math.cos(yaw) * 1.6, y + 10.5, z - math.sin(yaw) * 1.6))
+	table.insert(isl.smokers, isl.at + v(x, y + 9.6, z))
 end
 
 local function mine(isl, x: number, z: number, yaw: number)
 	local y = Terrain.height(isl.t, x, z)
 	local m = Mk.new()
-	-- A timbered adit into the slope, rails and an ore cart.
-	m:box(v(0, -0.5, 0), v(4.2, 4.2, 1.2), yaw, "#3a2c20", Mk.WOOD)
-	m:box(Mk.turn(v(0, 0, 0.62), yaw), v(2.6, 3, 0.05), yaw, "#0c0a08")
-	m:box(Mk.turn(v(0, -0.1, 4), yaw), v(1.6, 0.1, 7), yaw, "#5a4a3a", Mk.WOOD)
-	m:box(Mk.turn(v(0, 0.1, 5), yaw), v(1.6, 1.0, 2.2), yaw, "#4a4a50", Mk.GLOSSY, "#7a7a86")
-	D.cottage(m, Mk.turn(v(7, -0.4, 6), yaw), 5, 4, 2.6, yaw, "#4f4a44", "#d8d0c0")
+	local zero = v(0, 0, 0)
+	-- A timbered adit into the slope under a stone face, rails and an ore cart.
+	m:box(v(0, -0.6, 0) - Mk.turn(v(0, 0, 1.4), yaw), v(6.4, 5.2, 3.4), yaw, "#77716b", Mk.STONE)
+	House.panel(m, zero, yaw, 0.34, -1.5, -0.5, 1.5, 3.1, "#0a0807")
+	for s = -1, 1, 2 do m:box(Mk.turn(v(s * 1.65, -0.5, 0.45), yaw), v(0.42, 3.9, 0.42), yaw, House.TIMBER, Mk.WOOD) end
+	m:box(Mk.turn(v(0, 3.1, 0.5), yaw), v(4.5, 0.5, 0.55), yaw, House.TIMBER, Mk.WOOD)
+	for s = -1, 1, 2 do m:box(Mk.turn(v(s * 0.55, 0.02, 4), yaw), v(0.12, 0.14, 7.4), yaw, "#6a6a70", Mk.GLOSSY) end
+	for k = 0, 6 do m:box(Mk.turn(v(0, -0.12, 0.9 + k * 1.05), yaw), v(1.9, 0.14, 0.32), yaw, "#5a4430", Mk.WOOD) end
+	local cart = Mk.turn(v(0, 0, 5.2), yaw)
+	m:box(cart + v(0, 0.35, 0), v(1.5, 0.95, 2.2), yaw, "#5a4430", Mk.WOOD)
+	m:box(cart + v(0, 0.75, 0), v(1.6, 0.14, 2.3), yaw, "#3a3a40", Mk.GLOSSY)
+	for k = 0, 3 do m:ball(cart + Mk.turn(v((k % 2 - 0.5) * 0.7, 1.05, (k // 2 - 0.5) * 1.0), yaw), 0.45, 0.8, "#8a8a9c", k, Mk.GLOSSY, 0.3) end
+	local hut = Mk.turn(v(7, 0, 6), yaw)
+	hut += v(0, Terrain.height(isl.t, x + hut.x, z + hut.z) - y, 0)
+	House.house(m, hut, { w = 4.8, d = 3.6, h = 2.5, yaw = yaw, roof = "#4f4a44", wall = "#d8d0c0" })
 	spawn(isl, m, v(x, y, z))
 end
 
@@ -220,9 +309,22 @@ local function forest(isl, tile, r)
 	-- A woodcutter's hut and log piles in a clearing.
 	local cx, cz = Terrain.center(tile.q, tile.r)
 	local m = Mk.new()
-	D.cottage(m, v(0, -0.3, 0), 5.5, 4.2, 2.8, r() * 6, "#5b4a3a", "#b89a74")
+	House.house(m, v(0, 0, 0), { w = 5, d = 3.8, h = 2.6, yaw = r() * 6, roof = "#5b4a3a", wall = "#b08a5c" })
 	for k = 0, 2 do m:box(v(4 + k * 0.1, -0.1, 3 + k * 0.9), v(3.6, 0.8, 0.8), 1.2, "#7a5a3a", Mk.WOOD) end
 	spawn(isl, m, v(cx + 6, Terrain.height(isl.t, cx + 6, cz + 4), cz + 4))
+end
+
+-- A sheep, nose to +z: a fleece, a dark face with ears, four legs.
+local function sheep()
+	local m = Mk.new()
+	m:ball(v(0, 0.42, 0), v(0.52, 0.47, 0.8), 1, "#e9e1cf", 3, Mk.WOOL, 0.07, 5, 8)
+	m:ball(v(0, 0.95, 0.72), v(0.24, 0.27, 0.36), 1, "#2f2823", 1, Mk.WOOL, 0, 4, 6)
+	m:ball(v(0, 1.25, 0.6), v(0.25, 0.14, 0.22), 1, "#e9e1cf", 2, Mk.WOOL, 0.1, 3, 6)
+	for s = -1, 1, 2 do
+		m:box(v(s * 0.3, 1.22, 0.66), v(0.24, 0.08, 0.13), 0, "#2f2823")
+		for _, z in { -0.45, 0.42 } do m:box(v(s * 0.24, 0, z), v(0.14, 0.6, 0.14), 0, "#2f2823") end
+	end
+	return m
 end
 
 local function pasture(isl, tile, r)
@@ -234,23 +336,21 @@ local function pasture(isl, tile, r)
 	-- A flock that grazes and drifts (moved in D.tick).
 	local fa = side_dir(r)
 	local fx, fz = cx + math.cos(fa) * 7, cz + math.sin(fa) * 7
-	for k = 1, 9 do
+	for k = 1, 8 do
 		local x, z = fx + (r() - 0.5) * 12, fz + (r() - 0.5) * 12
-		local body = world.spawn("sphere", { pos = isl.at + v(x, Terrain.height(isl.t, x, z) + 0.6, z), size = v(0.95, 0.8, 1.45), color = "#eee8da", roughness = 1, solid = false })
-		local head = world.spawn("sphere", { pos = v(0, 0.2, 0.75), size = v(0.38, 0.42, 0.5), color = "#2a2522", solid = false }, body)
+		local body = sheep():spawn({ pos = isl.at + v(x, Terrain.height(isl.t, x, z), z) })
 		table.insert(isl.ids, body)
-		table.insert(isl.sheep, { id = body, head = head, x = x, z = z, yaw = r() * 6.28, home = v(cx, 0, cz), tile = tile.id, t = r() * 10 })
+		table.insert(isl.sheep, { id = body, x = x, z = z, yaw = r() * 6.28, home = v(cx, 0, cz), tile = tile.id, t = r() * 10 })
 	end
-	-- A stone sheepfold.
+	-- A dry stone sheepfold with a gap for a gate, a trough inside.
 	local m = Mk.new()
-	local yaw = r() * 6
-	for k = 0, 9 do
-		local a = k / 10 * math.pi * 2
-		m:box(v(math.cos(a) * 4, -0.2, math.sin(a) * 4), v(2.6, 1, 0.7), -a + math.pi / 2, "#9a948a")
+	for k = 0, 14 do
+		local a = k / 16 * math.pi * 2
+		m:box(v(math.cos(a) * 4, -0.5, math.sin(a) * 4), v(1.75, 1.4 + (k * 7 % 3) * 0.08, 0.6), math.pi / 2 - a, "#9a948a", Mk.STONE)
 	end
+	m:box(v(-1, 0, 0), v(0.8, 0.5, 2.4), 0.4, TIMBER, Mk.WOOD)
 	local hx, hz = cx - math.cos(fa) * 9, cz - math.sin(fa) * 9
 	spawn(isl, m, v(hx, Terrain.height(isl.t, hx, hz), hz))
-	local _ = yaw
 end
 
 local function farm(isl, tile, r)
@@ -296,8 +396,7 @@ local function lake_field(isl, tile, r)
 		local d = INNER * (0.55 + r() * 0.2)
 		reeds:box(v(cx + math.cos(b) * d, level - 0.3, cz + math.sin(b) * d), v(0.08, 1.3 + r(), 0.08), b, "#6f7a3a")
 	end
-	local id = reeds:spawn({ pos = isl.at })
-	if id then table.insert(isl.ids, id) end
+	spawn(isl, reeds, v(0, 0, 0), true)
 	for _ = 1, 6 do
 		local b = r() * math.pi * 2
 		local d = INNER * (0.78 + r() * 0.08)
@@ -329,7 +428,7 @@ local function harbour(isl, g, h, r)
 		m:box(start + out * (15 + k * 1.3) + Mk.turn(v(-0.6 + (k % 2) * 1.2, 1.05, 0), yaw), v(1.1, 1.0, 1.1), yaw + k * 0.3, color, Mk.WOOD)
 	end
 	D.boat(m, start + out * 13 + Mk.turn(v(3.6, 0, 0), yaw) + v(0, 0.05, 0), yaw + 0.08, 7, true)
-	spawn(isl, m, v(0, 0, 0))
+	spawn(isl, m, v(0, 0, 0), true)
 	h.label_at = isl.at + start + out * 16 + v(0, 4, 0)
 end
 
@@ -367,7 +466,7 @@ function D.tick(isl, dt: number, t: number)
 		local joy = excited[s.tile]
 		if joy then
 			local y = Terrain.height(isl.t, s.x, s.z)
-			world.place(s.id, isl.at + v(s.x, y + 0.62 + math.abs(math.sin(joy * 7 + k)) * math.min(joy, 1) * 2.2, s.z), s.yaw)
+			world.place(s.id, isl.at + v(s.x, y + math.abs(math.sin(joy * 7 + k)) * math.min(joy, 1) * 2.2, s.z), s.yaw)
 			continue
 		end
 		if (k + tick) % 4 ~= 0 then continue end
@@ -383,8 +482,7 @@ function D.tick(isl, dt: number, t: number)
 			s.z += math.cos(s.yaw) * 0.6 * dt * 4
 		end
 		local y = Terrain.height(isl.t, s.x, s.z)
-		world.place(s.id, isl.at + v(s.x, y + 0.62, s.z), s.yaw)
-		world.set(s.head, { pos = v(0, if walk then 0.25 else -0.05, 0.75) })
+		world.place(s.id, isl.at + v(s.x, y, s.z), s.yaw)
 	end
 	for _, sp in isl.spinners do
 		sp.a += dt * sp.speed * (1 + 5 * math.min(excited[sp.tile] or 0, 1))

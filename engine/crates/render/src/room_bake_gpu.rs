@@ -34,7 +34,7 @@ pub struct Kernels {
 
 impl Kernels {
     pub fn new(gpu: &Gpu) -> Self {
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("room bake"),
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("room bake"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/room_bake.wgsl").into()) });
         let entry = |binding, read_only: Option<bool>| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, count: None,
             ty: match read_only {
@@ -180,7 +180,7 @@ impl<'a> Context<'a> {
         let readback = self.gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("room bake readback"), size,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
         enc.copy_buffer_to_buffer(&self.probes[which], 0, &readback, 0, size);
-        let submission = self.gpu.queue.submit([enc.finish()]);
+        let submission = self.gpu.submit([enc.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         readback.slice(..).map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
         self.gpu.device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(std::time::Duration::from_secs(120)) })
@@ -250,7 +250,7 @@ fn read<T: bytemuck::Pod>(gpu: &Gpu, mut enc: wgpu::CommandEncoder, buffer: &wgp
     let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("room bake readback"), size: bytes,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false });
     enc.copy_buffer_to_buffer(buffer, 0, &readback, 0, bytes);
-    let submission = gpu.queue.submit([enc.finish()]);
+    let submission = gpu.submit([enc.finish()]);
     let (tx, rx) = std::sync::mpsc::channel();
     readback.slice(..).map_async(wgpu::MapMode::Read, move |r| { let _ = tx.send(r); });
     gpu.device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(std::time::Duration::from_secs(120)) })
@@ -295,7 +295,7 @@ pub fn bake_geometry_with(kernels: &Kernels, gpu: &Gpu, grid: &Grid, occluders: 
     let cx = Context::new(gpu, kernels, grid, occluders, &start, 256, VIS + REACH_W, &[], 0)?;
     let mut enc = gpu.device.create_command_encoder(&Default::default());
     for kernel in [PLACE, VISIBILITY, PLANES, REACH, NEIGHBOURS] { cx.pass(&mut enc, kernel, 0, Vec3::Y, 0.5, [0, 0, 0]); }
-    gpu.queue.submit([enc.finish()]);
+    gpu.submit([enc.finish()]);
     let pos: Vec<[f32; 4]> = read(gpu, gpu.device.create_command_encoder(&Default::default()), &cx.pos, cx.pos.size())?;
     let masks: Vec<u32> = read(gpu, gpu.device.create_command_encoder(&Default::default()), &cx.masks, cx.masks.size())?;
     let planes: Vec<[f32; 4]> = read(gpu, gpu.device.create_command_encoder(&Default::default()), &cx.probes[1], cx.probes[1].size())?;
@@ -325,7 +325,7 @@ pub fn bake_lights_with(kernels: &Kernels, gpu: &Gpu, grid: &Grid, occluders: &O
     let mut enc = cx.gpu.device.create_command_encoder(&Default::default());
     cx.pass(&mut enc, PREPARE, 0, Vec3::Y, r, [0, 0, 0]);
     cx.pass(&mut enc, NEIGHBOURS, 0, Vec3::Y, r, [0, 0, 0]);
-    cx.gpu.queue.submit([enc.finish()]);
+    cx.gpu.submit([enc.finish()]);
     // Up to LAMPS_PER_PASS lamps at once, one probe set (slot) each.
     for first in (0..lights.len()).step_by(LAMPS_PER_PASS) {
         let slots = (lights.len() - first).min(LAMPS_PER_PASS);

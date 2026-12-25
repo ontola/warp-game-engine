@@ -189,14 +189,14 @@ impl VegetationBrickRenderer {
             });
             let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label:Some("vegetation brick integration"),bind_group_layouts:&[Some(scene_layout),Some(view_layout),Some(&data_layout)],immediate_size:0 });
-            let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("vegetation bricks"),source:wgpu::ShaderSource::Wgsl(source.into())});
+            let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("vegetation bricks"),source:wgpu::ShaderSource::Wgsl(source.into())});
             let pipeline = |entry|gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label:Some(entry),layout:Some(&layout),module:&module,entry_point:Some(entry),compilation_options:Default::default(),cache:gpu.pipeline_cache() });
             let tiles=pipeline("vegetation_brick_tiles");let integrate=pipeline("vegetation_brick_integrate");
             let composite_layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {label:Some("vegetation brick composite"),entries:&[
                 wgpu::BindGroupLayoutEntry {binding:0,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture {sample_type:wgpu::TextureSampleType::Float {filterable:false},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},count:None}]});
             let composite_pipeline_layout=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("vegetation brick composite"),bind_group_layouts:&[Some(&composite_layout)],immediate_size:0});
-            let composite_shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("vegetation brick composite"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/voxel_composite.wgsl").into())});
+            let composite_shader=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("vegetation brick composite"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/voxel_composite.wgsl").into())});
             let composite=gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label:Some("vegetation brick composite"),layout:Some(&composite_pipeline_layout),
                 vertex:wgpu::VertexState {module:&composite_shader,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[]},
@@ -280,7 +280,7 @@ impl VegetationBrickRenderer {
         let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("vegetation brick diagnostics readback"),size:COUNTER_BYTES*live.len() as u64,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
         let mut encoder=gpu.device.create_command_encoder(&Default::default());
         for (slot,(_,target)) in live.iter().enumerate() {encoder.copy_buffer_to_buffer(&target.counters,0,&read,slot as u64*COUNTER_BYTES,COUNTER_BYTES);}
-        let submission=gpu.queue.submit([encoder.finish()]);let (tx,rx)=std::sync::mpsc::sync_channel(1);
+        let submission=gpu.submit([encoder.finish()]);let (tx,rx)=std::sync::mpsc::sync_channel(1);
         read.slice(..).map_async(wgpu::MapMode::Read,move|result|{let _=tx.send(result);});
         gpu.device.poll(wgpu::PollType::Wait {submission_index:Some(submission),timeout:Some(Duration::from_secs(60))}).map_err(|e|format!("vegetation brick diagnostics wait: {e:?}"))?;
         rx.try_recv().map_err(|e|format!("vegetation brick diagnostics callback: {e}"))?.map_err(|e|format!("vegetation brick diagnostics map: {e:?}"))?;

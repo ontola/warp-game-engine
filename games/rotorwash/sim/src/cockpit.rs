@@ -33,13 +33,18 @@ pub enum Kind {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Switch {
     pub id: String,
+    /// Printed beside it, short.
     pub label: String,
+    /// Written out, for who points at it.
+    #[serde(default)]
+    pub name: String,
     pub seat: Seat,
     pub kind: Kind,
     pub at: [f32; 3],
     /// The panel's face direction (towards the crew member).
     #[serde(default = "up")]
     pub face: [f32; 3],
+    /// How it works, for who stays on it.
     #[serde(default)]
     pub help: String,
 }
@@ -99,7 +104,7 @@ pub const ACTIONS: &[&str] = &[
     "battery", "boost_pump", "apu", "rotor_brake", "eng1_start", "eng2_start", "lever1", "lever2", "gen1", "gen2", "sas",
     "anti_collision", "nav_lights", "park_brake", "master_caution", "master_arm", "gun", "mfd_l", "mfd_r",
     "mfd_l_page", "mfd_r_page", "mfd_l_zoom_in", "mfd_l_zoom_out", "mfd_r_zoom_in", "mfd_r_zoom_out", "mfd_l_waypoint", "mfd_r_waypoint", "cyclic",
-    "sight", "vision", "tads_zoom", "ort",
+    "sight", "vision", "tads_zoom", "tads_lock", "head_aim", "ort",
 ];
 
 impl Default for Cockpit {

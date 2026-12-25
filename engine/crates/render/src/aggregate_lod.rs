@@ -149,7 +149,7 @@ impl Selector {
                 }).collect::<Vec<_>>() });
             let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("aggregate error selection"),
                 bind_group_layouts:&[Some(&layout)],immediate_size:0});
-            let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("aggregate error selection"),
+            let shader=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("aggregate error selection"),
                 source:wgpu::ShaderSource::Wgsl(include_str!("shaders/aggregate_lod.wgsl").into())});
             let pipeline=gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some("aggregate error selection"),
                 layout:Some(&pl),module:&shader,entry_point:Some("select_aggregate"),compilation_options:Default::default(),cache:gpu.pipeline_cache()});
@@ -252,7 +252,7 @@ mod tests {
             let mut encoder=gpu.device.create_command_encoder(&Default::default());
             selector.encode(gpu,&mut encoder,&output,vp,[128;2],enabled,None).unwrap();
             encoder.copy_buffer_to_buffer(&output,0,&read,0,output.size());
-            let submission=gpu.queue.submit([encoder.finish()]);
+            let submission=gpu.submit([encoder.finish()]);
             let (send,receive)=std::sync::mpsc::sync_channel(1);
             read.slice(..).map_async(wgpu::MapMode::Read,move |result|{let _=send.send(result);});
             gpu.device.poll(wgpu::PollType::Wait {submission_index:Some(submission),

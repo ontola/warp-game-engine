@@ -92,7 +92,7 @@ impl Resources {
         }).create_view(&Default::default());
         if requested { eprintln!("Tree occlusion: enabled={enabled}, rejection_enabled={rejection_enabled}, history_first={history_first}, split={SPLIT_METRES}m (legacy only), disabled_reason={disabled_reason:?}; current-frame real alpha depth, camera only"); }
         let history_pipeline=history_first.then(||{
-            let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("tree pixel visibility history"),source:wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/tree_history_key.wgsl"),"\n",include_str!("shaders/tree_history.wgsl")).into())});
+            let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("tree pixel visibility history"),source:wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/tree_history_key.wgsl"),"\n",include_str!("shaders/tree_history.wgsl")).into())});
             gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some("tree pixel visibility history"),layout:None,module:&module,entry_point:Some("gather"),compilation_options:Default::default(),cache:gpu.pipeline_cache()})
         });
         let empty_history=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("disabled tree history"),size:65536,usage:wgpu::BufferUsages::UNIFORM,mapped_at_creation:false});
@@ -165,7 +165,7 @@ mod tests {
             gpu.queue.write_texture(wgpu::TexelCopyTextureInfo {texture:&texture,mip_level:0,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::All},bytemuck::cast_slice(&pixels),wgpu::TexelCopyBufferLayout {offset:0,bytes_per_row:Some(32),rows_per_image:Some(8)},wgpu::Extent3d {width:8,height:8,depth_or_array_layers:1});
             let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("history oracle readback"),size:65536,usage:wgpu::BufferUsages::MAP_READ|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
             let mut enc=gpu.device.create_command_encoder(&Default::default());r.capture_history(&gpu,&mut enc,&history,&texture.create_view(&Default::default()),&input,(8,8),None);
-            enc.copy_buffer_to_buffer(&history,0,&read,0,65536);gpu.queue.submit(Some(enc.finish()));
+            enc.copy_buffer_to_buffer(&history,0,&read,0,65536);gpu.submit(Some(enc.finish()));
             read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
             let mapped=read.slice(..).get_mapped_range().unwrap();let actual:&[u32]=bytemuck::cast_slice(&mapped);let mut expected=vec![0u32;16384];
             for pixel in pixels.into_iter().filter(|p|*p!=u32::MAX) {let pair=records[(pixel>>7)as usize];let seed=pair[0]^pair[1].wrapping_mul(0x9e3779b9);
@@ -296,7 +296,7 @@ mod tests {
         enc.copy_buffer_to_buffer(&buffer,0,&read,super::COUNTER_BYTES,super::COUNTER_BYTES);
         enc.clear_buffer(&buffer,crate::cluster_traversal::COUNTER_OFFSET,Some(crate::cluster_traversal::COUNTER_BYTES));
         enc.copy_buffer_to_buffer(&buffer,0,&read,super::COUNTER_BYTES*2,super::COUNTER_BYTES);
-        gpu.queue.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
+        gpu.submit([enc.finish()]);read.slice(..).map_async(wgpu::MapMode::Read,|_|{});gpu.wait();
         let mapped=read.slice(..).get_mapped_range().unwrap();let words:&[u32]=bytemuck::cast_slice(&mapped);
         let n=super::COUNTER_WORDS;let split=(super::PHASE_COUNTER_BYTES/4)as usize;
         assert_eq!(&words[..n],initial);

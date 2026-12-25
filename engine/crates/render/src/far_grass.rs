@@ -71,7 +71,7 @@ pub(crate) struct FarGrassRenderer {
 }
 pub(crate) struct Reload { pipeline: wgpu::ComputePipeline, source: String }
 fn pipeline(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str) -> wgpu::ComputePipeline {
-    let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
         label: Some("far grass"), source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -506,7 +506,7 @@ impl FarGrassRenderer {
                     depth_or_array_layers: 1,
                 },
             );
-            let submission = gpu.queue.submit([encoder.finish()]);
+            let submission = gpu.submit([encoder.finish()]);
             let (send, receive) = std::sync::mpsc::sync_channel(1);
             read.slice(..).map_async(wgpu::MapMode::Read, move |value| {
                 let _ = send.send(value);
@@ -555,7 +555,7 @@ impl FarGrassRenderer {
         for (i, target) in targets.iter().enumerate() {
             encoder.copy_buffer_to_buffer(&target.counters, 0, &read, i as u64 * 16, 16);
         }
-        let submission = gpu.queue.submit([encoder.finish()]);
+        let submission = gpu.submit([encoder.finish()]);
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         read.slice(..).map_async(wgpu::MapMode::Read, move |value| {
             let _ = send.send(value);

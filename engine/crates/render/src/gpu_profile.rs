@@ -42,6 +42,10 @@ pub struct GpuProfileSample {
     pub intervals: Vec<GpuPassInterval>,
     pub output_size: [u32; 2],
     pub views: u32,
+    /// The extra shading step this frame ran to be timed, over all views
+    /// ([`crate::shade_stages`]). It is no part of the picture, so none of
+    /// the totals, intervals and passes above hold it.
+    pub stage: Option<(crate::shade_stages::StageId, f64)>,
 }
 
 impl GpuProfileSample {
@@ -81,6 +85,8 @@ pub(crate) struct Context {
     pub render_sequence: u64,
     pub output_size: [u32; 2],
     pub views: u32,
+    /// What the passes named [`crate::shade_stages::PASS`] measure.
+    pub stage: Option<crate::shade_stages::StageId>,
 }
 
 /// Query indices are explicit: an envelope aliases its children's endpoints
@@ -283,7 +289,20 @@ pub(crate) fn decode_timestamps(context: Context, specs: &[PassSpec], query_coun
     let mut first = u64::MAX;
     let mut last = 0;
     let scale = period_ns / 1e6;
+    let mut stage_ms: Option<f64> = None;
+    // Where each spec's interval lands once the measured steps are out.
+    let mut kept = Vec::with_capacity(specs.len());
+    let mut next = 0;
     for spec in specs {
+        kept.push(next);
+        if spec.name == crate::shade_stages::PASS {
+            let [start, end] = spec.queries.map(|q| timestamps[q as usize]);
+            if end < start { return Err(()); }
+            // Unwritten (see below): this view has no measurement.
+            if end != 0 { *stage_ms.get_or_insert(0.0) += (end - start) as f64 * scale; }
+            continue;
+        }
+        next += 1;
         let start = timestamps[spec.queries[0] as usize];
         let end = timestamps[spec.queries[1] as usize];
         // Passes can overlap on some backends. Do not infer serialized GPU
@@ -307,14 +326,15 @@ pub(crate) fn decode_timestamps(context: Context, specs: &[PassSpec], query_coun
         }
     }
     if last == 0 { first = 0; }
-    let covered_interval_ms = (last - first) as f64 * scale;
+    // The step ran between two passes of the picture.
+    let covered_interval_ms = ((last - first) as f64 * scale - stage_ms.unwrap_or(0.0)).max(0.0);
     if !covered_interval_ms.is_finite() || !instrumented_gpu_ms.is_finite() { return Err(()); }
     // Subtract the integer origin before converting to f64. Device uptime
     // therefore cannot erase short intervals through absolute float rounding.
-    let intervals: Vec<_> = specs.iter().map(|spec| GpuPassInterval {
+    let intervals: Vec<_> = specs.iter().filter(|spec| spec.name != crate::shade_stages::PASS).map(|spec| GpuPassInterval {
         name: spec.name, start_ms: timestamps[spec.queries[0] as usize].saturating_sub(first) as f64 * scale,
         end_ms: timestamps[spec.queries[1] as usize].saturating_sub(first) as f64 * scale,
-        parent: spec.parent, view_index: spec.view_index,
+        parent: spec.parent.map(|p| kept[p]), view_index: spec.view_index,
     }).collect();
     for interval in &intervals {
         if let Some(parent) = interval.parent {
@@ -326,7 +346,7 @@ pub(crate) fn decode_timestamps(context: Context, specs: &[PassSpec], query_coun
     let covered_union_ms = interval_union_ms(intervals.iter().map(|i| (i.start_ms, i.end_ms))).ok_or(())?;
     Ok(GpuProfileSample { frame_id: context.frame_id, render_sequence: context.render_sequence,
         gpu_ms, instrumented_gpu_ms, covered_interval_ms, covered_union_ms, intervals,
-        output_size: context.output_size, views: context.views })
+        output_size: context.output_size, views: context.views, stage: context.stage.zip(stage_ms) })
 }
 
 /// Exact union of finite, nonnegative timestamp intervals. A valid empty list
@@ -354,7 +374,7 @@ pub fn interval_union_ms(intervals: impl IntoIterator<Item = (f64, f64)>) -> Opt
 mod tests {
     use super::*;
     fn pending(names: &[&'static str]) -> Pending {
-        Pending { context: Context { frame_id: 97, render_sequence: 4, output_size: [3840,2160], views: 4 },
+        Pending { context: Context { frame_id: 97, render_sequence: 4, output_size: [3840,2160], views: 4, stage: None },
             specs: describe_passes(names, &[], &[]).unwrap(), query_count: names.len() as u32 * 2,
             period_ns: 2.0, status: Arc::new(AtomicU8::new(WAITING)) }
     }
@@ -388,6 +408,28 @@ mod tests {
         assert_eq!(sample.covered_interval_ms, 4000.0 * 2.0 / 1e6);
         assert_eq!(sample.covered_union_ms, 4000.0 * 2.0 / 1e6);
         assert_eq!((sample.intervals[1].start_ms, sample.intervals[1].end_ms), (0.0, 0.0));
+    }
+    #[test]
+    fn a_measured_step_stays_out_of_the_pictures_totals() {
+        use crate::shade_stages::{StageId, PASS};
+        let names = ["raster", PASS, "shade", "depth", "material", "illumination"];
+        let mut p = pending(&names);
+        let id = StageId::all("shade", "shade").next().unwrap();
+        p.context.stage = Some(id);
+        p.specs = describe_passes(&names, &[(0, 0..names.len())], &[Envelope { name: "meadow", children: [6, 8, 10] }]).unwrap();
+        // 2 ns a tick: raster 10, the step 100, shade 20, the meadow's children 5 each.
+        let sample = decode(&p, &[1000, 1010, 1010, 1110, 1110, 1130, 1130, 1135, 1135, 1140, 1140, 1145]).unwrap();
+        let ms = |ticks: f64| ticks * 2.0 / 1e6;
+        assert_eq!(sample.stage.unwrap().0, id);
+        assert!((sample.stage.unwrap().1 - ms(100.0)).abs() < 1e-12);
+        assert!((sample.covered_union_ms - ms(45.0)).abs() < 1e-12 && (sample.covered_interval_ms - ms(45.0)).abs() < 1e-12);
+        assert!((sample.instrumented_gpu_ms - ms(45.0)).abs() < 1e-12);
+        assert!(sample.gpu_ms.iter().all(|(name, _)| *name != PASS));
+        // The meadow's children still point at their own parent.
+        for child in ["depth", "material", "illumination"] {
+            let i = sample.intervals.iter().find(|i| i.name == child).unwrap();
+            assert_eq!(sample.intervals[i.parent.unwrap()].name, "meadow");
+        }
     }
     #[test]
     fn submitted_view_tags_preserve_shared_work_and_survive_next_frame_layout() {

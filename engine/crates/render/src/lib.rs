@@ -41,6 +41,7 @@ mod texture_cache;
 mod texture_stream;
 #[cfg(target_arch = "wasm32")]
 pub use texture_stream::take_slow_lines as slow_texture_lines;
+pub use texture_stream::{BakedPicture, PictureBake};
 mod pipeline_cache;
 pub use pipeline_cache::set_program;
 pub mod grass;
@@ -92,6 +93,7 @@ pub mod placement;
 pub mod overrides;
 pub mod world_constraints;
 pub mod regions;
+pub mod rivers;
 pub mod zones;
 pub mod procedural_terrain;
 pub mod plant_growth;
@@ -112,6 +114,7 @@ pub mod masonry;
 pub mod slots;
 pub mod particles;
 pub mod shade_features;
+pub mod shade_stages;
 pub mod shaders;
 pub mod atmosphere;
 pub mod sky;
@@ -226,7 +229,7 @@ fn test_frame_with(gpu: &Gpu, w: u32, h: u32, entry: &str, source: &str) -> Vec<
         usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
         label: Some("test"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });
@@ -251,7 +254,7 @@ fn test_frame_with(gpu: &Gpu, w: u32, h: u32, entry: &str, source: &str) -> Vec<
         pass.set_bind_group(0, &bind, &[]);
         pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
     }
-    gpu.queue.submit([enc.finish()]);
+    gpu.submit([enc.finish()]);
     gpu.read_rgba8(&tex)
 }
 

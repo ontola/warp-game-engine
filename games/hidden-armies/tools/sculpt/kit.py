@@ -501,8 +501,29 @@ def unseen(ob, reach=0.5, rays=20):
     return ob
 
 
-def bake(hi, lo, size, path, base_scale=1.0, cage=0.009):
-    """Bake hi's materials onto lo and write path (.glb)."""
+def favour(ob, share):
+    """Give uv islands more of the picture: share(centre) is how much larger."""
+    bm = bmesh.new(); bm.from_mesh(ob.data); lay = bm.loops.layers.uv.active; done = set()
+    for f in bm.faces:
+        if f in done: continue
+        isle, todo = [], [f]; done.add(f)
+        while todo:
+            g = todo.pop(); isle.append(g)
+            for l in g.loops:
+                for m in l.edge.link_loops:
+                    o = m.face
+                    if o in done: continue
+                    same = [k for k in o.loops if k.vert == l.vert]
+                    if same and (same[0][lay].uv - l[lay].uv).length < 1e-6: done.add(o); todo.append(o)
+        k = share(sum((g.calc_center_median() for g in isle), Vector()) / len(isle))
+        if k == 1: continue
+        ls = [l for g in isle for l in g.loops]; c = sum((l[lay].uv for l in ls), Vector((0, 0))) / len(ls)
+        for l in ls: l[lay].uv = c + (l[lay].uv - c) * k
+    bm.to_mesh(ob.data); bm.free()
+
+
+def bake(hi, lo, size, path, base_scale=1.0, cage=0.009, share=None):
+    """Bake hi's materials onto lo and write path (.glb). share: see favour."""
     sc = bpy.context.scene
     t1 = time.time()
     bm = bmesh.new(); bm.from_mesh(lo.data)
@@ -512,6 +533,7 @@ def bake(hi, lo, size, path, base_scale=1.0, cage=0.009):
     bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.0, scale_to_bounds=False)
     bpy.ops.uv.average_islands_scale()
+    if share: bpy.ops.object.mode_set(mode='OBJECT'); favour(lo, share); bpy.ops.object.mode_set(mode='EDIT'); bpy.ops.mesh.select_all(action='SELECT')
     bpy.ops.uv.pack_islands(margin=3.0 / size, rotate=True)
     bpy.ops.object.mode_set(mode='OBJECT')
     print(f'  uv {time.time() - t1:.0f} s', flush=True)
