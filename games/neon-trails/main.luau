@@ -394,7 +394,9 @@ local function name_tag(p, x, y, size, backed)
 	local fs = size * 1.7
 	local gap = size * 0.25
 	local full = if p.bot then tw else fs + gap + tw
-	x = math.clamp(x - full / 2, size * 0.4, w - full - size * 0.4)
+	-- Not math.clamp: in a tiny or minimised window the name is wider than the
+	-- screen, and clamp stops the game when its ends cross.
+	x = math.max(math.min(x - full / 2, w - full - size * 0.4), size * 0.4)
 	if backed then hud.box(x - size * 0.3, y - size * 0.4, full + size * 0.6, size * 1.8, { 0, 0, 0, 0.6 }) end
 	if not p.bot and hud.face(p.id, x, y - size * 0.4, fs) then x += fs + gap end
 	hud.text(p.name, x, y, { size = size, color = p.color })
