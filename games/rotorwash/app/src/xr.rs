@@ -197,6 +197,8 @@ impl VrGame {
         // a little coarser it fits the pool, and stays put.
         game.fly.terrain_settings.cell_pixels = 36.0;
         game.fly.terrain_settings.error_pixels = 2.25;
+        // The pool is full all round: finer cliffs only where they are worst.
+        game.fly.terrain_settings.measured_error = 3.0;
         // To weigh the detail along the water: 0 is none beyond the land's own.
         if let Some(v) = std::env::var("RW_SHORE").ok().and_then(|v| v.parse().ok()) { game.fly.terrain_settings.shore_error = v; }
         // Snap turn would turn you out of your seat: the right stick flies.
