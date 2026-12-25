@@ -1,0 +1,6 @@
+sounds/jump.luau: loaded jump
+sounds/pickup.luau: loaded pickup
+loaded main.luau
+pipeline cache: program=game-profile enabled=true supported=true active=true blob=loaded bytes=18976691 (driver hits not observable)
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+01:09:33.313 game_profile renderer: scene built in 348 ms

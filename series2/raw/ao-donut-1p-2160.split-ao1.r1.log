@@ -1,0 +1,20 @@
+samples.lock: 24 recorded sounds in 11 groups
+sounds/arcade_launcher.luau: loaded arcade_launcher
+sounds/arcade_pistol.luau: loaded arcade_pistol
+sounds/bank_alarm.luau: loaded bank_alarm
+sounds/dispatch.luau: loaded dispatch
+sounds/explosion_bang.luau: loaded explosion_bang
+sounds/explosion_rumble.luau: loaded explosion_rumble
+sounds/growing_guns_shot.luau: loaded growing_guns_shot
+sounds/motor.luau: loaded motor, motor_sport, motor_wagon, motor_hatch, motor_mv6, motor_van
+sounds/props.luau: loaded prop_metal, prop_wood, prop_plastic, prop_card, hydrant_burst
+sounds/radio_click.luau: loaded radio_click
+sounds/rotor.luau: loaded rotor
+sounds/stinger.luau: loaded stinger
+loaded main.luau
+pipeline cache: program=game-profile enabled=true supported=true active=true blob=loaded bytes=22210298 (driver hits not observable)
+GPU meadow: 16 m radius, 6241 candidates/view, 0 MiB pool/view, source triangles [660, 300, 60]; immutable terrain/recipes, GPU roots/LOD/branch wind
+GPU meadow: indexed=true, shared index allocation=12240 bytes (payload 12240), flat vertices [1980, 900, 180], common unique depth [780, 420, 180], color [780, 420, 180]; unique references are ideal budgets, not GPU invocation counts
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+01:11:37.362 game_profile renderer: scene built in 1182 ms
+surface.wgsl: compiled

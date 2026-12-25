@@ -56,6 +56,17 @@ S["5"] = [(f"sr-forest-{p}p", {"default":(sr("forest",p),D),"suncache48":(sr("fo
 NEW = O + r"\exp\sr-eb0b\spaceracer.exe"
 S["6"] = [(f"sr2-{b}-{p}p", {"default":(exe(NEW,b,p),D)}, 2) for b in ("city","forest") for p in (1,4)]
 GPM = lambda ref: REL + rf"\examples\game_profile-{ref}.exe"
+def hx(n,w,h): return lambda o: [GP, X+rf"\{n}\games\hexstead","1",str(w),str(h),o+".json"]
+SPAN = {"KERN_CPU_SPANS":"1"}
+S["7"] = [(f"hex-1p-{h}", {"main":(hx("hex-main",w,h),SPAN),"night":(hx("hex-hexstead-night-look",w,h),SPAN)}, 2) for w,h in ((2560,1440),(3840,2160))]
+def mv(v):
+    def c(o):
+        for e in (".gpu.jsonl",):
+            if os.path.exists(o+e): os.remove(o+e)
+        return [REL+r"\sideways.exe","play","--smoke-render","900","--scenario",O+rf"\side-move-{v}v.toml","--gpu-warmup","300","--gpu-profile",o+".gpu.jsonl","--state-out",o+".state.json"]
+    return c
+C24 = {"KERN_STATIC_SUN_CACHE":"1","KERN_SUN_CACHE_GUARD_METRES":"24"}
+S["8"] = [(f"mv-sideways-{v}v-2160", {"default":(mv(v),D),"cache48":(mv(v),CS),"cache24":(mv(v),C24)}, 2) for v in (1,4)]
 def go(name, variants, reps):
     def run(v, tag):
         cmd, env = variants[v]; o = f"{O}\\{name}.{v}.{tag}"
