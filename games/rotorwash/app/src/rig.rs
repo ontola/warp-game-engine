@@ -54,6 +54,8 @@ enum Pose {
     /// is down, as an eye and as a thermal sight (`hot`) sees him; his blood.
     Man { k: usize, i: usize, hot: bool },
     Limb { k: usize, i: usize, hot: bool },
+    /// The man on the bed of pick-up `k`, while he stands there.
+    Aboard { k: usize, hot: bool },
     Blood { k: usize, hot: bool },
     /// A sign or banner of the march.
     Sign { n: Option<usize>, k: usize },
@@ -361,18 +363,33 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     let pickups = [[0.42, 0.40, 0.36], [0.30, 0.055, 0.035], [0.06, 0.13, 0.20]].map(|c| coated([c, [0.34, 0.20, 0.13], [0.20, 0.17, 0.11]], 0.55));
     let white = coated([[0.80, 0.80, 0.78], [0.45, 0.02, 0.01], [0.95, 0.24, 0.02]], 0.35);
     let (men, blood) = crate::soldiers::add(scene, coat, cloth);
+    let remains = |pieces: &mut Vec<Piece>, parts: &[[usize; 1 + crate::soldiers::HEAT]], k: usize, hot: bool| {
+        for (i, m) in parts.iter().enumerate() { pieces.push(Piece { shadow: !hot, ..piece(m[usize::from(hot)], Pose::Limb { k, i, hot }) }); }
+        pieces.push(piece(blood[k % blood.len()][usize::from(hot)], Pose::Blood { k, hot }));
+    };
+    // The town's people once they are down.
+    if town.is_some() { for n in 0..crate::soldiers::CIVILIANS { for hot in [false, true] {
+        let (man, shirt) = crate::soldiers::citizen(n);
+        remains(&mut pieces, &men[man].shirts[shirt], world.plan.targets.len() + n, hot);
+    } } }
     let mut built = std::collections::HashMap::new();
     let mut dressed = std::collections::HashMap::new();
     for (k, t) in world.plan.targets.iter().enumerate() {
         if t.kind == TargetKind::Man {
-            let man = &men[crate::soldiers::who(k)];
+            let man = &men[crate::soldiers::who(k, t.kind)];
             for hot in [false, true] {
                 let first = usize::from(hot);
-                for (i, m) in man.living.iter().enumerate() { pieces.push(Piece { shadow: !hot, ..piece(m[first], Pose::Man { k, i, hot }) }); }
-                for (i, m) in man.pieces.iter().enumerate() { pieces.push(Piece { shadow: !hot, ..piece(m[first], Pose::Limb { k, i, hot }) }); }
-                pieces.push(piece(blood[k % blood.len()][first], Pose::Blood { k, hot }));
+                for (i, m) in man.living.iter().flatten().enumerate() { pieces.push(Piece { shadow: !hot, ..piece(m[first], Pose::Man { k, i, hot }) }); }
+                remains(&mut pieces, &man.pieces, k, hot);
             }
             continue;
+        }
+        // The man on the bed of a pick-up.
+        if let Some(aboard) = men[crate::soldiers::who(k, t.kind)].aboard.filter(|_| matches!(t.kind, TargetKind::Pickup | TargetKind::Rocket)) {
+            for hot in [false, true] {
+                pieces.push(Piece { shadow: !hot, ..piece(aboard[usize::from(hot)], Pose::Aboard { k, hot }) });
+                remains(&mut pieces, &men[crate::soldiers::who(k, t.kind)].pieces, k, hot);
+            }
         }
         let (shape, coat) = match t.kind {
             TargetKind::Truck => (models::truck as Shape, painted),
@@ -382,21 +399,16 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
             TargetKind::Man => unreachable!(),
             TargetKind::Car => (models::estate as Shape, white),
         };
-        // With the man on the bed: himself, charred, warm and on fire.
-        let bed = matches!(t.kind, TargetKind::Pickup | TargetKind::Rocket);
         // One shape for each kind; the rest are other materials on it.
         let (first, shapes) = built.entry(t.kind).or_insert_with(|| {
-            let mut parts = shape(&coat);
-            if bed { parts[7].extend(crate::soldiers::aboard(&men, t.kind == TargetKind::Rocket)); }
+            let parts = shape(&coat);
             (coat, parts.iter().map(|part| merged(scene, part)).collect::<Vec<_>>())
         });
-        let crew = if bed { crate::soldiers::warm_crew(&men, t.kind == TargetKind::Rocket) } else { Vec::new() };
-        let mut set = |(n, l): (usize, models::Livery)| {
-            let mut other = first.materials().into_iter().zip(l.materials()).collect::<Vec<_>>();
-            other.extend(crew.iter().filter(|_| n > 0).map(|&(day, warm)| (day, if n == 2 { warm } else { l.canvas })));
+        let mut set = |l: models::Livery| {
+            let other = first.materials().into_iter().zip(l.materials()).collect::<Vec<_>>();
             dressed.entry((t.kind, l.body)).or_insert_with(|| shapes.iter().map(|&mesh| scene.mesh_with_materials(mesh, &other)).collect::<Vec<_>>()).clone()
         };
-        let [ok, dead, hot, burning] = [(0, coat), (1, burnt), (2, hot), (3, burning)].map(&mut set);
+        let [ok, dead, hot, burning] = [coat, burnt, hot, burning].map(&mut set);
         for i in 0..ok.len() {
             pieces.push(Piece { alt: Some(dead[i]), shadow: true, ..piece(ok[i], Pose::Target(k, i)) });
             pieces.push(Piece { alt: Some(burning[i]), ..piece(hot[i], Pose::HotTarget(k, i)) });
@@ -510,7 +522,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     let mut debris = Debris::reserve(scene, SHARDS, camp_floor(yard), false);
     debris.set_gradual_recycling();
     debris.tuning.gravity = 11.0;
-    let people = town.map(|(_, count)| city::people(scene, count));
+    let people = town.map(|(_, count)| city::people(scene, count + rotorwash::escort::RIDERS));
     let meshes = Scene { meshes: scene.meshes.iter().map(copy).collect(), ..Scene::default() };
     Ok(Layout { hints, people, men, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
 }
@@ -793,9 +805,15 @@ impl Layout {
                     hide |= if hot { !flir_views } else { flir_views };
                     Some(crate::wrecks::between(t, alpha) * wrecks.bodies.living(k, i, alpha))
                 }
+                Pose::Aboard { k, hot } => {
+                    let t = &world.plan.targets[k];
+                    if !t.standing() || wrecks.bodies.down(k) { out.push(empty); continue; }
+                    hide |= if hot { !flir_views } else { flir_views };
+                    Some(crate::soldiers::post(crate::wrecks::between(t, alpha), t.kind, wrecks.bodies.swing(k, alpha)))
+                }
                 Pose::Limb { k, hot, .. } | Pose::Blood { k, hot } => {
                     let (at, meshes) = match p.pose {
-                        Pose::Limb { i, .. } => (wrecks.bodies.piece(k, i, alpha), &self.men[crate::soldiers::who(k)].pieces[i]),
+                        Pose::Limb { i, .. } => (wrecks.bodies.piece(k, i, alpha), { let of = match world.plan.targets.get(k) { Some(t) => &self.men[crate::soldiers::who(k, t.kind)].pieces, None => { let (man, shirt) = crate::soldiers::citizen(k - world.plan.targets.len()); &self.men[man].shirts[shirt] } }; &of[i] }),
                         _ => (wrecks.bodies.stain(k), &self.blood[k % self.blood.len()]),
                     };
                     let Some((at, cold)) = at else { out.push(empty); continue };

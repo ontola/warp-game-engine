@@ -90,7 +90,7 @@ pub struct Rotorwash {
     def: Definition,
     /// The valley road, where the escort drives, and the share of it where
     /// the village lies.
-    road: Track,
+    road: rotorwash::escort::Road,
     village: f32,
     /// Where the town lies, if this land has room for one.
     town: Option<rotorwash::city::Site>,
@@ -102,6 +102,10 @@ pub struct Rotorwash {
     /// Who of the town's people changed their walk since the last picture;
     /// none: it still has to be told of all of them.
     people_moved: Option<Vec<u32>>,
+    /// Where the VIP's people were in the last picture, and since when.
+    riders: (rotorwash::escort::Riders, f32),
+    /// Whose body lies in each of the places for the town's people.
+    gone: [Option<u32>; crate::soldiers::CIVILIANS],
     /// Seconds since the sortie was decided.
     over: f32,
     /// Whom the computer pilot called out last.
@@ -407,10 +411,40 @@ const SAVOUR: f32 = 12.0;
 const ROAD_HALF: f32 = 3.4;
 const ROAD: f32 = 5000.0;
 
+/// How many people one hit turns into bodies that fall and come apart.
+const CITIZENS_AT_ONCE: usize = 12;
+
+/// The walk of the VIP's `n`th companion between a front door and the car, or
+/// out of sight below the ground: in a house, or in the car.
+fn rider(world: &World, (stage, since): (rotorwash::escort::Riders, f32), n: usize) -> rotorwash::city::Walk {
+    use rotorwash::escort::Riders;
+    const PACE: f32 = 1.45;
+    let walk = |from: Vec3, to: Vec3, start: f32| {
+        let d = Vec2::new(to.x - from.x, to.z - from.z);
+        let half = Vec2::new((d.length() * 2.0).ceil() / 4.0, 0.25);
+        rotorwash::city::Walk { middle: from.lerp(to, 0.5), yaw: (-d.y).atan2(d.x), half, along: 0.0, since: start, walk: PACE, run: 0.0, runs: 0.0, facing: 0.0, down: false }
+    };
+    let hidden = rotorwash::city::Walk { walk: 0.0, ..walk(world.plan.base - Vec3::Y * 60.0, world.plan.base + Vec3::new(1.0, -60.0, 0.0), 0.0) };
+    let Some((e, doors)) = world.plan.escort.as_ref().and_then(|e| Some((e, e.road.doors?))) else { return hidden };
+    let car = &world.plan.targets[e.car];
+    if !car.standing() { return hidden; }
+    // The guards go first and last, each to a door of their own.
+    let start = since + n as f32 * 0.9;
+    let ahead = Vec3::new(car.heading.sin(), 0.0, -car.heading.cos());
+    let (from, to) = match stage { Riders::Boarding => (doors[0], car.pos), Riders::Leaving => (car.pos, doors[1]), _ => return hidden };
+    // To the side of the car, from the side it is seen from the door.
+    let seat = ahead * [0.7, -0.5, 0.1][n];
+    let (from, to) = match stage { Riders::Boarding => (from, to + seat), _ => (from + seat, to) };
+    let short = (to - from).normalize_or(Vec3::X) * 0.75;
+    let (from, to) = match stage { Riders::Boarding => (from, to - short), _ => (from + short, to) };
+    if world.clock() >= start + from.distance(to) / PACE || (stage == Riders::Leaving && world.clock() < start) { return hidden; }
+    walk(from, to, start)
+}
+
 /// The people of the escort on the valley road, on duty or not.
-fn with_escort(plan: Plan, def: &Definition, road: &Track, on: bool, fly: &Fly) -> Plan {
+fn with_escort(plan: Plan, def: &Definition, road: &rotorwash::escort::Road, on: bool, fly: &Fly) -> Plan {
     let Some(escort) = &def.escort else { return plan };
-    plan.with_escort(escort, rotorwash::escort::Road::new(road.points.clone()), on, |x, z| fly.ground(x, z))
+    plan.with_escort(escort, road.clone(), on, |x, z| fly.ground(x, z))
 }
 
 /// The armed men in the town, on duty or not.
@@ -486,31 +520,77 @@ impl Rotorwash {
             let (seed, style) = (fly.seed, fly.style());
             let level = land.height(centre.x, centre.y, seed, &style);
             fly.pads.extend(crate::yard::plot(centre, size, yaw, feather, level, seed));
-            // The base's road is the valley road, below.
-            if centre == site { continue; }
+            // Without a town the base's road is the valley road, below.
+            if centre == site && def.city.is_none() { continue; }
             fly.roads.push(crate::yard::road(centre, size, level, |p| {
                 let s = land.eval(p.x, p.y, 4.0, seed, &style);
                 (s.water <= 0.0 && s.wet < 0.7).then_some(s.pos.y)
             }));
         }
-        // The valley road, from the base to wherever the land lets it go.
+        // The town, wherever the land is flat enough for its streets.
+        def.populate(opts.people);
+        let town = def.city.as_ref().and_then(|_| {
+            let (seed, style) = (fly.seed, fly.style());
+            crate::city::site(site, &[(site, 250.0), (camp, 350.0)], fly.towards_sun(), |p| { let s = land.eval(p.x, p.y, 20.0, seed, &style); (s.water <= 0.0 && s.wet < 0.8).then_some(s.pos.y) })
+        });
+        if let Some((t, rough)) = &town { eprintln!("town: at {:.0}, {:.0}, {:.1} km from the base, on land that differs {rough:.0} m", t.at.x, t.at.z, Vec2::new(t.at.x, t.at.z).distance(site) / 1000.0); }
+        let town = town.map(|t| t.0);
+        // The valley road, from the town (or else the base) to wherever the
+        // land lets it go, and the way the car takes over it.
         let road = {
             let (seed, style) = (fly.seed, fly.style());
-            let way = rotorwash::mission::valley_road(site, ROAD, def.escort.as_ref().map_or([0.4, 0.8], |e| e.village), |p| {
+            // Metres outside the town's streets.
+            let outside = |p: Vec2| town.map_or(f32::MAX, |t| (t.inside(Vec3::new(p.x, 0.0, p.y)).abs() - rotorwash::city::SIZE * 0.5).max(Vec2::ZERO).length());
+            let from = town.map_or(site, |t| Vec2::new(t.at.x, t.at.z));
+            let way = rotorwash::mission::valley_road(from, ROAD, def.escort.as_ref().map_or([0.4, 0.8], |e| e.village), |p| {
+                if let Some(t) = town.filter(|_| outside(p) < 30.0) { return (t.at.y, false); }
                 let s = land.eval(p.x, p.y, 40.0, seed, &style);
-                (s.pos.y, s.water > 0.0 || s.wet > 0.8 || p.distance(camp) < 200.0)
+                (s.pos.y, s.water > 0.0 || s.wet > 0.8 || p.distance(camp) < 200.0 || (town.is_some() && p.distance(site) < 120.0))
             });
-            let way: Vec<Vec3> = way.iter().filter(|p| p.distance(site) > 60.0).map(|p| Vec3::new(p.x, 0.0, p.y)).collect();
+            let mut streets = Vec::new();
+            let way: Vec<Vec3> = if let Some(t) = town {
+                // Out by the street whose end lies nearest to where it leaves.
+                let k = way.iter().rposition(|p| outside(*p) < 45.0).unwrap_or(0).min(way.len() - 2);
+                let goal = t.inside(Vec3::new(way[k + 1].x, 0.0, way[k + 1].y));
+                let exit = rotorwash::city::exits().into_iter().min_by(|a, b| { let far = |e: &(Vec2, Vec2)| (e.0 + e.1 * 30.0).distance(goal); far(a).total_cmp(&far(b)) }).unwrap();
+                streets = rotorwash::city::way_out(exit).into_iter().map(|q| t.place(q) + Vec3::Y * rotorwash::city::STREET).collect();
+                [exit.0 - exit.1 * 2.0, exit.0 + exit.1 * 16.0].map(|q| t.place(q)).into_iter().chain(way[k + 1..].iter().map(|p| Vec3::new(p.x, 0.0, p.y))).collect()
+            } else { way.iter().filter(|p| p.distance(site) > 60.0).map(|p| Vec3::new(p.x, 0.0, p.y)).collect() };
             let mut road = Track::spline(&way, ROAD_HALF, false);
-            // Over water on a dam.
-            road.fit_heights(|x, z| { let s = land.eval(x, z, 4.0, seed, &style); s.pos.y + if s.water > 0.0 { 1.2 } else { 0.0 } }, 0.09, 70.0);
+            road.fit_heights(|x, z| {
+                let s = land.eval(x, z, 4.0, seed, &style);
+                // Over water on a dam, and near the town on its levelled ground.
+                let y = s.pos.y + if s.water > 0.0 { 1.2 } else { 0.0 };
+                town.map_or(y, |t| { let k = ((outside(Vec2::new(x, z)) - 12.0) / 70.0).clamp(0.0, 1.0); t.at.y + (y - t.at.y) * k * k * (3.0 - 2.0 * k) })
+            }, 0.09, 70.0);
             fly.roads.push(road.clone());
+            // Its own points inside the town are the street's.
+            let out = road.points.iter().position(|p| outside(Vec2::new(p.x, p.z)) > 1.0).unwrap_or(0);
+            streets.extend(&road.points[out..]);
+            rotorwash::escort::Road::new(streets)
+        };
+        // The safe house where it ends, on the side with the levellest ground.
+        let refuge = town.map(|_| {
+            let (seed, style) = (fly.seed, fly.style());
+            let (end, way) = road.at(road.length() - 1.0);
+            let side = |k: f32| { let p = Vec2::new(end.x, end.z) + way.perp() * k * 17.0; (p, way.perp() * -k, land.eval(p.x, p.y, 4.0, seed, &style)) };
+            let price = |s: &(Vec2, Vec2, render::terrain_field::Sample)| (s.2.pos.y - end.y).abs() + if s.2.water > 0.0 { 50.0 } else { 0.0 };
+            let (a, b) = (side(1.0), side(-1.0));
+            let (p, front, _) = if price(&a) < price(&b) { a } else { b };
+            rotorwash::village::House { kind: rotorwash::village::HouseKind::Chalet, at: Vec3::new(p.x, end.y, p.y), heading: front.x.atan2(-front.y), paint: 1 }
+        });
+        let road = {
+            let mut road = road;
+            road.doors = town.zip(refuge).map(|(t, h)| {
+                let front = Vec3::new(h.heading.sin(), 0.0, -h.heading.cos());
+                [t.place(rotorwash::city::FRONT_DOOR) + Vec3::Y * rotorwash::city::KERB, h.at + front * (h.kind.size().0.y + 0.6)]
+            });
             road
         };
         // The village on it, each house on a level plot of its own.
         let (village, houses) = def.escort.as_ref().map_or((0.0, Vec::new()), |e| {
             let (seed, style) = (fly.seed, fly.style());
-            rotorwash::village::find(&rotorwash::escort::Road::new(road.points.clone()), e.village, &e.foes, |p| {
+            rotorwash::village::find(&road, e.village, &e.foes, |p| {
                 let s = land.eval(p.x, p.y, 4.0, seed, &style);
                 (s.water <= 0.0 && s.wet < 0.7).then_some(s.pos.y)
             })
@@ -518,12 +598,19 @@ impl Rotorwash {
         if let Some(e) = &mut def.escort { e.settle(village); }
         // Between the houses there is no forest: the plants thin out in a "town".
         if !houses.is_empty() {
-            let way = rotorwash::escort::Road::new(road.points.clone());
+            let way = &road;
             let middle = way.length() * village;
             let [from, to] = rotorwash::village::REACH;
             let edge = |side: f32| (0..=10).map(move |k| { let t = k as f32 / 10.0; (side, from + (to - from) * if side > 0.0 { t } else { 1.0 - t }) });
             let outline = edge(1.0).chain(edge(-1.0)).map(|(side, s)| { let (p, w) = way.at(middle + s); Vec2::new(p.x, p.z) + Vec2::new(-w.y, w.x) * side * 66.0 }).collect();
             fly.zones.push(render::zones::Zone::new("town", outline, 25.0));
+        }
+        let mut houses = houses;
+        if let Some(h) = refuge {
+            // A yard cleared of trees round it.
+            let c = Vec2::new(h.at.x, h.at.z);
+            fly.zones.push(render::zones::Zone::new("town", (0..8).map(|k| c + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * 24.0).collect(), 8.0));
+            houses.push(h);
         }
         for h in &houses {
             let size = h.kind.size().0 * 2.0 + Vec2::splat(2.0 * rotorwash::village::PLOT);
@@ -532,9 +619,9 @@ impl Rotorwash {
         // Where the gun trucks wait: at the end of a path of their own.
         if let Some(e) = &mut def.escort {
             let (seed, style) = (fly.seed, fly.style());
-            let way = rotorwash::escort::Road::new(road.points.clone());
+            let way = &road;
             let height = |p: Vec2| { let s = land.eval(p.x, p.y, 4.0, seed, &style); (s.water <= 0.0 && s.wet < 0.7).then_some(s.pos.y) };
-            e.park(&way, |p| height(p).filter(|_| houses.iter().all(|h| Vec2::new(h.at.x, h.at.z).distance(p) > h.kind.size().0.length() + 5.0)));
+            e.park(way, |p| height(p).filter(|_| houses.iter().all(|h| Vec2::new(h.at.x, h.at.z).distance(p) > h.kind.size().0.length() + 5.0)));
             for &(s, lane) in e.foes.iter().flat_map(|f| &f.parks) {
                 let (from, dir) = way.at(s);
                 let across = Vec2::new(-dir.y, dir.x) * lane.signum();
@@ -546,17 +633,6 @@ impl Rotorwash {
                 fly.roads.push(path);
             }
         }
-        // The town, wherever the land is flat enough for its streets.
-        def.populate(opts.people);
-        let town = def.city.as_ref().and_then(|_| {
-            let (seed, style) = (fly.seed, fly.style());
-            let mut taken = vec![(site, 250.0), (camp, 350.0)];
-            taken.extend(road.points.iter().step_by(2).map(|p| (Vec2::new(p.x, p.z), 25.0)));
-            crate::city::site(site, &taken, fly.towards_sun(), |p| { let s = land.eval(p.x, p.y, 20.0, seed, &style); (s.water <= 0.0 && s.wet < 0.8).then_some(s.pos.y) })
-        });
-        if let Some((t, rough)) = &town { eprintln!("town: at {:.0}, {:.0}, {:.1} km from the base, on land that differs {rough:.0} m", t.at.x, t.at.z, Vec2::new(t.at.x, t.at.z).distance(site) / 1000.0); }
-        let town = town.map(|t| t.0);
-        let mut houses = houses;
         if let Some(t) = &town {
             let size = rotorwash::city::SIZE;
             let centre = Vec2::new(t.at.x, t.at.z);
@@ -567,7 +643,7 @@ impl Rotorwash {
             // The guns round it, each on the flattest spot near its place.
             let (seed, style) = (fly.seed, fly.style());
             let height = |p: Vec2| { let s = land.eval(p.x, p.y, 4.0, seed, &style); (s.water <= 0.0 && s.wet < 0.7).then_some(s.pos.y) };
-            for at in def.guns.iter_mut().flat_map(|g| g.settle(t, |at| crate::city::level(at, |p| height(p).filter(|_| road.points.iter().all(|r| Vec2::new(r.x, r.z).distance(p) > 22.0))))).collect::<Vec<_>>() {
+            for at in def.guns.iter_mut().flat_map(|g| g.settle(t, |at| crate::city::level(at, |p| height(p).filter(|_| road.points().iter().all(|r| Vec2::new(r.x, r.z).distance(p) > 22.0))))).collect::<Vec<_>>() {
                 fly.pads.push(render::world_constraints::Footprint::rect(Vec2::new(at.x, at.z), Vec2::splat(20.0), t.heading, 8.0, Some(at.y)).bare(0.4));
             }
         }
@@ -580,10 +656,10 @@ impl Rotorwash {
         let camp = Plan::place(&def, base, heading, |x, z| fly.ground(x, z));
         let town_way = town.map_or(Vec::new(), |t| rotorwash::mission::route(camp.base, t.at, |x, z| fly.ground(x, z)));
         let plan = with_escort(camp.clone(), &def, &road, false, &fly);
-        let bridges = rotorwash::village::bridges(&rotorwash::escort::Road::new(road.points.clone()), village, &houses);
+        let bridges = rotorwash::village::bridges(&road, village, &houses);
         let plan = with_city(Plan { houses, bridges, ..plan }, &def, town, Sortie::Camp, &town_way, &fly);
         let homes = plan.houses.clone();
-        let mut game = Self { people_moved: None, village, town, camp: Some(camp), mission, town_way, over: 0.0, called: None, world: World::new(cockpit.clone(), plan), road, fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 8],
+        let mut game = Self { people_moved: None, riders: Default::default(), gone: [None; crate::soldiers::CIVILIANS], village, town, camp: Some(camp), mission, town_way, over: 0.0, called: None, world: World::new(cockpit.clone(), plan), road, fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 8],
             relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: KINDS.map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::new(land::Memory::with(&homes)), since_hit: 9.0, autocrew: false, wake: Wake::default(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), pilot_fire: false, crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, ended: 0.0, lingers: false, vr: false, gaze: None, arm: false, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
         game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
         if game.opts.remember { game.settings = Settings::load(); }
@@ -762,7 +838,7 @@ impl Rotorwash {
             // Behind the car, over the road.
             let (at, way) = e.road.at(0.0);
             let at = Vec2::new(at.x, at.z) - way * 260.0 + way.perp() * 60.0;
-            let y = self.fly.ground(at.x, at.y).max(world.plan.objective.y) + 70.0;
+            let y = self.fly.ground(at.x, at.y).max(world.plan.objective.y) + if self.town.is_some() { 110.0 } else { 70.0 };
             world.body = rotorwash::flight::Body::parked(Vec3::new(at.x, y, at.y), -way.x.atan2(-way.y));
             in_the_air(&mut world);
         } else if let Some(from) = world.plan.city.as_ref().filter(|c| aloft && c.hunt).map(|c| {
@@ -792,6 +868,7 @@ impl Rotorwash {
         }
         self.world = world;
         self.people_moved = None;
+        self.gone = [None; crate::soldiers::CIVILIANS];
         let parts = &self.parts;
         self.wrecks = Wrecks::new(&self.world.plan.targets, |kind| parts[KINDS.iter().position(|k| *k == kind).unwrap()].clone());
         self.sparks.clear();
@@ -1220,8 +1297,9 @@ impl Rotorwash {
         for e in self.world.events.clone() {
             match e {
                 Event::Impact { pos, hit } => self.shell(time, pos, hit),
-                Event::Destroyed { target } => self.blow_up(time, target),
+                Event::Destroyed { target } => { self.off_the_bed(time, target, 1.2); self.blow_up(time, target); }
                 Event::Disabled { target } => {
+                    self.off_the_bed(time, target, 0.5);
                     let t = self.world.plan.targets[target].clone();
                     self.since_hit = 0.0;
                     self.blast(t.pos + Vec3::Y * 1.3, 2.2, 0.4, 24.0);
@@ -1266,7 +1344,8 @@ impl Rotorwash {
                 Event::Call { call } => {
                     use rotorwash::escort::Call;
                     self.say(match call {
-                        Call::Hello => "DRIVER: GOOD TO SEE YOU UP THERE. HALF A MINUTE, THEN WE LEAVE.",
+                        Call::Hello => "DRIVER: GOOD TO SEE YOU UP THERE. THEY COME OUT IN A MOMENT.",
+                        Call::Boarding => "DRIVER: HERE THEY ARE. DOORS OPEN.",
                         Call::Ready => "DRIVER: ENGINE'S WARM. TEN SECONDS.",
                         Call::Area => "COMMAND: ENEMIES REPORTED AHEAD. SEARCH THE MARKED AREA.",
                         Call::Exact => "COMMAND: ENEMIES AHEAD, WE KNOW ALMOST WHERE. FIND THEM.",
@@ -1318,6 +1397,7 @@ impl Rotorwash {
             }
         }
         if let Some(c) = &mut self.world.plan.city { if let Some(m) = &mut self.people_moved { m.append(&mut c.crowd.changed); } }
+        self.citizens(time);
         self.wake.tick(&self.world);
         self.burn();
         let fly = &self.fly;
@@ -1355,6 +1435,39 @@ impl Rotorwash {
         self.sparks.emit(time, &Emitter { position: pos, radius: 0.25 * size, spread: 0.42, speed: [3.0 * size.sqrt(), 13.0 * size.sqrt()], count: (240.0 * size) as u32, life: [0.7, 1.7], size: [0.10 * size.sqrt(), 0.34 * size.sqrt()],
             color: [Vec3::new(0.20, 0.155, 0.11).extend(0.85), Vec3::new(0.32, 0.28, 0.22).extend(0.0)], gravity: 9.8, drag: 1.1, turbulence: 1.0, ..Emitter::dust() });
         for k in 0..3 { self.fx.ground_dust(time, pos + Vec3::Y * 0.4 * size, Vec3::Y * (1.2 + k as f32 * 1.4) * size, (0.8 + 0.25 * k as f32) * size); }
+    }
+    /// The man on a pick-up that is hit goes the way of those on foot.
+    fn off_the_bed(&mut self, time: f32, k: usize, force: f32) {
+        let t = self.world.plan.targets[k].clone();
+        if !matches!(t.kind, TargetKind::Pickup | TargetKind::Rocket) { return; }
+        let fly = &self.fly;
+        let from = t.pos + Vec3::Y * 0.7;
+        let much = self.wrecks.bodies.fell(k, &t, from, force, |x, z| fly.ground(x, z));
+        self.blood(time, t.pos + Vec3::Y * 1.8, from, much);
+    }
+    /// The town's people who were hit this tick fall as the soldiers do, those
+    /// nearest to it first; past what there is room for the rest just lie down.
+    fn citizens(&mut self, time: f32) {
+        let Some(c) = &mut self.world.plan.city else { return };
+        let mut fallen = std::mem::take(&mut c.crowd.fallen);
+        if fallen.is_empty() { return; }
+        fallen.sort_by(|a, b| b.force.total_cmp(&a.force));
+        let clock = self.world.clock();
+        for (n, f) in fallen.into_iter().enumerate() {
+            let w = self.world.plan.city.as_ref().unwrap().crowd.walks[f.who as usize];
+            let at = w.at(clock);
+            if n >= CITIZENS_AT_ONCE { continue; }
+            let way = w.way(clock) * if w.walk < 0.0 { -1.0 } else { 1.0 };
+            let stood = Affine3A::from_rotation_translation(Quat::from_rotation_y(-way.x.atan2(-way.y)), at);
+            let fly = &self.fly;
+            let floor = at.y;
+            // They lie on the pavement, which the land knows nothing of.
+            let Some((place, much)) = self.wrecks.bodies.citizen(stood, crate::city::shirt(f.who as usize), f.from, f.force, |x, z| fly.ground(x, z).max(floor)) else { continue };
+            // Whose body lay there comes back as one of those who just lie down.
+            let before = self.gone[place].replace(f.who);
+            if let Some(moved) = &mut self.people_moved { moved.extend(before); moved.push(f.who); }
+            self.blood(time, at + Vec3::Y * 1.1, f.from, much);
+        }
     }
     /// A shell of the gun bursts: earth flies, or steel sparks and burns.
     fn shell(&mut self, time: f32, pos: Vec3, hit: bool) {
@@ -1509,15 +1622,26 @@ impl Rotorwash {
             if let (Some(people), Some(site)) = (&mut layout.people, &self.town) {
                 // Another sortie: everybody goes their way again. Otherwise only who was startled.
                 match (&mut self.people_moved, &self.world.plan.city) {
-                    (Some(moved), Some(c)) => for i in moved.drain(..) { people.set_walk(i as usize, &c.crowd.walks[i as usize]); },
+                    (Some(moved), Some(c)) => for i in moved.drain(..) {
+                        let mut w = c.crowd.walks[i as usize];
+                        // Their body lies there in their place.
+                        if self.gone.contains(&Some(i)) { w.middle.y -= 60.0; }
+                        people.set_walk(i as usize, &w);
+                    },
                     (Some(_), None) => {}
                     (None, city) => {
                         let idle;
-                        let crowd = match city { Some(c) => &c.crowd, None => { idle = rotorwash::city::Crowd::new(site, people.len()); &idle } };
+                        let crowd = match city { Some(c) => &c.crowd, None => { idle = rotorwash::city::Crowd::new(site, people.len() - rotorwash::escort::RIDERS); &idle } };
                         for (i, w) in crowd.walks.iter().enumerate() { people.set_walk(i, w); }
                         self.people_moved = Some(Vec::new());
                     }
                 }
+                // The last of them ride along with the escort.
+                let now = self.world.clock();
+                let stage = self.world.plan.escort.as_ref().map_or(Default::default(), |e| e.riders());
+                if self.riders.0 != stage || now < self.riders.1 { self.riders = (stage, now); }
+                let first = people.len() - rotorwash::escort::RIDERS;
+                for n in 0..rotorwash::escort::RIDERS { people.set_walk(first + n, &rider(&self.world, self.riders, n)); }
                 people.flush(frame.gpu, renderer, self.world.clock() - (1.0 - alpha) / TICK_HZ)?;
                 clock.lap("people");
             }
@@ -1856,7 +1980,7 @@ impl Game for Rotorwash {
             ["village", back, up] => {
                 let f = |s: &str| s.parse::<f32>().map_err(|_| format!("village: {s} is not a number"));
                 let share = self.village;
-                let road = rotorwash::escort::Road::new(self.road.points.clone());
+                let road = self.road.clone();
                 // Past the middle (BACK below 0) it looks on, down the street.
                 let start = road.length() * share - f(back)?;
                 let (at, from) = (road.at(start + f(back)?.max(70.0)).0, road.at(start).0);

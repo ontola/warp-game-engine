@@ -177,6 +177,8 @@ pub fn things() -> Vec<(Thing, Vec2, f32)> {
             if dice(i, 20) < 0.42 { continue; }
             let paint = (dice(i, 21) * 5.0) as usize;
             let along = (k as f32 - if side < 2 { 3.0 } else { 2.0 }) * 6.6;
+            // The VIP walks to their car there.
+            if side == 0 && (c + Vec2::new(along, -h.y)).distance(rotorwash::city::FRONT_DOOR) < 7.0 { continue; }
             let flip = if dice(i, 22) < 0.12 { PI } else { 0.0 };
             o.push(match side { 0 => (Thing::Car(paint), c + Vec2::new(along, -h.y - 1.4), PI * 0.5 + flip), 1 => (Thing::Car(paint), c + Vec2::new(along, h.y + 1.4), -PI * 0.5 + flip),
                 2 => (Thing::Car(paint), c + Vec2::new(-h.x - 1.4, along), flip), _ => (Thing::Car(paint), c + Vec2::new(h.x + 1.4, along), PI + flip) });
@@ -244,6 +246,9 @@ pub fn held(city: &rotorwash::city::City, n: Option<usize>, k: usize, time: f32)
     } else { Affine3A::from_rotation_translation(turn * Quat::from_rotation_y(dice(i, 46) * 5.0) * Quat::from_rotation_x(-PI * 0.5), place + Vec3::Y * 0.06) })
 }
 
+/// Which of the shirts person `i` wears.
+pub fn shirt(i: usize) -> usize { (dice(i, 33) * crate::soldiers::SHIRTS.len() as f32) as usize }
+
 /// The people's bodies and clothes; where they go comes from the simulation.
 pub fn people(scene: &mut Scene, count: usize) -> Crowd {
     // Their mesh is never drawn: they are Warp Humans.
@@ -252,6 +257,9 @@ pub fn people(scene: &mut Scene, count: usize) -> Crowd {
     let seats: Vec<Seat> = (0..count).map(|i| Seat { pos: Vec3::ZERO, yaw: 0.0, scale: 1.56 + 0.32 * dice(i, 30), width: 1.0, phase: dice(i, 31), tempo: dice(i, 32), hop: 0.0, body: none, arms: none }).collect();
     crowd.set_seats(scene, &seats, Vec2::ZERO);
     crowd.set_humans(11, &seats);
+    for i in 0..count { crowd.set_human_shirt(i, crate::soldiers::SHIRTS[shirt(i)]); }
+    // The leader in white, and the two who guard them in black.
+    for (n, c) in [[0.05; 3], [0.92, 0.92, 0.90], [0.05; 3]].into_iter().enumerate() { crowd.set_human_shirt(count - rotorwash::escort::RIDERS + n, c); }
     crowd
 }
 

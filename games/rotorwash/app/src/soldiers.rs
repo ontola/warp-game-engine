@@ -42,16 +42,21 @@ pub const SPLASHES: usize = 3;
 /// Who of them stands at the gun on a pick-up, and who with a rocket launcher.
 const GUNNER: usize = 0;
 const ROCKETS: usize = 2;
-/// Different men.
+/// Different men, and after them different people of the town.
 pub const MEN: usize = 3;
+const FOLK: usize = 3;
+/// How many of the town's people can lie there as bodies of their own at once.
+pub const CIVILIANS: usize = 24;
+/// The colours of the people's shirts, sRGB: a body wears the one it had on its feet.
+pub const SHIRTS: [[f32; 3]; 8] = [[0.62, 0.13, 0.11], [0.15, 0.27, 0.47], [0.76, 0.73, 0.66], [0.20, 0.36, 0.23], [0.74, 0.54, 0.18], [0.18, 0.18, 0.20], [0.46, 0.22, 0.42], [0.42, 0.57, 0.66]];
 
 /// One of the men as built: his meshes (materials still numbers), and where
 /// his joints are, feet on the origin, his front towards -Z.
 struct Man {
     model: Character,
     /// Him alive, in the parts that turn against each other ([`LIVING`]), and
-    /// thinned out for a thermal sight.
-    living: [[ClusterMesh; 2]; LIVING],
+    /// thinned out for a thermal sight. The town's people walk as Warp Humans.
+    living: Option<[[ClusterMesh; 2]; LIVING]>,
     /// What those turn about: his waist, neck and shoulders.
     pivots: [Vec3; 3],
     pieces: Vec<(ClusterMesh, Vec3)>,
@@ -75,7 +80,7 @@ const GEAR: u32 = 1000;
 
 fn men() -> &'static [Man] {
     static ALL: OnceLock<Vec<Man>> = OnceLock::new();
-    ALL.get_or_init(|| (0..MEN).map(|k| build(k).unwrap_or_else(|e| panic!("soldier {k}: {e}"))).collect())
+    ALL.get_or_init(|| (0..MEN + FOLK).map(|k| build(k).unwrap_or_else(|e| panic!("soldier {k}: {e}"))).collect())
 }
 
 /// The segment a piece belongs to.
@@ -86,13 +91,16 @@ fn segment_of(piece: usize) -> usize {
 fn build(k: usize) -> Result<Man, String> {
     use render::humans::{Constraints, Fabric, Fit, Garment, Instance, Top};
     let rig = Character::animation_rig_from_bytes(include_bytes!("../../../../engine/assets/humans/rig/player-rig.json"), include_bytes!("../../../../engine/assets/humans/rig/player.anim.bin"))?;
-    let cloth = DYES[k];
-    let person = Instance::person([73, 211, 508][k], Vec3::ZERO, 0.0, &Constraints { height_m: Some([1.80, 1.74, 1.86][k]), shirt: Some(cloth) })
-        .with_garment(Garment { top: Top::Pullover, fit: Fit::Loose, fabric: Fabric::Cotton });
+    // Somebody of the town has clothes of their own and nothing in their hands.
+    let armed = k < MEN;
+    let (n, k) = (k, k % MEN);
+    let cloth = if armed { DYES[k] } else { SHIRTS[k] };
+    let person = Instance::person([73, 211, 508, 1021, 77, 340][n], Vec3::ZERO, 0.0, &Constraints { height_m: Some([1.80, 1.74, 1.86, 1.76, 1.67, 1.71][n]), shirt: Some(cloth) })
+        .with_garment(Garment { top: if n == 4 { Top::TShirt } else { Top::Pullover }, fit: if armed { Fit::Loose } else { Fit::Regular }, fabric: Fabric::Cotton });
     // Gloves, knee pads and boots over fatigues.
     let kit = Riding { gloves: [0.17, 0.16, 0.13], sleeves: cloth, trousers: cloth, pads: [0.20, 0.19, 0.15], shoes: [[0.24, 0.17, 0.11], [0.36, 0.27, 0.17], [0.13, 0.12, 0.10]][k] };
-    let style = Tailoring { riding: Some(kit), helmet: true, shades: (k == 1).then_some([0.03; 3]), beard: Some([Beard::Full, Beard::Stubble, Beard::Full][k]), ..Default::default() };
-    let mut model = rig.warp_human_styled(&person, None, Some([27.0, 38.0, 31.0][k]), true, false, Some(&style))?;
+    let style = if armed { Tailoring { riding: Some(kit), helmet: true, shades: (k == 1).then_some([0.03; 3]), beard: Some([Beard::Full, Beard::Stubble, Beard::Full][k]), ..Default::default() } } else { Tailoring::default() };
+    let mut model = rig.warp_human_styled(&person, None, Some([27.0, 38.0, 31.0, 34.0, 25.0, 52.0][n]), true, false, Some(&style))?;
     model.simplify(0.5, 0.0025);
 
     // He stands with one foot ahead and his knees bent, the rifle to his shoulder.
@@ -110,16 +118,18 @@ fn build(k: usize) -> Result<Man, String> {
     // The stock in his right shoulder, his cheek nearly on it.
     let grip = {
         let right = chest + Vec3::new(-0.115, -0.13 - 0.02 * k as f32, 0.20);
+        if !armed { hold.apply(&mut pose, chest + Vec3::new(-0.27, -0.50, 0.10), chest + Vec3::new(0.27, -0.46, 0.16)) } else {
         // The other hand holds the guard from below.
         hold.apply(&mut pose, right, right + ahead * 0.275 + Vec3::new(0.012, -0.012, 0.0))
+        }
     };
     let along = Quat::from_rotation_arc(Vec3::Z, ahead);
     let palm = |left: bool| {
         let back = if left { Vec3::X } else { Vec3::NEG_X };
         along * Quat::from_mat3(&glam::Mat3::from_cols(Vec3::Z, back, Vec3::Z.cross(back))) * render::humans::hand_frame(left).inverse()
     };
-    hold.orient_primary(&mut pose, palm(false));
-    hold.orient_support(&mut pose, along * Quat::from_rotation_z(-1.35) * along.inverse() * palm(true));
+    if armed { hold.orient_primary(&mut pose, palm(false)); }
+    if armed { hold.orient_support(&mut pose, along * Quat::from_rotation_z(-1.35) * along.inverse() * palm(true)); }
 
     // Turn him to the game's front, soles on the ground.
     let turned = Affine3A::from_rotation_y(std::f32::consts::PI);
@@ -152,7 +162,7 @@ fn build(k: usize) -> Result<Man, String> {
     let of: Vec<usize> = model.joints().map(|(name, _)| cut::segment(name)).collect();
     let posed = model.posed_surfaces(&mut Scene::default(), &pose, stand);
     let part = |segment: usize| -> Vec<Vec3> { posed.iter().flat_map(|(_, v, _, joints)| v.iter().zip(joints)).filter(|(_, j)| of[**j] == segment).map(|(v, _)| v.pos.into()).collect() };
-    let gear = [helmet(&part(2), k), vest(&part(1), hips.y, neck, k), rifle(stand.transform_point3(grip), stand.transform_vector3(ahead))];
+    let gear = if !armed { Default::default() } else { [helmet(&part(2), k), vest(&part(1), hips.y, neck, k), rifle(stand.transform_point3(grip), stand.transform_vector3(ahead))] };
     let cut_up = |model: &Character| -> Result<Vec<(ClusterMesh, Vec3)>, String> {
         let (body, face) = model.cut(&pose, stand);
         let mut pieces = Vec::new();
@@ -188,14 +198,14 @@ fn build(k: usize) -> Result<Man, String> {
             ClusterMesh::build(&parts)
         })
     };
-    let day = alive(&model);
+    let day = armed.then(|| alive(&model));
     // In pieces he lies still, and further off; and the eye has all it needs
     // of him: thin him out further for the warm ones.
     model.simplify(0.6, 0.008);
     let mut pieces = cut_up(&model)?;
     // On a truck he is drawn once for every state it can be in.
     model.simplify(0.5, 0.012);
-    let aboard = {
+    let aboard = if !armed { Vec::new() } else {
         let mut pose = pose.clone();
         let [right, left] = if k == ROCKETS { [Vec3::new(0.15, 1.47, -0.30), Vec3::new(0.10, 1.50, -0.56)] } else { [Vec3::new(0.075, 1.22, -0.37), Vec3::new(-0.075, 1.22, -0.37)] }.map(|p| stand.inverse().transform_point3(p));
         hold.apply(&mut pose, right, left);
@@ -205,10 +215,9 @@ fn build(k: usize) -> Result<Man, String> {
         own.chain(gear[0].iter().chain(&gear[1]).map(|p| Primitive { material: p.material, vertices: p.vertices.clone(), indices: p.indices.clone(), ..Default::default() })).filter(|p| !p.indices.is_empty()).collect()
     };
     model.simplify(0.4, 0.03);
-    let mut night = alive(&model).into_iter();
-    let living = day.map(|d| [d, night.next().unwrap()]);
+    let living = day.map(|day| { let mut night = alive(&model).into_iter(); day.map(|d| [d, night.next().unwrap()]) });
     let mut warm: Vec<ClusterMesh> = cut_up(&model)?.into_iter().zip(&pieces).map(|((mesh, middle), p)| moved(mesh, middle - p.1)).collect();
-    for mut prims in gear {
+    for mut prims in gear.into_iter().filter(|g| !g.is_empty()) {
         let (lo, hi) = prims.iter().flat_map(|p| &p.vertices).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| (lo.min(v.pos.into()), hi.max(v.pos.into())));
         let middle = (lo + hi) * 0.5;
         for v in prims.iter_mut().flat_map(|p| &mut p.vertices) { v.pos = (Vec3::from(v.pos) - middle).to_array(); }
@@ -376,7 +385,14 @@ fn camouflage() -> image::RgbaImage {
 
 /// Scene meshes of one man, as an eye and as a thermal sight sees them.
 #[derive(Clone)]
-pub struct Meshes { pub aboard: Vec<(Primitive, u32)>, pub living: [[usize; 2]; LIVING], pub pieces: Vec<[usize; 1 + HEAT]> }
+pub struct Meshes {
+    /// Him on the bed of a pick-up, his feet on the origin.
+    pub aboard: Option<[usize; 2]>,
+    pub living: Option<[[usize; 2]; LIVING]>,
+    pub pieces: Vec<[usize; 1 + HEAT]>,
+    /// The town's people: the same pieces for every shirt.
+    pub shirts: Vec<Vec<[usize; 1 + HEAT]>>,
+}
 
 /// Blood on the ground: cold, and warm in each step.
 pub type Stain = [usize; 1 + HEAT];
@@ -399,29 +415,35 @@ pub fn add(scene: &mut Scene, coat: i32, cloth: i32) -> (Vec<Meshes>, Vec<Stain>
     // Helmet and vest shield it, the rifle is hardly warmer than the grass.
     let kit: [u32; HEAT] = steps.map(|s| warm(5_500.0 * s, 0.25));
     let steel = warm(1_800.0, 0.25);
-    let all = men().iter().enumerate().map(|(k, man)| {
+    let all = men().iter().enumerate().map(|(n, man)| {
+        let (armed, k) = (n < MEN, n % MEN);
         let dye = DYES[k].map(|c| c * 1.25);
         let fatigues = dyed(scene, dye, camo, 0.92, 1.0);
         let gear = [dyed(scene, dye, camo, 0.92, 0.35), dyed(scene, [[0.40, 0.36, 0.27], [0.50, 0.42, 0.30], [0.29, 0.30, 0.23]][k], cloth, 0.95, 1.0), steel_blue, wood,
             dyed(scene, [[0.62, 0.55, 0.42], [0.34, 0.36, 0.28], [0.58, 0.55, 0.50]][k], cloth, 0.95, 1.0)];
         let mut own = man.model.surface_materials(scene);
         // Top, sleeves and trousers.
-        for (m, tag) in own.iter_mut().zip(man.model.surface_tags()) { match tag { 12 | 14 | 61 => *m = fatigues, 17 => *m = steel_blue, _ => {} } }
+        for (m, tag) in own.iter_mut().zip(man.model.surface_tags()) { match tag { 12 | 14 | 61 if armed => *m = fatigues, 17 if armed => *m = steel_blue, _ => {} } }
+        let shirt: Vec<u32> = own.iter().zip(man.model.surface_tags()).filter(|(_, tag)| matches!(tag, 12 | 14)).map(|(m, _)| *m).collect();
         let day = |m: u32| match m { cut::CAP => flesh, m if m >= GEAR => gear[(m - GEAR) as usize], m => own[m as usize] };
         let hot = |m: u32, step: usize| match m { cut::CAP => bare[step], m if m == GEAR + 2 || m == GEAR + 3 => steel, m if m == GEAR => kit[step], _ => dressed[step] };
         let mut add = |mesh: &ClusterMesh, f: &dyn Fn(u32) -> u32| scene.add_mesh(&copy(mesh).with_materials(f));
-        // Those on the trucks are part of them: only two are asked for. Each
-        // part comes with its material for the thermal sight.
-        let aboard = if k == 1 { Vec::new() } else { man.aboard.iter().map(|p| (Primitive { material: day(p.material), vertices: p.vertices.clone(), indices: p.indices.clone(), ..Default::default() }, hot(p.material, 0))).collect() };
-        let living = std::array::from_fn(|i| [add(&man.living[i][0], &day), add(&man.living[i][1], &|m| hot(m, 0))]);
+        // The ones who ride on trucks.
+        let aboard = (armed && k != 1).then(|| { let mesh = ClusterMesh::build(&man.aboard.iter().map(Primitive::part).collect::<Vec<_>>()); [add(&mesh, &day), add(&mesh, &|m| hot(m, 0))] });
+        let living = man.living.as_ref().map(|l| std::array::from_fn(|i| [add(&l[i][0], &day), add(&l[i][1], &|m| hot(m, 0))]));
         let pieces: Vec<[usize; 2]> = man.pieces.iter().zip(&man.warm).map(|((mesh, _), warm)| [add(mesh, &day), add(warm, &|m| hot(m, 0))]).collect();
         // Colder is the same shape in another material.
-        let pieces = pieces.into_iter().map(|[day, warm]| std::array::from_fn(|n| match n {
+        let pieces: Vec<[usize; 1 + HEAT]> = pieces.into_iter().map(|[day, warm]| std::array::from_fn(|n| match n {
             0 => day,
             1 => warm,
             n => scene.mesh_with_materials(warm, &[(bare[0], bare[n - 1]), (dressed[0], dressed[n - 1]), (kit[0], kit[n - 1])]),
         })).collect();
-        Meshes { aboard, living, pieces }
+        let shirts = if armed { Vec::new() } else { SHIRTS.iter().map(|c| {
+            let dye = scene.add_material(Material { tint: c.map(|c| c.powf(2.2)), layer: cloth, roughness: 0.92, flags: 0, scale: 1.0, metal: 0.0 });
+            let swap: Vec<(u32, u32)> = shirt.iter().map(|m| (*m, dye)).collect();
+            pieces.iter().map(|p: &[usize; 1 + HEAT]| { let mut p = *p; p[0] = scene.mesh_with_materials(p[0], &swap); p }).collect()
+        }).collect() };
+        Meshes { aboard, living, pieces, shirts }
     }).collect();
     // A thin film is as cold as the grass almost at once, the pool stays warm.
     let glow: [[u32; crate::blood::SHADES]; HEAT] = steps.map(|s| [0.12, 0.19, 0.30, 0.50, 0.90].map(|thick| scene.add_material(Material { tint: [0.05; 3], layer: -1, roughness: 0.95, flags: EMISSIVE, scale: 24_000.0 * s * thick / 0.05, metal: 0.0 })));
@@ -464,26 +486,22 @@ struct Corpse {
     thrown: f32,
 }
 
-/// Those who went down, by target.
+/// Those who went down, by target, and after those the people of the town.
 #[derive(Default)]
-pub struct Bodies { corpses: Vec<Option<Corpse>>, aims: Vec<Aim>, clock: f32, phys: Option<Physics>, seed: u32, next: u32 }
-
-/// The man on the bed of a pick-up, with or without rockets, his feet where
-/// he stands there.
-pub fn aboard(men: &[Meshes], rockets: bool) -> impl Iterator<Item = Primitive> + '_ {
-    men[if rockets { ROCKETS } else { GUNNER }].aboard.iter().map(move |(p, _)| crate::kit::place(Primitive { material: p.material, vertices: p.vertices.clone(), indices: p.indices.clone(), ..Default::default() }, at(crate::models::on_bed(rockets))))
-}
-
-/// His materials by day, each with the one the thermal sight sees.
-pub fn warm_crew(men: &[Meshes], rockets: bool) -> Vec<(u32, u32)> {
-    let mut out: Vec<(u32, u32)> = men[if rockets { ROCKETS } else { GUNNER }].aboard.iter().map(|(p, warm)| (p.material, *warm)).collect();
-    out.sort_unstable();
-    out.dedup_by_key(|m| m.0);
-    out
-}
+pub struct Bodies { corpses: Vec<Option<Corpse>>, targets: usize, aims: Vec<Aim>, clock: f32, phys: Option<Physics>, seed: u32, next: u32 }
 
 /// Which of the men target `k` is.
-pub fn who(k: usize) -> usize { k % MEN }
+pub fn who(k: usize, kind: TargetKind) -> usize { match kind { TargetKind::Pickup => GUNNER, TargetKind::Rocket => ROCKETS, _ => k % MEN } }
+
+/// Which of the men the body in the town's place `n` is, and in which shirt.
+pub fn citizen(n: usize) -> (usize, usize) { (MEN + n % FOLK, n % SHIRTS.len()) }
+
+/// Where the man on a pick-up at `stood` has his feet, `swing` round.
+pub fn post(stood: Affine3A, kind: TargetKind, swing: f32) -> Affine3A {
+    let rockets = kind == TargetKind::Rocket;
+    let about = if rockets { crate::models::on_bed(true) } else { Vec3::Z * 0.95 };
+    stood * at(about) * Affine3A::from_rotation_y(-swing) * at(crate::models::on_bed(rockets) - about)
+}
 
 /// Where somebody looks and points his weapon: a tick ago and now.
 #[derive(Clone, Copy, Debug, Default)]
@@ -504,7 +522,7 @@ fn lie(p: Vec3, ground: &impl Fn(f32, f32) -> f32) -> (Vec3, Vec3) {
 }
 
 impl Bodies {
-    pub fn new(count: usize) -> Self { Self { corpses: (0..count).map(|_| None).collect(), aims: vec![Aim::default(); count], clock: 0.0, phys: None, seed: 0x51f1_5eed, next: 0 } }
+    pub fn new(count: usize) -> Self { Self { corpses: (0..count + CIVILIANS).map(|_| None).collect(), targets: count, aims: vec![Aim::default(); count], clock: 0.0, phys: None, seed: 0x51f1_5eed, next: 0 } }
 
     fn random(&mut self) -> f32 {
         self.seed ^= self.seed << 13;
@@ -557,7 +575,7 @@ impl Bodies {
     pub fn living(&self, k: usize, i: usize, alpha: f32) -> Affine3A {
         let Some(a) = self.aims.get(k) else { return Affine3A::IDENTITY };
         let mix = |v: [f32; 2]| v[0] + (v[1] - v[0]) * alpha;
-        let [waist, neck, shoulders] = men()[who(k)].pivots;
+        let [waist, neck, shoulders] = men()[k % MEN].pivots;
         let about = |p: Vec3, q: Quat| at(p) * Affine3A::from_quat(q) * at(-p);
         let hips = Affine3A::from_rotation_y(-mix(a.turn));
         if i == 0 { return hips; }
@@ -578,11 +596,32 @@ impl Bodies {
     /// Target `k`, who stood there until now, is hit by a burst at `from`,
     /// `force` 0 (its edge) to 1 (on him) and more. Gives how much blood flies.
     pub fn fell(&mut self, k: usize, t: &Target, from: Vec3, force: f32, ground: impl Fn(f32, f32) -> f32) -> f32 {
+        let stood = if t.kind == TargetKind::Man { Affine3A::from_rotation_translation(Quat::from_rotation_y(-t.heading - self.aims[k].turn[1] - self.aims[k].chest[1]), t.pos) }
+            else { post(crate::wrecks::between(t, 1.0), t.kind, self.aims[k].turn[1]) };
+        self.drop(k, who(k, t.kind), stood, from, force, ground)
+    }
+
+    /// Somebody of the town at `stood`, in shirt `shirt`, goes down like that.
+    /// Gives the place for their body and how much blood flies; none when
+    /// everybody there fell only just now.
+    pub fn citizen(&mut self, stood: Affine3A, shirt: usize, from: Vec3, force: f32, ground: impl Fn(f32, f32) -> f32) -> Option<(usize, f32)> {
+        let places = 0..CIVILIANS;
+        let age = |b: &Self, n: usize| b.corpses[b.targets + n].as_ref().map_or(f32::MAX, |c| c.age);
+        // One in the right shirt, or any that is free, or the oldest.
+        let n = places.clone().find(|&n| citizen(n).1 == shirt && age(self, n) == f32::MAX).or_else(|| places.max_by(|a, b| age(self, *a).total_cmp(&age(self, *b))))?;
+        if age(self, n) < SETTLES + 1.0 { return None; }
+        let k = self.targets + n;
+        self.corpses[k] = None;
+        let much = self.drop(k, citizen(n).0, stood, from, force, ground);
+        Some((n, much))
+    }
+
+    fn drop(&mut self, k: usize, man: usize, stood: Affine3A, from: Vec3, force: f32, ground: impl Fn(f32, f32) -> f32) -> f32 {
         if self.corpses.get(k).is_none_or(Option::is_some) { return 0.0; }
-        let stood = Affine3A::from_rotation_translation(Quat::from_rotation_y(-t.heading - self.aims[k].turn[1] - self.aims[k].chest[1]), t.pos);
-        let away = ((t.centre() - from) * Vec3::new(1.0, 0.0, 1.0)).normalize_or(stood.transform_vector3(Vec3::Z));
-        let (at, up) = lie(t.pos + away * if force > MAIMS { 0.5 } else { 0.0 }, &ground);
-        self.corpses[k] = Some(Corpse { man: who(k), stood, rig: None, moved: [[Mat4::IDENTITY; 2]; SEGMENTS], loose: [None; PIECES], age: 0.0,
+        let feet = Vec3::from(stood.translation);
+        let away = ((feet + Vec3::Y - from) * Vec3::new(1.0, 0.0, 1.0)).normalize_or(stood.transform_vector3(Vec3::Z));
+        let (at, up) = lie(feet + away * if force > MAIMS { 0.5 } else { 0.0 }, &ground);
+        self.corpses[k] = Some(Corpse { man, stood, rig: None, moved: [[Mat4::IDENTITY; 2]; SEGMENTS], loose: [None; PIECES], age: 0.0,
             stain: (at, up, if force >= BURSTS { 1.7 } else if force > MAIMS { 1.1 } else { 0.7 }), thrown: away.x.atan2(away.z) });
         if force >= BURSTS { self.tear(k, from, 5.5 + 3.5 * force.min(1.5), 0..PIECES); return 1.0; }
         let speed = 2.0 + 9.0 * force;
@@ -595,7 +634,7 @@ impl Bodies {
         if force > 0.25 { self.tear(k, from, 3.0 + 4.0 * force, HELMET..HELMET + 1); }
         if force > MAIMS {
             // The nearest arm or leg goes, now and then a second one.
-            let man = &men()[who(k)];
+            let man = &men()[man];
             let mut limbs = [3usize, 5, 7, 9].map(|l| (stood.transform_point3(man.pieces[l].1).distance(from), l));
             limbs.sort_by(|a, b| a.0.total_cmp(&b.0));
             let lost = 1 + usize::from(r[3] > 0.3);
@@ -630,7 +669,7 @@ impl Bodies {
         for i in pieces {
             let r: [f32; 7] = std::array::from_fn(|_| self.random());
             let Some(c) = &mut self.corpses[k] else { return };
-            if c.loose[i].is_some() { continue; }
+            if c.loose[i].is_some() || i >= men()[c.man].pieces.len() { continue; }
             let (_, rot, pos) = c.piece(i, 1.0).to_scale_rotation_translation();
             let out = ((pos - from) * Vec3::new(1.0, 0.5, 1.0)).normalize_or(Vec3::Y);
             let vel = (out * (0.75 + 0.45 * r[0]) + Vec3::new(r[1], 0.0, r[2]) * 0.4 + Vec3::Y * (0.55 + 0.45 * r[3])) * speed;

@@ -8,7 +8,7 @@ use crate::mission::{Plan, Target, TargetKind, Waypoint};
 use crate::spotting::Area;
 use crate::village::{self, House, HouseKind};
 use glam::{IVec2, Vec2, Vec3};
-use kern::walk::Walk;
+pub use kern::walk::Walk;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -145,6 +145,42 @@ impl Site {
     }
 }
 
+/// Where the car waits for the leader: in the street before one of the houses
+/// beside the market (in the town's directions, like all of these).
+pub const PICK_UP: Vec2 = Vec2::new(56.5, -72.0);
+/// The front door of that house.
+pub const FRONT_DOOR: Vec2 = Vec2::new(56.5, -58.4);
+
+/// Where a street leaves the town, and which way it goes there.
+pub fn exits() -> Vec<(Vec2, Vec2)> {
+    let mut out = Vec::new();
+    for s in [-1.0f32, 1.0] {
+        for i in 0..=BLOCKS.x { out.push((Vec2::new((i - BLOCKS.x / 2) as f32 * PITCH.x, s * SIZE.y * 0.5), Vec2::Y * s)); }
+        for j in 0..=BLOCKS.y { out.push((Vec2::new(s * SIZE.x * 0.5, (j - BLOCKS.y / 2) as f32 * PITCH.y), Vec2::X * s)); }
+    }
+    out
+}
+
+/// The way the car takes from [`PICK_UP`] through the streets to one of the
+/// [`exits`], its corners rounded.
+pub fn way_out((edge, out): (Vec2, Vec2)) -> Vec<Vec2> {
+    let mut turns = vec![PICK_UP];
+    if out.x == 0.0 { turns.push(Vec2::new(edge.x, PICK_UP.y)); } else if edge.y != PICK_UP.y {
+        // By the next street over.
+        let x = if out.x > 0.0 { PITCH.x } else { 0.0 };
+        turns.extend([Vec2::new(x, PICK_UP.y), Vec2::new(x, edge.y)]);
+    }
+    turns.push(edge);
+    let mut way = vec![PICK_UP];
+    for k in 1..turns.len() - 1 {
+        const WIDE: f32 = 9.0;
+        let (a, b) = (turns[k] + (turns[k - 1] - turns[k]).normalize() * WIDE, turns[k] + (turns[k + 1] - turns[k]).normalize() * WIDE);
+        way.extend((0..=6).map(|i| { let t = i as f32 / 6.0; a.lerp(turns[k], t).lerp(turns[k].lerp(b, t), t) }));
+    }
+    way.push(edge);
+    way
+}
+
 /// The same number 0 to 1 for the same `i` and `k`.
 pub fn dice(i: usize, k: u32) -> f32 {
     let mut v = (i as u32).wrapping_mul(0x9e37_79b9) ^ k.wrapping_mul(0x85eb_ca6b);
@@ -204,6 +240,9 @@ pub fn houses(site: &Site) -> Vec<House> {
 /// of it to either side.
 pub const STALLS: [f32; 2] = [0.42, 0.74];
 const STALL: f32 = 0.075;
+/// The strips people walk in, metres wide, and how many fit on a pavement.
+const LANE: f32 = 1.0;
+const LANES: usize = 4;
 
 /// Where between those rows somebody walks, for `t` from 0 to 1.
 fn between_stalls(t: f32) -> f32 {
@@ -219,7 +258,12 @@ struct Ring { middle: Vec2, half: Vec2, who: Range<usize> }
 /// The crowd: where everybody goes, who changed since the picture was last
 /// told, and how many were hit.
 #[derive(Clone, Debug, Default)]
-pub struct Crowd { pub walks: Vec<Walk>, rings: Vec<Ring>, pub changed: Vec<u32>, pub hit: u32, pub scares: u32, marchers: Range<usize> }
+pub struct Crowd { pub walks: Vec<Walk>, rings: Vec<Ring>, pub changed: Vec<u32>, pub fallen: Vec<Fallen>, pub hit: u32, pub scares: u32, marchers: Range<usize> }
+
+/// Somebody the crowd's next picture has to show going down: who, what hit them
+/// from where, and how hard, 0 at the edge of it to 1 and over in the middle.
+#[derive(Clone, Copy, Debug)]
+pub struct Fallen { pub who: u32, pub from: Vec3, pub force: f32 }
 
 impl Crowd {
     /// `count` people: a third on the squares, the rest on the pavements.
@@ -242,11 +286,20 @@ impl Crowd {
                     // is, and not through the stalls or between the tables.
                     let t = dice(i, 3).sqrt();
                     PAVED * 0.5 * if square == Some(0) { between_stalls(t) } else { 0.88 + 0.12 * t }
-                } else { BUILT * 0.5 + Vec2::splat(0.8 + 3.7 * dice(i, 3)) };
-                let half = quarter(edge);
+                } else { BUILT * 0.5 };
+                // Nobody walks through anybody: they go in lanes, all in one at
+                // the same pace and the same way, evenly apart, and who stands
+                // has a strip of their own.
                 let still = dice(i, 4) < if square.is_some() { 0.55 } else { 0.12 };
-                let pace = (1.0 + 0.6 * dice(i, 5)) * if dice(i, 6) < 0.5 { 1.0 } else { -1.0 };
-                out.walks.push(Walk { middle: site.place(middle) + Vec3::Y * KERB, yaw: -site.heading, half, along: dice(i, 7) * 4.0 * (half.x + half.y), since: 0.0,
+                let (half, lane) = if square.is_some() {
+                    let ring = (edge.y / LANE / 2.0).floor() * 2.0 + if still { 1.0 } else { 0.0 };
+                    (edge * (ring * LANE / edge.y), ring as usize)
+                } else if still { (edge + Vec2::splat(0.5), 0) } else { let lane = (i - first) % LANES; (edge + Vec2::splat(1.0 + LANE * lane as f32), 1 + lane) };
+                // Not on a string either.
+                let half = quarter(half) + Vec2::splat(((dice(i, 9) * 3.0).floor() - 1.0) * 0.25);
+                let pace = (1.0 + 0.5 * dice(n * 64 + lane, 5)) * if dice(n * 64 + lane, 6) < 0.5 { 1.0 } else { -1.0 };
+                let share = if square.is_some() || still { dice(i, 7) } else { (((i - first) / LANES) as f32 + 0.6 * dice(i, 7)) / (who / LANES).max(1) as f32 };
+                out.walks.push(Walk { middle: site.place(middle) + Vec3::Y * KERB, yaw: -site.heading, half, along: share * 4.0 * (half.x + half.y), since: 0.0,
                     walk: if still { 0.0 } else { pace }, run: 0.0, runs: 0.0, facing: if still { dice(i, 8) * std::f32::consts::TAU } else { 0.0 }, down: false });
             }
             out.rings.push(Ring { middle, half: PAVED * 0.5, who: first..first + who });
@@ -289,7 +342,7 @@ impl Crowd {
             let w = &mut self.walks[i];
             if w.down { continue; }
             let far = w.at(time).distance(at);
-            if far < reach { w.fall(time); fell += 1; }
+            if far < reach { w.fall(time); fell += 1; self.fallen.push(Fallen { who: i as u32, from: at, force: 1.15 - far / reach }); }
             // Who runs already runs on.
             // Who stood there does not stop again.
             else if far < fright && !(w.running(time) && time - w.since < 2.5) {
@@ -392,6 +445,7 @@ impl City {
         let w = &mut self.crowd.walks[i];
         let at = w.at(time);
         w.fall(time);
+        self.crowd.fallen.push(Fallen { who: i as u32, from: at.lerp(from, 0.02) + Vec3::Y * 1.2, force: 0.06 });
         self.crowd.changed.push(i as u32);
         s.lost += 1;
         self.crowd.startle(&self.site, at, 0.0, 34.0, time);
