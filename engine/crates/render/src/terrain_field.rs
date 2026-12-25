@@ -633,6 +633,11 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
         water_p = ((y_base - 0.35) - y).max(0.0) * pond.min(1.0);
     }
     y -= 8.0 * basin * basin;
+    // Waves wash away soil that only just breaks a lake's surface: what stands
+    // out of the water is rock, or a real hill. Without this the bed's bumps
+    // came up as flat scraps of grass all over the shallows.
+    let proud = y - (river_level - 0.35);
+    if basin > 0.0 && proud > 0.0 { y -= proud * smooth(0.02, 0.14, basin) * (1.0 - smooth(0.2, 0.6, rock)) * smooth(3.0, 1.5, proud); }
     // Anchor the stones in the bed before filling it. Keep the centre
     // and shallow margins in the same field, tapering out on dry land.
     let rapids = st.glacial * st.boulders.min(1.0) * (1.0 - bench) * channel * smooth(0.96, 0.52, bank);

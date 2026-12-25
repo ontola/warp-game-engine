@@ -30,6 +30,7 @@ pub mod sound;
 pub mod tween;
 pub mod ui;
 pub mod manners;
+pub mod awake;
 pub mod startup;
 pub mod screenshot;
 pub mod feedback;
@@ -893,6 +894,7 @@ pub fn capture(game: &mut dyn Game, gpu: &Gpu, size: [u32; 2], ticks: u32, tick_
 /// `cfg.tick_hz`, a frame rendered only when the game asks for one
 /// ([`Game::wants_capture`]), at `cfg.size`. Stops after `seconds` (0: never).
 pub fn run_headless(cfg: &Config, game: &mut dyn Game, gpu: &Gpu, seconds: f32) -> Result<(), String> {
+    let _awake = awake::keep_screen_on();
     let step = std::time::Duration::from_secs_f32(1.0 / cfg.tick_hz);
     let start = Instant::now();
     let mut headless = None;

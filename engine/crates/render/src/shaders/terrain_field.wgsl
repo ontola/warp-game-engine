@@ -561,6 +561,11 @@ fn terrain_eval(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> Terrai
         water_p = max((y_base - 0.35) - y, 0.0) * min(pond, 1.0);
     }
     y -= 8.0 * basin * basin;
+    // Waves wash away soil that only just breaks a lake's surface: what stands
+    // out of the water is rock, or a real hill. Without this the bed's bumps
+    // came up as flat scraps of grass all over the shallows.
+    let proud = y - (river_level - 0.35);
+    if basin > 0.0 && proud > 0.0 { y -= proud * tf_smooth(0.02, 0.14, basin) * (1.0 - tf_smooth(0.2, 0.6, rock)) * tf_smooth(3.0, 1.5, proud); }
     // Anchor the stones in the bed before filling it. Keep the centre
     // and shallow margins in the same field, tapering out on dry land.
     let rapids = st.glacial * min(st.boulders, 1.0) * (1.0 - bench) * channel * tf_smooth(0.96, 0.52, bank);
