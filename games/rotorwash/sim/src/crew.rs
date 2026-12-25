@@ -166,7 +166,7 @@ impl Crew {
             input.take_controls = true;
         }
         if world.flying == Some(me) && s.nr > 0.9 && !s.rotor_brake {
-            if world.plan.escort.is_none() && destination(world).2.is_some() && self.hold.is_none() && self.search.is_none() {
+            if world.plan.escort.is_none() && world.plan.city.is_none() && destination(world).2.is_some() && self.hold.is_none() && self.search.is_none() {
                 self.search = Some(HoldSearch::new(Vec2::new(world.body.pos.x, world.body.pos.z), quarry(world)));
             }
             // A spot a tick: the whole search at once is a frame of 50 ms.
@@ -215,6 +215,8 @@ impl Crew {
         for (k, t) in world.plan.targets.iter().enumerate().filter(|(k, t)| !holds && t.alive() && known(*k)) {
             let far = t.pos.distance(muzzle);
             if far > gun_reach(t.kind) { continue; }
+            // Not through people who have nothing to do with it.
+            if world.plan.city.as_ref().is_some_and(|c| c.crowd.crowded(&c.site, t.pos, 3.0, 0, world.clock())) { continue; }
             let score = far * if first == Some(k) { 0.4 } else { 1.0 } * if self.aim == Some(k) { 0.7 } else { 1.0 };
             let place = if in_arc(at(t)) { &mut best } else { &mut beyond };
             if place.is_none_or(|(s, _)| score < s) { *place = Some((score, k)); }
@@ -475,6 +477,11 @@ pub fn quarry(world: &World) -> Vec2 {
     if n > 0.0 { sum / n } else { Vec2::new(world.plan.objective.x, world.plan.objective.z) }
 }
 
+/// How far from what it circles over the town the AI pilot stays, metres, and
+/// how far ahead on that circle it steers, radians.
+const CIRCLE: f32 = 240.0;
+const CIRCLE_STEP: f32 = 0.35;
+
 fn destination_for(world: &World, waypoint: usize) -> (Vec2, f32, Option<Vec2>) {
     let here = Vec2::new(world.body.pos.x, world.body.pos.z);
     if let Some(e) = &world.plan.escort {
@@ -489,6 +496,14 @@ fn destination_for(world: &World, waypoint: usize) -> (Vec2, f32, Option<Vec2>) 
         return (prey - way * (back + 260.0 * hurt) + way.perp() * 110.0, 45.0 + 40.0 * hurt, Some(prey));
     }
     let obj = Vec2::new(world.plan.objective.x, world.plan.objective.z);
+    // Slowly round the town, over the roofs, so that the gunner sees into
+    // every street in turn; closer round whoever was made out.
+    if world.plan.city.is_some() && here.distance(obj) < CIRCLE + 900.0 {
+        let prey = world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && world.intel[*k].known).map(|(_, t)| Vec2::new(t.pos.x, t.pos.z)).min_by(|a, b| a.distance(here).total_cmp(&b.distance(here)));
+        let middle = prey.unwrap_or(obj);
+        let out = (here - middle).normalize_or(Vec2::Y);
+        return (middle + Vec2::from_angle(CIRCLE_STEP).rotate(out) * if prey.is_some() { CIRCLE * 0.75 } else { CIRCLE }, 105.0, Some(middle));
+    }
     let last = world.plan.waypoints.len().saturating_sub(1);
     let wp = waypoint.min(last);
     let heading_to_obj = wp == last || here.distance(obj) < STANDOFF + 600.0;
@@ -617,7 +632,7 @@ fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, input: &mu
     // Both the slide and the height kept there come in gradually: a switch
     // at some distance would send it to and fro across it.
     let there = 1.0 - crate::flight::smooth(WEAVE, WEAVE * 3.0, here.distance(to));
-    if let Some(f) = face.filter(|_| world.plan.escort.is_none()) {
+    if let Some(f) = face.filter(|_| world.plan.escort.is_none() && world.plan.city.is_none()) {
         let phase = world.tick as f32 / crate::TICK_HZ / WEAVE_SECONDS * std::f32::consts::TAU;
         to += (f - to).normalize_or(Vec2::NEG_Y).perp() * WEAVE * there * phase.sin();
     }

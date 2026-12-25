@@ -233,17 +233,17 @@ impl VrGame {
 
     /// The camera turns with the head as much less as the picture is
     /// magnified, so that what it shows stays put when the head turns.
-    fn follow(&self) -> f32 { self.half_view() / WINDOW[1] }
+    fn follow(&self, alpha: f32) -> f32 { self.half_view(alpha) / WINDOW[1] }
     /// The tangent of half the camera's height of view.
-    fn half_view(&self) -> f32 { 
-        let zoom = self.game.world.tads_zoom;
+    fn half_view(&self, alpha: f32) -> f32 {
+        let zoom = self.game.world.zoom(alpha);
         // From all that the window shows, evenly to what the camera does.
         let narrow = |z: f32| (rotorwash::field_of_view(z) * 0.5).tan();
         if zoom < 1.0 { WINDOW[1] * (narrow(1.0) / WINDOW[1]).powf(zoom) } else { narrow(zoom) }
     }
 
     fn input(&mut self, c: &Controls) -> SeatInput {
-        let (full, follow) = (self.through_sight(), self.follow());
+        let (full, follow) = (self.through_sight(), self.follow(1.0));
         // Zooming out, the view all round starts where the camera looked.
         if !self.all_round() { self.round = None; }
         else if self.round.is_none() {
@@ -670,16 +670,16 @@ impl warp_xr::Game for VrGame {
         let mut cams: Vec<(Camera, Vec3)> = Vec::new();
         if full && !round {
             let late = turn(self.followed[0] + turn(self.followed[0], self.followed[1]) * alpha, rotorwash::angles(self.gaze));
-            let nudge = if g.world.head_aim { late * self.follow() } else { Vec2::ZERO };
+            let nudge = if g.world.head_aim { late * self.follow(alpha) } else { Vec2::ZERO };
             let (mut cam, up) = g.tads_camera(alpha, nudge);
-            cam.fov_y = 2.0 * self.half_view().atan();
+            cam.fov_y = 2.0 * self.half_view(alpha).atan();
             // A tilted head tilts the picture back, or the ground would lean with it.
             let local = Quat::from_mat3a(&to_local.matrix3) * head.orientation;
             let roll = local.to_euler(glam::EulerRot::YXZ).2;
             let dir = (cam.target - cam.pos).normalize();
             let up = Quat::from_axis_angle(dir, -roll) * up;
             // Magnified, depth is too: the cameras stand closer together.
-            let apart = apart * (4.0 * self.follow()).min(1.0);
+            let apart = apart * (4.0 * self.follow(alpha)).min(1.0);
             for side in [-0.5, 0.5] {
                 let aside = dir.cross(up).normalize_or(Vec3::X) * apart * side;
                 cams.push((Camera { pos: cam.pos + aside, target: cam.target + aside, ..cam }, up));
@@ -753,7 +753,7 @@ impl warp_xr::Game for VrGame {
             let (sight, _) = g.tads_camera(alpha, Vec2::ZERO);
             let (mid, up) = if round { (Camera { pos: at, target: at + (sight.target - sight.pos), ..sight }, Vec3::Y) } else { (cams[0].0, cams[0].1) };
             let tan = SIGHT_RECT.3 as f32 * 0.5 / PER_TANGENT;
-            let zoomed = Camera { fov_y: 2.0 * ((if round { 1.0 } else { self.follow() }) * tan).atan(), ..mid };
+            let zoomed = Camera { fov_y: 2.0 * ((if round { 1.0 } else { self.follow(alpha) }) * tan).atan(), ..mid };
             g.hud(&mut hud, SIGHT_RECT, view, &zoomed, up, alpha);
             Some(wide(if round {
                 let dir = seat.inverse().transform_vector3(mid.target - mid.pos);

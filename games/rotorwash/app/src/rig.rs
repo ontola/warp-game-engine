@@ -4,7 +4,7 @@
 //! of scene instances.
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use crate::art::{self, Paints};
-use crate::{camp, village, kit, models};
+use crate::{camp, city, village, kit, models};
 use render::headlights::LocalLight;
 use render::cluster::{ClusterMesh, Part};
 use render::primitives::{self, Primitive};
@@ -15,6 +15,7 @@ use render::debris::{Debris, Occupancy};
 use rotorwash::cockpit::{Cockpit, Kind, Seat};
 use rotorwash::flight::MODEL_SCALE;
 use rotorwash::mission::TargetKind;
+use rotorwash::village::HouseKind;
 use rotorwash::World;
 use std::path::Path;
 
@@ -123,6 +124,8 @@ pub struct Layout {
     /// The men's meshes for each step they cool by.
     men: Vec<crate::soldiers::Meshes>,
     blood: Vec<crate::soldiers::Stain>,
+    /// The town's people.
+    pub people: Option<render::crowd::Crowd>,
     crew_body: usize,
     outside_body: usize,
     /// The cockpits' own parts: only for views from a seat.
@@ -147,7 +150,7 @@ fn piece(mesh: usize, pose: Pose) -> Piece { Piece { mesh, alt: None, pose, loca
 const BLUR: f32 = 0.45;
 
 /// Add the aircraft, its two cockpits and the objective's vehicles to `scene`.
-pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path) -> Result<Layout, String> {
+pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(rotorwash::city::Site, usize)>, assets: &Path) -> Result<Layout, String> {
     let paints = Paints::new(scene);
     let m = &paints;
     let glow = |scene: &mut Scene, tint: [f32; 3], nits: f32| material(scene, tint, 0.5, 0.0, EMISSIVE, nits);
@@ -414,15 +417,46 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
             glass: add([0.02, 0.026, 0.032], -1, 0.10), frame: add([0.62, 0.60, 0.55], -1, 0.6), shutter: add([[0.05, 0.13, 0.07], [0.26, 0.04, 0.03], [0.12, 0.085, 0.05]][k], -1, 0.6),
             flowers: add([[0.50, 0.03, 0.04], [0.55, 0.10, 0.20], [0.50, 0.03, 0.04]][k], cloth, 0.9), metal: painted.metal }
     };
+    // The town's rows are plastered in every colour, its towers are of concrete and glass.
+    let urban = |scene: &mut Scene, kind: HouseKind, k: u8| {
+        let k = k as usize % 3;
+        let look = paint(scene, k as u8);
+        let mut add = |tint: [f32; 3], layer: i32, roughness: f32| scene.add_material(Material { tint, layer, roughness, flags: 0, scale: 1.0, metal: 0.0 });
+        match kind {
+            HouseKind::Terrace => village::Look { plaster: add([[0.68, 0.46, 0.20], [0.62, 0.30, 0.22], [0.40, 0.52, 0.42]][k], cloth, 0.95), timber: add([[0.70, 0.64, 0.50], [0.34, 0.44, 0.56], [0.72, 0.58, 0.34]][k], cloth, 0.95), stone: add([0.40, 0.37, 0.33], coat, 0.92), ..look },
+            HouseKind::Office => village::Look { plaster: add([[0.10, 0.12, 0.14], [0.42, 0.41, 0.39], [0.20, 0.13, 0.09]][k], -1, 0.5), glass: add([[0.03, 0.055, 0.075], [0.02, 0.03, 0.035], [0.05, 0.05, 0.045]][k], -1, 0.07), frame: add([[0.30, 0.32, 0.34], [0.55, 0.54, 0.52], [0.10, 0.09, 0.08]][k], -1, 0.45), ..look },
+            _ => look,
+        }
+    };
     let mut homes = std::collections::HashMap::new();
     for h in &world.plan.houses {
-        let mesh = *homes.entry((h.kind, h.paint)).or_insert_with(|| { let look = paint(scene, h.paint); merged(scene, &village::shape(h.kind, &look)) });
+        let mesh = *homes.entry((h.kind, h.paint)).or_insert_with(|| { let look = urban(scene, h.kind, h.paint); merged(scene, &village::shape(h.kind, &look)) });
         pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-h.heading), h.at), ..piece(mesh, Pose::World) });
     }
     for (k, b) in world.plan.bridges.iter().enumerate() {
         let look = paint(scene, k as u8);
         let mesh = merged(scene, &village::bridge(b.half, &look));
         pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-b.heading), b.at), ..piece(mesh, Pose::World) });
+    }
+    if let Some((site, _)) = &town {
+        let look = city::Look::new(scene, coat, cloth, painted.metal);
+        let ground = merged(scene, &city::ground(&look));
+        pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-site.heading), site.at), ..piece(ground, Pose::World) });
+        let paints: Vec<models::Livery> = [[0.62, 0.62, 0.60], [0.03, 0.03, 0.035], [0.42, 0.03, 0.025], [0.05, 0.12, 0.26], [0.28, 0.29, 0.30]].iter().map(|c| models::Livery { body: scene.add_material(Material { tint: *c, layer: -1, roughness: 0.3, flags: 0, scale: 1.0, metal: 0.0 }), engine: painted.metal, canvas: painted.tyre, ..painted }).collect();
+        let first = merged(scene, &city::car(&paints[0]));
+        let mut made = std::collections::HashMap::new();
+        for (thing, p, turn) in city::things() {
+            // Stalls and tables differ in their cloth alone.
+            let kind = match thing { city::Thing::Stall(k) => city::Thing::Stall(k % 4), city::Thing::Table(k) => city::Thing::Table(k % 4), t => t };
+            let mesh = *made.entry(kind).or_insert_with(|| match kind {
+                city::Thing::Lamp => merged(scene, &city::lamp(&look)),
+                city::Thing::Stall(k) => merged(scene, &city::stall(&look, k)),
+                city::Thing::Table(k) => merged(scene, &city::terrace(&look, k)),
+                city::Thing::Fountain => merged(scene, &city::fountain(&look)),
+                city::Thing::Car(k) => scene.mesh_with_materials(first, &[(paints[0].body, paints[k].body)]),
+            });
+            pieces.push(Piece { shadow: true, local: city::stand(site, thing, p, turn), ..piece(mesh, Pose::World) });
+        }
     }
     // Tracers and impact flashes.
     // A round's light: a round head and a tail that runs to nothing, one metre
@@ -448,8 +482,9 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
     let mut debris = Debris::reserve(scene, SHARDS, camp_floor(yard), false);
     debris.set_gradual_recycling();
     debris.tuning.gravity = 11.0;
+    let people = town.map(|(_, count)| city::people(scene, count));
     let meshes = Scene { meshes: scene.meshes.iter().map(copy).collect(), ..Scene::default() };
-    Ok(Layout { men, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
+    Ok(Layout { people, men, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
 }
 
 /// Rings of the route shown at once, the sides each is drawn with, and its

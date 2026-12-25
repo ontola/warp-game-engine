@@ -17,7 +17,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// The recordings, and how many of each there are to pick from.
-const RECORDED: [(&str, u32); 3] = [("hit", 4), ("slam", 2), ("down", 1)];
+const RECORDED: [(&str, u32); 5] = [("hit", 4), ("slam", 2), ("down", 1), ("scream", 4), ("panic", 1)];
+/// Seconds a crowd goes on screaming after a fright, and between two outcries.
+const PANIC: [f32; 2] = [7.5, 1.6];
 /// More damage than this in one blow slams instead of hits.
 const SLAM: f32 = 0.1;
 
@@ -42,6 +44,9 @@ pub struct Sounds {
     level: f32,
     /// The damage last tick: how hard a hit was.
     damage: f32,
+    /// How often the town's people were frightened, and the seconds to when they may scream again: all, and a few.
+    scares: u32,
+    hush: [f32; 2],
 }
 
 impl Sounds {
@@ -61,7 +66,7 @@ impl Sounds {
         }
         // A small hard cabin round the crew.
         tx.room(0.35, 0.6, 0.35);
-        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, locked: false, vel: Vec3::ZERO, slap: 0.0, beep: 0.0, plays: 0, level: 1.0, damage: 0.0 })
+        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, locked: false, vel: Vec3::ZERO, slap: 0.0, beep: 0.0, plays: 0, level: 1.0, damage: 0.0, scares: 0, hush: [0.0; 2] })
     }
 
     fn play(&mut self, name: &str, params: &[(&str, f32)], play: Play) -> Option<Handle> {
@@ -169,6 +174,7 @@ impl Sounds {
         // One blow, one sound, however much it breaks; and as hard as it was.
         let blow = world.damage - self.damage;
         self.damage = world.damage;
+        let mut fright = None;
         for e in &world.events {
             let local = |p: Vec3| world.body.rot.inverse() * (p - world.body.pos);
             let far = |p: Vec3, reference: f32, db: f32| Play { place: Place::At(local(p).to_array()), sound_delay: true, reverb: 0.05,
@@ -191,9 +197,9 @@ impl Sounds {
                 Event::Rocket { pos } => { self.play("missile", &[], far(pos, 70.0, 0.0)); }
                 Event::RocketBurst { pos } => { self.play("explosion", &[], far(pos, 110.0, 0.0)); }
                 Event::Burst { pos } => { self.play("explosion", &[], far(pos, 190.0, 3.0)); }
-                Event::Impact { pos, .. } => { self.play("burst", &[], far(pos, 60.0, 0.0)); }
+                Event::Impact { pos, .. } => { fright = fright.or(Some(pos)); self.play("burst", &[], far(pos, 60.0, 0.0)); }
                 Event::Destroyed { target } => { let p = world.plan.targets[target].pos; self.play("explosion", &[], far(p, 160.0, 2.0)); }
-                Event::EnemyShot { target } => { let p = world.plan.targets[target].pos; self.play("flak", &[], far(p, 50.0, 0.0)); }
+                Event::EnemyShot { target } => { let p = world.plan.targets[target].pos; fright = fright.or(Some(p)); self.play("flak", &[], far(p, 50.0, 0.0)); }
                 // Close and all round: it is their own machine that breaks.
                 Event::Hit { pos } => {
                     let (name, db) = if blow > SLAM { ("slam", 3.0) } else { ("hit", -2.0) };
@@ -201,10 +207,20 @@ impl Sounds {
                 }
                 Event::Scrape { pos, .. } => { self.play("scrape", &[], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }); }
                 Event::Branches { pos, bite } => { self.play("branches", &[("bite", bite)], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }.db(-6.0 + 9.0 * bite)); }
+                Event::Civilian { pos, .. } => fright = Some(pos),
                 Event::Crash => self.recorded("down", Play { lfe: 0.7, ..Default::default() }.db(4.0)),
                 _ => {}
             }
         }
+        let scares = world.plan.city.as_ref().map_or(0, |c| c.crowd.scares);
+        for h in &mut self.hush { *h -= 1.0 / rotorwash::TICK_HZ; }
+        if let Some(pos) = fright.filter(|_| scares > self.scares) {
+            let there = |db: f32| Play { place: Place::At((world.body.rot.inverse() * (pos - world.body.pos)).to_array()), spread: 0.4, sound_delay: true, reverb: 0.1,
+                falloff: Falloff { reference: 45.0, max: 1500.0, ..Default::default() }, occlusion: if outside { 0.0 } else { 0.35 }, ..Default::default() }.db(db);
+            if self.hush[0] <= 0.0 { self.hush[0] = PANIC[0]; self.recorded("panic", there(0.0)); }
+            if self.hush[1] <= 0.0 { self.hush[1] = PANIC[1]; self.recorded("scream", there(3.0)); }
+        }
+        self.scares = scares;
         if radio { self.play("radio", &[], Play::default().db(-6.0)); }
         let locked = world.locked().is_some();
         if locked && !self.locked { self.play("lock", &[], Play::default().db(-6.0)); }

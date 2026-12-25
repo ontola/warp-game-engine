@@ -28,7 +28,7 @@ fn flat(material: u32, points: &[Vec3]) -> Primitive {
 }
 
 /// A box with sharp edges: a house has hundreds.
-fn block(material: u32, xf: Affine3A, size: Vec3) -> Primitive {
+pub fn block(material: u32, xf: Affine3A, size: Vec3) -> Primitive {
     let mut out = Primitive { material, ..Default::default() };
     for n in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
         let a = if n.y == 0.0 { Vec3::Y } else { Vec3::X };
@@ -168,6 +168,75 @@ fn flats(o: &mut Vec<Primitive>, m: &Look, kind: HouseKind) {
     o.push(rod(m.metal, v(-w * 0.35, roof + 1.9, 1.0), v(-w * 0.35, roof + 6.0, 1.0), 0.05));
 }
 
+/// Two old houses in a row, plastered in different colours, shops below.
+fn terrace(o: &mut Vec<Primitive>, m: &Look) {
+    let kind = HouseKind::Terrace;
+    let (half, top, _) = kind.size();
+    let (d, floors) = (half.y, kind.storeys());
+    o.push(block(m.stone, at(v(0.0, (0.4 - DEEP) * 0.5, 0.0)), v(half.x * 2.0, 0.4 + DEEP, d * 2.0)));
+    for (n, (from, to)) in [(-half.x, 0.8f32), (0.8, half.x)].into_iter().enumerate() {
+        let (c, w) = ((from + to) * 0.5, to - from);
+        let wall = [m.plaster, m.timber][n];
+        let bays = (w / 2.7).round() as usize;
+        let bay = w / bays as f32;
+        o.push(block(wall, at(v(c, (GROUND_FLOOR + top - 0.5) * 0.5, 0.0)), v(w, top - 0.5 - GROUND_FLOOR, d * 2.0 - 0.3)));
+        o.push(block(m.stone, at(v(c, GROUND_FLOOR * 0.5, 0.0)), v(w, GROUND_FLOOR, d * 2.0 - 0.3)));
+        // Bands between shop and house and under the roof's edge.
+        for (y, h, out) in [(GROUND_FLOOR, 0.3f32, 0.0f32), (top - 0.75, 0.25, 0.1), (top - 0.4, 0.3, 0.35)] { o.push(block(m.frame, at(v(c, y, 0.0)), v(w, h, d * 2.0 + out))); }
+        o.push(block(m.roof, at(v(c, top - 0.13, 0.0)), v(w, 0.26, d * 2.0 + 0.2)));
+        o.push(block(m.plaster, at(v(from + 1.2, top + 0.15, 0.0)), v(0.7, 0.5, 2.6)));
+        for s in [-1.0f32, 1.0] {
+            let z = s * (d - 0.13);
+            for k in 0..bays {
+                let x = from + (k as f32 + 0.5) * bay;
+                // A shop window, now and then a door; an awning over some.
+                let way_in = k == bays / 2;
+                o.push(block(if way_in { m.shutter } else { m.glass }, at(v(x, 1.75, z)), v(bay * if way_in { 0.45 } else { 0.78 }, 2.7, 0.08)));
+                if (k + n * 3) % 3 == 0 { o.push(block(m.shutter, turned(Quat::from_rotation_x(s * 0.35), v(x, 3.35, s * (d + 0.45))), v(bay * 0.92, 0.05, 1.3))); }
+                for f in 0..floors {
+                    let y = GROUND_FLOOR + f as f32 * STOREY + 1.6;
+                    let high = if f == 0 { 1.95 } else { 1.65 };
+                    o.push(block(m.frame, at(v(x, y, z)), v(1.32, high + 0.24, 0.10)));
+                    o.push(block(m.glass, at(v(x, y, z + s * 0.03)), v(1.06, high, 0.08)));
+                    o.push(block(m.frame, at(v(x, y, z + s * 0.05)), v(0.07, high, 0.07)));
+                    o.push(block(m.frame, at(v(x, y - high * 0.5 - 0.14, z + s * 0.08)), v(1.45, 0.09, 0.26)));
+                    // The first floor has railings before its windows, some flowers.
+                    if f == 0 { for r in 0..3 { o.push(block(m.metal, at(v(x, y - high * 0.5 + 0.12 + r as f32 * 0.3, z + s * 0.2)), v(1.4, 0.04, 0.04))); } }
+                    else if (k * 5 + f * 3 + n) % 7 == 0 { o.push(block(m.flowers, at(v(x, y - high * 0.5 + 0.02, z + s * 0.2)), v(1.2, 0.2, 0.2))); }
+                }
+            }
+        }
+    }
+    for s in [-1.0f32, 1.0] { o.push(block(m.frame, at(v(s * half.x, top * 0.5, 0.0)), v(0.12, top - 0.6, 0.5))); }
+}
+
+/// An office tower: glass from the street to the top, a band at every floor.
+fn office(o: &mut Vec<Primitive>, m: &Look) {
+    let kind = HouseKind::Office;
+    let (half, top, _) = kind.size();
+    let w = half.x;
+    let roof = top - PARAPET;
+    o.push(block(m.stone, at(v(0.0, (0.3 - DEEP) * 0.5, 0.0)), v(w * 2.0, 0.3 + DEEP, w * 2.0)));
+    o.push(block(m.glass, at(v(0.0, (GROUND_FLOOR + 0.4 + roof) * 0.5, 0.0)), v(w * 2.0 - 0.5, roof - GROUND_FLOOR - 0.4, w * 2.0 - 0.5)));
+    // The hall stands back behind its columns.
+    o.push(block(m.glass, at(v(0.0, GROUND_FLOOR * 0.5, 0.0)), v(w * 2.0 - 5.0, GROUND_FLOOR, w * 2.0 - 5.0)));
+    for f in 0..=kind.storeys() { o.push(block(m.plaster, at(v(0.0, GROUND_FLOOR + 0.2 + f as f32 * STOREY, 0.0)), v(w * 2.0 - 0.3, if f == 0 { 0.9 } else { 0.75 }, w * 2.0 - 0.3))); }
+    for k in 0..=8 {
+        let x = (k as f32 / 4.0 - 1.0) * (w - 0.17);
+        for s in [-1.0f32, 1.0] { for along in [true, false] {
+            let wide = if k % 4 == 0 { 0.34 } else { 0.16 };
+            let low = if k % 2 == 0 { 0.3 } else { GROUND_FLOOR };
+            let c = if along { v(x, (low + top) * 0.5, s * (w - 0.1)) } else { v(s * (w - 0.1), (low + top) * 0.5, x) };
+            o.push(block(m.frame, at(c), v(if along { wide } else { 0.2 }, top - low, if along { 0.2 } else { wide })));
+        } }
+    }
+    o.push(block(m.stone, at(v(0.0, roof - 0.05, 0.0)), v(w * 2.0 - 0.4, 0.3, w * 2.0 - 0.4)));
+    // Lifts, coolers and a mast on the roof.
+    o.push(block(m.plaster, at(v(2.0, roof + 1.5, 1.0)), v(8.0, 3.0, 7.0)));
+    for x in [-8.0f32, -5.0] { for z in [-6.0f32, -1.0, 4.0] { o.push(block(m.metal, at(v(x, roof + 0.8, z)), v(2.0, 1.4, 3.0))); } }
+    o.push(rod(m.metal, v(4.0, roof + 3.0, 2.0), v(4.0, roof + 12.0, 2.0), 0.09));
+}
+
 /// A glazed footbridge `half` metres to either side; its underside is y = 0,
 /// it runs along X.
 pub fn bridge(half: f32, m: &Look) -> Vec<Primitive> {
@@ -190,7 +259,7 @@ pub fn shape(kind: HouseKind, m: &Look) -> Vec<Primitive> {
     let (w, d) = (half.x, half.y);
     let front = -d;
     let mut o = Vec::new();
-    if kind.tall() { flats(&mut o, m, kind); return o; }
+    match kind { HouseKind::Terrace => { terrace(&mut o, m); return o; } HouseKind::Office => { office(&mut o, m); return o; } _ if kind.tall() => { flats(&mut o, m, kind); return o; } _ => {} }
     o.push(block(m.stone, at(v(0.0, (0.35 - DEEP) * 0.5, 0.0)), v(w * 2.0 + 0.3, 0.35 + DEEP, d * 2.0 + 0.3)));
     match kind {
         HouseKind::Chalet => {
@@ -246,7 +315,7 @@ pub fn shape(kind: HouseKind, m: &Look) -> Vec<Primitive> {
             }
             o.push(block(m.shutter, at(v(0.0, 5.2, front - 0.1)), v(1.4, 1.5, 0.1)));
         }
-        HouseKind::Hotel | HouseKind::Flats | HouseKind::Tower => {}
+        HouseKind::Hotel | HouseKind::Flats | HouseKind::Tower | HouseKind::Terrace | HouseKind::Office => {}
         HouseKind::Chapel => {
             walls(&mut o, m.plaster, w, d, 0.2, eaves, ridge);
             roof(&mut o, m, w, d, eaves, ridge, 0.35);
@@ -290,7 +359,7 @@ mod tests {
     #[test]
     fn houses_are_as_big_as_they_block() {
         let m = Look { plaster: 0, stone: 1, timber: 2, roof: 3, glass: 4, frame: 5, shutter: 6, flowers: 7, metal: 8 };
-        for kind in [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Hotel, HouseKind::Flats, HouseKind::Tower] {
+        for kind in [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Hotel, HouseKind::Flats, HouseKind::Tower, HouseKind::Terrace, HouseKind::Office] {
             let parts = shape(kind, &m);
             let (half, _, ridge) = kind.size();
             let all = || parts.iter().flat_map(|p| p.vertices.iter());

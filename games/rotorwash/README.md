@@ -49,8 +49,8 @@ keeps its nose on them, so that the gunner always has something in reach
 (`crew::find_hold`, `crew::in_the_gunners_arc`). Damage wears off after five seconds out of the
 fire.
 
-There are two sorties in the same valley; the start menu changes from one to
-the other, `--escort` begins with the second. **Ridge Watch** flies to a camp
+There are three sorties in the same valley; the start menu changes from one to
+the next, `--escort` begins with the second and `--city` with the third. **Ridge Watch** flies to a camp
 and clears it. **Road Home** protects a white car that drives five kilometres
 over the valley road, through a village and then down the narrow street between
 the tower blocks of a ski resort, where the helicopter has to follow it: blades
@@ -58,6 +58,13 @@ that touch a wall cost a lot, flying into one ends it. The car waits until the h
 another half a minute. Pick-ups with a gun on the bed stand at the end of side
 paths and drive out of them at it, now and then one with a rocket launcher, and
 men with rifles wait along the way, to be taken out before the car gets there.
+**Market Day** is a town of 24 blocks with a market, offices and glass towers,
+and 10,000 people in its streets (`--people N`, to try 0 to 40,000). Eighteen
+armed men and two gun trucks hide among them and on the roofs. Shots and
+explosions make the people run and scream; hitting more than 20 ends it. The
+computer gunner holds its fire while anybody stands within three metres of what
+it aims at, and the computer pilot circles over the roofs.
+
 The driver calls out on the radio what comes from where. A bar shows how the car
 is doing and how much road is left; it is lost at zero.
 
@@ -206,6 +213,7 @@ pixels wide alike: a view more is fixed work.
 | `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), the camp (`camp.rs`), the worn ground and dirt roads of camp and base (`yard.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), how the machine answers the start-up (`wake.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
 | `sim/src/escort.rs` | Road Home: the car, the pick-ups and the men, all moved in metres along the road. Who comes when stands under `escort` in `data/mission.luau`. The road is found at the start (`mission::valley_road`: the flattest way from the pad through the valley) and laid into the ground as a `Track`. |
 | `sim/src/village.rs`, `app/src/village.rs` | The village and the ski resort past it: where the houses stand along the road (each on a level plot, none in the way), tower blocks of 8 to 17 storeys with a street that narrows from 34 to 23 m between them, footbridges 20 m over the road; what of them stops a helicopter from above and from the side (`scrape`), a round or the laser; and their shapes. `--studio "house 0 a.png"` shows one (4 to 6: the blocks), `--do "village 130 26"` hangs before the village, `village -70 11` in the street between the blocks. |
+| `sim/src/city.rs`, `app/src/city.rs` | Market Day: the town's plan (blocks of 68 by 56 m, two squares), houses, armed men and the people, who walk in lines round the blocks and over the squares as `kern::walk::Walk`, flee and fall. The GPU moves them; the simulation computes where one is only when something goes off there. The town looks for level land in the sun, clear of camp, base and road, and is levelled into it. `--do "city X Z UP DEG DOWN"` hangs over it, in metres right and back of its middle. |
 | `sim/src/crew.rs` | the computer crew: an AI pilot that works the checklist, lifts off and flies the route to a hold short of the objective; an AI gunner that finds and shoots targets. | |
 | `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Being hit and shot down are recordings (`*.ogg`, baked by `tools/hit-sounds.py`, credits beside them). Judge a change with `warp-audio render FILE --sound NAME`. The rotor and the engines are held to recordings of real helicopters, by octave and by pulse (noise bursts at 19 Hz, no clean tones); the recordings are on branch `claude/rotorwash-media`, `ref/`. |
 | `assets/apache/` | the airframe, copied from Collateral Damage (CC BY 4.0, see its CREDITS.md). |

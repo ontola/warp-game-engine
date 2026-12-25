@@ -13,6 +13,8 @@ pub enum HouseKind {
     Chalet, Stone, Barn, Chapel,
     /// The resort's blocks, flat on top: 8, 12 and 17 storeys.
     Hotel, Flats, Tower,
+    /// In the city: a row of old houses, six storeys, and a glass tower of 23.
+    Terrace, Office,
 }
 
 /// A house with its front towards the road; the village's have a gable there.
@@ -38,17 +40,19 @@ impl HouseKind {
             HouseKind::Stone => (Vec2::new(4.2, 5.0), 4.9, 7.7),
             HouseKind::Barn => (Vec2::new(5.4, 7.6), 4.0, 8.0),
             HouseKind::Chapel => (Vec2::new(3.8, 7.0), 5.4, 9.4),
-            HouseKind::Hotel | HouseKind::Flats | HouseKind::Tower => {
+            HouseKind::Hotel | HouseKind::Flats | HouseKind::Tower | HouseKind::Terrace | HouseKind::Office => {
                 let top = GROUND_FLOOR + STOREY * self.storeys() as f32 + PARAPET;
-                (match self { HouseKind::Hotel => Vec2::new(13.0, 6.5), HouseKind::Flats => Vec2::new(9.0, 7.5), _ => Vec2::new(7.5, 7.5) }, top, top)
+                (match self { HouseKind::Hotel => Vec2::new(13.0, 6.5), HouseKind::Flats => Vec2::new(9.0, 7.5), HouseKind::Terrace => Vec2::new(14.5, 6.5), HouseKind::Office => Vec2::new(13.0, 13.0), _ => Vec2::new(7.5, 7.5) }, top, top)
             }
         }
     }
     /// How many floors over the ground floor a block has, 0 for a house.
     pub fn storeys(self) -> usize {
-        match self { HouseKind::Hotel => 7, HouseKind::Flats => 11, HouseKind::Tower => 16, _ => 0 }
+        match self { HouseKind::Hotel => 7, HouseKind::Flats => 11, HouseKind::Tower => 16, HouseKind::Terrace => 5, HouseKind::Office => 22, _ => 0 }
     }
     pub fn tall(self) -> bool { self.storeys() > 0 }
+    /// Nothing of it is further from its middle, seen from above.
+    fn reach(self) -> f32 { self.size().0.length() }
 }
 
 impl House {
@@ -62,13 +66,13 @@ impl House {
     fn off(&self, p: Vec2) -> f32 {
         (self.inside(p.x, p.y).abs() - self.kind.size().0).max(Vec2::ZERO).length()
     }
-    fn corners(&self) -> [Vec2; 4] {
+    pub(crate) fn corners(&self) -> [Vec2; 4] {
         let front = Vec2::new(self.heading.sin(), -self.heading.cos());
         let (half, right) = (self.kind.size().0, Vec2::new(-front.y, front.x));
         [(1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0)].map(|(x, y)| Vec2::new(self.at.x, self.at.z) + right * half.x * x + front * half.y * y)
     }
     /// Metres between the walls of two houses that stand clear of each other.
-    fn gap(&self, other: &House) -> f32 {
+    pub(crate) fn gap(&self, other: &House) -> f32 {
         self.corners().map(|p| other.off(p)).into_iter().chain(other.corners().map(|p| self.off(p))).fold(f32::MAX, f32::min)
     }
     /// The roof's height over (x, z), if that is under it.
@@ -124,7 +128,7 @@ impl Block {
 /// What stands within `reach` metres of (x, z).
 pub fn blocks<'a>(houses: &'a [House], bridges: &'a [Bridge], at: Vec3, reach: f32) -> impl Iterator<Item = Block> + 'a {
     let near = move |p: Vec3, half: f32| Vec2::new(p.x - at.x, p.z - at.z).length() < reach + half;
-    houses.iter().filter(move |h| near(h.at, 15.0)).map(|h| { let (half, eaves, _) = h.kind.size(); Block::new(h.at, h.heading, half, h.at.y - 4.0, h.at.y + eaves) })
+    houses.iter().filter(move |h| near(h.at, h.kind.reach())).map(|h| { let (half, eaves, _) = h.kind.size(); Block::new(h.at, h.heading, half, h.at.y - 4.0, h.at.y + eaves) })
         .chain(bridges.iter().filter(move |b| near(b.at, b.half)).map(|b| Block::new(b.at, b.heading, Vec2::new(b.half, BRIDGE.0), b.at.y, b.at.y + BRIDGE.1)))
 }
 
@@ -167,7 +171,7 @@ pub fn scrape(frame: &Airframe, body: &Body, blocks: impl Iterator<Item = Block>
 
 /// The highest roof over (x, z).
 pub fn roofs(houses: &[House], x: f32, z: f32) -> Option<f32> {
-    houses.iter().filter(|h| (h.at.x - x).abs() < 15.0 && (h.at.z - z).abs() < 15.0).filter_map(|h| h.roof(x, z)).reduce(f32::max)
+    houses.iter().filter(|h| (h.at.x - x).abs() < 19.0 && (h.at.z - z).abs() < 19.0).filter_map(|h| h.roof(x, z)).reduce(f32::max)
 }
 
 /// Metres of level ground round a house, and how steep a bank between two

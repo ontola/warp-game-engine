@@ -323,6 +323,11 @@ impl Fly {
         Ok(fly)
     }
 
+    /// Towards the sun, before the scene (and `light` with it) is there.
+    pub fn towards_sun(&self) -> Vec3 {
+        let (up, round) = sun_degrees(&environment(self.style));
+        SolarState::from_degrees(up as f64, round as f64).map_or(Vec3::Y, |s| s.direction().as_vec3())
+    }
     pub(crate) fn style(&self) -> Style { environment(self.style).biome.terrain }
 
     /// The world's biomes as region kinds: the style's, then --regions'.

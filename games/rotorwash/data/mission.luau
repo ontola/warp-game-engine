@@ -82,5 +82,24 @@ return {
 				{ kind = "rocket", at = 0.88, from = "right", intel = "exact" },
 			},
 		},
+		-- The last one: a few armed men in a crowded town (src/city.rs). `at` is
+		-- metres right and back of the market square's middle; on a house they
+		-- stand on its roof. `people` walk the streets, and hitting more than
+		-- `limit` of them ends it.
+		city = {
+			name = "Market Day",
+			briefing = "Armed men hold the town centre and hide among the people. Take them out. The people have nothing to do with it: watch where you shoot.",
+			people = 10000,
+			limit = 20,
+			foes = {
+				{ kind = "man", at = { 9, -8 }, count = 4, intel = "area" },
+				{ kind = "man", at = { -70, 55 }, count = 3, intel = "exact" },
+				{ kind = "pickup", at = { 42, 24 }, intel = "exact" },
+				{ kind = "man", at = { 118, 36 }, count = 4, intel = "area" },
+				{ kind = "pickup", at = { -126, -34 } },
+				{ kind = "man", at = { 98, -56 }, count = 2, intel = "area" },
+				{ kind = "man", at = { -168, 108 }, count = 3, intel = "area" },
+			},
+		},
 	},
 }

@@ -1,0 +1,206 @@
+//! What the city stands on and what stands about in it: streets with their
+//! lines, pavements, lamps, parked cars, the market's stalls and fountain. The
+//! houses are drawn by `village.rs`, the people by `render::crowd`; where all
+//! of it goes follows from `rotorwash::city`.
+use crate::kit::{at, lathe, place, rod, turned};
+use crate::village::block;
+use glam::{Affine3A, Quat, Vec2, Vec3};
+use render::primitives::Primitive;
+use render::crowd::{Crowd, Seat};
+use render::scene::{Material, Scene};
+use rotorwash::city::{blocks, dice, Site, BLOCKS, KERB, PAVED, PITCH, SIZE, SQUARES, STREET};
+use std::f32::consts::{PI, TAU};
+
+fn v(x: f32, y: f32, z: f32) -> Vec3 { Vec3::new(x, y, z) }
+
+/// A flat spot for the town, no water on it or beside it, clear of `taken`
+/// (places and how far from the streets) and in the sun: where it lies and how much the land there differs.
+pub fn site(from: Vec2, taken: &[(Vec2, f32)], sun: Vec3, land: impl Fn(Vec2) -> Option<f32>) -> Option<(Site, f32)> {
+    let mut best: Option<(f32, Site, f32)> = None;
+    for k in 0..900 {
+        let p = from + Vec2::from_angle(k as f32 * 2.399) * 130.0 * (k as f32).sqrt();
+        for turn in 0..8 {
+            let heading = turn as f32 * PI / 8.0;
+            let right = Vec2::from_angle(heading);
+            let off = |q: Vec2| { let d = q - p; (Vec2::new(d.dot(right), d.dot(right.perp())).abs() - SIZE * 0.5).max(Vec2::ZERO).length() };
+            if taken.iter().any(|(q, r)| off(*q) < *r) { continue; }
+            let mut heights = Vec::with_capacity(35);
+            for j in -2..=2 { for i in -3..=3 {
+                let q = Vec2::new(i as f32 / 3.0, j as f32 / 2.0) * SIZE * 0.54;
+                heights.extend(land(p + right * q.x + right.perp() * q.y));
+            } }
+            if heights.len() < 35 { continue; }
+            let mean = heights.iter().sum::<f32>() / 35.0;
+            let worst = heights.iter().map(|h| (h - mean).abs()).fold(0.0, f32::max);
+            let price = worst + p.distance(from) * 0.003;
+            if best.as_ref().is_some_and(|b| price >= b.0) { continue; }
+            // A mountain between it and the sun costs as much as a bad slope.
+            let shaded = [Vec2::ZERO, SIZE * 0.4, SIZE * -0.4].iter().filter(|q| {
+                let foot = p + right * q.x + right.perp() * q.y;
+                (1..90).any(|s| { let a = Vec3::new(foot.x, mean + 5.0, foot.y) + sun * (s as f32 * 60.0); land(Vec2::new(a.x, a.z)).is_some_and(|h| h > a.y) })
+            }).count();
+            let price = price + shaded as f32 * 25.0;
+            if best.as_ref().is_none_or(|b| price < b.0) { best = Some((price, Site { at: Vec3::new(p.x, mean, p.y), heading }, worst)); }
+        }
+    }
+    best.map(|(_, site, worst)| (site, worst))
+}
+
+/// Material indices.
+#[derive(Clone, Copy)]
+pub struct Look { pub asphalt: u32, pub paving: u32, pub kerb: u32, pub line: u32, pub metal: u32, pub lamp: u32, pub wood: u32, pub water: u32, pub cloth: [u32; 4], pub fruit: [u32; 3] }
+
+impl Look {
+    pub fn new(scene: &mut Scene, coat: i32, cloth: i32, metal: u32) -> Self {
+        let mut add = |tint: [f32; 3], layer: i32, roughness: f32| scene.add_material(Material { tint, layer, roughness, flags: 0, scale: 1.0, metal: 0.0 });
+        Look { asphalt: add([0.075, 0.075, 0.08], coat, 0.92), paving: add([0.36, 0.34, 0.31], coat, 0.9), kerb: add([0.44, 0.43, 0.41], coat, 0.9), line: add([0.72, 0.72, 0.70], -1, 0.8), metal,
+            lamp: add([0.75, 0.74, 0.68], -1, 0.4), wood: add([0.24, 0.15, 0.08], cloth, 0.85), water: add([0.03, 0.09, 0.11], -1, 0.05),
+            cloth: [[0.62, 0.06, 0.04], [0.70, 0.66, 0.56], [0.05, 0.22, 0.32], [0.72, 0.42, 0.06]].map(|c| add(c, cloth, 0.9)),
+            fruit: [[0.62, 0.20, 0.02], [0.45, 0.03, 0.03], [0.12, 0.30, 0.04]].map(|c| add(c, -1, 0.7)) }
+    }
+}
+
+/// The streets and pavements, in the town's directions round its middle.
+pub fn ground(m: &Look) -> Vec<Primitive> {
+    let mut o = vec![block(m.asphalt, at(v(0.0, STREET - 0.8, 0.0)), v(SIZE.x, 1.6, SIZE.y))];
+    let mut line = |c: Vec2, size: Vec2| o.push(block(m.line, at(v(c.x, STREET + 0.004, c.y)), v(size.x, 0.012, size.y)));
+    let half = (BLOCKS - 1).as_vec2() * 0.5;
+    // A dashed line down every street, and a crossing at every corner.
+    for i in 0..=BLOCKS.x { for j in 0..BLOCKS.y {
+        let (x, y) = ((i as f32 - half.x - 0.5) * PITCH.x, (j as f32 - half.y) * PITCH.y);
+        for k in -3..=3 { line(Vec2::new(x, y + k as f32 * 7.0), Vec2::new(0.14, 3.0)); }
+        if (1..BLOCKS.x).contains(&i) { for s in [-1.0f32, 1.0] { for k in -6..=6 { line(Vec2::new(x + k as f32 * 1.1, y + s * (PAVED.y * 0.5 - 2.4)), Vec2::new(0.5, 3.0)); } } }
+    } }
+    for j in 0..=BLOCKS.y { for i in 0..BLOCKS.x {
+        let (x, y) = ((i as f32 - half.x) * PITCH.x, (j as f32 - half.y - 0.5) * PITCH.y);
+        for k in -4..=4 { line(Vec2::new(x + k as f32 * 7.0, y), Vec2::new(3.0, 0.14)); }
+        if (1..BLOCKS.y).contains(&j) { for s in [-1.0f32, 1.0] { for k in -6..=6 { line(Vec2::new(x + s * (PAVED.x * 0.5 - 2.4), y + k as f32 * 1.1), Vec2::new(3.0, 0.5)); } } }
+    } }
+    for b in blocks() {
+        let c = Site::block(b);
+        o.push(block(m.kerb, at(v(c.x, KERB * 0.5 - 0.03, c.y)), v(PAVED.x + 0.3, KERB, PAVED.y + 0.3)));
+        o.push(block(m.paving, at(v(c.x, KERB * 0.5, c.y)), v(PAVED.x, KERB, PAVED.y)));
+        // Bands of lighter stone over the squares.
+        if SQUARES.contains(&b) { for k in -4i32..=4 {
+            o.push(block(m.kerb, at(v(c.x + k as f32 * 8.0, KERB + 0.003, c.y)), v(0.5, 0.012, PAVED.y)));
+            if k.abs() < 4 { o.push(block(m.kerb, at(v(c.x, KERB + 0.003, c.y + k as f32 * 8.0)), v(PAVED.x, 0.012, 0.5))); }
+        } }
+    }
+    o
+}
+
+/// A lamp whose arm reaches out to -Z.
+pub fn lamp(m: &Look) -> Vec<Primitive> {
+    vec![lathe(m.metal, &[(0.0, 0.0), (0.17, 0.0), (0.15, 0.5), (0.07, 0.7), (0.05, 7.4), (0.0, 7.4)], 10, Affine3A::IDENTITY), rod(m.metal, v(0.0, 7.3, 0.0), v(0.0, 7.7, -1.9), 0.04), block(m.lamp, at(v(0.0, 7.66, -2.1)), v(0.32, 0.12, 0.8))]
+}
+
+/// A market stall under a striped awning: crates of fruit on a table.
+pub fn stall(m: &Look, k: usize) -> Vec<Primitive> {
+    let mut o = Vec::new();
+    let (a, b) = (m.cloth[k % 4], m.cloth[1]);
+    for x in [-1.45f32, 1.45] { for z in [-1.0f32, 1.0] { o.push(rod(m.metal, v(x, 0.0, z), v(x, if z < 0.0 { 2.3 } else { 2.8 }, z), 0.03)); } }
+    for s in 0..6 { o.push(block(if s % 2 == 0 { a } else { b }, at(v(-1.375 + s as f32 * 0.55, 2.55, -0.15)) * turned(Quat::from_rotation_x(-0.22), Vec3::ZERO), v(0.55, 0.05, 2.9))); }
+    for s in 0..6 { o.push(block(if s % 2 == 0 { a } else { b }, at(v(-1.375 + s as f32 * 0.55, 2.08, -1.56)), v(0.55, 0.32, 0.03))); }
+    o.push(block(m.wood, at(v(0.0, 0.8, -0.3)), v(2.8, 0.08, 1.3)));
+    o.push(block(a, at(v(0.0, 0.42, -0.93)), v(2.8, 0.76, 0.03)));
+    for i in 0..5 { for j in 0..2 {
+        let c = v(-1.1 + i as f32 * 0.55, 0.92, -0.62 + j as f32 * 0.6);
+        o.push(block(m.wood, at(c), v(0.5, 0.17, 0.5)));
+        for (x, z) in [(-0.12f32, -0.12f32), (0.12, -0.12), (0.0, 0.1)] { o.push(lathe(m.fruit[(i + j * 2 + k) % 3], &[(0.0, -0.1), (0.1, -0.05), (0.13, 0.02), (0.08, 0.1), (0.0, 0.12)], 8, at(c + v(x, 0.12, z)))); }
+    } }
+    o
+}
+
+/// A round table under a parasol, a chair on either side.
+pub fn terrace(m: &Look, k: usize) -> Vec<Primitive> {
+    let mut o = vec![rod(m.metal, Vec3::ZERO, v(0.0, 2.6, 0.0), 0.025), lathe(m.wood, &[(0.0, 0.72), (0.45, 0.72), (0.45, 0.76), (0.0, 0.76)], 14, Affine3A::IDENTITY),
+        lathe(m.cloth[k % 4], &[(0.0, 2.2), (1.45, 2.12), (1.5, 2.12), (0.0, 2.68)], 8, Affine3A::IDENTITY)];
+    for s in [-1.0f32, 1.0] { o.push(block(m.wood, at(v(s * 0.85, 0.45, 0.0)), v(0.42, 0.05, 0.42))); o.push(block(m.wood, at(v(s * 1.05, 0.72, 0.0)), v(0.04, 0.5, 0.42))); for z in [-0.18f32, 0.18] { o.push(rod(m.metal, v(s * 1.03, 0.0, z), v(s * 1.03, 0.47, z), 0.015)); o.push(rod(m.metal, v(s * 0.68, 0.0, z), v(s * 0.68, 0.45, z), 0.015)); } }
+    o
+}
+
+/// The market's fountain: a basin, a column and a bowl.
+pub fn fountain(m: &Look) -> Vec<Primitive> {
+    vec![lathe(m.kerb, &[(0.0, 0.0), (4.2, 0.0), (4.2, 0.2), (3.9, 0.22), (3.9, 0.78), (4.05, 0.84), (3.5, 0.84), (3.5, 0.3), (0.0, 0.3)], 32, Affine3A::IDENTITY), lathe(m.water, &[(3.55, 0.62), (0.0, 0.62)], 32, Affine3A::IDENTITY),
+        lathe(m.kerb, &[(0.7, 0.3), (0.45, 0.9), (0.35, 2.3), (0.9, 2.6), (1.7, 3.0), (1.75, 3.12), (1.5, 3.05), (0.3, 2.9), (0.25, 4.0), (0.4, 4.3), (0.2, 4.9), (0.0, 5.2)], 24, Affine3A::IDENTITY)]
+}
+
+/// What stands about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Thing { Lamp, Stall(usize), Table(usize), Fountain, Car(usize) }
+
+/// All of it: where in the town, and which way it looks (0: to -Z).
+pub fn things() -> Vec<(Thing, Vec2, f32)> {
+    let mut o = Vec::new();
+    for (n, b) in blocks().enumerate() {
+        let c = Site::block(b);
+        let h = PAVED * 0.5;
+        for x in [-22.0f32, 0.0, 22.0] { for s in [-1.0f32, 1.0] { o.push((Thing::Lamp, c + Vec2::new(x, s * (h.y - 0.6)), if s < 0.0 { 0.0 } else { PI })); } }
+        for y in [-14.0f32, 14.0] { for s in [-1.0f32, 1.0] { o.push((Thing::Lamp, c + Vec2::new(s * (h.x - 0.6), y), s * PI * 0.5)); } }
+        // Cars at the kerb, here and there a gap.
+        for (side, k) in (0..4).flat_map(|s| (0..if s < 2 { 7 } else { 5 }).map(move |k| (s, k))) {
+            let i = n * 32 + side * 8 + k;
+            if dice(i, 20) < 0.42 { continue; }
+            let paint = (dice(i, 21) * 5.0) as usize;
+            let along = (k as f32 - if side < 2 { 3.0 } else { 2.0 }) * 6.6;
+            let flip = if dice(i, 22) < 0.12 { PI } else { 0.0 };
+            o.push(match side { 0 => (Thing::Car(paint), c + Vec2::new(along, -h.y - 1.4), PI * 0.5 + flip), 1 => (Thing::Car(paint), c + Vec2::new(along, h.y + 1.4), -PI * 0.5 + flip),
+                2 => (Thing::Car(paint), c + Vec2::new(-h.x - 1.4, along), flip), _ => (Thing::Car(paint), c + Vec2::new(h.x + 1.4, along), PI + flip) });
+        }
+    }
+    let market = Site::block(SQUARES[0]);
+    o.push((Thing::Fountain, market, 0.0));
+    for k in 0..26 {
+        let a = k as f32 / 26.0 * TAU;
+        let ring = if k % 2 == 0 { Vec2::new(23.0, 18.0) } else { Vec2::new(14.0, 11.0) };
+        o.push((Thing::Stall(k), market + Vec2::from_angle(a) * ring, a + if k % 2 == 0 { -PI * 0.5 } else { PI * 0.5 }));
+    }
+    let small = Site::block(SQUARES[1]);
+    o.push((Thing::Fountain, small + Vec2::new(-16.0, 0.0), 0.0));
+    for k in 0..30 { o.push((Thing::Table(k / 6), small + Vec2::new(4.0 + (k % 6) as f32 * 4.6, ((k / 6) as f32 - 2.0) * 6.4), dice(k, 23) * 3.0)); }
+    o
+}
+
+/// The people's bodies and clothes; where they go comes from the simulation.
+pub fn people(scene: &mut Scene, count: usize) -> Crowd {
+    // Their mesh is never drawn: they are Warp Humans.
+    let none = scene.meshes.len() - 1;
+    let mut crowd = Crowd::reserve(scene, count);
+    let seats: Vec<Seat> = (0..count).map(|i| Seat { pos: Vec3::ZERO, yaw: 0.0, scale: 1.56 + 0.32 * dice(i, 30), width: 1.0, phase: dice(i, 31), tempo: dice(i, 32), hop: 0.0, body: none, arms: none }).collect();
+    crowd.set_seats(scene, &seats, Vec2::ZERO);
+    crowd.set_humans(11, &seats);
+    crowd
+}
+
+/// A thing's parts turned and put where it stands, on the ground of the town.
+pub fn stand(site: &Site, thing: Thing, p: Vec2, turn: f32) -> Affine3A {
+    let y = if matches!(thing, Thing::Car(_)) { STREET } else { KERB };
+    Affine3A::from_rotation_translation(Quat::from_rotation_y(-site.heading - turn), site.place(p) + Vec3::Y * y)
+}
+
+/// A car of one mesh, its wheels on y = 0.
+pub fn car(m: &crate::models::Livery) -> Vec<Primitive> { crate::models::estate(m).into_iter().flatten().map(|p| place(p, Affine3A::IDENTITY)).collect() }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_town_goes_where_it_is_flat() {
+        let land = |p: Vec2| (p.x < 2500.0).then(|| 60.0 * (-(p - Vec2::new(-900.0, 1200.0)).length() / 900.0).exp().min(0.35) + (p.x * 0.01).sin() * (p.distance(Vec2::new(-900.0, 1200.0)) * 0.002));
+        let (site, worst) = super::site(Vec2::ZERO, &[(Vec2::ZERO, 300.0)], Vec3::Y, land).unwrap();
+        assert!(worst < 6.0 && Vec2::new(site.at.x, site.at.z).length() > 600.0, "{site:?} {worst}");
+    }
+
+    #[test]
+    fn nothing_stands_in_a_house_or_the_way() {
+        let site = Site::default();
+        let houses = rotorwash::city::houses(&site);
+        let things = things();
+        assert!(things.iter().filter(|t| matches!(t.0, Thing::Car(_))).count() > 200);
+        for (t, p, _) in &things {
+            assert!(rotorwash::village::roofs(&houses, p.x, p.y).is_none(), "{t:?} at {p}");
+            assert!((p.abs() - SIZE * 0.5).max_element() < 1.0);
+        }
+    }
+}

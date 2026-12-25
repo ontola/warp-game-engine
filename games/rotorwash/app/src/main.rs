@@ -32,6 +32,7 @@ mod soldiers;
 mod sound;
 mod studio;
 mod timing;
+mod city;
 mod village;
 mod wake;
 mod wrecks;
@@ -63,7 +64,8 @@ fn main() -> Result<(), String> {
         clouds: !vr,
         hot: has("--hot"),
         at_objective: has("--at-objective"),
-        escort: has("--escort"),
+        sortie: match (has("--city"), has("--escort")) { (true, _) => Some(menu::Sortie::City), (_, true) => Some(menu::Sortie::Escort), _ => None },
+        people: arg("--people").map(|s| s.parse().map_err(|_| "--people N")).transpose()?,
         remember: arg("--do").is_none() && arg("--frames").is_none(),
         ai: arg("--ai").is_none_or(|v| v != "off"),
         data: root.join("data"),
