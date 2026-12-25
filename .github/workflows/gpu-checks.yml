@@ -60,6 +60,18 @@ jobs:
       - name: Chromium
         if: steps.bundle.outcome == 'success'
         run: npx playwright install chromium
+      # Sideways hangs the card on some afternoons and not at night, with the
+      # same bundle (engine/docs/log/2026-12-26-sideways-gpu-hang.md). These
+      # two say what the card was doing. This log and the artifact are public:
+      # numbers only go there, program names stay in a file on the PC.
+      - name: Record the card
+        if: steps.bundle.outcome == 'success'
+        continue-on-error: true
+        run: New-Item -ItemType Directory -Force build/gpu | Out-Null; Start-Process nvidia-smi -WindowStyle Hidden -RedirectStandardOutput build/gpu/card.csv -ArgumentList '--query-gpu=timestamp,memory.used,memory.total,utilization.gpu,utilization.encoder,utilization.decoder,clocks.gr,power.draw,temperature.gpu --format=csv,noheader -l 1'
+      - name: Note the programs on the card, on this PC only
+        if: steps.bundle.outcome == 'success'
+        continue-on-error: true
+        run: New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\warp-gpu-checks" | Out-Null; nvidia-smi | Out-File "$env:LOCALAPPDATA\warp-gpu-checks\${{ github.run_id }}.txt"
       - name: Game Room and every game
         if: steps.bundle.outcome == 'success'
         run: node engine/tools/play-smoke.cjs build/web --gpu hardware --game-timeout 180 --report build/gpu/smoke.json --shots build/gpu/shots
