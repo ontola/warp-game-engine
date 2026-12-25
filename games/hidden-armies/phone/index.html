@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#15110d">
   <title>Hidden Armies · Your army</title>
   <link rel="stylesheet" href="phone.css">
@@ -20,22 +20,21 @@
   </symbol>
 </svg>
 <main>
-  <header>
-    <svg class="crest"><use id="crest" href="#crest-sun"/></svg>
-    <div class="title"><h1>Hidden Armies</h1><p id="side" hidden></p></div>
-  </header>
   <section id="reconnecting" role="status">
     <h2>Joining the battle</h2><p>Your army will appear here.</p>
   </section>
   <div id="game" hidden>
     <section id="status" class="plaque" aria-live="polite">
-      <h2 id="headline"></h2>
-      <p id="detail"></p>
-      <p id="notice" role="status"></p>
+      <svg class="crest" aria-hidden="true"><use id="crest" href="#crest-sun"/></svg>
+      <div>
+        <h2 id="headline"></h2>
+        <p id="detail"></p>
+        <p id="notice" role="status"></p>
+      </div>
     </section>
-    <div class="frame"><div id="board" role="grid" aria-label="The battlefield"></div></div>
+    <div class="fit"><div class="frame"><div id="board" role="grid" aria-label="The battlefield"></div></div></div>
     <section id="setup" hidden>
-      <p class="hint">Tap two of your pieces to swap them. Keep your Crown safe behind traps.</p>
+      <p class="hint">Tap two of your pieces to swap them.</p>
       <div class="buttons">
         <button id="shuffle" type="button">New setup</button>
         <button id="ready" class="primary" type="button">Ready</button>
@@ -48,12 +47,13 @@
       <div class="fallen"><h3>Your fallen</h3><div id="fallen-you"></div></div>
       <div class="fallen"><h3>Enemy fallen</h3><div id="fallen-them"></div></div>
     </section>
-    <details id="legend">
-      <summary>Ranks and powers</summary>
-      <ul id="kinds"></ul>
-    </details>
+    <button id="ranks" type="button">Ranks and powers</button>
   </div>
 </main>
+<dialog id="legend" aria-label="Ranks and powers">
+  <ul id="kinds"></ul>
+  <button id="close" class="primary" type="button">Close</button>
+</dialog>
 <script src="/assets/companion.js"></script><script src="phone.js"></script>
 </body>
 </html>

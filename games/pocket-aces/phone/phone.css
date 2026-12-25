@@ -28,7 +28,7 @@ main {
   min-height:100svh;
   display:flex;
   flex-direction:column;
-  padding:max(14px,env(safe-area-inset-top)) min(6vw,30px) max(24px,env(safe-area-inset-bottom));
+  padding:14px min(6vw,30px) 24px;
 }
 p,h2,ul { margin:0; padding:0 }
 header,.table-info,#turn-line,label,.identity,.player,.brand { display:flex; align-items:center; justify-content:space-between; gap:10px }
@@ -126,7 +126,7 @@ button:focus-visible,input:focus-visible { outline:3px solid var(--ivory); outli
 .adjusting #hand { padding:7px 0 12px }
 .adjusting #board .card { width:min(10vw,5.4svh) }
 @media (max-height:700px), (max-width:355px) {
-  main { padding:12px 16px max(14px,env(safe-area-inset-bottom)) }
+  main { padding:12px 16px 14px }
   header { padding-bottom:8px }
   .brand { font-size:14px; letter-spacing:.08em }
   .identity { font-size:17px }

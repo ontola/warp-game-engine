@@ -112,6 +112,13 @@ function P.twin(ids: { number })
 	for key, n in count do P.reserve(key, made[key] + n) end
 end
 
+-- The world was cleared: none of the meshes exist any more.
+function P.reset()
+	for _, t in { kinds, free, used, made } do table.clear(t :: any) end
+	P.late = 0
+	started = false
+end
+
 -- From here on a new mesh is a mistake: it is counted and logged.
 function P.start() started = true end
 

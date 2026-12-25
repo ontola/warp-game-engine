@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#0d1020">
+  <title>Game Room</title>
+  <link rel="stylesheet" href="pad.css">
+</head>
+<body>
+<main id="pad">
+  <button id="menu" type="button">Menu</button>
+  <p id="line" role="status">Walking into the room…</p>
+  <div id="stick" role="application" aria-label="Walk"><i id="ring"></i><b id="knob"></b></div>
+  <div id="keys">
+    <div id="here">
+      <button id="lb" type="button" aria-label="Previous" hidden>‹</button>
+      <button id="y" type="button" hidden></button>
+      <button id="x" type="button" hidden></button>
+      <button id="rb" type="button" aria-label="Next" hidden>›</button>
+    </div>
+    <div id="body">
+      <button id="use" type="button" hidden></button>
+      <button id="grab" type="button">Grab</button>
+      <button id="jump" type="button">Jump</button>
+    </div>
+  </div>
+</main>
+<script src="/assets/companion.js"></script><script src="pad.js"></script>
+</body>
+</html>

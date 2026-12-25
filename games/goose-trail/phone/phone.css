@@ -16,53 +16,77 @@ body {
   -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
 }
 main {
-  width: min(100%, 480px); min-height: 100svh; margin: auto; display: flex; flex-direction: column; gap: 14px;
-  padding: max(12px, env(safe-area-inset-top)) min(4vw, 20px) max(22px, env(safe-area-inset-bottom));
+  width: min(100%, 480px); height: 100dvh; margin: auto; display: flex; flex-direction: column;
+  padding: 8px min(3vw, 16px) 10px;
 }
-h1, h2, p, ol { margin: 0; padding: 0 }
-h1, h2, button { font-family: Crest, Georgia, serif; font-weight: 700 }
-header { display: flex; align-items: center; gap: 10px }
-h1 { font-size: 26px; line-height: 1.1; color: #f7e3ae; text-shadow: 0 2px 6px #000 }
-#me { color: var(--faint); font-size: 18px }
-/* The goose wears an undyed scarf; its outline dyes it the player's colour. */
-.goose { position: relative; width: 104px; height: 104px; margin: -4px -8px -4px -10px; flex: none; background: url("art/goose.webp") center / contain; filter: drop-shadow(0 3px 4px #000a); isolation: isolate }
-.goose i { position: absolute; inset: 0; background: var(--mine); mix-blend-mode: multiply; -webkit-mask: url("art/scarf.webp") center / contain; mask: url("art/scarf.webp") center / contain }
-
+h2, p, ol { margin: 0; padding: 0 }
+h2, button { font-family: Crest, Georgia, serif; font-weight: 700 }
 .plaque, .frame, #players li, .throw button {
   clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
 }
 .plaque, #players li { position: relative; isolation: isolate; background: var(--brass-dark) }
 .plaque::before, #players li::before { content: ""; position: absolute; inset: 2px; z-index: -1; clip-path: inherit; background: linear-gradient(#2a1c10, var(--oak)) }
-.plaque { padding: 13px 18px; min-height: 80px; text-align: center }
+/* Room on the right for the app's round button to leave full screen. */
+.plaque { padding: 8px 62px 8px 16px; min-height: 76px; display: flex; flex-direction: column; justify-content: center }
 .plaque.yours, #players li.turn { background: linear-gradient(100deg, var(--brass-dark), var(--brass) 30%, #fff6dc 50%, var(--brass) 70%, var(--brass-dark)) 0 0 / 220% 100% }
 .plaque.yours { animation: gleam 3.2s linear infinite }
 @keyframes gleam { from { background-position: 160% 0 } to { background-position: -60% 0 } }
-#headline { font-size: 25px; line-height: 1.15 }
+#headline { font-size: 21px; line-height: 1.15 }
 #status.yours #headline { color: var(--gold) }
-#detail { color: var(--faint); font-size: 17px; margin-top: 3px }
+#detail { color: var(--faint); font-size: 16px; line-height: 1.15; margin-top: 2px }
 #notice { color: #ff9d7a; font-size: 17px; margin-top: 3px }
 #reconnecting { margin-top: 24vh; text-align: center; color: var(--faint) }
 #reconnecting h2 { color: var(--cream); margin-bottom: 6px }
-#game { display: flex; flex-direction: column; gap: 14px }
+/* All of it on one screen: the map takes what the rest leaves. */
+#game { flex: 1; display: flex; flex-direction: column; gap: 9px }
+.fit { flex: 1; min-height: 210px; container-type: size; display: grid; place-items: center }
 
-.throw { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: stretch }
+.throw { display: flex; gap: 14px; justify-content: center; min-height: 58px }
+.throw button { flex: 1 }
 #dice { display: flex; gap: 9px; align-items: center }
 .die {
-  width: 62px; height: 62px; padding: 9px; border-radius: 13px; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); place-items: center;
+  width: 52px; height: 52px; padding: 7px; border-radius: 11px; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); place-items: center;
   background: radial-gradient(circle at 35% 25%, #fffaf0, #ecdfc4 55%, #c9b48b); box-shadow: inset 0 -4px 6px #8a6d3f88, inset 0 2px 2px #fff, 0 4px 7px #000a;
 }
 .die:nth-child(1) { transform: rotate(-5deg) }
 .die:nth-child(2) { transform: rotate(4deg) }
 .die:empty { opacity: .35 }
-.die i { width: 11px; height: 11px; border-radius: 50%; background: radial-gradient(circle at 40% 30%, #5b4520, #1f150a 70%); box-shadow: 0 1px 0 #fffc }
+/* While they roll on the TV. */
+.rolling .die { animation: roll .5s linear infinite }
+.rolling .die:nth-child(2) { animation-duration: .62s }
+@keyframes roll { to { transform: rotate(360deg) } }
+.die i { width: 10px; height: 10px; border-radius: 50%; background: radial-gradient(circle at 40% 30%, #5b4520, #1f150a 70%); box-shadow: 0 1px 0 #fffc }
 .throw button {
-  min-height: 72px; padding: 8px 10px; border: 0; font-size: 21px; line-height: 1.1; color: #1c130a;
+  min-height: 58px; padding: 6px 10px; border: 0; font-size: 21px; line-height: 1.1; color: #1c130a;
   background: linear-gradient(#fff0c9, var(--brass) 45%, #97702a); box-shadow: inset 0 0 0 2px #fff5;
 }
-.throw button:disabled { color: var(--faint); background: linear-gradient(#33241a, #21160d); box-shadow: inset 0 0 0 2px var(--brass-dark) }
 .throw button:active:enabled { filter: brightness(1.15) }
 
-.frame { --cut: 15px; padding: 3px; background: linear-gradient(160deg, var(--brass), var(--brass-dark) 45%, var(--brass)) }
+/* Your turn: the oak table over the whole screen with your dice on it. */
+#cast {
+  --die: min(34vw, 19vh, 150px);
+  position: fixed; inset: 0; z-index: 5; overflow: hidden; touch-action: none; text-align: center; padding-top: 9vh;
+  background: radial-gradient(circle at 50% 72%, #f7d98a2e, transparent 60%), linear-gradient(#120b0640, #120b06b3), url("art/oak.jpg") center / 512px #1d130b;
+  animation: deal .25s ease-out;
+}
+@keyframes deal { from { opacity: 0 } }
+#cast h2 { font-size: 38px; line-height: 1.1; color: var(--gold) }
+#how { font-size: 22px; margin-top: 8px; color: var(--cream) }
+#cast h2, #how, #arrow { transition: opacity .2s; pointer-events: none }
+#cast.held :is(#how, #arrow), #cast.thrown :is(h2, #how, #arrow) { opacity: 0 }
+#arrow { position: absolute; left: 50%; bottom: calc(12vh + var(--die) + 40px); width: 44px; height: 44px; margin-left: -22px; border: solid var(--brass); border-width: 7px 0 0 7px; transform: rotate(45deg); animation: up 1.3s ease-in-out infinite }
+@keyframes up { 0% { translate: 0 16px; opacity: 0 } 45% { opacity: 1 } 100% { translate: 0 -34px; opacity: 0 } }
+#hand {
+  position: absolute; left: 0; right: 0; bottom: 12vh; margin: auto; width: max-content; padding: 12px; border: 0; background: none; color: inherit;
+  display: flex; gap: calc(var(--die) * .16); touch-action: none; transition: transform .28s cubic-bezier(.2, .9, .3, 1.2);
+}
+#hand:focus-visible { outline: 3px solid var(--gold); border-radius: 16px }
+#hand .die { width: var(--die); height: var(--die); padding: calc(var(--die) * .13); border-radius: calc(var(--die) * .2); box-shadow: inset 0 -8px 12px #8a6d3f88, inset 0 3px 3px #fff, 0 14px 22px #000b; transition: box-shadow .15s }
+#hand .die i { width: calc(var(--die) * .19); height: calc(var(--die) * .19) }
+.held #hand .die { box-shadow: inset 0 -8px 12px #8a6d3f88, inset 0 3px 3px #fff, 0 34px 34px #0009 }
+.thrown #hand { transition-timing-function: cubic-bezier(.3, .3, .6, 1) }
+
+.frame { --cut: 15px; padding: 3px; width: min(100cqw, 100cqh); background: linear-gradient(160deg, var(--brass), var(--brass-dark) 45%, var(--brass)) }
 #map { position: relative; aspect-ratio: 1; background: url("art/map.webp") center / cover; clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 14px, 100% calc(100% - 14px), calc(100% - 14px) 100%, 14px 100%, 0 calc(100% - 14px), 0 14px) }
 #map span {
   position: absolute; width: 21px; height: 21px; margin: -10.5px; border-radius: 50%; background: var(--c); border: 2.5px solid #fff8e6;
@@ -71,12 +95,12 @@ h1 { font-size: 26px; line-height: 1.1; color: #f7e3ae; text-shadow: 0 2px 6px #
 #map span.you { width: 27px; height: 27px; margin: -13.5px; z-index: 1 }
 #map span.turn { animation: beat 1.4s ease-in-out infinite }
 @keyframes beat { 50% { box-shadow: 0 0 0 1.5px #120b06, 0 0 0 8px #f7d98a66 } }
-@media (prefers-reduced-motion: reduce) { .plaque.yours, #map span.turn { animation: none } #map span { transition: none } }
+@media (prefers-reduced-motion: reduce) { .plaque.yours, #map span.turn, .rolling .die, #arrow, #cast { animation: none } #map span { transition: none } }
 
-#players { list-style: none; display: grid; gap: 8px }
-#players li { display: grid; grid-template-columns: 22px 1fr auto; gap: 12px; align-items: center; padding: 8px 16px; min-height: 54px }
-.dot { width: 20px; height: 20px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 2px #0d0704, 0 0 0 3.5px var(--brass) }
-#players b { display: block; font: 700 18px/1.15 Crest, serif; overflow-wrap: anywhere }
-#players small { font-size: 16px; color: var(--faint) }
+#players { list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px }
+#players li { --cut: 8px; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 4px 11px; min-height: 42px }
+.dot { width: 14px; height: 14px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 2px #0d0704, 0 0 0 3.5px var(--brass) }
+#players b { display: block; font: 700 15px/1.15 Crest, serif; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#players small { display: block; line-height: 1.1; font-size: 14px; color: var(--faint) }
 #players small.stuck { color: #ff9d7a }
-.where { font: 700 25px/1 Crest, serif; color: var(--gold) }
+.where { font: 700 20px/1 Crest, serif; color: var(--gold) }
