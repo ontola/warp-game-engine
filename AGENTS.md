@@ -57,7 +57,6 @@ earlier Warp Theft Auto and Donut Patrol), the Sideways app package is `cli`,
 and splitscreen.club was called GameNight (`gamenight.json`,
 `C:\dev\gamenight-*`).
 
-
 ## Run and check
 
 ```sh
