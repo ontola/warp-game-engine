@@ -1,0 +1,15 @@
+schema = 1
+name = "moving-race-1v"
+ticks_per_frame = 2
+[scene]
+seed = 4242
+km = 2
+weather = "clear"
+views = 1
+size = "3840x2160"
+hud = false
+[[sections]]
+name = "race"
+start_tick = 5800
+frames = 700
+warmup = 300

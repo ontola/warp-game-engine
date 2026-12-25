@@ -71,6 +71,14 @@ S["9"] = [(f"sr3-{b}-1p", {"4fc5":(exe(X+r"\sr-4fc5\spaceracer.exe",b,1),D),"mai
 NOC = {"KERN_STATIC_SUN_CACHE":"0"}
 S["10"] = [(f"mv2-sideways-{v}v-2160", {"nocache":(mv(v),NOC),"default":(mv(v),D)}, 2) for v in (1,4)]
 S["11"] = [("ao2-donut-4p-2160", {"ao0":(gp("warp-theft-auto",4,3840,2160,TOUR),AO0),"ao1":(gp("warp-theft-auto",4,3840,2160,TOUR),AO1)}, 1), ("ao2-donut-4p-moment", {"ao0":(dmp(4),AO0),"ao1":(dmp(4),AO1)}, 1)]
+def mvx(v, x): # moving race with a given exe: OLD = a0b10dba, NEWS = the new head
+    def c(o):
+        if os.path.exists(o+".gpu.jsonl"): os.remove(o+".gpu.jsonl")
+        return [x,"play","--smoke-render","900","--scenario",O+rf"\side-move-{v}v.toml","--gpu-warmup","300","--gpu-profile",o+".gpu.jsonl","--state-out",o+".state.json"]
+    return c
+RL1 = {"KERN_SUN_REPEAT_LEVELS":"1"}
+OLD, NEWS = REL+r"\sideways-a0b10dba.exe", REL+r"\sideways.exe"
+S["12"] = [(f"mv3-sideways-{v}v-2160", {"old":(mvx(v,OLD),D),"repeat1":(mvx(v,NEWS),RL1),"default":(mvx(v,NEWS),D)}, 2) for v in (1,4)]
 def go(name, variants, reps):
     def run(v, tag):
         cmd, env = variants[v]; o = f"{O}\\{name}.{v}.{tag}"
