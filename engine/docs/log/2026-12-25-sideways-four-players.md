@@ -1,12 +1,14 @@
 # Sideways with four players at 4K, 25 December 2026
 
-Mancave, RTX 5070 Ti, Vulkan, commit fe5cc5ced (#230), four views, 3840x2160,
-headless, a moving race of 600 frames, GPU ms without warmup and readback.
+Mancave, RTX 5070 Ti, Vulkan, four views, 3840x2160, headless, a moving race of
+600 frames, GPU ms without warmup and readback. Each section names its commit:
+compare within a section, not between them. Raw data: `series3/` on the branch
+`claude/render-refactor-data`.
 
 ## Still sun map drawn ahead in strips
 
 `KERN_STILL_SUN_STRIPS` 4 (default) against 1 (whole map in one frame), two
-runs each.
+runs each, commit fe5cc5ced (#230).
 
 | | 1 strip | 4 strips |
 |---|---|---|
@@ -19,6 +21,8 @@ hitch left is where the map's size changes: that still draws at once. The frame
 that starts a map also costs about 2.8 ms extra CPU, as it did before.
 
 ## Native against temporal upscaling
+
+Commit ccc36218.
 
 | | native | `temporal-quality` |
 |---|---|---|
@@ -34,7 +38,8 @@ in motion was not judged. DLSS was not tested (not compiled in).
 
 ## What the grass costs
 
-Mean over frames 480 to 599, the heaviest grass, one run each.
+Mean over frames 480 to 599, the heaviest grass, one run each, commit
+ccc36218.
 
 | Setting | meadow render | frame |
 |---|---|---|
@@ -49,6 +54,29 @@ Mean over frames 480 to 599, the heaviest grass, one run each.
 The cost follows the number of blades, most of them far away, and pixels much
 less. No setting is free: distance 0.5 turns the far hillside from red-brown
 grass into bare yellow ground, half the density thins the verge.
+
+## Fewer, wider far blades
+
+Commit f4d96df63, `KERN_MEADOW_FAR_BLADES=0` against the default, order A B B A.
+
+| | every blade | default |
+|---|---|---|
+| p50 | 17.03 / 17.11 | 16.61 / 16.79 |
+| p95 | 20.70 / 20.53 | 18.76 / 18.90 |
+| meadow render, whole race | 2.30 / 2.29 | 1.48 / 1.50 |
+| meadow render, frames 480 to 599 | 5.16 / 5.15 | 3.07 / 3.04 |
+| frame, frames 480 to 599 | 20.08 / 19.60 | 17.56 / 17.90 |
+
+One view at 4K gains 0.3 ms of meadow render in the heavy part. At frame 850,
+2.40% of the pixels differ by more than 8 and 0.13% by more than 32; the far
+hillside keeps its colour and density and is slightly grainier. Over eight
+frames it flickers 6 to 7% more (second difference of brightness), the verge
+not. A start at 1.5 pixels instead of 0.75 was tried first: visibly coarse.
+
+The old path measured about 1 ms slower here than the same race that morning,
+mostly in the shade passes. Whether that is newer code or the state of the card
+was not separated. One default run had a single frame of 27.71 ms, with 10.7 ms
+extra in "shade terrain surface"; cause unknown.
 
 ## What the resolution controller aimed at
 
