@@ -167,8 +167,9 @@ geometry, voxel splats, proxies) casts into:
   Rust games leave it off until its cost in their scenes is measured.
   Shadow lists reserve room for the largest possible mesh in every
   mutable slot, including slots already occupied at upload. When levels
-  use a separate shared map, the same sample up the sun ray accounts
-  for distant blockers on both sides of each detail transition.
+  use a separate shared map, shading asks that map only for what stands past the
+  top of the levels' sun box (about 400 m up the ray), on both sides of each
+  detail transition. Closer casters are in the level itself, sharper.
 - **The shared map** (4096 texels, about 180 m around the focus), behind the
   levels. In streamed GPU-forest worlds it is cached: its projection snaps to
   whole texels, so camera movement scrolls the retained depth, and

@@ -2376,6 +2376,14 @@ override VOXEL_OWN_IN_CLIPMAP: f32 = 0.0;
 // far_tree_cast for this pixel's terrain (-1: none, or not evaluated).
 var<private> far_tree_shadow: f32 = -1.0;
 
+// Metres from p up the sun ray to the top of the separate levels' sun box
+// (at least 3, for a receiver outside it).
+fn near_box_top(p: vec3<f32>) -> f32 {
+    let m = light.near_shadow_view_proj;
+    let depth = vec3<f32>(m[0].z, m[1].z, m[2].z);
+    return max(3.0, (dot(depth, p) + m[3].z) / max(length(depth), 1e-12));
+}
+
 fn shadow_detail_receiver(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, voxel_receiver: bool) -> f32 {
     // The finest clipmap level that covers p in full; coarser ones only
     // matter outside it.
@@ -2386,14 +2394,19 @@ fn shadow_detail_receiver(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, voxel_
         weights[k] = near_level_weight(k, p);
         if weights[k] >= 1.0 { full = k; break; }
     }
-    // Separate levels have shallow sun boxes. Retain distant blockers
-    // from the shared map, lifted 3 m up the ray to avoid self-shadow.
-    // Apply this to both full and partial levels: the sample must still
-    // contribute just outside each full-coverage boundary. The unified
-    // clipmap already covers the scene's entire sun depth.
+    // A separate level holds every caster up to the top of its sun box, some
+    // 400 m up the ray. The shared map only adds what stands past that top:
+    // asked any closer it would overrule the level with its own coarser copy
+    // of the same trees and close the light between them (Sideways, four
+    // views). For both full and partial levels, so the sample contributes on
+    // both sides of each full-coverage boundary. The unified clipmap already
+    // covers the scene's entire sun depth.
     var blocker = 1.0;
     if light.near_levels.y < 0.5 && levels > 0 && (full < levels || weights[levels - 1] > 0.0) {
-        blocker = shadow_filter(shadow_tex, light.shadow_view_proj, light.sky.w, p + light.sun_dir.xyz * 3.0, n, plane_n);
+        let past = p + light.sun_dir.xyz * near_box_top(p);
+        if (light.shadow_view_proj * vec4<f32>(past, 1.0)).z > 0.0 {
+            blocker = shadow_filter(shadow_tex, light.shadow_view_proj, light.sky.w, past, n, plane_n);
+        }
     }
     var vis = 1.0;
     if full < levels {
