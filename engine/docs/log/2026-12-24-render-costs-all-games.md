@@ -232,5 +232,13 @@ the software adapter, 1280 x 720, freshly started: 0.56% over 8 and 0.08% over
 the lookup where the shared map reaches no further than the level. Donut
 Patrol: 0.5% of the pixels over 8, on shadow edges some 10 m away.
 
+On the RTX 5070 Ti at 4K (cb9592ad against aed9ac24), still map on against off:
+four views 7.9 to 0.5% over 8 at the worst frame and 4.8 to 0.3% at another,
+one view 3.0 to 0.1%. With the map off the picture changed as well, 7 to 12% of
+the pixels, nearly all brighter: light between the trees that had been closed.
+No measurable time: shade passes together 7.2 ms with four views, 5.8 with one,
+before and after. Downhill Rush, alpine and forest, 960 x 540 on the software
+adapter: at most 0.05% of the pixels over 8.
+
 Space Racer's other worlds, one player, 4fc5882f against b781c43f, one run
 each, p50: cell 11.40 to 7.52 ms, desert 6.61 to 6.40, ocean 6.17 to 6.01.
