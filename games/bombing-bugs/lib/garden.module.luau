@@ -37,10 +37,10 @@ M.POWER_COLORS = {
 
 -- Meadow moods: each round draws one and jitters it, so no two gardens look alike.
 local MOODS = {
-	{ soil = hex("6f5b40"), moss = hex("6a8a45"), base = hex("365c2a"), tip = hex("a9c95a"), flowers = { hex("fff0c8"), hex("f7d34f") } },
-	{ soil = hex("8a7650"), moss = hex("8a9150"), base = hex("5a6a32"), tip = hex("d6c879"), flowers = { hex("f4e2a0"), hex("e98a5d") } },
-	{ soil = hex("5e4b35"), moss = hex("557a40"), base = hex("2c5530"), tip = hex("9ccf66"), flowers = { hex("f2b8d0"), hex("ffffff") } },
-	{ soil = hex("7a6142"), moss = hex("7f8648"), base = hex("4d5c2a"), tip = hex("cfb055"), flowers = { hex("c9a0e8"), hex("fff0c8") } },
+	{ soil = hex("5c4a30"), moss = hex("4f7d2c"), base = hex("1f5a1c"), tip = hex("9fd63c"), flowers = { hex("fffaf0"), hex("ffe05a") } }, -- spring
+	{ soil = hex("6b5230"), moss = hex("6f8430"), base = hex("3c5f1a"), tip = hex("d3d24a"), flowers = { hex("fffaf0"), hex("ff9457") } }, -- late summer
+	{ soil = hex("4d3d2a"), moss = hex("3f7a3a"), base = hex("17513a"), tip = hex("7fd36a"), flowers = { hex("ffb3d2"), hex("ffffff") } }, -- after rain
+	{ soil = hex("66502f"), moss = hex("5f8a30"), base = hex("2b5f1c"), tip = hex("bfdc4e"), flowers = { hex("c794f2"), hex("fff6dc") } }, -- high meadow
 }
 
 -- Sizes of the pools (the largest garden is 15 x 13).
@@ -59,9 +59,13 @@ local PICKUP_TRIS = 1200
 -- Share of a full explosion's smoke for the centre of a bomb's cross (the arms get
 -- none): these are tiny arcade blasts, the full plume covered whole rows.
 local SMOKE = 0.3
+-- How hot the fire burns (1 is white hot).
+local HEAT = 0.5
 local BOMBS = 26
 local SCORCHES = 40
 local FUSE_LENGTH = 0.242
+-- Grain past 1 marks loose sand: surface.wgsl adds ripples and damp patches.
+local SAND_GRAIN = 1.14
 local SCENERY_RADIUS = 60.0
 -- How the sun stands (towards the sun), from Godot's light rotation.
 function M.sun_dir(): vector
@@ -179,7 +183,7 @@ function M.new()
 		if not id then error(`water: {err}`) end
 		self.water_mesh = id
 	end
-	self.scorch_mesh = Clay.mesh(SCORCHES * 26, SCENERY_RADIUS)
+	self.scorch_mesh = Clay.mesh(SCORCHES * 36, SCENERY_RADIUS)
 	self.bomb_pool = {}
 	for i = 1, BOMBS do self.bomb_pool[i] = new_bomb() end
 
@@ -280,7 +284,7 @@ function M.new()
 		-- The pit and its bank: rings of a rounded rectangle.
 		q(function()
 		ground_b.clear()
-		local profiles = { vec(hx + 0.03, -0.04, hz + 0.03), vec(hx + 0.22, 0.18, hz + 0.22), vec(hx + 0.68, 0.53, hz + 0.68), vec(hx + 1.15, 0.49, hz + 1.15) }
+		local profiles = { vec(hx + 0.03, -0.04, hz + 0.03), vec(hx + 0.13, 0.13, hz + 0.13), vec(hx + 0.27, 0.27, hz + 0.27), vec(hx + 0.38, 0.42, hz + 0.38), vec(hx + 0.62, 0.53, hz + 0.62), vec(hx + 1.15, 0.49, hz + 1.15) }
 		local count = 112
 		local rings: { { vector } } = {}
 		for r, profile in profiles do
@@ -302,17 +306,16 @@ function M.new()
 			local c = vec(0, -0.04, 0)
 			for i = 1, count do
 				local a, b = rings[1][i], rings[1][i % count + 1]
-				ground_b.tri(c, b, a, UP, UP, UP, k, k, k, 0.14)
+				ground_b.tri(c, b, a, UP, UP, UP, k, k, k, SAND_GRAIN)
 			end
 		end
-		-- The bank: sandy below, meadow from the crest out.
+		-- The bank: damp sand at the foot, bands of earth, then the meadow from
+		-- the crest out.
+		local BANK = { hex("a8804c"), hex("94683a"), hex("a97b45"), hex("7a5530") }
 		local function bank_color(r: number, p: vector): vector
-			if r <= 2 then
-				local col = if r == 1 then hex("a78551") else hex("897046")
-				if r == 2 then col = mix(col, meadow_color(p.x, p.z), 0.6) end
-				return col
-			end
-			return meadow_color(p.x, p.z)
+			local earth = BANK[r]
+			if not earth then return meadow_color(p.x, p.z) end
+			return earth * (0.92 + 0.16 * noise(p.x * 2.3 + off_x, p.z * 2.3 + off_z))
 		end
 		local colors: { { vector } } = {}
 		for r = 1, #rings do
@@ -360,7 +363,12 @@ function M.new()
 					local a, b, c, d = at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1)
 					local mid = (a + d) * 0.5
 					-- Only past the crest, and only what the camera can see.
-					if max(abs(mid.x) - hx, abs(mid.z) - hz) < 0.95 then continue end
+					-- "Past" follows the crest's own rounded outline: a square test left
+					-- holes to the void at the pit's corners.
+					local function inside(p: vector): boolean
+						return math.pow(abs(p.x) / (hx + 1.1), 10) + math.pow(abs(p.z) / (hz + 1.1), 10) < 1
+					end
+					if inside(a) and inside(b) and inside(c) and inside(d) then continue end
 					if not on_screen(mid, 0.5, view) and not on_screen(a, 0.5, view) then continue end
 					local ka, kb, kc, kd = pack(meadow_color(a.x, a.z)), pack(meadow_color(b.x, b.z)), pack(meadow_color(c.x, c.z)), pack(meadow_color(d.x, d.z))
 					ground_b.tri(a, c, b, UP, UP, UP, ka, kc, kb, 0.14)
@@ -858,10 +866,10 @@ function M.new()
 		table.insert(self.timers, { t = delay, fn = fn })
 	end
 
-	-- One bomb's blast, as the Godot game drew it: fire along every burning
-	-- cell, spreading out from the bomb, and a scorch mark on each. Every
-	-- cell is its own small engine explosion; `merge = false` keeps the
-	-- neighbours from merging into one big cloud.
+	-- One bomb's blast, as the Godot game drew it: a bang in the middle, fire
+	-- along every burning cell, spreading out from the bomb, and a scorch mark
+	-- on each. `merge = false` keeps the cells from merging into one cloud, and
+	-- HEAT keeps the fire orange: at full heat a cross of flashes went white.
 	local function blast(e: any, rng: any, m: any)
 		local center = e.cell
 		local n = #e.cells
@@ -869,9 +877,8 @@ function M.new()
 			local at = self.world(c)
 			local is_center = c == center
 			local steps = abs(c.x - center.x) + abs(c.y - center.y)
-			local radius = if is_center then 1.4 else 1.1
 			local function go()
-				fx.explosion(at + vec(0, 0.3, 0), radius, if is_center then 4.0 else 2.0, { merge = false, smoke = if is_center then SMOKE else 0 })
+				fx.explosion(at + vec(0, 0.3, 0), if is_center then 1.4 else 1.1, if is_center then 4.0 else 2.0, { merge = false, smoke = if is_center then SMOKE else 0, heat = HEAT })
 			end
 			if steps == 0 then go() else later(steps * 0.035, go) end
 			if m.cells[c.x + c.y * 64] == 3 then
@@ -886,7 +893,7 @@ function M.new()
 	end
 
 
-	local scorch_b = Clay.new(SCORCHES * 26)
+	local scorch_b = Clay.new(SCORCHES * 36)
 	local scorch_clock = 0.0
 	local function draw_scorches(dt: number)
 		scorch_clock += dt
@@ -903,7 +910,7 @@ function M.new()
 			if fade >= 1 then continue end
 			local rng = Rng.new(s.seed)
 			local k = pack(col)
-			local edge = pack(mix(col, sand, 0.6))
+			local mid, edge = pack(mix(col, sand, 0.45)), pack(sand)
 			local center = s.pos + vec(0, 0.012, 0)
 			local sides = 12
 			local pts = {}
@@ -912,8 +919,13 @@ function M.new()
 				local r = s.size * rng.range(0.7, 1.15)
 				table.insert(pts, center + vec(cos(a) * r, 0, sin(a) * r))
 			end
+			-- A burnt heart, a softer ring, and an edge the colour of the sand.
 			for i = 1, sides do
-				scorch_b.tri(center, pts[i % sides + 1], pts[i], UP, UP, UP, k, edge, edge, 0.2)
+				local a, b = pts[i], pts[i % sides + 1]
+				local ia, ib = center + (a - center) * 0.55, center + (b - center) * 0.55
+				scorch_b.tri(center, ib, ia, UP, UP, UP, k, mid, mid, SAND_GRAIN)
+				scorch_b.tri(ia, ib, b, UP, UP, UP, mid, mid, edge, SAND_GRAIN)
+				scorch_b.tri(ia, b, a, UP, UP, UP, mid, edge, edge, SAND_GRAIN)
 			end
 		end
 		scorch_b.close()

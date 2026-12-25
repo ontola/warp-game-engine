@@ -37,7 +37,9 @@ struct SurfaceOut {
 };
 
 fn bb_unpack(u: f32) -> vec3<f32> {
-    let i = u32(max(u, 0.0) + 0.5);
+    // Whole numbers up to 2^24. Adding 0.5 above 2^23 rounds an odd one up, so
+    // a red of 255 carried into green and white petals came out turquoise.
+    let i = u32(max(round(u), 0.0));
     let c = vec3<f32>(f32(i & 255u), f32((i >> 8u) & 255u), f32((i >> 16u) & 255u)) / 255.0;
     return pow(c, vec3<f32>(2.2));
 }
@@ -64,8 +66,18 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     if s.kind == 1u {
         let k = surface_corner(s).a;
         let col = k.rgb;
-        let grain = k.w;
         let g = bb_grain(s.p, fw);
+        if k.w > 1.0 {
+            // The pit floor: wind ripples and slightly damp patches.
+            let damp = warp_noise3(vec3<f32>(s.p.x * 0.55, 3.7, s.p.z * 0.55));
+            let bend = warp_noise3(vec3<f32>(s.p.x * 0.8, 9.1, s.p.z * 0.8)) * 5.0;
+            let phase = s.p.x * 5.0 + s.p.z * 21.0 + bend * 2.0;
+            let ripple = sin(phase) * warp_fade(1.0 / 4.0, fw) * smoothstep(0.35, 0.7, damp);
+            let slope = cos(phase) * warp_fade(1.0 / 4.0, fw) * smoothstep(0.35, 0.7, damp) * 0.11;
+            let lit = col * (0.90 + 0.2 * damp) * (1.0 + (g - 0.5) * (k.w - 1.0) * 3.5 + ripple * 0.025);
+            return SurfaceOut(lit, normalize(n + vec3<f32>(-0.23, 0.0, -0.97) * slope), 0.94, 0.0, vec3<f32>(0.0));
+        }
+        let grain = k.w;
         return SurfaceOut(col * (1.0 + (g - 0.5) * grain * 3.0), n, 0.94, 0.0, vec3<f32>(0.0));
     }
     if s.kind == 2u {

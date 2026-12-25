@@ -589,8 +589,10 @@ fn fx_billow(in: V) -> @location(0) vec4<f32> {
         let density = 0.75 + 0.25 * sin(q.x+q.y*0.7+p.ax.w*30.0) * sin(q.z-q.y);
         alpha *= facing * density;
     }
-    // Soft particles: dissolve where the puff meets solid geometry.
-    alpha *= clamp(gap / select(1.6,0.35,p.center_kind.w==0.0 && p.az.w>=3.0), 0.0, 1.0);
+    // Soft particles: dissolve where the puff meets solid geometry, over
+    // 1.6 m or, for a small puff, over part of its own size: a fire half a
+    // metre across at 1.6 m softness never showed above the ground.
+    alpha *= clamp(gap / select(min(1.6,0.6*length(p.ax.xyz)),0.35,p.center_kind.w==0.0 && p.az.w>=3.0), 0.0, 1.0);
     let cell = floor(in.uv * vec2<f32>(8.0, 5.0));
     let band = select((cell.x + cell.y) % 3.0 - 1.0, in.shade, continuous);
     var color: vec3<f32>;
@@ -598,7 +600,8 @@ fn fx_billow(in: V) -> @location(0) vec4<f32> {
         let heat = clamp(p.az.w - select(0.0, 2.0, continuous) + band * 0.06, 0.0, 1.0);
         let cool = 1.0 - smoothstep(0.0, 0.75, age);
         let fire = clamp(heat * 0.6 + facing * 0.25 + cool * 0.15, 0.0, 1.0);
-        color = fire_glow(fire);
+        // extra.x: the blast's heat. Below 1 the core is cooler and dimmer.
+        color = fire_glow(fire * p.extra.x) * p.extra.x;
     } else {
         // Smoke: patchy darkness from the lump noise, darker rims, 16 levels.
         var shade = 0.45 + 0.85 * (in.shade * 0.5 + 0.5);
@@ -911,7 +914,7 @@ fn compact_billow(p:Puff)->vec4<f32> {
  let alpha=p.body.a*fade*density;
  var color=p.body.rgb*select(p.extra.rgb,vec3<f32>(1.0),p.center_kind.w==0.0 && p.az.w>=3.0)*0.6;
  if p.center_kind.w>0.5 {
-  color=mix(vec3<f32>(3.0,0.12,0.005),vec3<f32>(9.0,2.0,0.12),density*(1.0-age));
+  color=mix(vec3<f32>(3.0,0.12,0.005),vec3<f32>(9.0,2.0,0.12),density*(1.0-age))*p.extra.x;
   return fx_output(u.camera_near.xyz + ray * ((entry + exit) * 0.5), vec4<f32>(color*u.clock.y*fade*density,0.0));
  }
  return fx_output(u.camera_near.xyz + ray * ((entry + exit) * 0.5), vec4<f32>(color*u.clock.y*alpha,alpha));

@@ -105,6 +105,21 @@ end
 function doors.tick(s,city,players,pop,dt)
 	if not s then return end
 	for _,p in players do p.doorPush=nil end
+	-- The few townspeople who may open a door, per building and those fleeing
+	-- anywhere: most residents never pass one, and every leaf asks.
+	local bound,fleeing=nil,nil
+	local function gather()
+		bound,fleeing={},{}
+		for _,c in pop.residents do
+			if not c.pos then continue end
+			if c.panic then table.insert(fleeing,c.pos)
+			elseif c.building then
+				local list=bound[c.building]
+				if not list then list={} bound[c.building]=list end
+				table.insert(list,c.pos)
+			end
+		end
+	end
 	for _,d in s.doors do
 		local near=math.huge
 		for _,p in players do
@@ -138,9 +153,9 @@ function doors.tick(s,city,players,pop,dt)
 			end
 			-- Townspeople walking through (evacuees, staff) open it too.
 			if pop then
-				for _,c in pop.residents do
-					if c.pos and (c.building==d.id or c.panic) then consider(c.pos,nil) end
-				end
+				if not bound then gather() end
+				for _,pos in bound[d.id] or {} do consider(pos,nil) end
+				for _,pos in fleeing do consider(pos,nil) end
 			end
 			if math.abs(leaf.angle)<.05 and face then leaf.sign=-leaf.side*face end
 			local target=math.min(OPEN,want)*leaf.sign
