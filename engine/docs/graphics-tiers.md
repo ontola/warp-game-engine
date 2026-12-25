@@ -53,7 +53,7 @@ WebGPU may provide only a vendor and architecture. These supply an initial
 hint when the description is empty. Without a usable hint the first estimate
 is conservative. Phones and software rendering keep the lighter preset.
 Growing Guns Auto starts at LOW or FULL. Games with fixed content such as
-Warp Theft Auto can still adapt their resolution.
+Collateral Damage can still adapt their resolution.
 
 The session compares presented frame intervals with the current frame
 budget and accounts for resolution reductions. Loading, compilation,

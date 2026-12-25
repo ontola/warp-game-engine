@@ -41,7 +41,7 @@ change done, from more than one angle and light.
 | Game | Command (add `KERN_ADAPTER=software` without a GPU) |
 | --- | --- |
 | Any Luau game | `warp script games/NAME FILE.json --out DIR [--seed N] [--players N]` |
-| Donut Patrol | the same with `games/warp-theft-auto`, scripts in its `scripts/` |
+| Collateral Damage | the same with `games/warp-theft-auto`, scripts in its `scripts/` |
 | Growing Guns | `growing-guns script games/growing-guns/scripts/smoke.json --out DIR`, or `growing-guns shot --out s.png --views 4 --seconds 4` (package `growing-guns-app`) |
 | Sideways | `sideways shot shot.png --size 960x540 --frames 900 --taa 4` (package `cli`) |
 | SpaceRacer | `spaceracer --script games/spaceracer/scenarios/native-race.json --out DIR --biome forest` (package `spaceracer-app`) |

@@ -298,7 +298,7 @@ lights.room(id, {
 lights.room(id, nil)
 ```
 
-Warp Theft Auto uses a GPU preview for distant doors and windows. The material intersects the view ray with the room envelope and a few boxes representing furnishings. It gets the room footprint, orientation and palette from the same seeded layout as the detailed room. It needs no room lights, reflection probe, actors or furniture entities. When a walker approaches, the game registers the full room with `lights.room` and reduces the proxy's GPU coverage as the walker gets closer. Each viewport can reveal a different amount of the same room. The proxy shell contributes neither shadow casters nor bake geometry while it overlaps the furnished room.
+Collateral Damage uses a GPU preview for distant doors and windows. The material intersects the view ray with the room envelope and a few boxes representing furnishings. It gets the room footprint, orientation and palette from the same seeded layout as the detailed room. It needs no room lights, reflection probe, actors or furniture entities. When a walker approaches, the game registers the full room with `lights.room` and reduces the proxy's GPU coverage as the walker gets closer. Each viewport can reveal a different amount of the same room. The proxy shell contributes neither shadow casters nor bake geometry while it overlaps the furnished room.
 
 Set the room bounds to its interior extent, reaching the middle of a wall at a doorway or glazed opening. This places the outside face beyond the reflection probe while the inside face can reflect the lit room.
 

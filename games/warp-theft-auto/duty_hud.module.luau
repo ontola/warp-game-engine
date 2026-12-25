@@ -54,7 +54,7 @@ function patrol.draw(job,seat,goal,x,y,w,s)
 	for i=0,5 do
 		hud.box(cx+(math.cos(i*1.04)*7.5-1)*s,cy+(math.sin(i*1.04)*7.5-2)*s,2.4*s,3*s,if i%2==0 then cream else blue)
 	end
-	line("DONUT PATROL   /   "..(403+seat.id).."     DAY "..log.days,x+43*s,y+9*s,w-55*s,15*s,pink)
+	line("COLLATERAL DAMAGE   /   "..(403+seat.id).."     DAY "..log.days,x+43*s,y+9*s,w-55*s,15*s,pink)
 	line(title,x+12*s,y+33*s,w-24*s,22*s,cream)
 	line(if seat.radio and game.time()<seat.radioUntil then seat.radio else hint,x+12*s,y+60*s,w-24*s,16*s,blue)
 	local stats=string.format("%d arrests     %d fines     %d complaints     %d donuts",log.busts,log.tickets,log.complaints,log.donuts)

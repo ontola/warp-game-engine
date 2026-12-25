@@ -3,7 +3,7 @@
 For acceleration, jumping, landing and braking, see the optional
 [Warp Motion layer](motion.md#humans) and its [playable course](../../games/motion-lab).
 The [ledge and car poses](motion.md#ledges-and-vehicle-seats) are used in
-[Warp Theft Auto](../../games/warp-theft-auto).
+[Collateral Damage](../../games/warp-theft-auto).
 
 ## Falls in Luau games
 
@@ -47,7 +47,7 @@ humans.set(guard, {look_at = humans.head(player)})
 `humans.set(id, {floor = velocity})` gives the world velocity (m/s) of what
 the feet stand on, such as a car roof. The legs then step only for the
 person's own movement over it, and the reactive lean and landing (`motion`)
-feel only that too. Set it back to `vector.zero` once off. Donut Patrol's
+feel only that too. Set it back to `vector.zero` once off. Collateral Damage's
 riders on cars use it with the `balance` pose ([motion](motion.md#balancing)).
 
 ## Seated activities in Luau
@@ -64,7 +64,7 @@ that weight between speakers. For `"rest"`, `"phone"`, `"type"` and
 `"cat"`, pass zero for both gaze and speaking. These poses animate the
 body and hands. Use `"hold"` to keep the actor seated while the game
 guides the hands with the `grip` and `support` fields of `humans.set`,
-as in Donut Patrol's café. For a low vehicle seat, `"ride"` uses the
+as in Collateral Damage's café. For a low vehicle seat, `"ride"` uses the
 same hand targets and extends the lower legs forward into the footwell.
 The game places props such as the phone using
 `humans.joint(id, "hand_r")` after the call. Changing the pose away

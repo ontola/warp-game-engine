@@ -43,7 +43,7 @@ The headless profile always uses native rendering regardless of those settings.
 Any Luau game runs through the `game_profile` example. Without a tour the
 players stand still for 180 frames; a tour (`app::tour`) plays phases in which
 all seats act at once and writes one report per phase. Its `check` commands
-fail the run when the action did not happen. Donut Patrol has one with idle,
+fail the run when the action did not happen. Collateral Damage has one with idle,
 fighting with explosions, mixed and driving phases:
 
 ```powershell

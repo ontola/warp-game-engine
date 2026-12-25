@@ -11,7 +11,7 @@ The games on it, what each contains and what another game can reuse are in
 [INDEX.md](../../INDEX.md). Larger ones: [Sideways](../../games/sideways/README.md)
 (rally, Rust), [Growing Guns](../../games/growing-guns/README.md) (arena
 shooter, Rust), [SpaceRacer](../../games/spaceracer/README.md) (Rust with Luau
-rules), [Donut Patrol](../../games/warp-theft-auto/README.md) (co-op police
+rules), [Collateral Damage](../../games/warp-theft-auto/README.md) (co-op police
 sandbox, Luau) and [Hello Warp](../../games/hello-warp/README.md) (the smallest
 Luau game).
 

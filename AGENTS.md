@@ -52,9 +52,11 @@ the section you need (`grep -n '^#' FILE` lists them).
 | `website/` | Static site generator for the engine's site. |
 | `build/` | Ignored output: screenshots, captures, caches. |
 
-Names that differ: Donut Patrol is `games/warp-theft-auto` (also "WTA"), the
-Sideways app package is `cli`, and splitscreen.club was called GameNight
-(`gamenight.json`, `C:\dev\gamenight-*`).
+Names that differ: Collateral Damage is `games/warp-theft-auto` (also "WTA",
+earlier Warp Theft Auto and Donut Patrol), the Sideways app package is `cli`,
+and splitscreen.club was called GameNight (`gamenight.json`,
+`C:\dev\gamenight-*`).
+
 
 ## Run and check
 

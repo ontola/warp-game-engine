@@ -19,7 +19,7 @@ check restores the previous release. Check the
 The [motion lab](../../games/motion-lab) exercises both presets, opt-in reactive
 Warp Humans and an optional GPU swarm. The swarm is decorative and follows
 fixed lanes on a horizontal plane. The human response layer runs locally.
-Donut Patrol uses the fitted human rig for jumps, vaults, ledge hangs,
+Collateral Damage uses the fitted human rig for jumps, vaults, ledge hangs,
 hand-over-hand traverses, pull-ups and getting into and out of parked cars,
 with the outside hand pulling the door open and shut. Its players and
 patrol officer move their fingers with each action. The five traversal
@@ -36,12 +36,12 @@ grip of their soles.
 [`humans.at_table`](warp-humans.md#seated-activities-in-luau). Seated players
 can lift cards, reach forward, glance at a neighbour, smile and raise one brow.
 
-The [portrait study](../../games/human-portraits) and Donut Patrol's local
+The [portrait study](../../games/human-portraits) and Collateral Damage's local
 and resident pools opt into [correlated anatomy](warp-humans.md#correlated-adult-profiles).
 Eight optional shape factors fit in four bytes. Close actors can select
 loose waves on the GPU and tinted lids and lips. The fitted and distant
 street representations continue to share the same source body.
-Donut Patrol uses the optional `tailoring.caricature` setting and the
+Collateral Damage uses the optional `tailoring.caricature` setting and the
 `pat` pose to bring the pursuing officer into close-up at arrest.
 The [two arrest recordings](../../games/warp-theft-auto/assets/audio/CREDITS.md#donut-patrol-arrest)
 drive his jaw through `humans.voice` and play offline. The
@@ -60,7 +60,7 @@ Sideways cars can knock over roadside markers and [spectators](roadside-crowds.m
 
 Sideways draws a new route and season on desktop and web. The season sets tree colours, ground cover, snow on the ground and the snow line on distant mountains. Both HDR and procedural skies include the mountain ranges. The nearer wooded hills remain geometry. Woodland ferns and seasonal plants bend under passing cars. The timing gates have flags, marked towers and folding boards that cars can knock over.
 
-[Tyre sound](audio.md#tyre-sound) in Sideways and Warp Theft Auto uses the shared contact and slip telemetry. The pitch changes with speed and traction. Loose surfaces add a low gravel rumble and wet surfaces damp the rubber squeal.
+[Tyre sound](audio.md#tyre-sound) in Sideways and Collateral Damage uses the shared contact and slip telemetry. The pitch changes with speed and traction. Loose surfaces add a low gravel rumble and wet surfaces damp the rubber squeal.
 
 Distant and medium stadium spectators have a narrower chest and continuous trouser legs that bend around a shared knee. The `human_lod` example captures both body transitions from the front and side.
 
@@ -205,7 +205,7 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
   slope-dependent currents, wakes around rocks, refraction and caustics.
   F7 and F8 visit the river and lake in Swiss seed 115. R throws a stone.
   Sideways streams use the same wave response for boulders and tyre wakes.
-  Donut Patrol uses it on the sea at East Docks, with `fx.water` for hull
+  Collateral Damage uses it on the sea at East Docks, with `fx.water` for hull
   wash, rotor wash and impacts. Other procedural terrain scenes opt in with
   `Lighting::water` or `KERN_WATER=1`. Mac validation and a choice of water
   colour per region remain open.
@@ -227,7 +227,7 @@ Owned by the foliage work; its working checklist is
   Cars in desktop and browser Sideways and nearby Luau vehicles press the grass down
   under the chassis and part the blades at the edges. Trails recover over
   1.25 seconds of simulation time. All split views share the same tracks.
-- **Baked woodland.** Sideways defaults to `cards`. It shares six forms each of Jeffrey pine, Norway spruce, silver birch and English oak with Space Racer and Donut Patrol. In the full Luau renderer and Sideways, Warp Vegetation derives main and side branch joints from the baked wood. Baked trees and the live GPU forest use two frequencies per branch, set by reach, stiffness, joint phase and planting position. Standard leaves and needles flutter around individual bases at 2.6 to 4.3 Hz. The Luau phone preset and forward rendering keep the rest pose. Both source levels use open foliage and procedural bark. Low and medium graphics add [fitted strips](vegetation-architecture.md#distant-tree-strips) for distant baked trees in textured renderers. The two side views follow the crown profile and share an atlas and a 24-triangle budget with a fitted overhead crown. Masks thin out at grazing angles in camera and shadow passes. A [shared tree shadow map](rendering.md#sun-shadows) keeps distant shadows in the full renderer when no stage or live forest map is configured. See the [shared baker](vegetation-architecture.md#baking-species-for-a-fixed-forest) and [Sideways forest modes](../../games/sideways/README.md#tree-species).
+- **Baked woodland.** Sideways defaults to `cards`. It shares six forms each of Jeffrey pine, Norway spruce, silver birch and English oak with Space Racer and Collateral Damage. In the full Luau renderer and Sideways, Warp Vegetation derives main and side branch joints from the baked wood. Baked trees and the live GPU forest use two frequencies per branch, set by reach, stiffness, joint phase and planting position. Standard leaves and needles flutter around individual bases at 2.6 to 4.3 Hz. The Luau phone preset and forward rendering keep the rest pose. Both source levels use open foliage and procedural bark. Low and medium graphics add [fitted strips](vegetation-architecture.md#distant-tree-strips) for distant baked trees in textured renderers. The two side views follow the crown profile and share an atlas and a 24-triangle budget with a fitted overhead crown. Masks thin out at grazing angles in camera and shadow passes. A [shared tree shadow map](rendering.md#sun-shadows) keeps distant shadows in the full renderer when no stage or live forest map is configured. See the [shared baker](vegetation-architecture.md#baking-species-for-a-fixed-forest) and [Sideways forest modes](../../games/sideways/README.md#tree-species).
 - **Native vegetation without TAA.** The arboretum enables
   `Scene::spatial_vegetation_aa` for full-footprint foliage masks and
   four-sample coverage of windswept grass when temporal reconstruction
@@ -318,7 +318,7 @@ Owned by the foliage work; its working checklist is
   median 20.2 to 18.1 ms, p95 32.4 to 24.8 ms. The browser splits
   too (`?split_shade=0` turns it off), also in scenes with cars, terrain,
   grass, tracks or meadow (`KERN_SPLIT_CLASSES`), and natively those split
-  as well (Donut Patrol with four players in 4K: 16.3 to 14.4 ms), with
+  as well (Collateral Damage with four players in 4K: 16.3 to 14.4 ms), with
   ambient occlusion at half resolution (`KERN_HALF_AO`, 0.4 to 0.6 ms). With
   `KERN_SPLIT_UNLIT` (default)
   frames without local lights run the split too and the unsplit `shade`
@@ -366,13 +366,13 @@ Luau entities can follow a parent, and native games can resolve named model sock
 Luau games can generate [multi-level buildings](building.md) from joined
 and cut footprints with shared walls. Walkers opt into stair climbing with
 `step_height`. [Borgo del Sole](../../games/hill-town/README.md) exercises
-tapered plots, an archway and a partial upper floor. Donut Patrol streams
+tapered plots, an archway and a partial upper floor. Collateral Damage streams
 homes, offices and industrial interiors according to their district and use.
 In Old Town, winding lanes and two squares connect 28 properties across four former blocks.
 Both games use [batched masonry](kit.md#kitmasonry) for architectural details.
 
 - **Sideways** (rally) uses the shared Rust race simulation and Warp renderer on Windows and in the WebGPU Game Room. [Mixed-surface stages](../../games/sideways/README.md#reading-the-stage) link forest bends, hillside switchbacks and open farmland. Gravel, dirt, asphalt and muddy fords affect both tyre grip and the AI speed plan. Each local driver has a chase view. Two drivers can share a keyboard in the browser, including joining a solo stage in progress. [Browser build](../../games/sideways/README.md#play-in-a-browser).
-- **[Donut Patrol](../../games/warp-theft-auto/README.md)** runs one to four split-screen players in a seeded city with shared cars, two-seat Apache helicopters, delivery contracts, a day clock and 72 enterable ground floors. Fresh rounds start in Meridian Tower's police station. Read the pinned notes for a bank pursuit or air support, patrol the streets for calls, or accept an undercover assignment. The lift takes players to a voiced scene with three fitted Warp Humans on floor 13 and on to the roof. Street lighting follows the day cycle. Shared damage changes roof contacts, closes rooms and shuts down the affected shop’s lights. Two local players can board the same aircraft as pilot and gunner, each with a controller and a separate view. The GPU shows up to three simplified occupants behind distant ground-floor windows and tracks which have fled or fallen. Procedural masonry and inset window frames have a low-detail material option. Each viewport blends into the furnished room as a walker approaches. Detailed collision, residents and architectural lighting stream around pedestrians. The parks use the native GPU meadow through the Luau `grass.set` API for planted areas and paved cutouts. A seeded layer of native volumetric clouds drifts over all four views and casts moving shadows on the city and its grass. Its sedan, sports coupe and estate use named handling profiles on the same suspension, tyre and drivetrain solver as Sideways. Each model has its own synthesized engine and exhaust. The West Cape Luau layout can be edited from the F2 browser editor during a round. The road mesh, heightfield, grip, minimap and anchored rally objectives follow the edit. A 907 m gravel stage crosses the hills of Mariner Wood. The phone preset uses fewer foliage cards for the same specimens. The standard woodland adds fern and rosette clusters above the moss and leaf litter. Both detail levels use the same trunk collisions. Walkers and wheels share the triangulated ground registered by Luau with `world.heightfield`, and tyres sample the grip of each road. Players can edit and run Luau stories from inside the browser playtest, including a passenger run, a checkpoint race and an arcade contract. World-space markers follow their moving actors and mark the crossing radius of each checkpoint. Each on-foot seat can shoot pedestrians, interior occupants and story characters. Shared hit detection includes distant street residents and awards contract progress to the crew. Hits use ragdolls and effects adapted from Growing Guns. Distant residents share seeded outfits with their fitted actors, and the sedan’s chassis can catch individual ragdoll limbs. Falling Luau Warp Humans briefly flex their hips, knees and arms under the joints’ torque limits. [Measurements and matched office captures](log/2026-11-22-port-meridian-stories.md)
+- **[Collateral Damage](../../games/warp-theft-auto/README.md)** runs one to four split-screen players in a seeded city with shared cars, two-seat Apache helicopters, delivery contracts, a day clock and 72 enterable ground floors. Fresh rounds start in Meridian Tower's police station. Read the pinned notes for a bank pursuit or air support, patrol the streets for calls, or accept an undercover assignment. The lift takes players to a voiced scene with three fitted Warp Humans on floor 13 and on to the roof. Street lighting follows the day cycle. Shared damage changes roof contacts, closes rooms and shuts down the affected shop’s lights. Two local players can board the same aircraft as pilot and gunner, each with a controller and a separate view. The GPU shows up to three simplified occupants behind distant ground-floor windows and tracks which have fled or fallen. Procedural masonry and inset window frames have a low-detail material option. Each viewport blends into the furnished room as a walker approaches. Detailed collision, residents and architectural lighting stream around pedestrians. The parks use the native GPU meadow through the Luau `grass.set` API for planted areas and paved cutouts. A seeded layer of native volumetric clouds drifts over all four views and casts moving shadows on the city and its grass. Its sedan, sports coupe and estate use named handling profiles on the same suspension, tyre and drivetrain solver as Sideways. Each model has its own synthesized engine and exhaust. The West Cape Luau layout can be edited from the F2 browser editor during a round. The road mesh, heightfield, grip, minimap and anchored rally objectives follow the edit. A 907 m gravel stage crosses the hills of Mariner Wood. The phone preset uses fewer foliage cards for the same specimens. The standard woodland adds fern and rosette clusters above the moss and leaf litter. Both detail levels use the same trunk collisions. Walkers and wheels share the triangulated ground registered by Luau with `world.heightfield`, and tyres sample the grip of each road. Players can edit and run Luau stories from inside the browser playtest, including a passenger run, a checkpoint race and an arcade contract. World-space markers follow their moving actors and mark the crossing radius of each checkpoint. Each on-foot seat can shoot pedestrians, interior occupants and story characters. Shared hit detection includes distant street residents and awards contract progress to the crew. Hits use ragdolls and effects adapted from Growing Guns. Distant residents share seeded outfits with their fitted actors, and the sedan’s chassis can catch individual ragdoll limbs. Falling Luau Warp Humans briefly flex their hips, knees and arms under the joints’ torque limits. [Measurements and matched office captures](log/2026-11-22-port-meridian-stories.md)
 - **Growing Guns** (arena shooter): a port of the Godot game; its README's
   status tables say how far the port is. Native Quest build (OpenXR) is
   experimental: about 107 fps average at full eye resolution and 120 Hz, not a
@@ -426,7 +426,7 @@ Both games use [batched masonry](kit.md#kitmasonry) for architectural details.
 - Phones and tablets (Android host, Vulkan): three [graphics tiers](graphics-tiers.md).
   The Android host defaults to `KERN_FORWARD=auto`: the low tier (one forward
   pass; sun shadows only in a game that asks for them) for the Game Room, Spellstorm, Dead Miles and Space Racer's
-  city and desert; scenes with crowds, foliage or terrain (Donut Patrol,
+  city and desert; scenes with crowds, foliage or terrain (Collateral Damage,
   Space Racer's forest) stay on the medium tier. A low-tier renderer makes
   only the pipelines its forward frame draws with, for its one output format
   (about 10 instead of 50 to 60); motion blur, depth of field, upscaling and
