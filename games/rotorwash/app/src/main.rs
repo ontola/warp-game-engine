@@ -29,6 +29,7 @@ mod rig;
 mod sound;
 mod studio;
 mod timing;
+mod wake;
 mod wrecks;
 mod yard;
 

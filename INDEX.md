@@ -197,7 +197,7 @@ Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/a
   - Vehicles that come apart: parts blacken, are shot off, fly, bounce and lie burnt, `app/src/wrecks.rs`, with the parts of a truck and an anti-aircraft gun in `app/src/models.rs` [reusable].
   - A flying route along valleys (Dijkstra over the ground's height, rings in the air) `sim/src/mission.rs` `route` [reusable].
   - Helicopter flight model (thrust along the mast, ground effect, ETL, SAS, wheels, rotor strikes) `sim/src/flight.rs` [reusable].
-  - Aircraft systems: battery, APU, two turbine starts, generators, rotor governor, cautions `sim/src/systems.rs` [reusable for any vehicle start-up].
+  - Aircraft systems: battery, APU, two turbine starts, generators, rotor governor, cautions `sim/src/systems.rs` [reusable for any vehicle start-up]; what each step sounds, looks and feels like `app/src/wake.rs`.
   - Clickable cockpit: switches as data, ray picking per seat, guards and levers `sim/src/cockpit.rs` [reusable].
   - MFD pages drawn into screen textures (moving map with shaded relief) `app/src/displays.rs` [reusable].
   - Embeds `terrain_fly` as a module (pads, scene_extra hook) `app/src/game.rs`.
@@ -207,7 +207,7 @@ Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/a
   - Two attack helicopter cockpits `app/src/art.rs`; seated crew, pointing glove, army lorry, twin AA gun (also as thermal picture) `app/src/models.rs` [reusable].
   - PC VR with the full renderer (OpenXR via `warp_xr::run_desktop`), a camera's picture as all a player sees, steered with the head, and flight data standing in the windscreen instead of on the head `app/src/xr.rs` [reusable pattern].
   - Start menu for headset pointer, pad and keyboard with saved settings `app/src/menu.rs` [reusable pattern].
-- **Sounds** (synth patches in Luau, `sounds/`): APU, turbine, helicopter rotor with blade slap, wind, avionics hum; toggles, keys, levers, contactor, caution, horn; chain gun, shell burst, explosion, flak, hits [reusable].
+- **Sounds** (synth patches in Luau, `sounds/`): APU, turbine, helicopter rotor with blade slap, wind, avionics hum; toggles, keys, levers, contactor, caution, horn; boost pump, generator, servos, brake releases, light-off, pen on paper, ready cue; chain gun, shell burst, explosion, flak, hits [reusable].
 
 ### Hollowhearth (`games/hollowhearth`): paper-diorama co-op survival sandbox
 

@@ -16,6 +16,7 @@
 //! The scene uses the full renderer: both eyes side by side, copied into the
 //! runtime's images ([`warp_xr::Present::Copy`]).
 use super::*;
+use crate::wake::{Cue, Wake};
 use crate::hands::{self, Act, Finger, Grab};
 use warp_xr::{Eye, PlaySpace, Pose, Quad, Tracking, HUD_SIZE};
 
@@ -532,6 +533,26 @@ impl warp_xr::Game for VrGame {
                     _ => continue,
                 };
                 for (b, f) in self.buzz.iter_mut().zip(felt) { *b = b.max(f); }
+            }
+            // The machine waking up, in the hands: each answer, the blades
+            // coming round one by one, and the APU as a faint tingle.
+            let wake = &self.game.wake;
+            for cue in &wake.cues {
+                let felt = match cue {
+                    Cue::Struck => [0.0, 0.25],
+                    Cue::Servos => [0.0, 0.35],
+                    Cue::Display(..) => continue,
+                    Cue::Ready => [0.4; 2],
+                    Cue::Generator(_) => [0.35; 2],
+                    Cue::Brake | Cue::Park | Cue::LightOff(_) => [0.6; 2],
+                };
+                for (b, f) in self.buzz.iter_mut().zip(felt) { *b = b.max(f); }
+            }
+            let (w, quarter) = (&self.game.world, std::f32::consts::FRAC_PI_2);
+            if w.progress.phase == rotorwash::mission::Phase::StartUp && !w.crashed {
+                let blade = (w.rotor_azimuth / quarter).floor() != (w.prev_rotor[0] / quarter).floor();
+                let felt = if blade && w.systems.nr > 0.03 { 0.10 + 0.3 * Wake::shake(w) } else if w.systems.nr < 0.03 { 0.05 * w.systems.apu } else { 0.0 };
+                for b in &mut self.buzz { *b = b.max(felt); }
             }
             // Where they are, beside the session's frame rates in the log.
             if self.game.world.tick % (5 * TICK_HZ as u64) == 0 {

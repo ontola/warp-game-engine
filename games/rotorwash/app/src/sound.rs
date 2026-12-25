@@ -7,6 +7,7 @@
 //! behind the crew whichever way they look or fly.
 use audio::synth::{self, CompiledPatch, Ear, Falloff, Handle, Place, Play, SoundSender};
 use glam::Vec3;
+use crate::wake::{Cue, Wake};
 use rotorwash::cockpit::{Kind, Seat};
 use rotorwash::systems::{Caution, EngineState};
 use rotorwash::{Event, World, TICK_HZ, TURRET};
@@ -15,7 +16,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// The voices that run as long as the sortie does.
-struct Machine { apu: Handle, turbines: [Handle; 2], rotor: Handle, wind: Handle, avionics: Handle }
+struct Machine { apu: Handle, turbines: [Handle; 2], rotor: Handle, wind: Handle, avionics: Handle, pump: Handle }
 
 pub struct Sounds {
     tx: SoundSender,
@@ -66,7 +67,7 @@ impl Sounds {
 
     /// After every tick of the simulation. `gaze` is where the listener's
     /// head points and `radio` whether a message came in.
-    pub fn tick(&mut self, world: &World, seat: Seat, gaze: Vec3, outside: bool, radio: bool) {
+    pub fn tick(&mut self, world: &World, wake: &Wake, seat: Seat, gaze: Vec3, outside: bool, radio: bool) {
         // The end is silent, from one moment to the next.
         if world.fatal.is_some() { self.restart(); self.level(0.0); return; }
         let sys = &world.systems;
@@ -78,10 +79,10 @@ impl Sounds {
             let mut start = |name: &str, at: Vec3, spread: f32, tune: f32| self.play(name, &[("tune", tune)][..usize::from(name == "turbine")],
                 Play { place: Place::At(at.to_array()), spread, falloff: Falloff { reference: 6.0, ..Default::default() }, ..Default::default() }.db(-4.0));
             // The engines sit beside the mast, a hair apart in tune: they beat.
-            let (Some(apu), Some(left), Some(right_), Some(rotor), Some(wind), Some(avionics)) = (start("apu", Vec3::new(0.3, 1.4, 3.0), 0.3, 1.0),
+            let (Some(apu), Some(left), Some(right_), Some(rotor), Some(wind), Some(avionics), Some(pump)) = (start("apu", Vec3::new(0.3, 1.4, 3.0), 0.3, 1.0),
                 start("turbine", Vec3::new(-1.3, 1.2, 2.2), 0.2, 1.0), start("turbine", Vec3::new(1.3, 1.2, 2.2), 0.2, 1.013),
-                start("rotor", Vec3::new(0.0, 2.6, 0.6), 0.6, 1.0), start("wind", Vec3::new(0.0, 0.6, -3.0), 0.8, 1.0), start("avionics", Vec3::new(0.0, -0.4, 0.2), 0.5, 1.0)) else { return };
-            self.machine = Some(Machine { apu, turbines: [left, right_], rotor, wind, avionics });
+                start("rotor", Vec3::new(0.0, 2.6, 0.6), 0.6, 1.0), start("wind", Vec3::new(0.0, 0.6, -3.0), 0.8, 1.0), start("avionics", Vec3::new(0.0, -0.4, 0.2), 0.5, 1.0), start("pump", Vec3::new(0.2, -0.7, 1.0), 0.3, 1.0)) else { return };
+            self.machine = Some(Machine { apu, turbines: [left, right_], rotor, wind, avionics, pump });
         }
         // How hard the blades bite: the load the aircraft pulls, and the wake
         // it sinks into on a steep approach.
@@ -106,6 +107,8 @@ impl Sounds {
             set(&m.rotor, "load", (sys.engines[0].torque + sys.engines[1].torque) * 0.6);
             set(&m.rotor, "slap", self.slap);
             set(&m.wind, "speed", if dead { 0.0 } else { world.body.vel.length() });
+            set(&m.pump, "on", f32::from(sys.boost_pump && sys.dc() && !dead));
+            set(&m.pump, "fuel", wake.fuel);
             set(&m.avionics, "on", f32::from(sys.dc()) * 0.35 + f32::from(sys.ac()) * 0.65);
         }
 
@@ -115,6 +118,20 @@ impl Sounds {
             self.dc = sys.dc();
             self.play("contactor", &[], near(Vec3::new(0.0, -0.3, 1.2)).db(-2.0));
         }
+        for cue in &wake.cues {
+            let (name, side, at, db) = match *cue {
+                // On the board beside this seat's right knee.
+                Cue::Struck => ("pen", 0.0, world.cockpit.eye(seat) + Vec3::new(0.25, -0.5, -0.4), -7.0),
+                Cue::Brake => ("brake_release", 0.0, Vec3::new(0.0, 1.9, 0.7), 1.0),
+                Cue::Generator(i) => ("generator", 0.0, Vec3::new(i as f32 - 0.5, 0.2, 1.3), -2.0),
+                Cue::Servos => ("servos", 0.0, Vec3::new(0.0, -0.3, 0.2), -4.0),
+                Cue::Park => ("park_release", 0.0, Vec3::new(0.0, -1.2, 0.0), 0.0),
+                Cue::LightOff(i) => ("light_off", 0.0, Vec3::new(i as f32 * 2.6 - 1.3, 1.2, 2.2), 6.0),
+                Cue::Display(whose, side) => ("display", side as f32, world.cockpit.eye(Seat::from_index(whose)) + Vec3::new(side as f32 * 0.3 - 0.15, -0.4, -0.6), -7.0),
+                Cue::Ready => ("ready", 0.0, world.cockpit.eye(seat) - Vec3::Z * 0.6, -6.0),
+            };
+            self.play(name, &[("side", side)][..usize::from(name == "display")], near(at).db(db));
+        }
         for e in &world.events {
             let local = |p: Vec3| world.body.rot.inverse() * (p - world.body.pos);
             let far = |p: Vec3, reference: f32, db: f32| Play { place: Place::At(local(p).to_array()), sound_delay: true, reverb: 0.05,
@@ -123,6 +140,7 @@ impl Sounds {
                 Event::Click { switch, .. } | Event::Refused { switch, .. } => {
                     let Some(sw) = world.cockpit.switches.get(switch) else { continue };
                     let name = match sw.kind {
+                        _ if matches!(e, Event::Refused { .. }) => "switch_dead",
                         Kind::Lever => "switch_lever",
                         Kind::Guarded => "switch_guard",
                         Kind::Key | Kind::Button => "switch_key",
@@ -173,16 +191,19 @@ mod tests {
         let mut world = World::new(Cockpit::read(&read("cockpit.luau")).unwrap(), Plan::place(&Definition::read(&read("mission.luau")).unwrap(), base, 0.0, |_, _| 0.0));
         let (tx, mut mix) = synth::mixer(synth::Layout::stereo(), 96, 48_000.0);
         let mut sounds = Sounds::new(tx, &data.join("../sounds")).unwrap();
-        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "lock", "radio", "gun", "burst", "explosion", "flak", "hit", "crash"] {
+        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "lock", "radio", "gun", "burst", "explosion", "flak", "hit", "crash",
+            "switch_dead", "pen", "pump", "brake_release", "generator", "servos", "park_release", "light_off", "display", "ready"] {
             assert!(sounds.patches.contains_key(name), "{name} is played but no patch has that name");
         }
+        let mut wake = Wake::default();
         let mut run = |world: &mut World, press: Option<usize>, seconds: f32| {
             let mut peak = 0f32;
             for i in 0..(seconds * TICK_HZ) as usize {
                 let mut input = [SeatInput::default(); 2];
                 if i == 0 { input[0].press = press; }
                 world.tick(input, &Flat);
-                sounds.tick(world, Seat::Pilot, Vec3::NEG_Z, false, false);
+                wake.tick(world);
+                sounds.tick(world, &wake, Seat::Pilot, Vec3::NEG_Z, false, false);
                 let mut pcm = [0f32; 800];
                 mix.render(&mut pcm, 2);
                 peak = pcm.iter().fold(peak, |p, v| p.max(v.abs()));

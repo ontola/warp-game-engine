@@ -5,9 +5,11 @@
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use crate::art::{self, Paints};
 use crate::{camp, kit, models};
+use render::headlights::LocalLight;
 use render::cluster::{ClusterMesh, Part};
 use render::primitives::{self, Primitive};
 use render::scene::{GpuInstance, Material, MeshRef, Scene, BLEND, EMISSIVE, LIVE_SCREEN, TWO_SIDED};
+use crate::wake::Wake;
 use crate::wrecks::Wrecks;
 use render::debris::{Debris, Occupancy};
 use rotorwash::cockpit::{Cockpit, Kind, Seat};
@@ -17,6 +19,13 @@ use rotorwash::World;
 use std::path::Path;
 
 pub const ROUNDS: usize = 64;
+/// The anti-collision strobes: tail fin top and belly, body frame.
+const STROBES: [Vec3; 2] = [Vec3::new(0.0, 0.62 * MODEL_SCALE, 4.6 * MODEL_SCALE), Vec3::new(0.0, -0.82 * MODEL_SCALE, 0.3)];
+/// Ticks between two flashes, how long the lamp burns, and how long its
+/// glow lingers on what it lights.
+const STROBE: [u64; 3] = [120, 8, 26];
+/// How bright they are a metre away: enough to see in full sun.
+const STROBE_LUX: f32 = 30_000.0;
 
 /// Which simulation value a piece follows.
 #[derive(Clone, Copy, Debug)]
@@ -169,9 +178,8 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
     let barrel = scene.add_mesh(&kit::lathe(m.metal, &[(0.0, 0.0), (0.09, 0.0), (0.09, 0.55), (0.055, 0.62), (0.040, 0.70), (0.036, 1.60), (0.062, 1.62), (0.062, 1.80), (0.030, 1.80), (0.026, 1.60)], 18,
         kit::turned(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), Vec3::Z * -0.10)).mesh());
     pieces.push(Piece { shadow: true, ..piece(barrel, Pose::Barrel) });
-    // Anti-collision strobes: tail fin top and belly.
     let dot = scene.add_mesh(&primitives::sphere(strobe, 6, 8).mesh());
-    for at in [Vec3::new(0.0, 0.62 * MODEL_SCALE, 4.6 * MODEL_SCALE), Vec3::new(0.0, -0.82 * MODEL_SCALE, 0.3)] {
+    for at in STROBES {
         pieces.push(Piece { mesh: dot, alt: None, pose: Pose::Strobe(at), local: Affine3A::from_scale(Vec3::splat(0.09)), hide: 0, shadow: false });
     }
 
@@ -473,6 +481,17 @@ pub struct Watch {
     pub gaze: [Vec3; 2],
 }
 
+/// The red the strobes throw on the ground and into the cockpit of a parked
+/// aircraft; in the air there is nothing near enough to light.
+pub fn strobe_lights(world: &World) -> Vec<LocalLight> {
+    let since = world.tick % STROBE[0];
+    if !world.systems.anti_collision || !world.systems.dc() || !world.on_ground || world.crashed || since >= STROBE[2] { return Vec::new(); }
+    let fade = if since < STROBE[1] { 1.0 } else { (1.0 - (since - STROBE[1]) as f32 / (STROBE[2] - STROBE[1]) as f32).powi(2) };
+    let h = aircraft(world, 1.0);
+    STROBES.map(|at| LocalLight { position: h.transform_point3(at), direction: Vec3::NEG_Y, intensity_cd: Vec3::new(1.0, 0.045, 0.02) * STROBE_LUX * fade, range_m: 16.0,
+        inner_cos: -0.99, outer_cos: -1.0, source_radius_m: 0.1, falloff: 1.0 }).into()
+}
+
 /// Where the moving part of switch `i` stands, body frame.
 pub fn thrown(world: &World, i: usize) -> Affine3A {
     let (sw, look) = (&world.cockpit.switches[i], world.look(i));
@@ -494,7 +513,7 @@ pub fn thrown(world: &World, i: usize) -> Affine3A {
 
 impl Layout {
     /// Instances for this frame.
-    pub fn pose(&self, world: &World, alpha: f32, watch: &Watch, wrecks: &Wrecks, time: f32) -> Vec<GpuInstance> {
+    pub fn pose(&self, world: &World, alpha: f32, watch: &Watch, wake: &Wake, wrecks: &Wrecks, time: f32) -> Vec<GpuInstance> {
         let crew_views = watch.seats[0] | watch.seats[1];
         let (flir_views, sight_views) = (watch.flir, watch.sight);
         let mut hovers = watch.hover.iter().flatten();
@@ -504,8 +523,13 @@ impl Layout {
         let tail = lerp_angle(world.prev_rotor[1], world.tail_azimuth, alpha);
         let turret = world.prev_turret.lerp(world.turret, alpha);
         let c = &world.controls;
-        let stick = |seat: Seat| Affine3A::from_rotation_translation(Quat::from_rotation_x(-c.cyclic.y * 0.22) * Quat::from_rotation_z(-c.cyclic.x * 0.22), cyclic_base(&world.cockpit, seat));
-        let lever = |seat: Seat| Affine3A::from_rotation_translation(Quat::from_rotation_x(c.collective * 0.35), world.cockpit.eye(seat) + COLLECTIVE);
+        // What stands loose in the cockpit shakes with the machine, each at
+        // its own beat; the head and the horizon keep still.
+        let shake = Wake::shake(world) * 0.011;
+        let tremble = |k: f32| Quat::from_rotation_x((time * (71.0 + 9.0 * k)).sin() * shake) * Quat::from_rotation_z((time * (59.0 + 13.0 * k) + k).sin() * shake);
+        let kick = wake.servo_kick().map(|k| k * 0.05);
+        let stick = |seat: Seat| Affine3A::from_rotation_translation(tremble(seat.index() as f32) * Quat::from_rotation_x(-c.cyclic.y * 0.22 - kick[1]) * Quat::from_rotation_z(-c.cyclic.x * 0.22 - kick[0]), cyclic_base(&world.cockpit, seat));
+        let lever = |seat: Seat| Affine3A::from_rotation_translation(tremble(2.0 + seat.index() as f32) * Quat::from_rotation_x(c.collective * 0.35), world.cockpit.eye(seat) + COLLECTIVE);
         let empty = GpuInstance { rows: [[0.0; 4]; 3], sphere: [0.0; 4], first_cluster: 0, cluster_count: 0, scale: 0.0, flags: 0 };
         let mut out = Vec::with_capacity(self.pieces.len());
         for (k, p) in self.pieces.iter().enumerate() {
@@ -555,11 +579,11 @@ impl Layout {
                 Pose::Turret => Some(h * Affine3A::from_rotation_translation(Quat::from_rotation_y(-turret.x), rotorwash::TURRET) * p.local),
                 Pose::Barrel => Some(h * Affine3A::from_rotation_translation(Quat::from_rotation_y(-turret.x) * Quat::from_rotation_x(turret.y), rotorwash::TURRET) * p.local),
                 Pose::Strobe(at) => {
-                    let on = world.systems.anti_collision && world.systems.dc() && (world.tick % 120) < 8;
+                    let on = world.systems.anti_collision && world.systems.dc() && world.tick % STROBE[0] < STROBE[1];
                     on.then(|| h * Affine3A::from_translation(at) * p.local)
                 }
                 Pose::Switch(i) => {
-                    if world.look(i).lit { if let Some(alt) = p.alt { mesh = alt; } }
+                    if wake.lamp(world.look(i).lit) { if let Some(alt) = p.alt { mesh = alt; } }
                     Some(h * thrown(world, i) * p.local)
                 }
                 Pose::Guard(i) => {
