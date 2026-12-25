@@ -168,6 +168,11 @@ pub enum Event {
     Call { call: escort::Call },
     /// Somebody who had nothing to do with it was hit.
     Civilian { pos: Vec3, fell: u32 },
+    /// The soldiers shot one of the people.
+    Murder { pos: Vec3 },
+    /// It gets worse between the soldiers and the people; `first`: a shot of ours fell among them too early.
+    Tension(city::Mood),
+    HoldFire,
     Hit { pos: Vec3 },
     /// The blades chew through a tree, `bite` 0..1.
     Branches { pos: Vec3, bite: f32 },
@@ -193,7 +198,9 @@ pub struct Mfd { pub page: Page, /// Map half-width in metres.
     pub range: f32 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
-pub struct Round { pub pos: Vec3, pub vel: Vec3, pub age: f32, pub enemy: bool }
+pub struct Round { pub pos: Vec3, pub vel: Vec3, pub age: f32, pub enemy: bool,
+    /// Of a cannon, not of a rifle or machine gun.
+    pub heavy: bool }
 
 /// A Hellfire on its way to a vehicle or a spot on the ground.
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -742,6 +749,7 @@ impl World {
         }
         self.escort(ground, dt);
         self.enemies(ground, dt);
+        self.standoff(dt);
         self.town(ground, dt);
         self.spot_enemies(ground, dt);
         self.mission(dt);
@@ -936,7 +944,7 @@ impl World {
             let dir = self.gun_direction();
             let spread = Vec3::new(self.random() - 0.5, self.random() - 0.5, self.random() - 0.5) * 0.006;
             let muzzle = self.body.point(TURRET) + dir * 1.6;
-            self.rounds.push(Round { pos: muzzle, vel: self.body.vel + (dir + spread).normalize() * GUN_SPEED, age: 0.0, enemy: false });
+            self.rounds.push(Round { pos: muzzle, vel: self.body.vel + (dir + spread).normalize() * GUN_SPEED, age: 0.0, enemy: false, heavy: false });
             self.events.push(Event::Shot { pos: muzzle });
         }
         // Rounds fly ballistically until they meet the ground.
@@ -978,10 +986,9 @@ impl World {
                 continue;
             }
             if enemy && (r.pos - self.body.pos).length() < 4.5 {
-                let pos = r.pos;
+                let (pos, heavy) = (r.pos, r.heavy);
                 self.rounds.swap_remove(i);
-                // Rifles and machine guns, against the camp's cannon.
-                self.damage += if self.plan.escort.is_some() || self.plan.city.is_some() { 0.007 } else { 0.02 };
+                self.damage += if heavy { 0.02 } else { 0.007 };
                 self.since_hit = 0.0;
                 self.events.push(Event::Hit { pos });
                 if self.damage >= 1.0 && !self.crashed { self.break_up(); }
@@ -1085,21 +1092,83 @@ impl World {
         let Some(c) = &mut self.plan.city else { return };
         let fell = if missile { c.missile(pos, time) } else { c.shell(pos, time) };
         if fell > 0 { self.events.push(Event::Civilian { pos, fell }); }
-        if c.too_many() && self.progress.phase == Phase::Engage { self.progress.phase = Phase::Failed; }
+        if let Some(s) = c.standoff.as_mut().filter(|s| s.mood < city::Mood::Shooting) {
+            // Our shell among them before they did anything.
+            if fell > 0 { s.first = true; } else if s.square.distance(pos) < 160.0 { self.events.push(Event::HoldFire); }
+        }
+        if c.loss().is_some() && self.progress.phase == Phase::Engage { self.progress.phase = Phase::Failed; }
     }
+
+    /// The soldiers and the marchers: warning shots, then they take aim, then
+    /// they shoot into the crowd until somebody stops them.
+    fn standoff(&mut self, dt: f32) {
+        let (time, me, dice) = (self.clock(), self.body.pos, self.random());
+        let Some(c) = &mut self.plan.city else { return };
+        let Some(s) = &mut c.standoff else { return };
+        if self.progress.phase != Phase::Engage { return; }
+        let Some(came) = s.came else {
+            if me.distance(s.square) < 700.0 { (s.came, s.opens) = (Some(time), time + s.calm[0] + (s.calm[1] - s.calm[0]) * dice); }
+            return;
+        };
+        if s.mood < city::Mood::Shooting && self.plan.targets[c.foes.clone()].iter().any(|t| t.present && t.health < 1.0) { s.first = true; self.progress.phase = Phase::Failed; return; }
+        let mood = if time >= s.opens { city::Mood::Shooting } else if time > s.opens - 4.0 { city::Mood::Aiming } else if time > came + (s.opens - came) * 0.5 { city::Mood::Warned } else { city::Mood::Calm };
+        if mood > s.mood {
+            s.mood = mood;
+            self.events.push(Event::Tension(mood));
+            for k in c.foes.clone() { self.enemy_cooldown[k] = k as f32 * 0.37 % 2.6; }
+        }
+        if !matches!(s.mood, city::Mood::Warned | city::Mood::Shooting) { return; }
+        let shooting = s.mood == city::Mood::Shooting;
+        let square = s.square;
+        for k in c.foes.clone() {
+            let Some(c) = &self.plan.city else { return };
+            let t = &self.plan.targets[k];
+            if !t.alive() || !c.at_people(t, k) || !shooting && k % 5 != 0 { continue; }
+            let from = t.pos + Vec3::Y * if t.kind == TargetKind::Man { 1.45 } else { 2.0 };
+            self.enemy_cooldown[k] -= dt;
+            if self.enemy_cooldown[k] > 0.0 { continue; }
+            let luck = [self.random(), self.random(), self.random()];
+            self.enemy_cooldown[k] = if shooting { 0.35 + 1.5 * luck[1] } else { 2.0 + 3.0 * luck[1] };
+            self.events.push(Event::EnemyShot { target: k });
+            let mut aim = if shooting { square + Vec3::new(luck[0] - 0.5, 0.03, luck[2] - 0.5) * 34.0 } else { from + Vec3::new(luck[0] - 0.5, 1.6, luck[2] - 0.5) * 60.0 };
+            // Most shots miss: fear is what they are for.
+            if shooting && luck[1] < 0.09 {
+                if let Some(at) = self.plan.city.as_mut().and_then(|c| c.volley(from, luck[0], time)) { self.events.push(Event::Murder { pos: at }); aim = at + Vec3::Y; }
+            }
+            let way = (aim - from).normalize_or(Vec3::Y);
+            self.rounds.push(Round { pos: from + way * 1.2, vel: way * 700.0, age: 0.0, enemy: true, heavy: false });
+        }
+        if self.plan.city.as_ref().is_some_and(|c| c.loss().is_some()) { self.progress.phase = Phase::Failed; }
+    }
+
+    /// What the soldier `k` points his weapon at, if not at the aircraft.
+    pub fn threatens(&self, k: usize) -> Option<Vec3> {
+        let c = self.plan.city.as_ref().filter(|c| c.foes.contains(&k))?;
+        let s = c.standoff.as_ref()?;
+        let t = &self.plan.targets[k];
+        (s.mood < city::Mood::Shooting && c.before_people(t) || c.at_people(t, k)).then(|| {
+            // Straight ahead, low until they mean it; up for the warning.
+            let ahead = c.site.inside(self.plan.targets[k].pos) - city::Site::block(city::SQUARES[2]);
+            c.site.place(city::Site::block(city::SQUARES[2]) + Vec2::new(ahead.x * 0.7, 10.0)) + Vec3::Y * match s.mood { city::Mood::Calm => 0.0, city::Mood::Warned if k % 5 == 0 => 24.0, _ => 1.4 }
+        })
+    }
+    /// Nobody may shoot at the soldiers yet.
+    pub fn hold_fire(&self) -> bool { self.plan.city.as_ref().is_some_and(|c| c.hold_fire()) }
 
     /// The armed men in the town shoot when the aircraft comes near, in bursts,
     /// and only at what they see between the houses. It gives them away.
     fn town(&mut self, ground: &dyn Ground, dt: f32) {
         let Some(c) = &self.plan.city else { return };
-        if self.crashed || self.on_ground { return; }
+        let march = c.standoff.is_some();
+        if self.crashed || self.on_ground || c.hold_fire() { return; }
         let (me, time) = (self.body.pos, self.clock());
         for k in c.foes.clone() {
+            let Some(c) = &self.plan.city else { return };
             let t = &self.plan.targets[k];
             let man = t.kind == TargetKind::Man;
             let from = t.pos + Vec3::Y * if man { 1.45 } else { 2.0 };
             let range = me.distance(from);
-            if !t.alive() || range > if man { 300.0 } else { 420.0 } { continue; }
+            if !t.alive() || t.kind == TargetKind::Aa || march && c.at_people(t, k) || range > if man { 300.0 } else { 420.0 } { continue; }
             self.enemy_cooldown[k] -= dt;
             if self.enemy_cooldown[k] > 0.0 { continue; }
             // A second of shots, then a while of nothing, each in their own time.
@@ -1109,7 +1178,7 @@ impl World {
             self.enemy_cooldown[k] = 0.12;
             let to = me + self.body.vel * (range / 700.0) - from;
             let spread = Vec3::new(self.random() - 0.5, self.random() - 0.5, self.random() - 0.5) * 0.07;
-            self.rounds.push(Round { pos: from + to.normalize_or(Vec3::Y) * 2.0, vel: (to.normalize_or(Vec3::Y) + spread).normalize() * 700.0, age: 0.0, enemy: true });
+            self.rounds.push(Round { pos: from + to.normalize_or(Vec3::Y) * 2.0, vel: (to.normalize_or(Vec3::Y) + spread).normalize() * 700.0, age: 0.0, enemy: true, heavy: false });
             self.events.push(Event::EnemyShot { target: k });
             if let Some(c) = self.plan.city.as_mut().filter(|_| beat < 0.13) { c.rifle(from, time); }
         }
@@ -1123,7 +1192,8 @@ impl World {
     }
 
     fn enemies(&mut self, ground: &dyn Ground, dt: f32) {
-        if self.crashed { return; }
+        // In the town they keep quiet until it has come to shooting.
+        if self.crashed || self.hold_fire() { return; }
         let me = self.body.pos;
         for k in 0..self.plan.targets.len() {
             let t = &self.plan.targets[k];
@@ -1135,6 +1205,7 @@ impl World {
             let clear = (1..16).all(|s| { let p = from.lerp(me, s as f32 / 16.0); p.y > ground.height(p.x, p.z) });
             self.enemy_cooldown[k] -= dt;
             if !clear || self.enemy_cooldown[k] > 0.0 { continue; }
+            if self.plan.city.is_some() && !self.sees(from, me, ground) { self.enemy_cooldown[k] = 0.4; continue; }
             self.enemy_cooldown[k] = 0.09 + if self.tick % 240 < 120 { 0.0 } else { 2.0 };
             // Lead the target, with a spread that tightens as it closes.
             let flight_time = range / 900.0;
@@ -1142,7 +1213,7 @@ impl World {
             let spread = 0.012 + range / 1600.0 * 0.02;
             let jitter = Vec3::new(self.random() - 0.5, self.random() - 0.5, self.random() - 0.5) * 2.0 * spread;
             let dir = ((aim - from).normalize() + jitter).normalize();
-            self.rounds.push(Round { pos: from, vel: dir * 900.0, age: 0.0, enemy: true });
+            self.rounds.push(Round { pos: from, vel: dir * 900.0, age: 0.0, enemy: true, heavy: true });
             self.events.push(Event::EnemyShot { target: k });
         }
     }
@@ -1165,7 +1236,7 @@ impl World {
                 continue;
             }
             let spread = Vec3::new(self.random() - 0.5, self.random() - 0.3, self.random() - 0.5) * 0.05;
-            self.rounds.push(Round { pos: shot.from, vel: (to.normalize_or(Vec3::Y) + spread).normalize() * 700.0, age: 0.0, enemy: true });
+            self.rounds.push(Round { pos: shot.from, vel: (to.normalize_or(Vec3::Y) + spread).normalize() * 700.0, age: 0.0, enemy: true, heavy: false });
             self.events.push(Event::EnemyShot { target: shot.target });
         }
         self.fly_rockets(&mut e, ground, dt);

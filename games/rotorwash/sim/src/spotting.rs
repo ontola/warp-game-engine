@@ -46,6 +46,8 @@ const ASIDE: f32 = 0.42;
 /// Seconds it takes at best, and until what was half made out is forgotten.
 const QUICKEST: f32 = 0.9;
 const FORGETS: f32 = 6.0;
+/// How close together a squad stands, metres.
+const SQUAD: f32 = 7.5;
 
 /// Whether `to` can be seen from `from`: past the land, the houses and the
 /// trees near its ends.
@@ -134,6 +136,7 @@ impl World {
                 Some((k, (large * centre * centre * stands_out).min(1.2)))
             }).max_by(|a, b| a.1.total_cmp(&b.1));
         }
+        let mut found = None;
         for k in 0..n {
             let alive = self.plan.targets[k].alive();
             let (at, moves) = (self.plan.targets[k].pos, self.plan.targets[k].velocity().length() > 1.0);
@@ -152,7 +155,13 @@ impl World {
                 (i.known, i.since, i.ago, i.last) = (true, 0.0, 0.0, at);
                 let seat = usize::from(before[1].is_some_and(|b| b.0 == k));
                 self.events.push(Event::Spotted { target: k, seat });
+                found = Some(k);
             }
+        }
+        // In the town they stand in ranks and squads: who sees one sees those beside him.
+        if let Some(k) = found.filter(|_| self.plan.city.is_some()) {
+            let (at, kind) = (self.plan.targets[k].pos, self.plan.targets[k].kind);
+            for j in 0..n { let t = &self.plan.targets[j]; if t.alive() && t.kind == kind && t.pos.distance(at) < SQUAD { self.tell(j); } }
         }
         // An area is done with once everybody in it is found or down.
         let (intel, targets) = (&self.intel, &self.plan.targets);

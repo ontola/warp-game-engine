@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// The recordings, and how many of each there are to pick from.
-const RECORDED: [(&str, u32); 5] = [("hit", 4), ("slam", 2), ("down", 1), ("scream", 4), ("panic", 1)];
+const RECORDED: [(&str, u32); 7] = [("hit", 4), ("slam", 2), ("down", 1), ("scream", 4), ("panic", 1), ("chant", 2), ("boo", 1)];
 /// Seconds a crowd goes on screaming after a fright, and between two outcries.
 const PANIC: [f32; 2] = [7.5, 1.6];
 /// More damage than this in one blow slams instead of hits.
@@ -47,6 +47,8 @@ pub struct Sounds {
     /// How often the town's people were frightened, and the seconds to when they may scream again: all, and a few.
     scares: u32,
     hush: [f32; 2],
+    /// Seconds to the marchers' next chant.
+    chant: f32,
 }
 
 impl Sounds {
@@ -66,7 +68,7 @@ impl Sounds {
         }
         // A small hard cabin round the crew.
         tx.room(0.35, 0.6, 0.35);
-        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, locked: false, vel: Vec3::ZERO, slap: 0.0, beep: 0.0, plays: 0, level: 1.0, damage: 0.0, scares: 0, hush: [0.0; 2] })
+        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, locked: false, vel: Vec3::ZERO, slap: 0.0, beep: 0.0, plays: 0, level: 1.0, damage: 0.0, scares: 0, hush: [0.0; 2], chant: 0.0 })
     }
 
     fn play(&mut self, name: &str, params: &[(&str, f32)], play: Play) -> Option<Handle> {
@@ -207,7 +209,7 @@ impl Sounds {
                 }
                 Event::Scrape { pos, .. } => { self.play("scrape", &[], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }); }
                 Event::Branches { pos, bite } => { self.play("branches", &[("bite", bite)], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }.db(-6.0 + 9.0 * bite)); }
-                Event::Civilian { pos, .. } => fright = Some(pos),
+                Event::Civilian { pos, .. } | Event::Murder { pos } => fright = Some(pos),
                 Event::Crash => self.recorded("down", Play { lfe: 0.7, ..Default::default() }.db(4.0)),
                 _ => {}
             }
@@ -221,6 +223,17 @@ impl Sounds {
             if self.hush[1] <= 0.0 { self.hush[1] = PANIC[1]; self.recorded("scream", there(3.0)); }
         }
         self.scares = scares;
+        // The march is loud as long as it dares, and boos at the warning shots.
+        if let Some(s) = world.plan.city.as_ref().and_then(|c| c.standoff.as_ref()).filter(|s| s.mood < rotorwash::city::Mood::Shooting) {
+            self.chant -= 1.0 / TICK_HZ;
+            let warned = world.events.iter().any(|e| matches!(e, Event::Tension(rotorwash::city::Mood::Warned)));
+            if (self.chant <= 0.0 || warned) && s.square.distance(world.body.pos) < 900.0 {
+                self.chant = 11.0;
+                let to = world.body.rot.inverse() * (s.square - world.body.pos);
+                self.recorded(if warned { "boo" } else { "chant" }, Play { place: Place::At(to.to_array()), spread: 0.8, reverb: 0.15,
+                    falloff: Falloff { reference: 70.0, max: 2000.0, ..Default::default() }, occlusion: if outside { 0.0 } else { 0.35 }, ..Default::default() }.db(2.0));
+            }
+        }
         if radio { self.play("radio", &[], Play::default().db(-6.0)); }
         let locked = world.locked().is_some();
         if locked && !self.locked { self.play("lock", &[], Play::default().db(-6.0)); }

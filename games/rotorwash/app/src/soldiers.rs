@@ -102,7 +102,7 @@ fn build(k: usize) -> Result<Man, String> {
             Some(match name.rsplit([':', '_']).next()?.strip_prefix(side)? { "UpLeg" => (LimbPart::Upper, true), "Leg" => (LimbPart::Lower, true), "Foot" => (LimbPart::End, true), "ToeBase" => (LimbPart::End, false), _ => return None })
         }).ok_or("no legs")?;
         let foot = model.joint_position(&format!("{side}Foot"), &pose).ok_or("no foot")?;
-        leg.apply(&mut pose, foot + Vec3::new(x, 0.055, z), Vec3::Z, 1.0);
+        leg.bend(&mut pose, foot + Vec3::new(x, 0.055, z), Vec3::Z);
     }
     let chest = model.joint_position("Neck", &pose).ok_or("no neck")?;
     let ahead = Vec3::new(0.05, -0.04, 1.0).normalize();
@@ -285,7 +285,7 @@ fn vest(chest: &[Vec3], waist: f32, neck: Vec3, k: usize) -> Vec<Primitive> {
     let v = Vec3::new;
     let (low, high) = (waist + 0.10, neck.y - 0.13);
     // The shoulders are wider than what goes round the ribs.
-    let ribs = |y: f32| { let (lo, hi) = extent(chest, y - 0.02, y + 0.02); ((lo + hi) * 0.5, ((hi.x - lo.x) * 0.5).min(0.175) + 0.016, (hi.z - lo.z) * 0.5 + 0.018) };
+    let ribs = |y: f32| { let (lo, hi) = extent(chest, y - 0.02, y + 0.02); ((lo + hi) * 0.5, ((hi.x - lo.x) * 0.5).min(0.190) + 0.018, (hi.z - lo.z) * 0.5 + 0.020) };
     let rings: Vec<crate::kit::Ring> = (0..=6).map(|i| { let y = low + (high - low) * i as f32 / 6.0; let (c, rx, rz) = ribs(y); ring(c.x, y, c.z, rx, rz, 2.7) }).collect();
     let mut out = vec![loft(GEAR + 1, &rings, 28, Affine3A::IDENTITY)];
     let (mid, _, deep) = ribs((low + high) * 0.5);
@@ -514,9 +514,9 @@ impl Bodies {
     }
 
     /// One tick of the living: those who know of the aircraft at `eye` follow it
-    /// with their weapon, the others look round. Whoever stands on a truck
+    /// with their weapon, or `marks` says what else they aim at; the others look round. Whoever stands on a truck
     /// (`true` for those) turns on the spot, a man on foot takes steps.
-    pub fn watch(&mut self, targets: &[Target], eye: Vec3, shots: impl Iterator<Item = usize>) {
+    pub fn watch(&mut self, targets: &[Target], marks: impl Fn(usize) -> Option<Vec3>, eye: Vec3, shots: impl Iterator<Item = usize>) {
         let dt = 1.0 / TICK_HZ;
         self.clock += dt;
         for k in shots { if let Some(a) = self.aims.get_mut(k) { a.kick = 0.055; } }
@@ -524,10 +524,11 @@ impl Bodies {
             for v in [&mut a.turn, &mut a.chest, &mut a.head, &mut a.up, &mut a.weapon] { v[0] = v[1]; }
             let foot = t.kind == TargetKind::Man;
             if !(foot || matches!(t.kind, TargetKind::Pickup | TargetKind::Rocket)) || !t.standing() { continue; }
-            let to = eye - t.pos - Vec3::Y * 1.5;
+            let mark = marks(k);
+            let to = mark.unwrap_or(eye) - t.pos - Vec3::Y * 1.5;
             let flat = Vec3::new(to.x, 0.0, to.z).length();
             let (seed, time) = (k as f32 * 1.7, self.clock);
-            let (yaw, up, ready) = if to.length() < WARY { (wrap(to.x.atan2(-to.z) - t.heading), to.y.atan2(flat).clamp(-0.3, 0.95), true) }
+            let (yaw, up, ready) = if mark.is_some() || to.length() < WARY { (wrap(to.x.atan2(-to.z) - t.heading), to.y.atan2(flat).clamp(-0.3, 0.95), true) }
                 else { (0.75 * (time * 0.31 + seed).sin() + 0.45 * (time * 0.83 + seed * 2.3).sin(), 0.10 * (time * 0.47 + seed).sin(), false) };
             let ease = |v: &mut [f32; 2], to: f32, speed: f32| { let gap = to - v[1]; v[1] += (gap * 7.0 * dt).clamp(-speed * dt, speed * dt); };
             if foot {
@@ -760,6 +761,18 @@ mod tests {
                 assert!((4.95..5.75).contains(&p.y), "force {force}: piece {i} at height {}", p.y - 5.0);
                 assert!(p.distance(t.pos) < 22.0, "force {force}: piece {i} {} m off", p.distance(t.pos));
                 assert_eq!(xf, b.piece(0, i, 0.0).unwrap().0, "force {force}: piece {i} still moves");
+            }
+        }
+    }
+
+    #[test]
+    fn his_knees_bend_forward() {
+        for (n, m) in men().iter().enumerate() {
+            for leg in [7, 9] {
+                let (hip, knee, foot) = (m.segments[leg].start, m.segments[leg].end, m.segments[leg + 1].end);
+                let on_line = hip.lerp(foot, (knee.y - hip.y) / (foot.y - hip.y));
+                // He looks at -z.
+                assert!(on_line.z - knee.z > 0.05, "man {n}, leg {leg}: {}", on_line.z - knee.z);
             }
         }
     }

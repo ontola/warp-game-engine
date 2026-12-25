@@ -14,10 +14,12 @@ pub const SIZE: [f32; 2] = [1280.0, 720.0];
 pub enum Sortie {
     /// The camp on the ridge, the car on the valley road, the crowded town.
     #[default] Camp, Escort, City,
+    /// The march in that town, and the soldiers before it.
+    Protest,
 }
 
 impl Sortie {
-    const ALL: [(Sortie, &'static str, &'static str); 3] = [(Sortie::Camp, "camp", "Mission: Ridge Watch"), (Sortie::Escort, "escort", "Mission: Road Home"), (Sortie::City, "city", "Mission: Market Day")];
+    const ALL: [(Sortie, &'static str, &'static str); 4] = [(Sortie::Camp, "camp", "Mission: Ridge Watch"), (Sortie::Escort, "escort", "Mission: Road Home"), (Sortie::City, "city", "Mission: Market Day"), (Sortie::Protest, "protest", "Mission: Hold Fire")];
     fn index(self) -> usize { Self::ALL.iter().position(|s| s.0 == self).unwrap() }
     /// What follows it, none after the last.
     pub fn next(self) -> Option<Self> { Self::ALL.get(self.index() + 1).map(|s| s.0) }

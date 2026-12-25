@@ -342,6 +342,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Warp Humans: brows, lashes and sharp skin, 22 December](2026-12-22-warp-humans-brows.md)
 - [Warp Humans: skin that is less smooth, 22 December](2026-12-22-warp-humans-skin.md)
 - [Warp Humans: a mouth with teeth, 22 December](2026-12-22-warp-humans-mouth.md)
+- [Chopper Duo: a town with up to 40,000 people, 25 December](2026-12-25-chopper-duo-town-crowd.md)
 - [Warp Humans: hair on the face, 22 December](2026-12-22-warp-humans-beards.md)
 - [Warp Humans hair that shades itself, 22 December](2026-12-22-warp-humans-hair-shading.md)
 - [GPU particles first pass, 8 November](2026-11-08-gpu-particles.md)

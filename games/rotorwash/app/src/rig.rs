@@ -55,6 +55,8 @@ enum Pose {
     Man { k: usize, i: usize, hot: bool },
     Limb { k: usize, i: usize, hot: bool },
     Blood { k: usize, hot: bool },
+    /// A sign or banner of the march.
+    Sign { n: Option<usize>, k: usize },
     /// The burnt ground round it once it is gone.
     Scorch(usize),
     Round(usize),
@@ -443,6 +445,20 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         let ground = merged(scene, &city::ground(&look));
         pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-site.heading), site.at), ..piece(ground, Pose::World) });
         let paints: Vec<models::Livery> = [[0.62, 0.62, 0.60], [0.03, 0.03, 0.035], [0.42, 0.03, 0.025], [0.05, 0.12, 0.26], [0.28, 0.29, 0.30]].iter().map(|c| models::Livery { body: scene.add_material(Material { tint: *c, layer: -1, roughness: 0.3, flags: 0, scale: 1.0, metal: 0.0 }), engine: painted.metal, canvas: painted.tyre, ..painted }).collect();
+        // Printed at a tenth of their size.
+        let mut press = crate::bake::Press::new();
+        let mut print = |scene: &mut Scene, text: &str, w: f32, h: f32, k: usize| press.plate(scene, w * 0.1, h * 0.1, |c| {
+            let (ground, ink) = [(Vec3::new(0.82, 0.80, 0.74), Vec3::new(0.03, 0.03, 0.03)), (Vec3::new(0.80, 0.78, 0.72), Vec3::new(0.55, 0.02, 0.02)), (Vec3::new(0.62, 0.05, 0.04), Vec3::new(0.85, 0.83, 0.78)), (Vec3::new(0.80, 0.62, 0.08), Vec3::new(0.04, 0.04, 0.04))][k % 4];
+            c.ground(ground);
+            let words: Vec<&str> = text.split(' ').collect();
+            // Two lines on a card, one on a banner.
+            let lines = if w > 2.0 || words.len() < 2 { vec![text.to_string()] } else { let half = words.len().div_ceil(2); vec![words[..half].join(" "), words[half..].join(" ")] };
+            for (i, l) in lines.iter().enumerate() { c.fitted(l, 0.0, (i as f32 - (lines.len() - 1) as f32 * 0.5) * h * 0.042, h * if lines.len() > 1 { 0.03 } else { 0.05 }, w * 0.088, ink); }
+        });
+        let signs: Vec<usize> = city::SIGNS.iter().enumerate().map(|(k, text)| { let p = print(scene, text, 0.9, 0.62, k); merged(scene, &city::sign(&look, &p, 0.9, 0.62, false)) }).collect();
+        for n in 0..city::CARRIED { pieces.push(piece(signs[n % signs.len()], Pose::Sign { n: Some(n), k: 0 })); }
+        for (k, (text, _)) in city::BANNERS.iter().enumerate() { let p = print(scene, text, 6.4, 0.95, k + 1); let mesh = merged(scene, &city::sign(&look, &p, 6.4, 0.95, true)); pieces.push(Piece { shadow: true, ..piece(mesh, Pose::Sign { n: None, k }) }); }
+        press.finish(scene);
         let first = merged(scene, &city::car(&paints[0]));
         let mut made = std::collections::HashMap::new();
         for (thing, p, turn) in city::things() {
@@ -808,6 +824,7 @@ impl Layout {
                     })
                 }
                 // Clear of the ground by more than its coarser patches are off.
+                Pose::Sign { n, k } => world.plan.city.as_ref().and_then(|c| city::held(c, n, k, world.clock() - (1.0 - alpha) / rotorwash::TICK_HZ)),
                 Pose::Scorch(k) => Some(&world.plan.targets[k]).filter(|t| t.wrecked() && t.kind != TargetKind::Man).map(|t| Affine3A::from_scale_rotation_translation(Vec3::new(1.0, 1.0, 1.0) * (t.dead * 12.0).clamp(0.05, 1.0), Quat::from_rotation_y(k as f32 * 2.1), t.pos + Vec3::Y * 0.05)),
                 Pose::Missile(k) | Pose::Flame(k) => world.missiles.iter().chain(&world.rockets).nth(k).map(|r| {
                     let dir = r.vel.normalize_or(Vec3::NEG_Z);

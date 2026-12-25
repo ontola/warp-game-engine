@@ -49,8 +49,8 @@ keeps its nose on them, so that the gunner always has something in reach
 (`crew::find_hold`, `crew::in_the_gunners_arc`). Damage wears off after five seconds out of the
 fire.
 
-There are three sorties in the same valley; the start menu changes from one to
-the next, `--escort` begins with the second and `--city` with the third. **Ridge Watch** flies to a camp
+There are four sorties in the same valley; the start menu changes from one to
+the next, `--escort` begins with the second `--city` with the third and `--protest` with the last. **Ridge Watch** flies to a camp
 and clears it. **Road Home** protects a white car that drives five kilometres
 over the valley road, through a village and then down the narrow street between
 the tower blocks of a ski resort, where the helicopter has to follow it: blades
@@ -64,6 +64,16 @@ armed men and two gun trucks hide among them and on the roofs. Shots and
 explosions make the people run and scream; hitting more than 20 ends it. The
 computer gunner holds its fire while anybody stands within three metres of what
 it aims at, and the computer pilot circles over the roofs.
+**Hold Fire** is the same town on another day: 3,500 people march on the square
+before the ministry, and the regime's soldiers stand across the street. First
+there is only looking: soldiers, squads in the side streets, men on roofs and
+two anti-aircraft guns, one of them on a roof, count as found once somebody has
+had a good look at them, a squad at a time. Who shoots now has lost. The
+soldiers fire in the air, take aim and, a minute or so after the helicopter
+came, shoot into the crowd, which drops its signs and runs. From then on they
+may be stopped, the anti-aircraft guns (red frames) before anything else: the
+computer gunner does the same. More than 60 people dead by them or 10 by us
+ends it. All of it is in `protest` in `data/mission.luau`.
 
 The driver calls out on the radio what comes from where. A bar shows how the car
 is doing and how much road is left; it is lost at zero.
