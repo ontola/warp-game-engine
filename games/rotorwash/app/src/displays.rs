@@ -289,7 +289,8 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
     for (i, w) in world.plan.waypoints.iter().enumerate() {
         let p = to_screen(Vec2::new(w.pos.x, w.pos.z));
         let active = i == world.progress.waypoint;
-        let colour = if active { MAGENTA } else { CYAN };
+        // The car they escort is a friend, not a place on the route.
+        let colour = if active && world.plan.escort.is_none() { MAGENTA } else { CYAN };
         pen.line(last, p, 3.5, colour);
         if i + 1 == world.plan.waypoints.len() { pen.ring(p, (world.plan.objective_radius * px).max(12.0), 3.0, colour); }
         else { for k in 0..4 { let q = |k: i32| p + [Vec2::Y, Vec2::X, -Vec2::Y, -Vec2::X][k as usize % 4] * 12.0; pen.line(q(k), q(k + 1), 3.0, colour); } }
@@ -310,7 +311,7 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
             pen.text("?", [p.x, p.y - 2.0], 30.0, RED, TextAlign::Center);
         }
         for (k, t) in world.plan.targets.iter().enumerate().filter(|(_, t)| t.present) {
-            if t.alive() && !world.knows(k) { continue; }
+            if t.alive() && !world.in_sight(k) { continue; }
             let p = to_screen(Vec2::new(t.pos.x, t.pos.z));
             let d = 7.0;
             if t.kind == rotorwash::mission::TargetKind::Car && t.standing() { pen.ring(p, 9.0, 4.0, CYAN); }
@@ -325,14 +326,15 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
     pen.boxed(format!("{:03}", degrees(heading)), [256.0, 30.0], 84.0, 36.0, WHITE);
     pen.boxed(format!("{:.1}", range / 1000.0), [44.0, 256.0], 72.0, 28.0, WHITE);
     if let Some(w) = world.plan.waypoints.get(world.progress.waypoint) {
+        let colour = if world.plan.escort.is_some() { CYAN } else { MAGENTA };
         let d = Vec2::new(w.pos.x, w.pos.z) - me;
         let brg = degrees(d.x.atan2(-d.y));
         pen.rect([332.0, 6.0, 176.0, 92.0], [0.0, 0.0, 0.0, 0.8]);
-        pen.text(&w.name, [500.0, 24.0], 26.0, MAGENTA, TextAlign::Right);
-        pen.text(format!("{brg:03}  {:.1} KM", d.length() / 1000.0), [500.0, 53.0], 26.0, MAGENTA, TextAlign::Right);
+        pen.text(&w.name, [500.0, 24.0], 26.0, colour, TextAlign::Right);
+        pen.text(format!("{brg:03}  {:.1} KM", d.length() / 1000.0), [500.0, 53.0], 26.0, colour, TextAlign::Right);
         let speed = b.vel.length();
         let eta = if speed > 5.0 { let t = d.length() / speed; format!("{:.0}:{:02.0}", (t / 60.0).floor(), t % 60.0) } else { "--:--".into() };
-        pen.text(eta, [500.0, 82.0], 26.0, MAGENTA, TextAlign::Right);
+        pen.text(eta, [500.0, 82.0], 26.0, colour, TextAlign::Right);
     }
 }
 

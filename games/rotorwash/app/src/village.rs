@@ -19,7 +19,7 @@ pub struct Look { pub plaster: u32, pub stone: u32, pub timber: u32, pub roof: u
 const DEEP: f32 = 4.5;
 
 /// A flat polygon, seen from the side it turns anticlockwise on.
-fn flat(material: u32, points: &[Vec3]) -> Primitive {
+pub fn flat(material: u32, points: &[Vec3]) -> Primitive {
     let normal = (points[1] - points[0]).cross(points[2] - points[0]).normalize_or(Vec3::Y);
     let along = (points[1] - points[0]).normalize_or(Vec3::X);
     let up = normal.cross(along);

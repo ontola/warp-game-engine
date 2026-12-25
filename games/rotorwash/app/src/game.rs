@@ -148,6 +148,8 @@ pub struct Rotorwash {
     /// Where a headset looks, in the aircraft.
     gaze: Option<Vec3>,
     /// What the crew hears, and the speakers it goes to.
+    /// In the headset the gunner's hand is closed on the grip: the gun may fire.
+    pub arm: bool,
     pub sounds: Option<crate::sound::Sounds>,
     speaker: Option<app::sound::Speaker>,
     /// Headless: the mixer renders along with the ticks into this recording.
@@ -183,13 +185,13 @@ pub fn waypoint_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Ve
     // them; when none is, the place is done with.
     let camp = !ring && world.plan.escort.is_none() && wp.pos.distance(eye) < 2500.0;
     let left = world.plan.targets.iter().filter(|t| t.alive());
-    let marked = world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && world.knows(*k)).map(|(_, t)| t);
+    let marked = world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && world.in_sight(*k)).map(|(_, t)| t);
     let prey = marked.min_by(|a, b| a.pos.distance(eye).total_cmp(&b.pos.distance(eye))).filter(|_| camp);
     if camp && left.clone().next().is_none() { return; }
     let (place, name) = prey.map_or((wp.pos, if camp { format!("{} LEFT, FIND THEM", left.clone().count()) } else { wp.name.clone() }), |t| (t.pos, format!("{} LEFT", left.count())));
     // The mark's point is on the place itself.
     let at = if ring { wp.pos } else { place + Vec3::Y * if camp || world.plan.escort.is_some() { 2.4 } else { 30.0 } };
-    let colour = [1.0, 0.45, 0.92, 0.8];
+    let colour = way_colour(world);
     let label = |list: &mut HudDrawList, x: f32, y: f32| {
         let id = 0x5750_0000;
         list.text.push(TextRun { id, text: format!("{name} {:.1} KM", (place - eye).length() / 1000.0), position: [x - 200.0 * k, y], bounds: clip, font_size: 16.0 * k,
@@ -203,7 +205,8 @@ pub fn waypoint_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Ve
         let r = 7.0 * k;
         let plate = [[-r, -r * 2.5], [r, -r * 2.5], [r, -r * 1.1], [0.0, 0.0], [-r, -r * 1.1]].map(|q| [p[0] + q[0], p[1] + q[1]]);
         for j in 0..5 { list.line(plate[j], plate[(j + 1) % 5], 1.6 * k, colour, clip); }
-        if near(p) { label(list, p[0], p[1] - r * 2.5 - 22.0 * k); }
+        // Whose car it is they always see, so that nobody shoots it.
+        if near(p) || world.plan.escort.is_some() { label(list, p[0], p[1] - r * 2.5 - 22.0 * k); }
     } else {
         let d = aside(at);
         let d = Vec2::new(d.x.atan2(d.z), -d.y.atan2(d.x.hypot(d.z))).normalize_or(Vec2::X);
@@ -216,6 +219,10 @@ pub fn waypoint_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Ve
         if look.is_none() { label(list, text.x, text.y - 10.0 * k); }
     }
 }
+
+/// The colour of where to go: the route's pink, or the blue of the car they
+/// escort, which has that one colour and name everywhere.
+pub fn way_colour(world: &World) -> [f32; 4] { if world.plan.escort.is_some() { [0.4, 0.85, 1.0, 0.95] } else { [1.0, 0.45, 0.92, 0.9] } }
 
 /// How far the gunner can turn and where they look: the green box is all the
 /// sight and the gun reach from this aircraft, its upright line the nose, the
@@ -292,9 +299,9 @@ pub fn car_bar(list: &mut HudDrawList, world: &World, at: [f32; 2], k: f32, clip
     let id = 0x4341_0000 | (at[0] as u64) << 32;
     let to_go = (e.road.length() * (1.0 - e.done())).max(0.0) / 1000.0;
     let words = match e.leaves_in() {
-        Some(s) if s > 0.0 => format!("CAR LEAVES IN {:.0}", s.ceil()),
-        _ if hit => format!("CAR  {to_go:.1} KM  UNDER FIRE"),
-        _ => format!("CAR  {to_go:.1} KM TO GO"),
+        Some(s) if s > 0.0 => format!("VIP LEAVES IN {:.0}", s.ceil()),
+        _ if hit => format!("VIP  {to_go:.1} KM  UNDER FIRE"),
+        _ => format!("VIP  {to_go:.1} KM TO GO"),
     };
     list.text.push(TextRun { id, text: words, position: [at[0] - 150.0 * k, at[1] - 22.0 * k], bounds: clip, font_size: 15.0 * k, color: colour.map(|v| (v * 255.0) as u8), font: FontFace::Body, align: TextAlign::Center, width: 300.0 * k });
     list.outline(id, 2.0, [0, 0, 0, 190]);
@@ -325,17 +332,20 @@ pub fn area_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) 
 fn full_blasts(renderer: &mut render::Renderer) { renderer.set_full_explosions(std::env::var("RW_FULL_BLASTS").as_deref() != Ok("0")); }
 
 /// For bare eyes: the areas to search, and a small red arrow over everybody who is
-/// marked.
+/// marked and in sight.
 pub fn enemy_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, eye: Vec3, alpha: f32, k: f32, clip: [f32; 4]) {
     area_marks(list, world, &project, k, clip);
-    for (n, t) in world.plan.targets.iter().enumerate().filter(|(n, t)| t.alive() && world.knows(*n)) {
-        let away = t.pos.distance(eye);
-        if away > 1600.0 { continue; }
-        let Some(p) = project(t.prev.0.lerp(t.pos, alpha) + Vec3::Y * if t.kind == TargetKind::Man { 2.6 } else { 3.6 }) else { continue };
-        // Out of sight it fades.
+    let arrow = |list: &mut HudDrawList, at: Vec3, colour: [f32; 4]| {
+        if at.distance(eye) > 1600.0 { return; }
+        let Some(p) = project(at) else { return };
         let r = 6.0 * k;
-        let colour = [1.0, 0.25, 0.18, if world.intel[n].ago < 0.5 { 0.95 } else { 0.5 }];
         list.triangle([[p[0], p[1]], [p[0] - r, p[1] - r * 1.5], [p[0] + r, p[1] - r * 1.5]], colour, clip);
+    };
+    for (n, t) in world.plan.targets.iter().enumerate().filter(|(_, t)| t.alive()) {
+        let over = Vec3::Y * if t.kind == TargetKind::Man { 2.6 } else { 3.6 };
+        if world.in_sight(n) { arrow(list, t.prev.0.lerp(t.pos, alpha) + over, [1.0, 0.25, 0.18, 0.95]); }
+        // Behind something, the arrow stays where they were seen and fades.
+        else if let Some((at, fresh)) = world.ghost(n) { arrow(list, at + over, [1.0, 0.25, 0.18, 0.5 * fresh]); }
     }
 }
 
@@ -548,7 +558,7 @@ impl Rotorwash {
         let plan = with_city(Plan { houses, bridges, ..plan }, &def, town, Sortie::Camp, &town_way);
         let homes = plan.houses.clone();
         let mut game = Self { people_moved: None, village, town, camp: Some(camp), mission, town_way, over: 0.0, called: None, world: World::new(cockpit.clone(), plan), road, fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 8],
-            relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: KINDS.map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::new(land::Memory::with(&homes)), since_hit: 9.0, autocrew: false, wake: Wake::default(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, ended: 0.0, lingers: false, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
+            relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: KINDS.map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::new(land::Memory::with(&homes)), since_hit: 9.0, autocrew: false, wake: Wake::default(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, ended: 0.0, lingers: false, vr: false, gaze: None, arm: false, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
         game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
         if game.opts.remember { game.settings = Settings::load(); }
         if let Some(s) = game.opts.sortie { game.settings.sortie = s; }
@@ -642,9 +652,9 @@ impl Rotorwash {
                 else { ("MISSION COMPLETE".into(), format!("THE TOWN IS FREE. {down} ENEMIES DOWN, {} CIVILIANS HIT", c.crowd.hit), true) });
         }
         Some(match (w.progress.phase, &w.plan.escort) {
-            (Phase::Failed, _) => ("MISSION FAILED".into(), format!("THE CAR IS LOST. ONCE MORE IN {left:.0}"), false),
+            (Phase::Failed, _) => ("MISSION FAILED".into(), format!("THE VIP IS LOST. ONCE MORE IN {left:.0}"), false),
             (_, Some(e)) => {
-                ("MISSION COMPLETE".into(), format!("THE CAR IS HOME, {:.0}% WHOLE. {down} ENEMIES DOWN. {}", w.plan.targets[e.car].health * 100.0, if self.town.is_some() { format!("NEXT: THE TOWN IN {left:.0}") } else { String::new() }), true)
+                ("MISSION COMPLETE".into(), format!("THE VIP IS SAFE, {:.0}% WHOLE. {down} ENEMIES DOWN. {}", w.plan.targets[e.car].health * 100.0, if self.town.is_some() { format!("NEXT: THE TOWN IN {left:.0}") } else { String::new() }), true)
             }
             _ => ("CAMP CLEARED".into(), format!("NEXT: ROAD HOME IN {left:.0}"), true),
         })
@@ -858,9 +868,9 @@ impl Rotorwash {
             // finer as the sight zooms in.
             let fov = rotorwash::field_of_view(self.world.tads_zoom);
             input.slew = Vec2::new(c.look[0], c.look[1]) * fov / TADS_FOV[0] / (fov * 0.9 / TICK_HZ);
-            // The other stick (or W and S) zooms, for who has no aircraft to fly.
-            if self.world.flying != Some(seat) { input.zoom = c.mv[1]; }
         }
+        // The other stick (or W and S) zooms, for who has no aircraft to fly.
+        if seat == Seat::Gunner && self.world.flying != Some(seat) { input.zoom = c.mv[1]; }
         let click = if v.keyboard { c.pressed.has(Buttons::RIGHT_TRIGGER) } else { c.pressed.has(Buttons::SOUTH) };
         if click && !tads { input.press = v.hover; }
         if c.pressed.has(Buttons::EAST) { input.back = v.hover; }
@@ -989,10 +999,13 @@ impl Rotorwash {
         // The aim: the middle of the picture, or where it is locked while they
         // look round. Out of the picture an arrow says which way it is.
         let locked = world.locked().is_some();
-        let aim = if locked { project(world.sight_point()) } else { Some(c) }.filter(|p| (p[0] - c[0]).abs() < w * 0.48 && (p[1] - c[1]).abs() < h * 0.46);
-        if locked && aim.is_none_or(|p| (p[0] - c[0]).hypot(p[1] - c[1]) > 24.0 * k) { list.ring(c, 5.0 * k, 1.8 * k, faint, clip); }
+        // The picture goes on where the sight itself can turn no further.
+        let past = project(world.sight_point()).is_none_or(|p| (p[0] - c[0]).hypot(p[1] - c[1]) > 24.0 * k);
+        let aim = if locked || past { project(world.sight_point()) } else { Some(c) }.filter(|p| (p[0] - c[0]).abs() < w * 0.48 && (p[1] - c[1]).abs() < h * 0.46);
+        if aim.is_none_or(|p| (p[0] - c[0]).hypot(p[1] - c[1]) > 24.0 * k) { list.ring(c, 5.0 * k, 1.8 * k, faint, clip); }
         if aim.is_none() {
-            let d = Vec2::new(-world.pan.x, world.pan.y).normalize_or(Vec2::X);
+            let limit = if world.tads.x.abs() > rotorwash::AZIMUTH_LIMIT - 0.01 { Vec2::X * -world.tads.x.signum() } else { Vec2::Y };
+            let d = if locked { Vec2::new(-world.pan.x, world.pan.y).normalize_or(Vec2::X) } else { limit };
             let (tip, side) = (Vec2::from(c) + d * h * 0.30, d.perp() * 13.0 * k);
             let back = tip - d * 24.0 * k;
             list.triangle([tip.into(), (back + side).into(), (back - side).into()], amber, clip);
@@ -1027,7 +1040,7 @@ impl Rotorwash {
             corners(list, p, [12.0 * k, 12.0 * k], 0.3, 1.5, pale);
             text(list, "LAST SEEN".into(), [p[0], p[1] + 16.0 * k], 13.0, pale, TextAlign::Center);
         }
-        for (i, t) in world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && world.knows(*k)) {
+        for (i, t) in world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && world.in_sight(*k)) {
             let Some(p) = project(t.prev.0.lerp(t.pos, alpha) + (t.centre() - t.pos)) else { continue };
             let away = (t.centre() - from).length();
             let kind = match t.kind { TargetKind::Aa => "AAA", TargetKind::Truck => "TRUCK", TargetKind::Pickup => "GUN", TargetKind::Rocket => "ROCKET", TargetKind::Man | TargetKind::Car => "MAN" };
@@ -1039,7 +1052,7 @@ impl Rotorwash {
             let green = if t.kind == TargetKind::Aa { [1.0, 0.36, 0.24, 1.0] } else { green };
             corners(list, p, r, if locked { 0.6 } else { 0.4 }, if locked { 3.5 } else { 2.0 }, green);
             // Of those who stand close together one says what they are.
-            let first = locked || !world.plan.targets[..i].iter().enumerate().any(|(j, o)| o.alive() && world.knows(j) && o.kind == t.kind && o.pos.distance(t.pos) < 0.09 * away * fov_y);
+            let first = locked || !world.plan.targets[..i].iter().enumerate().any(|(j, o)| o.alive() && world.in_sight(j) && o.kind == t.kind && o.pos.distance(t.pos) < 0.09 * away * fov_y);
             if locked { text(list, format!("{kind}  {:.0}%", t.health * 100.0), [p[0], p[1] + r[1] + 8.0 * k], 18.0, green, TextAlign::Center); }
             else if first && world.tads_zoom > 0.5 { text(list, kind.into(), [p[0], p[1] + r[1] + 6.0 * k], 14.0, green, TextAlign::Center); }
         }
@@ -1055,6 +1068,7 @@ impl Rotorwash {
             list.ring(p, 9.0 * k, 2.0 * k, amber, clip);
             list.circle(p, 2.0 * k, amber, clip);
         } }
+        if self.arm { text(list, "ARM".into(), [c[0], c[1] + 124.0 * k], 17.0, amber, TextAlign::Center); }
         regard_mark(list, world, [c[0], y0 + h - 62.0 * k], 105.0 * k, k, clip);
         // The numbers: aircraft left, sight and weapon in the lower corners.
         let b = &world.body;
@@ -1075,8 +1089,6 @@ impl Rotorwash {
         text(list, if armed { format!("30MM {}", world.rounds_left) } else { "SAFE".into() }, [right, foot + 52.0 * k], 24.0, if armed { amber } else { green }, TextAlign::Right);
         pull_up(list, world, [c[0], c[1] - 170.0 * k], 34.0 * k, clip);
         car_bar(list, world, [c[0], c[1] - 205.0 * k], k, clip);
-        // Whose car it is, so that nobody shoots it.
-        if let Some(p) = world.plan.targets.iter().find(|t| t.kind == TargetKind::Car && t.present && t.standing()).and_then(|t| project(t.centre() + Vec3::Y * 1.6)) { text(list, "FRIEND".into(), [p[0], p[1] - 34.0 * k], 16.0, [0.4, 0.85, 1.0, 1.0], TextAlign::Center); }
         // A round that hit answers in the crosshair.
         if self.since_hit < 0.16 { for (dx, dy) in [(1.0f32, 1.0f32), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
             line(list, [aim[0] + dx * 10.0 * k, aim[1] + dy * 10.0 * k], [aim[0] + dx * 22.0 * k, aim[1] + dy * 22.0 * k], 3.5, amber);
@@ -1213,7 +1225,7 @@ impl Rotorwash {
                         Call::Hello => "DRIVER: GOOD TO SEE YOU UP THERE. HALF A MINUTE, THEN WE LEAVE.",
                         Call::Ready => "DRIVER: ENGINE'S WARM. TEN SECONDS.",
                         Call::Area => "COMMAND: ENEMIES REPORTED AHEAD. SEARCH THE MARKED AREA.",
-                        Call::Exact => "COMMAND: ENEMIES AHEAD, POSITION MARKED.",
+                        Call::Exact => "COMMAND: ENEMIES AHEAD, WE KNOW ALMOST WHERE. FIND THEM.",
                         Call::Rolling => "DRIVER: WE'RE ROLLING. STAY CLOSE.",
                         Call::Behind => "DRIVER: GUN TRUCK PULLING OUT BEHIND US!",
                         Call::Left => "DRIVER: GUN TRUCK ON THE SIDE ROAD, LEFT!",
@@ -1224,7 +1236,7 @@ impl Rotorwash {
                         Call::Village => "DRIVER: VILLAGE AHEAD. WATCH THE HOUSES.",
                         Call::Resort => "DRIVER: CUTTING THROUGH THE RESORT. FOLLOW ME BETWEEN THE TOWERS.",
                         Call::Hurt => "DRIVER: WE CAN'T TAKE MUCH MORE OF THIS!",
-                        Call::Dying => "DRIVER: WE'RE LOSING THE CAR! HELP US!",
+                        Call::Dying => "DRIVER: WE'RE LOSING THE VIP! HELP US!",
                     });
                 }
                 Event::Civilian { .. } => {
@@ -1275,7 +1287,7 @@ impl Rotorwash {
         let radio = self.message.as_ref().is_some_and(|m| said.as_ref() != Some(&m.0));
         if let (Some(s), Some(v)) = (&mut self.sounds, self.views.first()) {
             let gaze = if v.outside { Vec3::NEG_Z } else { self.gaze.unwrap_or_else(|| rig::head_dir(v.yaw, v.pitch)) };
-            s.tick(&self.world, &self.wake, v.seat, gaze, v.outside, radio);
+            s.tick(&self.world, &self.wake, v.seat, gaze, v.outside, radio, self.arm);
         }
         if let Some((mix, pcm)) = &mut self.tape {
             let from = pcm.len();
@@ -1338,7 +1350,7 @@ impl Rotorwash {
         self.land_debris(t.pos);
         if let Some(l) = &mut self.layout { l.debris.burst(&l.meshes, &BurstSpec { size: 0.34, speed: 15.0, life: 7.0, ..BurstSpec::rubble(pos, 2.2, 420, &l.shards) }); }
         self.sparks.emit(time, &Emitter { position: pos, count: (fate.blast * 33.0) as u32, speed: [8.0, 26.0], life: [2.0, 5.0], ..Emitter::burning() });
-        self.say(if t.kind == TargetKind::Car { "THE CAR IS LOST" } else { "TARGET DESTROYED" });
+        self.say(if t.kind == TargetKind::Car { "THE VIP IS LOST" } else { "TARGET DESTROYED" });
     }
     /// Bits come down on the ground round `at`. The camp is level and has its
     /// own floor; along the road the floor follows the slope.
@@ -1618,7 +1630,7 @@ impl Rotorwash {
             } }
             // Where to go, on the tape.
             if let Some(wp) = world.plan.waypoints.get(world.progress.waypoint) {
-                let cue = [1.0, 0.45, 0.92, 0.95];
+                let cue = way_colour(world);
                 mark(list, bearing(wp.pos - b.pos), cue);
             }
             regard_mark(list, world, [cx, y0 + h - 60.0 * k], 95.0 * k, k, clip);

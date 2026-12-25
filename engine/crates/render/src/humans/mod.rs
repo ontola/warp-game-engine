@@ -171,6 +171,8 @@ impl Instance {
     pub fn face_tile(&self) -> usize { (self.face_mix() * 3.) as usize }
     pub fn shirt_color(&self) -> [f32; 3] { unpack_color(self.color[0]) }
     /// The same person in another shirt (sRGB).
+    /// Somewhere else, the same person.
+    pub(crate) fn move_to(&mut self, at: Vec3, yaw: f32) { self.pos_yaw = at.extend(yaw).into(); }
     pub fn with_shirt(mut self, rgb: [f32; 3]) -> Self { self.color[0] = pack_color(rgb); self }
     pub fn trouser_color(&self) -> [f32; 3] { unpack_color(self.color[1]) }
     pub fn outfit(&self) -> usize { (self.color[3] as usize).saturating_sub(1) & 3 }

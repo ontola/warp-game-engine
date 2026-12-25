@@ -323,7 +323,11 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
     let p=a.pos_yaw.xyz+vec3<f32>(0.,(0.75-crouch)*a.size_phase.y,0.);
     var sun=1.;
     if camera.game.w>0. && camera.sun.w>0. {
-        let clip=camera.shadow_vp*vec4<f32>(p+camera.sun.xyz*0.025,1.);
+        // One tap for the whole person: past the ground's own texels in a
+        // coarse map, which would shade them wherever the land is uneven.
+        let m=camera.shadow_vp;
+        let texel=2./(length(vec3f(m[0].x,m[1].x,m[2].x))*f32(textureDimensions(sun_depth).x));
+        let clip=m*vec4<f32>(p+camera.sun.xyz*max(0.025,1.5*texel),1.);
         let ndc=clip.xyz/clip.w;
         if all(abs(ndc.xy)<=vec2<f32>(0.95)) && ndc.z>=0. && ndc.z<=1. {
             let uv=ndc.xy*vec2<f32>(0.5,-0.5)+0.5;
@@ -820,6 +824,12 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
         }
     }
     world+=splat;
+    if bin==1u && camera.settings.z==2. {
+        // Round, as the body it stands for. With the one normal of its part
+        // everybody who faced away from the sun went dark at this distance.
+        let edge=sign(rest.xy-center.xy);
+        world_n=cross(camera.right.xyz,camera.up.xyz)+camera.right.xyz*edge.x*.9+camera.up.xyz*edge.y*.45;
+    }
     o.lamps=vec3<f32>(unpack2x16float(seat.rg),unpack2x16float(seat.blue_turn).x);
     o.direction_sun=unpack4x8snorm(seat.direction_sun);
     o.world=world; o.uv=center.xy; o.pos=camera.vp*vec4<f32>(world,1); o.n=world_n; o.local=rest;

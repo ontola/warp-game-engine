@@ -280,8 +280,9 @@ impl Escort {
             let middle = who.iter().map(|&k| targets[k].pos).sum::<Vec3>() / who.len() as f32;
             let radius = if f.kind == TargetKind::Man { 110.0 } else { 150.0 };
             // They are in it, not in the middle of it.
-            let off = Vec2::from_angle(first as f32 * 2.4) * radius * 0.45;
-            Some((Area { at: middle + Vec3::new(off.x, 0.0, off.y), radius, who, told: false }, f.intel == Tip::Exact))
+            let exact = f.intel == Tip::Exact;
+            let off = if exact { Vec2::ZERO } else { Vec2::from_angle(first as f32 * 2.4) * radius * 0.45 };
+            Some((Area { at: middle + Vec3::new(off.x, 0.0, off.y), radius, who, told: false }, exact))
         }).collect()
     }
 

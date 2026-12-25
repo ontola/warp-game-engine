@@ -66,6 +66,18 @@ sound("lock", function()
     return sine(expr("1250 + 420 * step(0.09, t)")) * expr("smoothstep(0, 0.004, t) * (1 - smoothstep(0.06, 0.075, t)) + smoothstep(0.09, 0.094, t) * (1 - smoothstep(0.17, 0.22, t))") * 0.4
 end)
 
+-- The laser marks a spot of ground: one low, soft pip.
+sound("mark", function()
+    length(0.16)
+    return sine(780) * expr("smoothstep(0, 0.006, t) * exp(-t * 26)") * 0.34
+end)
+
+-- The gun is armed: a soft tone, no more than a touch.
+sound("arm", function()
+    length(0.2)
+    return sine(560) * expr("smoothstep(0, 0.02, t) * (1 - smoothstep(0.07, 0.19, t))") * 0.3
+end)
+
 -- The intercom opening before a message.
 sound("radio", function()
     length(0.3)

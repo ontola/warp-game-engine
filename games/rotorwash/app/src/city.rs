@@ -2,6 +2,7 @@
 //! lines, pavements, lamps, parked cars, the market's stalls and fountain. The
 //! houses are drawn by `village.rs`, the people by `render::crowd`; where all
 //! of it goes follows from `rotorwash::city`.
+use crate::village::flat;
 use crate::kit::{at, lathe, place, rod, turned};
 use crate::village::block;
 use glam::{Affine3A, Quat, Vec2, Vec3};
@@ -60,10 +61,30 @@ impl Look {
     }
 }
 
+/// How far paint lies above what it is on, metres: enough at the far end of town.
+const PAINT: f32 = 0.02;
+
 /// The streets and pavements, in the town's directions round its middle.
 pub fn ground(m: &Look) -> Vec<Primitive> {
     let mut o = vec![block(m.asphalt, at(v(0.0, STREET - 0.8, 0.0)), v(SIZE.x, 1.6, SIZE.y))];
-    let mut line = |c: Vec2, size: Vec2| o.push(block(m.line, at(v(c.x, STREET + 0.004, c.y)), v(size.x, 0.012, size.y)));
+    for b in blocks() {
+        let c = Site::block(b);
+        o.push(block(m.kerb, at(v(c.x, KERB * 0.5 - 0.03, c.y)), v(PAVED.x + 0.3, KERB, PAVED.y + 0.3)));
+        o.push(block(m.paving, at(v(c.x, KERB * 0.5, c.y)), v(PAVED.x, KERB, PAVED.y)));
+    }
+    o
+}
+
+/// What is painted on the streets and laid into the squares: flat, and a mesh
+/// of its own. As thin blocks in the ground's mesh its coarser levels sank
+/// into the asphalt, and stripes came and went with the view.
+pub fn markings(m: &Look) -> Vec<Primitive> {
+    let mut o = Vec::new();
+    let mut lay = |material: u32, c: Vec2, y: f32, size: Vec2| {
+        let h = size * 0.5;
+        o.push(flat(material, &[v(c.x - h.x, y, c.y - h.y), v(c.x - h.x, y, c.y + h.y), v(c.x + h.x, y, c.y + h.y), v(c.x + h.x, y, c.y - h.y)]));
+    };
+    let mut line = |c: Vec2, size: Vec2| lay(m.line, c, STREET + PAINT, size);
     let half = (BLOCKS - 1).as_vec2() * 0.5;
     // A dashed line down every street, and a crossing at every corner.
     for i in 0..=BLOCKS.x { for j in 0..BLOCKS.y {
@@ -76,15 +97,13 @@ pub fn ground(m: &Look) -> Vec<Primitive> {
         for k in -4..=4 { line(Vec2::new(x + k as f32 * 7.0, y), Vec2::new(3.0, 0.14)); }
         if (1..BLOCKS.y).contains(&j) { for s in [-1.0f32, 1.0] { for k in -6..=6 { line(Vec2::new(x + s * (PAVED.x * 0.5 - 2.4), y + k as f32 * 1.1), Vec2::new(3.0, 0.5)); } } }
     } }
-    for b in blocks() {
+    // Bands of lighter stone over the squares.
+    for b in SQUARES {
         let c = Site::block(b);
-        o.push(block(m.kerb, at(v(c.x, KERB * 0.5 - 0.03, c.y)), v(PAVED.x + 0.3, KERB, PAVED.y + 0.3)));
-        o.push(block(m.paving, at(v(c.x, KERB * 0.5, c.y)), v(PAVED.x, KERB, PAVED.y)));
-        // Bands of lighter stone over the squares.
-        if SQUARES.contains(&b) { for k in -4i32..=4 {
-            o.push(block(m.kerb, at(v(c.x + k as f32 * 8.0, KERB + 0.003, c.y)), v(0.5, 0.012, PAVED.y)));
-            if k.abs() < 4 { o.push(block(m.kerb, at(v(c.x, KERB + 0.003, c.y + k as f32 * 8.0)), v(PAVED.x, 0.012, 0.5))); }
-        } }
+        for k in -4i32..=4 {
+            lay(m.kerb, c + Vec2::X * k as f32 * 8.0, KERB + PAINT, Vec2::new(0.5, PAVED.y));
+            if k.abs() < 4 { lay(m.kerb, c + Vec2::Y * k as f32 * 8.0, KERB + PAINT * 0.8, Vec2::new(PAVED.x, 0.5)); }
+        }
     }
     o
 }

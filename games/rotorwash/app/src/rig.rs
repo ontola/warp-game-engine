@@ -112,6 +112,8 @@ pub struct Layout {
     pub meshes: Scene,
     /// Shards of blown up vehicles, and the meshes to pick from.
     pub debris: Debris,
+    /// The route's rings, from faintest to clearest.
+    hints: [usize; FADES],
     pub shards: Vec<usize>,
     /// Screen texture layers of the four displays: [seat][side].
     pub screens: [[i32; 2]; 2],
@@ -442,8 +444,10 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     }
     if let Some((site, _)) = &town {
         let look = city::Look::new(scene, coat, cloth, painted.metal);
-        let ground = merged(scene, &city::ground(&look));
-        pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-site.heading), site.at), ..piece(ground, Pose::World) });
+        let stands = Affine3A::from_rotation_translation(Quat::from_rotation_y(-site.heading), site.at);
+        let (ground, paint) = (merged(scene, &city::ground(&look)), merged(scene, &city::markings(&look)));
+        pieces.push(Piece { shadow: true, local: stands, ..piece(ground, Pose::World) });
+        pieces.push(Piece { local: stands, ..piece(paint, Pose::World) });
         let paints: Vec<models::Livery> = [[0.62, 0.62, 0.60], [0.03, 0.03, 0.035], [0.42, 0.03, 0.025], [0.05, 0.12, 0.26], [0.28, 0.29, 0.30]].iter().map(|c| models::Livery { body: scene.add_material(Material { tint: *c, layer: -1, roughness: 0.3, flags: 0, scale: 1.0, metal: 0.0 }), engine: painted.metal, canvas: painted.tyre, ..painted }).collect();
         // Printed at a tenth of their size.
         let mut press = crate::bake::Press::new();
@@ -481,9 +485,14 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     let tracer = merged(scene, &[streak(tracer)]);
     let enemy = merged(scene, &[streak(enemy_tracer)]);
     for k in 0..ROUNDS { pieces.push(Piece { alt: Some(enemy), ..piece(tracer, Pose::Round(k)) }); }
-    let ring = glow(scene, [1.0, 0.25, 0.8], 22_000.0);
-    let ring = scene.add_mesh(&primitives::cube(ring).mesh());
-    for n in 0..RINGS { for k in 0..RING_SIDES { pieces.push(piece(ring, Pose::Ring(n, k))); } }
+    // The route is a hint: see-through, and a mesh for each step it fades by.
+    let mut hints = [0; FADES];
+    for (n, hint) in hints.iter_mut().enumerate() {
+        let ring = glow(scene, [1.0, 0.42, 0.86], 9_000.0);
+        scene.set_material_blend(ring, 0.42 * (n + 1) as f32 / FADES as f32, false);
+        *hint = scene.add_mesh(&primitives::cube(ring).mesh());
+    }
+    for n in 0..RINGS { for k in 0..RING_SIDES { pieces.push(piece(hints[0], Pose::Ring(n, k))); } }
     let hull = [kit::lathe(m.metal, &[(0.0, -0.95), (0.09, -0.95), (0.09, 0.62), (0.075, 0.78), (0.04, 0.88), (0.0, 0.90)], 16, Affine3A::from_quat(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))),
         kit::rbox(m.metal, Affine3A::from_translation(Vec3::Z * 0.75), Vec3::new(0.62, 0.012, 0.22), 0.004, 1), kit::rbox(m.metal, Affine3A::from_translation(Vec3::Z * 0.75), Vec3::new(0.012, 0.62, 0.22), 0.004, 1)];
     let hull = merged(scene, &hull);
@@ -500,7 +509,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     debris.tuning.gravity = 11.0;
     let people = town.map(|(_, count)| city::people(scene, count));
     let meshes = Scene { meshes: scene.meshes.iter().map(copy).collect(), ..Scene::default() };
-    Ok(Layout { people, men, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
+    Ok(Layout { hints, people, men, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
 }
 
 /// Rings of the route shown at once, the sides each is drawn with, and its
@@ -520,6 +529,10 @@ pub fn camp_floor(yard: Vec3) -> Occupancy {
 }
 const RING_SIDES: usize = 28;
 const RING_RADIUS: f32 = 28.0;
+/// Steps a ring fades by, from nothing this near (metres) to all of it that far:
+/// it only hints at the way, nobody has to fly through it.
+const FADES: usize = 8;
+const FADED: [f32; 2] = [180.0, 650.0];
 /// Two to three pixels of a headset, in radians: nothing that shows the way
 /// or the fire is thinner than that.
 const THIN: f32 = 0.0028;
@@ -812,14 +825,18 @@ impl Layout {
                     // Through a magnified picture there is nothing to fly.
                     if world.tads_zoom > 0.5 { hide |= watch.sight; }
                     // The last waypoint is the objective, no ring.
-                    (i + 1 < way.len() && world.systems.avionics_up()).then(|| {
+                    let away = way.get(i).map_or(0.0, |w| w.pos.distance(world.body.pos));
+                    let clear = ((away - FADED[0]) / (FADED[1] - FADED[0])).clamp(0.0, 1.0) * if n == 0 { 1.0 } else { 0.6 };
+                    let step = (clear * FADES as f32).ceil() as usize;
+                    if step > 0 { mesh = self.hints[step - 1]; }
+                    (step > 0 && i + 1 < way.len() && world.systems.avionics_up()).then(|| {
                         let at = way[i].pos;
                         let from = if i == 0 { world.plan.base } else { way[i - 1].pos };
                         let along = ((way[i + 1].pos - from) * Vec3::new(1.0, 0.0, 1.0)).normalize_or(Vec3::NEG_Z);
                         let across = along.cross(Vec3::Y);
                         let (s, c) = (k as f32 / RING_SIDES as f32 * std::f32::consts::TAU).sin_cos();
-                        let wide = (at.distance(world.body.pos) * THIN).max(0.5) * if n == 0 { 1.4 } else { 0.8 };
-                        let side = RING_RADIUS * std::f32::consts::TAU / RING_SIDES as f32 * 1.04;
+                        let wide = (away * THIN * 0.7).max(0.3);
+                        let side = RING_RADIUS * std::f32::consts::TAU / RING_SIDES as f32 * 0.55;
                         Affine3A::from_scale_rotation_translation(Vec3::new(wide, wide, side), Quat::from_rotation_arc(Vec3::Z, Vec3::Y * c - across * s), at + (across * c + Vec3::Y * s) * RING_RADIUS)
                     })
                 }

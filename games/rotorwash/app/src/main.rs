@@ -82,7 +82,8 @@ fn main() -> Result<(), String> {
         if let Some(out) = arg("--vr-shot") {
             // Set the scene up with the steps, then two eyes from the seat.
             headless(&mut game, &steps, [w, h])?;
-            return game::xr::shot(game, &out, arg("--eye").and_then(|s| s.parse().ok()).unwrap_or(720), arg("--frames").and_then(|n| n.parse().ok()).unwrap_or(12));
+            return game::xr::shot(game, &out, arg("--eye").and_then(|s| s.parse().ok()).unwrap_or(720), arg("--frames").and_then(|n| n.parse().ok()).unwrap_or(12),
+                arg("--vr-pose").map_or([0.0; 5], |s| { let mut n = s.split_whitespace().map(|v| v.parse().unwrap_or(0.0)); std::array::from_fn(|_| n.next().unwrap_or(0.0)) }));
         }
         // `--wav PATH`: what the player hears meanwhile.
         if has("--wav") { game.record_sound(); }

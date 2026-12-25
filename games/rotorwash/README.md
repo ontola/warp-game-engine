@@ -34,8 +34,8 @@ all round from under the nose, the cockpit and the airframe gone, in stereo:
 the two eyes' cameras stand up to half a metre apart, so that the valley has
 depth. The horizon stays level and the right stick turns the view. Zoomed in it
 is a stereo picture ahead. The gunner starts with their own eyes in the
-cockpit, where the sight display shows the camera live while you look at it; X
-changes between the two.
+cockpit, where the sight display shows the camera live while you look at it, with
+the same zoom and steering; X only makes that one camera fill the view.
 
 Both seats see a small green box low in the view: all the sight and the gun
 reach from this aircraft, with a frame and a dot where the gunner looks. It
@@ -155,8 +155,9 @@ closed the glove is on the stick and the wrist tilts and twists it, with the
 left grip closed the raised or lowered hand works the power; where the hand
 closed is the centre, and it never reaches the thumbstick's speed. Left stick
 press changes seats. Gunner: the head aims, and the right stick moves the aim
-beside it, both at once; the trigger fires, unless the hand is at a switch, then
-it works that. A locks on the vehicle at the cross (within a twentieth of the
+beside it, both at once. The gun fires only while the right grip is held (ARM
+in view, a soft tone); then the trigger fires, else it works the switch the hand
+is at. The laser pips low on a spot of ground and twice, higher, on a target. A locks on the vehicle at the cross (within a twentieth of the
 picture, in plain sight) or else on the ground there, and the sight, laser and gun
 stay there; Y switches head aiming off and on; X changes between eyes and camera; the
 left stick zooms the camera smoothly, forward is in. B in the air (or the NVS MODE and VIDEO switches) changes the
@@ -168,7 +169,7 @@ A window on the PC shows what the left eye sees (`warp_xr`'s mirror); closing
 it, or "Quit the game" in the menu, ends the game. With the headset off the
 game is silent.
 
-Rings in the air lead to the objective, the next three lit. `mission::route`
+Dashed rings in the air lead to the objective, fading out as they come near. `mission::route`
 lays them: along the valleys, round the mountains instead of over them, 450 m
 apart, 60 m above the highest ground around each and never steeper than 16 %.
 Out of view an arrow at the edge points to the next.

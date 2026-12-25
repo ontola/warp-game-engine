@@ -326,7 +326,7 @@ impl Plan {
         self.briefing = escort.briefing.clone();
         self.objective = self.targets[escort.car].pos;
         self.objective_radius = 60.0;
-        self.waypoints = vec![Waypoint { name: "THE CAR".into(), pos: self.objective }];
+        self.waypoints = vec![Waypoint { name: "VIP".into(), pos: self.objective }];
         self.escort = Some(escort);
         self
     }
