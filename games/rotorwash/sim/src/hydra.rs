@@ -110,6 +110,7 @@ impl World {
     fn hydra_bursts(&mut self, pos: Vec3) {
         self.events.push(Event::RocketBurst { pos });
         self.among_people(pos, true);
+        self.blast_trees(pos, crate::timber::ROCKET);
         for (k, t) in self.plan.targets.iter_mut().enumerate().filter(|(_, t)| t.alive()) {
             let d = t.centre().distance(pos);
             let harm = (1.0 - (d - KILLS) / (KILLS * 1.5)).clamp(0.0, 1.0);

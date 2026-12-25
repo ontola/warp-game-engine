@@ -219,6 +219,8 @@ impl Sounds {
                 Event::Scrape { pos, .. } => { self.play("scrape", &[], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }); }
                 Event::Branches { pos, bite } => { self.play("branches", &[("bite", bite)], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }.db(-6.0 + 9.0 * bite)); }
                 Event::Civilian { pos, .. } | Event::Murder { pos } => fright = Some(pos),
+                Event::Splinters { pos } => { self.play("splinter", &[], far(pos, 40.0, 0.0)); }
+                Event::Timber { foot, .. } => { self.play("timber", &[], far(foot, 70.0, 0.0)); }
                 Event::Crash => self.recorded("down", Play { lfe: 0.7, ..Default::default() }.db(4.0)),
                 _ => {}
             }

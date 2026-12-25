@@ -1413,6 +1413,11 @@ impl Rotorwash {
                     self.sparks.emit(time, &Emitter { count: (120.0 + 500.0 * bite) as u32, speed: [4.0, 22.0], life: [0.6, 1.8], size: [0.05, 0.03], color: [green.extend(1.0), green.extend(0.0)], drag: 1.6, gravity: 5.0, shape: Shape::Trail, stretch: 0.006, ..base });
                     self.sparks.emit(time, &Emitter { count: (10.0 + 90.0 * bite) as u32, speed: [6.0, 28.0], life: [0.8, 2.0], size: [0.10, 0.08], color: [Vec4::new(0.05, 0.034, 0.022, 1.0), Vec4::new(0.05, 0.034, 0.022, 0.0)], drag: 0.6, gravity: 9.8, shape: Shape::Trail, stretch: 0.01, ..base });
                 }
+                // A round into a trunk: pale chips and bark.
+                Event::Splinters { pos } => {
+                    let wood = Vec3::new(0.30, 0.19, 0.09);
+                    self.sparks.emit(time, &Emitter { position: pos, radius: 0.3, spread: 1.3, count: 90, speed: [4.0, 16.0], life: [0.5, 1.4], size: [0.07, 0.04], color: [wood.extend(1.0), wood.extend(0.0)], drag: 1.2, gravity: 9.0, ..Emitter::dust() });
+                }
                 // Blades on concrete: a fan of sparks and grit.
                 Event::Scrape { pos, .. } => {
                     self.sparks.emit(time, &Emitter { position: pos, count: 220, velocity: self.world.body.vel * 0.5, speed: [6.0, 32.0], life: [0.2, 0.9], ..Emitter::sparks() });

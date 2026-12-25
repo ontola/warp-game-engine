@@ -6,6 +6,7 @@
 //! one [`SeatInput`] per seat and draws [`World`].
 pub mod city;
 pub mod seeker;
+pub mod timber;
 pub mod escort;
 pub mod hydra;
 pub mod spotting;
@@ -179,6 +180,9 @@ pub enum Event {
     /// A rocket of the enemy, the same.
     Rocket { pos: Vec3 },
     RocketBurst { pos: Vec3 },
+    /// A round hit a trunk; and a tree falls, the top the way of `away`.
+    Splinters { pos: Vec3 },
+    Timber { foot: Vec3, away: Vec3, height: f32 },
     /// Somebody shot a missile at the aircraft; and it lost it.
     Incoming { pos: Vec3 },
     Shaken { pos: Vec3 },
@@ -337,6 +341,7 @@ pub struct World {
     pub rockets: Vec<Missile>,
     /// The missile at the aircraft, and when the next comes.
     pub seekers: seeker::Seekers,
+    timber: timber::Timber,
     pub missiles_left: u32,
     launch_cooldown: f32,
     pub weapon: hydra::Weapon,
@@ -407,7 +412,7 @@ impl World {
         let intel = spotting::brief(&plan);
         Self { intel, computers: [false; 2], looking: 0, searching: 0.0, frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
             flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, heads: [Vec2::ZERO; 2], prev_heads: [Vec2::ZERO; 2], held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_zoom: 0.0, prev_zoom: 0.0, zooming: 0.0, zoom_to: None, track: None, under: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
-            crashed: false, fatal: None, closing: None, mark: None, dragging: false, by_hand: false, on_screen: false, rested: Vec2::ZERO, head_aim: true, missiles: Vec::new(), rockets: Vec::new(), seekers: Default::default(), missiles_left: MISSILES, launch_cooldown: 0.0, weapon: Default::default(), hydras: Vec::new(), hydras_left: hydra::HYDRAS, hydra_aim: None, ripple: 0.0, on_ground: true,
+            crashed: false, fatal: None, closing: None, mark: None, dragging: false, by_hand: false, on_screen: false, rested: Vec2::ZERO, head_aim: true, missiles: Vec::new(), rockets: Vec::new(), seekers: Default::default(), timber: Default::default(), missiles_left: MISSILES, launch_cooldown: 0.0, weapon: Default::default(), hydras: Vec::new(), hydras_left: hydra::HYDRAS, hydra_aim: None, ripple: 0.0, on_ground: true,
             // Parked with the blades on the diagonals, clear of the windscreen.
             rotor_azimuth: std::f32::consts::FRAC_PI_4, tail_azimuth: 0.0, prev_rotor: [std::f32::consts::FRAC_PI_4, 0.0], tick: 0, events: Vec::new(),
             enemy_cooldown: vec![3.0; targets], rng: 0x9e37_79b9_7f4a_7c15 }
@@ -804,6 +809,7 @@ impl World {
         self.escort(ground, dt);
         self.enemies(ground, dt);
         self.seek(ground, dt);
+        self.fell_trees(ground);
         self.standoff(dt);
         let time = self.clock();
         if let Some(c) = &mut self.plan.city { let site = c.site; c.crowd.tick(&site, time); }
@@ -1066,12 +1072,17 @@ impl World {
             }
             // What it meets on the way: it bursts on them, not on the slope behind.
             if !enemy {
-                let way = r.pos - before;
+                let (to, way) = (r.pos, r.pos - before);
                 let met = self.plan.targets.iter().filter(|t| if t.kind == TargetKind::Man { t.standing() } else { t.present }).filter_map(|t| {
                     let to = t.centre() - before;
                     let along = (to.dot(way) / way.length_squared()).clamp(0.0, 1.0);
                     ((to - way * along).length() < if t.kind == TargetKind::Man { 0.8 } else { 1.7 }).then_some(along)
                 }).reduce(f32::min);
+                if let Some((t, tree)) = Self::trunk(before, to, ground).filter(|t| met.is_none_or(|m| t.0 < m)) {
+                    self.rounds.swap_remove(i);
+                    self.chop(&tree, before.lerp(to, t), way);
+                    continue;
+                }
                 if let Some(t) = met {
                     let pos = before.lerp(r.pos, t);
                     self.rounds.swap_remove(i);
@@ -1146,6 +1157,7 @@ impl World {
             let pos = Vec3::new(m.pos.x, m.pos.y.max(h), m.pos.z);
             self.missiles.swap_remove(i);
             self.events.push(Event::Burst { pos });
+            self.blast_trees(pos, timber::HELLFIRE);
             self.among_people(pos, true);
             for (k, t) in self.plan.targets.iter_mut().enumerate().filter(|(_, t)| t.alive()) {
                 let d = t.centre().distance(pos);
@@ -1181,6 +1193,7 @@ impl World {
         }
         self.events.push(Event::Impact { pos, hit });
         self.among_people(pos, false);
+        self.blast_trees(pos, timber::SHELL);
     }
 
     /// Seconds on the clock the people in the streets walk by.

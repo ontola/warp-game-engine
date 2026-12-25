@@ -67,6 +67,24 @@ sound("branches", function()
     return expr("tanh(x * 1.6 + y * b * 3)", { x = twigs + leaves, y = wood, b = bite })
 end)
 
+-- A round into a trunk: a dry crack and chips.
+sound("splinter", function()
+    length(0.4)
+    local crack = modal(noise() * expr("exp(-t * 400)"), 330 * rand(0.8, 1.3), 1, { { 1, 0.03, 1 }, { 2.9, 0.02, 0.8 }, { 5.6, 0.012, 0.6 } })
+    local chips = bandpass(dust(260, 1), 3100 * rand(0.8, 1.2), 0.8) * expr("exp(-t * 12)")
+    return expr("tanh(x * 4 + y * 1.2)", { x = crack, y = chips })
+end)
+
+-- A tree goes: the stem tears, the crown rushes down, and it lands.
+sound("timber", function()
+    length(3.4)
+    local tear = bandpass(dust(90, 1), 900 * rand(0.8, 1.2), 1.2) * expr("exp(-t * 2.2) * 2.2")
+    local rush = bandpass(noise(), 1500, 0.5) * expr("0.35 * smoothstep(0.5, 2.0, t) * (1 - smoothstep(2.1, 3.1, t))")
+    local thud = lowpass(noise(), 130) * expr("4 * smoothstep(2.09, 2.1, t) * exp((2.1 - t) * 7)")
+    local snap = bandpass(dust(300, 1), 1900, 0.8) * expr("smoothstep(2.09, 2.1, t) * exp((2.1 - t) * 5)")
+    return expr("tanh(p + q + r + s)", { p = tear, q = rush, r = thud, s = snap })
+end)
+
 -- Blade tips on concrete: a hard metal clatter with grit.
 sound("scrape", function()
     length(0.35)

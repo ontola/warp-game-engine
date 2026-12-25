@@ -157,7 +157,7 @@ fn main() -> Result<(), String> {
         );
         let mut model = renderer_for(&[actor])?;
         model.neutral_pose = true;
-        for (col_idx, px) in [30u32, 34, 150, 186].into_iter().enumerate() {
+        for (col_idx, px) in [25u32, 49, 168, 257].into_iter().enumerate() {
             let view = Camera {
                 fov_y: 2. * (0.5 * focal * 1.75 / (6. * px as f32)).atan(),
                 ..cam
@@ -191,18 +191,19 @@ fn main() -> Result<(), String> {
         .save("build/human-body-lod.png")
         .map_err(|e| e.to_string())?;
     // Vary focal length with one head centred in the view. Check both sides
-    // of every gate and the return to a lower tier after a close-up.
+    // of every gate and the return to a lower tier after a close-up. Everyone
+    // changes body at a size of their own: 26 to 48 px and 170 to 255 px.
     let single = renderer_for(&[person(53, 540., 0., 0.).with_hair(HairStyle::Afro)])?;
     for (body, counts, heads) in [
-        (31., [1, 0, 0], [0, 0]),
-        (33., [0, 1, 0], [0, 0]),
+        (25., [1, 0, 0], [0, 0]),
+        (49., [0, 1, 0], [0, 0]),
         (169., [0, 1, 0], [0, 0]),
-        (171., [0, 0, 1], [0, 0]),
+        (256., [0, 0, 1], [0, 0]),
         (41. * 1.75 / 0.22, [0, 0, 1], [0, 0]),
         (43. * 1.75 / 0.22, [0, 0, 1], [1, 0]),
         (115. * 1.75 / 0.22, [0, 0, 1], [1, 0]),
         (117. * 1.75 / 0.22, [0, 0, 1], [0, 1]),
-        (33., [0, 1, 0], [0, 0]),
+        (49., [0, 1, 0], [0, 0]),
     ] {
         let view = Camera {
             fov_y: 2. * (0.5 * focal / body).atan(),
@@ -222,11 +223,11 @@ fn main() -> Result<(), String> {
     close.preload_detail(&gpu, 56);
     assert!(close.detail_ready && close.appearance_bytes > 4);
     for (body, counts) in [
-        (75., [0, 0, 1]),
+        (85., [0, 0, 1]),
         (130., [0, 0, 1]),
         (55., [0, 1, 0]),
-        (57., [0, 0, 1]),
-        (31., [1, 0, 0]),
+        (86., [0, 0, 1]),
+        (25., [1, 0, 0]),
     ] {
         let view = Camera {
             fov_y: 2. * (0.5 * focal / body).atan(),
