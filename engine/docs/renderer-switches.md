@@ -19,7 +19,7 @@ Use these to compare against the old path. All of them are the normal route.
 
 | Variable | What `=0` does |
 | --- | --- |
-| `KERN_SUN_CLIPMAP` | Restores the separate sun maps (shared, near levels, anchored far map) in streamed GPU-forest worlds instead of one cached clipmap of eight levels, 24 m to 3 km, first level growing with height (on since 9 November; [sun shadows](rendering.md#sun-shadows), [clipmap log](log/2026-11-08-sun-clipmap.md)). |
+| `KERN_SUN_CLIPMAP` | Restores the separate sun maps (shared, near levels, anchored far map) in streamed GPU-forest worlds and scenes with `Scene::sun_clipmap` instead of one cached clipmap of eight levels, 24 m to 3 km, first level growing with height (on since 9 November; [sun shadows](rendering.md#sun-shadows), [clipmap log](log/2026-11-08-sun-clipmap.md)). |
 | `KERN_OCCLUSION` | Turns off two-phase Hi-Z occlusion for every geometry category (clusters not visible last frame are tested against this frame's first-phase depth). `KERN_TREE_OCCLUSION=0` is the older name. |
 | `KERN_OCCLUSION_REJECT` | Keeps the occlusion test but never rejects (`KERN_TREE_OCCLUSION_REJECT` is the older name). |
 | `KERN_CLUSTER_BUCKETS` | Draws clusters without size buckets. Occlusion needs buckets, so this also disables it. |

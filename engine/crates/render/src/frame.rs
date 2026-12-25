@@ -458,6 +458,11 @@ fn clipmap_base(above: f32, prev: Option<usize>) -> usize {
         _ => target(above),
     }
 }
+/// Share of a level's half extent it covers in full in a scene without voxel
+/// casters. Voxel shadows are soft enough to need the wide fade from 0.45;
+/// trees of ordinary triangles keep more of their own shade when the finer
+/// level lasts longer.
+const PLAIN_LEVEL_FULL: f32 = 0.75;
 fn near_levels_for(clipmap: bool) -> usize {
     static LEVELS: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
     LEVELS.get_or_init(|| crate::switches::SUN_LEVELS.parse())
@@ -1720,6 +1725,8 @@ pub struct Renderer {
     raster_cached_sun:Option<wgpu::RenderPipeline>,
     shadow_damage:std::sync::Mutex<Option<crate::shadow_damage::Damage>>,
     legacy_shadow_wind:bool,
+    /// Whole-tree wind moved its casters since the clipmap last drew them.
+    swayed:std::sync::atomic::AtomicBool,
     close_caster_changes: Option<std::sync::Mutex<CloseCasterChanges>>,
     /// Graphics::shadows_follow_movers.
     shadows_follow_movers: bool,
@@ -3243,6 +3250,12 @@ impl Renderer {
             .transpose().expect("invalid GPU forest runtime");
         let shadow_damage=scene.gpu_forest.as_ref().map(|spec|crate::shadow_damage::Damage::new(gpu,&instances,voxel_forest.as_ref().unwrap().tree_buffer(),&gpu_forest.as_ref().unwrap().0.choices,
             [scene.instances.len()as u32,(voxel_forest.as_ref().unwrap().tree_buffer().size()/96)as u32,spec.slots,spec.first_owner])).transpose().expect("invalid forest shadow damage cache");
+        // Scene::sun_clipmap: the same cache for instances alone, without a forest.
+        let shadow_damage=shadow_damage.or_else(||(scene.sun_clipmap && sun_clipmap_requested() && vb && !scene.instances.is_empty()).then(|| {
+            let empty=|label|gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some(label),size:96,usage:wgpu::BufferUsages::STORAGE,mapped_at_creation:false});
+            crate::shadow_damage::Damage::new(gpu,&instances,&empty("no voxel casters"),&empty("no branch slots"),[scene.instances.len() as u32,0,0,0])
+                .inspect_err(|e|eprintln!("Scene::sun_clipmap: {e}; using the separate sun maps")).ok()
+        }).flatten());
         let legacy_shadow_wind=!scene.tree_wind_meshes.is_empty() || !scene.tree_wind_batches.is_empty() || !scene.tree_wind_ranges.is_empty() || scene.instances.iter().any(|i|i.sphere[3]>=0. && (i.first_cluster!=0 || i.cluster_count!=0) && i.flags&crate::scene::PART_WIND==0 && i.flags&(crate::scene::FOLIAGE|crate::scene::WIND_GRASS)!=0);
         if let (Some(voxels),Some((forest,_)))=(&voxel_forest,&gpu_forest){voxels.initialize_pages(gpu,forest).expect("invalid voxel cache publication");}
         let foliage_world=scene.foliage_world.as_ref().map(|field|
@@ -3563,7 +3576,7 @@ impl Renderer {
         let cluster_buckets = !crate::switches::CLUSTER_BUCKETS.off();
         let occlusion = crate::occlusion::Resources::new(gpu,cluster_buckets,scene.gpu_forest.is_some(),vb);
         let simple_cull=crate::switches::SIMPLE_CULL.var().map_or(scene.graphics.simple_mesh_culling,|v|v=="1")
-            && plain_meshes && !instance_groups.allocated() && !cluster_traversal.enabled && !occlusion.enabled
+            && plain_meshes && shadow_damage.is_none() && !instance_groups.allocated() && !cluster_traversal.enabled && !occlusion.enabled
             && !crate::switches::STATIC_SUN_CACHE.on()
             && !crate::switches::INSTANCE_BROADPHASE.on();
         let early_grass_cull = !crate::switches::EARLY_GRASS_CULL.off();
@@ -3610,8 +3623,7 @@ impl Renderer {
             cache: gpu.pipeline_cache(),
         });
         let cull = VbOnly(vb.then(|| cull_compute(if simple_cull {"cull_simple"} else {"cull"})));
-        let cached_sun_cull=scene.gpu_forest.as_ref().filter(|_| vb).map(|_| {
-            assert!(!simple_cull,"GPU forest requires cooperative cluster culling");
+        let cached_sun_cull=(shadow_damage.is_some() && vb).then(|| {
             let layout=pl(&[&cull_scene_layout,&view_cull_layout,&crate::shadow_damage::mask_layout(gpu)]);
             let make=|entry|gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label:Some(entry),layout:Some(&layout),module:cull_mod(),entry_point:Some(entry),
@@ -3675,7 +3687,7 @@ impl Renderer {
         let raster_sun_depth = (vb && crate::switches::SUN_RECEIVER_PLANE.on())
             .then(|| raster_pipe(false, true,false));
         let raster_far_sun_depth=(vb && (far_sun.enabled || foliage_sun_pages.enabled)).then(||raster_pipe(false,true,false));
-        let raster_cached_sun=gpu_forest.as_ref().filter(|_| vb).map(|_|raster_pipe(false,raster_sun_depth.is_some(),true));
+        let raster_cached_sun=(shadow_damage.is_some() && vb).then(||raster_pipe(false,raster_sun_depth.is_some(),true));
         // Clustered shadow tiles: depth as the shadow raster, plus the
         // reflective shadow map (raster.wgsl fs_rsm, clustered_lights rsm).
         let raster_rsm=clustered.rsm.as_ref().filter(|_| vb).map(|_|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -3698,7 +3710,7 @@ impl Renderer {
         // ray: the fixed 400 m reach toward the sun clipped a Space Racer
         // looping, so its shadow on a canyon wall vanished as the camera came
         // near (Joep, 10 December 2026). Its caster bounds give the depth.
-        let sun_scene_bounds = (scene.gpu_forest.is_some() || (scene.stage_sun && !crate::switches::SUN_SCENE_DEPTH.off())
+        let sun_scene_bounds = (shadow_damage.is_some() || (scene.stage_sun && !crate::switches::SUN_SCENE_DEPTH.off())
             || crate::switches::SUN_SCENE_DEPTH.on())
             .then(|| std::sync::Mutex::new(crate::stability::SunSceneBounds::from_scene(scene)));
         let sun_cache_guard_m=crate::static_sun::configured_guard(crate::switches::SUN_CACHE_GUARD_METRES.get().as_deref());
@@ -4085,7 +4097,7 @@ impl Renderer {
             close_caster_changes: ((scene.graphics.shadows_follow_movers || shade_features.skin_hair && !crate::switches::SUN_CLOSE.off())
                 && !(sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none()))
                 .then(||std::sync::Mutex::new(CloseCasterChanges {previous:scene.instances.clone(),changed:Vec::new(),overflow:false})),
-            raster_cached_sun,sun_clipmap:sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none(),clipmap_policy:std::sync::Mutex::new(None),clipmap_log:Default::default(),clipmap_bases:std::sync::Mutex::new(Vec::new()),clipmap_extents:std::sync::Mutex::new(Vec::new()),shadow_damage:std::sync::Mutex::new(shadow_damage),legacy_shadow_wind,
+            raster_cached_sun,sun_clipmap:sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none(),clipmap_policy:std::sync::Mutex::new(None),clipmap_log:Default::default(),clipmap_bases:std::sync::Mutex::new(Vec::new()),clipmap_extents:std::sync::Mutex::new(Vec::new()),shadow_damage:std::sync::Mutex::new(shadow_damage),legacy_shadow_wind,swayed:Default::default(),
             raster_far_sun_depth,
             raster_rsm,
             probes: crate::reflection_probes::Probes::new(gpu, vb), probe_view: std::sync::OnceLock::new(), probe_split: std::sync::OnceLock::new(), probe_fog: std::sync::OnceLock::new(), probe_fog_layout,
@@ -4487,7 +4499,7 @@ impl Renderer {
                 timestamp_writes: t.map(|(qs, i)| wgpu::ComputePassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }),
             });
             let cull_pipeline = if damage.is_some() {
-                let cached=self.cached_sun_cull.as_ref().expect("GPU forest shadow damage culling");
+                let cached=self.cached_sun_cull.as_ref().expect("sun damage culling");
                 if compact.is_some() {&cached.1}else{&cached.0}
             }else{match kind {
                 RasterPass::SunStatic(_) => &self.split_sun_cull.as_ref().expect("enabled static sun cull").0,
@@ -4583,7 +4595,7 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        let masked:&wgpu::RenderPipeline=if damage.is_some(){self.raster_cached_sun.as_ref().expect("GPU forest cached sun pipeline")}else{match kind {
+        let masked:&wgpu::RenderPipeline=if damage.is_some(){self.raster_cached_sun.as_ref().expect("cached sun pipeline")}else{match kind {
             RasterPass::Broadcast => self.broadcast_raster.as_ref().unwrap(),
             RasterPass::Color => &self.raster,
             RasterPass::Sun | RasterPass::SunStatic(_) | RasterPass::SunDynamic(_) => self.raster_sun_depth.as_ref().unwrap_or(&self.raster_depth),
@@ -4928,7 +4940,10 @@ impl Renderer {
             self.foliage_world_valid.store(false,std::sync::atomic::Ordering::Relaxed);
         }
         if let Some((forest,_))=&self.gpu_forest {forest.set_wind(state)?;}
-        if self.wind.update(gpu, state)? && (self.gpu_forest.is_none() || self.legacy_shadow_wind) { self.invalidate_dynamic_shadow(); }
+        if self.wind.update(gpu, state)? && (self.gpu_forest.is_none() || self.legacy_shadow_wind) {
+            self.invalidate_dynamic_shadow();
+            self.swayed.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         if let Some(parts) = &self.part_wind {
             // Branch wind moves the shared sun map's casters only when they
             // cast as source: with voxel casting their groups splat 1 m cells
@@ -6657,7 +6672,7 @@ impl Renderer {
         // fixed. Old partial depth never certifies newly requested tiles.
         let reuse = sun_needed && !self.receiver_demand.enabled() && self.swarm.is_none()
             && cache.as_ref().is_some_and(|c| c.content.reusable(svp, light.alpha_cut, shadow_lod));
-        let tile_cache_enabled=self.gpu_forest.is_some() && static_sun.is_none();
+        let tile_cache_enabled=(self.gpu_forest.is_some() || self.sun_clipmap) && static_sun.is_none();
         let damage_force=cache.as_ref().is_none_or(|c|!c.content.valid || c.content.alpha_cut.to_bits()!=light.alpha_cut.to_bits() || c.content.lod_pixels.to_bits()!=shadow_lod.to_bits()) || !self.reuse_sun_texture
             || self.receiver_demand.enabled() || self.skinning.is_some() || self.crowd.is_some() || self.swarm.is_some();
         let draw_main_sun = sun_needed && !clipmap_frame && held_sun.is_none() && (tile_cache_enabled || !reuse || static_plan.is_some_and(|p|p.redraw_static));
@@ -6760,7 +6775,7 @@ impl Renderer {
                 light.fog_scattering_albedo.z, light.fog_phase_g],
             sh,
             near_shadow_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
-            near_shadow: [2.0 * NEAR_SHADOW_EXTENT / NEAR_SHADOW_SIZE as f32, 0.45, 0.0, if self.raster_sun_depth.is_some() {1.0} else {0.0}],
+            near_shadow: [2.0 * NEAR_SHADOW_EXTENT / NEAR_SHADOW_SIZE as f32, if self.sun_clipmap && self.gpu_forest.is_none() {PLAIN_LEVEL_FULL} else {0.45}, 0.0, if self.raster_sun_depth.is_some() {1.0} else {0.0}],
             night_stars: [light.night_stars[0], light.night_stars[1],
                 if self.zero_sun_fast_path {1.0} else {0.0}, light.night_stars[3]],
             anim: [light.time, light.emissive_scale(), 1.2 * 2f32.powf(light.ev100), if light.sun_disc {light.sun_radius} else {0.0}],
@@ -7067,7 +7082,7 @@ impl Renderer {
         let mut level_drawn = vec![[false; NEAR_LEVELS_MAX]; views.len()];
         let mut shadow_damage=self.shadow_damage.lock().unwrap();
         let damage_bind=if tile_cache_enabled && (draw_main_sun || near_cached) {
-            let damage=shadow_damage.as_mut().expect("GPU forest damage cache");
+            let damage=shadow_damage.as_mut().expect("sun damage cache");
             if damage_force {damage.invalidate_slot(0);}
             // The levels' own policy: the shared map's validity says nothing
             // about them while it is not drawn.
@@ -7081,6 +7096,14 @@ impl Renderer {
             // when it draws again.
             for vi in (0..).take_while(|&vi|clipmap_slot(vi,NEAR_LEVELS_MAX-1)<crate::shadow_damage::MAX_MAPS).filter(|&vi|sun_owner.get(vi)!=Some(&vi)) {
                 for k in 0..NEAR_LEVELS_MAX {damage.invalidate_slot(clipmap_slot(vi,k));}
+            }
+            // Damage compares instances, which whole-tree wind leaves alone.
+            // Levels to 24 m follow the sway; wider ones, the only ones from
+            // high up, keep the pose they were drawn in.
+            if near_cached && self.swayed.swap(false,std::sync::atomic::Ordering::Relaxed) && self.gpu_forest.is_none() {
+                for vi in (0..views.len()).filter(|&vi|sun_owner[vi]==vi) {
+                    for k in (0..NEAR_LEVELS_MAX).filter(|&k|clipmap_extent(k,clipmap_bases[vi],clipmap_close)<=NEAR_SHADOW_EXTENT) {damage.invalidate_slot(clipmap_slot(vi,k));}
+                }
             }
             for &vi in &new_near_views {for k in 0..NEAR_LEVELS_MAX {damage.invalidate_slot(clipmap_slot(vi,k));}}
             // The clipmap's first level changed (the camera climbed or came
@@ -10082,6 +10105,10 @@ mod split_unlit_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+#[path="sun_clipmap_tests.rs"]
+mod sun_clipmap_tests;
 
 /// Look tuning for the painted far forest (terrain_surface.wgsl far_crowns),
 /// A/B only: KERN_FAR_CROWN="base,area,sun_loss,sky_loss,opacity,filter,gap,size,shadow_opacity,shadow_size"

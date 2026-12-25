@@ -171,6 +171,8 @@ impl CardForest {
             });
         }
         if models.is_empty() { return Err("no card trees grow in this biome".into()); }
+        // Trees on a ridge kilometres off still shade the valley.
+        scene.sun_clipmap = true;
         // Room to fly from thin forest into dense: a full pool costs a rebuild.
         let planted = roots.iter().filter(|r| species.get(r.placement.variant).is_some_and(Option::is_some)).count();
         let trees = TreeSlots::new(scene, (planted * 2).max(16384));
