@@ -81,7 +81,7 @@ impl Crew {
     /// This tick's input for `seat`, played by the computer.
     pub fn input(&mut self, world: &World, seat: Seat, ground: &dyn Ground, dt: f32) -> SeatInput {
         self.wait = (self.wait - dt).max(0.0);
-        let mut input = SeatInput { look: Vec3::NEG_Z, ..Default::default() };
+        let mut input = SeatInput { look: Vec3::NEG_Z, computer: true, ..Default::default() };
         if world.crashed { return input; }
         match seat {
             Seat::Pilot => self.pilot(world, ground, dt, &mut input),
@@ -501,7 +501,7 @@ fn destination_for(world: &World, waypoint: usize) -> (Vec2, f32, Option<Vec2>) 
     // Slowly round the town, over the roofs, so that the gunner sees into
     // every street in turn; closer round whoever was made out.
     if world.plan.city.is_some() && here.distance(obj) < CIRCLE + 900.0 {
-        let prey = world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && world.intel[*k].known && !world.hold_fire())
+        let prey = world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && (world.intel[*k].known || world.intel[*k].called) && !world.hold_fire())
             .map(|(_, t)| (Vec2::new(t.pos.x, t.pos.z), t.kind == crate::mission::TargetKind::Aa)).min_by(|a, b| b.1.cmp(&a.1).then(a.0.distance(here).total_cmp(&b.0.distance(here)))).map(|p| p.0);
         let middle = prey.unwrap_or(obj);
         let out = (here - middle).normalize_or(Vec2::Y);

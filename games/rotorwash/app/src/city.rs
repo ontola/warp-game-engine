@@ -2,6 +2,7 @@
 //! lines, pavements, lamps, parked cars, the market's stalls and fountain. The
 //! houses are drawn by `village.rs`, the people by `render::crowd`; where all
 //! of it goes follows from `rotorwash::city`.
+use crate::village::flat;
 use crate::kit::{at, lathe, place, rod, turned};
 use crate::village::block;
 use glam::{Affine3A, Quat, Vec2, Vec3};
@@ -46,6 +47,21 @@ pub fn site(from: Vec2, taken: &[(Vec2, f32)], sun: Vec3, land: impl Fn(Vec2) ->
     best.map(|(_, site, worst)| (site, worst))
 }
 
+/// The flattest spot for a gun within 110 m of `at`; `land` has no height
+/// where nothing can stand.
+pub fn level(at: Vec3, land: impl Fn(Vec2) -> Option<f32>) -> Vec3 {
+    let from = Vec2::new(at.x, at.z);
+    let mut best = (f32::INFINITY, at.with_y(land(from).unwrap_or(at.y)));
+    for k in 0..120 {
+        let p = from + Vec2::from_angle(k as f32 * 2.399) * 10.0 * (k as f32).sqrt();
+        let Some(h) = land(p) else { continue };
+        let Some(off) = (0..8).map(|k| land(p + Vec2::from_angle(k as f32 * PI / 4.0) * 11.0).map(|o| (o - h).abs())).try_fold(0.0f32, |a, b| b.map(|b| a.max(b))) else { continue };
+        let price = off + p.distance(from) * 0.015;
+        if price < best.0 { best = (price, Vec3::new(p.x, h, p.y)); }
+    }
+    best.1
+}
+
 /// Material indices.
 #[derive(Clone, Copy)]
 pub struct Look { pub asphalt: u32, pub paving: u32, pub kerb: u32, pub line: u32, pub metal: u32, pub lamp: u32, pub wood: u32, pub water: u32, pub cloth: [u32; 4], pub fruit: [u32; 3] }
@@ -60,10 +76,30 @@ impl Look {
     }
 }
 
+/// How far paint lies above what it is on, metres: enough at the far end of town.
+const PAINT: f32 = 0.02;
+
 /// The streets and pavements, in the town's directions round its middle.
 pub fn ground(m: &Look) -> Vec<Primitive> {
     let mut o = vec![block(m.asphalt, at(v(0.0, STREET - 0.8, 0.0)), v(SIZE.x, 1.6, SIZE.y))];
-    let mut line = |c: Vec2, size: Vec2| o.push(block(m.line, at(v(c.x, STREET + 0.004, c.y)), v(size.x, 0.012, size.y)));
+    for b in blocks() {
+        let c = Site::block(b);
+        o.push(block(m.kerb, at(v(c.x, KERB * 0.5 - 0.03, c.y)), v(PAVED.x + 0.3, KERB, PAVED.y + 0.3)));
+        o.push(block(m.paving, at(v(c.x, KERB * 0.5, c.y)), v(PAVED.x, KERB, PAVED.y)));
+    }
+    o
+}
+
+/// What is painted on the streets and laid into the squares: flat, and a mesh
+/// of its own. As thin blocks in the ground's mesh its coarser levels sank
+/// into the asphalt, and stripes came and went with the view.
+pub fn markings(m: &Look) -> Vec<Primitive> {
+    let mut o = Vec::new();
+    let mut lay = |material: u32, c: Vec2, y: f32, size: Vec2| {
+        let h = size * 0.5;
+        o.push(flat(material, &[v(c.x - h.x, y, c.y - h.y), v(c.x - h.x, y, c.y + h.y), v(c.x + h.x, y, c.y + h.y), v(c.x + h.x, y, c.y - h.y)]));
+    };
+    let mut line = |c: Vec2, size: Vec2| lay(m.line, c, STREET + PAINT, size);
     let half = (BLOCKS - 1).as_vec2() * 0.5;
     // A dashed line down every street, and a crossing at every corner.
     for i in 0..=BLOCKS.x { for j in 0..BLOCKS.y {
@@ -76,15 +112,13 @@ pub fn ground(m: &Look) -> Vec<Primitive> {
         for k in -4..=4 { line(Vec2::new(x + k as f32 * 7.0, y), Vec2::new(3.0, 0.14)); }
         if (1..BLOCKS.y).contains(&j) { for s in [-1.0f32, 1.0] { for k in -6..=6 { line(Vec2::new(x + s * (PAVED.x * 0.5 - 2.4), y + k as f32 * 1.1), Vec2::new(3.0, 0.5)); } } }
     } }
-    for b in blocks() {
+    // Bands of lighter stone over the squares.
+    for b in SQUARES {
         let c = Site::block(b);
-        o.push(block(m.kerb, at(v(c.x, KERB * 0.5 - 0.03, c.y)), v(PAVED.x + 0.3, KERB, PAVED.y + 0.3)));
-        o.push(block(m.paving, at(v(c.x, KERB * 0.5, c.y)), v(PAVED.x, KERB, PAVED.y)));
-        // Bands of lighter stone over the squares.
-        if SQUARES.contains(&b) { for k in -4i32..=4 {
-            o.push(block(m.kerb, at(v(c.x + k as f32 * 8.0, KERB + 0.003, c.y)), v(0.5, 0.012, PAVED.y)));
-            if k.abs() < 4 { o.push(block(m.kerb, at(v(c.x, KERB + 0.003, c.y + k as f32 * 8.0)), v(PAVED.x, 0.012, 0.5))); }
-        } }
+        for k in -4i32..=4 {
+            lay(m.kerb, c + Vec2::X * k as f32 * 8.0, KERB + PAINT, Vec2::new(0.5, PAVED.y));
+            if k.abs() < 4 { lay(m.kerb, c + Vec2::Y * k as f32 * 8.0, KERB + PAINT * 0.8, Vec2::new(PAVED.x, 0.5)); }
+        }
     }
     o
 }
@@ -143,6 +177,8 @@ pub fn things() -> Vec<(Thing, Vec2, f32)> {
             if dice(i, 20) < 0.42 { continue; }
             let paint = (dice(i, 21) * 5.0) as usize;
             let along = (k as f32 - if side < 2 { 3.0 } else { 2.0 }) * 6.6;
+            // The VIP walks to their car there.
+            if side == 0 && (c + Vec2::new(along, -h.y)).distance(rotorwash::city::FRONT_DOOR) < 7.0 { continue; }
             let flip = if dice(i, 22) < 0.12 { PI } else { 0.0 };
             o.push(match side { 0 => (Thing::Car(paint), c + Vec2::new(along, -h.y - 1.4), PI * 0.5 + flip), 1 => (Thing::Car(paint), c + Vec2::new(along, h.y + 1.4), -PI * 0.5 + flip),
                 2 => (Thing::Car(paint), c + Vec2::new(-h.x - 1.4, along), flip), _ => (Thing::Car(paint), c + Vec2::new(h.x + 1.4, along), PI + flip) });
@@ -210,6 +246,9 @@ pub fn held(city: &rotorwash::city::City, n: Option<usize>, k: usize, time: f32)
     } else { Affine3A::from_rotation_translation(turn * Quat::from_rotation_y(dice(i, 46) * 5.0) * Quat::from_rotation_x(-PI * 0.5), place + Vec3::Y * 0.06) })
 }
 
+/// Which of the shirts person `i` wears.
+pub fn shirt(i: usize) -> usize { (dice(i, 33) * crate::soldiers::SHIRTS.len() as f32) as usize }
+
 /// The people's bodies and clothes; where they go comes from the simulation.
 pub fn people(scene: &mut Scene, count: usize) -> Crowd {
     // Their mesh is never drawn: they are Warp Humans.
@@ -218,6 +257,9 @@ pub fn people(scene: &mut Scene, count: usize) -> Crowd {
     let seats: Vec<Seat> = (0..count).map(|i| Seat { pos: Vec3::ZERO, yaw: 0.0, scale: 1.56 + 0.32 * dice(i, 30), width: 1.0, phase: dice(i, 31), tempo: dice(i, 32), hop: 0.0, body: none, arms: none }).collect();
     crowd.set_seats(scene, &seats, Vec2::ZERO);
     crowd.set_humans(11, &seats);
+    for i in 0..count { crowd.set_human_shirt(i, crate::soldiers::SHIRTS[shirt(i)]); }
+    // The leader in white, and the two who guard them in black.
+    for (n, c) in [[0.05; 3], [0.92, 0.92, 0.90], [0.05; 3]].into_iter().enumerate() { crowd.set_human_shirt(count - rotorwash::escort::RIDERS + n, c); }
     crowd
 }
 

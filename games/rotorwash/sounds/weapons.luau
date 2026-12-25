@@ -21,6 +21,17 @@ sound("missile", function()
     return expr("tanh(x * 1.6)", { x = kick + roar * 0.9 + tear * 0.35 + body })
 end)
 
+-- A Hydra rocket out of its tube: a crack, then a hiss that is gone at once.
+-- Nine a second overlap.
+sound("hydra", function()
+    length(0.9)
+    local crack = highpass(noise(), 1800) * expr("exp(-t * 60)")
+    local kick = sine(sweep(140 * rand(0.92, 1.08), 46, 34)) * expr("exp(-t * 17)")
+    local hiss = bandpass(noise(), 2100 * rand(0.85, 1.2), 0.6) * expr("smoothstep(0, 0.03, t) * exp(-t * 6.5)")
+    local roar = lowpass(noise(), 700) * expr("smoothstep(0, 0.02, t) * exp(-t * 8)")
+    return expr("tanh(x * 1.5)", { x = crack * 0.6 + kick * 0.8 + hiss * 0.8 + roar })
+end)
+
 -- A shell bursting on the ground or on armour.
 sound("burst", function()
     length(0.9)

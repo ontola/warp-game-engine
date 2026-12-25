@@ -35,6 +35,9 @@ pub struct Sounds {
     caution: bool,
     dc: bool,
     locked: bool,
+    /// Whether that was on somebody or something, not on a spot of ground.
+    tracked: bool,
+    arm: bool,
     vel: Vec3,
     /// How hard the blades slap, eased.
     slap: f32,
@@ -68,7 +71,7 @@ impl Sounds {
         }
         // A small hard cabin round the crew.
         tx.room(0.35, 0.6, 0.35);
-        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, locked: false, vel: Vec3::ZERO, slap: 0.0, beep: 0.0, plays: 0, level: 1.0, damage: 0.0, scares: 0, hush: [0.0; 2], chant: 0.0 })
+        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, locked: false, tracked: false, arm: false, vel: Vec3::ZERO, slap: 0.0, beep: 0.0, plays: 0, level: 1.0, damage: 0.0, scares: 0, hush: [0.0; 2], chant: 0.0 })
     }
 
     fn play(&mut self, name: &str, params: &[(&str, f32)], play: Play) -> Option<Handle> {
@@ -101,7 +104,7 @@ impl Sounds {
 
     /// After every tick of the simulation. `gaze` is where the listener's
     /// head points and `radio` whether a message came in.
-    pub fn tick(&mut self, world: &World, wake: &Wake, seat: Seat, gaze: Vec3, outside: bool, radio: bool) {
+    pub fn tick(&mut self, world: &World, wake: &Wake, seat: Seat, gaze: Vec3, outside: bool, radio: bool, arm: bool) {
         // The end is one bang, cut off (`BANG`): everything else stops at once.
         if world.fatal.is_some() {
             if world.events.iter().any(|e| matches!(e, Event::Crash)) {
@@ -196,6 +199,8 @@ impl Sounds {
                 }
                 Event::Shot { .. } => { self.play("gun", &[], Play { place: Place::At(TURRET.to_array()), spread: 0.4, lfe: 0.4, falloff: Falloff { reference: 6.0, ..Default::default() }, ..Default::default() }.db(-4.0)); }
                 Event::Launch { .. } => { self.play("missile", &[], Play { place: Place::At([1.5, -0.6, -4.0]), spread: 0.5, lfe: 0.5, falloff: Falloff { reference: 6.0, ..Default::default() }, ..Default::default() }.db(-1.0)); }
+                Event::Hydra { .. } => { self.play("hydra", &[], Play { place: Place::At([1.2, -0.6, -2.5]), spread: 0.5, lfe: 0.35, falloff: Falloff { reference: 6.0, ..Default::default() }, ..Default::default() }.db(-3.0)); }
+                Event::Armed { .. } => { self.play("mark", &[], near(Vec3::new(0.0, 0.6, -1.0))); }
                 Event::Rocket { pos } => { self.play("missile", &[], far(pos, 70.0, 0.0)); }
                 Event::RocketBurst { pos } => { self.play("explosion", &[], far(pos, 110.0, 0.0)); }
                 Event::Burst { pos } => { self.play("explosion", &[], far(pos, 190.0, 3.0)); }
@@ -235,9 +240,13 @@ impl Sounds {
             }
         }
         if radio { self.play("radio", &[], Play::default().db(-6.0)); }
-        let locked = world.locked().is_some();
-        if locked && !self.locked { self.play("lock", &[], Play::default().db(-6.0)); }
-        self.locked = locked;
+        // The laser on a spot of ground, and on somebody or something.
+        let (locked, tracked) = (world.locked().is_some(), world.track.is_some());
+        if tracked && !self.tracked { self.play("lock", &[], Play::default().db(-6.0)); }
+        else if locked && !self.locked { self.play("mark", &[], Play::default().db(-7.0)); }
+        (self.locked, self.tracked) = (locked, tracked);
+        if arm && !self.arm { self.play("arm", &[], Play::default().db(-14.0)); }
+        self.arm = arm;
         if sys.master_caution && !self.caution && !world.crashed { self.play("caution", &[], Play::default().db(-5.0)); }
         self.caution = sys.master_caution;
         // The nearer the ground, the faster it beeps.
@@ -273,7 +282,7 @@ mod tests {
         let mut world = World::new(Cockpit::read(&read("cockpit.luau")).unwrap(), Plan::place(&Definition::read(&read("mission.luau")).unwrap(), base, 0.0, |_, _| 0.0));
         let (tx, mut mix) = synth::mixer(synth::Layout::stereo(), 96, 48_000.0);
         let mut sounds = Sounds::new(tx, &data.join("../sounds")).unwrap();
-        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "ground", "lock", "radio", "gun", "burst", "explosion", "flak", "hit_1", "hit_2", "hit_3", "hit_4", "slam_1", "slam_2", "down", "branches",
+        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "ground", "lock", "mark", "arm", "radio", "gun", "burst", "explosion", "flak", "hit_1", "hit_2", "hit_3", "hit_4", "slam_1", "slam_2", "down", "branches",
             "switch_dead", "pen", "pump", "brake_release", "generator", "servos", "park_release", "light_off", "display", "ready"] {
             assert!(sounds.patches.contains_key(name), "{name} is played but no patch has that name");
         }
@@ -285,7 +294,7 @@ mod tests {
                 if i == 0 { input[0].press = press; }
                 world.tick(input, &Flat);
                 wake.tick(world);
-                sounds.tick(world, &wake, Seat::Pilot, Vec3::NEG_Z, false, false);
+                sounds.tick(world, &wake, Seat::Pilot, Vec3::NEG_Z, false, false, false);
                 let mut pcm = [0f32; 800];
                 mix.render(&mut pcm, 2);
                 peak = pcm.iter().fold(peak, |p, v| p.max(v.abs()));

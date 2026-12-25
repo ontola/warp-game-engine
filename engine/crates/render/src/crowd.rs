@@ -169,6 +169,11 @@ impl Crowd {
         let end;
         (seat.pos_yaw, seat.meshes, seat.params[3], end) = walk.record();
         seat.shape = [seat.shape[0], 0.0, end[0], end[1]];
+        // Where they start says how near the camera is to anybody (the detailed
+        // bodies load by it); the pictures go by the walk alone.
+        if self.seats_dirty && let Some(person) = self.human_identities.as_mut().and_then(|p| p.get_mut(index)) {
+            person.move_to(walk.at(walk.since), walk.yaw);
+        }
         self.moved.push(index);
         // The first one brings the shadows' pipeline with it.
         if !std::mem::replace(&mut self.walking, true) { self.seats_dirty = true; }

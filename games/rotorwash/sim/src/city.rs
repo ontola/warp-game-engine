@@ -8,7 +8,7 @@ use crate::mission::{Plan, Target, TargetKind, Waypoint};
 use crate::spotting::Area;
 use crate::village::{self, House, HouseKind};
 use glam::{IVec2, Vec2, Vec3};
-use kern::walk::Walk;
+pub use kern::walk::Walk;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -44,6 +44,8 @@ pub struct Foe {
     #[serde(default = "one")] pub count: usize,
     /// A rank: from one to the next, metres. Else they stand about.
     #[serde(default)] pub rank: Option<[f32; 2]>,
+    /// Men with rifles round it.
+    #[serde(default)] pub guards: usize,
     #[serde(default)] pub intel: Tip,
 }
 fn one() -> usize { 1 }
@@ -59,8 +61,30 @@ pub struct Definition {
     #[serde(default)] pub square: usize,
     /// People who march there, before a regime that may open fire.
     #[serde(default)] pub march: Option<March>,
+    /// As many already stand there, with nobody before them yet.
+    #[serde(default)] pub gathered: usize,
     pub foes: Vec<Foe>,
 }
+
+impl Definition {
+    fn square(&self) -> Vec2 { Site::block(SQUARES[self.square.min(SQUARES.len() - 1)]) }
+    /// The guns that stand outside the town, and where (in its directions).
+    /// Each is moved to where `find` says it stands best near there.
+    pub fn settle(&mut self, site: &Site, find: impl Fn(Vec3) -> Vec3) -> Vec<Vec3> {
+        let square = self.square();
+        let mut out = Vec::new();
+        for f in &mut self.foes {
+            let p = square + Vec2::from(f.at);
+            if inside_town(p) { continue; }
+            let at = find(site.place(p));
+            f.at = (site.inside(at) - square).to_array();
+            out.push(at);
+        }
+        out
+    }
+}
+/// Within the outer streets, `p` in the town's directions.
+fn inside_town(p: Vec2) -> bool { (p.abs() - SIZE * 0.5).max_element() < 0.0 }
 
 /// A protest and the soldiers before it: nobody may shoot at them until they
 /// shoot at the people.
@@ -119,6 +143,42 @@ impl Site {
         let right = Vec2::from_angle(self.heading);
         Vec2::new(d.dot(right), d.dot(right.perp()))
     }
+}
+
+/// Where the car waits for the leader: in the street before one of the houses
+/// beside the market (in the town's directions, like all of these).
+pub const PICK_UP: Vec2 = Vec2::new(56.5, -72.0);
+/// The front door of that house.
+pub const FRONT_DOOR: Vec2 = Vec2::new(56.5, -58.4);
+
+/// Where a street leaves the town, and which way it goes there.
+pub fn exits() -> Vec<(Vec2, Vec2)> {
+    let mut out = Vec::new();
+    for s in [-1.0f32, 1.0] {
+        for i in 0..=BLOCKS.x { out.push((Vec2::new((i - BLOCKS.x / 2) as f32 * PITCH.x, s * SIZE.y * 0.5), Vec2::Y * s)); }
+        for j in 0..=BLOCKS.y { out.push((Vec2::new(s * SIZE.x * 0.5, (j - BLOCKS.y / 2) as f32 * PITCH.y), Vec2::X * s)); }
+    }
+    out
+}
+
+/// The way the car takes from [`PICK_UP`] through the streets to one of the
+/// [`exits`], its corners rounded.
+pub fn way_out((edge, out): (Vec2, Vec2)) -> Vec<Vec2> {
+    let mut turns = vec![PICK_UP];
+    if out.x == 0.0 { turns.push(Vec2::new(edge.x, PICK_UP.y)); } else if edge.y != PICK_UP.y {
+        // By the next street over.
+        let x = if out.x > 0.0 { PITCH.x } else { 0.0 };
+        turns.extend([Vec2::new(x, PICK_UP.y), Vec2::new(x, edge.y)]);
+    }
+    turns.push(edge);
+    let mut way = vec![PICK_UP];
+    for k in 1..turns.len() - 1 {
+        const WIDE: f32 = 9.0;
+        let (a, b) = (turns[k] + (turns[k - 1] - turns[k]).normalize() * WIDE, turns[k] + (turns[k + 1] - turns[k]).normalize() * WIDE);
+        way.extend((0..=6).map(|i| { let t = i as f32 / 6.0; a.lerp(turns[k], t).lerp(turns[k].lerp(b, t), t) }));
+    }
+    way.push(edge);
+    way
 }
 
 /// The same number 0 to 1 for the same `i` and `k`.
@@ -180,6 +240,9 @@ pub fn houses(site: &Site) -> Vec<House> {
 /// of it to either side.
 pub const STALLS: [f32; 2] = [0.42, 0.74];
 const STALL: f32 = 0.075;
+/// The strips people walk in, metres wide, and how many fit on a pavement.
+const LANE: f32 = 1.0;
+const LANES: usize = 4;
 
 /// Where between those rows somebody walks, for `t` from 0 to 1.
 fn between_stalls(t: f32) -> f32 {
@@ -195,7 +258,12 @@ struct Ring { middle: Vec2, half: Vec2, who: Range<usize> }
 /// The crowd: where everybody goes, who changed since the picture was last
 /// told, and how many were hit.
 #[derive(Clone, Debug, Default)]
-pub struct Crowd { pub walks: Vec<Walk>, rings: Vec<Ring>, pub changed: Vec<u32>, pub hit: u32, pub scares: u32, marchers: Range<usize> }
+pub struct Crowd { pub walks: Vec<Walk>, rings: Vec<Ring>, pub changed: Vec<u32>, pub fallen: Vec<Fallen>, pub hit: u32, pub scares: u32, marchers: Range<usize> }
+
+/// Somebody the crowd's next picture has to show going down: who, what hit them
+/// from where, and how hard, 0 at the edge of it to 1 and over in the middle.
+#[derive(Clone, Copy, Debug)]
+pub struct Fallen { pub who: u32, pub from: Vec3, pub force: f32 }
 
 impl Crowd {
     /// `count` people: a third on the squares, the rest on the pavements.
@@ -218,11 +286,20 @@ impl Crowd {
                     // is, and not through the stalls or between the tables.
                     let t = dice(i, 3).sqrt();
                     PAVED * 0.5 * if square == Some(0) { between_stalls(t) } else { 0.88 + 0.12 * t }
-                } else { BUILT * 0.5 + Vec2::splat(0.8 + 3.7 * dice(i, 3)) };
-                let half = quarter(edge);
+                } else { BUILT * 0.5 };
+                // Nobody walks through anybody: they go in lanes, all in one at
+                // the same pace and the same way, evenly apart, and who stands
+                // has a strip of their own.
                 let still = dice(i, 4) < if square.is_some() { 0.55 } else { 0.12 };
-                let pace = (1.0 + 0.6 * dice(i, 5)) * if dice(i, 6) < 0.5 { 1.0 } else { -1.0 };
-                out.walks.push(Walk { middle: site.place(middle) + Vec3::Y * KERB, yaw: -site.heading, half, along: dice(i, 7) * 4.0 * (half.x + half.y), since: 0.0,
+                let (half, lane) = if square.is_some() {
+                    let ring = (edge.y / LANE / 2.0).floor() * 2.0 + if still { 1.0 } else { 0.0 };
+                    (edge * (ring * LANE / edge.y), ring as usize)
+                } else if still { (edge + Vec2::splat(0.5), 0) } else { let lane = (i - first) % LANES; (edge + Vec2::splat(1.0 + LANE * lane as f32), 1 + lane) };
+                // Not on a string either.
+                let half = quarter(half) + Vec2::splat(((dice(i, 9) * 3.0).floor() - 1.0) * 0.25);
+                let pace = (1.0 + 0.5 * dice(n * 64 + lane, 5)) * if dice(n * 64 + lane, 6) < 0.5 { 1.0 } else { -1.0 };
+                let share = if square.is_some() || still { dice(i, 7) } else { (((i - first) / LANES) as f32 + 0.6 * dice(i, 7)) / (who / LANES).max(1) as f32 };
+                out.walks.push(Walk { middle: site.place(middle) + Vec3::Y * KERB, yaw: -site.heading, half, along: share * 4.0 * (half.x + half.y), since: 0.0,
                     walk: if still { 0.0 } else { pace }, run: 0.0, runs: 0.0, facing: if still { dice(i, 8) * std::f32::consts::TAU } else { 0.0 }, down: false });
             }
             out.rings.push(Ring { middle, half: PAVED * 0.5, who: first..first + who });
@@ -265,7 +342,7 @@ impl Crowd {
             let w = &mut self.walks[i];
             if w.down { continue; }
             let far = w.at(time).distance(at);
-            if far < reach { w.fall(time); fell += 1; }
+            if far < reach { w.fall(time); fell += 1; self.fallen.push(Fallen { who: i as u32, from: at, force: 1.15 - far / reach }); }
             // Who runs already runs on.
             // Who stood there does not stop again.
             else if far < fright && !(w.running(time) && time - w.since < 2.5) {
@@ -335,6 +412,9 @@ pub struct City {
     pub foes: Range<usize>,
     pub limit: u32,
     pub standoff: Option<Standoff>,
+    /// It is about the guns round the town: with those gone it is done, and the
+    /// next of them is the way to go.
+    pub hunt: bool,
     #[serde(skip)] pub crowd: Crowd,
 }
 
@@ -365,6 +445,7 @@ impl City {
         let w = &mut self.crowd.walks[i];
         let at = w.at(time);
         w.fall(time);
+        self.crowd.fallen.push(Fallen { who: i as u32, from: at.lerp(from, 0.02) + Vec3::Y * 1.2, force: 0.06 });
         self.crowd.changed.push(i as u32);
         s.lost += 1;
         self.crowd.startle(&self.site, at, 0.0, 34.0, time);
@@ -379,21 +460,25 @@ impl City {
 impl Plan {
     /// Add the armed men of the town to the targets, so that the picture of any
     /// sortie has them. It is the sortie when `on`; else none of them is there.
-    /// `way`: from the base to the town ([`crate::mission::route`]).
-    pub fn with_city(mut self, def: &Definition, site: Site, on: bool, way: &[Vec3]) -> Self {
+    /// `way`: from the base to the town ([`crate::mission::route`]); `ground`
+    /// is the height of the land round it.
+    pub fn with_city(mut self, def: &Definition, site: Site, on: bool, way: &[Vec3], ground: impl Fn(f32, f32) -> f32) -> Self {
         let first = self.targets.len();
         let mut groups = Vec::new();
-        let square = Site::block(SQUARES[def.square.min(SQUARES.len() - 1)]);
+        let square = def.square();
+        let mut hunt = false;
         for f in &def.foes {
-            let who = self.targets.len()..self.targets.len() + f.count;
-            for k in 0..f.count {
+            let who = self.targets.len()..self.targets.len() + f.count + f.guards;
+            hunt |= !inside_town(square + Vec2::from(f.at));
+            for k in 0..f.count + f.guards {
+                let kind = if k < f.count { f.kind } else { TargetKind::Man };
                 // A few steps apart, not in a line.
-                let off = if let Some(r) = f.rank { Vec2::from(r) * (k as f32 - (f.count - 1) as f32 * 0.5) } else if f.count == 1 { Vec2::ZERO } else { Vec2::from_angle(k as f32 * 2.4) * 1.7 * (k as f32 + 0.4).sqrt() };
+                let off = if k >= f.count { Vec2::from_angle((k - f.count) as f32 * 2.4 + 0.7) * 6.5 } else if let Some(r) = f.rank { Vec2::from(r) * (k as f32 - (f.count - 1) as f32 * 0.5) } else if f.count == 1 { Vec2::ZERO } else { Vec2::from_angle(k as f32 * 2.4) * 1.7 * (k as f32 + 0.4).sqrt() };
                 let p = square + Vec2::from(f.at) + off;
                 let at = site.place(p);
                 let on_roof = village::roofs(&self.houses, at.x, at.z);
-                let y = on_roof.map_or(site.at.y + if f.kind == TargetKind::Man { KERB } else { STREET }, |r| r + 0.02);
-                let mut t = Target::new(f.kind, Vec3::new(at.x, y, at.z), site.heading + if f.kind == TargetKind::Man && f.rank.is_none() { dice(first + k, 11) * 6.0 } else { 0.0 });
+                let y = if inside_town(p) { on_roof.map_or(site.at.y + if kind == TargetKind::Man { KERB } else { STREET }, |r| r + 0.02) } else { ground(at.x, at.z) };
+                let mut t = Target::new(kind, Vec3::new(at.x, y, at.z), site.heading + if kind == TargetKind::Man && f.rank.is_none() { dice(first + k, 11) * 6.0 } else { 0.0 });
                 t.present = on;
                 self.targets.push(t);
             }
@@ -420,8 +505,9 @@ impl Plan {
         self.waypoints.push(Waypoint { name: def.name.to_uppercase(), pos: goal });
         let marchers = def.march.map_or(0, |m| m.people.min(def.people));
         let standoff = def.march.map(|m| Standoff { mood: Mood::Calm, came: None, opens: f32::MAX, calm: m.calm, lost: 0, spare: m.spare, first: false, square: goal, marchers: def.people - marchers..def.people });
-        let crowd = if standoff.is_some() { Crowd::marching(&site, def.people, marchers) } else { Crowd::new(&site, def.people) };
-        self.city = Some(City { site, foes: first..self.targets.len(), limit: def.limit, standoff, crowd });
+        let marchers = marchers.max(def.gathered.min(def.people));
+        let crowd = if marchers > 0 { Crowd::marching(&site, def.people, marchers) } else { Crowd::new(&site, def.people) };
+        self.city = Some(City { site, foes: first..self.targets.len(), limit: def.limit, standoff, hunt, crowd });
         self
     }
 }
@@ -431,6 +517,39 @@ mod tests {
     use super::*;
 
     fn site() -> Site { Site { at: Vec3::new(300.0, 40.0, -900.0), heading: 0.6 } }
+
+    /// The car gets out of every street end without driving through a house,
+    /// over a pavement or round a corner in one step.
+    #[test]
+    fn the_car_gets_out_by_every_street() {
+        let site = Site::default();
+        let houses = houses(&site);
+        for exit in exits() {
+            let way = way_out(exit);
+            assert!(way[0] == PICK_UP && *way.last().unwrap() == exit.0);
+            for w in way.windows(2) {
+                let steps = (w[0].distance(w[1]) / 2.0).ceil() as usize;
+                for k in 0..=steps {
+                    let p = w[0].lerp(w[1], k as f32 / steps.max(1) as f32);
+                    assert!(crate::village::roofs(&houses, p.x, p.y).is_none(), "{exit:?}: a house at {p}");
+                    let paved = blocks().any(|b| { let d = (p - Site::block(b)).abs() - PAVED * 0.5; d.x < -1.0 && d.y < -1.0 });
+                    assert!(!paved, "{exit:?}: the pavement at {p}");
+                }
+            }
+            for w in way.windows(3) { assert!((w[1] - w[0]).normalize_or(Vec2::X).dot((w[2] - w[1]).normalize_or(Vec2::X)) > 0.9, "{exit:?}: a kink at {}", w[1]); }
+        }
+    }
+
+    /// Whoever walks on a pavement meets nobody in their own lane.
+    #[test]
+    fn lanes_go_one_way() {
+        let crowd = Crowd::new(&Site::default(), 10_000);
+        let ring = &crowd.rings[0];
+        let mut lanes = std::collections::HashMap::<i32, Vec<f32>>::new();
+        for w in ring.who.clone().map(|i| &crowd.walks[i]).filter(|w| w.walk != 0.0) { lanes.entry((w.half.x - BUILT.x * 0.5).round() as i32).or_default().push(w.walk); }
+        assert_eq!(lanes.len(), LANES);
+        for (lane, paces) in lanes { assert!(paces.iter().all(|p| *p == paces[0]), "lane {lane}: {paces:?}"); }
+    }
 
     #[test]
     fn a_block_stays_on_its_pavement_and_streets_are_free() {
@@ -515,7 +634,7 @@ mod tests {
         plan.houses = houses(&site);
         let mut march = def.protest.clone().unwrap();
         (march.people, march.march.as_mut().unwrap().calm) = (4000, [6.0, 6.0]);
-        let plan = plan.with_city(&march, site, true, &[]);
+        let plan = plan.with_city(&march, site, true, &[], |_, _| 0.0);
         let mut w = crate::World::new(w.cockpit, plan).hot();
         w.progress.phase = crate::mission::Phase::Engage;
         w.on_ground = false;
@@ -535,17 +654,17 @@ mod tests {
     fn nobody_shoots_before_the_regime_does() {
         let mut w = over_the_march();
         let guns: Vec<usize> = w.plan.targets.iter().enumerate().filter(|(_, t)| t.present && t.kind == TargetKind::Aa).map(|(k, _)| k).collect();
-        assert_eq!(guns.len(), 2);
-        assert!(guns.iter().any(|&k| w.plan.targets[k].pos.y > 15.0), "one of them stands on a roof");
+        assert!(guns.is_empty(), "those were taken out before");
+        assert!(w.plan.targets.iter().any(|t| t.present && t.pos.y > 15.0), "somebody stands on a roof");
         wait(&mut w, 5.0);
         let s = w.plan.city.as_ref().unwrap().standoff.as_ref().unwrap();
         assert!(w.hold_fire() && s.lost == 0 && s.mood == Mood::Aiming, "{:?}", s.mood);
-        assert!(!w.rounds.iter().any(|r| r.heavy));
-        let mut heavy = false;
-        for _ in 0..40 { wait(&mut w, 0.25); heavy |= w.rounds.iter().any(|r| r.heavy); }
+        assert!(w.rounds.iter().all(|r| !r.enemy));
+        let mut shots = false;
+        for _ in 0..40 { wait(&mut w, 0.25); shots |= w.rounds.iter().any(|r| r.enemy); }
         let c = w.plan.city.as_ref().unwrap();
         let s = c.standoff.as_ref().unwrap();
-        assert!(!w.hold_fire() && s.lost > 0 && heavy, "{} lost", s.lost);
+        assert!(!w.hold_fire() && s.lost > 0 && shots, "{} lost", s.lost);
         let ran = c.crowd.walks[s.marchers.clone()].iter().filter(|w| w.walk != 0.0).count();
         assert!(ran > s.marchers.len() / 2, "{ran} ran");
     }
@@ -559,5 +678,33 @@ mod tests {
         wait(&mut w, 0.1);
         assert_eq!(w.plan.city.as_ref().unwrap().loss(), Some(Loss::First));
         assert_eq!(w.progress.phase, crate::mission::Phase::Failed);
+    }
+
+    /// The guns stand outside the town with their men, the way leads to the
+    /// next one that is left, and with the last gun gone it is done.
+    #[test]
+    fn the_guns_round_the_town_come_first() {
+        let mut def = crate::mission::Definition::read(crate::MISSION_SOURCE).unwrap();
+        let site = Site { at: Vec3::new(1500.0, 0.0, 0.0), heading: 0.4 };
+        let w = crate::World::on_flat(0.0);
+        let mut plan = Plan::place(&def, w.plan.base, 0.0, |_, _| 0.0);
+        plan.houses = houses(&site);
+        let guns = def.guns.as_mut().unwrap();
+        guns.people = 2000;
+        assert_eq!(guns.settle(&site, |p| p + Vec3::X * 5.0).len(), guns.foes.len());
+        let plan = plan.with_city(guns, site, true, &[], |_, _| 0.0);
+        let mut w = crate::World::new(w.cockpit, plan).hot();
+        (w.progress.phase, w.on_ground) = (crate::mission::Phase::Engage, false);
+        let left = |w: &crate::World| w.plan.targets.iter().enumerate().filter(|(_, t)| t.kind == TargetKind::Aa && t.alive()).map(|(k, _)| k).collect::<Vec<_>>();
+        assert!(left(&w).len() >= 4);
+        for &k in &left(&w) { assert!(!inside_town(site.inside(w.plan.targets[k].pos))); }
+        while let Some(&k) = left(&w).first() {
+            (w.body.pos, w.body.vel, w.damage) = (w.plan.targets[k].pos + Vec3::new(300.0, 120.0, 0.0), Vec3::ZERO, 0.0);
+            for _ in 0..13 { w.tick([crate::SeatInput::default(); 2], &crate::flight::Flat(0.0)); }
+            assert!(left(&w).iter().any(|&j| w.plan.targets[j].pos == w.plan.objective), "the way leads to one of them");
+            w.plan.targets[k].health = 0.0;
+        }
+        for _ in 0..13 { w.tick([crate::SeatInput::default(); 2], &crate::flight::Flat(0.0)); }
+        assert_eq!(w.progress.phase, crate::mission::Phase::Complete);
     }
 }

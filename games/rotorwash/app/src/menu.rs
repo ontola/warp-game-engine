@@ -9,20 +9,24 @@ use std::path::PathBuf;
 /// The size the menu is laid out at; drawing scales it to the list's height.
 pub const SIZE: [f32; 2] = [1280.0, 720.0];
 
-/// The sorties there are, in the order they follow each other.
+/// The sorties there are, in the menu's order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sortie {
-    /// The camp on the ridge, the car on the valley road, the crowded town.
-    #[default] Camp, Escort, City,
-    /// The march in that town, and the soldiers before it.
-    Protest,
+    /// The story: the guns round the town, the march in it and the soldiers
+    /// before that, and the car on the valley road.
+    #[default] Guns, Protest, Escort,
+    /// By themselves: the camp on the ridge, and the crowded town.
+    Camp, City,
 }
 
 impl Sortie {
-    const ALL: [(Sortie, &'static str, &'static str); 4] = [(Sortie::Camp, "camp", "Mission: Ridge Watch"), (Sortie::Escort, "escort", "Mission: Road Home"), (Sortie::City, "city", "Mission: Market Day"), (Sortie::Protest, "protest", "Mission: Hold Fire")];
+    const ALL: [(Sortie, &'static str, &'static str); 5] = [(Sortie::Guns, "guns", "Story 1: Open Sky"), (Sortie::Protest, "protest", "Story 2: Hold Fire"), (Sortie::Escort, "escort", "Story 3: Road Home"), (Sortie::Camp, "camp", "Extra: Ridge Watch"), (Sortie::City, "city", "Extra: Market Day")];
     fn index(self) -> usize { Self::ALL.iter().position(|s| s.0 == self).unwrap() }
-    /// What follows it, none after the last.
-    pub fn next(self) -> Option<Self> { Self::ALL.get(self.index() + 1).map(|s| s.0) }
+    /// What follows it in the story, none after its end.
+    pub fn next(self) -> Option<Self> { match self { Sortie::Guns => Some(Sortie::Protest), Sortie::Protest => Some(Sortie::Escort), _ => None } }
+    /// The one below it in the menu, round and round.
+    fn below(self) -> Self { Self::ALL[(self.index() + 1) % Self::ALL.len()].0 }
+    pub fn in_town(self) -> bool { matches!(self, Sortie::Guns | Sortie::Protest | Sortie::City) }
 }
 
 /// What the player chose for every sortie from now on.
@@ -34,7 +38,7 @@ pub struct Settings {
     pub rings: bool,
     pub sortie: Sortie,
 }
-impl Default for Settings { fn default() -> Self { Self { skip_start_up: false, rings: true, sortie: Sortie::Camp } } }
+impl Default for Settings { fn default() -> Self { Self { skip_start_up: false, rings: true, sortie: Sortie::default() } } }
 
 impl Settings {
     /// `$XDG_CONFIG_HOME`, `%APPDATA%` or `~/.config`, then `rotorwash/settings.json`.
@@ -48,10 +52,11 @@ impl Settings {
         let d = Self::default();
         let flag = |k: &str, or: bool| v[k].as_bool().unwrap_or(or);
         Self { skip_start_up: flag("skip_start_up", d.skip_start_up), rings: flag("rings", d.rings), 
-            // An older file says whether it was the escort.
-            sortie: v["sortie"].as_str().and_then(|s| Sortie::ALL.iter().find(|k| k.1 == s)).map_or(if flag("escort", false) { Sortie::Escort } else { d.sortie }, |k| k.0) }
+            // An older file says whether it was the escort, or is from before
+            // there was a story: that one starts at its beginning.
+            sortie: v["sortie"].as_str().filter(|_| flag("story", false)).and_then(|s| Sortie::ALL.iter().find(|k| k.1 == s)).map_or(if flag("escort", false) { Sortie::Escort } else { d.sortie }, |k| k.0) }
     }
-    fn to_json(self) -> serde_json::Value { serde_json::json!({ "skip_start_up": self.skip_start_up, "rings": self.rings, "sortie": Sortie::ALL[self.sortie.index()].1 }) }
+    fn to_json(self) -> serde_json::Value { serde_json::json!({ "skip_start_up": self.skip_start_up, "rings": self.rings, "sortie": Sortie::ALL[self.sortie.index()].1, "story": true }) }
     /// The saved settings; the defaults if there are none.
     pub fn load() -> Self {
         Self::path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).map_or_else(Self::default, |v| Self::from_json(&v))
@@ -127,7 +132,7 @@ impl Menu {
         if !(c.pressed.has(Buttons::SOUTH) || c.pressed.has(Buttons::RIGHT_TRIGGER) && under.is_some()) { return None; }
         match rows[self.row] {
             Row::Resume => { self.close(); None }
-            Row::Mission => { settings.sortie = settings.sortie.next().unwrap_or_default(); Some(Choice::Mission) }
+            Row::Mission => { settings.sortie = settings.sortie.below(); Some(Choice::Mission) }
             Row::Restart => { self.close(); Some(Choice::Restart) }
             Row::Seat => { self.close(); Some(Choice::Seat) }
             Row::SkipStartUp => { settings.skip_start_up ^= true; Some(Choice::Settings) }
@@ -223,7 +228,9 @@ fn controls(hands: Hands) -> &'static [(&'static str, &'static str)] {
             ("Left grip, flying", "Hold the power: raise or lower your hand"),
             ("Press left stick", "Change seats"),
             ("Head, right stick", "Gunner: aim, both at once"),
-            ("Right trigger", "Gunner: fire. Pilot, holding the stick: Hellfire"),
+            ("Right grip + trigger", "Gunner: hold the grip to arm, trigger fires"),
+            ("Right trigger, flying", "Holding the stick: fire Hellfire or rockets"),
+            ("X, flying", "Change between Hellfires and rockets"),
             ("X / Y", "Gunner: eyes or camera / head aiming on or off"),
             ("A", "Gunner: lock on what the cross is on"),
             ("Left stick, up / down", "Gunner: zoom the camera in and out"),
@@ -236,8 +243,8 @@ fn controls(hands: Hands) -> &'static [(&'static str, &'static str)] {
             ("B", "Move that switch back"),
             ("Y", "Take the flying controls"),
             ("Back", "Change seats"),
-            ("X", "Gunner: camera on or off"),
-            ("RT", "Fire (pilot: Hellfire)"),
+            ("X", "Gunner: camera on or off. Pilot: Hellfires or rockets"),
+            ("RT", "Fire"),
             ("LB", "Gunner: vision"),
             ("Left stick, up / down", "Gunner: zoom the camera in and out"),
             ("Press right stick", "Look from outside"),
@@ -251,7 +258,7 @@ fn controls(hands: Hands) -> &'static [(&'static str, &'static str)] {
             ("Space / Ctrl", "Climb / sink"),
             ("Q / E", "Turn left / right"),
             ("Tab", "Change seats"),
-            ("T", "Gunner: camera on or off"),
+            ("T", "Gunner: camera on or off. Pilot: Hellfires or rockets"),
             ("Right click", "Gunner: lock on target or ground"),
             ("N", "Vision"),
             ("W / S, or G", "Gunner: zoom the camera in and out"),
@@ -315,7 +322,8 @@ mod tests {
     fn settings_survive_a_file_and_an_older_file() {
         let s = Settings { skip_start_up: true, rings: false, sortie: Sortie::City };
         assert_eq!(Settings::from_json(&s.to_json()), s);
-        assert_eq!(Settings::from_json(&serde_json::json!({ "skip_start_up": true })), Settings { skip_start_up: true, rings: true, sortie: Sortie::Camp });
+        assert_eq!(Settings::from_json(&serde_json::json!({ "skip_start_up": true })), Settings { skip_start_up: true, rings: true, sortie: Sortie::Guns });
         assert_eq!(Settings::from_json(&serde_json::json!({ "escort": true })).sortie, Sortie::Escort);
+        assert_eq!(Settings::from_json(&serde_json::json!({ "sortie": "city" })).sortie, Sortie::Guns);
     }
 }

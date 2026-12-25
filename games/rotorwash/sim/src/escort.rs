@@ -9,14 +9,20 @@ use serde::{Deserialize, Serialize};
 
 /// The middle of a road, in order, and the distance along it at each point.
 #[derive(Clone, Debug, Default, Serialize)]
-pub struct Road { points: Vec<Vec3>, along: Vec<f32> }
+pub struct Road {
+    points: Vec<Vec3>,
+    along: Vec<f32>,
+    /// The front doors the riders come out of at the start, and go in at at the end.
+    pub doors: Option<[Vec3; 2]>,
+}
 
 impl Road {
     pub fn new(points: Vec<Vec3>) -> Self {
         let mut along = vec![0.0f32; points.len()];
         for i in 1..points.len() { along[i] = along[i - 1] + flat(points[i] - points[i - 1]).length(); }
-        Self { points, along }
+        Self { points, along, doors: None }
     }
+    pub fn points(&self) -> &[Vec3] { &self.points }
     pub fn length(&self) -> f32 { self.along.last().copied().unwrap_or(0.0) }
     /// The point `s` metres along and the way the road goes there (x, z).
     pub fn at(&self, s: f32) -> (Vec3, Vec2) {
@@ -178,7 +184,7 @@ pub struct Escort {
 
 /// What the driver says over the radio.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub enum Call { Hello, Ready, Rolling, Area, Exact, Behind, Left, Right, Rockets, MenLeft, MenRight, Village, Resort, Hurt, Dying }
+pub enum Call { Hello, Boarding, Ready, Rolling, Area, Exact, Behind, Left, Right, Rockets, MenLeft, MenRight, Village, Resort, Hurt, Dying }
 
 /// A shot at the car or at the aircraft: who, from where, to where.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -211,6 +217,14 @@ const TURN: f32 = 10.0;
 /// look at each other, and at the road.
 const WAITS: f32 = 450.0;
 pub const READY: f32 = 30.0;
+/// The riders come out of the house then, and all sit in the car after that.
+const COME_OUT: f32 = 9.0;
+const ABOARD: f32 = 20.0;
+
+/// Where the car's riders are: the leader of the opposition and two who guard them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum Riders { #[default] Inside, Boarding, Aboard, Leaving }
+pub const RIDERS: usize = 3;
 /// The car's way before a side path when the pick-up there sets off, and past it
 /// for one that wants to be behind.
 const EARLY: f32 = 60.0;
@@ -280,8 +294,9 @@ impl Escort {
             let middle = who.iter().map(|&k| targets[k].pos).sum::<Vec3>() / who.len() as f32;
             let radius = if f.kind == TargetKind::Man { 110.0 } else { 150.0 };
             // They are in it, not in the middle of it.
-            let off = Vec2::from_angle(first as f32 * 2.4) * radius * 0.45;
-            Some((Area { at: middle + Vec3::new(off.x, 0.0, off.y), radius, who, told: false }, f.intel == Tip::Exact))
+            let exact = f.intel == Tip::Exact;
+            let off = if exact { Vec2::ZERO } else { Vec2::from_angle(first as f32 * 2.4) * radius * 0.45 };
+            Some((Area { at: middle + Vec3::new(off.x, 0.0, off.y), radius, who, told: false }, exact))
         }).collect()
     }
 
@@ -290,6 +305,13 @@ impl Escort {
 
     /// Seconds until the car leaves, while the helicopter is with it.
     pub fn leaves_in(&self) -> Option<f32> { (self.s == 0.0 && self.ready > 0.0).then(|| (READY - self.ready).max(0.0)) }
+
+    /// Where its riders are.
+    pub fn riders(&self) -> Riders {
+        if self.arrived() { if self.speed < 1.2 { Riders::Leaving } else { Riders::Aboard } }
+        else if self.s > 0.0 || self.ready >= ABOARD { Riders::Aboard }
+        else if self.ready > COME_OUT { Riders::Boarding } else { Riders::Inside }
+    }
 
     /// How far it is, 0 to 1.
     pub fn done(&self) -> f32 { (self.s / self.road.length().max(1.0)).min(1.0) }
@@ -355,6 +377,7 @@ impl Escort {
         if go && self.s == 0.0 && targets[self.car].pos.distance(aircraft) < WAITS {
             self.ready += dt;
             self.call(30, Call::Hello);
+            if self.ready > COME_OUT { self.call(29, Call::Boarding); }
             if self.ready > READY - 10.0 { self.call(31, Call::Ready); }
         }
         let go = go && (self.s > 0.0 || self.ready >= READY);

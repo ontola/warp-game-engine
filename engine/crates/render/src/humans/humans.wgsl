@@ -231,9 +231,13 @@ fn reserve_slot(a:Actor)->u32 {
             || p.w+p.y < -h*length(ahead+sy) || p.w-p.y < -h*length(ahead-sy) { return 0xffffffffu; }
         let pixels=h*camera.settings.y/max(p.w,0.01);
         bin=1u;
-        if pixels>32. {bin=2u;}
+        // Not everybody at the same size: a crowd is all as far away, and seen
+        // through a camera that zooms it changed in one frame, like a shadow
+        // falling over it.
+        let own=fract(a.identity.x*7.31);
+        if pixels>26.+22.*own {bin=2u;}
         // The reduced bodies (REDUCED in geometry.rs) stay within a pixel.
-        if pixels>camera.detail_px {bin=select(select(4u,6u,pixels<=1000.),5u,pixels<=340.);}
+        if pixels>camera.detail_px*(1.+.5*own) {bin=select(select(4u,6u,pixels<=1000.),5u,pixels<=340.);}
     }
     let slot=atomicAdd(&draws[bin*5u+1u],1u);
     return bin*u32(camera.settings.w)+slot;
@@ -323,7 +327,11 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
     let p=a.pos_yaw.xyz+vec3<f32>(0.,(0.75-crouch)*a.size_phase.y,0.);
     var sun=1.;
     if camera.game.w>0. && camera.sun.w>0. {
-        let clip=camera.shadow_vp*vec4<f32>(p+camera.sun.xyz*0.025,1.);
+        // One tap for the whole person: past the ground's own texels in a
+        // coarse map, which would shade them wherever the land is uneven.
+        let m=camera.shadow_vp;
+        let texel=2./(length(vec3f(m[0].x,m[1].x,m[2].x))*f32(textureDimensions(sun_depth).x));
+        let clip=m*vec4<f32>(p+camera.sun.xyz*max(0.025,1.5*texel),1.);
         let ndc=clip.xyz/clip.w;
         if all(abs(ndc.xy)<=vec2<f32>(0.95)) && ndc.z>=0. && ndc.z<=1. {
             let uv=ndc.xy*vec2<f32>(0.5,-0.5)+0.5;
@@ -363,7 +371,7 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
         store_seat(slot,seen,a);
         // List 0 holds stands, which a match has none of: here it holds whose
         // shadow is large enough to see.
-        if camera.walkers>0. && a.size_phase.y*camera.settings.y>3.*(camera.vp*vec4f(a.pos_yaw.xyz,1.)).w {
+        if camera.walkers>0. && tall_px(a)>SHADOW_PX.x {
             visible[atomicAdd(&draws[1],1u)]=seen;
         }
         return;
@@ -820,6 +828,15 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
         }
     }
     world+=splat;
+    if bin==1u && camera.settings.z==2. {
+        // Round, as the body it stands for. With the one normal of its part
+        // everybody who faced away from the sun went dark at this distance.
+        let edge=sign(rest.xy-center.xy);
+        // Upright, also seen from above: tilted to the camera a whole crowd was
+        // brighter than its bodies, and went dark at the zoom that draws those.
+        let front=cross(camera.right.xyz,camera.up.xyz);
+        world_n=normalize(vec3f(front.x,.12,front.z))+camera.right.xyz*edge.x*1.6+vec3f(0.,edge.y*.35,0.);
+    }
     o.lamps=vec3<f32>(unpack2x16float(seat.rg),unpack2x16float(seat.blue_turn).x);
     o.direction_sun=unpack4x8snorm(seat.direction_sun);
     o.world=world; o.uv=center.xy; o.pos=camera.vp*vec4<f32>(world,1); o.n=world_n; o.local=rest;
@@ -1060,6 +1077,12 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
     return human_color(v,normalize(cross(camera.right.xyz,camera.up.xyz)));
 }
 
+// How many pixels tall somebody is.
+fn tall_px(a:Actor)->f32 {return a.size_phase.y*camera.settings.y/max((camera.vp*vec4f(a.pos_yaw.xyz,1.)).w,1e-3);}
+// From this size on they have a shadow, whole at the second. A crowd is all as
+// far away: without the fade its thousands of shadows appear in one frame when
+// a camera zooms in.
+const SHADOW_PX=vec2f(3.,14.);
 // A soft shadow on the ground away from the sun, and a dark spot under the
 // feet that stays in the shade: a crowd is too large for the sun's maps.
 struct G { @builtin(position) pos:vec4<f32>, @location(0) at:vec2f, @location(1) @interpolate(flat) shape:vec4f, @location(2) world:vec3f }
@@ -1084,7 +1107,7 @@ struct G { @builtin(position) pos:vec4<f32>, @location(0) at:vec2f, @location(1)
     o.world=vec3f(q.x,a.pos_yaw.y-(1.-clamp(up.y,0.,1.))*.11*h+.035,q.y);
     o.pos=camera.vp*vec4f(o.world,1.);
     o.at=vec2f(along,across)/wide;
-    o.shape=vec4f(far/wide,unpack4x8snorm(seat.direction_sun).w,camera.game.w*max(sun.y,0.)/max(camera.game.w*max(sun.y,0.)+camera.game.z,1.),0.);
+    o.shape=vec4f(far/wide,unpack4x8snorm(seat.direction_sun).w,camera.game.w*max(sun.y,0.)/max(camera.game.w*max(sun.y,0.)+camera.game.z,1.),smoothstep(SHADOW_PX.x,SHADOW_PX.y,tall_px(a)));
     return o;
 }
 @fragment fn fs_shadow(v:G)->@location(0) vec4<f32> {
@@ -1097,7 +1120,7 @@ struct G { @builtin(position) pos:vec4<f32>, @location(0) at:vec2f, @location(1)
     let ray=v.world-view.cam.xyz;
     let range=length(ray);
     let clear=apply_distance_fog(vec3f(1.),range,ray/max(range,1e-6))-apply_distance_fog(vec3f(0.),range,ray/max(range,1e-6));
-    return vec4f(0.,0.,0.,max(sunless,under)*clamp(clear.g,0.,1.)*select(1.,0.,camera.warm>0.));
+    return vec4f(0.,0.,0.,max(sunless,under)*v.shape.w*clamp(clear.g,0.,1.)*select(1.,0.,camera.warm>0.));
 }
 
 @fragment fn fs_match(v:V)->@location(0) vec4<f32> {

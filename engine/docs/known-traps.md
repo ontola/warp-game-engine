@@ -41,6 +41,8 @@ session will hit too; remove it when the cause is fixed.
 | Many explosions become one grey cloud | Close ones merge. Use one per event, or `{merge = false, smoke = 0.3}` as fourth argument. |
 | `humans.set` rejects a key | Options tables refuse unknown keys. The list is in `types.d.luau`. |
 | A human looks frozen in a pose in tests | `humans.tick` does not run in `LuaGame` tests. Check poses in a render with `humans.joint`. |
+| Distant instanced people go nearly black when they face away from the sun | A far body part has too few vertices for its own normals. `humans.wgsl` gives the far bin a rounded normal towards the camera; keep that in any new far shape. |
+| Thin painted stripes on a road vanish in patches at a distance | Raised boxes a few millimetres high are dropped or z-fight. Draw paint as flat quads about 2 cm up in their own mesh (`markings` in `games/rotorwash/app/src/city.rs`). |
 | `plants.grow` for hundreds of trees is too heavy | Place card trees (`games/sideways/assets/trees/cards`) as entities; Downhill Rush and `tools/tree_forms.py` show how. |
 | A phone never sees an error it was sent | A `phone_message` that sends an error must return before it publishes the normal page. |
 
@@ -87,3 +89,4 @@ session will hit too; remove it when the cause is fixed.
 | Innerscene models arrive as a dummy file | It blocks bulk downloads after about 14. Ask a person to download more; do not work around it. |
 | A mountain or hill model has a black rim along its crests | Its material is two-sided, so the engine turns the smooth normal over where it points away from the eye. Export land single-sided (`use_backface_culling`), and in `surface.wgsl` keep the normal facing the eye (`ha_mountain`). |
 | A Blender bake leaves holes or black faces | Update normals before triangulating (`bm.normal_update()`), and keep source surfaces slightly proud of the low-poly face. |
+| A whole crowd of Warp Humans turns darker or lighter in one frame while the camera zooms in | Everybody changed to a finer body at the same size on screen, and the coarse one was lit differently. Light every body as an upright one, and give each person a threshold of their own (`own` in `humans.wgsl`). |

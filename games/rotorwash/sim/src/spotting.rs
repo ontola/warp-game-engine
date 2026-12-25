@@ -5,7 +5,7 @@
 //! this, so that the computer never knows more than a person could.
 use crate::flight::Ground;
 use crate::mission::{Target, TargetKind};
-use crate::{turret_direction, village, Event, Seat, Sight, World, field_of_view, TADS, TADS_FOV};
+use crate::{turret_direction, village, Event, Seat, World, field_of_view, TADS, TADS_FOV};
 use glam::{Vec2, Vec3};
 use serde::Serialize;
 
@@ -25,6 +25,9 @@ pub struct Intel {
     pub last: Vec3,
     /// Seconds since it last fired.
     fired: f32,
+    /// The computer pilot has called it out: it goes by that itself, but the
+    /// gunner still has to find it.
+    pub called: bool,
 }
 
 /// Somewhere here, says command: the middle is not where they are.
@@ -32,6 +35,11 @@ pub struct Intel {
 pub struct Area { pub at: Vec3, pub radius: f32, pub who: Vec<usize>,
     /// Command has said so by now.
     pub told: bool }
+
+impl Area {
+    /// The place command knows best: a small circle, and they are not in its middle.
+    pub(crate) fn narrow(self) -> Self { Self { at: self.at + Vec3::new(9.0, 0.0, -7.0), radius: NARROW, told: true, ..self } }
+}
 
 /// Seconds out of sight until one that drives is lost, and how long the mark
 /// of where it was last seen stays.
@@ -46,6 +54,10 @@ const ASIDE: f32 = 0.42;
 /// Seconds it takes at best, and until what was half made out is forgotten.
 const QUICKEST: f32 = 0.9;
 const FORGETS: f32 = 6.0;
+/// Out of sight for less than this it counts as seen: lines of sight take turns.
+const BLINK: f32 = 0.6;
+/// Radius of the area where command knows best who is there, metres.
+pub(crate) const NARROW: f32 = 28.0;
 /// How close together a squad stands, metres.
 const SQUAD: f32 = 7.5;
 
@@ -75,7 +87,7 @@ pub fn clear_line(world: &World, ground: &dyn Ground, from: Vec3, to: Vec3) -> b
 fn size(t: &Target) -> f32 { if t.kind == TargetKind::Man { 1.8 } else { 4.6 } }
 
 impl Intel {
-    pub fn new(at: Vec3) -> Self { Self { seen: 0.0, known: false, since: 0.0, clear: false, ago: 99.0, last: at, fired: 99.0 } }
+    pub fn new(at: Vec3) -> Self { Self { seen: 0.0, known: false, since: 0.0, clear: false, ago: 99.0, last: at, fired: 99.0, called: false } }
 }
 
 /// What the crew knows when a sortie begins. At the camp: where the trucks are,
@@ -85,16 +97,41 @@ pub fn brief(plan: &crate::mission::Plan) -> Vec<Intel> {
 }
 
 impl World {
-    /// It is marked, and still where the mark says.
+    /// Somebody has made it out.
     pub fn knows(&self, k: usize) -> bool { self.intel[k].known }
 
-    /// Where one was last seen that has been lost since, and how fresh that is, 1 to 0.
+    /// It is known and in plain sight, so a mark may lie on it: no mark shows
+    /// through a house or a hill. The one the sight is locked on always has one.
+    pub fn in_sight(&self, k: usize) -> bool { self.intel[k].known && self.intel[k].ago < BLINK || self.track == Some(k) }
+
+    /// Where one was last seen that is out of sight, and how fresh that is, 1 to 0.
     pub fn ghost(&self, k: usize) -> Option<(Vec3, f32)> {
         let i = &self.intel[k];
-        (!i.known && self.plan.targets[k].alive() && i.since > 0.0 && i.ago < GHOST).then(|| (i.last, 1.0 - i.ago / GHOST))
+        (!self.in_sight(k) && self.plan.targets[k].alive() && i.since > 0.0 && i.ago < GHOST).then(|| (i.last, 1.0 - i.ago / GHOST))
     }
 
-    /// Command or the driver gives its exact place.
+    /// The driver saw one about there: where to look, not a mark on it.
+    pub(crate) fn hint(&mut self, k: usize) {
+        let i = &mut self.intel[k];
+        if !i.known { (i.last, i.ago, i.since) = (self.plan.targets[k].pos, BLINK, i.since.max(0.01)); }
+    }
+
+    /// Nobody finds anybody: command narrows down where the nearest is, a
+    /// little more each time.
+    pub(crate) fn narrow_down(&mut self) {
+        let from = self.body.pos;
+        let hidden: Vec<usize> = (0..self.intel.len()).filter(|&k| self.plan.targets[k].alive() && !self.intel[k].known).collect();
+        let Some(&k) = hidden.iter().min_by(|a, b| self.plan.targets[**a].pos.distance(from).total_cmp(&self.plan.targets[**b].pos.distance(from))) else { return };
+        let at = self.plan.targets[k].pos;
+        if let Some(a) = self.plan.areas.iter_mut().find(|a| a.told && a.who.contains(&k)) {
+            (a.at, a.radius) = (a.at.lerp(at, 0.5), (a.radius * 0.6).max(NARROW * 0.5));
+            return;
+        }
+        let who = hidden.into_iter().filter(|&j| self.plan.targets[j].pos.distance(at) < 40.0).collect();
+        self.plan.areas.push(Area { at: at + Vec3::new(18.0, 0.0, -14.0), radius: 60.0, who, told: true });
+    }
+
+    /// It is under the crosshair.
     pub fn tell(&mut self, k: usize) {
         let i = &mut self.intel[k];
         if !i.known { (i.known, i.since, i.seen) = (true, 0.0, 1.0); }
@@ -121,7 +158,7 @@ impl World {
         // Whom either of them has before their eyes: the best one only.
         let mut before = [None; 2];
         for seat in [Seat::Pilot, Seat::Gunner] {
-            let camera = seat == Seat::Gunner && self.sight == Sight::Tads;
+            let camera = seat == Seat::Gunner && self.through_camera();
             let (gaze, zoom) = if camera { (self.tads + self.pan, TADS_FOV[0] / field_of_view(self.tads_zoom)) } else { (self.heads[seat.index()], 1.0) };
             let gaze = self.body.rot * turret_direction(gaze);
             let warm = camera && self.vision[1].thermal();
@@ -151,6 +188,13 @@ impl World {
             }
             let look = before.iter().flatten().filter(|b| b.0 == k).map(|b| b.1).fold(0.0, f32::max);
             i.seen = if look > 0.0 { i.seen + look * dt / QUICKEST } else { (i.seen - dt / FORGETS).max(0.0) };
+            // A person looks for themselves: the computer pilot only calls out.
+            let pilots = !before[1].is_some_and(|b| b.0 == k);
+            if i.seen >= 1.0 && pilots && self.computers == [true, false] {
+                if !std::mem::replace(&mut i.called, true) { self.events.push(Event::Spotted { target: k, seat: 0 }); }
+                i.seen = 0.0;
+                continue;
+            }
             if i.seen >= 1.0 {
                 (i.known, i.since, i.ago, i.last) = (true, 0.0, 0.0, at);
                 let seat = usize::from(before[1].is_some_and(|b| b.0 == k));
@@ -158,10 +202,11 @@ impl World {
                 found = Some(k);
             }
         }
-        // In the town they stand in ranks and squads: who sees one sees those beside him.
+        // In the town they stand in ranks and squads: who sees one sees those
+        // beside him, unless a wall hides them.
         if let Some(k) = found.filter(|_| self.plan.city.is_some()) {
             let (at, kind) = (self.plan.targets[k].pos, self.plan.targets[k].kind);
-            for j in 0..n { let t = &self.plan.targets[j]; if t.alive() && t.kind == kind && t.pos.distance(at) < SQUAD { self.tell(j); } }
+            for j in 0..n { let t = &self.plan.targets[j]; if t.alive() && t.kind == kind && t.pos.distance(at) < SQUAD && self.intel[j].clear { self.tell(j); } }
         }
         // An area is done with once everybody in it is found or down.
         let (intel, targets) = (&self.intel, &self.plan.targets);

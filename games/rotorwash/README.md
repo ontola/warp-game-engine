@@ -34,8 +34,8 @@ all round from under the nose, the cockpit and the airframe gone, in stereo:
 the two eyes' cameras stand up to half a metre apart, so that the valley has
 depth. The horizon stays level and the right stick turns the view. Zoomed in it
 is a stereo picture ahead. The gunner starts with their own eyes in the
-cockpit, where the sight display shows the camera live while you look at it; X
-changes between the two.
+cockpit, where the sight display shows the camera live while you look at it, with
+the same zoom and steering; X only makes that one camera fill the view.
 
 Both seats see a small green box low in the view: all the sight and the gun
 reach from this aircraft, with a frame and a dot where the gunner looks. It
@@ -49,31 +49,35 @@ keeps its nose on them, so that the gunner always has something in reach
 (`crew::find_hold`, `crew::in_the_gunners_arc`). Damage wears off after five seconds out of the
 fire.
 
-There are four sorties in the same valley; the start menu changes from one to
-the next, `--escort` begins with the second `--city` with the third and `--protest` with the last. **Ridge Watch** flies to a camp
-and clears it. **Road Home** protects a white car that drives five kilometres
-over the valley road, through a village and then down the narrow street between
+The sorties are one story in one valley, and each goes on to the next in the air.
+**Open Sky** (`--guns`, the first) takes out the four anti-aircraft guns that the
+army of a corrupt president has put round the town, each with a few riflemen.
+**Hold Fire** (`--protest`) is over the same square: 3,500 people march before
+the ministry, and the regime's soldiers stand across the street. First
+there is only looking: soldiers, squads in the side streets, men on roofs and
+two pick-ups count as found once somebody has
+had a good look at them, a squad at a time. Who shoots now has lost. The
+soldiers fire in the air, take aim and, a minute or so after the helicopter
+came, shoot into the crowd, which drops its signs and runs. From then on they
+may be stopped, and the computer gunner joins in. More than 60 people dead by them or 10 by us
+ends it. All of it is in `protest` in `data/mission.luau`.
+**Road Home** (`--escort`) gets the leader of the opposition out. Their car waits
+in the street before a house beside the market; once the helicopter is with it
+they and two guards come out of the front door and get in, and it drives five
+kilometres to a safe house in the mountains, where they walk inside: through a
+village and then down the narrow street between
 the tower blocks of a ski resort, where the helicopter has to follow it: blades
-that touch a wall cost a lot, flying into one ends it. The car waits until the helicopter is with it, and then
-another half a minute. Pick-ups with a gun on the bed stand at the end of side
+that touch a wall cost a lot, flying into one ends it. Pick-ups with a gun on the bed stand at the end of side
 paths and drive out of them at it, now and then one with a rocket launcher, and
 men with rifles wait along the way, to be taken out before the car gets there.
-**Market Day** is a town of 24 blocks with a market, offices and glass towers,
+
+Two more stand on their own in the start menu: **Ridge Watch** (`--camp`), a camp to clear,
+and **Market Day** (`--city`), a town of 24 blocks with a market, offices and glass towers,
 and 10,000 people in its streets (`--people N`, to try 0 to 40,000). Eighteen
 armed men and two gun trucks hide among them and on the roofs. Shots and
 explosions make the people run and scream; hitting more than 20 ends it. The
 computer gunner holds its fire while anybody stands within three metres of what
 it aims at, and the computer pilot circles over the roofs.
-**Hold Fire** is the same town on another day: 3,500 people march on the square
-before the ministry, and the regime's soldiers stand across the street. First
-there is only looking: soldiers, squads in the side streets, men on roofs and
-two anti-aircraft guns, one of them on a roof, count as found once somebody has
-had a good look at them, a squad at a time. Who shoots now has lost. The
-soldiers fire in the air, take aim and, a minute or so after the helicopter
-came, shoot into the crowd, which drops its signs and runs. From then on they
-may be stopped, the anti-aircraft guns (red frames) before anything else: the
-computer gunner does the same. More than 60 people dead by them or 10 by us
-ends it. All of it is in `protest` in `data/mission.luau`.
 
 The driver calls out on the radio what comes from where. A bar shows how the car
 is doing and how much road is left; it is lost at zero.
@@ -90,7 +94,8 @@ it is hit (`crew::Guard`).
 
 The men are Warp Humans (`app/src/soldiers.rs`, their blood `app/src/blood.rs`): a shell throws them, takes a limb
 or tears them apart, and blood and pieces are warm to the thermal sight until they
-cool. A vehicle that is shot often burns first and blows up later, or burns out. The computer crew can play either seat of both.
+cool. The man on a pick-up falls like them, and so do the people of the town: up to 12 for one hit
+and 24 at a time turn from walkers of the crowd into such bodies in the same clothes, the rest lie down. A vehicle that is shot often burns first and blows up later, or burns out. The computer crew can play either seat of both.
 
 In the headset the hands work the cockpit: a fingertip pushes keys and throws
 switches the way it pushes them, a grip held on a power lever moves it through
@@ -155,12 +160,15 @@ closed the glove is on the stick and the wrist tilts and twists it, with the
 left grip closed the raised or lowered hand works the power; where the hand
 closed is the centre, and it never reaches the thumbstick's speed. Left stick
 press changes seats. Gunner: the head aims, and the right stick moves the aim
-beside it, both at once; the trigger fires, unless the hand is at a switch, then
-it works that. A locks on the vehicle at the cross (within a twentieth of the
+beside it, both at once. The gun fires only while the right grip is held (ARM
+in view, a soft tone); then the trigger fires, else it works the switch the hand
+is at. The laser pips low on a spot of ground and twice, higher, on a target. A locks on the vehicle at the cross (within a twentieth of the
 picture, in plain sight) or else on the ground there, and the sight, laser and gun
 stay there; Y switches head aiming off and on; X changes between eyes and camera; the
 left stick zooms the camera smoothly, forward is in. B in the air (or the NVS MODE and VIDEO switches) changes the
-vision. Pilot: with the stick in the hand the trigger fires a Hellfire straight at
+vision. Pilot: X changes between Hellfires and Hydra rockets (`sim/src/hydra.rs`),
+which fly straight, leave in a ripple while the trigger is held and come down
+where the round cross is, so the whole aircraft is the aim. With the stick in the hand the trigger fires them, or a Hellfire straight at
 the cross where the nose points, or at a vehicle within 3 degrees of it; a lock of
 the gunner's goes first. It climbs only over a ridge in between.
 
@@ -168,7 +176,7 @@ A window on the PC shows what the left eye sees (`warp_xr`'s mirror); closing
 it, or "Quit the game" in the menu, ends the game. With the headset off the
 game is silent.
 
-Rings in the air lead to the objective, the next three lit. `mission::route`
+Dashed rings in the air lead to the objective, fading out as they come near. `mission::route`
 lays them: along the valleys, round the mountains instead of over them, 450 m
 apart, 60 m above the highest ground around each and never steeper than 16 %.
 Out of view an arrow at the edge points to the next.
@@ -278,5 +286,5 @@ Open:
   pad show large flat leaves, and tree shadows are the largest pass there. No Quest
   standalone build: the Quest's minimum renderer cannot draw the procedural terrain.
 - Online co-op (each seat on its own machine); now one machine only.
-- Rocket pods, a damage model of our own aircraft beyond a health bar,
+- A damage model of our own aircraft beyond a health bar,
   glass in the canopy.

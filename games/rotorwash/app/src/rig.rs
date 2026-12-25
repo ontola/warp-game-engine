@@ -54,6 +54,8 @@ enum Pose {
     /// is down, as an eye and as a thermal sight (`hot`) sees him; his blood.
     Man { k: usize, i: usize, hot: bool },
     Limb { k: usize, i: usize, hot: bool },
+    /// The man on the bed of pick-up `k`, while he stands there.
+    Aboard { k: usize, hot: bool },
     Blood { k: usize, hot: bool },
     /// A sign or banner of the march.
     Sign { n: Option<usize>, k: usize },
@@ -64,6 +66,8 @@ enum Pose {
     Ring(usize, usize),
     /// A Hellfire in flight, and the flame behind it.
     Missile(usize),
+    /// A rocket of the pods in flight, and its flame.
+    Hydra { k: usize, flame: bool },
     Flame(usize),
     Strobe(Vec3),
     /// The blades blurred into a disc, main and tail, once they turn fast.
@@ -112,6 +116,8 @@ pub struct Layout {
     pub meshes: Scene,
     /// Shards of blown up vehicles, and the meshes to pick from.
     pub debris: Debris,
+    /// The route's rings, from faintest to clearest.
+    hints: [usize; FADES],
     pub shards: Vec<usize>,
     /// Screen texture layers of the four displays: [seat][side].
     pub screens: [[i32; 2]; 2],
@@ -357,18 +363,33 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     let pickups = [[0.42, 0.40, 0.36], [0.30, 0.055, 0.035], [0.06, 0.13, 0.20]].map(|c| coated([c, [0.34, 0.20, 0.13], [0.20, 0.17, 0.11]], 0.55));
     let white = coated([[0.80, 0.80, 0.78], [0.45, 0.02, 0.01], [0.95, 0.24, 0.02]], 0.35);
     let (men, blood) = crate::soldiers::add(scene, coat, cloth);
+    let remains = |pieces: &mut Vec<Piece>, parts: &[[usize; 1 + crate::soldiers::HEAT]], k: usize, hot: bool| {
+        for (i, m) in parts.iter().enumerate() { pieces.push(Piece { shadow: !hot, ..piece(m[usize::from(hot)], Pose::Limb { k, i, hot }) }); }
+        pieces.push(piece(blood[k % blood.len()][usize::from(hot)], Pose::Blood { k, hot }));
+    };
+    // The town's people once they are down.
+    if town.is_some() { for n in 0..crate::soldiers::CIVILIANS { for hot in [false, true] {
+        let (man, shirt) = crate::soldiers::citizen(n);
+        remains(&mut pieces, &men[man].shirts[shirt], world.plan.targets.len() + n, hot);
+    } } }
     let mut built = std::collections::HashMap::new();
     let mut dressed = std::collections::HashMap::new();
     for (k, t) in world.plan.targets.iter().enumerate() {
         if t.kind == TargetKind::Man {
-            let man = &men[crate::soldiers::who(k)];
+            let man = &men[crate::soldiers::who(k, t.kind)];
             for hot in [false, true] {
                 let first = usize::from(hot);
-                for (i, m) in man.living.iter().enumerate() { pieces.push(Piece { shadow: !hot, ..piece(m[first], Pose::Man { k, i, hot }) }); }
-                for (i, m) in man.pieces.iter().enumerate() { pieces.push(Piece { shadow: !hot, ..piece(m[first], Pose::Limb { k, i, hot }) }); }
-                pieces.push(piece(blood[k % blood.len()][first], Pose::Blood { k, hot }));
+                for (i, m) in man.living.iter().flatten().enumerate() { pieces.push(Piece { shadow: !hot, ..piece(m[first], Pose::Man { k, i, hot }) }); }
+                remains(&mut pieces, &man.pieces, k, hot);
             }
             continue;
+        }
+        // The man on the bed of a pick-up.
+        if let Some(aboard) = men[crate::soldiers::who(k, t.kind)].aboard.filter(|_| matches!(t.kind, TargetKind::Pickup | TargetKind::Rocket)) {
+            for hot in [false, true] {
+                pieces.push(Piece { shadow: !hot, ..piece(aboard[usize::from(hot)], Pose::Aboard { k, hot }) });
+                remains(&mut pieces, &men[crate::soldiers::who(k, t.kind)].pieces, k, hot);
+            }
         }
         let (shape, coat) = match t.kind {
             TargetKind::Truck => (models::truck as Shape, painted),
@@ -378,21 +399,16 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
             TargetKind::Man => unreachable!(),
             TargetKind::Car => (models::estate as Shape, white),
         };
-        // With the man on the bed: himself, charred, warm and on fire.
-        let bed = matches!(t.kind, TargetKind::Pickup | TargetKind::Rocket);
         // One shape for each kind; the rest are other materials on it.
         let (first, shapes) = built.entry(t.kind).or_insert_with(|| {
-            let mut parts = shape(&coat);
-            if bed { parts[7].extend(crate::soldiers::aboard(&men, t.kind == TargetKind::Rocket)); }
+            let parts = shape(&coat);
             (coat, parts.iter().map(|part| merged(scene, part)).collect::<Vec<_>>())
         });
-        let crew = if bed { crate::soldiers::warm_crew(&men, t.kind == TargetKind::Rocket) } else { Vec::new() };
-        let mut set = |(n, l): (usize, models::Livery)| {
-            let mut other = first.materials().into_iter().zip(l.materials()).collect::<Vec<_>>();
-            other.extend(crew.iter().filter(|_| n > 0).map(|&(day, warm)| (day, if n == 2 { warm } else { l.canvas })));
+        let mut set = |l: models::Livery| {
+            let other = first.materials().into_iter().zip(l.materials()).collect::<Vec<_>>();
             dressed.entry((t.kind, l.body)).or_insert_with(|| shapes.iter().map(|&mesh| scene.mesh_with_materials(mesh, &other)).collect::<Vec<_>>()).clone()
         };
-        let [ok, dead, hot, burning] = [(0, coat), (1, burnt), (2, hot), (3, burning)].map(&mut set);
+        let [ok, dead, hot, burning] = [coat, burnt, hot, burning].map(&mut set);
         for i in 0..ok.len() {
             pieces.push(Piece { alt: Some(dead[i]), shadow: true, ..piece(ok[i], Pose::Target(k, i)) });
             pieces.push(Piece { alt: Some(burning[i]), ..piece(hot[i], Pose::HotTarget(k, i)) });
@@ -442,8 +458,10 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     }
     if let Some((site, _)) = &town {
         let look = city::Look::new(scene, coat, cloth, painted.metal);
-        let ground = merged(scene, &city::ground(&look));
-        pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-site.heading), site.at), ..piece(ground, Pose::World) });
+        let stands = Affine3A::from_rotation_translation(Quat::from_rotation_y(-site.heading), site.at);
+        let (ground, paint) = (merged(scene, &city::ground(&look)), merged(scene, &city::markings(&look)));
+        pieces.push(Piece { shadow: true, local: stands, ..piece(ground, Pose::World) });
+        pieces.push(Piece { local: stands, ..piece(paint, Pose::World) });
         let paints: Vec<models::Livery> = [[0.62, 0.62, 0.60], [0.03, 0.03, 0.035], [0.42, 0.03, 0.025], [0.05, 0.12, 0.26], [0.28, 0.29, 0.30]].iter().map(|c| models::Livery { body: scene.add_material(Material { tint: *c, layer: -1, roughness: 0.3, flags: 0, scale: 1.0, metal: 0.0 }), engine: painted.metal, canvas: painted.tyre, ..painted }).collect();
         // Printed at a tenth of their size.
         let mut press = crate::bake::Press::new();
@@ -481,13 +499,19 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     let tracer = merged(scene, &[streak(tracer)]);
     let enemy = merged(scene, &[streak(enemy_tracer)]);
     for k in 0..ROUNDS { pieces.push(Piece { alt: Some(enemy), ..piece(tracer, Pose::Round(k)) }); }
-    let ring = glow(scene, [1.0, 0.25, 0.8], 22_000.0);
-    let ring = scene.add_mesh(&primitives::cube(ring).mesh());
-    for n in 0..RINGS { for k in 0..RING_SIDES { pieces.push(piece(ring, Pose::Ring(n, k))); } }
+    // The route is a hint: see-through, and a mesh for each step it fades by.
+    let mut hints = [0; FADES];
+    for (n, hint) in hints.iter_mut().enumerate() {
+        let ring = glow(scene, [1.0, 0.42, 0.86], 9_000.0);
+        scene.set_material_blend(ring, 0.42 * (n + 1) as f32 / FADES as f32, false);
+        *hint = scene.add_mesh(&primitives::cube(ring).mesh());
+    }
+    for n in 0..RINGS { for k in 0..RING_SIDES { pieces.push(piece(hints[0], Pose::Ring(n, k))); } }
     let hull = [kit::lathe(m.metal, &[(0.0, -0.95), (0.09, -0.95), (0.09, 0.62), (0.075, 0.78), (0.04, 0.88), (0.0, 0.90)], 16, Affine3A::from_quat(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))),
         kit::rbox(m.metal, Affine3A::from_translation(Vec3::Z * 0.75), Vec3::new(0.62, 0.012, 0.22), 0.004, 1), kit::rbox(m.metal, Affine3A::from_translation(Vec3::Z * 0.75), Vec3::new(0.012, 0.62, 0.22), 0.004, 1)];
     let hull = merged(scene, &hull);
     let flame = scene.add_mesh(&primitives::sphere(flame, 8, 12).mesh());
+    for k in 0..HYDRAS_SHOWN { for f in [false, true] { pieces.push(piece(if f { flame } else { hull }, Pose::Hydra { k, flame: f })); } }
     for k in 0..MISSILES_SHOWN { pieces.push(piece(hull, Pose::Missile(k))); pieces.push(piece(flame, Pose::Flame(k))); }
     // What a vehicle blown up scatters: bits of its paint, soot and bare metal.
     let shards: Vec<usize> = [painted.body, burnt.body, burnt.metal, burnt.canvas, painted.metal].map(|mat| scene.add_mesh(&primitives::cube(mat).mesh())).into();
@@ -498,15 +522,16 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     let mut debris = Debris::reserve(scene, SHARDS, camp_floor(yard), false);
     debris.set_gradual_recycling();
     debris.tuning.gravity = 11.0;
-    let people = town.map(|(_, count)| city::people(scene, count));
+    let people = town.map(|(_, count)| city::people(scene, count + rotorwash::escort::RIDERS));
     let meshes = Scene { meshes: scene.meshes.iter().map(copy).collect(), ..Scene::default() };
-    Ok(Layout { people, men, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
+    Ok(Layout { hints, people, men, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
 }
 
 /// Rings of the route shown at once, the sides each is drawn with, and its
 /// radius in metres.
 const RINGS: usize = 3;
 const MISSILES_SHOWN: usize = 8;
+const HYDRAS_SHOWN: usize = 32;
 /// Shards of blown up vehicles at once, and how far round the objective
 /// they find ground.
 const SHARDS: usize = 4096;
@@ -520,6 +545,10 @@ pub fn camp_floor(yard: Vec3) -> Occupancy {
 }
 const RING_SIDES: usize = 28;
 const RING_RADIUS: f32 = 28.0;
+/// Steps a ring fades by, from nothing this near (metres) to all of it that far:
+/// it only hints at the way, nobody has to fly through it.
+const FADES: usize = 8;
+const FADED: [f32; 2] = [180.0, 650.0];
 /// Two to three pixels of a headset, in radians: nothing that shows the way
 /// or the fire is thinner than that.
 const THIN: f32 = 0.0028;
@@ -776,9 +805,15 @@ impl Layout {
                     hide |= if hot { !flir_views } else { flir_views };
                     Some(crate::wrecks::between(t, alpha) * wrecks.bodies.living(k, i, alpha))
                 }
+                Pose::Aboard { k, hot } => {
+                    let t = &world.plan.targets[k];
+                    if !t.standing() || wrecks.bodies.down(k) { out.push(empty); continue; }
+                    hide |= if hot { !flir_views } else { flir_views };
+                    Some(crate::soldiers::post(crate::wrecks::between(t, alpha), t.kind, wrecks.bodies.swing(k, alpha)))
+                }
                 Pose::Limb { k, hot, .. } | Pose::Blood { k, hot } => {
                     let (at, meshes) = match p.pose {
-                        Pose::Limb { i, .. } => (wrecks.bodies.piece(k, i, alpha), &self.men[crate::soldiers::who(k)].pieces[i]),
+                        Pose::Limb { i, .. } => (wrecks.bodies.piece(k, i, alpha), { let of = match world.plan.targets.get(k) { Some(t) => &self.men[crate::soldiers::who(k, t.kind)].pieces, None => { let (man, shirt) = crate::soldiers::citizen(k - world.plan.targets.len()); &self.men[man].shirts[shirt] } }; &of[i] }),
                         _ => (wrecks.bodies.stain(k), &self.blood[k % self.blood.len()]),
                     };
                     let Some((at, cold)) = at else { out.push(empty); continue };
@@ -812,20 +847,30 @@ impl Layout {
                     // Through a magnified picture there is nothing to fly.
                     if world.tads_zoom > 0.5 { hide |= watch.sight; }
                     // The last waypoint is the objective, no ring.
-                    (i + 1 < way.len() && world.systems.avionics_up()).then(|| {
+                    let away = way.get(i).map_or(0.0, |w| w.pos.distance(world.body.pos));
+                    let clear = ((away - FADED[0]) / (FADED[1] - FADED[0])).clamp(0.0, 1.0) * if n == 0 { 1.0 } else { 0.6 };
+                    let step = (clear * FADES as f32).ceil() as usize;
+                    if step > 0 { mesh = self.hints[step - 1]; }
+                    (step > 0 && i + 1 < way.len() && world.systems.avionics_up()).then(|| {
                         let at = way[i].pos;
                         let from = if i == 0 { world.plan.base } else { way[i - 1].pos };
                         let along = ((way[i + 1].pos - from) * Vec3::new(1.0, 0.0, 1.0)).normalize_or(Vec3::NEG_Z);
                         let across = along.cross(Vec3::Y);
                         let (s, c) = (k as f32 / RING_SIDES as f32 * std::f32::consts::TAU).sin_cos();
-                        let wide = (at.distance(world.body.pos) * THIN).max(0.5) * if n == 0 { 1.4 } else { 0.8 };
-                        let side = RING_RADIUS * std::f32::consts::TAU / RING_SIDES as f32 * 1.04;
+                        let wide = (away * THIN * 0.7).max(0.3);
+                        let side = RING_RADIUS * std::f32::consts::TAU / RING_SIDES as f32 * 0.55;
                         Affine3A::from_scale_rotation_translation(Vec3::new(wide, wide, side), Quat::from_rotation_arc(Vec3::Z, Vec3::Y * c - across * s), at + (across * c + Vec3::Y * s) * RING_RADIUS)
                     })
                 }
                 // Clear of the ground by more than its coarser patches are off.
                 Pose::Sign { n, k } => world.plan.city.as_ref().and_then(|c| city::held(c, n, k, world.clock() - (1.0 - alpha) / rotorwash::TICK_HZ)),
                 Pose::Scorch(k) => Some(&world.plan.targets[k]).filter(|t| t.wrecked() && t.kind != TargetKind::Man).map(|t| Affine3A::from_scale_rotation_translation(Vec3::new(1.0, 1.0, 1.0) * (t.dead * 12.0).clamp(0.05, 1.0), Quat::from_rotation_y(k as f32 * 2.1), t.pos + Vec3::Y * 0.05)),
+                Pose::Hydra { k, flame } => world.hydras.get(k).filter(|r| !flame || r.burning()).map(|r| {
+                    let at = Affine3A::from_rotation_translation(Quat::from_rotation_arc(Vec3::NEG_Z, r.vel.normalize_or(Vec3::NEG_Z)), r.prev.lerp(r.pos, alpha));
+                    if !flame { return at * Affine3A::from_scale(Vec3::new(0.42, 0.42, 0.75)); }
+                    let wide = (Vec3::from(at.translation).distance(world.body.pos) * THIN).max(0.11 + 0.03 * (r.age * 190.0).sin());
+                    at * Affine3A::from_scale_rotation_translation(Vec3::new(wide, wide, wide * 4.0), Quat::IDENTITY, Vec3::Z * (0.7 + wide * 3.0))
+                }),
                 Pose::Missile(k) | Pose::Flame(k) => world.missiles.iter().chain(&world.rockets).nth(k).map(|r| {
                     let dir = r.vel.normalize_or(Vec3::NEG_Z);
                     let at = Affine3A::from_rotation_translation(Quat::from_rotation_arc(Vec3::NEG_Z, dir), r.prev.lerp(r.pos, alpha));
