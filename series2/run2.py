@@ -68,6 +68,9 @@ def mv(v):
 C24 = {"KERN_STATIC_SUN_CACHE":"1","KERN_SUN_CACHE_GUARD_METRES":"24"}
 S["8"] = [(f"mv-sideways-{v}v-2160", {"default":(mv(v),D),"cache48":(mv(v),CS),"cache24":(mv(v),C24)}, 2) for v in (1,4)]
 S["9"] = [(f"sr3-{b}-1p", {"4fc5":(exe(X+r"\sr-4fc5\spaceracer.exe",b,1),D),"main":(exe(X+r"\sr-main\spaceracer.exe",b,1),D)}, 1) for b in ("cell","desert","ocean")]
+NOC = {"KERN_STATIC_SUN_CACHE":"0"}
+S["10"] = [(f"mv2-sideways-{v}v-2160", {"nocache":(mv(v),NOC),"default":(mv(v),D)}, 2) for v in (1,4)]
+S["11"] = [("ao2-donut-4p-2160", {"ao0":(gp("warp-theft-auto",4,3840,2160,TOUR),AO0),"ao1":(gp("warp-theft-auto",4,3840,2160,TOUR),AO1)}, 1), ("ao2-donut-4p-moment", {"ao0":(dmp(4),AO0),"ao1":(dmp(4),AO1)}, 1)]
 def go(name, variants, reps):
     def run(v, tag):
         cmd, env = variants[v]; o = f"{O}\\{name}.{v}.{tag}"
