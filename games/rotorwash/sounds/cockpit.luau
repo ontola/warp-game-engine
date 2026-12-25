@@ -54,6 +54,12 @@ sound("horn", function()
     return lowpass(square(392) * 0.5 + square(494) * 0.4, 2400) * beat * adsr(0.01, 0.1, 1, 0.05) * 0.4
 end)
 
+-- The ground comes up: one hard, high double beep, played faster and faster.
+sound("ground", function()
+    length(0.12)
+    return (square(1480) * 0.35 + sine(1480) + sine(2220) * 0.5) * expr("smoothstep(0, 0.002, t) * (1 - smoothstep(0.075, 0.09, t))") * 0.4
+end)
+
 -- The tracker has the target: two quick rising pips.
 sound("lock", function()
     length(0.24)
