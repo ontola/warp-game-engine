@@ -394,7 +394,8 @@ next draw on the same grid.
 
 - **Primitives and models:** `render::primitives` (cube, sphere, capsule,
   hewn blocks, gradient sky), `ClusterMesh::build` for your own meshes,
-  glTF through the `assets` crate.
+  glTF through the `assets` crate. A mesh that is skinned keeps its vertices:
+  `build_fixed`, or `build_fixed_levels` with coarser triangles for further off.
 - **Dynamic objects:** `render::slots::Slots` reserves instances up front;
   add, move, re-mesh and remove at runtime without a renderer rebuild.
   New meshes or materials still need a new renderer.

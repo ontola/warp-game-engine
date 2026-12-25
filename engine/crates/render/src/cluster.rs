@@ -133,11 +133,11 @@ mod terrain_policy_tests {
     fn fixed_levels_get_coarser_over_the_same_vertices() {
         let ball = crate::primitives::sphere(3, 32, 48);
         let full = ClusterMesh::build_fixed(&[ball.part()], [0.0, 0.0, 0.0, 1.0]);
-        let mesh = ClusterMesh::build_fixed_levels(&[ball.part()], [0.0, 0.0, 0.0, 1.0], &[0.004, 0.03, 0.12]);
+        let mesh = ClusterMesh::build_fixed_levels(&[ball.part()], [0.0, 0.0, 0.0, 1.0], &[0.01, 0.03, 0.12]);
         assert_eq!(mesh.vertices.len(), full.vertices.len());
         let triangles = |error: f32| mesh.clusters.iter().filter(|c| c.own_error <= error && error < c.parent_error).map(|c| c.tri_count).sum::<u32>();
         assert_eq!(triangles(0.0), full.clusters.iter().map(|c| c.tri_count).sum::<u32>());
-        for (near, far) in [(0.0, 0.004), (0.004, 0.03), (0.03, 0.12)] { assert!(triangles(far) * 4 < triangles(near) * 3 && triangles(far) >= 4, "{far}: {} of {}", triangles(far), triangles(near)); }
+        for (near, far) in [(0.0, 0.01), (0.01, 0.03), (0.03, 0.12)] { assert!(triangles(far) * 4 < triangles(near) * 3 && triangles(far) >= 4, "{far}: {} of {}", triangles(far), triangles(near)); }
     }
 
     #[test]

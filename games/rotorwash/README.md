@@ -94,7 +94,10 @@ it is hit (`crew::Guard`).
 
 The men are Warp Humans (`app/src/soldiers.rs`, their blood `app/src/blood.rs`): a shell throws them, takes a limb
 or tears them apart, and blood and pieces are warm to the thermal sight until they
-cool. The man on a pick-up falls like them, and so do the people of the town: up to 12 for one hit
+cool. While he lives each has one skin
+(`app/src/posture.rs`): far from the aircraft they talk in pairs, look round and shift their weight; from 650 m they follow
+it with their eyes and from 430 m with the rifle, or aim at the car once it is near (`World::aims_at`). He falls from the
+posture he had. Skins are shared between sorties (`soldiers::skins`), about 34 for all of them. The man on a pick-up falls like them, and so do the people of the town: up to 12 for one hit
 and 24 at a time turn from walkers of the crowd into such bodies in the same clothes, the rest lie down. A vehicle that is shot often burns first and blows up later, or burns out. The computer crew can play either seat of both.
 
 In the headset the hands work the cockpit: a fingertip pushes keys and throws
