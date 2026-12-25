@@ -118,6 +118,8 @@ pub struct Rotorwash {
     wrecked: f32,
     /// Seconds since a crash nobody walks away from.
     ended: f32,
+    /// A picture is made of that end: it does not go black.
+    lingers: bool,
     /// Played in a headset (`--vr`).
     vr: bool,
     /// Where a headset looks, in the aircraft.
@@ -313,7 +315,7 @@ impl Rotorwash {
         let base = Vec3::new(site.x, fly.ground(site.x, site.y) - frame.wheels[0].y + 0.02, site.y);
         let plan = Plan::place(&def, base, heading, |x, z| fly.ground(x, z));
         let mut game = Self { world: World::new(cockpit.clone(), plan), fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 8],
-            relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: [TargetKind::Truck, TargetKind::Aa].map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::default(), since_hit: 9.0, autocrew: false, wake: Wake::default(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, ended: 0.0, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
+            relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: [TargetKind::Truck, TargetKind::Aa].map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::default(), since_hit: 9.0, autocrew: false, wake: Wake::default(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, ended: 0.0, lingers: false, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
         game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
         if game.opts.remember { game.settings = Settings::load(); }
         game.start_sortie();
@@ -812,7 +814,7 @@ impl Rotorwash {
         // Hellfires draw a line of smoke through the sky.
         if self.world.tick % 2 == 0 { for m in &self.world.missiles { self.fx.exhaust_smoke(time, m.pos - m.vel.normalize_or_zero() * 1.4, 0.9); } }
         if self.world.crashed { self.wrecked += dt; }
-        if self.world.fatal.is_some() { self.ended += dt; }
+        if self.world.fatal.is_some() && !self.lingers { self.ended += dt; }
         let radio = self.message.as_ref().is_some_and(|m| said.as_ref() != Some(&m.0));
         if let (Some(s), Some(v)) = (&mut self.sounds, self.views.first()) {
             let gaze = if v.outside { Vec3::NEG_Z } else { self.gaze.unwrap_or_else(|| rig::head_dir(v.yaw, v.pitch)) };
@@ -1264,6 +1266,7 @@ impl Game for Rotorwash {
                     if self.world.tick % 2 == 0 { self.fly.ticks += 1; }
                     self.events();
                 }
+                self.lingers = true;
                 Ok(format!("{:.2} s after hitting at {:?} m/s", self.ended, self.world.fatal))
             }
             ["fire", on] => { self.script.fire = *on == "on"; Ok("ok".into()) }
