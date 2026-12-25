@@ -16,7 +16,7 @@ cargo run --release -p warp -- run games/goose-trail --players 2
 - Throw two dice and walk that many stones. Land exactly on 63 to win; extra
   steps bounce back.
 - Goose stones (blue slate with brass geese: 5, 9, 14, 18, 23, 27, 32, 36, 41,
-  45, 50, 54, 59): fly on by the same throw.
+  45, 50, 54, 59): fly on by the same throw, unless you bounced back onto one.
 - 6 bridge: cross to 12. 19 inn: miss a turn. 31 well and 52 prison: wait
   until another goose lands there and takes your place. 42 maze: back to 39.
   58 skeleton: back to the start.
@@ -55,7 +55,7 @@ cargo run --release -p warp -- run games/goose-trail --players 2
 
 ```sh
 python games/goose-trail/tools/sculpt/goose.py          # stand fly wing scarf
-python games/goose-trail/tools/sculpt/neck.py           # splits stand.glb into body.glb and head.glb, after goose.py
+python games/goose-trail/tools/sculpt/neck.py           # splits stand.glb into body, head and leg, after goose.py
 python games/goose-trail/tools/sculpt/isle.py           # land stones scenes hedge parts
 python games/goose-trail/tools/sculpt/phone.py goose    # or oak, map CAPTURE.png
 ```

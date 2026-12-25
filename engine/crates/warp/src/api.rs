@@ -325,6 +325,8 @@ impl Rng {
 }
 
 pub struct Core {
+    /// How far the frame being drawn is between the last two ticks (0..1).
+    pub(crate) draw_alpha: f32,
     pub(crate) storage: Option<crate::storage::Storage>,
     pub world: World,
     /// Grown plants (`plants.grow`), attached to the scene on the next frame.
@@ -1927,7 +1929,10 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
             let c = lock(&core);
             let i = viewer(&c, player(&c, p)?);
             let v = c.roster[i].view.and_then(|v| c.views.get(v)).copied().unwrap_or([0.0, 0.0, c.screen[0] as f32, c.screen[1] as f32]);
-            Ok(match project(&c.roster[i].cam, v, at) { Some([x, y]) => (Value::Number(x as f64), Value::Number(y as f64)), None => (Value::Nil, Value::Nil) })
+            // The camera this frame is drawn with, between two ticks: a label
+            // must move with the picture, not at the tick rate.
+            let cam = if c.phase == Phase::Draw { c.roster[i].cam_prev.towards(&c.roster[i].cam, c.draw_alpha) } else { c.roster[i].cam };
+            Ok(match project(&cam, v, at) { Some([x, y]) => (Value::Number(x as f64), Value::Number(y as f64)), None => (Value::Nil, Value::Nil) })
         })),
         // The mouse for the player on the whole keyboard (or the first
         // player when no host seats anyone): x, y in HUD pixels, that

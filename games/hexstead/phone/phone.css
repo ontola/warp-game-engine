@@ -21,7 +21,6 @@ body {
   min-height: 100vh;
   color: var(--ink);
   font: 16px/1.35 "Alegreya", Georgia, serif;
-  padding: env(safe-area-inset-top, 0) 0 env(safe-area-inset-bottom, 0);
   -webkit-tap-highlight-color: transparent;
   user-select: none;
 }
@@ -160,7 +159,7 @@ body:not(.cards-open) .card.bump { transform: translateY(-5px) scale(1.2); }
 .chip:disabled { opacity: 0.35; }
 
 .toast {
-  position: fixed; left: 16px; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0));
+  position: fixed; left: 16px; right: 16px; bottom: 16px;
   background: var(--paper); color: var(--ink); padding: 12px 14px; border-radius: 12px; border: 3px solid var(--red);
   font-weight: 700; text-align: center; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
 }

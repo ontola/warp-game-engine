@@ -29,7 +29,7 @@ body {
 main {
   width: min(100%, 520px); margin: auto; height: 100dvh;
   display: flex; flex-direction: column;
-  padding: max(8px, env(safe-area-inset-top)) min(2.5vw, 14px) max(10px, env(safe-area-inset-bottom));
+  padding: 8px min(2.5vw, 14px) 10px;
 }
 h2, h3, p, ul { margin: 0; padding: 0 }
 h2, h3, button { font-family: Crest, Georgia, serif; font-weight: 700 }

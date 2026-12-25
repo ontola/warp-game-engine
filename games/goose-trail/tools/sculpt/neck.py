@@ -1,15 +1,18 @@
-"""Splits the standing goose in two, so its head can turn: neck.py.
+"""Splits the standing goose, so its head can turn and its feet tread: neck.py.
 
 Reads assets/goose/stand.glb as goose.py bakes it (the whole bird) and writes
-body.glb (up to the scarf) and head.glb (neck and head, its origin in the
-scarf, where the neck turns: `NECK` in lib/pieces). Both keep a little of the
-neck under the scarf, so no gap shows. Needs only numpy."""
+body.glb (from the thighs up to the scarf), head.glb (neck and head, its
+origin in the scarf, where the neck turns: `NECK` in lib/pieces) and leg.glb
+(the left leg, its origin in the hip: `HIP`; the right one is its mirror). The
+parts keep a little of each other under the scarf and in the down, so no gap
+shows. Needs only numpy."""
 import json, os, struct
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '../../assets/goose')
 NECK = np.array([0, 0.60, -0.197])
+HIP = np.array([-0.085, 0.205, 0.015])
 
 
 def read(path):
@@ -37,7 +40,9 @@ pos, nor = (np.frombuffer(blobs[k], '<f4').reshape(-1, 3) for k in (0, 1))
 uv, tri = np.frombuffer(blobs[2], '<f4').reshape(-1, 2), np.frombuffer(blobs[3], '<u2').reshape(-1, 3)
 mid = pos[tri].mean(axis=1)
 neck = (mid[:, 2] < -0.08) & (np.abs(mid[:, 0]) < 0.10)
-for name, keep, origin in (('body', ~(neck & (mid[:, 1] > 0.640)), 0 * NECK), ('head', neck & (mid[:, 1] > 0.575), NECK)):
+shin = mid[:, 1] < 0.168
+thigh = (np.hypot(np.abs(mid[:, 0]) + HIP[0], mid[:, 2] - HIP[2]) < 0.032) & (mid[:, 1] < 0.215)
+for name, keep, origin in (('body', ~(neck & (mid[:, 1] > 0.640)) & ~shin, 0 * NECK), ('leg', (shin | thigh) & (mid[:, 0] < 0), HIP), ('head', neck & (mid[:, 1] > 0.575), NECK)):
     used, index = np.unique(tri[keep], return_inverse=True)
     p = (pos[used] - origin).astype('<f4')
     part = json.loads(json.dumps(doc))

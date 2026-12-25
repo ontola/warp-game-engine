@@ -17,7 +17,7 @@ body {
 }
 main {
   width: min(100%, 480px); height: 100dvh; margin: auto; display: flex; flex-direction: column;
-  padding: max(8px, env(safe-area-inset-top)) min(3vw, 16px) max(10px, env(safe-area-inset-bottom));
+  padding: 8px min(3vw, 16px) 10px;
 }
 h2, p, ol { margin: 0; padding: 0 }
 h2, button { font-family: Crest, Georgia, serif; font-weight: 700 }

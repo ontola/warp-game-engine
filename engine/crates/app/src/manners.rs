@@ -12,7 +12,10 @@ use winit::dpi::PhysicalPosition;
 use winit::window::{Fullscreen, Window};
 
 /// How long to let a window-mode change land before asking again.
-const RETRY: Duration = Duration::from_millis(250);
+/// macOS slides a window to its own space, which takes about a second; asking
+/// again before that turns it back halfway.
+const RETRY: Duration = if MAC { Duration::from_millis(1600) } else { Duration::from_millis(250) };
+const MAC: bool = cfg!(target_os = "macos");
 /// Still not minimised after this: park the window off the display. The
 /// party's lobby must never end up behind a dismissed game.
 const OFF_SCREEN_AFTER: Duration = Duration::from_secs(8);
@@ -55,7 +58,7 @@ impl Manners {
     /// that starts hidden (a warm launch) also opens inactive, so it cannot
     /// take the focus from the game being played.
     pub fn first(&mut self, wish: Screen, attrs: winit::window::WindowAttributes) -> winit::window::WindowAttributes {
-        let attrs = attrs.with_visible(false);
+        let attrs = invisible(attrs, MAC);
         // Loading stays in the taskbar until a correctly sized frame is ready.
         self.since = Instant::now();
         if wish != Screen::Hidden { return attrs; }
@@ -186,6 +189,15 @@ impl Manners {
                 }
                 w.set_minimized(true);
             }
+            // macOS ignores fullscreen for an invisible window, while winit
+            // believes it has it (25 December 2026: Goose Trail stayed a
+            // 1280x720 window on the TV). Give it the screen's size and ask
+            // for fullscreen once it shows.
+            Screen::Fullscreen | Screen::Normal if MAC && !self.shown => {
+                if self.asked.is_none() && (fullscreen || self.screen == Screen::Fullscreen) {
+                    if let Some(m) = w.current_monitor().or_else(|| w.primary_monitor()) { let _ = w.request_inner_size(m.size()); }
+                }
+            }
             Screen::Fullscreen if !self.shown => {
                 // Size it while invisible; `presented` shows it.
                 if w.fullscreen().is_none() { w.set_fullscreen(Some(Fullscreen::Borderless(self.monitor(w)))); }
@@ -196,7 +208,7 @@ impl Manners {
             Screen::Fullscreen => {
                 let minimized = w.is_minimized();
                 let state = Shown { minimized: minimized == Some(true), fullscreen: w.fullscreen().is_some(), parked: self.parked, fills: fills(w), focused, waited: now - self.since };
-                match claim(state, cfg!(target_os = "macos")) {
+                match claim(state, MAC) {
                     Claim::Settled { raise } => {
                         if raise { w.focus_window(); }
                         self.settled = true;
@@ -245,6 +257,12 @@ impl Manners {
     fn monitor(&self, w: &Window) -> Option<winit::monitor::MonitorHandle> {
         if self.parked { w.primary_monitor() } else { None }
     }
+}
+
+/// A window that opens invisible; on macOS never fullscreen yet (see `step`).
+fn invisible(attrs: winit::window::WindowAttributes, mac: bool) -> winit::window::WindowAttributes {
+    let attrs = attrs.with_visible(false);
+    if mac { attrs.with_fullscreen(None) } else { attrs }
 }
 
 /// This executable's name, to tell a game's window lines from the lobby's.
@@ -327,7 +345,7 @@ fn covers(s: winit::dpi::PhysicalSize<u32>, m: winit::dpi::PhysicalSize<u32>) ->
 
 #[cfg(test)]
 mod tests {
-    use super::{claim, covers, Claim, Shown};
+    use super::{claim, covers, invisible, Claim, Shown};
     use std::time::Duration;
     use winit::dpi::PhysicalSize as S;
 
@@ -358,6 +376,14 @@ mod tests {
         assert_eq!(claim(shown(), false), Claim::Settled { raise: false });
         assert_eq!(claim(Shown { focused: false, ..shown() }, false), Claim::Settled { raise: true });
         assert_eq!(claim(Shown { minimized: true, fills: false, waited: Duration::from_secs(7), ..shown() }, false), Claim::GiveUp);
+    }
+
+    #[test]
+    fn an_invisible_window_is_not_fullscreen_yet_on_mac_only() {
+        let wish = winit::window::WindowAttributes::default().with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+        assert!(invisible(wish.clone(), true).fullscreen.is_none());
+        assert!(invisible(wish.clone(), false).fullscreen.is_some());
+        assert!(!invisible(wish, true).visible);
     }
 
     #[test]

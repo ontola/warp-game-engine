@@ -381,6 +381,7 @@ impl LuaGame {
         // Phones take the cheaper materials unless `detail=full`.
         world.scene.graphics.low_surface_detail = match detail.as_deref() { Some("low") => true, Some("full") => false, _ => crate::phone() };
         let core: Shared = Arc::new(Mutex::new(Core {
+            draw_alpha: 1.0,
             storage: if cfg.storage { Some(crate::storage::Storage::open(dir, &cfg.id, location).map_err(|e| format!("storage: {e}"))?) } else { None },
             world,
             plants: Default::default(),
@@ -1954,6 +1955,7 @@ impl Game for LuaGame {
             c.views = views;
             c.hud.clear();
             c.phase = Phase::Draw;
+            c.draw_alpha = frame.alpha;
         }
         self.keep_beat(Some(frame.alpha));
         // With the start menu open a game may draw under its items (its
@@ -2269,6 +2271,31 @@ mod tests {
         let was = std::cell::Cell::new(false);
         let due: Vec<bool> = [false, true, true, false, false, true, false].iter().map(|&open| lens_due(&was, open)).collect();
         assert_eq!(due, [false, true, true, true, false, true, true]);
+    }
+
+    #[test]
+    fn labels_follow_the_camera_the_frame_is_drawn_with() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("templates/platformer");
+        let mut game = LuaGame::load(&path, &Overrides::default(), None).unwrap();
+        game.tick(&[Controls::default()]);
+        let at = |game: &mut LuaGame| game.luau("local x = hud.project(vector.create(1, 1, 0)) return x").unwrap().parse::<f32>().unwrap();
+        {
+            let mut c = game.core();
+            c.screen = [1280, 720];
+            c.roster[0].cam_prev = Cam { pos: Vec3::new(0.0, 6.0, 12.0), ..Cam::default() };
+            let prev = c.roster[0].cam_prev;
+            let step = Vec3::new(2.0, 0.0, 0.0);
+            c.roster[0].cam = Cam { pos: prev.pos + step, target: prev.target + step, ..prev };
+        }
+        let newest = at(&mut game);
+        game.core().phase = Phase::Draw;
+        let mut x = [0.0; 3];
+        for (i, alpha) in [0.0, 0.5, 1.0].into_iter().enumerate() {
+            game.core().draw_alpha = alpha;
+            x[i] = at(&mut game);
+        }
+        assert_eq!(x[2], newest);
+        assert!((x[0] - x[2]).abs() > 1.0 && (x[1] - x[0]) * (x[2] - x[1]) > 0.0, "{x:?}");
     }
 
     #[test]

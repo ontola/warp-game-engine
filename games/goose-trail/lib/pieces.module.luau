@@ -15,6 +15,11 @@ local M = {}
 local DIR = "assets/goose/"
 -- Where the neck turns, inside the scarf (tools/sculpt/neck.py).
 local NECK = vec(0, 0.60, -0.197)
+-- Where the legs hang from the body (the same script), as x outwards.
+local HIP = vec(0.085, 0.205, 0.015)
+
+-- The look of an eyelid.
+local LID = { color = "#efe9dd", roughness = 0.9 }
 
 -- The scarf of a pose as a mesh part (lib/scarf_data's packing).
 local function knit(data: { vertices: string, triangles: string }, color: string): any
@@ -39,10 +44,14 @@ function M.goose(color: string, slot: number)
 	end
 	local body = part("body.glb", nil, {})
 	local head = part("head.glb", body, { pos = NECK })
+	local legs = {
+		part("leg.glb", body, { pos = HIP * vec(-1, 1, 1) }),
+		part("leg.glb", body, { pos = HIP, size = vec(-1, 1, 1) }),
+	}
 	-- Eyelids: over the eyes for as long as a blink.
 	local lids = {}
 	for _, x in { -1, 1 } do
-		table.insert(lids, world.spawn("sphere", { pos = vec(x * 0.0430, 0.3442, -0.0686), size = vec(0.026, 0.031, 0.031), color = "#efe9dd", roughness = 0.9, solid = false, visible = false, tag = "goose" }, head))
+		table.insert(lids, world.spawn("sphere", { pos = vec(x * 0.0430, 0.3442, -0.0686), size = vec(0.026, 0.031, 0.031), color = LID.color, roughness = LID.roughness, solid = false, visible = false, tag = "goose" }, head))
 	end
 	local function scarf(pose: string, visible: boolean): number
 		local id, err = world.mesh({ knit((scarves :: any)[pose], color) }, { tag = "goose", visible = visible })
@@ -58,14 +67,15 @@ function M.goose(color: string, slot: number)
 	end
 	local left = part("wing.glb", body, { pos = vec(-0.10, 0.45, -0.10), visible = false })
 	local right = part("wing.glb", body, { pos = vec(0.10, 0.45, -0.10), size = vec(-1, 1, 1), visible = false })
-	return { body = body, head = head, lids = lids, worn = scarf("scarf", true), blown = scarf("scarf_fly", false), left = left, right = right,
+	return { body = body, head = head, legs = legs, lids = lids, worn = scarf("scarf", true), blown = scarf("scarf_fly", false), left = left, right = right,
 		medal = medal(vec(0, 0.50, -0.335), vec(-0.10, 0, 0), true), hung = medal(vec(0, 0.40, -0.432), vec(-0.25, 0, 0), false), flying = false,
 		-- What the head is doing (`idle`): where it looks, and what is next.
 		look = { yaw = 0, pitch = 0, roll = 0, up = 1, to = vec(0, 0, 0), next = 0, blink = 0, shut = false, act = "", at = 0 } }
 end
 
 function M.warm()
-	for _, n in { "body", "head", "fly", "wing" } do world.warm(DIR .. n .. ".glb", {}) end
+	for _, n in { "body", "head", "leg", "fly", "wing" } do world.warm(DIR .. n .. ".glb", {}) end
+	world.warm("sphere", LID)
 end
 
 -- up: nil with the wings folded, else how far they are raised, -1..1.
@@ -75,6 +85,7 @@ function M.flap(g, up: number?)
 		g.flying = flying
 		world.set(g.body, { shape = DIR .. (if flying then "fly.glb" else "body.glb") })
 		world.set(g.head, { visible = not flying })
+		for _, id in g.legs do world.set(id, { visible = not flying }) end
 		if flying then for _, id in g.lids do world.set(id, { visible = false }) end g.look.shut = false end
 		world.set(g.worn, { visible = not flying })
 		world.set(g.blown, { visible = flying })
@@ -87,6 +98,23 @@ function M.flap(g, up: number?)
 		world.set(g.left, { rot = vec(0, 0, -up * 0.85 - 0.1) })
 		world.set(g.right, { rot = vec(0, 0, up * 0.85 + 0.1) })
 	end
+end
+
+-- Treading on the spot: `step` counts footfalls (left, right, left...), `much`
+-- 0..1 how eagerly. Returns how the body rolls and turns with it: it leans
+-- over the foot that stands, while the other one comes up.
+function M.tread(g, step: number, much: number): (number, number)
+	local s = math.sin(step * pi)
+	local roll, yaw = -s * 0.15 * much, math.cos(step * pi) * 0.10 * much
+	if much <= 0 and not g.treads then return 0, 0 end
+	g.treads = much > 0
+	for i, id in g.legs do
+		local side = if i == 1 then -1 else 1
+		local up = math.max(0, s * side) ^ 0.8 * much
+		-- The standing foot stays flat on the stone while the body rolls.
+		world.set(id, { pos = vec(HIP.x * side, HIP.y + up * 0.055 - side * HIP.x * roll, HIP.z - up * 0.03), rot = vec(up * 0.55, -yaw, -roll) })
+	end
+	return roll, yaw
 end
 
 -- What a standing goose does with its head: quick looks about with a stop in

@@ -101,6 +101,8 @@ impl Lobby {
             // A break is the host's: Y ends it, as on a controller.
             if on_break.contains(&id) { phone.lounging = false; self.input(&id, buttons, stick); continue; }
             if !self.accepts_input() { self.input(&id, buttons, stick); continue; }
+            // Hands off since the room got the screen: the next push counts.
+            if !active { self.input_blocked.remove(&id); }
             let menu = self.menus.contains_key(&id) || self.catalog_open() || self.visit.owner.as_deref() == Some(&id);
             if sitting {
                 let fresh = buttons & !self.held.get(&id).copied().unwrap_or(0) != 0;

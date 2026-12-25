@@ -226,12 +226,51 @@ function M.eye(square: number, turn: number): vector
 	local c, s = cos(turn), sin(turn)
 	return vec(o.x * c + o.z * s, 0, o.z * c - o.x * s)
 end
+-- What the camera must stay out of: middle, radius, height and, where the
+-- lens needs more than `AWAY`, how far it keeps from it.
+local solid: { { any } } = {
+	{ flat(M.spot(52)) + M.out(52) * 1.75, 1.25, 4.2 }, { flat(M.spot(42)) + M.out(42) * 2.12, 1.9, 1.3 }, { flat(M.spot(R.LAST)), 1.5, 4.6, 1.3 },
+	{ flat(M.spot(19)) + M.out(19) * 2.3, 1.7, 4.2 }, { flat(M.spot(31)) + M.out(31) * 1.45, 0.9, 2.4 }, { M.bridge(0.35) * vec(1, 0, 1), 1.0, 2.3 },
+	{ M.bridge(0.5) * vec(1, 0, 1), 1.0, 2.4 }, { M.bridge(0.65) * vec(1, 0, 1), 1.0, 2.3 }, { flat(M.spot(58)) + M.out(58) * 1.8, 1.2, 1.4 },
+	{ M.bridge(0.2) * vec(1, 0, 1), 0.9, 1.9 }, { M.bridge(0.8) * vec(1, 0, 1), 0.9, 1.9 },
+}
+-- The lens keeps this far from a wall.
+local AWAY = 0.45
+
+-- `eye` moved out of whatever it is in, sideways: it glides along a wall.
+function M.outside(eye: vector): vector
+	for _ = 1, 3 do
+		local hit = false
+		for _, o in solid do
+			local d = flat(eye - o[1])
+			local r = vector.magnitude(d)
+			local keep = o[2] + (o[4] or AWAY)
+			if r < keep - 0.001 and eye.y < o[3] + AWAY then
+				hit = true
+				eye = o[1] + (if r < 0.01 then vec(1, 0, 0) else d / r) * keep + vec(0, eye.y, 0)
+			end
+		end
+		if not hit then break end
+	end
+	return eye
+end
+
+-- Whether the goose at `at` is seen from `eye` without a wall between or
+-- round the lens. What stands right beside the goose may be in the picture.
+function M.sees(eye: vector, at: vector): boolean
+	if vector.magnitude(M.outside(eye) - eye) > 0.01 or (eye.y < 4 and vector.magnitude(flat(eye)) > 13.2) then return false end
+	local goal = at + vec(0, 0.6, 0)
+	for i = 0, 12 do
+		local p = eye + (goal - eye) * (i / 12)
+		if vector.magnitude(p - goal) < 0.8 then break end
+		for _, o in solid do
+			if p.y < o[3] and vector.magnitude(flat(p - o[1])) < o[2] then return false end
+		end
+	end
+	return true
+end
+
 do
-	local solid = {
-		{ flat(M.spot(52)) + M.out(52) * 1.75, 1.25 }, { flat(M.spot(42)) + M.out(42) * 2.12, 1.9 }, { flat(M.spot(R.LAST)), 1.5 },
-		{ flat(M.spot(19)) + M.out(19) * 2.3, 1.7 }, { flat(M.spot(31)) + M.out(31) * 1.45, 0.9 }, { M.bridge(0.35) * vec(1, 0, 1), 1.0 },
-		{ M.bridge(0.5) * vec(1, 0, 1), 1.0 }, { M.bridge(0.65) * vec(1, 0, 1), 1.0 }, { flat(M.spot(58)) + M.out(58) * 1.8, 1.2 },
-	}
 	local function cost(q: number, turn: number): number
 		local at = flat(M.spot(q))
 		local d = M.eye(q, turn)
@@ -245,6 +284,8 @@ do
 			-- What stands beside the goose may be in the picture, not in the way.
 			if along > 0.6 and gap < o[2] then bad += 6 * (o[2] - gap) + 2 end
 		end
+		-- The camera of lib/show stands a step aside.
+		if not M.sees(e + vec(0, M.TOP + M.UP, 0) + vector.cross(d, vec(0, 1, 0)) * 0.9, at) then bad += 14 end
 		return bad
 	end
 	local n = 24
@@ -275,6 +316,16 @@ do
 		M.SHOT[q + 1] = (at / n * 2 - 1) * pi
 		at = from[q][at] or at
 	end
+end
+
+-- The squares where even so something hides the goose (for the tests).
+function M.hidden(): { number }
+	local out = {}
+	for q = 0, R.LAST - 1 do
+		local d = M.eye(q, M.SHOT[q + 1])
+		if not M.sees(flat(M.spot(q)) + d * M.BACK + vec(0, M.TOP + M.UP, 0) + vector.cross(d, vec(0, 1, 0)) * 0.9, flat(M.spot(q))) then table.insert(out, q) end
+	end
+	return out
 end
 
 -- The inn's chimney.

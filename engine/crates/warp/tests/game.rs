@@ -2058,6 +2058,7 @@ fn goose_trail_rules_and_phones() {
     let out = g.command_line("lua return debug.selftest()").unwrap();
     let checks: u64 = out.split('\t').next().unwrap().trim().parse().unwrap_or_else(|_| panic!("rules: {out}"));
     assert!(checks > 1000, "rules checks: {out}");
+    assert_eq!(g.command_line("lua return #debug.hidden()").unwrap().trim(), "0", "squares where a wall hides the goose from the camera");
     let idle = [Controls::default(), Controls::default()];
     for _ in 0..10 { g.tick(&idle); }
     let last = |g: &LuaGame, id: u64| state(g)["phones"]["last"].as_array().unwrap().iter().rev()

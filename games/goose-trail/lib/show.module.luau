@@ -344,7 +344,6 @@ end
 -- The wide shots between the ones that follow a goose. Each gives the eye,
 -- what it looks at and the lens; `w` is the time since it was cut to and
 -- `n` the count of throws, so the same shot comes back from another side.
-local HOUSE = T.spot(R.LAST) * v(1, 0, 1) -- the pavilion's middle
 local WIDE: { [string]: (at: vector, sq: number, w: number, n: number) -> (vector, vector, number) } = {
 	-- Slowly round the whole island, high up.
 	island = function(_, _, w, n)
@@ -393,15 +392,6 @@ local function choose(state): string
 		if sg.kind ~= "hop" and sg.kind ~= "fly" then return "follow" end
 	end
 	return WALKING[s.takes % #WALKING + 1]
-end
-
--- Never inside the pavilion in the middle, nor through it.
-local HOUSE_R = 3.0
-local function outside(p: vector): vector
-	local flat = (p - HOUSE) * v(1, 0, 1)
-	local r = magnitude(flat)
-	if p.y > 6 or r >= HOUSE_R then return p end
-	return HOUSE + (if r < 0.01 then v(HOUSE_R, 0, 0) else flat * (HOUSE_R / r)) + v(0, p.y, 0)
 end
 
 local function direct(state, dt: number)
@@ -494,19 +484,39 @@ local function direct(state, dt: number)
 		speed = 30
 	end
 	local shot = if over or (fresh and since_new < 7) then "follow" else choose(state)
+	if shot == "portrait" or shot == "crane" then
+		-- Only from where nothing stands in the way, at its start and its end;
+		-- the portrait may take the goose's other side.
+		local n = s.takes
+		if s.shot ~= shot then
+			local function clear(k: number): boolean
+				return T.sees((WIDE[shot](at, sq, 0, k)), at) and T.sees((WIDE[shot](at, sq, 6.5, k)), at)
+			end
+			s.shot_n = if clear(n) then n elseif shot == "portrait" and clear(n + 1) then n + 1 else nil
+		end
+		if not s.shot_n then shot = "follow" end
+	end
 	if shot ~= s.shot then
 		-- Cut to a wide shot and back; only the shots beside a goose glide.
 		if s.shot ~= "" then c.cut = true end
 		s.shot, s.shot_at = shot, t
 	end
 	if shot ~= "follow" then
-		pos, target, fov = WIDE[shot](at, sq, t - s.shot_at, s.takes)
+		pos, target, fov = WIDE[shot](at, sq, t - s.shot_at, if shot == "portrait" then s.shot_n else s.takes)
 		speed = if shot == "island" or shot == "board" then 30 else 5
 	elseif not over and magnitude((pos - c.pos) * v(1, 0, 1)) > 7 then
 		-- The next goose is far off: cut there, not across the island.
 		c.cut = true
 	end
-	if not over then pos = outside(pos) end
+	if not over then
+		pos = T.outside(pos)
+		-- Something in the way of the goose: look over it.
+		if shot == "follow" then
+			local up2 = 0
+			while up2 < 3.5 and not T.sees(pos + v(0, up2, 0), at) do up2 += 0.7 end
+			pos = T.outside(pos + v(0, up2, 0))
+		end
+	end
 	if c.cut then
 		c.pos, c.target, c.fov, c.cut = pos, target, fov, false
 	else
@@ -515,7 +525,7 @@ local function direct(state, dt: number)
 		c.target = lerp(c.target, target, 1 - math.exp(-dt * speed * 1.5))
 		c.fov = lerp(c.fov, fov, k)
 	end
-	if not over then c.pos = outside(c.pos) end
+	if not over then c.pos = T.outside(c.pos) end
 	-- A fixed shot for pictures: state.look = {pos, target, fov} from the console.
 	if state.look then c.pos, c.target, c.fov = state.look.pos, state.look.target, state.look.fov end
 	s.shake = math.max(0, s.shake - dt * 1.6)
@@ -592,18 +602,23 @@ function M.tick(state, dt: number)
 	end
 	for i, p in g.players do
 		if i ~= moving then
-			local bob = 0
-			local tilt = v(0, 0, 0)
+			-- The goose whose turn it is cannot wait: it treads from foot to
+			-- foot and waddles, in bouts, faster at first.
+			local much = 0
 			if i == g.turn and not s.busy and g.phase == "play" then
-				-- The goose whose turn it is bobs, waiting for the throw.
-				bob = math.abs(sin(game.time() * 4)) * 0.06
+				local w = game.time() - s.wait_at
+				local bout = w % 4.2
+				much = clamp(bout * 5, 0, 1) * clamp((2.9 - bout) * 4, 0, 1)
 			end
+			local roll, turn = P.tread(state.geese[i], game.time() * 4.6, much)
+			local tilt = v(-0.05 * much, 0, roll)
 			-- Standing geese look about.
-			local yaw = yaw_of(T.dir(p.pos)) + sin(game.time() * 0.7 + i * 2.4) * 0.16
+			local yaw = yaw_of(T.dir(p.pos)) + sin(game.time() * 0.7 + i * 2.4) * 0.16 + turn
 			if p.stuck == "well" then yaw = yaw_of(-T.out(31)) + sin(game.time() * 1.1) * 0.5 end
-			place(state.geese[i], M.rest_spot(state, i, p.pos) + v(0, bob, 0), yaw, 0, tilt, if p.stuck == "" then 1 else 0.4, i)
+			place(state.geese[i], M.rest_spot(state, i, p.pos) , yaw, 0, tilt, if much > 0 then 0 elseif p.stuck == "" then 1 else 0.4, i)
 			P.idle(state.geese[i], dt, if p.stuck ~= "" or p.rest > 0 then 0.5 else 1)
 		else
+			P.tread(state.geese[i], 0, 0)
 			P.idle(state.geese[i], dt, 0.35)
 		end
 	end

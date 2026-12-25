@@ -4,7 +4,7 @@
 * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
 html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); color: var(--text); font: 600 15px/1.25 Outfit, system-ui, sans-serif; user-select: none; -webkit-user-select: none; touch-action: none; }
 [hidden] { display: none !important; }
-#pad { position: relative; height: 100%; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 2fr) minmax(0, 3fr); gap: 6px 12px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); max-width: 620px; max-height: 340px; margin: auto; }
+#pad { position: relative; height: 100%; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 2fr) minmax(0, 3fr); gap: 6px 12px; padding: 10px 14px 10px; max-width: 620px; max-height: 340px; margin: auto; }
 #line { grid-column: 1 / -1; color: var(--muted); font-size: 14px; padding: 8px 64px 8px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.25em; }
 #stick { position: relative; touch-action: none; }
 #ring, #knob { position: absolute; left: 50%; top: 50%; border-radius: 50%; translate: -50% -50%; pointer-events: none; }

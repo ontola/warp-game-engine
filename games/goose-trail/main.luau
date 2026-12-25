@@ -73,6 +73,16 @@ local function publish()
 	end
 end
 
+-- The same company plays on with the geese it has: making them again would
+-- stall the picture.
+local function hatch(colors: { string })
+	local flock = table.concat(colors, " ")
+	if state.flock == flock then return end
+	for _, id in world.find("goose") do world.remove(id) end
+	state.geese, state.flock = {}, flock
+	for i, c in colors do state.geese[i] = P.goose(c, i) end
+end
+
 local function new_game()
 	local ids, names, colors = {}, {}, {}
 	for _, p in players.list() do
@@ -84,16 +94,7 @@ local function new_game()
 	state.g = R.new(ids)
 	state.names, state.colors = names, colors
 	state.show = Show.new()
-	-- The same company plays on with the geese it has: making them again
-	-- would stall the picture.
-	local flock = table.concat(colors, " ")
-	if state.flock ~= flock then
-		for _, id in world.find("goose") do world.remove(id) end
-		state.geese, state.flock = {}, flock
-		for i, c in colors do
-			state.geese[i] = P.goose(c, i)
-		end
-	end
+	hatch(colors)
 	state.bot_at = 0
 	state.turn_at = game.time()
 	state.over_at = 0
@@ -233,6 +234,11 @@ end
 
 return {
 	init = init,
+	-- After an edit during a match: geese as the new code makes them.
+	reload = function()
+		state.flock = nil
+		hatch(state.colors)
+	end,
 	tick = tick,
 	draw = function()
 		if not state.plain then Tv.draw(state, whose) end
@@ -252,6 +258,7 @@ return {
 	end,
 	trail = function() return trail() end,
 		new_game = new_game,
+		hidden = T.hidden,
 		selftest = rules_test.run,
 		-- A fixed shot at a square: metres out from the middle, up and along
 		-- the trail for the eye, then for what it looks at.
