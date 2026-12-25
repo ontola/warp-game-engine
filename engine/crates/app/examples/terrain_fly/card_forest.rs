@@ -16,9 +16,10 @@ use render::{Gpu, Renderer, Scene};
 use std::collections::HashMap;
 use std::path::Path;
 
-/// Beyond this the terrain paints the forest. A 12 m tree is then about 15
-/// pixels tall at 1440p.
-pub(super) const RADIUS: f32 = 1200.0;
+/// Beyond this the terrain paints the forest. A painted tree ends at the ridge
+/// it stands on, so the skyline within this distance needs drawn ones. A 12 m
+/// tree is then about 8 pixels tall at 1440p.
+pub(super) const RADIUS: f32 = 2400.0;
 /// Error of the phone model as a share of the tree's height.
 const HANDOFF: f32 = 0.02;
 /// Trees within this distance shelter each other.

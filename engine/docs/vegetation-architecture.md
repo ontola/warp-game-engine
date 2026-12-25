@@ -543,7 +543,8 @@ the GPU forest plants (`terrain_fly/card_forest.rs`). A tree is 680 to 1800
 triangles near, 109 to 190 further off, then a strip of at most 24. They are
 ordinary instances in `render::slots`: no voxels, branch selection or paging
 exist in such a scene. A worker replants the slots as the camera moves, trees
-that stay keep their slot. Trees stand within 1200 m; past that the terrain
+that stay keep their slot. Trees stand within 2400 m, so that
+ridges have crowns on their skyline; past that the terrain
 paints the forest from the same strip atlas (`tree_impostor::canopy`,
 `procedural_terrain::canopy_forest_sites`), and `StripFade` lets the strips
 dissolve on exactly the pixels the painted crowns take over.
