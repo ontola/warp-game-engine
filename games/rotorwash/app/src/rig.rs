@@ -19,6 +19,8 @@ use rotorwash::World;
 use std::path::Path;
 
 pub const ROUNDS: usize = 64;
+/// How wide a switch's card is, metres, seen from 0.55 m: 20 degrees.
+const TIP_WIDE: f32 = 0.195;
 /// The anti-collision strobes: tail fin top and belly, body frame.
 const STROBES: [Vec3; 2] = [Vec3::new(0.0, 0.62 * MODEL_SCALE, 4.6 * MODEL_SCALE), Vec3::new(0.0, -0.82 * MODEL_SCALE, 0.3)];
 /// Ticks between two flashes, how long the lamp burns, and how long its
@@ -67,10 +69,11 @@ enum Pose {
     /// The live picture on the pilot's display `side`, on its camera page.
     Feed(usize),
     /// The headset player's left (0) or right (1) hand with its finger out,
-    /// or closed, and the right one's pointing beam.
+    /// or closed.
     Hand(usize),
     Fist(usize),
-    Beam,
+    /// The card with a switch's name, and with how it works below it.
+    Tip { more: bool },
     /// A seat's paper checklist, on its board or in a hand.
     Paper(Seat),
     /// Their left (0) or right (1) hand round the power lever or the stick.
@@ -109,6 +112,8 @@ pub struct Layout {
     pub tedac: i32,
     /// The paper checklist.
     pub paper: i32,
+    /// The card beside a switch.
+    pub tip: i32,
     /// Which pieces are the crew-view and outside-view airframes.
     crew_body: usize,
     outside_body: usize,
@@ -296,9 +301,14 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
         let hand = merged(scene, &models::glove(&gear, side as f32 * 2.0 - 1.0));
         pieces.push(piece(hand, Pose::Hand(side)));
     }
-    let ray = glow(scene, [0.45, 1.0, 0.60], SCREEN_NITS * 0.5);
-    let beam = scene.add_mesh(&kit::rod(ray, Vec3::ZERO, Vec3::NEG_Z, 0.0011).mesh());
-    pieces.push(piece(beam, Pose::Beam));
+    let (tip, card) = screen(scene, "switch-tip");
+    for more in [false, true] {
+        let part = crate::displays::TIP_ROWS[usize::from(more)] / 512.0;
+        // It stands on its lower edge, facing +Z.
+        let up = Affine3A::from_rotation_translation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), Vec3::Y * TIP_WIDE * part * 0.5);
+        let quad = scene.add_mesh(&kit::plate(card, up, TIP_WIDE, TIP_WIDE * part, [0.0, 0.0, 1.0, part]).mesh());
+        pieces.push(piece(quad, Pose::Tip { more }));
+    }
     let right = merged(scene, &models::fist(&gear, 1.0, [Vec3::new(0.034, -0.014, 0.062), Vec3::new(0.052, -0.050, 0.170), Vec3::new(0.078, -0.095, 0.300)]));
     // Round the lever's grip, which lies forward: the arm comes along it from behind.
     let left = merged(scene, &models::fist(&gear, -1.0, [Vec3::new(-0.034, -0.052, 0.034), Vec3::new(-0.050, -0.165, 0.062), Vec3::new(-0.065, -0.290, 0.105)]));
@@ -370,7 +380,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
     debris.set_gradual_recycling();
     debris.tuning.gravity = 11.0;
     let meshes = Scene { meshes: scene.meshes.iter().map(copy).collect(), ..Scene::default() };
-    Ok(Layout { debris, shards, first, pieces, meshes, screens, aux, tedac, paper, crew_body, outside_body, inside })
+    Ok(Layout { debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
 }
 
 /// Rings of the route shown at once, the sides each is drawn with, and its
@@ -468,9 +478,10 @@ pub struct Watch {
     /// The switch the checklist wants next, for the players' own seats.
     pub next: Option<usize>,
     /// A headset player's left and right hand in the body frame, a finger
-    /// out, and how far the right one points at something.
+    /// out.
     pub hands: [Option<Affine3A>; 2],
-    pub beam: Option<f32>,
+    /// The switch whose card is up, for whom, and whether it tells how it works.
+    pub tip: Option<(Seat, usize, bool)>,
     /// The same hands closed round something, upright in each frame.
     pub fists: [Option<Affine3A>; 2],
     /// Whose checklist is in a hand, and how far that moved it.
@@ -562,7 +573,20 @@ impl Layout {
                 Pose::Hand(side) => { hide |= sight_views; watch.hands[side].map(|at| h * at) }
                 Pose::Fist(side) => { hide |= sight_views; watch.fists[side].map(|at| h * at) }
                 Pose::Paper(seat) => Some(match watch.paper { Some((whose, moved)) if whose == seat => h * moved, _ => h }),
-                Pose::Beam => { hide |= sight_views; watch.hands[1].zip(watch.beam).map(|(at, reach)| h * at * Affine3A::from_scale(Vec3::new(1.0, 1.0, reach))) }
+                Pose::Tip { more } => {
+                    hide |= sight_views;
+                    // Above the switch and well in front of what stands round
+                    // it, square to the eyes and the same size to them.
+                    watch.tip.filter(|t| t.2 == more).map(|(seat, i, _)| {
+                        let (at, eye) = (Vec3::from(world.cockpit.switches[i].at), world.cockpit.eye(seat));
+                        let far = (eye - at).length();
+                        let back = (eye - at) / far;
+                        let across = Vec3::Y.cross(back).normalize_or(Vec3::X);
+                        let up = back.cross(across);
+                        let near = 0.68;
+                        h * Affine3A::from_mat3_translation(glam::Mat3::from_cols(across, up, back) * (far * near / 0.55), eye - back * far * near + up * 0.05 * far)
+                    })
+                }
                 Pose::Hover | Pose::Next => {
                     hide |= sight_views;
                     let i = if matches!(p.pose, Pose::Hover) { hovers.next().copied() } else { watch.next.filter(|n| !watch.hover.contains(&Some(*n))) };

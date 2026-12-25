@@ -19,6 +19,7 @@ mod art;
 mod bake;
 mod camp;
 mod displays;
+mod fate;
 mod game;
 mod hands;
 mod kit;
