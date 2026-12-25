@@ -145,7 +145,7 @@ pub(crate) fn with_refraction(source: &str, refraction: bool, room_reflections: 
 
 /// Native glass and glass with DLSS motion metadata from one composed source.
 fn pipelines(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str, front: Option<&wgpu::PipelineLayout>, room_reflections: bool) -> Pipelines {
-    let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
         label: Some("transparent car surfaces"),
         source: wgpu::ShaderSource::Wgsl(with_refraction(source, front.is_some(), room_reflections).into()),
     });

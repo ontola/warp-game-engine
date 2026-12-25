@@ -99,9 +99,7 @@ impl Pass {
                 },
             ],
         });
-        let shader = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label: Some("HUD optics"),
                 source: wgpu::ShaderSource::Wgsl(include_str!("shaders/hud_optics.wgsl").into()),
             });

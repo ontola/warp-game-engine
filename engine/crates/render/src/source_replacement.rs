@@ -294,7 +294,7 @@ impl Selector {
                     has_dynamic_offset:false,min_binding_size:None},count:None}).collect::<Vec<_>>();
             let layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {label:Some("source replacement selector"),entries:&entries});
             let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("source replacement selector"),bind_group_layouts:&[Some(&layout)],immediate_size:0});
-            let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("source replacement selector"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/source_replacement.wgsl").into())});
+            let shader=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("source replacement selector"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/source_replacement.wgsl").into())});
             let pipelines=["select_groups","publish_selection"].map(|entry|gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some(entry),layout:Some(&pl),module:&shader,
                 entry_point:Some(entry),compilation_options:Default::default(),cache:gpu.pipeline_cache()}));
             Self {plan:plan.clone(),layout,pipelines}

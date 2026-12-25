@@ -174,7 +174,7 @@ impl Resources {
                     has_dynamic_offset:false,min_binding_size:None},count:None}).collect::<Vec<_>>();
             let layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {label:Some("receiver demand"),entries:&entries});
             let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("receiver demand"),bind_group_layouts:&[Some(&layout)],immediate_size:0});
-            let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("receiver demand"),source:wgpu::ShaderSource::Wgsl(builder_source().into())});
+            let shader=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("receiver demand"),source:wgpu::ShaderSource::Wgsl(builder_source().into())});
             let pipelines=ENTRIES.map(|entry|gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some(entry),layout:Some(&pl),module:&shader,
                 entry_point:Some(entry),compilation_options:Default::default(),cache:gpu.pipeline_cache()})).into_iter().collect();
             let buffers=[&config,instances,wind,&extra,&words,clusters];

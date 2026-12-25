@@ -331,9 +331,7 @@ fn compact_pool_gpu_serialization_preserves_legacy_and_drawlists() {
     const CAPACITY: u32 = 7;
     const SENTINEL: u32 = 0xa5a5a5a5;
     let gpu = crate::Gpu::new().expect("headless GPU");
-    let shader = gpu
-        .device
-        .create_shader_module(wgpu::ShaderModuleDescriptor {
+    let shader = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
             label: Some("actual meadow pool serialization"),
             source: wgpu::ShaderSource::Wgsl(sentinel_source().into()),
         });

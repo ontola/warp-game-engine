@@ -143,7 +143,7 @@ impl Kernels {
                         match modules.iter().find(|(text, _)| *text == recipe.text) {
                             Some((_, module)) => module.clone(),
                             None => {
-                                let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                                let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                                     label: Some("shade steps"), source: wgpu::ShaderSource::Wgsl(recipe.text.as_ref().into()) });
                                 modules.push((recipe.text.clone(), module.clone()));
                                 module

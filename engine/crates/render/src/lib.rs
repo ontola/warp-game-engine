@@ -228,7 +228,7 @@ fn test_frame_with(gpu: &Gpu, w: u32, h: u32, entry: &str, source: &str) -> Vec<
         usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
-    let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
         label: Some("test"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
     });

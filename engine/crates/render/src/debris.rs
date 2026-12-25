@@ -400,7 +400,7 @@ struct PendingState { uniform: Option<Uniform>, spawn_batches: Vec<Vec<Shard>>, 
 
 impl DebrisRenderer {
     pub fn new(gpu: &Gpu, spec: DebrisSpec, instances: &wgpu::Buffer) -> Self {
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("debris"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("debris"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let buffer = |binding: u32, ty: wgpu::BufferBindingType| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE,
             ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None }, count: None };
         let st = |read_only| wgpu::BufferBindingType::Storage { read_only };

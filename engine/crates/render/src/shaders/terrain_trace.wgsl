@@ -72,8 +72,9 @@ fn terrain_trace(heights:texture_2d<f32>,ray:TerrainRay,max_nodes:u32)->TerrainT
     var stack:array<vec4<u32>,64>;var count=1u;
     stack[0]=vec4<u32>(0u,0u,terrain_info().x-1u,0u);
     var visited=0u;var tests=0u;var certified=root.x;
-    loop {
-        if count==0u{break;}
+    // `visited` returns within 4096 rounds: a counted loop, so the shader needs
+    // no counter of wgpu's (gpu::shader_module).
+    for(var round=0u;round<=4096u&&count>0u;round++) {
         count--;let node=stack[count];let span=f32(1u<<node.z)*world.origin_cell.z;
         let lo=low+vec2<f32>(node.xy)*span;let hi=min(lo+vec2<f32>(span),high);
         let interval=terrain_clip(p,d,lo,hi,root);
@@ -98,7 +99,7 @@ fn terrain_trace(heights:texture_2d<f32>,ray:TerrainRay,max_nodes:u32)->TerrainT
             if t.y>t.x || (interval.x==interval.y&&t.y==t.x){
                 // Descending entry order: popping is nearest first.
                 var at=child_count;
-                loop{if at==0u{break;}if starts[at-1u]>=t.x{break;}starts[at]=starts[at-1u];children[at]=children[at-1u];at--;}
+                for(;at>0u;at--){if starts[at-1u]>=t.x{break;}starts[at]=starts[at-1u];children[at]=children[at-1u];}
                 starts[at]=t.x;children[at]=vec4<u32>(ij,level,0u);child_count++;
             }
         }

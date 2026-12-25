@@ -174,7 +174,7 @@ impl AnimationRenderer {
         let actors=upload("baked animation actors",bytemuck::cast_slice(&actors),wgpu::BufferUsages::STORAGE);
         let parts=upload("baked animation parts",bytemuck::cast_slice(&parts),wgpu::BufferUsages::STORAGE);
         let uniform=upload("baked animation clock",bytemuck::bytes_of(&Uniform::zeroed()),wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST);
-        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("baked rigid animation"),source:wgpu::ShaderSource::Wgsl(SHADER.into())});
+        let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("baked rigid animation"),source:wgpu::ShaderSource::Wgsl(SHADER.into())});
         let pipeline=gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some("baked rigid animation"),layout:None,module:&module,
             entry_point:Some("animate_parts"),compilation_options:Default::default(),cache: gpu.pipeline_cache()});
         let bind=gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {label:Some("baked rigid animation"),layout:&pipeline.get_bind_group_layout(0),entries:&[

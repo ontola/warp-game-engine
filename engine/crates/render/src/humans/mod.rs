@@ -645,9 +645,7 @@ impl ReviewRenderer {
                     buffer(16, U::QUERY_RESOLVE | U::COPY_SRC),
                 )
             });
-        let shader = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label: Some("warp humans"),
                 source: wgpu::ShaderSource::Wgsl(HUMAN_SHADER.into()),
             });

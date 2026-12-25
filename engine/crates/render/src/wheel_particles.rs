@@ -117,7 +117,7 @@ impl WheelParticles {
         let layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("wheel particles"),entries:&entries});
         let pipeline_layout=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("wheel particles"),bind_group_layouts:&[Some(&layout)],immediate_size:0});
         let pipeline=crate::frame::VbOnly(used.then(||{
-            let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("wheel particles"),source:wgpu::ShaderSource::Wgsl(shader_source().into())});
+            let shader=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor{label:Some("wheel particles"),source:wgpu::ShaderSource::Wgsl(shader_source().into())});
             gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("wheel dust and debris"),layout:Some(&pipeline_layout),
                 vertex:wgpu::VertexState{module:&shader,entry_point:Some("particle_vs"),compilation_options:Default::default(),buffers:&[]},
                 primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},depth_stencil:None,multisample:Default::default(),

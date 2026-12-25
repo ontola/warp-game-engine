@@ -406,7 +406,7 @@ impl CanopyClipmap {
             label: Some("canopy clipmap"), bind_group_layouts: &[Some(scene_layout), Some(&layout)], immediate_size: 0,
         });
         let pipeline = |label, source: std::borrow::Cow<'static, str>, entry| {
-            let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source) });
+            let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some(label), source: wgpu::ShaderSource::Wgsl(source) });
             gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(label), layout: Some(&pipeline_layout), module: &module, entry_point: Some(entry),
                 compilation_options: Default::default(), cache: gpu.pipeline_cache(),

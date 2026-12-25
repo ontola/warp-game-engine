@@ -1071,7 +1071,7 @@ struct Params { seed: u32, pad0: u32, pad1: u32, pad2: u32, style: TerrainStyle 
     out[gid.x * 4u + 2u] = wc_zoning(p.x, p.y);
     out[gid.x * 4u + 3u] = vec4<f32>(wc_zone(p.x, p.y, 0u), wc_zone(p.x, p.y, 1u), wc_zone(p.x, p.y, 7u), 0.0);
 }"#);
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("constraints parity"), source: wgpu::ShaderSource::Wgsl(shader.into()) });
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("constraints parity"), source: wgpu::ShaderSource::Wgsl(shader.into()) });
         let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
         let mut params = bytemuck::bytes_of(&[seed, 0, 0, 0]).to_vec();
         params.extend_from_slice(bytemuck::bytes_of(&style));

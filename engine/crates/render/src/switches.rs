@@ -84,6 +84,8 @@ pub const HEADLIGHT_INSTANCE_GROUPS: Switch = Switch::new("KERN_HEADLIGHT_INSTAN
 pub const INSTANCE_BROADPHASE: Switch = Switch::new("KERN_INSTANCE_BROADPHASE");
 pub const INSTANCE_GROUPS: Switch = Switch::new("KERN_INSTANCE_GROUPS");
 pub const LEGACY_LIGHT_LOOKAHEAD: Switch = Switch::new("KERN_LEGACY_LIGHT_LOOKAHEAD");
+/// Keep wgpu's counter in every shader loop (`gpu::shader_module`).
+pub const LOOP_BOUNDS: Switch = Switch::new("KERN_LOOP_BOUNDS");
 pub const MEADOW_AGGREGATE: Switch = Switch::new("KERN_MEADOW_AGGREGATE");
 pub const MEADOW_AGGREGATE_HALF_RES: Switch = Switch::new("KERN_MEADOW_AGGREGATE_HALF_RES");
 pub const MEADOW_AGGREGATE_SAMPLE_PRUNE: Switch = Switch::new("KERN_MEADOW_AGGREGATE_SAMPLE_PRUNE");
@@ -267,6 +269,7 @@ pub const ALL: &[&Switch] = &[
     &INSTANCE_BROADPHASE,
     &INSTANCE_GROUPS,
     &LEGACY_LIGHT_LOOKAHEAD,
+    &LOOP_BOUNDS,
     &MEADOW_AGGREGATE,
     &MEADOW_AGGREGATE_HALF_RES,
     &MEADOW_AGGREGATE_SAMPLE_PRUNE,

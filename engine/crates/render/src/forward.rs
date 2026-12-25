@@ -221,7 +221,7 @@ impl Forward {
         for (&m,b) in &scene.blended_materials {if let Some(row)=blend_table.get_mut(m as usize) {*row=[b.alpha,if b.additive {1.0} else {0.0},0.0,0.0];}}
         let lit=lit.map(|inputs|Lit::new(gpu,&layout,inputs,&blend_table));
         let minimal=lit.is_none().then(||{
-            let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("minimal forward"),source:wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/lod_coverage.wgsl"), "\n", include_str!("shaders/forward.wgsl")).into())});
+            let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor{label:Some("minimal forward"),source:wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/lod_coverage.wgsl"), "\n", include_str!("shaders/forward.wgsl")).into())});
             let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:None,bind_group_layouts:&[Some(&layout)],immediate_size:0});
             let proxies=scene.materials.iter().any(|m|m.layer<crate::scene::LOD_PROXY_LAYER_BIAS);
             Minimal{module,pl,proxies,unorm:None,srgb:None}
@@ -423,7 +423,7 @@ impl Bloom {
             wgpu::BindGroupLayoutEntry{binding:0,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2,multisampled:false},count:None},
             wgpu::BindGroupLayoutEntry{binding:1,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),count:None},
             wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:None},count:None}]});
-        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("forward bloom"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/forward_bloom.wgsl").into())});
+        let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor{label:Some("forward bloom"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/forward_bloom.wgsl").into())});
         let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:None,bind_group_layouts:&[Some(&layout)],immediate_size:0});
         let pipeline=|entry,blend:Option<wgpu::BlendState>|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("forward bloom"),layout:Some(&pl),
             vertex:wgpu::VertexState{module:&module,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[]},
@@ -543,11 +543,11 @@ impl Lit {
         let storage=|binding|wgpu::BindGroupLayoutEntry{binding,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:None},count:None};
         let blends=wgpu::util::DeviceExt::create_buffer_init(&gpu.device,&wgpu::util::BufferInitDescriptor{label:Some("forward lit blends"),contents:bytemuck::cast_slice(blend_table),usage:wgpu::BufferUsages::STORAGE});
         let surface_layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("forward lit surfaces"),entries:&[entry(0,uniform_ty),entry(1,uniform_ty),storage(2),storage(3)]});
-        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("forward lit"),source:wgpu::ShaderSource::Wgsl(inputs.source.as_str().into())});
+        let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor{label:Some("forward lit"),source:wgpu::ShaderSource::Wgsl(inputs.source.as_str().into())});
         // The sky and the depth prepass reach no game hook: made from the
         // text with the engine's own surface, the same in every game.
         let free_text=crate::shaders::forward_lit_game_free();
-        let free=(inputs.source!=free_text).then(||gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some("forward lit game-free"),source:wgpu::ShaderSource::Wgsl(free_text.into())}));
+        let free=(inputs.source!=free_text).then(||crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor{label:Some("forward lit game-free"),source:wgpu::ShaderSource::Wgsl(free_text.into())}));
         let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:None,bind_group_layouts:&[Some(layout0),Some(&layout),Some(&surface_layout)],immediate_size:0});
         let shaders=LitShaders{free:free.unwrap_or_else(||module.clone()),module,pl,prepass:inputs.prepass,corner:crate::shaders::has_corner(&inputs.source)};
         // No anisotropy: on an Adreno 740 anisotropic taps cost the shade

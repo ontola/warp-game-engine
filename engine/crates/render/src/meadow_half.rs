@@ -52,7 +52,7 @@ impl DepthSeed {
         let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label:Some("meadow depth seed"),bind_group_layouts:&[Some(&layout)],immediate_size:0,
         });
-        let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let shader=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
             label:Some("meadow depth seed"),source:wgpu::ShaderSource::Wgsl(include_str!("shaders/meadow_half_depth.wgsl").into()),
         });
         let pipeline=gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {

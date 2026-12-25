@@ -58,7 +58,7 @@ fn bind(gpu:&Gpu,layout:&wgpu::BindGroupLayout,items:&[(u32,wgpu::BindingResourc
     gpu.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("terrain trace"),layout,entries:&items.iter().map(|(binding,resource)|wgpu::BindGroupEntry{binding:*binding,resource:resource.clone()}).collect::<Vec<_>>()})
 }
 fn pipeline(gpu:&Gpu,layout:&wgpu::BindGroupLayout,source:&str,entry:&str)->wgpu::ComputePipeline{
-    let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor{label:Some(entry),source:wgpu::ShaderSource::Wgsl(source.into())});
+    let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor{label:Some(entry),source:wgpu::ShaderSource::Wgsl(source.into())});
     let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some(entry),bind_group_layouts:&[Some(layout)],immediate_size:0});
     gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor{label:Some(entry),layout:Some(&pl),module:&module,entry_point:Some(entry),compilation_options:Default::default(),cache: gpu.pipeline_cache()})
 }
