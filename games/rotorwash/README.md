@@ -19,7 +19,13 @@ you can use: the pilot behind two big displays with an up-front caution display
 and standby gauges, the gunner in front behind the sight display between its
 two handgrips. Every switch has its printed label. The start-up
 checklist is a sheet of paper on a clipboard, and each finished step is struck
-through in pen. The gunner aims with the head (helmet sight) or
+through in pen, with the scratch of it and a tap in the hand. The machine answers
+each step besides the switch's click (`app/src/wake.rs`): lamps light for a lamp
+test, the boost pump labours until the fuel pressure is up, brakes hiss and
+knock, generators thump and make the lamps dip, the stability system twitches the
+stick, fuel lights with a whoomp, and loose parts and the hands shake with the
+APU and the blades. Two rising notes and the up-front display (`PWR 1 IDLE`) say
+when the machine has caught up and the next lever wants moving. The gunner aims with the head (helmet sight) or
 through the TADS, the nose sight: a gyro-steadied camera with four fields of
 view in day colour, night vision or thermal. In the headset the gunner looks
 all round from under the nose, the cockpit and the airframe gone, in stereo:
@@ -160,7 +166,7 @@ pixels wide alike: a view more is fixed work.
 | `sim/` (package `rotorwash`) | everything that decides: flight model (`flight.rs`), aircraft systems and the start-up (`systems.rs`), cockpit switches and picking (`cockpit.rs`), mission (`mission.rs`), the world tick (`lib.rs`). No renderer; `cargo test -p rotorwash`. |
 | `data/cockpit.luau` | where every panel, switch plate, switch and display sits, per seat, and what is printed there. Switches are read at each new sortie (Enter); the modelled parts at the next start. |
 | `data/mission.luau` | checklist, objective, targets and what stands round them (`scenery`, shapes in `app/src/camp.rs`; a change there shows after a restart). |
-| `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), the camp (`camp.rs`), the worn ground and dirt roads of camp and base (`yard.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
+| `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), the camp (`camp.rs`), the worn ground and dirt roads of camp and base (`yard.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), how the machine answers the start-up (`wake.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
 | `sim/src/crew.rs` | the computer crew: an AI pilot that works the checklist, lifts off and flies the route to a hold short of the objective; an AI gunner that finds and shoots targets. | |
 | `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Judge a change with `warp-audio render FILE --sound NAME`. The rotor and the engines are held to recordings of real helicopters, by octave and by pulse (noise bursts at 19 Hz, no clean tones); the recordings are on branch `claude/rotorwash-media`, `ref/`. |
 | `assets/apache/` | the airframe, copied from Donut Patrol (CC BY 4.0, see its CREDITS.md). |

@@ -10,6 +10,8 @@ use glam::{Vec2, Vec3};
 use render::hud::{FontFace, HudDrawList, HudImage, ImageFilter, TextAlign, TextRun};
 use render::picture::Picture;
 use crate::art;
+use crate::wake::{Waiting, Wake};
+use rotorwash::mission::Phase;
 use rotorwash::cockpit::Seat;
 use rotorwash::systems::{EngineState, Lever};
 use rotorwash::{Page, World};
@@ -145,6 +147,12 @@ pub fn draw(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, reli
             pen.text("SELF TEST", [256.0, 226.0], 40.0, GREEN, TextAlign::Center);
             pen.frame([136.0, 266.0, 240.0, 22.0], 2.0, DIM);
             pen.rect([140.0, 270.0, 232.0 * (sys.avionics / 3.0).clamp(0.0, 1.0), 14.0], GREEN);
+            // Its tests tick off one by one.
+            for (k, name) in ["MEMORY", "GRAPHICS", "NAVIGATION", "SENSORS"].into_iter().enumerate() {
+                let y = 322.0 + k as f32 * 30.0;
+                if sys.avionics > 0.35 + k as f32 * 0.6 { pen.text(name, [140.0, y], 24.0, DIM, TextAlign::Left); }
+                if sys.avionics > 0.8 + k as f32 * 0.6 { pen.text("OK", [372.0, y], 24.0, GREEN, TextAlign::Right); }
+            }
         }
         return;
     }
@@ -364,7 +372,7 @@ pub const PAPER: [f32; 4] = [0.93, 0.91, 0.83, 1.0];
 
 /// The start-up checklist on paper: printed once, each finished step struck
 /// through in pen. 384 by 512 units of the layer.
-pub fn paper(list: &mut HudDrawList, world: &World) {
+pub fn paper(list: &mut HudDrawList, world: &World, wake: &Wake) {
     const INK: [f32; 4] = [0.10, 0.10, 0.11, 1.0];
     const GREY: [f32; 4] = [0.42, 0.41, 0.38, 1.0];
     const PEN: [f32; 4] = [0.08, 0.14, 0.55, 1.0];
@@ -391,17 +399,17 @@ pub fn paper(list: &mut HudDrawList, world: &World) {
             let wild = |k: usize| ((i * 7 + k * 13) as f32 * 1.7).sin();
             let (a, b) = (Vec2::new(32.0 + wild(0) * 5.0, top + wild(1) * 3.0), Vec2::new(W - 16.0 + wild(2) * 6.0, top + wild(3) * 3.5));
             let at = |t: f32| a.lerp(b, t) + Vec2::Y * ((t * 3.1 + i as f32).sin() * 1.6);
-            for k in 0..12 { pen.line(at(k as f32 / 12.0), at((k + 1) as f32 / 12.0), 2.6, PEN); }
+            for k in 0..(wake.stroke(i) * 12.0).ceil() as usize { pen.line(at(k as f32 / 12.0), at((k + 1) as f32 / 12.0), 2.6, PEN); }
         }
         y += row;
     }
 }
 
 /// The up-front display (the layer's top strip) and the standby gauges.
-pub fn aux(list: &mut HudDrawList, world: &World) {
+pub fn aux(list: &mut HudDrawList, world: &World, wake: &Wake) {
     let mut pen = Pen::new(list, 4);
     let sys = &world.systems;
-    if sys.dc() {
+    if sys.dc() && !wake.dip() {
         // Amber text, three columns as on the real one: warnings, cautions, advice.
         let deep = art::UFD[3] * S;
         let columns = [("WARN", true), ("CAUTION", false)];
@@ -409,17 +417,31 @@ pub fn aux(list: &mut HudDrawList, world: &World) {
             let x = 10.0 + k as f32 * 178.0;
             let list: Vec<_> = sys.cautions.iter().filter(|c| c.warning() == warning).collect();
             pen.text(title, [x, 14.0], 15.0, DIM, TextAlign::Left);
+            if wake.lamp_test() { pen.text("LAMP TEST", [x, 40.0], 24.0, if warning { RED } else { AMBER }, TextAlign::Left); continue; }
             for (row, c) in list.iter().rev().take(3).enumerate() {
                 let short = c.text().split([':', '-']).next().unwrap_or("").trim().to_string();
                 pen.text(short, [x, 34.0 + row as f32 * 20.0], 19.0, if warning { RED } else { AMBER }, TextAlign::Left);
             }
             pen.line(Vec2::new(x + 168.0, 6.0), Vec2::new(x + 168.0, deep - 6.0), 1.0, DIM);
         }
-        let radio = [("LINK", if world.flying.is_some() { "ON CTRL" } else { "NO CTRL" }.to_string()), ("ROUNDS", world.rounds_left.to_string()), ("TIME", { let t = world.tick as u32 / 120; format!("{:02}:{:02}", t / 60, t % 60) })];
-        for (row, (name, value)) in radio.into_iter().enumerate() {
+        let time = { let t = world.tick as u32 / 120; ("TIME", format!("{:02}:{:02}", t / 60, t % 60), GREEN) };
+        let rows = if world.progress.phase == Phase::StartUp {
+            // While it wakes: the fuel, and what the crew is waiting for or
+            // which lever wants moving now.
+            let psi = wake.fuel * 32.0;
+            let busy = match Wake::waiting(world) {
+                Some(Waiting::For(name, share)) => (name, format!("{:.0} %", share * 100.0), AMBER),
+                Some(Waiting::Lever(i)) => ("", format!("PWR {} IDLE", i + 1), if world.tick / 20 % 2 == 0 { GREEN } else { DIM }),
+                None => ("LINK", if world.flying.is_some() { "ON CTRL" } else { "NO CTRL" }.to_string(), GREEN),
+            };
+            [("FUEL", format!("{psi:.0} PSI"), if psi > 28.0 { GREEN } else { AMBER }), busy, time]
+        } else {
+            [("LINK", if world.flying.is_some() { "ON CTRL" } else { "NO CTRL" }.to_string(), GREEN), ("ROUNDS", world.rounds_left.to_string(), GREEN), time]
+        };
+        for (row, (name, value, colour)) in rows.into_iter().enumerate() {
             let y = 18.0 + row as f32 * 26.0;
             pen.text(name, [366.0, y], 17.0, DIM, TextAlign::Left);
-            pen.text(value, [504.0, y], 21.0, GREEN, TextAlign::Right);
+            pen.text(value, [504.0, y], 21.0, colour, TextAlign::Right);
         }
     }
     // Standby attitude: a gyro of its own, so always alive.

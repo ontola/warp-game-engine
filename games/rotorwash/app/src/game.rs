@@ -4,6 +4,7 @@ use crate::displays::{self, Relief};
 use crate::fly::{self, Fly};
 use crate::land::{self, Land};
 use crate::rig::{self, Layout};
+use crate::wake::Wake;
 use crate::wrecks::Wrecks;
 use app::{Buttons, Controls, Draw, Frame, Game, KeyCode};
 use glam::{Affine3A, Quat, Vec2, Vec3, Vec4};
@@ -97,6 +98,8 @@ pub struct Rotorwash {
     sparks: GpuParticles,
     /// Remembered ground heights round the aircraft.
     land: RefCell<land::Memory>,
+    /// How the machine answers its crew during the start-up.
+    pub wake: Wake,
     /// Both seats to the computer, for checks.
     autocrew: bool,
     /// Seconds since one of the gunner's rounds hit a vehicle.
@@ -281,7 +284,7 @@ impl Rotorwash {
         let base = Vec3::new(site.x, fly.ground(site.x, site.y) - frame.wheels[0].y + 0.02, site.y);
         let plan = Plan::place(&def, base, heading, |x, z| fly.ground(x, z));
         let mut game = Self { world: World::new(cockpit.clone(), plan), fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 7],
-            relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: [TargetKind::Truck, TargetKind::Aa].map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::default(), since_hit: 9.0, autocrew: false, fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
+            relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: [TargetKind::Truck, TargetKind::Aa].map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::default(), since_hit: 9.0, autocrew: false, wake: Wake::default(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
         game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
         if game.opts.remember { game.settings = Settings::load(); }
         game.start_sortie();
@@ -358,6 +361,7 @@ impl Rotorwash {
         self.crew = [Crew::new(), Crew::new()];
         self.message = None;
         self.wrecked = 0.0;
+        self.wake = Wake::default();
         if let Some(s) = &mut self.sounds { s.restart(); }
     }
 
@@ -742,6 +746,7 @@ impl Rotorwash {
                 _ => {}
             }
         }
+        self.wake.tick(&self.world);
         self.burn();
         let fly = &self.fly;
         self.wrecks.tick(|x, z| fly.ground(x, z));
@@ -751,7 +756,7 @@ impl Rotorwash {
         let radio = self.message.as_ref().is_some_and(|m| said.as_ref() != Some(&m.0));
         if let (Some(s), Some(v)) = (&mut self.sounds, self.views.first()) {
             let gaze = if v.outside { Vec3::NEG_Z } else { self.gaze.unwrap_or_else(|| rig::head_dir(v.yaw, v.pitch)) };
-            s.tick(&self.world, v.seat, gaze, v.outside, radio);
+            s.tick(&self.world, &self.wake, v.seat, gaze, v.outside, radio);
         }
         if let Some((mix, pcm)) = &mut self.tape {
             let from = pcm.len();
@@ -873,7 +878,7 @@ impl Rotorwash {
         // explosions stay whole (RW_FULL_BLASTS=0 for measuring).
         if let Some(r) = frame.renderer_mut().filter(|_| !self.fx_ready) { r.set_full_explosions(std::env::var("RW_FULL_BLASTS").as_deref() != Ok("0")); }
         if let (Some(layout), Some(renderer)) = (&mut self.layout, frame.renderer()) {
-            let instances = layout.pose(&self.world, alpha, &watch, &self.wrecks, time);
+            let instances = layout.pose(&self.world, alpha, &watch, &self.wake, &self.wrecks, time);
             renderer.update_instances(frame.gpu, layout.first(), &instances)?;
             clock.lap("aircraft and vehicles");
             renderer.set_camera_up_axes(&views.iter().map(|v| v.1).collect::<Vec<_>>());
@@ -890,6 +895,7 @@ impl Rotorwash {
             self.fx.flush(frame.gpu, renderer, time)?;
             self.sparks.flush(frame.gpu, renderer, time)?;
             layout.debris.flush(frame.gpu, renderer)?;
+            renderer.set_local_lights(&rig::strobe_lights(&self.world))?;
             clock.lap("effects");
             // One display a frame: the next of the seven that has changed.
             if self.screen.is_none() { self.screen = Some(render::screen::Screen::new(frame.gpu)?); }
@@ -898,9 +904,9 @@ impl Rotorwash {
                 self.screen_turn += 1;
                 let mut list = HudDrawList::new([render::screen::SIZE; 2]);
                 let (layer, back) = match k {
-                    4 => { displays::aux(&mut list, &self.world); (layout.aux, [0.004, 0.004, 0.004, 1.0]) }
+                    4 => { displays::aux(&mut list, &self.world, &self.wake); (layout.aux, [0.004, 0.004, 0.004, 1.0]) }
                     5 => { displays::tedac(&mut list, &self.world); (layout.tedac, [0.0, 0.012, 0.004, 1.0]) }
-                    6 => { displays::paper(&mut list, &self.world); (layout.paper, displays::PAPER) }
+                    6 => { displays::paper(&mut list, &self.world, &self.wake); (layout.paper, displays::PAPER) }
                     _ => {
                         let (seat, side) = (Seat::from_index(k / 2), k % 2);
                         displays::draw(&mut list, &self.world, seat, side, self.relief.as_ref());

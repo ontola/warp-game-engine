@@ -371,7 +371,13 @@ impl World {
             "sas" => flip(&mut sys.sas),
             "anti_collision" => flip(&mut sys.anti_collision),
             "nav_lights" => flip(&mut sys.nav_lights),
-            "park_brake" => { sys.park_brake = if forward { !sys.park_brake } else { true }; }
+            "park_brake" => {
+                let held = sys.park_brake;
+                sys.park_brake = if forward { !held } else { true };
+                // The wheels were braced against it: the aircraft sinks a
+                // little into its struts and comes back up.
+                if held && !sys.park_brake && self.on_ground { self.body.vel.y -= 0.35; }
+            }
             "master_arm" => flip(&mut sys.master_arm),
             "gun" => flip(&mut sys.gun),
             "mfd_l" => flip(&mut sys.mfd[si][0]),
