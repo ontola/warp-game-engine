@@ -570,6 +570,15 @@ The painted crowns take the trees' own colours and light (`canopy_forest_sites`)
 not the landscape's palette and the self-shade of voxel trees
 (`recipe_forest_sites`), so no band shows where they take over.
 
+A game embedding Terrain Fly can fell a tree: `Fly::fell(foot, away)` takes the
+`foot` that `Fly::trees` gave. The tree topples over its foot, away from the hit,
+comes to lie on the ground and stays (`terrain_fly/felling.rs`). It is out of
+`Fly::trees` at once, so nothing hits it any more. It keeps its own slot in the
+card forest: model, distant strips and shadow are those of the standing tree. In
+the GPU forest it disappears at the next planting, without a fall. The painted
+copy past the drawn trees (2400 m) stays. `Fly::unfell` puts all of them back.
+To look at it: `--dump N DIR --dump-sparse --dump-every 55 --fell-at 1`.
+
 Shrubs come from `engine/assets/shrubs` (baked by `games/bake_woodland.py`):
 one model of at most 96 triangles, then strips. They stand within 400 m and
 appear there without a fade, about three pixels tall at 1440p. A scene with `--grass` still
