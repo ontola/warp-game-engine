@@ -38,8 +38,20 @@ A slot now remembers where its shard waits, and one sorted look at the pool
 serves a whole tick. Filling the collision grid (`Occupancy::fill_box`) writes
 runs of whole words instead of testing every voxel; that was 0.8% and made no
 difference that could be measured. The bench now reports laying out the next
-arena (22 to 26 ms, between rounds) apart from the ticks. It never uploads, so
-its waiting list grows longer than in the game and its gain is an upper bound.
+arena (12 to 14 ms, between rounds) apart from the ticks.
+
+Scene update in ms, two runs each, both with the faster grid fill, so this is
+the debris change alone:
+
+| | mean | p95 | longest |
+|---|---|---|---|
+| seed 2, before | 0.23, 0.24 | 1.16, 1.28 | 7.6, 7.6 |
+| seed 2, after | 0.13, 0.14 | 0.54, 0.56 | 5.9, 5.8 |
+| seed 52, before | 0.20, 0.20 | 0.78, 0.78 | 5.4, 5.4 |
+| seed 52, after | 0.15, 0.21 | 0.48, 0.64 | 5.1, 6.9 |
+
+The bench never uploads, so its waiting list grows longer than in the game and
+the gain is an upper bound.
 
 ## Blasts in sunlight
 
