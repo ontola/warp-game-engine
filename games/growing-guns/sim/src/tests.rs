@@ -547,6 +547,29 @@ fn bots_play_rounds_deterministically() {
     assert!(a.1 >= 2, "bots finished {} rounds in two minutes", a.1);
 }
 
+/// Bots are as blind in a fog round as the players are.
+#[test]
+fn a_bot_does_not_shoot_through_the_fog() {
+    let shoots = |fog: bool, metres: f32| {
+        let mut w = flat_world();
+        // Room for 60 m between the stands.
+        w.arena.size = 160.0;
+        w.arena.build_chunks();
+        w.players[1].bot = true;
+        w.modifier = fog.then_some(Modifier::Fog);
+        w.players[0].health = 100_000;
+        (0..180).any(|_| {
+            w.players[1].pos = Vec3::new(0.0, HALF_HEIGHT, -metres);
+            let ammo = w.players[1].ammo;
+            idle(&mut w, 1);
+            w.players[1].ammo < ammo
+        })
+    };
+    assert!(shoots(false, 60.0), "in clear air");
+    assert!(!shoots(true, 60.0), "across the arena in fog");
+    assert!(shoots(true, 20.0), "close by in fog");
+}
+
 /// Coop on an endless flat floor, cage open, bots paused (enemies stand
 /// still and hold fire). `bots[i]` marks an empty seat.
 fn coop_world(bots: &[bool]) -> World {

@@ -15,6 +15,8 @@ impl Clock {
         Self(ON.get_or_init(|| render::switches::CPU_SPANS.on()).then(Instant::now))
     }
 
+    pub fn on(&self) -> bool { self.0.is_some() }
+
     /// The time since the last lap went into `system`.
     pub fn lap(&mut self, system: &'static str) {
         let Some(from) = &mut self.0 else { return };

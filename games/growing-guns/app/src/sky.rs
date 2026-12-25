@@ -13,6 +13,7 @@
 //!   for a whole day).
 //!
 //! Chosen with `--sky` (or `GG_SKY`), and at runtime with the `sky` command.
+use growing_guns::Modifier;
 use render::atmosphere::{AtmosphereCache, BakeQuality, SolarState};
 use render::sky::{bake_live, exposure_for_elevation, DayTime, LiveSettings, LiveSky, PreparedSky, WeatherLook};
 use render::volumetric::Volumetric;
@@ -84,12 +85,15 @@ impl SkyChoice {
     }
 
     /// Seeded from the arena so clients and F12 replays agree without touching
-    /// gameplay RNG. Blackout overrides every selected mode, including cycles.
-    pub fn for_arena(&self, round: u32, seconds: f32, seed: u64, blackout: bool) -> Option<LiveSettings> {
+    /// gameplay RNG. Blackout overrides every selected mode, including cycles;
+    /// fog keeps the time of day and makes the weather mist.
+    pub fn for_arena(&self, round: u32, seconds: f32, seed: u64, modifier: Option<Modifier>) -> Option<LiveSettings> {
         let selected = if matches!(self, Self::Random) { Some(Self::random_settings(seed)) }
             else { self.settings(round,seconds) };
-        let selected = if blackout {
+        let selected = if modifier == Some(Modifier::Blackout) {
             Some(LiveSettings::preset(DayTime::Night,selected.map_or(WeatherLook::Clear,|s|s.atmosphere)))
+        } else if modifier == Some(Modifier::Fog) {
+            selected.map(|s| s.with_atmosphere(WeatherLook::Mist))
         } else {selected};
         selected.map(|s|if s.exposure()<MIN_EV100{s.with_exposure(MIN_EV100)}else{s})
     }
@@ -250,18 +254,20 @@ mod tests {
     fn random_skies_vary_reproducibly_and_blackouts_are_always_night() {
         let random=SkyChoice::parse("random").unwrap();let mut seen=std::collections::BTreeSet::new();
         for seed in 0..200 {
-            let sky=random.for_arena(1,0.0,seed,false).unwrap();
-            assert_eq!(Some(sky),random.for_arena(1,0.0,seed,false));
+            let sky=random.for_arena(1,0.0,seed,None).unwrap();
+            assert_eq!(Some(sky),random.for_arena(1,0.0,seed,None));
             seen.insert(format!("{}:{}",sky.time.key(),sky.atmosphere.key()));
             for mode in [random,SkyChoice::Godot,SkyChoice::parse("noon:mist").unwrap(),SkyChoice::parse("cycle:haze").unwrap()] {
-                let night=mode.for_arena(3,seed as f32,seed,true).unwrap();
+                let night=mode.for_arena(3,seed as f32,seed,Some(Modifier::Blackout)).unwrap();
                 assert_eq!(night.time,DayTime::Night);assert!(night.solar().elevation_degrees<0.0);
             }
         }
         assert_eq!(seen.len(),18);
         let choice=SkyChoice::parse("noon:mist").unwrap();
-        assert_eq!(choice.for_arena(2,0.0,1,true).unwrap().atmosphere,WeatherLook::Mist);
-        assert_eq!(choice.for_arena(3,0.0,2,false).unwrap().time,DayTime::Noon);
+        assert_eq!(choice.for_arena(2,0.0,1,Some(Modifier::Blackout)).unwrap().atmosphere,WeatherLook::Mist);
+        assert_eq!(choice.for_arena(3,0.0,2,None).unwrap().time,DayTime::Noon);
+        let fog=SkyChoice::parse("sunset").unwrap().for_arena(3,0.0,2,Some(Modifier::Fog)).unwrap();
+        assert_eq!((fog.time,fog.atmosphere),(DayTime::Sunset,WeatherLook::Mist));
     }
 
     #[test]

@@ -10,6 +10,8 @@ const STRIDE: f32 = 14.0;
 const STRIDES: usize = 26;
 /// Half the width of the road.
 const HALF: f32 = 2.0;
+/// Over how many points it narrows at its end.
+const FADE: usize = 6;
 
 /// A level plot `size` across at `centre`, turned by `yaw`, `height` up: grass,
 /// and the worn patch that covers most of it.
@@ -62,7 +64,9 @@ pub fn road(centre: Vec2, size: Vec2, height: f32, land: impl Fn(Vec2) -> Option
     // The yard itself is all wheel tracks: the road starts near its rim.
     let first = way[..end].iter().position(|p| ((*p - centre).abs() * 2.0 / size).max_element() > 0.7).unwrap_or(0);
     let way = &way[first..end];
-    let mut track = Track { points: way.iter().map(|p| Vec3::new(p.x, height, p.y)).collect(), half: vec![HALF; way.len()], closed: false };
+    // Its last stretch narrows to a path that the grass has closed over.
+    let half = (0..way.len()).map(|i| HALF * ((way.len() - i) as f32 / FADE as f32).min(1.0)).collect();
+    let mut track = Track { points: way.iter().map(|p| Vec3::new(p.x, height, p.y)).collect(), half, closed: false };
     track.fit_heights(|x, z| { let p = Vec2::new(x, z); if within(p) { height } else { land(p).unwrap_or(height) } }, 0.18, 40.0);
     for p in &mut track.points { if within(Vec2::new(p.x, p.z)) { p.y = height; } }
     track

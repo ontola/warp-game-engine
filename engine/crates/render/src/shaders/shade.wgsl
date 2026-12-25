@@ -687,7 +687,9 @@ fn dfao_visibility(p: vec3<f32>, n: vec3<f32>, refl: vec3<f32>) -> vec2<f32> {
 // in front (a wall edge, the gun) does not darken what is behind it, and
 // flat surfaces never occlude themselves. Room corners, the floor under a
 // couch and creases darken; a three-way ceiling corner stays continuous.
-fn screen_space_ao(px: vec2<i32>, size: vec2<u32>, p: vec3<f32>, n: vec3<f32>, dist: f32) -> f32 {
+// `grain`: the pixel the noise is taken at, the half-resolution pass's own
+// texel, so that neighbours there cover the noise as neighbours here do.
+fn screen_space_ao(px: vec2<i32>, size: vec2<u32>, p: vec3<f32>, n: vec3<f32>, dist: f32, grain: vec2<i32>) -> f32 {
     if gi.params.x < 0.5 || dist >= 48.0 { return 1.0; }
     let d0 = textureLoad(depth_tex, px, 0);
     if d0 <= 0.0001 { return 1.0; }
@@ -699,7 +701,7 @@ fn screen_space_ao(px: vec2<i32>, size: vec2<u32>, p: vec3<f32>, n: vec3<f32>, d
     // At native resolution without TAA, keep the sampling pattern fixed
     // between frames while evaluating the current depth and normals.
     let temporal = light.fog_sampling.y != 0.0;
-    let xi = trace_hash(px, select(7.0, light.fog_sampling.x * 16.0 + 7.0, temporal));
+    let xi = trace_hash(grain, select(7.0, light.fog_sampling.x * 16.0 + 7.0, temporal));
     var occlusion = 0.0;
     for (var dir_i = 0u; dir_i < 2u; dir_i++) {
         let angle = (xi.x + f32(dir_i) * 0.5) * PI;
@@ -3922,7 +3924,7 @@ fn unpack_shares(w: u32) -> vec3<f32> {
 
 fn pixel_ao(g: FullPixel) -> f32 {
     if SHADE_PROBE == 11u || SHADE_PROBE == 4u || SHADE_PROBE == 6u { return 1.0; }
-    return screen_space_ao(g.px, g.size, g.p, g.n, g.dist);
+    return screen_space_ao(g.px, g.size, g.p, g.n, g.dist, g.px);
 }
 
 @compute @workgroup_size(8, 8)
@@ -3982,26 +3984,28 @@ fn shade_half_ao(@builtin(global_invocation_id) gid: vec3<u32>) {
         let dist = length(to_eye);
         var n = normalize(cross(depth_step(px, vec2<i32>(1, 0), size, depth, p), depth_step(px, vec2<i32>(0, 1), size, depth, p)));
         if dot(n, to_eye) < 0.0 { n = -n; }
-        texel = vec2<f32>(1.0 - screen_space_ao(px, size, p, n, dist), min(dist, 60000.0));
+        texel = vec2<f32>(1.0 - screen_space_ao(px, size, p, n, dist, vec2<i32>(gid.xy)), min(dist, 60000.0));
     }
     textureStore(half_ao_out, vec2<i32>(gid.xy), vec4<u32>(pack2x16float(texel), 0u, 0u, 0u));
 }
 
-// The four half-resolution texels around a pixel, those at its own distance first.
+// The nine half-resolution texels around a pixel, those at its own distance
+// first: enough of them to average the noise of four rays each.
 fn half_ao(g: FullPixel) -> f32 {
     let at = vec2<f32>(g.px) * 0.5;
-    let base = vec2<i32>(floor(at));
-    let f = at - vec2<f32>(base);
+    let base = vec2<i32>(round(at));
     let last = vec2<i32>((g.size + 1u) / 2u) - 1;
     var sum = vec2<f32>(0.0, 0.0);
-    for (var k = 0; k < 4; k++) {
-        let o = vec2<i32>(k & 1, k >> 1u);
-        let texel = unpack2x16float(textureLoad(half_ao_in, min(base + o, last), 0).r);
-        let side = mix(1.0 - f, f, vec2<f32>(o));
-        let off = abs(texel.y - g.dist) / (0.02 * g.dist + 0.01);
-        // Never quite zero: a pixel thinner than the blocks takes what is there.
-        let w = (side.x * side.y + 1e-3) * max(exp2(-off * off), 1e-4);
-        sum += vec2<f32>(texel.x, 1.0) * w;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let q = base + vec2<i32>(x, y);
+            let texel = unpack2x16float(textureLoad(half_ao_in, clamp(q, vec2<i32>(0), last), 0).r);
+            let tent = max(1.5 - abs(vec2<f32>(q) - at), vec2<f32>(0.0));
+            let off = abs(texel.y - g.dist) / (0.02 * g.dist + 0.01);
+            // Never quite zero: a pixel thinner than the blocks takes what is there.
+            let w = (tent.x * tent.y + 1e-3) * max(exp2(-off * off), 1e-4);
+            sum += vec2<f32>(texel.x, 1.0) * w;
+        }
     }
     return 1.0 - sum.x / sum.y;
 }
