@@ -49,31 +49,35 @@ keeps its nose on them, so that the gunner always has something in reach
 (`crew::find_hold`, `crew::in_the_gunners_arc`). Damage wears off after five seconds out of the
 fire.
 
-There are four sorties in the same valley; the start menu changes from one to
-the next, `--escort` begins with the second `--city` with the third and `--protest` with the last. **Ridge Watch** flies to a camp
-and clears it. **Road Home** protects a white car that drives five kilometres
-over the valley road, through a village and then down the narrow street between
+The sorties are one story in one valley, and each goes on to the next in the air.
+**Open Sky** (`--guns`, the first) takes out the four anti-aircraft guns that the
+army of a corrupt president has put round the town, each with a few riflemen.
+**Hold Fire** (`--protest`) is over the same square: 3,500 people march before
+the ministry, and the regime's soldiers stand across the street. First
+there is only looking: soldiers, squads in the side streets, men on roofs and
+two pick-ups count as found once somebody has
+had a good look at them, a squad at a time. Who shoots now has lost. The
+soldiers fire in the air, take aim and, a minute or so after the helicopter
+came, shoot into the crowd, which drops its signs and runs. From then on they
+may be stopped, and the computer gunner joins in. More than 60 people dead by them or 10 by us
+ends it. All of it is in `protest` in `data/mission.luau`.
+**Road Home** (`--escort`) gets the leader of the opposition out. Their car waits
+in the street before a house beside the market; once the helicopter is with it
+they and two guards come out of the front door and get in, and it drives five
+kilometres to a safe house in the mountains, where they walk inside: through a
+village and then down the narrow street between
 the tower blocks of a ski resort, where the helicopter has to follow it: blades
-that touch a wall cost a lot, flying into one ends it. The car waits until the helicopter is with it, and then
-another half a minute. Pick-ups with a gun on the bed stand at the end of side
+that touch a wall cost a lot, flying into one ends it. Pick-ups with a gun on the bed stand at the end of side
 paths and drive out of them at it, now and then one with a rocket launcher, and
 men with rifles wait along the way, to be taken out before the car gets there.
-**Market Day** is a town of 24 blocks with a market, offices and glass towers,
+
+Two more stand on their own in the start menu: **Ridge Watch** (`--camp`), a camp to clear,
+and **Market Day** (`--city`), a town of 24 blocks with a market, offices and glass towers,
 and 10,000 people in its streets (`--people N`, to try 0 to 40,000). Eighteen
 armed men and two gun trucks hide among them and on the roofs. Shots and
 explosions make the people run and scream; hitting more than 20 ends it. The
 computer gunner holds its fire while anybody stands within three metres of what
 it aims at, and the computer pilot circles over the roofs.
-**Hold Fire** is the same town on another day: 3,500 people march on the square
-before the ministry, and the regime's soldiers stand across the street. First
-there is only looking: soldiers, squads in the side streets, men on roofs and
-two anti-aircraft guns, one of them on a roof, count as found once somebody has
-had a good look at them, a squad at a time. Who shoots now has lost. The
-soldiers fire in the air, take aim and, a minute or so after the helicopter
-came, shoot into the crowd, which drops its signs and runs. From then on they
-may be stopped, the anti-aircraft guns (red frames) before anything else: the
-computer gunner does the same. More than 60 people dead by them or 10 by us
-ends it. All of it is in `protest` in `data/mission.luau`.
 
 The driver calls out on the radio what comes from where. A bar shows how the car
 is doing and how much road is left; it is lost at zero.
@@ -90,7 +94,8 @@ it is hit (`crew::Guard`).
 
 The men are Warp Humans (`app/src/soldiers.rs`, their blood `app/src/blood.rs`): a shell throws them, takes a limb
 or tears them apart, and blood and pieces are warm to the thermal sight until they
-cool. A vehicle that is shot often burns first and blows up later, or burns out. The computer crew can play either seat of both.
+cool. The man on a pick-up falls like them, and so do the people of the town: up to 12 for one hit
+and 24 at a time turn from walkers of the crowd into such bodies in the same clothes, the rest lie down. A vehicle that is shot often burns first and blows up later, or burns out. The computer crew can play either seat of both.
 
 In the headset the hands work the cockpit: a fingertip pushes keys and throws
 switches the way it pushes them, a grip held on a power lever moves it through

@@ -89,3 +89,4 @@ session will hit too; remove it when the cause is fixed.
 | Innerscene models arrive as a dummy file | It blocks bulk downloads after about 14. Ask a person to download more; do not work around it. |
 | A mountain or hill model has a black rim along its crests | Its material is two-sided, so the engine turns the smooth normal over where it points away from the eye. Export land single-sided (`use_backface_culling`), and in `surface.wgsl` keep the normal facing the eye (`ha_mountain`). |
 | A Blender bake leaves holes or black faces | Update normals before triangulating (`bm.normal_update()`), and keep source surfaces slightly proud of the low-poly face. |
+| A whole crowd of Warp Humans turns darker or lighter in one frame while the camera zooms in | Everybody changed to a finer body at the same size on screen, and the coarse one was lit differently. Light every body as an upright one, and give each person a threshold of their own (`own` in `humans.wgsl`). |

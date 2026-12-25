@@ -518,6 +518,39 @@ mod tests {
 
     fn site() -> Site { Site { at: Vec3::new(300.0, 40.0, -900.0), heading: 0.6 } }
 
+    /// The car gets out of every street end without driving through a house,
+    /// over a pavement or round a corner in one step.
+    #[test]
+    fn the_car_gets_out_by_every_street() {
+        let site = Site::default();
+        let houses = houses(&site);
+        for exit in exits() {
+            let way = way_out(exit);
+            assert!(way[0] == PICK_UP && *way.last().unwrap() == exit.0);
+            for w in way.windows(2) {
+                let steps = (w[0].distance(w[1]) / 2.0).ceil() as usize;
+                for k in 0..=steps {
+                    let p = w[0].lerp(w[1], k as f32 / steps.max(1) as f32);
+                    assert!(crate::village::roofs(&houses, p.x, p.y).is_none(), "{exit:?}: a house at {p}");
+                    let paved = blocks().any(|b| { let d = (p - Site::block(b)).abs() - PAVED * 0.5; d.x < -1.0 && d.y < -1.0 });
+                    assert!(!paved, "{exit:?}: the pavement at {p}");
+                }
+            }
+            for w in way.windows(3) { assert!((w[1] - w[0]).normalize_or(Vec2::X).dot((w[2] - w[1]).normalize_or(Vec2::X)) > 0.9, "{exit:?}: a kink at {}", w[1]); }
+        }
+    }
+
+    /// Whoever walks on a pavement meets nobody in their own lane.
+    #[test]
+    fn lanes_go_one_way() {
+        let crowd = Crowd::new(&Site::default(), 10_000);
+        let ring = &crowd.rings[0];
+        let mut lanes = std::collections::HashMap::<i32, Vec<f32>>::new();
+        for w in ring.who.clone().map(|i| &crowd.walks[i]).filter(|w| w.walk != 0.0) { lanes.entry((w.half.x - BUILT.x * 0.5).round() as i32).or_default().push(w.walk); }
+        assert_eq!(lanes.len(), LANES);
+        for (lane, paces) in lanes { assert!(paces.iter().all(|p| *p == paces[0]), "lane {lane}: {paces:?}"); }
+    }
+
     #[test]
     fn a_block_stays_on_its_pavement_and_streets_are_free() {
         let (site, houses) = (site(), houses(&site()));
