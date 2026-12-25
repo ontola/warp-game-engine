@@ -584,4 +584,31 @@ mod tests {
 
         assert_eq!(scene.textures.len(), 1);
     }
+
+    #[test]
+    fn only_card_trees_bring_their_own_colours() {
+        use crate::{procedural_terrain as terrain, scene::Material, tree_impostor::Canopy};
+        use bytemuck::Zeroable;
+        let asset = two_voxels();
+        let own = Vec3::new(0.1, 0.2, 0.05);
+        for cards in [false, true] {
+            let mut scene = Scene::default();
+            let ground = scene.add_material(Material::zeroed());
+            terrain::far_forest(&mut scene, ground, 420., 0.01, &Default::default());
+            terrain::pair_camera_forest(&mut scene, ground, false);
+            let first = (-scene.materials[ground as usize].scale) as usize - 1;
+            let palette = scene.materials[first].tint;
+            let at = glam::Vec2::ZERO;
+            if cards {
+                let mask = bake(&mut scene, &[&asset]).unwrap().remove(0);
+                let tree = Canopy { mask, colour: own, area: 4., height: 3. };
+                terrain::canopy_forest_sites(&mut scene, ground, &[(tree, 1.)], 1., at, None).unwrap();
+            } else {
+                terrain::recipe_forest_sites(&mut scene, ground, &[(&asset, 1.)], 1., at, None).unwrap();
+            }
+            let table = scene.materials[first + 2].roughness as usize;
+            assert_eq!(scene.materials[first].tint, if cards { own.to_array() } else { palette });
+            assert_eq!(scene.materials[table].metal, f32::from(u8::from(cards)));
+        }
+    }
 }

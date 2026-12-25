@@ -3644,9 +3644,7 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
     if gi.vol_dims.w != 0u && (gi.vol_dims.w & 4u) == 0u && sun_coverage_fade(light.shadow_view_proj, p, 0.45) > 0.0 {
         sun_transmittance = transmittance(p + n * sign(dot(n, l) + 1e-4) * 0.2, l, 50.0);
     }
-    // The projected forest is evaluated at full resolution. Keep its sun
-    // sample but skip walking the crown strips a second time here.
-    if (m.flags & 32768u) == 0u || far_forest_full_res(p, m.scale) {
+    if (m.flags & 32768u) == 0u {
         var out = invalid;
         out.z = rep;
         out.w = pack2x16float(vec2<f32>(1.0, sun_transmittance));
@@ -3663,6 +3661,8 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
     field_grass = 0.0;
     field_crown = 0.0;
     field_corner_y = vec3<f32>(pos_of(vi[0]).y, pos_of(vi[1]).y, pos_of(vi[2]).y);
+    // The projected forest is evaluated at full resolution (forest_over).
+    field_bare = far_forest_full_res(p, m.scale);
     let so = field_surface(si, m.layer);
     textureStore(terrain_coarse_out, cx, coarse_pack(so, field_sun, sun_transmittance, rep));
 }
@@ -4779,12 +4779,13 @@ fn terrain_material(g: FullPixel) -> FullSurface {
         field_corner_y = vec3<f32>(pos_of(g.vi[0]).y, pos_of(g.vi[1]).y, pos_of(g.vi[2]).y);
         var so: SurfaceOut;
         var coarse: CoarseSurface;
-        if TERRAIN_COARSE && max(length(fp.dx), length(fp.dy)) > COARSE_FOOTPRINT_M && !far_forest_full_res(p, g.m.scale) { coarse = coarse_surface(px, depth); }
+        if TERRAIN_COARSE && max(length(fp.dx), length(fp.dy)) > COARSE_FOOTPRINT_M { coarse = coarse_surface(px, depth); }
         if coarse.ok {
             so = coarse.so;
             field_sun = coarse.sun;
             field_grass = coarse.grass;
             field_crown = coarse.crown;
+            if far_forest_full_res(p, g.m.scale) { so = forest_over(si, so); }
         } else { so = field_surface(si, mat_layer); }
         if field_grass > 0.0 {
             // A tuft has many blade orientations. Suppress the continuous
