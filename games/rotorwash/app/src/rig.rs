@@ -361,7 +361,10 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     pieces.push(piece(upright, Pose::Fist(0)));
     pieces.push(piece(right, Pose::Fist(1)));
     for (side, name) in ["left", "right"].into_iter().enumerate() {
-        let shape = assets::gltf::load(scene, &assets.join(format!("controllers/{name}.glb")))?.mesh;
+        // Whole: it is only ever seen from close by, and its small parts go first.
+        let doc = assets::gltf::read(scene, &assets.join(format!("controllers/{name}.glb")))?;
+        let parts: Vec<_> = doc.nodes.iter().flat_map(|n| &n.primitives).map(|p| render::cluster::Part { vertices: &p.vertices, indices: &p.indices, material: p.material }).collect();
+        let shape = scene.add_mesh(&ClusterMesh::build_fixed(&parts, [0.0, 0.0, 0.0, 0.15]));
         pieces.push(piece(shape, Pose::Controller(side)));
     }
     for seat in [Seat::Pilot, Seat::Gunner] {

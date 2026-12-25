@@ -106,9 +106,10 @@ impl Look {
 
 /// The labels of hand `side`'s controller, which is at `grip` in the world, as
 /// the eye behind `project` sees them: they hang as far away as it does,
-/// upright to a head turned as `head`. What is pressed in `held` lights up.
+/// upright to a head turned as `head`. With both hands up (not `alone`) they
+/// all hang on the outside. What is pressed in `held` lights up.
 #[allow(clippy::too_many_arguments)]
-pub fn labels(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, grip: Affine3A, head: Quat, held: Buttons, stick: [f32; 2], project: impl Fn(Vec3) -> Option<[f32; 2]>, clip: [f32; 4]) {
+pub fn labels(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, grip: Affine3A, head: Quat, alone: bool, held: Buttons, stick: [f32; 2], project: impl Fn(Vec3) -> Option<[f32; 2]>, clip: [f32; 4]) {
     let (right, up) = (head * Vec3::X, head * Vec3::Y);
     let middle = grip.transform_point3(Vec3::new(0.0, -0.004, -0.025));
     let (Some(a), Some(b)) = (project(middle - up * 0.05), project(middle + up * 0.05)) else { return };
@@ -118,7 +119,7 @@ pub fn labels(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, gr
     let mut parts = does(world, seat, side);
     let across = |p: Part| (grip.transform_point3(p.at(side)) - middle).dot(right);
     parts.sort_by(|a, b| across(a.0).total_cmp(&across(b.0)));
-    let half = parts.len() / 2;
+    let half = if alone { parts.len() / 2 } else if side == 0 { parts.len() } else { 0 };
     for (column, parts) in [&mut parts].into_iter().flat_map(|p| { let (l, r) = p.split_at_mut(half); [l, r] }).enumerate() {
         let away = column as f32 * 2.0 - 1.0;
         let height = |p: Part| (grip.transform_point3(p.at(side)) - middle).dot(up) + if p == Part::Click { -0.001 } else { 0.0 };

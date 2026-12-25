@@ -2336,7 +2336,7 @@ mod tests {
         let at = w.plan.waypoints[0].pos;
         w.progress.waypoint = 0;
         // Behind the right shoulder and a little above.
-        let eye = at + Vec3::new(-30.0, 10.0, -200.0);
+        let eye = at + Vec3::new(-60.0, 20.0, -400.0);
         let mut list = HudDrawList::new([1280, 720]);
         waypoint_marks(&mut list, &w, |_| None, |p| { let d = p - eye; Vec3::new(d.x, d.y, -d.z) }, eye, [640.0, 360.0], [400.0, 200.0], 1.0, None, [0.0, 0.0, 1280.0, 720.0]);
         let tip = list.vertices[0].position;

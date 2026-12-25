@@ -50,19 +50,23 @@ keeps its nose on them, so that the gunner always has something in reach
 fire.
 
 The sorties are one story in one valley, and each goes on to the next in the air.
-**Open Sky** (`--guns`, the first) takes out the four anti-aircraft guns that the
-army of a corrupt president has put round the town, each with a few riflemen.
-**Hold Fire** (`--protest`) is over the same square: 3,500 people march before
-the ministry, and the regime's soldiers stand across the street. First
+**Hold Fire** (`--protest`, the first) is over the town's largest square: the
+leader of the opposition, the VIP, speaks to 3,500 people from a stage before
+the ministry. A team of ours guards them, in helmets with a blue flashing light
+and with blue marks, and the regime's soldiers stand across the street. First
 there is only looking: soldiers, squads in the side streets, men on roofs and
 two pick-ups count as found once somebody has
 had a good look at them, a squad at a time. Who shoots now has lost. The
 soldiers fire in the air, take aim and, a minute or so after the helicopter
 came, shoot into the crowd, which drops its signs and runs. From then on they
-may be stopped, and the computer gunner joins in. More than 60 people dead by them or 10 by us
+may be stopped, the anti-aircraft guns outside the town open up, and the
+computer gunner joins in. The VIP drops behind the stage; once no more than
+three soldiers have them in sight, or after 40 seconds, the team runs them 260 m
+through the streets to the car (`sim/src/exfil.rs`). Every enemy who sees them
+costs the VIP health; hitting two of our own loses it too. More than 60 people dead by them or 10 by us
 ends it. All of it is in `protest` in `data/mission.luau`.
-**Road Home** (`--escort`) gets the leader of the opposition out. Their car waits
-in the street before a house beside the market; once the helicopter is with it
+**Road Home** (`--escort`) goes on with the VIP in that car. Flown by itself, the
+car waits in the street before a house beside the market; once the helicopter is with it
 they and two guards come out of the front door and get in, and it drives five
 kilometres to a safe house in the mountains, where they walk inside: through a
 village and then down the narrow street between
@@ -71,7 +75,8 @@ that touch a wall cost a lot, flying into one ends it. Pick-ups with a gun on th
 paths and drive out of them at it, now and then one with a rocket launcher, and
 men with rifles wait along the way, to be taken out before the car gets there.
 
-Two more stand on their own in the start menu: **Ridge Watch** (`--camp`), a camp to clear,
+Three more stand on their own in the start menu: **Open Sky** (`--guns`), the four
+anti-aircraft guns round the town, each with a few riflemen, **Ridge Watch** (`--camp`), a camp to clear,
 and **Market Day** (`--city`), a town of 24 blocks with a market, offices and glass towers,
 and 10,000 people in its streets (`--people N`, to try 0 to 40,000). Eighteen
 armed men and two gun trucks hide among them and on the roofs. Shots and

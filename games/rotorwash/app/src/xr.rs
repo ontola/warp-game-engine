@@ -910,7 +910,7 @@ impl warp_xr::Game for VrGame {
             let Some(grip) = self.grips[i] else { continue };
             for (n, (list, e)) in marks.iter_mut().zip(&eyes).enumerate() {
                 let clip = [(n as u32 * size[0]) as f32, 0.0, size[0] as f32, size[1] as f32];
-                buttons::labels(list, &g.world, view.seat, i, craft * grip, head.orientation, self.keys.0, self.keys.1[i], into_eye(e, n, size), clip);
+                buttons::labels(list, &g.world, view.seat, i, craft * grip, head.orientation, !self.looks[1 - i].on, self.keys.0, self.keys.1[i], into_eye(e, n, size), clip);
             }
         }
         hud.optics.clear();
@@ -1154,7 +1154,7 @@ pub fn shot(game: Rotorwash, path: &str, eye: u32, frames: usize, pose: [f32; 5]
             for (e, x) in tracking.eyes.iter_mut().zip([-0.032, 0.032]) { e.pose = Pose { position: head.position + turned * (Vec3::X * x), orientation: turned }; }
             tracking.controls.mv[1] = stick;
             // 2: both hands up before the eyes, to see their buttons.
-            if grip == 2.0 { tracking.hands = [-0.11, 0.11].map(|x| Some(Pose { position: head.position + turned * Vec3::new(x, -0.03, -0.27), orientation: turned * Quat::from_rotation_x(1.0) })); }
+            if grip == 2.0 { for l in &mut vr.looks { l.on = true; } tracking.hands = [-0.11, 0.11].map(|x| Some(Pose { position: head.position + turned * Vec3::new(x, -0.03, -0.27), orientation: turned * Quat::from_rotation_x(1.0) })); }
             else if grip != 0.0 { tracking.controls.held.0 |= Buttons::RIGHT_SHOULDER; }
         }
         if out.is_some() { shown += 1; if shown >= frames.max(1) { break; } } else { std::thread::sleep(std::time::Duration::from_millis(50)); }
