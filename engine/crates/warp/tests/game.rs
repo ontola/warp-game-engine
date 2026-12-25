@@ -2059,6 +2059,8 @@ fn goose_trail_rules_and_phones() {
     let checks: u64 = out.split('\t').next().unwrap().trim().parse().unwrap_or_else(|_| panic!("rules: {out}"));
     assert!(checks > 1000, "rules checks: {out}");
     assert_eq!(g.command_line("lua return #debug.hidden()").unwrap().trim(), "0", "squares where a wall hides the goose from the camera");
+    let shortest: f64 = g.command_line("lua return math.min(table.unpack(debug.rolls(1)))").unwrap().trim().parse().unwrap();
+    assert!(shortest > 0.5, "a hard throw rolls further from every square: {shortest}");
     let idle = [Controls::default(), Controls::default()];
     for _ in 0..10 { g.tick(&idle); }
     let last = |g: &LuaGame, id: u64| state(g)["phones"]["last"].as_array().unwrap().iter().rev()
@@ -2071,7 +2073,8 @@ fn goose_trail_rules_and_phones() {
     assert_eq!(last(&g, ids[1])["yours"], json!(false));
     g.command_line(&format!(r#"phone {} {{"action":"throw"}}"#, ids[1])).unwrap();
     assert_eq!(last(&g, ids[1])["type"], "error", "not their turn");
-    g.command_line(&format!(r#"phone {} {{"action":"throw"}}"#, ids[0])).unwrap();
+    g.command_line(&format!(r#"phone {} {{"action":"throw","power":7,"aim":"left"}}"#, ids[0])).unwrap();
+    assert!(g.command_line("lua return state.show.dice_time").unwrap().starts_with("2.3"), "a phone's power is kept within 1");
     let view = last(&g, ids[0]);
     assert_eq!(view["busy"], json!(true));
     let dice = view["last"]["dice"].as_array().unwrap();

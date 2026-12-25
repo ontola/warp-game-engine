@@ -237,6 +237,18 @@ local solid: { { any } } = {
 -- The lens keeps this far from a wall.
 local AWAY = 0.45
 
+-- Whether something `r` wide can lie on the ground at `p`: clear of the
+-- stones, the buildings and the water.
+function M.open(p: vector, r: number): boolean
+	for q = 0, R.LAST do
+		if vector.magnitude(flat(M.spot(q) - p)) < r + 0.45 then return false end
+	end
+	for _, o in solid do
+		if vector.magnitude(flat(o[1] - p)) < o[2] + r then return false end
+	end
+	return vector.magnitude(flat(p)) < 12.6 and vector.magnitude(flat(POND - p)) > 1.5 + r
+end
+
 -- `eye` moved out of whatever it is in, sideways: it glides along a wall.
 function M.outside(eye: vector): vector
 	for _ = 1, 3 do

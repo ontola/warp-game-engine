@@ -41,7 +41,8 @@ h2, button { font-family: Crest, Georgia, serif; font-weight: 700 }
 #game { flex: 1; display: flex; flex-direction: column; gap: 9px }
 .fit { flex: 1; min-height: 210px; container-type: size; display: grid; place-items: center }
 
-.throw { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: stretch }
+.throw { display: flex; gap: 14px; justify-content: center; min-height: 58px }
+.throw button { flex: 1 }
 #dice { display: flex; gap: 9px; align-items: center }
 .die {
   width: 52px; height: 52px; padding: 7px; border-radius: 11px; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); place-items: center;
@@ -59,8 +60,31 @@ h2, button { font-family: Crest, Georgia, serif; font-weight: 700 }
   min-height: 58px; padding: 6px 10px; border: 0; font-size: 21px; line-height: 1.1; color: #1c130a;
   background: linear-gradient(#fff0c9, var(--brass) 45%, #97702a); box-shadow: inset 0 0 0 2px #fff5;
 }
-.throw button:disabled { color: var(--faint); background: linear-gradient(#33241a, #21160d); box-shadow: inset 0 0 0 2px var(--brass-dark) }
 .throw button:active:enabled { filter: brightness(1.15) }
+
+/* Your turn: the oak table over the whole screen with your dice on it. */
+#cast {
+  --die: min(34vw, 19vh, 150px);
+  position: fixed; inset: 0; z-index: 5; overflow: hidden; touch-action: none; text-align: center; padding-top: 9vh;
+  background: radial-gradient(circle at 50% 72%, #f7d98a2e, transparent 60%), linear-gradient(#120b0640, #120b06b3), url("art/oak.jpg") center / 512px #1d130b;
+  animation: deal .25s ease-out;
+}
+@keyframes deal { from { opacity: 0 } }
+#cast h2 { font-size: 38px; line-height: 1.1; color: var(--gold) }
+#how { font-size: 22px; margin-top: 8px; color: var(--cream) }
+#cast h2, #how, #arrow { transition: opacity .2s; pointer-events: none }
+#cast.held :is(#how, #arrow), #cast.thrown :is(h2, #how, #arrow) { opacity: 0 }
+#arrow { position: absolute; left: 50%; bottom: calc(12vh + var(--die) + 40px); width: 44px; height: 44px; margin-left: -22px; border: solid var(--brass); border-width: 7px 0 0 7px; transform: rotate(45deg); animation: up 1.3s ease-in-out infinite }
+@keyframes up { 0% { translate: 0 16px; opacity: 0 } 45% { opacity: 1 } 100% { translate: 0 -34px; opacity: 0 } }
+#hand {
+  position: absolute; left: 0; right: 0; bottom: 12vh; margin: auto; width: max-content; padding: 12px; border: 0; background: none; color: inherit;
+  display: flex; gap: calc(var(--die) * .16); touch-action: none; transition: transform .28s cubic-bezier(.2, .9, .3, 1.2);
+}
+#hand:focus-visible { outline: 3px solid var(--gold); border-radius: 16px }
+#hand .die { width: var(--die); height: var(--die); padding: calc(var(--die) * .13); border-radius: calc(var(--die) * .2); box-shadow: inset 0 -8px 12px #8a6d3f88, inset 0 3px 3px #fff, 0 14px 22px #000b; transition: box-shadow .15s }
+#hand .die i { width: calc(var(--die) * .19); height: calc(var(--die) * .19) }
+.held #hand .die { box-shadow: inset 0 -8px 12px #8a6d3f88, inset 0 3px 3px #fff, 0 34px 34px #0009 }
+.thrown #hand { transition-timing-function: cubic-bezier(.3, .3, .6, 1) }
 
 .frame { --cut: 15px; padding: 3px; width: min(100cqw, 100cqh); background: linear-gradient(160deg, var(--brass), var(--brass-dark) 45%, var(--brass)) }
 #map { position: relative; aspect-ratio: 1; background: url("art/map.webp") center / cover; clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 14px, 100% calc(100% - 14px), calc(100% - 14px) 100%, 14px 100%, 0 calc(100% - 14px), 0 14px) }
@@ -71,7 +95,7 @@ h2, button { font-family: Crest, Georgia, serif; font-weight: 700 }
 #map span.you { width: 27px; height: 27px; margin: -13.5px; z-index: 1 }
 #map span.turn { animation: beat 1.4s ease-in-out infinite }
 @keyframes beat { 50% { box-shadow: 0 0 0 1.5px #120b06, 0 0 0 8px #f7d98a66 } }
-@media (prefers-reduced-motion: reduce) { .plaque.yours, #map span.turn, .rolling .die { animation: none } #map span { transition: none } }
+@media (prefers-reduced-motion: reduce) { .plaque.yours, #map span.turn, .rolling .die, #arrow, #cast { animation: none } #map span { transition: none } }
 
 #players { list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px }
 #players li { --cut: 8px; display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 4px 11px; min-height: 42px }

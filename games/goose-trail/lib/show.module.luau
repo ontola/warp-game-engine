@@ -83,10 +83,60 @@ local function segments(ev): { any }
 	return segs
 end
 
-M.DICE_TIME = 1.5
+-- How far a square's outer side the dice lie from the goose.
+local ASIDE = 1.35
 
-function M.play(state, ev)
+-- The shot of a throw from `from` that ends at `to`, with the dice now at
+-- `dice`: from above, so the pips on top can be read. Middle, eye, distance, height.
+function M.dice_shot(from: number, to: vector, dice: vector): (vector, vector, number, number)
+	local goose = T.spot(from)
+	local far = magnitude((to - goose) * v(1, 0, 1))
+	local back, up = 3.0 + 0.36 * far, 3.5 + 0.32 * far
+	local at = lerp(goose, dice, 0.6)
+	local d = T.eye(from, T.SHOT[from + 1])
+	return at, at + d * back + v(0, up, 0) + vector.cross(d, v(0, 1, 0)) * 0.9, back, up
+end
+
+-- Where dice thrown with `power` (0..1) and `aim` (-1..1, to the camera's
+-- side) come to rest: further along the trail the harder the throw, and on
+-- open ground.
+local function landing(from: number, power: number, aim: number): vector
+	local d = T.eye(from, T.SHOT[from + 1])
+	local goose = T.spot(from) * v(1, 0, 1)
+	local along = T.dir(from) * v(1, 0, 1)
+	-- Room for both dice, in sight of the camera; where the trail bends in
+	-- the way, off it a little.
+	local o = T.out(from) * v(1, 0, 1)
+	for k = 10, 0, -1 do
+		for _, near in { d, -o, o } do
+			for aside = ASIDE, ASIDE + 0.9, 0.3 do
+				for turn = 0, if k == 0 then 0 else 6 do
+					local a = turn * 0.2 + aim * 0.15
+					local to = goose + near * aside + (along * cos(a) + near * sin(a)) * (power * k / 10 * 4.4)
+					if T.open(to, 0.85) then
+						local _, eye = M.dice_shot(from, to, to)
+						if T.sees(eye, to) and T.sees(eye, goose) then return to end
+					end
+				end
+			end
+		end
+	end
+	return goose + d * ASIDE
+end
+
+-- For the tests: how far the dice go from each square, soft and hard.
+function M.rolls(power: number): { number }
+	local out = {}
+	for q = 0, R.LAST - 1 do table.insert(out, magnitude(landing(q, power, 0) - landing(q, 0, 0))) end
+	return out
+end
+
+-- How long the dice of the running throw take.
+function M.dice_time(state): number return state.show.dice_time or 1.5 end
+
+function M.play(state, ev, power: number, aim: number)
 	local s = state.show
+	s.dice_time = 1.4 + 0.9 * power
 	s.ev = ev
 	s.t0 = game.time()
 	s.busy = true
@@ -96,47 +146,72 @@ function M.play(state, ev)
 	s.segs = segments(ev)
 	local last = s.segs[#s.segs]
 	local walk = if last then last.t + last.dur else 0
-	s.len = M.DICE_TIME + walk + (if ev.note == "win" then 8 elseif ev.note == "well" or ev.note == "prison" then 2.4 elseif ev.note == "inn" then 1.8 else 1.0)
-	-- Where the dice land: beside the goose, on the outer side.
-	local at = (T.spot(ev.from) + T.eye(ev.from, T.SHOT[ev.from + 1]) * 1.35) * v(1, 0, 1) + v(0, 0.02, 0)
-	s.dice_from = at + T.eye(ev.from, T.SHOT[ev.from + 1]) * 3 + v(0, 3.0, 0) - T.dir(ev.from) * 1.5
-	s.dice_to = at
-	s.spin = { random.range(-1, 1), random.range(-1, 1), random.range(-1, 1) }
-	sound.play("swing", { db = -4, pitch = 0.8 })
+	s.len = s.dice_time + walk + (if ev.note == "win" then 8 elseif ev.note == "well" or ev.note == "prison" then 2.4 elseif ev.note == "inn" then 1.8 else 1.0)
+	-- The hand is beside the goose, off the picture on the near side.
+	local to = landing(ev.from, power, aim)
+	s.dice_from = T.spot(ev.from) * v(1, 0, 1) + T.eye(ev.from, T.SHOT[ev.from + 1]) * (ASIDE + 1.1) - T.dir(ev.from) * (1.6 + power)
+	s.dice_to = to
+	s.power = power
+	s.yaw = { random.range(-0.5, 0.5), random.range(-0.5, 0.5) }
+	sound.play("swing", { db = -7 + 5 * power, pitch = 0.75 + 0.3 * power })
 end
 
 -- ------------------------------------------------------------ dice
 
+-- A die that still has `angle` to roll about `axis` before it lies with
+-- rotation `rest`: the engine's pitch, yaw and roll.
+local function rolled(rest: vector, axis: vector, angle: number): vector
+	local cx, sx, cy, sy, cz, sz = cos(rest.x), sin(rest.x), cos(rest.y), sin(rest.y), cos(rest.z), sin(rest.z)
+	-- The die's own axes as it will lie: yaw after pitch after roll.
+	local function placed(p: vector): vector
+		local x, y = p.x * cz - p.y * sz, p.x * sz + p.y * cz
+		local y2, z = y * cx - p.z * sx, y * sx + p.z * cx
+		return v(x * cy + z * sy, y2, z * cy - x * sy)
+	end
+	local c, k = cos(-angle), sin(-angle)
+	local function back(p: vector): vector
+		return p * c + vector.cross(axis, p) * k + axis * (vector.dot(axis, p) * (1 - c))
+	end
+	local x, y, z = back(placed(v(1, 0, 0))), back(placed(v(0, 1, 0))), back(placed(v(0, 0, 1)))
+	return v(math.asin(clamp(-z.y, -1, 1)), math.atan2(z.x, z.z), math.atan2(x.y, y.y))
+end
+
+-- The dice fall from the hand, bounce, and roll on over their edges until
+-- they lie: a harder throw bounces higher and rolls further.
+local FALL, BOUNCE, BOUNCE2 = 0.26, 0.5, 0.66
 local function dice(state, t: number)
 	local s = state.show
 	local ev = s.ev
-	local u = phase(t, 0, M.DICE_TIME * 0.85)
+	local travel = (s.dice_to - s.dice_from) * v(1, 0, 1)
+	local along = vector.normalize(travel)
+	local axis = vector.cross(v(0, 1, 0), along)
 	for k = 1, 2 do
-		local id = state.dice[k]
-		local side = v(0, 0, 0) + T.dir(ev.from) * (if k == 1 then 0.52 else -0.52)
-		local from = s.dice_from + side
-		local to = s.dice_to + side + v(0, P.DIE / 2, 0)
-		-- A throw that lands, bounces twice and settles.
-		local pos
-		if u < 0.6 then
-			local w = u / 0.6
-			pos = lerp(from, to, w) + v(0, sin(w * pi) * 0.6, 0)
-		else
-			local w = (u - 0.6) / 0.4
-			pos = to + v(0, math.abs(sin(w * pi * 2)) * 0.35 * (1 - w), 0) - T.dir(ev.from) * 0
+		local side = if k == 1 then 1 else -1
+		-- The second die is a little behind.
+		local u = clamp(t / (s.dice_time * (if k == 1 then 0.8 else 0.88)), 0, 1)
+		local left = (1 - u) ^ 2
+		local spread = 0.2 + 0.28 * (1 - left)
+		local to = s.dice_to + axis * side * spread + along * side * 0.22
+		local angle = magnitude(travel) * left * (pi / 2) / P.DIE
+		local pos = to - travel * left
+		-- On its edge a die stands higher than on its face.
+		local high = P.DIE / 2 * (math.abs(cos(angle)) + math.abs(sin(angle)))
+		local function hop(a: number, b: number, h: number): number
+			local w = (u - a) / (b - a)
+			return if w > 0 and w < 1 then 4 * w * (1 - w) * h else 0
 		end
-		local up = P.UPRIGHT[ev.dice[k]]
-		local spinv = v(s.spin[1] + 3, s.spin[2] * 2, s.spin[3] + 2) * (if k == 1 then 1 else -1)
-		local left = (1 - ease(u)) * 9
-		local yaw = (if k == 1 then 0.3 else -0.4) + s.spin[2]
-		world.set(id, { pos = pos, rot = v(up.x + spinv.x * left, yaw + spinv.y * left, up.z + spinv.z * left), visible = true })
-		if t >= M.DICE_TIME * 0.5 and not s.fired["land" .. k] then
-			s.fired["land" .. k] = true
-			sound.play("hit", { at = to, db = -4, pitch = 1.3 + k * 0.1 })
-			fx.particles(to - v(0, P.DIE / 2, 0), { preset = "dust", count = 14, speed = { 0.3, 0.9 } })
+		high += if u < FALL then (1 - (u / FALL) ^ 2) * 1.7 else hop(FALL, BOUNCE, 0.3 + 0.75 * s.power) + hop(BOUNCE, BOUNCE2, 0.08 + 0.25 * s.power)
+		world.set(state.dice[k], { pos = v(pos.x, 0.02 + high, pos.z), rot = rolled(P.UPRIGHT[ev.dice[k]] + v(0, s.yaw[k], 0), axis, angle), visible = true })
+		for i, at in { FALL, BOUNCE, BOUNCE2 } do
+			local name = `land{k}{i}`
+			if u >= at and not s.fired[name] then
+				s.fired[name] = true
+				sound.play("hit", { at = pos, db = -3 - i * 3 + 3 * s.power, pitch = 1.3 + k * 0.1 + i * 0.08 })
+				if i < 3 then fx.particles(v(pos.x, 0.03, pos.z), { preset = "dust", count = math.floor(8 + 14 * s.power), speed = { 0.3, 0.9 } }) end
+			end
 		end
 	end
-	if t >= M.DICE_TIME * 0.9 and not s.fired.sum then
+	if t >= M.dice_time(state) * 0.9 and not s.fired.sum then
 		s.fired.sum = true
 		local p = state.g.players[ev.player]
 		local name = state.names[ev.player] or "?"
@@ -164,7 +239,7 @@ local function film(state, t: number): (vector, number, number, vector)
 	local yaw = yaw_of(T.dir(ev.from))
 	local flap = 0
 	local tilt = v(0, 0, 0)
-	local tt = t - M.DICE_TIME
+	local tt = t - M.dice_time(state)
 	if tt < 0 then return pos, yaw, 0, tilt end
 	local done = true
 	for k, sg in s.segs do
@@ -383,7 +458,7 @@ local function choose(state): string
 		if w < 7 then return "follow" end
 		return WAITING[(s.takes + math.floor((w - 7) / 6.5)) % #WAITING + 1]
 	end
-	local tt = game.time() - s.t0 - M.DICE_TIME - 0.35
+	local tt = game.time() - s.t0 - M.dice_time(state) - 0.35
 	local last = s.segs[#s.segs]
 	local walk = if last then last.t + last.dur else 0
 	-- A walk long enough for a cut away and one back for the landing.
@@ -418,14 +493,15 @@ local function direct(state, dt: number)
 			local d = magnitude((T.spot(q) - at) * v(1, 0, 1))
 			if d < best then best, sq = d, q end
 		end
-		if tt < M.DICE_TIME then
-			at = lerp(T.spot(ev.from), s.dice_to, 0.62)
+		if tt < M.dice_time(state) then
+			-- Along with the dice.
+			local roll = (s.dice_to - s.dice_from) * v(1, 0, 1)
 			sq = ev.from
-			-- From above, so the pips on top can be read.
-			back, up, fov, lift = 3.5, 3.9, 38, 0.35
+			at, _, back, up = M.dice_shot(sq, s.dice_to, s.dice_to - roll * (1 - clamp(tt / (s.dice_time * 0.84), 0, 1)) ^ 2)
+			fov, lift, speed = 38, 0.35, 3.2
 		else
 			for _, sg in s.segs do
-				local u = (tt - M.DICE_TIME - sg.t) / sg.dur
+				local u = (tt - M.dice_time(state) - sg.t) / sg.dur
 				if u >= 0 and u < 1 then
 					if sg.kind == "skeleton" and u < 0.48 then
 						-- Low, over the goose's shoulder at the grave.
@@ -445,7 +521,7 @@ local function direct(state, dt: number)
 				end
 			end
 			local last = s.segs[#s.segs]
-			local since = tt - M.DICE_TIME - (if last then last.t + last.dur else 0)
+			local since = tt - M.dice_time(state) - (if last then last.t + last.dur else 0)
 			if since > 0 then
 				if ev.note == "well" or ev.note == "prison" or ev.note == "inn" then
 					back, up, fov, lift = (if ev.note == "inn" then 5.0 else 3.7), 1.7, 42, (if ev.note == "inn" then 1.05 else 0.7)
@@ -455,7 +531,7 @@ local function direct(state, dt: number)
 		end
 	end
 	local want = T.SHOT[sq + 1]
-	if ev and tt >= M.DICE_TIME and (ev.note == "win") and sq >= 60 then want = c.turn or want end
+	if ev and tt >= M.dice_time(state) and (ev.note == "win") and sq >= 60 then want = c.turn or want end
 	-- Turn the short way round.
 	local turn = c.turn or want
 	turn += (((want - turn + pi) % (2 * pi)) - pi) * (1 - math.exp(-dt * 2.4))
@@ -546,7 +622,7 @@ local function stage(state, dt: number)
 	if s.busy and s.ev.note == "prison" and s.fired.clang then locked = true end
 	if s.busy and s.ev.note == "prison" and not s.fired.clang then
 		local last = s.segs[#s.segs]
-		local since = game.time() - s.t0 - M.DICE_TIME - (if last then last.t + last.dur else 0)
+		local since = game.time() - s.t0 - M.dice_time(state) - (if last then last.t + last.dur else 0)
 		s.cage = clamp((since - 0.1) / 0.35, 0, 1) ^ 2
 	else
 		s.cage = clamp(s.cage + (if locked then 1 else -1) * dt * 2.2, 0, 1)
@@ -573,7 +649,7 @@ end
 function M.shown(state, i: number): (number, boolean)
 	local s, p = state.show, state.g.players[i]
 	if not s.busy or s.ev.player ~= i then return p.pos, true end
-	local tt = game.time() - s.t0 - M.DICE_TIME
+	local tt = game.time() - s.t0 - M.dice_time(state)
 	local at = s.ev.from
 	for _, sg in s.segs do
 		if tt >= sg.t + sg.dur then at = sg.b
