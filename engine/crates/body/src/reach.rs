@@ -121,10 +121,16 @@ impl Reach {
     /// Keep the sampled wrist orientation and finger pose. Unreachable targets
     /// stop at the arm's reach. Weight zero preserves the exact input palette.
     pub fn apply(&self, pose: &mut [Mat4], target: Vec3, bend_hint: Vec3, weight: f32) {
-        self.solve(pose, target, bend_hint, weight, false);
+        self.solve(pose, target, bend_hint, weight, None);
     }
 
-    fn solve(&self, pose: &mut [Mat4], target: Vec3, bend_hint: Vec3, weight: f32, carry: bool) {
+    /// The same, but the joint always bends towards `pole`, whichever way the
+    /// pose had it: a knee that was straight can otherwise go backwards.
+    pub fn bend(&self, pose: &mut [Mat4], target: Vec3, pole: Vec3) {
+        self.solve(pose, target, pole, 1.0, Some(pole));
+    }
+
+    fn solve(&self, pose: &mut [Mat4], target: Vec3, bend_hint: Vec3, weight: f32, pole: Option<Vec3>) {
         let weight = weight.clamp(0.0, 1.0);
         if weight == 0.0 {
             return;
@@ -144,9 +150,7 @@ impl Reach {
         let dist = goal.length().clamp((a - b).abs().max(1e-6), a + b);
         let along = ((a * a - b * b + dist * dist) / (2.0 * dist)).clamp(-a, a);
         let project = |v: Vec3| v - axis * axis.dot(v);
-        // During carrying, the free arm swing can point through the abdomen.
-        // Use an outward, downward pole instead of the sampled swing plane.
-        let pole = if carry { bend_hint - Vec3::Y * 1.25 } else { upper };
+        let pole = pole.unwrap_or(upper);
         let bend = project(pole)
             .try_normalize()
             .unwrap_or_else(|| project(bend_hint).normalize_or(axis.any_orthonormal_vector()));
@@ -253,8 +257,11 @@ impl TwoHandHold {
             }
             primary = self.right.closest_target(pose, primary + miss);
         }
-        self.right.solve(pose, primary, Vec3::NEG_X, 1.0, carry);
-        self.left.solve(pose, primary + spacing, Vec3::X, 1.0, carry);
+        // During carrying, the free arm swing can point through the abdomen.
+        // Use an outward, downward pole instead of the sampled swing plane.
+        let pole = |side: Vec3| carry.then_some(side - Vec3::Y * 1.25);
+        self.right.solve(pose, primary, Vec3::NEG_X, 1.0, pole(Vec3::NEG_X));
+        self.left.solve(pose, primary + spacing, Vec3::X, 1.0, pole(Vec3::X));
         primary
     }
 }

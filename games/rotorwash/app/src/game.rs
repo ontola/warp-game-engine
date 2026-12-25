@@ -93,6 +93,11 @@ pub struct Rotorwash {
     village: f32,
     /// Where the town lies, if this land has room for one.
     town: Option<rotorwash::city::Site>,
+    /// What takes long to work out and stays the same: the camp's plan for the
+    /// mission file as it was last read, and the way to the town.
+    camp: Option<Plan>,
+    mission: String,
+    town_way: Vec<Vec3>,
     /// Who of the town's people changed their walk since the last picture;
     /// none: it still has to be told of all of them.
     people_moved: Option<Vec<u32>>,
@@ -263,9 +268,15 @@ pub fn pull_up(list: &mut HudDrawList, world: &World, at: [f32; 2], size: f32, c
 pub fn car_bar(list: &mut HudDrawList, world: &World, at: [f32; 2], k: f32, clip: [f32; 4]) {
     if let Some(c) = &world.plan.city {
         let left = world.plan.targets.iter().filter(|t| t.alive()).count();
+        let guns = world.plan.targets.iter().filter(|t| t.alive() && t.kind == TargetKind::Aa).count();
         let colour = if c.crowd.hit * 2 > c.limit { [255u8, 64, 51, 242] } else { [89, 255, 120, 235] };
         let id = 0x4341_0000 | (at[0] as u64) << 32;
-        list.text.push(TextRun { id, text: format!("ARMED MEN {left}   CIVILIANS HIT {} / {}", c.crowd.hit, c.limit), position: [at[0] - 200.0 * k, at[1] - 22.0 * k], bounds: clip, font_size: 15.0 * k, color: colour, font: FontFace::Body, align: TextAlign::Center, width: 400.0 * k });
+        let (text, colour) = match &c.standoff {
+            Some(s) if s.mood < rotorwash::city::Mood::Shooting => (format!("HOLD FIRE. FIND THE ARMED MEN: {} / {}", world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && world.knows(*k)).count(), left), [255, 200, 60, 245]),
+            Some(s) => (format!("{}SOLDIERS {left}   PEOPLE KILLED {} / {}   HIT BY US {} / {}", if guns > 0 { format!("AA GUNS {guns}   ") } else { String::new() }, s.lost, s.spare, c.crowd.hit, c.limit), if s.lost * 2 > s.spare { [255, 64, 51, 242] } else { colour }),
+            None => (format!("ARMED MEN {left}   CIVILIANS HIT {} / {}", c.crowd.hit, c.limit), colour),
+        };
+        list.text.push(TextRun { id, text, position: [at[0] - 200.0 * k, at[1] - 22.0 * k], bounds: clip, font_size: 15.0 * k, color: colour, font: FontFace::Body, align: TextAlign::Center, width: 400.0 * k });
         list.outline(id, 2.0, [0, 0, 0, 190]);
         return;
     }
@@ -373,9 +384,12 @@ fn with_escort(plan: Plan, def: &Definition, road: &Track, on: bool, fly: &Fly) 
 }
 
 /// The armed men in the town, on duty or not.
-fn with_city(plan: Plan, def: &Definition, town: Option<rotorwash::city::Site>, on: bool, fly: &Fly) -> Plan {
-    let (Some(city), Some(site)) = (&def.city, town) else { return plan };
-    plan.with_city(city, site, on, |x, z| fly.ground(x, z))
+fn with_city(mut plan: Plan, def: &Definition, town: Option<rotorwash::city::Site>, on: Sortie, way: &[Vec3]) -> Plan {
+    let Some(site) = town else { return plan };
+    for (sortie, city) in [(Sortie::City, &def.city), (Sortie::Protest, &def.protest)] {
+        if let Some(c) = city { plan = plan.with_city(c, site, on == sortie, way); }
+    }
+    plan
 }
 
 /// Flying, in the middle of it.
@@ -418,7 +432,8 @@ impl Rotorwash {
     pub fn new(opts: Options) -> Result<Self, String> {
         let read = |name: &str| std::fs::read_to_string(opts.data.join(name)).map_err(|e| format!("{}: {e}", opts.data.join(name).display()));
         let cockpit = Cockpit::read(&read("cockpit.luau")?)?;
-        let mut def = Definition::read(&read("mission.luau")?)?;
+        let mission = read("mission.luau")?;
+        let mut def = Definition::read(&mission)?;
         let world = fly::World { trees: true, buildings: false, clouds: opts.clouds, ..fly::World::default() };
         let mut fly = Fly::unbuilt(opts.seed, fly::DEFAULT_STYLE, world);
         // The noise's rivers would climb hills: here they run down. The land
@@ -502,7 +517,7 @@ impl Rotorwash {
             }
         }
         // The town, wherever the land is flat enough for its streets.
-        if let (Some(c), Some(n)) = (&mut def.city, opts.people) { c.people = n; }
+        def.populate(opts.people);
         let town = def.city.as_ref().and_then(|_| {
             let (seed, style) = (fly.seed, fly.style());
             let mut taken = vec![(site, 250.0), (camp, 350.0)];
@@ -526,11 +541,13 @@ impl Rotorwash {
         fly.bake_track();
         let frame = rotorwash::flight::Airframe::default();
         let base = Vec3::new(site.x, fly.ground(site.x, site.y) - frame.wheels[0].y + 0.02, site.y);
-        let plan = with_escort(Plan::place(&def, base, heading, |x, z| fly.ground(x, z)), &def, &road, false, &fly);
+        let camp = Plan::place(&def, base, heading, |x, z| fly.ground(x, z));
+        let town_way = town.map_or(Vec::new(), |t| rotorwash::mission::route(camp.base, t.at, |x, z| fly.ground(x, z)));
+        let plan = with_escort(camp.clone(), &def, &road, false, &fly);
         let bridges = rotorwash::village::bridges(&rotorwash::escort::Road::new(road.points.clone()), village, &houses);
-        let plan = with_city(Plan { houses, bridges, ..plan }, &def, town, false, &fly);
+        let plan = with_city(Plan { houses, bridges, ..plan }, &def, town, Sortie::Camp, &town_way);
         let homes = plan.houses.clone();
-        let mut game = Self { people_moved: None, village, town, over: 0.0, called: None, world: World::new(cockpit.clone(), plan), road, fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 8],
+        let mut game = Self { people_moved: None, village, town, camp: Some(camp), mission, town_way, over: 0.0, called: None, world: World::new(cockpit.clone(), plan), road, fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 8],
             relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: KINDS.map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::new(land::Memory::with(&homes)), since_hit: 9.0, autocrew: false, wake: Wake::default(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, ended: 0.0, lingers: false, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
         game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
         if game.opts.remember { game.settings = Settings::load(); }
@@ -579,10 +596,10 @@ impl Rotorwash {
 
     /// The sortie the menu is set to, in this land.
     fn plan(&self) -> Plan {
-        let plan = Plan::place(&self.def, self.world.plan.base, self.world.plan.base_heading, |x, z| self.fly.ground(x, z));
+        let plan = self.camp.clone().unwrap_or_else(|| Plan::place(&self.def, self.world.plan.base, self.world.plan.base_heading, |x, z| self.fly.ground(x, z)));
         let plan = with_escort(plan, &self.def, &self.road, self.settings.sortie == Sortie::Escort, &self.fly);
         let plan = Plan { houses: self.world.plan.houses.clone(), bridges: self.world.plan.bridges.clone(), village: Some(self.village).filter(|_| !self.world.plan.houses.is_empty()), ..plan };
-        with_city(plan, &self.def, self.town, self.settings.sortie == Sortie::City, &self.fly)
+        with_city(plan, &self.def, self.town, self.settings.sortie, &self.town_way)
     }
 
     /// A sortie that is decided goes on by itself after a moment: from the camp
@@ -592,7 +609,7 @@ impl Rotorwash {
         let phase = self.world.progress.phase;
         if !matches!(phase, Phase::Complete | Phase::Failed) || self.world.crashed { self.over = 0.0; return; }
         self.over += dt;
-        let next = self.settings.sortie.next().filter(|s| match s { Sortie::City => self.town.is_some(), _ => self.def.escort.is_some() });
+        let next = self.settings.sortie.next().filter(|s| match s { Sortie::City => self.town.is_some(), Sortie::Protest => self.town.is_some() && self.def.protest.is_some(), _ => self.def.escort.is_some() });
         if self.over < if next.is_none() && phase == Phase::Complete { SAVOUR } else { ENJOY } { return; }
         if phase == Phase::Failed { self.begin(true); return; }
         let Some(next) = next else {
@@ -607,7 +624,7 @@ impl Rotorwash {
         self.world.go_on(plan);
         self.crew = [Crew::new(), Crew::new()];
         self.people_moved = None;
-        self.say(if next == Sortie::City { "NEW ORDERS: ARMED MEN IN THE TOWN. DON'T HIT THE PEOPLE" } else { "NEW ORDERS: FLY TO THE WHITE CAR AND KEEP IT ALIVE" });
+        self.say(match next { Sortie::City => "NEW ORDERS: ARMED MEN IN THE TOWN. DON'T HIT THE PEOPLE", Sortie::Protest => "NEW ORDERS: WATCH OVER THE MARCH. DO NOT SHOOT FIRST", _ => "NEW ORDERS: FLY TO THE WHITE CAR AND KEEP IT ALIVE" });
     }
 
     /// How it ended, large and in every view: a headline, what comes next,
@@ -618,7 +635,10 @@ impl Rotorwash {
         let w = &self.world;
         let down = w.plan.targets.iter().filter(|t| t.present && !t.standing() && t.kind != TargetKind::Car).count();
         if let Some(c) = &w.plan.city {
-            return Some(if w.progress.phase == Phase::Failed { ("MISSION FAILED".into(), format!("TOO MANY CIVILIANS HIT. ONCE MORE IN {left:.0}"), false) }
+            use rotorwash::city::Loss;
+            let why = match c.loss() { Some(Loss::First) => "WE SHOT FIRST", Some(Loss::Theirs) => "TOO MANY PEOPLE DIED", _ => "TOO MANY CIVILIANS HIT" };
+            return Some(if w.progress.phase == Phase::Failed { ("MISSION FAILED".into(), format!("{why}. ONCE MORE IN {left:.0}"), false) }
+                else if let Some(s) = &c.standoff { ("MISSION COMPLETE".into(), format!("THE PEOPLE ARE SAFE. THE SOLDIERS KILLED {}, WE HIT {}", s.lost, c.crowd.hit), true) }
                 else { ("MISSION COMPLETE".into(), format!("THE TOWN IS FREE. {down} ENEMIES DOWN, {} CIVILIANS HIT", c.crowd.hit), true) });
         }
         Some(match (w.progress.phase, &w.plan.escort) {
@@ -686,15 +706,16 @@ impl Rotorwash {
         // Edited data applies here (live reload at the sortie boundary).
         let read = |name: &str| std::fs::read_to_string(self.opts.data.join(name)).ok();
         if let Some(c) = read("cockpit.luau").and_then(|s| Cockpit::read(&s).map_err(|e| self.error = Some(e)).ok()) { self.cockpit = c; }
-        if let Some(d) = read("mission.luau").and_then(|s| Definition::read(&s).map_err(|e| self.error = Some(e)).ok()) {
+        if let Some((d, text)) = read("mission.luau").filter(|s| *s != self.mission).and_then(|s| Definition::read(&s).map(|d| (d, s)).map_err(|e| self.error = Some(e)).ok()) {
             // The camp's ground was levelled when the world was made: it stays there.
             let (x, z) = Definition::offset(self.def.objective.bearing, self.def.objective.distance);
             let parks: Vec<_> = self.def.escort.iter().flat_map(|e| &e.foes).map(|f| f.parks.clone()).collect();
-            self.def = d;
-            if let (Some(c), Some(n)) = (&mut self.def.city, self.opts.people) { c.people = n; }
+            (self.def, self.mission) = (d, text);
+            self.def.populate(self.opts.people);
             if let Some(e) = self.def.escort.as_mut().filter(|e| e.foes.len() == parks.len()) { for (f, p) in e.foes.iter_mut().zip(parks) { f.parks = p; } }
             self.def.objective.at(x, z);
             if let Some(e) = &mut self.def.escort { e.settle(self.village); }
+            self.camp = Some(Plan::place(&self.def, self.world.plan.base, self.world.plan.base_heading, |x, z| self.fly.ground(x, z)));
         }
         let mut world = World::new(self.cockpit.clone(), self.plan());
         if self.opts.hot || aloft || self.settings.skip_start_up { world = world.hot(); world.systems.park_brake = false; world.flying = Some(Seat::Pilot); }
@@ -740,7 +761,7 @@ impl Rotorwash {
         self.wake = Wake::default();
         if let Some(s) = &mut self.sounds { s.restart(); }
         if self.world.plan.escort.is_some() { self.say("KEEP THE WHITE CAR ALIVE"); }
-        if self.world.plan.city.is_some() { self.say("FIND THE ARMED MEN. DON'T HIT THE PEOPLE"); }
+        if let Some(c) = &self.world.plan.city { self.say(if c.standoff.is_some() { "WATCH OVER THE MARCH. HOLD YOUR FIRE" } else { "FIND THE ARMED MEN. DON'T HIT THE PEOPLE" }); }
     }
 
     /// Play through the default output; a machine without one stays silent.
@@ -1014,6 +1035,8 @@ impl Rotorwash {
             let (wide, high) = if t.kind == TargetKind::Man { (0.8, 1.2) } else { (3.2, 2.0) };
             let r = [(wide / away * scale).max(11.0 * k), (high / away * scale).max(11.0 * k)];
             let locked = world.track == Some(i);
+            // What can shoot us down stands out.
+            let green = if t.kind == TargetKind::Aa { [1.0, 0.36, 0.24, 1.0] } else { green };
             corners(list, p, r, if locked { 0.6 } else { 0.4 }, if locked { 3.5 } else { 2.0 }, green);
             // Of those who stand close together one says what they are.
             let first = locked || !world.plan.targets[..i].iter().enumerate().any(|(j, o)| o.alive() && world.knows(j) && o.kind == t.kind && o.pos.distance(t.pos) < 0.09 * away * fov_y);
@@ -1208,6 +1231,16 @@ impl Rotorwash {
                     let c = self.world.plan.city.as_ref().map_or((0, 0), |c| (c.crowd.hit, c.limit));
                     self.say(&format!("COMMAND: YOU HIT A CIVILIAN! {} OF {} AT MOST", c.0, c.1));
                 }
+                Event::Tension(mood) => {
+                    use rotorwash::city::Mood;
+                    self.say(match mood {
+                        Mood::Warned => "COMMAND: WARNING SHOTS IN THE AIR. HOLD YOUR FIRE.",
+                        Mood::Aiming => "COMMAND: THEY ARE TAKING AIM AT THE PEOPLE!",
+                        _ => "COMMAND: THEY ARE SHOOTING AT THE PEOPLE! STOP THEM, ANTI-AIRCRAFT FIRST!",
+                    });
+                }
+                Event::HoldFire => if self.message.is_none() { self.say("COMMAND: HOLD YOUR FIRE!"); },
+                Event::Murder { pos } => self.blood(time, pos + Vec3::Y * 1.2, pos + Vec3::Y * 1.2 + (self.world.plan.objective - pos).normalize_or(Vec3::X), 0.5),
                 Event::Rocket { pos } => {
                     self.sparks.emit(time, &Emitter { position: pos, radius: 0.1, spread: 0.6, count: 260, duration: 0.1, speed: [6.0, 26.0], life: [0.1, 0.4], ..Emitter::sparks() });
                     self.say("ROCKET!");
@@ -1233,7 +1266,7 @@ impl Rotorwash {
         self.burn();
         let fly = &self.fly;
         let shots = self.world.events.iter().filter_map(|e| match e { Event::EnemyShot { target } => Some(*target), _ => None });
-        self.wrecks.bodies.watch(&self.world.plan.targets, self.world.body.pos, shots);
+        self.wrecks.bodies.watch(&self.world.plan.targets, |k| self.world.threatens(k), self.world.body.pos, shots);
         self.wrecks.tick(|x, z| fly.ground(x, z));
         // Hellfires draw a line of smoke through the sky.
         if self.world.tick % 2 == 0 { for m in self.world.missiles.iter().chain(&self.world.rockets) { self.fx.exhaust_smoke(time, m.pos - m.vel.normalize_or_zero() * 1.4, 0.9); } }
@@ -1608,7 +1641,7 @@ impl Rotorwash {
                 text(list, format!("NEXT: {}", world.plan.checklist[step].text), [x0 + 14.0 * k, y0 + 34.0 * k], 18.0, [255, 200, 90, 240], TextAlign::Left);
             }
         }
-        self.banner(list, [centre[0], y0 + h * if self.verdict().is_some() { 0.27 } else { 0.225 }], k * 1.1, clip);
+        self.banner(list, [centre[0], y0 + h * if self.verdict().is_some() { 0.27 } else { 0.262 }], k * 1.1, clip);
         if let Some(e) = &self.error { text(list, e.clone(), [x0 + 14.0 * k, y0 + 60.0 * k], 14.0, [255, 120, 100, 255], TextAlign::Left); }
     }
 }

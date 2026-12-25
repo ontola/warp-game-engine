@@ -62,12 +62,21 @@ pub struct Definition {
     #[serde(default)] pub escort: Option<escort::Definition>,
     /// And the one in the town.
     #[serde(default)] pub city: Option<crate::city::Definition>,
+    /// The protest there.
+    #[serde(default)] pub protest: Option<crate::city::Definition>,
 }
 
 pub const CHECKS: &[&str] = &["battery", "anti_collision", "boost_pump", "apu_running", "mfds", "rotor_brake_off", "eng1_idle", "eng2_idle",
     "gens", "apu_off", "levers_fly", "nr_100", "sas", "park_brake_off", "controls", "airborne"];
 
 impl Definition {
+    /// Both sorties in the town share its people: `count` of them, or as many as the first has.
+    pub fn populate(&mut self, count: Option<usize>) {
+        let Some(c) = &mut self.city else { return };
+        if let Some(n) = count { c.people = n; }
+        if let Some(p) = &mut self.protest { p.people = c.people; }
+    }
+
     pub fn read(source: &str) -> Result<Self, String> {
         let d: Definition = script::data::read("mission.luau", source, "mission")?;
         for s in &d.checklist {
