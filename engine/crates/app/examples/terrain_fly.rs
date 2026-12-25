@@ -244,6 +244,8 @@ pub(crate) struct Fly {
     pub(crate) upscale: render::upscale::UpscaleMode,
     /// Levelled bare plots a game asks for (helipads), baked with the track.
     pub(crate) pads: Vec<render::world_constraints::Footprint>,
+    /// Places with their own amount of trees that a game asks for (a village).
+    pub(crate) zones: Vec<render::zones::Zone>,
     /// The rivers of the game's area, made to run downhill.
     pub(crate) rivers: Option<render::rivers::Rivers>,
     /// Height and crown radius of each kind of plant ([`Fly::measure_trees`]).
@@ -267,7 +269,7 @@ impl Fly {
             sites: None, cards: None, card_fade: None, sites_building: None,
             building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, patient: false, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
             track: std::env::args().any(|a| a == "--track"), regions: None, town: std::env::args().any(|a| a == "--town"), constraints: None,
-            upscale: Default::default(), pads: Vec::new(), rivers: None, tree_sizes: Default::default(), roads: Vec::new(), scene_extra: None, extra: None, views: Vec::new(), terrain_views: Vec::new() }
+            upscale: Default::default(), pads: Vec::new(), zones: Vec::new(), rivers: None, tree_sizes: Default::default(), roads: Vec::new(), scene_extra: None, extra: None, views: Vec::new(), terrain_views: Vec::new() }
     }
 
     pub(crate) fn new(seed: u32, style: usize, world: World) -> Result<Self, String> {
@@ -409,6 +411,7 @@ impl Fly {
             }
         }
         footprints.extend(self.pads.iter().cloned());
+        zones.extend(self.zones.iter().cloned());
         let world = WorldConstraints { tracks, regions, footprints, zones, rivers: self.rivers.clone(), ..Default::default() }.bake(seed, &style);
         self.constraints = Some((self.seed, self.style, Arc::new(world)));
     }

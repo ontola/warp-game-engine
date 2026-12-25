@@ -4,7 +4,7 @@
 //! of scene instances.
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use crate::art::{self, Paints};
-use crate::{camp, kit, models};
+use crate::{camp, village, kit, models};
 use render::headlights::LocalLight;
 use render::cluster::{ClusterMesh, Part};
 use render::primitives::{self, Primitive};
@@ -349,7 +349,8 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
         let (shape, coat) = match t.kind {
             TargetKind::Truck => (models::truck as Shape, painted),
             TargetKind::Aa => (models::gun as Shape, painted),
-            TargetKind::Pickup => (models::pickup as Shape, pickups[k % pickups.len()]),
+            TargetKind::Rocket => (models::rocketeer as Shape, pickups[1]),
+            TargetKind::Pickup => (models::pickup as Shape, pickups[(k % 2) * 2]),
             TargetKind::Man => (models::rifleman as Shape, men[k % men.len()]),
             TargetKind::Car => (models::estate as Shape, white),
         };
@@ -371,6 +372,20 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
     for &(kind, at, heading) in &world.plan.scenery {
         let mesh = *shapes.entry(kind).or_insert_with(|| merged(scene, &camp::shape(kind, &look)));
         pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-heading), at), ..piece(mesh, Pose::World) });
+    }
+    // The village. Three paints: walls, timber, shutters and roofs differ.
+    let mut homes = std::collections::HashMap::new();
+    for h in &world.plan.houses {
+        let mesh = *homes.entry((h.kind, h.paint)).or_insert_with(|| {
+            let k = h.paint as usize % 3;
+            let mut add = |tint: [f32; 3], layer: i32, roughness: f32| scene.add_material(Material { tint, layer, roughness, flags: 0, scale: 1.0, metal: 0.0 });
+            let m = village::Look { plaster: add([[0.72, 0.68, 0.60], [0.66, 0.52, 0.34], [0.60, 0.60, 0.58]][k], cloth, 0.95), stone: add([0.30, 0.29, 0.27], coat, 0.95),
+                timber: add([[0.16, 0.085, 0.045], [0.23, 0.13, 0.07], [0.115, 0.075, 0.05]][k], cloth, 0.85), roof: add([[0.115, 0.095, 0.085], [0.26, 0.095, 0.055], [0.085, 0.09, 0.10]][k], cloth, 0.9),
+                glass: add([0.02, 0.026, 0.032], -1, 0.10), frame: add([0.62, 0.60, 0.55], -1, 0.6), shutter: add([[0.05, 0.13, 0.07], [0.26, 0.04, 0.03], [0.12, 0.085, 0.05]][k], -1, 0.6),
+                flowers: add([[0.50, 0.03, 0.04], [0.55, 0.10, 0.20], [0.50, 0.03, 0.04]][k], cloth, 0.9), metal: painted.metal };
+            merged(scene, &village::shape(h.kind, &m))
+        });
+        pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-h.heading), h.at), ..piece(mesh, Pose::World) });
     }
     // Tracers and impact flashes.
     let tracer = scene.add_mesh(&primitives::cube(tracer).mesh());
@@ -400,7 +415,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
 /// Rings of the route shown at once, the sides each is drawn with, and its
 /// radius in metres.
 const RINGS: usize = 3;
-const MISSILES_SHOWN: usize = 6;
+const MISSILES_SHOWN: usize = 8;
 /// Shards of blown up vehicles at once, and how far round the objective
 /// they find ground.
 const SHARDS: usize = 4096;
@@ -464,7 +479,7 @@ fn scorch(p: &mut Primitive) {
 /// The middle and half height of the parts a kind of vehicle comes apart in.
 pub fn vehicle_parts(kind: TargetKind) -> Vec<(Vec3, f32)> {
     let bare = models::Livery { body: 0, canvas: 0, glass: 0, tyre: 0, metal: 0, engine: 0 };
-    match kind { TargetKind::Truck => models::truck(&bare), TargetKind::Aa => models::gun(&bare), TargetKind::Pickup => models::pickup(&bare), TargetKind::Man => models::rifleman(&bare), TargetKind::Car => models::estate(&bare) }.iter().map(|part| {
+    match kind { TargetKind::Truck => models::truck(&bare), TargetKind::Aa => models::gun(&bare), TargetKind::Pickup => models::pickup(&bare), TargetKind::Rocket => models::rocketeer(&bare), TargetKind::Man => models::rifleman(&bare), TargetKind::Car => models::estate(&bare) }.iter().map(|part| {
         let (lo, hi) = part.iter().flat_map(|p| &p.vertices).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| (lo.min(v.pos.into()), hi.max(v.pos.into())));
         ((lo + hi) * 0.5, (hi.y - lo.y) * 0.5)
     }).collect()
@@ -688,7 +703,7 @@ impl Layout {
                 }
                 // Clear of the ground by more than its coarser patches are off.
                 Pose::Scorch(k) => Some(&world.plan.targets[k]).filter(|t| t.wrecked() && t.kind != TargetKind::Man).map(|t| Affine3A::from_scale_rotation_translation(Vec3::new(1.0, 1.0, 1.0) * (t.dead * 12.0).clamp(0.05, 1.0), Quat::from_rotation_y(k as f32 * 2.1), t.pos + Vec3::Y * 0.05)),
-                Pose::Missile(k) | Pose::Flame(k) => world.missiles.get(k).map(|r| {
+                Pose::Missile(k) | Pose::Flame(k) => world.missiles.iter().chain(&world.rockets).nth(k).map(|r| {
                     let dir = r.vel.normalize_or(Vec3::NEG_Z);
                     let at = Affine3A::from_rotation_translation(Quat::from_rotation_arc(Vec3::NEG_Z, dir), r.prev.lerp(r.pos, alpha));
                     if matches!(p.pose, Pose::Missile(_)) { return at; }
