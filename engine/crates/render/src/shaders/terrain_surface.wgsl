@@ -286,13 +286,27 @@ fn far_forest_full_res(p: vec3<f32>, scale: f32) -> bool {
     if params.density <= 0.0 { return false; }
     return distance(p.xz, params.centre) > params.start;
 }
+// ff_site at the triangle's corners, blended. Between pasture and a cliff the
+// blended slope passes through that of a wooded valley side: a site from it
+// drew a dark strip of forest a cell wide, stepped as the mesh, along the foot
+// and the crest of every cliff. A corner too steep for trees adds none.
+fn forest_site(s: SurfaceIn, params: FarForest) -> f32 {
+    let a = field_unpack(s.uv0);
+    let b = field_unpack(s.uv1);
+    let c = field_unpack(s.uv2);
+    return dot(s.bary, vec3<f32>(corner_site(a[3], a[2], params), corner_site(b[3], b[2], params), corner_site(c[3], c[2], params)));
+}
+fn corner_site(up: f32, wet: f32, params: FarForest) -> f32 {
+    let site = ff_site(up, wet, params.slopes, params.cover);
+    return select(site, min(site, ff_site(1.0, wet, params.slopes, params.cover)), up < 0.82);
+}
 // Stand field and ground response. Sparse stands and ground where no
 // tree can take root should not acquire a hard band of dark forest litter.
 fn forest_ground(s: SurfaceIn, f: FieldAttr, footprint: f32, snow_line: f32) -> vec2<f32> {
     if s.scale >= 0.0 { return vec2<f32>(-2.0, 0.0); }
     let params = far_forest_params(u32(-s.scale - 0.5));
     if params.density <= 0.0 { return vec2<f32>(-2.0, 0.0); }
-    let stand = ff_stand(s.p.x, s.p.z, u32(s.metal + 0.5), ff_site(f.up, f.wet, params.slopes, params.cover), footprint);
+    let stand = ff_stand(s.p.x, s.p.z, u32(s.metal + 0.5), forest_site(s, params), footprint);
     return vec2<f32>(stand, min(params.density * 1.25, 1.0) * ff_grows_soft(f, footprint, s.p.y, snow_line));
 }
 // How far the ground's lushness follows the stands (1: only them).
@@ -332,7 +346,7 @@ fn far_tree_cast(s: SurfaceIn) -> f32 {
     if sun.y <= 0.0 { return 0.0; }
     let f = field_attr(s);
     let seed = u32(s.metal + 0.5);
-    let site = ff_site(f.up, f.wet, params.slopes, params.cover);
+    let site = forest_site(s, params);
     let footprint = sqrt(length(s.dx) * length(s.dy));
     // Only where trees can stand: the drawn trees follow forest_field's
     // site rules, so bare rock and steep slopes get no statistical shadows.
@@ -377,7 +391,7 @@ fn far_forest_sun(s: SurfaceIn, f: FieldAttr, footprint: f32, snow_line: f32, st
     let roots = params.recipes != 0u || params.grids != 0u;
     if grows <= 0.0 && exact <= 0.0 && !roots { return vec3<f32>(0.0); }
     let sun = light.sun_dir.xyz;
-    let strip = far_strip(s, sun, stand_density(stand) * params.density, ff_site(f.up, f.wet, params.slopes, params.cover),
+    let strip = far_strip(s, sun, stand_density(stand) * params.density, forest_site(s, params),
         u32(s.metal + 0.5), params, FAR_CROWN_SIZE * FAR_SHADOW_SIZE, FAR_SHADOW_OPACITY, -1.0, exact, grows);
     // From behind the sun the crowns hide their own shadows. Account
     // for that overlap as the resolved shadows blend towards their mean.
@@ -409,7 +423,7 @@ fn far_forest(ground: vec3<f32>, nn: vec3<f32>, n: vec3<f32>, s: SurfaceIn, f: F
     let roots = params.recipes != 0u || params.grids != 0u;
     if grows <= 0.0 && exact <= 0.0 && !roots { return ForestSurface(ground, nn, 0.0); }
     let seed = u32(s.metal + 0.5);
-    let site = ff_site(f.up, f.wet, params.slopes, params.cover);
+    let site = forest_site(s, params);
     let sun = light.sun_dir.xyz;
     // Project the same crowns along the sightline and the light.
     let eye = normalize(view.cam.xyz - s.p);

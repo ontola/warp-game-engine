@@ -981,6 +981,7 @@ fn far_blades_keep_their_area_and_never_pop() {
     settings.lods[2][1] = kept * 3;
     settings.distances[0] = kept as f32 / all as f32;
     settings.distances[1] = 1.5;
+    settings.wind_history[3] = 2.0;
     // From 5 to 200 m in steps of half a percent, for a 1080 pixel high view.
     let distances: Vec<f32> = (0..740).map(|i| 5.0 * 1.005f32.powi(i)).collect();
     #[repr(C)]

@@ -49,6 +49,7 @@ Use these to compare against the old path. All of them are the normal route.
 | `KERN_CUTOUT_LINEAR_RGB` | Alpha-cutout textures mip in sRGB instead of linear RGB. |
 | `KERN_GRASS_LEAF_BRDF`, `KERN_GRASS_SUN_OCCLUSION` | Plain grass lighting, no grass self-shadow from the sun. |
 | `KERN_GRASS_DEPTH_PREPASS` | No depth prepass for transition grass. |
+| `KERN_MEADOW_FAR_BLADES=0` | Draws every blade of windswept grass at any distance. By default a patch draws fewer and wider blades once their mean width falls under 0.75 pixels, down to a quarter of them ([vegetation](vegetation-architecture.md)). |
 | `KERN_MEADOW_INDEXED`, `KERN_MEADOW_OCCLUSION` | `KERN_MEADOW_INDEXED=0` selects unindexed meadow geometry. `KERN_MEADOW_OCCLUSION=0` skips hierarchical depth culling. Bounded mown lawns with a draw range of 24 m or less skip it by default and keep the normal depth test. `KERN_MEADOW_OCCLUSION=1` forces hierarchical culling for those lawns too. |
 | `KERN_VOXEL_SURFACE`, `KERN_VOXEL_PASS`, `KERN_VOXEL_EMPTY_CEILING` | Voxel forest without its surface pass, separate voxel shade pass, or empty-space ceiling. |
 | `KERN_REUSE_SUN_TEXTURE`, `KERN_ZERO_SUN_FAST_PATH` | Recreate the sun texture; shade a sunless scene the long way. |

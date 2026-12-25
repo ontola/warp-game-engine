@@ -136,7 +136,7 @@ impl Shading {
 /// the profiler returned to [`Run::step`].
 pub struct Run {
     rounds: usize,
-    started: std::time::Instant,
+    started: web_time::Instant,
     phase: Phase,
     /// Times the kernels changed while measuring. After [`RETRIES`] the
     /// steps are left out.
@@ -156,7 +156,7 @@ const LATE: u32 = 8;
 
 impl Run {
     pub fn new(rounds: u32) -> Self {
-        Run { rounds: rounds.max(1) as usize, started: std::time::Instant::now(), phase: Phase::Settle { frames: 0 }, changes: 0, state: StageState::Off }
+        Run { rounds: rounds.max(1) as usize, started: web_time::Instant::now(), phase: Phase::Settle { frames: 0 }, changes: 0, state: StageState::Off }
     }
 
     pub fn every(&self) -> u32 { if self.changes > RETRIES { 0 } else { EVERY } }
@@ -242,7 +242,7 @@ impl Run {
 /// shading step and at least as many plain frames.
 pub fn measure(headless: &mut Headless, game: &mut dyn Game, rounds: u32) -> Result<Report, String> {
     let mut run = Run::new(rounds);
-    let mut said = std::time::Instant::now();
+    let mut said = web_time::Instant::now();
     let result = loop {
         match frame(headless, game, &mut run) {
             Ok(None) => {}
@@ -250,7 +250,7 @@ pub fn measure(headless: &mut Headless, game: &mut dyn Game, rounds: u32) -> Res
             Err(e) => break Err(e),
         }
         if let StageState::Compiling(..) = run.state {
-            if said.elapsed().as_secs() >= 5 { eprintln!("{}", run.status()); said = std::time::Instant::now(); }
+            if said.elapsed().as_secs() >= 5 { eprintln!("{}", run.status()); said = web_time::Instant::now(); }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     };

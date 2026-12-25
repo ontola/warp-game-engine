@@ -150,3 +150,18 @@ dissolve between 27 and 9 degrees from their plane, by cells of 4 texels that
 stay on the card. Tried first at 18 to 7 degrees: fewer planks, but the widest
 ones stayed. Judged on stills at 2560x1440, terrain_fly seed 1, `--at
 0,0,3,0.4,0 --hour 13`, lavapipe.
+
+## Mancave after PR 226 and PR 231
+
+RTX 5070 Ti, 2560x1440, order D E F F E D, GPU p50 whole frame, runs within
+0.05 ms. D 56e2d3d3, E eead83e3 the cheaper painted shadows (PR 226), F
+a41b79a1 the dissolving sprays (PR 231):
+
+| View | D | E | F |
+|---|---|---|---|
+| Ground | 7.40 | 6.76 | 6.88 |
+| 60 m up | 6.65 | 5.96 | 6.01 |
+| 80 m/s | 6.92 | 6.46 | 6.53 |
+
+"shade terrain surface" went from 2.77 to 1.88 ms on the ground, "terrain
+coarse" from 0.42 to 0.69. No frame over 20 ms.

@@ -719,6 +719,12 @@ pub struct Settings {
     /// its size, in geometric error. The sky lies bright along that one line:
     /// cells too coarse for it draw bays as spikes and a river as loose spots.
     pub shore_error: f32,
+    /// Largest distance between a patch's triangles and the ground, measured,
+    /// as a multiple of `error_pixels`. The estimate behind `error_pixels`
+    /// samples a patch once, at its centre: it misses the crest or the foot of
+    /// a cliff, and a coarse cell draws those as teeth. 0 leaves it out: in a
+    /// browser, where the selection runs in the frame.
+    pub measured_error: f32,
     /// Patches farther than this from every camera are not drawn (metres).
     pub view_distance: f32,
     /// Cell size of the finest patches (metres, a power of two).
@@ -758,7 +764,7 @@ pub struct Settings {
 impl Default for Settings {
     // offscreen_factor 8 swung a 5K view between 4k and 12k patches as it
     // turned (6.9k new in one 30 degree step): mouse turns hitched.
-    fn default() -> Self { Settings { cell_pixels: 24.0, error_pixels: 1.5, shore_error: 0.25, view_distance: 20000.0, finest: 1.0 / 16.0, root_level: 13,
+    fn default() -> Self { Settings { cell_pixels: 24.0, error_pixels: 1.5, shore_error: 0.25, measured_error: if cfg!(target_arch = "wasm32") { 0.0 } else { 2.0 }, view_distance: 20000.0, finest: 1.0 / 16.0, root_level: 13,
         offscreen_factor: 2.5, cone_margin_deg: 15.0, build_budget: 1024, reselect_m: 0.5, reselect_deg: 1.0, morph_s: 0.35, morph_max_cell: f32::INFINITY, morph_max_patches: 4096 } }
 }
 
@@ -976,6 +982,8 @@ struct Selector {
     /// and evaluating it was most of the per-frame selection time.
     /// Node samples: this generation, then the previous one (see sample).
     samples: std::cell::RefCell<[HashMap<Node, (f32, f32, bool)>; 2]>,
+    /// Measured errors (`measure`), kept the same way.
+    measured: std::cell::RefCell<[HashMap<Node, f32>; 2]>,
 }
 
 /// What a background selection needs that can change between frames.
@@ -1007,7 +1015,7 @@ const BUDGET: f32 = 0.9;
 impl ProceduralTerrain {
     pub fn new(spec: TerrainSpec, settings: Settings) -> Self {
         let instances = (0..spec.capacity).map(|slot| hidden_instance(&spec, slot)).collect();
-        let sel = Some(Selector { spec: spec.clone(), settings, sun: None, lod: 1.0, samples: Default::default() });
+        let sel = Some(Selector { spec: spec.clone(), settings, sun: None, lod: 1.0, samples: Default::default(), measured: Default::default() });
         ProceduralTerrain { sun: None, free: (0..spec.capacity).rev().collect(), instances, spec, settings, slots: HashMap::default(), sel, worker: None, stale: false,
             hidden: HashMap::default(), selection: None, settled: None, morphs: HashMap::default(), clock: web_time::Instant::now() }
     }
@@ -1036,7 +1044,7 @@ impl ProceduralTerrain {
             if spawned.is_ok() { self.worker = Some(SelectWorker { requests, results, pending: false }); }
             else {
                 // No thread: keep choosing inline, with a fresh cache.
-                self.sel = Some(Selector { spec: self.spec.clone(), settings: self.settings, sun: self.sun, lod: 1.0, samples: Default::default() });
+                self.sel = Some(Selector { spec: self.spec.clone(), settings: self.settings, sun: self.sun, lod: 1.0, samples: Default::default(), measured: Default::default() });
             }
         }
     }
@@ -1062,6 +1070,27 @@ impl ProceduralTerrain {
         sel.sun = self.sun;
         sel
     }
+}
+
+/// The farthest a patch's triangles stray from the ground, square to them
+/// (metres): the middle of each cell against the field at a quarter of its cut.
+fn surface_error(spec: &TerrainSpec, x0: f32, z0: f32, cell: f32) -> f32 {
+    const N: usize = CELLS as usize;
+    let height = |x: f32, z: f32, cut: f32| { let s = spec.eval(x0 + x * cell, z0 + z * cell, cut); s.pos.y + s.water };
+    let mut h = [[0f32; N + 1]; N + 1];
+    for (i, row) in h.iter_mut().enumerate() {
+        for (j, h) in row.iter_mut().enumerate() { *h = height(i as f32, j as f32, cell); }
+    }
+    let mut worst = 0f32;
+    for i in 0..N {
+        for j in 0..N {
+            let (a, b, c, d) = (h[i][j], h[i + 1][j], h[i][j + 1], h[i + 1][j + 1]);
+            let (gx, gz) = ((b + d - a - c) / (2.0 * cell), (c + d - a - b) / (2.0 * cell));
+            let off = (a + b + c + d) * 0.25 - height(i as f32 + 0.5, j as f32 + 0.5, cell * 0.25);
+            worst = worst.max(off.abs() / (1.0 + gx * gx + gz * gz).sqrt());
+        }
+    }
+    worst
 }
 
 impl Selector {
@@ -1091,6 +1120,12 @@ impl Selector {
         s
     }
 
+    /// `lod` for ordinary views. Too many patches: what a sight magnifies
+    /// gives way first, so that zooming does not move the ground all round.
+    fn unmagnified_lod(&self, views: &[(TerrainView, (f32, f32))]) -> f32 {
+        if views.iter().any(|(v, _)| v.magnified()) { (self.lod / MAGNIFIED_FIRST).max(1.0) } else { self.lod }
+    }
+
     fn wants_split(&self, n: Node, views: &[(TerrainView, (f32, f32))]) -> bool {
         if n.level == 0 { return false; }
         let size = self.size(n.level);
@@ -1101,9 +1136,7 @@ impl Selector {
         let reach = size * 0.75 + 8.0;
         let centre = Vec3::new(x0 + size * 0.5, centre_y, z0 + size * 0.5);
         let radius = (size * size * 0.5 + reach * reach).sqrt();
-        // Too many patches: what a sight magnifies gives way first, so that
-        // zooming does not move the ground all round.
-        let all = if views.iter().any(|(v, _)| v.magnified()) { (self.lod / MAGNIFIED_FIRST).max(1.0) } else { self.lod };
+        let all = self.unmagnified_lod(views);
         views.iter().any(|(v, cone)| {
             let lod = if v.magnified() { self.lod } else { all };
             let dx = (v.pos.x - centre.x).abs() - size * 0.5;
@@ -1116,6 +1149,58 @@ impl Selector {
             cell * px > self.settings.cell_pixels * scale || error * px > self.settings.error_pixels * scale
                 || v.shadow_needs_detail(self.sun, centre, radius, cell, error, &self.settings, all)
         })
+    }
+
+    /// How far this patch may stray from the ground (metres) in the views that
+    /// see it. None where its cells are too small on screen to stray farther.
+    fn allowed_error(&self, n: Node, views: &[(TerrainView, (f32, f32))]) -> Option<f32> {
+        let cell = self.cell(n.level);
+        // Ledges move finer vertices sideways too; the estimate counts those.
+        if self.settings.measured_error <= 0.0 || cell < 2.0 { return None; }
+        let size = self.size(n.level);
+        let height = self.sample(n).0;
+        let centre = Vec3::new((n.ix as f32 + 0.5) * size, height, (n.iz as f32 + 0.5) * size);
+        let reach = size * 0.75 + 8.0;
+        let radius = (size * size * 0.5 + reach * reach).sqrt();
+        let all = self.unmagnified_lod(views);
+        let allowed = views.iter().filter(|(v, cone)| v.sees_within(centre, radius, *cone)).map(|(v, _)| {
+            let d = ((v.pos - centre).length() - size * 0.5).max(1.0);
+            self.settings.error_pixels * self.settings.measured_error * if v.magnified() { self.lod } else { all } * d / v.pixels_per_radian
+        }).fold(f32::INFINITY, f32::min);
+        (allowed < 2.0 * cell).then_some(allowed)
+    }
+
+    fn measured(&self, n: Node) -> Option<f32> {
+        let mut cache = self.measured.borrow_mut();
+        if let Some(&e) = cache[0].get(&n) { return Some(e); }
+        let e = cache[1].remove(&n)?;
+        cache[0].insert(n, e);
+        Some(e)
+    }
+
+    /// Measure these patches, on several threads when there are many: the
+    /// first selection of a world has thousands, a frame in flight a few.
+    fn measure(&self, nodes: &[Node]) {
+        const EACH: usize = 32;
+        let (spec, settings) = (&self.spec, self.settings);
+        let error = |n: &Node| {
+            let cell = settings.finest * (1u32 << n.level) as f32;
+            let size = cell * CELLS as f32;
+            surface_error(spec, n.ix as f32 * size, n.iz as f32 * size, cell)
+        };
+        let threads = if cfg!(target_arch = "wasm32") { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get()).min(nodes.len() / EACH) };
+        let errors: Vec<f32> = if threads < 2 {
+            nodes.iter().map(error).collect()
+        } else {
+            std::thread::scope(|scope| {
+                let parts: Vec<_> = nodes.chunks(nodes.len().div_ceil(threads))
+                    .map(|part| scope.spawn(move || part.iter().map(error).collect::<Vec<_>>())).collect();
+                parts.into_iter().flat_map(|p| p.join().expect("terrain measuring thread")).collect()
+            })
+        };
+        let mut cache = self.measured.borrow_mut();
+        if cache[0].len() >= SAMPLE_CACHE { cache[1] = std::mem::take(&mut cache[0]); }
+        cache[0].extend(nodes.iter().copied().zip(errors));
     }
 
     /// Leaves of the patch quadtree for these views, balanced so that
@@ -1139,12 +1224,22 @@ impl Selector {
         let margin = self.settings.cone_margin_deg.to_radians();
         let cones: Vec<_> = views.iter().map(|v| (*v, v.cone(margin))).collect();
         let mut splits = vec![HashSet::default(); root as usize + 1];
-        let mut stack: Vec<_> = roots.iter().copied().collect();
-        while let Some(n) = stack.pop() {
-            if self.wants_split(n, &cones) {
-                splits[n.level as usize].insert(n);
-                stack.extend(n.children());
+        // One level at a time, so that what needs measuring is measured together.
+        let mut nodes: Vec<_> = roots.iter().copied().collect();
+        while !nodes.is_empty() {
+            let mut next = Vec::new();
+            let mut split = |n: Node| { splits[n.level as usize].insert(n); next.extend(n.children()); };
+            let mut close = Vec::new();
+            for n in nodes {
+                if self.wants_split(n, &cones) { split(n); }
+                else if let Some(allowed) = self.allowed_error(n, &cones) { close.push((n, allowed)); }
             }
+            let new: Vec<_> = close.iter().map(|c| c.0).filter(|&n| self.measured(n).is_none()).collect();
+            self.measure(&new);
+            for (n, allowed) in close {
+                if self.measured(n).is_some_and(|error| error > allowed) { split(n); }
+            }
+            nodes = next;
         }
         balanced_leaves(roots, splits, root)
     }
@@ -1212,7 +1307,7 @@ impl ProceduralTerrain {
             if let Some(s) = &self.selection { return s.clone(); }
             // The worker is gone: choose inline from here on.
             self.worker = None;
-            self.sel = Some(Selector { spec: self.spec.clone(), settings: self.settings, sun: self.sun, lod: 1.0, samples: Default::default() });
+            self.sel = Some(Selector { spec: self.spec.clone(), settings: self.settings, sun: self.sun, lod: 1.0, samples: Default::default(), measured: Default::default() });
         }
         if let Some(s) = &self.selection { if self.still_holds(s, views) { return s.clone(); } }
         let last = self.selection.take();
@@ -2101,15 +2196,15 @@ mod tests {
 
     #[test]
     fn a_full_pool_coarsens_the_magnified_view_first() {
-        let mut t = ProceduralTerrain::new(TerrainSpec { first_instance: 0, first_cluster: 0, first_vertex: 0, capacity: 16_000, seed: 1,
+        let mut t = ProceduralTerrain::new(TerrainSpec { first_instance: 0, first_cluster: 0, first_vertex: 0, capacity: 24_576, seed: 1,
             style: terrain_field::Style::alpine(), constraints: None }, Settings::default());
         let (round, sight) = headset(&t);
         let all = t.select(&[round]);
-        assert!(all.len() < 14_000);
+        assert!(all.len() < 22_000);
         let views = [round, TerrainView { pixels_per_radian: 60_000.0, ..sight(0.08, 0.4) }];
-        assert!(t.select(&views).len() > 16_000);
+        assert!(t.select(&views).len() > 24_576);
         let fitted = t.select_within_budget(&views);
-        assert!(fitted.len() <= 14_400);
+        assert!(fitted.len() <= 22_118);
         for n in &all { assert!(covering(&fitted, *n, t.settings.root_level).is_none_or(|c| c == *n), "{n:?} went coarser for the sight's sake"); }
     }
 
@@ -2265,5 +2360,34 @@ mod tests {
             eprintln!("at {pos:?}: wanted {raw}, fits {fit} at lod {:.2} in {first:.1} ms, next frame {:.1} ms", t.lod(), started.elapsed().as_secs_f64() * 1e3);
             assert!(fit <= 16384 * 9 / 10, "{fit} patches");
         }
+    }
+
+    /// The crest and the foot of a cliff miss a patch's centre, which was all
+    /// the estimate looked at: far domes had teeth of 5 to 8 pixels.
+    #[test]
+    fn no_patch_in_sight_strays_far_from_the_ground() {
+        let style = crate::biome::Biome::named("swiss").unwrap().terrain;
+        let spec = TerrainSpec { first_instance: 0, first_cluster: 0, first_vertex: 0, capacity: 24576, seed: 1, style, constraints: None };
+        let pos = Vec3::new(0., spec.height(0., 0.) + 60., 0.);
+        let forward = Vec3::new(0.4f32.sin(), -0.25, -(0.4f32.cos()));
+        let view = TerrainView::new(&Camera { pos, target: pos + forward, fov_y: 1., near: 0.1 }, 1280, 720);
+        let teeth = |measured_error: f32| {
+            let mut t = ProceduralTerrain::new(spec.clone(), Settings { measured_error, ..Settings::default() });
+            let leaves = t.select(&[view]);
+            let sel = t.sel.as_ref().unwrap();
+            let teeth = leaves.iter().filter(|n| sel.cell(n.level) >= 2.).filter_map(|&n| {
+                let size = sel.size(n.level);
+                let centre = Vec3::new((n.ix as f32 + 0.5) * size, sel.sample(n).0, (n.iz as f32 + 0.5) * size);
+                if !view.sees_within(centre, 0., view.cone(0.)) { return None; }
+                let d = ((view.pos - centre).length() - size * 0.5).max(1.);
+                Some(surface_error(&spec, n.ix as f32 * size, n.iz as f32 * size, sel.cell(n.level)) * view.pixels_per_radian / d)
+            }).filter(|&e| e > 3.01).count();
+            (leaves.len(), teeth)
+        };
+        let (before, missed) = teeth(0.);
+        let (after, left) = teeth(2.);
+        assert!(missed > 100, "{missed}");
+        assert!(left * 50 < missed, "{left} of {missed}");
+        assert!(after < before * 6 / 5, "{before} to {after} patches");
     }
 }
