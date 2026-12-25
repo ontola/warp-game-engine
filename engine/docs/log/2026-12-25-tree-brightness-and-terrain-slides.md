@@ -7,7 +7,8 @@ Cloud container, lavapipe; no frame times on a real GPU yet.
 ## Trees
 
 One tree group in Terrain Fly (seed 1), mean brightness of its green pixels
-from 80, 160, 320 and 600 m, compact shading:
+from 80, 160, 320 and 600 m, compact shading. Compare within a row only; the
+rows come from different probe builds:
 
 | | 80 | 160 | 320 | 600 |
 | --- | --- | --- | --- | --- |
