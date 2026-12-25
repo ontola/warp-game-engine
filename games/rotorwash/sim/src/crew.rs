@@ -211,13 +211,15 @@ impl Crew {
         let at = |t: &crate::mission::Target| crate::angles(world.body.rot.inverse() * (t.centre() - muzzle));
         let (mut best, mut beyond) = (None, None);
         // Not a shot before the car is on its way: that would wake the valley.
-        let holds = world.plan.escort.as_ref().is_some_and(|e| e.s == 0.0);
+        let holds = world.plan.escort.as_ref().is_some_and(|e| e.s == 0.0) || world.plan.city.as_ref().is_some_and(|c| c.hold_fire());
         for (k, t) in world.plan.targets.iter().enumerate().filter(|(k, t)| !holds && t.alive() && known(*k)) {
             let far = t.pos.distance(muzzle);
             if far > gun_reach(t.kind) { continue; }
             // Not through people who have nothing to do with it.
             if world.plan.city.as_ref().is_some_and(|c| c.crowd.crowded(&c.site, t.pos, 3.0, 0, world.clock())) { continue; }
-            let score = far * if first == Some(k) { 0.4 } else { 1.0 } * if self.aim == Some(k) { 0.7 } else { 1.0 };
+            let score = far * if first == Some(k) { 0.4 } else { 1.0 } * if self.aim == Some(k) { 0.7 } else { 1.0 }
+                // What can shoot us down goes first.
+                * if world.plan.city.is_some() && t.kind == crate::mission::TargetKind::Aa { 0.1 } else { 1.0 };
             let place = if in_arc(at(t)) { &mut best } else { &mut beyond };
             if place.is_none_or(|(s, _)| score < s) { *place = Some((score, k)); }
         }
@@ -499,7 +501,8 @@ fn destination_for(world: &World, waypoint: usize) -> (Vec2, f32, Option<Vec2>) 
     // Slowly round the town, over the roofs, so that the gunner sees into
     // every street in turn; closer round whoever was made out.
     if world.plan.city.is_some() && here.distance(obj) < CIRCLE + 900.0 {
-        let prey = world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && world.intel[*k].known).map(|(_, t)| Vec2::new(t.pos.x, t.pos.z)).min_by(|a, b| a.distance(here).total_cmp(&b.distance(here)));
+        let prey = world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && world.intel[*k].known && !world.hold_fire())
+            .map(|(_, t)| (Vec2::new(t.pos.x, t.pos.z), t.kind == crate::mission::TargetKind::Aa)).min_by(|a, b| b.1.cmp(&a.1).then(a.0.distance(here).total_cmp(&b.0.distance(here)))).map(|p| p.0);
         let middle = prey.unwrap_or(obj);
         let out = (here - middle).normalize_or(Vec2::Y);
         return (middle + Vec2::from_angle(CIRCLE_STEP).rotate(out) * if prey.is_some() { CIRCLE * 0.75 } else { CIRCLE }, 105.0, Some(middle));

@@ -150,15 +150,64 @@ pub fn things() -> Vec<(Thing, Vec2, f32)> {
     }
     let market = Site::block(SQUARES[0]);
     o.push((Thing::Fountain, market, 0.0));
-    for k in 0..26 {
-        let a = k as f32 / 26.0 * TAU;
-        let ring = if k % 2 == 0 { Vec2::new(23.0, 18.0) } else { Vec2::new(14.0, 11.0) };
-        o.push((Thing::Stall(k), market + Vec2::from_angle(a) * ring, a + if k % 2 == 0 { -PI * 0.5 } else { PI * 0.5 }));
+    let mut k = 0;
+    for (row, t) in rotorwash::city::STALLS.into_iter().enumerate() {
+        let half = PAVED * 0.5 * t;
+        let along = [3, 5][row];
+        for (side, n) in [(0, along), (1, along), (2, along - 1), (3, along - 1)] { for j in 0..n {
+            let q = (j as f32 - (n - 1) as f32 * 0.5) * 7.0;
+            // The inner ones look in, the outer ones out: a lane with their backs to it.
+            let (p, look) = match side { 0 => (Vec2::new(q, -half.y), 0.0), 1 => (Vec2::new(q, half.y), PI), 2 => (Vec2::new(-half.x, q), -PI * 0.5), _ => (Vec2::new(half.x, q), PI * 0.5) };
+            o.push((Thing::Stall(k), market + p, look + if row == 0 { PI } else { 0.0 }));
+            k += 1;
+        } }
     }
     let small = Site::block(SQUARES[1]);
     o.push((Thing::Fountain, small + Vec2::new(-16.0, 0.0), 0.0));
     for k in 0..30 { o.push((Thing::Table(k / 6), small + Vec2::new(4.0 + (k % 6) as f32 * 4.6, ((k / 6) as f32 - 2.0) * 6.4), dice(k, 23) * 3.0)); }
     o
+}
+
+/// What the marchers' signs say.
+pub const SIGNS: [&str; 6] = ["LET US VOTE", "NO MORE FEAR", "WE WILL SPEAK", "BREAD AND PEACE", "FREE THEM ALL", "NOT AFRAID"];
+/// What stands on the long banners at the front, and where they hang on the square.
+pub const BANNERS: [(&str, f32); 3] = [("THE STREET BELONGS TO US", -17.0), ("FREEDOM", 0.0), ("SOLDIERS, GO HOME", 17.0)];
+/// How many marchers carry a sign.
+pub const CARRIED: usize = 170;
+
+/// A sign on a stick, printed on both sides, held up over the heads; or a
+/// banner between two sticks. It reads from +Z.
+pub fn sign(m: &Look, print: &crate::bake::Printed, w: f32, h: f32, long: bool) -> Vec<Primitive> {
+    let up = if long { 1.95 } else { 2.35 };
+    let mut o = Vec::new();
+    for x in if long { vec![-w * 0.5, w * 0.5] } else { vec![0.0] } { o.push(rod(m.wood, v(x, 1.0, -0.02), v(x, up + h * 0.4, -0.02), 0.018)); }
+    let face = Affine3A::from_rotation_x(PI * 0.5);
+    o.push(crate::kit::plate(print.material, at(v(0.0, up, 0.012)) * face, w, h, print.uv));
+    o.push(crate::kit::plate(print.material, at(v(0.0, up, -0.045)) * Affine3A::from_rotation_y(PI) * face, w, h, print.uv));
+    o
+}
+
+/// Where the sign of marcher `n` (`None`: banner `k`) is: over the head of who stands
+/// there, or on the ground where they dropped it.
+pub fn held(city: &rotorwash::city::City, n: Option<usize>, k: usize, time: f32) -> Option<Affine3A> {
+    let s = city.standoff.as_ref()?;
+    let (p, up) = match n {
+        Some(n) => {
+            if n >= s.marchers.len() { return None; }
+            let w = &city.crowd.walks[s.marchers.start + n];
+            (rotorwash::city::spot(n), w.walk == 0.0 && !w.down)
+        }
+        None => (Vec2::new(BANNERS[k].1, 23.6), s.mood < rotorwash::city::Mood::Shooting),
+    };
+    let i = n.unwrap_or(k + 500);
+    let place = city.site.place(Site::block(SQUARES[2]) + p + Vec2::new(0.0, 0.3)) + Vec3::Y * (KERB + 0.01);
+    let turn = Quat::from_rotation_y(-city.site.heading + if n.is_some() { (dice(i, 43) - 0.5) * 0.8 } else { 0.0 });
+    Some(if up {
+        // Hands do not hold still.
+        let t = time * (1.6 + dice(i, 44)) + dice(i, 45) * TAU;
+        let sway = if n.is_some() { 1.0 } else { 0.25 };
+        Affine3A::from_rotation_translation(turn * Quat::from_rotation_z(0.10 * sway * t.sin()), place + Vec3::Y * 0.07 * sway * (t * 1.7).sin().abs())
+    } else { Affine3A::from_rotation_translation(turn * Quat::from_rotation_y(dice(i, 46) * 5.0) * Quat::from_rotation_x(-PI * 0.5), place + Vec3::Y * 0.06) })
 }
 
 /// The people's bodies and clothes; where they go comes from the simulation.

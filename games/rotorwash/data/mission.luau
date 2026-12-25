@@ -101,5 +101,32 @@ return {
 				{ kind = "man", at = { -168, 108 }, count = 3, intel = "area" },
 			},
 		},
+		-- The same town on another day: a march before the ministry (square 2),
+		-- and the regime's soldiers in a rank before it. Nobody may shoot at them
+		-- until they shoot at the people, `calm` seconds after the helicopter
+		-- comes; `spare` people may die of theirs, `limit` of ours. A `rank`
+		-- is the step from one to the next.
+		protest = {
+			name = "Hold Fire",
+			briefing = "The people are in the street against the regime, and its soldiers block the way. Look for everybody who is armed, on the roofs and in the side streets too: there are anti-aircraft guns. Do not shoot first. If they open fire on the people, stop them, the guns first.",
+			people = 10000,
+			limit = 10,
+			square = 2,
+			march = { people = 3500, spare = 60, calm = { 60, 85 } },
+			foes = {
+				{ kind = "man", at = { 0, 34.5 }, count = 12, rank = { 2.4, 0 } },
+				{ kind = "man", at = { 0, 38 }, count = 6, rank = { 3.2, 0 } },
+				{ kind = "pickup", at = { -27, 36.5 }, rank = { 0, 0 } },
+				{ kind = "pickup", at = { 27, 36.5 }, rank = { 0, 0 } },
+				-- Out of sight until somebody looks for them: guns on a roof and in
+				-- the street behind the ministry, men on roofs and in a side street.
+				{ kind = "aa", at = { -70, -16 }, intel = "area" },
+				{ kind = "aa", at = { 42, 70 }, intel = "area" },
+				{ kind = "man", at = { 66, 16 }, count = 2 },
+				{ kind = "man", at = { -74, 17 }, count = 2 },
+				{ kind = "man", at = { -14, -56 }, count = 2 },
+				{ kind = "man", at = { -42, -34 }, count = 3 },
+			},
+		},
 	},
 }

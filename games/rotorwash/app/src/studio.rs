@@ -93,7 +93,7 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 continue;
             }
             // `watch X Y Z`: an aircraft there, they have followed it for a while.
-            "watch" => { for _ in 0..600 { wrecks.bodies.watch(&world.plan.targets, Vec3::new(number(1)?, number(2)?, number(3)?), std::iter::empty()); } continue; }
+            "watch" => { for _ in 0..600 { wrecks.bodies.watch(&world.plan.targets, |_| None, Vec3::new(number(1)?, number(2)?, number(3)?), std::iter::empty()); } continue; }
             // `fell K FORCE SECONDS`: a shell bursts beside man K, and he lies
             // there that long.
             "fell" => {

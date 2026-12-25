@@ -11,7 +11,7 @@ let wrist = model_to_world.inverse().transform_point3(gun_to_world.transform_poi
 support_arm.apply(&mut palette, wrist, outward, grip_weight);
 ```
 
-Each solve measures the upper and lower segment lengths in the current pose. It keeps the sampled elbow bend plane where possible, preserves hand orientation, carries finger joints along, and clamps unreachable targets. Weight ranges from zero (authored clip) to one (full reach). For a differently named skeleton, use `Reach::bind` to map both pivots and affected descendants once. Use the same palette layout at sampling and binding.
+Each solve measures the upper and lower segment lengths in the current pose. It keeps the sampled elbow bend plane where possible, preserves hand orientation, carries finger joints along, and clamps unreachable targets. Weight ranges from zero (authored clip) to one (full reach). For a differently named skeleton, use `Reach::bind` to map both pivots and affected descendants once. Use the same palette layout at sampling and binding. A limb that is straight in the pose has no bend plane to keep, and may bend the wrong way: use `Reach::bend` with the direction its knee or elbow must point.
 
 For a right-handed prop use `TwoHandHold::bind(model.joints())` once and `hold.apply(palette, primary, secondary)` after sampling. Use `with_arm_proportions(upper, forearm)` at bind time for a character-specific held-pose correction. Both reach limits and mesh deformation use those factors along the bone axes. Place the prop at the returned primary wrist. The secondary hand reaches as far as the current skeleton allows.
 
