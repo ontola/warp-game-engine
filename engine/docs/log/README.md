@@ -19,14 +19,17 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Space Racer at 4K after the night's fixes, 25 December](2026-12-25-spaceracer-4k-after.md)
 - [Sun shadows and haze on phones, cheaper noise everywhere, 25 December](2026-12-25-low-tier-sun-shadows.md)
 - [Where a Luau tick goes, and debris bursts, 25 December](2026-12-25-luau-tick-and-debris.md)
+- [What the night's game changes cost at 4K, 25 December](2026-12-25-night-games-gpu.md)
 - [What every large game costs, and what came out of it, 24 December](2026-12-24-render-costs-all-games.md)
 - [Card forest: timing in motion, and shade between needles, 25 December](2026-12-25-card-forest-timing-and-needle-shade.md)
 - [Hexstead: more detail for less GPU time, 25 December](2026-12-25-hexstead-night-look.md)
 - [Voxel forest against baked card trees, 24 December](2026-12-24-forest-voxels-or-cards.md)
 - [Downhill Rush: ground that is sharp from the race camera, 24 December](2026-12-24-downhill-rush-crisp-ground.md)
 - [Chopper Duo's headset frame: card forest, displays, hitches, 25 December](2026-12-25-chopper-duo-headset-frame.md)
+- [Chopper Duo's headset frame, second run: 5.6 to 6.1 ms and the last long frames, 25 December](2026-12-25-chopper-duo-second-night-run.md)
 - [Downhill Rush on a phone: 45 to 60 fps, 24 December](2026-12-24-downhill-rush-phone.md)
 - [Downhill Rush made realistic, 24 December](2026-12-24-downhill-rush-realism.md)
 - [What slows sessions down: red CI and lookups, 24 December](2026-12-24-session-friction.md)

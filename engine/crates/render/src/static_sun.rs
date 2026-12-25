@@ -580,6 +580,16 @@ mod tests {
             assert!(guard.update(&moved,-sun,larger,90.,4096).unwrap().1);
             assert!(guard.update(&moved,-sun,64.,90.,4096).is_err());
         }
+        // The renderer's own sizes (frame.rs): full cover of 0.75 of the reach
+        // round every view, anywhere within the guard.
+        for (reach,spread,guard_m) in [(180.0f32,0.0f32,16.0f32),(180.,300.,48.),(64.,0.,1.)] {
+            let extent=crate::stability::stable_shadow_extent_set(reach+(spread+guard_m)/FULL_COVERAGE_NDC+0.5,0.);
+            let views=[Vec3::X*spread,-Vec3::X*spread];
+            let mut guard=GuardedAnchor::default();
+            assert!(guard.update(&views,Vec3::Y,extent,reach*FULL_COVERAGE_NDC,4096).unwrap().1);
+            let near=views.map(|v|v+Vec3::X*(guard_m-0.5).max(0.));
+            assert!(!guard.update(&near,Vec3::Y,extent,reach*FULL_COVERAGE_NDC,4096).unwrap().1);
+        }
         assert_eq!(configured_guard(Some("32")),32.);
         assert_eq!(configured_guard(Some("NaN")),0.);
         assert_eq!(configured_guard(Some("-1")),0.);

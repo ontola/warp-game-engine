@@ -67,3 +67,17 @@ it with the ordinary clearing pass instead of the tile-masked one gave the same
 picture and no gain, so that was dropped. Trees on a ridge now shade the valley.
 Middle-distance trees lost some of their own shade to coarser texels; letting
 each level cover 0.75 of its half extent in full, not 0.45, brought much back.
+
+Mancave (RTX 5070 Ti, 96554955, 2560x1440, order A B B A, GPU p50 whole frame,
+separate maps then cached levels): ground 9.37 / 9.23, 60 m up 8.85 / 7.26,
+flying 8.49 / 7.84 ms. Sun shadow passes together: 1.77 / 1.83, 1.57 / 0.28,
+1.33 / 0.88. 158 to 174 MiB more video memory. Without trees 5.34 / 4.45 / 6.33.
+
+On the ground level 0 alone took 1.51 ms, against 0.26 for the separate near
+map with the same casters. It holds about 7,500 full clusters, nearly all
+ground, at the camera's own detail. The masked pipeline runs a fragment shader
+on all of them; the ordinary one draws opaque casters without any. Level 0
+redraws whole anyway, so it now takes the ordinary path (not yet timed there;
+lavapipe can't tell the two apart reliably). Tried and dropped: coarser casters
+(`KERN_SUN_CAMERA_LOD`), and a level 0 that only holds 64 m of the sun ray
+either way. Neither changed the cost, because the load is the ground nearby.

@@ -187,7 +187,10 @@ every frame; outer levels keep collecting damage between their staggered
 redraws and redraw at once when they move. In a scene without a GPU forest,
 whole-tree wind redraws the levels to 24 m each frame; wider ones keep the pose
 they were drawn in. There each level also covers 0.75 of its half extent in
-full instead of 0.45, which keeps the trees' own shade crisper. On a translation by whole texels,
+full instead of 0.45, which keeps the trees' own shade crisper. A level that
+redraws whole there skips the damage mask, so opaque ground needs no fragment
+shader. Leaf cards take at most 0.15 m of receiver bias on any level: a full
+texel would lift them out of their own tree's shade far away. On a translation by whole texels,
 accumulated damage moves with the cached depth (a new tile is damaged when
 any old tile under it was). Only exposed strips and dirty tiles need fresh
 shadows. A new depth range along the same light axis remaps the cached depth
@@ -213,9 +216,10 @@ casters ([measurements](log/2026-12-02-forest-flight-frame-times.md)).
 keeps the depth of everything that stands still and draws only the moving
 casters over a copy each frame. The still part is drawn again when a camera has
 travelled that many metres, so the map covers more ground and its texels grow
-(180 m of reach: 9 to 15 cm). Use it for a fixed stage whose casters fill the
-map in many layers, such as Space Racer's giant leaf-card trees; not where most
-casters sway in the wind, and it has no effect with a GPU forest. Things that
+(180 m of reach: 9.4 to 12.5 cm). Use it for a fixed stage whose casters fill the
+map in many layers, such as Space Racer's giant leaf-card trees, or a forest
+whose trees stand still past `KERN_WIND_FREEZE`'s distance (Sideways, 16 m); not
+where most casters sway in the wind, and it has no effect with a GPU forest. Things that
 never cast usefully (water, land under it) should carry `NO_SHADOW`: they stretch
 the stage-wide far map (`Scene::stage_sun`) and coarsen its texels.
 

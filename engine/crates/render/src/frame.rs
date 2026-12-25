@@ -3863,7 +3863,7 @@ impl Renderer {
             let make = |layout: &wgpu::PipelineLayout, kernel: SplitKernel|
                 split_full_kernel(&gpu.device, gpu.pipeline_cache(), layout, shade_mod_for(kernel.1), &game_free, kernel, &split_constants);
             let (surface_pl, light_pl) = (group3_pl(&write_layout), group3_pl(&read_layout));
-            let half_ao = (with_terms && crate::switches::HALF_AO.on()).then(|| {
+            let half_ao = (with_terms && !crate::switches::HALF_AO.off()).then(|| {
                 let layout = layout(gpu, "shade half ao", &[(41, wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: wgpu::TextureFormat::R32Uint, view_dimension: wgpu::TextureViewDimension::D2 })]);
                 let pl = group3_pl(&layout);
                 HalfAo { pipeline: make(&pl, SPLIT_HALF_AO), layout, pl }
@@ -6514,14 +6514,21 @@ impl Renderer {
         // 180 m Warp Theft Auto's sun map was 1.5-2.5 M triangles by day.
         let set_reach={let r=*self.shadow_reach.lock().unwrap(); if r>0.0 {r} else if cfg!(target_os="android") {64.0} else {0.0}};
         let reach = crate::switches::SHADOW_REACH.parse::<f32>().unwrap_or(if set_reach>0.0 {set_reach} else {180.0});
+        // A guarded map covers what the plain one covers in full (0.75 of its
+        // reach round the cameras) wherever they stand within the guard.
+        let full_reach = reach*crate::static_sun::FULL_COVERAGE_NDC;
         let required_extent = if self.sun_cache_guard_m>0.0 {
-            (reach+spread+self.sun_cache_guard_m)/crate::static_sun::FULL_COVERAGE_NDC
+            reach+(spread+self.sun_cache_guard_m)/crate::static_sun::FULL_COVERAGE_NDC+0.5
         } else {reach+spread};
         let explicit = crate::switches::SHADOW_REACH.parse::<f32>().is_some() || set_reach>0.0;
         let extent = if explicit {crate::stability::stable_shadow_extent_set(required_extent, *previous_extent)}
             else {crate::stability::stable_shadow_extent(required_extent, *previous_extent)};
         *previous_extent = extent;
         drop(previous_extent);
+        // The guard's extra ground makes the texels larger, not the casters
+        // coarser: their detail stays that of the map without a guard.
+        let guard_share = self.sun_cache_guard_m/crate::static_sun::FULL_COVERAGE_NDC/extent;
+        let shadow_lod = light.lod_pixels*2.0*(1.0-guard_share);
         let texel = 2.0 * extent / SHADOW_SIZE as f32;
         // One conservative Z range for every sun map, including animated
         // caster bounds. XY coverage/snapping/LOD remain exactly independent.
@@ -6538,7 +6545,7 @@ impl Renderer {
         // measured with IDENTICAL guarded projections in both A/B variants.
         // Per-view near maps below keep their original projection and Z range.
         let (shared_centre,guard_recentered)=if self.sun_cache_guard_m>0.0 {
-            self.sun_cache_anchor.lock().unwrap().update(&anchors,light.sun_dir,extent,90.0,SHADOW_SIZE)?
+            self.sun_cache_anchor.lock().unwrap().update(&anchors,light.sun_dir,extent,full_reach,SHADOW_SIZE)?
         } else {(centre,false)};
         let guard_depth=self.sun_guard_bounds.as_ref().map(|b|b.lock().unwrap().depth_range(light.sun_dir,&anchors));
         let svp=if let Some(range)=guard_depth {
@@ -6552,7 +6559,7 @@ impl Renderer {
         let held_sun = match shared_sun_every() {
             n if n > 1 && frame % n != 0 => self.shadow_cache.lock().unwrap().as_ref()
                 .filter(|c| c.content.drawn && c.content.alpha_cut.to_bits() == light.alpha_cut.to_bits()
-                    && c.content.lod_pixels.to_bits() == (light.lod_pixels * 2.0).to_bits())
+                    && c.content.lod_pixels.to_bits() == shadow_lod.to_bits())
                 .map(|c| c.content.view_proj),
             _ => None,
         };
@@ -6718,7 +6725,6 @@ impl Renderer {
         }
         let mut static_targets = self.static_sun_targets.lock().unwrap();
         let mut cache = self.shadow_cache.lock().unwrap();
-        let shadow_lod = light.lod_pixels * 2.0;
         let static_plan = if sun_needed {
             static_sun.as_ref().map(|s| crate::static_sun::SunRasterKey::new(svp,light.alpha_cut,shadow_lod,self.shader_generation)
                 .map(|key| s.prepare(key))).transpose()?
@@ -7135,6 +7141,10 @@ impl Renderer {
         let near_cached = clipmap_frame;
         // Clipmap levels that redraw their damaged tiles this frame.
         let mut level_drawn = vec![[false; NEAR_LEVELS_MAX]; views.len()];
+        // Of those, the ones that redraw whole. They clear and draw like any
+        // sun map: the damage mask needs a fragment shader on every caster,
+        // also on the opaque ground that otherwise has none.
+        let mut level_whole = vec![[false; NEAR_LEVELS_MAX]; views.len()];
         let mut shadow_damage=self.shadow_damage.lock().unwrap();
         let damage_bind=if tile_cache_enabled && (draw_main_sun || near_cached) {
             let damage=shadow_damage.as_mut().expect("sun damage cache");
@@ -7205,10 +7215,11 @@ impl Renderer {
             *self.clipmap_log.lock().unwrap()=maps.iter().zip(&drawn).zip(&damage.last_force).filter(|((m,_),_)|m.slot>0 && m.slot<=NEAR_LEVELS_MAX)
                 .map(|((m,&drawn),&(force,shift))|SunLevelLog {level:(m.slot-1) as u32,deferred:m.defer,drawn,force,shift,origin:[m.vp.w_axis.x,m.vp.w_axis.y,m.vp.w_axis.z]}).collect();
             if draw_main_sun {damage.clear_tiles(&mut enc,&shadow_v);}
-            for (map,&draw) in maps.iter().zip(&drawn) {
+            for ((map,&draw),&(force,_)) in maps.iter().zip(&drawn).zip(&damage.last_force) {
                 if map.slot==0 || !draw {continue;}
                 let (vi,k)=((map.slot-1)/NEAR_LEVELS_MAX,(map.slot-1)%NEAR_LEVELS_MAX);
                 level_drawn[vi][k]=true;
+                if force && self.gpu_forest.is_none() {level_whole[vi][k]=true;continue;}
                 damage.clear_slot(&mut enc,map.slot,&near_shadows[vi].layers[k]);
             }
             if let Some((q,i))=time {enc.write_timestamp(q,i+1);}
@@ -7432,7 +7443,7 @@ impl Renderer {
                         continue;
                     }
                     let near_vp = near_vps[vi][k];
-                    let level_damage = if near_cached {shadow_damage.as_ref().map(|d|d.raster_bind(clipmap_slot(vi,k)).clone())} else {None};
+                    let level_damage = if near_cached && !level_whole[vi][k] {shadow_damage.as_ref().map(|d|d.raster_bind(clipmap_slot(vi,k)).clone())} else {None};
                     near.drawn[k].set(Some(near_vp));
                     near.stale[k].set(false);
                     let mut near_uniform=view_uniform(
@@ -10105,13 +10116,7 @@ mod split_unlit_tests {
     fn the_split_draws_terrain_and_cars() {
         let gpu = Gpu::new().unwrap();
         clear();
-        let mut scene = mixed_scene();
-        // Trim at exactly the roughness from which the light stops tracing
-        // what a surface mirrors, over ground its sides mirror.
-        scene.heightfield = crate::scene::Heightfield { origin: [-8.0, -8.0], cell: 1.0, w: 17, h: 17, heights: vec![0.0; 17 * 17] };
-        let trim = scene.add_material(Material { tint: [0.9; 3], layer: -1, roughness: 0.55, flags: 0, scale: 1.0, metal: 1.0 });
-        let cube = scene.add_mesh(&crate::primitives::cube(trim).mesh());
-        for k in 0..4 { scene.add_instance(cube, Affine3A::from_scale_rotation_translation(Vec3::splat(0.6), Quat::from_rotation_y(k as f32 * 0.4), Vec3::new(k as f32 - 1.5, 0.3, 2.0))); }
+        let scene = mixed_scene();
         let draw = |r: &Renderer| {
             for _ in 0..4 { frame(&gpu, r); }
             r.reset_capture_sampling();

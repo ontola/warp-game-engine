@@ -190,7 +190,10 @@ to a ditch the surface shader also draws it per pixel (`field_ditch`), so
 its edge does not step along triangle edges. Beside open water a dry corner
 counts as far below zero as it stands above the water (`field_shore`), so the
 shore of a lake crosses the triangles where the level meets the bank instead of
-running along the mesh in teeth. Physics, the forest and
+running along the mesh in teeth. Cells at the edge of a lake or river count for
+`Settings::shore_error` (0.25 of their size) of geometric error: coarser ones drew
+a far lake's bays as spikes and a river as loose bright spots. That is about a fifth
+more patches at Chopper Duo's camp by the lake. Physics, the forest and
 placement read the real `water` value and ignore the film.
 
 ## Constraints: roads, pads, plots, regions, zones

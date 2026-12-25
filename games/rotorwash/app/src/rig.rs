@@ -272,7 +272,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
         let coat = scene.materials[m.shell as usize].layer;
         let mut add = |layer: i32, tint: [f32; 3], roughness: f32| scene.add_material(Material { tint, layer, roughness, flags: 0, scale: 1.0, metal: 0.0 });
         models::Kit { suit: add(cloth, [0.150, 0.190, 0.115], 0.95), vest: add(cloth, [0.085, 0.095, 0.060], 0.95), glove: add(cloth, [0.105, 0.110, 0.088], 0.90),
-            helmet: add(coat, [0.250, 0.225, 0.110], 0.45), visor: add(-1, [0.012, 0.011, 0.014], 0.07), rubber: m.rubber, skin: add(-1, [0.52, 0.33, 0.24], 0.6) }
+            helmet: add(coat, [0.250, 0.225, 0.110], 0.45), visor: add(-1, [0.012, 0.011, 0.014], 0.07), rubber: m.rubber, skin: add(-1, [0.52, 0.33, 0.24], 0.6), tape: add(-1, [0.42, 0.43, 0.40], 0.32) }
     };
     let gear = kit_of(scene, m);
     let head = merged(scene, &models::crew_head(&gear));
