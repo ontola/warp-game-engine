@@ -1247,6 +1247,13 @@ impl World {
             s.mood = mood;
             self.events.push(Event::Tension(mood));
             for k in c.foes.clone() { self.enemy_cooldown[k] = k as f32 * 0.37 % 2.6; }
+            // Whoever shoots into the crowd from the rank before it, everybody sees.
+            if mood == city::Mood::Shooting {
+                let Some(c) = &self.plan.city else { return };
+                let rank: Vec<usize> = c.foes.clone().filter(|&k| self.plan.targets[k].alive() && c.at_people(&self.plan.targets[k], k)).collect();
+                for k in rank { self.tell(k); }
+                return;
+            }
         }
         if !matches!(s.mood, city::Mood::Warned | city::Mood::Shooting) { return; }
         let shooting = s.mood == city::Mood::Shooting;

@@ -268,13 +268,69 @@ pub fn people(scene: &mut Scene, count: usize) -> Crowd {
     // Their mesh is never drawn: they are Warp Humans.
     let none = scene.meshes.len() - 1;
     let mut crowd = Crowd::reserve(scene, count);
-    let seats: Vec<Seat> = (0..count).map(|i| Seat { pos: Vec3::ZERO, yaw: 0.0, scale: 1.56 + 0.32 * dice(i, 30), width: 1.0, phase: dice(i, 31), tempo: dice(i, 32), hop: 0.0, body: none, arms: none }).collect();
+    let seats: Vec<Seat> = (0..count).map(|i| Seat { pos: Vec3::ZERO, yaw: 0.0, scale: if i + rotorwash::exfil::PEOPLE >= count { TALL } else { 1.56 + 0.32 * dice(i, 30) }, width: 1.0, phase: dice(i, 31), tempo: dice(i, 32), hop: 0.0, body: none, arms: none }).collect();
     crowd.set_seats(scene, &seats, Vec2::ZERO);
     crowd.set_humans(11, &seats);
     for i in 0..count { crowd.set_human_shirt(i, crate::soldiers::SHIRTS[shirt(i)]); }
     // The leader in white, and the two who guard them in black.
-    for (n, c) in [[0.05; 3], [0.92, 0.92, 0.90], [0.05; 3]].into_iter().enumerate() { crowd.set_human_shirt(count - rotorwash::escort::RIDERS + n, c); }
+    for (n, c) in [[0.05; 3], [0.92, 0.92, 0.90], [0.05; 3]].into_iter().enumerate() { crowd.set_human_shirt(count - EXTRA + n, c); }
+    for n in 0..rotorwash::exfil::PEOPLE { crowd.set_human_shirt(count - rotorwash::exfil::PEOPLE + n, if n == 0 { [0.92, 0.92, 0.90] } else { [0.20, 0.24, 0.15] }); }
     crowd
+}
+
+/// Whom the crowd has past the town's own: those who ride with the VIP's car,
+/// and the VIP and our team at the stage.
+pub const EXTRA: usize = rotorwash::escort::RIDERS + rotorwash::exfil::PEOPLE;
+/// How tall our team are, metres; what they wear is built to it.
+const TALL: f32 = 1.78;
+
+/// The stage the VIP speaks from, with its loudspeakers and a microphone;
+/// the people are along +z.
+pub fn stage(m: &Look) -> Vec<Primitive> {
+    let (w, d, h) = (rotorwash::exfil::STAGE_HALF.x, rotorwash::exfil::STAGE_HALF.y, rotorwash::exfil::STAGE_HIGH);
+    let mut o = vec![block(m.wood, at(v(0.0, h - 0.06, 0.0)), v(w * 2.0, 0.12, d * 2.0))];
+    // A skirt of cloth round three sides.
+    o.push(block(m.cloth[2], at(v(0.0, h * 0.5 - 0.06, d - 0.03)), v(w * 2.0 - 0.04, h - 0.12, 0.03)));
+    for s in [-1.0f32, 1.0] {
+        o.push(block(m.cloth[2], at(v(s * (w - 0.03), h * 0.5 - 0.06, 0.0)), v(0.03, h - 0.12, d * 2.0 - 0.04)));
+        // Cloth behind it on poles, open in the middle.
+        o.push(block(m.cloth[1], at(v(s * 2.75, h + 1.35, -d + 0.10)), v(2.7, 2.3, 0.03)));
+        for x in [1.4f32, 4.1] { o.push(rod(m.metal, v(s * x, h, -d + 0.06), v(s * x, h + 2.6, -d + 0.06), 0.035)); }
+        for y in [h, h + 0.92] { o.push(block(m.metal, at(v(s * (w - 0.5), y + 0.45, d - 0.55)), v(0.62, 0.88, 0.55))); o.push(lathe(m.line, &[(0.0, 0.0), (0.10, 0.03), (0.20, 0.0)], 16, at(v(s * (w - 0.5), y + 0.45, d - 0.265)) * Affine3A::from_rotation_x(PI * 0.5))); }
+    }
+    o.push(rod(m.metal, v(-4.1, h + 2.6, -d + 0.06), v(4.1, h + 2.6, -d + 0.06), 0.035));
+    // The microphone stands before the VIP.
+    o.push(rod(m.metal, v(0.0, h, 1.36), v(0.0, h + 1.42, 1.36), 0.014));
+    o.push(rod(m.metal, v(0.0, h + 1.42, 1.36), v(0.0, h + 1.50, 1.20), 0.022));
+    o.push(lathe(m.metal, &[(0.0, 0.0), (0.16, 0.0), (0.16, 0.02), (0.0, 0.03)], 12, at(v(0.0, h, 1.36))));
+    o
+}
+
+/// What our team wear over their clothes: helmet, vest, pack and a rifle
+/// across the chest. Feet on y = 0, looking along -Z.
+pub fn gear(green: u32, dark: u32) -> Vec<Primitive> {
+    let y = TALL;
+    let mut o = vec![lathe(green, &[(0.128, -0.05), (0.137, 0.0), (0.128, 0.06), (0.085, 0.115), (0.0, 0.135)], 14, at(v(0.0, y - 0.105, 0.0)) * Affine3A::from_scale(v(1.0, 1.0, 1.15)))];
+    for z in [-0.135f32, 0.135] { o.push(crate::kit::rbox(green, at(v(0.0, y - 0.50, z)), v(0.33, 0.42, 0.07), 0.025, 1)); }
+    for s in [-1.0f32, 1.0] {
+        o.push(crate::kit::rbox(green, at(v(s * 0.165, y - 0.58, 0.0)), v(0.05, 0.22, 0.26), 0.02, 1));
+        o.push(crate::kit::rbox(green, at(v(s * 0.115, y - 0.285, 0.0)), v(0.06, 0.05, 0.28), 0.02, 1));
+        o.push(crate::kit::rbox(dark, at(v(s * 0.08, y - 0.60, -0.185)), v(0.08, 0.14, 0.05), 0.012, 1));
+    }
+    o.push(crate::kit::rbox(green, at(v(0.0, y - 0.50, 0.225)), v(0.28, 0.40, 0.14), 0.04, 1));
+    // The rifle hangs across, its barrel down to one side.
+    let along = |t: f32| v(0.17, y - 0.42, -0.24).lerp(v(-0.30, y - 0.78, -0.30), t);
+    o.push(rod(dark, along(0.05), along(0.62), 0.030));
+    o.push(rod(dark, along(0.6), along(1.15), 0.012));
+    o.push(rod(dark, along(0.45), along(0.40) - Vec3::Y * 0.17, 0.018));
+    o
+}
+
+/// Where member `n` of the team is, looking the way they go.
+pub fn mate(world: &rotorwash::World, n: usize, time: f32) -> Option<Affine3A> {
+    let f = world.plan.exfil.as_ref()?.people.get(n).filter(|f| !f.down)?;
+    let way = f.walk.way(time);
+    Some(Affine3A::from_rotation_translation(Quat::from_rotation_y(-way.x.atan2(-way.y)), f.walk.at(time)))
 }
 
 /// A thing's parts turned and put where it stands, on the ground of the town.

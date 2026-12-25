@@ -59,6 +59,8 @@ enum Pose {
     Blood { k: usize, hot: bool },
     /// A sign or banner of the march.
     Sign { n: Option<usize>, k: usize },
+    /// What one of our team wears, and the light on their helmet.
+    Mate { n: usize, light: bool },
     /// The burnt ground round it once it is gone.
     Scorch(usize),
     /// A crater, if there are that many.
@@ -511,6 +513,14 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         for n in 0..city::CARRIED { pieces.push(piece(signs[n % signs.len()], Pose::Sign { n: Some(n), k: 0 })); }
         for (k, (text, _)) in city::BANNERS.iter().enumerate() { let p = print(scene, text, 6.4, 0.95, k + 1); let mesh = merged(scene, &city::sign(&look, &p, 6.4, 0.95, true)); pieces.push(Piece { shadow: true, ..piece(mesh, Pose::Sign { n: None, k }) }); }
         press.finish(scene);
+        let square = rotorwash::city::Site::block(rotorwash::city::SQUARES[2]) + rotorwash::exfil::STAGE;
+        let stage = merged(scene, &city::stage(&look));
+        pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-site.heading), site.place(square) + Vec3::Y * rotorwash::city::KERB), ..piece(stage, Pose::World) });
+        let [green, dark] = [[0.13, 0.16, 0.09], [0.03, 0.03, 0.03]].map(|c| scene.add_material(Material { tint: c, layer: -1, roughness: 0.85, flags: 0, scale: 1.0, metal: 0.0 }));
+        let worn = merged(scene, &city::gear(green, dark));
+        let blue = glow(scene, [0.12, 0.42, 1.0], 60_000.0);
+        let light = scene.add_mesh(&primitives::cube(blue).mesh());
+        for n in 1..rotorwash::exfil::PEOPLE { pieces.push(Piece { shadow: true, ..piece(worn, Pose::Mate { n, light: false }) }); pieces.push(piece(light, Pose::Mate { n, light: true })); }
         let first = merged(scene, &city::car(&paints[0]));
         let mut made = std::collections::HashMap::new();
         for (thing, p, turn) in city::things() {
@@ -565,7 +575,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     let mut debris = Debris::reserve(scene, SHARDS, camp_floor(yard), false);
     debris.set_gradual_recycling();
     debris.tuning.gravity = 11.0;
-    let people = town.map(|(_, count)| city::people(scene, count + rotorwash::escort::RIDERS));
+    let people = town.map(|(_, count)| city::people(scene, count + city::EXTRA));
     let meshes = Scene { meshes: scene.meshes.iter().map(copy).collect(), ..Scene::default() };
     Ok(Layout { craters, traffic, hints, people, men, soldiers, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
 }
@@ -907,6 +917,13 @@ impl Layout {
                 }
                 // Clear of the ground by more than its coarser patches are off.
                 Pose::Sign { n, k } => world.plan.city.as_ref().and_then(|c| city::held(c, n, k, world.clock() - (1.0 - alpha) / rotorwash::TICK_HZ)),
+                Pose::Mate { n, light } => {
+                    let now = world.clock() - (1.0 - alpha) / rotorwash::TICK_HZ;
+                    // One short flash after another, each in their own time.
+                    if light && (now * 0.9 + n as f32 * 0.37).fract() > 0.28 { out.push(empty); continue }
+                    let wide = (world.plan.objective.distance(world.body.pos) * THIN * 1.6).max(0.05);
+                    city::mate(world, n, now).map(|at| if light { at * Affine3A::from_scale_rotation_translation(Vec3::splat(wide), Quat::IDENTITY, Vec3::Y * 1.86) } else { at })
+                }
                 Pose::Crater(n) => wrecks.craters.get(n, world.body.pos).map(|(at, c)| { mesh = self.craters[c.ground][c.shape]; at }),
                 Pose::Traffic { k, hot } => {
                     let (Some(t), Some((paints, burnt, warm))) = (&world.plan.traffic, &self.traffic) else { out.push(empty); continue };

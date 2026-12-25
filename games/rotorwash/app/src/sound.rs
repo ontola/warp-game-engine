@@ -210,6 +210,7 @@ impl Sounds {
                 Event::Burst { pos } => { self.play("explosion", &[], far(pos, 190.0, 3.0)); }
                 Event::Impact { pos, .. } => { fright = fright.or(Some(pos)); self.play("burst", &[], far(pos, 60.0, 0.0)); }
                 Event::Destroyed { target } => { let p = world.plan.targets[target].pos; self.play("explosion", &[], far(p, 160.0, 2.0)); }
+                Event::TeamShot { pos } => { self.play("flak", &[], far(pos, 40.0, -6.0)); }
                 Event::EnemyShot { target } => { let p = world.plan.targets[target].pos; fright = fright.or(Some(p)); self.play("flak", &[], far(p, 50.0, 0.0)); }
                 // Close and all round: it is their own machine that breaks.
                 Event::Hit { pos } => {

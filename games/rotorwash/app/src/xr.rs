@@ -418,6 +418,7 @@ impl VrGame {
         }
         if let Some(p) = project(world.gun_point()).filter(|_| screen.is_none()) { list.ring(p, 14.0 * k, 2.5 * k, [1.0, 0.85, 0.3, 0.95], clip); list.circle(p, 2.5 * k, [1.0, 0.85, 0.3, 0.95], clip); }
         if !world.systems.avionics_up() { return; }
+        super::friend_marks(list, world, &project, head.position, alpha, k, clip);
         super::enemy_marks(list, world, &project, head.position, alpha, k, clip);
         let looking = head.orientation.inverse();
         if let Some(centre) = project(eye.pose.position + head.orientation * Vec3::NEG_Z * 1.0e5) {

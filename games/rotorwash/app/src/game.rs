@@ -106,6 +106,8 @@ pub struct Rotorwash {
     /// Who of the town's people changed their walk since the last picture;
     /// none: it still has to be told of all of them.
     people_moved: Option<Vec<u32>>,
+    /// What the crowd was last told of the VIP and our team at the stage.
+    team: [Option<Option<rotorwash::city::Walk>>; rotorwash::exfil::PEOPLE],
     /// Where the VIP's people were in the last picture, and since when.
     riders: (rotorwash::escort::Riders, f32),
     /// Whose body lies in each of the places for the town's people.
@@ -320,7 +322,10 @@ pub fn pull_up(list: &mut HudDrawList, world: &World, at: [f32; 2], size: f32, c
 pub fn car_bar(list: &mut HudDrawList, world: &World, at: [f32; 2], k: f32, clip: [f32; 4]) {
     if let Some(c) = &world.plan.city {
         // An order, no counting: command says what matters, the numbers come at the end.
-        if !c.hold_fire() { return; }
+        if !c.hold_fire() {
+            if let Some(e) = &world.plan.exfil { let hit = e.seen > 1; health_bar(list, e.health, hit, if hit { "VIP UNDER FIRE" } else { "VIP" }, at, k, clip); }
+            return;
+        }
         let id = 0x4341_0000 | (at[0] as u64) << 32;
         let (text, colour) = (String::from("HOLD FIRE. FIND THE ARMED MEN"), [255, 200, 60, 245]);
         list.text.push(TextRun { id, text, position: [at[0] - 200.0 * k, at[1] - 22.0 * k], bounds: clip, font_size: 15.0 * k, color: colour, font: FontFace::Body, align: TextAlign::Center, width: 400.0 * k });
@@ -329,19 +334,23 @@ pub fn car_bar(list: &mut HudDrawList, world: &World, at: [f32; 2], k: f32, clip
     }
     let Some(e) = &world.plan.escort else { return };
     let Some(car) = world.plan.targets.iter().find(|t| t.kind == TargetKind::Car && t.present) else { return };
-    let (wide, high) = (190.0 * k, 9.0 * k);
-    // It turns red while they shoot at it, and slowly back.
     let hit = e.since_hit < 1.5;
-    let colour = if car.health < 0.35 || hit { [1.0, 0.25, 0.2, 0.95] } else if car.health < 0.7 { [1.0, 0.72, 0.2, 0.95] } else { [0.35, 1.0, 0.47, 0.92] };
-    let left = at[0] - wide * 0.5;
-    list.rect([left - 2.0 * k, at[1] - 2.0 * k, wide + 4.0 * k, high + 4.0 * k], [0.0, 0.0, 0.0, 0.55], clip);
-    list.rect([left, at[1], wide * car.health.clamp(0.0, 1.0), high], colour, clip);
-    let id = 0x4341_0000 | (at[0] as u64) << 32;
     let words = match e.leaves_in() {
         Some(s) if s > 0.0 => "VIP IS ABOUT TO LEAVE",
         _ if hit => "VIP UNDER FIRE",
         _ => "VIP",
     };
+    health_bar(list, car.health, hit, words, at, k, clip);
+}
+
+/// How the VIP does; red while somebody shoots at them.
+fn health_bar(list: &mut HudDrawList, health: f32, hit: bool, words: &str, at: [f32; 2], k: f32, clip: [f32; 4]) {
+    let (wide, high) = (190.0 * k, 9.0 * k);
+    let colour = if health < 0.35 || hit { [1.0, 0.25, 0.2, 0.95] } else if health < 0.7 { [1.0, 0.72, 0.2, 0.95] } else { [0.35, 1.0, 0.47, 0.92] };
+    let left = at[0] - wide * 0.5;
+    list.rect([left - 2.0 * k, at[1] - 2.0 * k, wide + 4.0 * k, high + 4.0 * k], [0.0, 0.0, 0.0, 0.55], clip);
+    list.rect([left, at[1], wide * health.clamp(0.0, 1.0), high], colour, clip);
+    let id = 0x4341_0000 | (at[0] as u64) << 32;
     list.text.push(TextRun { id, text: words.into(), position: [at[0] - 150.0 * k, at[1] - 22.0 * k], bounds: clip, font_size: 15.0 * k, color: colour.map(|v| (v * 255.0) as u8), font: FontFace::Body, align: TextAlign::Center, width: 300.0 * k });
     list.outline(id, 2.0, [0, 0, 0, 190]);
 }
@@ -382,6 +391,24 @@ pub fn danger(kind: TargetKind) -> (u8, [f32; 4]) {
 
 /// For bare eyes: the areas to search, and a small sign over everybody who is
 /// marked and in sight.
+/// Our own on the ground, in blue: the VIP by name, the team by a dot each.
+pub fn friend_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, eye: Vec3, alpha: f32, k: f32, clip: [f32; 4]) {
+    let Some(e) = &world.plan.exfil else { return };
+    let time = world.clock() - (1.0 - alpha) / TICK_HZ;
+    let blue = [0.30, 0.72, 1.0, 0.95];
+    for (n, f) in e.people.iter().enumerate().filter(|(_, f)| !f.down) {
+        let at = f.walk.at(time) + Vec3::Y * 2.5;
+        if at.distance(eye) > 1600.0 || n == 0 && e.step == rotorwash::exfil::Step::Aboard { continue; }
+        let Some(p) = project(at) else { continue };
+        let r = 4.0 * k * (300.0 / at.distance(eye).max(1.0)).sqrt().clamp(0.7, 1.6);
+        if n > 0 { list.circle(p, r * 0.7, blue, clip); continue; }
+        list.ring(p, r * 1.6, 2.0 * k, blue, clip);
+        let id = 0x4652_0000 | (clip[0] as u64) << 32;
+        list.text.push(TextRun { id, text: "VIP".into(), position: [p[0] - 40.0 * k, p[1] - 27.0 * k], bounds: clip, font_size: 14.0 * k, color: blue.map(|v| (v * 255.0) as u8), font: FontFace::Body, align: TextAlign::Center, width: 80.0 * k });
+        list.outline(id, 2.0, [0, 0, 0, 190]);
+    }
+}
+
 pub fn enemy_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, eye: Vec3, alpha: f32, k: f32, clip: [f32; 4]) {
     area_marks(list, world, &project, k, clip);
     let arrow = |list: &mut HudDrawList, at: Vec3, kind: TargetKind, much: f32| {
@@ -470,7 +497,7 @@ fn rider(world: &World, (stage, since): (rotorwash::escort::Riders, f32), n: usi
         let half = Vec2::new((d.length() * 2.0).ceil() / 4.0, 0.25);
         rotorwash::city::Walk { middle: from.lerp(to, 0.5), yaw: (-d.y).atan2(d.x), half, along: 0.0, since: start, walk: PACE, run: 0.0, runs: 0.0, facing: 0.0, down: false }
     };
-    let hidden = rotorwash::city::Walk { walk: 0.0, ..walk(world.plan.base - Vec3::Y * 60.0, world.plan.base + Vec3::new(1.0, -60.0, 0.0), 0.0) };
+    let hidden = hidden(world);
     let Some((e, doors)) = world.plan.escort.as_ref().and_then(|e| Some((e, e.road.doors?))) else { return hidden };
     let car = &world.plan.targets[e.car];
     if !car.standing() { return hidden; }
@@ -486,6 +513,9 @@ fn rider(world: &World, (stage, since): (rotorwash::escort::Riders, f32), n: usi
     if world.clock() >= start + from.distance(to) / PACE || (stage == Riders::Leaving && world.clock() < start) { return hidden; }
     walk(from, to, start)
 }
+
+/// Somebody who is nowhere to be seen.
+fn hidden(world: &World) -> rotorwash::city::Walk { rotorwash::city::Walk { run: 0.0, ..rotorwash::city::Walk::straight(world.plan.base - Vec3::Y * 60.0, Vec2::X, 1.0, 1.0, 0.0) } }
 
 /// The people of the escort on the valley road, on duty or not.
 fn with_escort(plan: Plan, def: &Definition, road: &rotorwash::escort::Road, on: bool, fly: &Fly) -> Plan {
@@ -690,7 +720,7 @@ impl Rotorwash {
             // The guns round it, each on the flattest spot near its place.
             let (seed, style) = (fly.seed, fly.style());
             let height = |p: Vec2| { let s = land.eval(p.x, p.y, 4.0, seed, &style); (s.water <= 0.0 && s.wet < 0.7).then_some(s.pos.y) };
-            for at in def.guns.iter_mut().flat_map(|g| g.settle(t, |at| crate::city::level(at, |p| height(p).filter(|_| road.points().iter().all(|r| Vec2::new(r.x, r.z).distance(p) > 22.0))))).collect::<Vec<_>>() {
+            for at in def.guns.iter_mut().chain(&mut def.protest).flat_map(|g| g.settle(t, |at| crate::city::level(at, |p| height(p).filter(|_| road.points().iter().all(|r| Vec2::new(r.x, r.z).distance(p) > 22.0))))).collect::<Vec<_>>() {
                 fly.pads.push(render::world_constraints::Footprint::rect(Vec2::new(at.x, at.z), Vec2::splat(20.0), t.heading, 8.0, Some(at.y)).bare(0.4));
             }
         }
@@ -706,7 +736,7 @@ impl Rotorwash {
         let bridges = rotorwash::village::bridges(&road, village, &houses);
         let plan = with_city(Plan { houses, bridges, ..plan }, &def, town, Sortie::Camp, &town_way, &fly, opts.cars);
         let homes = plan.houses.clone();
-        let mut game = Self { plans: Default::default(), kick: 0.0, people_moved: None, riders: Default::default(), gone: [None; crate::soldiers::CIVILIANS], village, town, camp: Some(camp), mission, town_way, over: 0.0, called: None, world: World::new(cockpit.clone(), plan), road, fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 8],
+        let mut game = Self { plans: Default::default(), kick: 0.0, people_moved: None, team: Default::default(), riders: Default::default(), gone: [None; crate::soldiers::CIVILIANS], village, town, camp: Some(camp), mission, town_way, over: 0.0, called: None, world: World::new(cockpit.clone(), plan), road, fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 8],
             relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: KINDS.map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::new(land::Memory::with(&homes)), since_hit: 9.0, autocrew: false, wake: Wake::default(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), pilot_fire: false, crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, ended: 0.0, lingers: false, vr: false, gaze: None, arm: false, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
         game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
         if game.opts.remember { game.settings = Settings::load(); }
@@ -791,7 +821,7 @@ impl Rotorwash {
         self.world.go_on(plan);
         self.crew = [Crew::new(), Crew::new()];
         self.people_moved = None;
-        self.say(match next { Sortie::Protest => "NEW ORDERS: WATCH OVER THE MARCH. DO NOT SHOOT FIRST", _ => "NEW ORDERS: THE LEADER HAS TO GET OUT. FLY TO THE VIP'S CAR" });
+        self.say(match next { Sortie::Protest => "NEW ORDERS: WATCH OVER THE MARCH. DO NOT SHOOT FIRST", _ => "THE VIP IS LEAVING TOWN. STAY WITH THE CAR" });
     }
 
     /// How it ended, large and in every view: a headline, what comes next,
@@ -803,10 +833,11 @@ impl Rotorwash {
         let down = w.plan.targets.iter().filter(|t| t.present && !t.standing() && t.kind != TargetKind::Car).count();
         if let Some(c) = &w.plan.city {
             use rotorwash::city::Loss;
-            let why = match c.loss() { Some(Loss::First) => "WE SHOT FIRST", Some(Loss::Theirs) => "TOO MANY PEOPLE DIED", _ => "TOO MANY CIVILIANS HIT" };
+            let team = w.plan.exfil.as_ref().filter(|e| e.lost());
+            let why = match c.loss() { None if team.is_some_and(|e| e.ours > 0) => "WE HIT OUR OWN PEOPLE", None if team.is_some() => "THE VIP IS DEAD", Some(Loss::First) => "WE SHOT FIRST", Some(Loss::Theirs) => "TOO MANY PEOPLE DIED", _ => "TOO MANY CIVILIANS HIT" };
             return Some(if w.progress.phase == Phase::Failed { ("MISSION FAILED".into(), format!("{why}. ONCE MORE IN {left:.0}"), false) }
-                else if c.hunt { ("THE SKY IS OPEN".into(), format!("ALL GUNS DOWN. NEXT: THE MARCH IN {left:.0}"), true) }
-                else if let Some(s) = &c.standoff { ("MISSION COMPLETE".into(), format!("THE PEOPLE ARE SAFE. THE SOLDIERS KILLED {}, WE HIT {}. NEXT: ROAD HOME IN {left:.0}", s.lost, c.crowd.hit), true) }
+                else if c.hunt { ("THE SKY IS OPEN".into(), format!("ALL GUNS ROUND THE TOWN ARE DOWN"), true) }
+                else if let Some(s) = &c.standoff { ("MISSION COMPLETE".into(), format!("THE VIP IS IN THE CAR. THE SOLDIERS KILLED {}, WE HIT {}. NEXT: ROAD HOME IN {left:.0}", s.lost, c.crowd.hit), true) }
                 else { ("MISSION COMPLETE".into(), format!("THE TOWN IS FREE. {down} ENEMIES DOWN, {} CIVILIANS HIT", c.crowd.hit), true) });
         }
         Some(match (w.progress.phase, &w.plan.escort) {
@@ -878,13 +909,13 @@ impl Rotorwash {
             // The camp's ground was levelled when the world was made: it stays there.
             let (x, z) = Definition::offset(self.def.objective.bearing, self.def.objective.distance);
             let parks: Vec<_> = self.def.escort.iter().flat_map(|e| &e.foes).map(|f| f.parks.clone()).collect();
-            let guns: Vec<_> = self.def.guns.iter().flat_map(|g| &g.foes).map(|f| f.at).collect();
+            let guns: Vec<_> = self.def.guns.iter().chain(&self.def.protest).map(|g| g.foes.iter().map(|f| f.at).collect::<Vec<_>>()).collect();
             (self.def, self.mission) = (d, text);
             self.def.populate(self.opts.people);
             if let Some(e) = self.def.escort.as_mut().filter(|e| e.foes.len() == parks.len()) { for (f, p) in e.foes.iter_mut().zip(parks) { f.parks = p; } }
             self.def.objective.at(x, z);
             if let Some(e) = &mut self.def.escort { e.settle(self.village); }
-            if let Some(g) = self.def.guns.as_mut().filter(|g| g.foes.len() == guns.len()) { for (f, at) in g.foes.iter_mut().zip(guns) { f.at = at; } }
+            for (g, at) in self.def.guns.iter_mut().chain(&mut self.def.protest).zip(guns).filter(|(g, at)| g.foes.len() == at.len()) { for (f, at) in g.foes.iter_mut().zip(at) { f.at = at; } }
             self.camp = Some(Plan::place(&self.def, self.world.plan.base, self.world.plan.base_heading, |x, z| self.fly.ground(x, z)));
             self.plans = Default::default();
         }
@@ -942,7 +973,7 @@ impl Rotorwash {
         self.wake = Wake::default();
         if let Some(s) = &mut self.sounds { s.restart(); }
         if self.world.plan.escort.is_some() { self.say("KEEP THE VIP ALIVE"); }
-        if let Some(c) = &self.world.plan.city { self.say(if c.hunt { "TAKE OUT THE GUNS ROUND THE TOWN" } else if c.standoff.is_some() { "WATCH OVER THE MARCH. HOLD YOUR FIRE" } else { "FIND THE ARMED MEN. DON'T HIT THE PEOPLE" }); }
+        if let Some(c) = &self.world.plan.city { self.say(if c.hunt { "TAKE OUT THE GUNS ROUND THE TOWN" } else if c.standoff.is_some() { "THE VIP SPEAKS. FIND WHOEVER IS ARMED. HOLD YOUR FIRE" } else { "FIND THE ARMED MEN. DON'T HIT THE PEOPLE" }); }
     }
 
     /// Play through the default output; a machine without one stays silent.
@@ -1486,6 +1517,20 @@ impl Rotorwash {
                         _ => "COMMAND: THEY ARE SHOOTING AT THE PEOPLE! STOP THEM!",
                     });
                 }
+                Event::Team(say) => {
+                    use rotorwash::exfil::Say;
+                    self.say(match say {
+                        Say::Ready => "TEAM: WE ARE WITH THE VIP AT THE STAGE. WATCH THE ROOFS FOR US.",
+                        Say::Cover => "TEAM: SHOTS FIRED! VIP IS DOWN BEHIND THE STAGE. CLEAR US A WAY OUT!",
+                        Say::Moving => "TEAM: WE ARE MOVING THE VIP. KEEP THE STREETS CLEAR!",
+                        Say::Halfway => "TEAM: HALFWAY TO THE CAR. LOOK AHEAD OF US.",
+                        Say::Hurt => "TEAM: WE ARE TAKING FIRE! WHERE ARE YOU?",
+                        Say::Dying => "TEAM: THE VIP IS HIT! WE NEED YOU NOW!",
+                        Say::Aboard => "TEAM: THE VIP IS IN THE CAR. GO, GO!",
+                        Say::Ours => "TEAM: CEASE FIRE! YOU HIT ONE OF US!",
+                        Say::Close => "TEAM: THAT WAS CLOSE. WATCH WHERE YOU SHOOT!",
+                    });
+                }
                 Event::HoldFire => if self.message.is_none() { self.say("COMMAND: HOLD YOUR FIRE!"); },
                 Event::Murder { pos } => self.blood(time, pos + Vec3::Y * 1.2, pos + Vec3::Y * 1.2 + (self.world.plan.objective - pos).normalize_or(Vec3::X), 0.5),
                 Event::Rocket { pos } => {
@@ -1711,7 +1756,7 @@ impl Rotorwash {
     /// Command says when it comes to the last of them.
     fn few_left(&mut self, target: usize) {
         let w = &self.world;
-        if w.plan.escort.is_some() || w.plan.targets[target].alive() { return; }
+        if w.plan.escort.is_some() || w.plan.exfil.is_some() || w.plan.targets[target].alive() { return; }
         let hunt = w.plan.city.as_ref().is_some_and(|c| c.hunt);
         let left = w.plan.targets.iter().filter(|t| t.alive() && (!hunt || t.kind == TargetKind::Aa)).count();
         match (left, hunt) {
@@ -1776,17 +1821,25 @@ impl Rotorwash {
                     (Some(_), None) => {}
                     (None, city) => {
                         let idle;
-                        let crowd = match city { Some(c) => &c.crowd, None => { idle = rotorwash::city::Crowd::new(site, people.len() - rotorwash::escort::RIDERS); &idle } };
+                        let crowd = match city { Some(c) => &c.crowd, None => { idle = rotorwash::city::Crowd::new(site, people.len() - crate::city::EXTRA); &idle } };
                         for (i, w) in crowd.walks.iter().enumerate() { people.set_walk(i, w); }
                         self.people_moved = Some(Vec::new());
+                        self.team = Default::default();
                     }
                 }
                 // The last of them ride along with the escort.
                 let now = self.world.clock();
                 let stage = self.world.plan.escort.as_ref().map_or(Default::default(), |e| e.riders());
                 if self.riders.0 != stage || now < self.riders.1 { self.riders = (stage, now); }
-                let first = people.len() - rotorwash::escort::RIDERS;
+                let first = people.len() - crate::city::EXTRA;
                 for n in 0..rotorwash::escort::RIDERS { people.set_walk(first + n, &rider(&self.world, self.riders, n)); }
+                // And the VIP with our team, who come and go with the march.
+                let team = first + rotorwash::escort::RIDERS;
+                for n in 0..rotorwash::exfil::PEOPLE {
+                    let e = self.world.plan.exfil.as_ref();
+                    let walk = e.filter(|e| n > 0 || e.step != rotorwash::exfil::Step::Aboard).map(|e| e.people[n].walk);
+                    if self.team[n] != Some(walk) { people.set_walk(team + n, &walk.unwrap_or_else(|| hidden(&self.world))); self.team[n] = Some(walk); }
+                }
                 people.flush(frame.gpu, renderer, self.world.clock() - (1.0 - alpha) / TICK_HZ)?;
                 clock.lap("people");
             }
@@ -1879,6 +1932,7 @@ impl Rotorwash {
         if world.systems.avionics_up() && !v.outside && layer != Layer::Flat {
             let side = fwd.cross(up).normalize_or(Vec3::X);
             let above = side.cross(fwd);
+            friend_marks(list, world, &project, cam.pos, alpha, k, clip);
             if !tads { enemy_marks(list, world, &project, cam.pos, alpha, k, clip); }
             waypoint_marks(list, world, &project, |p| { let d = p - cam.pos; Vec3::new(d.dot(side), d.dot(above), d.dot(fwd)) }, cam.pos, centre, [w * 0.40, h * 0.36], k, (self.vr && tads).then_some(centre), clip);
         }

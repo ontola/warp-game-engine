@@ -132,25 +132,25 @@ return {
 			square = 2,
 			march = { people = 3500, spare = 60, calm = { 75, 100 } },
 			foes = {
-				{ kind = "man", at = { 0, 34.5 }, count = 12, rank = { 2.4, 0 } },
-				{ kind = "man", at = { 0, 38 }, count = 6, rank = { 3.2, 0 } },
+				{ kind = "man", at = { 0, 34.5 }, count = 10, rank = { 2.4, 0 } },
+				{ kind = "man", at = { 0, 38 }, count = 4, rank = { 3.2, 0 } },
 				{ kind = "pickup", at = { -27, 36.5 }, rank = { 0, 0 } },
 				{ kind = "pickup", at = { 27, 36.5 }, rank = { 0, 0 } },
 				-- Out of sight until somebody looks for them: gun trucks in the
 				-- streets behind the ministry, men on roofs and in a side street.
 				{ kind = "pickup", at = { 42, 70 }, intel = "area" },
 				{ kind = "pickup", at = { -42, 70 } },
-				{ kind = "man", at = { -70, -16 }, count = 3, intel = "area" },
+				{ kind = "man", at = { -70, -16 }, count = 2, intel = "area" },
 				{ kind = "man", at = { 66, 16 }, count = 2 },
 				{ kind = "man", at = { -74, 17 }, count = 2 },
 				{ kind = "man", at = { -14, -56 }, count = 2 },
-				{ kind = "man", at = { -42, -34 }, count = 3 },
+				{ kind = "man", at = { -42, -34 }, count = 2 },
 				-- They wait along the way to the car.
 				{ kind = "man", at = { 74, -92 }, count = 2, intel = "area" },
 				{ kind = "pickup", at = { 126, -72 } },
 				-- The guns outside keep still until it goes wrong.
-				{ kind = "aa", at = { -330, -40 }, guards = 2, intel = "exact" },
-				{ kind = "aa", at = { 170, 330 }, guards = 2, intel = "area" },
+				{ kind = "aa", at = { -330, -40 }, guards = 1, intel = "exact" },
+				{ kind = "aa", at = { 170, 330 }, guards = 1, intel = "area" },
 			},
 		},
 	},

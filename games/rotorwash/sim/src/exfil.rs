@@ -55,6 +55,9 @@ pub struct Exfil {
     /// Our own that we hit.
     pub ours: u32,
     way: Vec<Vec3>,
+    /// The middle of the stage's back edge, and the direction along it.
+    edge: Vec3,
+    across: Vec3,
     /// Which leg of the way, and seconds in this step.
     leg: usize,
     since: f32,
@@ -88,7 +91,7 @@ impl Exfil {
             };
             Friend { pos: at, walk: standing(at, to(at, look)), goal: at, down: false, next: 0.4 * n as f32 }
         }).collect();
-        Self { people, step: Step::Speech, health: 1.0, ours: 0, way, leg: 0, since: 0.0, seen: 0, told: 0, changed: Vec::new() }
+        Self { people, step: Step::Speech, health: 1.0, ours: 0, edge: ground(stage - Vec2::Y * (STAGE_HALF.y - 0.2), KERB + STAGE_HIGH), across: (ground(stage + Vec2::X, 0.0) - ground(stage, 0.0)).normalize(), way, leg: 0, since: 0.0, seen: 0, told: 0, changed: Vec::new() }
     }
 
     pub fn leader(&self) -> &Friend { &self.people[0] }
@@ -98,8 +101,12 @@ impl Exfil {
     fn go(&mut self, n: usize, to: Vec3, time: f32) {
         let f = &mut self.people[n];
         if f.down || f.goal.distance(to) < 0.05 { return; }
-        f.goal = to;
         let from = f.walk.at(time);
+        // Whoever is on the stage goes to its back edge first, and jumps off.
+        let edge = self.edge + self.across * (from - self.edge).dot(self.across);
+        let to = if from.y > to.y + 0.6 && Vec2::new(edge.x - from.x, edge.z - from.z).length() > 0.35 { edge } else { to };
+        if f.goal.distance(to) < 0.05 { return; }
+        f.goal = to;
         let from = Vec3::new(from.x, to.y, from.z);
         let d = Vec2::new(to.x - from.x, to.z - from.z);
         if d.length() < 0.3 { return; }
