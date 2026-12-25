@@ -2092,14 +2092,20 @@ fn shadow_filter(map: texture_depth_2d, projection: mat4x4<f32>, world_texel: f3
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || c.z < 0.0 || c.z > 1.0 {
         return 1.0;
     }
-    let texel = 1.0 / vec2<f32>(textureDimensions(map));
-    var lit = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            lit += textureSampleCompareLevel(map, shadow_samp, uv + vec2<f32>(f32(x), f32(y)) * texel, c.z);
-        }
-    }
-    return lit / 9.0;
+    // A tent four texels wide (Castano, "Shadow Mapping Summary"): as sharp as
+    // nine taps in a square, which drew leaf shadows in blocks.
+    let size = vec2<f32>(textureDimensions(map));
+    let at = uv * size + 0.5;
+    let s = fract(at);
+    let base = floor(at) - 0.5;
+    let w0 = 3.0 - 2.0 * s;
+    let w1 = 1.0 + 2.0 * s;
+    let t0 = (base + (2.0 - s) / w0 - 1.0) / size;
+    let t1 = (base + s / w1 + 1.0) / size;
+    return (w0.x * w0.y * textureSampleCompareLevel(map, shadow_samp, t0, c.z)
+        + w1.x * w0.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t1.x, t0.y), c.z)
+        + w0.x * w1.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t0.x, t1.y), c.z)
+        + w1.x * w1.y * textureSampleCompareLevel(map, shadow_samp, t1, c.z)) / 16.0;
 }
 
 // The same on a sun clipmap level (near_shadow_tex layer `layer`).
@@ -2171,14 +2177,19 @@ fn shadow_filter_layer(map: texture_depth_2d_array, layer: i32, projection: mat4
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || c.z < 0.0 || c.z > 1.0 {
         return 1.0;
     }
-    let texel = 1.0 / vec2<f32>(textureDimensions(map));
-    var lit = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            lit += textureSampleCompareLevel(map, shadow_samp, uv + vec2<f32>(f32(x), f32(y)) * texel, layer, c.z);
-        }
-    }
-    return lit / 9.0;
+    // The tent of shadow_filter.
+    let size = vec2<f32>(textureDimensions(map));
+    let at = uv * size + 0.5;
+    let s = fract(at);
+    let base = floor(at) - 0.5;
+    let w0 = 3.0 - 2.0 * s;
+    let w1 = 1.0 + 2.0 * s;
+    let t0 = (base + (2.0 - s) / w0 - 1.0) / size;
+    let t1 = (base + s / w1 + 1.0) / size;
+    return (w0.x * w0.y * textureSampleCompareLevel(map, shadow_samp, t0, layer, c.z)
+        + w1.x * w0.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t1.x, t0.y), layer, c.z)
+        + w0.x * w1.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t0.x, t1.y), layer, c.z)
+        + w1.x * w1.y * textureSampleCompareLevel(map, shadow_samp, t1, layer, c.z)) / 16.0;
 }
 
 fn sun_coverage_fade(projection: mat4x4<f32>, p: vec3<f32>, blend_start: f32) -> f32 {
@@ -2375,6 +2386,8 @@ fn near_sharp_cover_maps(p: vec3<f32>) -> f32 {
 }
 // KERN_FAR_TREE_SHADOWS=0: the coarse maps shade the far forest ground.
 override FAR_TREE_SHADOWS: bool = true;
+// Off where the sun maps reach every drawn tree (frame.rs sun_maps_reach_the_trees).
+override FAR_TREE_CAST: bool = true;
 // Where in the shared map (its clip-space radius) per-tree ground shadows
 // start to take over.
 override FAR_TREE_SHADOW_FROM: f32 = 0.35;
@@ -2386,6 +2399,14 @@ override VOXEL_OWN_IN_CLIPMAP: f32 = 0.0;
 // far_tree_cast for this pixel's terrain (-1: none, or not evaluated).
 var<private> far_tree_shadow: f32 = -1.0;
 
+// Metres from p up the sun ray to the top of the separate levels' sun box
+// (at least 3, for a receiver outside it).
+fn near_box_top(p: vec3<f32>) -> f32 {
+    let m = light.near_shadow_view_proj;
+    let depth = vec3<f32>(m[0].z, m[1].z, m[2].z);
+    return max(3.0, (dot(depth, p) + m[3].z) / max(length(depth), 1e-12));
+}
+
 fn shadow_detail_receiver(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, voxel_receiver: bool) -> f32 {
     // The finest clipmap level that covers p in full; coarser ones only
     // matter outside it.
@@ -2396,14 +2417,19 @@ fn shadow_detail_receiver(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, voxel_
         weights[k] = near_level_weight(k, p);
         if weights[k] >= 1.0 { full = k; break; }
     }
-    // Separate levels have shallow sun boxes. Retain distant blockers
-    // from the shared map, lifted 3 m up the ray to avoid self-shadow.
-    // Apply this to both full and partial levels: the sample must still
-    // contribute just outside each full-coverage boundary. The unified
-    // clipmap already covers the scene's entire sun depth.
+    // A separate level holds every caster up to the top of its sun box, some
+    // 400 m up the ray. The shared map only adds what stands past that top:
+    // asked any closer it would overrule the level with its own coarser copy
+    // of the same trees and close the light between them (Sideways, four
+    // views). For both full and partial levels, so the sample contributes on
+    // both sides of each full-coverage boundary. The unified clipmap already
+    // covers the scene's entire sun depth.
     var blocker = 1.0;
     if light.near_levels.y < 0.5 && levels > 0 && (full < levels || weights[levels - 1] > 0.0) {
-        blocker = shadow_filter(shadow_tex, light.shadow_view_proj, light.sky.w, p + light.sun_dir.xyz * 3.0, n, plane_n);
+        let past = p + light.sun_dir.xyz * near_box_top(p);
+        if (light.shadow_view_proj * vec4<f32>(past, 1.0)).z > 0.0 {
+            blocker = shadow_filter(shadow_tex, light.shadow_view_proj, light.sky.w, past, n, plane_n);
+        }
     }
     var vis = 1.0;
     if full < levels {
@@ -3528,15 +3554,16 @@ fn oct_decode(e: vec2<f32>) -> vec3<f32> {
 
 // The low two bits of normal X hold the quad sample index. Low bits
 // of Y store crown coverage, leaving 11 bits for the direction.
-fn coarse_pack(so: SurfaceOut, sun: f32, sun_transmittance: f32, rep: u32) -> vec4<u32> {
+// `forest`: forest_shade, three times UNORM8 beside the ground's own sun.
+fn coarse_pack(so: SurfaceOut, sun: f32, sun_transmittance: f32, rep: u32, forest: vec3<f32>) -> vec4<u32> {
     // The upper half of y holds UNORM10 roughness and UNORM5 grass
     // coverage. Bit 31 stays reserved for an invalid terrain sample.
     let rough = u32(clamp(so.rough, 0.0, 1.0) * 1023.0 + 0.5);
     let grass = u32(clamp(field_grass, 0.0, 1.0) * 31.0 + 0.5);
     let crown = u32(clamp(field_crown, 0.0, 1.0) * 31.0 + 0.5);
-    let blue = pack2x16float(vec2<f32>(so.albedo.b, 0.0));
-    return vec4<u32>(pack2x16float(so.albedo.rg), blue | (rough << 16u) | (grass << 26u),
-        (pack2x16snorm(oct_encode(so.normal)) & ~0x001f0003u) | (crown << 16u) | rep, pack2x16float(vec2<f32>(sun, sun_transmittance)));
+    let shares = pack4x8unorm(vec4<f32>(sun, forest));
+    return vec4<u32>(pack_rgb9e5(so.albedo), (shares >> 16u) | (rough << 16u) | (grass << 26u),
+        (pack2x16snorm(oct_encode(so.normal)) & ~0x001f0003u) | (crown << 16u) | rep, (shares & 0xffffu) | (pack2x16float(vec2<f32>(0.0, sun_transmittance)) & 0xffff0000u));
 }
 
 fn coarse_rep(c: vec2<i32>, t: vec4<u32>) -> vec2<i32> {
@@ -3664,10 +3691,13 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
     // The projected forest is evaluated at full resolution (forest_over).
     field_bare = far_forest_full_res(p, m.scale);
     let so = field_surface(si, m.layer);
-    textureStore(terrain_coarse_out, cx, coarse_pack(so, field_sun, sun_transmittance, rep));
+    let ground_sun = field_sun;
+    var forest = vec3<f32>(0.0);
+    if field_bare { forest = forest_shade(si); }
+    textureStore(terrain_coarse_out, cx, coarse_pack(so, ground_sun, sun_transmittance, rep, forest));
 }
 
-struct CoarseSurface { ok: bool, so: SurfaceOut, sun: f32, grass: f32, crown: f32 };
+struct CoarseSurface { ok: bool, so: SurfaceOut, sun: f32, grass: f32, crown: f32, forest: vec3<f32> };
 // The coarse material at full-resolution pixel `px` (depth `depth`): the
 // four nearest quad centres, bilinear, if all are terrain on the same
 // surface (depth within 2 %); else not ok and the pixel evaluates its own.
@@ -3685,18 +3715,18 @@ fn coarse_surface(px: vec2<i32>, depth: f32) -> CoarseSurface {
         let o = vec2<i32>(k & 1, k >> 1);
         let c = clamp(base + o, vec2<i32>(0), dims - 1);
         let t = textureLoad(terrain_coarse_tex, c, 0);
-        let ab = unpack2x16float(t.y);
         if (t.y & 0x80000000u) != 0u { return out; }
         let d = textureLoad(depth_tex, coarse_rep(c, t), 0);
         if abs(d - depth) > 0.02 * depth { return out; }
         let wgt = select(1.0 - f.x, f.x, o.x == 1) * select(1.0 - f.y, f.y, o.y == 1);
-        let suns = unpack2x16float(t.w);
-        albedo += vec3<f32>(unpack2x16float(t.x), ab.x) * wgt;
+        let shares = unpack4x8unorm((t.w & 0xffffu) | (t.y << 16u));
+        albedo += unpack_rgb9e5(t.x) * wgt;
         rough += f32((t.y >> 16u) & 1023u) * (wgt / 1023.0);
         out.grass += f32(t.y >> 26u) * (wgt / 31.0);
         out.crown += f32((t.z >> 16u) & 31u) * (wgt / 31.0);
         normal += oct_decode(unpack2x16snorm((t.z & ~0x001f0000u) | 0x00100000u)) * wgt;
-        sun += suns.x * wgt;
+        sun += shares.x * wgt;
+        out.forest += shares.yzw * wgt;
     }
     out.ok = true;
     out.so = SurfaceOut(albedo, normalize(normal), rough, 0.0, vec3<f32>(0.0));
@@ -4785,7 +4815,7 @@ fn terrain_material(g: FullPixel) -> FullSurface {
             field_sun = coarse.sun;
             field_grass = coarse.grass;
             field_crown = coarse.crown;
-            if far_forest_full_res(p, g.m.scale) { so = forest_over(si, so); }
+            if far_forest_full_res(p, g.m.scale) { so = forest_over(si, so, coarse.forest); }
         } else { so = field_surface(si, mat_layer); }
         if field_grass > 0.0 {
             // A tuft has many blade orientations. Suppress the continuous
@@ -4804,7 +4834,7 @@ fn terrain_material(g: FullPixel) -> FullSurface {
             }
         }
         gloss = max(0.0, gloss - 0.96 * field_crown);
-        if FAR_TREE_SHADOWS && far_tree_shadow < 0.0 && near_sharp_cover(p) < 1.0 { far_tree_shadow = far_tree_cast(si); }
+        if FAR_TREE_SHADOWS && FAR_TREE_CAST && far_tree_shadow < 0.0 && near_sharp_cover(p) < 1.0 { far_tree_shadow = far_tree_cast(si); }
         base = so.albedo;
         n = so.normal;
         rough_m = so.rough;

@@ -13,17 +13,31 @@ PR 196 and 210). p50/p95 ms, warmup left out.
 
 CPU over the mission 2.5/3.4. The computer pilot's 50 ms is gone (at most 2.1).
 
+## After PR 216, commit e21f051c2
+
+Pad 5.28/5.88, low 5.89/7.72, camp 6.18/6.61. Two missions of 27000 frames: GPU
+6.0/6.8, one frame above 11.1; CPU 2.5/3.4, three or four above 11.1.
+
+`Settings::shore_error` (`RW_SHORE`) 0, 0.25 and 0.4: camp 6.07, 6.18 and 6.25 ms
+with 8573, 10232 and 13163 patches; pad 5.20, 5.20 and 5.21 ms.
+
 ## Long frames that are left
 
-- **One of 254 ms at 202 s and one of 47 ms at 201 s**, inside the drawing of a
-  cockpit display. An atlas of 1024 pixels was therefore not the whole answer.
-  Replaying the displays of two missions of 300 s in the cloud gave nothing
-  above 3.7 ms once the machine was otherwise idle; what did repeat there were
-  alphabets rasterized after the landing, because `HudRenderer` only warmed a
-  size that two draws in a row shared and the displays take turns. Sizes now
-  count over the draws `keep_text` spans. The cause of the 254 ms is not
-  proven: `Screen::cost` tells what each part of a draw cost, and with
-  `KERN_CPU_SPANS=1` the game prints every display above 5 ms.
-- **26 ms at 180 s**, the first frame with the gunner's camera on the pilot's
-  display. The third view's buffers are made then. The game now draws that
-  view in the first three frames, behind the loading screen.
+- **About 250 ms, once in a mission: not the game.** The first guesses (letters
+  shaped again, a glyph atlas that grows) were wrong. `Screen::cost` shows 0.05 ms
+  of preparing and 239 to 255 ms in the queue submit, on a different display and
+  at a different moment each run, but 297 s apart by the clock (05:49:27,
+  05:54:24, 05:59:21) and after one of about 50 ms a second earlier. It is the
+  TV: after five minutes without input Windows turns the screen off, the TV drops
+  off its cable (Kernel-PnP event 1010, one to four seconds before each of the five
+  hitches with a known time), Windows lights it and sets the display up again. That
+  this is what blocks the submit follows from the times, it was not traced in the
+  driver. Headless runs and the headset now ask Windows to keep the screen on
+  (`app::awake`); that this ends it is not tested yet.
+- **24 to 33 ms at 180.2 s**, in every run, when the gunner's camera feed comes on
+  in the Engage phase. It comes on 43 times a mission and costs nothing extra the
+  other times, also now that its buffers are made behind the loading screen. Not
+  found.
+- After the landing the displays' alphabets were rasterized in play, 2 to 4 ms
+  each, because `HudRenderer` only warmed a size that two draws in a row shared
+  and the displays take turns. Sizes now count over the draws `keep_text` spans.

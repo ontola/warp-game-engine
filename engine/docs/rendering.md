@@ -155,7 +155,12 @@ geometry, voxel splats, proxies) casts into:
   texel spans about the same share of the screen at every distance. Shading
   takes the finest level that covers a point and blends finer partial levels
   over it. Outer levels redraw on a stagger (`KERN_SUN_STAGGER`): every
-  second, fourth or eighth frame. With `Graphics::shadows_follow_movers`
+  second, fourth or eighth frame, each view on its own count so that split
+  screen spreads them. With the separate shared map below, the outermost levels
+  stop where that map is about as sharp and reaches as far: normally the levels
+  of 96 and 192 m (`levels_finer_than_shared` in frame.rs; scenes with people end at 48 m
+  and lose none). They come back when
+  players drive apart, because the shared map then grows. With `Graphics::shadows_follow_movers`
   (on in every Luau game) a level also redraws on any frame in which a
   shadow caster moved inside it, so the shadow of a rider or a car far from
   the camera stays under it instead of trailing up to eight frames behind.
@@ -164,8 +169,9 @@ geometry, voxel splats, proxies) casts into:
   Rust games leave it off until its cost in their scenes is measured.
   Shadow lists reserve room for the largest possible mesh in every
   mutable slot, including slots already occupied at upload. When levels
-  use a separate shared map, the same sample up the sun ray accounts
-  for distant blockers on both sides of each detail transition.
+  use a separate shared map, shading asks that map only for what stands past the
+  top of the levels' sun box (about 400 m up the ray), on both sides of each
+  detail transition. Closer casters are in the level itself, sharper.
 - **The shared map** (4096 texels, about 180 m around the focus), behind the
   levels. In streamed GPU-forest worlds it is cached: its projection snaps to
   whole texels, so camera movement scrolls the retained depth, and
@@ -173,6 +179,9 @@ geometry, voxel splats, proxies) casts into:
   voxel trees) and marks the 64 x 64 tiles whose casters changed. Only those
   tiles are cleared and redrawn.
 - Past it, a far map (below) or the coarse canopy transmittance.
+
+Both read their map through a tent four texels wide, in four compare samples
+(`shadow_filter`): round, and no wider than the square of nine it replaced.
 
 **One clipmap (default in GPU-forest worlds since 9 November, and in any scene with `Scene::sun_clipmap`; `KERN_SUN_CLIPMAP=0` restores the separate maps).** Eight
 levels per view (24 m to 3072 m from the ground) replace the shared map and
@@ -192,7 +201,9 @@ they were drawn in. There each level also covers 0.75 of its half extent in
 full instead of 0.45, which keeps the trees' own shade crisper. A level that
 redraws whole there skips the damage mask, so opaque ground needs no fragment
 shader. Leaf cards take at most 0.15 m of receiver bias on any level: a full
-texel would lift them out of their own tree's shade far away. On a translation by whole texels,
+texel would lift them out of their own tree's shade far away. Where these
+levels cover every drawn tree in full, the terrain's own tree shadows
+(`far_tree_cast`) are compiled out (`sun_maps_reach_the_trees`). On a translation by whole texels,
 accumulated damage moves with the cached depth (a new tile is damaged when
 any old tile under it was). Only exposed strips and dirty tiles need fresh
 shadows. A new depth range along the same light axis remaps the cached depth

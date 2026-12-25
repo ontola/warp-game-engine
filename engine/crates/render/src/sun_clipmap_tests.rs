@@ -52,3 +52,21 @@ fn plain_instances_cast_and_clear_kilometre_shadows() {
     assert_eq!(shaded, kept, "a cached shadow changed by itself");
     assert!(lit > shaded.saturating_add(20), "shaded {shaded}, lit {lit}");
 }
+
+/// The terrain keeps its own tree shadows unless the sun levels cover every
+/// drawn tree.
+#[test]
+fn terrain_shades_drawn_trees_only_past_the_sun_levels() {
+    use crate::procedural_terrain as terrain;
+    let forest = |end: f32| {
+        let mut scene = Scene { sun_clipmap: true, ..Default::default() };
+        let ground = scene.add_material(Material { tint: [1.0; 3], layer: -1, roughness: 0.9, flags: crate::scene::TERRAIN | crate::scene::SURFACE, scale: 4.0, metal: 0.0 });
+        terrain::far_forest(&mut scene, ground, end, 0.6, &Default::default());
+        terrain::pair_camera_forest(&mut scene, ground, false);
+        scene
+    };
+    assert!(super::sun_maps_reach_the_trees(&forest(1200.0), 8));
+    assert!(!super::sun_maps_reach_the_trees(&forest(2500.0), 8), "2304 m are covered in full");
+    assert!(!super::sun_maps_reach_the_trees(&forest(1200.0), 4));
+    assert!(!super::sun_maps_reach_the_trees(&forest(1200.0), 0), "separate maps");
+}

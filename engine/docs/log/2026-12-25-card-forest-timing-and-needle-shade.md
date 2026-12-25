@@ -104,3 +104,41 @@ themselves. Measured by painting the same slope from 600 m instead of 1200 m,
 mean linear green of the cards over the painted trees: 1.35 at noon and 1.52
 with a low sun. With the trees' own colours, no self-shade and 0.72 instead of
 half of the sun it is 1.06 and 1.09. Voxel forests are unchanged.
+
+## Blocky shadows close by
+
+Under a tree seen from 3 m the light spots in its shadow were squares of about
+10 cm. The casters were already the finest model: `KERN_NEAR_SHADOW_LOD` 0.25
+and 0.05 changed nothing, nor did full-size leaf masks change the squares. They
+came from averaging nine samples in a square on 2.3 cm texels. Four samples with
+the weights of a tent (Castano, "Shadow Mapping Summary") are as sharp and
+round. Lavapipe shows no difference in time.
+
+## Mancave after these changes
+
+RTX 5070 Ti, 2560x1440, order P B C D D C B P, GPU p50 whole frame, runs within
+0.03 ms. P 93b1e75b before, B 6cc8303e the near level through the ordinary
+pipeline and the leaf bias, C e21f051c the bare ground from the coarse pass,
+D 3f22a222 the round filter:
+
+| View | P | B | C | D |
+|---|---|---|---|---|
+| Ground | 8.46 | 7.42 | 7.40 | 7.40 |
+| 60 m up | 6.67 | 6.67 | 6.64 | 6.64 |
+| 80 m/s | 6.96 | 6.86 | 6.90 | 6.90 |
+
+Level 0 went from 1.50 to 0.48 ms on the ground. The bare ground from the
+coarse pass saved nothing here, against 35 to 50 % on lavapipe: coarse 0.29 to
+0.42, terrain 2.93 to 2.77 ms.
+
+Frames of 50 to 270 ms come at a fixed 297 s: Windows turns the screen off, the
+TV drops off HDMI and blocks the queue. They are not the renderer's.
+
+What the terrain surface pass spends, by leaving parts out (56e2d3d3, ground /
+60 m up, of 2.77 / 2.89 ms): painted trees 1.33 / 1.45, the full material where
+the coarse one does not fit 1.37 / 1.15, `far_tree_cast` 0.69 / 0.75, meadow
+relief and the road terrain 0. The parts overlap, because each also makes the
+kernel larger. `far_tree_cast` changed no pixel by more than 1 of 255: the
+cached sun levels already reach every drawn tree. It is now compiled out there,
+and the painted trees' shadows moved to the coarse pass (largest difference on
+lavapipe 26 of 255, mean 0.07; both terrain passes 1700 to 1110 ms).
