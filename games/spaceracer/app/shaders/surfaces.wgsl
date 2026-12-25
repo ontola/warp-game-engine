@@ -166,6 +166,22 @@ fn sr_cells(p:vec2<f32>)->vec3<f32>{
     }}
     return vec3<f32>(sqrt(first),sqrt(second)-sqrt(first),id);
 }
+// Sunlight focused by the waves overhead: a net of bright lines drifting over
+// everything under water, about 1 on average. It scales the albedo, so what
+// lies in shadow keeps only what little light it has. Projected along the sun,
+// so the net runs on over walls and ledges.
+// `scale` is meshes per metre, `strength` 0 to 1.
+fn sr_caustics(p:vec3<f32>,time:f32,fp:f32,scale:f32,strength:f32)->f32 {
+    let near=strength*(1.0-smoothstep(0.06,0.35,fp*scale));
+    if near<=0.0 {return 1.0;}
+    let sun=light.sun_dir.xyz;
+    let q=(p.xz-sun.xz*(p.y/max(abs(sun.y),0.35)))*scale;
+    let bend=vec2<f32>(sr_noise(q*0.7+vec2<f32>(0.0,time*0.16)),sr_noise(q*0.7+vec2<f32>(17.3-time*0.13,4.1)))*1.9;
+    let a=1.0-abs(2.0*sr_noise(q+bend+vec2<f32>(time*0.21,0.0))-1.0);
+    let b=1.0-abs(2.0*sr_noise(q*1.37-bend.yx+vec2<f32>(5.2,time*0.24))-1.0);
+    let net=pow(max(a,b*0.97),7.0);
+    return 1.0+near*(0.72+1.7*net-1.0);
+}
 fn game_surface(s:SurfaceIn)->SurfaceOut {
     let uv=s.uv0*s.bary.x+s.uv1*s.bary.y+s.uv2*s.bary.z;
     let fp=max(length(s.dx),length(s.dy));
@@ -257,6 +273,7 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
             o.rough = 0.24+0.08*micro;
             o.emission *= 0.65;
             o.emission += vec3<f32>(1.0,0.34,0.055)*s.scale*0.42*sr_line(x-0.066,0.004,0.002+fp*0.01);
+            o.albedo *= sr_caustics(s.p,s.time,fp,0.075,1.0);
         } else if s.kind==29u {
             // Tissue: flattened cells with a dark nucleus under a wet skin,
             // their walls lit by a pulse that runs ahead along the track.
@@ -465,8 +482,8 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
             let hue=sr_noise(s.p.xz*0.006+s.p.y*0.004);let colony=mix(vec3<f32>(0.62,0.3,0.16),vec3<f32>(0.42,0.22,0.42),smoothstep(0.3,0.7,hue));
             let cover=smoothstep(0.56,0.72,sr_noise(face*0.12)*0.55+sr_noise(face*0.37+3.0)*0.3+sr_noise(face*1.4)*0.15*detail);
             o.albedo=mix(mix(vec3<f32>(0.36,0.36,0.3),vec3<f32>(0.56,0.54,0.44),patchiness),mix(reef,colony,cover*0.7),rock);
-            let caustic=pow(0.5+0.5*sin(s.p.x*0.17+sin(s.p.z*0.12+s.time)*2.0)*sin(s.p.z*0.19+s.time*0.7),10.0);
-            o.emission=o.albedo*vec3<f32>(0.55,0.9,1)*caustic*250.0*max(s.n.y,0.0);
+            // Wide and soft on the land, and only where the light falls on it.
+            o.albedo*=sr_caustics(s.p,s.time,fp,0.026,0.5*smoothstep(0.25,0.85,s.n.y));
         }
     }
     if s.kind==9u {
