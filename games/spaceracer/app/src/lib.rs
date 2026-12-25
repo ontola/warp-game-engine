@@ -1230,8 +1230,10 @@ impl Game for Racer {
                 }
             }).collect();
             // The forest's light does not change: capture a box once, when
-            // it moves (about 1.5 ms on a 5070 Ti that frame), never again
-            // in place (the default re-captures one probe every frame).
+            // it moves, never again in place (the default re-captures one
+            // probe every frame), and a cube face per frame (about 0.25 ms
+            // each on a 5070 Ti) instead of all six in one.
+            renderer.set_reflection_probe_faces(1);
             renderer.set_reflection_probe_interval(u32::MAX);
             renderer.set_reflection_probes(&boxes)?;
         }

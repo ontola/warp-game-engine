@@ -209,7 +209,17 @@ alone uses, and free slots, mark nothing, however often they are reassigned.
 `KERN_SUN_DAMAGE_REPORT=1` prints the dirty tiles per level and the changed
 casters ([measurements](log/2026-12-02-forest-flight-frame-times.md)).
 
-The optional static/dynamic split (`KERN_STATIC_SUN_CACHE=1`) includes both
+**Still scenery in the shared map.** `scene.graphics.still_sun_guard_m = 48.0`
+keeps the depth of everything that stands still and draws only the moving
+casters over a copy each frame. The still part is drawn again when a camera has
+travelled that many metres, so the map covers more ground and its texels grow
+(180 m of reach: 9 to 15 cm). Use it for a fixed stage whose casters fill the
+map in many layers, such as Space Racer's giant leaf-card trees; not where most
+casters sway in the wind, and it has no effect with a GPU forest. Things that
+never cast usefully (water, land under it) should carry `NO_SHADOW`: they stretch
+the stage-wide far map (`Scene::stage_sun`) and coarsen its texels.
+
+The same split (`KERN_STATIC_SUN_CACHE=1`, also with a GPU forest) includes both
 GPU-published source branches and voxel casters. Reserved branch slots stay
 in the dynamic candidate list even while their CPU placeholders are empty;
 GPU culling evaluates their current contents. Voxel depth is drawn after the

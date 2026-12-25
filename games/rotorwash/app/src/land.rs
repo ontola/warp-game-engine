@@ -1,0 +1,87 @@
+//! The ground the simulation flies over: terrain_fly's, pads included. One
+//! height of it costs microseconds (the terrain is a formula, and a pad bends
+//! it), and the wheels, the hull and the blade tips ask for hundreds a tick.
+//! So near the aircraft heights come from a lattice of remembered points, and
+//! the computer crew, who look a kilometre ahead every tick, get a coarser one.
+//! Where a round far away meets the ground the formula itself answers.
+use crate::fly::Fly;
+use glam::{Vec2, Vec3};
+use rotorwash::flight::Ground;
+use std::cell::RefCell;
+
+/// Within this many metres of the aircraft the fine lattice answers.
+const NEAR: f32 = 40.0;
+
+/// Remembered heights at points `step` metres apart, in a wrapped store of
+/// `side` by `side` (a power of two). A point's height depends on its place
+/// alone, so what has been asked before never changes an answer.
+struct Lattice { step: f32, side: i32, points: Vec<Option<(i32, i32, f32)>> }
+
+impl Lattice {
+    fn new(step: f32, side: i32) -> Self { Self { step, side, points: vec![None; (side * side) as usize] } }
+
+    fn height(&mut self, x: f32, z: f32, exact: impl Fn(f32, f32) -> f32) -> f32 {
+        let (x, z) = (x / self.step, z / self.step);
+        let (gx, gz) = (x.floor(), z.floor());
+        let (u, v) = (x - gx, z - gz);
+        let (step, side) = (self.step, self.side);
+        let mut at = |i: i32, j: i32| {
+            let slot = &mut self.points[((j & (side - 1)) * side + (i & (side - 1))) as usize];
+            match slot {
+                Some((a, b, h)) if (*a, *b) == (i, j) => *h,
+                _ => { let h = exact(i as f32 * step, j as f32 * step); *slot = Some((i, j, h)); h }
+            }
+        };
+        let (i, j) = (gx as i32, gz as i32);
+        let (a, b, c, d) = (at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1));
+        (a + (b - a) * u) * (1.0 - v) + (c + (d - c) * u) * v
+    }
+}
+
+/// What is remembered of the world on screen: a metre apart under the
+/// aircraft, finer than the land's own bumps, and eight all round it.
+pub struct Memory { land: Option<(u32, usize)>, fine: Lattice, coarse: Lattice }
+impl Default for Memory {
+    fn default() -> Self { Self { land: None, fine: Lattice::new(1.0, 128), coarse: Lattice::new(8.0, 512) } }
+}
+
+pub struct Land<'a> { fly: &'a Fly, memory: &'a RefCell<Memory>, centre: Vec2 }
+
+impl<'a> Land<'a> {
+    /// `centre`: the aircraft.
+    pub fn new(fly: &'a Fly, memory: &'a RefCell<Memory>, centre: Vec3) -> Self {
+        let mut m = memory.borrow_mut();
+        // Another world came on screen: other ground.
+        if m.land != Some(fly.shown) { *m = Memory { land: Some(fly.shown), ..Default::default() }; }
+        drop(m);
+        Self { fly, memory, centre: Vec2::new(centre.x, centre.z) }
+    }
+}
+
+impl Ground for Land<'_> {
+    fn height(&self, x: f32, z: f32) -> f32 {
+        let exact = |x, z| self.fly.ground(x, z);
+        if (Vec2::new(x, z) - self.centre).abs().max_element() > NEAR { return exact(x, z); }
+        self.memory.borrow_mut().fine.height(x, z, exact)
+    }
+    fn about(&self, x: f32, z: f32) -> f32 { self.memory.borrow_mut().coarse.height(x, z, |x, z| self.fly.ground(x, z)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn follows_the_land_whatever_was_asked_before() {
+        let land = |x: f32, z: f32| (x * 0.11).sin() * 3.0 + (z * 0.07).cos() * 4.0;
+        let fresh = || Lattice::new(1.0, 128);
+        let mut used = fresh();
+        for k in 0..4000 {
+            // Far enough to wrap the store several times.
+            let (x, z) = (k as f32 * 0.37 - 700.0, (k as f32 * 0.13).sin() * 300.0);
+            let h = used.height(x, z, land);
+            assert!((h - land(x, z)).abs() < 0.02, "{x} {z}: {h}");
+            assert_eq!(h, fresh().height(x, z, land));
+        }
+    }
+}

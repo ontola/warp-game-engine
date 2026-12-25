@@ -30,6 +30,14 @@ pub enum TargetKind { Truck, Aa }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct TargetDef { pub kind: TargetKind, pub east: f32, pub north: f32, #[serde(default)] pub heading: f32 }
 
+/// What stands round the targets: to look at, nothing hits it.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum SceneryKind { Tent, Stores, Sandbags, Drums, Mast }
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct SceneryDef { pub kind: SceneryKind, pub east: f32, pub north: f32, #[serde(default)] pub heading: f32 }
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Definition {
     pub name: String,
@@ -37,6 +45,7 @@ pub struct Definition {
     pub checklist: Vec<Step>,
     pub objective: Place,
     pub targets: Vec<TargetDef>,
+    #[serde(default)] pub scenery: Vec<SceneryDef>,
 }
 
 pub const CHECKS: &[&str] = &["battery", "anti_collision", "boost_pump", "apu_running", "mfds", "rotor_brake_off", "eng1_idle", "eng2_idle",
@@ -89,6 +98,8 @@ pub struct Plan {
     pub objective: Vec3,
     pub objective_radius: f32,
     pub targets: Vec<Target>,
+    /// Kind, place on the ground and heading.
+    pub scenery: Vec<(SceneryKind, Vec3, f32)>,
 }
 
 /// Metres between two rings, from the pad to the first, and from the last to
@@ -180,8 +191,12 @@ impl Plan {
             let (x, z) = (objective.x + t.east, objective.z - t.north);
             Target { kind: t.kind, pos: Vec3::new(x, ground(x, z), z), heading: t.heading.to_radians(), health: 1.0, dead: 0.0 }
         }).collect();
+        let scenery = def.scenery.iter().map(|s| {
+            let (x, z) = (objective.x + s.east, objective.z - s.north);
+            (s.kind, Vec3::new(x, ground(x, z), z), s.heading.to_radians())
+        }).collect();
         Plan { name: def.name.clone(), briefing: def.briefing.clone(), checklist: def.checklist.clone(), base, base_heading,
-            waypoints, objective, objective_radius: def.objective.radius, targets }
+            waypoints, objective, objective_radius: def.objective.radius, targets, scenery }
     }
 }
 
