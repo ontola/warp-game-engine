@@ -160,7 +160,8 @@ async fn road(scene: &mut Scene, race: &Race) {
     let brightness = 2f32.powf(race.environment.exposure);
     // One surface for every ribbon chunk, including forks and landings.
     let finish = match race.biome.as_str() {
-        "desert" | "cell" => 26, // ceramic
+        "desert" => 26,         // sandstone slabs
+        "cell" => 29,           // living membrane
         "ocean" => 27,          // brushed metal
         "city" => 28,           // rain-wet asphalt
         _ => 0,                 // asphalt
