@@ -34,7 +34,7 @@ pub struct Kernels {
 
 impl Kernels {
     pub fn new(gpu: &Gpu) -> Self {
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("room bake"),
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("room bake"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/room_bake.wgsl").into()) });
         let entry = |binding, read_only: Option<bool>| wgpu::BindGroupLayoutEntry { binding, visibility: wgpu::ShaderStages::COMPUTE, count: None,
             ty: match read_only {

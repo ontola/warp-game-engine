@@ -15,7 +15,7 @@ memory_mb = 192
 # The riders: Warp Humans posed on the bikes ("cycle"), in their colours.
 [humans.riders]
 garment = { top = "pullover", fit = "slim", fabric = "cotton" }
-tailoring = { riding = {} }
+tailoring = { riding = {}, helmet = true }
 count = 8
 reserved = 8 # A phone keeps a quarter of the rest: every rider has to be there.
 variety = 8

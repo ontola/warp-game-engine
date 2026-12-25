@@ -115,9 +115,7 @@ impl Cutaway {
             return (&target.color, &target.depth);
         }
         let pipeline = self.backdrop_pipeline.get_or_insert_with(|| {
-            let module = gpu
-                .device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
+            let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                     label: Some("TV backdrop"),
                     source: wgpu::ShaderSource::Wgsl(
                         r#"

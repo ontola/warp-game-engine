@@ -104,14 +104,14 @@ fn dr_swap(at: DrAt) -> DrAt { return DrAt(at.w.yx, at.jx.yx, at.jy.yx); }
 
 // warp_noise at the three points.
 fn dr_n(at: DrAt) -> vec3<f32> {
-    let i = floor(at.w);
     let f = fract(at.w);
     let u = f * f * (3.0 - 2.0 * f);
     let du = 6.0 * f * (1.0 - f);
-    let a = warp_h21(i);
-    let b = warp_h21(i + vec2<f32>(1.0, 0.0)) - a;
-    let c = warp_h21(i + vec2<f32>(0.0, 1.0)) - a;
-    let d = warp_h21(i + vec2<f32>(1.0, 1.0)) - a - b - c;
+    let h = warp_corners(floor(at.w));
+    let a = h.x;
+    let b = h.y - a;
+    let c = h.z - a;
+    let d = h.w - a - b - c;
     let v = a + b * u.x + c * u.y + d * u.x * u.y;
     let g = vec2<f32>(b + d * u.y, c + d * u.x) * du;
     return vec3<f32>(v, v + dot(g, at.jx), v + dot(g, at.jy));
@@ -138,24 +138,16 @@ fn dr_fbm(at: DrAt, fw: f32) -> vec3<f32> {
 
 // warp_noise3 with its slope in yzw.
 fn dr_n3(p: vec3<f32>) -> vec4<f32> {
-    let i = floor(p);
     let f = fract(p);
     let u = f * f * (3.0 - 2.0 * f);
     let du = 6.0 * f * (1.0 - f);
-    let a0 = warp_h31(i);
-    let a1 = warp_h31(i + vec3<f32>(1.0, 0.0, 0.0));
-    let b0 = warp_h31(i + vec3<f32>(0.0, 1.0, 0.0));
-    let b1 = warp_h31(i + vec3<f32>(1.0, 1.0, 0.0));
-    let c0 = warp_h31(i + vec3<f32>(0.0, 0.0, 1.0));
-    let c1 = warp_h31(i + vec3<f32>(1.0, 0.0, 1.0));
-    let d0 = warp_h31(i + vec3<f32>(0.0, 1.0, 1.0));
-    let d1 = warp_h31(i + vec3<f32>(1.0, 1.0, 1.0));
-    let x = mix(vec4<f32>(a0, b0, c0, d0), vec4<f32>(a1, b1, c1, d1), u.x);
-    let gx = vec4<f32>(a1 - a0, b1 - b0, c1 - c0, d1 - d0);
-    let y = mix(x.xz, x.yw, u.y);
-    let gy = x.yw - x.xz;
-    let gxy = mix(gx.xz, gx.yw, u.y);
-    return vec4<f32>(mix(y.x, y.y, u.z), vec3<f32>(mix(gxy.x, gxy.y, u.z), mix(gy.x, gy.y, u.z), y.y - y.x) * du);
+    let h = warp_cube(floor(p));
+    let z = mix(h.near, h.far, u.z);
+    let gz = h.far - h.near;
+    let y = mix(z.xy, z.zw, u.y);
+    let gy = z.zw - z.xy;
+    let gzy = mix(gz.xy, gz.zw, u.y);
+    return vec4<f32>(mix(y.x, y.y, u.x), vec3<f32>(y.y - y.x, mix(gy.x, gy.y, u.x), mix(gzy.x, gzy.y, u.x)) * du);
 }
 
 // Fractal noise in 3D at the three points, octaves faded below the pixel
@@ -189,22 +181,8 @@ fn dr_fbm3(p: vec3<f32>, jx: vec3<f32>, jy: vec3<f32>, fw: f32, octaves: i32) ->
 // nearest, and a number per cell.
 struct DrCell { a: vec2<f32>, b: vec2<f32>, z: f32 };
 fn dr_cells(p: vec2<f32>) -> DrCell {
-    let i = floor(p);
-    let f = fract(p);
-    var d1 = 81.0;
-    var d2 = 81.0;
-    var a = vec2<f32>(9.0);
-    var b = vec2<f32>(9.0);
-    var id = vec2<f32>(0.0);
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let o = vec2<f32>(f32(x), f32(y));
-            let v = f - o - warp_h22(i + o);
-            let d = dot(v, v);
-            if d < d1 { d2 = d1; b = a; d1 = d; a = v; id = i + o; } else if d < d2 { d2 = d; b = v; }
-        }
-    }
-    return DrCell(a, b, warp_h21(id + 3.7));
+    let n = warp_near(p);
+    return DrCell(n.a, n.b, warp_h21(n.id + 3.7));
 }
 // How far the three points are from a centre.
 fn dr_away(v: vec2<f32>, jx: vec2<f32>, jy: vec2<f32>) -> vec3<f32> {
@@ -488,43 +466,42 @@ fn dr_lay(p: vec3<f32>, jx: vec3<f32>, jy: vec3<f32>, n: vec3<f32>) -> DrAt {
 // Only the materials present here are worked out.
 fn dr_blend(p: vec3<f32>, jx: vec3<f32>, jy: vec3<f32>, n: vec3<f32>, fw: f32, g: DrGround) -> DrMat {
     let grass_w = max(0.0, 1.0 - g.m.x - g.m.y - g.m.z - g.m.w);
-    let w0 = array<f32, 5>(grass_w, g.m.y, g.m.x, g.m.z, g.m.w);
     let none = DrMat(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
-    var mats = array<DrMat, 5>(none, none, none, none, none);
+    // Written out, not in arrays with loops over them: a graphics card keeps
+    // an array it walks in memory, and these are most of what a pixel holds.
+    var grass = none;
+    var soil = none;
+    var rock = none;
+    var snow = none;
+    var litter = none;
     let l = dr_lay(p, jx, jy, n);
-    if w0[0] > 0.01 { mats[0] = dr_grass(l, fw); }
-    if w0[1] > 0.01 { mats[1] = dr_soil(l, fw, g.wear, g.sand * smoothstep(0.78, 0.92, n.y)); }
-    if w0[2] > 0.01 { mats[2] = dr_rock(p, jx, jy, n, fw, 1.0); }
-    if w0[3] > 0.01 { mats[3] = dr_snow(l, fw); }
-    if w0[4] > 0.01 { mats[4] = dr_litter(l, fw); }
-    // Edges that wander in bays a few strides long: noise added to the weights before they are sharpened.
+    let on = vec4<bool>(g.m > vec4<f32>(0.01));
+    let on_grass = grass_w > 0.01;
+    if on_grass { grass = dr_grass(l, fw); }
+    if on.y { soil = dr_soil(l, fw, g.wear, g.sand * smoothstep(0.78, 0.92, n.y)); }
+    if on.x { rock = dr_rock(p, jx, jy, n, fw, 1.0); }
+    if on.z { snow = dr_snow(l, fw); }
+    if on.w { litter = dr_litter(l, fw); }
     // One material alone has no edge.
-    var kinds = 0;
-    for (var i = 0; i < 5; i++) { if w0[i] > 0.01 { kinds += 1; } }
-    var edge = 0.0;
-    if kinds > 1 {
-        edge = (warp_fbm(p.xz * 0.9 + 3.0, fw * 0.9) - 0.5) * 1.5 + (mix(0.5, warp_noise(p.xz * 7.0), warp_fade(0.1, fw)) - 0.5) * 0.8
-            + (warp_noise(p.xz * 0.38 + 17.0) - 0.5) * 1.6;
+    let kinds = dot(select(vec4<f32>(0.0), vec4<f32>(1.0), on), vec4<f32>(1.0)) + select(0.0, 1.0, on_grass);
+    if kinds < 1.5 {
+        // The others are all zero.
+        return DrMat(grass.c + soil.c + rock.c + snow.c + litter.c, grass.h + soil.h + rock.h + snow.h + litter.h, grass.r + soil.r + rock.r + snow.r + litter.r);
     }
-    let a = array<f32, 5>(
-        w0[0] + mats[0].h.x * 3.0 + edge * 0.35,
-        w0[1] + mats[1].h.x * 3.0 - edge * 0.25,
-        w0[2] + mats[2].h.x * 2.0 + edge * 0.3,
-        w0[3] + mats[3].h.x * 2.0 - edge * 0.2,
-        w0[4] + mats[4].h.x * 3.0 + edge * 0.2);
-    var top = -9.0;
-    for (var i = 0; i < 5; i++) { if w0[i] > 0.01 { top = max(top, a[i]); } }
-    var sum = 0.0;
-    var m = none;
-    for (var i = 0; i < 5; i++) {
-        let k = select(0.0, max(a[i] - top + 0.18, 0.0), w0[i] > 0.01);
-        sum += k;
-        m.c += mats[i].c * k;
-        m.h += mats[i].h * k;
-        m.r += mats[i].r * k;
-    }
-    sum = max(sum, 1e-4);
-    return DrMat(m.c / sum, m.h / sum, m.r / sum);
+    // Edges that wander in bays a few strides long: noise added to the weights before they are sharpened.
+    let edge = (warp_fbm(p.xz * 0.9 + 3.0, fw * 0.9) - 0.5) * 1.5 + (mix(0.5, warp_noise(p.xz * 7.0), warp_fade(0.1, fw)) - 0.5) * 0.8
+        + (warp_noise(p.xz * 0.38 + 17.0) - 0.5) * 1.6;
+    // Rock, soil, snow, litter as in DrGround; what is not here stays out.
+    let away = vec4<f32>(-99.0);
+    let a = select(away, g.m + vec4<f32>(rock.h.x * 2.0, soil.h.x * 3.0, snow.h.x * 2.0, litter.h.x * 3.0) + edge * vec4<f32>(0.3, -0.25, -0.2, 0.2), on);
+    let a_grass = select(-99.0, grass_w + grass.h.x * 3.0 + edge * 0.35, on_grass);
+    let top = max(a_grass, max(max(a.x, a.y), max(a.z, a.w)));
+    let k = max(a - top + 0.18, vec4<f32>(0.0));
+    let k_grass = max(a_grass - top + 0.18, 0.0);
+    let sum = 1.0 / (k_grass + dot(k, vec4<f32>(1.0)));
+    return DrMat((grass.c * k_grass + rock.c * k.x + soil.c * k.y + snow.c * k.z + litter.c * k.w) * sum,
+        (grass.h * k_grass + rock.h * k.x + soil.h * k.y + snow.h * k.z + litter.h * k.w) * sum,
+        (grass.r * k_grass + rock.r * k.x + soil.r * k.y + snow.r * k.z + litter.r * k.w) * sum);
 }
 
 // The whole ground for phones (SURFACE_LOW_DETAIL). The paths above cost dozens

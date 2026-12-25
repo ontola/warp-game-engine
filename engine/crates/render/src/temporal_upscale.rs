@@ -79,7 +79,7 @@ impl TemporalUpscaler {
         let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("temporal upscale"), entries: &entries });
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("temporal upscale"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
             label: Some("temporal upscale"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("temporal upscale"), layout: Some(&pipeline_layout), module: &module, entry_point: Some("main"),

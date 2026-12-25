@@ -91,6 +91,8 @@ pub struct TailoringProfile {
     pub beard: Option<assets::skinned::Beard>,
     pub makeup: bool,
     pub haircut: Option<assets::skinned::Haircut>,
+    /// The game puts a helmet on these heads: grow no hair under it.
+    pub helmet: bool,
     pub riding: Option<RidingProfile>,
 }
 
@@ -126,6 +128,7 @@ impl TailoringProfile {
             belly: self.belly, shades: rgb(&self.shades)?, moustache: self.moustache, beard: self.beard,
             makeup: self.makeup,
             haircut: self.haircut,
+            helmet: self.helmet,
             riding: self.riding.as_ref().map(|kit| {
                 let hex = |text: &String| crate::humans::parse_rgb(text).ok_or_else(|| format!("colour {text:?} (\"#rrggbb\")"));
                 Ok::<_, String>(assets::skinned::Riding {

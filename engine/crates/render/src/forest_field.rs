@@ -595,7 +595,7 @@ struct Params { seed: u32, density: f32, pad0: u32, pad1: u32, style: TerrainSty
         vec4<f32>(t.pos, t.yaw), vec4<f32>(t.scale.xy, f32(t.variant), f32(t.present)),
         vec4<f32>(cp.albedo, cp.occlusion), vec4<f32>(cp.normal, cp.cover));
 }"#);
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("forest parity"), source: wgpu::ShaderSource::Wgsl(shader.into()) });
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("forest parity"), source: wgpu::ShaderSource::Wgsl(shader.into()) });
         let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module, entry_point: Some("main"), compilation_options: Default::default(), cache: None });
         let mut params = bytemuck::bytes_of(&[seed, density.to_bits(), 0, 0]).to_vec();
         params.extend_from_slice(bytemuck::bytes_of(&style));

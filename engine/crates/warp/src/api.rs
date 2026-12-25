@@ -256,6 +256,9 @@ pub struct LightOverride {
     pub sun: Option<Vec3>,
     pub sun_lux: Option<f32>,
     pub sky_lux: Option<f32>,
+    /// Metres of sun shadow on the low tier.
+    pub low_shadows: Option<f32>,
+    pub reflections: Option<bool>,
     pub ev100: Option<f32>,
     /// `exposure = "auto"` and its tuning: the camera adapts like an eye.
     pub auto: Option<render::AutoExposure>,
@@ -1997,12 +2000,14 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
     table("light", vec![
         ("set", f!(core, move |_, opts: Table| {
             let mut c = lock(&core);
-            for (k, v) in options(&opts, &["sun", "sun_lux", "sky_lux", "exposure", "exposure_min", "exposure_max", "exposure_bias", "adapt_speed", "fog_start", "fog_end", "fog_density"], "light.set")? {
+            for (k, v) in options(&opts, &["sun", "sun_lux", "sky_lux", "low_shadows", "reflections", "exposure", "exposure_min", "exposure_max", "exposure_bias", "adapt_speed", "fog_start", "fog_end", "fog_density"], "light.set")? {
                 let l = &mut c.light;
                 match k.as_str() {
                     "sun" => l.sun = Some(vec3(&v, "sun")?.try_normalize().ok_or_else(|| rt("sun: a direction towards the sun, not zero"))?),
                     "sun_lux" => l.sun_lux = Some(number(&v, &k)?.max(0.0)),
                     "sky_lux" => l.sky_lux = Some(number(&v, &k)?.max(0.0)),
+                    "low_shadows" => l.low_shadows = Some(number(&v, &k)?.clamp(0.0, 1000.0)),
+                    "reflections" => l.reflections = Some(boolean(&v, &k)?),
                     // A number fixes the exposure (EV100); "auto" meters it.
                     "exposure" => match &v {
                         Value::String(s) if s.to_string_lossy() == "auto" => { l.auto.get_or_insert_with(Default::default); }

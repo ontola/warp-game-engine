@@ -71,6 +71,28 @@ pub struct GpuInfo {
     pub timestamps: bool,
 }
 
+/// Every shader of the renderer is made here. wgpu's own default puts a
+/// counter in each loop, so that one that never ends stays defined; a driver
+/// then cannot unroll a loop over noise octaves, shadow taps or cells. A
+/// module with only counted `for` loops goes without; one with a `loop` or
+/// `while`, which may end on data, keeps the counters. `KERN_LOOP_BOUNDS=1`
+/// keeps them everywhere. Checks on buffer and array bounds always stay.
+pub fn shader_module(device: &wgpu::Device, desc: wgpu::ShaderModuleDescriptor<'_>) -> wgpu::ShaderModule {
+    let counted = match &desc.source { wgpu::ShaderSource::Wgsl(text) => counted_loops(text), _ => false };
+    if !counted || crate::switches::LOOP_BOUNDS.on() { return device.create_shader_module(desc); }
+    let checks = wgpu::ShaderRuntimeChecks { force_loop_bounding: false, ..wgpu::ShaderRuntimeChecks::checked() };
+    // SAFETY: every other check is on, and only `for` loops with a counter of
+    // their own are left without wgpu's.
+    unsafe { device.create_shader_module_trusted(desc, checks) }
+}
+
+/// No `loop` or `while` in the code (comments do not count).
+fn counted_loops(wgsl: &str) -> bool {
+    !wgsl.lines().map(|l| l.split("//").next().unwrap_or("")).any(|l| {
+        l.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(|word| word == "loop" || word == "while")
+    })
+}
+
 /// The wgpu instance every window and tool starts from. On Windows only the
 /// primary backends (Vulkan, DX12 for WARP): starting OpenGL as well costs
 /// a cold launch seconds and is never picked there. `WGPU_BACKEND` still
@@ -382,5 +404,17 @@ impl Stopwatch {
     }
     pub fn ms(&self) -> f64 {
         self.0.elapsed().as_secs_f64() * 1e3
+    }
+}
+
+#[cfg(test)]
+mod loop_tests {
+    use super::counted_loops;
+
+    #[test]
+    fn only_counted_loops_go_without_a_counter() {
+        assert!(counted_loops("fn a() { for (var i = 0; i < 4; i++) {} } // a loop\nfn loop_two() {}"));
+        assert!(!counted_loops("fn a() { loop { break; } }"));
+        assert!(!counted_loops("fn a() { while x<3u {x++;} }"));
     }
 }

@@ -149,7 +149,7 @@ impl Selector {
                 }).collect::<Vec<_>>() });
             let pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("aggregate error selection"),
                 bind_group_layouts:&[Some(&layout)],immediate_size:0});
-            let shader=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("aggregate error selection"),
+            let shader=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("aggregate error selection"),
                 source:wgpu::ShaderSource::Wgsl(include_str!("shaders/aggregate_lod.wgsl").into())});
             let pipeline=gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some("aggregate error selection"),
                 layout:Some(&pl),module:&shader,entry_point:Some("select_aggregate"),compilation_options:Default::default(),cache:gpu.pipeline_cache()});

@@ -84,6 +84,8 @@ pub const HEADLIGHT_INSTANCE_GROUPS: Switch = Switch::new("KERN_HEADLIGHT_INSTAN
 pub const INSTANCE_BROADPHASE: Switch = Switch::new("KERN_INSTANCE_BROADPHASE");
 pub const INSTANCE_GROUPS: Switch = Switch::new("KERN_INSTANCE_GROUPS");
 pub const LEGACY_LIGHT_LOOKAHEAD: Switch = Switch::new("KERN_LEGACY_LIGHT_LOOKAHEAD");
+/// Keep wgpu's counter in every shader loop (`gpu::shader_module`).
+pub const LOOP_BOUNDS: Switch = Switch::new("KERN_LOOP_BOUNDS");
 pub const MEADOW_AGGREGATE: Switch = Switch::new("KERN_MEADOW_AGGREGATE");
 pub const MEADOW_AGGREGATE_HALF_RES: Switch = Switch::new("KERN_MEADOW_AGGREGATE_HALF_RES");
 pub const MEADOW_AGGREGATE_SAMPLE_PRUNE: Switch = Switch::new("KERN_MEADOW_AGGREGATE_SAMPLE_PRUNE");
@@ -149,6 +151,8 @@ pub const FORWARD: Switch = Switch::new("KERN_FORWARD");
 pub const FORWARD_ERROR_M: Switch = Switch::new("KERN_FORWARD_ERROR_M");
 pub const SHADOW_DISTANCE_LOD: Switch = Switch::new("KERN_SHADOW_DISTANCE_LOD");
 pub const SUN_CAMERA_LOD: Switch = Switch::new("KERN_SUN_CAMERA_LOD");
+/// Metres of sun shadow on the low tier (`Lighting::low_tier_shadow_m`).
+pub const LOW_SHADOW_M: Switch = Switch::new("KERN_LOW_SHADOW_M");
 pub const SHADOW_REACH: Switch = Switch::new("KERN_SHADOW_REACH");
 pub const SIMPLE_CULL: Switch = Switch::new("KERN_SIMPLE_CULL");
 pub const SIMPLE_LIGHTING: Switch = Switch::new("KERN_SIMPLE_LIGHTING");
@@ -269,6 +273,7 @@ pub const ALL: &[&Switch] = &[
     &INSTANCE_BROADPHASE,
     &INSTANCE_GROUPS,
     &LEGACY_LIGHT_LOOKAHEAD,
+    &LOOP_BOUNDS,
     &MEADOW_AGGREGATE,
     &MEADOW_AGGREGATE_HALF_RES,
     &MEADOW_AGGREGATE_SAMPLE_PRUNE,
@@ -324,6 +329,7 @@ pub const ALL: &[&Switch] = &[
     &FORWARD,
     &SHADOW_DISTANCE_LOD,
     &SUN_CAMERA_LOD,
+    &LOW_SHADOW_M,
     &SHADOW_REACH,
     &SIMPLE_CULL,
     &SIMPLE_LIGHTING,

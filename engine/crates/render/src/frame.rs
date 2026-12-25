@@ -130,8 +130,8 @@ impl ShadeJob {
     fn build(&self) -> Result<ShadeBuilt, String> {
         let (gpu, game_free, constants) = (&self.gpu, &self.game_free, &self.constants);
         crate::shaders::checked(gpu, || {
-            let game_module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade"), source: wgpu::ShaderSource::Wgsl(self.text.as_str().into()) });
-            let free_module = game_free.text.as_deref().map(|text| gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade game-free"), source: wgpu::ShaderSource::Wgsl(text.into()) }));
+            let game_module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("shade"), source: wgpu::ShaderSource::Wgsl(self.text.as_str().into()) });
+            let free_module = game_free.text.as_deref().map(|text| crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("shade game-free"), source: wgpu::ShaderSource::Wgsl(text.into()) }));
             let module_for = |entry: &str| match &free_module { Some(free) if game_free.wants(entry) => free, _ => &game_module };
             let make = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
@@ -1031,6 +1031,10 @@ pub struct Lighting {
     /// one screen pixel of the nearest camera spans at their distance. 0 is
     /// off; `KERN_SHADOW_DISTANCE_LOD=F` overrides (0 turns it off).
     pub shadow_distance_lod: f32,
+    /// The low tier (phones, Quest) draws the sun's shadows up to this many
+    /// metres from the camera, in one map. 0 is none, which costs nothing;
+    /// `KERN_LOW_SHADOW_M=F` overrides.
+    pub low_tier_shadow_m: f32,
     /// Sun levels (near map and its outer levels) select casters at least as
     /// fine as each view's camera sees them there, times this; terrain and
     /// road take exactly the camera's cut. Outer levels' wider texels
@@ -1154,6 +1158,7 @@ impl Lighting {
             "emissive_compensation" if (0.0..=1.0).contains(&f) => self.emissive_compensation = f,
             "emissive_ev100" if f.is_finite() => self.emissive_ev100 = f,
             "fx_white_floor" if f.is_finite() && f >= 0.0 => self.fx_white_floor = f,
+            "low_tier_shadow_m" if (0.0..=1000.0).contains(&f) => self.low_tier_shadow_m = f,
             "fog_start" => self.fog_start = f,
             "fog_end" => self.fog_end = f,
             "fog_density" => self.fog_density = f,
@@ -1247,6 +1252,7 @@ impl Default for Lighting {
             saturation: 1.0,
             lod_pixels: 1.0,
             shadow_distance_lod: 0.0,
+            low_tier_shadow_m: 0.0,
             sun_camera_lod: 0.0,
             gi: 1.0,
             indirect_fill_lux: 0.0,
@@ -2937,7 +2943,7 @@ impl Renderer {
         if gi.fog[0] > 0.0 && self.shade_entry == "shade" {
             let pipe = self.probe_fog.get_or_init(|| {
                 let free = self.shade_game_free.text.as_deref().filter(|_| self.shade_game_free.wants("shade_probe_fog"));
-                let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(if free.is_some() { "shade game-free" } else { "shade" }),
+                let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some(if free.is_some() { "shade game-free" } else { "shade" }),
                     source: wgpu::ShaderSource::Wgsl(free.unwrap_or(&self.shade_text).into()) });
                 shade_kernel(&gpu.device, gpu.pipeline_cache(), &self.probe_fog_layout.0, &module, &self.shade_game_free, "probe fog", "shade_probe_fog", &self.shade_constants)
             });
@@ -3320,7 +3326,7 @@ impl Renderer {
         // Strand hair draws in the visibility buffer's frame only.
         let hair = skinning.as_ref().filter(|_| vb && !scene.hair_grooms.is_empty()).map(|s| {
             std::sync::Mutex::new(crate::humans::PlayerStrands::new(gpu, &scene.hair_grooms, &scene.hair_strands,
-                &scene.skinning.actors, &instances, s.palette_buffer()))
+                &scene.skinning.actors, &scene.instances, &instances, s.palette_buffer()))
         });
         let debris = scene.debris.map(|spec| crate::debris::DebrisRenderer::new(gpu, spec, &instances));
         let crowd = scene.crowd.map(|spec| crate::crowd::CrowdRenderer::new(gpu, &spec, &instances));
@@ -3541,7 +3547,7 @@ impl Renderer {
                 (7, float_tex(false)),
             ],
         );
-        let module = |name: &str, src: &str| gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(src.into()) });
+        let module = |name: &str, src: &str| crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some(name), source: wgpu::ShaderSource::Wgsl(src.into()) });
         startup.mark("postprocess_layouts");
         // On the low tier (`vb` false) none of these modules is made; every
         // pipeline below that would read one is `VbOnly(None)` or `None`.
@@ -5135,7 +5141,7 @@ impl Renderer {
     fn shade_pipeline(&self, gpu: &Gpu) -> &wgpu::ComputePipeline {
         self.shade.get_or_init(|| {
             let free = self.shade_game_free.text.as_deref().filter(|_| self.shade_game_free.wants(self.shade_entry));
-            let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(if free.is_some() { "shade game-free" } else { "shade" }),
+            let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some(if free.is_some() { "shade game-free" } else { "shade" }),
                 source: wgpu::ShaderSource::Wgsl(free.unwrap_or(&self.shade_text).into()) });
             shade_kernel(&gpu.device, gpu.pipeline_cache(), &self.shade_pl, &module, &self.shade_game_free, "shade", self.shade_entry, &self.shade_constants)
         })
@@ -5204,7 +5210,7 @@ impl Renderer {
                             let mut modules: Vec<(String, wgpu::ShaderModule)> = Vec::new();
                             let mut make = |UnlitKernel { layout, label, text, kernel }: UnlitKernel| {
                                 let at = modules.iter().position(|(t, _)| *t == text).unwrap_or_else(|| {
-                                    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some(label),
+                                    let module = crate::gpu::shader_module(&device, wgpu::ShaderModuleDescriptor { label: Some(label),
                                         source: wgpu::ShaderSource::Wgsl(text.as_str().into()) });
                                     modules.push((text, module));
                                     modules.len() - 1
@@ -5224,7 +5230,7 @@ impl Renderer {
                         let (rest, terrain) = (self.shade_game_free.constants("shade", &rest), self.shade_game_free.constants("shade", &terrain));
                         let (layout, text, with_terrain) = (self.shade_pl.clone(), self.shade_text.clone(), self.shade_classes);
                         Box::new(move || {
-                            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade without local lights"),
+                            let module = crate::gpu::shader_module(&device, wgpu::ShaderModuleDescriptor { label: Some("shade without local lights"),
                                 source: wgpu::ShaderSource::Wgsl(text.as_str().into()) });
                             let make = |label: &'static str, constants: &[(&str, f64)]| device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                                 label: Some(label), layout: Some(&layout), module: &module, entry_point: Some("shade"),
@@ -6235,6 +6241,7 @@ impl Renderer {
         if let Some(bounds)=&self.direct_bounds {bounds.lock().unwrap().update(first,instances)?;}
         if let Some(forward)=&self.minimal_forward {forward.lock().unwrap().update(first,instances)?;}
         if let Some(portable)=&self.portable {portable.lock().unwrap().update(first,instances);}
+        if let Some(hair)=&self.hair {hair.lock().unwrap().update(first,instances);}
         if let Some(cache) = &self.static_sun { cache.lock().unwrap().update_instances(gpu,first,instances)?; }
         if !instances.is_empty() {
             let changed_caster = self.close_caster_changes.as_ref().map(|c| c.lock().unwrap().update(first,instances));
@@ -6329,10 +6336,11 @@ impl Renderer {
                 gpu.submit([enc.finish()]);
             }
             if forward.lit() {
-                // The HDR bloom's strength, on the 8-bit image (tuned by eye on the Game Room).
+                // The HDR bloom's strength, on the 8-bit image (tuned by eye on the Game Room), from
+                // the brightness on screen that the HDR threshold comes out at.
                 let options=self.debug_options();
                 forward.set_sky_sh(self.sky_sh);
-                forward.set_glow(if options.bloom_enabled {options.bloom_strength*4.0} else {0.0},0.5);
+                forward.set_glow(if options.bloom_enabled {options.bloom_strength*4.0} else {0.0},crate::forward::glow_threshold(options.bloom_threshold.min(light.bloom_threshold)));
                 let spots=if options.headlights_enabled {self.headlight_state.lock().unwrap().clone()} else {Vec::new()};
                 let spot_falloff=self.spot_falloff.lock().unwrap().clone();
                 // The low tier has no light clusters: it takes the local lights
@@ -7819,7 +7827,7 @@ impl Renderer {
             }
             if let (Some(p), Some((bind, out))) = (&self.fog_inject, &fog_bind) { passes.push(("fog inject", p, vec![&self.scene_bind, bind, &self.clustered.bind, out])); }
             let diagnostic = (light.debug != 0.0 && !self.simple_lighting).then(|| self.shade_diagnostic.get_or_init(|| {
-                let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("shade diagnostics"),
+                let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("shade diagnostics"),
                     source: wgpu::ShaderSource::Wgsl(self.shade_text.as_str().into()) });
                 let make = |constants: &[(&str, f64)]| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                     label: Some("shade diagnostics"), layout: Some(&self.shade_pl), module: &module, entry_point: Some("shade"),
