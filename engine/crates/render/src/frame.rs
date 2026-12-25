@@ -489,6 +489,15 @@ fn near_levels_for(clipmap: bool) -> usize {
 }
 /// Half extent of clipmap level `k` (metres).
 fn near_level_extent(k: usize) -> f32 { NEAR_SHADOW_EXTENT * (1u32 << k) as f32 }
+/// Whether `levels` sun levels of a scene of plain instances cover every tree
+/// drawn before the terrain paints the forest (`far_forest_handover`) in full.
+/// The terrain then needs no shadows of its own for them (`far_tree_cast`).
+fn sun_maps_reach_the_trees(scene: &Scene, levels: usize) -> bool {
+    use crate::scene::{SURFACE, TERRAIN};
+    let reach = if levels == 0 { 0.0 } else { PLAIN_LEVEL_FULL * near_level_extent(levels - 1) };
+    scene.materials.iter().filter(|m| m.flags & (TERRAIN | SURFACE) == TERRAIN | SURFACE && m.scale < 0.0)
+        .all(|m| scene.materials.get((-m.scale - 0.5) as usize + 2).is_some_and(|forest| forest.tint[1] <= 0.0 || forest.scale <= reach))
+}
 /// Half extents of the clipmap's levels in a scene with skin, seen from the
 /// ground (base 0): people are looked at from a metre away, where the
 /// doubling ladder's first level (24 m, 2.3 cm a texel) draws the shadow of
@@ -3811,6 +3820,8 @@ impl Renderer {
         shade_constants.push(("VOXEL_PASS", if voxel_pass_on {1.0} else {0.0}));
         let terrain_coarse_on = vb && !simple_lighting && shade_features.terrain && !crate::switches::TERRAIN_COARSE.off();
         shade_constants.push(("TERRAIN_COARSE", if terrain_coarse_on {1.0} else {0.0}));
+        let sun_levels = if scene.sun_clipmap && shadow_damage.is_some() && static_sun.is_none() { near_levels_for(true) } else { 0 };
+        if sun_maps_reach_the_trees(scene, sun_levels) { shade_constants.push(("FAR_TREE_CAST", 0.0)); }
         if let Some(m) = crate::switches::COARSE_FOOTPRINT_M.parse::<f64>() { shade_constants.push(("COARSE_FOOTPRINT_M", m)); }
         shade_constants.extend(far_crown_constants());
         // KERN_SHADE_CLASSES=0: one shade pipeline for terrain and the rest.

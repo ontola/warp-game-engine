@@ -201,7 +201,9 @@ they were drawn in. There each level also covers 0.75 of its half extent in
 full instead of 0.45, which keeps the trees' own shade crisper. A level that
 redraws whole there skips the damage mask, so opaque ground needs no fragment
 shader. Leaf cards take at most 0.15 m of receiver bias on any level: a full
-texel would lift them out of their own tree's shade far away. On a translation by whole texels,
+texel would lift them out of their own tree's shade far away. Where these
+levels cover every drawn tree in full, the terrain's own tree shadows
+(`far_tree_cast`) are compiled out (`sun_maps_reach_the_trees`). On a translation by whole texels,
 accumulated damage moves with the cached depth (a new tile is damaged when
 any old tile under it was). Only exposed strips and dirty tiles need fresh
 shadows. A new depth range along the same light axis remaps the cached depth
