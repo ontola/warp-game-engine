@@ -125,6 +125,9 @@ local function attach(new_isl, new_show)
 	Life.fleet(isl)
 	Pieces.sync(isl, false)
 	Tv.bind(isl, show)
+	-- The whole island and its ships in one sun map, so no shadow changes
+	-- as the TV camera zooms.
+	light.set({ shadow_area = { at = isl.at, radius = 170 } })
 end
 
 -- A whole island at once (the first one, while loading).

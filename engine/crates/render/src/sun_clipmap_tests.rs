@@ -53,6 +53,42 @@ fn plain_instances_cast_and_clear_kilometre_shadows() {
     assert!(lit > shaded.saturating_add(20), "shaded {shaded}, lit {lit}");
 }
 
+/// Zooming out of a scene with a fixed sun area leaves its shadows alone;
+/// without one the shared map goes with the camera and the shadow is gone.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn a_fixed_sun_area_keeps_its_shadows_at_any_camera_distance() {
+    let gpu = Gpu::new().expect("GPU");
+    let mut scene = Scene { sky: Some((4, 2, vec![[0.0, 0.0, 0.0, 1.0]; 8])), sky_physical: true, ..Default::default() };
+    let floor = quad(&mut scene, [[-90.0, 0.0, 90.0], [90.0, 0.0, 90.0], [90.0, 0.0, -90.0], [-90.0, 0.0, -90.0]], Vec3::Y);
+    scene.add_instance(floor, Affine3A::IDENTITY);
+    let wall = quad(&mut scene, [[10.0, 0.0, -30.0], [10.0, 30.0, -30.0], [10.0, 30.0, 30.0], [10.0, 0.0, 30.0]], Vec3::NEG_X);
+    scene.add_instance(wall, Affine3A::IDENTITY);
+    let light = Lighting {
+        sun_dir: Vec3::new(1.0, 1.0, 0.0).normalize(), sun_lux: 80_000.0, sky_lux: 0.0, ev100: 14.0, gi: 0.0,
+        shadow_strength: 1.0, near_shadows: 1.0, contact_occlusion: 0.0, reflection_occlusion: 0.0,
+        fog_density: 0.0, fog_culling: false, taa: 0.0, sharpen: 0.0, lod_pixels: 0.0, ..Default::default()
+    };
+    let renderer = Renderer::new(&gpu, &scene, &light);
+    // The same few metres of floor, behind the wall, from any distance.
+    let shade = |distance: f32| {
+        let cam = Camera { pos: Vec3::new(-0.3, 0.8, 0.5).normalize() * distance, target: Vec3::ZERO, fov_y: 2.0 * (3.0 / distance).atan(), near: 0.1 };
+        let mut value = 0;
+        for _ in 0..9 {
+            let (pixels, _) = renderer.try_render_views(&gpu, &[ViewRect { cam, x: 0, y: 0, w: SIZE, h: SIZE }], &light, SIZE, SIZE, &[]).unwrap();
+            value = pixels[((SIZE / 2 * SIZE + SIZE / 2) * 4) as usize];
+        }
+        value
+    };
+    let (close, far) = (shade(60.0), shade(600.0));
+    assert!(far > close.saturating_add(20), "round the camera: close {close}, far {far}");
+    renderer.set_sun_area(Some((Vec3::ZERO, 100.0))).unwrap();
+    for distance in [60.0, 150.0, 300.0, 600.0] {
+        assert_eq!(shade(distance), close, "{distance} m");
+    }
+    assert!(renderer.set_sun_area(Some((Vec3::ZERO, 0.0))).is_err());
+}
+
 /// The terrain keeps its own tree shadows unless the sun levels cover every
 /// drawn tree.
 #[test]

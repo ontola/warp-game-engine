@@ -178,6 +178,13 @@ geometry, voxel splats, proxies) casts into:
   `shadow_damage.rs` keeps one history of every caster (source instances and
   voxel trees) and marks the 64 x 64 tiles whose casters changed. Only those
   tiles are cleared and redrawn.
+  A scene watched from a camera that zooms (a board, an island) fixes the map
+  with `Renderer::set_sun_area(Some((centre, radius)))`, in Luau
+  `light.set{shadow_area = {at = centre, radius = 170}}`: every shadow in the
+  radius then stays the same at any camera distance, instead of fading out as
+  the map moves off with the camera. Only near levels with finer texels than
+  the map still follow the cameras. Keep the radius small: a texel is the
+  radius divided by about 1840 (170 m: 9.4 cm). A scene on the one clipmap ignores it.
 - Past it, a far map (below) or the coarse canopy transmittance.
 
 Both read their map through a tent four texels wide, in four compare samples

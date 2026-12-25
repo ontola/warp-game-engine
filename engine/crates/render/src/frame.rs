@@ -905,7 +905,8 @@ struct LightUniform {
     fog_sampling: [f32; 4],
     /// Sun clipmap levels 1.. (level 0 is near_shadow_view_proj).
     near_levels_view_proj: [[[f32; 4]; 4]; NEAR_LEVELS_MAX - 1],
-    /// x: levels drawn (0 when the near maps are off).
+    /// x: levels drawn (0 when the near maps are off), w: where in the shared
+    /// map (its clip-space radius) its shadows start to fade out.
     near_levels: [f32; 4],
     /// Cloud layer for cloud shadows (cloud_weather.wgsl): coverage, base m,
     /// thickness m, extinction per m; then wind offset xz m, shadow, enabled.
@@ -1677,6 +1678,8 @@ pub struct Renderer {
     lighting_focus: std::sync::Mutex<Vec<Vec3>>,
     /// Metres of shared sun map around the focus; 0 uses the default (set_shadow_reach).
     shadow_reach: std::sync::Mutex<f32>,
+    /// The fixed area the shared sun map covers, whatever the cameras do (set_sun_area).
+    sun_area: std::sync::Mutex<Option<(Vec3, f32)>>,
     diagnostic_sun_focus: std::sync::Mutex<Vec<Vec3>>,
     legacy_light_lookahead: bool,
     headlight_targets: std::sync::Mutex<Vec<ViewTargets>>,
@@ -2028,6 +2031,12 @@ fn views_keep_their_history_beside_one_that_comes_and_goes() {
     assert_eq!(kept_views(&[left], &[left, right]), 0, "one view is drawn differently");
     assert_eq!(kept_views(&[left, right], &[(0, 0, 50, 45), right]), 0);
 }
+
+/// Share of the shared sun map's half extent that shades in full; past it the
+/// coarse distant visibility takes over. Round the views that starts early, to
+/// hide the seam; a fixed area (set_sun_area) is in full up to its radius.
+const SHARED_SUN_FADE: f32 = 0.45;
+const SUN_AREA_FADE: f32 = 0.9;
 
 fn resolve_lighting_focus(views:&[ViewRect], requested:&[Vec3])->Result<Vec<Vec3>,String> {
     if !requested.is_empty() && requested.len()!=views.len() {
@@ -4103,6 +4112,7 @@ impl Renderer {
             spot_softness: Default::default(),
             lighting_focus: Default::default(),
             shadow_reach: Default::default(),
+            sun_area: Default::default(),
             diagnostic_sun_focus: Default::default(),
             legacy_light_lookahead: crate::switches::LEGACY_LIGHT_LOOKAHEAD.on(),
             headlight_targets: Default::default(),
@@ -4936,6 +4946,19 @@ impl Renderer {
     /// maps keep close shadows sharp. KERN_SHADOW_REACH still overrides.
     pub fn set_shadow_reach(&self, metres:f32) {
         *self.shadow_reach.lock().unwrap()=if metres.is_finite() {metres.max(0.0)} else {0.0};
+    }
+
+    /// A fixed area for the shared sun map: within `radius` metres of `centre`
+    /// every point keeps the same shadow wherever the cameras go. For a stage
+    /// watched from afar (a board, an island): a map round a camera that zooms
+    /// lets shadows fade in and out. Only near levels finer than this map still
+    /// follow the cameras. None returns to `set_shadow_reach` round the views.
+    /// The one sun clipmap (`Scene::sun_clipmap`) ignores it.
+    pub fn set_sun_area(&self, area:Option<(Vec3,f32)>)->Result<(),String> {
+        if area.is_some_and(|(centre,radius)|!centre.is_finite() || !radius.is_finite() || radius<=0.0) {
+            return Err("a sun area needs a finite centre and a radius above zero".into());
+        }
+        *self.sun_area.lock().unwrap()=area; Ok(())
     }
 
     /// Diagnostic shadow-coverage override. Empty restores the normal physical
@@ -6546,8 +6569,11 @@ impl Renderer {
         } else {focus.clone()};
         let diagnostic_sun=self.diagnostic_sun_focus.lock().unwrap().clone();
         if !diagnostic_sun.is_empty() {anchors=resolve_lighting_focus(views,&diagnostic_sun)?;}
-        let centre = anchors.iter().copied().sum::<Vec3>() / views.len().max(1) as f32;
-        let spread = anchors.iter().map(|p|p.distance(centre)).fold(0.0f32,f32::max);
+        // What the shared map stands round: the views, or the game's fixed area.
+        let sun_area=if self.sun_clipmap || !diagnostic_sun.is_empty() {None} else {*self.sun_area.lock().unwrap()};
+        let shared_anchors=sun_area.map_or_else(||anchors.clone(),|(at,_)|vec![at;anchors.len()]);
+        let centre = shared_anchors.iter().copied().sum::<Vec3>() / views.len().max(1) as f32;
+        let spread = shared_anchors.iter().map(|p|p.distance(centre)).fold(0.0f32,f32::max);
         let mut previous_extent = self.shadow_extent.lock().unwrap();
         // Metres the shared sun map covers around the focus (KERN_SHADOW_REACH
         // overrides). Past it the coarse distant visibility takes over, whose
@@ -6558,14 +6584,19 @@ impl Renderer {
         // its own reach (the near map covers the closest 24 m sharply). At
         // 180 m Warp Theft Auto's sun map was 1.5-2.5 M triangles by day.
         let set_reach={let r=*self.shadow_reach.lock().unwrap(); if r>0.0 {r} else if cfg!(target_os="android") {64.0} else {0.0}};
-        let reach = crate::switches::SHADOW_REACH.parse::<f32>().unwrap_or(if set_reach>0.0 {set_reach} else {180.0});
+        let reach = crate::switches::SHADOW_REACH.parse::<f32>().unwrap_or(match sun_area {
+            Some((_,radius)) => radius/SUN_AREA_FADE,
+            None => if set_reach>0.0 {set_reach} else {180.0},
+        });
         // A guarded map covers what the plain one covers in full (0.75 of its
         // reach round the cameras) wherever they stand within the guard.
         let full_reach = reach*crate::static_sun::FULL_COVERAGE_NDC;
         let required_extent = if self.sun_cache_guard_m>0.0 {
             reach+(spread+self.sun_cache_guard_m)/crate::static_sun::FULL_COVERAGE_NDC+0.5
         } else {reach+spread};
-        let explicit = crate::switches::SHADOW_REACH.parse::<f32>().is_some() || set_reach>0.0;
+        let explicit = crate::switches::SHADOW_REACH.parse::<f32>().is_some() || set_reach>0.0 || sun_area.is_some();
+        // A fixed area has one size: no larger map kept from before it was set.
+        if sun_area.is_some() {*previous_extent=0.0;}
         let extent = if explicit {crate::stability::stable_shadow_extent_set(required_extent, *previous_extent)}
             else {crate::stability::stable_shadow_extent(required_extent, *previous_extent)};
         *previous_extent = extent;
@@ -6577,7 +6608,7 @@ impl Renderer {
         let texel = 2.0 * extent / SHADOW_SIZE as f32;
         // One conservative Z range for every sun map, including animated
         // caster bounds. XY coverage/snapping/LOD remain exactly independent.
-        let sun_depth = self.sun_scene_bounds.as_ref().map(|bounds| bounds.lock().unwrap().depth_range(light.sun_dir, &anchors));
+        let sun_depth = self.sun_scene_bounds.as_ref().map(|bounds| bounds.lock().unwrap().depth_range(light.sun_dir, &[&anchors[..],&shared_anchors].concat()));
         let sun_projection = |focus, half_width, resolution| match sun_depth {
             Some(range) => crate::stability::stable_shadow_depth(focus, light.sun_dir, half_width, resolution, range),
             None => crate::stability::stable_shadow(focus, light.sun_dir, half_width, resolution),
@@ -6589,7 +6620,7 @@ impl Renderer {
         // This switch is independent of the split cache so its cost can be
         // measured with IDENTICAL guarded projections in both A/B variants.
         // Per-view near maps below keep their original projection and Z range.
-        let guard_depth=self.sun_guard_bounds.as_ref().map(|b|b.lock().unwrap().depth_range(light.sun_dir,&anchors));
+        let guard_depth=self.sun_guard_bounds.as_ref().map(|b|b.lock().unwrap().depth_range(light.sun_dir,&[&anchors[..],&shared_anchors].concat()));
         // The next still map (static_sun.rs Ahead): in use as soon as it is
         // whole, if it still is the map this frame would draw round it.
         let still_vp=|anchor:Vec3|guard_depth.map(|range|crate::stability::stable_shadow_depth(anchor,light.sun_dir,extent,SHADOW_SIZE,range));
@@ -6614,7 +6645,7 @@ impl Renderer {
             }
         }
         let (shared_centre,guard_recentered)=if self.sun_cache_guard_m>0.0 {
-            let (anchor,recentred)=self.sun_cache_anchor.lock().unwrap().update(&anchors,light.sun_dir,extent,full_reach,SHADOW_SIZE)?;
+            let (anchor,recentred)=self.sun_cache_anchor.lock().unwrap().update(&shared_anchors,light.sun_dir,extent,full_reach,SHADOW_SIZE)?;
             (anchor,recentred || still_adopted)
         } else {(centre,false)};
         let svp=still_vp(shared_centre).unwrap_or_else(||sun_projection(centre,extent,SHADOW_SIZE));
@@ -6815,7 +6846,7 @@ impl Renderer {
                 let strips=still_sun_strips();
                 let guard=self.sun_cache_guard_m;
                 let lead=crate::static_sun::ahead_metres(moved,strips,guard);
-                let map=self.sun_cache_anchor.lock().unwrap().slack(&anchors,light.sun_dir,extent,full_reach).unwrap_or(f32::INFINITY);
+                let map=self.sun_cache_anchor.lock().unwrap().slack(&shared_anchors,light.sun_dir,extent,full_reach).unwrap_or(f32::INFINITY);
                 let trees=self.wind_freeze_pin.lock().unwrap().as_ref().map_or(f32::INFINITY,|(_,at)|pin_slack(at,&cameras,guard));
                 if map.min(trees)<lead {
                     if let Some(key)=still_vp(centre).and_then(still_key) {
@@ -6944,7 +6975,7 @@ impl Renderer {
             anim: [light.time, light.emissive_scale(), 1.2 * 2f32.powf(light.ev100), if light.sun_disc {light.sun_radius} else {0.0}],
             fog_sampling: [((frame % 16) * 7 % 16) as f32 / 16.0, if taa_on { 1.0 } else if dlss_on { -1.0 } else { 0.0 }, light.indirect_fill_lux.max(0.0), if light.water { 1.0 } else { 0.0 }],
             near_levels_view_proj: [Mat4::IDENTITY.to_cols_array_2d(); NEAR_LEVELS_MAX - 1],
-            near_levels: [0.0; 4],
+            near_levels: [0.0, 0.0, 0.0, if sun_area.is_some() {SUN_AREA_FADE} else {SHARED_SUN_FADE}],
             clouds: cloud_uniforms.0,
             cloud_motion: cloud_uniforms.1,
         };
@@ -7249,7 +7280,8 @@ impl Renderer {
             let at=svp.project_point3(vps[0].inverse().project_point3(Vec3::new(0.0,0.0,0.5)));
             let shared=lu.sky[3]*SHADOW_SIZE as f32*0.5;
             levels_finer_than_shared(self.near_levels(),|k|clipmap_extent(k,clipmap_bases[vi],clipmap_close),
-                shared,shared*(1.0-at.x.abs().max(at.y.abs())))
+                // Past a fixed area nothing may appear as a camera nears it.
+                shared,if sun_area.is_some() {f32::INFINITY} else {shared*(1.0-at.x.abs().max(at.y.abs()))})
         }).collect();
         // Clipmap levels that redraw their damaged tiles this frame.
         let mut level_drawn = vec![[false; NEAR_LEVELS_MAX]; views.len()];
@@ -8327,9 +8359,10 @@ impl Renderer {
                         if let Some((qs,i))=timer { enc.write_timestamp(qs,i+1); }
                     }
                     if let Some(transparency) = self.transparency.as_ref().filter(|_|debug_options.transparency_enabled) {
-                        let t = self.query.as_ref().map(|(qs, _, _)| { let i = timestamp_pair(&mut ts); (qs, i) });
-                        if t.is_some() { names.push("transparency"); }
-                        transparency.render(gpu, &mut enc, vi, cam, &self.scene_bind, &[
+                        // Taken only when it drew: a reserved pair nobody writes
+                        // reads back as some pass of an earlier frame.
+                        let t = self.query.as_ref().map(|(qs, _, _)| (qs, ts));
+                        let drew = transparency.render(gpu, &mut enc, vi, cam, &self.scene_bind, &[
                             (0, main.uniform.as_entire_binding()), (2, light_buf.as_entire_binding()),
                             (5, wgpu::BindingResource::TextureView(&shadow_v)),
                             (6, wgpu::BindingResource::Sampler(&self.shadow_samp)),
@@ -8344,6 +8377,7 @@ impl Renderer {
                             (30, wgpu::BindingResource::TextureView(fog_shade[1])),
                         ], &hdr_v, &depth_v, vegetation_depth.as_ref(),
                             t.map(|(qs, i)| wgpu::RenderPassTimestampWrites { query_set: qs, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }), motion_on,geometry_diagnostic.excluded_mask);
+                        if drew && t.is_some() { timestamp_pair(&mut ts); names.push("transparency"); }
                     }
                     far_motion_layer = far_grass;
                 }
@@ -9585,6 +9619,9 @@ mod layout_tests {
         assert_eq!(levels(900.0, 180.0), 4);
         // A short reach: the outer levels shade what lies past it.
         assert_eq!(levels(96.0, 96.0), 4);
+        // A fixed area: only levels finer than its map, wherever the camera is.
+        assert_eq!(levels(192.0, f32::INFINITY), 2);
+        assert_eq!(levels(96.0, f32::INFINITY), 1);
         // The first level always stays.
         assert_eq!(levels_finer_than_shared(3, |k| clipmap_extent(k, 0, false), 70.0, 70.0), 1);
         // At most one of four views draws level 2 or 3 in a frame, two level 1.

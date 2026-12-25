@@ -74,8 +74,8 @@ frames it flickers 6 to 7% more (second difference of brightness), the verge
 not. A start at 1.5 pixels instead of 0.75 was tried first: visibly coarse.
 
 The old path measured about 1 ms slower here than the same race that morning,
-mostly in the shade passes. Whether that is newer code or the state of the card
-was not separated. One default run had a single frame of 27.71 ms, with 10.7 ms
+mostly in the shade passes. It is not the newer code: ccc36218 and 6f4d10356
+alternated later that day gave p50 16.07 / 15.98 against 16.10 / 16.04. One default run had a single frame of 27.71 ms, with 10.7 ms
 extra in "shade terrain surface"; cause unknown.
 
 ## What the resolution controller aimed at
@@ -85,3 +85,21 @@ display it aimed at 120 fps, spent 96% of the time on the bottom rung (half
 resolution) and still missed 8.33 ms in 17% of those frames. Aimed at 60 it
 stays at 90 to 100% of the resolution. Three and four players now aim at 60, to a
 whole number of refreshes (72 on 144 Hz). This is a model, not a played race.
+
+## Growing Guns: a slow rhythm that was a timer
+
+With four views Growing Guns seemed to spend 2 to 4 ms more on transparency in
+some of every eight frames. Nothing in that bench is transparent: the pass
+reserved two timestamps, drew nothing, and read back a pass of an earlier frame.
+How many sun levels a frame draws shifts the slots, hence the rhythm. The pair
+is now taken only when the pass draws. Growing Guns totals from before this fix
+are too high, also in the other logs of these days; with the stale pairs taken
+out (6f4d10356, seed 52, full, 3840x2160):
+
+| | reported p50 / p95 | corrected p50 / p95 |
+|---|---|---|
+| 4 views, run 1 | 9.60 / 18.50 | 9.11 / 15.83 |
+| 4 views, run 2 | 9.65 / 19.18 | 9.15 / 16.41 |
+| 1 view | 7.00 / 10.65 | 6.36 / 10.37 |
+
+Open: frame 239 of that bench takes 19 to 25 ms on the CPU in every variant.

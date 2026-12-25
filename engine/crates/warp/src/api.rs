@@ -258,6 +258,8 @@ pub struct LightOverride {
     pub sky_lux: Option<f32>,
     /// Metres of sun shadow on the low tier.
     pub low_shadows: Option<f32>,
+    /// Centre and radius where sun shadows stay the same wherever the cameras are.
+    pub shadow_area: Option<(Vec3, f32)>,
     pub reflections: Option<bool>,
     pub ev100: Option<f32>,
     /// `exposure = "auto"` and its tuning: the camera adapts like an eye.
@@ -2000,13 +2002,27 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
     table("light", vec![
         ("set", f!(core, move |_, opts: Table| {
             let mut c = lock(&core);
-            for (k, v) in options(&opts, &["sun", "sun_lux", "sky_lux", "low_shadows", "reflections", "exposure", "exposure_min", "exposure_max", "exposure_bias", "adapt_speed", "fog_start", "fog_end", "fog_density"], "light.set")? {
+            for (k, v) in options(&opts, &["sun", "sun_lux", "sky_lux", "low_shadows", "shadow_area", "reflections", "exposure", "exposure_min", "exposure_max", "exposure_bias", "adapt_speed", "fog_start", "fog_end", "fog_density"], "light.set")? {
                 let l = &mut c.light;
                 match k.as_str() {
                     "sun" => l.sun = Some(vec3(&v, "sun")?.try_normalize().ok_or_else(|| rt("sun: a direction towards the sun, not zero"))?),
                     "sun_lux" => l.sun_lux = Some(number(&v, &k)?.max(0.0)),
                     "sky_lux" => l.sky_lux = Some(number(&v, &k)?.max(0.0)),
                     "low_shadows" => l.low_shadows = Some(number(&v, &k)?.clamp(0.0, 1000.0)),
+                    "shadow_area" => l.shadow_area = match &v {
+                        Value::Boolean(false) => None,
+                        Value::Table(t) => {
+                            let (mut at, mut radius) = (None, None);
+                            for (k, v) in options(t, &["at", "radius"], "light.set shadow_area")? {
+                                if k == "at" { at = Some(vec3(&v, "shadow_area.at")?); } else { radius = Some(number(&v, "shadow_area.radius")?); }
+                            }
+                            match (at, radius) {
+                                (Some(at), Some(r)) if at.is_finite() && r > 0.0 => Some((at, r.min(1000.0))),
+                                _ => return Err(rt("shadow_area: {at = vector, radius = metres above 0}, or false")),
+                            }
+                        }
+                        _ => return Err(rt("shadow_area: {at = vector, radius = metres above 0}, or false")),
+                    },
                     "reflections" => l.reflections = Some(boolean(&v, &k)?),
                     // A number fixes the exposure (EV100); "auto" meters it.
                     "exposure" => match &v {

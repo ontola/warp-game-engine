@@ -569,9 +569,11 @@ declare sky: {
 declare light: {
 	-- Override the sky's light: sun (a direction towards the sun), sun_lux,
 	-- sky_lux, low_shadows (phones draw no sun shadows unless you say how many
-	-- metres from the camera they reach: as few as look right), reflections (false: no
+	-- metres from the camera they reach: as few as look right), shadow_area (sun shadows within
+	-- `radius` metres of `at` stay the same wherever the camera goes, for a board or island seen
+	-- from afar; without it they reach about 180 m round each camera; false: off), reflections (false: no
 	-- rays for what glossy things mirror, 0.4 ms or more at 4K; the sky stays), exposure (EV100), fog_start, fog_end (m), fog_density (per m).
-	set: (opts: { sun: Vec?, sun_lux: number?, sky_lux: number?, low_shadows: number?, reflections: boolean?, exposure: number?, fog_start: number?, fog_end: number?, fog_density: number? }) -> (),
+	set: (opts: { sun: Vec?, sun_lux: number?, sky_lux: number?, low_shadows: number?, shadow_area: ({ at: Vec, radius: number } | boolean)?, reflections: boolean?, exposure: number?, fog_start: number?, fog_end: number?, fog_density: number? }) -> (),
 	reset: () -> (),
 }
 
