@@ -683,6 +683,10 @@ pub struct Scene {
     /// level and sunlight state. Dynamic slots stay in the live shadow maps.
     /// One shared 4096-square Depth32Float map adds 64 MiB, independent of views.
     pub stage_sun: bool,
+    /// Sun shadows from cached levels, 24 m to 3 km, that redraw only the
+    /// tiles whose casters changed. Streamed GPU-forest worlds always have
+    /// them; this asks for them in an open world of ordinary instances.
+    pub sun_clipmap: bool,
     /// Live transform pools excluded from stage-static shadow ownership.
     /// Slots::reserve registers these, including currently empty slots.
     pub dynamic_instances: Vec<std::ops::Range<usize>>,
@@ -893,7 +897,7 @@ impl Scene {
     /// dynamic instance/material/auxiliary values; those still need restoring.
     pub fn same_reserved_geometry(&self, other: &Self) -> bool {
         self.graphics.sharp_sprites == other.graphics.sharp_sprites && self.graphics.instance_groups == other.graphics.instance_groups
-            && self.stage_sun == other.stage_sun && self.dynamic_instances == other.dynamic_instances
+            && self.stage_sun == other.stage_sun && self.sun_clipmap == other.sun_clipmap && self.dynamic_instances == other.dynamic_instances
             && self.swarm == other.swarm
             && self.tree_rig == other.tree_rig && self.tree_wind_bounds == other.tree_wind_bounds
             && self.tree_wind_meshes == other.tree_wind_meshes

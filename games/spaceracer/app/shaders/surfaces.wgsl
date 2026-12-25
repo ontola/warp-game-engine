@@ -445,6 +445,24 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
         let bed=vec3<f32>(0.045,0.04,0.026); // peaty forest silt
         let w=warp_water(s.p,s.dir,light.sun_dir.xyz,s.time,fp,depth,bed,s.tint);
         o.albedo=w.albedo;o.normal=w.normal;o.rough=w.rough;o.metal=0.0;
+    } else if s.kind==30u { // Falling water: strands that race down, white where they break.
+        // Across the sheet, whichever way it faces; `fall` runs with the water.
+        let across=select(s.p.x,s.p.z,abs(s.n.x)>abs(s.n.z));
+        let fall=s.p.y+s.time*30.0;
+        let detail=1.0-smoothstep(0.25,1.6,fp);
+        let sway=(sr_noise(vec2<f32>(across*0.12,fall*0.018))-0.5)*3.0;
+        let broad=sr_noise(vec2<f32>((across+sway)*0.42,fall*0.028));
+        let strand=mix(0.5,sr_noise(vec2<f32>((across+sway)*1.7,fall*0.07+broad*2.0)),detail);
+        let spray=mix(0.5,sr_noise(vec2<f32>(across*5.0,fall*0.5)),detail);
+        // Pools of foam where it lands or spills over: churn, no strands.
+        let churn=sr_noise(s.p.xz*0.35+vec2<f32>(s.time*0.8,-s.time*0.6))*0.6+sr_noise(s.p.xz*1.1-s.time)*0.4;
+        let flat=smoothstep(0.45,0.9,abs(s.n.y));
+        let water=mix(broad*0.45+strand*0.4+spray*0.15,churn*0.6+0.35,flat);
+        let white=smoothstep(0.62-0.5*s.scale,0.95-0.5*s.scale,water);
+        o.albedo=mix(s.tint*(0.7+0.6*strand),vec3<f32>(0.80,0.88,0.90),white*0.92);
+        o.rough=mix(0.18,0.75,white);o.metal=0.0;
+        let side=normalize(vec3<f32>(s.n.z,0.0,-s.n.x)+vec3<f32>(1e-4,0.0,0.0));
+        o.normal=normalize(s.n+side*(strand-0.5)*0.9*(1.0-flat));
     } else if s.kind==4u {
         o.albedo=sr_sandstone(s.p,s.n,1.0-smoothstep(0.3,1.5,fp)).rgb;o.rough=0.86;o.metal=0.0;
     } else if s.kind==5u {

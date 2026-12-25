@@ -880,7 +880,8 @@ local function sights(ctx)
                     local width=7+math.sin(j+i)
                     put("rod",j%3==0 and "foam" or "cascade",q+U*(h*.5+2),V(width,h+6,width),rot,false)
                     put("sphere","cascade",q+U*(h+3)+o*6,V(9,8,20),rot,false)
-                    moving("spark","foam",q+U*h-o*3.6,V(2,13,2),rot,"cascade",j*23,36+j,h)
+                    -- Clumps that slide down in the strand's own water, so they only swell it.
+                    moving("spark",j%3==0 and "foam" or "cascade",q+U*h-o*3.0,V(2,13,2),rot,"cascade",j*23,36+j,h)
                     put("sphere","foam",q,V(15,9,21),Z,false)
                 end
             elseif ctx.biome=="desert" then
