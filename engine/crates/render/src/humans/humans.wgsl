@@ -188,11 +188,19 @@ fn reserve_slot(a:Actor)->u32 {
     let p=camera.vp*vec4<f32>(a.pos_yaw.xyz+vec3<f32>(0,h*0.5,0),1);
     var bin=0u;
     if a.color.w>0.5 {
-        if p.w < -h || abs(p.x)>max(p.w,0.)+h*4. || abs(p.y)>max(p.w,0.)+h*4. { return 0xffffffffu; }
+        // A sphere of one body height around the middle holds raised arms and
+        // a jump. In a full stand most of the close people are beside or
+        // behind the camera, and those cost the most to draw.
+        let sx=vec3f(camera.vp[0].x,camera.vp[1].x,camera.vp[2].x);
+        let sy=vec3f(camera.vp[0].y,camera.vp[1].y,camera.vp[2].y);
+        let ahead=vec3f(camera.vp[0].w,camera.vp[1].w,camera.vp[2].w);
+        if p.w < -h || p.w+p.x < -h*length(ahead+sx) || p.w-p.x < -h*length(ahead-sx)
+            || p.w+p.y < -h*length(ahead+sy) || p.w-p.y < -h*length(ahead-sy) { return 0xffffffffu; }
         let pixels=h*camera.settings.y/max(p.w,0.01);
         bin=1u;
         if pixels>32. {bin=2u;}
-        if pixels>camera.detail_px {bin=4u;}
+        // The reduced bodies (REDUCED in geometry.rs) stay within a pixel.
+        if pixels>camera.detail_px {bin=select(select(4u,6u,pixels<=1000.),5u,pixels<=340.);}
     }
     let slot=atomicAdd(&draws[bin*5u+1u],1u);
     return bin*u32(camera.settings.w)+slot;
@@ -202,13 +210,13 @@ fn reserve_slot(a:Actor)->u32 {
 fn store_seat(slot:u32, seat:SeatLight, a:Actor) {
     visible[slot]=seat;
     let count=u32(camera.settings.w);
-    if slot/count!=4u || camera.game.x==2. {return;}
+    if slot/count<4u || camera.game.x==2. {return;}
     let head=camera.vp*vec4<f32>(a.pos_yaw.xyz+vec3<f32>(0.,.94*a.size_phase.y,0.),1.);
     if head.w>.08 && all(abs(head.xy)<vec2<f32>(head.w+.45)) && .22*camera.settings.y/head.w>select(70.,42.,hair_style(a.identity.z)>=4u) {
         // A head belongs to exactly one list. Allocate from opposite ends
         // of bin 3, so a close-up cannot multiply the work for other heads.
         if hair_style(a.identity.z)>=4u && .22*camera.settings.y/head.w>116. {
-            let index=atomicAdd(&draws[26],1u);
+            let index=atomicAdd(&draws[36],1u);
             visible[4u*count-1u-index]=seat;
         } else {
             let index=atomicAdd(&draws[16],1u);
@@ -434,7 +442,7 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     let a=actor(seat.index&0xffffffu);
     var axis_world=hair_axis;
     var p=rest; var n=normal; var anchor=center;
-    let anatomical=bin==4u && center.z< -0.9;
+    let anatomical=bin>=4u && center.z< -0.9;
     var o:V;
     let mat=tagged_mat & 31u;
     let mood=vec2f(vec2u((seat.index>>24u)&15u,seat.index>>28u))/15.;

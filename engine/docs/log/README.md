@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Close spectators: two smaller bodies and a tight view test, 25 December](2026-12-25-crowd-close-bodies.md)
 - [Hidden Armies and Goose Trail at 4K, 25 December](2026-12-25-board-games-4k.md)
 - [Space Racer at 4K after the night's fixes, 25 December](2026-12-25-spaceracer-4k-after.md)
 - [Downhill Rush at 4K: what helps and what does not, 25 December](2026-12-25-downhill-rush-4k.md)
