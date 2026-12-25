@@ -7,6 +7,7 @@
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
+use crate::synth::spatial::{Ear, Layout, MAX_SPEAKERS};
 use crate::SAMPLE_RATE;
 
 /// Mono samples at `SAMPLE_RATE`.
@@ -136,10 +137,16 @@ pub struct Play {
     pub pitch: f32,
     /// One-pole low-pass cutoff; distance dulls a sound.
     pub lowpass_hz: f32,
+    /// Where it is around the listener, in degrees clockwise from straight
+    /// ahead, for outputs with more than two channels ([`surround`]). None:
+    /// `pan` on the front pair. Mono and stereo always use `pan`.
+    pub azimuth: Option<f32>,
+    /// With an azimuth: 0 a point .. 1 all around.
+    pub spread: f32,
 }
 
 impl Default for Play {
-    fn default() -> Self { Play { gain: 1.0, pan: 0.0, pitch: 1.0, lowpass_hz: 20_000.0 } }
+    fn default() -> Self { Play { gain: 1.0, pan: 0.0, pitch: 1.0, lowpass_hz: 20_000.0, azimuth: None, spread: 0.0 } }
 }
 
 impl Play {
@@ -165,7 +172,25 @@ pub fn spatial(at: [f32; 3], listeners: &[Listener], unit: f32) -> Play {
     // Several listeners on one speaker pair: keep the pan modest.
     let pan = pan * if listeners.len() > 1 { 0.4 } else { 0.8 };
     let lowpass_hz = 20_000.0 - (16_000.0 * (1.0 - gain)).max(0.0);
-    Play { gain, pan, pitch: 1.0, lowpass_hz }
+    Play { gain, pan, lowpass_hz, ..Default::default() }
+}
+
+/// [`spatial`], and placed around the nearest listener on a surround output:
+/// a sound behind them comes from the rear speakers. With several listeners
+/// (split screen) the image widens.
+pub fn surround(at: [f32; 3], ears: &[Ear], unit: f32) -> Play {
+    let dist = |e: &Ear| (0..3).map(|k| (at[k] - e.pos[k]).powi(2)).sum::<f32>();
+    let Some(e) = ears.iter().min_by(|a, b| dist(a).total_cmp(&dist(b))) else { return Play::default() };
+    let along = |axis: [f32; 3]| (0..3).map(|k| (at[k] - e.pos[k]) * axis[k]).sum::<f32>();
+    let play = spatial(at, &[Listener { pos: e.pos, right: e.right }], unit);
+    let several = ears.len() > 1;
+    Play {
+        // The same modest stereo pan as `spatial` for several listeners.
+        pan: if several { play.pan * 0.5 } else { play.pan },
+        azimuth: Some(along(e.right).atan2(along(e.forward)).to_degrees()),
+        spread: if several { 0.5 } else { 0.1 },
+        ..play
+    }
 }
 
 struct Voice { clip: Clip, pos: f64, play: Play, lp: f32, coef: f32 }
@@ -209,6 +234,8 @@ pub struct SfxMixer {
     max_voices: usize,
     master: f32,
     sr: f32,
+    /// The speakers of the output, by its channel count.
+    layout: (usize, Layout),
     /// Voices dropped because the pool was full (oldest is replaced).
     pub stolen: u64,
 }
@@ -216,7 +243,7 @@ pub struct SfxMixer {
 /// A connected sender and mixer. `sr` is the output rate.
 pub fn sfx(max_voices: usize, sr: f32) -> (SfxSender, SfxMixer) {
     let (tx, rx) = channel();
-    (SfxSender(tx), SfxMixer { rx, voices: Vec::with_capacity(max_voices), beds: Vec::new(), max_voices: max_voices.max(1), master: 1.0, sr, stolen: 0 })
+    (SfxSender(tx), SfxMixer { rx, voices: Vec::with_capacity(max_voices), beds: Vec::new(), max_voices: max_voices.max(1), master: 1.0, sr, layout: (2, Layout::stereo()), stolen: 0 })
 }
 
 impl SfxMixer {
@@ -252,11 +279,16 @@ impl SfxMixer {
     }
 
     /// Add into an interleaved buffer with `channels` channels (1 or more;
-    /// the first two get the stereo image, others are left untouched).
+    /// the first two get the stereo image; voices with an azimuth use every
+    /// speaker of a surround output, others leave the rest untouched).
     pub fn render_add(&mut self, out: &mut [f32], channels: usize) {
         self.drain();
         let channels = channels.max(1);
         self.render_beds(out, channels);
+        if self.layout.0 != channels { self.layout = (channels, Layout::for_channels(channels)); }
+        let layout = &self.layout.1;
+        let mut around = [0.0; MAX_SPEAKERS];
+        let around = &mut around[..layout.channels()];
         let rate = SAMPLE_RATE as f64 / self.sr as f64;
         let master = self.master;
         self.voices.retain_mut(|v| {
@@ -267,6 +299,8 @@ impl SfxMixer {
             };
             let g = v.play.gain * master;
             let step = rate * v.play.pitch.max(0.01) as f64;
+            let placed = v.play.azimuth.filter(|_| layout.channels() > 2);
+            if let Some(az) = placed { layout.gains(az, v.play.spread, 0.0, around); }
             for f in out.chunks_exact_mut(channels) {
                 let i = v.pos as usize;
                 if i + 1 >= x.len() { return false; }
@@ -274,7 +308,8 @@ impl SfxMixer {
                 let s = x[i] + (x[i + 1] - x[i]) * t;
                 v.lp += (s - v.lp) * v.coef;
                 let s = v.lp * g;
-                if channels == 1 { f[0] += s; } else { f[0] += s * l; f[1] += s * r; }
+                if placed.is_some() { for (o, g) in f.iter_mut().zip(around.iter()) { *o += s * g; } }
+                else if channels == 1 { f[0] += s; } else { f[0] += s * l; f[1] += s * r; }
                 v.pos += step;
             }
             true
@@ -393,6 +428,26 @@ mod tests {
             assert!(c.0.iter().any(|s| s.abs() > 0.05));
         }
         assert!(decode_ogg(b"OggSnot really").is_err());
+    }
+
+    #[test]
+    fn surround_puts_a_sound_behind_you_on_the_rear_speakers() {
+        let ear = Ear { pos: [0.0; 3], forward: [0.0, 0.0, -1.0], right: [1.0, 0.0, 0.0] };
+        let clip = Clip(vec![0.5f32; 4800].into());
+        let levels = |at: [f32; 3], channels: usize| {
+            let (tx, mut mix) = sfx(2, SAMPLE_RATE);
+            tx.play(&clip, surround(at, &[ear], 10.0));
+            let mut out = vec![0.0; 2400 * channels];
+            mix.render_add(&mut out, channels);
+            (0..channels).map(|c| out.iter().skip(c).step_by(channels).map(|s| s.abs()).sum::<f32>()).collect::<Vec<_>>()
+        };
+        // 5.1: L R C LFE Ls Rs.
+        let behind = levels([3.0, 0.0, 6.0], 6);
+        assert!(behind[5] > 3.0 * behind[1] && behind[5] > behind[4] && behind[3] == 0.0, "{behind:?}");
+        let ahead = levels([3.0, 0.0, -6.0], 6);
+        assert!(ahead[1] > 3.0 * ahead[5], "{ahead:?}");
+        let stereo = levels([6.0, 0.0, 3.0], 2);
+        assert!(stereo[1] > 2.0 * stereo[0], "{stereo:?}");
     }
 
     #[test]

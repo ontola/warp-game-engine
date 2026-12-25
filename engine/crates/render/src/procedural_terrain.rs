@@ -71,12 +71,16 @@ pub fn constrain(scene: &mut Scene, world: std::sync::Arc<world_constraints::Wor
     spec.clone()
 }
 
+/// How far below the land `sun_heightfield` puts its heights.
+pub const FAR_LAND: f32 = 131072.0;
+
 /// Sun visibility baked for `size` metres square around `centre` at `cell`
 /// spacing, for terrain shadows past the shadow maps: returns the grid for
 /// `Scene::heightfield` and the visibility for `Scene::terrain_sun`. The
-/// grid's heights are the "unknown" sentinel: the coarse samples would lie
-/// above the finer mesh in places, and the heightfield's ground tests would
-/// then black out the ground under them.
+/// grid's heights are hidden `FAR_LAND` below the true ones: the coarse
+/// samples lie above the finer mesh in places, and the heightfield's ground
+/// tests would black out the ground under them. Only what looks far away, a
+/// mountain in a lake's reflection (shade.wgsl `land_opens`), adds it back.
 /// `constraints` bend the land and give it its regions, as the mesh does.
 pub fn sun_heightfield(seed: u32, style: &terrain_field::Style, constraints: Option<&world_constraints::World>, centre: [f32; 2], size: f32, cell: f32, sun: Vec3)
     -> (crate::scene::Heightfield, Vec<f32>) {
@@ -100,7 +104,7 @@ pub fn sun_heightfield(seed: u32, style: &terrain_field::Style, constraints: Opt
         }
     });
     let sun_vis = bake_sun(&raw, n, cell, sun);
-    (crate::scene::Heightfield { origin, cell, w: n as u32, h: n as u32, heights: vec![-1e9; n * n] }, sun_vis)
+    (crate::scene::Heightfield { origin, cell, w: n as u32, h: n as u32, heights: raw.iter().map(|h| h - FAR_LAND).collect() }, sun_vis)
 }
 
 /// Sun visibility per sample of an n x n height grid: march toward the sun

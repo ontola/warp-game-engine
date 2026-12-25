@@ -430,7 +430,7 @@ mod tests {
             SPECIES_RECIPES, SPECIES_PATCH_METRES).unwrap();
         assert_eq!(source.variant_patch_metres, 12.0);
         assert!(source.vertices.iter().all(|v| v.anchor[3] > 0.0), "preserve compact windswept pool");
-        for ranges in source.lod_ranges { assert_eq!(ranges.map(|range|range[1]), [40*33,40*15,40*3]); }
+        for ranges in source.lod_ranges { assert_eq!(ranges.map(|range|range[1]), [40*33,40*3,10*3]); }
     }
     #[test]
     fn engine_meadow_is_the_default_grass() {

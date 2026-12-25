@@ -8,6 +8,13 @@
 //! fits shows up at the refresh period, so there is no measure of headroom:
 //! the controller steps up after a calm spell and, when that step misses,
 //! waits twice as long before trying again.
+//!
+//! One or two players get up to 120 fps. With three or four on the screen it
+//! aims at a steady 60 in a nearly full-resolution picture instead (Joep, 25
+//! December 2026): at 4K, 120 took them to half resolution and still missed.
+//! Steady means a whole number of refreshes a frame, so 72 on a 144 Hz display.
+//! Every fifth frame shown a refresh late reads as stutter while the median is
+//! still fine, so late frames count too.
 use std::time::{Duration, Instant};
 
 /// Best first. Render scale applies to both axes of the output; the grass
@@ -35,6 +42,11 @@ const WINDOW: usize = 24;
 const SLOW: f64 = 1.12;
 /// A median this close to the period counts as calm.
 const CALM: f64 = 1.04;
+/// A frame this far over the period came a refresh late.
+const LATE: f64 = 1.25;
+/// This share of late frames in the window is too many, and this few is calm.
+const LATE_SHARE: f64 = 0.18;
+const CALM_LATE_SHARE: f64 = 0.05;
 const SETTLE: Duration = Duration::from_millis(600);
 const FIRST_TRY_UP: Duration = Duration::from_secs(3);
 const MAX_TRY_UP: Duration = Duration::from_secs(40);
@@ -45,9 +57,18 @@ pub struct Rung { pub scale: f32, pub grass_distance: f32, pub grass_count: f32 
 /// Joep's target on the Mancave: 120 fps. A faster display (144 Hz) is not a
 /// reason to drop to the bottom rung chasing frames nobody asked for.
 const MAX_TARGET_FPS: f64 = 120.0;
+/// What three or four players aim at, to the nearest whole number of refreshes.
+const SPLIT_TARGET_FPS: f64 = 60.0;
+
+fn target_fps(refresh: f64, views: usize) -> f64 {
+    if views > 2 { refresh / (refresh / SPLIT_TARGET_FPS).round().max(1.0) } else { refresh.min(MAX_TARGET_FPS) }
+}
 
 pub struct AdaptiveQuality {
     target_ms: f64,
+    /// The display's rate; none with SIDEWAYS_FPS_TARGET, which holds for any
+    /// number of players.
+    refresh: Option<f64>,
     /// Off (F2 Grass): the top rung, whatever the frame rate.
     enabled: bool,
     level: usize,
@@ -62,13 +83,33 @@ pub struct AdaptiveQuality {
 impl AdaptiveQuality {
     /// `SIDEWAYS_FPS_TARGET` overrides the refresh rate; 0 turns this off.
     pub fn new(refresh_hz: Option<f64>, now: Instant) -> Option<Self> {
-        let fps = match std::env::var("SIDEWAYS_FPS_TARGET").ok().and_then(|v| v.parse::<f64>().ok()) {
+        let refresh = refresh_hz.filter(|hz| hz.is_finite() && *hz >= 24.0).unwrap_or(60.0);
+        let (fps, refresh) = match std::env::var("SIDEWAYS_FPS_TARGET").ok().and_then(|v| v.parse::<f64>().ok()) {
             Some(v) if v <= 0.0 => return None,
-            Some(v) => v,
-            None => refresh_hz.filter(|hz| hz.is_finite() && *hz >= 24.0).unwrap_or(60.0).min(MAX_TARGET_FPS),
+            Some(v) => (v, None),
+            None => (target_fps(refresh, 1), Some(refresh)),
         };
-        Some(Self { target_ms: 1000.0 / fps, enabled: true, level: 0, samples: Vec::with_capacity(WINDOW), changed: now,
+        Some(Self { target_ms: 1000.0 / fps, refresh, enabled: true, level: 0, samples: Vec::with_capacity(WINDOW), changed: now,
             calm_since: None, try_up: FIRST_TRY_UP, probing: None })
+    }
+
+    /// How many players' views are on the screen. A new target starts from the
+    /// top rung.
+    pub fn set_views(&mut self, views: usize, now: Instant) {
+        let Some(refresh) = self.refresh else { return; };
+        let target_ms = 1000.0 / target_fps(refresh, views);
+        if (target_ms - self.target_ms).abs() < 1e-9 { return; }
+        self.target_ms = target_ms;
+        self.restart(now);
+    }
+
+    fn restart(&mut self, now: Instant) {
+        self.level = 0;
+        self.changed = now;
+        self.calm_since = None;
+        self.probing = None;
+        self.try_up = FIRST_TRY_UP;
+        self.samples.clear();
     }
 
     pub fn rung(&self) -> Rung { LADDER[if self.enabled { self.level } else { 0 }] }
@@ -77,12 +118,7 @@ impl AdaptiveQuality {
     pub fn set_enabled(&mut self, enabled: bool, now: Instant) {
         if enabled == self.enabled { return; }
         self.enabled = enabled;
-        self.level = 0;
-        self.changed = now;
-        self.calm_since = None;
-        self.probing = None;
-        self.try_up = FIRST_TRY_UP;
-        self.samples.clear();
+        self.restart(now);
     }
 
     /// Feed one presented frame interval. Returns true when the rung changed.
@@ -96,7 +132,10 @@ impl AdaptiveQuality {
         let mut sorted = self.samples.clone();
         sorted.sort_by(f64::total_cmp);
         let median = sorted[sorted.len() / 2];
-        if median > self.target_ms * SLOW {
+        let late = sorted.iter().filter(|ms| **ms > self.target_ms * LATE).count() as f64 / sorted.len() as f64;
+        // Two late frames in half a window say nothing yet about their share.
+        let too_many_late = self.samples.len() == WINDOW && late > LATE_SHARE;
+        if median > self.target_ms * SLOW || too_many_late {
             self.calm_since = None;
             if self.probing.take().is_some_and(|t| now.duration_since(t) < self.try_up) {
                 self.try_up = (self.try_up * 2).min(MAX_TRY_UP);
@@ -105,10 +144,12 @@ impl AdaptiveQuality {
             return self.step(if median > self.target_ms * 1.6 { 2 } else { 1 }, now);
         }
         if self.probing.is_some_and(|t| now.duration_since(t) >= self.try_up) {
+            // A step up that held shortens the wait again, but not at once: on
+            // a stage of easy and heavy stretches the next one may not hold.
             self.probing = None;
-            self.try_up = FIRST_TRY_UP;
+            self.try_up = (self.try_up / 2).max(FIRST_TRY_UP);
         }
-        if median <= self.target_ms * CALM {
+        if median <= self.target_ms * CALM && late <= CALM_LATE_SHARE {
             let since = *self.calm_since.get_or_insert(now);
             if self.level > 0 && now.duration_since(since) >= self.try_up {
                 self.probing = Some(now);
@@ -170,7 +211,7 @@ mod tests {
     }
 
     fn quality(now: Instant) -> AdaptiveQuality {
-        AdaptiveQuality { target_ms: 1000.0 / 120.0, enabled: true, level: 0, samples: vec![], changed: now - SETTLE,
+        AdaptiveQuality { target_ms: 1000.0 / 120.0, refresh: Some(120.0), enabled: true, level: 0, samples: vec![], changed: now - SETTLE,
             calm_since: None, try_up: FIRST_TRY_UP, probing: None }
     }
 
@@ -230,6 +271,34 @@ mod tests {
         assert!((q.target_ms - 1000.0 / 120.0).abs() < 1e-9);
         let q = AdaptiveQuality::new(Some(60.0), Instant::now()).unwrap();
         assert!((q.target_ms - 1000.0 / 60.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn three_or_four_players_aim_at_a_steady_60() {
+        for (hz, views, fps) in [(60.0, 4, 60.0), (120.0, 4, 60.0), (119.88, 3, 59.94), (144.0, 4, 72.0), (165.0, 4, 55.0), (50.0, 4, 50.0), (120.0, 2, 120.0), (144.0, 1, 120.0)] {
+            assert!((target_fps(hz, views) - fps).abs() < 1e-9, "{hz} Hz, {views} views");
+        }
+        let mut now = Instant::now();
+        let mut q = quality(now);
+        q.set_views(4, now);
+        now += SETTLE;
+        run(&mut q, &mut now, 16.6, 600);
+        assert_eq!(q.level, 0, "60 fps on a 120 Hz display is on target");
+        q.set_views(1, now);
+        run(&mut q, &mut now, 16.6, 200);
+        assert!(q.level > 0);
+    }
+
+    #[test]
+    fn a_late_frame_in_every_five_is_too_many_and_a_rare_one_is_not() {
+        for (every, steps) in [(5, true), (30, false)] {
+            let mut now = Instant::now();
+            let mut q = quality(now);
+            q.set_views(4, now);
+            now += SETTLE;
+            for i in 0..600 { run(&mut q, &mut now, if i % every == 0 { 25.0 } else { 16.6 }, 1); }
+            assert_eq!(q.level > 0, steps, "one late in {every}");
+        }
     }
 
     #[test]

@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(sample(16., 0.)[2], 0.);
         assert_eq!(sample(7.5, -3.)[3], CELL);
         assert!(m.geometry.mown_turf);
-        assert_eq!(m.geometry.lod_ranges[0][2][1], 60 * 3);
+        assert_eq!(m.geometry.lod_ranges[0].map(|r| r[1]), [60 * 33, 60 * 3, 15 * 3]);
         assert!(m.geometry.vertices.iter().all(|v| v.color[1] > 0.2));
         assert_eq!(sample(32., 0.)[0], 2.);
         assert_eq!(world.scene.meadow_footprints, [[-8., -8., 8., 8.], [29., -3., 35., 3.]]);

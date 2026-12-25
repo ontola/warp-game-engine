@@ -221,6 +221,14 @@ same function on both sides (`wc_*` in WGSL):
 - **Regions** (`render::regions`): a palette of up to 256 styles and a 64 m
   grid saying which hold where, blended between up to four per point. One
   style at full weight is bit for bit the single-style world.
+- **Rivers** (`render::rivers`): the noise gives a river the height of its
+  valley floor, so by itself it climbs wherever the floor does.
+  `Rivers::trace(seed, &style, centre, half)` follows the rivers over a
+  game's area and moves the land within 420 m of them so that they only
+  fall. Where one would cross a pass of over 120 m it runs dry, and a river
+  starts on either side. Trace once at load (14 km square takes about a
+  second) and give it to `Constraints::rivers`; Terrain Fly takes it as
+  `Fly::rivers`. Chopper Duo uses it.
 - **Zones** (`render::zones`): tagged outlines with soft density, wealth and
   age fields. They bend nothing; placement rules read them.
 
@@ -262,9 +270,11 @@ same function on both sides (`wc_*` in WGSL):
 ## Light on the land
 
 - Far mountain shadows are baked once per sun direction
-  (`procedural_terrain::sun_heightfield` into `Scene::terrain_sun`). Keep
-  heightfield heights at the `-1e9` sentinel for procedural terrain: real
-  coarse heights black out pixels in GI and transmittance.
+  (`procedural_terrain::sun_heightfield` into `Scene::terrain_sun`). The
+  heights beside it are kept `FAR_LAND` metres down: real coarse heights
+  black out pixels in GI and transmittance. Only the mirror of water and
+  other glossy surfaces adds them back (`land_opens` in `shade.wgsl`), so a
+  mountain behind a lake hides the sky in its reflection.
 - `render::terrain_trace` answers camera-independent visibility queries
   against a min/max hierarchy of the heightfield
   ([shared terrain visibility](terrain-world-visibility.md)).

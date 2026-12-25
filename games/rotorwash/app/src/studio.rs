@@ -24,7 +24,15 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
     let def = Definition::read(&read("mission.luau")?)?;
     let frame = rotorwash::flight::Airframe::default();
     let base = Vec3::Y * (0.02 - frame.wheels[0].y);
-    let mut world = World::new(cockpit.clone(), Plan::place(&def, base, 0.6, |_, _| 0.0));
+    // With the escort lined up on a straight road beside the pad.
+    let mut plan = Plan::place(&def, base, 0.6, |_, _| 0.0);
+    if let Some(e) = &def.escort {
+        let first = plan.targets.len();
+        let road = rotorwash::escort::Road::new(vec![Vec3::new(-300.0, 0.0, 0.0), Vec3::new(-300.0, 0.0, -400.0)]);
+        plan = plan.with_escort(e, road, false, |_, _| 0.0);
+        for (k, t) in plan.targets.iter_mut().enumerate().skip(first) { t.present = true; t.put(Vec3::new(-300.0 + (k - first) as f32 * 4.0, 0.0, -60.0), 0.5, 0.0); t.still(); }
+    }
+    let mut world = World::new(cockpit.clone(), plan);
     let mut scene = Scene::default();
     let ground = scene.add_material(Material { tint: [0.16, 0.19, 0.10], layer: -1, roughness: 0.95, flags: 0, scale: 1.0, metal: 0.0 });
     let floor = scene.add_mesh(&render::primitives::quad(ground).mesh());
@@ -41,6 +49,7 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
     let mut holds = [false; 2];
     let mut wake = Wake::default();
     let mut held = false;
+    let mut tip = None;
     let mut hands = [None; 2];
     let parts_of = |kind| rig::vehicle_parts(kind);
     let mut wrecks = crate::wrecks::Wrecks::new(&world.plan.targets, parts_of);
@@ -51,6 +60,12 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
             "hot" => { world = world.hot(); continue; }
             // Both hands on the flight controls from here on.
             "hold" => { holds = [true; 2]; continue; }
+            // `tip SEAT SWITCH`: its card up, `explain` with how it works.
+            "tip" | "explain" => {
+                let seat = if parts.get(1) == Some(&"gunner") { Seat::Gunner } else { Seat::Pilot };
+                tip = Some((seat, world.cockpit.find(seat, parts.get(2).ok_or("which switch?")?).ok_or(format!("{shot}: no such switch"))?, parts[0] == "explain"));
+                continue;
+            }
             "touch" | "grab" => { hands[usize::from(parts[0] == "touch")] = Some(world.cockpit.find(Seat::Pilot, parts.get(1).ok_or("which switch?")?).ok_or(format!("{shot}: no such switch"))?); continue; }
             // The headset's loading screen after a number of seconds.
             "loading" => {
@@ -123,17 +138,19 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
             }
             other => return Err(format!("--studio: {other}?")),
         };
+        watch.tip = tip;
         let path = if parts[0] == "pilot" || parts[0] == "gunner" { parts.get(3) } else { parts.get(2) }.ok_or(format!("{shot}: no path"))?;
         tick += 0.35;
         renderer.update_instances(&gpu, layout.first(), &layout.pose(&world, 1.0, &watch, &wake, &wrecks, tick))?;
         renderer.set_camera_up_axes(&[up]);
         renderer.set_local_lights(&rig::strobe_lights(&world))?;
-        for k in 0..7 {
+        for k in 0..8 {
             let mut list = HudDrawList::new([render::screen::SIZE; 2]);
             let (layer, back) = match k {
                 4 => { displays::aux(&mut list, &world, &wake); (layout.aux, [0.004, 0.004, 0.004, 1.0]) }
                 5 => { displays::tedac(&mut list, &world); (layout.tedac, [0.0, 0.012, 0.004, 1.0]) }
                 6 => { displays::paper(&mut list, &world, &wake); (layout.paper, displays::PAPER) }
+                7 => { if let Some((_, i, more)) = tip { displays::tip(&mut list, &world, i, more); } (layout.tip, [0.0, 0.0, 0.0, 1.0]) }
                 _ => { displays::draw(&mut list, &world, Seat::from_index(k / 2), k % 2, Some(&relief)); (layout.screens[k / 2][k % 2], [0.0, 0.012, 0.006, 1.0]) }
             };
             screen.draw(&gpu, &renderer, layer, back, &list)?;

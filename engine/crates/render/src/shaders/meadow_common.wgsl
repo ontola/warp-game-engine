@@ -8,7 +8,7 @@ struct MeadowSettings {
     previous:vec4<f32>, // previous rendered phase, wind direction XZ, valid
     lods:array<vec4<u32>,3>, // first, count, error bits, [0].w selects 3D fade
     dispatch:vec4<i32>, // source pressure base/history offset (page origin for aggregate), grid width, capacity
-    distances:vec4<f32>, // first/second source-LOD distance, reserved
+    distances:vec4<f32>, // far blade share, blade pixels where thinning starts, source-LOD pixels, occlusion
     support:vec4<f32>, // fixed basal radius, root-relative blade radius, reserved
     edits:vec4<f32>, // live linear RGB multiplier, retained world-cell fraction
     animation:vec4<f32>, // gust/direction scroll, current then previous

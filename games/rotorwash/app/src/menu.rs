@@ -16,8 +16,10 @@ pub struct Settings {
     pub skip_start_up: bool,
     /// The amber ring round the checklist's next switch.
     pub rings: bool,
+    /// The sortie: bring the car home, or else the camp.
+    pub escort: bool,
 }
-impl Default for Settings { fn default() -> Self { Self { skip_start_up: false, rings: true } } }
+impl Default for Settings { fn default() -> Self { Self { skip_start_up: false, rings: true, escort: false } } }
 
 impl Settings {
     /// `$XDG_CONFIG_HOME`, `%APPDATA%` or `~/.config`, then `rotorwash/settings.json`.
@@ -30,9 +32,9 @@ impl Settings {
     fn from_json(v: &serde_json::Value) -> Self {
         let d = Self::default();
         let flag = |k: &str, or: bool| v[k].as_bool().unwrap_or(or);
-        Self { skip_start_up: flag("skip_start_up", d.skip_start_up), rings: flag("rings", d.rings) }
+        Self { skip_start_up: flag("skip_start_up", d.skip_start_up), rings: flag("rings", d.rings), escort: flag("escort", d.escort) }
     }
-    fn to_json(self) -> serde_json::Value { serde_json::json!({ "skip_start_up": self.skip_start_up, "rings": self.rings }) }
+    fn to_json(self) -> serde_json::Value { serde_json::json!({ "skip_start_up": self.skip_start_up, "rings": self.rings, "escort": self.escort }) }
     /// The saved settings; the defaults if there are none.
     pub fn load() -> Self {
         Self::path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).map_or_else(Self::default, |v| Self::from_json(&v))
@@ -49,11 +51,11 @@ enum Page { Main, Controls, Basics }
 
 /// What a row does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Row { Resume, Restart, Seat, SkipStartUp, Rings, Controls, Basics, Quit, Back }
+enum Row { Resume, Mission, Restart, Seat, SkipStartUp, Rings, Controls, Basics, Quit, Back }
 
 /// What the game has to do for the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Choice { Restart, Seat, Settings, Quit }
+pub enum Choice { Restart, Mission, Seat, Settings, Quit }
 
 /// Which controls the pages explain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +71,7 @@ pub struct Menu {
     point: Option<[f32; 2]>,
 }
 
-const ROW: f32 = 46.0;
+const ROW: f32 = 44.0;
 const LEFT: f32 = 370.0;
 const WIDE: f32 = 540.0;
 
@@ -81,13 +83,13 @@ impl Menu {
 
     fn rows(&self) -> &'static [Row] {
         match self.page {
-            Page::Main => &[Row::Resume, Row::Restart, Row::Seat, Row::SkipStartUp, Row::Rings, Row::Controls, Row::Basics, Row::Quit],
+            Page::Main => &[Row::Resume, Row::Mission, Row::Restart, Row::Seat, Row::SkipStartUp, Row::Rings, Row::Controls, Row::Basics, Row::Quit],
             _ => &[Row::Back],
         }
     }
     fn rect(&self, i: usize) -> [f32; 4] {
         let top = if self.page == Page::Main { 204.0 } else { 614.0 };
-        [LEFT, top + i as f32 * (ROW + 8.0), WIDE, ROW]
+        [LEFT, top + i as f32 * (ROW + 5.0), WIDE, ROW]
     }
 
     /// One tick of the player's hands; `point` is where the controller's ray
@@ -108,6 +110,7 @@ impl Menu {
         if !(c.pressed.has(Buttons::SOUTH) || c.pressed.has(Buttons::RIGHT_TRIGGER) && under.is_some()) { return None; }
         match rows[self.row] {
             Row::Resume => { self.close(); None }
+            Row::Mission => { settings.escort ^= true; Some(Choice::Mission) }
             Row::Restart => { self.close(); Some(Choice::Restart) }
             Row::Seat => { self.close(); Some(Choice::Seat) }
             Row::SkipStartUp => { settings.skip_start_up ^= true; Some(Choice::Settings) }
@@ -120,7 +123,7 @@ impl Menu {
     }
     fn turn_to(&mut self, page: Page) {
         // Back on the first page, the row it came from.
-        let from = match self.page { Page::Controls => 5, Page::Basics => 6, Page::Main => 0 };
+        let from = match self.page { Page::Controls => 6, Page::Basics => 7, Page::Main => 0 };
         self.page = page;
         self.row = if page == Page::Main { from } else { 0 };
     }
@@ -166,7 +169,7 @@ impl Menu {
             list.rect(at(r), if chosen { [0.16, 0.30, 0.18, 1.0] } else { [0.030, 0.042, 0.034, 1.0] }, clip);
             if chosen { list.rect(at([r[0], r[1], 5.0, r[3]]), [0.36, 0.90, 0.50, 1.0], clip); }
             let name = match row {
-                Row::Resume => "Resume", Row::Restart => "Restart the mission", Row::Seat => "Change seats", Row::SkipStartUp => "Skip the start-up",
+                Row::Resume => "Resume", Row::Mission => if settings.escort { "Mission: Road Home" } else { "Mission: Ridge Watch" }, Row::Restart => "Restart the mission", Row::Seat => "Change seats", Row::SkipStartUp => "Skip the start-up",
                 Row::Rings => "Ring round the next switch", Row::Controls => "Controls", Row::Basics => "Flying in six steps", Row::Quit => "Quit the game", Row::Back => "Back",
             };
             text(list, name, [r[0] + 24.0, r[1] + 7.0], 28.0, if chosen { ink } else { dim }, FontFace::Body, TextAlign::Left, 460.0);
@@ -202,22 +205,23 @@ fn controls(hands: Hands) -> &'static [(&'static str, &'static str)] {
             ("Right grip, flying", "Hold the stick: steer finely by hand"),
             ("Left grip, flying", "Hold the power: raise or lower your hand"),
             ("Press left stick", "Change seats"),
-            ("Hold right grip", "Gunner: gun controls. Wrist is fine, stick fast"),
+            ("Head, right stick", "Gunner: aim, both at once"),
+            ("Hold right grip", "Gunner: gun controls, the wrist aims finely"),
             ("...and trigger", "Gunner: fire. Pilot: Hellfire"),
-            ("X / Y", "Gunner: eyes or camera / aim with your head"),
-            ("A", "Gunner: lock on a target or a spot on the ground"),
+            ("X / Y", "Gunner: eyes or camera / head aiming on or off"),
+            ("A", "Gunner: lock on what the cross is on"),
             ("Press right stick", "Gunner: camera zoom"),
         ],
         Hands::Pad => &[
             ("Left stick", "Up and down: climb and sink. Sideways: turn"),
             ("Right stick", "Tilt the helicopter; it stays tilted"),
             ("Hold LT", "Right stick looks round while you fly"),
-            ("A", "Press the switch you look at"),
+            ("A", "Press the switch you look at; camera: lock"),
             ("B", "Move that switch back"),
             ("Y", "Take the flying controls"),
             ("Back", "Change seats"),
             ("X", "Gunner: camera on or off"),
-            ("RT / LT", "Fire (pilot: Hellfire) / gunner: lock"),
+            ("RT", "Fire (pilot: Hellfire)"),
             ("LB / RB", "Gunner: vision / camera zoom"),
             ("Press right stick", "Look from outside"),
         ],
@@ -279,7 +283,7 @@ mod tests {
         // Still climbing or sinking when the menu opened: that push does not count.
         m.step(&down, None, &mut s);
         assert_eq!(m.row, 0);
-        for _ in 0..5 { m.step(&Controls::default(), None, &mut s); m.step(&down, None, &mut s); m.step(&down, None, &mut s); }
+        for _ in 0..6 { m.step(&Controls::default(), None, &mut s); m.step(&down, None, &mut s); m.step(&down, None, &mut s); }
         assert_eq!(m.rows()[m.row], Row::Controls);
         m.step(&press(Buttons::SOUTH), None, &mut s);
         assert_eq!(m.page, Page::Controls);
@@ -291,8 +295,8 @@ mod tests {
 
     #[test]
     fn settings_survive_a_file_and_an_older_file() {
-        let s = Settings { skip_start_up: true, rings: false };
+        let s = Settings { skip_start_up: true, rings: false, escort: true };
         assert_eq!(Settings::from_json(&s.to_json()), s);
-        assert_eq!(Settings::from_json(&serde_json::json!({ "skip_start_up": true })), Settings { skip_start_up: true, rings: true });
+        assert_eq!(Settings::from_json(&serde_json::json!({ "skip_start_up": true })), Settings { skip_start_up: true, rings: true, escort: false });
     }
 }

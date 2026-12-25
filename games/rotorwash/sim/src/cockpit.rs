@@ -33,13 +33,18 @@ pub enum Kind {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Switch {
     pub id: String,
+    /// Printed beside it, short.
     pub label: String,
+    /// Written out, for who points at it.
+    #[serde(default)]
+    pub name: String,
     pub seat: Seat,
     pub kind: Kind,
     pub at: [f32; 3],
     /// The panel's face direction (towards the crew member).
     #[serde(default = "up")]
     pub face: [f32; 3],
+    /// How it works, for who stays on it.
     #[serde(default)]
     pub help: String,
 }

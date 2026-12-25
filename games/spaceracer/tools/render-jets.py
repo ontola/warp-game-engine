@@ -1,4 +1,5 @@
-"""Render the original SpaceRacer turbine stems with NumPy. No external samples."""
+"""Render the original SpaceRacer turbine stems with NumPy. No external samples.
+The boost is recorded material: pick-boost.py."""
 from pathlib import Path
 import wave
 import numpy as np
@@ -21,14 +22,8 @@ def band(center, width):
     return x / x.std()
 
 
-def stem(name, x, seconds=6, punch=None):
-    x = x[:int(RATE*seconds)]
-    if seconds < 6:
-        x *= np.minimum(1, t[:len(x)]*350)*np.minimum(1, t[:len(x)][::-1]*4)
+def stem(name, x):
     x = np.tanh(x / x.std() * .24)
-    if punch is not None:
-        # Added after the level squeeze above, which would flatten it.
-        x = np.tanh(.62*x + punch[:len(x)])
     with wave.open(str(OUT / (name+".wav")), "wb") as w:
         w.setparams((1, 2, RATE, 0, "NONE", ""))
         w.writeframes((x*31000).astype("<i2").tobytes())
@@ -60,39 +55,6 @@ buffet = 1+.17*np.sin(tau*t*3.5)+.09*np.sin(tau*t*8)+.065*np.sin(tau*t*13.5)
 plume = .85*band(78,39)+.74*band(149,79)+.48*band(335,142)+.28*band(650,330)
 jet = np.tanh(plume*.72)*buffet + .106*band(1300,680)+.046*band(3200,1550)
 stem("exhaust", jet)
-stem("afterburner", .88*band(61,23)+.57*band(111,47)+.86*jet
-     + .35*rotor(117,[(1,.9),(2,.5),(4,.45),(8,.18)]) + .16*band(2100,980))
-
-# A short compressor intake, then a pressure front and a widening tail.
-def sweep(hz):
-    return np.sin(tau*np.cumsum(hz)/RATE)
-
-
-u = np.maximum(0,t-.095)
-intake = np.exp(-((t-.072)/.045)**2)
-hit = np.minimum(1,u*190)*np.exp(-u*3.8)
-shock = sweep(45+121*np.exp(-u*32))
-arc = sum(sweep(f*(.57+.43*np.exp(-u*6))+.8*np.sin(tau*7*t)) for f in (410,617,824))
-burst = intake*(.24*band(1270,680)+.3*sweep(210+3900*t))
-burst += hit*(1.15*shock+.54*band(102,51)+1.4*jet+.135*arc+.23*band(1820,1080))
-# Supersonic pressure wave after the intake, followed by a low rumble.
-front = np.tanh(2.1*sweep(43+171*np.exp(-u*30))+.58*plume)
-wake = np.minimum(1,u*34)*np.exp(-u*2.85)
-burst = 1.28*front*hit + .66*burst + wake*(.72*plume+.68*jet+.39*growl)
-# Cut the slow start of the intake: the hit lands 45 ms after the button.
-# On top of the roar, a kick that drops from 235 Hz to 48 Hz and a short crack.
-# Their own noise source keeps the other stems as they were.
-burst = np.roll(burst, -int(.05*RATE))
-v = np.maximum(0, t-.045)
-crack = np.random.default_rng(2012).normal(size=len(t))
-crack = np.diff(crack, prepend=0)
-punch = 1.25*sweep(48+187*np.exp(-v*36))*np.minimum(1,v*900)*np.exp(-v*10)
-punch += .20*crack*np.minimum(1,v*4000)*np.exp(-v*75)
-stem("ignition", burst, 1.57, punch)
-release = (1-np.exp(-t*45))*np.exp(-t*4.4)
-stem("vent", release*(.8*jet+.24*band(1750,700)+.2*sweep(165+420*np.exp(-t*5))
-                      +.115*sweep(250+635*np.exp(-t*5))), 1.1)
-
 
 # Blade passage and harmonics from the front compressor stages. Keep the
 # lines much narrower than the turbulent bands so they sing through the jet.

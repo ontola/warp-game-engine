@@ -17,7 +17,9 @@ Tab (in the headset: left stick press) swaps seats.
 The cockpit is modelled after photographs of the AH-64's, simplified to what
 you can use: the pilot behind two big displays with an up-front caution display
 and standby gauges, the gunner in front behind the sight display between its
-two handgrips. Every switch has its printed label. The start-up
+two handgrips. Every switch has its printed label; a hand that points at one gets
+a ring round it and a card with its full name and position, and after 0.7 s how
+it works (`TEXT` in `data/cockpit.luau`). The start-up
 checklist is a sheet of paper on a clipboard, and each finished step is struck
 through in pen, with the scratch of it and a tap in the hand. The machine answers
 each step besides the switch's click (`app/src/wake.rs`): lamps light for a lamp
@@ -47,6 +49,14 @@ keeps its nose on them, so that the gunner always has something in reach
 (`crew::find_hold`, `crew::in_the_gunners_arc`). Damage wears off after five seconds out of the
 fire.
 
+There are two sorties in the same valley; the start menu changes from one to
+the other, `--escort` begins with the second. **Ridge Watch** flies to a camp
+and clears it. **Road Home** protects a white car that drives five kilometres
+over the valley road: pick-ups with a gun on the bed come after it from behind
+and from side roads, and men with rifles wait along the way, to be taken out
+before the car gets there. A bar shows how the car is doing and how much road
+is left; it is lost at zero. The computer crew can play either seat of both.
+
 In the headset the hands work the cockpit: a fingertip pushes keys and throws
 switches the way it pushes them, a grip held on a power lever moves it through
 its gates (forward is more), a grip held on the checklist takes the paper off
@@ -64,7 +74,7 @@ explaining lives there; nothing on the screen repeats the keys.
 ![Pilot on the pad; gunner in flight; the TADS in day colour and thermal](docs/images/first-sortie.jpg)
 
 ```
-cargo run --release -p rotorwash-app -- [--players 1|2] [--seed N] [--hot] [--at-objective] [--ai off]
+cargo run --release -p rotorwash-app -- [--players 1|2] [--seed N] [--hot] [--at-objective] [--escort] [--ai off]
 powershell -ExecutionPolicy Bypass -File games\rotorwash\tools\vr.ps1 [-Hot] [-AtObjective] [-Scale 0.73]
 ```
 
@@ -74,7 +84,9 @@ Desktop's OpenXR runtime, or Link) first. `RW_XR_SCALE` (`-Scale`) is the share
 of the runtime's recommended eye size that is rendered.
 
 `--hot` starts with engines running; `--at-objective` starts in a hover over the
-targets (gunner practice).
+targets, or behind the car with `--escort` (gunner practice). For a picture of
+the car: `--escort --hot --do "seat 0 gunner; autocrew; wait 75; beside 50 14"
+--vr-shot PATH`.
 
 ![Headset path, both eyes: pilot; gunner with the live thermal picture on the sight display](docs/images/vr-stereo.jpg)
 
@@ -90,7 +102,7 @@ targets (gunner practice).
 | Space, Ctrl / left stick up, down | climb, sink; centred it holds its height |
 | Q, E / left stick left, right | turn |
 | LT held while flying | the right stick looks around |
-| Right click / LT (gunner) | lock the sight on the vehicle in the crosshair, else on that spot on the ground; again lets go |
+| Right click / A (gunner) | lock the sight on the vehicle in the crosshair, else on that spot on the ground; again lets go |
 | Hold left click / RT | gunner: fire the gun (airborne; the first shot switches MASTER ARM and GUN on). Pilot with the controls: a Hellfire |
 | T / X | sight: helmet (head) or TADS (camera) |
 | N / LB | vision: day, night vision, thermal white hot, black hot (LB while someone else flies) |
@@ -107,13 +119,15 @@ closed the glove is on the stick and the wrist tilts and twists it, with the
 left grip closed the raised or lowered hand works the power; where the hand
 closed is the centre, and it never reaches the thumbstick's speed. Left stick
 press changes seats. Weapons answer only a hand that holds their controls; an
-open hand works switches. Gunner: hold the right grip, then the stick turns the
-sight fast, the wrist finely, and the trigger fires. A (or the left trigger)
-locks on a vehicle or on the ground, and the sight, laser and gun stay there; Y
-lets the head aim instead of the hand; X changes between eyes and camera; right
+open hand works switches. Gunner: the head aims, and the right stick moves the
+aim beside it, both at once; hold the right grip and the wrist aims finely and
+the trigger fires. A locks on the vehicle at the cross (within a twentieth of the
+picture, in plain sight) or else on the ground there, and the sight, laser and gun
+stay there; Y switches head aiming off and on; X changes between eyes and camera; right
 stick press zooms. B in the air (or the NVS MODE and VIDEO switches) changes the
-vision. Pilot: with the stick in the hand the trigger fires a Hellfire at the
-gunner's lock, or else at the vehicle nearest the nose.
+vision. Pilot: with the stick in the hand the trigger fires a Hellfire straight at
+the cross where the nose points, or at a vehicle within 3 degrees of it; a lock of
+the gunner's goes first. It climbs only over a ridge in between.
 
 A window on the PC shows what the left eye sees (`warp_xr`'s mirror); closing
 it, or "Quit the game" in the menu, ends the game. With the headset off the
@@ -123,6 +137,11 @@ Rings in the air lead to the objective, the next three lit. `mission::route`
 lays them: along the valleys, round the mountains instead of over them, 450 m
 apart, 60 m above the highest ground around each and never steeper than 16 %.
 Out of view an arrow at the edge points to the next.
+
+Trees are solid (`sim/src/trees.rs`): twigs in the rotor crackle and cost a
+little, a stem in the disc costs a third of the aircraft, and a trunk in the
+hull's way at speed is the end. `--do "graze SHARE"` holds the disc beside the
+nearest tree.
 
 A hard crash ends the sortie at once: black, silent, and the menu two seconds
 later. The aircraft doesn't bounce.
@@ -167,6 +186,7 @@ pixels wide alike: a view more is fixed work.
 | `data/cockpit.luau` | where every panel, switch plate, switch and display sits, per seat, and what is printed there. Switches are read at each new sortie (Enter); the modelled parts at the next start. |
 | `data/mission.luau` | checklist, objective, targets and what stands round them (`scenery`, shapes in `app/src/camp.rs`; a change there shows after a restart). |
 | `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), the camp (`camp.rs`), the worn ground and dirt roads of camp and base (`yard.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), how the machine answers the start-up (`wake.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
+| `sim/src/escort.rs` | Road Home: the car, the pick-ups and the men, all moved in metres along the road. Who comes when stands under `escort` in `data/mission.luau`. The road is found at the start (`mission::valley_road`: the flattest way from the pad through the valley) and laid into the ground as a `Track`. |
 | `sim/src/crew.rs` | the computer crew: an AI pilot that works the checklist, lifts off and flies the route to a hold short of the objective; an AI gunner that finds and shoots targets. | |
 | `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Judge a change with `warp-audio render FILE --sound NAME`. The rotor and the engines are held to recordings of real helicopters, by octave and by pulse (noise bursts at 19 Hz, no clean tones); the recordings are on branch `claude/rotorwash-media`, `ref/`. |
 | `assets/apache/` | the airframe, copied from Donut Patrol (CC BY 4.0, see its CREDITS.md). |

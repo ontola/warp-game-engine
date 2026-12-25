@@ -74,7 +74,7 @@ Climb, tower of coins). No template: `engine/crates/warp/starter/` (same as
 | Wheel dust and gravel, tyre marks | `render::wheel_particles`, `tracks`, `physics::vehicle::wheel_fx` | `engine/docs/wheel-particles.md`, `persistent-tyre-marks.md` |
 | Car physics (tyre file, surfaces, ESC) | `physics::vehicle` | `engine/docs/physics.md` |
 | Breakable props, ragdolls | `physics::knockdown`, `physics::ragdoll` | `engine/docs/physics.md` |
-| Procedural terrain, regions, zones, overrides | `render::procedural_terrain`, `terrain_field`, `regions`, `zones`, `overrides` | `engine/docs/terrain.md` |
+| Procedural terrain, regions, zones, rivers that run downhill, overrides | `render::procedural_terrain`, `terrain_field`, `regions`, `zones`, `rivers`, `overrides` | `engine/docs/terrain.md` |
 | Forests, grown plants, grass, far forest | `render::recipe_forest`, `plant_growth`, `meadow`, `far_trees` | `engine/docs/vegetation-architecture.md` |
 | Stone walls and surfaces, rock dents | `render::masonry`, `quarried_block`, `stone_surface`, `dents` | `engine/docs/stadium-masonry.md`, `stone-surfaces.md` |
 | Water | `render::water` | `engine/docs/water.md` |
@@ -195,6 +195,8 @@ Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/a
   - Army camp generated in code, `app/src/camp.rs`: ridge tent, crates under a camouflage net, sandbag ring, fuel drums, lattice mast [reusable, with `kit.rs`]; army lorry and twin gun in `models.rs`.
 - **Logic**
   - Vehicles that come apart: parts blacken, are shot off, fly, bounce and lie burnt, `app/src/wrecks.rs`, with the parts of a truck and an anti-aircraft gun in `app/src/models.rs` [reusable].
+  - An escort: a car, pick-ups and men moved in metres along a road, `sim/src/escort.rs`; a road found through a valley, `sim/src/mission.rs` `valley_road` [reusable]. Pick-up with gun, estate car and rifleman in `app/src/models.rs`.
+  - Trees that hit back: crowns touched by a rotor or hull `sim/src/trees.rs`, asked of the terrain in tiles `app/src/land.rs` [reusable].
   - A flying route along valleys (Dijkstra over the ground's height, rings in the air) `sim/src/mission.rs` `route` [reusable].
   - Helicopter flight model (thrust along the mast, ground effect, ETL, SAS, wheels, rotor strikes) `sim/src/flight.rs` [reusable].
   - Aircraft systems: battery, APU, two turbine starts, generators, rotor governor, cautions `sim/src/systems.rs` [reusable for any vehicle start-up]; what each step sounds, looks and feels like `app/src/wake.rs`.

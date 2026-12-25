@@ -337,6 +337,14 @@ with TAA off. Feedback goes under the demo folder's `build/screenshots/`.
   meadow spatial filter retain the single-sample source path. The extra
   colour and depth targets are allocated only for active multisampled
   views and released on the next single-sample draw.
+- Windswept grass draws fewer blades far away (`meadow_far_blades.wgsl`).
+  Under a mean blade width of 0.75 pixels in its own view, a patch lets some
+  of its blades narrow to nothing and widens the rest, so the covered area
+  stays the same. At a quarter of that width a quarter of the blades is left,
+  and the last source LOD holds only those. Split-screen views have fewer
+  pixels, so they start nearer. The blades of a patch are cooked in an order
+  in which any leading part is evenly spread. A road edge still drops blades
+  by their own root. `KERN_MEADOW_FAR_BLADES=0` draws them all.
 - In the automatic forest with voxel surfaces, the native path also
   checks the main visibility buffer during tone mapping. Pixels share
   display colour in square-root space when either belongs to a voxel

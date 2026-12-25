@@ -192,7 +192,7 @@ pub fn spots(from: Vec3, yaw: f32) -> Vec<Spot> {
             // Behind the camera's view of the floor, or too faint to see.
             if at.z > 9.0 || far > 18.0 { continue; }
             let along = (dir + normal * toward).normalize_or(if normal.x == 0.0 { Vec3::X } else { Vec3::Y });
-            out.push(Spot { at, normal, along, size: 0.07 + far * 0.009, stretch: (1.0 / toward).min(2.2), color: (i + row) % SPOT_COLORS.len() });
+            out.push(Spot { at, normal, along, size: 0.035 + far * 0.005, stretch: (1.0 / toward).min(2.2), color: (i + row) % SPOT_COLORS.len() });
         }
     }
     out
