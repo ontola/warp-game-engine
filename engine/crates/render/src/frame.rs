@@ -625,11 +625,14 @@ pub(crate) fn sun_clipmap_requested() -> bool {
 }
 /// Clipmap redraw schedule: level 0 every frame, 1 every other frame, 2
 /// every fourth, 3 and up every eighth on different frames (at most three
-/// levels per frame). Between redraws a level collects its damage.
+/// levels per frame). Between redraws a level collects its damage. Split-screen
+/// views take turns, so four views draw five outer levels in every frame
+/// instead of the same ones all at once.
 /// KERN_SUN_STAGGER=0 redraws every level every frame.
-fn clipmap_level_due(k: usize, frame: u64) -> bool {
+fn clipmap_level_due(k: usize, view: usize, frame: u64) -> bool {
     static STAGGER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if k == 0 || !*STAGGER.get_or_init(|| !crate::switches::SUN_STAGGER.off()) { return true; }
+    let frame = frame.wrapping_add(view as u64);
     match k { 1 => frame % 2 == 0, 2 => frame % 4 == 1, _ => frame % 8 == [3, 7, 5, 1][(k - 3) % 4] }
 }
 /// Snapping grid (`resolution` of stable_shadow) of level `k`: the clipmap's
@@ -7247,7 +7250,7 @@ impl Renderer {
                     // Outer levels collect damage every frame and redraw it on
                     // a stagger, or as soon as they move.
                     maps.push(crate::shadow_damage::MapRequest {slot:clipmap_slot(vi,k),vp:vps[k],size:NEAR_SHADOW_SIZE,depth:Some((&near_shadows[vi].tex,k as u32)),
-                        defer:k>0 && !(k==1 && clipmap_close && clipmap_bases[vi]==0) && !clipmap_level_due(k,render_sequence)});
+                        defer:k>0 && !(k==1 && clipmap_close && clipmap_bases[vi]==0) && !clipmap_level_due(k,vi,render_sequence)});
                 }}
             }
             if draw_main_sun {maps[0].defer=false;}
@@ -9513,6 +9516,19 @@ mod layout_tests {
             for k in 2..4 { assert!((0..4).filter(|view| near_level_due(k, *view, frame)).count() <= 1); }
             assert_eq!((0..4).filter(|view| near_level_due(1, *view, frame)).count(), 2);
         }
+    }
+    #[test]
+    fn clipmap_views_take_turns() {
+        use super::clipmap_level_due;
+        for frame in 0..16 {
+            let drawn = |views: usize| (0..views).map(|view| (1..7).filter(|k| clipmap_level_due(*k, view, frame)).count()).sum::<usize>();
+            assert_eq!(drawn(4), 5);
+            assert!(drawn(2) <= 3 && drawn(1) <= 2);
+        }
+        // Every level of every view still gets its turn.
+        for view in 0..4 { for (k, times) in [(1, 4), (2, 2), (3, 1), (4, 1), (5, 1), (6, 1)] {
+            assert_eq!((0..8).filter(|frame| clipmap_level_due(k, view, *frame)).count(), times);
+        }}
     }
     #[test]
     fn far_levels_with_movers_take_turns_and_near_ones_always_follow() {
