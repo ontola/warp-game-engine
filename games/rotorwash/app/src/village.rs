@@ -217,7 +217,6 @@ mod tests {
             assert!(wide >= half.x && wide < half.x + 1.6, "{kind:?} {wide}");
             assert!(all().any(|q| (q.pos[1] - ridge).abs() < 0.4));
             let faces: usize = parts.iter().map(|p| p.indices.len() / 3).sum();
-            eprintln!("{kind:?}: {faces} triangles");
             assert!(faces < 12_000, "{kind:?}: {faces} triangles");
             for p in &parts { for t in p.indices.chunks(3) {
                 let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(p.vertices[i as usize].pos));
