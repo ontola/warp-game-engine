@@ -1,0 +1,23 @@
+/* The room's pad on a phone: the lobby's own colours (DESIGN.md). It sits
+   under the app's room page, about 230 px high, and also works full screen. */
+:root { --bg: #0d1020; --key: #30303f; --text: #eef0fc; --muted: #a8adc4; --line: rgba(255, 255, 255, .1); --green: #3ddc97; --violet: #7c5cff; --me: #7c5cff; }
+* { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); color: var(--text); font: 600 15px/1.25 Outfit, system-ui, sans-serif; user-select: none; -webkit-user-select: none; touch-action: none; }
+[hidden] { display: none !important; }
+#pad { position: relative; height: 100%; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 2fr) minmax(0, 3fr); gap: 6px 12px; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); max-width: 620px; max-height: 340px; margin: auto; }
+#line { grid-column: 1 / -1; color: var(--muted); font-size: 14px; padding: 8px 64px 8px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1.25em; }
+#stick { position: relative; touch-action: none; }
+#ring, #knob { position: absolute; left: 50%; top: 50%; border-radius: 50%; translate: -50% -50%; pointer-events: none; }
+#ring { height: min(100%, 150px); aspect-ratio: 1; background: rgba(255, 255, 255, .04); border: 2px solid var(--line); }
+#knob { width: 60px; height: 60px; background: var(--me); box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .25); }
+#keys { display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; min-width: 0; min-height: 0; }
+#here { display: flex; gap: 6px; min-height: 44px; }
+#body { display: grid; grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 2fr) minmax(0, 3fr); gap: 8px; flex: 1; min-height: 0; max-height: 170px; }
+button { appearance: none; border: 0; border-radius: 14px; background: var(--key); color: var(--text); font: 700 15px/1.1 Outfit, system-ui, sans-serif; min-height: 44px; min-width: 44px; padding: 4px 10px; touch-action: none; }
+button.down { filter: brightness(1.35); scale: .97; }
+#jump { grid-area: 1 / 2 / 3 / 3; background: var(--green); color: var(--bg); font-size: 20px; }
+#use { grid-area: 1 / 1; }
+#menu { position: absolute; top: 4px; right: 10px; background: none; color: var(--muted); z-index: 1; }
+#grab { grid-area: 2 / 1; }
+#y { flex: 1; background: var(--violet); min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+#x { background: var(--key); }
