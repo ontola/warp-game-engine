@@ -5421,6 +5421,8 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
     }
     if SHADE_PROBE == 3u { textureStore(out_hdr,px,vec4<f32>(base*(0.2+sun_vis)+surface_emit,1.0)); return SimpleSurface(); }
     if m.layer>=0 && !(terrain_lighting && (m.flags&32770u)==32770u) {
+        // A LIVE_SCREEN holds nothing above mip 2.
+        let lod_floor = max(albedo_lod_floor(m.layer), select(0.0, 2.0, (m.flags & 16384u) != 0u));
         var uv=uvs[0]*b0+uvs[1]*b1+uvs[2]*b2;
         if has_leaf_map(m.flags, m.layer, m.scale) {
             let shift_uv = leaf_sample(normal_tex, samp, m.layer, uv, normal_lod_floor(m.layer),
@@ -5438,10 +5440,18 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             // two axes keeps slanted floors' planks (the longer axis blurred
             // them away) and aliases a little along them.
             let texels = sqrt(length(gx) * length(gy)) * f32(textureDimensions(albedo).x);
-            base*=textureSampleLevel(albedo,samp,uv,m.layer,max(log2(max(texels,1.0)),albedo_lod_floor(m.layer))).rgb;
+            base*=textureSampleLevel(albedo,samp,uv,m.layer,max(log2(max(texels,1.0)),lod_floor)).rgb;
         } else {
-            if SHADE_PROBE != 7u { base*=textureSampleLevel(albedo,samp,uv,m.layer,max(log2(max(distance(p,view.cam.xyz)*0.03,1.0))+ALBEDO_LOD_BIAS,albedo_lod_floor(m.layer))).rgb; }
+            if SHADE_PROBE != 7u { base*=textureSampleLevel(albedo,samp,uv,m.layer,max(log2(max(distance(p,view.cam.xyz)*0.03,1.0))+ALBEDO_LOD_BIAS,lod_floor)).rgb; }
         }}
+    if terrain_lighting && (m.flags & 513u) == 512u {
+        // Needles shade each other inside a brush, as in the full pass
+        // (`light_point`, `full_light`): the sky a little, the sun more.
+        let brush_sun = mix(NEEDLE_BRUSH_OWN, 1.0, select(0.0, clamp(m.metal, 0.0, 1.0), m.layer == -1));
+        let brush_sky = 0.25 + 0.75 * sqrt(brush_sun);
+        base *= brush_sky;
+        sun_vis *= brush_sun / brush_sky;
+    }
     if SHADE_PROBE == 9u { textureStore(out_hdr,px,vec4<f32>(base*(0.2+sun_vis)+surface_emit,1.0)); return SimpleSurface(); }
     if split { return SimpleSurface(true, pack_surface(base, sun_vis, n, surface_emit)); }
     light_simple_surface(px, p, n, dir, base, sun_vis, surface_emit, m, inst.flags, vis.x, cl.material, tile_lights);
