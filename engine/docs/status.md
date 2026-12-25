@@ -135,8 +135,9 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
   `render_costs` in a running game, a `costs` script
   step and depth 4 of the F3 tree say what textures, sun shadow, sky,
   reflections, lights and fog cost inside each shading pass
-  ([guide](render-costs.md)). **Open:** checked on lavapipe only, no real
-  GPU yet; not on the low tier, the portable renderer or in a browser.
+  ([guide](render-costs.md)). Checked on an RTX 5070 Ti: the steps add up to
+  the pass's time ([log](log/2026-12-24-render-costs-all-games.md)). **Open:**
+  not on the low tier, the portable renderer or in a browser.
 - **Refraction** (8 November): blended materials with a `Refraction`
   bend the opaque scene behind them in screen space
   ([rendering overview](rendering.md)). Meant for thick or solid glass:
@@ -317,11 +318,13 @@ Owned by the foliage work; its working checklist is
   median 20.2 to 18.1 ms, p95 32.4 to 24.8 ms. The browser splits
   too (`?split_shade=0` turns it off), also in scenes with cars, terrain,
   grass, tracks or meadow (`KERN_SPLIT_CLASSES`), and natively those split
-  as well (Donut Patrol with four players in 4K: 16.3 to 14.4 ms). With
+  as well (Donut Patrol with four players in 4K: 16.3 to 14.4 ms), with
+  ambient occlusion at half resolution (`KERN_HALF_AO`, 0.4 to 0.6 ms). With
   `KERN_SPLIT_UNLIT` (default)
   frames without local lights run the split too and the unsplit `shade`
   is made only on demand.
-- **Opt-in static/dynamic sun split:** retains GPU source and voxel tree
+- **Static/dynamic sun split** (`Graphics::still_sun_guard_m`: Space Racer, and
+  Sideways, where it takes 2.8 ms off a 4K frame): retains GPU source and voxel tree
   casters; exact split/full depth oracle covers still, wind, removal and
   restoration. Does not yet skip forest cull/splat work on unchanged pages.
 - Sun shadows: dynamic near maps (180 m reach), a camera-independent cached

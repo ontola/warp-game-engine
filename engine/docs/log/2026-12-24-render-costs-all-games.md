@@ -59,6 +59,19 @@ ambient occlusion with contact (0.94 to 0.44): the same code, in a smaller
 kernel. CPU time did not change measurably. The split is now the default
 natively too.
 
+Sideways at 1440p: 12.82 to 12.2 ms with one view, 18.5 to 17.6 with four.
+Growing Guns: no change, it already ran the split.
+
+One picture fault came with it. The split stores roughness in 8 bits, and
+Sideways' trim is authored at 0.55, exactly where `full_light` stops tracing
+what a surface mirrors. 0.55 came back as 140/255 (0.549), so the trim behind
+a rear window took the other branch, except where dust had raised it: dark
+blotches with hard edges. `share_up` in shade.wgsl now rounds up. One kernel
+against the split, Sideways with four views: 1532 pixels over 8 of 255 before,
+30 after; 0.35% of the pixels still differ by 3 or 4. No test catches this:
+additions to `the_split_draws_terrain_and_cars` with such a material passed
+with the old shader as well.
+
 ## Lamps by tile in the full shade
 
 Same picture bit for bit. Growing Guns 4K: 7.75 to 7.61 ms with one view,
@@ -89,3 +102,86 @@ City, one player, 4K, seed 35, build 7ddee00d, two alternated runs each:
   forest 5.31 / 5.7. The driver is not the cause, code and content are.
 - The forest has no volume. There shadow raster grew from 0.35 to 2.86 ms
   (4.67 with four players).
+
+After: eb0bea2c, all defaults, 4K, seed 35, two runs each (first shown). It
+holds the uniform grid, and from PR 201 reflection rays off and the still
+sun's kept shadow maps; the three were not timed apart.
+
+| Scene | before, p50 / p95 | after, p50 / p95 / p99 | shade | shadow raster |
+| --- | ---: | ---: | ---: | ---: |
+| city, one player | 16.63 / 18.98 | 8.47 / 9.35 / 9.82 | 7.90 to 2.33 | 1.36 to 0.24 |
+| city, four | 20.30 / 22.98 | 11.90 / 14.04 / 15.90 | 8.28 to 2.29 | 2.14 to 1.02 |
+| forest, one | 12.18 / 13.70 | 9.54 / 10.50 / 11.59 | 0.98 to 0.97 | 2.85 to 0.48 |
+| forest, four | 17.60 / 20.10 | 14.49 / 16.96 / 20.07 | 1.12 to 1.12 | 4.67 to 1.90 |
+
+With four players the largest rest is shadow raster, far and near together
+2.1 ms in the city and 3.9 in the forest: every view draws its own sun maps.
+
+## Ambient occlusion at half resolution
+
+`KERN_HALF_AO`, eb0bea2c, 4K, two alternated runs each, GPU p50 in ms:
+
+| Scene | full | half | terms | ao + terms |
+| --- | ---: | ---: | ---: | ---: |
+| Hello Warp, one view | 3.76 | 3.25 | 1.30 | 0.21 + 0.57 |
+| Hello Warp, four | 4.02 | 3.52 | 1.22 | 0.17 + 0.56 |
+| Donut Patrol, one | 10.15 | 9.54 | 1.78 | 0.24 + 0.92 |
+| Donut Patrol, four, idle | 14.09 | 13.47 | 1.77 | 0.21 + 0.98 |
+| Donut Patrol, four, drive | 9.87 | 9.40 | 1.44 | 0.17 + 0.79 |
+| Growing Guns, one | 7.74 | 7.33 | 1.17 | 0.17 + 0.60 |
+| Growing Guns, four | 10.71 | 10.17 | 1.25 | |
+
+Donut Patrol at 4K: 1.1% of the pixels change by more than 2 of 255, 0.05% by
+more than 8, on average a little lighter; close up there were faint specks
+between shoes. The pass took its noise at every other pixel, so four
+neighbours did not cover it. It now takes it at its own texels and the
+upsample averages nine instead of four. On by default since.
+
+Timed again like that on a0b10dba, Donut Patrol, four players, one run each,
+p50: idle 14.27 to 13.71, fight 13.93 to 13.39, mixed 12.59 to 12.11, drive
+10.18 to 9.67. Terms 1.65 to 0.92 on average, plus 0.19 for the pass. 1.77% of
+the pixels differ by more than 8, almost all of them tree leaves; the shadow
+under shoes is there in both, without specks.
+
+## Sideways: the sun map of a moving race
+
+`gpu-run` redraws the sun maps every frame on purpose, so it cannot price
+this. Hidden race with the game's own drivers (`--smoke-render` with a
+scenario, two ticks a frame), seed 4242, 4K, 600 frames, two alternated runs:
+
+| Views | `KERN_STATIC_SUN_CACHE` | frame p50 / p95 / p99 | shadow raster p50 / max |
+| --- | --- | ---: | ---: |
+| 1 | off | 14.08 / 15.69 / 17.82 | 3.85 / 4.93 |
+| 1 | on, guard 48 m | 11.43 / 13.47 / 15.91 | 0.69 / 1.68 |
+| 1 | on, guard 24 m | 11.22 / 12.85 / 13.47 | 0.68 / 1.67 |
+| 4 | off | 21.88 / 25.75 / 26.29 | 6.14 / 8.43 |
+| 4 | on, guard 48 m | 19.01 / 22.63 / 23.10 | 2.95 / 5.19 |
+| 4 | on, guard 24 m | 19.02 / 22.84 / 23.44 | 2.93 / 5.18 |
+
+The still part was drawn again in 8 of 600 frames with 24 m, at 3 ms. It costs
+120 MB. But the picture was not the same: on a forest road 11.8% of the pixels
+were off by more than 8 of 255 at the same tick (two runs without it: none),
+and patches of sun between the crowns had closed. The guarded map was 40%
+wider than the guard asks for (texels of 13.3 cm instead of 9.4), and casters
+are picked by texel, so trees were drawn coarser too. It now covers in full
+what the plain map covers in full, everywhere within the guard, and picks
+casters as the plain map does: 10.2 cm with the 16 m Sideways asks for, 12.5
+instead of 14.8 with Space Racer's 48. The [October
+test](static-sun-cache-r45.md) saw no gain because no tree stood still then.
+
+a0b10dba with 16 m, the same race, two alternated runs:
+
+| Views | cache off, p50 / p95 | on | shadow raster p50 |
+| --- | ---: | ---: | ---: |
+| 1 | 13.63 / 15.20 | 10.95 / 13.11 | 3.85 to 0.69 |
+| 4 | 21.35 / 25.33 | 18.46 / 22.54 | 6.14 to 2.93 |
+
+The still part is drawn again in 15 or 16 of 600 frames, at 3.3 ms. The same
+forest-road tick: 2.1% of the pixels differ by more than 8, by more than 32
+0.06% with one view and 0.23% with four. Side by side at normal size one view
+looks the same; with four, one strip of sun about 30 m ahead closed. Texels are
+10.2 cm with one view and 10.9 with four, against 9.4. Not checked: whether a
+shadow edge visibly shifts in the frame that draws the map again.
+
+Space Racer's other worlds, one player, 4fc5882f against b781c43f, one run
+each, p50: cell 11.40 to 7.52 ms, desert 6.61 to 6.40, ocean 6.17 to 6.01.
