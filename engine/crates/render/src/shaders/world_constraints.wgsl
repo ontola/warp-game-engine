@@ -29,6 +29,13 @@ struct WcHeader {
     zone_size: vec2<u32>,
     zone_at: u32,
     pad3: u32,
+    // The rivers' grid (rivers.rs): node (0, 0), spacing, where its words
+    // start in wc_index (lift and flow a node), nodes across (0: none).
+    river_origin: vec2<f32>,
+    river_cell: f32,
+    river_at: u32,
+    river_size: vec2<u32>,
+    pad4: vec2<u32>,
 };
 
 struct WcSegment {
@@ -317,8 +324,46 @@ fn wc_style(x: f32, z: f32, st: TerrainStyle) -> TerrainStyle {
         acc[8], acc[9], acc[10], acc[11], acc[12], acc[13], acc[14], acc[15]);
 }
 
+fn wc_river_node(i: u32, j: u32) -> vec2<f32> {
+    let at = wc_header.river_at + 2u * (j * wc_header.river_size.x + i);
+    return vec2<f32>(bitcast<f32>(wc_index[at]), bitcast<f32>(wc_index[at + 1u]));
+}
+
+// Rivers::at and Lift::apply: the land moves so that its rivers fall.
+fn wc_river(x: f32, z: f32, s_in: TerrainSample) -> TerrainSample {
+    let h = wc_header;
+    let fx = (x - h.river_origin.x) / h.river_cell;
+    let fz = (z - h.river_origin.y) / h.river_cell;
+    if h.river_size.x == 0u || fx < 0.0 || fz < 0.0 || fx >= f32(h.river_size.x - 1u) || fz >= f32(h.river_size.y - 1u) { return s_in; }
+    var s = s_in;
+    let i = u32(fx);
+    let j = u32(fz);
+    let tx = fx - f32(i);
+    let tz = fz - f32(j);
+    let a = wc_river_node(i, j);
+    let b = wc_river_node(i + 1u, j);
+    let c = wc_river_node(i, j + 1u);
+    let d = wc_river_node(i + 1u, j + 1u);
+    let lift = (a * (1.0 - tx) + b * tx) * (1.0 - tz) + (c * (1.0 - tx) + d * tx) * tz;
+    let slope = vec2<f32>((b.x - a.x) * (1.0 - tz) + (d.x - c.x) * tz, (c.x - a.x) * (1.0 - tx) + (d.x - b.x) * tx) / h.river_cell;
+    let gone = s.water * (1.0 - lift.y);
+    let speed = length(s.current);
+    if speed > 0.0 {
+        let deep = 0.55 + 0.45 * wc_smooth(0.0, 0.42, s.water);
+        let along = s.current / speed;
+        let grade = max((speed / deep - 0.35) / 7.0, 0.0);
+        let fall = grade * grade - dot(along, slope);
+        s.current = along * (min(0.35 + 7.0 * sqrt(abs(fall)), 5.8) * deep * select(-1.0, 1.0, fall >= 0.0));
+    }
+    s.pos.y += lift.x - gone;
+    s.water -= gone;
+    s.film *= lift.y;
+    s.wet *= 0.4 + 0.6 * lift.y;
+    return s;
+}
+
 fn terrain_eval_world(x: f32, z: f32, cut: f32, seed: u32, st: TerrainStyle) -> TerrainSample {
-    let s = terrain_eval(x, z, cut, seed, wc_style(x, z, st));
+    let s = wc_river(x, z, terrain_eval(x, z, cut, seed, wc_style(x, z, st)));
     if wc_header.segments == 0u { return s; }
     return wc_apply(x, z, s);
 }

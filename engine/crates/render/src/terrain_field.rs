@@ -47,6 +47,11 @@ pub struct Sample {
     /// Roughly how far the nearest edge of a lake or river is (metres), for
     /// the detail along it; the GPU's sampler has no such field.
     pub shore: f32,
+    /// Signed metres from the middle of the river's channel, `f32::MAX`
+    /// where none flows, and the level its water has here: what
+    /// `crate::rivers` traces. The GPU's sampler has neither.
+    pub channel: f32,
+    pub river_level: f32,
     /// Blend of the river's rock bed. Streams and glacial pools have none.
     pub rapids: f32,
 }
@@ -702,7 +707,7 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
         flow = current(Vec2::new(-bank_normal.y, bank_normal.x), fall) * mix(0.55, 1.0, smooth(0.0, 0.42, water));
     }
     let rapids = if water_r >= water_s && lake == 0.0 { rapids } else { 0.0 };
-    Sample { pos, up, rock, scree: scree.clamp(0.0, 1.0), wet, water, film, moor, snow, amp, tors: tor_amp, current: flow, shore, rapids }
+    Sample { pos, up, rock, scree: scree.clamp(0.0, 1.0), wet, water, film, moor, snow, amp, tors: tor_amp, current: flow, shore, channel: if inactive < 2.0 { offset - turn.x } else { f32::MAX }, river_level, rapids }
 }
 
 /// Ground height under world (x, z) at full detail, for physics. The strata

@@ -976,6 +976,24 @@ fn receiver_sky(p: vec3<f32>, n: vec3<f32>, crown: f32) -> f32 {
     return canopy_light(v / 6.0);
 }
 
+// 0..1 sky left along r past mountains far away. Procedural terrain keeps
+// its coarse heights 131072 m down (procedural_terrain.rs FAR_LAND), out of
+// reach of the ground tests; -1e9 stays unknown.
+fn land_opens(p: vec3<f32>, r: vec3<f32>) -> f32 {
+    if ground_at(p.xz) < -2.0e5 || ground_at(p.xz) > -6.0e4 { return 1.0; }
+    var open = 1.0;
+    var t = 60.0;
+    for (var k = 0; k < 12; k++) {
+        let q = p + r * t;
+        // Soft over a few degrees: the grid is coarse, and its steps must
+        // not show in the water.
+        open = min(open, smoothstep(-0.05, 0.05, (q.y - ground_at(q.xz) - 131072.0) / t));
+        t *= 1.42;
+        if open <= 0.0 { break; }
+    }
+    return open;
+}
+
 // Only glossy surfaces need this longer direction-aware query. A diffuse
 // hemisphere visibility cannot tell whether a mountain hides a reflection.
 fn reflected_visibility(p: vec3<f32>, n: vec3<f32>, r: vec3<f32>) -> f32 {
@@ -5151,7 +5169,7 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
     var reflection_vis = sky_vis;
     if coat > 0.0 || rough < 0.55 {
         if procedural_leaf { reflection_vis = leaf_mirror_sky(p + visibility_n * 0.06, refl, sky_vis); }
-        else { reflection_vis = reflected_visibility(p, visibility_n, refl); }
+        else { reflection_vis = reflected_visibility(p, visibility_n, refl) * land_opens(p, refl); }
     }
     if SHADE_PROBE == 8u { textureStore(out_hdr,px,vec4<f32>(min(base*(0.2+sun*shadow)*sky_vis*contact.x*reflection_vis,vec3<f32>(65504.0)),1.0)); return; }
     var direct:vec3<f32>;
@@ -5581,7 +5599,7 @@ fn simple_mirror(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, dir: vec3<f32>,
     let bounce = surface_bounce(1.0, sun_vis);
     // The march over the terrain only for a reflection sharp enough to show it.
     var open = 1.0;
-    if rough < 0.55 { open = reflected_visibility(p, plane_n, refl); }
+    if rough < 0.55 { open = reflected_visibility(p, plane_n, refl) * land_opens(p, refl); }
     let env = mix(bounce / PI, environment(refl, rough, bounce), open);
     return env * env_brdf(f0, rough, max(dot(n, -dir), 1e-4))
         + light.sun_color.rgb * light.sun_dir.w * sun_vis * ggx(n, -dir, light.sun_dir.xyz, rough, f0);
@@ -5664,7 +5682,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
         sun_vis *= cloud_sun_transmittance(p, light.sun_dir.xyz, light.clouds, light.cloud_motion);
         if COMPACT_MIRROR && gloss_rough < 0.5 && light.anim.y > 0.0 {
             // Water without its sky is a dark hole in the landscape.
-            let mirror = simple_mirror(p, n, plane_n, dir, max(gloss_rough, 0.04), vec3<f32>(0.04), sun_vis);
+            let mirror = simple_mirror(p, n, plane_n, dir, max(gloss_rough, 0.04), vec3<f32>(0.02), sun_vis);
             // Banks and wet stone keep their own colour; only open water mirrors.
             surface_emit += mirror * (1.0 - smoothstep(0.3, 0.5, gloss_rough)) / light.anim.y;
         }
