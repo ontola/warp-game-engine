@@ -33,7 +33,8 @@ and magnitude of the fall. Speed rises with the square root of the grade,
 up to 5.8 m/s, and drops near the banks. This is a local visual model.
 It does not route catchment runoff, conserve discharge or simulate floods.
 
-`procedural_terrain.wgsl` morphs and stitches velocity with the surface.
+`procedural_terrain.wgsl` stitches velocity with the surface. While ground
+slides after a change of detail, its velocity is already the new patch's.
 In resolved channels it refines the fall using the water mesh normal.
 Only moving corners use negative UVs. Their low 24 bits hold the material
 fields, with signed square-root velocity in the high byte of each

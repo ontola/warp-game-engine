@@ -5699,6 +5699,8 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             // No map lookup where a hill or the slope itself is in the way.
             if world_visibility.params.w > 0.5 { sun_vis = world_terrain_baked_sun(p); }
             if (m.flags & 2u) != 0u && gloss_rough >= 0.5 && dot(n, light.sun_dir.xyz) <= 0.0 { sun_vis = 0.0; }
+            // As in the full pass (`sun_shadows`): a leaf stays inside its own crown.
+            sun_leaf_receiver = (m.flags & 512u) != 0u && light.near_shadow.w <= 0.5;
             if sun_vis > 0.0 { sun_vis = min(sun_vis, shadow_detail_receiver(p, n, plane_n, false)); }
         }
         sun_vis *= cloud_sun_transmittance(p, light.sun_dir.xyz, light.clouds, light.cloud_motion);
@@ -5752,6 +5754,18 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
         let brush_sky = 0.25 + 0.75 * sqrt(brush_sun);
         base *= brush_sky;
         sun_vis *= brush_sun / brush_sky;
+    }
+    if terrain_lighting && (m.flags & 512u) != 0u && light.anim.y > 0.0 {
+        // Light passes through a leaf (`thin_foliage_lighting`, without its
+        // highlight). Unlit from behind, a third of a near crown was black
+        // and the tree went dark where it took over from its strips.
+        let broad = select(0.0, clamp(m.metal, 0.0, 1.0), m.layer == -1);
+        let transmission = mix(0.25, 0.45, broad);
+        let deep = base * mix(base / max(max(base.r, max(base.g, base.b)), 1e-4), vec3<f32>(1.4, 1.0, 0.25), broad);
+        let forward = 1.0 + 3.0 * pow(max(dot(dir, light.sun_dir.xyz), 0.0), 6.0);
+        let through = light.sun_color.rgb * light.sun_dir.w * sun_vis * max(-dot(n, light.sun_dir.xyz), 0.0) * forward;
+        surface_emit += transmission / PI * (deep * through + mix(base, deep, broad) * sky_irradiance(-n)) / light.anim.y;
+        base *= 1.0 - transmission;
     }
     if SHADE_PROBE == 9u { textureStore(out_hdr,px,vec4<f32>(base*(0.2+sun_vis)+surface_emit,1.0)); return SimpleSurface(); }
     if split { return SimpleSurface(true, pack_surface(base, sun_vis, n, surface_emit)); }

@@ -6350,10 +6350,12 @@ impl Renderer {
         if let Some(forward) = &self.minimal_forward { forward.lock().unwrap().set_rigid_actors(gpu, actors); }
     }
 
-    pub fn queue_procedural_terrain(&self, jobs: Vec<crate::procedural_terrain::Job>) -> Result<(), String> {
-        self.procedural_terrain.as_ref().ok_or("this scene reserved no procedural terrain")?.queue(jobs);
+    pub(crate) fn queue_procedural_terrain(&self, jobs: Vec<crate::procedural_terrain::Job>, slides: crate::procedural_terrain::Slides) -> Result<(), String> {
+        self.procedural_terrain.as_ref().ok_or("this scene reserved no procedural terrain")?.queue(jobs, slides);
         Ok(())
     }
+    /// Ground is queued that a frame must draw before it changes again.
+    pub(crate) fn terrain_slides_wait(&self) -> bool { self.procedural_terrain.as_ref().is_some_and(|t| t.slides_wait()) }
 
     fn write_instances(&self, gpu: &Gpu, first: usize, instances: &[crate::scene::GpuInstance]) -> Result<(), String> {
         self.write_instances_inner(gpu, first, instances, false)

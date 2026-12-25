@@ -85,9 +85,19 @@ the patches required by the view and its sun shadows. It propagates neighbour
 splits from fine levels to coarse levels to balance the quadtree. The balanced
 leaves provide the edge and corner stitching masks directly. During small
 moves, the planner updates stitches on changed leaves and on their affected
-neighbours. A large change rebuilds the masks. Patch morphs use the geometry
-retired by that swap: position and surface (snow, rock, water) slide from
-the old patch's into the new one's over `morph_s`, at every distance.
+neighbours. A large change rebuilds the masks.
+
+A change of detail slides (`procedural_terrain/slide.rs`,
+`terrain_slide.wgsl`). Each new patch starts as the ground that was on
+screen, read back from the old patches' vertices whatever their level, and
+moves into its own shape over `Settings::morph_s` (1 s): position, normal and
+surface (rock, snow, wetness). All sliding patches share one clock, so shared
+edges stay shut. The next swap waits a quarter of that time and carries
+unfinished slides on from where they are. A cut (every view more than 100 m
+from the last ones) shows its ground at once, and so does a swap of more than
+a third of the pool. When ground gets coarser, detail between the new patch's
+points still disappears at the swap itself: that is the jump that is left, and
+it is mostly behind a camera that flies forward.
 
 `select_in_background` runs the selection on a worker thread (Terrain Fly
 uses it): a frame plans from the last finished selection, so the patches
