@@ -544,7 +544,13 @@ Trees cast their own shadow only within the reach of the sun maps (180 m near
 the ground, `set_shadow_reach`). Further off only the ground's relief does, so
 the shadow of a wooded ridge has a smooth edge without treetops.
 
-Shrubs have no card model yet and are left out. A scene with `--grass` still
+The strip atlas shades a leaf by how far it hangs below the tip, which leaves a
+slim conifer about a third as bright as the light model it follows. The card
+forest gives the strips, and the painted crowns, that model's mean colour back.
+
+Shrubs come from `engine/assets/shrubs` (baked by `games/bake_woodland.py`):
+one model of at most 96 triangles, then strips. They stand within 400 m and
+appear there without a fade, about three pixels tall at 1440p. A scene with `--grass` still
 uses the GPU forest for both.
 
 Needles are finer than a texel a few metres away. The usual cutout mips scale

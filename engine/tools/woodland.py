@@ -52,6 +52,14 @@ TREES = {
     "birch": Tree("silver_birch", 142, 16, 9.77, .22, 680, 112),
     "broadleaf": Tree("english_oak", 142, 23, 6.2, .20, 1800, 190),
 }
+# Shrubs are plant_species recipes at the recipe's own height. Knee to waist
+# high, they need only the phone tier.
+SHRUBS = {
+    "juniper": Tree("juniper", 91, 20, 1.15, .065, 192, 96),
+    "shrub": Tree("shrub", 91, 20, 1.15, .045, 192, 96),
+    "dwarf_birch": Tree("dwarf_birch", 91, 20, .6, .03, 192, 96),
+    "desert_shrub": Tree("desert_shrub", 91, 20, 1.3, .04, 192, 96),
+}
 # Young and old specimens (years, height in metres, trunk radius in metres).
 # The middle pair keeps the shared game's measurements above.
 AGE_STAGES = {
@@ -71,7 +79,7 @@ def baker(executable=None):
     return ROOT / "target/release/examples" / ("bake_woodland_tree" + (".exe" if os.name == "nt" else ""))
 
 
-def bake(executable, tree, directory, arboretum=False):
+def bake(executable, tree, directory, arboretum=False, tiers=TIERS):
     directory.mkdir(parents=True, exist_ok=True)
     spec = directory / "stand.json"
     individuals = tree.individuals(arboretum)
@@ -82,7 +90,7 @@ def bake(executable, tree, directory, arboretum=False):
     spec.write_text(json.dumps(stand))
     subprocess.run([str(executable), "--stand", str(spec), str(directory)], check=True)
     result = {}
-    for tier in TIERS:
+    for tier in tiers:
         budget = getattr(tree, tier)
         atlas = (directory / f"cards-{budget}.png").read_bytes()
         wind = (directory / f"cards-{budget}-wind.png").read_bytes() if tier == "standard" else None
@@ -164,6 +172,17 @@ def write_trees(outputs, trees, arboretum=False):
             for output in outputs:
                 model.save(output / f"{name}{suffix}-a{TIERS[tier]}.glb",
                            vegetation={"tier": tier, "trees": [TREES[name].metadata(arboretum)]})
+
+
+def write_shrubs(executable, output, directory):
+    output.mkdir(parents=True, exist_ok=True)
+    for name, shrub in SHRUBS.items():
+        forms = bake(executable, shrub, directory / name, tiers=["phone"])["phone"]
+        model = Model()
+        for i, mesh in enumerate(forms):
+            model.place(model.part(mesh), (0, 0, 0))
+            model.nodes[-1]["name"] = f"form-{i}"
+        model.save(output / f"{name}.glb", vegetation={"tier": "phone", "trees": [shrub.metadata()]})
 
 
 def main(argv=None):

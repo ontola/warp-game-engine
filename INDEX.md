@@ -297,7 +297,7 @@ Capsules collect orbs, split screen, bot chases nearest orb. Same files as the `
 - `games/human-portraits`: twelve portraits; its `game.toml` documents every `[humans.*]` profile field.
 - `games/motion-lab`: spider, walker on stairs, runner, GPU swarm of 1000 (`engine/docs/motion.md`).
 - `games/pine-lab`: Jeffrey pine growth tuning panel; values go into `Species::jeffrey_pine()` in `render/src/plant_growth.rs`.
-- `games/bake_woodland.py`: bakes the shared trees once into Sideways, SpaceRacer and Donut Patrol (`--check`).
+- `games/bake_woodland.py`: bakes the shared trees once into Sideways, SpaceRacer and Donut Patrol, and juniper, shrub, dwarf birch and desert shrub into `engine/assets/shrubs` (`--check`).
 - `examples/hollowhearth-mods`: reference mod for the Hollowhearth mod API.
 
 ## Lobby
