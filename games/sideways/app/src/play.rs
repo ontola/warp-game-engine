@@ -1418,7 +1418,9 @@ impl App {
         // Skipping it too left every warm Sideways on "Preparing" forever.
         if !running && self.ready_due.is_none() && self.warm_frames==0 {if let Some(s)=&self.sound{s.pause(true);}self.trace(false);return Ok(());}
         let graphics_started=Instant::now();
+        let shown_views=self.shown_views();
         if let Some(q)=&mut self.quality {
+            q.set_views(shown_views,now);
             q.set_enabled(self.debug.auto_quality,now);
             if !self.paused && self.focused && !rebuilt && q.frame(dt*1000.0,now) {println!("play: adaptive quality, {}",q.label());}
             self.debug.quality_status=q.label();
@@ -1440,7 +1442,6 @@ impl App {
         self.ambient_clock.advance(dt, self.race.frame, !invisible, running, self.paused);
         render_light.time = self.ambient_clock.seconds as f32;
         let ordered:Vec<_>=self.view_order.iter().filter_map(|i|cams.get(*i).copied()).collect();
-        let shown_views=self.shown_views();
         let (render_w,render_h)=self.quality.as_ref().map_or((size.width,size.height),|q|q.render_size(size.width,size.height));
         let views = crate::shot::view_rects(if ordered.is_empty(){&cams}else{&ordered}, shown_views, render_w, render_h);
         // The fixed pool sits before the cars. World-cell changes upload only

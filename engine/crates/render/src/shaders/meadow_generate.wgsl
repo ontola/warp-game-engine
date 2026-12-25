@@ -238,7 +238,10 @@ fn meadow_generate_cell(cell:vec2<i32>,page:bool)->MeadowCandidate {
         // path morphs to the actual coarse triangle over3..6m before this cut.
         // This is an authored appearance LOD, not a projected-error promise.
         let d=distance(root.xyz,view.cam.xyz)/max(scale,0.01);
-        lod=select(0u,2u,d>=6.0);
+        lod=select(0u,1u,d>=6.0);
+        // By the last source LOD every blade it leaves out has zero width.
+        if lod==1u && meadow.distances.x>0.0
+            && meadow_blade_share(root,scale,view.cam)<=meadow.distances.x {lod=2u;}
     }
     if meadow.support.z>1.5 {lod=0u;}
     if !page && meadow.support.z>1.5 && !meadow_retain_root(cell,root) {return result;}
