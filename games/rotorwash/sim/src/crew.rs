@@ -146,7 +146,7 @@ impl Crew {
 
 fn visible(ground: &dyn Ground, from: Vec3, to: Vec3) -> bool {
     // Shells scatter: a line that only just clears a rise puts them into it.
-    (1..24).all(|s| { let p = from.lerp(to, s as f32 / 24.0); p.y > ground.height(p.x, p.z) + 0.5 + (p.distance(to) * 0.008).min(3.0) })
+    (1..24).all(|s| { let p = from.lerp(to, s as f32 / 24.0); p.y > ground.about(p.x, p.z) + 0.5 + (p.distance(to) * 0.008).min(3.0) })
 }
 
 /// Whether the gunner has something to shoot at: a live vehicle in clear
@@ -200,8 +200,8 @@ pub fn hold_point(world: &World) -> (Vec2, Vec2) {
 /// the ground by 20 m. Returns the point, `face` and the altitude.
 pub fn find_hold(world: &World, ground: &dyn Ground, from: Vec2, face: Vec2) -> (Vec2, Vec2, f32) {
     let (hold, _) = hold_point(world);
-    let obj = Vec3::new(face.x, ground.height(face.x, face.y), face.y);
-    let low = |at: Vec2| ground.height(at.x, at.y) + 1.95 + 50.0;
+    let obj = Vec3::new(face.x, ground.about(face.x, face.y), face.y);
+    let low = |at: Vec2| ground.about(at.x, at.y) + 1.95 + 50.0;
     let need = |at: Vec2| {
         let mut y = low(at);
         for k in 1..24 {
@@ -209,7 +209,7 @@ pub fn find_hold(world: &World, ground: &dyn Ground, from: Vec2, face: Vec2) -> 
             let p = at.lerp(face, t);
             // Over the treetops, but near the targets as low as the line gets.
             let clear = (0.05 * p.distance(face)).min(20.0);
-            y = y.max((ground.height(p.x, p.y) + clear - obj.y * t) / (1.0 - t));
+            y = y.max((ground.about(p.x, p.y) + clear - obj.y * t) / (1.0 - t));
         }
         y
     };
@@ -248,7 +248,7 @@ fn lookout(ground: &dyn Ground, from: Vec3, dir: Vec2, reach: f32, near: f32) ->
         let s = reach * k as f32 / 25.0;
         for lane in [-1.0f32, 0.0, 1.0] {
             let p = Vec2::new(from.x, from.z) + dir * s + side * lane;
-            let h = ground.height(p.x, p.y);
+            let h = ground.about(p.x, p.y);
             if s <= near { floor = floor.max(h); }
             let up = h + CLEARANCE - from.y;
             // The last stretch before it is not for climbing any more.

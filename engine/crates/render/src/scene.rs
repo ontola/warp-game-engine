@@ -613,6 +613,15 @@ pub struct Graphics {
     /// `KERN_INSTANCE_GROUPS`, `KERN_SUN_INSTANCE_GROUPS` and
     /// `KERN_HEADLIGHT_INSTANCE_GROUPS` (1 or 0) override per pass.
     pub instance_groups: bool,
+    /// Above 0: keep the shared sun map's still casters (everything outside
+    /// `dynamic_instances`, wind and skinning) from frame to frame and draw
+    /// only what moves over a copy of them. The value is how many metres the
+    /// cameras may travel before the still casters are drawn again (0 to 128);
+    /// the map covers that much more ground, so its texels grow with it. For
+    /// scenes whose sun map is mostly still, without a GPU forest: a fixed
+    /// stage with large trees or buildings. `KERN_STATIC_SUN_CACHE` (1 or 0)
+    /// and `KERN_SUN_CACHE_GUARD_METRES` override.
+    pub still_sun_guard_m: f32,
 }
 
 /// Optional game-authored WGSL, installed with this scene.
@@ -1183,7 +1192,9 @@ impl Scene {
     /// `aux` data is in place; one volume per scene.
     pub fn reserve_irradiance_volume(&mut self, grid: crate::irradiance_volume::Grid) -> Result<(), String> {
         if self.irradiance_volume.is_some() || self.irradiance_atlas.is_some() { return Err("the scene already has an irradiance volume".into()); }
-        let words = crate::irradiance_volume::pack(&grid, &vec![Default::default(); grid.count()])?;
+        let mut words = crate::irradiance_volume::pack(&grid, &vec![Default::default(); grid.count()])?;
+        // Plain, not UNIFORM: a game may write its probes behind this header.
+        words[7] = 0;
         // Offset 0 means "no volume" to the shader.
         if self.aux.is_empty() { self.aux.push(0); }
         if self.aux.len() + words.len() >= 1 << 24 { return Err("aux too large for an irradiance volume offset".into()); }

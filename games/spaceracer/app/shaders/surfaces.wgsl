@@ -156,11 +156,37 @@ fn sr_voronoi(p:vec3<f32>)->vec3<f32>{
     }}}
     return vec3<f32>(sqrt(first),sqrt(second)-sqrt(first),id);
 }
+// Flat cells: distance to the nearest seed, to the nearest border, and a random per cell.
+fn sr_cells(p:vec2<f32>)->vec3<f32>{
+    let cell=floor(p);let f=fract(p);var first=8.0;var second=8.0;var id=0.0;
+    for(var x=-1;x<=1;x++){for(var y=-1;y<=1;y++){
+        let o=vec2<f32>(f32(x),f32(y));let h=sr_hash(cell+o);
+        let r=o+0.5+0.8*(vec2<f32>(h,fract(h*57.31))-0.5)-f;let d=dot(r,r);
+        if d<first{second=first;first=d;id=fract(h*913.7);}else if d<second{second=d;}
+    }}
+    return vec3<f32>(sqrt(first),sqrt(second)-sqrt(first),id);
+}
+// Sunlight focused by the waves overhead: a net of bright lines drifting over
+// everything under water, about 1 on average. It scales the albedo, so what
+// lies in shadow keeps only what little light it has. Projected along the sun,
+// so the net runs on over walls and ledges.
+// `scale` is meshes per metre, `strength` 0 to 1.
+fn sr_caustics(p:vec3<f32>,time:f32,fp:f32,scale:f32,strength:f32)->f32 {
+    let near=strength*(1.0-smoothstep(0.06,0.35,fp*scale));
+    if near<=0.0 {return 1.0;}
+    let sun=light.sun_dir.xyz;
+    let q=(p.xz-sun.xz*(p.y/max(abs(sun.y),0.35)))*scale;
+    let bend=vec2<f32>(sr_noise(q*0.7+vec2<f32>(0.0,time*0.16)),sr_noise(q*0.7+vec2<f32>(17.3-time*0.13,4.1)))*1.9;
+    let a=1.0-abs(2.0*sr_noise(q+bend+vec2<f32>(time*0.21,0.0))-1.0);
+    let b=1.0-abs(2.0*sr_noise(q*1.37-bend.yx+vec2<f32>(5.2,time*0.24))-1.0);
+    let net=pow(max(a,b*0.97),7.0);
+    return 1.0+near*(0.72+1.7*net-1.0);
+}
 fn game_surface(s:SurfaceIn)->SurfaceOut {
     let uv=s.uv0*s.bary.x+s.uv1*s.bary.y+s.uv2*s.bary.z;
     let fp=max(length(s.dx),length(s.dy));
     var o=SurfaceOut(s.tint,s.n,s.rough,s.metal,vec3<f32>(0));
-    if s.kind==0u || s.kind==26u || s.kind==27u || s.kind==28u { // Road (28: rain-wet city asphalt): metres along ribbon, normalized lateral position.
+    if s.kind==0u || s.kind==26u || s.kind==27u || s.kind==28u || s.kind==29u { // Road (28: rain-wet city asphalt, 29: living membrane): metres along ribbon, normalized lateral position.
         let variation=sr_noise(s.p.xz*0.11);
         // Aggregate: stones a few centimetres across in a dark binder, faded
         // to their mean once a pixel covers several of them.
@@ -210,14 +236,23 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
             let tile = vec2<f32>(uv.x*5.0,uv.y/11.0+fract(col*0.5));
             let cell = abs(fract(tile)-0.5);
             let joint = smoothstep(0.472,0.492,max(cell.x,cell.y))*fade;
-            let glaze = 0.82+0.20*sr_hash(floor(tile));
-            let colour = mix(s.tint,vec3<f32>(0.51,0.57,0.61),0.38);
+            // Every slab its own cut of stone: tone, warmth and a slight tilt.
+            let cut = sr_hash(floor(tile));let warm = fract(cut*71.7);
+            let glaze = 0.52+0.34*cut;
+            let colour = mix(s.tint,vec3<f32>(0.51,0.57,0.61),0.38)*mix(vec3<f32>(1.10,0.92,0.78),vec3<f32>(0.90,0.98,1.08),warm);
+            let tilt = (vec3<f32>(cut,0.5,warm)-0.5)*0.07;
+            o.normal = normalize(o.normal+tilt-s.n*dot(tilt,s.n));
             o.albedo = colour*glaze*(0.95+0.1*micro)*(1.0-0.76*joint);
             o.metal = 0.05;
             o.rough = 0.48-0.09*variation;
             o.emission *= 0.23;
             let pin = smoothstep(0.39,0.42,min(cell.x,cell.y))*(1.0-joint)*fade;
             o.albedo *= 1.0-0.52*pin;
+            // Bedding of the stone and hairline cracks across some slabs.
+            let bed = sr_noise(vec2<f32>(uv.x*7.0+cut*31.0,uv.y*0.9))*0.6+sr_noise(vec2<f32>(uv.x*40.0,uv.y*2.6+cut*17.0))*0.4*fade;
+            o.albedo *= 0.80+0.36*bed;
+            let crack = sr_line(tile.y-floor(tile.y)-0.5+(sr_noise(vec2<f32>(uv.x*22.0,cut*90.0))-0.5)*0.5,0.0012,0.0006+fp*0.06)*step(0.72,cut)*fade;
+            o.albedo *= 1.0-0.6*crack;
             // Weathering: thrust-scoured racing lines, grime settled in the
             // grout, and dust drifted onto the slabs towards the shoulders.
             let scoured = smoothstep(0.2,0.06,abs(x-0.42))*mix(0.4,1.0,sr_noise(vec2<f32>(uv.x*90.0,uv.y*0.08)));
@@ -238,6 +273,28 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
             o.rough = 0.24+0.08*micro;
             o.emission *= 0.65;
             o.emission += vec3<f32>(1.0,0.34,0.055)*s.scale*0.42*sr_line(x-0.066,0.004,0.002+fp*0.01);
+            o.albedo *= sr_caustics(s.p,s.time,fp,0.075,1.0);
+        } else if s.kind==29u {
+            // Tissue: flattened cells with a dark nucleus under a wet skin,
+            // their walls lit by a pulse that runs ahead along the track.
+            let q = vec2<f32>(uv.x*4.6,uv.y/7.5)+(vec2<f32>(sr_noise(uv*vec2<f32>(9.0,0.31)),sr_noise(uv*vec2<f32>(9.0,0.31)+7.0))-0.5)*0.35;
+            let c = sr_cells(q);
+            let blur = clamp(fp*0.16,0.0,0.5);
+            let far = smoothstep(1.2,5.0,fp);
+            let wall = mix(1.0-smoothstep(0.035,0.10+blur,c.y),0.16,far);
+            let halo = mix(1.0-smoothstep(0.0,0.42,c.y),0.35,far);
+            let nucleus = (1.0-smoothstep(0.13,0.17+blur,c.x+0.05*(micro-0.5)))*(1.0-far);
+            let hue = mix(vec3<f32>(0.20,0.075,0.12),vec3<f32>(0.085,0.10,0.17),c.z);
+            o.albedo = hue*(0.75+0.5*variation)*(1.0+0.5*halo);
+            o.albedo = mix(o.albedo,vec3<f32>(0.045,0.018,0.05),nucleus*0.85);
+            o.albedo = mix(o.albedo,vec3<f32>(0.075,0.17,0.16),wall*0.8);
+            // Dark racing lines, as everywhere: the thrust dries the skin.
+            o.albedo *= 1.0-0.35*scour;
+            o.metal = 0.0;
+            o.rough = 0.34+0.14*micro+0.2*scour;
+            let pulse = pow(0.5+0.5*sin(uv.y*0.035-s.time*2.2),6.0);
+            o.emission = vec3<f32>(0.10,0.75,0.58)*s.scale*wall*(0.02+0.22*pulse)
+                +vec3<f32>(0.55,0.12,0.30)*s.scale*nucleus*(0.02+0.05*pulse);
         }
         let tick = step(0.44,fract(uv.y/6.0+1.9*x));
         let curb = mix(vec3<f32>(0.94,0.62,0.24),vec3<f32>(0.08,0.09,0.12),tick);
@@ -388,6 +445,24 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
         let bed=vec3<f32>(0.045,0.04,0.026); // peaty forest silt
         let w=warp_water(s.p,s.dir,light.sun_dir.xyz,s.time,fp,depth,bed,s.tint);
         o.albedo=w.albedo;o.normal=w.normal;o.rough=w.rough;o.metal=0.0;
+    } else if s.kind==30u { // Falling water: strands that race down, white where they break.
+        // Across the sheet, whichever way it faces; `fall` runs with the water.
+        let across=select(s.p.x,s.p.z,abs(s.n.x)>abs(s.n.z));
+        let fall=s.p.y+s.time*30.0;
+        let detail=1.0-smoothstep(0.25,1.6,fp);
+        let sway=(sr_noise(vec2<f32>(across*0.12,fall*0.018))-0.5)*3.0;
+        let broad=sr_noise(vec2<f32>((across+sway)*0.42,fall*0.028));
+        let strand=mix(0.5,sr_noise(vec2<f32>((across+sway)*1.7,fall*0.07+broad*2.0)),detail);
+        let spray=mix(0.5,sr_noise(vec2<f32>(across*5.0,fall*0.5)),detail);
+        // Pools of foam where it lands or spills over: churn, no strands.
+        let churn=sr_noise(s.p.xz*0.35+vec2<f32>(s.time*0.8,-s.time*0.6))*0.6+sr_noise(s.p.xz*1.1-s.time)*0.4;
+        let flat=smoothstep(0.45,0.9,abs(s.n.y));
+        let water=mix(broad*0.45+strand*0.4+spray*0.15,churn*0.6+0.35,flat);
+        let white=smoothstep(0.62-0.5*s.scale,0.95-0.5*s.scale,water);
+        o.albedo=mix(s.tint*(0.7+0.6*strand),vec3<f32>(0.80,0.88,0.90),white*0.92);
+        o.rough=mix(0.18,0.75,white);o.metal=0.0;
+        let side=normalize(vec3<f32>(s.n.z,0.0,-s.n.x)+vec3<f32>(1e-4,0.0,0.0));
+        o.normal=normalize(s.n+side*(strand-0.5)*0.9*(1.0-flat));
     } else if s.kind==4u {
         o.albedo=sr_sandstone(s.p,s.n,1.0-smoothstep(0.3,1.5,fp)).rgb;o.rough=0.86;o.metal=0.0;
     } else if s.kind==5u {
@@ -425,8 +500,8 @@ fn game_surface(s:SurfaceIn)->SurfaceOut {
             let hue=sr_noise(s.p.xz*0.006+s.p.y*0.004);let colony=mix(vec3<f32>(0.62,0.3,0.16),vec3<f32>(0.42,0.22,0.42),smoothstep(0.3,0.7,hue));
             let cover=smoothstep(0.56,0.72,sr_noise(face*0.12)*0.55+sr_noise(face*0.37+3.0)*0.3+sr_noise(face*1.4)*0.15*detail);
             o.albedo=mix(mix(vec3<f32>(0.36,0.36,0.3),vec3<f32>(0.56,0.54,0.44),patchiness),mix(reef,colony,cover*0.7),rock);
-            let caustic=pow(0.5+0.5*sin(s.p.x*0.17+sin(s.p.z*0.12+s.time)*2.0)*sin(s.p.z*0.19+s.time*0.7),10.0);
-            o.emission=o.albedo*vec3<f32>(0.55,0.9,1)*caustic*250.0*max(s.n.y,0.0);
+            // Wide and soft on the land, and only where the light falls on it.
+            o.albedo*=sr_caustics(s.p,s.time,fp,0.026,0.5*smoothstep(0.25,0.85,s.n.y));
         }
     }
     if s.kind==9u {

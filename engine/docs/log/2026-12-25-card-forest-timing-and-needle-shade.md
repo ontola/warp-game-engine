@@ -1,0 +1,49 @@
+# Card forest: timing in motion, and shade between needles
+
+25 December 2026, after [voxels or cards](2026-12-24-forest-voxels-or-cards.md).
+
+## Timing
+
+Commit 3e9c5b62, RTX 5070 Ti, `terrain_fly` seed 1, default Swiss style,
+2560x1440 native, one view, headless, no game running. Whole-frame GPU time in
+ms, p50 / p95, two rounds. Warmup left out (120 frames still, 200 in flight).
+
+| Scene | No trees | Voxel forest | Card forest |
+|---|---|---|---|
+| On the ground | 5.38 / 5.57, 5.29 / 5.46 | 19.56 / 21.39, 19.57 / 21.28 | 9.55 / 10.02, 9.44 / 9.93 |
+| From above | 4.35 / 4.52, 4.26 / 4.43 | 13.88 / 15.94, 13.93 / 15.77 | 8.61 / 8.99, 8.49 / 9.34 |
+| Flying at 80 m/s | 6.49 / 9.09, 6.37 / 8.89 | 16.18 / 22.09, 16.03 / 21.91 | 8.59 / 10.06, 8.53 / 9.88 |
+
+Cards stand to 1200 m, voxel trees to 2500 m. Voxels cut to 1200 m took
+14.95 / 19.66 in flight (one run), so reach explains about 1.2 of the 7.5 ms.
+Cards draw no shrubs. CPU time per frame in flight with cards: p99 6.4 and
+6.2 ms, at most 8.3. No frame of 900 took over 25 ms including readback.
+
+The largest card forest passes (ground / above / flight): shading terrain
+4.13 / 3.96 / 4.06 (without trees 2.59 / 2.02 / 3.71), shading the rest
+1.18 / 1.11 / 0.59, sun shadow raster 1.13 / 0.87 / 0.78, occluder raster
+0.50 / 0.38 / 0.21.
+
+## Flat leaves near the camera
+
+At 1440p the nearest conifers still wore smooth sheets instead of needles. Not
+the mips: the atlas itself was one even green wherever needles overlap,
+because the bake kept their colour and dropped their depth. The bake now
+darkens what lies behind other needles, at 2, 6 and 16 cm. At 2 and 7 cm alone
+it hardly showed: ten metres away a pixel covers about a centimetre, which
+averages needles and leaves only shoots. Triangles, coverage and shaders are
+unchanged.
+
+The shipped trees were also older than the plant library's present greens.
+Rebaked, birch and oak no longer glow in shade. In Donut Patrol the darker
+oaks looked worse against the light, so it and Space Racer keep their files.
+Leaf files grow about 18 % with the best PNG compression. Pictures on lavapipe,
+not timed.
+
+## Dark trees far away
+
+Trees went dark where strips take over. Without strips the same picture was
+evenly lit. Mean linear green of the light model against its strips: spruce
+0.083 / 0.028, pine 0.117 / 0.048, broadleaf 0.113 / 0.052. The card forest now
+scales the strip material to the model's mean, and the slope reads as one
+forest. Sideways, SpaceRacer and Donut Patrol keep the darker strips.

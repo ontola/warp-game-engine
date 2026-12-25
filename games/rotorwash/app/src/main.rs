@@ -17,10 +17,12 @@
 mod fly;
 mod art;
 mod bake;
+mod camp;
 mod displays;
 mod game;
 mod hands;
 mod kit;
+mod land;
 mod menu;
 mod models;
 mod rig;
@@ -42,7 +44,7 @@ fn main() -> Result<(), String> {
     // still looks right. A variable set to 0 switches it off again.
     let vr = ["--vr", "--vr-shot", "--vr-bench"].iter().any(|k| has(k));
     if vr {
-        for name in ["KERN_COMPACT_SHADE", "KERN_FOOTPRINT_LOD", "KERN_FOREST_CARDS"] {
+        for name in ["KERN_COMPACT_SHADE", "KERN_FOOTPRINT_LOD", "KERN_FOREST_CARDS", "KERN_COMPACT_MIRROR"] {
             if std::env::var_os(name).is_none() { unsafe { std::env::set_var(name, "1"); } }
         }
     }

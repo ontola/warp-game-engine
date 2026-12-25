@@ -103,7 +103,7 @@ the loading report must show it.
    split kernels now (with the switch on or off). The browser splits by
    default since 10 December 2026 (`log/2026-12-10-split-shade-in-chrome.md`).
    *Cars, terrain, grass, tracks and meadow, 22 December 2026*
-   (`KERN_SPLIT_CLASSES`, on in a browser): those scenes split as well. The
+   (`KERN_SPLIT_CLASSES`): those scenes split as well. The
    terrain's surface is a kernel of its own (`shade_full_terrain_surface`),
    the terms and light kernels take all pixels. What a car part and terrain
    store on top (coat, glint; field sun, grass cover, tree shadow) fits in

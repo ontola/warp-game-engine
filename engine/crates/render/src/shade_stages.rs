@@ -45,7 +45,7 @@ fn steps(entry: &str) -> &'static [Step] {
     match entry {
         "shade" => FULL,
         "shade_full_surface" | "shade_full_terrain_surface" | "shade_full_game_surface" => SURFACE,
-        "shade_full_terms" => TERMS,
+        "shade_full_terms" | "shade_full_terms_ao" => TERMS,
         "shade_full_light_terms" => LIGHT_TERMS,
         "shade_full_light" => LIGHT_ONLY,
         "shade_compact" => COMPACT,

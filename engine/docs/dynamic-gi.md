@@ -181,6 +181,11 @@ renderer.set_reflection_probes(&[ProbeBox { capture: Vec3::new(0.0, 1.5, -13.5),
   10.7 ms, `KERN_REFLECTION_PROBES=0`).
 - Open: the capture has no live bounce of its own. Probes are for rooms:
   outdoors the sky and the irradiance volume stay the fallback.
+- A probe that follows the camera (`set_reflection_probe_interval(u32::MAX)`,
+  captured again only when its box moves) can spread its six faces with
+  `Renderer::set_reflection_probe_faces(1)`: a sixth of the cost per frame, for
+  surroundings that stand still. The last whole capture and its box stay in use
+  until the new one is complete, so reflections never blink out.
 - `Lighting::debug` 27 shows the probes' reflection, 28 the same as a
   mirror (magenta: no box).
 

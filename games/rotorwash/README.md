@@ -159,8 +159,8 @@ pixels wide alike: a view more is fixed work.
 | --- | --- |
 | `sim/` (package `rotorwash`) | everything that decides: flight model (`flight.rs`), aircraft systems and the start-up (`systems.rs`), cockpit switches and picking (`cockpit.rs`), mission (`mission.rs`), the world tick (`lib.rs`). No renderer; `cargo test -p rotorwash`. |
 | `data/cockpit.luau` | where every panel, switch plate, switch and display sits, per seat, and what is printed there. Switches are read at each new sortie (Enter); the modelled parts at the next start. |
-| `data/mission.luau` | checklist, objective and targets. Read at each new sortie. |
-| `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
+| `data/mission.luau` | checklist, objective, targets and what stands round them (`scenery`, shapes in `app/src/camp.rs`; a change there shows after a restart). |
+| `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), the camp (`camp.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
 | `sim/src/crew.rs` | the computer crew: an AI pilot that works the checklist, lifts off and flies the route to a hold short of the objective; an AI gunner that finds and shoots targets. | |
 | `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Judge a change with `warp-audio render FILE --sound NAME`. The rotor and the engines are held to recordings of real helicopters, by octave and by pulse (noise bursts at 19 Hz, no clean tones); the recordings are on branch `claude/rotorwash-media`, `ref/`. |
 | `assets/apache/` | the airframe, copied from Donut Patrol (CC BY 4.0, see its CREDITS.md). |
@@ -174,7 +174,7 @@ update), and turns `World::buildings` off.
 
 `--studio "SHOTS"` draws the aircraft without the terrain in under a minute, for
 work on the cockpit: `pilot YAW PITCH PATH [FOV]`, `gunner ...`, `outside YAW
-PATH`, `target K PATH [hot]`, and `shoot K ROUNDS`, `wreck K`, `hot`, `cold`, `press SEAT SWITCH` in between,
+PATH`, `target K PATH [hot]`, `camp K PATH`, and `shoot K ROUNDS`, `wreck K`, `hot`, `cold`, `press SEAT SWITCH` in between,
 separated by `;`.
 
 `--do "STEPS"` runs without a window and prints state JSON. Steps: `wait S`,
@@ -206,7 +206,8 @@ Open:
 - VR: 90 frames a second is not steady, and the trees are why. Low over the forest at
   1822x1962 an eye, native, compact shade (RTX 5070 Ti, headless): GPU p50/p95 13.1/15.6 ms,
   without trees 5.4/6.4; voxel budgets, error scale and tree radius win 1 ms at most. The headset
-  runs with `KERN_COMPACT_SHADE=1 KERN_FOOTPRINT_LOD=1 KERN_FOREST_CARDS=1`, native, scale 0.73 and no clouds unless
+  runs with `KERN_COMPACT_SHADE=1 KERN_FOOTPRINT_LOD=1 KERN_FOREST_CARDS=1
+  KERN_COMPACT_MIRROR=1`, native, scale 0.73 and no clouds unless
   a variable says otherwise. `RW_FULL_BLASTS=0` lowers the explosions for measuring. Before that, headless on an RTX 5070 Ti at 1728x1824 an
   eye, `temporal-quality`, p50/p95 GPU ms: in flight 8.3/10.7, gunner's cockpit
   10.6/13.1, on the pad among the trees 13.0/16.4 (11.1 is 90). In the headset the last

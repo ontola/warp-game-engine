@@ -179,7 +179,9 @@ pub fn generate(race: &Race) -> Arc<Landscape> {
     })
 }
 use glam::Vec3Swizzles;
-pub async fn mesh(scene: &mut Scene, t: &Landscape, material: u32) {
+/// The land in 16 x 16 cell chunks. `water`: the level of a lake over it
+/// (negative infinity: none).
+pub async fn mesh(scene: &mut Scene, t: &Landscape, material: u32, water: f32) {
     for cz in (0..t.cells).step_by(16) {
         for cx in (0..t.cells).step_by(16) {
             let mut p = Primitive {
@@ -217,8 +219,15 @@ pub async fn mesh(scene: &mut Scene, t: &Landscape, material: u32) {
                     }
                 }
             }
+            let sunk = p.vertices.iter().all(|v| v.pos[1] < water);
             let m = scene.add_mesh(&p.mesh());
+            let first = scene.instances.len();
             scene.add_instance(m, glam::Affine3A::IDENTITY);
+            // Land under the lake casts no shadow; its far rim would only
+            // widen the stage's sun map and coarsen its texels.
+            if sunk {
+                for i in &mut scene.instances[first..] { i.flags |= render::scene::NO_SHADOW; }
+            }
             render::slowly::pause().await;
         }
     }
