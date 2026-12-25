@@ -398,7 +398,7 @@ fn shade_voxel(px: vec2<i32>, size: vec2<u32>, dir: vec3<f32>, depth: f32) {
     // A camera-anchored far map (far_sun.rs, streamed forests) holds the
     // neighbours past the shared map too: crowns keep the maps' pairing.
     let anchored = far_sun.params.z > 0.5 && far_sun.params.w < 0.5;
-    if sun_coverage_fade(light.shadow_view_proj, p, 0.45) < 1.0 || anchored {
+    if shared_sun_fade(p) < 1.0 || anchored {
         // Lift the receiver toward the sun by most of a sun-map voxel cell:
         // the pixel lies on its own cell's splat, which the map holds at
         // the same depth, so every crown half-shadowed itself. With cells
@@ -418,7 +418,7 @@ fn shade_voxel(px: vec2<i32>, size: vec2<u32>, dir: vec3<f32>, depth: f32) {
     }
     // Out there its neighbours' shade is folded into its own: the plant's
     // full transmittance instead of the square root the maps pair with.
-    var outside = sun_coverage_fade(light.shadow_view_proj, p, 0.45);
+    var outside = shared_sun_fade(p);
     if anchored {outside *= sun_coverage_fade(far_sun.view_proj, p, far_sun.params.y);}
     // Inside the maps the crown's own transmittance counts in full: with
     // sqrt(own) (the maps were meant to supply the rest, but at 1 m cells and
@@ -2217,6 +2217,12 @@ fn sun_coverage_fade(projection: mat4x4<f32>, p: vec3<f32>, blend_start: f32) ->
     return max(smoothstep(blend_start, 1.0, edge), smoothstep(0.0, 1.0, depth_edge));
 }
 
+// How far p has left the shared sun map (1: all the way). frame.rs sets where
+// that starts: SHARED_SUN_FADE, or SUN_AREA_FADE for a fixed area.
+fn shared_sun_fade(p: vec3<f32>) -> f32 {
+    return sun_coverage_fade(light.shadow_view_proj, p, light.near_levels.w);
+}
+
 // Stage-wide texels can span metres. Evaluate receiver depth at each tap,
 // instead of comparing sloped ground to a single centre depth (striped acne).
 fn stage_sun_visibility(p:vec3<f32>,plane_n:vec3<f32>)->f32 {
@@ -2457,9 +2463,9 @@ fn shadow_detail_receiver(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, voxel_
         vis = shadow_filter(shadow_tex, light.shadow_view_proj, light.sky.w, receiver, n, plane_n);
         // The outer map uses actual alpha-tested tree geometry, not the coarse
         // density field that wrongly buried sunlit crowns in their own shadow.
-        // Over the outer 55 % of the map: sharp tree shadows thin out into the
+        // Over the outer part of the map (55 % of it round the views): sharp tree shadows thin out into the
         // coarse distant field instead of meeting it at a line.
-        let coverage_fade = sun_coverage_fade(light.shadow_view_proj, p, 0.45);
+        let coverage_fade = shared_sun_fade(p);
         if coverage_fade > 0.0 && (far_sun.params.z > 0.5 || sun_pages_counts().z != 0u || gi.vol_dims.w != 0u) {
             vis = mix(vis, distant_sun_visibility(p,n,plane_n), coverage_fade);
         }
@@ -3686,7 +3692,7 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
     // size, and per pixel in shade it cost a tenth of the frame.
     var sun_transmittance = 1.0;
     let l = light.sun_dir.xyz;
-    if gi.vol_dims.w != 0u && (gi.vol_dims.w & 4u) == 0u && sun_coverage_fade(light.shadow_view_proj, p, 0.45) > 0.0 {
+    if gi.vol_dims.w != 0u && (gi.vol_dims.w & 4u) == 0u && shared_sun_fade(p) > 0.0 {
         sun_transmittance = transmittance(p + n * sign(dot(n, l) + 1e-4) * 0.2, l, 50.0);
     }
     if (m.flags & 32768u) == 0u {
@@ -5037,7 +5043,7 @@ fn sun_shadows(g: FullPixel, s: FullSurface, q: LightPoint) -> vec2<f32> {
     let l = light.sun_dir.xyz;
     let sun = max(dot(s.n, l), 0.0);
     // A woodland-only map still needs terrain blockers throughout its footprint.
-    if TERRAIN_COARSE && SHADE_CLASS != 2u && terrain_pixel && sun_coverage_fade(light.shadow_view_proj, p, 0.45) > 0.0
+    if TERRAIN_COARSE && SHADE_CLASS != 2u && terrain_pixel && shared_sun_fade(p) > 0.0
         && (far_sun.params.z <= 0.5 || far_sun.params.w < 0.0 || sun_coverage_fade(far_sun.view_proj, p, far_sun.params.y) > 0.0) {
         coarse_sun_transmittance = coarse_sun_at(px, depth);
     }

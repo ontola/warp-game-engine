@@ -2093,6 +2093,7 @@ impl Game for LuaGame {
             frame.renderer_mut().ok_or("no renderer")?.set_water_wakes(gpu, wakes, render_time);
         }
         let r = frame.renderer().ok_or("no renderer")?;
+        r.set_sun_area(c.light.shadow_area)?;
         // Authored detail levels follow this frame's cameras.
         let level_views: Vec<crate::world::LevelView> = c.roster.iter()
             .filter_map(|p| p.view.filter(|&v| v < shown).map(|v| (v, p.cam_prev.towards(&p.cam, frame.alpha))))
