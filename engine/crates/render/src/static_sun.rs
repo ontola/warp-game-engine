@@ -6,9 +6,16 @@
 //! This is min(static, dynamic), not a blurred or rest-pose shadow proxy.
 //! No camera visibility list may be used to construct either caster list.
 //!
-//! One additional Depth32Float map costs 64 MiB at 4096 square. There is no
-//! second dynamic map or fullscreen merge. The caller times the GPU copy and
+//! One additional Depth32Float map costs 64 MiB at 4096 square, two with the
+//! next map drawn ahead. There is no second dynamic map or fullscreen merge. The caller times the GPU copy and
 //! both caster passes separately, and commits the cache only after submit.
+//!
+//! Moving cameras leave the guard every second or so, and drawing the whole
+//! map in that frame was a hitch (3.4 ms in Sideways with four players). So
+//! the next map is drawn ahead (`Ahead`): when the cameras come near the edge
+//! of the guard, one strip of it a frame in a second depth map with its own
+//! owner list, and both are swapped in once it is whole. A camera cut, or
+//! anything that changes the casters, still draws the map at once.
 
 use crate::{Gpu, scene::{Scene, GpuInstance, GeometryCategory, FOLIAGE, NO_SHADOW,
     LIVE_GRASS, WIND_GRASS, PART_WIND}};
@@ -68,6 +75,39 @@ impl GuardedAnchor {
         self.previous=Some((anchor,sun_key,extent.to_bits()));
         Ok((anchor,true))
     }
+
+    /// Metres the receivers can still move, in any direction, before `update`
+    /// recentres. Negative: it recentres now. None before the first update.
+    pub fn slack(&self, receivers: &[Vec3], sun: Vec3, extent: f32, support_m: f32) -> Option<f32> {
+        let (anchor,sun_key,previous_extent)=self.previous?;
+        if sun.to_array().map(f32::to_bits)!=sun_key || extent.to_bits()!=previous_extent {return None;}
+        let z=sun.normalize(); let up=if z.y.abs()>0.99{Vec3::Z}else{Vec3::Y};
+        let x=up.cross(z).normalize(); let y=z.cross(x);
+        let far=receivers.iter().map(|p|x.dot(*p-anchor).abs().max(y.dot(*p-anchor).abs())).fold(0.0f32,f32::max);
+        Some(FULL_COVERAGE_NDC*extent-support_m-far)
+    }
+
+    /// Take over the anchor of a map drawn ahead. `update` still checks that
+    /// it covers the receivers.
+    pub fn adopt(&mut self, anchor: Vec3, sun: Vec3, extent: f32) {
+        self.previous=Some((anchor,sun.to_array().map(f32::to_bits),extent.to_bits()));
+    }
+}
+
+/// How far ahead of the guard's edge the next map starts: the way the fastest
+/// camera goes in the frames its strips take, half as much again and two frames
+/// to spare, and at most half the guard.
+pub fn ahead_metres(moved_m: f32, strips: u32, guard_m: f32) -> f32 {
+    if moved_m.is_finite() {(moved_m*1.5*(strips+2) as f32).min(guard_m*0.5)} else {0.0}
+}
+
+/// Cull planes `[left, right]` of strip `index` of `strips` across a sun map,
+/// from the map's own left and right planes. A caster that lies across an edge
+/// is drawn in both strips, at the same depth.
+pub fn strip_planes(view_proj: Mat4, index: u32, strips: u32) -> [[f32;4];2] {
+    let m=view_proj.transpose();
+    let at=|i:u32|2.0*i as f32/strips as f32-1.0;
+    [m.x_axis-m.w_axis*at(index), m.w_axis*at(index+1)-m.x_axis].map(|p|(p/p.truncate().length()).to_array())
 }
 
 /// Counts describe source owners, not selected clusters or raster triangles.
@@ -145,30 +185,43 @@ impl Partition {
         else{class(source,self.animated[owner],frozen)}
     }
     fn rebuild(&mut self) {
-        self.words.fill(0);
-        self.counts = CasterCounts::default();
+        let mut words = std::mem::take(&mut self.words);
+        self.counts = self.list(&self.frozen, &mut words);
+        self.words = words;
+    }
+
+    /// Write the owner lists for these frozen trees into `words`.
+    fn list(&self, frozen: &[bool], words: &mut [u32]) -> CasterCounts {
+        words.fill(0);
+        let mut counts = CasterCounts::default();
         let n = self.sources.len();
         let static_start = 4 + n;
         let dynamic_start = static_start + n;
-        self.words[2] = static_start as u32;
-        self.words[3] = dynamic_start as u32;
+        words[2] = static_start as u32;
+        words[3] = dynamic_start as u32;
         for (owner, source) in self.sources.iter().enumerate() {
-            let kind = self.kind(owner,source,self.frozen[owner]);
-            self.words[4 + owner] = kind;
+            let kind = self.kind(owner,source,frozen[owner]);
+            words[4 + owner] = kind;
             match kind {
                 STATIC => {
-                    self.words[static_start + self.counts.static_casters as usize] = owner as u32;
-                    self.counts.static_casters += 1;
+                    words[static_start + counts.static_casters as usize] = owner as u32;
+                    counts.static_casters += 1;
                 }
                 DYNAMIC => {
-                    self.words[dynamic_start + self.counts.dynamic_casters as usize] = owner as u32;
-                    self.counts.dynamic_casters += 1;
+                    words[dynamic_start + counts.dynamic_casters as usize] = owner as u32;
+                    counts.dynamic_casters += 1;
                 }
-                _ => self.counts.skipped += 1,
+                _ => counts.skipped += 1,
             }
         }
-        self.words[0] = self.counts.static_casters;
-        self.words[1] = self.counts.dynamic_casters;
+        words[0] = counts.static_casters;
+        words[1] = counts.dynamic_casters;
+        counts
+    }
+
+    fn is_frozen(source: &GpuInstance, cameras: &[Vec3], radius: f32) -> bool {
+        let root = glam::Vec2::new(source.rows[0][3], source.rows[2][3]);
+        !cameras.is_empty() && cameras.iter().all(|c| root.distance(glam::Vec2::new(c.x, c.z)) >= radius)
     }
 
     /// Mark trees whose root is at least `radius` (horizontal) from every
@@ -176,9 +229,7 @@ impl Partition {
     fn pin_frozen(&mut self, cameras: &[Vec3], radius: f32) -> bool {
         let mut changed = false;
         for (owner, source) in self.sources.iter().enumerate() {
-            let root = glam::Vec2::new(source.rows[0][3], source.rows[2][3]);
-            let frozen = !cameras.is_empty() && cameras.iter()
-                .all(|c| root.distance(glam::Vec2::new(c.x, c.z)) >= radius);
+            let frozen = Self::is_frozen(source, cameras, radius);
             if frozen != self.frozen[owner] {
                 let before = self.kind(owner,source,self.frozen[owner]);
                 self.frozen[owner] = frozen;
@@ -265,17 +316,43 @@ impl Content {
     }
 }
 
+/// The next still map, drawn a strip a frame while the current one is in use.
+pub struct Ahead {
+    pub key: SunRasterKey,
+    pub anchor: Vec3,
+    /// Freeze radius and cameras its still trees are pinned round.
+    pub pin: Option<(f32, Vec<Vec3>)>,
+    counts: CasterCounts,
+    strips: u32,
+    drawn: u32,
+}
+
+impl Ahead {
+    pub fn static_casters(&self) -> u32 { self.counts.static_casters }
+    /// The strip to draw now and how many there are; None once it is whole.
+    pub fn next_strip(&self) -> Option<(u32, u32)> { (self.drawn < self.strips).then_some((self.drawn, self.strips)) }
+}
+
+/// What a map drawn ahead needs besides the map itself, swapped with the
+/// current one's when it is whole.
+struct Spare { owners: wgpu::Buffer, depth: wgpu::Texture, frozen: Vec<bool>, words: Vec<u32> }
+
 pub struct StaticSun {
     partition: Partition,
     owners: wgpu::Buffer,
     depth: wgpu::Texture,
     content: Content,
+    spare: Option<Spare>,
+    ahead: Option<Ahead>,
+    /// Where the cameras were in the last frame.
+    last: Vec<Vec3>,
 }
 
 impl StaticSun {
     /// Construct only when the experimental split-cache path is enabled.
     /// Allocation is retained across invalidations; no depth is valid initially.
-    pub fn new(gpu: &Gpu, scene: &Scene, size: u32) -> Result<Self, String> {
+    /// `ahead`: also keep a second map, to draw the next one ahead in.
+    pub fn new(gpu: &Gpu, scene: &Scene, size: u32, ahead: bool) -> Result<Self, String> {
         if size == 0 || size > gpu.limits.max_texture_dimension_2d {
             return Err("static sun size exceeds the device's 2D texture limit".into());
         }
@@ -289,11 +366,11 @@ impl StaticSun {
             || partition.sources.len().div_ceil(65535) > gpu.limits.max_compute_workgroups_per_dimension as usize {
             return Err("static sun owner dispatch exceeds device workgroup limits".into());
         }
-        let owners = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let owners = || gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("static/dynamic sun owner lists"), contents: bytemuck::cast_slice(&partition.words),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
         });
-        let depth = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        let depth = || gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("cached static sun depth"),
             size: wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 },
             mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
@@ -301,18 +378,78 @@ impl StaticSun {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        Ok(Self { partition, owners, depth, content: Content::default() })
+        let spare = ahead.then(|| Spare { owners: owners(), depth: depth(), frozen: partition.frozen.clone(), words: partition.words.clone() });
+        Ok(Self { owners: owners(), depth: depth(), partition, content: Content::default(), spare, ahead: None, last: Vec::new() })
     }
 
     pub fn owner_buffer(&self) -> &wgpu::Buffer { &self.owners }
     pub fn counts(&self) -> CasterCounts { self.partition.counts }
     pub fn texture(&self) -> &wgpu::Texture { &self.depth }
     /// Additional GPU memory only: cached depth and partition/list buffer.
-    pub fn gpu_bytes(&self) -> u64 { u64::from(self.depth.width()) * u64::from(self.depth.height()) * 4 + self.owners.size() }
+    pub fn gpu_bytes(&self) -> u64 {
+        (u64::from(self.depth.width()) * u64::from(self.depth.height()) * 4 + self.owners.size()) * (1 + u64::from(self.spare.is_some()))
+    }
+
+    /// The map being drawn ahead, with its depth and owner list.
+    pub fn ahead(&self) -> Option<(&Ahead, &wgpu::Texture, &wgpu::Buffer)> {
+        self.ahead.as_ref().zip(self.spare.as_ref()).map(|(a, s)| (a, &s.depth, &s.owners))
+    }
+
+    /// Metres the fastest camera went since the last call; endless after a
+    /// change in the number of cameras.
+    pub fn moved(&mut self, cameras: &[Vec3]) -> f32 {
+        let moved = if self.last.len() == cameras.len() {
+            self.last.iter().zip(cameras).map(|(a, b)| a.distance(*b)).fold(0.0, f32::max)
+        } else { f32::INFINITY };
+        self.last.clear();
+        self.last.extend_from_slice(cameras);
+        moved
+    }
+
+    /// Start the next map. `pin`: the freeze radius, the cameras, and the
+    /// guard round them (pin_frozen_trees); None keeps the current trees.
+    pub fn begin_ahead(&mut self, gpu: &Gpu, key: SunRasterKey, anchor: Vec3, pin: Option<(f32, Vec<Vec3>)>, guard_m: f32, strips: u32) {
+        let Some(spare) = self.spare.as_mut() else { return; };
+        match &pin {
+            Some((radius, cameras)) => for (frozen, source) in spare.frozen.iter_mut().zip(&self.partition.sources) {
+                *frozen = Partition::is_frozen(source, cameras, radius + guard_m);
+            },
+            None => spare.frozen.copy_from_slice(&self.partition.frozen),
+        }
+        let counts = self.partition.list(&spare.frozen, &mut spare.words);
+        gpu.queue.write_buffer(&spare.owners, 0, bytemuck::cast_slice(&spare.words));
+        self.ahead = Some(Ahead { key, anchor, pin, counts, strips: strips.max(1), drawn: 0 });
+    }
+
+    pub fn drop_ahead(&mut self) { self.ahead = None; }
+    /// The strip was submitted.
+    pub fn ahead_submitted(&mut self) { if let Some(a) = &mut self.ahead { a.drawn = (a.drawn + 1).min(a.strips); } }
+
+    /// Swap in the map drawn ahead, whole, as the current one.
+    pub fn adopt_ahead(&mut self) -> Option<Ahead> {
+        if self.ahead.as_ref()?.next_strip().is_some() { return None; }
+        let (ahead, spare) = (self.ahead.take()?, self.spare.as_mut()?);
+        std::mem::swap(&mut self.owners, &mut spare.owners);
+        std::mem::swap(&mut self.depth, &mut spare.depth);
+        std::mem::swap(&mut self.partition.frozen, &mut spare.frozen);
+        std::mem::swap(&mut self.partition.words, &mut spare.words);
+        self.partition.counts = ahead.counts;
+        self.content.submitted = Some(ahead.key);
+        Some(ahead)
+    }
 
     pub fn update_instances(&mut self, gpu: &Gpu, first: usize, instances: &[GpuInstance]) -> Result<bool, String> {
+        if let (Some(_), Some(spare)) = (&self.ahead, &self.spare) {
+            // A caster that is still in the next map only (a tree that moved).
+            let p = &self.partition;
+            let changed = instances.iter().enumerate().any(|(i, after)| p.sources.get(first + i).is_some_and(|before|
+                bytemuck::bytes_of(before) != bytemuck::bytes_of(after)
+                    && [before, after].iter().any(|s| p.kind(first + i, s, spare.frozen[first + i]) == STATIC)));
+            if changed { self.ahead = None; }
+        }
         let (dirty, membership) = self.partition.update(first, instances)?;
         if dirty { self.content.invalidate(); }
+        if dirty || membership { self.ahead = None; }
         if membership { gpu.queue.write_buffer(&self.owners, 0, bytemuck::cast_slice(&self.partition.words)); }
         Ok(dirty)
     }
@@ -323,6 +460,7 @@ impl StaticSun {
     /// the guard from its pinned position, so every static tree stays at
     /// rest. Invalidates cached depth when membership changes.
     pub fn pin_frozen_trees(&mut self, gpu: &Gpu, cameras: &[Vec3], radius: f32) -> bool {
+        self.ahead = None;
         let changed = self.partition.pin_frozen(cameras, radius);
         if changed {
             self.content.invalidate();
@@ -335,7 +473,7 @@ impl StaticSun {
     /// not expressed by update_instances. Keeping depth while merely changing
     /// sunlight strength or disabling sun rendering is safe; dawn's key and
     /// current source revision must still be checked before reuse.
-    pub fn invalidate(&mut self) { self.content.invalidate(); }
+    pub fn invalidate(&mut self) { self.content.invalidate(); self.ahead = None; }
     pub fn prepare(&self, key: SunRasterKey) -> StaticSunPlan { self.content.prepare(key) }
 
     /// If plan.redraw_static, the caller must FIRST encode the static-only
@@ -556,6 +694,22 @@ mod tests {
     }
 
     #[test]
+    fn strips_cover_the_map_and_meet() {
+        let vp=crate::stability::stable_shadow_depth(Vec3::new(40.,3.,-70.),Vec3::new(0.4,0.8,-0.2).normalize(),208.,4096,[-512.,512.]);
+        let inverse=vp.inverse();
+        for n in 0..=200 {
+            let x=n as f32/100.-1.;
+            let p=inverse.project_point3(Vec3::new(x*0.9999,0.3,0.5)).extend(1.);
+            let inside=|i|strip_planes(vp,i,4).iter().all(|q|glam::Vec4::from_array(*q).dot(p)>=0.);
+            let holders=(0..4).filter(|i|inside(*i)).count();
+            assert!(holders==1 || holders<=2 && (n%50==0),"{x}: {holders}");
+            // In metres: the distance to the strip's left edge.
+            let left=glam::Vec4::from_array(strip_planes(vp,0,4)[0]).dot(p);
+            assert!((left-(x*0.9999+1.)*208.).abs()<0.05,"{left}");
+        }
+    }
+
+    #[test]
     fn guarded_projection_holds_translation_but_recovers_cuts_sun_and_spread() {
         for sun in [Vec3::new(0.7,0.02,0.4).normalize(),Vec3::new(0.4,0.8,-0.2).normalize(),Vec3::Y] {
             let mut guard=GuardedAnchor::default();
@@ -590,6 +744,19 @@ mod tests {
             let near=views.map(|v|v+Vec3::X*(guard_m-0.5).max(0.));
             assert!(!guard.update(&near,Vec3::Y,extent,reach*FULL_COVERAGE_NDC,4096).unwrap().1);
         }
+        // What is left of the guard shrinks with the cameras' way.
+        let extent=crate::stability::stable_shadow_extent_set(180.+16./FULL_COVERAGE_NDC+0.5,0.);
+        let mut guard=GuardedAnchor::default();
+        assert_eq!(guard.slack(&[Vec3::ZERO],Vec3::Y,extent,135.),None);
+        guard.update(&[Vec3::ZERO],Vec3::Y,extent,135.,4096).unwrap();
+        let whole=guard.slack(&[Vec3::ZERO],Vec3::Y,extent,135.).unwrap();
+        assert!(whole>=16. && (whole-guard.slack(&[Vec3::X*7.],Vec3::Y,extent,135.).unwrap()-7.).abs()<1e-3);
+        guard.adopt(Vec3::X*7.,Vec3::Y,extent);
+        assert!((guard.slack(&[Vec3::X*7.],Vec3::Y,extent,135.).unwrap()-whole).abs()<1e-3);
+        assert!(!guard.update(&[Vec3::X*7.],Vec3::Y,extent,135.,4096).unwrap().1);
+        // 50 m/s at 60 frames a second: four strips are done well in time.
+        let lead=ahead_metres(50./60.,4,16.);
+        assert!(lead>5.*50./60. && lead<8. && ahead_metres(0.,4,16.)==0. && ahead_metres(f32::INFINITY,4,16.)==0.);
         assert_eq!(configured_guard(Some("32")),32.);
         assert_eq!(configured_guard(Some("NaN")),0.);
         assert_eq!(configured_guard(Some("-1")),0.);

@@ -229,7 +229,10 @@ casters ([measurements](log/2026-12-02-forest-flight-frame-times.md)).
 keeps the depth of everything that stands still and draws only the moving
 casters over a copy each frame. The still part is drawn again when a camera has
 travelled that many metres, so the map covers more ground and its texels grow
-(180 m of reach: 9.4 to 12.5 cm). Use it for a fixed stage whose casters fill the
+(180 m of reach: 9.4 to 12.5 cm). That next map is drawn ahead in a second one,
+a quarter a frame (`KERN_STILL_SUN_STRIPS`), and swapped in when it is whole, so
+driving never draws all of it in one frame; a camera cut or a changed caster
+does. It costs 64 MiB more. Use it for a fixed stage whose casters fill the
 map in many layers, such as Space Racer's giant leaf-card trees, or a forest
 whose trees stand still past `KERN_WIND_FREEZE`'s distance (Sideways, 16 m); not
 where most casters sway in the wind, and it has no effect with a GPU forest. Things that
