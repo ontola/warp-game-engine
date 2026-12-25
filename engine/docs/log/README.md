@@ -26,6 +26,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Voxel forest against baked card trees, 24 December](2026-12-24-forest-voxels-or-cards.md)
 - [Downhill Rush: ground that is sharp from the race camera, 24 December](2026-12-24-downhill-rush-crisp-ground.md)
 - [Chopper Duo's headset frame: card forest, displays, hitches, 25 December](2026-12-25-chopper-duo-headset-frame.md)
+- [2026-12-25 Chopper Duo's second night run](2026-12-25-chopper-duo-second-night-run.md): headset frame at 5.6 to 6.1 ms, and the last long frames.
 - [Downhill Rush on a phone: 45 to 60 fps, 24 December](2026-12-24-downhill-rush-phone.md)
 - [Downhill Rush made realistic, 24 December](2026-12-24-downhill-rush-realism.md)
 - [What slows sessions down: red CI and lookups, 24 December](2026-12-24-session-friction.md)
