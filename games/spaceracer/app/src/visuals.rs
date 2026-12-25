@@ -554,6 +554,8 @@ impl Visuals {
             lighting.fog_density = 0.00035;
             lighting.fog_start = 180.;
             lighting.fog_end = 1800.;
+            // Sea water scatters blue-green and swallows red: depth, not haze.
+            lighting.fog_scattering_albedo = Vec3::new(0.22, 0.72, 0.86);
         }
         lighting.fog_phase_g = 0.4;
         lighting.bloom_boost = 0.8;

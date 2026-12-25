@@ -138,7 +138,7 @@ first 100 frames (`KERN_PIPELINE_LOG` shows when the pipelines are in).
 
 ## Status 22 December 2026: terrain and cars
 
-`KERN_SPLIT_CLASSES` (on in a browser, off natively: no clear gain) splits
+`KERN_SPLIT_CLASSES` (on; natively since 24 December 2026) splits
 scenes with cars, terrain, grass, tracks, a meadow or voxel trees (those in
 their own pass). Kernels: `shade_full_surface` (everything but terrain),
 `shade_full_terrain_surface`, `shade_full_terms`, `shade_full_light_terms`.

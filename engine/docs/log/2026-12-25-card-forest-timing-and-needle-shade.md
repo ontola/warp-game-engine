@@ -39,3 +39,11 @@ Rebaked, birch and oak no longer glow in shade. In Donut Patrol the darker
 oaks looked worse against the light, so it and Space Racer keep their files.
 Leaf files grow about 18 % with the best PNG compression. Pictures on lavapipe,
 not timed.
+
+## Dark trees far away
+
+Trees went dark where strips take over. Without strips the same picture was
+evenly lit. Mean linear green of the light model against its strips: spruce
+0.083 / 0.028, pine 0.117 / 0.048, broadleaf 0.113 / 0.052. The card forest now
+scales the strip material to the model's mean, and the slope reads as one
+forest. Sideways, SpaceRacer and Donut Patrol keep the darker strips.
