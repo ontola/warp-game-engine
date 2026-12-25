@@ -8,6 +8,8 @@ use crate::{kit, models};
 use render::cluster::{ClusterMesh, Part};
 use render::primitives::{self, Primitive};
 use render::scene::{GpuInstance, Material, MeshRef, Scene, BLEND, EMISSIVE, LIVE_SCREEN, TWO_SIDED};
+use crate::wrecks::Wrecks;
+use render::debris::{Debris, Occupancy};
 use rotorwash::cockpit::{Cockpit, Kind, Seat};
 use rotorwash::flight::MODEL_SCALE;
 use rotorwash::mission::TargetKind;
@@ -15,7 +17,6 @@ use rotorwash::World;
 use std::path::Path;
 
 pub const ROUNDS: usize = 64;
-pub const FLASHES: usize = 24;
 
 /// Which simulation value a piece follows.
 #[derive(Clone, Copy, Debug)]
@@ -32,11 +33,17 @@ enum Pose {
     Cyclic(Seat),
     Collective(Seat),
     Pedal(Seat, f32),
-    Target(usize),
+    Target(usize, usize),
     /// The same vehicle as the thermal sight sees it: hot, in thermal views only.
-    HotTarget(usize),
+    HotTarget(usize, usize),
+    /// The burnt ground round it once it is gone.
+    Scorch(usize),
     Round(usize),
-    Flash(usize),
+    /// Side `.1` of the `.0`th ring ahead on the route.
+    Ring(usize, usize),
+    /// A Hellfire in flight, and the flame behind it.
+    Missile(usize),
+    Flame(usize),
     Strobe(Vec3),
     /// The blades blurred into a disc, main and tail, once they turn fast.
     RotorBlur,
@@ -79,7 +86,11 @@ struct Piece {
 pub struct Layout {
     first: usize,
     pieces: Vec<Piece>,
-    meshes: Vec<MeshRef>,
+    /// Every mesh of the scene, and nothing else of it.
+    pub meshes: Scene,
+    /// Shards of blown up vehicles, and the meshes to pick from.
+    pub debris: Debris,
+    pub shards: Vec<usize>,
     /// Screen texture layers of the four displays: [seat][side].
     pub screens: [[i32; 2]; 2],
     /// The up-front display and standby gauges, and the sight's page.
@@ -119,7 +130,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
     let strobe = glow(scene, [1.0, 0.15, 0.1], 60_000.0);
     let tracer = glow(scene, [1.0, 0.6, 0.25], 60_000.0);
     let enemy_tracer = glow(scene, [1.0, 0.25, 0.15], 60_000.0);
-    let flash = glow(scene, [1.0, 0.55, 0.2], 40_000.0);
+    let flame = glow(scene, [1.0, 0.62, 0.28], 90_000.0);
     let mut pieces = Vec::new();
     let s = Affine3A::from_scale(Vec3::splat(MODEL_SCALE));
 
@@ -304,24 +315,57 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
     let burnt = livery([coat, cloth], [[0.045, 0.036, 0.030], [0.030, 0.026, 0.022], [0.01; 3], [0.02; 3], [0.09, 0.055, 0.035], [0.035, 0.030, 0.026]], 0, [1.0; 6]);
     let hot = livery([-1, -1], [[1.0; 3]; 6], EMISSIVE, [7_500.0, 5_000.0, 4_000.0, 11_000.0, 10_000.0, 22_000.0]);
     let burning = livery([-1, -1], [[1.0; 3]; 6], EMISSIVE, [20_000.0, 15_000.0, 12_000.0, 26_000.0, 22_000.0, 30_000.0]);
-    type Shape = fn(&models::Livery) -> Vec<Primitive>;
-    let sets = [models::truck as Shape, models::gun as Shape].map(|shape| [painted, burnt, hot, burning].map(|l| merged(scene, &shape(&l))));
+    type Shape = fn(&models::Livery) -> Vec<Vec<Primitive>>;
+    let sets = [models::truck as Shape, models::gun as Shape].map(|shape| [painted, burnt, hot, burning].map(|l| shape(&l).iter().map(|part| merged(scene, part)).collect::<Vec<_>>()));
     for (k, t) in world.plan.targets.iter().enumerate() {
-        let [ok, dead, hot, burning] = sets[match t.kind { TargetKind::Truck => 0, TargetKind::Aa => 1 }];
-        pieces.push(Piece { alt: Some(dead), shadow: true, ..piece(ok, Pose::Target(k)) });
-        pieces.push(Piece { alt: Some(burning), ..piece(hot, Pose::HotTarget(k)) });
+        let [ok, dead, hot, burning] = &sets[match t.kind { TargetKind::Truck => 0, TargetKind::Aa => 1 }];
+        for i in 0..ok.len() {
+            pieces.push(Piece { alt: Some(dead[i]), shadow: true, ..piece(ok[i], Pose::Target(k, i)) });
+            pieces.push(Piece { alt: Some(burning[i]), ..piece(hot[i], Pose::HotTarget(k, i)) });
+        }
     }
+    let scorch = { let mut p = Primitive { material: burnt.canvas, ..Default::default() }; scorch(&mut p); scene.add_mesh(&p.mesh()) };
+    for k in 0..world.plan.targets.len() { pieces.push(piece(scorch, Pose::Scorch(k))); }
     // Tracers and impact flashes.
     let tracer = scene.add_mesh(&primitives::cube(tracer).mesh());
     let enemy = scene.add_mesh(&primitives::cube(enemy_tracer).mesh());
     for k in 0..ROUNDS { pieces.push(Piece { alt: Some(enemy), ..piece(tracer, Pose::Round(k)) }); }
-    let flash = scene.add_mesh(&primitives::sphere(flash, 8, 12).mesh());
-    for k in 0..FLASHES { pieces.push(piece(flash, Pose::Flash(k))); }
+    let ring = glow(scene, [1.0, 0.25, 0.8], 22_000.0);
+    let ring = scene.add_mesh(&primitives::cube(ring).mesh());
+    for n in 0..RINGS { for k in 0..RING_SIDES { pieces.push(piece(ring, Pose::Ring(n, k))); } }
+    let hull = [kit::lathe(m.metal, &[(0.0, -0.95), (0.09, -0.95), (0.09, 0.62), (0.075, 0.78), (0.04, 0.88), (0.0, 0.90)], 16, Affine3A::from_quat(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))),
+        kit::rbox(m.metal, Affine3A::from_translation(Vec3::Z * 0.75), Vec3::new(0.62, 0.012, 0.22), 0.004, 1), kit::rbox(m.metal, Affine3A::from_translation(Vec3::Z * 0.75), Vec3::new(0.012, 0.62, 0.22), 0.004, 1)];
+    let hull = merged(scene, &hull);
+    let flame = scene.add_mesh(&primitives::sphere(flame, 8, 12).mesh());
+    for k in 0..MISSILES_SHOWN { pieces.push(piece(hull, Pose::Missile(k))); pieces.push(piece(flame, Pose::Flame(k))); }
+    // What a vehicle blown up scatters: bits of its paint, soot and bare metal.
+    let shards: Vec<usize> = [painted.body, burnt.body, burnt.metal, burnt.canvas, painted.metal].map(|mat| scene.add_mesh(&primitives::cube(mat).mesh())).into();
 
     let first = render::slots::Slots::reserve(scene, pieces.len()).first;
-    let meshes = scene.meshes.iter().map(copy).collect();
-    Ok(Layout { first, pieces, meshes, screens, aux, tedac, paper, crew_body, outside_body, inside })
+    // They bounce on the objective's levelled yard.
+    let yard = world.plan.objective;
+    let mut floor = Occupancy::new(yard - Vec3::new(YARD, 1.0, YARD), yard + Vec3::new(YARD, 1.0, YARD), 0.5);
+    floor.fill_box(yard - Vec3::Y * 0.5, Vec3::new(YARD, 0.5, YARD), 0.0, true);
+    let mut debris = Debris::reserve(scene, SHARDS, floor, false);
+    debris.set_gradual_recycling();
+    debris.tuning.gravity = 11.0;
+    let meshes = Scene { meshes: scene.meshes.iter().map(copy).collect(), ..Scene::default() };
+    Ok(Layout { debris, shards, first, pieces, meshes, screens, aux, tedac, paper, crew_body, outside_body, inside })
 }
+
+/// Rings of the route shown at once, the sides each is drawn with, and its
+/// radius in metres.
+const RINGS: usize = 3;
+const MISSILES_SHOWN: usize = 6;
+/// Shards of blown up vehicles at once, and how far round the objective
+/// they find ground.
+const SHARDS: usize = 4096;
+const YARD: f32 = 130.0;
+const RING_SIDES: usize = 28;
+const RING_RADIUS: f32 = 28.0;
+/// Two to three pixels of a headset, in radians: nothing that shows the way
+/// or the fire is thinner than that.
+const THIN: f32 = 0.0028;
 
 /// How far a plate's surface stands above the console, metres.
 const PLATE: f32 = 0.0055;
@@ -354,9 +398,26 @@ fn cyclic_length(cockpit: &Cockpit, seat: Seat) -> f32 {
     if (grip.x - cockpit.eye(seat).x).abs() > 0.15 { 0.12 } else { 0.40 }
 }
 
-/// A flash: where, how old (seconds), how big.
-#[derive(Clone, Copy, Debug)]
-pub struct Flash { pub pos: Vec3, pub age: f32, pub size: f32 }
+/// Ground burnt black in tongues, some seven metres round.
+fn scorch(p: &mut Primitive) {
+    const N: u32 = 64;
+    p.vertices.push(render::cluster::Vertex { pos: [0.0; 3], normal: [0.0, 1.0, 0.0], uv: [0.5; 2] });
+    for i in 0..N {
+        let a = i as f32 / N as f32 * std::f32::consts::TAU;
+        let r = 5.2 + 0.9 * (a * 5.0).sin() + 0.8 * (a * 11.0 + 1.0).sin() + if i % 2 == 0 { 0.9 } else { -0.5 } * (0.6 + 0.4 * (a * 7.0).cos());
+        p.vertices.push(render::cluster::Vertex { pos: [a.cos() * r, 0.0, a.sin() * r], normal: [0.0, 1.0, 0.0], uv: [a.cos(), a.sin()] });
+        p.indices.extend([0, (i + 1) % N + 1, i + 1]);
+    }
+}
+
+/// The middle and half height of the parts a kind of vehicle comes apart in.
+pub fn vehicle_parts(kind: TargetKind) -> Vec<(Vec3, f32)> {
+    let bare = models::Livery { body: 0, canvas: 0, glass: 0, tyre: 0, metal: 0, engine: 0 };
+    match kind { TargetKind::Truck => models::truck(&bare), TargetKind::Aa => models::gun(&bare) }.iter().map(|part| {
+        let (lo, hi) = part.iter().flat_map(|p| &p.vertices).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| (lo.min(v.pos.into()), hi.max(v.pos.into())));
+        ((lo + hi) * 0.5, (hi.y - lo.y) * 0.5)
+    }).collect()
+}
 
 /// The world transform of the aircraft drawn between its last two ticks.
 pub fn aircraft(world: &World, alpha: f32) -> Affine3A {
@@ -421,7 +482,7 @@ pub fn thrown(world: &World, i: usize) -> Affine3A {
 
 impl Layout {
     /// Instances for this frame.
-    pub fn pose(&self, world: &World, alpha: f32, watch: &Watch, flashes: &[Flash], time: f32) -> Vec<GpuInstance> {
+    pub fn pose(&self, world: &World, alpha: f32, watch: &Watch, wrecks: &Wrecks, time: f32) -> Vec<GpuInstance> {
         let crew_views = watch.seats[0] | watch.seats[1];
         let (flir_views, sight_views) = (watch.flir, watch.sight);
         let mut hovers = watch.hover.iter().flatten();
@@ -506,30 +567,56 @@ impl Layout {
                     let at = world.cockpit.eye(seat) + Vec3::new(side * 0.16, -0.95, -0.85 + push);
                     Some(h * Affine3A::from_translation(at) * p.local)
                 }
-                Pose::Target(k) | Pose::HotTarget(k) => {
+                Pose::Target(k, i) | Pose::HotTarget(k, i) => {
                     let t = &world.plan.targets[k];
-                    hide |= if matches!(p.pose, Pose::HotTarget(_)) { !flir_views } else { flir_views };
-                    if !t.alive() { if let Some(alt) = p.alt { mesh = alt; } }
-                    Some(Affine3A::from_rotation_translation(Quat::from_rotation_y(-t.heading), t.pos) * p.local)
+                    hide |= if matches!(p.pose, Pose::HotTarget(..)) { !flir_views } else { flir_views };
+                    if wrecks.burnt(k, i, t) { if let Some(alt) = p.alt { mesh = alt; } }
+                    Some(wrecks.pose(k, i, t, alpha) * p.local)
                 }
-                // The tracer burns from a hundred metres out: nothing flares
+                // Rounds burn from the muzzle on, wide enough to see from the
+                // gun's side. Magnified they start further out: nothing flares
                 // across the nose sight, which looks along the barrel.
-                Pose::Round(k) => world.rounds.get(k).filter(|r| r.age > 0.12).map(|r| {
-                    if r.enemy { if let Some(alt) = p.alt { mesh = alt; } }
-                    let dir = r.vel.normalize_or_zero();
-                    let len = (r.vel.length() / 60.0).min(14.0);
-                    Affine3A::from_scale_rotation_translation(Vec3::new(0.035, 0.035, len), Quat::from_rotation_arc(Vec3::Z, dir), r.pos - dir * len * 0.5)
-                }),
-                Pose::Flash(k) => flashes.get(k).map(|f| {
-                    let t = (f.age / 0.35).clamp(0.0, 1.0);
-                    let size = f.size * (0.4 + 1.2 * t) * (1.0 - t * t);
-                    Affine3A::from_scale_rotation_translation(Vec3::splat(size.max(0.001)), Quat::from_rotation_y(time * 3.0 + k as f32), f.pos)
+                Pose::Round(k) => {
+                    let zoom = if watch.sight & 1 != 0 { world.tads_fov } else { 0 };
+                    world.rounds.get(k).filter(|r| r.age > [0.02, 0.05, 0.12, 0.12][zoom]).map(|r| {
+                        if r.enemy { if let Some(alt) = p.alt { mesh = alt; } }
+                        let dir = r.vel.normalize_or_zero();
+                        let len = (r.vel.length() / 60.0).min(14.0);
+                        let at = r.pos - dir * len * 0.5;
+                        let wide = (at.distance(world.body.pos) * THIN * rotorwash::TADS_FOV[zoom] / rotorwash::TADS_FOV[0]).max(0.035);
+                        Affine3A::from_scale_rotation_translation(Vec3::new(wide, wide, len), Quat::from_rotation_arc(Vec3::Z, dir), at)
+                    })
+                }
+                Pose::Ring(n, k) => {
+                    let (way, i) = (&world.plan.waypoints, world.progress.waypoint + n);
+                    // Through a magnified picture there is nothing to fly.
+                    if world.tads_fov > 0 { hide |= watch.sight; }
+                    // The last waypoint is the objective, no ring.
+                    (i + 1 < way.len() && world.systems.avionics_up()).then(|| {
+                        let at = way[i].pos;
+                        let from = if i == 0 { world.plan.base } else { way[i - 1].pos };
+                        let along = ((way[i + 1].pos - from) * Vec3::new(1.0, 0.0, 1.0)).normalize_or(Vec3::NEG_Z);
+                        let across = along.cross(Vec3::Y);
+                        let (s, c) = (k as f32 / RING_SIDES as f32 * std::f32::consts::TAU).sin_cos();
+                        let wide = (at.distance(world.body.pos) * THIN).max(0.5) * if n == 0 { 1.4 } else { 0.8 };
+                        let side = RING_RADIUS * std::f32::consts::TAU / RING_SIDES as f32 * 1.04;
+                        Affine3A::from_scale_rotation_translation(Vec3::new(wide, wide, side), Quat::from_rotation_arc(Vec3::Z, Vec3::Y * c - across * s), at + (across * c + Vec3::Y * s) * RING_RADIUS)
+                    })
+                }
+                // Clear of the ground by more than its coarser patches are off.
+                Pose::Scorch(k) => Some(&world.plan.targets[k]).filter(|t| !t.alive()).map(|t| Affine3A::from_scale_rotation_translation(Vec3::new(1.0, 1.0, 1.0) * (t.dead * 12.0).clamp(0.05, 1.0), Quat::from_rotation_y(k as f32 * 2.1), t.pos + Vec3::Y * 0.05)),
+                Pose::Missile(k) | Pose::Flame(k) => world.missiles.get(k).map(|r| {
+                    let dir = r.vel.normalize_or(Vec3::NEG_Z);
+                    let at = Affine3A::from_rotation_translation(Quat::from_rotation_arc(Vec3::NEG_Z, dir), r.prev.lerp(r.pos, alpha));
+                    if matches!(p.pose, Pose::Missile(_)) { return at; }
+                    let wide = (Vec3::from(at.translation).distance(world.body.pos) * THIN).max(0.16 + 0.05 * (r.age * 190.0).sin());
+                    at * Affine3A::from_scale_rotation_translation(Vec3::new(wide, wide, wide * 3.2), Quat::IDENTITY, Vec3::Z * (0.95 + wide * 2.5))
                 }),
             };
             let Some(xf) = xf else { out.push(empty); continue; };
             let mut flags = if p.shadow { 0 } else { render::scene::NO_SHADOW };
             flags |= u32::from(hide) << render::scene::HIDE_IN_VIEW_SHIFT;
-            out.push(Scene::instance(&self.meshes[mesh], xf, flags));
+            out.push(Scene::instance(&self.meshes.meshes[mesh], xf, flags));
         }
         out
     }

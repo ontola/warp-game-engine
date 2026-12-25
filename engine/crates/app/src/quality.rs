@@ -282,10 +282,13 @@ impl AdaptiveQuality {
     /// CPU): a smaller picture would not help, so they never step down. The
     /// Game Room on a Tab S9+ fell to a blurry ~60% while Warp Theft Auto
     /// loaded behind it (Joep, 26 November).
+    /// Nor are they a sign of room: they count as neither slow nor calm, so
+    /// they never step up. Counted as on time, they took a phone at 24 ms a
+    /// frame from 722 back up to 1026 lines (Downhill Rush, Xiaomi 15).
     pub fn frame_gpu(&mut self, dt_ms: f64, gpu_ms: Option<f64>, now: Instant) -> bool {
         if !self.enabled || !self.slider.dynamic || !dt_ms.is_finite() || dt_ms <= 0.0 { return false; }
         let dt_ms = match gpu_ms.filter(|g| g.is_finite() && *g > 0.0) {
-            Some(g) if dt_ms > self.target_ms * SLOW && g < self.target_ms * 0.9 => self.target_ms,
+            Some(g) if dt_ms > self.target_ms * SLOW && g < self.target_ms * 0.9 => self.target_ms * (CALM + SLOW) * 0.5,
             _ => dt_ms,
         };
         // A changed rung reallocates targets: skip its own transient hitch.
@@ -431,6 +434,22 @@ mod tests {
             assert!(!q.frame_gpu(40.0, Some(7.0), now), "stepped down on a CPU-bound stall");
         }
         assert_eq!(q.render_height(1080), 1080);
+    }
+
+    #[test]
+    fn slow_frames_with_light_gpu_work_do_not_raise_the_resolution() {
+        let start = Instant::now();
+        let mut q = quality(start);
+        q.level = LADDER.len() - 1;
+        let bottom = q.render_height(1080);
+        // A phone at 24 ms a frame, 13 ms of it on the GPU: no room to climb.
+        for i in 0..2500 {
+            assert!(!q.frame_gpu(24.0, Some(13.0), start + Duration::from_millis(i * 24)), "stepped up while missing the target");
+        }
+        assert_eq!(q.render_height(1080), bottom);
+        // On time again, it climbs.
+        for i in 2500..3500 { q.frame_gpu(1000.0 / 60.0, Some(9.0), start + Duration::from_millis(i * 24)); }
+        assert!(q.render_height(1080) > bottom);
     }
 
     #[test]

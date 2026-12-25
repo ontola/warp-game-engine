@@ -25,7 +25,7 @@ pub struct Sounds {
     /// What was true last tick, to hear it change.
     caution: bool,
     dc: bool,
-    track: Option<usize>,
+    locked: bool,
     vel: Vec3,
     /// How hard the blades slap, eased.
     slap: f32,
@@ -42,7 +42,7 @@ impl Sounds {
         }
         // A small hard cabin round the crew.
         tx.room(0.35, 0.6, 0.35);
-        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, track: None, vel: Vec3::ZERO, slap: 0.0, plays: 0, level: 1.0 })
+        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, locked: false, vel: Vec3::ZERO, slap: 0.0, plays: 0, level: 1.0 })
     }
 
     fn play(&mut self, name: &str, params: &[(&str, f32)], play: Play) -> Option<Handle> {
@@ -54,7 +54,7 @@ impl Sounds {
     /// A new sortie: silence, then the machine from cold (or running).
     pub fn restart(&mut self) {
         self.tx.stop_all();
-        (self.machine, self.horn, self.track) = (None, None, None);
+        (self.machine, self.horn, self.locked) = (None, None, false);
         self.caution = false;
     }
 
@@ -67,6 +67,8 @@ impl Sounds {
     /// After every tick of the simulation. `gaze` is where the listener's
     /// head points and `radio` whether a message came in.
     pub fn tick(&mut self, world: &World, seat: Seat, gaze: Vec3, outside: bool, radio: bool) {
+        // The end is silent, from one moment to the next.
+        if world.fatal.is_some() { self.restart(); self.level(0.0); return; }
         let sys = &world.systems;
         let forward = gaze.normalize_or(Vec3::NEG_Z);
         let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
@@ -130,6 +132,8 @@ impl Sounds {
                     self.play(name, &[], near(Vec3::from(sw.at)).db(-3.0));
                 }
                 Event::Shot { .. } => { self.play("gun", &[], Play { place: Place::At(TURRET.to_array()), spread: 0.4, lfe: 0.4, falloff: Falloff { reference: 6.0, ..Default::default() }, ..Default::default() }.db(-4.0)); }
+                Event::Launch { .. } => { self.play("missile", &[], Play { place: Place::At([1.5, -0.6, -4.0]), spread: 0.5, lfe: 0.5, falloff: Falloff { reference: 6.0, ..Default::default() }, ..Default::default() }.db(-1.0)); }
+                Event::Burst { pos } => { self.play("explosion", &[], far(pos, 190.0, 3.0)); }
                 Event::Impact { pos, .. } => { self.play("burst", &[], far(pos, 60.0, 0.0)); }
                 Event::Destroyed { target } => { let p = world.plan.targets[target].pos; self.play("explosion", &[], far(p, 160.0, 2.0)); }
                 Event::EnemyShot { target } => { let p = world.plan.targets[target].pos; self.play("flak", &[], far(p, 50.0, 0.0)); }
@@ -139,8 +143,9 @@ impl Sounds {
             }
         }
         if radio { self.play("radio", &[], Play::default().db(-6.0)); }
-        if world.track.is_some() && world.track != self.track { self.play("lock", &[], Play::default().db(-6.0)); }
-        self.track = world.track;
+        let locked = world.locked().is_some();
+        if locked && !self.locked { self.play("lock", &[], Play::default().db(-6.0)); }
+        self.locked = locked;
         if sys.master_caution && !self.caution && !world.crashed { self.play("caution", &[], Play::default().db(-5.0)); }
         self.caution = sys.master_caution;
         // The horn is for the air: on the ground a slow rotor is only starting.

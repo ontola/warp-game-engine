@@ -1863,6 +1863,8 @@ fn voxel_splat_gbuffer(@builtin(global_invocation_id) id:vec3<u32>) {
         pack2x16snorm(oct_encode(n)),optical));
 }
 
+// NEEDLE_BRUSH_OWN of shade.wgsl.
+const VOLUME_BRUSH_SUN:f32=0.42;
 @compute @workgroup_size(8,8)
 fn voxel_splat_resolve(@builtin(global_invocation_id) id:vec3<u32>) {
     if any(id.xy>=volume_config.size_count.xy) {return;}
@@ -1899,12 +1901,17 @@ fn voxel_splat_resolve(@builtin(global_invocation_id) id:vec3<u32>) {
     let sun=light.sun_dir.xyz;
     let exit=max(volume_interval(tree,p,sun,1e4).y,0.0);
     let others=shadow_at(p+sun*(exit+volume_sun_texel(p)*2.0),up);
-    let shadow=mix(1.0,others*volume_self_transmittance(tree,grid,p,sun),light.sun_color.w);
+    // The needles inside a cell shade each other, and clouds shade the tree as
+    // they do the ground it stands on (shade.wgsl, shade_voxel).
+    let leaves=select(0.0,clamp(sample.leaf_fraction,0.0,1.0)*(1.0-clamp(sample.leaf_fraction-1.0,0.0,1.0)),tree.identity.w==0xffffffffu);
+    let brush_sun=mix(1.0,VOLUME_BRUSH_SUN,leaves);
+    let shadow=mix(1.0,others*volume_self_transmittance(tree,grid,p,sun),light.sun_color.w)*brush_sun
+        *cloud_sun_transmittance(p,sun,light.clouds,light.cloud_motion);
     let cell_m=grid.w/max(length(vec3<f32>(tree.inverse[0].x,tree.inverse[1].x,tree.inverse[2].x)),1e-6);
     // Sky light reaches a cell through the crown above it too. The sky term
     // alone lit inner cells as if they faced open sky, so a voxel crown read
     // pale and blue next to the same tree as a mesh (Joep, 6 November).
-    let crown_sky=0.2+0.8*volume_self_transmittance(tree,grid,p,up);
+    let crown_sky=(0.2+0.8*volume_self_transmittance(tree,grid,p,up))*(0.25+0.75*sqrt(brush_sun));
     let rad=volume_radiance(sample,tree,p,-direction,shadow,sky_visibility(p+up*cell_m,up)*crown_sky);
     textureStore(volume_output,px,vec4<f32>(rad,1.0));
 }
