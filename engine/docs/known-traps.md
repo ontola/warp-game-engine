@@ -12,6 +12,7 @@ session will hit too; remove it when the cause is fixed.
 | `test_override_registry_matches_renderer...` | A shader was added to or removed from `BUILT_IN` in `render/src/shaders.rs`, but not from `SHADER_OVERRIDE_NAMES` in `engine/tools/run-frame-scenario.py`. `preflight.py --fix` does it. |
 | `could not compile render (example ...)`, `missing field`, `cannot find type` | A public struct or import changed and an example was not updated. `cargo check --locked -p render --all-targets`. Also check `sideways-web`, which includes Sideways' app sources by path. |
 | Passes on your branch, fails in CI | CI tests the merge with `main`. Merge `origin/main` and run it again. |
+| A Donut Patrol test is red once and green on a re-run | Tests with `fresh: true` draw their seed from the clock, so every run plays another city. It is not a flake: some cities show a real bug. Make `fresh_seed` in `warp/src/game.rs` return a number from an environment variable for a moment and run seeds 1 to 60. |
 | The same test is red on `main` | Not yours, but it blocks everyone: fix main first. |
 | `theft_auto_architecture`, `theft_auto_ruins`, `theft_auto_interiors` fail on a count | Donut Patrol's entity budget. The tests need about 300 free entities with four interiors open. Raise `max_entities` in its `game.toml` (with the reason) and the test's peak. |
 | `no_mixed_operators_in_any_shader` | WGSL such as `a * b ^ c * d` needs parentheses. naga accepts it, no browser does. |

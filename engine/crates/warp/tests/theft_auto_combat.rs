@@ -1132,3 +1132,37 @@ fn a_grenade_beside_a_story_car_detonates_it_and_ends_its_race() {
         assert(state.story.status=="failed" and state.story.objective=="Blue Coupe was destroyed.")
     "#);
 }
+
+#[test]
+fn a_shot_passes_a_bystander_pressed_against_the_shooters_back() {
+    // The bystander's offset from the shooter, who fires along -z at rook,
+    // and whether they catch the bullet.
+    for (z, blocks) in [(0.3, false), (-0.3, true)] {
+        let mut game = city();
+        line_up(&mut game);
+        check(&mut game, &format!(r#"
+            local pop=state.population
+            local seat=state.fleet.players[1]
+            local stand=state.combat.cast.people.rook.pos+vector.create(0,0,7)
+            world.place(seat.body,stand+vector.create(0,.85,0))
+            for id in pop.pedestrians.active do
+                if not pop.residents[id].building then state.bystander=id; break end
+            end
+            local c=pop.residents[state.bystander]
+            c.path,c.action,c.pos=nil,"idle",stand+vector.create(0,0,{z})
+            c.nextPos=c.pos
+            pop.selectionIn=0
+        "#));
+        let click = Controls {
+            pressed: Buttons(Buttons::RIGHT_TRIGGER),
+            held: Buttons(Buttons::RIGHT_TRIGGER),
+            ..Default::default()
+        };
+        tick(&mut game, [click, Controls::default()], 1);
+        check(&mut game, &format!(r#"
+            assert(state.combat.players[1].hits==1)
+            assert((state.population.residents[state.bystander].impact~=nil)=={blocks})
+            assert((state.combat.enemies.rook.health==1)=={other})
+        "#, other = !blocks));
+    }
+}

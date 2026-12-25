@@ -193,7 +193,7 @@ fn apply_distance_fog(radiance: vec3<f32>, distance: f32, direction: vec3<f32>) 
         let jitter = select(0.5, fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715)))
             + light.fog_sampling.x), temporal);
         // Paused/no-TAA captures cannot resolve stochastic error over time.
-        let samples = select(32u, 4u, temporal);
+        let samples = select(16u, 4u, temporal);
         // Each sample stands for an equal share of the fog's own light: spaced
         // by opacity, not by metres, so none is spent where the air already
         // hides everything and all weigh the same.

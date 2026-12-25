@@ -26,4 +26,39 @@ no wrong level in the thick fog. Halving the even samples does shift the
 level there. With 32 samples both ways, the two spacings differ by 0.14 to
 0.20 RMS (fog and mist), so they agree on the picture.
 
-Not measured yet: the GPU time on the RTX, and the noise in motion.
+## On the RTX
+
+RTX 5070 Ti, 4K, one view, native resolution with TAA on, commit 6a89e39,
+GPU milliseconds:
+
+| | Eight by metres | Four by opacity |
+|---|---|---|
+| Fog step inside shade, fog round | 0.486 | 0.366 |
+| Shade, fog round | base | -0.12 |
+| Shade, mist | base | -0.11 |
+
+Warp Humans did not change. In a clear round the fog step costs 0.026 ms.
+While walking, the noise between frames went from 0.30 to 0.38 RMS of 255;
+no grain is visible in stills.
+
+**This corrects [the night's measurements](2026-12-25-night-games-gpu.md).**
+Those give the fog round +1.32 ms in shade and +0.60 in Warp Humans. That run
+had TAA off, because Growing Guns scripts and captures turn it off, and then
+the fog takes 32 samples. As played, with TAA, a fog round costs about 0.47 ms
+in shade and 0.04 in Warp Humans over a clear one. Add the script command
+`light taa=1` to measure what a player gets.
+
+## Without TAA
+
+With TAA off, 32 samples by opacity were slower than 32 even ones (fog step
+1.34 to 1.68 ms): each sample now also needs `fog_distance`. So that path
+takes 16. Against the same reference pictures, on lavapipe:
+
+| Scene | 32 by opacity | 16 by opacity |
+|---|---|---|
+| Fog round, on the ground | 0.29 / 0.10 | 0.34 / 0.12 |
+| Fog round, from 8 m up | 0.29 / 0.08 | 0.34 / 0.13 |
+| Mist, on the ground | 0.34 / 0.11 | 0.37 / 0.12 |
+| Mist, from 8 m up | 0.39 / 0.12 | 0.42 / 0.14 |
+
+The GPU time of 16 samples was not measured.
