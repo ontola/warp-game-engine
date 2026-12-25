@@ -127,7 +127,7 @@ transitions back to the normal controller.
 
 `pose = "push"` keeps the walk and puts one palm flat on a surface at
 `grip` (actor frame, metres from the feet), fingers up, with `t` from 0 to
-1 as the weight. A positive `grip.x` uses the left hand. Warp Theft Auto's
+1 as the weight. A positive `grip.x` uses the left hand. Collateral Damage's
 [doors](../../games/warp-theft-auto/doors.module.luau) turn each glass leaf
 just far enough to keep its push bar at the walker's palm, so the hand
 opens the door as the walker arrives and lets go once through.
@@ -136,7 +136,7 @@ opens the door as the walker arrives and lets go once through.
 
 `pose = "balance"` is the walk with the knees giving and the arms going
 out to the sides, elbows bent, the chest a little over the feet; `t` from
-0 to 1 says how hard the footing works. Warp Theft Auto's
+0 to 1 says how hard the footing works. Collateral Damage's
 [car_deck](../../games/warp-theft-auto/car_deck.module.luau) uses it for a
 player standing on a car. The rider stands on the car's baked coachwork
 sections (bonnet, windscreen, roof, boot), not its box, and is carried by
@@ -155,7 +155,7 @@ and a driver's wheel, a fist for `punch` and `jab`, open for `pat`,
 `shove` and `wave`, flat on a lip or hooked over a narrow sill while
 climbing, hooked round the door handle while boarding, and open on a
 door being pushed. The shapes
-blend with the same weights that move the wrists. Warp Theft Auto's
+blend with the same weights that move the wrists. Collateral Damage's
 players and the patrol officer use it.
 
 ## Decorative GPU swarm

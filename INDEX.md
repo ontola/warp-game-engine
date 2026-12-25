@@ -102,7 +102,7 @@ Climb, tower of coins). No template: `engine/crates/warp/starter/` (same as
 Packages `sideways` (sim), `cli` (bin `sideways`), `gdcompat`, `sideways-web`. Credits `games/sideways/CREDITS.md`.
 
 - **Assets**
-  - Cars `assets/cars/{asti_stradale,mv6,toyama_xr}.glb` (CC BY 4.0, attribution), paints in `data/car_materials.luau`, specs in `data/cars.luau`. Donut Patrol already reuses them. [reusable]
+  - Cars `assets/cars/{asti_stradale,mv6,toyama_xr}.glb` (CC BY 4.0, attribution), paints in `data/car_materials.luau`, specs in `data/cars.luau`. Collateral Damage already reuses them. [reusable]
   - Trees: 8 card trees `assets/trees/cards/*.glb` (made by `games/bake_woodland.py`; planted as a streaming forest by `engine/crates/app/examples/terrain_fly/card_forest.rs`), fir `.kmesh`, bark/twig/impostor textures. [reusable]
   - Props `assets/props/` fern, mossy rocks, stump (Poly Haven CC0). Ground PBR `assets/textures/*.jpg` (23, CC0). Grass clump atlas `assets/grass/` (CC0). HDR sky `assets/sky/sky_2k.hdr` (CC0). [reusable]
 - **Logic**
@@ -136,12 +136,12 @@ Packages `growing-guns`, `growing-guns-app`, `growing-guns-quest`. Port status t
 
 - **Assets**
   - Crowd audio `assets/crowd/*.ogg` (20 chants, cheers, screams; CC0). [reusable for stadiums]
-  - Blood splats `assets/blood-splats.png` (`tools/cook-blood.py`); Donut Patrol reuses them. [reusable]
+  - Blood splats `assets/blood-splats.png` (`tools/cook-blood.py`); Collateral Damage reuses them. [reusable]
   - 31 synth patches `sounds/*.luau` (shots, reload, explosion, card flip, hitmarker). [reusable]
   - Cards and guns as Luau mods `mods/base/` (49 cards; API `mods/API.md`).
 - **Logic**
   - Sim: movement and status effects `player.rs`, rifle `combat.rs`, specials (grenade, airstrike, ion), data-driven cards `cards.rs`, rounds `flow.rs`, co-op waves `coop.rs`, procedural arena `arena.rs`, colosseum `stadium.rs`, bot `bot.rs`, own PCG32 `rng.rs`.
-  - Procedural gun mesh from stats `app/src/gun.rs` (Donut Patrol mirrors it). [reusable]
+  - Procedural gun mesh from stats `app/src/gun.rs` (Collateral Damage mirrors it). [reusable]
   - Characters on Warp Humans, ragdoll mapping `view/character_ragdoll.rs`, first-person arms `view/pov_arms.rs`.
   - VFX: gore, blood, ion, airstrike, lava, dust. Stadium broadcast cuts, spectators, `crowd_sound.rs` [reusable], procedural soundtrack `music.rs` [reusable].
   - LAN play `net.rs`; F4 state replay `replay.rs`; live knobs and explosion editor.
@@ -162,7 +162,7 @@ Packages `spellstorm`, `spellstorm-app`. No README; docs in `games/spellstorm/do
 
 ## Luau games
 
-### Donut Patrol (`games/warp-theft-auto`): co-op police sandbox, 1-4 seats
+### Collateral Damage (`games/warp-theft-auto`): co-op police sandbox, 1-4 seats
 
 Package id stays `warp-theft-auto`. The biggest asset library in the repo. Credits per asset folder.
 
@@ -190,7 +190,7 @@ Package id stays `warp-theft-auto`. The biggest asset library in the repo. Credi
 Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/apache/CREDITS.md`.
 
 - **Assets**
-  - `assets/apache/`: copy of Donut Patrol's helicopter (CC BY 4.0).
+  - `assets/apache/`: copy of Collateral Damage's helicopter (CC BY 4.0).
   - Cockpit layout and mission as Luau data: `data/cockpit.luau`, `data/mission.luau`.
   - Army camp generated in code, `app/src/camp.rs`: ridge tent, crates under a camouflage net, sandbag ring, fuel drums, lattice mast [reusable, with `kit.rs`]; army lorry and twin gun in `models.rs`.
 - **Logic**
@@ -301,7 +301,7 @@ Capsules collect orbs, split screen, bot chases nearest orb. Same files as the `
 - `games/human-portraits`: twelve portraits; its `game.toml` documents every `[humans.*]` profile field.
 - `games/motion-lab`: spider, walker on stairs, runner, GPU swarm of 1000 (`engine/docs/motion.md`).
 - `games/pine-lab`: Jeffrey pine growth tuning panel; values go into `Species::jeffrey_pine()` in `render/src/plant_growth.rs`.
-- `games/bake_woodland.py`: bakes the shared trees once into Sideways, SpaceRacer and Donut Patrol, and juniper, shrub, dwarf birch and desert shrub into `engine/assets/shrubs` (`--check`).
+- `games/bake_woodland.py`: bakes the shared trees once into Sideways, SpaceRacer and Collateral Damage, and juniper, shrub, dwarf birch and desert shrub into `engine/assets/shrubs` (`--check`).
 - `examples/hollowhearth-mods`: reference mod for the Hollowhearth mod API.
 
 ## Lobby
@@ -319,7 +319,7 @@ Capsules collect orbs, split screen, bot chases nearest orb. Same files as the `
 | Need | Tool |
 | --- | --- |
 | Realistic street props with LODs | Blender recipes `games/warp-theft-auto/scripts/source/street/blender/` (`propkit.py`), guide `engine/docs/prop-iteration.md` |
-| Car bodies ready for damage | `engine/tools/vehicle_body.py`, Donut Patrol `scripts/bake_fleet.py`, `split_sedan.py` |
+| Car bodies ready for damage | `engine/tools/vehicle_body.py`, Collateral Damage `scripts/bake_fleet.py`, `split_sedan.py` |
 | Trees as meshes | `engine/tools/woodland.py`, `games/bake_woodland.py`, `engine/tools/plant_glb.py` |
 | Simple glTF from code | `games/warp-theft-auto/scripts/mesh_glb.py`, `games/pocket-aces/tools/make_assets.py` |
 | Find and rank sounds | `games/spellstorm/tools/sound_picker.py`, `sound_judge.py` |
@@ -347,18 +347,18 @@ kit or engine and update this list.
 - Racing pieces: chase cameras and race HUDs in Sideways and SpaceRacer.
 - Replay and capture formats differ per game (`drive_capture.rs`, `growing-guns/app/src/replay.rs`, scenario folders).
 - Ragdoll mappings: `growing-guns/app/src/view/character_ragdoll.rs`, `spellstorm/app/src/ragdoll.rs`. XR adapters: SpaceRacer and Growing Guns `xr.rs`.
-- Growing Guns data in Donut Patrol: `growing_guns_data` and `growing_gun_prop` mirror Growing Guns (generated, keep the generator in sync).
+- Growing Guns data in Collateral Damage: `growing_guns_data` and `growing_gun_prop` mirror Growing Guns (generated, keep the generator in sync).
 
 ## Find by need
 
-- **A car to drive or crash**: engine `vehicles` + Donut Patrol `assets/cars/` + `vehicles`/`detachment` modules; Rust: `physics::vehicle`, Sideways car visuals.
+- **A car to drive or crash**: engine `vehicles` + Collateral Damage `assets/cars/` + `vehicles`/`detachment` modules; Rust: `physics::vehicle`, Sideways car visuals.
 - **A player's picture in the world**: `kit/face` with `players.show_face`; flags in Hidden Armies `figures`, medals in Goose Trail `pieces`.
-- **People**: Warp Humans (`humans`, `kit/crowd`); crowds in stands `render::crowd`; panic and traffic in Donut Patrol; body language at a table in Pocket Aces `acting`.
-- **A city or village**: `kit/building`/`footprint`/`masonry`, `games/hill-town`, Donut Patrol `world`, `room`, `facade`, `doors`, street props; Dead Miles `land`/`interior` for quick box towns.
+- **People**: Warp Humans (`humans`, `kit/crowd`); crowds in stands `render::crowd`; panic and traffic in Collateral Damage; body language at a table in Pocket Aces `acting`.
+- **A city or village**: `kit/building`/`footprint`/`masonry`, `games/hill-town`, Collateral Damage `world`, `room`, `facade`, `doors`, street props; Dead Miles `land`/`interior` for quick box towns.
 - **Outdoor nature**: engine terrain and vegetation, Sideways scenery generators, Downhill Rush `course`/`mountain` for one analytic slope.
-- **Explosions and gore**: `fx.explosion`/`render::blast`, Growing Guns blood and gore, Donut Patrol `combat_fx`, `destruction_fx`.
-- **Cutscenes and cameras**: Donut Patrol `director`, Pocket Aces `director`, `camera` built-in with depth of field.
-- **Sound**: `sounds/*.luau` patches in Growing Guns, Hollowhearth, Donut Patrol, Dead Miles; recorded CC0 sets in Spellstorm (fantasy), SpaceRacer (sci-fi), Growing Guns (crowd), Donut Patrol (panic, guns), Game Room (UI).
+- **Explosions and gore**: `fx.explosion`/`render::blast`, Growing Guns blood and gore, Collateral Damage `combat_fx`, `destruction_fx`.
+- **Cutscenes and cameras**: Collateral Damage `director`, Pocket Aces `director`, `camera` built-in with depth of field.
+- **Sound**: `sounds/*.luau` patches in Growing Guns, Hollowhearth, Collateral Damage, Dead Miles; recorded CC0 sets in Spellstorm (fantasy), SpaceRacer (sci-fi), Growing Guns (crowd), Collateral Damage (panic, guns), Game Room (UI).
 - **Platforming**: `kit/controller` platformer, Relay Keepers `jump`, Game Room `sim`.
 - **Card and table games**: Pocket Aces `rules`, cards and chips generator, phone companion.
 - **Board games with phones**: Hidden Armies `rules` (hidden information per side), `phone/` board grid, `show` battle films; Goose Trail dice (`pieces.die`), spiral track, Throw-button phone page. Hexstead: hex board with phone picker and trading, glossy dice with hollow pips (`die`), painted goods cards (`tools/make_cards.js`), villagers, ships and gulls (`life`), player banners (`flags`), timber-framed houses from one call (`house`), a storm cloud mesh (`show`).

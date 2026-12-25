@@ -28,7 +28,7 @@ between configurations A and B to compare engine layouts and mufflers.
 single-file Windows MSVC demo with its C runtime included, use
 `cargo rustc --locked --profile quest -p warp-engine-generator --bin warp-engine-generator -- -C target-feature=+crt-static`.
 
-Luau sound patches can use the shared pulse exhaust model with `engine("inline_four", rpm, throttle, load, cut, gear, speed)` and add `tyres(speed, slip, contact, loose, soft, wet)`. Built-in engine presets include `inline_four`, `inline_five`, `inline_six`, `boxer_four` and `v6`. A caller can register additional presets or override a built-in ID. Warp Theft Auto builds its sedan, sport, wagon, hatch and MV6 patches from one graph. Each recipe selects a firing layout and exhaust dimensions. The solver supplies each car's RPM, load and gear changes. All local listeners share the vehicle's single spatial voice. Use `sound.move_to(handle, worldPosition)` to keep a running spatial voice attached to its vehicle as it passes the listeners. [Warp Theft Auto's motor patch](../../games/warp-theft-auto/sounds/motor.luau)
+Luau sound patches can use the shared pulse exhaust model with `engine("inline_four", rpm, throttle, load, cut, gear, speed)` and add `tyres(speed, slip, contact, loose, soft, wet)`. Built-in engine presets include `inline_four`, `inline_five`, `inline_six`, `boxer_four` and `v6`. A caller can register additional presets or override a built-in ID. Collateral Damage builds its sedan, sport, wagon, hatch and MV6 patches from one graph. Each recipe selects a firing layout and exhaust dimensions. The solver supplies each car's RPM, load and gear changes. All local listeners share the vehicle's single spatial voice. Use `sound.move_to(handle, worldPosition)` to keep a running spatial voice attached to its vehicle as it passes the listeners. [Collateral Damage's motor patch](../../games/warp-theft-auto/sounds/motor.luau)
 
 Sideways uses this same expansion-chamber model in its native game and browser. The Asti has an inline four, the MV6 an inline five, and the Toyama a flat four with unequal header lengths. Each has a different lined chamber and tailpipe. The race selects the voice from the car specification key, so swapping the body mesh preserves the engine sound. The EJ3 impulse-response reference is available for direct comparison with `sideways sound reference.wav --car ej3`. [Sideways sound presets](../../games/sideways/data/sounds.luau)
 
@@ -84,7 +84,7 @@ Try it offline: `cargo run --release -p cli -- sound out.wav --car ID`.
 ### Tyre sound
 
 Sideways uses the same `TyreVoice` in the desktop stream, the browser mixer
-and offline race renders. Warp Theft Auto drives it through the Luau
+and offline race renders. Collateral Damage drives it through the Luau
 `tyres(speed, slip, contact, loose, soft, wet)` unit. Pass road speed in m/s
 and the [wheel telemetry](physics.md) from `vehicles.get`. Slip sums the
 longitudinal and lateral sliding speeds of the wheels on the ground.
@@ -191,7 +191,7 @@ db = 0.3             # level to one loudness
 
 ### Required voices and private originals
 
-Use the [Donut Patrol recording manifest](../../games/warp-theft-auto/scripts/recordings.toml)
+Use the [Collateral Damage recording manifest](../../games/warp-theft-auto/scripts/recordings.toml)
 for short dialogue. Each `[take.ID]` names exactly one `[[sample]]` of the same
 name in `samples.lock`. The lock pins the edited `assets/audio/ID.ogg`, SHA-256
 and credits. The manifest pins the original MP3 hash and edit timing and
