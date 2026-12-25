@@ -49,10 +49,25 @@ pub struct Crew {
     search: Option<HoldSearch>,
     /// Pilot: seconds at the hold with nothing for the gunner to shoot at.
     blind: f32,
+    /// Pilot: its place in the escort of the car.
+    guard: Guard,
+    /// Where the head points (azimuth and elevation), and its glances round.
+    head: Vec2,
+    glance: Glance,
 }
+
+/// A turn of the head to something, and how long it stays there.
+#[derive(Clone, Copy, Debug, Default)]
+struct Glance { from: Vec2, to: Vec2, takes: f32, stays: f32, t: f32, count: u32 }
+
+/// How fast a head turns to an enemy, radians a second.
+const SNAP: f32 = 6.0;
 
 impl Crew {
     pub fn new() -> Self { Self::default() }
+
+    /// Whom the pilot of an escort brings the gunner to, and for how long.
+    pub fn prey(&self) -> Option<(usize, f32)> { self.guard.prey.map(|k| (k, self.guard.since)) }
 
     /// This tick's input for `seat`, played by the computer.
     pub fn input(&mut self, world: &World, seat: Seat, ground: &dyn Ground, dt: f32) -> SeatInput {
@@ -63,7 +78,48 @@ impl Crew {
             Seat::Pilot => self.pilot(world, ground, dt, &mut input),
             Seat::Gunner => self.gunner(world, ground, dt, &mut input),
         }
+        // Somebody who sees nothing to shoot at looks for it.
+        if input.look == Vec3::NEG_Z { self.look_round(world, seat, dt); }
+        else {
+            let to = crate::angles(input.look) - self.head;
+            self.head += to.clamp_length_max(SNAP * dt);
+            self.glance = Glance { from: self.head, to: self.head, count: self.glance.count, ..Default::default() };
+        }
+        input.look = crate::turret_direction(self.head);
         input
+    }
+
+    /// Scan the land: a slow sweep, a quick look at a ridge, the way ahead, the
+    /// car they guard, the instruments, with a rest at each.
+    fn look_round(&mut self, world: &World, seat: Seat, dt: f32) {
+        self.glance.t += dt;
+        if self.glance.t >= self.glance.takes + self.glance.stays {
+            let count = self.glance.count + 1;
+            // The same every time, and other for either seat.
+            let dice = |n: u32| {
+                let mut h = (count * 8 + n) ^ (seat.index() as u32 + 1) << 20;
+                for _ in 0..2 { h = (h ^ h >> 15).wrapping_mul(0x2c1b_3c6d); h = (h ^ h >> 12).wrapping_mul(0x297a_2d39); }
+                (h >> 8) as f32 / (1u32 << 24) as f32
+            };
+            let side = if dice(1) < 0.5 { -1.0 } else { 1.0 };
+            let at = |p: Vec3| crate::angles(world.body.rot.inverse() * (p - world.body.point(world.eye(seat))));
+            let post = world.plan.escort.as_ref().map(|e| world.plan.targets[e.car].pos).or(world.plan.waypoints.get(world.progress.waypoint).map(|w| w.pos));
+            // The pilot mostly minds the way ahead.
+            let wide = if seat == Seat::Pilot { 0.55 } else { 1.0 };
+            let (to, stays) = match dice(0) {
+                p if p < 0.34 => (Vec2::new(side * (0.5 + 0.75 * dice(2)) * wide, 0.12 - 0.3 * dice(3)), 0.5 + 1.8 * dice(4)),
+                p if p < 0.60 => (Vec2::new(side * 0.45 * dice(2), -0.12 - 0.28 * dice(3)), 0.8 + 2.4 * dice(4)),
+                p if p < 0.80 && !world.on_ground => (post.map_or(Vec2::ZERO, at), 0.8 + 2.0 * dice(4)),
+                p if p < 0.90 => (Vec2::new(side * 0.2 * dice(2), -0.6), 0.5 + 0.7 * dice(4)),
+                _ => (Vec2::new(side * 0.12 * dice(2), -0.04), 1.0 + 2.5 * dice(4)),
+            };
+            let to = Vec2::new(to.x.clamp(-1.35, 1.35), to.y.clamp(-0.7, 0.3));
+            // Some looks are quick, most take their time.
+            let speed = if dice(5) < 0.35 { 3.5 + 2.0 * dice(6) } else { 0.6 + 1.0 * dice(6) };
+            self.glance = Glance { from: self.head, to, takes: (to.distance(self.head) / speed).max(0.15), stays, t: 0.0, count };
+        }
+        let g = &self.glance;
+        self.head = g.from.lerp(g.to, crate::flight::smooth(0.0, 1.0, g.t / g.takes.max(1e-3)));
     }
 
     fn press(&mut self, world: &World, seat: Seat, id: &str, input: &mut SeatInput) {
@@ -114,7 +170,8 @@ impl Crew {
                     self.search = Some(HoldSearch::new(here, prey));
                 }
             }
-            fly(world, ground, self.hold, input);
+            if world.plan.escort.is_some() && world.body.pos.y - ground.height(world.body.pos.x, world.body.pos.z) > 14.0 && self.guard.step(world, ground, dt) { self.guard.fly(world, ground, input); }
+            else { fly(world, ground, self.hold, input); }
         }
     }
 
@@ -150,6 +207,108 @@ impl Crew {
     }
 }
 
+/// How the pilot flies with the car, for whoever aims the gun: along the road at
+/// the car's pace, a little behind whom they shoot at, high enough to look down
+/// on them, nose their way. It sticks with one enemy, and moves over the road
+/// slowly, so that the gunner has a steady seat.
+#[derive(Clone, Copy, Debug, Default)]
+struct Guard {
+    on: bool,
+    /// Whom it brings the gunner to, and for how long already.
+    prey: Option<usize>,
+    since: f32,
+    /// Its place: metres ahead of the car along the road, metres to the right
+    /// of the road, and metres up from the road; where the nose points.
+    ahead: f32,
+    side: f32,
+    up: f32,
+    nose: Vec2,
+    /// The side it prefers, -1 or 1.
+    flank: f32,
+}
+
+/// Metres behind an enemy, and behind the car when all is quiet.
+const TRAIL: f32 = 200.0;
+const QUIET: f32 = 110.0;
+/// How far beside the road and how high over it.
+const FLANK: f32 = 45.0;
+const OVER_ROAD: f32 = 55.0;
+/// How fast it changes its place over the road, metres a second: together with
+/// the car's pace no more than a calm flight.
+const SHIFT: f32 = 14.0;
+/// How fast the nose swings, radians a second.
+const SWING: f32 = 0.38;
+
+impl Guard {
+    /// Choose the place for this tick; false while the car is still far off.
+    fn step(&mut self, world: &World, ground: &dyn Ground, dt: f32) -> bool {
+        let Some(e) = &world.plan.escort else { return false };
+        let here = Vec2::new(world.body.pos.x, world.body.pos.z);
+        let car = world.plan.targets[e.car].pos;
+        let away = here.distance(Vec2::new(car.x, car.z));
+        if away > if self.on { 1100.0 } else { 700.0 } { *self = Self::default(); return false; }
+        // Metres along the road from the car to a place beside it.
+        let along = |p: Vec2| (-30..=60).map(|k| k as f32 * 15.0).min_by(|a, b| {
+            let d = |s: f32| { let q = e.road.at(e.s + s).0; Vec2::new(q.x, q.z).distance_squared(p) };
+            d(*a).total_cmp(&d(*b))
+        }).unwrap_or(0.0);
+        if !self.on { *self = Self { on: true, ahead: along(here), up: OVER_ROAD, flank: 1.0, nose: Vec2::new(world.body.forward().x, world.body.forward().z).normalize_or(Vec2::NEG_Y), ..Default::default() }; }
+        self.since += dt;
+        // Stay with one enemy, unless another has become far more urgent.
+        let score = |k: usize| { let t = &world.plan.targets[k]; t.alive().then(|| danger(t, car)).filter(|d| *d < 900.0) };
+        let first = urgent(world);
+        let keep = self.prey.and_then(score).is_some_and(|now| first.and_then(score).is_none_or(|other| self.since < 3.0 || other * 1.6 > now));
+        if !keep && self.prey != first { self.prey = first; self.since = 0.0; }
+        let prey = self.prey.map(|k| world.plan.targets[k].pos);
+        let hurt = ((world.damage - 0.15) / 0.3).clamp(0.0, 1.0);
+        let to = prey.map_or(-QUIET, |p| (along(Vec2::new(p.x, p.z)) - TRAIL).clamp(-420.0, 480.0));
+        let to = to + (-QUIET - to) * hurt;
+        self.ahead += ((to - self.ahead) * 0.6).clamp(-SHIFT, SHIFT) * dt;
+        let (at, way) = e.road.at(e.s + self.ahead);
+        let across = Vec2::new(-way.y, way.x);
+        let on = |side: f32| Vec2::new(at.x, at.z) + across * side;
+        // On the side with the lower land; over the street between tower blocks.
+        if world.tick % 60 == 0 && ground.about(on(-self.flank * FLANK).x, on(-self.flank * FLANK).y) < ground.about(on(self.flank * FLANK).x, on(self.flank * FLANK).y) - 9.0 { self.flank = -self.flank; }
+        let street = world.plan.houses.iter().any(|h| h.kind.tall() && Vec2::new(h.at.x, h.at.z).distance(on(0.0)) < 130.0);
+        let side = if street { 0.0 } else { self.flank * FLANK };
+        self.side += (side - self.side).clamp(-9.0 * dt, 9.0 * dt);
+        // Shot at badly it goes higher and falls back towards the car.
+        self.up += (OVER_ROAD + 35.0 * hurt - self.up).clamp(-6.0 * dt, 6.0 * dt);
+        // The nose at the enemy, else down the road.
+        let look = prey.map_or(e.road.at(e.s + self.ahead + 220.0).0, |p| p);
+        // It swings round at an easy pace, and not after one right below: that
+        // one the gun follows by itself.
+        let off = Vec2::new(look.x, look.z) - here;
+        if off.length() > 90.0 {
+            let turn = wrap(off.x.atan2(-off.y) - self.nose.x.atan2(-self.nose.y));
+            self.nose = Vec2::from_angle((turn * 1.2).clamp(-SWING, SWING) * dt).rotate(self.nose).normalize_or(way);
+        }
+        true
+    }
+
+    /// Hold that place: hover controls that move with the car.
+    fn fly(&self, world: &World, ground: &dyn Ground, input: &mut SeatInput) {
+        let Some(e) = &world.plan.escort else { return };
+        let b = &world.body;
+        let (here, vel) = (Vec2::new(b.pos.x, b.pos.z), Vec2::new(b.vel.x, b.vel.z));
+        let (at, way) = e.road.at(e.s + self.ahead);
+        // Under fire it weaves: who aims ahead of it misses.
+        let weave = (world.tick as f32 / crate::TICK_HZ * 1.1).sin() * 26.0 * ((world.damage - 0.08) / 0.2).clamp(0.0, 1.0);
+        let place = Vec2::new(at.x, at.z) + way.perp() * (self.side + weave);
+        // What it would run into in the next seconds, and where it goes to.
+        let ahead = vel.normalize_or(way);
+        let (limit, floor) = lookout(world, ground, b.pos, ahead, 420.0, (vel.length() * 5.0).clamp(50.0, 160.0));
+        let floor = floor.max(ground.about(place.x, place.y)).max(ground.height(b.pos.x, b.pos.z));
+        let want_alt = (at.y + self.up).max(floor + 24.0) + 1.95;
+        let desired = (way * e.speed + ((place - here) * 0.22).clamp_length_max(24.0)).clamp_length_max(limit.min(CRUISE_SPEED));
+        let err = desired - vel;
+        let fwd = Vec2::new(b.forward().x, b.forward().z).normalize_or(Vec2::NEG_Y);
+        let turn = wrap(self.nose.x.atan2(-self.nose.y) - b.heading());
+        input.pedals = (turn * 1.3).clamp(-0.7, 0.7);
+        steer(world, (-err.dot(fwd) * 0.022).clamp(-0.24, 0.24), (err.dot(fwd.perp()) * 0.04).clamp(-0.30, 0.30), want_alt, false, input);
+    }
+}
+
 fn visible(ground: &dyn Ground, from: Vec3, to: Vec3) -> bool {
     // Shells scatter: a line that only just clears a rise puts them into it.
     (1..24).all(|s| { let p = from.lerp(to, s as f32 / 24.0); p.y > ground.about(p.x, p.z) + 0.5 + (p.distance(to) * 0.008).min(3.0) })
@@ -172,14 +331,30 @@ fn wrap(a: f32) -> f32 { (a + std::f32::consts::PI).rem_euclid(std::f32::consts:
 /// point short of the objective (facing it) once past the route.
 fn destination(world: &World) -> (Vec2, f32, Option<Vec2>) { destination_for(world, world.progress.waypoint) }
 
+/// What the gunner has of it, to judge the pilot by: the nearest enemy within
+/// 900 m of the car (azimuth from the nose, metres off, in plain sight), and the
+/// same for the car.
+pub fn seat_report(world: &World, ground: &dyn Ground) -> [Option<(f32, f32, bool)>; 2] {
+    let from = world.body.point(crate::TADS);
+    let seen = |t: &crate::mission::Target| {
+        let to = t.centre() - from;
+        (crate::angles(world.body.rot.inverse() * to).x, to.length(), visible(ground, from, t.centre()))
+    };
+    let car = world.plan.escort.as_ref().map(|e| &world.plan.targets[e.car]);
+    [urgent(world).map(|k| seen(&world.plan.targets[k])), car.map(seen)]
+}
+
+/// How far off somebody is as a danger to the car: rockets and guns on wheels
+/// count as nearer than men who wait.
+fn danger(t: &crate::mission::Target, car: Vec3) -> f32 {
+    t.pos.distance(car) * match t.kind { crate::mission::TargetKind::Man => 1.0, crate::mission::TargetKind::Rocket => 0.25, _ => 0.4 }
+}
+
 /// Whom of those after the car to deal with first: who is at it, then who
 /// waits for it down the road.
 fn urgent(world: &World) -> Option<usize> {
     let car = world.plan.targets[world.plan.escort.as_ref()?.car].pos;
-    world.plan.targets.iter().enumerate().filter(|(_, t)| t.alive()).map(|(k, t)| {
-        let d = t.pos.distance(car);
-        (k, match t.kind { crate::mission::TargetKind::Man => d, crate::mission::TargetKind::Rocket => d * 0.25, _ => d * 0.4 })
-    }).filter(|(_, d)| *d < 900.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
+    world.plan.targets.iter().enumerate().filter(|(_, t)| t.alive()).map(|(k, t)| (k, danger(t, car))).filter(|(_, d)| *d < 900.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
 }
 
 /// The middle of the vehicles still standing, or the objective.
@@ -390,6 +565,13 @@ fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, input: &mu
     };
     // Pitch for speed: nose down to go, up to stop.
     let pitch = (-err_f * 0.025).clamp(-0.24, 0.26);
+    steer(world, pitch, bank, want_alt, climbing_out, input);
+}
+
+/// The stick and the lever for this pitch and bank at that altitude.
+fn steer(world: &World, pitch: f32, bank: f32, want_alt: f32, climbing_out: bool, input: &mut SeatInput) {
+    let b = &world.body;
+    let v_f = Vec2::new(b.vel.x, b.vel.z).dot(Vec2::new(b.forward().x, b.forward().z).normalize_or(Vec2::NEG_Y));
     // The stick turns the mast towards where it should point, the short way
     // round, also from upside down.
     let mast = Quat::from_rotation_y(-b.heading()) * Quat::from_rotation_x(pitch) * Quat::from_rotation_z(-bank) * Vec3::Y;
@@ -411,6 +593,34 @@ mod tests {
     use crate::flight::Flat;
     use crate::mission::Phase;
     use crate::TICK_HZ;
+
+    /// Its head rests, sweeps and flicks to both sides, until there is an enemy.
+    #[test]
+    fn a_gunner_with_nothing_to_shoot_at_looks_round() {
+        let mut w = World::on_flat(100.0);
+        for t in &mut w.plan.targets { t.present = false; }
+        let (mut crew, g) = (Crew::new(), Flat(100.0));
+        let dt = 1.0 / crate::TICK_HZ;
+        let (mut last, mut reach, mut still, mut fast) = (Vec2::ZERO, Vec2::ZERO, 0, 0);
+        for _ in 0..(60.0 / dt) as usize {
+            let now = crate::angles(crew.input(&w, Seat::Gunner, &g, dt).look);
+            let rate = now.distance(last) / dt;
+            assert!(rate < 9.0, "no jumps: {rate}");
+            (still, fast) = (still + i32::from(rate < 0.05), fast + i32::from(rate > 2.5));
+            reach = Vec2::new(reach.x.min(now.x), reach.y.max(now.x));
+            last = now;
+        }
+        assert!(reach.x < -0.6 && reach.y > 0.6, "both sides: {reach}");
+        assert!(still > 1800 && fast > 40, "rests {still} and quick looks {fast}");
+        // An enemy in sight has its whole attention.
+        w.body.pos.y += 40.0;
+        let t = &mut w.plan.targets[0];
+        t.present = true;
+        t.put(w.body.pos + Vec3::new(350.0, 0.0, -350.0), 0.0, 0.0);
+        for _ in 0..120 { crew.input(&w, Seat::Gunner, &g, dt); }
+        let to = w.body.rot.inverse() * (w.plan.targets[0].centre() - w.body.point(w.eye(Seat::Gunner)));
+        assert!(crew.input(&w, Seat::Gunner, &g, dt).look.angle_between(to) < 0.03);
+    }
 
     /// A person burnt an engine and left the seat: the AI pilot takes the
     /// lever back and starts it properly.

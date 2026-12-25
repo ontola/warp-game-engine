@@ -132,6 +132,8 @@ const TAKES_AIM: f32 = 3.0;
 const ALOFT: f32 = 450.0;
 /// A pick-up's top speed, and how far behind the car it comes into the plan.
 const TOP: f32 = 27.0;
+/// The car leaves once the helicopter is this near.
+const WAITS: f32 = 900.0;
 const BEHIND: f32 = 330.0;
 const ASIDE: f32 = 170.0;
 
@@ -227,6 +229,8 @@ impl Escort {
     /// One tick; `go` once the car may leave. Gives the shots fired.
     pub fn step(&mut self, targets: &mut [Target], aircraft: Vec3, go: bool, dt: f32, ground: impl Fn(f32, f32) -> f32) -> Vec<Shot> {
         self.since_hit += dt;
+        // The driver waits for the helicopter.
+        let go = go && (self.s > 0.0 || targets[self.car].pos.distance(aircraft) < WAITS);
         let mut shots = Vec::new();
         // What stands on the road and has to be passed.
         let wrecks: Vec<(f32, f32)> = self.movers.iter().filter(|m| { let t = &targets[m.target]; t.present && t.health <= 0.0 && t.kind != TargetKind::Man && m.lane.abs() < 6.0 }).map(|m| (m.s, m.lane)).collect();

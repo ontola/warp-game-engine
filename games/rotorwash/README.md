@@ -121,10 +121,9 @@ stick: tilt. For fine work hold a control in the hand: with the right grip
 closed the glove is on the stick and the wrist tilts and twists it, with the
 left grip closed the raised or lowered hand works the power; where the hand
 closed is the centre, and it never reaches the thumbstick's speed. Left stick
-press changes seats. Weapons answer only a hand that holds their controls; an
-open hand works switches. Gunner: the head aims, and the right stick moves the
-aim beside it, both at once; hold the right grip and the wrist aims finely and
-the trigger fires. A locks on the vehicle at the cross (within a twentieth of the
+press changes seats. Gunner: the head aims, and the right stick moves the aim
+beside it, both at once; the trigger fires, unless the hand is at a switch, then
+it works that. A locks on the vehicle at the cross (within a twentieth of the
 picture, in plain sight) or else on the ground there, and the sight, laser and gun
 stay there; Y switches head aiming off and on; X changes between eyes and camera; right
 stick press zooms. B in the air (or the NVS MODE and VIDEO switches) changes the

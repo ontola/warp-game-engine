@@ -89,6 +89,10 @@ pub struct Rotorwash {
     /// the village lies.
     road: Track,
     village: f32,
+    /// Seconds since the sortie was decided.
+    over: f32,
+    /// Whom the computer pilot called out last.
+    called: Option<usize>,
     cockpit: Cockpit,
     opts: Options,
     views: Vec<View>,
@@ -163,11 +167,19 @@ pub fn waypoint_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Ve
     eye: Vec3, centre: [f32; 2], reach: [f32; 2], k: f32, look: Option<[f32; 2]>, clip: [f32; 4]) {
     let Some(wp) = world.plan.waypoints.get(world.progress.waypoint) else { return };
     let ring = world.progress.waypoint + 1 < world.plan.waypoints.len();
-    let at = if ring { wp.pos } else { wp.pos + Vec3::Y * 30.0 };
+    // At the camp the mark stands over the nearest that is left, and counts
+    // them; when none is, the place is done with.
+    let camp = !ring && world.plan.escort.is_none() && wp.pos.distance(eye) < 2500.0;
+    let left = world.plan.targets.iter().filter(|t| t.alive());
+    let prey = left.clone().min_by(|a, b| a.pos.distance(eye).total_cmp(&b.pos.distance(eye))).filter(|_| camp);
+    if camp && prey.is_none() { return; }
+    let (place, name) = prey.map_or((wp.pos, wp.name.clone()), |t| (t.pos, format!("{} LEFT", left.count())));
+    // The mark's point is on the place itself.
+    let at = if ring { wp.pos } else { place + Vec3::Y * if camp || world.plan.escort.is_some() { 2.4 } else { 30.0 } };
     let colour = [1.0, 0.45, 0.92, 0.8];
     let label = |list: &mut HudDrawList, x: f32, y: f32| {
         let id = 0x5750_0000;
-        list.text.push(TextRun { id, text: format!("{} {:.1} KM", wp.name, (wp.pos - eye).length() / 1000.0), position: [x - 200.0 * k, y], bounds: clip, font_size: 16.0 * k,
+        list.text.push(TextRun { id, text: format!("{name} {:.1} KM", (place - eye).length() / 1000.0), position: [x - 200.0 * k, y], bounds: clip, font_size: 16.0 * k,
             color: colour.map(|v| (v * 255.0) as u8), font: FontFace::Body, align: TextAlign::Center, width: 400.0 * k });
         list.outline(id, 2.0, [0, 0, 0, 190]);
     };
@@ -176,9 +188,9 @@ pub fn waypoint_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Ve
     if let Some(p) = seen {
         if ring { return; }
         let r = 7.0 * k;
-        let plate = [[-r, -r], [r, -r], [r, r * 0.4], [0.0, r * 1.5], [-r, r * 0.4]].map(|q| [p[0] + q[0], p[1] + q[1]]);
+        let plate = [[-r, -r * 2.5], [r, -r * 2.5], [r, -r * 1.1], [0.0, 0.0], [-r, -r * 1.1]].map(|q| [p[0] + q[0], p[1] + q[1]]);
         for j in 0..5 { list.line(plate[j], plate[(j + 1) % 5], 1.6 * k, colour, clip); }
-        if near(p) { label(list, p[0], p[1] - r - 22.0 * k); }
+        if near(p) { label(list, p[0], p[1] - r * 2.5 - 22.0 * k); }
     } else {
         let d = aside(at);
         let d = Vec2::new(d.x.atan2(d.z), -d.y.atan2(d.x.hypot(d.z))).normalize_or(Vec2::X);
@@ -287,6 +299,10 @@ pub fn hellfire_mark(list: &mut HudDrawList, world: &World, project: impl Fn(Vec
 const KINDS: [TargetKind; 6] = [TargetKind::Rocket, TargetKind::Truck, TargetKind::Aa, TargetKind::Pickup, TargetKind::Man, TargetKind::Car];
 
 /// Half the width of the valley road, and metres of driving on it.
+/// Seconds between the last truck of the camp, or the loss of the car, and
+/// what follows, and to enjoy bringing the car home.
+const ENJOY: f32 = 7.0;
+const SAVOUR: f32 = 12.0;
 const ROAD_HALF: f32 = 3.4;
 const ROAD: f32 = 5000.0;
 
@@ -412,7 +428,7 @@ impl Rotorwash {
         let bridges = rotorwash::village::bridges(&rotorwash::escort::Road::new(road.points.clone()), village, &houses);
         let plan = Plan { houses, bridges, ..plan };
         let homes = plan.houses.clone();
-        let mut game = Self { village, world: World::new(cockpit.clone(), plan), road, fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 8],
+        let mut game = Self { village, over: 0.0, called: None, world: World::new(cockpit.clone(), plan), road, fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 8],
             relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: KINDS.map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::new(land::Memory::with(&homes)), since_hit: 9.0, autocrew: false, wake: Wake::default(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, ended: 0.0, lingers: false, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
         game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
         if game.opts.remember { game.settings = Settings::load(); }
@@ -450,8 +466,86 @@ impl Rotorwash {
         Ok(game)
     }
 
+    /// The sortie the menu is set to, in this land.
+    fn plan(&self) -> Plan {
+        let plan = Plan::place(&self.def, self.world.plan.base, self.world.plan.base_heading, |x, z| self.fly.ground(x, z));
+        let plan = with_escort(plan, &self.def, &self.road, self.settings.escort, &self.fly);
+        Plan { houses: self.world.plan.houses.clone(), bridges: self.world.plan.bridges.clone(), village: Some(self.village).filter(|_| !self.world.plan.houses.is_empty()), ..plan }
+    }
+
+    /// A sortie that is decided goes on by itself after a moment: from the camp
+    /// to the car, after a lost car once more from the start of the road, and
+    /// with the car home to the menu.
+    fn next_sortie(&mut self, dt: f32) {
+        let phase = self.world.progress.phase;
+        if !matches!(phase, Phase::Complete | Phase::Failed) || self.world.crashed { self.over = 0.0; return; }
+        self.over += dt;
+        let escort = self.world.plan.escort.is_some();
+        if self.over < if escort && phase == Phase::Complete { SAVOUR } else { ENJOY } { return; }
+        if phase == Phase::Failed { self.begin(true); return; }
+        if escort {
+            if self.over < SAVOUR + dt * 1.5 { self.menu.open(); }
+            return;
+        }
+        if self.def.escort.is_none() { return; }
+        self.over = 0.0;
+        // Who crashes now starts again with this one.
+        self.settings.escort = true;
+        if self.opts.remember { self.settings.save(); }
+        let plan = self.plan();
+        self.world.go_on(plan);
+        self.crew = [Crew::new(), Crew::new()];
+        self.say("NEW ORDERS: FLY TO THE WHITE CAR AND KEEP IT ALIVE");
+    }
+
+    /// How it ended, large and in every view: a headline, what comes next,
+    /// and whether that is good news.
+    fn verdict(&self) -> Option<(String, String, bool)> {
+        if self.over <= 0.0 || self.over > SAVOUR + 1.0 { return None; }
+        let left = (ENJOY - self.over).max(0.0).ceil();
+        let w = &self.world;
+        Some(match (w.progress.phase, &w.plan.escort) {
+            (Phase::Failed, _) => ("MISSION FAILED".into(), format!("THE CAR IS LOST. ONCE MORE IN {left:.0}"), false),
+            (_, Some(e)) => {
+                let down = w.plan.targets.iter().filter(|t| t.wrecked() && t.kind != TargetKind::Car).count();
+                ("MISSION COMPLETE".into(), format!("THE CAR IS HOME, {:.0}% WHOLE. {down} ENEMIES DOWN", w.plan.targets[e.car].health * 100.0), true)
+            }
+            _ => ("CAMP CLEARED".into(), format!("NEXT: ROAD HOME IN {left:.0}"), true),
+        })
+    }
+
+    /// The verdict round `at`, or what was said last.
+    fn banner(&self, list: &mut HudDrawList, at: [f32; 2], k: f32, clip: [f32; 4]) {
+        let mut line = |id: u64, s: String, y: f32, size: f32, colour: [f32; 4]| {
+            let id = 0x4241_0000 + id | (at[0] as u64) << 32;
+            list.text.push(TextRun { id, text: s, position: [at[0] - 500.0 * k, at[1] + y * k], bounds: clip, font_size: size * k, color: colour.map(|v| (v * 255.0) as u8), font: FontFace::Body, align: TextAlign::Center, width: 1000.0 * k });
+            list.outline(id, 2.5 * k, [0, 0, 0, 220]);
+        };
+        if let Some((head, next, good)) = self.verdict() {
+            line(0, head, -36.0, 66.0, if good { [0.45, 1.0, 0.55, 1.0] } else { [1.0, 0.36, 0.28, 1.0] });
+            line(1, next, 40.0, 26.0, [1.0, 0.95, 0.85, 1.0]);
+        } else if let Some((m, _)) = &self.message { line(2, m.clone(), 0.0, 20.0, [1.0, 0.86, 0.45, 1.0]); }
+    }
+
+    /// The computer pilot tells the gunner whom it brings them to.
+    fn pilot_calls(&mut self) {
+        let Some((k, since)) = self.crew[0].prey() else { return };
+        let alone = self.views.iter().any(|v| v.seat == Seat::Gunner) && !self.views.iter().any(|v| v.seat == Seat::Pilot);
+        if !alone || self.message.is_some() || since > 1.0 || self.called == Some(k) { return; }
+        self.called = Some(k);
+        let t = &self.world.plan.targets[k];
+        let to = rotorwash::angles(self.world.body.rot.inverse() * (t.pos - self.world.body.pos)).x;
+        let side = if to.abs() < 0.26 { "DEAD AHEAD" } else if to.abs() > 2.2 { "BEHIND US, TURNING" } else if to < 0.0 { "LEFT" } else { "RIGHT" };
+        let who = match t.kind { TargetKind::Man => "RIFLEMEN", TargetKind::Rocket => "ROCKET TRUCK", _ => "GUN TRUCK" };
+        self.say(&format!("PILOT: {who}, {side}."));
+    }
+
     /// Put the crew back on the pad with a cold aircraft (or as the options say).
-    fn start_sortie(&mut self) {
+    fn start_sortie(&mut self) { self.begin(false); }
+
+    /// `aloft`: in the air where the action is.
+    fn begin(&mut self, aloft: bool) {
+        let aloft = aloft || self.opts.at_objective;
         // Edited data applies here (live reload at the sortie boundary).
         let read = |name: &str| std::fs::read_to_string(self.opts.data.join(name)).ok();
         if let Some(c) = read("cockpit.luau").and_then(|s| Cockpit::read(&s).map_err(|e| self.error = Some(e)).ok()) { self.cockpit = c; }
@@ -462,19 +556,16 @@ impl Rotorwash {
             self.def.objective.at(x, z);
             if let Some(e) = &mut self.def.escort { e.settle(self.village); }
         }
-        let plan = Plan::place(&self.def, self.world.plan.base, self.world.plan.base_heading, |x, z| self.fly.ground(x, z));
-        let plan = with_escort(plan, &self.def, &self.road, self.settings.escort, &self.fly);
-        let plan = Plan { houses: self.world.plan.houses.clone(), bridges: self.world.plan.bridges.clone(), village: Some(self.village).filter(|_| !self.world.plan.houses.is_empty()), ..plan };
-        let mut world = World::new(self.cockpit.clone(), plan);
-        if self.opts.hot || self.opts.at_objective || self.settings.skip_start_up { world = world.hot(); world.systems.park_brake = false; world.flying = Some(Seat::Pilot); }
-        if let Some(e) = world.plan.escort.as_ref().filter(|_| self.opts.at_objective) {
+        let mut world = World::new(self.cockpit.clone(), self.plan());
+        if self.opts.hot || aloft || self.settings.skip_start_up { world = world.hot(); world.systems.park_brake = false; world.flying = Some(Seat::Pilot); }
+        if let Some(e) = world.plan.escort.as_ref().filter(|_| aloft) {
             // Behind the car, over the road.
             let (at, way) = e.road.at(0.0);
             let at = Vec2::new(at.x, at.z) - way * 260.0 + way.perp() * 60.0;
             let y = self.fly.ground(at.x, at.y).max(world.plan.objective.y) + 70.0;
             world.body = rotorwash::flight::Body::parked(Vec3::new(at.x, y, at.y), -way.x.atan2(-way.y));
             in_the_air(&mut world);
-        } else if self.opts.at_objective {
+        } else if aloft {
             // Where the AI pilot holds, in sight of the targets when
             // coming from the last ring.
             let from = world.plan.waypoints.iter().rev().nth(1).map_or(world.plan.base, |w| w.pos);
@@ -495,6 +586,8 @@ impl Rotorwash {
         self.message = None;
         self.wrecked = 0.0;
         self.ended = 0.0;
+        self.over = 0.0;
+        self.called = None;
         self.wake = Wake::default();
         if let Some(s) = &mut self.sounds { s.restart(); }
         if self.world.plan.escort.is_some() { self.say("KEEP THE WHITE CAR ALIVE"); }
@@ -645,6 +738,8 @@ impl Rotorwash {
         if self.world.tick % 2 == 0 { self.fly.ticks += 1; }
         self.events();
         clock.lap("events and sound");
+        self.pilot_calls();
+        self.next_sortie(dt);
     }
 
     /// Move player `view` to the other seat; the computer takes the one left.
@@ -664,7 +759,7 @@ impl Rotorwash {
     /// looks (compass, azimuth and elevation), the crosshair and the next
     /// field of view, the vehicles and the tracker's gate, the laser range
     /// and where the gun's rounds will land.
-    fn tads_hud(&self, list: &mut HudDrawList, rect: (u32, u32, u32, u32), fov_y: f32, project: &dyn Fn(Vec3) -> Option<[f32; 2]>) {
+    fn tads_hud(&self, list: &mut HudDrawList, rect: (u32, u32, u32, u32), fov_y: f32, alpha: f32, project: &dyn Fn(Vec3) -> Option<[f32; 2]>) {
         let (x0, y0, w, h) = (rect.0 as f32, rect.1 as f32, rect.2 as f32, rect.3 as f32);
         let clip = [x0, y0, w, h];
         let k = h / 720.0 * if self.vr { 0.85 } else { 1.0 };
@@ -750,19 +845,18 @@ impl Rotorwash {
         let from = world.body.point(TADS);
         let scale = h * 0.5 / (fov_y * 0.5).tan();
         for (i, t) in world.plan.targets.iter().enumerate().filter(|(_, t)| t.alive()) {
-            let Some(p) = project(t.centre()) else { continue };
+            let Some(p) = project(t.prev.0.lerp(t.pos, alpha) + (t.centre() - t.pos)) else { continue };
             let away = (t.centre() - from).length();
             let kind = match t.kind { TargetKind::Aa => "AAA", TargetKind::Truck => "TRUCK", TargetKind::Pickup => "GUN", TargetKind::Rocket => "ROCKET", TargetKind::Man | TargetKind::Car => "MAN" };
-            let r = (3.4 / away * scale).max(13.0 * k);
-            if world.track == Some(i) {
-                corners(list, p, [r * 1.25, r * 1.1], 0.5, 3.0, green);
-                text(list, format!("{kind}  {:.0}%", t.health * 100.0), [p[0], p[1] + r * 1.1 + 8.0 * k], 18.0, green, TextAlign::Center);
-            } else {
-                let q = [p[0], p[1] - r - 12.0 * k];
-                let d = 7.0 * k;
-                for (a, b) in [([0.0, -d], [d, 0.0]), ([d, 0.0], [0.0, d]), ([0.0, d], [-d, 0.0]), ([-d, 0.0], [0.0, -d])] { line(list, [q[0] + a[0], q[1] + a[1]], [q[0] + b[0], q[1] + b[1]], 2.0, green); }
-                if world.tads_fov > 0 { text(list, kind.into(), [q[0], q[1] - 28.0 * k], 14.0, green, TextAlign::Center); }
-            }
+            // A frame right round it: as large as it looks, and never too small to see.
+            let (wide, high) = if t.kind == TargetKind::Man { (0.8, 1.2) } else { (3.2, 2.0) };
+            let r = [(wide / away * scale).max(11.0 * k), (high / away * scale).max(11.0 * k)];
+            let locked = world.track == Some(i);
+            corners(list, p, r, if locked { 0.6 } else { 0.4 }, if locked { 3.5 } else { 2.0 }, green);
+            // Of those who stand close together one says what they are.
+            let first = locked || !world.plan.targets[..i].iter().any(|o| o.alive() && o.kind == t.kind && o.pos.distance(t.pos) < 0.09 * away * fov_y);
+            if locked { text(list, format!("{kind}  {:.0}%", t.health * 100.0), [p[0], p[1] + r[1] + 8.0 * k], 18.0, green, TextAlign::Center); }
+            else if first && world.tads_fov > 0 { text(list, kind.into(), [p[0], p[1] + r[1] + 6.0 * k], 14.0, green, TextAlign::Center); }
         }
         // The spot on the ground the laser marks.
         if let Some(p) = world.mark.and_then(project) {
@@ -946,7 +1040,7 @@ impl Rotorwash {
                     self.sparks.emit(time, &Emitter { position: nose, direction: -b.forward(), spread: 0.9, count: 900, duration: 0.05, speed: [20.0, 90.0], life: [0.1, 0.5], ..Emitter::burning() });
                     self.dirt(time, nose, 4.0);
                 }
-                Event::Complete => self.say(if self.world.plan.escort.is_some() { "THE CAR IS SAFE - WELL DONE" } else { "ALL TARGETS DESTROYED - SORTIE COMPLETE" }),
+                Event::Complete => {}
                 _ => {}
             }
         }
@@ -1107,7 +1201,10 @@ impl Rotorwash {
         if let Some(rx) = &self.relief_building { if let Ok(r) = rx.try_recv() { self.relief = Some(r); self.relief_building = None; } }
         let time = self.world.tick as f32 / TICK_HZ;
         // The crew's heads: players look where they look, the computer at its job.
-        watch.gaze = [Vec3::NEG_Z, rotorwash::turret_direction(self.world.gunner_line(alpha).0)];
+        let head = |k: usize| rotorwash::turret_direction(self.world.prev_heads[k].lerp(self.world.heads[k], alpha));
+        // At the camera, or locked on something, the gunner faces that.
+        let busy = self.world.steady() || self.world.sight == Sight::Tads;
+        watch.gaze = [head(0), if busy { rotorwash::turret_direction(self.world.gunner_line(alpha).0) } else { head(1) }];
         for v in &self.views { if v.seat == Seat::Pilot { watch.gaze[0] = rig::head_dir(v.yaw, v.pitch); } }
         watch.next = self.next_switch();
         // The headset shades cheaply for its frame rate, on a fast GPU:
@@ -1165,7 +1262,7 @@ impl Rotorwash {
         Ok(draw)
     }
 
-    fn hud(&self, list: &mut HudDrawList, rect: (u32, u32, u32, u32), v: &View, cam: &Camera, up: Vec3) {
+    fn hud(&self, list: &mut HudDrawList, rect: (u32, u32, u32, u32), v: &View, cam: &Camera, up: Vec3, alpha: f32) {
         let (x0, y0, w, h) = (rect.0 as f32, rect.1 as f32, rect.2 as f32, rect.3 as f32);
         let clip = [x0, y0, w, h];
         let k = h / 720.0;
@@ -1191,7 +1288,7 @@ impl Rotorwash {
         };
         let world = &self.world;
         let tads = v.seat == Seat::Gunner && world.sight == Sight::Tads && !v.outside;
-        if tads { self.tads_hud(list, rect, cam.fov_y, &project); }
+        if tads { self.tads_hud(list, rect, cam.fov_y, alpha, &project); }
         if !v.outside && !tads {
             list.circle(centre, 2.0 * k, [1.0, 1.0, 1.0, 0.8], clip);
             if let Some(i) = v.hover {
@@ -1295,7 +1392,7 @@ impl Rotorwash {
                 text(list, format!("NEXT: {}", world.plan.checklist[step].text), [x0 + 14.0 * k, y0 + 34.0 * k], 18.0, [255, 200, 90, 240], TextAlign::Left);
             }
         }
-        if let Some((m, _)) = &self.message { text(list, m.clone(), [centre[0], y0 + h * 0.17], 22.0, [255, 230, 120, 255], TextAlign::Center); }
+        self.banner(list, [centre[0], y0 + h * if self.verdict().is_some() { 0.27 } else { 0.17 }], k * 1.1, clip);
         if let Some(e) = &self.error { text(list, e.clone(), [x0 + 14.0 * k, y0 + 60.0 * k], 14.0, [255, 120, 100, 255], TextAlign::Left); }
     }
 }
@@ -1343,7 +1440,7 @@ impl Game for Rotorwash {
         let rects = render::split_rects_with(views.len(), frame.size[0], frame.size[1], self.split());
         let mut hud = HudDrawList::new(frame.size);
         for (i, v) in self.views.iter().enumerate() {
-            self.hud(&mut hud, rects[i], v, &views[i].0, views[i].1);
+            self.hud(&mut hud, rects[i], v, &views[i].0, views[i].1, alpha);
         }
         if self.black() {
             hud = HudDrawList::new(frame.size);
@@ -1362,6 +1459,10 @@ impl Game for Rotorwash {
     fn state(&self) -> Option<String> {
         let mut s = self.world.state_json();
         s["gunner_has_targets"] = rotorwash::crew::in_the_gunners_arc(&self.world, &Land::new(&self.fly, &self.land, self.world.body.pos)).into();
+        s["gunner_sees"] = serde_json::json!(rotorwash::crew::seat_report(&self.world, &Land::new(&self.fly, &self.land, self.world.body.pos)));
+        s["prey"] = serde_json::json!(self.crew[0].prey().map(|p| p.0));
+        s["verdict"] = serde_json::json!(self.verdict());
+        s["message"] = serde_json::json!(self.message.as_ref().map(|m| &m.0));
         s["views"] = serde_json::json!(self.views.iter().map(|v| serde_json::json!({"seat": v.seat, "yaw": v.yaw, "pitch": v.pitch,
             "hover": v.hover.map(|i| self.world.cockpit.switches[i].id.clone()), "outside": v.outside})).collect::<Vec<_>>());
         Some(s.to_string())
@@ -1451,9 +1552,10 @@ impl Game for Rotorwash {
             }
             // Hold inputs of the gunner for a while: fire, lock, slew (degrees a second).
             ["lock"] => { let mut i = [SeatInput::default(); 2]; i[1].lock = true; self.world.tick(i, &Land::new(&self.fly, &self.land, self.world.body.pos)); Ok(format!("{:?}", self.world.locked())) }
-            // Blow up target K, for looking at it.
+            // Blow up target K, or the `car`, for looking at it.
             ["destroy", k] => {
-                let k = k.parse::<usize>().map_err(|_| "target")?;
+                let car = self.world.plan.escort.as_ref().map(|e| e.car);
+                let k = if *k == "car" { car.ok_or("no car here")? } else { k.parse::<usize>().map_err(|_| "target")? };
                 self.world.plan.targets.get_mut(k).ok_or("no such target")?.health = 0.0;
                 self.world.events = vec![Event::Destroyed { target: k }];
                 self.events();

@@ -222,6 +222,9 @@ pub struct World {
     pub turret: Vec2,
     #[serde(skip)]
     pub prev_turret: Vec2,
+    /// Where either head points in the body frame, and a tick ago.
+    pub heads: [Vec2; 2],
+    pub prev_heads: [Vec2; 2],
     pub gun_cooldown: f32,
     /// The height the SAS keeps while the power stick is centred.
     pub held_height: Option<f32>,
@@ -309,7 +312,7 @@ impl World {
         let progress = Progress::new(&plan);
         let targets = plan.targets.len();
         Self { frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
-            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_fov: 0, track: None, under: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
+            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, heads: [Vec2::ZERO; 2], prev_heads: [Vec2::ZERO; 2], held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_fov: 0, track: None, under: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
             crashed: false, fatal: None, closing: None, mark: None, by_hand: false, head_aim: true, missiles: Vec::new(), rockets: Vec::new(), missiles_left: MISSILES, launch_cooldown: 0.0, on_ground: true,
             // Parked with the blades on the diagonals, clear of the windscreen.
             rotor_azimuth: std::f32::consts::FRAC_PI_4, tail_azimuth: 0.0, prev_rotor: [std::f32::consts::FRAC_PI_4, 0.0], tick: 0, events: Vec::new(),
@@ -338,6 +341,22 @@ impl World {
             }
         }
         self
+    }
+
+    /// On to the next sortie in the same land without landing: everything loaded
+    /// and mended, the aircraft where it is. What was shot up at the last
+    /// objective stays there; both plans have the same targets in the same order.
+    pub fn go_on(&mut self, mut plan: Plan) {
+        for (new, old) in plan.targets.iter_mut().zip(&self.plan.targets) { if old.present && !old.alive() { *new = old.clone(); } }
+        self.progress = mission::Progress::new(&plan);
+        for d in &mut self.progress.done { *d = true; }
+        self.progress.phase = Phase::Transit;
+        self.enemy_cooldown = vec![3.0; plan.targets.len()];
+        self.plan = plan;
+        (self.track, self.mark, self.under) = (None, None, None);
+        self.rockets.clear();
+        for m in &mut self.missiles { m.target = None; }
+        (self.rounds_left, self.missiles_left, self.damage) = (1200, MISSILES, 0.0);
     }
 
     fn random(&mut self) -> f32 {
@@ -537,6 +556,8 @@ impl World {
         self.events.clear();
         self.prev = self.body;
         self.prev_turret = self.turret;
+        self.prev_heads = self.heads;
+        for k in 0..2 { self.heads[k] = angles(input[k].look); }
         self.prev_tads = self.tads;
         self.prev_pan = self.pan;
         self.prev_rotor = [self.rotor_azimuth, self.tail_azimuth];
@@ -826,7 +847,8 @@ impl World {
         let want = clamp_sight(self.fire_solution(gunner.look));
         let armed = self.systems.master_arm && self.systems.gun && self.systems.ac() && !self.crashed;
         let target = if armed { want } else { Vec2::new(0.0, -0.05) };
-        let slew = 2.1 * dt;
+        // Fast enough to stay under a turning head.
+        let slew = 6.0 * dt;
         self.turret += (target - self.turret).clamp(Vec2::splat(-slew), Vec2::splat(slew));
         self.gun_cooldown = (self.gun_cooldown - dt).max(0.0);
         let on_target = (want - self.turret).length() < 0.08;

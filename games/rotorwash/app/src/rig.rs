@@ -393,8 +393,11 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
         pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-b.heading), b.at), ..piece(mesh, Pose::World) });
     }
     // Tracers and impact flashes.
-    let tracer = scene.add_mesh(&primitives::cube(tracer).mesh());
-    let enemy = scene.add_mesh(&primitives::cube(enemy_tracer).mesh());
+    // A round's light: a round head and a tail that runs to nothing, one metre
+    // long and one across, flying along +Z.
+    let streak = |material: u32| kit::lathe(material, &[(0.0, -0.5), (0.12, -0.3), (0.28, 0.0), (0.42, 0.25), (0.5, 0.38), (0.45, 0.45), (0.27, 0.488), (0.0, 0.5)], 12, Affine3A::from_quat(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)));
+    let tracer = merged(scene, &[streak(tracer)]);
+    let enemy = merged(scene, &[streak(enemy_tracer)]);
     for k in 0..ROUNDS { pieces.push(Piece { alt: Some(enemy), ..piece(tracer, Pose::Round(k)) }); }
     let ring = glow(scene, [1.0, 0.25, 0.8], 22_000.0);
     let ring = scene.add_mesh(&primitives::cube(ring).mesh());
@@ -437,6 +440,8 @@ const RING_RADIUS: f32 = 28.0;
 /// Two to three pixels of a headset, in radians: nothing that shows the way
 /// or the fire is thinner than that.
 const THIN: f32 = 0.0028;
+/// About one pixel.
+const HAIR: f32 = 0.0009;
 
 /// How far a plate's surface stands above the console, metres.
 const PLATE: f32 = 0.0055;
@@ -685,8 +690,12 @@ impl Layout {
                         if r.enemy { if let Some(alt) = p.alt { mesh = alt; } }
                         let dir = r.vel.normalize_or_zero();
                         let len = (r.vel.length() / 60.0).min(14.0);
-                        let at = r.pos - dir * len * 0.5;
-                        let wide = (at.distance(world.body.pos) * THIN * rotorwash::TADS_FOV[zoom] / rotorwash::TADS_FOV[0]).max(0.035);
+                        // Between the last two ticks, as all that moves.
+                        let at = r.pos - r.vel * ((1.0 - alpha) / rotorwash::TICK_HZ) - dir * len * 0.5;
+                        // As wide as its light, so smaller further off; never
+                        // so thin that it flickers from pixel to pixel.
+                        let least = at.distance(world.body.pos) * HAIR * rotorwash::TADS_FOV[zoom] / rotorwash::TADS_FOV[0];
+                        let wide = if r.enemy { 0.34f32 } else { 0.24 }.hypot(least);
                         Affine3A::from_scale_rotation_translation(Vec3::new(wide, wide, len), Quat::from_rotation_arc(Vec3::Z, dir), at)
                     })
                 }
