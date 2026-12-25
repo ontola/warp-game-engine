@@ -34,7 +34,7 @@ def changed(base):
 
 def plan(paths, crates):
     full = paths is None
-    windows = page = tools = False
+    windows = page = web = tools = False
     sources, tests, games, integration = set(), set(), set(), set()
 
     def select_crate(path):
@@ -94,6 +94,7 @@ def plan(paths, crates):
         elif path.startswith('engine/tools/') and not path.startswith('engine/tools/engine-generator/'):
             tools = True
             page |= path.endswith('.cjs') or path == 'engine/tools/build-web.py'
+            web |= path == 'engine/tools/build-web.py'
         elif path.startswith(('engine/crates/', 'engine/tools/engine-generator/', 'lobbies/')):
             if not select_crate(path):
                 full = True
@@ -109,6 +110,7 @@ def plan(paths, crates):
     return dict(workspace=full, packages=sorted(tests), games=sorted(games),
                 integration=[] if full or 'warp' in tests else sorted(integration),
                 rust=full or bool(tests or games), page=full or page,
+                web=full or web or 'game-room-host' in sources,
                 tools=full or tools, windows=full or windows)
 
 
