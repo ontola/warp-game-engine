@@ -41,7 +41,7 @@ AO0, AO1 = {"KERN_HALF_AO":"0"}, {"KERN_HALF_AO":"1"}; SP = {"KERN_SPLIT_CLASSES
 TOUR = G+"warp-theft-auto/profile/four-players.json"
 def dm(o): return [REL+r"\warp.exe","script",G+"warp-theft-auto",O+r"\donut-moment.json","--out",o]
 S["ao"] = [(f"ao-hello-{p}p-2160", {"ao0":(gp("hello-warp",p,3840,2160),AO0),"ao1":(gp("hello-warp",p,3840,2160),AO1)}, 2) for p in (1,4)] + [
-  (f"ao-donut-{p}p-2160", {"plain":(gp("warp-theft-auto",p,3840,2160,TOUR if p==4 else None),D),"split-ao0":(gp("warp-theft-auto",p,3840,2160,TOUR if p==4 else None),{**SP,**AO0}),"split-ao1":(gp("warp-theft-auto",p,3840,2160,TOUR if p==4 else None),{**SP,**AO1})}, 2) for p in (1,4)] + [
+  (f"ao-donut-{p}p-2160", {"split-ao0":(gp("warp-theft-auto",p,3840,2160,TOUR if p==4 else None),{**SP,**AO0}),"split-ao1":(gp("warp-theft-auto",p,3840,2160,TOUR if p==4 else None),{**SP,**AO1})}, 2) for p in (1,4)] + [
   (f"ao-gg-{v}v-2160", {"split-ao0":(gg(v),{**SP,**AO0}),"split-ao1":(gg(v),{**SP,**AO1})}, 2) for v in (1,4)] + [
   ("ao-donut-moment", {"plain":(dm,D),"split-ao0":(dm,{**SP,**AO0}),"split-ao1":(dm,{**SP,**AO1})}, 1)]
 def dmp(p): return lambda o: [REL+r"\warp.exe","script",G+"warp-theft-auto",O+r"\donut-moment.json","--out",o,"--players",str(p),"--seed","1948"]
@@ -53,6 +53,9 @@ S["split"] = [(f"sp-donut-{p}p-moment", pair(dmp(p)), 2) for p in (1,4)] + [("sp
 CS = {"KERN_STATIC_SUN_CACHE":"1","KERN_SUN_CACHE_GUARD_METRES":"48"}
 S["4f"] = [("sr-city-1p-light", {"default":(sr("city",1),D),"traceoff":(sr("city",1),{"SPACERACER_LIGHT":"traced_reflections=0"})}, 2)]
 S["5"] = [(f"sr-forest-{p}p", {"default":(sr("forest",p),D),"suncache48":(sr("forest",p),CS),"distlod2":(sr("forest",p),{"KERN_SHADOW_DISTANCE_LOD":"2"}),"venue0":(sr("forest",p),{"SPACERACER_VENUE":"0"})}, 2) for p in (1,4)]
+NEW = O + r"\exp\sr-eb0b\spaceracer.exe"
+S["6"] = [(f"sr2-{b}-{p}p", {"default":(exe(NEW,b,p),D)}, 2) for b in ("city","forest") for p in (1,4)]
+GPM = lambda ref: REL + rf"\examples\game_profile-{ref}.exe"
 def go(name, variants, reps):
     def run(v, tag):
         cmd, env = variants[v]; o = f"{O}\\{name}.{v}.{tag}"

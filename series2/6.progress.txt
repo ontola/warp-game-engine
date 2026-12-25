@@ -1,0 +1,12 @@
+02:06:37 sr2-city-1p.default warm exit 0 19s
+02:06:47 sr2-city-1p.default r1 exit 0 9s
+02:06:57 sr2-city-1p.default r2 exit 0 9s
+02:07:11 sr2-city-4p.default warm exit 0 14s
+02:07:25 sr2-city-4p.default r1 exit 0 14s
+02:07:40 sr2-city-4p.default r2 exit 0 14s
+02:07:54 sr2-forest-1p.default warm exit 0 14s
+02:08:04 sr2-forest-1p.default r1 exit 0 9s
+02:08:13 sr2-forest-1p.default r2 exit 0 9s
+02:08:27 sr2-forest-4p.default warm exit 0 14s
+02:08:42 sr2-forest-4p.default r1 exit 0 14s
+02:08:56 sr2-forest-4p.default r2 exit 0 14s
