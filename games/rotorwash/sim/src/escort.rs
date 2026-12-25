@@ -93,7 +93,7 @@ impl Definition {
                 let at = f.at * road.length() + n as f32 * 24.0;
                 let sides: &[f32] = match f.from { From::Left => &[-1.0], From::Right => &[1.0], From::Behind => &[1.0, -1.0] };
                 let mut best = (f32::MAX, (at, sides[0] * 16.0));
-                for (&side, step, deep) in sides.iter().flat_map(|side| (-7i32..=7).flat_map(move |step| [52.0f32, 64.0, 78.0, 94.0].map(|deep| (side, step, deep)))) {
+                for (&side, step, deep) in sides.iter().flat_map(|side| (-24i32..=24).flat_map(move |step| [52.0f32, 64.0, 78.0, 94.0].map(|deep| (side, step, deep)))) {
                     let s = at + step as f32 * 14.0;
                     let (p, way) = road.at(s);
                     let place = |lane: f32| Vec2::new(p.x, p.z) + Vec2::new(-way.y, way.x) * side * lane;
@@ -111,6 +111,18 @@ impl Definition {
                     });
                     let cost = steep * 8.0 + (step as f32).abs() * 0.08 + (deep - 70.0).abs() * 0.012;
                     if open && steep < 0.42 && cost < best.0 { best = (cost, (s, side * deep)); }
+                }
+                // Too steep or built up for a path: on the nearest open verge.
+                if best.0 == f32::MAX {
+                    for (&side, step, lane) in sides.iter().flat_map(|side| (-24i32..=24).flat_map(move |step| [12.0f32, 16.0, 22.0].map(|lane| (side, step, lane)))) {
+                        let s = at + step as f32 * 14.0;
+                        let (p, way) = road.at(s);
+                        let end = Vec2::new(p.x, p.z) + Vec2::new(-way.y, way.x) * side * lane;
+                        if taken.iter().any(|t| t.distance(end) < 16.0) { continue; }
+                        let Some(h) = land(end) else { continue };
+                        let cost = (h - p.y).abs() / lane * 8.0 + (step as f32).abs() * 0.08;
+                        if cost < best.0 { best = (cost, (s, side * lane)); }
+                    }
                 }
                 let (p, way) = road.at(best.1.0);
                 taken.push(Vec2::new(p.x, p.z) + Vec2::new(-way.y, way.x) * best.1.1);
