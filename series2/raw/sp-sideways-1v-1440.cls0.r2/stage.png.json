@@ -1,0 +1,807 @@
+{
+  "benchmark": {
+    "gpu_timestamp_samples": 180,
+    "gpu_total_definition": "sum of instrumented GPU passes per rendered frame; excludes uninstrumented work",
+    "kind": "held_pose_offscreen",
+    "measured_frames": 180,
+    "median_definition": "middle value, or mean of two middle values for an even count",
+    "moving_gameplay": false,
+    "p95_definition": "nearest rank ceil(0.95 * sample_count)",
+    "rendered_frames": 240,
+    "shadow_invalidated_every_frame": true,
+    "taa_enabled": true,
+    "taa_history": "retained across warmup and measured frames",
+    "wall_definition": "render_views including synchronous pixel readback; excludes simulation, prepare, upload and PNG encoding",
+    "warmup_frames": 60
+  },
+  "cars": [
+    {
+      "model": "res://assets/cars/asti_stradale.glb",
+      "paint_linear": [
+        0.3302035331726074,
+        0.062128614634275436,
+        0.05506245046854019
+      ],
+      "position": [
+        -48.22128677368164,
+        8.055569648742676,
+        -254.53965759277344
+      ],
+      "ride": 0.029999999329447746,
+      "rotation_xyzw": [
+        0.01899125427007675,
+        0.235098734498024,
+        0.007724075578153133,
+        0.97175532579422
+      ],
+      "wheels": [
+        {
+          "anchor": [
+            -0.718999981880188,
+            -0.10000000149011612,
+            -1.2610000371932983
+          ],
+          "compression": 0.08779996633529663,
+          "spin": 0.3205152750015259,
+          "steer": -0.47078099846839905
+        },
+        {
+          "anchor": [
+            0.718999981880188,
+            -0.10000000149011612,
+            -1.2610000371932983
+          ],
+          "compression": 0.07144059240818024,
+          "spin": 0.3224789798259735,
+          "steer": -0.47078099846839905
+        },
+        {
+          "anchor": [
+            -0.737500011920929,
+            -0.10000000149011612,
+            1.2610000371932983
+          ],
+          "compression": 0.13019363582134247,
+          "spin": 0.31794244050979614,
+          "steer": 0.0
+        },
+        {
+          "anchor": [
+            0.737500011920929,
+            -0.10000000149011612,
+            1.2610000371932983
+          ],
+          "compression": 0.1075223758816719,
+          "spin": 0.3198530077934265,
+          "steer": 0.0
+        }
+      ]
+    },
+    {
+      "model": "res://assets/cars/mv6.glb",
+      "paint_linear": [
+        0.1672416627407074,
+        0.08668889105319977,
+        0.30713382363319397
+      ],
+      "position": [
+        -45.94004440307617,
+        8.094223022460938,
+        -255.79136657714844
+      ],
+      "ride": 0.07999999821186066,
+      "rotation_xyzw": [
+        0.022038191556930542,
+        0.24576567113399506,
+        -0.013717949390411377,
+        0.9689816236495972
+      ],
+      "wheels": [
+        {
+          "anchor": [
+            -0.7860000133514404,
+            -0.10000000149011612,
+            -1.1419999599456787
+          ],
+          "compression": 0.05446161329746246,
+          "spin": 0.5484235882759094,
+          "steer": -0.14325959980487823
+        },
+        {
+          "anchor": [
+            0.7860000133514404,
+            -0.10000000149011612,
+            -1.1419999599456787
+          ],
+          "compression": 0.0544683039188385,
+          "spin": 0.548558235168457,
+          "steer": -0.14325959980487823
+        },
+        {
+          "anchor": [
+            -0.796500027179718,
+            -0.10000000149011612,
+            1.1419999599456787
+          ],
+          "compression": 0.1281241625547409,
+          "spin": 0.5430730581283569,
+          "steer": 0.0
+        },
+        {
+          "anchor": [
+            0.796500027179718,
+            -0.10000000149011612,
+            1.1419999599456787
+          ],
+          "compression": 0.12377937883138657,
+          "spin": 0.5435461401939392,
+          "steer": 0.0
+        }
+      ]
+    }
+  ],
+  "crowds": {
+    "actor_capacity": 256,
+    "actors": 158,
+    "collidable": true,
+    "contact": "swept chassis, articulated Warp Human, one-way vehicle response",
+    "detail_above_render_px": 56,
+    "enabled": true,
+    "placement": "supported terrain triangles, road/water/obstacle rejection",
+    "quality": "warp_humans",
+    "scope": "one shared world pool, per-view culling",
+    "struck": 0
+  },
+  "exhaust": {
+    "backfires": 2,
+    "cars": 4,
+    "engine_motion": {
+      "clock": "fixed120Hz,RPM-integrated visual pulse",
+      "maximum_outlet_motion_m": 0.003000000026077032,
+      "scope": "body-local emitted gas/flame and heat only; no body mesh, camera or physics motion"
+    },
+    "flash_lights": {
+      "lights": [],
+      "peak_intensity_cd": [
+        160.0,
+        36.0,
+        3.0
+      ],
+      "range_m": 2.0,
+      "scope": "emitter requests before host exhaust gate; one approximate rear spot per car, not one per pipe"
+    },
+    "flash_ms": 16.666667938232422,
+    "limits": [
+      "four cars maximum",
+      "smoke has sky illumination without volumetric sun shadow",
+      "flash light is a short-range rear-cone approximation, no volumetric beam",
+      "opaque foreground depth protects heat refraction; transparent foreground is not depth-tested"
+    ],
+    "mode": "fixed_tick_measured_tailpipes",
+    "physics_unchanged": true,
+    "puff_capacity_per_car": 24,
+    "sprite_capacity": 112,
+    "sprites": 20,
+    "tick": [
+      1,
+      399
+    ],
+    "unknown_model_policy": "disabled_without_authored_mount"
+  },
+  "exhaust_disabled_for_lineup": false,
+  "exhaust_local_lights_disabled_for_lineup": false,
+  "frame_time_ms": 16.66666603088379,
+  "gpu": {
+    "backend": "Vulkan",
+    "driver": "NVIDIA 621.47",
+    "name": "NVIDIA GeForce RTX 5070 Ti",
+    "timestamps": true,
+    "type": "DiscreteGpu"
+  },
+  "grass_detail_profile": "default",
+  "ground_cover": true,
+  "headlights": {
+    "enabled": false,
+    "lamps_per_car": 2,
+    "lens_clearance_m": 0.02500000037252903,
+    "lights": [],
+    "limits": [
+      "four human cars maximum; eight real spot lights; no AI lamps",
+      "unknown models use approximate collision-bound mounts",
+      "existing low-grass no-shadow policy unchanged",
+      "no atmospheric beam volume or lens-emitter glow"
+    ],
+    "mode": "two shadowed physical front lamps per human car",
+    "origin_policy": "measured imported lens hardpoints for bundled models; collision-bound approximation for unknown models",
+    "pair_intensity_cd": [
+      80000.0,
+      76000.0,
+      68000.0
+    ],
+    "shadow_size": 1024
+  },
+  "job_config": {
+    "at": 300,
+    "kind": "stage-frame",
+    "name": "stage",
+    "repeat": 180,
+    "seed": 4242,
+    "size": [
+      2560,
+      1440
+    ],
+    "views": 1,
+    "warmup": 60,
+    "weather": "clear"
+  },
+  "km": 2.0,
+  "last_frame_counts": {
+    "clusters": 4930,
+    "shadow_clusters": 1312465,
+    "shadow_triangles": 41268506,
+    "triangles": 471928
+  },
+  "light": {
+    "ev100": 14.0,
+    "sky_lux": 18000.0,
+    "sun_direction": [
+      0.7094064354896545,
+      0.5,
+      0.4967317581176758
+    ],
+    "sun_lux": 100000.0
+  },
+  "light_overrides": [],
+  "local_lights": {
+    "enabled": false,
+    "exhaust_count": 0,
+    "lights": [],
+    "limits": [
+      "direct spill only; no local shadow, bounce or atmospheric scattering",
+      "nearby occluders can leak these short-range lights"
+    ],
+    "mode": "bounded unshadowed direct vehicle and exhaust spill",
+    "rear_lamp_policy": {
+      "brake_intensity_cd": 32.0,
+      "brake_range_m": 3.200000047683716,
+      "limits": [
+        "no occlusion shadows or indirect bounce",
+        "nearby walls and terrain folds can leak light",
+        "no atmospheric scattering",
+        "tuned intensity, not measured photometry"
+      ],
+      "mode": "short unshadowed direct rear-lamp spill",
+      "mount_source": "measured bundled rear-lens triangles; unknown models omitted",
+      "red_cone_degrees": [
+        30.0,
+        78.0
+      ],
+      "red_lamps_per_car": 2,
+      "red_spill_policy": "faint tail wash, brighter brake wash; source lens emission is independent",
+      "reverse_lights_per_car": 1,
+      "reverse_mount": "merged pair midpoint",
+      "reverse_pair_intensity_cd": 100.0,
+      "reverse_range_m": 5.0,
+      "tail_intensity_cd": 2.5,
+      "tail_range_m": 2.200000047683716
+    },
+    "vehicle_count": 0
+  },
+  "lod_pixels": 1.0,
+  "lod_pixels_requested": 1.0,
+  "nature": {
+    "grass_scale": 1.0,
+    "grass_tint_linear": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "growth_mode": "stage_construction",
+    "limits": [
+      "Growth is authored size at stage construction, not branch growth or a biological simulation.",
+      "Winter snow on ground and stone is visual only.",
+      "Packed experimental voxel tree owners remain wind-disabled; canopy extinction uses mean rest poses."
+    ],
+    "pine_tint_linear": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "vegetation": {
+      "growth": 1.0,
+      "land_tint": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "season": "summer",
+      "seed": 0
+    },
+    "wind": {
+      "direction_xz": [
+        0.9438583254814148,
+        0.330350399017334
+      ],
+      "grass_shear": 0.4000000059604645,
+      "strength": 0.0,
+      "time_seconds": 0.0,
+      "time_source": "fixed",
+      "tree_shear": 0.02500000037252903
+    }
+  },
+  "output_size": [
+    2560,
+    1440
+  ],
+  "preparation_log": [
+    "sim to tick 400: 436 ms",
+    "  vegetation: Summer, growth 1.000, phenotype seed 0, stage construction only; evergreen pine / grass tint and stature",
+    "  textures and sky: 98 ms",
+    "  terrain data: 42 ms",
+    "  terrain surface normals: 76638 shared detail vertices, 85.1 ms; transient table <=13312 KiB, retained source buffers 23999 KiB",
+    "  unified terrain rock: 565248 native / 756399 refined source / 102537 coarsest cluster triangles; face relief <=0.24 m, total Y offset <=1.10 m, native 2 m road-edge protection; adaptive_cliff=false, seeds=494098138/-667038946; legacy quarter-edge/two-ring topology; zero overlay exposures",
+    "  terrain + road clusters: 434 ms",
+    "  distant forest: 215897 matching grown species / 24 reused near-tree CLOD meshes with shared world-grove selection; 25959 juveniles, 1823 terrain tiles / 292856 tris (921 outer tiles at 16 m, inner terrain 8 m, stitched native edges 2 m), radius 1152 m / requested 1152 m, high rounded skyline / 512 m foothills, seed 494098138, 2 m heightfield 2532577 samples / 10130308 bytes (hard cap 32000000), background instance payload 17417600 bytes (excludes renderer copies/CLOD traversal; extra trees remain shadow casters), 1353 ms; habitat density native 290.1 trees/ha (31257 actual trees / 1077410 horizontal m2 at 2 m sampling; 0.7% steep), far 290.1 trees/ha (7441824 horizontal m2 at 4 m sampling; 99.7% eligible, 25120 m2 steep and 64 m2 wet excluded), requested 215897 / candidates 357115 / instance budget 320000: matched count; background has no new driving collision",
+    "  grown forest: {\"far_species_counts\":[54861,53266,53155,54615],\"far_trees\":215897,\"near_species_counts\":[8084,7945,7042,8186],\"near_trees\":31257,\"route\":\"baked Warp Vegetation cards (assets/trees/cards)\",\"shared_near_far\":true,\"sources\":[{\"clusters\":13,\"distant_triangles\":113,\"form\":0,\"handoff_error_m\":0.3199999928474426,\"height_m\":16.0,\"id\":\"spruce\",\"impostor_triangles\":null,\"model\":\"spruce-a\",\"near_triangles\":714},{\"clusters\":12,\"distant_triangles\":113,\"form\":1,\"handoff_error_m\":0.3199999928474426,\"height_m\":16.0,\"id\":\"spruce\",\"impostor_triangles\":null,\"model\":\"spruce-a\",\"near_triangles\":714},{\"clusters\":11,\"distant_triangles\":113,\"form\":2,\"handoff_error_m\":0.3199999928474426,\"height_m\":16.0,\"id\":\"spruce\",\"impostor_triangles\":null,\"model\":\"spruce-a\",\"near_triangles\":714},{\"clusters\":12,\"distant_triangles\":113,\"form\":3,\"handoff_error_m\":0.3199999928474426,\"height_m\":16.0,\"id\":\"spruce\",\"impostor_triangles\":null,\"model\":\"spruce-a\",\"near_triangles\":714},{\"clusters\":12,\"distant_triangles\":113,\"form\":4,\"handoff_error_m\":0.3199999928474426,\"height_m\":16.0,\"id\":\"spruce\",\"impostor_triangles\":null,\"model\":\"spruce-a\",\"near_triangles\":714},{\"clusters\":12,\"distant_triangles\":113,\"form\":5,\"handoff_error_m\":0.3199999928474426,\"height_m\":16.0,\"id\":\"spruce\",\"impostor_triangles\":null,\"model\":\"spruce-a\",\"near_triangles\":714},{\"clusters\":15,\"distant_triangles\":113,\"form\":0,\"handoff_error_m\":0.28999999165534973,\"height_m\":14.5,\"id\":\"pine\",\"impostor_triangles\":null,\"model\":\"pine-a\",\"near_triangles\":850},{\"clusters\":15,\"distant_triangles\":113,\"form\":1,\"handoff_error_m\":0.28999999165534973,\"height_m\":14.5,\"id\":\"pine\",\"impostor_triangles\":null,\"model\":\"pine-a\",\"near_triangles\":850},{\"clusters\":15,\"distant_triangles\":113,\"form\":2,\"handoff_error_m\":0.28999999165534973,\"height_m\":14.5,\"id\":\"pine\",\"impostor_triangles\":null,\"model\":\"pine-a\",\"near_triangles\":850},{\"clusters\":15,\"distant_triangles\":113,\"form\":3,\"handoff_error_m\":0.28999999165534973,\"height_m\":14.5,\"id\":\"pine\",\"impostor_triangles\":null,\"model\":\"pine-a\",\"near_triangles\":850},{\"clusters\":15,\"distant_triangles\":113,\"form\":4,\"handoff_error_m\":0.28999999165534973,\"height_m\":14.5,\"id\":\"pine\",\"impostor_triangles\":null,\"model\":\"pine-a\",\"near_triangles\":850},{\"clusters\":15,\"distant_triangles\":113,\"form\":5,\"handoff_error_m\":0.28999999165534973,\"height_m\":14.5,\"id\":\"pine\",\"impostor_triangles\":null,\"model\":\"pine-a\",\"near_triangles\":850},{\"clusters\":12,\"distant_triangles\":109,\"form\":0,\"handoff_error_m\":0.3100000023841858,\"height_m\":15.5,\"id\":\"birch\",\"impostor_triangles\":null,\"model\":\"birch-a\",\"near_triangles\":680},{\"clusters\":12,\"distant_triangles\":109,\"form\":1,\"handoff_error_m\":0.3100000023841858,\"height_m\":15.5,\"id\":\"birch\",\"impostor_triangles\":null,\"model\":\"birch-a\",\"near_triangles\":680},{\"clusters\":13,\"distant_triangles\":109,\"form\":2,\"handoff_error_m\":0.3100000023841858,\"height_m\":15.5,\"id\":\"birch\",\"impostor_triangles\":null,\"model\":\"birch-a\",\"near_triangles\":680},{\"clusters\":12,\"distant_triangles\":109,\"form\":3,\"handoff_error_m\":0.3100000023841858,\"height_m\":15.5,\"id\":\"birch\",\"impostor_triangles\":null,\"model\":\"birch-a\",\"near_triangles\":680},{\"clusters\":12,\"distant_triangles\":109,\"form\":4,\"handoff_error_m\":0.3100000023841858,\"height_m\":15.5,\"id\":\"birch\",\"impostor_triangles\":null,\"model\":\"birch-a\",\"near_triangles\":680},{\"clusters\":12,\"distant_triangles\":109,\"form\":5,\"handoff_error_m\":0.3100000023841858,\"height_m\":15.5,\"id\":\"birch\",\"impostor_triangles\":null,\"model\":\"birch-a\",\"near_triangles\":680},{\"clusters\":22,\"distant_triangles\":190,\"form\":0,\"handoff_error_m\":0.23999999463558197,\"height_m\":12.0,\"id\":\"broadleaf\",\"impostor_triangles\":null,\"model\":\"broadleaf-a\",\"near_triangles\":1800},{\"clusters\":22,\"distant_triangles\":190,\"form\":1,\"handoff_error_m\":0.23999999463558197,\"height_m\":12.0,\"id\":\"broadleaf\",\"impostor_triangles\":null,\"model\":\"broadleaf-a\",\"near_triangles\":1800},{\"clusters\":22,\"distant_triangles\":190,\"form\":2,\"handoff_error_m\":0.23999999463558197,\"height_m\":12.0,\"id\":\"broadleaf\",\"impostor_triangles\":null,\"model\":\"broadleaf-a\",\"near_triangles\":1800},{\"clusters\":21,\"distant_triangles\":190,\"form\":3,\"handoff_error_m\":0.23999999463558197,\"height_m\":12.0,\"id\":\"broadleaf\",\"impostor_triangles\":null,\"model\":\"broadleaf-a\",\"near_triangles\":1800},{\"clusters\":23,\"distant_triangles\":190,\"form\":4,\"handoff_error_m\":0.23999999463558197,\"height_m\":12.0,\"id\":\"broadleaf\",\"impostor_triangles\":null,\"model\":\"broadleaf-a\",\"near_triangles\":1800},{\"clusters\":22,\"distant_triangles\":190,\"form\":5,\"handoff_error_m\":0.23999999463558197,\"height_m\":12.0,\"id\":\"broadleaf\",\"impostor_triangles\":null,\"model\":\"broadleaf-a\",\"near_triangles\":1800}],\"species\":[\"spruce\",\"pine\",\"birch\",\"broadleaf\"]}",
+    "  GPU meadow (windswept): full terrain field 1217x2081 (2152737 valid samples / 38 MiB), fixed 0.45 m world cells, 3 shared patch variants x 40 opaque ribbon blades, source triangles [440, 200, 40] per LOD, 383 KiB shared vertices, anchored blade roots, source radius 250 m / transition 200..250 m; renderer reports distant aggregate configuration; no photographed grass or CPU tuft pool",
+    "  flexible plants: 951 rooted clumps",
+    "  roadside spectators: 158 Warp Humans",
+    "  car assets/cars/asti_stradale.glb: 306 ms",
+    "  car assets/cars/mv6.glb: 193 ms",
+    "  2176 meshes, 250669 instances, 21676 clusters (1213882 leaf triangles), 940764 vertices, 31 textures",
+    "scene: 2688 ms"
+  ],
+  "procedural_grass": {
+    "all_blades_retained": true,
+    "all_blades_retained_scope": "Every authored blade survives source LOD selection. Static edge clearance and verge thinning reject blades consistently before rasterization.",
+    "authored_source_band": {
+      "ignored_legacy_band": null,
+      "ignored_legacy_radius": null,
+      "metres": [
+        200.0,
+        250.0
+      ],
+      "origin": "windswept_geometry_lods",
+      "scope": "Source-only outer fade in horizontal metres before the live distance multiplier; no distant replacement follows it. Classic source/aggregate ranges do not apply."
+    },
+    "blade_budget": 120,
+    "blade_budget_scope": "Budget levels 120/180/360 select 40/60/120 taller ribbons per fixed patch. No compensating width multiplier. Default 40 gives ~198 blades/m² before habitat and live density.",
+    "blade_shading": "curved",
+    "blade_shading_scope": "Six-segment source, rounded cross-blade normals, nonlinear wind with analytic normal/area transformation. Atlas representative points share deformation; its rest coverage remains approximate.",
+    "blade_width_multiplier": 1.0,
+    "bounded_demo_patch": false,
+    "collision": "decorative only; unchanged physics",
+    "cpu_tuft_streaming": false,
+    "distant_representation_scope": "Source geometry only through250m, fading200..250m before live distance edits. Classic source-band and aggregate settings do not apply; no overlapping patch atlas for tall nonlinear blades.",
+    "dry_season": 0.0,
+    "fade_start_metres": 200.0,
+    "geometry_count_scope": "selected patch source/submitted triangles and authored blades; upper bounds before per-blade habitat and raster visibility rejection",
+    "growth_distribution": "9 m and 3 m growth patches with an irregular, shorter, warmer and sparser verge at roads and water margins. Static cutback uses the same triangle interpolation and blade anchors across views and LODs.",
+    "growth_scale": 1.0,
+    "lod_error_metric": "Conservative animated error bounds recorded; source morphs over authored3..6m scaled by growth to the actual animated one-triangle surface, then switches six-to-one segments at6m. Every blade is retained. The cooked three-segment cut is not selected. No projected-pixel-error guarantee for this profile.",
+    "material_interpolation": "Base and tip pigment plus normalized blade height reach the fragment shader; t^4 pigment and density-one AO are evaluated per pixel identically for all LODs. Seasonal clamp precedes patch/live pigment.",
+    "material_variation": "Per-blade dark green base to yellow-green tip via h^4, stable .75..1 shade and .25+.75*h² basal darkening. Existing world pigment, season and live RGB edits still apply.",
+    "mode": "gpu_meadow_field",
+    "nominal_blades_per_square_metre": 197.53087466309304,
+    "optical_parity_validated": false,
+    "photographed_fallback": false,
+    "placement": "GPU world-cell habitat, native triangle height and road clearance",
+    "profile": "windswept",
+    "projection_measure": "SheetCrossings; opaque leaf surfaces, not closed volumes",
+    "radius_metres": 250.0,
+    "recipe": "meadow_windswept_v1",
+    "road_edge_filter": "stable per-blade road-plane habitat inside one native triangle; conservative whole-patch fallback at triangle boundaries",
+    "root_distribution": "Stratified basal roots in overlapping rounded patches with tapered edge density; optional per-patch source budget retains every world patch and balanced wind groups/prototypes; stable world-root jitter and full-angle yaw, footprint independent of growth",
+    "shared_vertex_bytes": 391680,
+    "source_blades_per_root": 40,
+    "source_derived_closed_lods": false,
+    "source_derived_ribbon_lods": true,
+    "source_lod_error_metres": [
+      [
+        0.0,
+        0.22388485074043274,
+        1.5956727266311646
+      ],
+      [
+        0.0,
+        0.22388485074043274,
+        1.5956727266311646
+      ],
+      [
+        0.0,
+        0.22388485074043274,
+        1.5956727266311646
+      ]
+    ],
+    "source_variants": 3,
+    "species_mode": "off",
+    "terrain_alignment": "root triangle gradient shears current/previous branch poses with inverse-transpose normals; 5 mm soil inset",
+    "terrain_bytes": 40521232,
+    "terrain_dimensions": [
+      1217,
+      2081
+    ],
+    "terrain_samples": 2152737,
+    "triangles_per_variant_lod": [
+      [
+        440,
+        200,
+        40
+      ],
+      [
+        440,
+        200,
+        40
+      ],
+      [
+        440,
+        200,
+        40
+      ]
+    ],
+    "variant_patch_metres": 0.0,
+    "voxel_representation": false,
+    "wind": "Per-blade scrolling value noise; rotation grows from zero at root to full tip angle; independent previous direction, amplitude and time. Based on SimonDev Quick_Grass.",
+    "world_cell_metres": 0.44999998807907104
+  },
+  "race_phase": "racing",
+  "rear_lamps": {
+    "brake_radiance_cd_m2": 5500.0,
+    "cars": [
+      {
+        "brake": false,
+        "car": 0,
+        "lens_slots": [
+          {
+            "model": "asti_stradale",
+            "role": "__lamp_rear_atlas"
+          }
+        ],
+        "reverse": false,
+        "tail": false
+      },
+      {
+        "brake": false,
+        "car": 1,
+        "lens_slots": [
+          {
+            "model": "mv6",
+            "role": "__lamp_rear_atlas"
+          }
+        ],
+        "reverse": false,
+        "tail": false
+      }
+    ],
+    "core": {
+      "appearance": "authored body-local red-lens cores modulated by source texture; existing AgX desaturates bright highlights",
+      "brake_radiance_cd_m2": 60000.0,
+      "channel_cap": 60000.0,
+      "tail_radiance_cd_m2": 30000.0
+    },
+    "limits": [
+      "this material emits only on its lens; environment spill is controlled separately",
+      "this material does not add bloom or change exposure; display bloom is a separate renderer effect",
+      "authored bundled GLB lens mappings only; unknown models retain texture-only emission",
+      "rear atlas colour masks preserve unlit amber sections and dark surrounds",
+      "tuned peak radiance, not measured vehicle photometry"
+    ],
+    "mode": "emission on original imported rear-lens triangles",
+    "reverse_radiance_cd_m2": 2600.0,
+    "tail_radiance_cd_m2": 1400.0
+  },
+  "renderer": "kern",
+  "requested_frames": 400,
+  "round": 1,
+  "schema": 1,
+  "seed": 4242,
+  "simulation_steps": 399,
+  "simulation_tick": 399,
+  "sky": {
+    "mode": "hdri"
+  },
+  "start_at_m": 300.0,
+  "struck_markers": 0,
+  "taa_enabled": true,
+  "taa_frames": 240,
+  "upscale": {
+    "evaluated": true,
+    "fallback": false,
+    "hud_resolution": "output",
+    "mode": "native",
+    "requested": "native",
+    "views": [
+      {
+        "input_size": [
+          2560,
+          1440
+        ],
+        "output_size": [
+          2560,
+          1440
+        ]
+      }
+    ]
+  },
+  "upscale_requested": "native",
+  "views": [
+    {
+      "fov_y_radians": 1.1170107126235962,
+      "near": 0.10000000149011612,
+      "position": [
+        -45.84247589111328,
+        10.105569839477539,
+        -249.91566467285156
+      ],
+      "rect": [
+        0,
+        0,
+        2560,
+        1440
+      ],
+      "target": [
+        -50.05113983154297,
+        8.95556926727295,
+        -258.0965576171875
+      ]
+    }
+  ],
+  "weather_actual": "clear",
+  "weather_requested": "clear",
+  "wheel_effects": {
+    "birth_capacity": 4096,
+    "birth_queue_dropped": 0,
+    "births_expired_before_upload": 0,
+    "births_queued": 500,
+    "births_uploaded": 0,
+    "born_by_kind": {
+      "dust": 80,
+      "grass": 0,
+      "mud": 0,
+      "sand": 0,
+      "soil": 0,
+      "stone": 420,
+      "tyre_smoke": 0,
+      "water": 0
+    },
+    "born_by_surface": [
+      500,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "born_total": 500,
+    "car_discontinuities": 0,
+    "cars_limit": 4,
+    "emitter_budget_dropped": 0,
+    "emitter_invalid_contacts": 0,
+    "enabled": true,
+    "ignored_cars": 0,
+    "mark_queue_capacity": 32768,
+    "mark_queue_dropped": 0,
+    "marks_created": 214,
+    "marks_queued": 214,
+    "marks_uploaded": 0,
+    "mode": "fixed_tick_shared_wheel_contacts",
+    "physics_unchanged": true,
+    "recent_contacts": [
+      {
+        "forward_speed": 1.8265455961227417,
+        "lateral_speed": -0.3126772940158844,
+        "load": 2792.561767578125,
+        "normal": [
+          -0.008138137869536877,
+          0.9997849464416504,
+          0.019075794145464897
+        ],
+        "point": [
+          -49.33258056640625,
+          7.767975807189941,
+          -255.3232879638672
+        ],
+        "point_velocity": [
+          -0.3394053280353546,
+          0.09966529905796051,
+          -1.8878165483474731
+        ],
+        "slide": 1.0,
+        "surface": "gravel",
+        "tread_speed": 20.608867645263672,
+        "wheel": 0
+      },
+      {
+        "forward_speed": 1.4847445487976074,
+        "lateral_speed": -0.13467003405094147,
+        "load": 1996.7337646484375,
+        "normal": [
+          -0.04391864314675331,
+          0.9983229041099548,
+          0.03771544620394707
+        ],
+        "point": [
+          -48.05515670776367,
+          7.7861857414245605,
+          -255.98902893066406
+        ],
+        "point_velocity": [
+          -0.1543390452861786,
+          0.10240992903709412,
+          -1.532636284828186
+        ],
+        "slide": 1.0,
+        "surface": "gravel",
+        "tread_speed": 20.61157989501953,
+        "wheel": 1
+      },
+      {
+        "forward_speed": 1.824425458908081,
+        "lateral_speed": -0.1126776933670044,
+        "load": 4308.14013671875,
+        "normal": [
+          -0.002720223506912589,
+          0.9997021555900574,
+          0.024257298558950424
+        ],
+        "point": [
+          -48.37825012207031,
+          7.7242841720581055,
+          -253.03077697753906
+        ],
+        "point_velocity": [
+          -0.9762053489685059,
+          -0.04619305580854416,
+          -1.625508189201355
+        ],
+        "slide": 1.0,
+        "surface": "gravel",
+        "tread_speed": 20.603700637817383,
+        "wheel": 2
+      },
+      {
+        "forward_speed": 1.3759256601333618,
+        "lateral_speed": -0.11584347486495972,
+        "load": 3313.024169921875,
+        "normal": [
+          -0.039516326040029526,
+          0.9980295896530151,
+          0.04873855412006378
+        ],
+        "point": [
+          -46.89149475097656,
+          7.7417755126953125,
+          -253.80242919921875
+        ],
+        "point_velocity": [
+          -0.7617894411087036,
+          -0.04316744953393936,
+          -1.2123208045959473
+        ],
+        "slide": 1.0,
+        "surface": "gravel",
+        "tread_speed": 20.607091903686523,
+        "wheel": 3
+      },
+      {
+        "forward_speed": 1.6920807361602783,
+        "lateral_speed": -0.05855518579483032,
+        "load": 1525.322509765625,
+        "normal": [
+          0.05701008066534996,
+          0.9982912540435791,
+          -0.01281747780740261
+        ],
+        "point": [
+          -47.2718505859375,
+          7.79427433013916,
+          -256.37298583984375
+        ],
+        "point_velocity": [
+          -0.6650096774101257,
+          0.08087728172540665,
+          -1.623245358467102
+        ],
+        "slide": 1.0,
+        "surface": "gravel",
+        "tread_speed": 22.698715209960938,
+        "wheel": 4
+      },
+      {
+        "forward_speed": 1.5797001123428345,
+        "lateral_speed": -0.04387795925140381,
+        "load": 1527.588134765625,
+        "normal": [
+          0.020062459632754326,
+          0.9997744560241699,
+          0.006965627893805504
+        ],
+        "point": [
+          -45.70390319824219,
+          7.764966011047363,
+          -257.19464111328125
+        ],
+        "point_velocity": [
+          -0.6095448136329651,
+          0.08439942449331284,
+          -1.5175285339355469
+        ],
+        "slide": 1.0,
+        "surface": "gravel",
+        "tread_speed": 22.698705673217773,
+        "wheel": 5
+      },
+      {
+        "forward_speed": 1.6838845014572144,
+        "lateral_speed": 0.04396122694015503,
+        "load": 4198.6669921875,
+        "normal": [
+          0.06112207844853401,
+          0.998042643070221,
+          -0.013231132179498672
+        ],
+        "point": [
+          -46.18465042114258,
+          7.755746841430664,
+          -254.35043334960938
+        ],
+        "point_velocity": [
+          -0.804884672164917,
+          -0.07730621844530106,
+          -1.5510703325271606
+        ],
+        "slide": 1.0,
+        "surface": "gravel",
+        "tread_speed": 22.688018798828125,
+        "wheel": 6
+      },
+      {
+        "forward_speed": 1.5715347528457642,
+        "lateral_speed": 0.0365179181098938,
+        "load": 4000.76953125,
+        "normal": [
+          0.024114305153489113,
+          0.9996371865272522,
+          0.012002595700323582
+        ],
+        "point": [
+          -44.648704528808594,
+          7.723804950714111,
+          -255.18603515625
+        ],
+        "point_velocity": [
+          -0.7485429048538208,
+          -0.07195267826318741,
+          -1.44771146774292
+        ],
+        "slide": 1.0,
+        "surface": "gravel",
+        "tread_speed": 22.688812255859375,
+        "wheel": 7
+      }
+    ],
+    "reset_pending": true,
+    "round": 1,
+    "simulation_time": 3.325,
+    "stale_contacts_rejected": 0,
+    "surface_order": [
+      "gravel",
+      "loose",
+      "grass",
+      "dirt",
+      "water",
+      "asphalt",
+      "mud",
+      "sand"
+    ],
+    "tick": 399,
+    "track_atlas": null,
+    "tyre_mark_width_m": 0.24,
+    "wake_segments": 0,
+    "wetness_source": "authoritative_race_weather_not_visual_sky",
+    "wheel_limit": 16
+  },
+  "wheel_effects_disabled_for_lineup": false
+}
