@@ -479,10 +479,13 @@ function M.new(index: number)
 		end
 	end
 
+	-- How big the dance is. Joep (25 December 2026): at 1 the bugs moved too
+	-- wildly.
+	local DANCE = 0.4
 	-- To the music (`music.groove`): into the knees on every beat, the weight
 	-- from side to side, and the legs of a walking bug on the beat.
 	local function dance(g: any, moving: boolean, who: number)
-		local a = g.amount
+		local a = g.amount * DANCE
 		if a <= 0 then return end
 		local dip = (1 - g.phase) * (1 - g.phase) * a
 		local side = cos(g.beats * pi + who * pi) * a
