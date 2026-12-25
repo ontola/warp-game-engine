@@ -414,14 +414,24 @@ pub fn recipe_forest_sites(
         let [r, g, b, _] = measured.needles;
         (Canopy { mask, colour: Vec3::new(r, g, b), area: measured.crown[1] * forest_field::CELL * forest_field::CELL, height: measured.far[3] }, weight)
     }).collect();
-    canopy_forest_sites(scene, ground, &canopy, scale, centre, constraints)
+    // Voxel trees take the landscape's palette, so the painted ones do too.
+    // Only the species differ, about their mean.
+    forest_sites(scene, ground, &canopy, scale, centre, constraints, false)
 }
 
 /// [`recipe_forest_sites`] for trees measured elsewhere, such as baked card
-/// trees (`tree_impostor::canopy`), in the placement's species order.
+/// trees (`tree_impostor::canopy`), in the placement's species order. These
+/// trees keep their own colours near by, so the painted ones have the same.
 pub fn canopy_forest_sites(
     scene: &mut Scene, ground: u32, trees: &[(Canopy, f32)], scale: f32,
     centre: glam::Vec2, constraints: Option<Arc<world_constraints::World>>,
+) -> Option<RecipeSites> {
+    forest_sites(scene, ground, trees, scale, centre, constraints, true)
+}
+
+fn forest_sites(
+    scene: &mut Scene, ground: u32, trees: &[(Canopy, f32)], scale: f32,
+    centre: glam::Vec2, constraints: Option<Arc<world_constraints::World>>, own_colours: bool,
 ) -> Option<RecipeSites> {
     let first = style_block(scene, ground);
     let params = scene.materials[first + 2];
@@ -448,9 +458,13 @@ pub fn canopy_forest_sites(
         mean += share * tree.colour;
         (p, Some(tree.colour))
     }).collect();
-    // Keep the landscape's palette. Apply the relative species colours
-    // about that mean and use the measured dimensions for subpixel crowns.
+    // The shader applies the species colours relative to their mean. Use the
+    // measured dimensions for subpixel crowns.
     let mut style: forest_field::ForestStyle = bytemuck::cast([scene.materials[first], scene.materials[first + 1]]);
+    if own_colours {
+        style.needles[..3].copy_from_slice(&mean.to_array());
+        style.far[..3].copy_from_slice(&mean.to_array());
+    }
     style.far[3] = mean_height;
     style.crown[0] = (area / std::f32::consts::PI).sqrt() * forest_field::CELL;
     style.crown[1] = area;
@@ -460,7 +474,8 @@ pub fn canopy_forest_sites(
     scene.materials[first + 2].roughness = table as f32;
     let seed = scene.materials[ground as usize].metal as u32;
     let sites = RecipeSites::reserve(scene, centre, seed, params.tint[1], constraints);
-    scene.materials.push(Material { tint: cuts, scale: height, roughness: radius, layer: pack_field_albedo(mean), flags: sites.offset() as u32, ..Material::zeroed() });
+    scene.materials.push(Material { tint: cuts, scale: height, roughness: radius, layer: pack_field_albedo(mean), flags: sites.offset() as u32,
+        metal: f32::from(u8::from(own_colours)), ..Material::zeroed() });
     scene.materials.resize(table + 1 + forms.len() * 2, Material::zeroed());
     write_projections(scene, table + 1, &forms);
     Some(sites)

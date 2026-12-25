@@ -7141,6 +7141,10 @@ impl Renderer {
         let near_cached = clipmap_frame;
         // Clipmap levels that redraw their damaged tiles this frame.
         let mut level_drawn = vec![[false; NEAR_LEVELS_MAX]; views.len()];
+        // Of those, the ones that redraw whole. They clear and draw like any
+        // sun map: the damage mask needs a fragment shader on every caster,
+        // also on the opaque ground that otherwise has none.
+        let mut level_whole = vec![[false; NEAR_LEVELS_MAX]; views.len()];
         let mut shadow_damage=self.shadow_damage.lock().unwrap();
         let damage_bind=if tile_cache_enabled && (draw_main_sun || near_cached) {
             let damage=shadow_damage.as_mut().expect("sun damage cache");
@@ -7211,10 +7215,11 @@ impl Renderer {
             *self.clipmap_log.lock().unwrap()=maps.iter().zip(&drawn).zip(&damage.last_force).filter(|((m,_),_)|m.slot>0 && m.slot<=NEAR_LEVELS_MAX)
                 .map(|((m,&drawn),&(force,shift))|SunLevelLog {level:(m.slot-1) as u32,deferred:m.defer,drawn,force,shift,origin:[m.vp.w_axis.x,m.vp.w_axis.y,m.vp.w_axis.z]}).collect();
             if draw_main_sun {damage.clear_tiles(&mut enc,&shadow_v);}
-            for (map,&draw) in maps.iter().zip(&drawn) {
+            for ((map,&draw),&(force,_)) in maps.iter().zip(&drawn).zip(&damage.last_force) {
                 if map.slot==0 || !draw {continue;}
                 let (vi,k)=((map.slot-1)/NEAR_LEVELS_MAX,(map.slot-1)%NEAR_LEVELS_MAX);
                 level_drawn[vi][k]=true;
+                if force && self.gpu_forest.is_none() {level_whole[vi][k]=true;continue;}
                 damage.clear_slot(&mut enc,map.slot,&near_shadows[vi].layers[k]);
             }
             if let Some((q,i))=time {enc.write_timestamp(q,i+1);}
@@ -7438,7 +7443,7 @@ impl Renderer {
                         continue;
                     }
                     let near_vp = near_vps[vi][k];
-                    let level_damage = if near_cached {shadow_damage.as_ref().map(|d|d.raster_bind(clipmap_slot(vi,k)).clone())} else {None};
+                    let level_damage = if near_cached && !level_whole[vi][k] {shadow_damage.as_ref().map(|d|d.raster_bind(clipmap_slot(vi,k)).clone())} else {None};
                     near.drawn[k].set(Some(near_vp));
                     near.stale[k].set(false);
                     let mut near_uniform=view_uniform(

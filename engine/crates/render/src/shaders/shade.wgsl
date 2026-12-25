@@ -2326,6 +2326,10 @@ fn near_level_texel(k: i32) -> f32 {
 // Virtual leaves and their voxel replacements share the same casters.
 const NEAR_SUN_VOXEL_M: f32 = 0.25;
 const SUN_VOXEL_BIAS: f32 = 0.75;
+// A leaf card's own tree shades it. The usual bias grows with the texel, and
+// on a level with half-metre texels it lifts the leaf clear out of its crown.
+const LEAF_SUN_BIAS_M: f32 = 0.15;
+var<private> sun_leaf_receiver: bool;
 fn near_level_visibility(k: i32, p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, voxel_receiver: bool) -> f32 {
     let texel = near_level_texel(k);
     var receiver = p;
@@ -2336,7 +2340,8 @@ fn near_level_visibility(k: i32, p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>,
         // would move the receiver past other leaves on coarse levels.
         receiver += light.sun_dir.xyz * (SUN_VOXEL_BIAS * min(cell, 0.5));
     }
-    let bias = select(texel, 0.0, voxel_receiver && light.near_shadow.w <= 0.5);
+    let lift = select(texel, min(texel, LEAF_SUN_BIAS_M), sun_leaf_receiver);
+    let bias = select(lift, 0.0, voxel_receiver && light.near_shadow.w <= 0.5);
     return shadow_filter_layer(near_shadow_tex, k, near_level_projection(k), bias, receiver, n, plane_n);
 }
 // How fully the sun clipmap's levels cover p (0 when near maps are off).
@@ -3634,9 +3639,7 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
     if gi.vol_dims.w != 0u && (gi.vol_dims.w & 4u) == 0u && sun_coverage_fade(light.shadow_view_proj, p, 0.45) > 0.0 {
         sun_transmittance = transmittance(p + n * sign(dot(n, l) + 1e-4) * 0.2, l, 50.0);
     }
-    // The projected forest is evaluated at full resolution. Keep its sun
-    // sample but skip walking the crown strips a second time here.
-    if (m.flags & 32768u) == 0u || far_forest_full_res(p, m.scale) {
+    if (m.flags & 32768u) == 0u {
         var out = invalid;
         out.z = rep;
         out.w = pack2x16float(vec2<f32>(1.0, sun_transmittance));
@@ -3653,6 +3656,8 @@ fn terrain_coarse(@builtin(global_invocation_id) gid: vec3<u32>) {
     field_grass = 0.0;
     field_crown = 0.0;
     field_corner_y = vec3<f32>(pos_of(vi[0]).y, pos_of(vi[1]).y, pos_of(vi[2]).y);
+    // The projected forest is evaluated at full resolution (forest_over).
+    field_bare = far_forest_full_res(p, m.scale);
     let so = field_surface(si, m.layer);
     textureStore(terrain_coarse_out, cx, coarse_pack(so, field_sun, sun_transmittance, rep));
 }
@@ -4769,12 +4774,13 @@ fn terrain_material(g: FullPixel) -> FullSurface {
         field_corner_y = vec3<f32>(pos_of(g.vi[0]).y, pos_of(g.vi[1]).y, pos_of(g.vi[2]).y);
         var so: SurfaceOut;
         var coarse: CoarseSurface;
-        if TERRAIN_COARSE && max(length(fp.dx), length(fp.dy)) > COARSE_FOOTPRINT_M && !far_forest_full_res(p, g.m.scale) { coarse = coarse_surface(px, depth); }
+        if TERRAIN_COARSE && max(length(fp.dx), length(fp.dy)) > COARSE_FOOTPRINT_M { coarse = coarse_surface(px, depth); }
         if coarse.ok {
             so = coarse.so;
             field_sun = coarse.sun;
             field_grass = coarse.grass;
             field_crown = coarse.crown;
+            if far_forest_full_res(p, g.m.scale) { so = forest_over(si, so); }
         } else { so = field_surface(si, mat_layer); }
         if field_grass > 0.0 {
             // A tuft has many blade orientations. Suppress the continuous
@@ -4992,6 +4998,7 @@ fn sun_shadows(g: FullPixel, s: FullSurface, q: LightPoint) -> vec2<f32> {
         far_shadow = mix(1.0, far_shadow, light.sun_color.w);
     }
     if sun > 0.0 || needles || (gi.vol_dims.w != 0u && (gi.vol_dims.w & 4u) == 0u) || coat > 0.0 || rough_m < 0.55 || skin + hair > 0.0 {
+        sun_leaf_receiver = needles && light.near_shadow.w <= 0.5;
         var s_map = shadow_at_caster(shadow_p, surface_n * sign(dot(surface_n, l) + 1e-4), geo_n, terrain_error, voxel_leaf);
         // Forest ground past the sharp sun maps: each drawn tree's own
         // shadow (far_tree_cast) instead of the coarse maps' stand blobs.
