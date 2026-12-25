@@ -642,6 +642,7 @@ impl warp_xr::Game for VrGame {
         draw.light.view_looks = (0..cams.len()).map(|i| look(if i < 2 && !full { eye_vision } else { feed_vision })).collect();
 
         if self.renderer.is_none() { return Ok(warp_xr::FrameOutput { color: None, hud: loading_screen(self.loading.elapsed().as_secs_f32()), hud_at: self.panel }); }
+        let mut clock = crate::timing::Clock::start();
         // The HUD's quad: the menu in the room, the camera's symbols on its
         // picture, or flight data in the windscreen.
         let mut hud = HudDrawList::new(HUD_SIZE);
@@ -703,6 +704,7 @@ impl warp_xr::Game for VrGame {
             Some(room)
         };
         hud.optics.clear();
+        clock.lap("HUD");
 
         let renderer = self.renderer.as_ref().ok_or("no renderer")?;
         if let Some(p) = &mut self.passes { p.collect(gpu, renderer); }
@@ -838,6 +840,7 @@ pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
         vr.game.fly.upscale = run.mode;
         let (mut cpu, mut whole, mut passes) = (Vec::new(), Vec::new(), std::collections::BTreeMap::<&'static str, Vec<f64>>::new());
         let (mut busy, mut late) = (Vec::new(), 0);
+        let mut systems = std::collections::BTreeMap::<&'static str, Vec<f64>>::new();
         for i in 0..WARMUP + frames {
             if let Some(r) = vr.renderer.as_ref() {
                 r.set_gpu_profile_frame_id(i as u64);
@@ -849,7 +852,9 @@ pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
             gpu.wait();
             let done = start.elapsed().as_secs_f64() * 1000.0;
             let drain = vr.renderer.as_ref().ok_or("the renderer went away")?.drain_gpu_profiles(&gpu);
+            let spent = crate::timing::take();
             if i < WARMUP { continue; }
+            for (name, ms) in &spent { systems.entry(name).or_default().push(*ms); }
             if i == WARMUP { let _ = vr.renderer.as_ref().and_then(|r| r.cpu_spans()); }
             cpu.push(encoded);
             whole.push(done);
@@ -869,6 +874,8 @@ pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
             "gpu_ms": app::profile::distribution(&busy), "serialized_ms": app::profile::distribution(&whole),
             // Where the frame call's time went, with KERN_CPU_SPANS=1.
             "cpu_span_mean_ms": vr.renderer.as_ref().and_then(|r| r.cpu_spans()).map(|(spans, _)| spans),
+            // And the game's part of it per system, of the frames it ran in.
+            "game_cpu_ms": systems.iter().map(|(name, ms)| (*name, app::profile::distribution(ms))).collect::<std::collections::BTreeMap<_, _>>(),
             "gpu_pass_mean_ms": top }));
     }
     Ok(())
