@@ -21,6 +21,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   in the same commit. The log is not a substitute for that.
 - [Close spectators: two smaller bodies and a tight view test, 25 December](2026-12-25-crowd-close-bodies.md)
 - [Sideways with four players at 4K: sun map in strips, upscaling, grass, 25 December](2026-12-25-sideways-four-players.md)
+- [Card trees to 2400 m and a ragged rock edge, 25 December](2026-12-25-tree-radius.md)
 - [Teeth on far domes and a dark strip along cliffs, 25 December](2026-12-25-terrain-teeth.md)
 - [Hidden Armies and Goose Trail at 4K, 25 December](2026-12-25-board-games-4k.md)
 - [Space Racer at 4K after the night's fixes, 25 December](2026-12-25-spaceracer-4k-after.md)

@@ -152,6 +152,10 @@ Grass and forest litter follow the same pockets of soil as the pattern
 fades with pixel width. The crown projection retains the planting site
 from before this surface treatment.
 
+A cell knows its rock only at its corners. In the distance the edge of a cliff
+would follow the triangles in wedges, so between a bare corner and a green one
+noise of 23 and 9 m decides where the grass ends (`field_surface`).
+
 ## Distant slopes
 
 The terrain material fills the gap between what a patch can represent
