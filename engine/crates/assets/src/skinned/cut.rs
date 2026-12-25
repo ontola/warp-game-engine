@@ -20,7 +20,8 @@ pub const CAP: u32 = u32::MAX;
 pub fn segment(joint: &str) -> usize {
     match joint.rsplit(['_', ':']).next().unwrap_or(joint) {
         "Hips" => 0,
-        "Neck" | "Head" | "LeftEye" | "RightEye" | "LidXp" | "LidXn" | "LidYp" | "LidYn" | "LidZp" | "LidZn" => 2,
+        "Neck" | "Head" | "LeftEye" | "RightEye" | "LidXp" | "LidXn" | "LidYp" | "LidYn" | "LidZp" | "LidZn"
+        | "RightSmile" | "LeftSmile" | "RightBrow" | "LeftBrow" | "Brows" | "Jaw" => 2,
         "LeftArm" => 3,
         "LeftForeArm" => 4,
         "RightArm" => 5,

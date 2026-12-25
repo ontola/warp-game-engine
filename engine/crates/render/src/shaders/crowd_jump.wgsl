@@ -3,9 +3,9 @@ struct Seat {
     pos_yaw: vec4<f32>,
     // scale, phase, tempo, hop amplitude
     params: vec4<f32>,
-    // body first cluster, count; arms first cluster, count
+    // body first cluster, count; arms first cluster, count (or a walk: crowd_walk.wgsl)
     meshes: vec4<u32>,
-    // shoulder width relative to the height, helmet + sign radius (0 for ordinary seats), unused x2
+    // shoulder width relative to the height, helmet + sign radius (0 for ordinary seats), a walk x2
     shape: vec4<f32>,
 };
 // Distances are fractions of standing height. Keep the CPU seat sampler in

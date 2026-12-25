@@ -1591,7 +1591,10 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
         let stain = mix(vec3<f32>(1.0), vec3<f32>(0.74, 0.78, 0.63), patina * pasture);
         let rc = mix(bare, mossy, m_moss) * stain * (1.0 - 0.24 * pasture - 0.30 * foot)
             * (1.0 - 0.42 * (mineral - 0.5) - 0.32 * seam.w) * (1.0 - 0.36 * cleft);
-        let bare_n = hex_triplanar_n(layer + 3, p, n, tw, 7.0);
+        // The scan's grain is centimetres wide: gone from a pixel of 20 cm.
+        let grain = 1.0 - smoothstep(0.10, 0.20, fw);
+        var bare_n = n;
+        if grain > 0.0 { bare_n = normalize(mix(n, hex_triplanar_n(layer + 3, p, n, tw, 7.0), grain)); }
         let rn = normalize(mix(bare_n, triplanar_n(layer + 5, p, n, tw, 3.5, rot, 0.37), m_moss) - seam.xyz - relief);
         c = mix(c, rc, m_rock);
         nn = normalize(mix(nn, rn, m_rock));

@@ -25,6 +25,8 @@ use warp_xr::{Eye, PlaySpace, Pose, Quad, Tracking, HUD_SIZE};
 /// also what the camera sees, so the picture stands still in the world when
 /// the head turns.
 const WINDOW: [f32; 2] = [1.00, 0.80];
+/// Zoomed in less than this they still look all round from under the nose.
+const ALL_ROUND: f32 = 0.03;
 /// Where the windscreen's data hangs: a little above straight ahead, clear of
 /// the coaming, and far away so that its marks lie on what they mark.
 const GLASS_UP: f32 = 0.10;
@@ -218,7 +220,7 @@ impl VrGame {
 
     /// At the widest the gunner looks all round from under the nose, in
     /// depth, as if the aircraft were not there.
-    fn all_round(&self) -> bool { self.through_sight() && self.game.world.tads_fov == 0 }
+    fn all_round(&self) -> bool { self.through_sight() && self.game.world.tads_zoom < ALL_ROUND }
 
     /// What carries the head then: level, and turning with the aircraft and
     /// the stick only, so that the horizon never tilts.
@@ -233,7 +235,12 @@ impl VrGame {
     /// magnified, so that what it shows stays put when the head turns.
     fn follow(&self) -> f32 { self.half_view() / WINDOW[1] }
     /// The tangent of half the camera's height of view.
-    fn half_view(&self) -> f32 { match self.game.world.tads_fov { 0 => WINDOW[1], k => (TADS_FOV[k] * 0.5).tan() } }
+    fn half_view(&self) -> f32 { 
+        let zoom = self.game.world.tads_zoom;
+        // From all that the window shows, evenly to what the camera does.
+        let narrow = |z: f32| (rotorwash::field_of_view(z) * 0.5).tan();
+        if zoom < 1.0 { WINDOW[1] * (narrow(1.0) / WINDOW[1]).powf(zoom) } else { narrow(zoom) }
+    }
 
     fn input(&mut self, c: &Controls) -> SeatInput {
         let (full, follow) = (self.through_sight(), self.follow());
@@ -305,7 +312,6 @@ impl VrGame {
             if c.pressed.has(Buttons::WEST) { input.press = find("sight"); }
             else if c.pressed.has(Buttons::EAST) && hover.is_none() && (full || flying || self.gunning) { input.press = find("vision"); }
             else if c.pressed.has(Buttons::NORTH) { input.press = find("head_aim"); }
-            else if c.pressed.has(Buttons::RIGHT_STICK) { input.press = find("tads_zoom"); }
         }
         if flying {
             super::sticks_fly(&mut input, c.mv, c.aim);
@@ -325,6 +331,7 @@ impl VrGame {
             let rate = g.world.slew_rate() / TICK_HZ;
             input.by_hand = !g.world.head_aim;
             input.lock = c.pressed.has(Buttons::SOUTH);
+            input.zoom = c.mv[1];
             // The head and the stick steer together; the hand itself does not.
             let all_round = aimed.is_some();
             if self.gunning || full && !all_round { input.slew = Vec2::new(c.aim[0], c.aim[1]); }
@@ -614,7 +621,7 @@ impl warp_xr::Game for VrGame {
             // Where they are, beside the session's frame rates in the log.
             if self.game.world.tick % (5 * TICK_HZ as u64) == 0 {
                 let (g, w) = (&self.game, &self.game.world);
-                eprintln!("{:?} seat, sight {:?} zoom {}, {:?}, {:.0} m up, {:.0} m/s, flown by {:?}, damage {:.2}, camera feed {}, ground {} patches at x{:.2}", g.views[0].seat, w.sight, w.tads_fov, w.progress.phase,
+                eprintln!("{:?} seat, sight {:?} zoom {:.2}, {:?}, {:.0} m up, {:.0} m/s, flown by {:?}, damage {:.2}, camera feed {}, ground {} patches at x{:.2}", g.views[0].seat, w.sight, w.tads_zoom, w.progress.phase,
                     w.body.pos.y - g.fly.ground(w.body.pos.x, w.body.pos.z), w.body.vel.length(), w.flying, w.damage, self.feeding, g.fly.stats.patches, g.fly.stats.lod_scale);
                 if let Some(line) = self.passes.as_mut().and_then(PassTimes::line) { eprintln!("{line}"); }
             }

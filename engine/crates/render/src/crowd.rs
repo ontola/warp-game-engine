@@ -29,6 +29,10 @@ pub const FLEE_RETURN: f32 = 4.5;
 /// Scattered spectators stay away this long after the last blast.
 pub const FLEE_HOLD: f32 = 6.0;
 
+/// Bare skin in a thermal view ([`crate::ViewLook::thermal`]), nits: what a
+/// game's own warm bodies have to match.
+pub const WARM_SKIN: f32 = 24_000.0;
+
 /// One spectator. `body` and `arms` are scene meshes (unit height, feet at
 /// y = 0, facing +Z, arms at x = +-0.21).
 #[derive(Clone, Copy, Debug)]
@@ -85,6 +89,9 @@ pub struct Crowd {
     count: usize,
     seats: Vec<GpuSeat>,
     seats_dirty: bool,
+    /// Walks changed since the last flush, and whether anybody walks.
+    moved: Vec<usize>,
+    walking: bool,
     human_identities: Option<Vec<crate::humans::Instance>>,
     physical_poses: bool,
     ambient_lux: Option<f32>,
@@ -118,7 +125,7 @@ impl Crowd {
             i.flags |= NO_SHADOW;
         }
         scene.crowd = Some(CrowdSpec { first: first as u32, capacity: capacity as u32 });
-        Crowd { first, capacity, count: 0, seats: Vec::new(), seats_dirty: true, human_identities: None, ambient_lux: None, positions: Vec::new(), alive: vec![0; capacity], dirty: Some((0, capacity)),
+        Crowd { first, capacity, count: 0, seats: Vec::new(), seats_dirty: true, moved: Vec::new(), walking: false, human_identities: None, ambient_lux: None, positions: Vec::new(), alive: vec![0; capacity], dirty: Some((0, capacity)),
             physical_poses: false, excitement: 0.0, panic: 0.0, dance: Dance::default(), arm_pivot: 0.0, ring: Vec2::ZERO, stimuli: Vec::new(), receipts: VecDeque::new(), hits:Vec::new(), reset_reactions:true, helmet: [0; 2] }
     }
 
@@ -132,6 +139,8 @@ impl Crowd {
                 meshes: [b.first_cluster, b.cluster_count, a.first_cluster, a.cluster_count], shape: [s.width, 0.0, 0.0, 0.0] }
         }).collect();
         self.human_identities = None;
+        self.moved.clear();
+        self.walking = false;
         self.count = seats.len();
         self.positions = seats.iter().map(|s| s.pos).collect();
         self.alive = (0..self.capacity).map(|i| u32::from(i < self.count)).collect();
@@ -149,6 +158,20 @@ impl Crowd {
         self.human_identities = Some(seats.iter().take(self.count).enumerate()
             .map(|(i, seat)| crate::humans::Instance::spectator(seed, i, seat)).collect());
         self.seats_dirty = true;
+    }
+
+    /// Let this person walk ([`kern::walk::Walk`]) from the next flush on, or change
+    /// how. After `set_humans`; the game keeps the walks, startles people and
+    /// decides who is hit: `flee`, `bullet_path` and `explosion` leave them be.
+    /// They cast a shadow on the ground, and glow in a thermal view.
+    pub fn set_walk(&mut self, index: usize, walk: &kern::walk::Walk) {
+        let Some(seat) = self.seats.get_mut(index) else { return };
+        let end;
+        (seat.pos_yaw, seat.meshes, seat.params[3], end) = walk.record();
+        seat.shape = [seat.shape[0], 0.0, end[0], end[1]];
+        self.moved.push(index);
+        // The first one brings the shadows' pipeline with it.
+        if !std::mem::replace(&mut self.walking, true) { self.seats_dirty = true; }
     }
 
     /// Reserve per-seat articulated poses for a crowd that can fall. Call
@@ -327,6 +350,22 @@ impl Crowd {
             renderer.set_crowd_humans(gpu, self.human_identities.as_deref(), self.first as u32, self.ambient_lux, self.physical_poses)?;
         }
         let alive = self.dirty.take().map(|(a, b)| (a, &self.alive[a..b]));
+        // All of them go below, with who walks in it.
+        if self.seats_dirty {
+            self.moved.clear();
+            if self.walking { renderer.crowd_walks(gpu); }
+        }
+        // Those near each other in the list go in one write.
+        self.moved.sort_unstable();
+        let mut from = 0;
+        while from < self.moved.len() {
+            let mut to = from;
+            while to + 1 < self.moved.len() && self.moved[to + 1] - self.moved[to] < 24 { to += 1; }
+            let (a, b) = (self.moved[from], self.moved[to] + 1);
+            renderer.crowd.as_ref().ok_or("missing scene crowd")?.move_seats(gpu, a, bytemuck::cast_slice(&self.seats[a..b]));
+            from = to + 1;
+        }
+        self.moved.clear();
         let seats = std::mem::take(&mut self.seats_dirty).then_some(bytemuck::cast_slice::<_, u8>(&self.seats));
         let u = Uniform {
             mood: [time, self.excitement, self.panic, self.arm_pivot],
@@ -403,6 +442,8 @@ impl CrowdRenderer {
         Ok(())
     }
 
+    fn move_seats(&self, gpu: &Gpu, first: usize, seats: &[u8]) { gpu.queue.write_buffer(&self.seats, (first * std::mem::size_of::<GpuSeat>()) as u64, seats); }
+
     pub fn encode(&self, enc: &mut wgpu::CommandEncoder, timestamp: Option<(&wgpu::QuerySet, u32)>) -> bool {
         if !std::mem::take(&mut *self.pending.lock().unwrap()) || self.count == 0 { return false; }
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("crowd"), timestamp_writes: timestamp.map(|(query_set, start)|
@@ -414,7 +455,7 @@ impl CrowdRenderer {
     }
 }
 
-pub const SHADER: &str = concat!(include_str!("shaders/crowd_jump.wgsl"), "\n", include_str!("shaders/crowd_displacement.wgsl"),"\n",include_str!("shaders/crowd_pose.wgsl"),"\n",include_str!("shaders/crowd.wgsl"));
+pub const SHADER: &str = concat!(include_str!("shaders/crowd_jump.wgsl"), "\n", include_str!("shaders/crowd_walk.wgsl"), "\n", include_str!("shaders/crowd_displacement.wgsl"),"\n",include_str!("shaders/crowd_pose.wgsl"),"\n",include_str!("shaders/crowd.wgsl"));
 
 #[cfg(test)]
 mod tests {

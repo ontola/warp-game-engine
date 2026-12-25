@@ -124,7 +124,8 @@ the car: `--escort --hot --do "seat 0 gunner; autocrew; wait 75; beside 50 14"
 | Hold left click / RT | gunner: fire the gun (airborne; the first shot switches MASTER ARM and GUN on). Pilot with the controls: a Hellfire |
 | T / X | sight: helmet (head) or TADS (camera) |
 | N / LB | vision: day, night vision, thermal white hot, black hot (LB while someone else flies) |
-| G / RB | TADS zoom (RB while someone else flies) |
+| W, S / left stick up, down (gunner) | TADS zoom, smoothly in and out while someone else flies |
+| G / RB | TADS zoom one step |
 | Mouse or right stick in the TADS | slew the sight |
 | Tab | swap seat (one player) |
 | V | outside view |
@@ -140,8 +141,8 @@ press changes seats. Gunner: the head aims, and the right stick moves the aim
 beside it, both at once; the trigger fires, unless the hand is at a switch, then
 it works that. A locks on the vehicle at the cross (within a twentieth of the
 picture, in plain sight) or else on the ground there, and the sight, laser and gun
-stay there; Y switches head aiming off and on; X changes between eyes and camera; right
-stick press zooms. B in the air (or the NVS MODE and VIDEO switches) changes the
+stay there; Y switches head aiming off and on; X changes between eyes and camera; the
+left stick zooms the camera smoothly, forward is in. B in the air (or the NVS MODE and VIDEO switches) changes the
 vision. Pilot: with the stick in the hand the trigger fires a Hellfire straight at
 the cross where the nose points, or at a vehicle within 3 degrees of it; a lock of
 the gunner's goes first. It climbs only over a ridge in between.

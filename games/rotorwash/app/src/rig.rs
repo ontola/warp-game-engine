@@ -51,7 +51,7 @@ enum Pose {
     HotTarget(usize, usize),
     /// The man on foot who is target `k`, whole, and piece `.1` of him once he
     /// is down, as an eye and as a thermal sight (`hot`) sees him; his blood.
-    Man { k: usize, hot: bool },
+    Man { k: usize, i: usize, hot: bool },
     Limb { k: usize, i: usize, hot: bool },
     Blood { k: usize, hot: bool },
     /// The burnt ground round it once it is gone.
@@ -353,12 +353,13 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
     let white = coated([[0.80, 0.80, 0.78], [0.45, 0.02, 0.01], [0.95, 0.24, 0.02]], 0.35);
     let (men, blood) = crate::soldiers::add(scene, coat, cloth);
     let mut built = std::collections::HashMap::new();
+    let mut dressed = std::collections::HashMap::new();
     for (k, t) in world.plan.targets.iter().enumerate() {
         if t.kind == TargetKind::Man {
             let man = &men[crate::soldiers::who(k)];
             for hot in [false, true] {
                 let first = usize::from(hot);
-                pieces.push(Piece { shadow: !hot, ..piece(man.whole[first], Pose::Man { k, hot }) });
+                for (i, m) in man.living.iter().enumerate() { pieces.push(Piece { shadow: !hot, ..piece(m[first], Pose::Man { k, i, hot }) }); }
                 for (i, m) in man.pieces.iter().enumerate() { pieces.push(Piece { shadow: !hot, ..piece(m[first], Pose::Limb { k, i, hot }) }); }
                 pieces.push(piece(blood[k % blood.len()][first], Pose::Blood { k, hot }));
             }
@@ -372,8 +373,21 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
             TargetKind::Man => unreachable!(),
             TargetKind::Car => (models::estate as Shape, white),
         };
-        let mut set = |l: models::Livery| built.entry((t.kind, l.body)).or_insert_with(|| shape(&l).iter().map(|part| merged(scene, part)).collect::<Vec<_>>()).clone();
-        let [ok, dead, hot, burning] = [coat, burnt, hot, burning].map(&mut set);
+        // With the man on the bed: himself, charred, warm and on fire.
+        let bed = matches!(t.kind, TargetKind::Pickup | TargetKind::Rocket);
+        // One shape for each kind; the rest are other materials on it.
+        let (first, shapes) = built.entry(t.kind).or_insert_with(|| {
+            let mut parts = shape(&coat);
+            if bed { parts[7].extend(crate::soldiers::aboard(&men, t.kind == TargetKind::Rocket)); }
+            (coat, parts.iter().map(|part| merged(scene, part)).collect::<Vec<_>>())
+        });
+        let crew = if bed { crate::soldiers::warm_crew(&men, t.kind == TargetKind::Rocket) } else { Vec::new() };
+        let mut set = |(n, l): (usize, models::Livery)| {
+            let mut other = first.materials().into_iter().zip(l.materials()).collect::<Vec<_>>();
+            other.extend(crew.iter().filter(|_| n > 0).map(|&(day, warm)| (day, if n == 2 { warm } else { l.canvas })));
+            dressed.entry((t.kind, l.body)).or_insert_with(|| shapes.iter().map(|&mesh| scene.mesh_with_materials(mesh, &other)).collect::<Vec<_>>()).clone()
+        };
+        let [ok, dead, hot, burning] = [(0, coat), (1, burnt), (2, hot), (3, burning)].map(&mut set);
         for i in 0..ok.len() {
             pieces.push(Piece { alt: Some(dead[i]), shadow: true, ..piece(ok[i], Pose::Target(k, i)) });
             pieces.push(Piece { alt: Some(burning[i]), ..piece(hot[i], Pose::HotTarget(k, i)) });
@@ -697,13 +711,19 @@ impl Layout {
                     if !t.present { out.push(empty); continue; }
                     hide |= if matches!(p.pose, Pose::HotTarget(..)) { !flir_views } else { flir_views };
                     if wrecks.burnt(k, i, t) { if let Some(alt) = p.alt { mesh = alt; } }
-                    Some(wrecks.pose(k, i, t, alpha) * p.local)
+                    let mut at = wrecks.pose(k, i, t, alpha);
+                    // The man on the bed turns with his gun, or on his feet.
+                    if (i == 7 || i == 6 && t.kind == TargetKind::Pickup) && matches!(t.kind, TargetKind::Pickup | TargetKind::Rocket) && !wrecks.off(k, i) {
+                        let post = if t.kind == TargetKind::Pickup { Vec3::Z * 0.95 } else { models::on_bed(true) };
+                        at = at * Affine3A::from_translation(post) * Affine3A::from_rotation_y(-wrecks.bodies.swing(k, alpha)) * Affine3A::from_translation(-post);
+                    }
+                    Some(at * p.local)
                 }
-                Pose::Man { k, hot } => {
+                Pose::Man { k, i, hot } => {
                     let t = &world.plan.targets[k];
                     if !t.standing() || wrecks.bodies.down(k) { out.push(empty); continue; }
                     hide |= if hot { !flir_views } else { flir_views };
-                    Some(crate::wrecks::between(t, alpha))
+                    Some(crate::wrecks::between(t, alpha) * wrecks.bodies.living(k, i, alpha))
                 }
                 Pose::Limb { k, hot, .. } | Pose::Blood { k, hot } => {
                     let (at, meshes) = match p.pose {
@@ -722,8 +742,8 @@ impl Layout {
                 // gun's side. Magnified they start further out: nothing flares
                 // across the nose sight, which looks along the barrel.
                 Pose::Round(k) => {
-                    let zoom = if watch.sight & 1 != 0 { world.tads_fov } else { 0 };
-                    world.rounds.get(k).filter(|r| r.age > [0.02, 0.05, 0.12, 0.12][zoom]).map(|r| {
+                    let zoom = if watch.sight & 1 != 0 { world.tads_zoom } else { 0.0 };
+                    world.rounds.get(k).filter(|r| r.age > 0.02 + 0.05 * zoom.min(2.0)).map(|r| {
                         if r.enemy { if let Some(alt) = p.alt { mesh = alt; } }
                         let dir = r.vel.normalize_or_zero();
                         let len = (r.vel.length() / 60.0).min(14.0);
@@ -731,7 +751,7 @@ impl Layout {
                         let at = r.pos - r.vel * ((1.0 - alpha) / rotorwash::TICK_HZ) - dir * len * 0.5;
                         // As wide as its light, so smaller further off; never
                         // so thin that it flickers from pixel to pixel.
-                        let least = at.distance(world.body.pos) * HAIR * rotorwash::TADS_FOV[zoom] / rotorwash::TADS_FOV[0];
+                        let least = at.distance(world.body.pos) * HAIR * rotorwash::field_of_view(zoom) / rotorwash::field_of_view(0.0);
                         let wide = if r.enemy { 0.34f32 } else { 0.24 }.hypot(least);
                         Affine3A::from_scale_rotation_translation(Vec3::new(wide, wide, len), Quat::from_rotation_arc(Vec3::Z, dir), at)
                     })
@@ -739,7 +759,7 @@ impl Layout {
                 Pose::Ring(n, k) => {
                     let (way, i) = (&world.plan.waypoints, world.progress.waypoint + n);
                     // Through a magnified picture there is nothing to fly.
-                    if world.tads_fov > 0 { hide |= watch.sight; }
+                    if world.tads_zoom > 0.5 { hide |= watch.sight; }
                     // The last waypoint is the objective, no ring.
                     (i + 1 < way.len() && world.systems.avionics_up()).then(|| {
                         let at = way[i].pos;

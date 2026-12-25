@@ -21,6 +21,20 @@ fn animate(@builtin(global_invocation_id) id: vec3<u32>) {
         var b = instances[body_index + 1u]; b.cluster_count = 0u; b.sphere = vec4<f32>(0.0); instances[body_index + 1u] = b;
         return;
     }
+    if walks(s) {
+        // The mark in the empty mesh range tells humans.wgsl to take the turn
+        // from here, not from the identity.
+        let w=walk_at(s,u.mood.x);
+        let h=s.params.x;
+        let c=cos(w.yaw); let n=sin(w.yaw);
+        // Down: over the heels, some forwards and some backwards.
+        let tip=1.5*w.down*select(-1.,1.,fract(s.params.y*7.)<.5);
+        let ahead=vec3f(n,0.,c);
+        let up=vec3f(0.,1.,0.)*cos(tip)+ahead*sin(tip);
+        write(body_index,vec3f(c,0.,-n)*h,up*h,(ahead*cos(tip)-vec3f(0.,1.,0.)*sin(tip))*h,w.at+vec3f(0.,.11*h*w.down,0.),WALKER,0u,h*.9,h);
+        var b=instances[body_index+1u]; b.cluster_count=0u; b.sphere=vec4f(0.); instances[body_index+1u]=b;
+        return;
+    }
     let pose=body_pose(s,reactions[i],u.mood.x,u.mood.yz);
     let up=pose.up;
     let panic=u.mood.z;
