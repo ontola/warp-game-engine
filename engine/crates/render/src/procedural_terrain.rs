@@ -28,6 +28,8 @@ const VERTS: u32 = 81;
 pub const PROCEDURAL: u32 = 128;
 
 mod layers;
+mod slide;
+pub(crate) use slide::Batch as Slides;
 pub use layers::{ForestBand, GrassProxy, TerrainLayers};
 
 pub(crate) const SHADER: &str = concat!(include_str!("shaders/water_motion.wgsl"), "\n", include_str!("shaders/procedural_terrain.wgsl"));
@@ -750,26 +752,17 @@ pub struct Settings {
     /// or turns this much (degrees).
     pub reselect_m: f32,
     pub reselect_deg: f32,
-    /// Seconds a patch takes to slide from the shape it replaced into its
-    /// own after a change of detail (0: swap at once).
+    /// Seconds in which the ground slides from what was on screen into its own
+    /// shape after a change of detail (0: swap at once). A far patch moves 2
+    /// to 9 pixels when it gets finer: in a third of a second that is seen.
     pub morph_s: f32,
-    /// Only patches with cells up to this long (metres) slide. Unlimited by
-    /// default: a far patch's geometry changes by about a pixel, but its
-    /// snow and rock follow its vertices, so a far slope's snow line jumped
-    /// when its detail changed (Mancave alpine flight, 21 December).
-    pub morph_max_cell: f32,
-    /// At most this many patches slide at once (the finest first); the rest
-    /// swap at once. A fast flight changes thousands a second. Each sliding
-    /// patch is rebuilt every frame: with 4096 the alpine flight's build
-    /// pass went from 0.10 to 0.34 ms (RTX 5070 Ti).
-    pub morph_max_patches: usize,
 }
 
 impl Default for Settings {
     // offscreen_factor 8 swung a 5K view between 4k and 12k patches as it
     // turned (6.9k new in one 30 degree step): mouse turns hitched.
     fn default() -> Self { Settings { cell_pixels: 24.0, error_pixels: 1.5, shore_error: 0.25, measured_error: if cfg!(target_arch = "wasm32") { 0.0 } else { 2.0 }, view_distance: 20000.0, finest: 1.0 / 16.0, root_level: 13,
-        offscreen_factor: 2.5, cone_margin_deg: 15.0, build_budget: 1024, reselect_m: 0.5, reselect_deg: 1.0, morph_s: 0.35, morph_max_cell: f32::INFINITY, morph_max_patches: 4096 } }
+        offscreen_factor: 2.5, cone_margin_deg: 15.0, build_budget: 1024, reselect_m: 0.5, reselect_deg: 1.0, morph_s: 1.0 } }
 }
 
 /// One camera as the LOD sees it.
@@ -869,29 +862,7 @@ pub struct Job {
     spacing: f32,
     mask: u32,
     slot: u32,
-    /// Geomorph: bits 0..1 [`MORPH_FROM_COARSER`] or [`MORPH_FROM_FINER`],
-    /// bits 2..5 the edges (west, east, north, south) that slide too.
-    morph: u32,
-    /// 0 the old shape, 1 the patch's own.
-    morph_t: f32,
-    _pad: u32,
-}
-
-/// Job.morph: the patch replaces a coarser one (a split).
-const MORPH_FROM_COARSER: u32 = 1;
-/// Job.morph: the patch replaces finer ones (a merge).
-const MORPH_FROM_FINER: u32 = 2;
-
-/// A shown patch sliding from the shape it replaced into its own
-/// (procedural_terrain.wgsl build): rebuilt every frame until it is there.
-#[derive(Clone, Copy, Debug)]
-struct Morph {
-    job: Job,
-    started_s: f64,
-    /// The same-level neighbour each sliding edge slides with: an edge stops
-    /// sliding (takes its own shape) once that neighbour is gone, because
-    /// the patch that replaced it does not slide along it.
-    with: [Option<(Node, u32)>; 4],
+    _pad: [u32; 3],
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -955,8 +926,16 @@ pub struct ProceduralTerrain {
     settled: Option<Arc<HashSet<(Node, u32)>>>,
     /// What each slot's instance holds on the GPU.
     instances: Vec<GpuInstance>,
-    /// Shown patches still sliding into their own shape, by slot.
-    morphs: HashMap<u32, Morph>,
+    /// The slot that shows each node.
+    shown: HashMap<Node, u32>,
+    slides: slide::Slides,
+    /// Where the last plan's views stood.
+    eyes: Vec<Vec3>,
+    /// Since the last swap one view cut to another place, or all did.
+    cut_waits: bool,
+    cut_all: bool,
+    /// What the last plan said, for a frame that makes none.
+    stats: Stats,
     clock: web_time::Instant,
 }
 
@@ -1005,8 +984,8 @@ pub struct Plan {
     pub stats: Stats,
     changed: Vec<(u32, GpuInstance)>,
     jobs: Vec<Job>,
-    /// Rebuilds of sliding patches (Settings::morph_s), outside the budget.
-    morph_jobs: Vec<Job>,
+    /// The patches on their way into their own shape (Settings::morph_s).
+    slides: Slides,
 }
 
 /// Node samples per cache generation before the oldest is dropped.
@@ -1018,10 +997,11 @@ const BUDGET: f32 = 0.9;
 
 impl ProceduralTerrain {
     pub fn new(spec: TerrainSpec, settings: Settings) -> Self {
-        let instances = (0..spec.capacity).map(|slot| hidden_instance(&spec, slot)).collect();
+        let capacity = spec.capacity;
+        let instances = (0..capacity).map(|slot| hidden_instance(&spec, slot)).collect();
         let sel = Some(Selector { spec: spec.clone(), settings, sun: None, lod: 1.0, samples: Default::default(), measured: Default::default() });
         ProceduralTerrain { sun: None, free: (0..spec.capacity).rev().collect(), instances, spec, settings, slots: HashMap::default(), sel, worker: None, stale: false,
-            hidden: HashMap::default(), selection: None, settled: None, morphs: HashMap::default(), clock: web_time::Instant::now() }
+            hidden: HashMap::default(), selection: None, settled: None, shown: HashMap::default(), slides: slide::Slides::new(capacity), eyes: Vec::new(), cut_waits: false, cut_all: false, stats: Stats::default(), clock: web_time::Instant::now() }
     }
 
     /// Choose the patches on a worker thread from now on. A frame then plans
@@ -1348,19 +1328,29 @@ impl ProceduralTerrain {
 
     fn job(&self, (n, m): (Node, u32), slot: u32) -> Job {
         let size = self.size(n.level);
-        Job { origin: [n.ix as f32 * size, n.iz as f32 * size], spacing: self.cell(n.level), mask: m, slot, morph: 0, morph_t: 1.0, _pad: 0 }
+        Job { origin: [n.ix as f32 * size, n.iz as f32 * size], spacing: self.cell(n.level), mask: m, slot, _pad: [0; 3] }
     }
 
     /// This frame's changes, CPU only. Up to `build_budget` new patches are
     /// built; when the views want more, they are built hidden and the shown
     /// set changes only once all of them exist (no holes, no stall).
-    pub fn plan(&mut self, views: &[TerrainView]) -> Plan {
+    pub fn plan(&mut self, views: &[TerrainView]) -> Plan { self.plan_at(views, self.clock.elapsed().as_secs_f64()) }
+
+    fn plan_at(&mut self, views: &[TerrainView], now_s: f64) -> Plan {
+        // Further than anything flies in a frame: a cut, not a movement.
+        const CUT_M: f32 = 100.0;
+        let jumped = |v: &TerrainView| !self.eyes.iter().any(|e| e.distance(v.pos) < CUT_M);
+        self.cut_waits |= views.iter().any(jumped);
+        self.cut_all |= views.iter().all(jumped);
+        self.eyes = views.iter().map(|v| v.pos).collect();
         let selection = self.wanted(views);
         let wanted = selection.keys.clone();
         let mut stats = Stats { patches: selection.leaves.len(), finest_level: selection.finest, lod_scale: selection.lod, ..Default::default() };
-        if self.settled.as_ref().is_some_and(|s| Arc::ptr_eq(s, &wanted)) {
-            let morph_jobs = self.morph_jobs();
-            return Plan { stats, changed: Vec::new(), jobs: Vec::new(), morph_jobs };
+        let span_s = self.settings.morph_s;
+        let settled = self.settled.as_ref().is_some_and(|s| Arc::ptr_eq(s, &wanted));
+        if settled || (!self.cut_waits && self.slides.holds(now_s, span_s)) {
+            stats.pending = usize::from(!settled);
+            return Plan { stats, changed: Vec::new(), jobs: Vec::new(), slides: self.slides.go_on(now_s, span_s) };
         }
         let mut changed: Vec<(u32, GpuInstance)> = Vec::new();
         let mut jobs = Vec::new();
@@ -1383,26 +1373,26 @@ impl ProceduralTerrain {
                 stats.built += 1;
             }
             stats.pending = wanted.len() - self.slots.keys().filter(|k| wanted.contains(*k)).count() - self.hidden.len();
-            let morph_jobs = self.morph_jobs();
-            return Plan { stats, changed, jobs, morph_jobs };
+            return Plan { stats, changed, jobs, slides: self.slides.go_on(now_s, span_s) };
         }
         // Swap: everything wanted is built by the end of this frame (or the
         // pool has no room to build ahead, which is the old behaviour).
-        // A fresh patch cannot overlap a retained patch in the new quadtree.
-        // Only geometry retired by this swap can be the source of its morph.
-        let mut retired = HashSet::default();
+        // The old ground under each new patch, before its slots are let go.
+        let slid = span_s > 0.0 && !self.shown.is_empty();
         let root = self.settings.root_level;
-        let mut fresh: Vec<((Node, u32), u32)> = Vec::new();
-        let morphs = &mut self.morphs;
+        let under = |n: Node| slid.then(|| slide::sources(&self.shown, n, root)).flatten();
+        let mut from: HashMap<Node, _> = self.hidden.keys().chain(&new).filter_map(|&(n, _)| Some((n, under(n)?))).collect();
+        let mut gone = Vec::new();
         self.slots.retain(|key, slot| {
             if wanted.contains(key) { return true; }
-            retired.insert(key.0);
-            morphs.remove(slot);
+            gone.push(*slot);
+            self.shown.remove(&key.0);
             self.free.push(*slot);
             changed.push((*slot, hidden_instance(&self.spec, *slot)));
             stats.freed += 1;
             false
         });
+        let mut fresh = Vec::new();
         for (key, (slot, inst)) in self.hidden.drain() {
             changed.push((slot, inst));
             self.slots.insert(key, slot);
@@ -1416,72 +1406,13 @@ impl ProceduralTerrain {
             fresh.push((key, slot));
             stats.built += 1;
         }
-        if self.settings.morph_s > 0.0 && !retired.is_empty() { self.start_morphs(&retired, &fresh, root); }
+        self.shown.extend(fresh.iter().map(|&((n, _), slot)| (n, slot)));
+        let fresh = fresh.into_iter().filter_map(|((n, mask), slot)| from.remove(&n).map(|(grid, sources)| (slot, mask, grid, sources))).collect();
+        let slides = self.slides.swap(&gone, fresh, self.cut_all, now_s, span_s);
+        (self.cut_waits, self.cut_all) = (false, false);
         changed.sort_by_key(|c| c.0);
         if stats.overflow == 0 { self.settled = Some(wanted); }
-        let morph_jobs = self.morph_jobs();
-        Plan { stats, changed, jobs, morph_jobs }
-    }
-
-    /// Where each patch shown by a swap comes from (`old`: the nodes shown
-    /// before it), and which of its edges slide with a neighbour that comes
-    /// from the same side; a patch with nothing to slide from swaps at once.
-    fn start_morphs(&mut self, old: &HashSet<Node>, fresh: &[((Node, u32), u32)], root: u32) {
-        let mut below: HashSet<Node> = HashSet::default();
-        for &n in old {
-            let mut a = n;
-            while a.level < root { a = a.parent(); if !below.insert(a) { break; } }
-        }
-        let from = |n: Node| {
-            if old.contains(&n) { return 0; }
-            if below.contains(&n) { return MORPH_FROM_FINER; }
-            let mut a = n;
-            while a.level < root { a = a.parent(); if old.contains(&a) { return MORPH_FROM_COARSER; } }
-            0
-        };
-        let mut sliding: Vec<((Node, u32), u32, u32)> = fresh.iter().map(|&(key, slot)| (key, slot, from(key.0)))
-            .filter(|&(key, _, dir)| dir != 0 && self.cell(key.0.level) <= self.settings.morph_max_cell).collect();
-        sliding.sort_by_key(|&(key, _, _)| (key.0.level, key.0.ix, key.0.iz));
-        sliding.truncate(self.settings.morph_max_patches.saturating_sub(self.morphs.len()));
-        // Only patches that slide count as sliding neighbours.
-        let dirs: HashMap<Node, (u32, (Node, u32))> = sliding.iter().map(|&(key, _, dir)| (key.0, (dir, key))).collect();
-        let started_s = self.clock.elapsed().as_secs_f64();
-        for &(key, slot, dir) in &sliding {
-            let n = key.0;
-            let mut with = [None; 4];
-            let mut morph = dir;
-            for (e, (dx, dz)) in [(-1, 0), (1, 0), (0, -1), (0, 1)].into_iter().enumerate() {
-                let nb = Node { level: n.level, ix: n.ix + dx, iz: n.iz + dz };
-                if let Some(&(d, nb_key)) = dirs.get(&nb) {
-                    if d == dir { with[e] = Some(nb_key); morph |= 4 << e; }
-                }
-            }
-            let mut job = self.job(key, slot);
-            job.morph = morph;
-            job.morph_t = 0.0;
-            self.morphs.insert(slot, Morph { job, started_s, with });
-        }
-    }
-
-    /// This frame's rebuilds of the sliding patches; the last one of each
-    /// builds its own shape.
-    fn morph_jobs(&mut self) -> Vec<Job> {
-        if self.morphs.is_empty() { return Vec::new(); }
-        let now = self.clock.elapsed().as_secs_f64();
-        let span = f64::from(self.settings.morph_s.max(1e-3));
-        let slots = &self.slots;
-        let mut jobs = Vec::with_capacity(self.morphs.len());
-        self.morphs.retain(|_, m| {
-            for (e, w) in m.with.iter_mut().enumerate() {
-                if w.is_some_and(|k| !slots.contains_key(&k)) { *w = None; m.job.morph &= !(4 << e); }
-            }
-            let t = ((now - m.started_s) / span) as f32;
-            let mut job = m.job;
-            if t >= 1.0 { job.morph = 0; job.morph_t = 1.0; } else { job.morph_t = t.max(0.0); }
-            jobs.push(job);
-            t < 1.0
-        });
-        jobs
+        Plan { stats, changed, jobs, slides }
     }
 
     /// Choose this frame's patches, build the new ones on the GPU and hide
@@ -1492,20 +1423,17 @@ impl ProceduralTerrain {
             self.sun = sun;
             self.stale = true;
         }
-        let Plan { stats, changed, mut jobs, morph_jobs } = self.plan(views);
-        // One job per slot: a sliding patch's rebuild replaces its plain build.
-        if !morph_jobs.is_empty() {
-            let sliding: HashSet<u32> = morph_jobs.iter().map(|j| j.slot).collect();
-            jobs.retain(|j| !sliding.contains(&j.slot));
-            jobs.extend(morph_jobs);
-        }
+        // The last slides are not drawn yet: they read the ground on screen.
+        if renderer.terrain_slides_wait() { return Ok(self.stats); }
+        let Plan { stats, changed, jobs, slides } = self.plan(views);
+        self.stats = stats;
         // One upload from the first changed slot to the last: freed slots are
         // scattered, and every separate write costs more than the bytes between.
         if let (Some(&(first, _)), Some(&(last, _))) = (changed.first(), changed.last()) {
             for &(slot, instance) in &changed { self.instances[slot as usize] = instance; }
             renderer.write_procedural_instances(gpu, (self.spec.first_instance + first) as usize, &self.instances[first as usize..=last as usize])?;
         }
-        if !jobs.is_empty() { renderer.queue_procedural_terrain(jobs)?; }
+        if !jobs.is_empty() || !slides.jobs.is_empty() { renderer.queue_procedural_terrain(jobs, slides)?; }
         Ok(stats)
     }
 }
@@ -1637,7 +1565,8 @@ pub(crate) struct TerrainRenderer {
     layout: wgpu::BindGroupLayout,
     params: wgpu::Buffer,
     jobs: Mutex<(wgpu::Buffer, wgpu::BindGroup)>,
-    pending: Mutex<Vec<Job>>,
+    pending: Mutex<(Vec<Job>, slide::Batch)>,
+    slider: slide::Slider,
     vertices: crate::topology::Topology,
     clusters: wgpu::Buffer,
     world: world_constraints::GpuWorld,
@@ -1666,7 +1595,8 @@ impl TerrainRenderer {
             usage: wgpu::BufferUsages::STORAGE, mapped_at_creation: false });
         let jobs = Self::job_buffer(gpu, 1024);
         let bind = Self::bind(gpu, &layout, &params, &jobs, vertices, clusters, &world, &rest, &tables.buffer);
-        TerrainRenderer { spec, pipeline, layout, params, jobs: Mutex::new((jobs, bind)), pending: Mutex::new(Vec::new()),
+        let slider = slide::Slider::new(gpu, &spec);
+        TerrainRenderer { spec, pipeline, layout, params, jobs: Mutex::new((jobs, bind)), pending: Default::default(), slider,
             waves, displaced: false.into(), rest, tables: tables.buffer.clone(), clock_offset: tables.terrain - 16,
             vertices: vertices.clone(), clusters: clusters.clone(), world }
     }
@@ -1712,8 +1642,13 @@ impl TerrainRenderer {
         first < b && first.saturating_add(count) > a
     }
 
-    pub fn queue(&self, jobs: Vec<Job>) {
+    /// Slides are queued that a frame must draw before the next plan.
+    pub fn slides_wait(&self) -> bool { self.pending.lock().unwrap().1.must_draw() }
+
+    pub fn queue(&self, jobs: Vec<Job>, slides: slide::Batch) {
         let mut pending = self.pending.lock().unwrap();
+        pending.1 = slides;
+        let pending = &mut pending.0;
         // A slot rebuilt twice before a frame keeps only its last job.
         let mut seen = HashSet::default();
         for j in jobs.iter() { seen.insert(j.slot); }
@@ -1724,11 +1659,11 @@ impl TerrainRenderer {
     /// Build queued patches. Runs before every view and shadow pass. With
     /// `time` the pass writes its begin and end timestamps at that pair.
     pub fn encode(&self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder, time: Option<(&wgpu::QuerySet, u32)>, clock: Option<f32>) -> bool {
-        let jobs = std::mem::take(&mut *self.pending.lock().unwrap());
+        let (jobs, slides) = std::mem::take(&mut *self.pending.lock().unwrap());
         // On disable run once more to restore the undisplaced waterline.
         let was_active = self.displaced.swap(clock.is_some(), std::sync::atomic::Ordering::Relaxed);
         let animate = (was_active || clock.is_some()) && self.spec.capacity > 0;
-        if jobs.is_empty() && !animate { return false; }
+        if jobs.is_empty() && slides.jobs.is_empty() && !animate { return false; }
         let mut held = self.jobs.lock().unwrap();
         let bytes = (jobs.len() * std::mem::size_of::<Job>()) as u64;
         if held.0.size() < bytes {
@@ -1746,13 +1681,20 @@ impl TerrainRenderer {
             let wave = [clock.unwrap_or_default(), u32::from(clock.is_some()) as f32, 0., 0.];
             gpu.queue.write_buffer(&self.tables, self.clock_offset, bytemuck::cast_slice(&wave));
         }
+        let slide = (!slides.jobs.is_empty()).then(|| self.slider.prepare(gpu, &self.spec, &slides,
+            slide::Buffers { vertices: self.vertices.vertices(), clusters: &self.clusters, rest: &self.rest }));
         let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("procedural terrain"),
             timestamp_writes: time.map(|(query_set, i)| wgpu::ComputePassTimestampWrites { query_set, beginning_of_pass_write_index: Some(i), end_of_pass_write_index: Some(i + 1) }) });
+        if let Some(bind) = &slide { self.slider.before_builds(&mut pass, bind, &slides); }
         pass.set_bind_group(0, &held.1, &[]);
         if !jobs.is_empty() {
             pass.set_pipeline(&self.pipeline);
             let n = jobs.len() as u32;
             pass.dispatch_workgroups(n.min(65535), n.div_ceil(65535), 1);
+        }
+        if let Some(bind) = &slide {
+            self.slider.after_builds(&mut pass, bind, &slides);
+            pass.set_bind_group(0, &held.1, &[]);
         }
         if animate {
             pass.set_pipeline(&self.waves);
@@ -2092,14 +2034,15 @@ mod tests {
     fn turns_build_within_budget_and_show_whole_selections() {
         let mut t = terrain();
         let budget = t.settings.build_budget;
-        t.plan(&[turn_view(&t, 0.0)]);
-        while t.plan(&[turn_view(&t, 0.0)]).stats.pending > 0 {}
+        let mut now_s = 0.0;
+        while t.plan_at(&[turn_view(&t, 0.0)], now_s).stats.pending > 0 {}
         let mut shown: HashSet<(Node, u32)> = t.slots.keys().copied().collect();
         let mut deferred = 0;
         for step in 1..=12 {
             let view = turn_view(&t, step as f32 * 30.0);
             for _ in 0..64 {
-                let plan = t.plan(&[view]);
+                let plan = t.plan_at(&[view], now_s);
+                now_s += 1.0 / 60.0;
                 assert!(plan.jobs.len() <= budget, "{} builds in one frame", plan.jobs.len());
                 let now: HashSet<(Node, u32)> = t.slots.keys().copied().collect();
                 let wanted = (*t.selection.as_ref().unwrap().keys).clone();
@@ -2229,7 +2172,7 @@ mod tests {
         terrain.queue(vec![
             Job { origin: [-801., 100.], spacing: 0.125, mask: 2 | 32 | 128, ..Job::default() },
             Job { origin: [-800., 100.], spacing: 0.25, slot: 1, ..Job::default() },
-        ]);
+        ], Slides::default());
         let draw = |clock| {
             let mut enc = gpu.device.create_command_encoder(&Default::default());
             assert!(terrain.encode(gpu, &mut enc, None, clock));
@@ -2269,40 +2212,164 @@ mod tests {
         assert_eq!(std::mem::size_of::<Job>(), 32);
     }
 
+    /// Every plan's slides, checked against what the last one showed.
     #[test]
-    fn walking_slides_new_detail_in_and_ends_on_the_patches_own_shape() {
+    fn walking_slides_new_detail_in_and_then_rests() {
         let mut t = terrain();
-        t.settings.morph_s = 1e6;
         let mut view = turn_view(&t, 40.0);
-        while t.plan(&[view]).stats.pending > 0 {}
-        let mut splits = 0;
-        let mut merges = 0;
-        for step in 0..40 {
+        let mut now = 0.0;
+        while t.plan_at(&[view], now).stats.pending > 0 {}
+        let (mut finer, mut coarser, mut swaps) = (0, 0, 0);
+        for _ in 0..80 {
             view.pos += Vec3::new(0.0, 0.0, -1.0);
-            let plan = t.plan(&[view]);
-            for j in &plan.morph_jobs {
-                assert!(j.morph & 3 != 0 && j.morph_t < 1.0, "step {step}: {j:?}");
+            now += 0.05;
+            let old = t.shown.clone();
+            let plan = t.plan_at(&[view], now);
+            assert_eq!(t.shown.len(), t.slots.len());
+            for ((n, _), slot) in &t.slots { assert_eq!(t.shown[n], *slot); }
+            if !plan.slides.begins { continue; }
+            swaps += 1;
+            let mut keeps = HashSet::default();
+            for j in &plan.slides.jobs {
+                assert!(keeps.insert(j.keep), "two slides in one place");
                 assert!(t.slots.values().any(|&s| s == j.slot), "a sliding slot is shown");
-                splits += usize::from(j.morph & 3 == MORPH_FROM_COARSER);
-                merges += usize::from(j.morph & 3 == MORPH_FROM_FINER);
+                if j.state != slide::STARTS { continue; }
+                let first = &plan.slides.sources[j.first as usize];
+                assert!(old.values().any(|&s| s == first.slot), "it starts from ground that was shown");
+                finer += usize::from(first.scale < 1.0);
+                coarser += usize::from(first.scale > 1.0);
             }
-            // Every sliding edge slides with a shown same-level neighbour
-            // that slides along it the same way.
-            for m in t.morphs.values() {
-                for (e, w) in m.with.iter().enumerate() {
-                    let Some(k) = w else { assert_eq!(m.job.morph & (4 << e), 0); continue };
-                    let other = t.morphs.get(&t.slots[k]).expect("neighbour still sliding");
-                    assert_eq!(other.job.morph & 3, m.job.morph & 3);
-                    assert_ne!(other.job.morph & (4 << (e ^ 1)), 0, "edge slides on one side only");
+            // Whatever was built is seen to slide.
+            for j in &plan.jobs { assert!(plan.slides.jobs.iter().any(|s| s.slot == j.slot)); }
+        }
+        assert!(finer > 0 && coarser > 0, "{finer} finer, {coarser} coarser");
+        assert!(swaps <= 17, "{swaps} swaps in 4 s");
+        for _ in 0..40 { now += 0.05; t.plan_at(&[view], now); }
+        assert!(t.plan_at(&[view], now).slides.jobs.is_empty(), "a still view comes to rest");
+        // A cut elsewhere shows its ground at once.
+        view.pos.x += 3000.0;
+        let mut plan = t.plan_at(&[view], now + 0.01);
+        while plan.stats.pending > 0 { plan = t.plan_at(&[view], now + 0.02); }
+        assert!(plan.slides.jobs.is_empty());
+    }
+
+    /// Four levels of ground swap for one another on the GPU.
+    #[test]
+    fn a_change_of_detail_starts_from_the_ground_on_screen_and_never_tears() {
+        let Ok(gpu) = Gpu::new() else { return };
+        let gpu = &gpu;
+        let capacity = 400u32;
+        let topology = crate::topology::Topology::new(gpu, "slide test", [u64::from(capacity) * 81 * 32, 0, 0], wgpu::BufferUsages::COPY_SRC);
+        let clusters = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: u64::from(capacity) * 80,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false });
+        let ext = crate::material_maps::Extension::new(vec![], &Scene::default());
+        let tables = crate::scene_tables::SceneTables::new(gpu, &[], &[], &[], &[], &[], &[], &ext, topology.starts(), [0; 3]);
+        let spec = TerrainSpec { first_vertex: 0, first_cluster: 0, first_instance: 0, capacity, seed: 115,
+            style: terrain_field::Style::swiss(), constraints: None };
+        let terrain = TerrainRenderer::new(gpu, spec.clone(), &topology, &clusters, &tables);
+        let t = ProceduralTerrain::new(spec, Settings::default());
+        let mut slides = slide::Slides::new(capacity);
+        // One root of level 6 at a mountain side, and how it is divided.
+        let root = Node { level: 6, ix: 3, iz: -4 };
+        let divide = |to: &dyn Fn(Node) -> bool| {
+            let (mut splits, mut open) = (vec![HashSet::default(); 7], vec![root]);
+            while let Some(n) = open.pop() {
+                if to(n) { splits[n.level as usize].insert(n); open.extend(n.children()); }
+            }
+            balanced_leaves(std::iter::once(root).collect(), splits, 6)
+        };
+        type Shown = HashMap<Node, (u32, u32)>;
+        let draw = |jobs: Vec<Job>, batch: Slides| {
+            terrain.queue(jobs, batch);
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            terrain.encode(gpu, &mut enc, None, None);
+            gpu.submit([enc.finish()]);
+        };
+        let points = |shown: &Shown| -> HashMap<Node, Vec<Vec3>> {
+            shown.iter().map(|(&n, &(slot, _))| (n, terrain.debug_slot(gpu, slot, &clusters).0.chunks_exact(8).map(|p| Vec3::new(p[0], p[1], p[2])).collect())).collect()
+        };
+        // Height of drawn ground at a point, by its triangles.
+        let height = |ground: &HashMap<Node, Vec<Vec3>>, x: f32, z: f32| {
+            let mut found = Vec::new();
+            for (n, p) in ground {
+                let cell = t.cell(n.level);
+                let g = glam::Vec2::new(x / cell - n.ix as f32 * 8.0, z / cell - n.iz as f32 * 8.0);
+                if g.min_element() < -1e-3 || g.max_element() > 8.001 { continue; }
+                let c = g.floor().clamp(glam::Vec2::ZERO, glam::Vec2::splat(7.0));
+                let f = g - c;
+                let i = (c.x + 9.0 * c.y) as usize;
+                let (a, b, d, e) = (p[i].y, p[i + 1].y, p[i + 9].y, p[i + 10].y);
+                found.push(if (c.x + c.y) as i32 & 1 == 0 {
+                    if f.x + f.y <= 1.0 { a + (b - a) * f.x + (d - a) * f.y } else { e + (d - e) * (1.0 - f.x) + (b - e) * (1.0 - f.y) }
+                } else if f.x >= f.y { b + (a - b) * (1.0 - f.x) + (e - b) * f.y } else { d + (e - d) * f.x + (a - d) * (1.0 - f.y) });
+            }
+            found
+        };
+        // All patches that meet at a point agree on it.
+        let whole = |ground: &HashMap<Node, Vec<Vec3>>, when: &str| {
+            for p in ground.values() {
+                for (k, v) in p.iter().enumerate() {
+                    if (1..8).contains(&(k % 9)) && (1..8).contains(&(k / 9)) { continue; }
+                    for y in height(ground, v.x, v.z) { assert!((y - v.y).abs() < 0.02, "{when}: a gap of {} m at {v}", y - v.y); }
                 }
             }
+        };
+        let size0 = t.size(0);
+        let towards = move |x: f32, z: f32, reach: f32| move |n: Node| {
+            let s = size0 * (1u32 << n.level) as f32;
+            let c = glam::Vec2::new((n.ix as f32 + 0.5) * s, (n.iz as f32 + 0.5) * s);
+            let b = size0 * 64.0;
+            n.level > 1 && (c - glam::Vec2::new((3.0 + x) * b, (-4.0 + z) * b)).abs().max_element() < s * reach
+        };
+        let steps: Vec<HashSet<Node>> = vec![divide(&towards(0.2, 0.2, 1.6)), divide(&towards(0.5, 0.4, 1.6)), divide(&towards(0.9, 0.9, 1.6)),
+            // All of it coarser than five levels at once, and back.
+            divide(&|n: Node| n.level > 5), divide(&towards(0.2, 0.2, 1.6))];
+        let mut shown: Shown = HashMap::default();
+        let mut free: Vec<u32> = (0..capacity).rev().collect();
+        let mut now = 0.0;
+        for (step, leaves) in steps.iter().enumerate() {
+            let before = points(&shown);
+            let by_node: HashMap<Node, u32> = shown.iter().map(|(&n, s)| (n, s.0)).collect();
+            let mut gone = Vec::new();
+            shown.retain(|n, &mut (slot, m)| {
+                let stays = leaves.contains(n) && mask(leaves, *n, 6) == m;
+                if !stays { gone.push(slot); free.push(slot); }
+                stays
+            });
+            let (mut jobs, mut fresh) = (Vec::new(), Vec::new());
+            for &n in leaves {
+                if shown.contains_key(&n) { continue; }
+                let (slot, m) = (free.pop().expect("room"), mask(leaves, n, 6));
+                jobs.push(t.job((n, m), slot));
+                if step > 0 { let (grid, from) = slide::sources(&by_node, n, 6).expect("ground below"); fresh.push((slot, m, grid, from)); }
+                shown.insert(n, (slot, m));
+            }
+            draw(jobs.clone(), slides.swap(&gone, fresh, false, now, 1.0));
+            if step == 0 { whole(&points(&shown), "as built"); continue; }
+            let start = points(&shown);
+            whole(&start, &format!("at swap {step}"));
+            for (n, p) in &start {
+                let m = shown[n].1;
+                for (k, v) in p.iter().enumerate() {
+                    // Points on a coarser patch's line are that patch's.
+                    let (i, j) = (k % 9, k / 9);
+                    if (j & 1 == 1 && ((i == 0 && m & 1 != 0) || (i == 8 && m & 2 != 0))) || (i & 1 == 1 && ((j == 0 && m & 4 != 0) || (j == 8 && m & 8 != 0))) { continue; }
+                    let was = height(&before, v.x, v.z);
+                    assert!(was.iter().any(|y| (y - v.y).abs() < 0.02), "step {step}: {v} was at {was:?}");
+                }
+            }
+            // Half way, where the next swap cuts in on every other step.
+            now += 0.5;
+            draw(Vec::new(), slides.go_on(now, 1.0));
+            whole(&points(&shown), "half way");
+            if step % 2 == 1 { continue; }
+            now += 0.6;
+            draw(Vec::new(), slides.go_on(now, 1.0));
+            let end = points(&shown);
+            whole(&end, "at rest");
+            draw(shown.iter().map(|(&n, &(slot, m))| t.job((n, m), slot)).collect(), Slides::default());
+            for (n, p) in points(&shown) { for (a, b) in p.iter().zip(&end[&n]) { assert!(a.distance(*b) < 0.02, "{a} ends at {b}"); } }
         }
-        assert!(splits > 0 && merges > 0, "splits {splits}, merges {merges}");
-        // Finished slides rebuild the patch in its own shape once.
-        t.settings.morph_s = 1e-9;
-        let last = t.plan(&[view]).morph_jobs;
-        assert!(!last.is_empty() && last.iter().all(|j| j.morph == 0 && j.morph_t == 1.0));
-        assert!(t.plan(&[view]).morph_jobs.is_empty());
     }
 
     #[test]
