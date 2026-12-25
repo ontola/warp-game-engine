@@ -30,6 +30,7 @@ mod sound;
 mod studio;
 mod timing;
 mod wrecks;
+mod yard;
 
 use std::path::PathBuf;
 

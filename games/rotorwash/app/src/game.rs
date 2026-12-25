@@ -263,10 +263,17 @@ impl Rotorwash {
         let on_ground = |p: Vec2| Vec3::new(p.x, fly.ground(p.x, p.y), p.y);
         let first = rotorwash::mission::route(on_ground(site), on_ground(camp), |x, z| fly.ground(x, z))[0];
         let heading = (first.x - site.x).atan2(site.y - first.z);
-        fly.pads.push(render::world_constraints::Footprint::rect(site, Vec2::new(70.0, 70.0), -heading, 30.0, None).bare(1.0));
         let (mut lo, mut hi) = (Vec2::ZERO, Vec2::ZERO);
         for t in &def.targets { let q = Vec2::new(t.east, -t.north); lo = lo.min(q); hi = hi.max(q); }
-        fly.pads.push(render::world_constraints::Footprint::rect(camp + (lo + hi) * 0.5, hi - lo + Vec2::splat(36.0), 0.0, 40.0, None).bare(1.0));
+        for (centre, size, yaw, feather) in [(site, Vec2::splat(70.0), -heading, 30.0), (camp + (lo + hi) * 0.5, hi - lo + Vec2::splat(36.0), 0.0, 40.0)] {
+            let (seed, style) = (fly.seed, fly.style());
+            let level = render::terrain_field::height(centre.x, centre.y, seed, &style);
+            fly.pads.extend(crate::yard::plot(centre, size, yaw, feather, level, seed));
+            fly.roads.push(crate::yard::road(centre, size, level, |p| {
+                let s = render::terrain_field::eval(p.x, p.y, 4.0, seed, &style);
+                (s.water <= 0.0 && s.wet < 0.7).then_some(s.pos.y)
+            }));
+        }
         let camp = camp - site;
         def.objective.at(camp.x, camp.y);
         fly.bake_track();
