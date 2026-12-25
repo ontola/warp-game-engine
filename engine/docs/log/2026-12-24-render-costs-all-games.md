@@ -153,8 +153,16 @@ scenario, two ticks a frame), seed 4242, 4K, 600 frames, two alternated runs:
 | 4 | on, guard 48 m | 19.01 / 22.63 / 23.10 | 2.95 / 5.19 |
 | 4 | on, guard 24 m | 19.02 / 22.84 / 23.44 | 2.93 / 5.18 |
 
-The still part was drawn again in 8 of 600 frames with 24 m. The price is 120
-MB, and texels of 13.3 cm instead of 9.4 with one view, 14.1 with four, past
-the near map. Sideways now asks for 24 m. The
-[October test](static-sun-cache-r45.md) saw no gain because no tree stood
-still then.
+The still part was drawn again in 8 of 600 frames with 24 m, at 3 ms. It costs
+120 MB. But the picture was not the same: on a forest road 11.8% of the pixels
+were off by more than 8 of 255 at the same tick (two runs without it: none),
+and patches of sun between the crowns had closed. The guarded map was 40%
+wider than the guard asks for (texels of 13.3 cm instead of 9.4), and casters
+are picked by texel, so trees were drawn coarser too. It now covers in full
+what the plain map covers in full, everywhere within the guard, and picks
+casters as the plain map does: 10.2 cm with the 16 m Sideways asks for, 12.5
+instead of 14.8 with Space Racer's 48. The [October
+test](static-sun-cache-r45.md) saw no gain because no tree stood still then.
+
+Space Racer's other worlds, one player, 4fc5882f against b781c43f, one run
+each, p50: cell 11.40 to 7.52 ms, desert 6.61 to 6.40, ocean 6.17 to 6.01.

@@ -6506,14 +6506,21 @@ impl Renderer {
         // 180 m Warp Theft Auto's sun map was 1.5-2.5 M triangles by day.
         let set_reach={let r=*self.shadow_reach.lock().unwrap(); if r>0.0 {r} else if cfg!(target_os="android") {64.0} else {0.0}};
         let reach = crate::switches::SHADOW_REACH.parse::<f32>().unwrap_or(if set_reach>0.0 {set_reach} else {180.0});
+        // A guarded map covers what the plain one covers in full (0.75 of its
+        // reach round the cameras) wherever they stand within the guard.
+        let full_reach = reach*crate::static_sun::FULL_COVERAGE_NDC;
         let required_extent = if self.sun_cache_guard_m>0.0 {
-            (reach+spread+self.sun_cache_guard_m)/crate::static_sun::FULL_COVERAGE_NDC
+            reach+(spread+self.sun_cache_guard_m)/crate::static_sun::FULL_COVERAGE_NDC+0.5
         } else {reach+spread};
         let explicit = crate::switches::SHADOW_REACH.parse::<f32>().is_some() || set_reach>0.0;
         let extent = if explicit {crate::stability::stable_shadow_extent_set(required_extent, *previous_extent)}
             else {crate::stability::stable_shadow_extent(required_extent, *previous_extent)};
         *previous_extent = extent;
         drop(previous_extent);
+        // The guard's extra ground makes the texels larger, not the casters
+        // coarser: their detail stays that of the map without a guard.
+        let guard_share = self.sun_cache_guard_m/crate::static_sun::FULL_COVERAGE_NDC/extent;
+        let shadow_lod = light.lod_pixels*2.0*(1.0-guard_share);
         let texel = 2.0 * extent / SHADOW_SIZE as f32;
         // One conservative Z range for every sun map, including animated
         // caster bounds. XY coverage/snapping/LOD remain exactly independent.
@@ -6530,7 +6537,7 @@ impl Renderer {
         // measured with IDENTICAL guarded projections in both A/B variants.
         // Per-view near maps below keep their original projection and Z range.
         let (shared_centre,guard_recentered)=if self.sun_cache_guard_m>0.0 {
-            self.sun_cache_anchor.lock().unwrap().update(&anchors,light.sun_dir,extent,90.0,SHADOW_SIZE)?
+            self.sun_cache_anchor.lock().unwrap().update(&anchors,light.sun_dir,extent,full_reach,SHADOW_SIZE)?
         } else {(centre,false)};
         let guard_depth=self.sun_guard_bounds.as_ref().map(|b|b.lock().unwrap().depth_range(light.sun_dir,&anchors));
         let svp=if let Some(range)=guard_depth {
@@ -6544,7 +6551,7 @@ impl Renderer {
         let held_sun = match shared_sun_every() {
             n if n > 1 && frame % n != 0 => self.shadow_cache.lock().unwrap().as_ref()
                 .filter(|c| c.content.drawn && c.content.alpha_cut.to_bits() == light.alpha_cut.to_bits()
-                    && c.content.lod_pixels.to_bits() == (light.lod_pixels * 2.0).to_bits())
+                    && c.content.lod_pixels.to_bits() == shadow_lod.to_bits())
                 .map(|c| c.content.view_proj),
             _ => None,
         };
@@ -6710,7 +6717,6 @@ impl Renderer {
         }
         let mut static_targets = self.static_sun_targets.lock().unwrap();
         let mut cache = self.shadow_cache.lock().unwrap();
-        let shadow_lod = light.lod_pixels * 2.0;
         let static_plan = if sun_needed {
             static_sun.as_ref().map(|s| crate::static_sun::SunRasterKey::new(svp,light.alpha_cut,shadow_lod,self.shader_generation)
                 .map(|key| s.prepare(key))).transpose()?

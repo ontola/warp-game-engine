@@ -443,10 +443,8 @@ fn build_inner(stage: &Stage, cars: &[CarPose], cameras: &[Vec3], ground_cover: 
     // same image. KERN_*INSTANCE_GROUPS=0 restores flat culling.
     scene.graphics.instance_groups = true;
     // Trees past the wind (90 m) stand still, and with the stage they are most
-    // of the sun map: draw those again every 24 m of driving, not every frame.
-    // Mancave, moving race at 4K: 14.1 -> 11.3 ms with one view, 21.9 -> 19.0
-    // with four.
-    scene.graphics.still_sun_guard_m = 24.0;
+    // of the sun map: draw those again every 16 m of driving, not every frame.
+    scene.graphics.still_sun_guard_m = 16.0;
     // The receiver escape contract is the SAME bound enforced by surface().
     // Grass and driving ground keep strict native-height occlusion.
     scene.terrain_visual_offset_m=CLIFF_VISUAL_OFFSET;
