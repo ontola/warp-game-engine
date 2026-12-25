@@ -51,10 +51,14 @@ struct SplitFullShade {
     surface_pl: wgpu::PipelineLayout,
     light_pl: wgpu::PipelineLayout,
     terms_pl: Option<wgpu::PipelineLayout>,
+    /// KERN_HALF_AO: ambient occlusion at half resolution before the terms.
+    half_ao: Option<HalfAo>,
     /// The constants its kernels are made with: the shade constants for
     /// terrain and the rest together (no `SHADE_CLASS`).
     constants: Vec<(&'static str, f64)>,
 }
+
+struct HalfAo { pipeline: wgpu::ComputePipeline, layout: wgpu::BindGroupLayout, pl: wgpu::PipelineLayout }
 
 /// A kernel of the full split: (label, entry point).
 type SplitKernel = (&'static str, &'static str);
@@ -62,12 +66,16 @@ const SPLIT_SURFACE: SplitKernel = ("shade surface", "shade_full_surface");
 const SPLIT_TERRAIN_SURFACE: SplitKernel = ("shade terrain surface", "shade_full_terrain_surface");
 const SPLIT_GAME_SURFACE: SplitKernel = ("shade game surface", "shade_full_game_surface");
 const SPLIT_TERMS: SplitKernel = ("shade terms", "shade_full_terms");
+/// KERN_HALF_AO: the terms with ambient occlusion from [`SPLIT_HALF_AO`].
+const SPLIT_TERMS_AO: SplitKernel = ("shade terms", "shade_full_terms_ao");
+const SPLIT_HALF_AO: SplitKernel = ("shade ao", "shade_half_ao");
 const SPLIT_LIGHT_TERMS: SplitKernel = ("shade", "shade_full_light_terms");
 const SPLIT_LIGHT: SplitKernel = ("shade", "shade_full_light");
 
 impl SplitFullShade {
     /// The light kernel this split runs (with or without a terms pass).
     fn light_kernel(&self) -> SplitKernel { if self.terms.is_some() { SPLIT_LIGHT_TERMS } else { SPLIT_LIGHT } }
+    fn terms_kernel(&self) -> SplitKernel { if self.half_ao.is_some() { SPLIT_TERMS_AO } else { SPLIT_TERMS } }
 }
 
 /// Gives each [`Renderer`] its id.
@@ -86,6 +94,7 @@ struct SplitBuilt {
     game_surface: Option<wgpu::ComputePipeline>,
     light: wgpu::ComputePipeline,
     terms: Option<wgpu::ComputePipeline>,
+    half_ao: Option<wgpu::ComputePipeline>,
 }
 
 /// What a [`SplitBuilt`] is made from.
@@ -93,6 +102,8 @@ struct SplitJob {
     surface_pl: wgpu::PipelineLayout,
     light_pl: wgpu::PipelineLayout,
     terms_pl: Option<wgpu::PipelineLayout>,
+    half_ao_pl: Option<wgpu::PipelineLayout>,
+    terms_kernel: SplitKernel,
     light_kernel: SplitKernel,
     terrain: bool,
     constants: Vec<(&'static str, f64)>,
@@ -142,7 +153,8 @@ impl ShadeJob {
                     terrain_surface: job.terrain.then(|| kernel(&job.surface_pl, SPLIT_TERRAIN_SURFACE)),
                     game_surface: game_free.game_surface().then(|| kernel(&job.surface_pl, SPLIT_GAME_SURFACE)),
                     light: kernel(&job.light_pl, job.light_kernel),
-                    terms: job.terms_pl.as_ref().map(|layout| kernel(layout, SPLIT_TERMS)),
+                    terms: job.terms_pl.as_ref().map(|layout| kernel(layout, job.terms_kernel)),
+                    half_ao: job.half_ao_pl.as_ref().map(|layout| kernel(layout, SPLIT_HALF_AO)),
                 }
             });
             (self.entry.map(make), split, make("classify"),
@@ -194,6 +206,15 @@ fn shade_kernel(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>, layo
 fn split_full_kernel(device: &wgpu::Device, cache: Option<&wgpu::PipelineCache>, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule,
         game_free: &crate::shaders::GameFree, (label, entry): SplitKernel, constants: &[(&str, f64)]) -> wgpu::ComputePipeline {
     shade_kernel(device, cache, layout, module, game_free, label, entry, &split_constants_for(entry, constants))
+}
+
+/// What KERN_HALF_AO's pass writes for the terms kernel (shade.wgsl half_ao_in).
+fn half_ao_target(gpu: &Gpu, width: u32, height: u32) -> (wgpu::Texture, wgpu::TextureView) {
+    let tex = gpu.device.create_texture(&wgpu::TextureDescriptor { label: Some("shade half ao"), size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::R32Uint,
+        usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[] });
+    let view = tex.create_view(&Default::default());
+    (tex, view)
 }
 
 /// The split's constants as its kernel `entry` gets them.
@@ -269,14 +290,11 @@ fn split_full_shade_mode() -> u32 {
 
 /// KERN_SPLIT_CLASSES: the full split also in scenes with terrain, grass,
 /// tracks, a meadow or cars, the terrain's surface in a kernel of its own.
-/// Default on in a browser, where load time is the point (Sideways waited
-/// 19 of its 25 s for one kernel that holds everything, RTX 5070 Ti,
-/// 22 December 2026); off natively, where the GPU time is the same
-/// (Sideways 13.6 against 13.9 ms at 1440p, shade-split-plan.md).
-fn split_classes() -> bool {
-    let sw = &crate::switches::SPLIT_CLASSES;
-    if sw.on() { true } else if sw.off() { false } else { cfg!(target_arch = "wasm32") }
-}
+/// On: in a browser for load time (Sideways waited 19 of its 25 s for one
+/// kernel that holds everything, RTX 5070 Ti, 22 December 2026), natively
+/// for GPU time too (Donut Patrol, four players in 4K on that card: 1.9 to
+/// 2.2 ms less a frame, 24 December 2026). 0: one kernel in those scenes.
+fn split_classes() -> bool { !crate::switches::SPLIT_CLASSES.off() }
 
 /// The browser has no environment: `?split_shade=0|1|2` there sets
 /// [`split_full_shade_mode`] through this (app::web), to measure whether
@@ -334,6 +352,7 @@ struct FrameResources {
     split_ambient: Option<(wgpu::Texture, wgpu::TextureView)>,
     split_emit: Option<wgpu::Buffer>,
     split_terms: Option<wgpu::Buffer>,
+    half_ao: Option<(wgpu::Texture, wgpu::TextureView)>,
     split_bind: resource_cache::BindGroups<4>,
     style_input: Option<(wgpu::Texture, wgpu::TextureView)>,
     style_bind: resource_cache::BindGroups<1>,
@@ -2712,7 +2731,7 @@ impl Renderer {
         let (offset,grid)=self.irradiance_volume.ok_or("no reserved probe volume")?;
         let header=[grid.origin.x.to_bits(),grid.origin.y.to_bits(),grid.origin.z.to_bits(),grid.cell.to_bits(),grid.dims[0],grid.dims[1],grid.dims[2]];
         if words.len()!=crate::irradiance_volume::HEADER_WORDS+grid.count()*crate::irradiance_volume::PROBE_WORDS
-            || words[..7]!=header || words[7]>7 { return Err("packed irradiance grid mismatch".into()); }
+            || words[..7]!=header || (words[7]>7 && words[7]!=crate::irradiance_volume::UNIFORM) { return Err("packed irradiance grid mismatch".into()); }
         self.scene_tables.write_aux(gpu, offset, words)?;
         Ok(())
     }
@@ -2874,9 +2893,14 @@ impl Renderer {
                 let (emit, terms) = (words("probe shade emission"), words("probe shade terms"));
                 let write = bind(gpu, &split.write_layout, &[(33, wgpu::BindingResource::TextureView(&view)), (37, emit.as_entire_binding())]);
                 match &split.terms {
-                    Some((_, terms_layout)) => [write,
-                        bind(gpu, terms_layout, &[(34, wgpu::BindingResource::TextureView(&view)), (38, emit.as_entire_binding()), (39, terms.as_entire_binding())]),
-                        bind(gpu, &split.read_layout, &[(34, wgpu::BindingResource::TextureView(&view)), (38, emit.as_entire_binding()), (40, terms.as_entire_binding())])],
+                    Some((_, terms_layout)) => {
+                        let mut entries = vec![(34, wgpu::BindingResource::TextureView(&view)), (38, emit.as_entire_binding()), (39, terms.as_entire_binding())];
+                        // A capture has no half-resolution occlusion: zero is none.
+                        let open = split.half_ao.as_ref().map(|_| half_ao_target(gpu, 1, 1));
+                        if let Some((_, view)) = &open { entries.push((42, wgpu::BindingResource::TextureView(view))); }
+                        [write, bind(gpu, terms_layout, &entries),
+                        bind(gpu, &split.read_layout, &[(34, wgpu::BindingResource::TextureView(&view)), (38, emit.as_entire_binding()), (40, terms.as_entire_binding())])]
+                    }
                     None => {
                         let read = bind(gpu, &split.read_layout, &[(34, wgpu::BindingResource::TextureView(&view)), (38, emit.as_entire_binding())]);
                         [write, read.clone(), read]
@@ -3821,11 +3845,20 @@ impl Renderer {
             let make = |layout: &wgpu::PipelineLayout, kernel: SplitKernel|
                 split_full_kernel(&gpu.device, gpu.pipeline_cache(), layout, shade_mod_for(kernel.1), &game_free, kernel, &split_constants);
             let (surface_pl, light_pl) = (group3_pl(&write_layout), group3_pl(&read_layout));
-            let terms_layout = with_terms.then(|| layout(gpu, "shade full terms", &[surface_in, (38, buffer(true)), (39, buffer(false))]));
+            let half_ao = (with_terms && crate::switches::HALF_AO.on()).then(|| {
+                let layout = layout(gpu, "shade half ao", &[(41, wgpu::BindingType::StorageTexture { access: wgpu::StorageTextureAccess::WriteOnly, format: wgpu::TextureFormat::R32Uint, view_dimension: wgpu::TextureViewDimension::D2 })]);
+                let pl = group3_pl(&layout);
+                HalfAo { pipeline: make(&pl, SPLIT_HALF_AO), layout, pl }
+            });
+            let terms_layout = with_terms.then(|| {
+                let mut entries = vec![surface_in, (38, buffer(true)), (39, buffer(false))];
+                if half_ao.is_some() { entries.push((42, surface_in.1)); }
+                layout(gpu, "shade full terms", &entries)
+            });
             let terms_pl = terms_layout.as_ref().map(group3_pl);
-            let terms = terms_layout.map(|terms_layout| (make(terms_pl.as_ref().unwrap(), SPLIT_TERMS), terms_layout));
+            let terms = terms_layout.map(|terms_layout| (make(terms_pl.as_ref().unwrap(), if half_ao.is_some() { SPLIT_TERMS_AO } else { SPLIT_TERMS }), terms_layout));
             SplitFullShade { surface: make(&surface_pl, SPLIT_SURFACE), terrain_surface: shade_features.terrain.then(|| make(&surface_pl, SPLIT_TERRAIN_SURFACE)), game_surface: game_free.game_surface().then(|| make(&surface_pl, SPLIT_GAME_SURFACE)), light: make(&light_pl, if with_terms { SPLIT_LIGHT_TERMS } else { SPLIT_LIGHT }),
-                write_layout, read_layout, terms, surface_pl, light_pl, terms_pl, constants: split_constants.clone() }
+                write_layout, read_layout, terms, surface_pl, light_pl, terms_pl, half_ao, constants: split_constants.clone() }
         });
         // The one-kernel shade. With the full split and KERN_SPLIT_UNLIT no
         // frame runs it (frames without local lights run the split too, a
@@ -5124,7 +5157,7 @@ impl Renderer {
         debug_assert!(!reads_lights(SPLIT_SURFACE), "the split surface kernel reads a local light constant");
         // The light kernel always reads them (its local light loop).
         debug_assert!(reads_lights(split.light_kernel()));
-        (split.terms_pl.as_ref().filter(|_| reads_lights(SPLIT_TERMS)).map(|layout| kernel(layout, SPLIT_TERMS)),
+        (split.terms_pl.as_ref().filter(|_| reads_lights(split.terms_kernel())).map(|layout| kernel(layout, split.terms_kernel())),
             kernel(&split.light_pl, split.light_kernel()))
     }
 
@@ -5232,7 +5265,7 @@ impl Renderer {
             let mut all = vec![kernel(&split.surface_pl, SPLIT_SURFACE, &split.constants)];
             if split.terrain_surface.is_some() { all.push(kernel(&split.surface_pl, SPLIT_TERRAIN_SURFACE, &split.constants)); }
             if split.game_surface.is_some() { all.push(kernel(&split.surface_pl, SPLIT_GAME_SURFACE, &split.constants)); }
-            if let Some(layout) = &split.terms_pl { all.push(kernel(layout, SPLIT_TERMS, &light)); }
+            if let Some(layout) = &split.terms_pl { all.push(kernel(layout, split.terms_kernel(), &light)); }
             all.push(kernel(&split.light_pl, split.light_kernel(), &light));
             return all;
         }
@@ -5336,7 +5369,7 @@ impl Renderer {
         let job = (self.minimal_forward.is_none() && (sources.shade != self.shade_text || game_free.text != self.shade_game_free.text)).then(|| ShadeJob {
             gpu: gpu.clone(), layout: self.shade_pl.clone(), entry: self.shade.get().map(|_| self.shade_entry),
             split: self.split_full_shade.as_ref().map(|split| SplitJob {
-                surface_pl: split.surface_pl.clone(), light_pl: split.light_pl.clone(), terms_pl: split.terms_pl.clone(), light_kernel: split.light_kernel(),
+                surface_pl: split.surface_pl.clone(), light_pl: split.light_pl.clone(), terms_pl: split.terms_pl.clone(), half_ao_pl: split.half_ao.as_ref().map(|ao| ao.pl.clone()), terms_kernel: split.terms_kernel(), light_kernel: split.light_kernel(),
                 terrain: split.terrain_surface.is_some(), constants: split.constants.clone() }),
             rsm: self.rsm_gather.is_some(), fog: self.fog_inject.as_ref().map(|_| self.fog_inject_pl.clone()),
             constants: self.shade_constants.clone(), text: sources.shade.clone(), game_free: game_free.clone(),
@@ -5368,6 +5401,7 @@ impl Renderer {
                 live.game_surface = made.game_surface;
                 live.light = made.light;
                 if let (Some(t), Some(terms)) = (live.terms.as_mut(), made.terms) { t.0 = terms; }
+                if let (Some(ao), Some(pipeline)) = (live.half_ao.as_mut(), made.half_ao) { ao.pipeline = pipeline; }
             }
             self.shade_classify = VbOnly(Some(classify)); self.rsm_gather = gather; self.fog_inject = fog; self.shade_text = sources.shade; self.shade_game_free = game_free;
             // Made again from the new text when next asked for.
@@ -7819,24 +7853,35 @@ impl Renderer {
                 }
                 let (surface_v, emit) = (&resources.split_target.as_ref().unwrap().1, resources.split_emit.as_ref().unwrap());
                 let write = resources.split_bind.get(gpu, &split.write_layout, "shade full surface out", &[(33, wgpu::BindingResource::TextureView(surface_v)), (37, emit.as_entire_binding())]);
+                let (aw, ah) = (w.div_ceil(2), h.div_ceil(2));
+                if split.half_ao.is_some() && resources.half_ao.as_ref().is_none_or(|(t, _)| t.width() != aw || t.height() != ah) {
+                    resources.half_ao = Some(half_ao_target(gpu, aw, ah));
+                }
+                let half_ao = split.half_ao.as_ref().zip(resources.half_ao.as_ref()).map(|(ao, (_, view))|
+                    (&ao.pipeline, resources.split_bind.get(gpu, &ao.layout, "shade half ao", &[(41, wgpu::BindingResource::TextureView(view))])));
                 let (read, terms) = match (&split.terms, resources.split_terms.as_ref()) {
                     (Some((pipe, terms_layout)), Some(t)) => {
-                        let terms = resources.split_bind.get(gpu, terms_layout, "shade full terms", &[(34, wgpu::BindingResource::TextureView(surface_v)), (38, emit.as_entire_binding()), (39, t.as_entire_binding())]);
+                        let mut entries = vec![(34, wgpu::BindingResource::TextureView(surface_v)), (38, emit.as_entire_binding()), (39, t.as_entire_binding())];
+                        if let Some((_, view)) = resources.half_ao.as_ref().filter(|_| half_ao.is_some()) { entries.push((42, wgpu::BindingResource::TextureView(view))); }
+                        let terms = resources.split_bind.get(gpu, terms_layout, "shade full terms", &entries);
                         let read = resources.split_bind.get(gpu, &split.read_layout, "shade full light in", &[(34, wgpu::BindingResource::TextureView(surface_v)), (38, emit.as_entire_binding()), (40, t.as_entire_binding())]);
                         (read, Some((pipe, terms)))
                     }
                     _ => (resources.split_bind.get(gpu, &split.read_layout, "shade full surface in", &[(34, wgpu::BindingResource::TextureView(surface_v)), (38, emit.as_entire_binding())]), None),
                 };
-                (split, write, read, terms)
+                (split, write, read, terms, half_ao)
             });
             let shade_scene = self.compact_shade_scene.as_ref().unwrap_or(&self.scene_bind);
-            if let Some((split, write, read, terms)) = &split_full {
+            if let Some((split, write, read, terms, half_ao)) = &split_full {
                 passes.push(("shade surface", &split.surface, vec![shade_scene, &shade_bind, &self.clustered.bind, write]));
                 if let Some(pipe) = &split.terrain_surface {
                     passes.push((SPLIT_TERRAIN_SURFACE.0, pipe, vec![shade_scene, &shade_bind, &self.clustered.bind, write]));
                 }
                 if let Some(pipe) = &split.game_surface {
                     passes.push(("shade game surface", pipe, vec![shade_scene, &shade_bind, &self.clustered.bind, write]));
+                }
+                if let Some((pipe, bind)) = half_ao {
+                    passes.push((SPLIT_HALF_AO.0, *pipe, vec![shade_scene, &shade_bind, &self.clustered.bind, bind]));
                 }
                 // Without local lights (KERN_SPLIT_UNLIT) their own terms
                 // (when that kernel reads them) and light kernels.
@@ -7912,7 +7957,7 @@ impl Renderer {
                     for (k, b) in bindings.iter().enumerate() { pass.set_bind_group(k as u32, *b, &[]); }
                     pass.set_pipeline(pipe);
                     // The coarse terrain pass runs one invocation per 2x2 pixels.
-                    let (dw, dh) = if label == "terrain coarse" { (w.div_ceil(2), h.div_ceil(2)) }
+                    let (dw, dh) = if label == "terrain coarse" || label == SPLIT_HALF_AO.0 { (w.div_ceil(2), h.div_ceil(2)) }
                         else if label == "rsm gather" || label == "rsm filter" { (w.div_ceil(crate::rsm::scale(h)), h.div_ceil(crate::rsm::scale(h))) } else { (w, h) };
                     if label == "fog inject" {
                         let g = crate::froxel_fog::GRID;
@@ -9708,7 +9753,7 @@ mod split_unlit_tests {
     fn set(vars: &[(&str, Option<&str>)]) {
         for (k, v) in vars { unsafe { match v { Some(v) => std::env::set_var(k, v), None => std::env::remove_var(k) } } }
     }
-    const SWITCHES: [&str; 8] = ["KERN_COMPACT_SHADE", "KERN_SPLIT_FULL_SHADE", "KERN_SPLIT_UNLIT", "KERN_SPLIT_GAME_SURFACE", "KERN_SHADE_PROFILES", "KERN_SHADE_UNLIT", "KERN_SHADER_DIR", "KERN_SPLIT_CLASSES"];
+    const SWITCHES: [&str; 10] = ["KERN_HALF_AO", "KERN_LIGHT_TILES", "KERN_COMPACT_SHADE", "KERN_SPLIT_FULL_SHADE", "KERN_SPLIT_UNLIT", "KERN_SPLIT_GAME_SURFACE", "KERN_SHADE_PROFILES", "KERN_SHADE_UNLIT", "KERN_SHADER_DIR", "KERN_SPLIT_CLASSES"];
     fn clear() { set(&SWITCHES.map(|k| (k, None))); }
 
     /// A plain scene: a floor and a box; `foliage` adds an alpha-tested
@@ -9758,6 +9803,52 @@ mod split_unlit_tests {
         [ViewRect { cam: Camera { pos: Vec3::new(3.0, 2.5, 5.0), target: Vec3::ZERO, fov_y: 1.0, near: 0.05 }, x: 0, y: 0, w: 96, h: 64 }]
     }
     fn frame(gpu: &Gpu, renderer: &Renderer) -> Vec<u8> { renderer.try_render_views(gpu, &views(), &light(), 96, 64, &[]).unwrap().0 }
+    /// Lamps by tile (KERN_LIGHT_TILES) leave the full shade's picture as it
+    /// was, in one kernel and in both splits.
+    #[test]
+    #[ignore = "exclusive GPU test: sets KERN_LIGHT_TILES, KERN_SPLIT_FULL_SHADE, KERN_SPLIT_CLASSES"]
+    fn lamps_by_tile_draw_the_same_picture() {
+        let gpu = Gpu::new().unwrap();
+        let lamps: Vec<_> = (0..24u32).map(|k| crate::headlights::LocalLight {
+            position: Vec3::new((k % 6) as f32 - 2.5, 0.4, (k / 6) as f32 - 1.5), direction: Vec3::NEG_Y,
+            intensity_cd: Vec3::new(9000.0, 7000.0, 4000.0), range_m: 1.2, inner_cos: -0.8, outer_cos: -1.0, source_radius_m: 0.05, falloff: 2.0,
+        }).collect();
+        for (split, classes) in [("0", "0"), ("1", "1"), ("2", "1")] {
+            let mut pictures = Vec::new();
+            for (tiles, lit) in [("1", true), ("0", true), ("1", false)] {
+                clear();
+                set(&[("KERN_SPLIT_FULL_SHADE", Some(split)), ("KERN_SPLIT_CLASSES", Some(classes)), ("KERN_LIGHT_TILES", Some(tiles))]);
+                let renderer = Renderer::new(&gpu, &mixed_scene(), &light());
+                if lit { renderer.set_local_lights(&lamps).unwrap(); }
+                for _ in 0..3 { frame(&gpu, &renderer); }
+                pictures.push(frame(&gpu, &renderer));
+            }
+            clear();
+            assert!(pictures[0] == pictures[1], "split {split}");
+            assert!(pictures[0] != pictures[2], "the lamps light the scene");
+        }
+    }
+    /// Ambient occlusion at half resolution (KERN_HALF_AO) stays close to
+    /// the picture with it at every pixel, and runs.
+    #[test]
+    #[ignore = "exclusive GPU test: sets KERN_HALF_AO, KERN_SPLIT_FULL_SHADE, KERN_SPLIT_CLASSES"]
+    fn half_ao_stays_close_to_full() {
+        let gpu = Gpu::new().unwrap();
+        let picture = |half: &str| {
+            clear();
+            set(&[("KERN_SPLIT_FULL_SHADE", Some("2")), ("KERN_SPLIT_CLASSES", Some("1")), ("KERN_HALF_AO", Some(half))]);
+            let renderer = Renderer::new(&gpu, &mixed_scene(), &light());
+            assert_eq!(renderer.split_full_shade.as_ref().unwrap().half_ao.is_some(), half == "1");
+            for _ in 0..3 { frame(&gpu, &renderer); }
+            frame(&gpu, &renderer)
+        };
+        let (full, half) = (picture("0"), picture("1"));
+        clear();
+        assert!(full != half, "the half-resolution pass runs");
+        let off = |limit: u8| full.iter().zip(&half).filter(|(a, b)| a.abs_diff(**b) > limit).count() as f64 / full.len() as f64;
+        println!("over 2: {:.4}, over 8: {:.4}, over 24: {:.4}", off(2), off(8), off(24));
+        assert!(off(24) < 0.01 && off(8) < 0.05);
+    }
     fn unlit_kind(renderer: &Renderer) -> Option<&'static str> {
         let cell = renderer.shade_unlit.lock().unwrap().clone()?;
         cell.get().map(|u| match u { UnlitShade::Whole(..) => "whole", UnlitShade::Split { .. } => "split" })
@@ -9983,7 +10074,13 @@ mod split_unlit_tests {
     fn the_split_draws_terrain_and_cars() {
         let gpu = Gpu::new().unwrap();
         clear();
-        let scene = mixed_scene();
+        let mut scene = mixed_scene();
+        // Trim at exactly the roughness from which the light stops tracing
+        // what a surface mirrors, over ground its sides mirror.
+        scene.heightfield = crate::scene::Heightfield { origin: [-8.0, -8.0], cell: 1.0, w: 17, h: 17, heights: vec![0.0; 17 * 17] };
+        let trim = scene.add_material(Material { tint: [0.9; 3], layer: -1, roughness: 0.55, flags: 0, scale: 1.0, metal: 1.0 });
+        let cube = scene.add_mesh(&crate::primitives::cube(trim).mesh());
+        for k in 0..4 { scene.add_instance(cube, Affine3A::from_scale_rotation_translation(Vec3::splat(0.6), Quat::from_rotation_y(k as f32 * 0.4), Vec3::new(k as f32 - 1.5, 0.3, 2.0))); }
         let draw = |r: &Renderer| {
             for _ in 0..4 { frame(&gpu, r); }
             r.reset_capture_sampling();

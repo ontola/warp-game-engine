@@ -1081,7 +1081,7 @@ pub fn stand(config: &Path, out: &Path) -> Result<(), String> {
         }
     }
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    let (rules, look, label) = profile(&cfg.species).ok_or("stand requires a growth species")?;
+    let grown = profile(&cfg.species);
     let mut trees = Vec::new();
     for (form, spec) in cfg.trees.iter().enumerate() {
         let height = spec.height.unwrap_or(cfg.height);
@@ -1090,12 +1090,16 @@ pub fn stand(config: &Path, out: &Path) -> Result<(), String> {
             || !spec.gap.is_finite() || !valid_size(height, radius) {
             return Err(format!("invalid age, light or dimensions for seed {}", spec.seed));
         }
-        let plant = plant_growth::grow_in_stand(&rules, spec.age, spec.seed, spec.exposure, spec.gap);
-        let mut source = super::timber(&plant, rules.fork > 0., look.needle_length, label);
+        let plant = grown.as_ref().map(|(rules, ..)| plant_growth::grow_in_stand(rules, spec.age, spec.seed, spec.exposure, spec.gap));
+        // Shrubs are recipes: they have a seed and an age, but no light to grow towards.
+        let mut source = match (&plant, &grown) {
+            (Some(plant), Some((rules, look, label))) => super::timber(plant, rules.fork > 0., look.needle_length, label),
+            _ => super::recipe(&cfg.species, spec.age, spec.seed)?,
+        };
         let size = fit(&mut source, height, Some(radius))?;
-        let grow = |standard| High::from_plant(&cfg.species, spec.age, spec.seed, size, Some(&plant), standard);
+        let grow = |standard| High::from_plant(&cfg.species, spec.age, spec.seed, size, plant.as_ref(), standard);
         let (high, assembly) = grow(false)?;
-        let (detailed, assembly) = if look.leaf > 0. {
+        let (detailed, assembly) = if grown.as_ref().is_some_and(|(_, look, _)| look.leaf > 0.) {
             let (detail, blades) = grow(true)?;
             (Some(detail), blades)
         } else {

@@ -24,14 +24,16 @@ def main():
             return woodland.bake(exe, tree, Path(tmp) / tree.species)
 
         output = Path(tmp) / "games" if args.check else GAMES
+        woodland.write_shrubs(exe, output.parent / "engine/assets/shrubs", Path(tmp) / "shrubs")
         trees = {name: get_tree(tree) for name, tree in woodland.TREES.items()}
         woodland.write_trees([output / "sideways/assets/trees/cards", output / "spaceracer/assets/trees"], trees)
         bake_forest(get_tree, output / "warp-theft-auto/assets/plants")
         if args.check:
             stale = []
-            for path in output.rglob("*"):
+            written = [path for part in (output, output.parent / "engine") for path in part.rglob("*")]
+            for path in written:
                 if path.is_file():
-                    shipped = GAMES / path.relative_to(output)
+                    shipped = GAMES.parent / path.relative_to(output.parent)
                     if not shipped.is_file() or path.read_bytes() != shipped.read_bytes():
                         stale.append(str(shipped))
             if stale:

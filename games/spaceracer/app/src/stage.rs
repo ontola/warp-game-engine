@@ -350,8 +350,9 @@ fn mat(scene: &mut Scene, name: &str, cache: &mut HashMap<String, u32>) -> u32 {
             "wood" => material(scene, palette("994b25"), 0.86, 0.),
             "honey" => material(scene, palette("ffae42"), 0.7, 1800.),
             "firefly" => material(scene, palette("dcff58"), 0.7, 6800.),
-            "cascade" => material(scene, palette("63cce2"), 0.66, 0.),
-            "foam" => material(scene, palette("c2fbff"), 0.7, 0.),
+            // Falling water (surfaces.wgsl kind 30); scale is how white it is.
+            "cascade" => surface(scene, 30, [0.10, 0.23, 0.25], 0.4, 0.35),
+            "foam" => surface(scene, 30, [0.10, 0.23, 0.25], 0.4, 0.75),
             "dust" => material(scene, palette("d17e46"), 0.95, 0.),
             "ivory" => material(scene, palette("ffe2ac"), 0.85, 0.),
             "charge" => material(scene, palette("58fff4"), 0.6, 480.),

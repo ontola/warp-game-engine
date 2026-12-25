@@ -160,7 +160,8 @@ async fn road(scene: &mut Scene, race: &Race) {
     let brightness = 2f32.powf(race.environment.exposure);
     // One surface for every ribbon chunk, including forks and landings.
     let finish = match race.biome.as_str() {
-        "desert" | "cell" => 26, // ceramic
+        "desert" => 26,         // sandstone slabs
+        "cell" => 29,           // living membrane
         "ocean" => 27,          // brushed metal
         "city" => 28,           // rain-wet asphalt
         _ => 0,                 // asphalt
@@ -553,6 +554,8 @@ impl Visuals {
             lighting.fog_density = 0.00035;
             lighting.fog_start = 180.;
             lighting.fog_end = 1800.;
+            // Sea water scatters blue-green and swallows red: depth, not haze.
+            lighting.fog_scattering_albedo = Vec3::new(0.22, 0.72, 0.86);
         }
         lighting.fog_phase_g = 0.4;
         lighting.bloom_boost = 0.8;

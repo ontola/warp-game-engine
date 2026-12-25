@@ -37,21 +37,26 @@ time, then active pilots by progress, then retired pilots by progress.
 
 The deck keeps one finish throughout the race. City uses rain-wet asphalt
 that mirrors the screens, Forest dry asphalt (stone aggregate, rough, a few
-damp patches), Desert and Cell ceramic tiles with dust drifted towards the
-shoulders, and Ocean brushed metal. Ship thrust has scoured two darker racing
-lines into every finish. The grandstands take each world's own material:
-graphite in the city, timber in the forest, terracotta in the desert,
-sea-green alloy in the ocean and pale membrane in the cell, each under its
-own roof: timber rafters, sail panels, a swell of wave plates, membrane
-domes and the flat neon roof in the city. The forest lake is the engine's
-open water (`warp_water`) over a map of the lake's depth, so the shallows
-show the bed, the shore gets a line of foam and the sun's path glitters.
-It reflects the shore from a live reflection probe per view, captured just
-above the water and moved in 120 m steps; the forest runs without
-screen-space reflections so no seam shows where those would end.
-Each world has its own rail light colour. These finishes are visual only. Boost arrows sit on dark inlays
-and repair strips stay green. The markings follow the same lane bounds
-as the simulation.
+damp patches), Desert sandstone slabs (each its own tone, some cracked) with
+dust drifted towards the shoulders, Cell a living membrane whose cell walls
+glow in a pulse along the track, and Ocean brushed metal. Ship thrust has
+scoured two darker racing lines into every finish. The grandstands take each
+world's own material: graphite in the city, timber in the forest, terracotta
+in the desert, sea-green alloy in the ocean and pale membrane in the cell,
+each under its own roof: timber rafters, sail panels, a swell of wave
+plates, membrane domes and the flat neon roof in the city. In the ocean the
+waves overhead throw a drifting net of light (`sr_caustics`) on the road
+and, wider and softer, on the seabed, and the water scatters blue-green
+(`fog_scattering_albedo`). The forest lake is the engine's open water
+(`warp_water`) over a map of the lake's depth, so the shallows show the bed,
+the shore gets a line of foam and the sun's path glitters. Its waterfalls
+are strands that race down, white where they break (kind 30). It reflects
+the shore from a live reflection probe per view, captured just above the
+water and moved in 120 m steps; the forest runs without screen-space
+reflections so no seam shows where those would end. Each world has its own
+rail light colour. These finishes are visual only. Boost arrows sit on dark
+inlays and repair strips stay green. The markings follow the same lane
+bounds as the simulation.
 
 Recessed LEDs brighten near passing ships. Amber chevrons on the outside
 rail mark sharp turns. The renderer batches the inserts with each road
