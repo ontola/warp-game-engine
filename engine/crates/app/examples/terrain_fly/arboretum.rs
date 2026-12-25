@@ -531,7 +531,8 @@ const GROVE_BIT: u64 = 1 << 63;
 // overlapping sites and recycle only the slots of trees that left the disc.
 pub(super) struct TreeSlots {
     pub(super) pool: Slots,
-    owners: BTreeMap<u64, (SlotId, bool)>,
+    /// Slot, whether the planting under way has it, and mesh.
+    owners: BTreeMap<u64, (SlotId, bool, usize)>,
     arrivals: Vec<(u64, usize, Affine3A)>,
 }
 
@@ -552,9 +553,10 @@ impl TreeSlots {
         changed: bool,
         pose: impl FnOnce() -> Affine3A,
     ) {
-        if let Some((slot, seen)) = self.owners.get_mut(&id) {
+        if let Some((slot, seen, shown)) = self.owners.get_mut(&id) {
             *seen = true;
             if changed {
+                *shown = mesh;
                 self.pool.set(scene, *slot, mesh, pose());
             }
         } else {
@@ -564,7 +566,7 @@ impl TreeSlots {
 
     pub(super) fn finish(&mut self, scene: &mut Scene) -> Result<(), String> {
         // Release before allocating so a full pool can move in any direction.
-        self.owners.retain(|_, (slot, seen)| {
+        self.owners.retain(|_, (slot, seen, _)| {
             if std::mem::take(seen) {
                 return true;
             }
@@ -576,9 +578,16 @@ impl TreeSlots {
                 .pool
                 .add(scene, mesh, xf)
                 .ok_or("Tree capacity exceeded")?;
-            self.owners.insert(id, (slot, false));
+            self.owners.insert(id, (slot, false, mesh));
         }
         Ok(())
+    }
+
+    /// Move a planted tree. False when it is not here.
+    pub(super) fn pose(&mut self, scene: &mut Scene, id: u64, xf: Affine3A) -> bool {
+        let Some(&(slot, _, mesh)) = self.owners.get(&id) else { return false };
+        self.pool.set(scene, slot, mesh, xf);
+        true
     }
 }
 

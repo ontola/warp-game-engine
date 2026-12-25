@@ -38,10 +38,14 @@
 //! F1 toggles Dev Mode. F12 opens all tree and flight settings.
 //! In the Swiss arboretum with seed 115, F7 visits the river and F8 the lake.
 //! R throws a stone. With --dump, --throw-at N presses R on tick N after warmup.
+//! --dump-sparse draws only the frames --dump-every keeps.
+//! --dump with --fell-at N fells the three trees nearest to 40 m ahead on tick N after warmup.
 #[path = "terrain_fly/arboretum.rs"]
 mod arboretum;
 #[path = "terrain_fly/card_forest.rs"]
 mod card_forest;
+#[path = "terrain_fly/felling.rs"]
+mod felling;
 use app::{Buttons, Controls, Draw, Frame, Game, Pointer};
 use glam::{Vec2, Vec3};
 use render::debug_ui::{DebugAction, DebugControl, DebugMenu, DebugValue};
@@ -121,6 +125,9 @@ struct ForestArea {
 
 enum ForestUpdate {
     Replace(Vec3, GrassCells, Result<render::foliage_runtime::PreparedPopulation, String>),
+    /// The card forest's next trees. The forest itself stays on the frame
+    /// until they are known, so trees can fall meanwhile.
+    Roots(Vec3, Vec<WorldRoot>),
     /// The card forest's: planted on the worker, uploaded on the frame.
     Cards(Vec3, Box<card_forest::CardForest>, Result<(), String>),
     Grow,
@@ -215,6 +222,12 @@ pub(crate) struct Fly {
     pub(crate) forest_building: Option<Receiver<ForestUpdate>>,
     pub(crate) sites: Option<procedural_terrain::RecipeSites>,
     cards: Option<card_forest::CardForest>,
+    felling: felling::Felling,
+    /// How many were felled when the GPU forest was last planted.
+    felled_planted: usize,
+    /// The game's own clock (seconds) for falling trees, set before every
+    /// frame by a game whose ticks are not this file's.
+    pub(crate) seconds: Option<f64>,
     card_fade: Option<procedural_terrain::StripFade>,
     pub(crate) sites_building: Option<Receiver<procedural_terrain::RecipeSites>>,
     pub(crate) forest_material:Option<(usize,Material)>,
@@ -272,7 +285,7 @@ pub(crate) struct Fly {
 impl Fly {
     pub(crate) fn unbuilt(seed: u32, style: usize, world: World) -> Self {
         Fly { inspector: None, seed, style, pos: Vec3::ZERO, prev: Vec3::ZERO, yaw: 0.6, pitch: -0.15, turn: (0.0, 0.0), speed: 40.0, last_action: "Ready".into(), hug: None, wheel: 0.0,
-            sites: None, cards: None, card_fade: None, sites_building: None,
+            sites: None, cards: None, felling: Default::default(), felled_planted: 0, seconds: None, card_fade: None, sites_building: None,
             building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, patient: false, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
             track: std::env::args().any(|a| a == "--track"), regions: None, town: std::env::args().any(|a| a == "--town"), constraints: None,
             upscale: Default::default(), pads: Vec::new(), zones: Vec::new(), rivers: None, tree_sizes: Default::default(), roads: Vec::new(), scene_extra: None, extra: None, warm: None, warmed: false, views: Vec::new(), terrain_views: Vec::new() }
@@ -355,15 +368,43 @@ impl Fly {
     /// the scene was built from; none until [`Fly::measure_trees`] is done.
     #[allow(dead_code)] // for games that embed this file
     pub(crate) fn trees(&self, centre: Vec2, radius: f32) -> Vec<(Vec3, f32, f32)> {
+        self.standing(centre, radius).into_iter().map(|(t, height, crown)| (t.pos, height, crown)).collect()
+    }
+
+    /// Fell the tree [`Fly::trees`] gives at `foot`: its top goes towards
+    /// `away`, and it stays lying there. It is out of [`Fly::trees`] at once.
+    /// False when no tree stands there. The card forest shows the fall; from
+    /// the GPU forest the tree goes at its next planting. A copy the terrain
+    /// paints, past the drawn trees, stays.
+    #[allow(dead_code)]
+    pub(crate) fn fell(&mut self, foot: Vec3, away: Vec3) -> bool {
+        let trees = self.standing(Vec2::new(foot.x, foot.z), 1.0);
+        let Some((_, (tree, height))) = felling::at(trees.into_iter().map(|(t, h, _)| (t.pos, (t, h))), foot) else { return false };
+        let base = glam::Affine3A::from_scale_rotation_translation(Vec3::splat(tree.scale.y), glam::Quat::from_rotation_y(tree.yaw), tree.pos);
+        let since = self.seconds.unwrap_or(self.ticks as f64 / f64::from(TICK_HZ));
+        let felled = felling::Felled::new(base, height, away, |x, z| self.ground(x, z), since);
+        self.felling.add(tree.id, felled);
+        true
+    }
+
+    /// Every felled tree stands again (a new round).
+    #[allow(dead_code)]
+    pub(crate) fn unfell(&mut self) -> Result<(), String> {
+        if self.felling.len() == 0 { return Ok(()); }
+        self.felling.clear();
+        self.rebuild()
+    }
+
+    fn standing(&self, centre: Vec2, radius: f32) -> Vec<(render::placement::Instance, f32, f32)> {
         use render::placement::{self, TerrainWorld};
         let Some(sizes) = self.tree_sizes.get().filter(|_| self.world.trees && self.shown == (self.seed, self.style)) else { return Vec::new() };
         let (style, lands) = (self.style(), self.lands());
         let land = TerrainWorld { seed: self.seed, style: &style, constraints: self.current_track().map(Arc::as_ref) };
         let mut rules = placement::thinned(if grown() { lands.grown_rules() } else { lands.rules() }, "zone:town");
         rules.retain(|r| placement::base_rule(r.id) == placement::TREE);
-        placement::place(&rules, &land, centre, radius).into_iter().filter_map(|t| {
+        placement::place(&rules, &land, centre, radius).into_iter().filter(|t| !self.felling.has(t.id)).filter_map(|t| {
             let [height, crown] = *sizes.get(t.variant as usize)?;
-            Some((t.pos, height * t.scale.y, crown * t.scale.y))
+            Some((t, height * t.scale.y, crown * t.scale.y))
         }).collect()
     }
 
@@ -659,6 +700,10 @@ impl Game for Fly {
             }
             (self.cards, self.card_fade) = area.cards.unzip();
             if let Some(cards) = &mut self.cards { cards.install(&mut scene); }
+            // Another land has other trees.
+            if self.shown != self.building_for { self.felling.clear(); }
+            self.felling.replanted();
+            self.felled_planted = 0;
             // Patch choice on its own thread: 2 to 5 ms a frame over mountains.
             if let Some(terrain) = &mut self.terrain { terrain.select_in_background(); }
             if let (Some(t), Some(stand)) = (&mut self.inspector, area.stand) {
@@ -709,9 +754,21 @@ impl Game for Fly {
                         planted?;
                         cards.flush(frame.gpu, frame.renderer().ok_or("forest streaming has no renderer")?)?;
                         self.cards = Some(*cards);
+                        self.felling.replanted();
                         self.forest_at = Some(centre);
                         self.forest_building = None;
                     }
+                    ForestUpdate::Roots(centre, roots) => match self.cards.take() {
+                        Some(mut cards) if cards.fits(&roots) => {
+                            let (tx, rx) = channel();
+                            background(move || {
+                                let planted = cards.replant(&roots);
+                                let _ = tx.send(ForestUpdate::Cards(centre, Box::new(cards), planted));
+                            });
+                            self.forest_building = Some(rx);
+                        }
+                        cards => { self.cards = cards; self.forest_building = None; self.rebuild()?; }
+                    },
                     ForestUpdate::Replace(centre, grass, roots) => {
                         let renderer = frame.renderer().ok_or("forest streaming has no renderer")?;
                         let started = web_time::Instant::now();
@@ -729,21 +786,21 @@ impl Game for Fly {
                     }
                 }
             }
-            if self.building.is_none() && self.forest_building.is_none() && self.forest_at.is_none_or(|p|(p-self.pos).with_y(0.).length()>self.built_world.recentre()) {
+            if self.building.is_none() && self.forest_building.is_none() && (self.forest_at.is_none_or(|p|(p-self.pos).with_y(0.).length()>self.built_world.recentre())
+                || (self.cards.is_none() && self.felled_planted != self.felling.len())) {
                 let Some(renderer)=frame.renderer() else {return Err("forest streaming has no renderer".into());};
-                let mut cards = self.cards.take();
-                let preparation = if cards.is_some() { None } else { Some(renderer.gpu_forest_population_seed()?) };
+                let preparation = if self.cards.is_some() { None } else { Some(renderer.gpu_forest_population_seed()?) };
+                let felled = if self.cards.is_some() { Vec::new() } else { self.felling.ids() };
+                self.felled_planted = self.felling.len();
                 let (tx,rx)=channel();let (seed,style,centre)=(self.seed,self.style(),self.pos);
                 let biome=environment(self.style).biome;let world=World {tree_density:self.world.tree_density/0.6*biome.tree_density,..self.world};let track=self.current_track().cloned();let lands=self.lands();
                 let mut grass = std::mem::take(&mut self.grass_cells);
                 background(move || {
-                    let roots = forest(seed, &style, &lands, centre, world, track.as_ref(), &mut grass);
-                    let update = match (cards.take(), preparation) {
-                        (Some(mut cards), _) if cards.fits(&roots) => {
-                            let planted = cards.replant(&roots);
-                            ForestUpdate::Cards(centre, Box::new(cards), planted)
-                        }
-                        (None, Some(seed)) if roots.len() <= seed.capacity() => ForestUpdate::Replace(centre, grass, seed.prepare(&roots)),
+                    let mut roots = forest(seed, &style, &lands, centre, world, track.as_ref(), &mut grass);
+                    if !felled.is_empty() { roots.retain(|r| felled.binary_search(&r.id).is_err()); }
+                    let update = match preparation {
+                        None => ForestUpdate::Roots(centre, roots),
+                        Some(seed) if roots.len() <= seed.capacity() => ForestUpdate::Replace(centre, grass, seed.prepare(&roots)),
                         _ => ForestUpdate::Grow,
                     };
                     let _ = tx.send(update);
@@ -775,6 +832,10 @@ impl Game for Fly {
             if self.inspector.is_none() && (self.built_world.trees || self.built_world.grass)
                 && let Some(runtime) = renderer.gpu_forest_runtime() {
                 runtime.set_variant_fade_camera(pos.to_array());
+            }
+            if let Some(cards) = &mut self.cards {
+                let poses = self.felling.poses(self.seconds.unwrap_or(f64::from(time)));
+                if !poses.is_empty() { cards.pose(frame.gpu, renderer, &poses)?; }
             }
             if let Some(fade) = &mut self.card_fade { card_forest::follow(fade, frame.gpu, renderer, pos)?; }
             // A rebuilt renderer starts native: apply the mode to each one.
@@ -1913,6 +1974,8 @@ fn main() -> Result<(), String> {
     if let Some(n) = arg("--dump") {
         let throw_at = arg("--throw-at").map(|s| s.parse::<u32>()).transpose().map_err(|_| "--throw-at TICK")?;
         if throw_at.is_some() && game.inspector.is_none() { return Err("--throw-at needs --arboretum".into()); }
+        let fell_at = arg("--fell-at").map(|s| s.parse::<u32>()).transpose().map_err(|_| "--fell-at TICK")?;
+        if fell_at.is_some() { game.measure_trees(true); }
         let dir = args.windows(3).find(|w| w[0] == "--dump").map(|w| w[2].clone()).ok_or("--dump N DIR")?;
         let [w, h] = arg("--size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))).unwrap_or([1280, 720]);
         let gpu = render::Gpu::new()?;
@@ -1936,9 +1999,23 @@ fn main() -> Result<(), String> {
             let held = if args.iter().any(|a| a == "--climb") { Buttons(Buttons::SOUTH) } else { Buttons::default() };
             let pressed = if throw_at == Some(i) { Buttons(Buttons::WEST) } else { Buttons::default() };
             game.tick(&[Controls { look: [pan, 0.0], mv: [0.0, forward], held, pressed, ..Default::default() }]);
+            if fell_at == Some(i) {
+                let ahead = look(game.yaw, 0.0);
+                let near = game.pos + ahead * 40.0;
+                let mut trees = game.trees(Vec2::new(near.x, near.z), 60.0);
+                trees.sort_by(|a, b| a.0.with_y(0.0).distance_squared(near.with_y(0.0)).total_cmp(&b.0.with_y(0.0).distance_squared(near.with_y(0.0))));
+                for (k, t) in trees.iter().take(3).enumerate() {
+                    let away = glam::Quat::from_rotation_y(k as f32 * 1.2 - 1.2) * ahead;
+                    if !game.fell(t.0, away) { return Err(format!("no tree at {}", t.0)); }
+                }
+                println!("felled {} of {} trees", trees.len().min(3), trees.len());
+            }
             if freeze == Some(i) {
                 headless.renderer().ok_or("freezing requires a warmed forest")?.freeze_forest_snapshot(true);
             }
+            // --dump-sparse draws the kept frames alone: slow motion on a
+            // software adapter. Nothing streams in between.
+            if i % every != 0 && args.iter().any(|a| a == "--dump-sparse") { continue; }
             let rgba = headless.frame(&mut game)?;
             if i % every == 0 { render::write_png(&PathBuf::from(&dir).join(format!("{:03}.png", i / every)), w, h, &rgba)?; }
             if let (Some(out), Some(forest)) = (cut_log.as_mut(), headless.renderer().and_then(|r| r.gpu_forest_runtime())) {
