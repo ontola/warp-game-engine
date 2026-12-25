@@ -27,27 +27,24 @@ body {
   user-select: none; -webkit-user-select: none;
 }
 main {
-  width: min(100%, 520px); margin: auto; min-height: 100svh;
-  display: flex; flex-direction: column; gap: 12px;
-  padding: max(12px, env(safe-area-inset-top)) min(3.5vw, 18px) max(22px, env(safe-area-inset-bottom));
+  width: min(100%, 520px); margin: auto; height: 100dvh;
+  display: flex; flex-direction: column;
+  padding: 8px min(2.5vw, 14px) 10px;
 }
-h1, h2, h3, p, ul { margin: 0; padding: 0 }
-h1, h2, h3, button, summary { font-family: Crest, Georgia, serif; font-weight: 700 }
-header { display: flex; align-items: center; gap: 12px }
+h2, h3, p, ul { margin: 0; padding: 0 }
+h2, h3, button { font-family: Crest, Georgia, serif; font-weight: 700 }
 .crest {
-  width: 50px; height: 59px; padding: 5px 9px 14px; color: var(--metal); fill: currentColor; flex: none;
+  width: 38px; height: 45px; padding: 4px 7px 11px; color: var(--metal); fill: currentColor; flex: none;
   background: linear-gradient(var(--field), color-mix(in srgb, var(--field) 65%, #000));
   clip-path: polygon(0 0, 100% 0, 100% 44%, 96% 60%, 86% 76%, 70% 89%, 50% 100%, 30% 89%, 14% 76%, 4% 60%, 0 44%);
 }
-h1 { font-size: 23px; color: #f3e2b4; letter-spacing: .02em; line-height: 1.1; text-shadow: 0 2px 6px #000 }
-#side { color: var(--text); font-size: 17px }
 
 /* Cut corners in a metal frame: metal, a dark line, stone. */
-.plaque, .frame, button.primary, .buttons button, details {
+.plaque, .frame, button.primary, .buttons button, #ranks {
   clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
 }
-.plaque, details { position: relative; isolation: isolate; background: var(--metal-dark); padding: 12px 16px }
-.plaque::before, details::before {
+.plaque { position: relative; isolation: isolate; background: var(--metal-dark); padding: 12px 16px }
+.plaque::before {
   content: ""; position: absolute; inset: 2px; z-index: -1; background: linear-gradient(#241d17, var(--stone));
   clip-path: inherit;
 }
@@ -56,14 +53,17 @@ h1 { font-size: 23px; color: #f3e2b4; letter-spacing: .02em; line-height: 1.1; t
 @media (prefers-reduced-motion: reduce) { .plaque.yours { animation: none } }
 #reconnecting { margin-top: 26vh; text-align: center; color: var(--faint) }
 #reconnecting h2 { color: var(--bone); margin-bottom: 6px }
-#game { display: flex; flex-direction: column; gap: 12px }
-#status { min-height: 76px }
-#headline { font-size: 24px; line-height: 1.15 }
+/* All of it on one screen: the board takes what the rest leaves. */
+#game { flex: 1; display: flex; flex-direction: column; gap: 8px }
+.fit { flex: 1; min-height: 250px; container-type: size; display: grid; place-items: center }
+/* Room on the right for the app's round button to leave full screen. */
+#status { min-height: 62px; display: flex; align-items: center; gap: 12px; padding: 8px 62px 8px 12px }
+#headline { font-size: 21px; line-height: 1.15 }
 #status.yours #headline { color: var(--text) }
 #detail { color: var(--faint); font-size: 17px; margin-top: 3px }
 #notice { color: #ff9a4a; font-size: 17px; margin-top: 3px }
 
-.frame { --cut: 13px; background: linear-gradient(160deg, var(--metal), var(--metal-dark) 45%, var(--metal) 100%); padding: 3px }
+.frame { --cut: 13px; background: linear-gradient(160deg, var(--metal), var(--metal-dark) 45%, var(--metal) 100%); padding: 3px; width: min(100cqw, 100cqh) }
 #board {
   display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; padding: 6px; aspect-ratio: 1;
   background: var(--pit); clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 12px, 100% calc(100% - 12px), calc(100% - 12px) 100%, 12px 100%, 0 calc(100% - 12px), 0 12px);
@@ -108,28 +108,27 @@ h1 { font-size: 23px; color: #f3e2b4; letter-spacing: .02em; line-height: 1.1; t
 .piece.mover .pic::after { content: ""; position: absolute; inset: 0; background: linear-gradient(#ffffff3a, transparent 45%) }
 
 .buttons { display: flex; gap: 10px }
-.buttons button, #again {
-  flex: 1; width: 100%; padding: 15px 10px 14px; border: 0; font-size: 19px; color: var(--bone);
+.buttons button, #again, #close {
+  flex: 1; width: 100%; padding: 12px 8px 11px; border: 0; font-size: 18px; color: var(--bone);
   background: linear-gradient(#3a3027, #221b15); box-shadow: inset 0 0 0 2px #6b5c45;
 }
-#setup .primary, #again { color: #1c130a; background: linear-gradient(#fff0c9, var(--metal) 45%, color-mix(in srgb, var(--metal) 70%, #000)); box-shadow: inset 0 0 0 2px #fff5; }
+#setup .primary, #again, #close { color: #1c130a; background: linear-gradient(#fff0c9, var(--metal) 45%, color-mix(in srgb, var(--metal) 70%, #000)); box-shadow: inset 0 0 0 2px #fff5; }
 #ready.is-ready { color: var(--text) !important; background: linear-gradient(#2c241c, #1a1511) !important; box-shadow: inset 0 0 0 2px var(--metal) !important }
 button:active { filter: brightness(1.15) }
 .buttons button:disabled { opacity: .45 }
-.hint { color: var(--bone); font-size: 17px; margin-bottom: 10px; text-align: center; text-shadow: 0 1px 3px #000 }
+.hint { color: var(--bone); font-size: 16px; margin-bottom: 7px; text-align: center; text-shadow: 0 1px 3px #000 }
 #armies { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
-.fallen h3 { font-size: 14px; color: var(--faint); margin-bottom: 5px }
-.fallen div { display: flex; flex-wrap: wrap; gap: 3px; min-height: 40px; color: var(--faint) }
-.fallen .piece { width: 34px; height: 39px; filter: grayscale(.65) brightness(.75) }
+.fallen h3 { font-size: 13px; color: var(--faint); margin-bottom: 3px }
+.fallen div { display: flex; height: 34px; font-size: 15px; color: var(--faint) }
+/* One row: a long list overlaps like a hand of cards. */
+.fallen .piece { flex: 0 1 30px; min-width: 0; height: 33px; filter: grayscale(.65) brightness(.75) }
 .fallen .piece .rank { font-size: 12px }
-details { padding: 0 }
-summary { padding: 13px 16px; font-size: 17px; color: var(--text); list-style: none }
-summary::-webkit-details-marker { display: none }
-summary::after { content: "+"; float: right; font-size: 20px; line-height: 1 }
-details[open] summary::after { content: "–" }
-#kinds { list-style: none; padding: 0 16px 14px; display: grid; gap: 10px }
-#kinds li { display: grid; grid-template-columns: 52px 1fr; gap: 12px; align-items: center }
-#kinds .piece { width: 52px; height: 60px }
+#ranks { align-self: center; border: 0; padding: 9px 22px; font-size: 15px; color: var(--text); background: #2a211a }
+dialog { width: min(94vw, 480px); max-height: 92dvh; padding: 14px; border: 2px solid var(--metal-dark); background: var(--stone); color: var(--bone); overflow: auto }
+dialog::backdrop { background: #000b }
+#kinds { list-style: none; padding: 0 0 12px; display: grid; gap: 8px }
+#kinds li { display: grid; grid-template-columns: 40px 1fr; gap: 12px; align-items: center }
+#kinds .piece { width: 40px; height: 46px }
 #kinds b { font: 700 18px/1.1 Crest, serif; color: var(--bone) }
 #kinds .count { color: var(--faint); font-size: 15px }
-#kinds .note { display: block; color: var(--faint); font-size: 16px }
+#kinds .note { display: block; color: var(--faint); font-size: 15px; line-height: 1.15 }

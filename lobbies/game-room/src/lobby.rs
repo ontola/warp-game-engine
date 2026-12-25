@@ -212,9 +212,15 @@ impl Lobby {
         // their own couch has their controllers.
         let remote: Vec<String> = self.host.party["remote"].as_array().map(|a| a.iter().map(s).collect()).unwrap_or_default();
         // A character whose controller went keeps standing, asleep and marked,
-        // until it comes back or the player is taken out. A phone player sits.
-        self.bench = self.profiles.iter().map(|p| p.id.clone())
-            .filter(|id| !walkers.contains(id) && !remote.contains(id) && (self.phones.contains(id) || self.world.player(id).is_none())).collect();
+        // until it comes back or the player is taken out.
+        let (phone_only, mut bench): (Vec<String>, Vec<String>) = self.profiles.iter().map(|p| p.id.clone())
+            .filter(|id| !walkers.contains(id) && !remote.contains(id) && (self.phones.contains(id) || self.world.player(id).is_none()))
+            .partition(|id| self.phones.contains(id));
+        // Without a controller but on a phone: in the room all the same
+        // (phone.rs), as long as it has places.
+        let others = self.profiles.len() - phone_only.len() - bench.len();
+        bench.extend(self.seat_phones(phone_only, others));
+        self.bench = bench;
         let ids: Vec<String> = self.world.players.iter().map(|p| p.id.clone()).collect();
         for id in ids {
             if self.profile(&id).is_none() || self.bench.contains(&id) {
@@ -239,10 +245,10 @@ impl Lobby {
         for notice in left { self.toast(notice, DIM); }
         self.lost_since.retain(|id, _| known.contains(id));
         for (i, id) in known.iter().enumerate() {
-            if walkers.contains(id) || remote.contains(id) { self.world.ensure_player(id, *slots.get(id).unwrap_or(&i)); }
+            if walkers.contains(id) || remote.contains(id) || self.on_phone.contains_key(id) { self.world.ensure_player(id, *slots.get(id).unwrap_or(&i)); }
         }
         let ids: Vec<String> = self.world.players.iter().map(|p| p.id.clone()).collect();
-        for id in ids { self.world.sit(&id, on_break.contains(&id)); }
+        for id in ids { let sits = on_break.contains(&id) || self.lounging(&id); self.world.sit(&id, sits); }
         self.update_sleep();
         let shelf = self.host.shelf_games().len();
         if shelf > 0 { self.host.shelf_offset %= shelf; }
@@ -864,6 +870,7 @@ impl Lobby {
             if other == id || self.profile(&other).is_none() { continue; }
             let mut label = short(&self.name(&other), 18);
             if self.bench.contains(&other) { label += if self.phones.contains(&other) { "  (phone)" } else { "  (no controller)" }; }
+            else if self.on_phone.contains_key(&other) { label += "  (phone)"; }
             else if self.world.player(&other).is_some_and(|p| p.sitting.is_some()) { label += "  (on a break)"; }
             else if self.lost_since.contains_key(&other) { label += "  (no controller)"; }
             else if self.world.player(&other).is_some_and(|p| p.sleeping) { label += "  (away)"; }
@@ -1094,6 +1101,8 @@ impl Lobby {
         for id in &ids {
             if self.menus.contains_key(id) { continue; }
             if let Some(station) = self.station_for(id) {
+                // To someone on a phone their own page says what they can do.
+                if station.kind == "couch" && self.on_phone.contains_key(id) { continue; }
                 newcomer |= station.action == "break";
                 let k = keys.entry(crate::mouse::prompt_name(&station).to_string()).or_insert(true);
                 *k = *k && (self.on_keyboard(id) || no_pads);

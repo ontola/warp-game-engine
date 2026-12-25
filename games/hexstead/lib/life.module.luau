@@ -119,6 +119,12 @@ local function villager(color: string, straw: boolean): buffer
 end
 
 -- Make every figure once.
+-- The world was cleared: `init` makes everything anew.
+function L.reset()
+	for _, t in { walkers, carts, boats, dolphins } do table.clear(t :: any) end
+	flock = nil
+end
+
 function L.init()
 	if flock then return end
 	local phone = game.phone()

@@ -20,6 +20,7 @@ pub mod lobby;
 pub mod mouse;
 pub mod pads;
 pub mod paint;
+pub mod phone;
 pub mod props;
 pub mod qr;
 pub mod room;

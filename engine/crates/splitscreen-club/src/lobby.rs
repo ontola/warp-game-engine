@@ -52,6 +52,11 @@ pub enum Event {
     Focus(bool),
     /// Raw controller frames (all controllers, also unassigned ones).
     Controllers(Vec<Value>),
+    /// A player's page of this lobby's phone screen (`declare_companion`)
+    /// sent this.
+    Phone(String, Value),
+    /// A player opened (true) or closed a page of it.
+    PhonePresence(String, bool),
     /// The host refused a command; show the message.
     Rejected(String),
     Disconnected(String),
@@ -155,6 +160,8 @@ impl Lobby {
             "party_state" => { self.party = message.get("party").cloned().unwrap_or_else(|| json!({})); vec![Event::Party] }
             "lobby_focus" => { self.active = message["active"].as_bool().unwrap_or(false); vec![Event::Focus(self.active)] }
             "controller_frame" => vec![Event::Controllers(message["controllers"].as_array().cloned().unwrap_or_default())],
+            "companion_message" => message["player_id"].as_str().map(|p| Event::Phone(p.into(), message["data"].clone())).into_iter().collect(),
+            "companion_presence" => message["player_id"].as_str().map(|p| Event::PhonePresence(p.into(), message["connected"].as_bool().unwrap_or(false))).into_iter().collect(),
             "error" => vec![Event::Rejected(message["message"].as_str().unwrap_or("The request could not be completed.").into())],
             _ => vec![],
         }

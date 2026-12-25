@@ -746,3 +746,68 @@ fn y_at_the_couch_takes_a_break_and_y_comes_back() {
     // The Start menu has it too, for wherever you stand.
     assert!(lobby.menu_items("p0").iter().any(|i| i.label == "Take a break"));
 }
+
+/// Nobody holds a controller: a player on a phone is in the room, walks to
+/// the couch and sits; their page's stick gets them up and walks them.
+#[test]
+fn a_player_on_a_phone_alone_sits_down_and_walks_with_their_page() {
+    let party = json!({
+        "players": [{"id": "p0", "name": "Mara", "color": "#e36c76", "skin_color": "#f5e9be", "couch": 0}],
+        "seats": [{"index": 0, "occupant": {"kind": "local", "player_id": "p0"}}],
+        "phones": ["p0"],
+        "library": [{"id": "goose-trail", "title": "Goose Trail", "color": "#38d6ff"}],
+        "playlist": {"entries": [{"game": "goose-trail", "title": "Goose Trail"}], "current": null},
+    });
+    let (url, to_lobby, from_lobby) = fake_host(party);
+    let config = splitscreen_club::lobby::Config { url, lobby_id: "game-room".into(), token: "secret".into(), links_base: String::new() };
+    let mut lobby = Lobby::connect_with(options(), config).unwrap();
+    run_until(&mut lobby, |l| l.world.player("p0").is_some() && l.accepts_input());
+    let mut ticks = 0;
+    while lobby.world.player("p0").unwrap().sitting.is_none() {
+        tick(&mut lobby);
+        ticks += 1;
+        assert!(ticks < 60 * 30, "walks to the couch by themselves");
+    }
+
+    let page = |data: Value| json!({"type": "companion_message", "game": "game-room", "player_id": "p0", "data": data});
+    to_lobby.send(json!({"type": "companion_presence", "player_id": "p0", "connected": true})).unwrap();
+    let heard = |lobby: &mut Lobby, what: &dyn Fn(&Value) -> bool| {
+        let mut last = Value::Null;
+        for _ in 0..2000 {
+            lobby.update(1.0 / 60.0);
+            tick(lobby);
+            while let Ok(m) = from_lobby.try_recv() {
+                if m["type"] == "companion_message" { assert_eq!(m["player_id"], "p0"); last = m["data"].clone(); }
+            }
+            if what(&last) { return last; }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        panic!("the page heard only {last}");
+    };
+    heard(&mut lobby, &|v| v["a"] == "Get up");
+
+    // A push of the stick: up, and to the right for as long as it is held.
+    to_lobby.send(page(json!({"b": 0, "x": 1.0, "y": 0.0}))).unwrap();
+    heard(&mut lobby, &|v| v["use"] == "Punch");
+    let from = lobby.world.player("p0").unwrap().x;
+    for _ in 0..30 { tick(&mut lobby); }
+    let to = lobby.world.player("p0").unwrap().x;
+    assert!(to > from + 0.5, "the stick walks them: {from} to {to}");
+
+    // A press jumps, once.
+    to_lobby.send(page(json!({"b": 1, "x": 0, "y": 0}))).unwrap();
+    run_until(&mut lobby, |l| { tick(l); let p = l.world.player("p0").unwrap(); p.held == 1 && !p.grounded });
+    to_lobby.send(page(json!({"b": 0, "x": 0, "y": 0}))).unwrap();
+
+    // Left alone they sit down again, once the page let go of the button.
+    run_until(&mut lobby, |l| { tick(l); l.world.player("p0").unwrap().held == 0 });
+    let mut ticks = 0;
+    while lobby.world.player("p0").unwrap().sitting.is_none() {
+        lobby.update(1.0 / 60.0);
+        tick(&mut lobby);
+        ticks += 1;
+        let p = lobby.world.player("p0").unwrap();
+        assert!(ticks < 60 * 60, "still not back on the couch, at {}, {}", p.x, p.y);
+    }
+    assert!(ticks > 60 * 15, "not while they may still be looking at the room");
+}

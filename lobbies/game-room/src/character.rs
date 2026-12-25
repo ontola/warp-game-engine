@@ -61,6 +61,8 @@ fn draw_frame(img: &mut RgbaImage, frame: &str, cloth: Color, skin: Color, face:
     let mut lift = [0, 0];
     let mut arms = ["down", "down"];
     let sleeping = frame == "sleep";
+    // On the couch with a phone: both hands hold it up in front.
+    let reading = frame == "sit" && phone;
     match frame {
         "idle1" => bob = 1,
         "walk0" => legs = [2, -2],
@@ -158,7 +160,8 @@ fn draw_frame(img: &mut RgbaImage, frame: &str, cloth: Color, skin: Color, face:
         rect(img, hx + 4, hy - 5, 7, 1, skin.lightened(0.14));
     }
     draw_hat(img, hat, head, cloth);
-    if phone && !sleeping { draw_phone(img, arms[0], ty + 1, skin); }
+    if reading { draw_reading(img, ty + 1, cloth, dark, skin); }
+    else if phone && !sleeping { draw_phone(img, arms[0], ty + 1, skin); }
 }
 
 /// One span per row: the pixels whose centres lie within RADIUS.
@@ -183,6 +186,18 @@ fn draw_phone(img: &mut RgbaImage, arm: &str, y: i32, skin: Color) {
     px(img, at[0] + 1, at[1] + 1, Color::hex("e4f6ff"));
     px(img, at[0] + 2, at[1] + 6, Color::hex("4a4f6a"));
     rect(img, hand[0] - 1, hand[1], 4, 2, skin);
+}
+
+/// Both forearms bent in, thumbs on a phone whose back faces us, its light
+/// on the chin above.
+fn draw_reading(img: &mut RgbaImage, y: i32, cloth: Color, dark: Color, skin: Color) {
+    rect(img, 7, y + 5, 7, 3, dark);
+    rect(img, 18, y + 5, 7, 3, cloth);
+    rect(img, 13, y - 1, 6, 9, Color::hex("24273a"));
+    rect(img, 13, y - 1, 6, 1, Color::hex("a8e6ff"));
+    px(img, 14, y + 1, Color::hex("4a4f6a"));
+    rect(img, 12, y + 4, 2, 3, skin);
+    rect(img, 18, y + 4, 2, 3, skin);
 }
 
 fn draw_hat(img: &mut RgbaImage, hat: &str, head: [f32; 2], cloth: Color) {

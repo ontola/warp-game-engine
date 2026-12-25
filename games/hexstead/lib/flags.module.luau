@@ -261,6 +261,9 @@ function F.reserve(isl, seats: number, villages: number)
 	end
 end
 
+-- The world was cleared, the standard with it.
+function F.reset() standard = nil end
+
 -- A new island: nobody's standard is up yet.
 function F.lower()
 	if standard then standard.seat, standard.up = 0, 0 end

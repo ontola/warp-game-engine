@@ -20,6 +20,8 @@ local rules_test = require("lib/rules_test")
 local v = vector.create
 
 local BOT_THINK = 1.4
+-- How long the table waits for someone with no open phone and no controller.
+local AWAY_SECONDS = 25
 local HIDDEN = v(0, -20, 0)
 
 local function key(id): string return tostring(id) end
@@ -80,15 +82,46 @@ local function mover(team: number): any
 end
 
 -- A team's ranks may show on the TV only when the other side has nobody
--- who could peek: a person on a controller against the house.
+-- who could peek: a person who plays on a controller against the house. A
+-- phone that drops out for a moment shows nothing.
 local function tv_team(): number
 	for t = 1, 2 do
 		local other = 3 - t
 		if not is_bot_team(t) and is_bot_team(other) then
 			for _, p in members(t) do
-				if not p.bot and not phone.connected(p.id) then return t end
+				if not p.bot and state.pads and state.pads[key(p.id)] and not phone.connected(p.id) then return t end
 			end
 		end
+	end
+	return 0
+end
+
+-- Whether this person is at the table: their phone page is open, or they
+-- have used a controller this game. With neither, nobody can move for them.
+local function here(id: number): boolean
+	return phone.connected(id) or (state.pads ~= nil and state.pads[key(id)] == true)
+end
+
+-- Who the table waits for while nobody can act for them: the mover, or in
+-- setup a team that is not ready and has nobody here. 0: nobody.
+local function waiting_for(): number
+	local g = state.g
+	if state.show.busy then return 0 end
+	if g.phase == "play" then
+		local p = mover(g.turn)
+		return if p and not here(p.id) then g.turn else 0
+	elseif g.phase == "setup" then
+		local anyone, missing = false, 0
+		for t = 1, 2 do
+			local present = false
+			for _, p in members(t) do
+				if not p.bot and here(p.id) then present = true end
+			end
+			anyone = anyone or present
+			if not present and not state.teams[t].ready then missing = t end
+		end
+		-- With nobody here at all the armies wait: the phones are still loading.
+		return if anyone then missing else 0
 	end
 	return 0
 end
@@ -241,6 +274,7 @@ local function new_game()
 	end
 	state.show = Show.new()
 	state.bot_at = 0
+	state.away = 0
 	state.cursor = { x = 3, y = 1, sel = 0 }
 	state.over_at = 0
 	state.again = {}
@@ -299,7 +333,17 @@ local function init()
 end
 
 local function controller(p, inp)
-	if not inp or phone.connected(p.id) then return end
+	if not inp then return end
+	for _, down in inp.pressed do
+		if down == true then
+			state.pads = state.pads or {}
+			-- The first button only sits down; then the TV says what they do.
+			local new = not state.pads[key(p.id)] and state.g.phase == "setup"
+			state.pads[key(p.id)] = true
+			if new then return end
+		end
+	end
+	if phone.connected(p.id) then return end
 	local g = state.g
 	local team = team_of(p.id)
 	if not team then return end
@@ -355,6 +399,21 @@ local function tick(dt: number, input)
 		end
 	else
 		state.bot_at = 0
+	end
+	-- A person without an open phone or a controller never holds up the table:
+	-- the house sets up or moves for them, one move at a time.
+	local missing = waiting_for()
+	state.away = if missing == 0 then 0 else (state.away or 0) + dt
+	if state.away >= AWAY_SECONDS then
+		state.away = 0
+		if g.phase == "setup" then
+			state.teams[missing].ready = true
+			begin_if_ready()
+			publish()
+		else
+			local id, x, y = Bot.choose(g, missing, roll)
+			if id then apply(missing, id, x :: number, y :: number) end
+		end
 	end
 	local was = state.show.busy
 	Show.tick(state, dt)
@@ -423,7 +482,10 @@ local function phone_message(p, data)
 end
 
 local function phone_changed(p, on: boolean)
-	if on then phone.send(p.id, phone_view(p)) end
+	if on then
+		state.phones = true
+		phone.send(p.id, phone_view(p))
+	end
 	publish()
 end
 
@@ -438,7 +500,10 @@ end
 return {
 	init = init,
 	tick = tick,
-	draw = function() Tv.draw(state, tv_team(), mover) end,
+	draw = function()
+		local missing = waiting_for()
+		Tv.draw(state, tv_team(), mover, if missing > 0 then AWAY_SECONDS - (state.away or 0) else nil)
+	end,
 	phone_message = phone_message,
 	phone_changed = phone_changed,
 	players_changed = players_changed,

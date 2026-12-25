@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#2f4a3a">
 <title>Hexstead</title>
 <link rel="stylesheet" href="phone.css">
@@ -30,16 +30,17 @@
 
   <!-- Picking a spot: the island, big, and whatever you touch is chosen. -->
   <section class="picker" id="picker" hidden>
-    <h1 id="pick-title"></h1>
     <div class="board-wrap" id="board-wrap">
       <svg id="board" role="img" aria-label="The island"></svg>
+      <h1 id="pick-title"></h1>
+      <button class="ghost zoom" id="zoom" aria-label="Zoom in"></button>
     </div>
     <div class="row step">
+      <button class="ghost" id="cancel" hidden>Back</button>
       <button class="ghost big" id="prev" aria-label="Previous spot">◀</button>
+      <button class="main" id="place">Place here</button>
       <button class="ghost big" id="next" aria-label="Next spot">▶</button>
     </div>
-    <button class="main wide huge" id="place">Place here</button>
-    <button class="ghost wide" id="cancel" hidden>Back</button>
   </section>
 
   <section class="trade" id="trade" hidden>
@@ -66,8 +67,9 @@
   </section>
 </main>
 
-<!-- Your cards are the one secret on the table, so they always stay here. -->
-<footer class="hand" id="hand" aria-label="Your cards"></footer>
+<!-- Your cards are the one secret on the table: a slim bar with how many you
+     hold; a tap shows the cards themselves. -->
+<footer class="hand" id="hand" role="button" tabindex="0" aria-expanded="false" aria-label="Your cards"></footer>
 
 <div class="toast" id="toast" role="status" hidden></div>
 
