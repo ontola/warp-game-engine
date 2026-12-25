@@ -8,7 +8,7 @@ light (`fog_distance` inverts `fog_column`), so all weigh the same, and there
 are four.
 
 Growing Guns, 640x360, lavapipe, one frame without temporal filtering, against
-128 even samples. Error in steps of 255: RMS per pixel, and RMS after
+the 32 even samples of a picture without TAA (itself an approximation). Error in steps of 255: RMS per pixel, and RMS after
 averaging blocks of 8x8 pixels, which shows a wrong level that no filter
 removes.
 
@@ -23,8 +23,7 @@ removes.
 
 So four samples have more noise in a single frame, still under one step, and
 no wrong level in the thick fog. Halving the even samples does shift the
-level there. With the 32 samples of a picture without temporal filtering, the
-new spacing differs from the 128 even ones by 0.14 to 0.20 RMS (640x360, fog
-and mist).
+level there. With 32 samples both ways, the two spacings differ by 0.14 to
+0.20 RMS (fog and mist), so they agree on the picture.
 
 Not measured yet: the GPU time on the RTX, and the noise in motion.
