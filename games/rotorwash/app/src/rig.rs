@@ -20,8 +20,9 @@ use rotorwash::World;
 use std::path::Path;
 
 pub const ROUNDS: usize = 64;
-/// How wide a switch's card is, metres, seen from 0.55 m: 20 degrees.
-const TIP_WIDE: f32 = 0.195;
+/// How wide a switch's card is, metres, seen from 0.55 m: 12 degrees, the
+/// least that reads well on a Quest 2.
+const TIP_WIDE: f32 = 0.115;
 /// The anti-collision strobes: tail fin top and belly, body frame.
 const STROBES: [Vec3; 2] = [Vec3::new(0.0, 0.62 * MODEL_SCALE, 4.6 * MODEL_SCALE), Vec3::new(0.0, -0.82 * MODEL_SCALE, 0.3)];
 /// Ticks between two flashes, how long the lamp burns, and how long its
@@ -60,6 +61,10 @@ enum Pose {
     Sign { n: Option<usize>, k: usize },
     /// The burnt ground round it once it is gone.
     Scorch(usize),
+    /// A crater, if there are that many.
+    Crater(usize),
+    /// A car of the town's traffic, if there are that many.
+    Traffic { k: usize, hot: bool },
     Round(usize),
     /// Side `.1` of the `.0`th ring ahead on the route.
     Ring(usize, usize),
@@ -145,6 +150,10 @@ pub struct Layout {
     men: Vec<crate::soldiers::Meshes>,
     soldiers: Soldiers,
     blood: Vec<crate::soldiers::Stain>,
+    /// By ground and shape.
+    craters: [[usize; crate::craters::SHAPES]; crate::craters::GROUNDS],
+    /// The town's cars by paint, burnt out, and as the thermal sight sees them.
+    traffic: Option<([usize; rotorwash::traffic::PAINTS], usize, usize)>,
     /// The town's people.
     pub people: Option<render::crowd::Crowd>,
     crew_body: usize,
@@ -402,8 +411,8 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
             for hot in [false, true] { remains(&mut pieces, &men[crate::soldiers::who(k, t.kind)].pieces, k, hot); }
             continue;
         }
-        // The man on the bed of a pick-up.
-        if matches!(t.kind, TargetKind::Pickup | TargetKind::Rocket) { for hot in [false, true] { remains(&mut pieces, &men[crate::soldiers::who(k, t.kind)].pieces, k, hot); } }
+        // The man on the bed of a pick-up or at a gun.
+        if crate::soldiers::manned(t.kind) { for hot in [false, true] { remains(&mut pieces, &men[crate::soldiers::who(k, t.kind)].pieces, k, hot); } }
         let (shape, coat) = match t.kind {
             TargetKind::Truck => (models::truck as Shape, painted),
             TargetKind::Aa => (models::gun as Shape, painted),
@@ -429,6 +438,12 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     }
     let scorch = { let mut p = Primitive { material: burnt.canvas, ..Default::default() }; scorch(&mut p); scene.add_mesh(&p.mesh()) };
     for k in 0..world.plan.targets.len() { pieces.push(piece(scorch, Pose::Scorch(k))); }
+    let craters = [[[0.030, 0.022, 0.015], [0.105, 0.076, 0.048], [0.070, 0.050, 0.032]], [[0.022, 0.020, 0.018], [0.150, 0.140, 0.125], [0.085, 0.080, 0.072]]].map(|c| {
+        let earth = c.map(|tint| scene.add_material(Material { tint, layer: -1, roughness: 0.97, flags: 0, scale: 1.0, metal: 0.0 }));
+        std::array::from_fn(|k| merged(scene, &crate::craters::shape(k as u32 + 1, earth)))
+    });
+    for n in 0..crate::craters::LARGE + crate::craters::SMALL { pieces.push(piece(craters[0][0], Pose::Crater(n))); }
+    let mut traffic = None;
     let look = {
         let mut add = |tint: [f32; 3], layer: i32, roughness: f32, flags: u32| scene.add_material(Material { tint, layer, roughness, flags, scale: 1.0, metal: 0.0 });
         camp::Look { canvas: add([0.30, 0.29, 0.17], cloth, 0.95, TWO_SIDED), net: add([0.17, 0.20, 0.09], cloth, 0.95, TWO_SIDED), sand: add([0.46, 0.39, 0.26], cloth, 0.95, 0),
@@ -504,6 +519,10 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
             });
             pieces.push(Piece { shadow: true, local: city::stand(site, thing, p, turn), ..piece(mesh, Pose::World) });
         }
+        let recolour = |to: &models::Livery| paints[0].materials().into_iter().zip(to.materials()).collect::<Vec<_>>();
+        let cars = (paints.iter().map(|p| scene.mesh_with_materials(first, &[(paints[0].body, p.body)])).collect::<Vec<_>>().try_into().unwrap(), scene.mesh_with_materials(first, &recolour(&burnt)), scene.mesh_with_materials(first, &recolour(&hot)));
+        for k in 0..world.plan.traffic.as_ref().map_or(0, |t| t.cars.len()) { for hot in [false, true] { pieces.push(Piece { shadow: !hot, ..piece(first, Pose::Traffic { k, hot }) }); } }
+        traffic = Some(cars);
     }
     // Tracers and impact flashes.
     // A round's light: a round head and a tail that runs to nothing, one metre
@@ -542,7 +561,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     debris.tuning.gravity = 11.0;
     let people = town.map(|(_, count)| city::people(scene, count + rotorwash::escort::RIDERS));
     let meshes = Scene { meshes: scene.meshes.iter().map(copy).collect(), ..Scene::default() };
-    Ok(Layout { hints, people, men, soldiers, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
+    Ok(Layout { craters, traffic, hints, people, men, soldiers, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
 }
 
 /// Rings of the route shown at once, the sides each is drawn with, and its
@@ -616,13 +635,10 @@ fn scorch(p: &mut Primitive) {
     }
 }
 
-/// The middle and half height of the parts a kind of vehicle comes apart in.
-pub fn vehicle_parts(kind: TargetKind) -> Vec<(Vec3, f32)> {
+/// The parts a kind of vehicle comes apart in.
+pub fn vehicle_parts(kind: TargetKind) -> Vec<crate::wrecks::Shell> {
     let bare = models::Livery { body: 0, canvas: 0, glass: 0, tyre: 0, metal: 0, engine: 0 };
-    match kind { TargetKind::Truck => models::truck(&bare), TargetKind::Aa => models::gun(&bare), TargetKind::Pickup => models::pickup(&bare), TargetKind::Rocket => models::rocketeer(&bare), TargetKind::Man => return Vec::new(), TargetKind::Car => models::estate(&bare) }.iter().map(|part| {
-        let (lo, hi) = part.iter().flat_map(|p| &p.vertices).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| (lo.min(v.pos.into()), hi.max(v.pos.into())));
-        ((lo + hi) * 0.5, (hi.y - lo.y) * 0.5)
-    }).collect()
+    match kind { TargetKind::Truck => models::truck(&bare), TargetKind::Aa => models::gun(&bare), TargetKind::Pickup => models::pickup(&bare), TargetKind::Rocket => models::rocketeer(&bare), TargetKind::Man => return Vec::new(), TargetKind::Car => models::estate(&bare) }.iter().map(|part| crate::wrecks::Shell::new(part.iter().flat_map(|p| &p.vertices).map(|v| v.pos.into()))).collect()
 }
 
 /// The world transform of the aircraft drawn between its last two ticks.
@@ -666,6 +682,8 @@ pub struct Watch {
     pub holds: [bool; 2],
     /// Where the heads look (body frame).
     pub gaze: [Vec3; 2],
+    /// How hard the guns shake what stands loose, 0 to 1.
+    pub kick: f32,
 }
 
 /// The red the strobes throw on the ground and into the cockpit of a parked
@@ -712,7 +730,7 @@ impl Layout {
         let c = &world.controls;
         // What stands loose in the cockpit shakes with the machine, each at
         // its own beat; the head and the horizon keep still.
-        let shake = Wake::shake(world) * 0.011;
+        let shake = (Wake::shake(world) + watch.kick * 0.5) * 0.011;
         let tremble = |k: f32| Quat::from_rotation_x((time * (71.0 + 9.0 * k)).sin() * shake) * Quat::from_rotation_z((time * (59.0 + 13.0 * k) + k).sin() * shake);
         let kick = wake.servo_kick().map(|k| k * 0.05);
         let stick = |seat: Seat| Affine3A::from_rotation_translation(tremble(seat.index() as f32) * Quat::from_rotation_x(-c.cyclic.y * 0.22 - kick[1]) * Quat::from_rotation_z(-c.cyclic.x * 0.22 - kick[0]), cyclic_base(&world.cockpit, seat));
@@ -751,16 +769,16 @@ impl Layout {
                 Pose::Paper(seat) => Some(match watch.paper { Some((whose, moved)) if whose == seat => h * moved, _ => h }),
                 Pose::Tip { more } => {
                     hide |= sight_views;
-                    // Above the switch and well in front of what stands round
-                    // it, square to the eyes and the same size to them.
+                    // Right above the switch and as deep as its top is, square
+                    // to the eyes and the same size to them.
                     watch.tip.filter(|t| t.2 == more).map(|(seat, i, _)| {
                         let (at, eye) = (Vec3::from(world.cockpit.switches[i].at), world.cockpit.eye(seat));
                         let far = (eye - at).length();
                         let back = (eye - at) / far;
                         let across = Vec3::Y.cross(back).normalize_or(Vec3::X);
                         let up = back.cross(across);
-                        let near = 0.68;
-                        h * Affine3A::from_mat3_translation(glam::Mat3::from_cols(across, up, back) * (far * near / 0.55), eye - back * far * near + up * 0.05 * far)
+                        let foot = at + Vec3::from(world.cockpit.switches[i].face).normalize_or(back) * 0.028 + up * 0.022;
+                        h * Affine3A::from_mat3_translation(glam::Mat3::from_cols(across, up, back) * ((eye - foot).length() / 0.55), foot)
                     })
                 }
                 Pose::Hover | Pose::Next => {
@@ -810,6 +828,11 @@ impl Layout {
                     hide |= if matches!(p.pose, Pose::HotTarget(..)) { !flir_views } else { flir_views };
                     if wrecks.burnt(k, i, t) { if let Some(alt) = p.alt { mesh = alt; } }
                     let mut at = wrecks.pose(k, i, t, alpha);
+                    // The gun turns on its carriage, and its barrels tip.
+                    if t.kind == TargetKind::Aa && (1..6).contains(&i) && !wrecks.off(k, i) {
+                        at = at * Affine3A::from_rotation_y(-wrecks.bodies.swing(k, alpha));
+                        if i == 2 || i == 3 { at = at * Affine3A::from_translation(models::TRUNNION) * Affine3A::from_rotation_x(wrecks.bodies.tilt(k, alpha)) * Affine3A::from_translation(-models::TRUNNION); }
+                    }
                     // The man on the bed turns with his gun, or on his feet.
                     if (i == 7 || i == 6 && t.kind == TargetKind::Pickup) && matches!(t.kind, TargetKind::Pickup | TargetKind::Rocket) && !wrecks.off(k, i) {
                         let post = if t.kind == TargetKind::Pickup { Vec3::Z * 0.95 } else { models::on_bed(true) };
@@ -875,6 +898,16 @@ impl Layout {
                 }
                 // Clear of the ground by more than its coarser patches are off.
                 Pose::Sign { n, k } => world.plan.city.as_ref().and_then(|c| city::held(c, n, k, world.clock() - (1.0 - alpha) / rotorwash::TICK_HZ)),
+                Pose::Crater(n) => wrecks.craters.get(n, world.body.pos).map(|(at, c)| { mesh = self.craters[c.ground][c.shape]; at }),
+                Pose::Traffic { k, hot } => {
+                    let (Some(t), Some((paints, burnt, warm))) = (&world.plan.traffic, &self.traffic) else { out.push(empty); continue };
+                    let Some(c) = t.cars.get(k) else { out.push(empty); continue };
+                    hide |= if hot { !flir_views } else { flir_views };
+                    mesh = if hot { *warm } else if c.wreck.is_some() { *burnt } else { paints[c.paint] };
+                    let (at, heading) = t.place(k, alpha);
+                    // Wrecked it sits lower, on its rims.
+                    Some(Affine3A::from_rotation_translation(Quat::from_rotation_y(-heading), at - Vec3::Y * if c.wreck.is_some() { 0.10 } else { 0.0 }))
+                }
                 Pose::Scorch(k) => Some(&world.plan.targets[k]).filter(|t| t.wrecked() && t.kind != TargetKind::Man).map(|t| Affine3A::from_scale_rotation_translation(Vec3::new(1.0, 1.0, 1.0) * (t.dead * 12.0).clamp(0.05, 1.0), Quat::from_rotation_y(k as f32 * 2.1), t.pos + Vec3::Y * 0.05)),
                 Pose::Hydra { k, flame } => world.hydras.get(k).filter(|r| !flame || r.burning()).map(|r| {
                     let at = Affine3A::from_rotation_translation(Quat::from_rotation_arc(Vec3::NEG_Z, r.vel.normalize_or(Vec3::NEG_Z)), r.prev.lerp(r.pos, alpha));
@@ -882,7 +915,7 @@ impl Layout {
                     let wide = (Vec3::from(at.translation).distance(world.body.pos) * THIN).max(0.11 + 0.03 * (r.age * 190.0).sin());
                     at * Affine3A::from_scale_rotation_translation(Vec3::new(wide, wide, wide * 4.0), Quat::IDENTITY, Vec3::Z * (0.7 + wide * 3.0))
                 }),
-                Pose::Missile(k) | Pose::Flame(k) => world.missiles.iter().chain(&world.rockets).nth(k).map(|r| {
+                Pose::Missile(k) | Pose::Flame(k) => world.missiles.iter().chain(&world.rockets).chain(world.seekers.up.as_ref().map(|s| &s.body)).nth(k).map(|r| {
                     let dir = r.vel.normalize_or(Vec3::NEG_Z);
                     let at = Affine3A::from_rotation_translation(Quat::from_rotation_arc(Vec3::NEG_Z, dir), r.prev.lerp(r.pos, alpha));
                     if matches!(p.pose, Pose::Missile(_)) { return at; }

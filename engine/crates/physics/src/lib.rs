@@ -172,6 +172,35 @@ impl Physics {
         Body(h)
     }
 
+    /// The same with the convex hull of `points` for its shape (the shape of
+    /// `d` is not used). It rests on the slope of `collision_bit` alone, and
+    /// until [`Self::meet`] goes through everything else, so that parts of one
+    /// thing can start inside each other. None without a volume.
+    pub fn add_hull_for(&mut self, d: &BodyDesc, points: &[Vec3], collision_bit: u32) -> Option<Body> {
+        let points: Vec<_> = points.iter().map(|p| to(*p)).collect();
+        let hull = ColliderBuilder::convex_hull(&points)?.density(d.density).friction(d.friction).restitution(d.restitution)
+            .collision_groups(InteractionGroups::new(Group::GROUP_32, Group::NONE, InteractionTestMode::And)).build();
+        // On the ground it stands on its points: against a plane the small
+        // faces of a round hull touch one at a time, and it sinks in.
+        const TIP: f32 = 0.02;
+        let middle = points.iter().fold(glamx::Vec3::ZERO, |a, p| a + *p) / points.len() as f32;
+        let tips = points.iter().map(|p| { let r = *p - middle; (Pose3::from_parts(*p - r.normalize_or_zero() * TIP, glamx::Quat::IDENTITY), SharedShape::ball(TIP)) }).collect();
+        let feet = ColliderBuilder::new(SharedShape::compound(tips)).density(0.0).friction(d.friction).restitution(d.restitution)
+            .collision_groups(InteractionGroups::new(Group::from_bits_retain(collision_bit), Group::ALL, InteractionTestMode::And)).build();
+        let b = self.world.bodies.insert(RigidBodyBuilder::dynamic().pose(Pose3::from_parts(to(d.pos), to_q(d.rot))).linvel(to(d.vel)).angvel(to(d.spin))
+            .linear_damping(d.damping).angular_damping(d.damping).ccd_enabled(d.ccd).build());
+        for c in [hull, feet] { self.world.colliders.insert_with_parent(c, b, &mut self.world.bodies); }
+        Some(Body(b))
+    }
+
+    /// From now on this hull bumps into the others that do.
+    pub fn meet(&mut self, b: Body) {
+        let hull = self.world.bodies.get(b.0).and_then(|rb| rb.colliders().first().copied());
+        if let Some(c) = hull.and_then(|c| self.world.colliders.get_mut(c)) {
+            c.set_collision_groups(InteractionGroups::new(Group::GROUP_32, Group::GROUP_32, InteractionTestMode::And));
+        }
+    }
+
     pub fn remove(&mut self, b: Body) {
         self.world.remove_body_with_colliders(b.0, true);
     }

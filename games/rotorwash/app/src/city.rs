@@ -6,6 +6,7 @@ use crate::village::flat;
 use crate::kit::{at, lathe, place, rod, turned};
 use crate::village::block;
 use glam::{Affine3A, Quat, Vec2, Vec3};
+use render::cluster::Vertex;
 use render::primitives::Primitive;
 use render::crowd::{Crowd, Seat};
 use render::scene::{Material, Scene};
@@ -64,18 +65,22 @@ pub fn level(at: Vec3, land: impl Fn(Vec2) -> Option<f32>) -> Vec3 {
 
 /// Material indices.
 #[derive(Clone, Copy)]
-pub struct Look { pub asphalt: u32, pub paving: u32, pub kerb: u32, pub line: u32, pub metal: u32, pub lamp: u32, pub wood: u32, pub water: u32, pub cloth: [u32; 4], pub fruit: [u32; 3] }
+pub struct Look { pub asphalt: u32, pub paving: u32, pub kerb: u32, pub line: u32, pub stripes: u32, pub metal: u32, pub lamp: u32, pub wood: u32, pub water: u32, pub cloth: [u32; 4], pub fruit: [u32; 3] }
 
 impl Look {
     pub fn new(scene: &mut Scene, coat: i32, cloth: i32, metal: u32) -> Self {
+        let stripes = crate::bake::stripes(scene, 0.5 / STRIPE, 0.72, 0.075);
+        let stripes = scene.add_material(Material { tint: [1.0; 3], layer: stripes, roughness: 1.0, flags: 0, scale: 1.0, metal: 0.0 });
         let mut add = |tint: [f32; 3], layer: i32, roughness: f32| scene.add_material(Material { tint, layer, roughness, flags: 0, scale: 1.0, metal: 0.0 });
-        Look { asphalt: add([0.075, 0.075, 0.08], coat, 0.92), paving: add([0.36, 0.34, 0.31], coat, 0.9), kerb: add([0.44, 0.43, 0.41], coat, 0.9), line: add([0.72, 0.72, 0.70], -1, 0.8), metal,
+        Look { asphalt: add([0.075, 0.075, 0.08], coat, 0.92), paving: add([0.36, 0.34, 0.31], coat, 0.9), kerb: add([0.44, 0.43, 0.41], coat, 0.9), line: add([0.72, 0.72, 0.70], -1, 0.8), stripes, metal,
             lamp: add([0.75, 0.74, 0.68], -1, 0.4), wood: add([0.24, 0.15, 0.08], cloth, 0.85), water: add([0.03, 0.09, 0.11], -1, 0.05),
             cloth: [[0.62, 0.06, 0.04], [0.70, 0.66, 0.56], [0.05, 0.22, 0.32], [0.72, 0.42, 0.06]].map(|c| add(c, cloth, 0.9)),
             fruit: [[0.62, 0.20, 0.02], [0.45, 0.03, 0.03], [0.12, 0.30, 0.04]].map(|c| add(c, -1, 0.7)) }
     }
 }
 
+/// From one stripe of a crossing to the next, metres.
+const STRIPE: f32 = 1.1;
 /// How far paint lies above what it is on, metres: enough at the far end of town.
 const PAINT: f32 = 0.02;
 
@@ -92,7 +97,8 @@ pub fn ground(m: &Look) -> Vec<Primitive> {
 
 /// What is painted on the streets and laid into the squares: flat, and a mesh
 /// of its own. As thin blocks in the ground's mesh its coarser levels sank
-/// into the asphalt, and stripes came and went with the view.
+/// into the asphalt, and stripes came and went with the view. A crossing is one
+/// sheet with its stripes in the texture, for loose stripes went all at once.
 pub fn markings(m: &Look) -> Vec<Primitive> {
     let mut o = Vec::new();
     let mut lay = |material: u32, c: Vec2, y: f32, size: Vec2| {
@@ -100,17 +106,24 @@ pub fn markings(m: &Look) -> Vec<Primitive> {
         o.push(flat(material, &[v(c.x - h.x, y, c.y - h.y), v(c.x - h.x, y, c.y + h.y), v(c.x + h.x, y, c.y + h.y), v(c.x + h.x, y, c.y - h.y)]));
     };
     let mut line = |c: Vec2, size: Vec2| lay(m.line, c, STREET + PAINT, size);
+    // Thirteen stripes next to each other along `along`.
+    let mut crossings = Vec::new();
+    let mut zebra = |c: Vec2, along: Vec2| {
+        let (a, b) = (along * 6.5 * STRIPE, Vec2::new(-along.y, along.x) * 1.5);
+        let at = |s: f32, t: f32| { let p = c + a * s + b * t; Vertex { pos: [p.x, STREET + PAINT, p.y], normal: [0.0, 1.0, 0.0], uv: [(s + 1.0) * 6.5 / 8.0, (t + 1.0) * 1.5 / (8.0 * STRIPE)] } };
+        crossings.push(Primitive { material: m.stripes, vertices: vec![at(-1.0, -1.0), at(-1.0, 1.0), at(1.0, 1.0), at(1.0, -1.0)], indices: vec![0, 1, 2, 0, 2, 3], ..Default::default() });
+    };
     let half = (BLOCKS - 1).as_vec2() * 0.5;
     // A dashed line down every street, and a crossing at every corner.
     for i in 0..=BLOCKS.x { for j in 0..BLOCKS.y {
         let (x, y) = ((i as f32 - half.x - 0.5) * PITCH.x, (j as f32 - half.y) * PITCH.y);
         for k in -3..=3 { line(Vec2::new(x, y + k as f32 * 7.0), Vec2::new(0.14, 3.0)); }
-        if (1..BLOCKS.x).contains(&i) { for s in [-1.0f32, 1.0] { for k in -6..=6 { line(Vec2::new(x + k as f32 * 1.1, y + s * (PAVED.y * 0.5 - 2.4)), Vec2::new(0.5, 3.0)); } } }
+        if (1..BLOCKS.x).contains(&i) { for s in [-1.0f32, 1.0] { zebra(Vec2::new(x, y + s * (PAVED.y * 0.5 - 2.4)), Vec2::X); } }
     } }
     for j in 0..=BLOCKS.y { for i in 0..BLOCKS.x {
         let (x, y) = ((i as f32 - half.x) * PITCH.x, (j as f32 - half.y - 0.5) * PITCH.y);
         for k in -4..=4 { line(Vec2::new(x + k as f32 * 7.0, y), Vec2::new(3.0, 0.14)); }
-        if (1..BLOCKS.y).contains(&j) { for s in [-1.0f32, 1.0] { for k in -6..=6 { line(Vec2::new(x + s * (PAVED.x * 0.5 - 2.4), y + k as f32 * 1.1), Vec2::new(3.0, 0.5)); } } }
+        if (1..BLOCKS.y).contains(&j) { for s in [-1.0f32, 1.0] { zebra(Vec2::new(x + s * (PAVED.x * 0.5 - 2.4), y), Vec2::Y); } }
     } }
     // Bands of lighter stone over the squares.
     for b in SQUARES {
@@ -120,6 +133,7 @@ pub fn markings(m: &Look) -> Vec<Primitive> {
             if k.abs() < 4 { lay(m.kerb, c + Vec2::Y * k as f32 * 8.0, KERB + PAINT * 0.8, Vec2::new(PAVED.x, 0.5)); }
         }
     }
+    o.extend(crossings);
     o
 }
 

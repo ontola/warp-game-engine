@@ -441,7 +441,8 @@ const DETAIL_WORD: usize = 56;
 const CAMERA_WORDS: usize = DETAIL_WORD + 4;
 const CAMERA_BYTES: u64 = CAMERA_WORDS as u64 * 4;
 /// The bin that each of `meshes` draws, smallest on screen first. Bin 3 lists
-/// heads for the hair strips; 4 is the full body, 5 and 6 its reductions.
+/// heads for the hair strips; 4 is the full body, 5, 6 and 2 its reductions (2
+/// and 1 are drawn with simple figures until it is loaded, 1 always).
 const BINS: [usize; 6] = [0, 1, 2, 5, 6, 4];
 /// One list of visible seats for each bin.
 const VISIBLE_LISTS: u64 = 7;
@@ -542,7 +543,7 @@ pub struct ReviewRenderer {
     pub(crate) ambient_lux: Option<f32>,
     first_pose: Option<u32>,
     seat_bounds: Vec<(Vec3, Vec3)>,
-    pending: Option<std::sync::mpsc::Receiver<([geometry::Mesh; 3], image::RgbaImage)>>,
+    pending: Option<std::sync::mpsc::Receiver<([geometry::Mesh; 4], image::RgbaImage)>>,
     pub appearance_bytes: u64,
     /// Hold a relaxed standing pose when comparing body proportions.
     pub neutral_pose: bool,
@@ -852,7 +853,7 @@ impl ReviewRenderer {
         self.ground = Some(Ground { fog_layout: pipeline.get_bind_group_layout(2), pipeline, sources, fog_groups: Default::default() });
     }
 
-    fn decode_detail() -> ([geometry::Mesh; 3], image::RgbaImage) {
+    fn decode_detail() -> ([geometry::Mesh; 4], image::RgbaImage) {
         let mesh = geometry::Mesh::anatomical_levels();
         let image = image::load_from_memory(APPEARANCE_ATLAS)
             .expect("cooked human atlas")
@@ -904,8 +905,8 @@ impl ReviewRenderer {
         self.install_detail(gpu, mesh, image);
     }
 
-    fn install_detail(&mut self, gpu: &Gpu, [full, middle, near]: [geometry::Mesh; 3], image: image::RgbaImage) {
-        for (slot, mesh) in [(3, middle), (4, near), (5, full)] {
+    fn install_detail(&mut self, gpu: &Gpu, [full, middle, near, far]: [geometry::Mesh; 4], image: image::RgbaImage) {
+        for (slot, mesh) in [(2, far), (3, middle), (4, near), (5, full)] {
             let mesh = Geometry::upload(gpu, mesh);
             self.resident_buffer_bytes = self.resident_buffer_bytes - self.meshes[slot].bytes() + mesh.bytes();
             self.meshes[slot] = mesh;

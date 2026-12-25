@@ -6148,6 +6148,13 @@ impl Renderer {
         Ok(())
     }
 
+    /// Symbols over the picture of the first live screen, from the next frame
+    /// on, `None` for none. Their size is that of the list, whose shape is the
+    /// display's; the picture itself holds 512 by 512.
+    pub fn set_live_screen_overlay(&self, list: Option<crate::hud::HudDrawList>) {
+        if let Some(screens) = &self.live_screens { screens.lock().unwrap().overlay = list; }
+    }
+
     pub fn set_screen_broadcast(&self, shot: Option<(u32, std::sync::Arc<crate::screen_feed::BroadcastShot>, u32)>) {
         if let Some(screens) = &self.live_screens { screens.lock().unwrap().cutaway.shot = shot; }
     }

@@ -73,6 +73,17 @@ impl Walk {
     pub fn way(&self, time: f32) -> Vec2 { self.turned(round_block(self.half, self.reached(time)).1) }
     pub fn running(&self, time: f32) -> bool { !self.down && time - self.since < self.runs }
 
+    /// From `from` straight on along `dir` (x and z, one long) for `metres` at
+    /// `speed`, and stand there: one side of a block that is laid along it.
+    pub fn straight(from: Vec3, dir: Vec2, metres: f32, speed: f32, time: f32) -> Self {
+        // As the picture has it, in half floats.
+        let speed = (speed * 64.0).round() / 64.0;
+        let half = Vec2::new((metres * 0.5 + CORNER + 0.25).mul_add(4.0, 0.0).ceil() / 4.0, 2.0);
+        let mut out = Self { middle: from, yaw: (-dir.y).atan2(dir.x), half, along: 0.0, since: time, walk: 0.0, run: speed, runs: metres / speed.max(0.1), facing: 0.0, down: false };
+        out.middle -= out.at(time) - from;
+        out
+    }
+
     /// Run from `from` for `seconds` at `speed`, starting now: the way round the
     /// block that leads off, and on foot in that direction afterwards.
     pub fn flee(&mut self, from: Vec3, speed: f32, seconds: f32, time: f32) {
@@ -121,6 +132,18 @@ mod tests {
             assert!((a.distance(b) - 0.028).abs() < 0.003, "{} at {t}", a.distance(b));
             let step = Vec2::new(b.x - a.x, b.z - a.z);
             assert!(step.normalize().dot(w.way(t)) > 0.98);
+        }
+    }
+
+    #[test]
+    fn a_straight_way_starts_where_it_should_and_ends_there() {
+        for k in 0..24 {
+            let (dir, from) = (Vec2::from_angle(k as f32 * 0.7), Vec3::new(12.0, 3.0, -7.0));
+            let w = Walk::straight(from, dir, 31.0, 4.7, 20.0);
+            assert!(w.at(20.0).distance(from) < 1e-4);
+            assert!(w.way(22.0).dot(dir) > 0.999);
+            let end = from + Vec3::new(dir.x, 0.0, dir.y) * 31.0;
+            assert!(w.at(27.0).distance(end) < 0.01 && w.at(90.0) == w.at(27.0), "{}", w.at(27.0));
         }
     }
 

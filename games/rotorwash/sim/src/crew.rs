@@ -12,6 +12,8 @@ use glam::{Quat, Vec2, Vec3};
 
 /// Seconds between two switch actions, like a person's hand.
 const PACE: f32 = 0.7;
+/// Seconds before a missile arrives that the pilot turns away.
+const DODGE: f32 = 3.2;
 /// Cruise height above the ground and speed of the AI pilot.
 const CRUISE_AGL: f32 = 70.0;
 const CRUISE_SPEED: f32 = 45.0;
@@ -40,6 +42,8 @@ const CLIMB: f32 = 11.0;
 pub struct Crew {
     /// Seconds until the next switch action.
     wait: f32,
+    /// Pilot: to which side it turns away from a missile, 0 for none.
+    dodge: f32,
     /// Gunner: seconds left in this burst, then of the pause after it.
     burst: f32,
     pause: f32,
@@ -187,6 +191,15 @@ impl Crew {
             }
             if world.plan.escort.is_some() && world.body.pos.y - ground.height(world.body.pos.x, world.body.pos.z) > 14.0 && self.guard.step(world, ground, dt) { self.guard.fly(world, ground, input); }
             else { fly(world, ground, self.hold, input); }
+            // A missile is near: a hard turn, the way the aircraft leans already.
+            if let Some((_, _)) = world.incoming().filter(|(_, t)| *t < DODGE) {
+                let right = world.body.rot * Vec3::X;
+                if self.dodge == 0.0 { self.dodge = if right.y > 0.05 { -1.0 } else { 1.0 }; }
+                let bank = right.y.clamp(-1.0, 1.0).asin();
+                input.cyclic.x = ((-self.dodge * 1.0 - bank) * -2.5).clamp(-1.0, 1.0);
+                input.cyclic.y = input.cyclic.y.clamp(-0.3, 0.3);
+                input.collective = input.collective.max(0.5);
+            } else { self.dodge = 0.0; }
         }
     }
 

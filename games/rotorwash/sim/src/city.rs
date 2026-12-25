@@ -84,7 +84,7 @@ impl Definition {
     }
 }
 /// Within the outer streets, `p` in the town's directions.
-fn inside_town(p: Vec2) -> bool { (p.abs() - SIZE * 0.5).max_element() < 0.0 }
+pub fn inside_town(p: Vec2) -> bool { (p.abs() - SIZE * 0.5).max_element() < 0.0 }
 
 /// A protest and the soldiers before it: nobody may shoot at them until they
 /// shoot at the people.
@@ -258,7 +258,23 @@ struct Ring { middle: Vec2, half: Vec2, who: Range<usize> }
 /// The crowd: where everybody goes, who changed since the picture was last
 /// told, and how many were hit.
 #[derive(Clone, Debug, Default)]
-pub struct Crowd { pub walks: Vec<Walk>, rings: Vec<Ring>, pub changed: Vec<u32>, pub fallen: Vec<Fallen>, pub hit: u32, pub scares: u32, marchers: Range<usize> }
+pub struct Crowd {
+    pub walks: Vec<Walk>, rings: Vec<Ring>, pub changed: Vec<u32>, pub fallen: Vec<Fallen>, pub hit: u32, pub scares: u32,
+    /// What everybody is up to, who left the way round their block, and the
+    /// places it went off lately with the time of it.
+    minds: Vec<Mind>, loose: Vec<u32>, dangers: Vec<(Vec2, f32)>,
+}
+
+/// What goes on in somebody who was frightened: until when they are, and when
+/// they choose a new way.
+#[derive(Clone, Copy, Debug)]
+struct Mind { calm: f32, due: f32, loose: bool }
+impl Default for Mind { fn default() -> Self { Self { calm: 0.0, due: f32::MAX, loose: false } } }
+
+/// Seconds a place stays one to run from, and how many choose a way in a tick:
+/// the rest follow in the next, a moment later.
+const DREAD: f32 = 14.0;
+const AT_ONCE: usize = 220;
 
 /// Somebody the crowd's next picture has to show going down: who, what hit them
 /// from where, and how hard, 0 at the edge of it to 1 and over in the middle.
@@ -304,6 +320,7 @@ impl Crowd {
             }
             out.rings.push(Ring { middle, half: PAVED * 0.5, who: first..first + who });
         }
+        out.minds = vec![Mind::default(); out.walks.len()];
         out
     }
 
@@ -317,76 +334,139 @@ impl Crowd {
         let ring = SQUARES[2].y as usize * BLOCKS.x as usize + SQUARES[2].x as usize;
         for i in out.rings[ring].who.clone() { let w = &mut out.walks[i]; w.half = Vec2::new(32.5, 26.5); if w.walk == 0.0 { w.walk = 1.2; } }
         for i in first..first + marchers { out.walks.push(standing(site, middle + spot(i - first), i)); }
-        // Up to the middle of the streets round it, where they run to.
-        out.rings.push(Ring { middle, half: PAVED * 0.5 + Vec2::splat(14.0), who: first..first + marchers });
-        out.marchers = first..first + marchers;
+        out.rings.push(Ring { middle, half: PAVED * 0.5, who: first..first + marchers });
+        out.minds = vec![Mind::default(); out.walks.len()];
         out
     }
 
     /// Those who may be within `reach` metres of `at` (in the town's directions).
-    fn near(rings: &[Ring], at: Vec2, reach: f32) -> impl Iterator<Item = usize> + '_ {
-        rings.iter().filter(move |r| ((at - r.middle).abs() - r.half).max(Vec2::ZERO).length() < reach).flat_map(|r| r.who.clone())
+    fn near(&self, at: Vec2, reach: f32) -> impl Iterator<Item = usize> + '_ {
+        self.rings.iter().filter(move |r| ((at - r.middle).abs() - r.half).max(Vec2::ZERO).length() < reach).flat_map(|r| r.who.clone()).filter(|&i| !self.minds[i].loose)
+            .chain(self.loose.iter().map(|&i| i as usize))
     }
 
     /// Whether more than `few` people stand within `reach` metres of `at`.
     pub fn crowded(&self, site: &Site, at: Vec3, reach: f32, few: usize, time: f32) -> bool {
-        Self::near(&self.rings, site.inside(at), reach).filter(|&i| !self.walks[i].down && self.walks[i].at(time).distance_squared(at) < reach * reach).nth(few).is_some()
+        self.near(site.inside(at), reach).filter(|&i| !self.walks[i].down && self.walks[i].at(time).distance_squared(at) < reach * reach).nth(few).is_some()
     }
 
     /// Something goes off at `at`: whoever is within `reach` falls, and
-    /// everybody within `fright` runs. How many fell.
+    /// everybody within `fright` runs from it, those close by first. How many fell.
     pub fn startle(&mut self, site: &Site, at: Vec3, reach: f32, fright: f32, time: f32) -> u32 {
         let mut fell = 0;
         self.scares += 1;
-        for i in Self::near(&self.rings, site.inside(at), reach.max(fright)) {
+        let place = site.inside(at);
+        // Shots from about the same place are one place to run from.
+        match self.dangers.iter_mut().find(|d| d.0.distance(place) < 8.0) {
+            Some(d) => *d = (place, time),
+            None => { if self.dangers.len() >= 8 { self.dangers.remove(0); } self.dangers.push((place, time)); }
+        }
+        for i in self.near(place, reach.max(fright)).collect::<Vec<_>>() {
             let w = &mut self.walks[i];
             if w.down { continue; }
-            let far = w.at(time).distance(at);
-            if far < reach { w.fall(time); fell += 1; self.fallen.push(Fallen { who: i as u32, from: at, force: 1.15 - far / reach }); }
-            // Who runs already runs on.
-            // Who stood there does not stop again.
-            else if far < fright && !(w.running(time) && time - w.since < 2.5) {
-                let (speed, seconds) = (3.6 + 2.2 * dice(i, 9), 5.0 + 6.0 * dice(i ^ self.scares as usize, 10));
-                let again = w.runs > 0.0 && time - w.since < w.runs + 15.0;
-                let was = w.walk;
-                if was == 0.0 && self.marchers.contains(&i) { *w = off_the_square(site, w.at(time), i, time); }
-                if was == 0.0 { w.walk = if w.walk == 0.0 { 1.1 + 0.5 * dice(i, 5) } else { w.walk }; }
-                if was == 0.0 && self.marchers.contains(&i) { (w.run, w.runs) = (speed * w.walk.signum(), seconds + 6.0); }
-                else {
-                    w.flee(at, speed, seconds, time);
-                    // Who was running already does not turn round for the next
-                    // bang: they would all end up in the corners.
-                    if again { (w.walk, w.run) = (w.walk.abs() * was.signum(), speed * was.signum()); }
-                }
+            let p = w.at(time);
+            let far = p.distance(at);
+            if far < reach {
+                w.fall(time);
+                fell += 1;
+                self.fallen.push(Fallen { who: i as u32, from: at, force: 1.15 - far / reach });
+                self.changed.push(i as u32);
+                continue;
             }
-            else { continue; }
-            self.changed.push(i as u32);
+            if far >= fright { continue; }
+            let (luck, scared) = (dice(i ^ self.scares as usize, 10), time < self.minds[i].calm);
+            let to = Vec2::new(at.x - p.x, at.z - p.z);
+            let m = &mut self.minds[i];
+            m.calm = m.calm.max(time + 9.0 + 9.0 * luck);
+            // Who runs from it already runs on, who runs to it turns round.
+            if scared && w.running(time) && w.way(time).dot(to) < 0.3 * far { continue; }
+            // Fear goes through a crowd like a wave, and some freeze first.
+            let stunned = if scared { 0.1 } else { 0.05 + far * 0.012 + 0.3 * luck + if dice(i, 12) < 0.08 { 1.4 } else { 0.0 } };
+            m.due = m.due.min(time + stunned);
         }
         self.hit += fell;
         fell
     }
+
+    /// Whoever comes to the end of their way, or just got a fright, chooses the next.
+    pub fn tick(&mut self, site: &Site, time: f32) {
+        self.dangers.retain(|d| time - d.1 < DREAD);
+        let due: Vec<usize> = (0..self.minds.len()).filter(|&i| self.minds[i].due <= time).take(AT_ONCE).collect();
+        for i in due {
+            self.minds[i].due = f32::MAX;
+            if self.walks[i].down { continue; }
+            if !std::mem::replace(&mut self.minds[i].loose, true) { self.loose.push(i as u32); }
+            let p = self.walks[i].at(time);
+            let q = site.inside(p);
+            let luck = |n: u32| dice(i ^ (time * 60.0) as usize, n);
+            // Away from all of it, the nearest most.
+            let mut away = Vec2::ZERO;
+            let mut near = f32::MAX;
+            for d in &self.dangers { let v = q - d.0; near = near.min(v.length()); away += v / v.length_squared().max(4.0); }
+            let afraid = time < self.minds[i].calm;
+            let still = |w: &Walk, look: f32| Walk { along: w.reached(time), since: time, walk: 0.0, run: 0.0, runs: 0.0, facing: look, ..*w };
+            // Far enough off they stop and look back, and once it is over some
+            // stand about for a while.
+            if if afraid { near > 75.0 && luck(30) < 0.6 } else { luck(30) < 0.35 } {
+                let w = &mut self.walks[i];
+                let was = if w.run < 0.0 || w.walk < 0.0 { 0.0 } else { std::f32::consts::PI };
+                *w = still(w, was + (luck(31) - 0.5) * 1.2);
+                self.minds[i].due = time + if afraid { 1.5 + 3.0 * luck(32) } else { 5.0 + 20.0 * luck(32) };
+                self.changed.push(i as u32);
+                continue;
+            }
+            let ahead = if afraid { away.normalize_or(Vec2::from_angle(luck(33) * std::f32::consts::TAU)) } else { Vec2::from_angle(luck(33) * std::f32::consts::TAU) };
+            let (speed, want) = if afraid { (3.6 + 2.2 * dice(i, 9), 14.0 + 26.0 * luck(34)) } else { (1.0 + 0.5 * dice(i, 5), 12.0 + 30.0 * luck(34)) };
+            // Everybody has their own idea of away; round a house if one is there.
+            let own = (luck(35) - 0.5) * 1.3;
+            let side = if luck(36) < 0.5 { -1.0 } else { 1.0 };
+            let mut best = (0.0, ahead);
+            for turn in [0.0, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35] {
+                let dir = Vec2::from_angle((own + turn * side).clamp(-1.45, 1.45)).rotate(ahead);
+                let free = free_way(q, dir, want);
+                if free > best.0 { best = (free, dir); }
+                if free >= want.min(12.0) { break; }
+            }
+            let w = &mut self.walks[i];
+            if best.0 < 2.5 {
+                // Cornered: against the wall until there is a way out.
+                *w = still(w, std::f32::consts::PI);
+                self.minds[i].due = time + 0.8 + 1.5 * luck(37);
+            } else {
+                let to = site.place(best.1) - site.place(Vec2::ZERO);
+                *w = Walk::straight(p, Vec2::new(to.x, to.z).normalize(), best.0, speed, time);
+                self.minds[i].due = time + w.runs;
+            }
+            self.changed.push(i as u32);
+        }
+    }
+}
+
+/// How far somebody at `p` gets along `dir` (both in the town's directions), up
+/// to `want` metres: to a house, the market's fountain or the end of the town.
+fn free_way(p: Vec2, dir: Vec2, want: f32) -> f32 {
+    let mut free = want;
+    let per = 1.0 / Vec2::new(if dir.x.abs() < 1e-4 { 1e-4 } else { dir.x }, if dir.y.abs() < 1e-4 { 1e-4 } else { dir.y });
+    let edge = SIZE * 0.5 - Vec2::ONE;
+    let out = ((edge * per.signum() - p) * per).min_element();
+    free = free.min(out.max(0.0));
+    for b in blocks() {
+        let mut half = match SQUARES.iter().position(|s| *s == b) { None => BUILT * 0.5 + Vec2::splat(0.4), Some(0) => Vec2::splat(4.5), _ => continue };
+        let q = p - Site::block(b);
+        if (q.abs() - half).max_element() > free { continue; }
+        // Who stands right against the wall gets off along it.
+        if (q.abs() - half).max_element() < 0.0 { half -= Vec2::splat(0.35); }
+        let (a, c) = ((-half - q) * per, (half - q) * per);
+        let (enter, leave) = (a.min(c).max_element(), a.max(c).min_element());
+        if enter < leave && leave > 0.0 { free = free.min((enter - 0.3).max(0.0)); }
+    }
+    free
 }
 
 /// Where the `n`th marcher stands on the square, from its middle.
 pub fn spot(n: usize) -> Vec2 {
     let deep = dice(n, 41).powf(0.7);
     Vec2::new((dice(n, 40) - 0.5) * 58.0 * (0.55 + 0.45 * deep), -21.0 + 44.0 * deep)
-}
-
-/// The way of a marcher who runs from the square: straight back from the
-/// soldiers, along the street there to one side, and round by the side street.
-fn off_the_square(site: &Site, from: Vec3, i: usize, time: f32) -> Walk {
-    let block = Site::block(SQUARES[2]);
-    let q = site.inside(from) - block;
-    let side = if q.x + 40.0 * (dice(i, 46) - 0.5) < 0.0 { -1.0f32 } else { 1.0 };
-    let quarter = |v: f32| (v * 4.0).round() / 4.0;
-    let half = Vec2::new(quarter((side * (38.0 + 8.0 * dice(i, 47)) - q.x).abs() * 0.5), quarter((q.y + 1.5 + 32.0 + 8.0 * dice(i, 48)) * 0.5));
-    // They are at the front end of a side of it.
-    let middle = block + Vec2::new(q.x + side * half.x, q.y + 1.5 - half.y);
-    let straight = 2.0 * (half - Vec2::splat(1.5));
-    let bend = 1.5 * std::f32::consts::FRAC_PI_2;
-    let along = if side > 0.0 { 2.0 * straight.x + straight.y + 3.0 * bend } else { straight.x + straight.y + bend };
-    Walk { middle: site.place(middle) + Vec3::Y * KERB, yaw: -site.heading, half, along, since: time, walk: side * (1.1 + 0.5 * dice(i, 5)), run: 0.0, runs: 0.0, facing: 0.0, down: false }
 }
 
 /// Somebody who stands at `p` and looks at +y, give or take: on the edge of a
@@ -422,6 +502,8 @@ impl City {
     pub fn shell(&mut self, at: Vec3, time: f32) -> u32 { self.crowd.startle(&self.site, at, SHELL, FRIGHT, time) }
     pub fn missile(&mut self, at: Vec3, time: f32) -> u32 { self.crowd.startle(&self.site, at, MISSILE, FRIGHT * 1.5, time) }
     pub fn rifle(&mut self, at: Vec3, time: f32) { self.crowd.startle(&self.site, at, 0.0, RIFLE_FRIGHT, time); }
+    /// An anti-aircraft gun fires.
+    pub fn cannon(&mut self, at: Vec3, time: f32) { self.crowd.startle(&self.site, at, 0.0, FRIGHT, time); }
     /// Nobody may shoot at the soldiers yet.
     pub fn hold_fire(&self) -> bool { self.standoff.as_ref().is_some_and(|s| s.mood < Mood::Shooting) }
     /// It stands in the open before the marchers; the others watch from roofs
@@ -448,7 +530,8 @@ impl City {
         self.crowd.fallen.push(Fallen { who: i as u32, from: at.lerp(from, 0.02) + Vec3::Y * 1.2, force: 0.06 });
         self.crowd.changed.push(i as u32);
         s.lost += 1;
-        self.crowd.startle(&self.site, at, 0.0, 34.0, time);
+        // They run from who shot, not from who fell.
+        self.crowd.startle(&self.site, from, 0.0, from.distance(at) + 26.0, time);
         Some(at)
     }
     pub fn loss(&self) -> Option<Loss> {
@@ -594,20 +677,46 @@ mod tests {
         assert!(crowd.walks[3000..].iter().all(|w| site.inside(w.at(0.0)).y - middle.y < 25.0));
     }
 
+    /// Whatever goes off, everybody gets away from it their own way: not
+    /// towards it, not through a wall and without a jump.
     #[test]
-    fn marchers_run_from_the_square_without_a_jump() {
+    fn people_scatter_from_where_it_goes_off() {
         let (site, houses) = (site(), houses(&site()));
-        let mut crowd = Crowd::marching(&site, 3000, 1500);
         let middle = Site::block(SQUARES[2]);
-        let before: Vec<Vec3> = crowd.walks[1500..].iter().map(|w| w.at(20.0)).collect();
-        crowd.startle(&site, site.place(middle + Vec2::Y * 24.0), 0.0, 90.0, 20.0);
-        for (w, p) in crowd.walks[1500..].iter().zip(&before) {
-            assert!(w.at(20.0).distance(*p) < 0.02, "{} from {p}", w.at(20.0));
-            assert!(site.inside(w.at(21.0)).y < site.inside(*p).y - 2.0);
-            for t in 0..80 { let p = w.at(20.0 + t as f32); assert!(village::roofs(&houses, p.x, p.z).is_none(), "{p}"); }
+        for spot in [Vec2::Y * 24.0, Vec2::ZERO, Vec2::new(-20.0, -10.0)] {
+            let mut crowd = Crowd::marching(&site, 4000, 1500);
+            let at = site.place(middle + spot);
+            let place = |c: &Crowd, t: f32| -> Vec<Vec3> { c.walks.iter().map(|w| w.at(t)).collect() };
+            let before = place(&crowd, 20.0);
+            crowd.startle(&site, at, 0.0, FRIGHT, 20.0);
+            let step = 1.0 / 60.0;
+            let mut last = before.clone();
+            let mut slowest = 0.0f32;
+            for k in 1..=(40.0 / step) as usize {
+                let t = 20.0 + k as f32 * step;
+                let clock = std::time::Instant::now();
+                crowd.tick(&site, t);
+                slowest = slowest.max(clock.elapsed().as_secs_f32());
+                let now = place(&crowd, t);
+                for (i, (a, b)) in last.iter().zip(&now).enumerate() {
+                    assert!(a.distance(*b) < 0.15, "{i} jumps from {a} to {b} at {t}");
+                    if k % 30 == 0 { assert!(village::roofs(&houses, b.x, b.z).is_none(), "{i} in a house at {b}"); }
+                }
+                last = now;
+                if k == 240 {
+                    let who: Vec<usize> = (0..before.len()).filter(|&i| before[i].distance(at) < FRIGHT * 0.8).collect();
+                    let nearer = who.iter().filter(|&&i| last[i].distance(at) < before[i].distance(at) - 1.0).count();
+                    assert!(nearer * 50 < who.len(), "{nearer} of {} came nearer", who.len());
+                    let gone = who.iter().filter(|&&i| last[i].distance(at) > before[i].distance(at) + 5.0).count();
+                    assert!(gone * 10 > who.len() * 8, "{gone} of {} got away", who.len());
+                    // Every which way: no eighth of the circle has a third of them.
+                    let mut ways = [0; 8];
+                    for &i in &who { let d = last[i] - before[i]; ways[((d.z.atan2(d.x) / std::f32::consts::TAU + 1.0) * 8.0) as usize % 8] += 1; }
+                    assert!(spot != Vec2::ZERO || ways.iter().all(|n| n * 3 < who.len()), "{ways:?}");
+                }
+            }
+            println!("slowest tick {:.2} ms", slowest * 1e3);
         }
-        let on_square = |t: f32| crowd.walks[1500..].iter().filter(|w| ((site.inside(w.at(t)) - middle).abs() - PAVED * 0.5).max_element() < 0.0).count();
-        assert!(on_square(20.0) == 1500 && on_square(32.0) < 300, "{}", on_square(32.0));
     }
 
     #[test]
@@ -620,10 +729,11 @@ mod tests {
         assert!(crowd.crowded(&site, at, 12.0, 3, 50.0) && about > 100);
         let fell = crowd.startle(&site, at, 12.0, FRIGHT, 50.0);
         assert_eq!((fell, crowd.hit), (close as u32, close as u32));
+        for k in 0..480 { crowd.tick(&site, 50.0 + k as f32 / 60.0); }
         assert!(crowd.changed.len() >= about);
-        assert!(near(&crowd, 20.0, 58.0) < about);
+        assert!(near(&crowd, 20.0, 58.0) < about / 4);
         // Those far off never heard of it.
-        assert!(crowd.changed.len() < 3500);
+        assert!(crowd.loose.len() < 2500, "{}", crowd.loose.len());
     }
 
     /// Over the bare square of the march, 120 m up, the soldiers before it.
@@ -666,7 +776,7 @@ mod tests {
         let c = w.plan.city.as_ref().unwrap();
         let s = c.standoff.as_ref().unwrap();
         assert!(!w.hold_fire() && s.lost > 0 && shots, "{} lost", s.lost);
-        let ran = c.crowd.walks[s.marchers.clone()].iter().filter(|w| w.walk != 0.0).count();
+        let ran = c.crowd.minds[s.marchers.clone()].iter().filter(|m| m.loose).count();
         assert!(ran > s.marchers.len() / 2, "{ran} ran");
     }
 

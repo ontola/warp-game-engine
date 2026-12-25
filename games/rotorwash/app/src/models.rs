@@ -231,43 +231,60 @@ pub fn truck(m: &Livery) -> Vec<Vec<Primitive>> {
     out.all
 }
 
-/// A twin anti-aircraft gun on a two-wheeled carriage, muzzles towards -Z:
-/// the carriage, the seat, both barrels, both shields, both wheels.
+/// What the barrels of the anti-aircraft gun tip about, and where the gunner
+/// on its turning platform has his feet.
+pub const TRUNNION: Vec3 = Vec3::new(0.0, 1.66, -0.05);
+pub const GUN_POST: Vec3 = Vec3::new(0.0, 0.50, 1.08);
+
+/// A twin anti-aircraft gun, dug in, muzzles level towards -Z. The carriage
+/// stands; the mount with its platform and both shields turn on it, and both
+/// barrels tip as well; both wheels are off and lean on the sandbags.
 pub fn gun(m: &Livery) -> Vec<Vec<Primitive>> {
     let mut out = Parts::new(GUN_PARTS);
     out.all[0] = vec![
-        rbox(m.body, at(v(0.0, 0.42, 0.0)), v(1.05, 0.22, 1.7), 0.06, 3),
-        lathe(m.body, &[(0.0, 0.0), (0.62, 0.0), (0.62, 0.10), (0.44, 0.20), (0.40, 0.42), (0.0, 0.42)], 28, at(v(0.0, 0.52, 0.0))),
-        rbox(m.engine, at(v(0.0, 1.30, 0.10)), v(0.44, 0.40, 0.90), 0.05, 3),
+        rbox(m.body, at(v(0.0, 0.20, 0.0)), v(1.05, 0.20, 1.5), 0.06, 3),
+        lathe(m.body, &[(0.0, 0.0), (0.62, 0.0), (0.62, 0.08), (0.44, 0.16), (0.42, 0.20), (0.0, 0.20)], 28, at(v(0.0, 0.26, 0.0))),
     ];
-    // The gunner's seat and sight.
     out.all[1] = vec![
-        rbox(m.canvas, at(v(-0.52, 1.02, 0.62)), v(0.38, 0.10, 0.36), 0.04, 3),
-        rbox(m.canvas, turned(Quat::from_rotation_x(0.2), v(-0.52, 1.28, 0.82)), v(0.38, 0.46, 0.08), 0.035, 3),
-        rod(m.metal, v(-0.42, 1.40, 0.30), v(-0.42, 1.72, 0.12), 0.025),
-        lathe(m.metal, &[(0.10, 0.0), (0.12, 0.0), (0.12, 0.02), (0.10, 0.02)], 20, turned(Quat::from_rotation_x(-1.2), v(-0.42, 1.76, 0.10))),
+        lathe(m.engine, &[(0.0, 0.0), (0.40, 0.0), (0.36, 0.16), (0.20, 0.30), (0.17, 0.80), (0.0, 0.80)], 24, at(v(0.0, 0.46, 0.0))),
+        rbox(m.engine, at(v(0.0, 1.50, 0.12)), v(0.26, 0.50, 0.66), 0.05, 3),
+        // The platform he stands on, and the arm that carries it round.
+        rbox(m.metal, at(v(0.0, 0.47, 1.05)), v(0.95, 0.05, 0.80), 0.015, 1),
+        bar(m.body, v(0.0, 0.52, 0.2), v(0.0, 0.42, 1.2), 0.20, 0.08, Vec3::Y),
+        // Two handles behind the breech, and the ring he looks through.
+        rod(m.metal, v(0.0, 1.62, 0.44), v(0.0, 1.70, 0.66), 0.028),
+        rod(m.metal, v(-0.17, 1.72, 0.68), v(0.17, 1.72, 0.68), 0.020),
+        rod(m.metal, v(0.0, 1.74, 0.10), v(0.0, 2.06, 0.02), 0.018),
+        lathe(m.metal, &[(0.11, 0.0), (0.13, 0.0), (0.13, 0.02), (0.11, 0.02)], 20, turned(Quat::from_rotation_x(-1.4), v(0.0, 2.16, 0.0))),
     ];
-    let up = Quat::from_rotation_x(0.62);
     for (j, s) in [-1.0f32, 1.0].into_iter().enumerate() {
-        // A stepped barrel with a cooling jacket and flash hider.
+        // A stepped barrel with a cooling jacket and flash hider, and its box of rounds.
         out.part(2 + j);
         out.push(lathe(m.metal, &[(0.0, 0.0), (0.085, 0.0), (0.085, 0.55), (0.055, 0.62), (0.048, 1.75), (0.042, 1.78), (0.042, 1.95), (0.075, 2.12), (0.060, 2.12), (0.0, 2.05)], 18,
-            turned(up * Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), v(s * 0.21, 1.38, -0.12))));
-        out.push(rbox(m.body, at(v(s * 0.46, 1.32, 0.05)), v(0.30, 0.36, 0.52), 0.03, 1));
+            turned(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), v(s * 0.24, 1.66, 0.12))));
+        out.push(rbox(m.engine, at(v(s * 0.24, 1.66, 0.12)), v(0.20, 0.24, 0.72), 0.04, 2));
+        out.push(rbox(m.body, at(v(s * 0.48, 1.66, 0.08)), v(0.26, 0.38, 0.46), 0.03, 1));
         out.part(4 + j);
-        out.push(rbox(m.body, turned(Quat::from_rotation_y(s * 0.28) * Quat::from_rotation_x(0.12), v(s * 0.72, 1.42, -0.42)), v(0.72, 0.82, 0.03), 0.012, 1));
-        wheel(m, &mut out.all[6 + j], v(s * 0.92, 0.42, 0.55), 0.42, 0.24);
+        out.push(rbox(m.body, turned(Quat::from_rotation_y(s * 0.28) * Quat::from_rotation_x(0.12), v(s * 0.80, 1.52, -0.42)), v(0.62, 0.95, 0.03), 0.012, 1));
+        out.push(bar(m.metal, v(s * 0.16, 1.40, 0.0), v(s * 0.72, 1.42, -0.38), 0.05, 0.05, Vec3::Y));
+        let mut off = Vec::new();
+        wheel(m, &mut off, v(0.42 * s, 0.0, 0.0), 0.42, 0.24);
+        let lean = turned(Quat::from_rotation_y(0.75 * s) * Quat::from_rotation_z(-0.22 * s), v(s * 1.75, 0.41, 1.35));
+        out.all[6 + j] = off.into_iter().map(|p| super::kit::place(p, lean * at(v(-0.42 * s, 0.0, 0.0)))).collect();
         // Outriggers down on their pads.
         out.part(0);
-        out.push(bar(m.body, v(s * 0.35, 0.40, -0.55), v(s * 1.35, 0.14, -1.35), 0.10, 0.12, Vec3::Y));
-        out.push(lathe(m.metal, &[(0.0, 0.0), (0.20, 0.0), (0.20, 0.04), (0.05, 0.09), (0.05, 0.22), (0.0, 0.22)], 18, at(v(s * 1.35, 0.0, -1.35))));
+        for z in [-1.0f32, 1.0] {
+            out.push(bar(m.body, v(s * 0.35, 0.22, z * 0.45), v(s * 1.25, 0.10, z * 1.25), 0.10, 0.10, Vec3::Y));
+            out.push(lathe(m.metal, &[(0.0, 0.0), (0.20, 0.0), (0.20, 0.04), (0.05, 0.08), (0.05, 0.16), (0.0, 0.16)], 18, at(v(s * 1.25, 0.0, z * 1.25))));
+        }
+        // Rounds in crates for the next minute.
+        out.push(rbox(m.canvas, turned(Quat::from_rotation_y(0.3 * s), v(s * 1.55, 0.16, 0.35)), v(0.42, 0.32, 0.72), 0.02, 1));
     }
-    out.push(bar(m.body, v(0.0, 0.42, 0.6), v(0.0, 0.18, 2.4), 0.12, 0.14, Vec3::Y));
-    // Sandbags round the front.
-    for k in 0..11 {
-        for row in 0..2 {
-            let a = -1.25 + (k as f32 + row as f32 * 0.5) * 0.25;
-            out.push(rbox(m.canvas, turned(Quat::from_rotation_y(-a), v(a.sin() * 2.15, 0.13 + row as f32 * 0.20, -a.cos() * 2.15)), v(0.56, 0.22, 0.34), 0.10, 1));
+    // Sandbags all round but for the way in at the back.
+    for row in 0..3 {
+        for k in 0..20 {
+            let a = -2.5 + (k as f32 + (row % 2) as f32 * 0.5) * 0.25;
+            out.push(rbox(m.canvas, turned(Quat::from_rotation_y(-a), v(a.sin() * 2.35, 0.11 + row as f32 * 0.19, -a.cos() * 2.35)), v(0.58, 0.21, 0.34), 0.10, 1));
         }
     }
     out.all

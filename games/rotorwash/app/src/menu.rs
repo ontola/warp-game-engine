@@ -21,7 +21,8 @@ pub enum Sortie {
 
 impl Sortie {
     const ALL: [(Sortie, &'static str, &'static str); 5] = [(Sortie::Guns, "guns", "Story 1: Open Sky"), (Sortie::Protest, "protest", "Story 2: Hold Fire"), (Sortie::Escort, "escort", "Story 3: Road Home"), (Sortie::Camp, "camp", "Extra: Ridge Watch"), (Sortie::City, "city", "Extra: Market Day")];
-    fn index(self) -> usize { Self::ALL.iter().position(|s| s.0 == self).unwrap() }
+    pub fn all() -> impl Iterator<Item = Self> { Self::ALL.iter().map(|s| s.0) }
+    pub fn index(self) -> usize { Self::ALL.iter().position(|s| s.0 == self).unwrap() }
     /// What follows it in the story, none after its end.
     pub fn next(self) -> Option<Self> { match self { Sortie::Guns => Some(Sortie::Protest), Sortie::Protest => Some(Sortie::Escort), _ => None } }
     /// The one below it in the menu, round and round.

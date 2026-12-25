@@ -97,9 +97,13 @@ fn hands(man: &Man, kind: TargetKind) -> Hands {
     match kind {
         TargetKind::Rocket => on([Vec3::new(0.15, 1.47, -0.30), Vec3::new(0.10, 1.50, -0.56)], true),
         TargetKind::Pickup => on([Vec3::new(0.075, 1.22, -0.37), Vec3::new(-0.075, 1.22, -0.37)], false),
-        _ => Hands::Rifle,
+        TargetKind::Aa => on([Vec3::new(0.10, 1.21, -0.38), Vec3::new(-0.10, 1.21, -0.38)], false),
+        TargetKind::Man | TargetKind::Truck | TargetKind::Car => Hands::Rifle,
     }
 }
+
+/// Somebody stands at a gun on it.
+pub fn manned(kind: TargetKind) -> bool { matches!(kind, TargetKind::Pickup | TargetKind::Rocket | TargetKind::Aa) }
 
 /// The joint each segment of the ragdoll moves with.
 const BONES: [&str; SEGMENTS] = ["Hips", "Spine2", "Head", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm", "LeftUpLeg", "LeftLeg", "RightUpLeg", "RightLeg"];
@@ -565,7 +569,7 @@ pub fn skins(targets: &[Target], sorties: &[usize]) -> (Vec<Option<usize>>, Vec<
     let mut taken = std::collections::HashSet::new();
     let worn = targets.iter().enumerate().map(|(k, t)| {
         if sorties.contains(&k) { taken.clear(); }
-        if !matches!(t.kind, TargetKind::Man | TargetKind::Pickup | TargetKind::Rocket) { return None; }
+        if t.kind != TargetKind::Man && !manned(t.kind) { return None; }
         let man = who(k, t.kind);
         let n = (0..skins.len()).find(|n| skins[*n] == man && !taken.contains(n)).unwrap_or_else(|| { skins.push(man); skins.len() - 1 });
         taken.insert(n);
@@ -580,8 +584,9 @@ pub fn who(k: usize, kind: TargetKind) -> usize { match kind { TargetKind::Picku
 /// Which of the men the body in the town's place `n` is, and in which shirt.
 pub fn citizen(n: usize) -> (usize, usize) { (MEN + n % FOLK, n % SHIRTS.len()) }
 
-/// Where the man on a pick-up at `stood` has his feet, `swing` round.
+/// Where the man on a pick-up or at a gun at `stood` has his feet, `swing` round.
 pub fn post(stood: Affine3A, kind: TargetKind, swing: f32) -> Affine3A {
+    if kind == TargetKind::Aa { return stood * Affine3A::from_rotation_y(-swing) * at(crate::models::GUN_POST); }
     let rockets = kind == TargetKind::Rocket;
     let about = if rockets { crate::models::on_bed(true) } else { Vec3::Z * 0.95 };
     stood * at(about) * Affine3A::from_rotation_y(-swing) * at(crate::models::on_bed(rockets) - about)
@@ -600,6 +605,8 @@ struct Aim {
 
 impl Default for Aim { fn default() -> Self { let ease = Act { ready: 0.0, ..Act::default() }; Self { was: ease, now: ease, stepping: false, step: 0.0, kick: 0.0 } } }
 
+/// The anti-aircraft guns turn to it from this far.
+const GUARDS: f32 = 1900.0;
 /// From this near they aim at the aircraft; further off they only watch it.
 const RANGE: f32 = 430.0;
 /// Men this near to each other talk, metres.
@@ -615,7 +622,7 @@ fn dice(a: u32, b: u32) -> f32 {
 fn wrap(a: f32) -> f32 { (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI }
 
 /// The ground's height under `p` and which way is up from it.
-fn lie(p: Vec3, ground: &impl Fn(f32, f32) -> f32) -> (Vec3, Vec3) {
+pub(crate) fn lie(p: Vec3, ground: &impl Fn(f32, f32) -> f32) -> (Vec3, Vec3) {
     let h = |x: f32, z: f32| ground(p.x + x, p.z + z);
     (Vec3::new(p.x, h(0.0, 0.0), p.z), Vec3::new(h(-0.6, 0.0) - h(0.6, 0.0), 1.2, h(0.0, -0.6) - h(0.0, 0.6)).normalize_or(Vec3::Y))
 }
@@ -644,11 +651,12 @@ impl Bodies {
         for (k, (a, t)) in self.aims.iter_mut().zip(targets).enumerate() {
             a.was = a.now;
             let foot = t.kind == TargetKind::Man;
-            if !(foot || matches!(t.kind, TargetKind::Pickup | TargetKind::Rocket)) || !t.standing() { continue; }
+            if !(foot || manned(t.kind)) || !t.standing() { continue; }
             let seed = k as f32 * 1.7;
             let slow = |rate: f32, shift: f32| (time * rate + seed * shift).sin();
             let bearing = |p: Vec3| { let to = p - t.pos - Vec3::Y * 1.5; (wrap(to.x.atan2(-to.z) - t.heading), to.y.atan2(to.with_y(0.0).length()).clamp(-0.6, 0.95)) };
-            let mark = marks[k].or((t.pos.distance(eye) < WARY).then_some(eye));
+            // The guns are there for the aircraft: they follow it from far off.
+            let mark = marks[k].or((t.pos.distance(eye) < if t.kind == TargetKind::Aa { GUARDS } else { WARY }).then_some(eye));
             // Nobody stands like a statue.
             let breath = 0.007 * slow(1.9, 1.0) + 0.005 * slow(0.7, 1.3);
             let (mut talk, mut hand, mut nod) = (0.0, Vec3::ZERO, 0.0);
@@ -697,7 +705,8 @@ impl Bodies {
                 ease(&mut n.head, rest.clamp(-0.8, 0.8), 7.0, 4.0);
             } else {
                 // The gun on a truck reaches all but over the driver's head.
-                n.turn += ((yaw.clamp(-2.2, 2.2) - n.turn) * 4.0).clamp(-1.8, 1.8) * dt;
+                if t.kind == TargetKind::Aa { n.turn += (wrap(yaw - n.turn) * 4.0).clamp(-1.1, 1.1) * dt; }
+                else { n.turn += ((yaw.clamp(-2.2, 2.2) - n.turn) * 4.0).clamp(-1.8, 1.8) * dt; }
             }
             a.kick *= 1.0 - 14.0 * dt;
             // He shifts his weight from one leg to the other now and then.
@@ -744,6 +753,9 @@ impl Bodies {
 
     /// How far the man on truck `k`, and his gun, have turned.
     pub fn swing(&self, k: usize, alpha: f32) -> f32 { self.aims.get(k).map_or(0.0, |a| a.was.turn + (a.now.turn - a.was.turn) * alpha) }
+
+    /// How far up the gun of target `k` points.
+    pub fn tilt(&self, k: usize, alpha: f32) -> f32 { self.act(k, alpha).weapon.max(-0.12) }
 
     /// Target `k`, who stood there until now, is hit by a burst at `from`,
     /// `force` 0 (its edge) to 1 (on him) and more. Gives how much blood flies.
