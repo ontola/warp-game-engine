@@ -464,7 +464,7 @@ fn dr_lay(p: vec3<f32>, jx: vec3<f32>, jy: vec3<f32>, n: vec3<f32>) -> DrAt {
 // The ground at p: each material's look, blended by weight and by height so
 // rock pokes through grass and snow fills the hollows before it covers all.
 // Only the materials present here are worked out.
-fn dr_blend(p: vec3<f32>, jx: vec3<f32>, jy: vec3<f32>, n: vec3<f32>, fw: f32, g: DrGround) -> DrMat {
+fn dr_blend(p: vec3<f32>, jx: vec3<f32>, jy: vec3<f32>, n: vec3<f32>, fw: f32, g: DrGround, loose: f32) -> DrMat {
     let grass_w = max(0.0, 1.0 - g.m.x - g.m.y - g.m.z - g.m.w);
     let none = DrMat(vec3<f32>(0.0), vec3<f32>(0.0), 0.0);
     // Written out, not in arrays with loops over them: a graphics card keeps
@@ -479,7 +479,7 @@ fn dr_blend(p: vec3<f32>, jx: vec3<f32>, jy: vec3<f32>, n: vec3<f32>, fw: f32, g
     let on_grass = grass_w > 0.01;
     if on_grass { grass = dr_grass(l, fw); }
     if on.y { soil = dr_soil(l, fw, g.wear, g.sand * smoothstep(0.78, 0.92, n.y)); }
-    if on.x { rock = dr_rock(p, jx, jy, n, fw, 1.0); }
+    if on.x { rock = dr_rock(p, jx, jy, n, fw, loose); }
     if on.z { snow = dr_snow(l, fw); }
     if on.w { litter = dr_litter(l, fw); }
     // One material alone has no edge.
@@ -632,42 +632,56 @@ fn dr_ice(uv: vec2<f32>, tint: vec3<f32>, n: vec3<f32>, fw: f32) -> SurfaceOut {
     return SurfaceOut(ic, n, mix(0.62, 0.8, max(frost, dust)), 0.0, vec3<f32>(0.0));
 }
 
-fn dr_ground_surface(s: SurfaceIn) -> SurfaceOut {
-    let facet = dr_facet(s);
-    let sn = select(s.n, -s.n, dot(s.n, s.dir) > 0.0);
-    let ns = normalize(sn);
-    // Rounded off towards the slope's own normal, except across a real
-    // edge (a ledge, a cliff top), which stays crisp.
-    let crease = smoothstep(0.08, 0.3, 1.0 - dot(facet, ns));
-    let n = normalize(mix(facet, ns, DR_ROUND * (1.0 - crease)));
-    let k = surface_corner(s);
-    let col = k.a.rgb;
+// Ground, and the stone of boulders and rocks: one path, because every place
+// that calls dr_rock or dr_ice puts another copy of it in the shader, and
+// each copy costs every pixel registers, also where nothing reaches it.
+fn dr_ground_surface(s: SurfaceIn, facet: vec3<f32>, k: SurfaceCorner) -> SurfaceOut {
     let fw = max(max(length(s.dx), length(s.dy)), 1e-4);
+    let col = k.a.rgb;
+    let stone = s.kind == 3u && s.uv0.y < 3.5;
+    var n = facet;
+    var ice = s.kind == 3u && !stone;
+    var ice_tint = col;
     // Built surfaces (asphalt, planks, roofs, ice) keep their colour. A
     // kicker's planks run right down to the ground: a triangle that touches
     // wood is all wood, so its sides don't end in grass teeth.
-    let wood = k.c.z > 0.002;
-    if wood || k.d.w > 0.5 {
-        let flat_c = k.d.rgb / max(k.d.w, 1e-3);
-        let uv = s.p.xz;
-        if wood {
-            // Boards nailed across the run on top; on the sides they stand up.
-            let side = abs(facet.y) < 0.55;
-            let across = select(uv, vec2<f32>(s.p.y, uv.x + uv.y), side);
-            let wd = warp_wood(across, flat_c * select(1.0, 0.62, side), fw);
-            return SurfaceOut(wd.albedo, n, wd.rough, 0.0, vec3<f32>(0.0));
+    if s.kind == 1u {
+        let sn = select(s.n, -s.n, dot(s.n, s.dir) > 0.0);
+        let ns = normalize(sn);
+        // Rounded off towards the slope's own normal, except across a real
+        // edge (a ledge, a cliff top), which stays crisp.
+        let crease = smoothstep(0.08, 0.3, 1.0 - dot(facet, ns));
+        n = normalize(mix(facet, ns, DR_ROUND * (1.0 - crease)));
+        let wood = k.c.z > 0.002;
+        if wood || k.d.w > 0.5 {
+            let flat_c = k.d.rgb / max(k.d.w, 1e-3);
+            let uv = s.p.xz;
+            if wood {
+                // Boards nailed across the run on top; on the sides they stand up.
+                let side = abs(facet.y) < 0.55;
+                let across = select(uv, vec2<f32>(s.p.y, uv.x + uv.y), side);
+                let wd = warp_wood(across, flat_c * select(1.0, 0.62, side), fw);
+                return SurfaceOut(wd.albedo, n, wd.rough, 0.0, vec3<f32>(0.0));
+            }
+            ice = k.a.w > 0.5 * k.d.w;
+            ice_tint = flat_c;
+            if !ice {
+                let asph = warp_asphalt(uv, flat_c, fw);
+                return SurfaceOut(asph.albedo, n, asph.rough, 0.0, vec3<f32>(0.0));
+            }
         }
-        if k.a.w > 0.5 * k.d.w { return dr_ice(uv, flat_c, n, fw); }
-        let asph = warp_asphalt(uv, flat_c, fw);
-        return SurfaceOut(asph.albedo, n, asph.rough, 0.0, vec3<f32>(0.0));
     }
-    let g = DrGround(k.b, k.c.x, k.c.y);
+    if ice { return dr_ice(s.p.xz, ice_tint, n, fw); }
+    var g = DrGround(k.b, k.c.x, k.c.y);
+    if stone { g = DrGround(vec4<f32>(1.0, 0.0, 0.0, 0.0), 0.0, 0.0); }
+    var m: DrMat;
+    if SURFACE_LOW_DETAIL {
+        if stone { m = dr_rock_low(s.p, s.dx, s.dy, n, fw); } else { m = dr_blend_low(s.p, s.dx, s.dy, n, fw, g); }
+    } else { m = dr_blend(s.p, s.dx, s.dy, n, fw, g, select(1.0, 0.0, stone)); }
     // The tint: how the palette's colour differs from the plain materials.
     let grass_w = max(0.0, 1.0 - g.m.x - g.m.y - g.m.z - g.m.w);
     let plain = DR_GRASS * grass_w + DR_SOIL * g.m.y + DR_ROCK * g.m.x + DR_SNOW * g.m.z + DR_LITTER * g.m.w;
     let tint = clamp(col / max(plain, vec3<f32>(1e-3)), vec3<f32>(0.25), vec3<f32>(3.0));
-    var m: DrMat;
-    if SURFACE_LOW_DETAIL { m = dr_blend_low(s.p, s.dx, s.dy, n, fw, g); } else { m = dr_blend(s.p, s.dx, s.dy, n, fw, g); }
     let bn = warp_bump(n, s.dx, s.dy, m.h.y - m.h.x, m.h.z - m.h.x);
     return SurfaceOut(m.c * tint, bn, m.r, 0.0, vec3<f32>(0.0));
 }
@@ -727,9 +741,11 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
     if s.kind == 2u {
         return dr_water(s);
     }
-    if s.kind == 1u { return dr_ground_surface(s); }
     let n = dr_facet(s);
-    let col = surface_corner(s).a.rgb;
+    let k = surface_corner(s);
+    let col = k.a.rgb;
+    // Finish 4 is ice, 3 stone.
+    if s.kind == 1u || (s.kind == 3u && s.uv0.y > 2.5 && s.uv0.y < 4.5) { return dr_ground_surface(s, n, k); }
     if s.kind == 3u {
         if s.uv0.y > 4.5 {
             // Bikes and helmets: smooth normals. 5 cloth and plastic, 6 paint,
@@ -737,18 +753,6 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
             let f = u32(s.uv0.y + 0.5);
             let rough = select(select(select(0.72, 0.24, f == 6u), 0.3, f == 7u), 0.88, f == 8u);
             return SurfaceOut(col, s.n, rough, select(0.0, 1.0, f == 7u), vec3<f32>(0.0));
-        }
-        if s.uv0.y > 3.5 {
-            let fw = max(max(length(s.dx), length(s.dy)), 1e-4);
-            return dr_ice(s.p.xz, col, n, fw);
-        }
-        if s.uv0.y > 2.5 {
-            // Stone: boulders and rocks.
-            let fw = max(max(length(s.dx), length(s.dy)), 1e-4);
-            var r: DrMat;
-            if SURFACE_LOW_DETAIL { r = dr_rock_low(s.p, s.dx, s.dy, n, fw); } else { r = dr_rock(s.p, s.dx, s.dy, n, fw, 0.0); }
-            let tint = clamp(col / DR_ROCK, vec3<f32>(0.25), vec3<f32>(3.0));
-            return SurfaceOut(r.c * tint, warp_bump(n, s.dx, s.dy, r.h.y - r.h.x, r.h.z - r.h.x), r.r, 0.0, vec3<f32>(0.0));
         }
         if s.uv0.y > 1.5 {
             // Markers that must read in any light: they glow in their colour.
