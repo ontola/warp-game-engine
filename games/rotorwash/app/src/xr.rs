@@ -142,6 +142,9 @@ pub struct VrGame {
     glass_at: Vec3,
     /// The nose camera's picture is being drawn for a display.
     feeding: bool,
+    /// Frames still to draw the camera's picture in, seen or not: the first
+    /// time makes its buffers, and that belongs to the loading.
+    warming: u8,
     /// Left and right hand, and what each holds, in the seat's frame.
     palms: [Option<Pose>; 2],
     holds: [Option<Hold>; 2],
@@ -187,7 +190,7 @@ impl VrGame {
         // Snap turn would turn you out of your seat: the right stick flies.
         let mut space = PlaySpace::new(0.0);
         space.snap_degrees = 0.0;
-        Self { game, renderer: None, scene: None, output: None, sight: None, panel: None, glass_at: GLASS_AHEAD, feeding: false, palms: [None; 2], holds: [None; 2], grips: [None; 2], tips: [None; 2], fingers: Default::default(), grabs: [None; 2], acts: Default::default(), buzz: [0.0; 2], followed: [Vec2::ZERO; 2], gunning: false, round: None, space, accumulator: 0.0, pending: 0, gaze: Vec3::NEG_Z, head_dir: Vec3::NEG_Z, loading: std::time::Instant::now(), passes: None }
+        Self { game, renderer: None, scene: None, output: None, sight: None, panel: None, glass_at: GLASS_AHEAD, feeding: false, warming: 0, palms: [None; 2], holds: [None; 2], grips: [None; 2], tips: [None; 2], fingers: Default::default(), grabs: [None; 2], acts: Default::default(), buzz: [0.0; 2], followed: [Vec2::ZERO; 2], gunning: false, round: None, space, accumulator: 0.0, pending: 0, gaze: Vec3::NEG_Z, head_dir: Vec3::NEG_Z, loading: std::time::Instant::now(), passes: None }
     }
 
     /// The seat the room is carried by: the crew eye on the aircraft.
@@ -571,7 +574,9 @@ impl warp_xr::Game for VrGame {
         };
         // Once shown it stays a little longer, not to flicker at the edge.
         let near = if self.feeding { FEED_REACH - 0.05 } else { FEED_REACH };
-        let feed = !full && display.is_some_and(|at| self.gaze.dot((Vec3::from(at) - g.world.eye(view.seat)).normalize()) > near);
+        let warming = self.warming > 0 && self.renderer.is_some();
+        if warming { self.warming -= 1; }
+        let feed = !full && (warming || display.is_some_and(|at| self.gaze.dot((Vec3::from(at) - g.world.eye(view.seat)).normalize()) > near));
         self.feeding = feed;
         let g = &self.game;
         let view = &g.views[0];
@@ -641,7 +646,7 @@ impl warp_xr::Game for VrGame {
         let mut draw = self.game.draw_scene(&mut frame, &cams, watch)?;
         draw.light.view_looks = (0..cams.len()).map(|i| look(if i < 2 && !full { eye_vision } else { feed_vision })).collect();
 
-        if self.renderer.is_none() { return Ok(warp_xr::FrameOutput { color: None, hud: loading_screen(self.loading.elapsed().as_secs_f32()), hud_at: self.panel }); }
+        if self.renderer.is_none() { self.warming = 3; return Ok(warp_xr::FrameOutput { color: None, hud: loading_screen(self.loading.elapsed().as_secs_f32()), hud_at: self.panel }); }
         let mut clock = crate::timing::Clock::start();
         // The HUD's quad: the menu in the room, the camera's symbols on its
         // picture, or flight data in the windscreen.
@@ -720,7 +725,7 @@ impl warp_xr::Game for VrGame {
         let p = seat.translation;
         renderer.set_lighting_focus(&vec![Vec3::new(p.x, self.game.fly.ground(p.x, p.z).min(p.y), p.z); rects.len()])?;
         // The gunner's two ways of looking share one size: changing costs a frame.
-        let beside = full || display.is_some();
+        let beside = full || feed || display.is_some();
         let scene_w = size[0] * 2 + if beside { picture[0] } else { 0 };
         if self.scene.as_ref().is_none_or(|s| s.width() != scene_w || s.height() != size[1]) {
             self.scene = Some(render::Renderer::output_texture(gpu, scene_w, size[1]));
