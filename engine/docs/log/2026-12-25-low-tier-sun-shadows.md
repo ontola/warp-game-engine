@@ -1,6 +1,6 @@
 # Sun shadows and haze on phones, cheaper noise everywhere, 25 December
 
-Branch `claude/project-thread-edow8k` from main e4bf0feb. Pictures on lavapipe
+Branch `claude/downhill-4k-1798155555` from main e4bf0feb. Pictures on lavapipe
 (Downhill Rush, seed 7, tick 1000, five landscapes). **Nothing here has been
 timed on a real GPU yet**; the numbers go in this file once they exist.
 
@@ -32,5 +32,5 @@ Dead Miles, whose night depends on it.
   at 4K, also with no head large enough to show a strand. Now the CPU skips
   them. `tailoring = { helmet = true }` grows no hair under a helmet.
 - Downhill Rush's ground blended its materials in arrays walked by loops; now
-  written out. The pictures differ by 1 to 4 levels of 255 on average, no
-  more than the image's own noise.
+  written out. The pictures differ by 1 to 4 levels of 255 on average,
+  and side by side I see no change.
