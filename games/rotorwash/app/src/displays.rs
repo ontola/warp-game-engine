@@ -63,9 +63,11 @@ impl Relief {
 
 struct Pen<'a> { list: &'a mut HudDrawList, k: f32, clip: [f32; 4], id: u64 }
 impl<'a> Pen<'a> {
-    fn new(list: &'a mut HudDrawList) -> Self {
+    /// `page`: which display this is. Its texts keep their own ids, so the
+    /// screen they take turns on need not shape them again.
+    fn new(list: &'a mut HudDrawList, page: u64) -> Self {
         let size = list.size[0] as f32;
-        Self { k: size / S, clip: [0.0, 0.0, size, size], id: 0, list }
+        Self { k: size / S, clip: [0.0, 0.0, size, size], id: page << 16, list }
     }
     /// Draw only inside `[x, y, w, h]` until the next call.
     fn within(&mut self, r: [f32; 4]) { self.clip = r.map(|v| v * self.k); }
@@ -133,7 +135,7 @@ fn degrees(heading: f32) -> i32 { heading.to_degrees().rem_euclid(360.0).round()
 
 /// Draw display `side` of `seat`'s cockpit.
 pub fn draw(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, relief: Option<&Relief>) {
-    let mut pen = Pen::new(list);
+    let mut pen = Pen::new(list, (seat.index() * 2 + side) as u64);
     let sys = &world.systems;
     let mfd = world.mfd[seat.index()][side];
     if !sys.mfd_on(seat.index(), side) {
@@ -364,7 +366,7 @@ pub fn paper(list: &mut HudDrawList, world: &World) {
     const GREY: [f32; 4] = [0.42, 0.41, 0.38, 1.0];
     const PEN: [f32; 4] = [0.08, 0.14, 0.55, 1.0];
     const W: f32 = 384.0;
-    let mut pen = Pen::new(list);
+    let mut pen = Pen::new(list, 6);
     pen.text("START-UP", [20.0, 34.0], 28.0, INK, TextAlign::Left);
     pen.text("L / R: CONSOLE", [W - 20.0, 36.0], 15.0, GREY, TextAlign::Right);
     pen.rect([18.0, 54.0, W - 36.0, 2.5], INK);
@@ -394,7 +396,7 @@ pub fn paper(list: &mut HudDrawList, world: &World) {
 
 /// The up-front display (the layer's top strip) and the standby gauges.
 pub fn aux(list: &mut HudDrawList, world: &World) {
-    let mut pen = Pen::new(list);
+    let mut pen = Pen::new(list, 4);
     let sys = &world.systems;
     if sys.dc() {
         // Amber text, three columns as on the real one: warnings, cautions, advice.
@@ -452,7 +454,7 @@ pub fn aux(list: &mut HudDrawList, world: &World) {
 /// The gunner's sight page: where the sight looks, what it is set to and
 /// the gun, shown while no live picture is rendered for the display.
 pub fn tedac(list: &mut HudDrawList, world: &World) {
-    let mut pen = Pen::new(list);
+    let mut pen = Pen::new(list, 5);
     let sys = &world.systems;
     if !sys.ac() { return; }
     let (w, h) = (S, S * art::TEDAC_UV[3]);

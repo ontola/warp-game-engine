@@ -21,7 +21,10 @@ pub struct Screen {
 impl Screen {
     pub fn new(gpu: &Gpu) -> Result<Self, String> {
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-        let hud = HudRenderer::new(gpu, format)?;
+        let mut hud = HudRenderer::new(gpu, format)?;
+        // One screen often serves several layers in turn: shaping a page of
+        // text again at every turn cost up to 3 ms.
+        hud.keep_text(16);
         let layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("screen mip"), entries: &[
             wgpu::BindGroupLayoutEntry { binding: 0, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Texture {
                 sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false }, count: None },
@@ -45,7 +48,8 @@ impl Screen {
     pub fn set_image(&mut self, gpu: &Gpu, id: HudImage, picture: &crate::picture::Picture, filter: ImageFilter) { self.hud.set_image(gpu, id, picture, filter); }
     pub fn remove_image(&mut self, id: HudImage) { self.hud.remove_image(id); }
 
-    /// Draw `list` (sized `[SIZE, SIZE]`) over `background` (straight-alpha
+    /// Lists for different layers should use different text ids, or each
+    /// shapes all its text again. Draw `list` (sized `[SIZE, SIZE]`) over `background` (straight-alpha
     /// sRGB) into albedo `layer`, and rebuild its mips. Layer uv (0,0) is the
     /// list's top-left.
     pub fn draw(&mut self, gpu: &Gpu, renderer: &Renderer, layer: i32, background: [f32; 4], list: &HudDrawList) -> Result<(), String> {

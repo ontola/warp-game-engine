@@ -175,6 +175,23 @@ struct HudLayer { vertices: Range<u32>, text: Range<usize> }
 impl HudDrawList {
     pub fn new(size: [u32; 2]) -> Self { Self { cached_text:false,size, optics: Vec::new(), vision_tints: Vec::new(), vision_background_tints:Vec::new(), vertices: Vec::new(), text: Vec::new(), screen_space:None, foreground: None, overlay_boundaries: Vec::new(), editor_windows: Vec::new(), window_order: Vec::new(), image_runs: Vec::new(), pictures: Vec::new(), outlines: HashMap::new(), turns: HashMap::new() } }
 
+    /// Equal for two lists that draw the same picture: whether a screen in
+    /// the world (`screen::Screen`) needs drawing again. Shapes, text and
+    /// pictures count; strokes, turns, tints and optics do not.
+    pub fn fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.size.hash(&mut h);
+        h.write(bytemuck::cast_slice(&self.vertices));
+        self.image_runs.hash(&mut h);
+        for (id, picture, _) in &self.pictures { (id, std::sync::Arc::as_ptr(picture) as usize).hash(&mut h); }
+        for t in &self.text {
+            (t.id, &t.text, t.color, t.align as u8, t.font_size.to_bits(), t.width.to_bits()).hash(&mut h);
+            for v in t.position.iter().chain(&t.bounds) { v.to_bits().hash(&mut h); }
+        }
+        h.finish()
+    }
+
     /// Draw text run `id` with a real stroke of `width` pixels around its
     /// letters (under the fill), for text over busy scenes.
     pub fn outline(&mut self, id: u64, width: f32, color: [u8; 4]) {
@@ -424,7 +441,8 @@ pub struct HudStats {
     pub phase_ms: [f64;5],
 }
 
-struct CachedText { text: String, font: FontFace, align: TextAlign, size: u32, width: u32, buffer: Buffer }
+struct CachedText { text: String, font: FontFace, align: TextAlign, size: u32, width: u32, buffer: Buffer, /// The update that last drew it.
+    drawn: u64 }
 impl CachedText {
     fn matches(&self, run: &TextRun) -> bool {
         self.text==run.text && self.font==run.font && self.align==run.align && self.size==run.font_size.to_bits() && self.width==run.width.to_bits()
@@ -438,6 +456,9 @@ struct FontCache {
     /// Registered faces loaded so far: family, weight, style.
     custom: Vec<(String, Weight, Style)>,
     buffers: HashMap<u64,CachedText>,
+    /// Updates so far, and how many of them a shaped run outlives its last use.
+    updates: u64,
+    keep: u64,
     fallback: SystemFallback,
 }
 
@@ -454,7 +475,7 @@ impl FontCache {
         let body_ids:HashSet<_>=db.faces().map(|f|f.id).collect();
         db.load_font_data(TITLE_FONT.to_vec());
         let title_family=db.faces().find(|f|!body_ids.contains(&f.id)).and_then(|f|f.families.first()).map(|f|f.0.clone()).ok_or("bundled HUD title font failed to load")?;
-        let mut cache=Self{fonts:FontSystem::new_with_locale_and_db("en-US".into(),db),body_family,title_family,custom:Vec::new(),buffers:HashMap::new(),fallback:SystemFallback::Unused};
+        let mut cache=Self{fonts:FontSystem::new_with_locale_and_db("en-US".into(),db),body_family,title_family,custom:Vec::new(),buffers:HashMap::new(),updates:0,keep:0,fallback:SystemFallback::Unused};
         cache.sync_registered();
         Ok(cache)
     }
@@ -490,14 +511,16 @@ impl FontCache {
     fn update(&mut self,runs:&[TextRun])->usize {
         if runs.iter().any(|r|matches!(r.font,FontFace::Custom(k) if k as usize>=self.custom.len())) {self.sync_registered();}
         let mut changed=0;
+        self.updates+=1;
+        let now=self.updates;
         for run in runs {
-            if self.buffers.get(&run.id).is_some_and(|cached|cached.matches(run)){continue;}
+            if let Some(cached)=self.buffers.get_mut(&run.id).filter(|cached|cached.matches(run)) {cached.drawn=now;continue;}
             let buffer=self.buffer(&run.text,run.font,run.font_size,run.width,run.align,Wrap::None);
-            self.buffers.insert(run.id,CachedText{text:run.text.clone(),font:run.font,align:run.align,size:run.font_size.to_bits(),width:run.width.to_bits(),buffer});
+            self.buffers.insert(run.id,CachedText{text:run.text.clone(),font:run.font,align:run.align,size:run.font_size.to_bits(),width:run.width.to_bits(),buffer,drawn:now});
             changed+=1;
         }
-        let ids:HashSet<_>=runs.iter().map(|r|r.id).collect();
-        self.buffers.retain(|id,_|ids.contains(id));
+        let keep=self.keep;
+        self.buffers.retain(|_,b|now-b.drawn<=keep);
         changed
     }
 
@@ -518,7 +541,7 @@ impl FontCache {
         let (body_family,title_family,custom)=(self.body_family.clone(),self.title_family.clone(),self.custom.clone());
         let load=move || {
             let mut db=db;db.load_system_fonts();
-            let mut cache=FontCache{fonts:FontSystem::new_with_locale_and_db("en-US".into(),db),body_family,title_family,custom,buffers:HashMap::new(),fallback:SystemFallback::Loaded};
+            let mut cache=FontCache{fonts:FontSystem::new_with_locale_and_db("en-US".into(),db),body_family,title_family,custom,buffers:HashMap::new(),updates:0,keep:0,fallback:SystemFallback::Loaded};
             for (text,face) in texts {cache.buffer(&text,face,32.0,1.0e6,TextAlign::Left,Wrap::None);}
             cache
         };
@@ -539,7 +562,9 @@ impl FontCache {
         let SystemFallback::Loading(receive)=&self.fallback else {return false};
         let got=receive.lock().unwrap_or_else(|e|e.into_inner()).try_recv();
         let Ok(cache)=got else {return false};
+        let keep=self.keep;
         *self=cache;
+        self.keep=keep;
         // Faces a game registered meanwhile.
         self.sync_registered();
         eprintln!("HUD: enabling system font fallback for requested non-bundled glyphs");
@@ -611,8 +636,31 @@ fn stroke_image(fonts:&mut FontSystem,context:&mut swash::scale::ScaleContext,ke
     (image.placement.width>0 && image.placement.height>0).then_some((image.placement,image.data))
 }
 
+/// The side a glyph atlas starts with, a power of two.
+const ATLAS_SIDE:u32=1024;
+
+/// An empty glyph atlas of `ATLAS_SIDE`. glyphon starts at 256 and doubles
+/// when full, rasterizing every letter it holds again without its cache: a
+/// frame of 250 ms once thousands of them came by. Growing an empty one is
+/// free, and only a letter that doesn't fit makes it grow.
 fn new_atlas(gpu:&Gpu,cache:&Cache,format:wgpu::TextureFormat)->TextAtlas {
-    TextAtlas::with_color_mode(&gpu.device,&gpu.queue,cache,format,if format.is_srgb(){ColorMode::Accurate}else{ColorMode::Web})
+    let mut atlas=TextAtlas::with_color_mode(&gpu.device,&gpu.queue,cache,format,if format.is_srgb(){ColorMode::Accurate}else{ColorMode::Web});
+    let mut db=glyphon::fontdb::Database::new();
+    // Even an empty text asks for a font.
+    db.load_font_data(BODY_FONT.to_vec());
+    let mut fonts=FontSystem::new_with_locale_and_db("en-US".into(),db);
+    let buffer=Buffer::new(&mut fonts,Metrics::new(16.,16.));
+    let mut viewport=Viewport::new(&gpu.device,cache);
+    viewport.update(&gpu.queue,Resolution{width:ATLAS_SIDE,height:ATLAS_SIDE});
+    let side=(ATLAS_SIDE/2+1) as f32;
+    let block=[CustomGlyph{id:0,left:0.,top:0.,width:side,height:side,color:None,snap_to_physical_pixel:true,metadata:0}];
+    let area=TextArea{buffer:&buffer,left:0.,top:0.,scale:1.,bounds:TextBounds::default(),default_color:Color::rgba(0,0,0,0),custom_glyphs:&block};
+    let mut renderer=TextRenderer::new(&mut atlas,&gpu.device,wgpu::MultisampleState::default(),None);
+    // Should it fail, the atlas is a small one that grows in play.
+    let _=renderer.prepare_with_custom(&gpu.device,&gpu.queue,&mut fonts,&mut atlas,&viewport,[area],&mut SwashCache::new(),
+        |r|Some(RasterizedCustomGlyph{data:vec![0;r.width as usize*r.height as usize],content_type:ContentType::Mask}));
+    atlas.trim();
+    atlas
 }
 
 impl HudRenderer {
@@ -659,6 +707,11 @@ impl HudRenderer {
     pub fn remove_image(&mut self,id:HudImage) {self.images.remove(&id);self.provided.remove(&id);}
     /// Uploaded size, if any.
     pub fn image_size(&self,id:HudImage)->Option<[u32;2]> {self.images.get(&id).map(|i|i.size)}
+
+    /// Keep the shaped text of a list for this many draws of other lists, for
+    /// a renderer that takes turns between several (`screen::Screen`). Their
+    /// runs need ids that differ from list to list.
+    pub fn keep_text(&mut self,draws:u64) {self.text.keep=draws;}
 
     pub fn prepare(&mut self,gpu:&Gpu,list:&HudDrawList)->Result<HudStats,String> {
         // Turned text becomes pictures first, so every path below draws it.
@@ -887,6 +940,46 @@ fn image_bind(gpu:&Gpu,layout:&wgpu::BindGroupLayout,sampler:&wgpu::Sampler,pict
 
 #[cfg(test)]
 mod tests {
+    /// A small atlas would throw letters out and grow, slowly, in play.
+    #[test]
+    fn gpu_letters_shown_before_need_no_second_upload() {
+        let gpu=Gpu::new().unwrap();
+        let mut hud=HudRenderer::new(&gpu,wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+        // Far more letters than an atlas of 256 pixels holds, in turns.
+        let page=|k:u64| { let mut l=HudDrawList::new([1024;2]);
+            l.text.push(TextRun{id:k,text:"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".into(),position:[0.;2],bounds:[0.,0.,1024.,1024.],font_size:30.+k as f32,color:[255;4],font:FontFace::Body,align:TextAlign::Left,width:1024.}); l };
+        for k in 0..6 {hud.prepare(&gpu,&page(k)).unwrap();}
+        let held=hud.swash.image_cache.len();
+        hud.swash.image_cache.clear();
+        for k in 0..6 {hud.prepare(&gpu,&page(k)).unwrap();}
+        assert!(held>200 && hud.swash.image_cache.is_empty(),"{held} letters, {} again",hud.swash.image_cache.len());
+    }
+
+    #[test]
+    fn a_fingerprint_changes_with_what_is_drawn() {
+        let list = |text: &str, x: f32| {
+            let mut l = HudDrawList::new([64, 64]);
+            l.rect([x, 0.0, 4.0, 4.0], [1.0; 4], [0.0, 0.0, 64.0, 64.0]);
+            l.text.push(TextRun { id: 1, text: text.into(), position: [0.0; 2], bounds: [0.0, 0.0, 64.0, 64.0], font_size: 12.0, color: [255; 4], font: FontFace::Body, align: TextAlign::Left, width: 60.0 });
+            l.fingerprint()
+        };
+        assert_eq!(list("A", 1.0), list("A", 1.0));
+        assert_ne!(list("A", 1.0), list("B", 1.0));
+        assert_ne!(list("A", 1.0), list("A", 2.0));
+    }
+
+    /// A renderer that takes turns between lists keeps the text of each.
+    #[test]
+    fn text_kept_between_turns_is_not_shaped_again() {
+        let run = |id: u64, text: &str| TextRun { id, text: text.into(), position: [0.0; 2], bounds: [0.0, 0.0, 64.0, 64.0], font_size: 12.0, color: [255; 4], font: FontFace::Body, align: TextAlign::Left, width: 60.0 };
+        let mut fonts = FontCache::new().unwrap();
+        assert_eq!([fonts.update(&[run(1, "A")]), fonts.update(&[run(2, "B")]), fonts.update(&[run(1, "A")])], [1, 1, 1]);
+        fonts.keep = 2;
+        assert_eq!([fonts.update(&[run(2, "B")]), fonts.update(&[run(1, "A")]), fonts.update(&[run(2, "C")])], [1, 0, 1]);
+        for _ in 0..3 { fonts.update(&[]); }
+        assert!(fonts.buffers.is_empty());
+    }
+
     use super::*;
     #[test]
     fn pictures_split_draws_by_image_and_plain_shapes_keep_the_blank_binding() {

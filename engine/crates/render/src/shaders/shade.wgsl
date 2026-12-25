@@ -5474,7 +5474,8 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
     // Paint, plastic and metal: a sheen of sky and the sun's highlight. Bare
     // metal has no diffuse colour; lit as paint it came out white. The metal
     // word means something else on terrain, foliage, bark and game surfaces.
-    if COMPACT_MIRROR && terrain_lighting && m.layer != -3 && (m.flags & (2u | 512u | 4096u | 32768u)) == 0u && light.anim.y > 0.0 {
+    // Not on what glows: a sheen over a display washes it out.
+    if COMPACT_MIRROR && terrain_lighting && m.layer != -3 && (m.flags & (2u | 512u | 1024u | 4096u | 32768u)) == 0u && light.anim.y > 0.0 {
         let metal = clamp(m.metal, 0.0, 1.0);
         let geometric_n = safe_normalize(cross(e1, e2));
         surface_emit += simple_mirror(p, n, faceForward(geometric_n, dir, geometric_n), dir, clamp(m.roughness, 0.04, 1.0),
