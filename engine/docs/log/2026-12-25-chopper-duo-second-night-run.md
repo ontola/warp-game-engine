@@ -27,9 +27,13 @@ with 8573, 10232 and 13163 patches; pad 5.20, 5.20 and 5.21 ms.
   shaped again, a glyph atlas that grows) were wrong. `Screen::cost` shows 0.05 ms
   of preparing and 239 to 255 ms in the queue submit, on a different display and
   at a different moment each run, but 297 s apart by the clock (05:49:27,
-  05:54:24, 05:59:21) and after one of about 50 ms a second earlier. Something on
-  the machine blocks the card; which program was not known when this was written.
-  Leave such an outlier out of a benchmark's maximum.
+  05:54:24, 05:59:21) and after one of about 50 ms a second earlier. It is the
+  TV: after five minutes without input Windows turns the screen off, the TV drops
+  off its cable (Kernel-PnP event 1010, one to four seconds before each of the five
+  hitches with a known time), Windows lights it and sets the display up again. That
+  this is what blocks the submit follows from the times, it was not traced in the
+  driver. Headless runs and the headset now ask Windows to keep the screen on
+  (`app::awake`); that this ends it is not tested yet.
 - **24 to 33 ms at 180.2 s**, in every run, when the gunner's camera feed comes on
   in the Engage phase. It comes on 43 times a mission and costs nothing extra the
   other times, also now that its buffers are made behind the loading screen. Not
