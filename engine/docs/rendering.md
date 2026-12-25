@@ -174,6 +174,9 @@ geometry, voxel splats, proxies) casts into:
   tiles are cleared and redrawn.
 - Past it, a far map (below) or the coarse canopy transmittance.
 
+Both read their map through a tent four texels wide, in four compare samples
+(`shadow_filter`): round, and no wider than the square of nine it replaced.
+
 **One clipmap (default in GPU-forest worlds since 9 November, and in any scene with `Scene::sun_clipmap`; `KERN_SUN_CLIPMAP=0` restores the separate maps).** Eight
 levels per view (24 m to 3072 m from the ground) replace the shared map and
 the anchored far map. From high up the first level grows with the camera's
