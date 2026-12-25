@@ -13,6 +13,8 @@ rotorwash = { path = "../sim" }
 app = { path = "../../../engine/crates/app" }
 render = { path = "../../../engine/crates/render" }
 assets = { path = "../../../engine/crates/assets" }
+body = { path = "../../../engine/crates/body" }
+physics = { path = "../../../engine/crates/physics" }
 audio = { path = "../../../engine/crates/audio", features = ["luau"] }
 glam = "0.31"
 serde_json.workspace = true

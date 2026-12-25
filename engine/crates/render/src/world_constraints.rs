@@ -53,8 +53,6 @@ pub const OPEN: f32 = 9000.0;
 /// at MAX_REACH it stands at about 1.5 (a rock cut) and holds about 100 m
 /// of height, so only cuts deeper than that ever reach the OPEN wall.
 pub const STEEPEN: f32 = 0.0047;
-/// Most arms (stretches of road or pads) one sample blends.
-pub const MAX_ARMS: usize = 8;
 
 /// A road through the world: a centre line with heights and half widths.
 #[derive(Clone, Debug, Default)]
@@ -261,7 +259,7 @@ pub struct Segment {
 pub struct Header {
     pub origin: [f32; 2],
     pub cell: f32,
-    pub arms: u32,
+    pub _pad0: u32,
     pub size: [u32; 2],
     pub segments: u32,
     pub _pad: u32,
@@ -467,7 +465,7 @@ impl World {
         }
         cells.push(items.len() as u32);
         let shape_at = (cells.len() + items.len()) as u32;
-        let header = Header { origin: origin.into(), cell: CELL, arms: MAX_ARMS as u32, size, segments: segments.len() as u32, shape_at, ..Default::default() };
+        let header = Header { origin: origin.into(), cell: CELL, size, segments: segments.len() as u32, shape_at, ..Default::default() };
         World { header, segments, cells, items, regions: None, shapes, zones: None, rivers: None, tracks }
     }
 
@@ -534,10 +532,10 @@ impl World {
     }
 
     /// The pulls on (x, z): one per arm (a run of consecutive segments of
-    /// a track, or a pad), at its nearest point.
-    fn pulls(&self, x: f32, z: f32, out: &mut [Pull; MAX_ARMS]) -> usize {
+    /// a track, or a pad), at its nearest point. However many there are.
+    fn pulls(&self, x: f32, z: f32, mut each: impl FnMut(Pull)) {
         let p = Vec2::new(x, z);
-        let mut n = 0usize;
+        let mut arm: Option<Pull> = None;
         let mut last: Option<(u32, f32)> = None; // previous item, its track
         for &k in self.list(x, z) {
             let s = &self.segments[k as usize];
@@ -554,15 +552,10 @@ impl World {
             // Consecutive segments of one track are one arm: keep its nearest.
             let same = s.w[3] < 0.5 && last.is_some_and(|(prev, t)| prev + 1 == k && t == s.w[2]);
             last = Some((k, if s.w[3] > 0.5 { -1.0 } else { s.w[2] }));
-            if same && n > 0 {
-                if pull.near.distance < out[n - 1].near.distance { out[n - 1] = pull; }
-                continue;
-            }
-            if n == MAX_ARMS { continue; }
-            out[n] = pull;
-            n += 1;
+            if !same { if let Some(done) = arm.replace(pull) { each(done); } }
+            else if arm.is_none_or(|a| pull.near.distance < a.near.distance) { arm = Some(pull); }
         }
-        n
+        if let Some(done) = arm { each(done); }
     }
 
     /// The share (0..1) of zone tag `tag` at (x, z) (crate::zones); 0
@@ -595,18 +588,16 @@ impl World {
     /// opens fully by MAX_REACH; the land is clamped into all of them, with
     /// a rounded edge where the clamp starts.
     pub fn apply(&self, x: f32, z: f32, mut s: Sample) -> Sample {
-        let mut pulls = [Pull::default(); MAX_ARMS];
-        let n = self.pulls(x, z, &mut pulls);
-        if n == 0 { return s; }
         let land = s.pos.y - s.water;
         let (mut lo, mut hi) = (f32::MIN, f32::MAX);
         let (mut lo_slope, mut hi_slope, mut core, mut tight) = (0.0f32, 0.0f32, 0.0f32, f32::MAX);
-        for p in &pulls[..n] {
+        self.pulls(x, z, |p| {
             if p.y - p.band > lo { lo = p.y - p.band; lo_slope = p.slope; }
             if p.y + p.band < hi { hi = p.y + p.band; hi_slope = p.slope; }
             core = core.max(p.core);
             tight = tight.min(p.band);
-        }
+        });
+        if tight == f32::MAX { return s; }
         let k = (0.5 * tight).min(2.0);
         let y = if lo > hi {
             // Two arms that disagree (roads crossing at different heights).

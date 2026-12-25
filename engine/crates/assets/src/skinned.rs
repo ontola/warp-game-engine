@@ -10,6 +10,7 @@ use render::{
     skinning::{self, Influence},
 };
 use serde::{Deserialize, Serialize};
+pub mod cut;
 mod warp_beard;
 mod warp_brow;
 mod warp_light;

@@ -1,4 +1,5 @@
-//! Keep the screen on while something runs without anyone at the keyboard.
+//! What a headset session or a benchmark asks of Windows: the screen stays on,
+//! and other programs' work waits for the game's.
 
 /// The screen stays on until this goes away.
 pub struct Awake(());
@@ -17,6 +18,24 @@ pub fn keep_screen_on() -> Awake {
 
 impl Drop for Awake {
     fn drop(&mut self) { request(CONTINUOUS); }
+}
+
+/// The whole game goes before programs at the ordinary priority, for as long as
+/// it runs. In a headset every frame has to be there on time; a compiler on all
+/// processors held single frames up for seconds (2026-12-25). One step up, not
+/// more: the headset's own streaming and compositor must still get their turn.
+/// Elsewhere this does nothing.
+pub fn go_first() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentProcess() -> *mut core::ffi::c_void;
+            fn SetPriorityClass(process: *mut core::ffi::c_void, class: u32) -> i32;
+        }
+        const ABOVE_NORMAL: u32 = 0x8000;
+        if unsafe { SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL) } == 0 { eprintln!("Windows would not let the game go first"); }
+    }
 }
 
 const CONTINUOUS: u32 = 0x8000_0000;

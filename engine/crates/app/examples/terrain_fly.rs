@@ -134,6 +134,8 @@ type Ready = Result<(Option<(render::Renderer, ProceduralTerrain)>, Scene, Light
 /// What a game embedding this world adds to every scene it builds
 /// ([`Fly::scene_extra`]), and the value it gets back with the scene.
 pub(crate) type Extra = Box<dyn std::any::Any + Send>;
+/// What a game compiles on a renderer before its first frame ([`Fly::warm`]).
+pub(crate) type Warm = Arc<dyn Fn(&render::Gpu, &mut render::Renderer) -> Result<(), String> + Send + Sync>;
 pub(crate) type SceneExtra = Arc<dyn Fn(&mut Scene) -> Extra + Send + Sync>;
 
 /// What goes into a scene besides the terrain; changing it rebuilds.
@@ -256,6 +258,10 @@ pub(crate) struct Fly {
     /// in `extra` when that scene shows.
     pub(crate) scene_extra: Option<SceneExtra>,
     pub(crate) extra: Option<Extra>,
+    /// Run off the frame on every renderer built there; `warmed` says the one
+    /// that shows went through it.
+    pub(crate) warm: Option<Warm>,
+    pub(crate) warmed: bool,
     /// Views the terrain refines for; empty: the free-flight camera alone.
     pub(crate) views: Vec<Camera>,
     /// The same said exactly, for a headset or a magnifying sight; used
@@ -269,7 +275,7 @@ impl Fly {
             sites: None, cards: None, card_fade: None, sites_building: None,
             building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, patient: false, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
             track: std::env::args().any(|a| a == "--track"), regions: None, town: std::env::args().any(|a| a == "--town"), constraints: None,
-            upscale: Default::default(), pads: Vec::new(), zones: Vec::new(), rivers: None, tree_sizes: Default::default(), roads: Vec::new(), scene_extra: None, extra: None, views: Vec::new(), terrain_views: Vec::new() }
+            upscale: Default::default(), pads: Vec::new(), zones: Vec::new(), rivers: None, tree_sizes: Default::default(), roads: Vec::new(), scene_extra: None, extra: None, warm: None, warmed: false, views: Vec::new(), terrain_views: Vec::new() }
     }
 
     pub(crate) fn new(seed: u32, style: usize, world: World) -> Result<Self, String> {
@@ -450,16 +456,23 @@ impl Fly {
         self.forest_building=None;self.sun_building=None;
         let (tx, rx) = channel();
         let (gpu, settings, extra) = (self.gpu.clone(), self.terrain_settings, self.scene_extra.clone());
+        let (warm, terrain_views) = (self.warm.clone(), self.terrain_views.clone());
         background(move || {
             let started = web_time::Instant::now();
             let ready = build_scene(seed, style, &lands, &env, &palette, sun_degrees(&env), pos, world, track).map(|(mut scene, light, pool, at)| {
                 let extra = extra.map(|add| add(&mut scene));
                 let scene_ms = started.elapsed().as_secs_f64() * 1000.0;
                 let renderer_started = web_time::Instant::now();
-                let built = gpu.map(|gpu| renderer_for(&gpu, &scene, &light, pool.clone(), settings));
+                let built = gpu.map(|gpu| -> Result<_, String> {
+                    let (mut renderer, mut terrain) = renderer_for(&gpu, &scene, &light, pool.clone(), settings);
+                    // Thousands of first patches: 130 ms in the first frame.
+                    if !terrain_views.is_empty() { terrain.update(&gpu, &renderer, &terrain_views)?; }
+                    if let Some(warm) = &warm { warm(&gpu, &mut renderer)?; }
+                    Ok((renderer, terrain))
+                });
                 eprintln!("terrain stream: scene_cpu_ms={scene_ms:.2} renderer_build_wall_ms={:.2}", renderer_started.elapsed().as_secs_f64()*1000.0);
-                (built, scene, light, pool, at, extra)
-            });
+                Ok::<_, String>((built.transpose()?, scene, light, pool, at, extra))
+            }).and_then(|built| built);
             let _ = tx.send(ready);
         });
         self.building = Some(rx);
@@ -634,6 +647,7 @@ impl Game for Fly {
             self.forest_at=world_at;self.forest_building=None;self.sun_building=None;
             self.forest_material=scene.materials.iter().find(|m|m.flags&TERRAIN!=0 && m.scale<0.)
                 .map(|m|{let i=(-m.scale-1.).round()as usize+2;(i,scene.materials[i])});
+            self.warmed = prebuilt.is_some();
             match prebuilt {
                 Some((renderer, terrain)) => { frame.set_renderer(renderer); self.terrain = Some(terrain); }
                 None => { frame.set_scene(&scene, &light); self.terrain = Some(ProceduralTerrain::new(pool, self.terrain_settings)); }

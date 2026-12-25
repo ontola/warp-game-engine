@@ -52,11 +52,28 @@ fire.
 There are two sorties in the same valley; the start menu changes from one to
 the other, `--escort` begins with the second. **Ridge Watch** flies to a camp
 and clears it. **Road Home** protects a white car that drives five kilometres
-over the valley road and through a village: pick-ups with a gun on the bed come
-after it from behind and from the sides, now and then one with a rocket
-launcher, and men with rifles wait along the way, to be taken out before the
-car gets there. The driver calls out on the radio what comes from where. A bar shows how the car is doing and how much road
-is left; it is lost at zero. The computer crew can play either seat of both.
+over the valley road, through a village and then down the narrow street between
+the tower blocks of a ski resort, where the helicopter has to follow it: blades
+that touch a wall cost a lot, flying into one ends it. The car waits until the helicopter is with it, and then
+another half a minute. Pick-ups with a gun on the bed stand at the end of side
+paths and drive out of them at it, now and then one with a rocket launcher, and
+men with rifles wait along the way, to be taken out before the car gets there.
+The driver calls out on the radio what comes from where. A bar shows how the car
+is doing and how much road is left; it is lost at zero.
+
+Nobody is marked before somebody has seen them (`sim/src/spotting.rs`). Command
+knows some positions exactly and others only as an area: a circle with a question
+mark to search. A look marks an enemy after about a second in plain sight, longer
+the smaller it looks in the picture, one at a time, so that zooming in helps and
+sweeping the camera does not. Out of sight for six seconds the mark goes and
+"last seen" stays for a while. The computer crew plays by the same marks: its
+gunner fires only at what is known, in reach and in arc, and its pilot weighs
+posts round the car by how well the gunner can shoot from them, and leaves when
+it is hit (`crew::Guard`).
+
+The men are Warp Humans (`app/src/soldiers.rs`, their blood `app/src/blood.rs`): a shell throws them, takes a limb
+or tears them apart, and blood and pieces are warm to the thermal sight until they
+cool. A vehicle that is shot often burns first and blows up later, or burns out. The computer crew can play either seat of both.
 
 In the headset the hands work the cockpit: a fingertip pushes keys and throws
 switches the way it pushes them, a grip held on a power lever moves it through
@@ -119,10 +136,9 @@ stick: tilt. For fine work hold a control in the hand: with the right grip
 closed the glove is on the stick and the wrist tilts and twists it, with the
 left grip closed the raised or lowered hand works the power; where the hand
 closed is the centre, and it never reaches the thumbstick's speed. Left stick
-press changes seats. Weapons answer only a hand that holds their controls; an
-open hand works switches. Gunner: the head aims, and the right stick moves the
-aim beside it, both at once; hold the right grip and the wrist aims finely and
-the trigger fires. A locks on the vehicle at the cross (within a twentieth of the
+press changes seats. Gunner: the head aims, and the right stick moves the aim
+beside it, both at once; the trigger fires, unless the hand is at a switch, then
+it works that. A locks on the vehicle at the cross (within a twentieth of the
 picture, in plain sight) or else on the ground there, and the sight, laser and gun
 stay there; Y switches head aiming off and on; X changes between eyes and camera; right
 stick press zooms. B in the air (or the NVS MODE and VIDEO switches) changes the
@@ -188,15 +204,15 @@ pixels wide alike: a view more is fixed work.
 | `data/mission.luau` | checklist, objective, targets and what stands round them (`scenery`, shapes in `app/src/camp.rs`; a change there shows after a restart). |
 | `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), the camp (`camp.rs`), the worn ground and dirt roads of camp and base (`yard.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), how the machine answers the start-up (`wake.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
 | `sim/src/escort.rs` | Road Home: the car, the pick-ups and the men, all moved in metres along the road. Who comes when stands under `escort` in `data/mission.luau`. The road is found at the start (`mission::valley_road`: the flattest way from the pad through the valley) and laid into the ground as a `Track`. |
-| `sim/src/village.rs`, `app/src/village.rs` | The village: where its houses stand along the road (each on a level plot, none in the way), what of them stops a helicopter, a round or the laser; and their shapes: chalet, stone house, barn, chapel. `--studio "house 0 a.png"` shows one, `--do "village 130 26"` hangs before the village. |
+| `sim/src/village.rs`, `app/src/village.rs` | The village and the ski resort past it: where the houses stand along the road (each on a level plot, none in the way), tower blocks of 8 to 17 storeys with a street that narrows from 34 to 23 m between them, footbridges 20 m over the road; what of them stops a helicopter from above and from the side (`scrape`), a round or the laser; and their shapes. `--studio "house 0 a.png"` shows one (4 to 6: the blocks), `--do "village 130 26"` hangs before the village, `village -70 11` in the street between the blocks. |
 | `sim/src/crew.rs` | the computer crew: an AI pilot that works the checklist, lifts off and flies the route to a hold short of the objective; an AI gunner that finds and shoots targets. | |
-| `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Judge a change with `warp-audio render FILE --sound NAME`. The rotor and the engines are held to recordings of real helicopters, by octave and by pulse (noise bursts at 19 Hz, no clean tones); the recordings are on branch `claude/rotorwash-media`, `ref/`. |
+| `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Being hit and shot down are recordings (`*.ogg`, baked by `tools/hit-sounds.py`, credits beside them). Judge a change with `warp-audio render FILE --sound NAME`. The rotor and the engines are held to recordings of real helicopters, by octave and by pulse (noise bursts at 19 Hz, no clean tones); the recordings are on branch `claude/rotorwash-media`, `ref/`. |
 | `assets/apache/` | the airframe, copied from Collateral Damage (CC BY 4.0, see its CREDITS.md). |
 
 The game reuses `engine/crates/app/examples/terrain_fly.rs` as a module: it sets
 `Fly::pads` (levelled bare ground), `Fly::scene_extra` (adds its own meshes to
-the scene on the build thread) and `Fly::views` (cameras for the terrain
-update), and turns `World::buildings` off.
+the scene on the build thread), `Fly::warm` (compiles the explosions there) and
+`Fly::views` (cameras for the terrain update), and turns `World::buildings` off.
 
 ## Headless checks
 

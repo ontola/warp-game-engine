@@ -49,6 +49,11 @@ enum Pose {
     World,
     /// The same vehicle as the thermal sight sees it: hot, in thermal views only.
     HotTarget(usize, usize),
+    /// The man on foot who is target `k`, whole, and piece `.1` of him once he
+    /// is down, as an eye and as a thermal sight (`hot`) sees him; his blood.
+    Man { k: usize, hot: bool },
+    Limb { k: usize, i: usize, hot: bool },
+    Blood { k: usize, hot: bool },
     /// The burnt ground round it once it is gone.
     Scorch(usize),
     Round(usize),
@@ -115,6 +120,9 @@ pub struct Layout {
     /// The card beside a switch.
     pub tip: i32,
     /// Which pieces are the crew-view and outside-view airframes.
+    /// The men's meshes for each step they cool by.
+    men: Vec<crate::soldiers::Meshes>,
+    blood: Vec<crate::soldiers::Stain>,
     crew_body: usize,
     outside_body: usize,
     /// The cockpits' own parts: only for views from a seat.
@@ -342,16 +350,26 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
         models::Livery { body: add(c[0], if roughness < 0.5 { -1 } else { coat }, roughness), engine: add(c[1], if roughness < 0.5 { -1 } else { coat }, roughness), canvas: add(c[2], cloth, 0.95), ..painted }
     };
     let pickups = [[0.42, 0.40, 0.36], [0.30, 0.055, 0.035], [0.06, 0.13, 0.20]].map(|c| coated([c, [0.34, 0.20, 0.13], [0.20, 0.17, 0.11]], 0.55));
-    let men = [[0.10, 0.10, 0.08], [0.16, 0.12, 0.07]].map(|vest| coated([vest, [0.34, 0.20, 0.13], [0.24, 0.21, 0.15]], 0.9));
     let white = coated([[0.80, 0.80, 0.78], [0.45, 0.02, 0.01], [0.95, 0.24, 0.02]], 0.35);
+    let (men, blood) = crate::soldiers::add(scene, coat, cloth);
     let mut built = std::collections::HashMap::new();
     for (k, t) in world.plan.targets.iter().enumerate() {
+        if t.kind == TargetKind::Man {
+            let man = &men[crate::soldiers::who(k)];
+            for hot in [false, true] {
+                let first = usize::from(hot);
+                pieces.push(Piece { shadow: !hot, ..piece(man.whole[first], Pose::Man { k, hot }) });
+                for (i, m) in man.pieces.iter().enumerate() { pieces.push(Piece { shadow: !hot, ..piece(m[first], Pose::Limb { k, i, hot }) }); }
+                pieces.push(piece(blood[k % blood.len()][first], Pose::Blood { k, hot }));
+            }
+            continue;
+        }
         let (shape, coat) = match t.kind {
             TargetKind::Truck => (models::truck as Shape, painted),
             TargetKind::Aa => (models::gun as Shape, painted),
             TargetKind::Rocket => (models::rocketeer as Shape, pickups[1]),
             TargetKind::Pickup => (models::pickup as Shape, pickups[(k % 2) * 2]),
-            TargetKind::Man => (models::rifleman as Shape, men[k % men.len()]),
+            TargetKind::Man => unreachable!(),
             TargetKind::Car => (models::estate as Shape, white),
         };
         let mut set = |l: models::Livery| built.entry((t.kind, l.body)).or_insert_with(|| shape(&l).iter().map(|part| merged(scene, part)).collect::<Vec<_>>()).clone();
@@ -374,22 +392,30 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
         pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-heading), at), ..piece(mesh, Pose::World) });
     }
     // The village. Three paints: walls, timber, shutters and roofs differ.
+    let paint = |scene: &mut Scene, paint: u8| {
+        let k = paint as usize % 3;
+        let mut add = |tint: [f32; 3], layer: i32, roughness: f32| scene.add_material(Material { tint, layer, roughness, flags: 0, scale: 1.0, metal: 0.0 });
+        village::Look { plaster: add([[0.72, 0.68, 0.60], [0.66, 0.52, 0.34], [0.60, 0.60, 0.58]][k], cloth, 0.95), stone: add([0.30, 0.29, 0.27], coat, 0.95),
+            timber: add([[0.16, 0.085, 0.045], [0.23, 0.13, 0.07], [0.115, 0.075, 0.05]][k], cloth, 0.85), roof: add([[0.115, 0.095, 0.085], [0.26, 0.095, 0.055], [0.085, 0.09, 0.10]][k], cloth, 0.9),
+            glass: add([0.02, 0.026, 0.032], -1, 0.10), frame: add([0.62, 0.60, 0.55], -1, 0.6), shutter: add([[0.05, 0.13, 0.07], [0.26, 0.04, 0.03], [0.12, 0.085, 0.05]][k], -1, 0.6),
+            flowers: add([[0.50, 0.03, 0.04], [0.55, 0.10, 0.20], [0.50, 0.03, 0.04]][k], cloth, 0.9), metal: painted.metal }
+    };
     let mut homes = std::collections::HashMap::new();
     for h in &world.plan.houses {
-        let mesh = *homes.entry((h.kind, h.paint)).or_insert_with(|| {
-            let k = h.paint as usize % 3;
-            let mut add = |tint: [f32; 3], layer: i32, roughness: f32| scene.add_material(Material { tint, layer, roughness, flags: 0, scale: 1.0, metal: 0.0 });
-            let m = village::Look { plaster: add([[0.72, 0.68, 0.60], [0.66, 0.52, 0.34], [0.60, 0.60, 0.58]][k], cloth, 0.95), stone: add([0.30, 0.29, 0.27], coat, 0.95),
-                timber: add([[0.16, 0.085, 0.045], [0.23, 0.13, 0.07], [0.115, 0.075, 0.05]][k], cloth, 0.85), roof: add([[0.115, 0.095, 0.085], [0.26, 0.095, 0.055], [0.085, 0.09, 0.10]][k], cloth, 0.9),
-                glass: add([0.02, 0.026, 0.032], -1, 0.10), frame: add([0.62, 0.60, 0.55], -1, 0.6), shutter: add([[0.05, 0.13, 0.07], [0.26, 0.04, 0.03], [0.12, 0.085, 0.05]][k], -1, 0.6),
-                flowers: add([[0.50, 0.03, 0.04], [0.55, 0.10, 0.20], [0.50, 0.03, 0.04]][k], cloth, 0.9), metal: painted.metal };
-            merged(scene, &village::shape(h.kind, &m))
-        });
+        let mesh = *homes.entry((h.kind, h.paint)).or_insert_with(|| { let look = paint(scene, h.paint); merged(scene, &village::shape(h.kind, &look)) });
         pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-h.heading), h.at), ..piece(mesh, Pose::World) });
     }
+    for (k, b) in world.plan.bridges.iter().enumerate() {
+        let look = paint(scene, k as u8);
+        let mesh = merged(scene, &village::bridge(b.half, &look));
+        pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-b.heading), b.at), ..piece(mesh, Pose::World) });
+    }
     // Tracers and impact flashes.
-    let tracer = scene.add_mesh(&primitives::cube(tracer).mesh());
-    let enemy = scene.add_mesh(&primitives::cube(enemy_tracer).mesh());
+    // A round's light: a round head and a tail that runs to nothing, one metre
+    // long and one across, flying along +Z.
+    let streak = |material: u32| kit::lathe(material, &[(0.0, -0.5), (0.12, -0.3), (0.28, 0.0), (0.42, 0.25), (0.5, 0.38), (0.45, 0.45), (0.27, 0.488), (0.0, 0.5)], 12, Affine3A::from_quat(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)));
+    let tracer = merged(scene, &[streak(tracer)]);
+    let enemy = merged(scene, &[streak(enemy_tracer)]);
     for k in 0..ROUNDS { pieces.push(Piece { alt: Some(enemy), ..piece(tracer, Pose::Round(k)) }); }
     let ring = glow(scene, [1.0, 0.25, 0.8], 22_000.0);
     let ring = scene.add_mesh(&primitives::cube(ring).mesh());
@@ -409,7 +435,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
     debris.set_gradual_recycling();
     debris.tuning.gravity = 11.0;
     let meshes = Scene { meshes: scene.meshes.iter().map(copy).collect(), ..Scene::default() };
-    Ok(Layout { debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
+    Ok(Layout { men, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
 }
 
 /// Rings of the route shown at once, the sides each is drawn with, and its
@@ -432,6 +458,8 @@ const RING_RADIUS: f32 = 28.0;
 /// Two to three pixels of a headset, in radians: nothing that shows the way
 /// or the fire is thinner than that.
 const THIN: f32 = 0.0028;
+/// About one pixel.
+const HAIR: f32 = 0.0009;
 
 /// How far a plate's surface stands above the console, metres.
 const PLATE: f32 = 0.0055;
@@ -479,7 +507,7 @@ fn scorch(p: &mut Primitive) {
 /// The middle and half height of the parts a kind of vehicle comes apart in.
 pub fn vehicle_parts(kind: TargetKind) -> Vec<(Vec3, f32)> {
     let bare = models::Livery { body: 0, canvas: 0, glass: 0, tyre: 0, metal: 0, engine: 0 };
-    match kind { TargetKind::Truck => models::truck(&bare), TargetKind::Aa => models::gun(&bare), TargetKind::Pickup => models::pickup(&bare), TargetKind::Rocket => models::rocketeer(&bare), TargetKind::Man => models::rifleman(&bare), TargetKind::Car => models::estate(&bare) }.iter().map(|part| {
+    match kind { TargetKind::Truck => models::truck(&bare), TargetKind::Aa => models::gun(&bare), TargetKind::Pickup => models::pickup(&bare), TargetKind::Rocket => models::rocketeer(&bare), TargetKind::Man => return Vec::new(), TargetKind::Car => models::estate(&bare) }.iter().map(|part| {
         let (lo, hi) = part.iter().flat_map(|p| &p.vertices).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| (lo.min(v.pos.into()), hi.max(v.pos.into())));
         ((lo + hi) * 0.5, (hi.y - lo.y) * 0.5)
     }).collect()
@@ -671,6 +699,25 @@ impl Layout {
                     if wrecks.burnt(k, i, t) { if let Some(alt) = p.alt { mesh = alt; } }
                     Some(wrecks.pose(k, i, t, alpha) * p.local)
                 }
+                Pose::Man { k, hot } => {
+                    let t = &world.plan.targets[k];
+                    if !t.standing() || wrecks.bodies.down(k) { out.push(empty); continue; }
+                    hide |= if hot { !flir_views } else { flir_views };
+                    Some(crate::wrecks::between(t, alpha))
+                }
+                Pose::Limb { k, hot, .. } | Pose::Blood { k, hot } => {
+                    let (at, meshes) = match p.pose {
+                        Pose::Limb { i, .. } => (wrecks.bodies.piece(k, i, alpha), &self.men[crate::soldiers::who(k)].pieces[i]),
+                        _ => (wrecks.bodies.stain(k), &self.blood[k % self.blood.len()]),
+                    };
+                    let Some((at, cold)) = at else { out.push(empty); continue };
+                    // Cooled down to the ground's own warmth it looks as cold.
+                    let warm = cold < crate::soldiers::HEAT;
+                    if hot && !warm { out.push(empty); continue; }
+                    if hot { mesh = meshes[1 + cold]; }
+                    if warm { hide |= if hot { !flir_views } else { flir_views }; }
+                    Some(at)
+                }
                 // Rounds burn from the muzzle on, wide enough to see from the
                 // gun's side. Magnified they start further out: nothing flares
                 // across the nose sight, which looks along the barrel.
@@ -680,8 +727,12 @@ impl Layout {
                         if r.enemy { if let Some(alt) = p.alt { mesh = alt; } }
                         let dir = r.vel.normalize_or_zero();
                         let len = (r.vel.length() / 60.0).min(14.0);
-                        let at = r.pos - dir * len * 0.5;
-                        let wide = (at.distance(world.body.pos) * THIN * rotorwash::TADS_FOV[zoom] / rotorwash::TADS_FOV[0]).max(0.035);
+                        // Between the last two ticks, as all that moves.
+                        let at = r.pos - r.vel * ((1.0 - alpha) / rotorwash::TICK_HZ) - dir * len * 0.5;
+                        // As wide as its light, so smaller further off; never
+                        // so thin that it flickers from pixel to pixel.
+                        let least = at.distance(world.body.pos) * HAIR * rotorwash::TADS_FOV[zoom] / rotorwash::TADS_FOV[0];
+                        let wide = if r.enemy { 0.34f32 } else { 0.24 }.hypot(least);
                         Affine3A::from_scale_rotation_translation(Vec3::new(wide, wide, len), Quat::from_rotation_arc(Vec3::Z, dir), at)
                     })
                 }

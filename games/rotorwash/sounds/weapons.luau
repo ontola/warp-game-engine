@@ -46,14 +46,6 @@ sound("flak", function()
     return expr("tanh(x * 1.5)", { x = lowpass(noise(), 800) * expr("exp(-t * 24)") + sine(sweep(140, 60, 40)) * expr("exp(-t * 15)") })
 end)
 
--- A round through the skin: a slap, then the panel ringing.
-sound("hit", function()
-    length(0.7)
-    local slap = lowpass(noise(), 3200) * expr("exp(-t * 60)")
-    local panel = modal(noise() * expr("exp(-t * 260)"), 310 * rand(0.85, 1.2), 1, { { 1, 0.16, 0.8 }, { 1.83, 0.12, 0.6 }, { 3.4, 0.08, 0.4 }, { 5.9, 0.05, 0.3 } })
-    return expr("tanh(x * 1.6)", { x = slap + panel * 0.9 })
-end)
-
 -- Blades through a tree: twigs crackle, and deeper in the wood cracks.
 sound("branches", function()
     length(0.6)
@@ -64,10 +56,10 @@ sound("branches", function()
     return expr("tanh(x * 1.6 + y * b * 3)", { x = twigs + leaves, y = wood, b = bite })
 end)
 
--- The end: everything at once, then nothing.
-sound("crash", function()
-    length(3)
-    local crunch = lowpass(noise(), 2600) * expr("exp(-t * 6)")
-    local tear = modal(dust(60, 1) * expr("exp(-t * 2.2)"), 240, 1, { { 1, 0.3, 0.7 }, { 2.4, 0.22, 0.5 }, { 4.9, 0.12, 0.4 } })
-    return expr("tanh(x * 2)", { x = crunch + tear * 0.7 + sine(sweep(110, 28, 12)) * expr("exp(-t * 4)") })
+-- Blade tips on concrete: a hard metal clatter with grit.
+sound("scrape", function()
+    length(0.35)
+    local knock = modal(noise() * expr("exp(-t * 220)"), 620 * rand(0.85, 1.2), 1, { { 1, 0.09, 1 }, { 2.3, 0.07, 0.8 }, { 4.1, 0.05, 0.6 }, { 6.7, 0.03, 0.4 } })
+    local grit = highpass(dust(900, 1), 1800) * expr("exp(-t * 11)")
+    return expr("tanh(x * 3 + y)", { x = knock, y = grit })
 end)

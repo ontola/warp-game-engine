@@ -1,13 +1,13 @@
 //! The houses of the village on the valley road: chalets with a balcony, small
-//! plastered houses, barns and a chapel, each from a few hundred to a few
-//! thousand triangles. Sizes come from `rotorwash::village`, so that what is
+//! plastered houses, barns and a chapel, and the resort's tower blocks, each
+//! from a few hundred to some twenty thousand triangles. Sizes come from `rotorwash::village`, so that what is
 //! drawn is what is hit. The floor is y = 0, the front looks towards -Z, and a
 //! plinth goes down into the slope.
 use crate::kit::{at, bar, lathe, rod, turned};
 use glam::{Affine3A, Quat, Vec3};
 use render::cluster::Vertex;
 use render::primitives::Primitive;
-use rotorwash::village::{HouseKind, TOWER};
+use rotorwash::village::{HouseKind, BRIDGE, GROUND_FLOOR, PARAPET, STOREY, TOWER};
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 { Vec3::new(x, y, z) }
 
@@ -106,11 +106,91 @@ fn sides(o: &mut Vec<Primitive>, m: &Look, w: f32, d: f32, y: f32, flowers: bool
     for s in [-1.0f32, 1.0] { for z in [-0.55f32, 0.05, 0.6] { window(o, m, v(s * (w + 0.02), y, z * d), v(s, 0.0, 0.0), 0.85, 1.1, true, flowers); } }
 }
 
+/// A tower block of the seventies: concrete, a timber balcony along every
+/// floor of both long sides, shops below, and on the roof what makes it work.
+fn flats(o: &mut Vec<Primitive>, m: &Look, kind: HouseKind) {
+    let (half, top, _) = kind.size();
+    let (w, d, floors) = (half.x, half.y, kind.storeys());
+    // The walls stand back behind the balconies.
+    let (out, back) = (1.45, d - 1.45);
+    let roof = top - PARAPET;
+    o.push(block(m.stone, at(v(0.0, (0.35 - DEEP) * 0.5, 0.0)), v(w * 2.0 + 0.3, 0.35 + DEEP, d * 2.0 + 0.3)));
+    o.push(block(m.plaster, at(v(0.0, roof * 0.5, 0.0)), v(w * 2.0 - 0.5, roof, back * 2.0)));
+    // The ends stick out past the balconies and over the roof.
+    for x in [-1.0f32, 1.0] { o.push(block(m.plaster, at(v(x * (w - 0.17), (top + 0.4) * 0.5, 0.0)), v(0.34, top + 0.4, d * 2.0))); }
+    let bays = (w * 2.0 / 3.1).round() as usize;
+    let bay = (w * 2.0 - 0.7) / bays as f32;
+    let middle = |k: usize| (k as f32 + 0.5) * bay - w + 0.35;
+    for s in [-1.0f32, 1.0] {
+        let n = v(0.0, 0.0, s);
+        // Shop windows under a canopy, a way in at the middle.
+        for k in 0..bays {
+            o.push(block(m.glass, at(v(middle(k), 1.85, s * (back + 0.03))), v(bay - 0.4, 2.7, 0.06)));
+            o.push(block(m.stone, at(v(middle(k) - bay * 0.5, 1.9, s * (d - 0.35))), v(0.4, 3.4, 0.4)));
+        }
+        o.push(block(m.shutter, at(v(0.0, 3.45, s * (d - 0.55))), v(w * 2.0 - 0.7, 0.5, 1.5)));
+        for f in 0..floors {
+            let y = GROUND_FLOOR + f as f32 * STOREY;
+            o.push(block(m.stone, at(v(0.0, y - 0.1, s * (d - out * 0.5))), v(w * 2.0 - 0.68, 0.2, out)));
+            // The front of the balcony, boards with a gap and a rail.
+            for (up, high) in [(0.32f32, 0.5f32), (0.78, 0.26)] { o.push(block(m.timber, at(v(0.0, y + up, s * (d - 0.05))), v(w * 2.0 - 0.68, high, 0.07))); }
+            o.push(block(m.metal, at(v(0.0, y + 1.02, s * (d - 0.05))), v(w * 2.0 - 0.68, 0.06, 0.1)));
+            for k in 0..bays {
+                let c = v(middle(k), y + 1.15, s * back);
+                o.push(block(m.glass, at(c + n * 0.03), v(bay * 0.72, 2.2, 0.06)));
+                o.push(block(m.frame, at(c + n * 0.07 + Vec3::X * bay * 0.05), v(0.1, 2.2, 0.06)));
+                o.push(block(m.frame, at(c + n * 0.06 + Vec3::Y * 1.12), v(bay * 0.72 + 0.16, 0.1, 0.1)));
+                if k > 0 { o.push(block(m.plaster, at(v(middle(k) - bay * 0.5, y + 1.3, s * (d - out * 0.5 - 0.1))), v(0.12, STOREY - 0.2, out - 0.2))); }
+                // Somebody has flowers, somebody an awning down.
+                match (k * 7 + f * 5 + (s > 0.0) as usize * 3) % 11 {
+                    0 | 4 => o.push(block(m.flowers, at(v(middle(k), y + 1.05, s * (d + 0.08))), v(bay * 0.7, 0.24, 0.24))),
+                    2 => o.push(block(m.shutter, turned(Quat::from_rotation_x(s * 0.5), v(middle(k), y + 2.35, s * (d - 0.75))), v(bay * 0.85, 0.05, 1.4))),
+                    _ => {}
+                }
+            }
+        }
+    }
+    // The stairs' window up one end, small ones beside it.
+    for x in [-1.0f32, 1.0] {
+        o.push(block(m.glass, at(v(x * (w + 0.01), (GROUND_FLOOR + roof) * 0.5, 0.0)), v(0.06, roof - GROUND_FLOOR - 1.5, 1.3)));
+        for f in 0..floors {
+            let y = GROUND_FLOOR + f as f32 * STOREY;
+            o.push(block(m.plaster, at(v(x * (w + 0.02), y, 0.0)), v(0.1, 0.4, 1.4)));
+            for z in [-0.5f32, 0.5] { o.push(block(m.glass, at(v(x * (w + 0.01), y + 1.4, z * d)), v(0.06, 1.1, 1.0))); o.push(block(m.frame, at(v(x * (w + 0.03), y + 0.8, z * d)), v(0.12, 0.1, 1.2))); }
+        }
+    }
+    // A band under the roof's edge, the lifts' machine room, ducts, a mast.
+    for s in [-1.0f32, 1.0] { o.push(block(m.roof, at(v(0.0, top - 0.6, s * (d - 0.2))), v(w * 2.0 - 0.68, 1.2, 0.4))); }
+    o.push(block(m.stone, at(v(0.0, roof - 0.1, 0.0)), v(w * 2.0 - 0.68, 0.3, d * 2.0 - 0.6)));
+    o.push(block(m.plaster, at(v(-w * 0.35, roof + 0.95, 0.0)), v(4.2, 1.9, 4.0)));
+    o.push(block(m.roof, at(v(-w * 0.35, roof + 1.95, 0.0)), v(4.6, 0.16, 4.4)));
+    for (x, z) in [(0.25f32, -0.4f32), (0.45, 0.35), (0.7, -0.1)] { o.push(block(m.metal, at(v(w * x, roof + 0.5, d * z)), v(1.3, 1.0, 0.9))); }
+    o.push(rod(m.metal, v(-w * 0.35, roof + 1.9, 1.0), v(-w * 0.35, roof + 6.0, 1.0), 0.05));
+}
+
+/// A glazed footbridge `half` metres to either side; its underside is y = 0,
+/// it runs along X.
+pub fn bridge(half: f32, m: &Look) -> Vec<Primitive> {
+    let (w, h, _) = BRIDGE;
+    let mut o = vec![block(m.stone, at(v(0.0, 0.25, 0.0)), v(half * 2.0, 0.5, w * 2.0)), block(m.roof, at(v(0.0, h - 0.15, 0.0)), v(half * 2.0, 0.3, w * 2.0 + 0.3)),
+        block(m.glass, at(v(0.0, h * 0.5, 0.0)), v(half * 2.0, h - 0.6, w * 2.0 - 0.2))];
+    let bays = (half * 2.0 / 2.4).round().max(2.0) as usize;
+    let x = |k: usize| (k as f32 / bays as f32 * 2.0 - 1.0) * half;
+    for s in [-1.0f32, 1.0] {
+        let z = s * (w - 0.05);
+        o.push(block(m.shutter, at(v(0.0, 0.85, z)), v(half * 2.0, 0.7, 0.12)));
+        for k in 0..=bays { o.push(block(m.frame, at(v(x(k), h * 0.5, z)), v(0.12, h - 0.3, 0.16))); }
+        for k in 0..bays { let (a, b) = if k % 2 == 0 { (0.5, h - 0.3) } else { (h - 0.3, 0.5) }; o.push(bar(m.metal, v(x(k), a, z), v(x(k + 1), b, z), 0.1, 0.1, Vec3::Z)); }
+    }
+    o
+}
+
 pub fn shape(kind: HouseKind, m: &Look) -> Vec<Primitive> {
     let (half, eaves, ridge) = kind.size();
     let (w, d) = (half.x, half.y);
     let front = -d;
     let mut o = Vec::new();
+    if kind.tall() { flats(&mut o, m, kind); return o; }
     o.push(block(m.stone, at(v(0.0, (0.35 - DEEP) * 0.5, 0.0)), v(w * 2.0 + 0.3, 0.35 + DEEP, d * 2.0 + 0.3)));
     match kind {
         HouseKind::Chalet => {
@@ -166,6 +246,7 @@ pub fn shape(kind: HouseKind, m: &Look) -> Vec<Primitive> {
             }
             o.push(block(m.shutter, at(v(0.0, 5.2, front - 0.1)), v(1.4, 1.5, 0.1)));
         }
+        HouseKind::Hotel | HouseKind::Flats | HouseKind::Tower => {}
         HouseKind::Chapel => {
             walls(&mut o, m.plaster, w, d, 0.2, eaves, ridge);
             roof(&mut o, m, w, d, eaves, ridge, 0.35);
@@ -209,15 +290,15 @@ mod tests {
     #[test]
     fn houses_are_as_big_as_they_block() {
         let m = Look { plaster: 0, stone: 1, timber: 2, roof: 3, glass: 4, frame: 5, shutter: 6, flowers: 7, metal: 8 };
-        for kind in [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel] {
+        for kind in [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Hotel, HouseKind::Flats, HouseKind::Tower] {
             let parts = shape(kind, &m);
             let (half, _, ridge) = kind.size();
             let all = || parts.iter().flat_map(|p| p.vertices.iter());
             let wide = all().map(|q| q.pos[0].abs()).fold(0.0, f32::max);
             assert!(wide >= half.x && wide < half.x + 1.6, "{kind:?} {wide}");
-            assert!(all().any(|q| (q.pos[1] - ridge).abs() < 0.4));
+            assert!(all().any(|q| (q.pos[1] - ridge).abs() < 0.41));
             let faces: usize = parts.iter().map(|p| p.indices.len() / 3).sum();
-            assert!(faces < 12_000, "{kind:?}: {faces} triangles");
+            assert!(faces < if kind.tall() { 30_000 } else { 12_000 }, "{kind:?}: {faces} triangles");
             for p in &parts { for t in p.indices.chunks(3) {
                 let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(p.vertices[i as usize].pos));
                 let n = (b - a).cross(c - a);

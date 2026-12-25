@@ -92,10 +92,23 @@ impl Physics {
     /// Horizontal support for one ragdoll. Its collision bit keeps other
     /// floors and people at different elevations independent.
     pub fn add_floor_for(&mut self, height: f32, collision_bit: u32) -> Static {
+        self.add_slope_for(Vec3::Y * height, Vec3::Y, collision_bit)
+    }
+
+    /// The same on sloping ground: everything below the plane through `point`
+    /// is solid. [`Self::move_slope`] keeps it under a body that rolls on.
+    pub fn add_slope_for(&mut self, point: Vec3, normal: Vec3, collision_bit: u32) -> Static {
         let groups = InteractionGroups::new(Group::ALL, Group::from_bits_retain(collision_bit), InteractionTestMode::And);
         let collider = ColliderBuilder::new(SharedShape::halfspace(glamx::Vec3::Y))
-            .translation(glamx::Vec3::Y * height).collision_groups(groups).friction(0.8).build();
+            .position(Pose3::from_parts(to(point), to_q(Quat::from_rotation_arc(Vec3::Y, normal.normalize_or(Vec3::Y)))))
+            .collision_groups(groups).friction(0.8).build();
         Static(self.world.colliders.insert(collider))
+    }
+
+    pub fn move_slope(&mut self, slope: Static, point: Vec3, normal: Vec3) {
+        if let Some(c) = self.world.colliders.get_mut(slope.0) {
+            c.set_position(Pose3::from_parts(to(point), to_q(Quat::from_rotation_arc(Vec3::Y, normal.normalize_or(Vec3::Y)))));
+        }
     }
 
     /// A solid obstacle whose owner supplies its world pose each tick. Rapier

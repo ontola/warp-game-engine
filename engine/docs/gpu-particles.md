@@ -45,7 +45,9 @@ be spread over `duration` seconds without further CPU work. The presets
 `Emitter::sparks()`, `embers()`, `burning()` (thrown chunks that arc,
 bounce, roll to a stop and glow on as they cool, with trails) and `dust()`
 are starting points; override
-fields with struct update syntax.
+fields with struct update syntax. `warmth` (nits) is what a view with
+`ViewLook::thermal` sees of the particle instead of its colour: warm blood is
+white there; 0 leaves it as cold as it looks.
 
 Particles land on a horizontal floor (`set_floor`) and, optionally, on a
 heightfield (`set_ground`): the top of each column of a grid, typically

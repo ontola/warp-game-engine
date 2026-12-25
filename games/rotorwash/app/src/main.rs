@@ -17,6 +17,7 @@
 mod fly;
 mod art;
 mod bake;
+mod blood;
 mod camp;
 mod displays;
 mod fate;
@@ -27,6 +28,7 @@ mod land;
 mod menu;
 mod models;
 mod rig;
+mod soldiers;
 mod sound;
 mod studio;
 mod timing;

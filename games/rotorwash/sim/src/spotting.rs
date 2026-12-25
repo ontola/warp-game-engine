@@ -1,0 +1,209 @@
+//! Who has been seen. Nobody knows every enemy: command gives the place of
+//! some, of others only the area, and the rest have to be spotted. Whoever
+//! keeps their eyes on one for a moment marks it for both seats; a quick look
+//! round marks nobody. The displays, the AI gunner and the AI pilot all go by
+//! this, so that the computer never knows more than a person could.
+use crate::flight::Ground;
+use crate::mission::{Target, TargetKind};
+use crate::{turret_direction, village, Event, Seat, Sight, World, TADS, TADS_FOV};
+use glam::{Vec2, Vec3};
+use serde::Serialize;
+
+/// What the crew knows of one target.
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Intel {
+    /// How far it has been made out, 0 to 1.
+    pub seen: f32,
+    /// It is marked, and for how long.
+    pub known: bool,
+    pub since: f32,
+    /// Nothing stands between it and the aircraft (looked at in turn), and the
+    /// seconds since that was so.
+    pub clear: bool,
+    pub ago: f32,
+    /// Where it was then.
+    pub last: Vec3,
+    /// Seconds since it last fired.
+    fired: f32,
+}
+
+/// Somewhere here, says command: the middle is not where they are.
+#[derive(Clone, Debug, Serialize)]
+pub struct Area { pub at: Vec3, pub radius: f32, pub who: Vec<usize>,
+    /// Command has said so by now.
+    pub told: bool }
+
+/// Seconds out of sight until one that drives is lost, and how long the mark
+/// of where it was last seen stays.
+const LOST: f32 = 6.0;
+pub const GHOST: f32 = 14.0;
+/// How large something must look to be made out at all, and at once, radians.
+const SMALL: f32 = 0.0046;
+const LARGE: f32 = 0.0125;
+/// From the middle of the view: as good as it gets, and too far aside.
+const CENTRE: f32 = 0.07;
+const ASIDE: f32 = 0.42;
+/// Seconds it takes at best, and until what was half made out is forgotten.
+const QUICKEST: f32 = 0.9;
+const FORGETS: f32 = 6.0;
+
+/// Whether `to` can be seen from `from`: past the land, the houses and the
+/// trees near its ends.
+pub fn clear_line(world: &World, ground: &dyn Ground, from: Vec3, to: Vec3) -> bool {
+    let far = from.distance(to);
+    if (1..24).any(|s| { let p = from.lerp(to, s as f32 / 24.0); p.y < ground.about(p.x, p.z) + 0.3 }) { return false; }
+    let middle = (from + to) * 0.5;
+    if village::blocks(&world.plan.houses, &world.plan.bridges, middle, far * 0.5 + 15.0).any(|b| b.enter(from, to).is_some()) { return false; }
+    // Woods: a branch or two hides nobody, a few metres of leaves do.
+    const STEP: f32 = 7.0;
+    let mut leaves = 0.0;
+    for k in 1..((far.min(170.0) / STEP) as i32) {
+        let p = to.lerp(from, k as f32 * STEP / far);
+        if p.y - ground.about(p.x, p.z) > 32.0 { break; }
+        for t in ground.trees(p.x, p.z, 4.5) {
+            let share = (p.y - t.foot.y) / t.height;
+            if (0.1..1.0).contains(&share) && Vec2::new(p.x - t.foot.x, p.z - t.foot.z).length() < t.crown * (1.0 - share) { leaves += STEP * 0.6; break; }
+        }
+        if leaves > 9.0 { return false; }
+    }
+    true
+}
+
+/// How wide it is to the eye, metres.
+fn size(t: &Target) -> f32 { if t.kind == TargetKind::Man { 1.8 } else { 4.6 } }
+
+impl Intel {
+    pub fn new(at: Vec3) -> Self { Self { seen: 0.0, known: false, since: 0.0, clear: false, ago: 99.0, last: at, fired: 99.0 } }
+}
+
+/// What the crew knows when a sortie begins. At the camp: where the trucks are,
+/// and that somewhere among them there are guns.
+pub fn brief(plan: &crate::mission::Plan) -> Vec<Intel> {
+    plan.targets.iter().map(|t| { let i = Intel::new(t.pos); if plan.escort.is_none() && t.kind == TargetKind::Truck { Intel { known: true, seen: 1.0, ago: 0.0, ..i } } else { i } }).collect()
+}
+
+impl World {
+    /// It is marked, and still where the mark says.
+    pub fn knows(&self, k: usize) -> bool { self.intel[k].known }
+
+    /// Where one was last seen that has been lost since, and how fresh that is, 1 to 0.
+    pub fn ghost(&self, k: usize) -> Option<(Vec3, f32)> {
+        let i = &self.intel[k];
+        (!i.known && self.plan.targets[k].alive() && i.since > 0.0 && i.ago < GHOST).then(|| (i.last, 1.0 - i.ago / GHOST))
+    }
+
+    /// Command or the driver gives its exact place.
+    pub fn tell(&mut self, k: usize) {
+        let i = &mut self.intel[k];
+        if !i.known { (i.known, i.since, i.seen) = (true, 0.0, 1.0); }
+        (i.last, i.ago) = (self.plan.targets[k].pos, 0.0);
+    }
+
+    /// One tick of looking.
+    pub(crate) fn spot_enemies(&mut self, ground: &dyn Ground, dt: f32) {
+        let n = self.plan.targets.len();
+        if n == 0 { return; }
+        for e in &self.events { if let Event::EnemyShot { target } = e { self.intel[*target].fired = 0.0; } }
+        let eye = self.body.point(TADS);
+        // One line of sight a tick, in turn.
+        for step in 0..n {
+            self.looking = (self.looking + 1) % n;
+            let t = &self.plan.targets[self.looking];
+            if t.alive() && t.pos.distance(eye) < 2600.0 {
+                self.intel[self.looking].clear = clear_line(self, ground, eye, t.centre() + Vec3::Y * 0.3);
+                break;
+            }
+            self.intel[self.looking].clear = false;
+            if step + 1 == n { return; }
+        }
+        // Whom either of them has before their eyes: the best one only.
+        let mut before = [None; 2];
+        for seat in [Seat::Pilot, Seat::Gunner] {
+            let camera = seat == Seat::Gunner && self.sight == Sight::Tads;
+            let (gaze, zoom) = if camera { (self.tads + self.pan, TADS_FOV[0] / TADS_FOV[self.tads_fov]) } else { (self.heads[seat.index()], 1.0) };
+            let gaze = self.body.rot * turret_direction(gaze);
+            let warm = camera && self.vision[1].thermal();
+            before[seat.index()] = (0..n).filter(|&k| self.plan.targets[k].alive() && self.intel[k].clear && !self.intel[k].known).filter_map(|k| {
+                let (t, i) = (&self.plan.targets[k], &self.intel[k]);
+                let to = t.centre() - eye;
+                let large = ((size(t) / to.length().max(1.0) * zoom - SMALL) / (LARGE - SMALL)).min(1.0);
+                let off = gaze.angle_between(to) * zoom;
+                let centre = 1.0 - ((off - CENTRE) / (ASIDE - CENTRE)).clamp(0.0, 1.0);
+                if large <= 0.0 || centre <= 0.0 { return None; }
+                let stands_out = if i.fired < 1.0 { 2.2 } else if t.velocity().length() > 3.0 { 1.5 } else { 1.0 } * if warm { 1.5 } else { 1.0 };
+                Some((k, (large * centre * centre * stands_out).min(1.2)))
+            }).max_by(|a, b| a.1.total_cmp(&b.1));
+        }
+        for k in 0..n {
+            let alive = self.plan.targets[k].alive();
+            let (at, moves) = (self.plan.targets[k].pos, self.plan.targets[k].velocity().length() > 1.0);
+            let i = &mut self.intel[k];
+            i.fired += dt;
+            if !alive { i.seen = 0.0; continue; }
+            if i.clear && i.known { (i.ago, i.last) = (0.0, at); } else { i.ago += dt; }
+            if i.known {
+                i.since += dt;
+                if i.ago > LOST && moves { (i.known, i.seen) = (false, 0.0); }
+                continue;
+            }
+            let look = before.iter().flatten().filter(|b| b.0 == k).map(|b| b.1).fold(0.0, f32::max);
+            i.seen = if look > 0.0 { i.seen + look * dt / QUICKEST } else { (i.seen - dt / FORGETS).max(0.0) };
+            if i.seen >= 1.0 {
+                (i.known, i.since, i.ago, i.last) = (true, 0.0, 0.0, at);
+                let seat = usize::from(before[1].is_some_and(|b| b.0 == k));
+                self.events.push(Event::Spotted { target: k, seat });
+            }
+        }
+        // An area is done with once everybody in it is found or down.
+        let (intel, targets) = (&self.intel, &self.plan.targets);
+        self.plan.areas.retain(|a| a.who.iter().any(|&k| targets[k].standing() && !intel[k].known));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flight::{Body, Flat};
+    use crate::{angles, SeatInput, TICK_HZ};
+
+    /// In the air at 60 m, `far` metres from the only truck, nose at it.
+    fn before_a_truck(far: f32) -> (World, usize) {
+        let mut w = World::on_flat(0.0).hot();
+        let k = w.plan.targets.iter().position(|t| t.kind == TargetKind::Truck).unwrap();
+        for (i, t) in w.plan.targets.iter_mut().enumerate() { t.present = i == k; }
+        for i in &mut w.intel { i.known = false; }
+        w.body = Body::parked(w.plan.targets[k].pos + Vec3::new(0.0, 60.0, far), 0.0);
+        w.on_ground = false;
+        w.flying = Some(Seat::Pilot);
+        w.controls.collective = w.frame.hover_collective;
+        w.centre = 1.0;
+        (w, k)
+    }
+    fn look(w: &mut World, ground: &dyn Ground, seconds: f32, turn: impl Fn(&World, f32) -> Vec3) -> usize {
+        let mut spotted = 0;
+        for n in 0..(seconds * TICK_HZ) as usize {
+            let mut input = [SeatInput { look: Vec3::Z, ..Default::default() }; 2];
+            input[1].look = turn(w, n as f32 / TICK_HZ);
+            w.tick(input, ground);
+            spotted += w.events.iter().filter(|e| matches!(e, Event::Spotted { .. })).count();
+        }
+        spotted
+    }
+
+    #[test]
+    fn a_look_marks_and_a_sweep_does_not() {
+        let at = |w: &World| turret_direction(angles(w.body.rot.inverse() * (w.plan.targets.iter().find(|t| t.present).unwrap().centre() - w.body.point(TADS))));
+        let (mut w, k) = before_a_truck(350.0);
+        assert_eq!(look(&mut w, &Flat(0.0), 3.0, |_, t| turret_direction(Vec2::new(t * std::f32::consts::TAU / 3.0 - 3.1, -0.15))), 0, "swept past it");
+        assert_eq!(look(&mut w, &Flat(0.0), 2.0, |w, _| at(w)), 1);
+        assert!(w.knows(k));
+        let (mut w, _) = before_a_truck(2200.0);
+        assert_eq!(look(&mut w, &Flat(0.0), 6.0, |w, _| at(w)), 0, "a dot on the horizon");
+        // Behind a hill it is not there.
+        struct Hill(f32);
+        impl Ground for Hill { fn height(&self, x: f32, z: f32) -> f32 { 90.0 * (-((z - self.0) / 40.0).powi(2) - (x * 0.0)).exp() } }
+        let (mut w, k) = before_a_truck(350.0);
+        let hill = Hill(w.plan.targets[k].pos.z + 170.0);
+        assert_eq!(look(&mut w, &hill, 4.0, |w, _| at(w)), 0, "through a hill");
+    }
+}

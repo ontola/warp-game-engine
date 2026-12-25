@@ -34,8 +34,8 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
     }
     // One of every house.
     use rotorwash::village::{House, HouseKind};
-    plan.houses = [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Chalet].into_iter().enumerate()
-        .map(|(k, kind)| House { kind, at: Vec3::new(400.0 + k as f32 * 18.0, 0.0, 0.0), heading: 0.0, paint: (k % 3) as u8 }).collect();
+    plan.houses = [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Hotel, HouseKind::Flats, HouseKind::Tower].into_iter().enumerate()
+        .map(|(k, kind)| House { kind, at: Vec3::new(400.0 + k as f32 * 45.0, 0.0, 0.0), heading: 0.0, paint: (k % 3) as u8 }).collect();
     let mut world = World::new(cockpit.clone(), plan);
     let mut scene = Scene::default();
     let ground = scene.add_material(Material { tint: [0.16, 0.19, 0.10], layer: -1, roughness: 0.95, flags: 0, scale: 1.0, metal: 0.0 });
@@ -92,6 +92,17 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 for _ in 0..1200 { wrecks.tick(|_, _| 0.0); }
                 continue;
             }
+            // `fell K FORCE SECONDS`: a shell bursts beside man K, and he lies
+            // there that long.
+            "fell" => {
+                let k = number(1)? as usize;
+                let t = world.plan.targets[k].clone();
+                let floor = t.pos.y;
+                world.plan.targets[k].health = 0.0;
+                wrecks.bodies.fell(k, &t, t.pos + Vec3::new(-0.9, 0.15, 0.7), number(2)?, |_, _| floor);
+                for _ in 0..(number(3)? * rotorwash::TICK_HZ) as usize { wrecks.bodies.tick(&|_, _| floor); }
+                continue;
+            }
             "cold" => { wake = Wake::default(); world = World::new(cockpit.clone(), world.plan.clone()); wake.tick(&world); continue; }
             "press" => {
                 let seat = if parts[1] == "gunner" { Seat::Gunner } else { Seat::Pilot };
@@ -137,8 +148,10 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
             }
             // `house K PATH`: one of the village's houses, from its front.
             "house" => {
-                let at = world.plan.houses.get(number(1)? as usize).ok_or(format!("{shot}: no such house"))?.at;
-                (Camera { pos: at + Vec3::new(12.0, 7.0, -21.0), target: at + Vec3::Y * 4.2, fov_y: 0.8, near: 0.1 }, Vec3::Y)
+                let house = world.plan.houses.get(number(1)? as usize).ok_or(format!("{shot}: no such house"))?;
+                // The tall ones from further off.
+                let (at, far) = (house.at, (house.kind.size().2 / 8.0).max(1.0).powf(0.75));
+                (Camera { pos: at + Vec3::new(12.0, 7.0, -21.0) * far, target: at + Vec3::Y * 4.2 * far * 1.15, fov_y: 0.8, near: 0.1 }, Vec3::Y)
             }
             // `camp K PATH`: one of the things standing round them.
             "camp" => {

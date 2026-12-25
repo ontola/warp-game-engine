@@ -4,6 +4,7 @@
 use glam::{Affine3A, Quat, Vec3};
 use rotorwash::mission::{Target, TargetKind};
 use rotorwash::TICK_HZ;
+use crate::soldiers::Bodies;
 
 const GRAVITY: f32 = 9.81;
 
@@ -21,13 +22,18 @@ struct Vehicle {
     scorched: Vec<bool>,
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct Wrecks { vehicles: Vec<Vehicle>, seed: u32 }
+#[derive(Default)]
+pub struct Wrecks {
+    vehicles: Vec<Vehicle>,
+    seed: u32,
+    /// The men on foot who went down.
+    pub bodies: Bodies,
+}
 
 fn stand(t: &Target) -> Affine3A { between(t, 1.0) }
 
 /// Where it stands `alpha` of the way from the last tick to this one.
-fn between(t: &Target, alpha: f32) -> Affine3A {
+pub fn between(t: &Target, alpha: f32) -> Affine3A {
     let turn = |heading: f32, slope: f32| Quat::from_rotation_y(-heading) * Quat::from_rotation_x(slope);
     Affine3A::from_rotation_translation(turn(t.prev.1, t.prev.2).slerp(turn(t.heading, t.slope), alpha), t.prev.0.lerp(t.pos, alpha))
 }
@@ -36,7 +42,7 @@ impl Wrecks {
     /// Whole vehicles; `parts` gives the middle and half height of the parts
     /// of each kind.
     pub fn new(targets: &[Target], parts: impl Fn(TargetKind) -> Vec<(Vec3, f32)>) -> Self {
-        Self { vehicles: targets.iter().map(|t| { let parts = parts(t.kind); Vehicle { loose: vec![None; parts.len()], scorched: vec![false; parts.len()], parts } }).collect(), seed: 0x9e37_79b9 }
+        Self { vehicles: targets.iter().map(|t| { let parts = parts(t.kind); Vehicle { loose: vec![None; parts.len()], scorched: vec![false; parts.len()], parts } }).collect(), seed: 0x9e37_79b9, bodies: Bodies::new(targets.len()) }
     }
 
     /// -1 to 1.
@@ -61,12 +67,12 @@ impl Wrecks {
     }
 
     /// Whether part `i` of vehicle `k` is black.
-    pub fn burnt(&self, k: usize, i: usize, t: &Target) -> bool { t.wrecked() && t.kind != TargetKind::Man || self.vehicles.get(k).is_some_and(|v| v.scorched[i]) }
+    pub fn burnt(&self, k: usize, i: usize, t: &Target) -> bool { t.wrecked() || self.vehicles.get(k).is_some_and(|v| v.scorched[i]) }
 
     /// A shell burst at `pos` on a vehicle that still stands: the part
     /// nearest to it is blackened, and now and then goes. Gives the vehicle that was hit.
     pub fn hit(&mut self, targets: &[Target], pos: Vec3) -> Option<usize> {
-        let (k, t) = targets.iter().enumerate().filter(|(_, t)| t.alive()).min_by(|a, b| a.1.pos.distance(pos).total_cmp(&b.1.pos.distance(pos)))?;
+        let (k, t) = targets.iter().enumerate().filter(|(_, t)| t.alive() && t.kind != TargetKind::Man).min_by(|a, b| a.1.pos.distance(pos).total_cmp(&b.1.pos.distance(pos)))?;
         let off = self.random() > 0.0;
         let at = stand(t);
         let v = self.vehicles.get_mut(k)?;
@@ -92,6 +98,7 @@ impl Wrecks {
     /// One tick; `ground(x, z)` is its height.
     pub fn tick(&mut self, ground: impl Fn(f32, f32) -> f32) {
         let dt = 1.0 / TICK_HZ;
+        self.bodies.tick(&ground);
         for v in &mut self.vehicles {
             for (l, (_, half)) in v.loose.iter_mut().zip(&v.parts).filter_map(|(l, p)| l.as_mut().map(|l| (l, p))) {
                 (l.prev, l.prev_rot) = (l.pos, l.rot);
@@ -118,12 +125,7 @@ impl Wrecks {
             return Affine3A::from_rotation_translation(l.prev_rot.slerp(l.rot, alpha), l.prev.lerp(l.pos, alpha)) * Affine3A::from_translation(-middle);
         }
         let at = between(t, alpha);
-        if t.standing() { return at; }
-        // A man falls where he stands.
-        if t.kind == TargetKind::Man {
-            let down = ((t.dead + (alpha - 1.0) / TICK_HZ) / 0.5).clamp(0.0, 1.0).powi(2) * 1.5;
-            return at * Affine3A::from_rotation_translation(Quat::from_rotation_y(k as f32 * 1.7) * Quat::from_rotation_x(down), Vec3::Y * 0.12);
-        }
+        if !t.wrecked() { return at; }
         let s = t.dead + (alpha - 1.0) / TICK_HZ;
         let up = (4.2 * s - 0.5 * GRAVITY * s * s).max(0.0);
         let lie = (s / 0.86).clamp(0.0, 1.0);

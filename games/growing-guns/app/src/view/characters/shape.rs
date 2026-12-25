@@ -124,7 +124,7 @@ mod tests {
         let (model, palette) = (&c.models[0], &c.actors[0].palette);
         let xf = body_transform(p.pos, p.yaw, &p.weapon);
         let at = |name| xf.transform_point3(model.joint_position(name, palette).unwrap());
-        let on_head: Vec<bool> = model.joints().map(|(n, _)| super::super::super::character_ragdoll::part(n) == 2 && n != "Neck").collect();
+        let on_head: Vec<bool> = model.joints().map(|(n, _)| assets::skinned::cut::segment(n) == 2 && n != "Neck").collect();
         let (mut body, mut head, mut skin) = (Vec::new(), Vec::new(), Vec::new());
         for (_, vertices, indices, dominant) in model.posed_surfaces(&mut scene, palette, xf) {
             for (v, &joint) in vertices.iter().zip(&dominant) {
