@@ -4,3 +4,10 @@
 02:37:56 hex-1p-1440.night r1 exit 0 10s
 02:38:05 hex-1p-1440.main r2 exit 0 9s
 02:38:15 hex-1p-1440.night r2 exit 0 9s
+02:38:27 hex-1p-2160.main warm exit 0 12s
+02:38:38 hex-1p-2160.night warm exit 0 12s
+02:38:50 hex-1p-2160.main r1 exit 0 12s
+02:39:02 hex-1p-2160.night r1 exit 0 12s
+02:39:14 hex-1p-2160.main r2 exit 0 12s
+02:39:26 hex-1p-2160.night r2 exit 0 12s
+Fri Dec 25 02:39:26 WEST 2026

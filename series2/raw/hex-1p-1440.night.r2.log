@@ -1,0 +1,6 @@
+sounds/cues.luau: loaded dice, pop, build, thunder, firework, fanfare, turn
+loaded main.luau
+pipeline cache: program=game-profile enabled=true supported=true active=true blob=loaded bytes=24058193 (driver hits not observable)
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+01:38:09.617 game_profile renderer: scene built in 471 ms
+surface.wgsl: compiled
