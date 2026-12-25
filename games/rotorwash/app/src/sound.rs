@@ -167,6 +167,7 @@ impl Sounds {
                 Event::Destroyed { target } => { let p = world.plan.targets[target].pos; self.play("explosion", &[], far(p, 160.0, 2.0)); }
                 Event::EnemyShot { target } => { let p = world.plan.targets[target].pos; self.play("flak", &[], far(p, 50.0, 0.0)); }
                 Event::Hit { pos } => { self.play("hit", &[], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 6.0, ..Default::default() }, ..Default::default() }.db(-3.0)); }
+                Event::Scrape { pos, .. } => { self.play("scrape", &[], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }); }
                 Event::Branches { pos, bite } => { self.play("branches", &[("bite", bite)], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }.db(-6.0 + 9.0 * bite)); }
                 Event::Crash => { self.play("crash", &[], Play::default().db(4.0)); }
                 _ => {}

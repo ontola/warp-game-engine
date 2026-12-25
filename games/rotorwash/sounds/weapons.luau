@@ -64,6 +64,14 @@ sound("branches", function()
     return expr("tanh(x * 1.6 + y * b * 3)", { x = twigs + leaves, y = wood, b = bite })
 end)
 
+-- Blade tips on concrete: a hard metal clatter with grit.
+sound("scrape", function()
+    length(0.35)
+    local knock = modal(noise() * expr("exp(-t * 220)"), 620 * rand(0.85, 1.2), 1, { { 1, 0.09, 1 }, { 2.3, 0.07, 0.8 }, { 4.1, 0.05, 0.6 }, { 6.7, 0.03, 0.4 } })
+    local grit = highpass(dust(900, 1), 1800) * expr("exp(-t * 11)")
+    return expr("tanh(x * 3 + y)", { x = knock, y = grit })
+end)
+
 -- The end: everything at once, then nothing.
 sound("crash", function()
     length(3)

@@ -108,7 +108,7 @@ pub struct Escort {
 
 /// What the driver says over the radio.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub enum Call { Rolling, Behind, Left, Right, Rockets, MenLeft, MenRight, Village, Hurt, Dying }
+pub enum Call { Rolling, Behind, Left, Right, Rockets, MenLeft, MenRight, Village, Resort, Hurt, Dying }
 
 /// A shot at the car or at the aircraft: who, from where, to where.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -213,12 +213,13 @@ impl Escort {
         if car.health < 0.55 { self.call(1, Call::Hurt); }
         if car.health < 0.28 { self.call(2, Call::Dying); }
         if village.is_some_and(|v| (0.0..420.0).contains(&(v * self.road.length() - self.s))) { self.call(3, Call::Village); }
+        if village.is_some_and(|v| (0.0..160.0).contains(&(v * self.road.length() + crate::village::RESORT[0] - self.s))) { self.call(4, Call::Resort); }
         for i in 0..self.movers.len() {
             let (m, t) = (self.movers[i], &targets[self.movers[i].target]);
             // Of men who wait together only the first is called.
             if t.kind == TargetKind::Man && t.alive() && m.s > self.s && m.s - self.s < 330.0 {
                 let first = self.movers[..i].iter().all(|o| targets[o.target].kind != TargetKind::Man || (o.s - m.s).abs() > 60.0 || o.lane * m.lane < 0.0);
-                if first && i < 28 { self.call(4 + i as u32, if m.lane < 0.0 { Call::MenLeft } else { Call::MenRight }); }
+                if first && i < 27 { self.call(5 + i as u32, if m.lane < 0.0 { Call::MenLeft } else { Call::MenRight }); }
             }
         }
     }

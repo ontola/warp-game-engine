@@ -393,8 +393,9 @@ impl Rotorwash {
         if !houses.is_empty() {
             let way = rotorwash::escort::Road::new(road.points.clone());
             let middle = way.length() * village;
-            let edge = |side: f32| (-4..=4).map(move |k| (side, k as f32 * 50.0 * side));
-            let outline = edge(1.0).chain(edge(-1.0)).map(|(side, s)| { let (p, w) = way.at(middle + s); Vec2::new(p.x, p.z) + Vec2::new(-w.y, w.x) * side * 58.0 }).collect();
+            let [from, to] = rotorwash::village::REACH;
+            let edge = |side: f32| (0..=10).map(move |k| { let t = k as f32 / 10.0; (side, from + (to - from) * if side > 0.0 { t } else { 1.0 - t }) });
+            let outline = edge(1.0).chain(edge(-1.0)).map(|(side, s)| { let (p, w) = way.at(middle + s); Vec2::new(p.x, p.z) + Vec2::new(-w.y, w.x) * side * 66.0 }).collect();
             fly.zones.push(render::zones::Zone::new("town", outline, 25.0));
         }
         for h in &houses {
@@ -408,7 +409,8 @@ impl Rotorwash {
         let frame = rotorwash::flight::Airframe::default();
         let base = Vec3::new(site.x, fly.ground(site.x, site.y) - frame.wheels[0].y + 0.02, site.y);
         let plan = with_escort(Plan::place(&def, base, heading, |x, z| fly.ground(x, z)), &def, &road, false, &fly);
-        let plan = Plan { houses, ..plan };
+        let bridges = rotorwash::village::bridges(&rotorwash::escort::Road::new(road.points.clone()), village, &houses);
+        let plan = Plan { houses, bridges, ..plan };
         let homes = plan.houses.clone();
         let mut game = Self { village, world: World::new(cockpit.clone(), plan), road, fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 8],
             relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: KINDS.map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::new(land::Memory::with(&homes)), since_hit: 9.0, autocrew: false, wake: Wake::default(), fx: Default::default(), fx_ready: false, script: SeatInput::default(), crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, ended: 0.0, lingers: false, vr: false, gaze: None, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
@@ -462,7 +464,7 @@ impl Rotorwash {
         }
         let plan = Plan::place(&self.def, self.world.plan.base, self.world.plan.base_heading, |x, z| self.fly.ground(x, z));
         let plan = with_escort(plan, &self.def, &self.road, self.settings.escort, &self.fly);
-        let plan = Plan { houses: self.world.plan.houses.clone(), village: Some(self.village).filter(|_| !self.world.plan.houses.is_empty()), ..plan };
+        let plan = Plan { houses: self.world.plan.houses.clone(), bridges: self.world.plan.bridges.clone(), village: Some(self.village).filter(|_| !self.world.plan.houses.is_empty()), ..plan };
         let mut world = World::new(self.cockpit.clone(), plan);
         if self.opts.hot || self.opts.at_objective || self.settings.skip_start_up { world = world.hot(); world.systems.park_brake = false; world.flying = Some(Seat::Pilot); }
         if let Some(e) = world.plan.escort.as_ref().filter(|_| self.opts.at_objective) {
@@ -896,6 +898,12 @@ impl Rotorwash {
                     self.sparks.emit(time, &Emitter { count: (120.0 + 500.0 * bite) as u32, speed: [4.0, 22.0], life: [0.6, 1.8], size: [0.05, 0.03], color: [green.extend(1.0), green.extend(0.0)], drag: 1.6, gravity: 5.0, shape: Shape::Trail, stretch: 0.006, ..base });
                     self.sparks.emit(time, &Emitter { count: (10.0 + 90.0 * bite) as u32, speed: [6.0, 28.0], life: [0.8, 2.0], size: [0.10, 0.08], color: [Vec4::new(0.05, 0.034, 0.022, 1.0), Vec4::new(0.05, 0.034, 0.022, 0.0)], drag: 0.6, gravity: 9.8, shape: Shape::Trail, stretch: 0.01, ..base });
                 }
+                // Blades on concrete: a fan of sparks and grit.
+                Event::Scrape { pos, .. } => {
+                    self.sparks.emit(time, &Emitter { position: pos, count: 220, velocity: self.world.body.vel * 0.5, speed: [6.0, 32.0], life: [0.2, 0.9], ..Emitter::sparks() });
+                    let grit = Vec3::splat(0.10);
+                    self.sparks.emit(time, &Emitter { position: pos, count: 60, radius: 0.5, spread: 1.5, velocity: self.world.body.vel * 0.3, speed: [3.0, 14.0], life: [0.5, 1.4], size: [0.05, 0.03], color: [grit.extend(1.0), grit.extend(0.0)], drag: 0.8, gravity: 9.8, shape: Shape::Trail, stretch: 0.006, bounce: 0.2, ..Emitter::dust() });
+                }
                 Event::Shot { pos } => if self.world.tads_fov < 2 {
                     // A tongue of fire at the muzzle, over before it can hang behind.
                     self.sparks.emit(time, &Emitter { position: pos, direction: self.world.gun_direction(), radius: 0.05, spread: 0.22, velocity: self.world.body.vel, count: 40,
@@ -917,6 +925,7 @@ impl Rotorwash {
                         Call::MenLeft => "DRIVER: MEN WAITING AHEAD, LEFT OF THE ROAD.",
                         Call::MenRight => "DRIVER: MEN WAITING AHEAD, RIGHT OF THE ROAD.",
                         Call::Village => "DRIVER: VILLAGE AHEAD. WATCH THE HOUSES.",
+                        Call::Resort => "DRIVER: CUTTING THROUGH THE RESORT. FOLLOW ME BETWEEN THE TOWERS.",
                         Call::Hurt => "DRIVER: WE CAN'T TAKE MUCH MORE OF THIS!",
                         Call::Dying => "DRIVER: WE'RE LOSING THE CAR! HELP US!",
                     });
@@ -1421,7 +1430,9 @@ impl Game for Rotorwash {
                 let f = |s: &str| s.parse::<f32>().map_err(|_| format!("village: {s} is not a number"));
                 let share = self.village;
                 let road = rotorwash::escort::Road::new(self.road.points.clone());
-                let (at, from) = (road.at(road.length() * share).0, road.at(road.length() * share - f(back)?).0);
+                // Past the middle (BACK below 0) it looks on, down the street.
+                let start = road.length() * share - f(back)?;
+                let (at, from) = (road.at(start + f(back)?.max(70.0)).0, road.at(start).0);
                 let way = at - from;
                 self.world.body = rotorwash::flight::Body::parked(from + Vec3::Y * f(up)?, -way.x.atan2(-way.z));
                 in_the_air(&mut self.world);
@@ -1430,8 +1441,13 @@ impl Game for Rotorwash {
                 self.world.sight = Sight::Tads;
                 self.autocrew = false;
                 // The land bent by the plots must still carry the road.
-                let off = (0..=80).map(|k| { let p = road.at(road.length() * share + (k as f32 - 40.0) * 5.0).0; (self.fly.ground(p.x, p.z) - p.y).abs() }).fold(0.0, f32::max);
-                Ok(format!("{} houses round {at:.0}, {share:.2} along, the road at most {off:.2} m off its ground", self.world.plan.houses.len()))
+                let off = (0..=110).map(|k| { let p = road.at(road.length() * share + (k as f32 - 40.0) * 5.0).0; (self.fly.ground(p.x, p.z) - p.y).abs() }).fold(0.0, f32::max);
+                // And each house stands on level ground: how far the worst is off.
+                let sunk = self.world.plan.houses.iter().map(|h| {
+                    let (half, turn) = (h.kind.size().0, Quat::from_rotation_y(-h.heading));
+                    [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].iter().map(|(a, b)| { let p = h.at + turn * Vec3::new(a * half.x, 0.0, b * half.y); (self.fly.ground(p.x, p.z) - p.y).abs() }).fold(0.0, f32::max)
+                }).collect::<Vec<_>>();
+                Ok(format!("{} blocks, {} bridges, {} houses round {at:.0}, {share:.2} along, the road at most {off:.2} m off its ground, {} houses over 0.3 m off theirs, the worst {:.1}", self.world.plan.houses.iter().filter(|h| h.kind.tall()).count(), self.world.plan.bridges.len(), sunk.len(), sunk.iter().filter(|d| **d > 0.3).count(), sunk.iter().copied().fold(0.0, f32::max)))
             }
             // Hold inputs of the gunner for a while: fire, lock, slew (degrees a second).
             ["lock"] => { let mut i = [SeatInput::default(); 2]; i[1].lock = true; self.world.tick(i, &Land::new(&self.fly, &self.land, self.world.body.pos)); Ok(format!("{:?}", self.world.locked())) }

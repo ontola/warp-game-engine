@@ -136,6 +136,8 @@ pub enum Event {
     Hit { pos: Vec3 },
     /// The blades chew through a tree, `bite` 0..1.
     Branches { pos: Vec3, bite: f32 },
+    /// The blades or the hull along a wall.
+    Scrape { pos: Vec3, hull: bool },
     Waypoint { index: usize },
     Crash,
     Complete,
@@ -611,6 +613,7 @@ impl World {
         }
         self.on_ground = down > 0;
         self.foliage(ground, dt);
+        self.walls(dt);
         if self.fatal.is_some() { return; }
         let spin = std::f32::consts::TAU * self.frame.rotor_hz * self.systems.nr * dt;
         self.rotor_azimuth = (self.rotor_azimuth + spin) % std::f32::consts::TAU;
@@ -690,6 +693,23 @@ impl World {
             if into > 0.0 { self.body.vel -= Vec3::new(way.x, 0.0, way.y) * into; self.damage += 0.02 * into; }
         }
         if self.damage >= 1.0 && !self.crashed { self.break_up(); }
+    }
+
+    /// The rotor and the hull against the village's walls: blades that touch
+    /// one cost a lot and throw the aircraft back, flying into one is the end.
+    fn walls(&mut self, dt: f32) {
+        if self.crashed || self.plan.houses.is_empty() { return; }
+        let near = village::blocks(&self.plan.houses, &self.plan.bridges, self.body.pos, 14.0);
+        let Some(touch) = village::scrape(&self.frame, &self.body, near) else { return };
+        let into = Vec2::new(self.body.vel.x, self.body.vel.z).dot(touch.way);
+        if into > FATAL && self.fatal.is_none() { self.fatal = Some(self.body.vel.length()); self.break_up(); return; }
+        self.damage += (if touch.hull { 0.5 } else { 0.7 }) * dt * self.systems.nr + 0.02 * into.max(0.0);
+        self.since_hit = 0.0;
+        // Out again, a little faster than it came.
+        let back = (into + 2.5).max(0.0);
+        self.body.vel -= Vec3::new(touch.way.x, 0.0, touch.way.y) * back;
+        if self.tick % 6 == 0 { self.events.push(Event::Scrape { pos: touch.at, hull: touch.hull }); }
+        if self.damage >= 1.0 { self.break_up(); }
     }
 
     fn break_up(&mut self) {
@@ -829,6 +849,13 @@ impl World {
             r.age += dt;
             let h = ground.height(r.pos.x, r.pos.z);
             let enemy = r.enemy;
+            // A wall on the way: it goes off there.
+            if let Some(t) = village::blocks(&self.plan.houses, &self.plan.bridges, before, 12.0).filter_map(|b| b.enter(before, r.pos)).reduce(f32::min) {
+                let pos = before.lerp(r.pos, t);
+                self.rounds.swap_remove(i);
+                if !enemy { self.impact(pos); }
+                continue;
+            }
             if r.pos.y <= h || r.age > 6.0 {
                 let pos = if r.pos.y <= h { let hb = ground.height(before.x, before.z); let t = ((before.y - hb) / ((before.y - hb) - (r.pos.y - h))).clamp(0.0, 1.0); before.lerp(r.pos, t) } else { r.pos };
                 self.rounds.swap_remove(i);

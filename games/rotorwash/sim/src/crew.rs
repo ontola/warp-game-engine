@@ -288,9 +288,18 @@ pub fn find_hold(world: &World, ground: &dyn Ground, from: Vec2, face: Vec2) -> 
 /// How fast it may fly from `from` along `dir` and still climb over what
 /// stands there, and the highest ground within `near` metres ahead. Looks a rotor's width
 /// or two to the sides as well.
-fn lookout(ground: &dyn Ground, from: Vec3, dir: Vec2, reach: f32, near: f32) -> (f32, f32) {
+fn lookout(world: &World, ground: &dyn Ground, from: Vec3, dir: Vec2, reach: f32, near: f32) -> (f32, f32) {
     let side = dir.perp() * 25.0;
     let (mut speed, mut floor) = (f32::MAX, f32::MIN);
+    // A tower block fits between the points below.
+    for h in world.plan.houses.iter().filter(|h| h.kind.tall()) {
+        let to = Vec2::new(h.at.x - from.x, h.at.z - from.z);
+        let (s, top) = (to.dot(dir), h.at.y + h.kind.size().1);
+        if s < -30.0 || s > reach || to.dot(dir.perp()).abs() > 40.0 { continue; }
+        if s <= near { floor = floor.max(top); }
+        let up = top + CLEARANCE * 0.5 - from.y;
+        if up > 0.0 { speed = speed.min(CLIMB * (s - 45.0).max(0.0) / up); }
+    }
     for k in 1..=25 {
         let s = reach * k as f32 / 25.0;
         for lane in [-1.0f32, 0.0, 1.0] {
@@ -333,9 +342,9 @@ fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, input: &mu
     let climbing_out = agl < 15.0 && world.progress.phase == crate::mission::Phase::StartUp || agl < 12.0 && b.vel.length() < 5.0;
     let way = off.normalize_or(Vec2::NEG_Y);
     let near = (vel.length() * 10.0).clamp(60.0, 400.0);
-    let (mut limit, mut floor) = lookout(ground, b.pos, way, dist.clamp(150.0, LOOKOUT), near);
+    let (mut limit, mut floor) = lookout(world, ground, b.pos, way, dist.clamp(150.0, LOOKOUT), near);
     if vel.length() > 4.0 {
-        let (l, f) = lookout(ground, b.pos, vel.normalize(), LOOKOUT, near);
+        let (l, f) = lookout(world, ground, b.pos, vel.normalize(), LOOKOUT, near);
         limit = limit.min(l);
         floor = floor.max(f);
     }

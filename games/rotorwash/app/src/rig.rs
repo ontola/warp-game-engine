@@ -374,18 +374,23 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, assets: &Path)
         pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-heading), at), ..piece(mesh, Pose::World) });
     }
     // The village. Three paints: walls, timber, shutters and roofs differ.
+    let paint = |scene: &mut Scene, paint: u8| {
+        let k = paint as usize % 3;
+        let mut add = |tint: [f32; 3], layer: i32, roughness: f32| scene.add_material(Material { tint, layer, roughness, flags: 0, scale: 1.0, metal: 0.0 });
+        village::Look { plaster: add([[0.72, 0.68, 0.60], [0.66, 0.52, 0.34], [0.60, 0.60, 0.58]][k], cloth, 0.95), stone: add([0.30, 0.29, 0.27], coat, 0.95),
+            timber: add([[0.16, 0.085, 0.045], [0.23, 0.13, 0.07], [0.115, 0.075, 0.05]][k], cloth, 0.85), roof: add([[0.115, 0.095, 0.085], [0.26, 0.095, 0.055], [0.085, 0.09, 0.10]][k], cloth, 0.9),
+            glass: add([0.02, 0.026, 0.032], -1, 0.10), frame: add([0.62, 0.60, 0.55], -1, 0.6), shutter: add([[0.05, 0.13, 0.07], [0.26, 0.04, 0.03], [0.12, 0.085, 0.05]][k], -1, 0.6),
+            flowers: add([[0.50, 0.03, 0.04], [0.55, 0.10, 0.20], [0.50, 0.03, 0.04]][k], cloth, 0.9), metal: painted.metal }
+    };
     let mut homes = std::collections::HashMap::new();
     for h in &world.plan.houses {
-        let mesh = *homes.entry((h.kind, h.paint)).or_insert_with(|| {
-            let k = h.paint as usize % 3;
-            let mut add = |tint: [f32; 3], layer: i32, roughness: f32| scene.add_material(Material { tint, layer, roughness, flags: 0, scale: 1.0, metal: 0.0 });
-            let m = village::Look { plaster: add([[0.72, 0.68, 0.60], [0.66, 0.52, 0.34], [0.60, 0.60, 0.58]][k], cloth, 0.95), stone: add([0.30, 0.29, 0.27], coat, 0.95),
-                timber: add([[0.16, 0.085, 0.045], [0.23, 0.13, 0.07], [0.115, 0.075, 0.05]][k], cloth, 0.85), roof: add([[0.115, 0.095, 0.085], [0.26, 0.095, 0.055], [0.085, 0.09, 0.10]][k], cloth, 0.9),
-                glass: add([0.02, 0.026, 0.032], -1, 0.10), frame: add([0.62, 0.60, 0.55], -1, 0.6), shutter: add([[0.05, 0.13, 0.07], [0.26, 0.04, 0.03], [0.12, 0.085, 0.05]][k], -1, 0.6),
-                flowers: add([[0.50, 0.03, 0.04], [0.55, 0.10, 0.20], [0.50, 0.03, 0.04]][k], cloth, 0.9), metal: painted.metal };
-            merged(scene, &village::shape(h.kind, &m))
-        });
+        let mesh = *homes.entry((h.kind, h.paint)).or_insert_with(|| { let look = paint(scene, h.paint); merged(scene, &village::shape(h.kind, &look)) });
         pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-h.heading), h.at), ..piece(mesh, Pose::World) });
+    }
+    for (k, b) in world.plan.bridges.iter().enumerate() {
+        let look = paint(scene, k as u8);
+        let mesh = merged(scene, &village::bridge(b.half, &look));
+        pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-b.heading), b.at), ..piece(mesh, Pose::World) });
     }
     // Tracers and impact flashes.
     let tracer = scene.add_mesh(&primitives::cube(tracer).mesh());

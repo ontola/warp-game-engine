@@ -137,6 +137,7 @@ pub struct Plan {
     pub escort: Option<Escort>,
     /// The village on the valley road, whatever the sortie.
     pub houses: Vec<crate::village::House>,
+    pub bridges: Vec<crate::village::Bridge>,
     /// Where it lies on the road, 0 to 1.
     pub village: Option<f32>,
 }
@@ -288,7 +289,7 @@ impl Plan {
             (s.kind, Vec3::new(x, ground(x, z), z), s.heading.to_radians())
         }).collect();
         Plan { name: def.name.clone(), briefing: def.briefing.clone(), checklist: def.checklist.clone(), base, base_heading,
-            waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None, houses: Vec::new(), village: None }
+            waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None, houses: Vec::new(), bridges: Vec::new(), village: None }
     }
 
     /// Add the escort's people on `road` to the targets, so that the picture
