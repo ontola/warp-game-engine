@@ -599,8 +599,9 @@ pub struct HudRenderer {
     atlas: TextAtlas,
     renderers: Vec<TextRenderer>,
     warmed: HashSet<(FontFace,u32)>,
-    /// Fonts and sizes of the last list: a size is warmed once it stays.
-    last_sizes: HashSet<(FontFace,u32)>,
+    /// Fonts and sizes of the last list (or lists, with [`Self::keep_text`])
+    /// and the update that last drew them: a size is warmed once it stays.
+    last_sizes: HashMap<(FontFace,u32),u64>,
     size: [u32;2],
     /// To start a fresh glyph atlas when the old one is full.
     cache: Cache,
@@ -696,7 +697,7 @@ impl HudRenderer {
         let viewport=Viewport::new(&gpu.device,&cache);
         let mut atlas=new_atlas(gpu,&cache,format);
         let renderer=TextRenderer::new(&mut atlas,&gpu.device,wgpu::MultisampleState::default(),None);
-        Ok(Self{optics:None,optics_active:false,pipeline,bind,image_layout,linear,nearest,blank,images:HashMap::new(),provided:HashMap::new(),spans:Vec::new(),uniform,vertices,vertex_capacity,layers:Vec::new(),srgb:format.is_srgb(),text:FontCache::new()?,swash:SwashCache::new(),viewport,atlas,renderers:vec![renderer],last_sizes:HashSet::new(),warmed:HashSet::new(),size:[0;2],cache,format,full_said:false,strokes:HashMap::new(),stroke_images:Vec::new(),cached_labels:Default::default(),cached_label_ids:HashSet::new(),turned_text:Default::default(),turned_ids:HashSet::new(),text_phase_ms:[0.;3],stroke_context:swash::scale::ScaleContext::new()})
+        Ok(Self{optics:None,optics_active:false,pipeline,bind,image_layout,linear,nearest,blank,images:HashMap::new(),provided:HashMap::new(),spans:Vec::new(),uniform,vertices,vertex_capacity,layers:Vec::new(),srgb:format.is_srgb(),text:FontCache::new()?,swash:SwashCache::new(),viewport,atlas,renderers:vec![renderer],last_sizes:HashMap::new(),warmed:HashSet::new(),size:[0;2],cache,format,full_said:false,strokes:HashMap::new(),stroke_images:Vec::new(),cached_labels:Default::default(),cached_label_ids:HashSet::new(),turned_text:Default::default(),turned_ids:HashSet::new(),text_phase_ms:[0.;3],stroke_context:swash::scale::ScaleContext::new()})
     }
 
     /// Upload (or replace) the picture drawn by `HudDrawList::image` with `id`.
@@ -810,8 +811,9 @@ impl HudRenderer {
             }
             r => r.map_err(|e|format!("HUD text preparation: {e}"))?,
         }
-        self.last_sizes.clear();
-        self.last_sizes.extend(list.text.iter().map(|r|(r.font,r.font_size.to_bits())));
+        let (now,keep)=(self.text.updates,self.text.keep);
+        self.last_sizes.extend(list.text.iter().map(|r|((r.font,r.font_size.to_bits()),now)));
+        self.last_sizes.retain(|_,drawn|now-*drawn<=keep);
         self.spans = layers.iter().map(|layer| list.image_spans(layer.vertices.clone())).collect();
         self.layers = layers;
         let glyphs=self.text.buffers.values().map(|b|b.buffer.layout_runs().map(|line|line.glyphs.len()).sum::<usize>()).sum();
@@ -835,7 +837,7 @@ impl HudRenderer {
         // menu that opens with ten sizes does not hold one frame up.
         for run in &list.text {
             let size=(run.font,run.font_size.to_bits());
-            if run.font_size<=WARM_MAX_PX && self.last_sizes.contains(&size) && self.warmed.insert(size) {
+            if run.font_size<=WARM_MAX_PX && self.last_sizes.contains_key(&size) && self.warmed.insert(size) {
                 warm.push(self.text.buffer(WARM_TEXT,run.font,run.font_size,list.size[0] as f32,TextAlign::Left,Wrap::Glyph));
                 break;
             }
@@ -1101,6 +1103,21 @@ mod tests {
         }
         assert!(hud.warmed.is_empty(),"a size that changes every frame is never warmed");
         for warm in 1..=3 {hud.prepare(&gpu,&list).unwrap();assert_eq!(hud.warmed.len(),warm);}
+    }
+
+    #[test]
+    fn lists_that_take_turns_get_their_alphabets_too() {
+        let gpu=Gpu::new().unwrap();
+        for (keep,warmed) in [(0,0),(2,2)] {
+            let mut hud=HudRenderer::new(&gpu,wgpu::TextureFormat::Rgba8UnormSrgb).unwrap();
+            hud.keep_text(keep);
+            for turn in 0..8u64 {
+                let mut list=HudDrawList::new([320,180]);
+                list.text.push(TextRun{id:turn%2,font_size:20.0+(turn%2) as f32,..run()});
+                hud.prepare(&gpu,&list).unwrap();
+            }
+            assert_eq!(hud.warmed.len(),warmed,"lists kept: {keep}");
+        }
     }
 
     #[test]

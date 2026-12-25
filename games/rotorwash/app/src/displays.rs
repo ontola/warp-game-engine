@@ -81,13 +81,15 @@ impl<'a> Pen<'a> {
     fn fill(&mut self, p: &[Vec2], c: [f32; 4]) { let p: Vec<[f32; 2]> = p.iter().map(|q| (*q * self.k).to_array()).collect(); self.list.smooth_polygon(&p, c, self.clip); }
     fn ring(&mut self, at: Vec2, r: f32, w: f32, c: [f32; 4]) { self.list.ring((at * self.k).to_array(), r * self.k, w * self.k, c, self.clip); }
     fn arc(&mut self, at: Vec2, r: f32, from: f32, to: f32, w: f32, c: [f32; 4]) { self.list.arc((at * self.k).to_array(), r * self.k, from, to, w * self.k, c, self.clip); }
-    /// Text with its capitals centred on `at`'s height.
+    /// Text with its capitals centred on `at`'s height. On whole pixels: the
+    /// glyph atlas keeps a picture of a letter for every quarter of a pixel
+    /// it is drawn at, and names that glide over the map would fill it.
     fn text(&mut self, s: impl Into<String>, at: [f32; 2], size: f32, c: [f32; 4], align: TextAlign) {
         self.id += 1;
         let c = c.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
         let x = match align { TextAlign::Left => at[0], TextAlign::Center => at[0] - 300.0, TextAlign::Right => at[0] - 600.0 };
         let b = self.clip;
-        self.list.text.push(TextRun { id: self.id, text: s.into(), position: [x * self.k, (at[1] - size * 0.62) * self.k], bounds: [b[0], b[1], b[0] + b[2], b[1] + b[3]],
+        self.list.text.push(TextRun { id: self.id, text: s.into(), position: [(x * self.k).round(), ((at[1] - size * 0.62) * self.k).round()], bounds: [b[0], b[1], b[0] + b[2], b[1] + b[3]],
             font_size: size * self.k, color: c, font: FontFace::Body, align, width: 600.0 * self.k });
     }
     /// A framed value on black.
@@ -264,9 +266,10 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
         pen.line(last, p, 3.5, colour);
         if i + 1 == world.plan.waypoints.len() { pen.ring(p, (world.plan.objective_radius * px).max(12.0), 3.0, colour); }
         else { for k in 0..4 { let q = |k: i32| p + [Vec2::Y, Vec2::X, -Vec2::Y, -Vec2::X][k as usize % 4] * 12.0; pen.line(q(k), q(k + 1), 3.0, colour); } }
-        let short = w.name.split(' ').next().unwrap_or(&w.name);
-        // Not under the block at the top right that names the active one.
-        if p.x < 330.0 || p.y > 110.0 { pen.text(short, [p.x + 18.0, p.y - 14.0], 26.0, colour, TextAlign::Left); }
+        // Only where to now and where it ends, and not under the block at the
+        // top right that names the active one.
+        let named = active || i + 1 == world.plan.waypoints.len();
+        if named && (p.x < 330.0 || p.y > 110.0) { pen.text(w.name.as_str(), [p.x + 18.0, p.y - 14.0], 26.0, colour, TextAlign::Left); }
         last = p;
     }
     // Known targets near the objective, once within 3 km.
