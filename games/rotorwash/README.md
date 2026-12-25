@@ -54,11 +54,26 @@ the other, `--escort` begins with the second. **Ridge Watch** flies to a camp
 and clears it. **Road Home** protects a white car that drives five kilometres
 over the valley road, through a village and then down the narrow street between
 the tower blocks of a ski resort, where the helicopter has to follow it: blades
-that touch a wall cost a lot, flying into one ends it. Pick-ups with a gun on the bed come
-after it from behind and from the sides, now and then one with a rocket
-launcher, and men with rifles wait along the way, to be taken out before the
-car gets there. The driver calls out on the radio what comes from where. A bar shows how the car is doing and how much road
-is left; it is lost at zero. The computer crew can play either seat of both.
+that touch a wall cost a lot, flying into one ends it. The car waits until the helicopter is with it, and then
+another half a minute. Pick-ups with a gun on the bed stand at the end of side
+paths and drive out of them at it, now and then one with a rocket launcher, and
+men with rifles wait along the way, to be taken out before the car gets there.
+The driver calls out on the radio what comes from where. A bar shows how the car
+is doing and how much road is left; it is lost at zero.
+
+Nobody is marked before somebody has seen them (`sim/src/spotting.rs`). Command
+knows some positions exactly and others only as an area: a circle with a question
+mark to search. A look marks an enemy after about a second in plain sight, longer
+the smaller it looks in the picture, one at a time, so that zooming in helps and
+sweeping the camera does not. Out of sight for six seconds the mark goes and
+"last seen" stays for a while. The computer crew plays by the same marks: its
+gunner fires only at what is known, in reach and in arc, and its pilot weighs
+posts round the car by how well the gunner can shoot from them, and leaves when
+it is hit (`crew::Guard`).
+
+The men are Warp Humans (`app/src/soldiers.rs`): a shell throws them, takes a limb
+or tears them apart, and blood and pieces are warm to the thermal sight until they
+cool. A vehicle that is shot often burns first and blows up later, or burns out. The computer crew can play either seat of both.
 
 In the headset the hands work the cockpit: a fingertip pushes keys and throws
 switches the way it pushes them, a grip held on a power lever moves it through
@@ -191,7 +206,7 @@ pixels wide alike: a view more is fixed work.
 | `sim/src/escort.rs` | Road Home: the car, the pick-ups and the men, all moved in metres along the road. Who comes when stands under `escort` in `data/mission.luau`. The road is found at the start (`mission::valley_road`: the flattest way from the pad through the valley) and laid into the ground as a `Track`. |
 | `sim/src/village.rs`, `app/src/village.rs` | The village and the ski resort past it: where the houses stand along the road (each on a level plot, none in the way), tower blocks of 8 to 17 storeys with a street that narrows from 34 to 23 m between them, footbridges 20 m over the road; what of them stops a helicopter from above and from the side (`scrape`), a round or the laser; and their shapes. `--studio "house 0 a.png"` shows one (4 to 6: the blocks), `--do "village 130 26"` hangs before the village, `village -70 11` in the street between the blocks. |
 | `sim/src/crew.rs` | the computer crew: an AI pilot that works the checklist, lifts off and flies the route to a hold short of the objective; an AI gunner that finds and shoots targets. | |
-| `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Judge a change with `warp-audio render FILE --sound NAME`. The rotor and the engines are held to recordings of real helicopters, by octave and by pulse (noise bursts at 19 Hz, no clean tones); the recordings are on branch `claude/rotorwash-media`, `ref/`. |
+| `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Being hit and shot down are recordings (`*.ogg`, baked by `tools/hit-sounds.py`, credits beside them). Judge a change with `warp-audio render FILE --sound NAME`. The rotor and the engines are held to recordings of real helicopters, by octave and by pulse (noise bursts at 19 Hz, no clean tones); the recordings are on branch `claude/rotorwash-media`, `ref/`. |
 | `assets/apache/` | the airframe, copied from Collateral Damage (CC BY 4.0, see its CREDITS.md). |
 
 The game reuses `engine/crates/app/examples/terrain_fly.rs` as a module: it sets
