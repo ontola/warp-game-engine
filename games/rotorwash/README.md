@@ -156,6 +156,12 @@ the car: `--escort --hot --do "seat 0 gunner; autocrew; wait 75; beside 50 14"
 | V | outside view |
 | Enter / Start | menu |
 
+A hand held up close before the eyes (within 36 cm, for a quarter second) turns
+into its controller, with a label at every button that does something now, for
+this seat (`app/src/buttons.rs`; `does` follows `VrGame::input`, change both).
+The buttons light up when pressed and do nothing else meanwhile, except the menu's.
+`--vr-pose "0 0 0 0 2"` holds both up for a picture.
+
 In the headset: point the right controller at a switch, trigger operates it,
 B moves it back, A takes the controls. Left stick: climb, sink and turn; right
 stick: tilt. For fine work hold a control in the hand: with the right grip
@@ -167,7 +173,7 @@ beside it, both at once. The gun fires only while the right grip is held (ARM
 in view, a soft tone); then the trigger fires, else it works the switch the hand
 is at. The laser pips low on a spot of ground and twice, higher, on a target. A locks on the vehicle at the cross (within a twentieth of the
 picture, in plain sight) or else on the ground there, and the sight, laser and gun
-stay there; Y switches head aiming off and on; X changes between eyes and camera; the
+stay there; Y does the same; X changes between eyes and camera; the
 left stick zooms the camera smoothly, forward is in. B in the air (or the NVS MODE and VIDEO switches) changes the
 vision. Pilot: X changes between Hellfires and Hydra rockets (`sim/src/hydra.rs`),
 which fly straight, leave in a ripple while the trigger is held and come down
@@ -187,7 +193,13 @@ Out of view an arrow at the edge points to the next.
 Trees are solid (`sim/src/trees.rs`): twigs in the rotor crackle and cost a
 little, a stem in the disc costs a third of the aircraft, and a trunk in the
 hull's way at speed is the end. `--do "graze SHARE"` holds the disc beside the
-nearest tree.
+nearest tree. Weapons bring them down (`sim/src/timber.rs`): a trunk stops three
+rounds and falls away from them, a rocket or Hellfire fells those round its burst.
+They stay down until the game starts again.
+
+From time to time somebody near shoots a missile (`sim/src/seeker.rs`): INCOMING
+with an arrow and a warble that quickens. A hard turn across its way shakes it
+off; the computer pilot does that by itself. `--do "missile"` calls one.
 
 A hard crash ends the sortie at once: black, silent, and the menu two seconds
 later. The aircraft doesn't bounce.
@@ -234,10 +246,11 @@ pixels wide alike: a view more is fixed work.
 | `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), the camp (`camp.rs`), the worn ground and dirt roads of camp and base (`yard.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), how the machine answers the start-up (`wake.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
 | `sim/src/escort.rs` | Road Home: the car, the pick-ups and the men, all moved in metres along the road. Who comes when stands under `escort` in `data/mission.luau`. The road is found at the start (`mission::valley_road`: the flattest way from the pad through the valley) and laid into the ground as a `Track`. |
 | `sim/src/village.rs`, `app/src/village.rs` | The village and the ski resort past it: where the houses stand along the road (each on a level plot, none in the way), tower blocks of 8 to 17 storeys with a street that narrows from 34 to 23 m between them, footbridges 20 m over the road; what of them stops a helicopter from above and from the side (`scrape`), a round or the laser; and their shapes. `--studio "house 0 a.png"` shows one (4 to 6: the blocks), `--do "village 130 26"` hangs before the village, `village -70 11` in the street between the blocks. |
-| `sim/src/city.rs`, `app/src/city.rs` | Market Day: the town's plan (blocks of 68 by 56 m, two squares), houses, armed men and the people, who walk in lines round the blocks and over the squares as `kern::walk::Walk`, flee and fall. The GPU moves them; the simulation computes where one is only when something goes off there. The town looks for level land in the sun, clear of camp, base and road, and is levelled into it. `--do "city X Z UP DEG DOWN"` hangs over it, in metres right and back of its middle. |
+| `sim/src/city.rs`, `app/src/city.rs` | Market Day: the town's plan (blocks of 68 by 56 m, two squares), houses, armed men and the people, who walk in lines round the blocks and over the squares as `kern::walk::Walk`, run every way from whatever goes off, whoever shot (`Crowd::startle`, `Crowd::tick`), and fall. The GPU moves them; the simulation computes where one is only when something goes off there. The town looks for level land in the sun, clear of camp, base and road, and is levelled into it. `--do "city X Z UP DEG DOWN"` hangs over it, in metres right and back of its middle. |
 | `sim/src/crew.rs` | the computer crew: an AI pilot that works the checklist, lifts off and flies the route to a hold short of the objective; an AI gunner that finds and shoots targets. | |
 | `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Being hit and shot down are recordings (`*.ogg`, baked by `tools/hit-sounds.py`, credits beside them). Judge a change with `warp-audio render FILE --sound NAME`. The rotor and the engines are held to recordings of real helicopters, by octave and by pulse (noise bursts at 19 Hz, no clean tones); the recordings are on branch `claude/rotorwash-media`, `ref/`. |
 | `assets/apache/` | the airframe, copied from Collateral Damage (CC BY 4.0, see its CREDITS.md). |
+| `assets/controllers/` | the Quest 2 Touch controllers from `@webxr-input-profiles/assets` 1.0.20 (MIT, Amazon, see its LICENSE.md), unchanged. |
 
 The game reuses `engine/crates/app/examples/terrain_fly.rs` as a module: it sets
 `Fly::pads` (levelled bare ground), `Fly::scene_extra` (adds its own meshes to

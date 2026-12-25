@@ -2196,6 +2196,19 @@ impl Game for Rotorwash {
                 Ok("ok".into())
             }
             ["pilot", "fire", on] => { self.pilot_fire = *on == "on"; Ok("ok".into()) }
+            // Every tree within R metres of a place X right and AHEAD metres on falls away from there.
+            ["fell", x, ahead, r] => {
+                let f = |s: &str| s.parse::<f32>().map_err(|_| format!("fell: {s} is not a number"));
+                let b = &self.world.body;
+                let nose = b.point(Vec3::NEG_Z) - b.pos;
+                let (on, across) = (Vec2::new(nose.x, nose.z).normalize_or(Vec2::NEG_Y), Vec2::new(-nose.z, nose.x).normalize_or(Vec2::X));
+                let p = Vec2::new(b.pos.x, b.pos.z) + on * f(ahead)? + across * f(x)?;
+                let trees = rotorwash::flight::Ground::trees(&Land::new(&self.fly, &self.land, b.pos), p.x, p.y, f(r)?);
+                let said = format!("{} trees", trees.len());
+                self.world.events = trees.into_iter().map(|t| Event::Timber { foot: t.foot, away: Vec3::new(t.foot.x - p.x, 0.0, t.foot.z - p.y).normalize_or(Vec3::X), height: t.height }).collect();
+                self.events();
+                Ok(said)
+            }
             ["missile"] => { self.world.seekers.now(); Ok("ok".into()) }
             ["fire", on] => { self.script.fire = *on == "on"; Ok("ok".into()) }
             ["slew", x, y] => {

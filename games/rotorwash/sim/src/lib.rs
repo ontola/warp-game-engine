@@ -8,6 +8,7 @@ pub mod city;
 pub mod seeker;
 pub mod timber;
 pub mod escort;
+pub mod exfil;
 pub mod hydra;
 pub mod spotting;
 pub mod traffic;
@@ -180,6 +181,9 @@ pub enum Event {
     /// A rocket of the enemy, the same.
     Rocket { pos: Vec3 },
     RocketBurst { pos: Vec3 },
+    /// Our team on the ground: what they say, and one of them shoots.
+    Team(exfil::Say),
+    TeamShot { pos: Vec3 },
     /// A round hit a trunk; and a tree falls, the top the way of `away`.
     Splinters { pos: Vec3 },
     Timber { foot: Vec3, away: Vec3, height: f32 },
@@ -446,12 +450,14 @@ impl World {
     /// and mended, the aircraft where it is. What was shot up at the last
     /// objective stays there; both plans have the same targets in the same order.
     pub fn go_on(&mut self, mut plan: Plan) {
-        for (new, old) in plan.targets.iter_mut().zip(&self.plan.targets) { if old.present && !old.alive() { *new = old.clone(); } }
+        for (new, old) in plan.targets.iter_mut().zip(&self.plan.targets) { if old.present && !old.alive() && old.kind != TargetKind::Car { *new = old.clone(); } }
         self.progress = mission::Progress::new(&plan);
         for d in &mut self.progress.done { *d = true; }
         self.progress.phase = Phase::Transit;
         self.enemy_cooldown = vec![3.0; plan.targets.len()];
         self.intel = spotting::brief(&plan);
+        // The team has put the leader in the car already.
+        if self.plan.exfil.as_ref().is_some_and(|e| e.step == exfil::Step::Aboard) && let Some(e) = &mut plan.escort { e.ready = escort::ABOARD; }
         self.plan = plan;
         (self.track, self.mark, self.under) = (None, None, None);
         self.rockets.clear();
@@ -811,6 +817,7 @@ impl World {
         self.seek(ground, dt);
         self.fell_trees(ground);
         self.standoff(dt);
+        self.exfil(dt);
         let time = self.clock();
         if let Some(c) = &mut self.plan.city { let site = c.site; c.crowd.tick(&site, time); }
         self.town(ground, dt);
@@ -1208,6 +1215,11 @@ impl World {
             // Somebody was in it.
             if let Some(c) = &mut self.plan.city { c.crowd.hit += 1; self.events.push(Event::Civilian { pos: at, fell: 1 }); }
         }
+        if let Some(e) = &mut self.plan.exfil {
+            let reach = if missile { city::MISSILE } else { city::SHELL };
+            if e.hit(pos, reach, time) > 0 { self.events.push(Event::Team(exfil::Say::Ours)); }
+            else if e.step < exfil::Step::Aboard && e.people.iter().any(|f| !f.down && f.pos.distance(pos) < reach + 9.0) { self.events.push(Event::Team(exfil::Say::Close)); }
+        }
         let Some(c) = &mut self.plan.city else { return };
         let fell = if missile { c.missile(pos, time) } else { c.shell(pos, time) };
         if fell > 0 { self.events.push(Event::Civilian { pos, fell }); }
@@ -1293,7 +1305,8 @@ impl World {
         let Some(t) = &mut self.plan.traffic else { return };
         if me.distance(t.site.at) > TRAFFIC_SEEN { return; }
         let site = t.site;
-        let others: Vec<Vec2> = self.plan.targets.iter().filter(|t| t.present && t.kind != TargetKind::Man && t.pos.distance(site.at) < 400.0).map(|t| site.inside(t.pos)).collect();
+        let others: Vec<Vec2> = self.plan.targets.iter().filter(|t| t.present && t.kind != TargetKind::Man && t.pos.distance(site.at) < 400.0).map(|t| site.inside(t.pos))
+            .chain(self.plan.exfil.iter().filter(|e| e.step == exfil::Step::Moving).flat_map(|e| &e.people).filter(|f| !f.down).map(|f| site.inside(f.pos))).collect();
         t.tick(&others, time, dt);
     }
 
@@ -1347,7 +1360,7 @@ impl World {
             let from = t.pos + Vec3::Y * 2.0;
             let range = (me - from).length();
             // Those round the town keep it closed, not the base.
-            if range > if self.plan.city.as_ref().is_some_and(|c| c.hunt) { 1100.0 } else { 1600.0 } || self.on_ground { continue; }
+            if range > if self.plan.city.is_some() { 1100.0 } else { 1600.0 } || self.on_ground { continue; }
             // Line of sight over the terrain.
             let clear = (1..16).all(|s| { let p = from.lerp(me, s as f32 / 16.0); p.y > ground.height(p.x, p.z) });
             self.enemy_cooldown[k] -= dt;
@@ -1472,6 +1485,14 @@ impl World {
         }
         let obj = Vec2::new(self.plan.objective.x, self.plan.objective.z);
         if p.phase == Phase::Transit && here.distance(obj) < self.plan.objective_radius + 1200.0 { p.phase = Phase::Engage; }
+        // The team brings the leader to the car: then it is done.
+        if let Some(e) = &self.plan.exfil {
+            if p.phase == Phase::Engage {
+                if e.lost() { p.phase = Phase::Failed; }
+                else if e.step == exfil::Step::Aboard { p.phase = Phase::Complete; self.events.push(Event::Complete); return; }
+                if e.step == exfil::Step::Moving && let Some(w) = self.plan.waypoints.last_mut() { w.pos = e.leader().pos; }
+            }
+        }
         // Round the town the way leads to the nearest gun that is left.
         if self.plan.city.as_ref().is_some_and(|c| c.hunt) {
             let guns = || self.plan.targets.iter().filter(|t| t.kind == TargetKind::Aa && t.alive());
@@ -1497,7 +1518,7 @@ impl World {
         self.searching = if hidden { self.searching + dt } else { 0.0 };
         if self.searching > SEARCH { self.searching = 0.0; self.narrow_down(); }
         let p = &mut self.progress;
-        if p.phase == Phase::Engage && self.plan.escort.is_none() && self.plan.targets.iter().all(|t| !t.alive()) {
+        if p.phase == Phase::Engage && self.plan.escort.is_none() && self.plan.exfil.is_none() && self.plan.targets.iter().all(|t| !t.alive()) {
             p.phase = Phase::Complete;
             self.events.push(Event::Complete);
         }

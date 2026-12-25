@@ -158,6 +158,8 @@ pub struct Plan {
     pub city: Option<crate::city::City>,
     /// The town's ordinary traffic, in every sortie.
     #[serde(skip)] pub traffic: Option<crate::traffic::Traffic>,
+    /// Our team on the ground and whom they get out.
+    pub exfil: Option<crate::exfil::Exfil>,
     /// Where command says enemies are, and whether it knows exactly.
     pub areas: Vec<crate::spotting::Area>,
     #[serde(skip)] pub tips: Vec<crate::spotting::Area>,
@@ -317,7 +319,7 @@ impl Plan {
             (s.kind, Vec3::new(x, ground(x, z), z), s.heading.to_radians())
         }).collect();
         Plan { sorties: Vec::new(), name: def.name.clone(), briefing: def.briefing.clone(), checklist: def.checklist.clone(), base, base_heading,
-            waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None, city: None, traffic: None, areas: Vec::new(), tips: Vec::new(), houses: Vec::new(), bridges: Vec::new(), village: None }
+            waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None, city: None, traffic: None, exfil: None, areas: Vec::new(), tips: Vec::new(), houses: Vec::new(), bridges: Vec::new(), village: None }
     }
 
     /// Add the escort's people on `road` to the targets, so that the picture

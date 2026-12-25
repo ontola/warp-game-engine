@@ -126,11 +126,11 @@ return {
 		-- is the step from one to the next.
 		protest = {
 			name = "Hold Fire",
-			briefing = "The people are in the street against the regime, and its soldiers block the way. Watch over it. Look for everybody who is armed, on the roofs and in the side streets too. Do not shoot first. Only if they open fire on the people, stop them.",
+			briefing = "The leader of the opposition speaks to the people. Our team stands by the stage. Watch over them: find everybody who is armed, on the roofs and in the side streets too, and the guns outside the town. Do not shoot first. If the army opens fire, cover the team while they bring the VIP to the car.",
 			people = 10000,
 			limit = 10,
 			square = 2,
-			march = { people = 3500, spare = 60, calm = { 60, 85 } },
+			march = { people = 3500, spare = 60, calm = { 75, 100 } },
 			foes = {
 				{ kind = "man", at = { 0, 34.5 }, count = 12, rank = { 2.4, 0 } },
 				{ kind = "man", at = { 0, 38 }, count = 6, rank = { 3.2, 0 } },
@@ -145,6 +145,12 @@ return {
 				{ kind = "man", at = { -74, 17 }, count = 2 },
 				{ kind = "man", at = { -14, -56 }, count = 2 },
 				{ kind = "man", at = { -42, -34 }, count = 3 },
+				-- They wait along the way to the car.
+				{ kind = "man", at = { 74, -92 }, count = 2, intel = "area" },
+				{ kind = "pickup", at = { 126, -72 } },
+				-- The guns outside keep still until it goes wrong.
+				{ kind = "aa", at = { -330, -40 }, guards = 2, intel = "exact" },
+				{ kind = "aa", at = { 170, 330 }, guards = 2, intel = "area" },
 			},
 		},
 	},

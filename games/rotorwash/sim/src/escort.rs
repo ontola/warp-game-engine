@@ -219,7 +219,7 @@ const WAITS: f32 = 450.0;
 pub const READY: f32 = 30.0;
 /// The riders come out of the house then, and all sit in the car after that.
 const COME_OUT: f32 = 9.0;
-const ABOARD: f32 = 20.0;
+pub const ABOARD: f32 = 20.0;
 
 /// Where the car's riders are: the leader of the opposition and two who guard them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]

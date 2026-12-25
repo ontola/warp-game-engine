@@ -192,9 +192,11 @@ Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/a
 
 - **Assets**
   - `assets/apache/`: copy of Collateral Damage's helicopter (CC BY 4.0).
+  - `assets/controllers/`: Quest 2 Touch controllers as glTF, in the frame of the OpenXR grip (MIT); labels at their buttons, `app/src/buttons.rs` [reusable].
   - Cockpit layout and mission as Luau data: `data/cockpit.luau`, `data/mission.luau`.
   - Army camp generated in code, `app/src/camp.rs`: ridge tent, crates under a camouflage net, sandbag ring, fuel drums, lattice mast [reusable, with `kit.rs`]; army lorry and twin gun in `models.rs`.
 - **Logic**
+  - Trees that weapons bring down: hits per trunk and blasts, `sim/src/timber.rs`; a guided missile to dodge, `sim/src/seeker.rs`; town traffic, `sim/src/traffic.rs`; a crowd that scatters from violence, `sim/src/city.rs` `Crowd`, on `kern::walk` [reusable].
   - Vehicles that come apart: parts blacken, are shot off, fly, bounce and lie burnt, `app/src/wrecks.rs`, with the parts of a truck and an anti-aircraft gun in `app/src/models.rs` [reusable].
   - An escort: a car, pick-ups and men moved in metres along a road, `sim/src/escort.rs`; a road found through a valley, `sim/src/mission.rs` `valley_road` [reusable]. Pick-up with gun, estate car and rifleman in `app/src/models.rs`.
   - Alpine village houses generated in code (chalet with balcony, plastered house, barn, chapel; 5,000 to 8,000 triangles) `app/src/village.rs`, and 1970s ski resort tower blocks with balconies (8, 12, 17 storeys) and glazed footbridges, placed along a road and solid to aircraft and rounds, from the side too, `sim/src/village.rs` [reusable].
