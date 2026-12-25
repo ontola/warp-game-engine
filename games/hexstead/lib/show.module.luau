@@ -122,6 +122,13 @@ local function thunderhead(): number
 	return Pool.mesh("storm", buf, { surface = 3, roughness = 1, radius = 40, indices = indices }, { pos = v(0, -500, 0), solid = false, visible = false, tag = "storm" })
 end
 
+-- The world was cleared: `init` makes everything anew.
+function S.reset()
+	table.clear(dice)
+	table.clear(bolts)
+	storm = nil
+end
+
 function S.init()
 	if dice[1] then return end
 	for res in GOODS do world.warm(`assets/cards/{res}.glb`) end

@@ -1993,6 +1993,25 @@ fn hidden_armies_goes_on_without_an_absent_phone() {
     assert_eq!(state(&g)["errors"], json!([]));
 }
 
+/// A party host's `prepare` starts the match over in the same process, so
+/// `init` runs a second time: no board game may remember the old world, and
+/// each can be drawn before its first tick.
+#[test]
+fn board_games_start_a_second_match() {
+    for (name, before_tick) in [("pocket-aces", "return type(state.peek)"), ("hexstead", "return type(state.g)"), ("goose-trail", "return type(state.g)"), ("hidden-armies", "return type(state.g)")] {
+        let mut g = LuaGame::load(&repo().join("games").join(name), &Overrides { players: Some(2), ..Default::default() }, None).unwrap();
+        g.echo = false;
+        let idle = [Controls::default(), Controls::default()];
+        for _ in 0..30 { g.tick(&idle); }
+        for _ in 0..2 {
+            g.command_line("restart").unwrap();
+            assert_eq!(g.command_line(&format!("lua {before_tick}")).unwrap().trim(), "table", "{name}");
+            for _ in 0..120 { g.tick(&idle); }
+            assert_eq!(state(&g)["errors"], json!([]), "{name}");
+        }
+    }
+}
+
 /// Pocket Aces deals once everyone who is there is ready.
 #[test]
 fn pocket_aces_deals_without_an_absent_phone() {

@@ -469,6 +469,8 @@ local function init()
 	end
 	state.dealer_actor = humans.spawn("dealer", { pos = v(0, 0, -room.R - 0.45), yaw = 0 })
 	state.had_phone = {}
+	-- A frame can be drawn before the first tick fills it.
+	state.peek = {}
 	state.dir = {}
 	D.cut(state.dir, "wide", 8, nil, 1)
 	new_table()
