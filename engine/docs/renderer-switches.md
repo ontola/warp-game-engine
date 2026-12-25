@@ -87,6 +87,7 @@ Use these to compare against the old path. All of them are the normal route.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `KERN_LOW_SHADOW_M` | the game's | Metres from the camera the low tier draws sun shadows (`Lighting::low_tier_shadow_m`, Luau `light.set{low_shadows = 70}`); 0 is none. |
 | `KERN_SHADOW_REACH` | 180 | Metres of dynamic sun shadow. Without it the shared map covers at least 96 m each way; a reach set here or by the game drops that floor (16 m steps). |
 | `KERN_SUN_SKINNED_M` | 0.5 on Android (near map only), off elsewhere | Skinned bodies, and any caster under 1.25 m radius, cast into the shared sun map only within this many metres of a camera (the near map, 24 m, still has them; at 24 they were ~370k of WTA's 495k shared-map triangles by day, at 12 it is 284k in total). Android's shared map also covers 64 m instead of 180 m unless the game sets a reach. A Warp Human is ~40k triangles with no coarser level: in Warp Theft Auto on a Tab S9+ they were 2.3 M of 2.5 M sun triangles. Phones also fit only a quarter of each human pool's optional slots (`humans::PHONE_SHARE`). |
 | `KERN_SHARED_SUN_EVERY` | 2 on Android, 1 elsewhere | Frames per shared sun map redraw. Between redraws the last map and its projection are shown (a moving car's far shadow lags a frame). Warp Theft Auto by day on a Tab S9+ spent 15-29 ms drawing it every frame. |
@@ -189,7 +190,9 @@ target. `Lighting::volumetric` beams scatter per pixel along the view ray
 (the analytic integral of `volumetric.wgsl` with three samples, nearest 16
 lights). Glow (`shaders/forward_bloom.wgsl`) works on the finished 8-bit
 image at an eighth of its size: bright pass, separable blur, screened over
-the image, strength from the bloom options. No shadows or TAA. Made for tile GPUs
+the image, strength from the bloom options. The sun casts shadows where
+a game asks for them (`Lighting::low_tier_shadow_m`: one 2048 map round what
+the camera sees, no other lights). No TAA. Made for tile GPUs
 (phones, tablets, Quest); see the plan "Mobiel renderpad voor Warp". A
 game's own `Graphics::minimal_forward` keeps its vertex-lit minimum profile.
 Game surfaces (`SURFACE`) run there too, with `SURFACE_LOW_DETAIL` true; a

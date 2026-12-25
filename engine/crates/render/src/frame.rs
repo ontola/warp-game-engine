@@ -1007,6 +1007,10 @@ pub struct Lighting {
     /// one screen pixel of the nearest camera spans at their distance. 0 is
     /// off; `KERN_SHADOW_DISTANCE_LOD=F` overrides (0 turns it off).
     pub shadow_distance_lod: f32,
+    /// The low tier (phones, Quest) draws the sun's shadows up to this many
+    /// metres from the camera, in one map. 0 is none, which costs nothing;
+    /// `KERN_LOW_SHADOW_M=F` overrides.
+    pub low_tier_shadow_m: f32,
     /// Sun levels (near map and its outer levels) select casters at least as
     /// fine as each view's camera sees them there, times this; terrain and
     /// road take exactly the camera's cut. Outer levels' wider texels
@@ -1130,6 +1134,7 @@ impl Lighting {
             "emissive_compensation" if (0.0..=1.0).contains(&f) => self.emissive_compensation = f,
             "emissive_ev100" if f.is_finite() => self.emissive_ev100 = f,
             "fx_white_floor" if f.is_finite() && f >= 0.0 => self.fx_white_floor = f,
+            "low_tier_shadow_m" if (0.0..=1000.0).contains(&f) => self.low_tier_shadow_m = f,
             "fog_start" => self.fog_start = f,
             "fog_end" => self.fog_end = f,
             "fog_density" => self.fog_density = f,
@@ -1223,6 +1228,7 @@ impl Default for Lighting {
             saturation: 1.0,
             lod_pixels: 1.0,
             shadow_distance_lod: 0.0,
+            low_tier_shadow_m: 0.0,
             sun_camera_lod: 0.0,
             gi: 1.0,
             indirect_fill_lux: 0.0,

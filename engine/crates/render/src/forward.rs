@@ -13,7 +13,28 @@ struct Spot {position:[f32;4],direction:[f32;4],intensity:[f32;4]}
 #[repr(C)] #[derive(Clone,Copy,Pod,Zeroable)]
 struct Uniform {vp:[[f32;4];4],camera:[f32;4],sun:[f32;4],sun_color:[f32;4],ambient:[f32;4],fog:[f32;4],spots:[Spot;4],
     /// The low tier's sky pass: view rays from screen positions.
-    inv_vp:[[f32;4];4]}
+    inv_vp:[[f32;4];4],
+    /// The low tier's sun shadow map (`shadow_view`), read by forward_lit.wgsl only.
+    shadow_vp:[[f32;4];4],shadow:[f32;4]}
+/// Texels along a side of the low tier's sun shadow map.
+const SHADOW_SIZE:u32=2048;
+/// The sun map of one view: it holds the part of the view up to `reach`
+/// metres away, whichever way the camera turns, in steps of whole texels so
+/// that standing shadows stand still. World to map, and a texel in metres.
+fn shadow_view(cam:&crate::Camera,aspect:f32,sun:Vec3,reach:f32)->(glam::Mat4,f32) {
+    let forward=(cam.target-cam.pos).normalize_or(Vec3::NEG_Z);
+    // The smallest sphere round the view's pyramid.
+    let t=(cam.fov_y*0.5).tan();let corner2=t*t*(1.0+aspect*aspect);
+    let along=(0.5*reach*(1.0+corner2)).min(reach);
+    let radius=((reach-along).powi(2)+corner2*reach*reach).sqrt().max(along);
+    let texel=2.0*radius/SHADOW_SIZE as f32;
+    let up=if sun.y.abs()>0.99 {Vec3::X} else {Vec3::Y};
+    let turn=glam::Mat4::look_to_rh(Vec3::ZERO,-sun,up);
+    let c=turn.transform_point3(cam.pos+forward*along);
+    let (x,y)=((c.x/texel).round()*texel,(c.y/texel).round()*texel);
+    // What stands up to `reach` nearer the sun still casts into it.
+    (glam::Mat4::orthographic_rh(x-radius,x+radius,y-radius,y+radius,-c.z-radius-reach,-c.z+radius)*turn,texel)
+}
 struct Part {indices:Range<u32>,material:u32,lava:bool,blend:bool,
     /// Opaque without cutout: drawn in the low tier's depth prepass.
     solid:bool}
@@ -44,7 +65,9 @@ impl Mesh {
     }
 }
 
-struct Target {size:[u32;2],color:wgpu::Texture,depth:wgpu::Texture,instances:wgpu::Buffer,capacity:usize,uniform:wgpu::Buffer,bind:wgpu::BindGroup}
+struct Target {size:[u32;2],color:wgpu::Texture,depth:wgpu::Texture,instances:wgpu::Buffer,capacity:usize,uniform:wgpu::Buffer,bind:wgpu::BindGroup,
+    /// The same with the sun map's matrix, for drawing that map.
+    shadow_uniform:wgpu::Buffer,shadow_bind:wgpu::BindGroup}
 /// What the low tier (`Lit`) reads from the main renderer.
 pub(crate) struct LitInputs<'a> {pub albedo:&'a wgpu::TextureView,pub headlights:&'a wgpu::Buffer,pub scene_tables:&'a wgpu::Buffer,pub instances:&'a wgpu::Buffer,pub source:String,
     /// A depth prepass before shading (scenes with game surfaces).
@@ -67,6 +90,13 @@ struct Lit {
     layout:wgpu::BindGroupLayout,uniform:wgpu::Buffer,bind:wgpu::BindGroup,albedo:wgpu::TextureView,samp:wgpu::Sampler,headlights:wgpu::Buffer,
     probe_samp:wgpu::Sampler,probes:wgpu::TextureView,blends:wgpu::Buffer,grid:Option<crate::irradiance_volume::Grid>,
     bloom:Bloom,
+    /// The sun's shadow map: a single texel until a frame wants shadows
+    /// (`Lighting::low_tier_shadow_m`), so a game without them pays nothing.
+    shadow_map:wgpu::TextureView,shadow_samp:wgpu::Sampler,has_shadow_map:bool,
+    /// Group 1 while the map itself is drawn, when it cannot be read.
+    map_bind:wgpu::BindGroup,
+    /// Solid meshes and cutouts into the map.
+    cast:wgpu::RenderPipeline,cast_masked:wgpu::RenderPipeline,
     /// Group 2: game surfaces' view, light, scene tables and instances.
     surface:wgpu::Buffer,surface_bind:wgpu::BindGroup,
     /// Glow strength (0 off) and display threshold, from the renderer's options each frame.
@@ -279,14 +309,19 @@ impl Forward {
         }
         if !rows.is_empty(){gpu.queue.write_buffer(&self.palette,0,bytemuck::cast_slice(&rows));}
     }
+    fn view_bind(&self,gpu:&Gpu,uniform:&wgpu::Buffer)->wgpu::BindGroup {
+        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor{label:None,layout:&self.layout,entries:&[wgpu::BindGroupEntry{binding:0,resource:uniform.as_entire_binding()},wgpu::BindGroupEntry{binding:1,resource:self.materials.as_entire_binding()},wgpu::BindGroupEntry{binding:2,resource:wgpu::BindingResource::TextureView(&self.lava_view)},wgpu::BindGroupEntry{binding:3,resource:wgpu::BindingResource::Sampler(&self.lava_sampler)},wgpu::BindGroupEntry{binding:4,resource:wgpu::BindingResource::TextureView(&self.stone_view)},wgpu::BindGroupEntry{binding:5,resource:self.palette.as_entire_binding()}]})
+    }
     fn target(&self,gpu:&Gpu,size:[u32;2])->Target {
         let texture=|label,format,usage|gpu.device.create_texture(&wgpu::TextureDescriptor{label:Some(label),size:wgpu::Extent3d{width:size[0],height:size[1],depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format,usage,view_formats:&[]});
         let color=texture("minimal eye",wgpu::TextureFormat::Rgba8Unorm,wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::COPY_SRC|wgpu::TextureUsages::TEXTURE_BINDING);
         let depth=texture("minimal depth",wgpu::TextureFormat::Depth32Float,wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING);
         let uniform=gpu.device.create_buffer(&wgpu::BufferDescriptor{label:None,size:std::mem::size_of::<Uniform>()as u64,usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
-        let bind=gpu.device.create_bind_group(&wgpu::BindGroupDescriptor{label:None,layout:&self.layout,entries:&[wgpu::BindGroupEntry{binding:0,resource:uniform.as_entire_binding()},wgpu::BindGroupEntry{binding:1,resource:self.materials.as_entire_binding()},wgpu::BindGroupEntry{binding:2,resource:wgpu::BindingResource::TextureView(&self.lava_view)},wgpu::BindGroupEntry{binding:3,resource:wgpu::BindingResource::Sampler(&self.lava_sampler)},wgpu::BindGroupEntry{binding:4,resource:wgpu::BindingResource::TextureView(&self.stone_view)},wgpu::BindGroupEntry{binding:5,resource:self.palette.as_entire_binding()}]});
+        let bind=self.view_bind(gpu,&uniform);
         let instances=gpu.device.create_buffer(&wgpu::BufferDescriptor{label:None,size:64,usage:wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
-        Target{size,color,depth,instances,capacity:1,uniform,bind}
+        let shadow_uniform=gpu.device.create_buffer(&wgpu::BufferDescriptor{label:None,size:std::mem::size_of::<Uniform>()as u64,usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
+        let shadow_bind=self.view_bind(gpu,&shadow_uniform);
+        Target{size,color,depth,instances,capacity:1,uniform,bind,shadow_uniform,shadow_bind}
     }
     pub fn render(&mut self,gpu:&Gpu,views:&[ViewRect],matrices:&[ViewMatrices],sprites:&crate::sprites::SpriteSlot,fx:&crate::fx::FxSlot,light:&Lighting,spots:&[crate::headlights::SpotLight],beams:&[crate::volumetric::GpuLight],output:Option<&wgpu::Texture>,external:Option<&[&wgpu::Texture]>)->Result<FrameStats,String> {
         let ticket=if self.profiling {
@@ -343,6 +378,47 @@ impl Forward {
                 stats.triangles+=(indices.len()/3)as u32;
                 draws.push((false,false,indices,start..start+1,false));
             }
+            // The low tier's sun shadows: what stands in the map's light box,
+            // also when the view itself does not see it.
+            let reach=crate::switches::LOW_SHADOW_M.parse::<f32>().unwrap_or(light.low_tier_shadow_m);
+            let wanted=reach>0.0 && light.sun_lux>0.0 && light.sun_dir.y>0.02 && light.shadow_strength>0.0 && self.lit.is_some();
+            let (sun_vp,sun_shadow)=if wanted {
+                let (vp,texel)=shadow_view(&view.cam,view.w as f32/view.h.max(1)as f32,light.sun_dir,reach);
+                (vp,[light.shadow_strength.min(1.0),texel,1.0/SHADOW_SIZE as f32,0.0])
+            } else {(glam::Mat4::IDENTITY,[0.0;4])};
+            let mut casts=Vec::new();
+            if wanted {
+                let texel=sun_shadow[1];
+                let rows:[Vec4;4]=std::array::from_fn(|i|sun_vp.row(i));
+                let planes=[rows[3]+rows[0],rows[3]-rows[0],rows[3]+rows[1],rows[3]-rows[1],rows[2],rows[3]-rows[2]];
+                let mut groups:Vec<Vec<(usize,usize)>>=vec![Vec::new();self.meshes.len()];
+                for (owner,i) in self.owners.iter().enumerate() {
+                    if i.cluster_count==0 || i.flags&crate::scene::NO_SHADOW!=0 {continue;}
+                    let c=Vec3::from_slice(&i.sphere[..3]);let r=i.sphere[3];
+                    // Less than two texels wide leaves no shadow to see.
+                    if r<texel || planes.iter().any(|p|p.dot(c.extend(1.0)) < -r*p.truncate().length()) {continue;}
+                    if let Some(&mesh)=self.ranges.get(&(i.first_cluster,i.cluster_count)) {groups[mesh].push((owner,self.meshes[mesh].lod(i.scale.max(1e-3),1.0/texel,1.0)));}
+                }
+                for (mesh,owners) in self.meshes.iter().zip(groups) {
+                    for (lod,(_,parts)) in mesh.lods.iter().enumerate() {
+                        if !owners.iter().any(|o|o.1==lod) {continue;}
+                        for part in parts.iter().filter(|p|!p.blend && !p.lava) {
+                            let start=packed.len()as u32;
+                            for &(owner,_) in owners.iter().filter(|o|o.1==lod) {let i=self.owners[owner];packed.push(Instance{rows:i.rows,material:part.material,flags:i.flags,pad:[0,owner as u32]});}
+                            casts.push((part.solid,part.indices.clone(),start..packed.len()as u32));
+                        }
+                    }
+                }
+                for actor in &self.rigid_actors {
+                    if planes.iter().any(|p|p.dot(actor.centre.extend(1.0)) < -3.0*p.truncate().length()) {continue;}
+                    let start=packed.len()as u32;
+                    packed.push(Instance{rows:actor.rows,material:0,flags:0,pad:[actor.base+1,0]});
+                    casts.push((true,self.rigid_models[actor.model].clone(),start..start+1));
+                }
+                casts.sort_by_key(|c|!c.0);
+                stats.triangles+=casts.iter().map(|(_,indices,n)|(indices.len()/3)as u32*n.len()as u32).sum::<u32>();
+                if let Some(l)=&mut self.lit {l.want_shadow_map(gpu);}
+            }
             // Fill depth with solid blocks first; hidden lava needs no texture reads.
             draws.sort_by_key(|draw|(draw.1,draw.0));
             let size=[view.w,view.h];
@@ -352,16 +428,31 @@ impl Forward {
             if packed.len()>t.capacity {t.capacity=packed.len().next_power_of_two();t.instances=gpu.device.create_buffer(&wgpu::BufferDescriptor{label:Some("minimal visible owners"),size:(t.capacity*64)as u64,usage:wgpu::BufferUsages::VERTEX|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});}
             if !packed.is_empty(){gpu.queue.write_buffer(&t.instances,0,bytemuck::cast_slice(&packed));}
             let exposure=1.0/(1.2*2f32.powf(light.ev100));
+            // Aerial perspective replaces the distance fog (frame.rs `LightUniform`).
+            let fog=if light.sky_volume.is_some_and(|s|s.aerial) {[1e30,2e30,0.0]} else {[light.fog_start,light.fog_end,light.fog_density]};
             let mut lamps=[Spot::zeroed();4];
             for (out,l) in lamps.iter_mut().zip(spots){*out=Spot{position:l.position.extend(l.range_m).to_array(),direction:l.direction.extend(l.outer_angle_radians.cos()).to_array(),intensity:(l.intensity_cd*exposure).extend(l.inner_angle_radians.cos()).to_array()};}
-            let uniform=Uniform{vp:vp.to_cols_array_2d(),camera:view.cam.pos.extend(exposure).to_array(),sun:light.sun_dir.extend(light.sun_lux*exposure).to_array(),sun_color:light.sun_color.extend(light.emissive_scale()).to_array(),ambient:[light.sky_lux*exposure,spots.len().min(4)as f32,light.debug,light.time],fog:[light.fog_start,light.fog_end,0.,if self.stone_detail {1.} else {0.}],spots:lamps,inv_vp:vp.inverse().to_cols_array_2d()};
+            let uniform=Uniform{vp:vp.to_cols_array_2d(),camera:view.cam.pos.extend(exposure).to_array(),sun:light.sun_dir.extend(light.sun_lux*exposure).to_array(),sun_color:light.sun_color.extend(light.emissive_scale()).to_array(),ambient:[light.sky_lux*exposure,spots.len().min(4)as f32,light.debug,light.time],fog:[fog[0],fog[1],fog[2],if self.stone_detail {1.} else {0.}],spots:lamps,inv_vp:vp.inverse().to_cols_array_2d(),shadow_vp:sun_vp.to_cols_array_2d(),shadow:sun_shadow};
             gpu.queue.write_buffer(&t.uniform,0,bytemuck::bytes_of(&uniform));
+            if wanted {gpu.queue.write_buffer(&t.shadow_uniform,0,bytemuck::bytes_of(&Uniform{vp:sun_vp.to_cols_array_2d(),..uniform}));}
             if let Some(l)=&self.lit {l.write(gpu,light,exposure,beams,view.cam.pos);}
             let target=external.map_or(&t.color,|targets|targets[vi]);
             let color=target.create_view(&Default::default());let depth=t.depth.create_view(&Default::default());
             let sky=(light.sky_lux*exposure*0.25).max(0.0);let sky=(sky/(1.0+sky)).sqrt()as f64;
             let clear=|c:f64|if target.format().is_srgb(){if c<=0.04045{c/12.92}else{((c+0.055)/1.055).powf(2.4)}}else{c};
             if let Some(q)=query {enc.write_timestamp(q,vi as u32*6);}
+            if wanted && let Some(l)=&self.lit {
+                let mut pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("low tier sun shadow"),color_attachments:&[],
+                    depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&l.shadow_map,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.0),store:wgpu::StoreOp::Store}),stencil_ops:None}),
+                    timestamp_writes:None,occlusion_query_set:None,multiview_mask:None});
+                pass.set_bind_group(0,&t.shadow_bind,&[]);pass.set_bind_group(1,&l.map_bind,&[]);pass.set_bind_group(2,&l.surface_bind,&[]);
+                pass.set_vertex_buffer(0,self.vertices.slice(..));pass.set_vertex_buffer(1,t.instances.slice(..));pass.set_index_buffer(self.indices.slice(..),wgpu::IndexFormat::Uint32);
+                let mut solid=None;
+                for (is_solid,indices,instances) in casts {
+                    if solid!=Some(is_solid) {solid=Some(is_solid);pass.set_pipeline(if is_solid {&l.cast} else {&l.cast_masked});}
+                    pass.draw_indexed(indices,0,instances);
+                }
+            }
             {let mut pass=enc.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("minimal forward eye"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:&color,depth_slice:None,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color{r:clear(sky*0.75),g:clear(sky*0.85),b:clear(sky),a:1.}),store:wgpu::StoreOp::Store}})],depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&depth,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(0.0),store:wgpu::StoreOp::Store}),stencil_ops:None}),timestamp_writes:None,occlusion_query_set:None,multiview_mask:None});
                 let srgb=target.format().is_srgb();
                 // This format's pipelines (prepared above).
@@ -539,7 +630,9 @@ impl Lit {
             entry(3,wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
             entry(4,wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D3,multisampled:false}),
             entry(5,wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
-            entry(6,wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:None})]});
+            entry(6,wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:None}),
+            entry(7,wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Depth,view_dimension:wgpu::TextureViewDimension::D2,multisampled:false}),
+            entry(8,wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison))]});
         let storage=|binding|wgpu::BindGroupLayoutEntry{binding,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Storage{read_only:true},has_dynamic_offset:false,min_binding_size:None},count:None};
         let blends=wgpu::util::DeviceExt::create_buffer_init(&gpu.device,&wgpu::util::BufferInitDescriptor{label:Some("forward lit blends"),contents:bytemuck::cast_slice(blend_table),usage:wgpu::BufferUsages::STORAGE});
         let surface_layout=gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("forward lit surfaces"),entries:&[entry(0,uniform_ty),entry(1,uniform_ty),storage(2),storage(3)]});
@@ -557,22 +650,47 @@ impl Lit {
         let probe_samp=gpu.device.create_sampler(&wgpu::SamplerDescriptor{label:Some("forward lit probes"),mag_filter:wgpu::FilterMode::Linear,min_filter:wgpu::FilterMode::Linear,..Default::default()});
         let uniform=gpu.device.create_buffer(&wgpu::BufferDescriptor{label:Some("forward lit"),size:std::mem::size_of::<LitUniform>()as u64,usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let probes=Self::probe_texture(gpu,[1,1,1],&[0u16;4]);
-        let bind=Self::bind(gpu,&layout,&uniform,inputs.headlights,inputs.albedo,&samp,&probes,&probe_samp,&blends);
+        let shadow_map=Self::shadow_texture(gpu,1);
+        let shadow_samp=gpu.device.create_sampler(&wgpu::SamplerDescriptor{label:Some("low tier sun shadow"),mag_filter:wgpu::FilterMode::Linear,min_filter:wgpu::FilterMode::Linear,compare:Some(wgpu::CompareFunction::LessEqual),..Default::default()});
+        let bind=Self::bind(gpu,&layout,&uniform,inputs.headlights,inputs.albedo,&samp,&probes,&probe_samp,&blends,&shadow_map,&shadow_samp);
+        let map_bind=bind.clone();
+        // Made with the rest, not when the first frame wants shadows.
+        let cast=|masked:bool|gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("low tier sun shadow"),layout:Some(&shaders.pl),
+            vertex:wgpu::VertexState{module:&shaders.free,entry_point:Some("vs"),compilation_options:Default::default(),buffers:&[
+                Some(wgpu::VertexBufferLayout{array_stride:32,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2]}),
+                Some(wgpu::VertexBufferLayout{array_stride:64,step_mode:wgpu::VertexStepMode::Instance,attributes:&wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Uint32,7=>Uint32,8=>Uint32,9=>Uint32]})]},
+            primitive:wgpu::PrimitiveState{cull_mode:None,..Default::default()},
+            depth_stencil:Some(wgpu::DepthStencilState{format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(true),depth_compare:Some(wgpu::CompareFunction::Less),stencil:Default::default(),bias:wgpu::DepthBiasState{constant:0,slope_scale:1.5,clamp:0.0}}),
+            multisample:Default::default(),fragment:masked.then_some(wgpu::FragmentState{module:&shaders.free,entry_point:Some("fs_shadow"),compilation_options:Default::default(),targets:&[]}),multiview_mask:None,cache:gpu.pipeline_cache()});
+        let (cast,cast_masked)=(cast(false),cast(true));
         let surface=gpu.device.create_buffer(&wgpu::BufferDescriptor{label:Some("forward lit surfaces"),size:std::mem::size_of::<SurfaceUniform>()as u64,usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false});
         let surface_bind=gpu.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("forward lit surfaces"),layout:&surface_layout,entries:&[
             wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::Buffer(wgpu::BufferBinding{buffer:&surface,offset:0,size:wgpu::BufferSize::new(16)})},
             wgpu::BindGroupEntry{binding:1,resource:wgpu::BindingResource::Buffer(wgpu::BufferBinding{buffer:&surface,offset:0,size:wgpu::BufferSize::new(64)})},
             wgpu::BindGroupEntry{binding:2,resource:inputs.scene_tables.as_entire_binding()},wgpu::BindGroupEntry{binding:3,resource:inputs.instances.as_entire_binding()}]});
         Self{unorm:None,srgb:None,shaders,
-            layout,uniform,bind,albedo:inputs.albedo.clone(),samp,headlights:inputs.headlights.clone(),probe_samp,probes,blends,grid:None,bloom:Bloom::new(gpu),glow:(0.0,0.75),sky_sh:[[0.0;4];9],surface,surface_bind}
+            layout,uniform,bind,albedo:inputs.albedo.clone(),samp,headlights:inputs.headlights.clone(),probe_samp,probes,blends,grid:None,bloom:Bloom::new(gpu),shadow_map,shadow_samp,has_shadow_map:false,map_bind,cast,cast_masked,glow:(0.0,0.75),sky_sh:[[0.0;4];9],surface,surface_bind}
     }
     #[allow(clippy::too_many_arguments)]
-    fn bind(gpu:&Gpu,layout:&wgpu::BindGroupLayout,uniform:&wgpu::Buffer,headlights:&wgpu::Buffer,albedo:&wgpu::TextureView,samp:&wgpu::Sampler,probes:&wgpu::TextureView,probe_samp:&wgpu::Sampler,blends:&wgpu::Buffer)->wgpu::BindGroup {
+    fn bind(gpu:&Gpu,layout:&wgpu::BindGroupLayout,uniform:&wgpu::Buffer,headlights:&wgpu::Buffer,albedo:&wgpu::TextureView,samp:&wgpu::Sampler,probes:&wgpu::TextureView,probe_samp:&wgpu::Sampler,blends:&wgpu::Buffer,shadow_map:&wgpu::TextureView,shadow_samp:&wgpu::Sampler)->wgpu::BindGroup {
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("forward lit"),layout,entries:&[
             wgpu::BindGroupEntry{binding:0,resource:uniform.as_entire_binding()},wgpu::BindGroupEntry{binding:1,resource:headlights.as_entire_binding()},
             wgpu::BindGroupEntry{binding:2,resource:wgpu::BindingResource::TextureView(albedo)},wgpu::BindGroupEntry{binding:3,resource:wgpu::BindingResource::Sampler(samp)},
             wgpu::BindGroupEntry{binding:4,resource:wgpu::BindingResource::TextureView(probes)},wgpu::BindGroupEntry{binding:5,resource:wgpu::BindingResource::Sampler(probe_samp)},
-            wgpu::BindGroupEntry{binding:6,resource:blends.as_entire_binding()}]})
+            wgpu::BindGroupEntry{binding:6,resource:blends.as_entire_binding()},
+            wgpu::BindGroupEntry{binding:7,resource:wgpu::BindingResource::TextureView(shadow_map)},wgpu::BindGroupEntry{binding:8,resource:wgpu::BindingResource::Sampler(shadow_samp)}]})
+    }
+    fn shadow_texture(gpu:&Gpu,size:u32)->wgpu::TextureView {
+        gpu.device.create_texture(&wgpu::TextureDescriptor{label:Some("low tier sun shadow"),size:wgpu::Extent3d{width:size,height:size,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,
+            format:wgpu::TextureFormat::Depth32Float,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[]}).create_view(&Default::default())
+    }
+    /// The real map, from the first frame that has shadows on.
+    fn want_shadow_map(&mut self,gpu:&Gpu) {
+        if self.has_shadow_map {return;}
+        self.has_shadow_map=true;self.shadow_map=Self::shadow_texture(gpu,SHADOW_SIZE);self.rebind(gpu);
+    }
+    fn rebind(&mut self,gpu:&Gpu) {
+        self.bind=Self::bind(gpu,&self.layout,&self.uniform,&self.headlights,&self.albedo,&self.samp,&self.probes,&self.probe_samp,&self.blends,&self.shadow_map,&self.shadow_samp);
     }
     /// The probes' six axes side by side along x (forward_lit.wgsl `probe_axis`), half floats.
     fn probe_texture(gpu:&Gpu,size:[u32;3],texels:&[u16])->wgpu::TextureView {
@@ -593,7 +711,7 @@ impl Lit {
             }
         }}}
         self.probes=Self::probe_texture(gpu,[dx*6,dy,dz],&texels);
-        self.bind=Self::bind(gpu,&self.layout,&self.uniform,&self.headlights,&self.albedo,&self.samp,&self.probes,&self.probe_samp,&self.blends);
+        self.rebind(gpu);
         self.grid=Some(grid);
     }
     fn write(&self,gpu:&Gpu,light:&Lighting,exposure:f32,beams:&[crate::volumetric::GpuLight],camera:Vec3) {
@@ -673,6 +791,42 @@ impl Lit {
         let hidden=draw();assert_eq!(pixel(&hidden,32),0);assert_eq!(pixel(&hidden,96),0);
         scene.update_instance(0,mesh,glam::Affine3A::IDENTITY);scene.instances[0].hide_in_views(0);
         renderer.update_instances(&gpu,0,&scene.instances).unwrap();let shown=draw();assert!(pixel(&shown,32)>100&&pixel(&shown,96)>100);
+    }
+    #[test] fn sun_map_holds_the_view_and_moves_by_whole_texels() {
+        let sun=Vec3::new(0.4,0.8,0.3).normalize();
+        let cam=|x:f32,yaw:f32|{let pos=Vec3::new(x,30.,0.);crate::Camera{pos,target:pos+Vec3::new(yaw.sin(),-0.8,-yaw.cos()),fov_y:0.8,near:0.1}};
+        let (a,texel)=shadow_view(&cam(0.,0.),2.2,sun,70.);
+        // Everything the camera sees up to 70 m away lies in the map.
+        let c=cam(0.,0.);let forward=(c.target-c.pos).normalize();let right=forward.cross(Vec3::Y).normalize();let up=right.cross(forward);let t=(c.fov_y*0.5).tan();
+        for d in [1.,35.,70.] {for (x,y) in [(0.,0.),(1.,1.),(-1.,1.),(1.,-1.),(-1.,-1.)] {
+            let q=a.project_point3(c.pos+(forward+right*x*t*2.2+up*y*t)*d);
+            assert!(q.x.abs()<=1.001 && q.y.abs()<=1.001 && (0.0..=1.0).contains(&q.z),"{d} {x} {y}: {q}");
+        }}
+        // Moved and turned, a point keeps its place within its texel.
+        let place=|m:glam::Mat4|m.project_point3(Vec3::new(3.,1.,-20.)).truncate()*(SHADOW_SIZE as f32*0.5);
+        for (x,yaw) in [(0.37,0.),(5.1,0.2),(-2.,1.)] {
+            let (b,other)=shadow_view(&cam(x,yaw),2.2,sun,70.);assert!((other-texel).abs()<1e-5);
+            let moved=place(b)-place(a);assert!((moved-moved.round()).abs().max_element()<0.02,"{moved}");
+        }
+    }
+    #[test] fn low_tier_draws_sun_shadows_only_where_asked() {
+        let gpu=Gpu::new().unwrap();let mut scene=Scene::default();scene.graphics.forward_lit=true;
+        let m=scene.add_material(crate::scene::Material{tint:[0.8;3],layer:-1,roughness:1.0,flags:crate::scene::TWO_SIDED,scale:1.,metal:0.});
+        let mesh=scene.add_mesh(&crate::primitives::quad(m).mesh());
+        let flat=|s:f32,at:Vec3|glam::Affine3A::from_scale_rotation_translation(Vec3::splat(s),glam::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),at);
+        scene.add_instance(mesh,flat(20.,Vec3::ZERO));
+        // A lid beside the picture: only its shadow falls into the middle.
+        scene.add_instance(mesh,flat(1.,Vec3::new(6.,6.,0.)));
+        let renderer=|light:&Lighting|crate::Renderer::new(&gpu,&scene,light);
+        let light=Lighting{sun_dir:Vec3::new(1.,1.,0.).normalize(),sun_lux:50000.,sky_lux:2000.,ev100:14.,..Default::default()};
+        let views=[ViewRect{cam:crate::Camera{pos:Vec3::new(0.,5.,0.01),target:Vec3::ZERO,fov_y:0.8,near:0.05},x:0,y:0,w:64,h:64}];
+        let at=|pixels:&[u8],x:usize|pixels[(32*64+x)*4] as i32;
+        let plain=renderer(&light).try_render_views(&gpu,&views,&light,64,64,&[]).unwrap().0;
+        assert!((at(&plain,32)-at(&plain,4)).abs()<4,"no shadow unless asked for");
+        let light=Lighting{low_tier_shadow_m:10.,..light};
+        let shadowed=renderer(&light).try_render_views(&gpu,&views,&light,64,64,&[]).unwrap().0;
+        assert!(at(&shadowed,32)+40<at(&shadowed,4),"shadow {} beside {}",at(&shadowed,32),at(&shadowed,4));
+        assert!((at(&shadowed,4)-at(&plain,4)).abs()<4,"the open floor shades itself");
     }
     #[test] fn low_tier_direct_srgb_eyes_match_its_own_output() {
         // The low tier makes its sRGB pipelines at the first sRGB eye frame

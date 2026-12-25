@@ -154,7 +154,16 @@ the cheapest one that gives the look.
 | Two-sided | `TWO_SIDED` | Same | The normal turns towards the camera |
 | Game surface | `SURFACE` with `game_surface` | Whatever the surface costs | Gets `SURFACE_LOW_DETAIL = true`: branch on it for the cheap version. Reads only `view.cam`, `light.sun_dir/sun_color/anim`, `aux_word`, `instances`, `albedo`, `samp` and `sky_irradiance` |
 
-What the low tier leaves out: shadows of any kind, highlights of lights
+The sun casts shadows on the low tier only in a game that asks for them:
+`light.set{low_shadows = 70}` in Luau, `Lighting::low_tier_shadow_m` in Rust,
+in metres from the camera. One 2048 depth map holds that part of the view, so
+fewer metres give sharper shadows and fewer casters to draw. Without it there
+is no map, no pass and no look-up.
+
+The distance fog (`fog_start`, `fog_end`, `fog_density`) is drawn, towards the
+tier's own soft sky.
+
+What the low tier leaves out: shadows of lamps, highlights of lights
 (roughness only fades the sky's reflection), normal and material maps,
 `TERRAIN` materials, foliage, grass, terrain, crowds and debris, exhaust,
 wheel dust, GPU particles and strand hair (weighted

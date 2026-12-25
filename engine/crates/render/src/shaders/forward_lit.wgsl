@@ -5,7 +5,9 @@
 // the display target. Nothing per pixel goes through main memory but the
 // final colour: depth and colour stay in the GPU's tile memory.
 struct Spot {position:vec4<f32>,direction:vec4<f32>,intensity:vec4<f32>};
-struct Uniform {vp:mat4x4<f32>,camera:vec4<f32>,sun:vec4<f32>,sun_color:vec4<f32>,ambient:vec4<f32>,fog:vec4<f32>,spots:array<Spot,4>,inv_vp:mat4x4<f32>};
+struct Uniform {vp:mat4x4<f32>,camera:vec4<f32>,sun:vec4<f32>,sun_color:vec4<f32>,ambient:vec4<f32>,fog:vec4<f32>,spots:array<Spot,4>,inv_vp:mat4x4<f32>,
+ // The sun's shadow map (forward.rs `shadow_view`): world to map, then on (0 none), a texel in metres and in uv.
+ shadow_vp:mat4x4<f32>,shadow:vec4<f32>};
 struct Material {tint:vec3<f32>,layer:i32,roughness:f32,flags:u32,scale:f32,metal:f32};
 // Same layout as headlights.rs `Uniform` (incident_lights.wgsl).
 struct Headlight { view_proj:mat4x4<f32>, position_range:vec4<f32>, direction_outer:vec4<f32>, intensity_inner:vec4<f32> };
@@ -30,6 +32,9 @@ struct Lit {tone:vec4<f32>,sky:vec4<f32>,gi_origin:vec4<f32>,gi_dims:vec4<f32>,m
 @group(1) @binding(5) var probe_samp:sampler;
 // Per material: blended alpha, additive (Scene::set_material_blend).
 @group(1) @binding(6) var<storage,read> blends:array<vec4<f32>>;
+
+@group(1) @binding(7) var shadow_map:texture_depth_2d;
+@group(1) @binding(8) var shadow_samp:sampler_comparison;
 
 const PI:f32=3.14159265;
 
@@ -188,17 +193,32 @@ fn beam_scatter(o:vec3<f32>,v:vec3<f32>,tmax:f32,light:ScatterLight,sigma:f32,g:
  return light.intensity_inner.rgb*(acc*half_width*jacobian);
 }
 
+// The distance fog (surface_fog.wgsl `distance_fog_amount`), how much of it
+// lies before p, and p's light through it: towards the sky as this tier draws
+// it. A light haze is also what keeps far shadows from going black.
+fn fog_amount(p:vec3<f32>)->f32 {
+ let d=distance(p,u.camera.xyz);
+ return max(clamp((d-u.fog.x)/max(u.fog.y-u.fog.x,1.0),0.0,1.0),1.0-exp(-u.fog.z*d));
+}
+fn fogged(rad:vec3<f32>,p:vec3<f32>)->vec3<f32> {
+ let amount=fog_amount(p);
+ if amount<=0.0 {return rad;}
+ return mix(rad,sky_irradiance(normalize(p-u.camera.xyz))/PI,amount);
+}
+
 // The medium between the camera and p: the beams' in-scatter plus the
 // ambient, and how much the medium dims p (extinction).
 // A blended surface's light through the medium: absorbed only, since the
 // image behind already holds the in-scatter (else the card shows as a box).
-fn absorbed(rad:vec3<f32>,p:vec3<f32>)->vec3<f32> {
+fn absorbed(light_in:vec3<f32>,p:vec3<f32>)->vec3<f32> {
+ let rad=light_in*(1.0-fog_amount(p));
  if lit.medium.x<=0.0 {return rad;}
  var tmax=distance(p,u.camera.xyz);
  if lit.ambient.w>0.0 {tmax=min(tmax,lit.ambient.w);}
  return rad*exp(-lit.tint.w*lit.medium.x*tmax);
 }
-fn medium(rad:vec3<f32>,p:vec3<f32>)->vec3<f32> {
+fn medium(light_in:vec3<f32>,p:vec3<f32>)->vec3<f32> {
+ let rad=fogged(light_in,p);
  let count=u32(lit.medium.w);
  if lit.medium.x<=0.0 {return rad;}
  let o=u.camera.xyz;var tmax=distance(p,o);let v=(p-o)/max(tmax,1e-4);
@@ -241,6 +261,19 @@ fn albedo_floor(layer:i32)->f32 {
  let h=scene_tables[scene_tables[2].w];
  if layer<0 || u32(layer)>=h.z {return 0.0;}
  return bitcast<f32>(scene_tables[h.x+u32(layer)].y);
+}
+
+// How much of the sun reaches a point: 1 where there is no map, and fading to
+// 1 towards the map's edge. Four filtered taps, half a texel to each side.
+fn sun_shadow(p:vec3<f32>,n:vec3<f32>)->f32 {
+ if u.shadow.x<=0.0 {return 1.0;}
+ let q=u.shadow_vp*vec4<f32>(p+n*u.shadow.y*1.5,1.0);
+ let edge=max(abs(q.x),abs(q.y));
+ if edge>=1.0 || q.z<=0.0 || q.z>=1.0 {return 1.0;}
+ let uv=vec2<f32>(q.x,-q.y)*0.5+0.5;let o=u.shadow.z*0.75;
+ let lit4=textureSampleCompareLevel(shadow_map,shadow_samp,uv+vec2<f32>(-o,-o*0.4),q.z)+textureSampleCompareLevel(shadow_map,shadow_samp,uv+vec2<f32>(o*0.4,-o),q.z)
+  +textureSampleCompareLevel(shadow_map,shadow_samp,uv+vec2<f32>(o,o*0.4),q.z)+textureSampleCompareLevel(shadow_map,shadow_samp,uv+vec2<f32>(-o*0.4,o),q.z);
+ return mix(lit4*0.25,1.0,max(smoothstep(0.85,1.0,edge),1.0-u.shadow.x));
 }
 
 fn shade(in:Out)->vec4<f32> {
@@ -316,7 +349,9 @@ fn shade(in:Out)->vec4<f32> {
  for(var i=0u;i<spots;i++) {irradiance+=spot_irradiance(i,p,n);}
  let locals=select(min(headlights.count.y,32u),0u,any(p<headlights.local_min.xyz)||any(p>headlights.local_max.xyz));
  for(var i=0u;i<locals;i++) {irradiance+=local_irradiance(i,p,n);}
- let sun=light.sun_color.rgb*light.sun_dir.w*max(dot(n,light.sun_dir.xyz),0.0);
+ var sun=light.sun_color.rgb*light.sun_dir.w*max(dot(n,light.sun_dir.xyz),0.0);
+ // By the mesh's own normal: a game surface's bumps are not in the map.
+ if light.sun_dir.w>0.0 {sun*=sun_shadow(p,normalize(in.normal)*select(1.0,-1.0,dot(in.normal,light.sun_dir.xyz)<0.0));}
  add_highlight(sun,n,light.sun_dir.xyz);
  irradiance+=sun;
  // The sky in what is glossy: its SH at the mirror direction (a blurred
@@ -332,8 +367,24 @@ fn shade(in:Out)->vec4<f32> {
  var rad=base*(1.0-0.75*metal)*irradiance/PI+specular+emit*lit.tone.y;
  if (m.flags&1024u)!=0u {rad+=base*abs(m.scale)*lit.tone.y;}
  let glow=game_glow(p,in.owner,in.material);rad=rad*(1.0-glow.a)+glow.rgb;
- if blended {return vec4<f32>(display(absorbed(rad,p))*alpha,cover);}
+ // What covers what is behind takes its fog along; what only adds does not.
+ if blended {return vec4<f32>(display(select(absorbed(rad,p),absorbed(rad,p)+fogged(vec3<f32>(0.0),p),cover>0.0))*alpha,cover);}
  return vec4<f32>(display(medium(rad,p)),alpha);
+}
+
+// The sun's shadow map: solid meshes without a fragment stage, cutouts
+// (leaves) with their mask.
+@fragment fn fs_shadow(in:Out) {
+ let m=materials[in.material];
+ let texels=vec2<f32>(textureDimensions(albedo));
+ let footprint=max(length(dpdx(in.uv)*texels),length(dpdy(in.uv)*texels));
+ let level=max(log2(max(footprint,1e-6)),albedo_floor(m.layer));
+ if is_tree_strip(m.flags,m.scale) && m.scale < -2.0 {
+  let band=materials[u32(-m.scale)];
+  if strip_discards(in.pos.xy,in.root,vec2<f32>(band.tint.z,band.roughness),band.tint.x,band.scale,(band.flags&2u)!=0u) {discard;}
+ }
+ // Smaller mips thin a leaf's mask out: accept more of it there.
+ if textureSampleLevel(albedo,samp,in.uv,max(m.layer,0),level).a<select(0.35,0.5,level<1.0) {discard;}
 }
 
 // The depth prepass: colour is masked off.
