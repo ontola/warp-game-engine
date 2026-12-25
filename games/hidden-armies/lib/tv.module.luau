@@ -307,11 +307,12 @@ function M.draw(state, tv_team: number, mover, grace: number?)
 		rule(sw / 2, sh * 0.155 + 140 * s, 760 * s, s, METAL[1])
 		text("Arrange your army on your phone. Only you can see your ranks.", 0, sh * 0.155 + 156 * s, 34 * s, BONE, "center", sw, false, 3 * s)
 		if grace then hint(`Open the game on your phone, or the house sets up in {math.max(0, math.ceil(grace))} s`, sw, sh, s)
-		elseif tv_team > 0 then hint("No phone?  A: ready   Y: new setup", sw, sh, s) end
+		elseif tv_team > 0 then hint("A: ready   Y: new setup", sw, sh, s)
+		elseif not state.phones and not state.pads then hint("Open the game on your phone, or press A to play here", sw, sh, s) end
 	else
 		headline(state, sw, sh, s)
 		if g.phase == "over" and not sv.busy then
-			hint("Play again: tap it on a phone, or press A", sw, sh, s)
+			hint(if state.pads then "Play again: tap it on a phone, or press A" else "Play again: tap it on your phone", sw, sh, s)
 		elseif grace then
 			hint(`Open the game on your phone, or the house moves in {math.max(0, math.ceil(grace))} s`, sw, sh, s)
 		elseif tv_team > 0 and g.turn == tv_team and not sv.busy and g.phase == "play" then

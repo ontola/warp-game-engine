@@ -52,7 +52,7 @@ cargo run --release -p warp -- run games/hexstead
 | `lib/mk` | Small mesh builder: faces of four vertices, flat or lit round, with colour and finish packed in the vertex uv. A game holds about 472,000 of the 524,288 generated vertices Warp allows (`debug.census().vertices`), so a bigger village or flock has to be paid for elsewhere. |
 | `surface.wgsl` | Ground (5 materials blended by height weights, field verges and cart tracks), rock with its own relief, water, props (plaster, wood, roof tiles, stone, cobbles, cloth, fleece, windows, the thunderhead), drifting cloud shadows, wind over the wheat, and the dice's ivory and lacquer. |
 | `tools/make_cards.js`, `tools/cards_glb.py` | The cards: paintings made from renders of the island (`scripts/card-*.json`), emblems, faces for the phone (`phone/art`) and the 3D cards (`assets/cards`). |
-| `phone/` | The phone page (from the Godot game, plus trading with the table). |
+| `phone/` | The phone page (from the Godot game, plus trading with the table). Picking a spot is a full-screen map that zooms; the cards are a slim bar that opens on a tap. |
 | `sounds/cues.luau` | Synthesised dice, pops, hammer knocks, thunder, fireworks, fanfare. |
 
 Pictures: `warp script games/hexstead scripts/look.json --out DIR` (and

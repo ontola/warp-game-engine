@@ -2,17 +2,13 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#1d130b">
   <title>Goose Trail</title>
   <link rel="stylesheet" href="phone.css">
 </head>
 <body>
 <main>
-  <header>
-    <div class="goose" id="goose" aria-hidden="true"><i></i></div>
-    <div><h1>Goose Trail</h1><p id="me"></p></div>
-  </header>
   <section id="reconnecting" role="status"><h2>Joining the trail</h2><p>Your goose will appear here.</p></section>
   <div id="game" hidden>
     <section id="status" class="plaque" aria-live="polite">
@@ -25,7 +21,7 @@
       <button id="throw" type="button" disabled>Throw the dice</button>
       <button id="again" type="button" hidden>Play again</button>
     </div>
-    <div class="frame"><div id="map" role="img" aria-label="Where every goose is on the island"></div></div>
+    <div class="fit"><div class="frame"><div id="map" role="img" aria-label="Where every goose is on the island"></div></div></div>
     <ol id="players" aria-label="The geese"></ol>
   </div>
 </main>

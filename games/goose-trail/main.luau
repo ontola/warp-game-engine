@@ -60,6 +60,8 @@ local function view(p): any
 	end
 	return {
 		type = "state", revision = g.revision, phase = g.phase, you = me or 0, turn = g.turn, busy = state.show.busy,
+		-- The dice lie still on the TV: the phone may show them too.
+		landed = not state.show.busy or game.time() - state.show.t0 >= Show.DICE_TIME * 0.9,
 		yours = me ~= nil and me == g.turn and g.phase == "play" and not state.show.busy,
 		players = list, last = last, winner = g.winner, trail = trail(),
 	}
@@ -177,6 +179,10 @@ local function tick(dt: number, input)
 	local was = state.show.busy
 	Show.tick(state, dt)
 	show_faces()
+	if state.show.busy and not state.show.told and game.time() - state.show.t0 >= Show.DICE_TIME * 0.9 then
+		state.show.told = true
+		publish()
+	end
 	if was and not state.show.busy then
 		state.turn_at = game.time()
 		if g.phase == "over" then state.over_at = game.time() end

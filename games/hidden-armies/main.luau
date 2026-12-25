@@ -82,13 +82,14 @@ local function mover(team: number): any
 end
 
 -- A team's ranks may show on the TV only when the other side has nobody
--- who could peek: a person on a controller against the house.
+-- who could peek: a person who plays on a controller against the house. A
+-- phone that drops out for a moment shows nothing.
 local function tv_team(): number
 	for t = 1, 2 do
 		local other = 3 - t
 		if not is_bot_team(t) and is_bot_team(other) then
 			for _, p in members(t) do
-				if not p.bot and not phone.connected(p.id) then return t end
+				if not p.bot and state.pads and state.pads[key(p.id)] and not phone.connected(p.id) then return t end
 			end
 		end
 	end
@@ -336,7 +337,10 @@ local function controller(p, inp)
 	for _, down in inp.pressed do
 		if down == true then
 			state.pads = state.pads or {}
+			-- The first button only sits down; then the TV says what they do.
+			local new = not state.pads[key(p.id)] and state.g.phase == "setup"
 			state.pads[key(p.id)] = true
+			if new then return end
 		end
 	end
 	if phone.connected(p.id) then return end
@@ -478,7 +482,10 @@ local function phone_message(p, data)
 end
 
 local function phone_changed(p, on: boolean)
-	if on then phone.send(p.id, phone_view(p)) end
+	if on then
+		state.phones = true
+		phone.send(p.id, phone_view(p))
+	end
 	publish()
 end
 

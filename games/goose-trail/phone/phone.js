@@ -10,6 +10,8 @@
     return e;
   }
   function die(el, n) {
+    if (el.dataset.n === String(n || '')) return;
+    el.dataset.n = n || '';
     el.replaceChildren();
     if (!n) return;
     for (let c = 1; c <= 9; c++) {
@@ -26,7 +28,7 @@
     const name = who?.you ? 'You' : who?.name || '?';
     const sum = e.dice[0] + e.dice[1];
     let t = `${name} threw ${sum}`;
-    const kinds = e.steps.map(x => x[1]);
+    const kinds = (Array.isArray(e.steps) ? e.steps : []).map(x => x[1]);
     if (kinds.includes('goose')) t += ', flew on a goose';
     if (kinds.includes('bridge')) t += ', crossed the bridge';
     if (kinds.includes('maze')) t += ', got lost in the maze';
@@ -69,7 +71,6 @@
     $('reconnecting').hidden = true; $('game').hidden = false;
     const me = data.players[data.you - 1];
     document.documentElement.style.setProperty('--mine', me ? me.color : '#e8dcc4');
-    $('me').textContent = me ? me.name : 'Watching this game';
     const turn = data.players[data.turn - 1];
     // The phone waits for the TV to finish the winning throw.
     const over = data.phase === 'over' && !data.busy;
@@ -89,7 +90,11 @@
     // While the TV plays a throw, the phone does not tell how it ends.
     if (!data.busy) shown = data;
     $('detail').textContent = data.busy ? '' : words(data);
-    die($('d1'), shown?.last?.dice[0]); die($('d2'), shown?.last?.dice[1]);
+    // The dice are the ones on the TV: they roll while those do.
+    const rolling = data.busy && !data.landed;
+    $('dice').classList.toggle('rolling', rolling);
+    const dice = rolling ? [] : data.last?.dice || [];
+    die($('d1'), dice[0]); die($('d2'), dice[1]);
     $('throw').disabled = !data.yours;
     $('throw').hidden = over || !me;
     $('again').hidden = !over;

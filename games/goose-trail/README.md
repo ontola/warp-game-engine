@@ -55,6 +55,7 @@ cargo run --release -p warp -- run games/goose-trail --players 2
 
 ```sh
 python games/goose-trail/tools/sculpt/goose.py          # stand fly wing scarf
+python games/goose-trail/tools/sculpt/neck.py           # splits stand.glb into body.glb and head.glb, after goose.py
 python games/goose-trail/tools/sculpt/isle.py           # land stones scenes hedge parts
 python games/goose-trail/tools/sculpt/phone.py goose    # or oak, map CAPTURE.png
 ```

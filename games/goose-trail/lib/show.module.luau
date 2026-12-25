@@ -23,7 +23,8 @@ local function yaw_of(d: vector): number return math.atan2(-d.x, -d.z) end
 
 function M.new()
 	return { busy = false, t0 = 0, len = 0, segs = {}, fired = {}, caption = "", sub = "", caption_at = 0, tone = "",
-		cam = { pos = v(0, 20, 22), target = v(0, 0, 0), fov = 45, cut = true, turn = nil }, dice_at = 0, intro = game.time(), shake = 0, rise = 0, cage = 0 }
+		cam = { pos = v(0, 20, 22), target = v(0, 0, 0), fov = 45, cut = true, turn = nil }, dice_at = 0, intro = game.time(), shake = 0, rise = 0, cage = 0,
+		takes = 0, shot = "", wait_at = game.time(), honk_at = game.time() + 9, honked = 0, told = false }
 end
 
 local function say(state, caption: string, sub: string?, tone: string?)
@@ -89,6 +90,8 @@ function M.play(state, ev)
 	s.ev = ev
 	s.t0 = game.time()
 	s.busy = true
+	s.told = false
+	s.takes += 1
 	s.fired = {}
 	s.segs = segments(ev)
 	local last = s.segs[#s.segs]
@@ -338,6 +341,69 @@ local function place(g, pos: vector, yaw: number, flap: number, tilt: vector, da
 	P.flap(g, if flap > 0 then flap * 2 - 1 else nil)
 end
 
+-- The wide shots between the ones that follow a goose. Each gives the eye,
+-- what it looks at and the lens; `w` is the time since it was cut to and
+-- `n` the count of throws, so the same shot comes back from another side.
+local HOUSE = T.spot(R.LAST) * v(1, 0, 1) -- the pavilion's middle
+local WIDE: { [string]: (at: vector, sq: number, w: number, n: number) -> (vector, vector, number) } = {
+	-- Slowly round the whole island, high up.
+	island = function(_, _, w, n)
+		local a = n * 2.4 + w * 0.07
+		return v(sin(a) * 18.5, 11.5, cos(a) * 18.5), v(0, 0.2, 0), 46
+	end,
+	-- From above, the trail as on the old board.
+	board = function(at, _, w, n)
+		local a = n * 1.7 + w * 0.03
+		return v(sin(a) * 7, 21, cos(a) * 7) + at * 0.15, at * v(0.15, 0, 0.15), 50
+	end,
+	-- Over the shore, along the goose at what lies ahead of it.
+	crane = function(at, sq, w, _)
+		local o = T.out(sq)
+		local eye = at * v(1, 0, 1) + o * (7.5 - w * 0.12) - T.dir(sq) * 4 + v(0, 6.4 + w * 0.10, 0)
+		return eye, at + T.dir(sq) * 1.2 + v(0, 0.3, 0), 40
+	end,
+	-- Close, from ahead on the trail: the goose looks into the lens.
+	portrait = function(at, sq, w, n)
+		local side = vector.cross(T.dir(sq), v(0, 1, 0)) * (if n % 2 == 0 then 0.55 else -0.55)
+		return at + T.dir(sq) * (2.5 - w * 0.05) + side + v(0, 0.95, 0), at + v(0, 0.70, 0), 34
+	end,
+}
+-- While the table waits for a throw: first the goose, then round these.
+local WAITING = { "portrait", "island", "follow", "crane", "follow", "board" }
+local WALKING = { "follow", "crane", "follow", "board", "follow", "island" }
+
+-- Which shot now; "follow" is the one beside the goose.
+local function choose(state): string
+	local s, g = state.show, state.g
+	if state.look or g.phase == "over" then return "follow" end
+	if not s.busy then
+		if g.revision == 0 and game.time() - s.intro < 13 then return "follow" end
+		local w = game.time() - s.wait_at
+		-- Every third turn opens on the whole island.
+		if s.takes % 3 == 2 and w < 4.5 then return "island" end
+		if w < 7 then return "follow" end
+		return WAITING[(s.takes + math.floor((w - 7) / 6.5)) % #WAITING + 1]
+	end
+	local tt = game.time() - s.t0 - M.DICE_TIME - 0.35
+	local last = s.segs[#s.segs]
+	local walk = if last then last.t + last.dur else 0
+	-- A walk long enough for a cut away and one back for the landing.
+	if tt < 0 or walk < 2.6 or tt > walk - 1.1 then return "follow" end
+	for _, sg in s.segs do
+		if sg.kind ~= "hop" and sg.kind ~= "fly" then return "follow" end
+	end
+	return WALKING[s.takes % #WALKING + 1]
+end
+
+-- Never inside the pavilion in the middle, nor through it.
+local HOUSE_R = 3.0
+local function outside(p: vector): vector
+	local flat = (p - HOUSE) * v(1, 0, 1)
+	local r = magnitude(flat)
+	if p.y > 6 or r >= HOUSE_R then return p end
+	return HOUSE + (if r < 0.01 then v(HOUSE_R, 0, 0) else flat * (HOUSE_R / r)) + v(0, p.y, 0)
+end
+
 local function direct(state, dt: number)
 	local s = state.show
 	local g = state.g
@@ -365,7 +431,8 @@ local function direct(state, dt: number)
 		if tt < M.DICE_TIME then
 			at = lerp(T.spot(ev.from), s.dice_to, 0.62)
 			sq = ev.from
-			back, up, fov = 4.1, 2.5, 40
+			-- From above, so the pips on top can be read.
+			back, up, fov, lift = 3.5, 3.9, 38, 0.35
 		else
 			for _, sg in s.segs do
 				local u = (tt - M.DICE_TIME - sg.t) / sg.dur
@@ -426,6 +493,20 @@ local function direct(state, dt: number)
 		fov = 46
 		speed = 30
 	end
+	local shot = if over or (fresh and since_new < 7) then "follow" else choose(state)
+	if shot ~= s.shot then
+		-- Cut to a wide shot and back; only the shots beside a goose glide.
+		if s.shot ~= "" then c.cut = true end
+		s.shot, s.shot_at = shot, t
+	end
+	if shot ~= "follow" then
+		pos, target, fov = WIDE[shot](at, sq, t - s.shot_at, s.takes)
+		speed = if shot == "island" or shot == "board" then 30 else 5
+	elseif not over and magnitude((pos - c.pos) * v(1, 0, 1)) > 7 then
+		-- The next goose is far off: cut there, not across the island.
+		c.cut = true
+	end
+	if not over then pos = outside(pos) end
 	if c.cut then
 		c.pos, c.target, c.fov, c.cut = pos, target, fov, false
 	else
@@ -434,6 +515,7 @@ local function direct(state, dt: number)
 		c.target = lerp(c.target, target, 1 - math.exp(-dt * speed * 1.5))
 		c.fov = lerp(c.fov, fov, k)
 	end
+	if not over then c.pos = outside(c.pos) end
 	-- A fixed shot for pictures: state.look = {pos, target, fov} from the console.
 	if state.look then c.pos, c.target, c.fov = state.look.pos, state.look.target, state.look.fov end
 	s.shake = math.max(0, s.shake - dt * 1.6)
@@ -504,6 +586,8 @@ function M.tick(state, dt: number)
 		if t >= s.len then
 			s.busy = false
 			s.dice_at = game.time()
+			s.wait_at = game.time()
+			s.honk_at = math.min(s.honk_at, game.time() + random.range(1.2, 6))
 		end
 	end
 	for i, p in g.players do
@@ -518,7 +602,22 @@ function M.tick(state, dt: number)
 			local yaw = yaw_of(T.dir(p.pos)) + sin(game.time() * 0.7 + i * 2.4) * 0.16
 			if p.stuck == "well" then yaw = yaw_of(-T.out(31)) + sin(game.time() * 1.1) * 0.5 end
 			place(state.geese[i], M.rest_spot(state, i, p.pos) + v(0, bob, 0), yaw, 0, tilt, if p.stuck == "" then 1 else 0.4, i)
+			P.idle(state.geese[i], dt, if p.stuck ~= "" or p.rest > 0 then 0.5 else 1)
+		else
+			P.idle(state.geese[i], dt, 0.35)
 		end
+	end
+	-- Now and then a goose honks: one of the flock, or, when the table waits
+	-- long, the one whose turn it is.
+	if not s.busy and g.phase == "play" and game.time() >= s.honk_at then
+		local i = random.int(1, #g.players)
+		if game.time() - s.wait_at > 10 then i = g.turn
+		elseif i == s.honked and #g.players > 1 then i = i % #g.players + 1 end
+		s.honked = i
+		s.honk_at = game.time() + random.range(7, 18)
+		-- Each goose has a voice of its own.
+		P.honk(state.geese[i])
+		sound.play("honk", { at = M.rest_spot(state, i, g.players[i].pos) + v(0, 0.9, 0), db = -5, pitch = 0.86 + (i * 0.37 % 1) * 0.4 })
 	end
 	-- Dice lie a while after the throw, then go.
 	if not s.busy and s.dice_at > 0 and game.time() - s.dice_at > 2.5 then

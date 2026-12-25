@@ -163,9 +163,11 @@
     return `${name(w)} beat ${name(l)}.`;
   }
 
-  function fallen(target, list, t) {
+  // An empty Luau table arrives as {}, not [].
+  const list = v => Array.isArray(v) ? v : [];
+  function fallen(target, kinds, t) {
     const out = [];
-    for (const k of ORDER) for (const x of list) if (x === k) out.push(token(k, t));
+    for (const k of ORDER) for (const x of kinds) if (x === k) out.push(token(k, t));
     target.replaceChildren(...out);
     if (!out.length) target.textContent = 'None yet';
   }
@@ -180,11 +182,8 @@
     $('reconnecting').hidden = true; $('game').hidden = false;
     const t = team();
     document.body.classList.toggle('moon', t === 2);
-    const side = $('side');
-    side.hidden = !data.you.team;
     $('crest').setAttribute('href', t === 2 ? '#crest-moon' : '#crest-sun');
     legend(t);
-    side.textContent = data.you.team ? `${data.teams[t - 1].name} Army` : 'Watching';
     const head = $('headline'), detail = $('detail');
     $('status').classList.toggle('yours', !!data.yours);
     $('setup').hidden = data.phase !== 'setup' || !data.you.team;
@@ -215,8 +214,8 @@
       detail.textContent = words(data.last);
     }
     if (data.yours && !wasYours) navigator.vibrate?.([60, 40, 60]);
-    fallen($('fallen-you'), data.fallen[t - 1] || [], t);
-    fallen($('fallen-them'), data.fallen[2 - t] || [], 3 - t);
+    fallen($('fallen-you'), list(data.fallen[t - 1]), t);
+    fallen($('fallen-them'), list(data.fallen[2 - t]), 3 - t);
     if (data.phase === 'setup') markSetup(); else render();
   }
 
@@ -226,6 +225,9 @@
     $('reconnecting').querySelector('h2').textContent = online ? 'Joining the battle' : 'Reconnecting…';
     if (online) queueMicrotask(() => game.send({ action: 'sync' }));
   });
+  $('ranks').onclick = () => $('legend').showModal();
+  $('close').onclick = () => $('legend').close();
+  $('legend').onclick = e => { if (e.target === $('legend')) $('legend').close(); };
   $('shuffle').onclick = () => { if (!pending) { selected = null; pending = true; game.send({ action: 'shuffle' }); } };
   $('ready').onclick = () => { if (!pending && state) { pending = true; game.send({ action: 'ready', ready: !state.teams[team() - 1].ready }); } };
   $('again').onclick = () => { if (!pending) { pending = true; game.send({ action: 'again' }); } };
