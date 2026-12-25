@@ -2087,14 +2087,20 @@ fn shadow_filter(map: texture_depth_2d, projection: mat4x4<f32>, world_texel: f3
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || c.z < 0.0 || c.z > 1.0 {
         return 1.0;
     }
-    let texel = 1.0 / vec2<f32>(textureDimensions(map));
-    var lit = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            lit += textureSampleCompareLevel(map, shadow_samp, uv + vec2<f32>(f32(x), f32(y)) * texel, c.z);
-        }
-    }
-    return lit / 9.0;
+    // A tent four texels wide (Castano, "Shadow Mapping Summary"): as sharp as
+    // nine taps in a square, which drew leaf shadows in blocks.
+    let size = vec2<f32>(textureDimensions(map));
+    let at = uv * size + 0.5;
+    let s = fract(at);
+    let base = floor(at) - 0.5;
+    let w0 = 3.0 - 2.0 * s;
+    let w1 = 1.0 + 2.0 * s;
+    let t0 = (base + (2.0 - s) / w0 - 1.0) / size;
+    let t1 = (base + s / w1 + 1.0) / size;
+    return (w0.x * w0.y * textureSampleCompareLevel(map, shadow_samp, t0, c.z)
+        + w1.x * w0.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t1.x, t0.y), c.z)
+        + w0.x * w1.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t0.x, t1.y), c.z)
+        + w1.x * w1.y * textureSampleCompareLevel(map, shadow_samp, t1, c.z)) / 16.0;
 }
 
 // The same on a sun clipmap level (near_shadow_tex layer `layer`).
@@ -2166,14 +2172,19 @@ fn shadow_filter_layer(map: texture_depth_2d_array, layer: i32, projection: mat4
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || c.z < 0.0 || c.z > 1.0 {
         return 1.0;
     }
-    let texel = 1.0 / vec2<f32>(textureDimensions(map));
-    var lit = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            lit += textureSampleCompareLevel(map, shadow_samp, uv + vec2<f32>(f32(x), f32(y)) * texel, layer, c.z);
-        }
-    }
-    return lit / 9.0;
+    // The tent of shadow_filter.
+    let size = vec2<f32>(textureDimensions(map));
+    let at = uv * size + 0.5;
+    let s = fract(at);
+    let base = floor(at) - 0.5;
+    let w0 = 3.0 - 2.0 * s;
+    let w1 = 1.0 + 2.0 * s;
+    let t0 = (base + (2.0 - s) / w0 - 1.0) / size;
+    let t1 = (base + s / w1 + 1.0) / size;
+    return (w0.x * w0.y * textureSampleCompareLevel(map, shadow_samp, t0, layer, c.z)
+        + w1.x * w0.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t1.x, t0.y), layer, c.z)
+        + w0.x * w1.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t0.x, t1.y), layer, c.z)
+        + w1.x * w1.y * textureSampleCompareLevel(map, shadow_samp, t1, layer, c.z)) / 16.0;
 }
 
 fn sun_coverage_fade(projection: mat4x4<f32>, p: vec3<f32>, blend_start: f32) -> f32 {

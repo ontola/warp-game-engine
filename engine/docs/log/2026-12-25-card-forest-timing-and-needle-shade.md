@@ -104,3 +104,12 @@ themselves. Measured by painting the same slope from 600 m instead of 1200 m,
 mean linear green of the cards over the painted trees: 1.35 at noon and 1.52
 with a low sun. With the trees' own colours, no self-shade and 0.72 instead of
 half of the sun it is 1.06 and 1.09. Voxel forests are unchanged.
+
+## Blocky shadows close by
+
+Under a tree seen from 3 m the light spots in its shadow were squares of about
+10 cm. The casters were already the finest model: `KERN_NEAR_SHADOW_LOD` 0.25
+and 0.05 changed nothing, nor did full-size leaf masks change the squares. They
+came from averaging nine samples in a square on 2.3 cm texels. Four samples with
+the weights of a tent (Castano, "Shadow Mapping Summary") are as sharp and
+round. Lavapipe shows no difference in time.
