@@ -1,4 +1,4 @@
-# Donut Patrol: character duo and co-op story
+# Collateral Damage: character duo and co-op story
 
 Story concept, not implemented. Keep the existing game ID `warp-theft-auto`. Frank Glaze (badge 404) is already in the game. His second-seat partner is still unnamed.
 

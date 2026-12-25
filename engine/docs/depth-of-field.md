@@ -7,7 +7,7 @@ empty slice skips the passes again. Growing Guns uses it in replay review
 (F, right-click to focus, Q/E aperture; see its README).
 
 Luau games open a lens per player view with `camera.set(id, {f_stop = 2, focus = 6, film = 50})`
-and close it with `f_stop = 0`. Donut Patrol's mission shots (`director.module.luau`) use it.
+and close it with `f_stop = 0`. Collateral Damage's mission shots (`director.module.luau`) use it.
 
 ```rust
 renderer.set_depth_of_field(gpu, &[render::depth_of_field::Settings {

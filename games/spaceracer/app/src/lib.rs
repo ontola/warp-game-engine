@@ -1516,6 +1516,7 @@ pub fn run() -> Result<(), String> {
         return Ok(());
     }
     let _speaker = app::sound::open(|rate, _| game.audio_mix(rate))
+        .inspect(|s| println!("audio: {}, {} Hz, {} channels", s.output_name, s.rate, s.channels))
         .map_err(|e| eprintln!("SpaceRacer audio unavailable: {e}")).ok();
     app::run(
         app::Config {

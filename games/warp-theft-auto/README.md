@@ -1,9 +1,13 @@
-# Donut Patrol
+# Collateral Damage
 
 Officer Frank Glaze, badge 404, is three breakfasts into the early shift when
 the bank alarm goes off. His partner takes the second seat. Together they
 share a cork board at the station, a ticket book and a growing stack of complaints.
+Frank keeps his partner seat free: someone who starts alone gets one short card
+saying the game is best in co-op ([partner_tip.module.luau](partner_tip.module.luau)).
+It leaves after nine seconds, or as soon as a second player joins.
 The package keeps the original `warp-theft-auto` ID so existing links still work.
+It was called Warp Theft Auto and then Donut Patrol before.
 
 At East Docks, look for waves breaking around the harbour rocks and against
 the piers. The moored ferry stirs the surface along its hull. Flying low

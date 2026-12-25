@@ -1576,6 +1576,7 @@ impl LuaGame {
 
     fn hud(&self, size: [u32; 2]) -> HudDrawList {
         let mut list = HudDrawList::new(size);
+        if !has_picture(size) { return list; }
         let full = [0.0, 0.0, size[0] as f32, size[1] as f32];
         let rgba = |c: [f32; 4]| c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
         let s = (size[1] as f32 / 720.0).max(0.5) * crate::ui_scale();
@@ -1651,7 +1652,9 @@ impl LuaGame {
         let errors = self.errors();
         for (i, e) in errors.iter().take(6).enumerate() {
             list.text.push(TextRun { id: 10_000 + i as u64, text: e.chars().take(200).collect(), position: [12.0 * s, size[1] as f32 - (24.0 + 22.0 * (errors.len().min(6) - i) as f32) * s],
-                bounds: full, font_size: 16.0 * s, color: [255, 110, 90, 255], font: FontFace::Body, align: render::hud::TextAlign::Left, width: size[0] as f32 - 24.0 * s });
+                bounds: full, font_size: 16.0 * s, color: [255, 110, 90, 255], font: FontFace::Body, align: render::hud::TextAlign::Left,
+                // Never negative: the renderer refuses that, which ends the game.
+                width: (size[0] as f32 - 24.0 * s).max(1.0) });
         }
         list
     }
@@ -1947,11 +1950,16 @@ impl Game for LuaGame {
         // Online, this screen shows only this couch's views; the others' views
         // (and the HUD drawn into them) lie off screen.
         let shown = self.local_views();
-        let mut views = frame.rects(shown);
+        // A minimised window (1x1, app's floor for no pixels): scripts keep
+        // the last real screen, and their draw hooks wait for the next one.
+        // The rest runs on, so a game loading minimised still gets ready.
+        let picture = has_picture(frame.size);
+        let screen = if picture { frame.size } else { self.core().screen };
+        let mut views: Vec<[f32; 4]> = render::split_rects_with(shown, screen[0], screen[1], frame.split).into_iter().map(|(x, y, w, h)| [x as f32, y as f32, w as f32, h as f32]).collect();
         views.resize(self.views().max(shown), crate::online::OFFSCREEN);
         {
             let mut c = self.core();
-            c.screen = frame.size;
+            c.screen = screen;
             c.views = views;
             c.hud.clear();
             c.phase = Phase::Draw;
@@ -1960,7 +1968,9 @@ impl Game for LuaGame {
         self.keep_beat(Some(frame.alpha));
         // With the start menu open a game may draw under its items (its
         // `menu(y)` hook, y where the free space starts) instead of its HUD.
-        if self.is_following() {
+        if !picture {
+            // Nothing to draw on.
+        } else if self.is_following() {
             self.follow_hud(frame.size);
         } else if self.menu.is_some() {
             let mut below = self.menu_layout(frame.size).1;
@@ -2259,6 +2269,10 @@ impl live::SoundHook for LuaGame {
         Ok(Box::new(move || audio::cli::report(&patch, &opts).map(|t| vec![live::Content::Text(t)])))
     }
 }
+
+/// Whether a screen of this size shows anything. A minimised window is 0x0,
+/// which the shell floors to 1x1 for the GPU.
+pub(crate) fn has_picture(size: [u32; 2]) -> bool { size[0] > 1 && size[1] > 1 }
 
 #[cfg(test)]
 mod tests {

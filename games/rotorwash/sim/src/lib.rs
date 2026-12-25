@@ -6,6 +6,7 @@
 //! one [`SeatInput`] per seat and draws [`World`].
 pub mod escort;
 pub mod trees;
+pub mod village;
 pub mod cockpit;
 pub mod flight;
 pub mod mission;
@@ -127,6 +128,11 @@ pub enum Event {
     /// A Hellfire leaves the wing, and bursts.
     Launch { pos: Vec3 },
     Burst { pos: Vec3 },
+    /// A rocket of the enemy, the same.
+    Rocket { pos: Vec3 },
+    RocketBurst { pos: Vec3 },
+    /// The driver of the car on the radio.
+    Call { call: escort::Call },
     Hit { pos: Vec3 },
     /// The blades chew through a tree, `bite` 0..1.
     Branches { pos: Vec3, bite: f32 },
@@ -246,6 +252,8 @@ pub struct World {
     /// The switch for that: the sight follows the gunner's head.
     pub head_aim: bool,
     pub missiles: Vec<Missile>,
+    /// Rockets of the enemy: straight on, whatever happens.
+    pub rockets: Vec<Missile>,
     pub missiles_left: u32,
     launch_cooldown: f32,
     /// Laser range along the gunner's line of sight, metres.
@@ -300,7 +308,7 @@ impl World {
         let targets = plan.targets.len();
         Self { frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
             flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_fov: 0, track: None, under: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
-            crashed: false, fatal: None, closing: None, mark: None, by_hand: false, head_aim: true, missiles: Vec::new(), missiles_left: MISSILES, launch_cooldown: 0.0, on_ground: true,
+            crashed: false, fatal: None, closing: None, mark: None, by_hand: false, head_aim: true, missiles: Vec::new(), rockets: Vec::new(), missiles_left: MISSILES, launch_cooldown: 0.0, on_ground: true,
             // Parked with the blades on the diagonals, clear of the windscreen.
             rotor_azimuth: std::f32::consts::FRAC_PI_4, tail_azimuth: 0.0, prev_rotor: [std::f32::consts::FRAC_PI_4, 0.0], tick: 0, events: Vec::new(),
             enemy_cooldown: vec![3.0; targets], rng: 0x9e37_79b9_7f4a_7c15 }
@@ -830,7 +838,8 @@ impl World {
             if enemy && (r.pos - self.body.pos).length() < 4.5 {
                 let pos = r.pos;
                 self.rounds.swap_remove(i);
-                self.damage += 0.02;
+                // Rifles and machine guns, against the camp's cannon.
+                self.damage += if self.plan.escort.is_some() { 0.011 } else { 0.02 };
                 self.since_hit = 0.0;
                 self.events.push(Event::Hit { pos });
                 if self.damage >= 1.0 && !self.crashed { self.break_up(); }
@@ -947,14 +956,53 @@ impl World {
         let shots = e.step(&mut self.plan.targets, self.body.pos, go, dt, |x, z| ground.height(x, z));
         for shot in shots {
             let to = shot.at - shot.from;
+            if shot.rocket {
+                // One in three goes wide.
+                let off = Vec3::new(self.random() - 0.5, (self.random() - 0.4) * 0.5, self.random() - 0.5) * if self.random() < 0.33 { 0.16 } else { 0.015 };
+                let vel = (to.normalize_or(Vec3::Y) + off).normalize() * escort::ROCKET_SPEED;
+                self.rockets.push(Missile { pos: shot.from, prev: shot.from, vel, age: 0.0, target: None, at: shot.at, laser: false });
+                self.events.push(Event::Rocket { pos: shot.from });
+                continue;
+            }
             let spread = Vec3::new(self.random() - 0.5, self.random() - 0.3, self.random() - 0.5) * 0.05;
             self.rounds.push(Round { pos: shot.from, vel: (to.normalize_or(Vec3::Y) + spread).normalize() * 700.0, age: 0.0, enemy: true });
             self.events.push(Event::EnemyShot { target: shot.target });
         }
+        self.fly_rockets(&mut e, ground, dt);
+        let village = self.plan.village;
+        for call in e.radio(&self.plan.targets, village) { self.events.push(Event::Call { call }); }
         if was && !self.plan.targets[e.car].standing() { self.events.push(Event::Destroyed { target: e.car }); }
         self.plan.objective = self.plan.targets[e.car].pos;
         if let Some(w) = self.plan.waypoints.last_mut() { w.pos = self.plan.objective; }
         self.plan.escort = Some(e);
+    }
+
+    /// Rockets of the enemy fly straight and burst on the car, the aircraft or
+    /// the ground.
+    fn fly_rockets(&mut self, e: &mut escort::Escort, ground: &dyn Ground, dt: f32) {
+        let mut i = 0;
+        while i < self.rockets.len() {
+            let r = &mut self.rockets[i];
+            r.prev = r.pos;
+            r.pos += r.vel * dt;
+            r.age += dt;
+            let (pos, age) = (r.pos, r.age);
+            let car = &mut self.plan.targets[e.car];
+            let on_car = car.standing() && car.centre().distance(pos) < 2.4;
+            let on_us = self.body.pos.distance(pos) < 4.0;
+            if !on_car && !on_us && pos.y > ground.height(pos.x, pos.z) && age < 7.0 { i += 1; continue; }
+            self.rockets.swap_remove(i);
+            // Beside the car it still costs something.
+            let near = (1.0 - (car.centre().distance(pos) - 2.4).max(0.0) / 6.0).max(0.0);
+            if near > 0.0 && car.standing() { car.health -= escort::ROCKET_HIT * near; e.since_hit = 0.0; }
+            if on_us {
+                self.damage += 0.4;
+                self.since_hit = 0.0;
+                self.events.push(Event::Hit { pos });
+                if self.damage >= 1.0 && !self.crashed { self.break_up(); }
+            }
+            self.events.push(Event::RocketBurst { pos });
+        }
     }
 
     fn mission(&mut self, dt: f32) {
@@ -1007,7 +1055,7 @@ impl World {
             "cautions": self.systems.cautions.iter().map(|c| c.text()).collect::<Vec<_>>(),
             "step": self.progress.current_step().map(|k| self.plan.checklist[k].text.clone()),
             "waypoint": self.progress.waypoint, "targets_left": self.plan.targets.iter().filter(|t| t.alive()).count(),
-            "car": self.plan.escort.as_ref().map(|e| (e.done(), self.plan.targets[e.car].health)), "damage": self.damage, "closing": self.closing, "rounds": self.rounds_left, "sight": self.sight, "tads": self.tads.to_array(), "tads_fov": self.tads_fov, "track": self.track, "mark": self.mark.map(|m| m.to_array()), "fatal": self.fatal, "head_aim": self.head_aim, "missiles_left": self.missiles_left, "missiles": self.missiles.len(), "laser": self.laser, "vision": self.vision,
+            "houses": self.plan.houses.len(), "car": self.plan.escort.as_ref().map(|e| (e.done(), self.plan.targets[e.car].health)), "damage": self.damage, "closing": self.closing, "rounds": self.rounds_left, "sight": self.sight, "tads": self.tads.to_array(), "tads_fov": self.tads_fov, "track": self.track, "mark": self.mark.map(|m| m.to_array()), "fatal": self.fatal, "head_aim": self.head_aim, "missiles_left": self.missiles_left, "missiles": self.missiles.len(), "laser": self.laser, "vision": self.vision,
         })
     }
 }

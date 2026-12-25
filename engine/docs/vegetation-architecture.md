@@ -6,7 +6,7 @@ plans. Architecture first; no interactive playtest until requested.
 
 ## Baking species for a fixed forest
 
-Warp Theft Auto, Space Racer and Sideways share the specimens, triangle budgets
+Collateral Damage, Space Racer and Sideways share the specimens, triangle budgets
 and glTF materials in [woodland.py](../tools/woodland.py). The shared presets
 grow Jeffrey pine, Norway spruce, silver birch and English oak with the
 `plant_growth` species and looks used by `terrain_fly`. The output names
@@ -16,7 +16,7 @@ accepts named `plant_species` recipes.
 Run `python games/bake_woodland.py` from the workspace root to grow each
 specimen once and update all three games. Add `--check` to compare the
 generated files to the shipped bundles without changing them. Sideways
-and Space Racer package identical standalone models. Warp Theft Auto
+and Space Racer package identical standalone models. Collateral Damage
 groups the meshes into stands using the same materials.
 
 Only Sideways has the bake described here: with needle shadows in the leaf
@@ -165,7 +165,7 @@ original transform and bounding sphere return when the trail expires.
 
 The road solver's `CarSpec::ground_footprint` places the chassis at
 tyre height with its actual width and length. Sideways supplies every
-driver. Games using the Luau vehicle fleet, including Warp Theft Auto,
+driver. Games using the Luau vehicle fleet, including Collateral Damage,
 share twelve nearby vehicle slots equally between the active cameras.
 Vehicles within 64 m qualify, including parked cars. Body IDs keep
 the trails stable when a different car becomes the nearest.

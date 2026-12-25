@@ -303,12 +303,8 @@ impl Jets {
             } else {
                 e.brake += (brake - e.brake) * (1. - (-dt * c.brake_response).exp());
             }
-            let boosting = (p.boost > 0. || p.on_pad)
-                && race.countdown<=0.
-                && !p.airborne
-                && input.brake < 0.05
-                && alive
-                && e.power > 0.015;
+            // The sound asks the same question, so it lasts as long as the show.
+            let boosting = super::propulsion::boosting(race, i) && e.power > 0.015;
             if !alive {
                 for h in &mut e.history {
                     h.clear();

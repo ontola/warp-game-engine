@@ -251,7 +251,7 @@ local function neighbours(k,vx,vy,vw,vh,u,members)
 		y+=2*u*math.sin(3*game.time()+n.i)
 		local color=if mark=="?" then "#4b9872" else "#ffd36a"
 		local w=if near then 116*u else 29*u
-		local mx=math.clamp(x,vx+w*.5+4*u,vx+vw-w*.5-4*u)
+		local mx=math.max(math.min(x,vx+vw-w*.5-4*u),vx+w*.5+4*u)
 		atlas_cut(mx,y+10*u,11*u,11*u,45,INK)
 		atlas_cut(mx,y+2*u,w,27*u,-3,INK)
 		atlas_cut(mx,y,w-3*u,25*u,-3,if near then STOCK else color)
