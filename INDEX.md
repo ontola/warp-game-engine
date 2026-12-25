@@ -192,6 +192,7 @@ Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/a
 - **Assets**
   - `assets/apache/`: copy of Donut Patrol's helicopter (CC BY 4.0).
   - Cockpit layout and mission as Luau data: `data/cockpit.luau`, `data/mission.luau`.
+  - Army camp generated in code, `app/src/camp.rs`: ridge tent, crates under a camouflage net, sandbag ring, fuel drums, lattice mast [reusable, with `kit.rs`]; army lorry and twin gun in `models.rs`.
 - **Logic**
   - Vehicles that come apart: parts blacken, are shot off, fly, bounce and lie burnt, `app/src/wrecks.rs`, with the parts of a truck and an anti-aircraft gun in `app/src/models.rs` [reusable].
   - A flying route along valleys (Dijkstra over the ground's height, rings in the air) `sim/src/mission.rs` `route` [reusable].
@@ -254,8 +255,8 @@ All art is Warp primitives; 9 synth patches `sounds/*.luau`.
 ### Hexstead (`games/hexstead`): hex-island settling board game, 1-6 with phones
 
 - **Assets**: Warp Vegetation card trees in six forms per species (`assets/trees`, made by `tools/tree_forms.py`) [reusable]. Phone companion `phone/` with trading and a fanned hand of painted cards. Goods cards as glb and WebP plus SVG emblems, made by `tools/make_cards.js` and `tools/cards_glb.py` from renders of the game itself [reusable pattern]. Alegreya HUD fonts `fonts/` (game.toml `fonts`, the first game with its own HUD font). Synth patches `sounds/cues.luau` (dice clatter, thunder, fireworks, fanfare) [reusable].
-- **Logic** (`lib/`): `rules` (hex board, setup snake, dice, storm, trades between players, harbours, Long Road, phone views) [reusable for hex board games], `rules_test`, `bot`, `terrain` (hex field heights with beaches), `island` (chunked packed ground, sea and lake meshes, built in steps), `decor` (field dressing), `pieces` (villages and roads that rise, build hints), `die` (a die as real geometry with hollow pips, any size) [reusable], `life` (villagers and ox carts on a road graph, a ship per player with their colours on the sail, a gull flock in one reshape mesh, leaping dolphins) [reusable], `flags` (cloth banners and sails with folds, border and a round medallion that turn to the camera) [reusable], `pool` (generated meshes made in init and rewritten later, so a new level never rebuilds the renderer) [reusable], `show` (giant dice with chosen faces, 3D cards that rise and fly, storm cloud with lightning, fireworks) [reusable], `tv` (event camera and board-game overlay) [reusable pattern], `mk` (flat mesh builder with colour and finish in uv) [reusable].
-- **Shader**: blended field materials with verges, depth-coloured water with surf, plaster/wood/tile props, dice pips.
+- **Logic** (`lib/`): `rules` (hex board, setup snake, dice, storm, trades between players, harbours, Long Road, phone views) [reusable for hex board games], `rules_test`, `bot`, `terrain` (hex field heights with beaches), `island` (chunked packed ground, sea and lake meshes, built in steps), `decor` (field dressing), `pieces` (villages and roads that rise, build hints), `die` (a die as real geometry with hollow pips, any size) [reusable], `life` (villagers and ox carts on a road graph, a ship per player with their colours on the sail, a gull flock in one reshape mesh, leaping dolphins) [reusable], `flags` (cloth banners and sails with folds, border and a round medallion that turn to the camera) [reusable], `pool` (generated meshes made in init and rewritten later, so a new level never rebuilds the renderer) [reusable], `show` (giant dice with chosen faces, 3D cards that rise and fly, storm cloud with lightning, fireworks) [reusable], `tv` (event camera and board-game overlay) [reusable pattern], `mk` (mesh builder, four vertices a face, colour and finish in uv) [reusable], `house` (timber-framed house with shutters, eaves and chimney at any size) [reusable].
+- **Shader**: blended field materials with verges, rock with its own relief (`hx_ridge`, noise and its slope in one look-up) [reusable], depth-coloured water with surf, plaster/wood/tile/stone/cobble props, a thunderhead, dice pips.
 
 ### Hidden Armies (`games/hidden-armies`): hidden-rank battle board game, 1-6 with phones
 
@@ -297,7 +298,7 @@ Capsules collect orbs, split screen, bot chases nearest orb. Same files as the `
 - `games/human-portraits`: twelve portraits; its `game.toml` documents every `[humans.*]` profile field.
 - `games/motion-lab`: spider, walker on stairs, runner, GPU swarm of 1000 (`engine/docs/motion.md`).
 - `games/pine-lab`: Jeffrey pine growth tuning panel; values go into `Species::jeffrey_pine()` in `render/src/plant_growth.rs`.
-- `games/bake_woodland.py`: bakes the shared trees once into Sideways, SpaceRacer and Donut Patrol (`--check`).
+- `games/bake_woodland.py`: bakes the shared trees once into Sideways, SpaceRacer and Donut Patrol, and juniper, shrub, dwarf birch and desert shrub into `engine/assets/shrubs` (`--check`).
 - `examples/hollowhearth-mods`: reference mod for the Hollowhearth mod API.
 
 ## Lobby
@@ -357,6 +358,6 @@ kit or engine and update this list.
 - **Sound**: `sounds/*.luau` patches in Growing Guns, Hollowhearth, Donut Patrol, Dead Miles; recorded CC0 sets in Spellstorm (fantasy), SpaceRacer (sci-fi), Growing Guns (crowd), Donut Patrol (panic, guns), Game Room (UI).
 - **Platforming**: `kit/controller` platformer, Relay Keepers `jump`, Game Room `sim`.
 - **Card and table games**: Pocket Aces `rules`, cards and chips generator, phone companion.
-- **Board games with phones**: Hidden Armies `rules` (hidden information per side), `phone/` board grid, `show` battle films; Goose Trail dice (`pieces.die`), spiral track, Throw-button phone page. Hexstead: hex board with phone picker and trading, glossy dice with hollow pips (`die`), painted goods cards (`tools/make_cards.js`), villagers, ships and gulls (`life`), player banners (`flags`).
+- **Board games with phones**: Hidden Armies `rules` (hidden information per side), `phone/` board grid, `show` battle films; Goose Trail dice (`pieces.die`), spiral track, Throw-button phone page. Hexstead: hex board with phone picker and trading, glossy dice with hollow pips (`die`), painted goods cards (`tools/make_cards.js`), villagers, ships and gulls (`life`), player banners (`flags`), timber-framed houses from one call (`house`), a storm cloud mesh (`show`).
 - **Modding**: Hollowhearth `lib/mod*`, Growing Guns `mods/`, Spellstorm `mods/`, `engine/docs/mods.md`.
 - **UI**: `lobbies/game-room/DESIGN.md` first, then `kit/ui`.

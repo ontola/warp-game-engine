@@ -93,7 +93,7 @@ fn fog_ambient_irradiance(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let room = s.value;
     if room.w <= 0.0 { return open; }
     var inside = room.rgb;
-    if aux_word(u32(gi.params.w) + 7u) >= 1u {
+    if irradiance_mode(u32(gi.params.w)) >= 1u {
         inside = sky_irradiance(n) * clamp(room.x, 0.0, 1.0) + sky_irradiance(vec3<f32>(0.0, 1.0, 0.0)) * room.y
             + light.sun_color.rgb * light.sun_dir.w * max(room.z, 0.0) + s.emission * light.anim.y;
     }

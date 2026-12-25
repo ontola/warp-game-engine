@@ -177,7 +177,7 @@ fn transparent_color(in: BlendVertex, front: bool) -> vec4<f32> {
         let side = p + visibility_n * .20;
         let root = u32(gi.params.w);
         let indoor = irradiance_sample(side, n);
-        if indoor.value.w > 0.0 && aux_word(root + 7u) >= 1u {
+        if indoor.value.w > 0.0 && irradiance_mode(root) >= 1u {
             let sky_in = sky_irradiance(n) * sky_vis * clamp(indoor.value.x, 0.0, 1.0);
             let returned = sky_irradiance(vec3<f32>(0.0,1.0,0.0)) * indoor.value.y
                 + light.sun_color.rgb * light.sun_dir.w * max(indoor.value.z, 0.0) + indoor.emission * light.anim.y;

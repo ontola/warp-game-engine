@@ -52,7 +52,7 @@ impl Mode {
     }
 }
 
-pub(crate) fn is_material(scene: &Scene, material: u32) -> bool {
+pub fn is_material(scene: &Scene, material: u32) -> bool {
     scene
         .materials
         .get(material as usize)

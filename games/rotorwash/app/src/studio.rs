@@ -109,6 +109,11 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 watch.flir = u8::from(parts.get(3) == Some(&"hot"));
                 (Camera { pos: t.pos + Vec3::new(7.0, 3.2, -8.0), target: t.pos + Vec3::Y * 1.3, fov_y: 0.8, near: 0.1 }, Vec3::Y)
             }
+            // `camp K PATH`: one of the things standing round them.
+            "camp" => {
+                let at = world.plan.scenery.get(number(1)? as usize).ok_or(format!("{shot}: no such scenery"))?.1;
+                (Camera { pos: at + Vec3::new(10.0, 6.0, -12.0), target: at + Vec3::Y * 1.3, fov_y: 0.8, near: 0.1 }, Vec3::Y)
+            }
             other => return Err(format!("--studio: {other}?")),
         };
         let path = if parts[0] == "pilot" || parts[0] == "gunner" { parts.get(3) } else { parts.get(2) }.ok_or(format!("{shot}: no path"))?;

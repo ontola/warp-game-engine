@@ -522,6 +522,56 @@ fn sprays(high: &High, owner: usize, foliage_triangles: usize) -> Vec<Spray> {
 }
 
 // Draw one atlas per species and tier, with candidates from every exposure.
+/// How much light reaches each texel of a spray past the needles in front of
+/// it, around a mean of one. Without it a dense spray is a single flat green:
+/// the card has one plane to light, so the gaps between needles must be in its
+/// colours. `depth`: metres behind the card and coverage, row by row.
+fn needle_light(depth: &[Option<(f32, f32)>], columns: usize, texel: f32) -> Vec<f32> {
+    // Neighbouring needles, the twigs they sit on, then whole shoots: reach in
+    // metres, how steeply depth counts and how dark it gets. A game draws the
+    // nearest trees at about a centimetre a pixel, where only shoots are left
+    // to tell a branch from a flat leaf.
+    const SCALES: [(f32, f32, f32); 3] = [(0.02, 1., 1.), (0.06, 2., 1.2), (0.16, 3., 1.2)];
+    let rows = depth.len() / columns.max(1);
+    let mut light = vec![1f32; depth.len()];
+    for (reach, steep, dark) in SCALES {
+        let r = (reach / texel).round().max(1.) as isize;
+        let step = (r / 4).max(1);
+        for (i, light) in light.iter_mut().enumerate() {
+            let Some((z, _)) = depth[i] else { continue };
+            let (x, y) = ((i % columns) as isize, (i / columns) as isize);
+            let (mut blocked, mut weight) = (0., 0.);
+            for dy in (-r..=r).step_by(step as usize) {
+                for dx in (-r..=r).step_by(step as usize) {
+                    let away = dx * dx + dy * dy;
+                    if away == 0 || away > r * r {
+                        continue;
+                    }
+                    weight += 1.;
+                    let (u, v) = (x + dx, y + dy);
+                    if u < 0 || v < 0 || u >= columns as isize || v >= rows as isize {
+                        continue;
+                    }
+                    if let Some((front, cover)) = depth[v as usize * columns + u as usize] {
+                        // The part of the sky this neighbour hides.
+                        let rise = ((z - front) / ((away as f32).sqrt() * texel)).max(0.) * steep;
+                        blocked += cover * rise / (1. + rise * rise).sqrt();
+                    }
+                }
+            }
+            *light *= (1. - blocked / f32::max(weight, 1.)).max(0.).powf(dark);
+        }
+    }
+    // The spray as a whole keeps its colour, so far trees and other tiers match.
+    let (sum, cover) = depth.iter().zip(&light).filter_map(|(d, l)| d.map(|(_, k)| (l * k, k)))
+        .fold((0., 0.), |a, b| (a.0 + b.0, a.1 + b.1));
+    if sum > 0. {
+        // Few levels keep the PNG small; the steps vanish among the needles.
+        light.iter_mut().for_each(|l| *l = (*l * cover / sum * 10.).round() * 0.1);
+    }
+    light
+}
+
 // Each tree uses its own centre, orientation, skew and shade for every spray.
 fn bake_family(trees: Vec<(&High, Mesh, usize)>, side: usize, textures: usize) -> Vec<Baked> {
     let sprays: Vec<_> = trees.iter().enumerate()
@@ -622,9 +672,12 @@ fn bake_family(trees: Vec<(&High, Mesh, usize)>, side: usize, textures: usize) -
         if let (Some(wind), Some(hits)) = (&mut atlas.wind, hits) {
             wind_tile(wind, side, card.rect, &raster, &hits);
         }
-        for y in 0..card.rect[3] {
-            for x in 0..card.rect[2] {
+        let [columns, rows] = [card.rect[2], card.rect[3]];
+        let mut depth = vec![None; columns * rows];
+        for y in 0..rows {
+            for x in 0..columns {
                 let (mut c, mut n, mut k) = ([0f32; 3], Vec3::ZERO, 0);
+                let mut z = 0.;
                 for sy in 0..SS {
                     for sx in 0..SS {
                         let at = (y * SS + sy) * w + x * SS + sx;
@@ -633,6 +686,7 @@ fn bake_family(trees: Vec<(&High, Mesh, usize)>, side: usize, textures: usize) -
                                 c[j] += colour[at][j];
                             }
                             n += normal[at];
+                            z += raster.z[at];
                             k += 1;
                         }
                     }
@@ -641,6 +695,13 @@ fn bake_family(trees: Vec<(&High, Mesh, usize)>, side: usize, textures: usize) -
                 let at = (card.rect[1] + y) * side + card.rect[0] + x;
                 atlas.rgba[at] = [c[0] * cover, c[1] * cover, c[2] * cover, k as f32 * cover];
                 atlas.normal[at] = n * cover;
+                depth[y * columns + x] = (k > 0).then(|| (z / k as f32, k as f32 * cover));
+            }
+        }
+        for (i, light) in needle_light(&depth, columns, texel).into_iter().enumerate() {
+            let at = (card.rect[1] + i / columns) * side + card.rect[0] + i % columns;
+            for c in &mut atlas.rgba[at][..3] {
+                *c *= light;
             }
         }
     }
@@ -656,6 +717,19 @@ fn bake_family(trees: Vec<(&High, Mesh, usize)>, side: usize, textures: usize) -
     trees.into_iter().zip(placed).map(|((_, wood, _), placed)| Baked {
         groups: placed.len() / 2, cards: placed, atlas: atlas.clone(), wood, textures: cards.len(),
     }).collect()
+}
+
+#[test]
+fn needles_shade_what_lies_behind_them_and_keep_the_mean() {
+    // A ridge of needles every fourth column, 2 cm in front of the rest.
+    let depth: Vec<_> = (0..32 * 32).map(|i| Some((if i % 4 == 0 { 0. } else { 0.02 }, 1.))).collect();
+    let light = needle_light(&depth, 32, 0.005);
+    let at = |x: usize| light[16 * 32 + x];
+    assert!(at(16) > at(18) * 1.3, "{} {}", at(16), at(18));
+    let mean = light.iter().sum::<f32>() / light.len() as f32;
+    assert!((mean - 1.).abs() < 0.03, "{mean}");
+    // A flat sheet has nothing to shade.
+    assert!(needle_light(&vec![Some((0., 1.)); 256], 16, 0.005).iter().all(|l| (l - 1.).abs() < 1e-5));
 }
 
 #[test]
@@ -854,6 +928,13 @@ impl Frame {
     }
 }
 
+/// Baked once and downloaded often, so as small as PNG gets.
+fn save_png(image: &image::RgbaImage, path: &Path) -> Result<(), String> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    let file = std::io::BufWriter::new(fs::File::create(path).map_err(|e| e.to_string())?);
+    image.write_with_encoder(PngEncoder::new_with_quality(file, CompressionType::Best, FilterType::Adaptive)).map_err(|e| e.to_string())
+}
+
 /// The tier as a game loads it: `PATH.json` holds the wood and the card
 /// quads, `PATH.png` their atlas for an alpha test at one half.
 fn export_atlas<'a>(atlas: &Atlas, cards: impl Iterator<Item = &'a Card>, path: &Path) -> Result<(), String> {
@@ -884,9 +965,9 @@ fn export_atlas<'a>(atlas: &Atlas, cards: impl Iterator<Item = &'a Card>, path: 
     if let Some(wind) = &atlas.wind {
         let mut name = path.as_os_str().to_owned();
         name.push("-wind.png");
-        wind.save(name).map_err(|e| e.to_string())?;
+        save_png(wind, Path::new(&name))?;
     }
-    image.save(path.with_extension("png")).map_err(|e| e.to_string())
+    save_png(&image, &path.with_extension("png"))
 }
 
 fn export(baked: &Baked, bark: [f32; 3], path: &Path) -> Result<(), String> {
@@ -1000,7 +1081,7 @@ pub fn stand(config: &Path, out: &Path) -> Result<(), String> {
         }
     }
     fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    let (rules, look, label) = profile(&cfg.species).ok_or("stand requires a growth species")?;
+    let grown = profile(&cfg.species);
     let mut trees = Vec::new();
     for (form, spec) in cfg.trees.iter().enumerate() {
         let height = spec.height.unwrap_or(cfg.height);
@@ -1009,12 +1090,16 @@ pub fn stand(config: &Path, out: &Path) -> Result<(), String> {
             || !spec.gap.is_finite() || !valid_size(height, radius) {
             return Err(format!("invalid age, light or dimensions for seed {}", spec.seed));
         }
-        let plant = plant_growth::grow_in_stand(&rules, spec.age, spec.seed, spec.exposure, spec.gap);
-        let mut source = super::timber(&plant, rules.fork > 0., look.needle_length, label);
+        let plant = grown.as_ref().map(|(rules, ..)| plant_growth::grow_in_stand(rules, spec.age, spec.seed, spec.exposure, spec.gap));
+        // Shrubs are recipes: they have a seed and an age, but no light to grow towards.
+        let mut source = match (&plant, &grown) {
+            (Some(plant), Some((rules, look, label))) => super::timber(plant, rules.fork > 0., look.needle_length, label),
+            _ => super::recipe(&cfg.species, spec.age, spec.seed)?,
+        };
         let size = fit(&mut source, height, Some(radius))?;
-        let grow = |standard| High::from_plant(&cfg.species, spec.age, spec.seed, size, Some(&plant), standard);
+        let grow = |standard| High::from_plant(&cfg.species, spec.age, spec.seed, size, plant.as_ref(), standard);
         let (high, assembly) = grow(false)?;
-        let (detailed, assembly) = if look.leaf > 0. {
+        let (detailed, assembly) = if grown.as_ref().is_some_and(|(_, look, _)| look.leaf > 0.) {
             let (detail, blades) = grow(true)?;
             (Some(detail), blades)
         } else {

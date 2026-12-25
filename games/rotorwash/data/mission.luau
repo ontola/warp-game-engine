@@ -41,5 +41,21 @@ return {
 			{ kind = "aa", east = 70, north = -40, heading = 250 },
 			{ kind = "aa", east = -90, north = 60, heading = 230 },
 		},
+		-- What stands round them, to look at: tent, stores, sandbags, drums, mast.
+		scenery = {
+			{ kind = "sandbags", east = 70, north = -40, heading = 250 },
+			{ kind = "sandbags", east = -90, north = 60, heading = 230 },
+			{ kind = "tent", east = -58, north = 42, heading = 172 },
+			{ kind = "tent", east = -47, north = 44, heading = 175 },
+			{ kind = "tent", east = -36, north = 45, heading = 178 },
+			{ kind = "tent", east = -4, north = 52, heading = 92 },
+			{ kind = "stores", east = 24, north = 52, heading = 185 },
+			{ kind = "stores", east = -44, north = -8, heading = 80 },
+			{ kind = "stores", east = 52, north = -26, heading = 240 },
+			{ kind = "drums", east = 12, north = 44, heading = 20 },
+			{ kind = "drums", east = -18, north = -6, heading = 100 },
+			{ kind = "drums", east = 60, north = 12, heading = 200 },
+			{ kind = "mast", east = -20, north = 58, heading = 0 },
+		},
 	},
 }

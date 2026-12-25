@@ -28,6 +28,7 @@ the section you need (`grep -n '^#' FILE` lists them).
 | Change cars, collision, breakable props, ragdolls | [physics.md](engine/docs/physics.md) |
 | Make props, trees or other models | [Asset pipelines](INDEX.md#asset-pipelines), [prop-iteration.md](engine/docs/prop-iteration.md) |
 | Know what rendering costs, down to a step inside a shader | `warp costs games/NAME`, or the MCP tool `render_costs` in a running game ([render-costs.md](engine/docs/render-costs.md)) |
+| Know where a Luau game's tick time goes, per function and line | `warp profile games/NAME --players 4` ([warp-cli.md](engine/docs/warp-cli.md)) |
 | Change sound | [audio.md](engine/docs/audio.md) |
 | Draw any UI | [the club's DESIGN.md](lobbies/game-room/DESIGN.md) first |
 | Work on the browser, the Game Room, load times | [browser.md](engine/docs/browser.md), [loading-progress.md](engine/docs/loading-progress.md) |

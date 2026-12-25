@@ -904,7 +904,7 @@ mod game_free {
             // material (object_material, game_surface), only the light stage
             // (full_light) the glow and the styled light.
             ("shade_full_surface", SURFACE), ("shade_full_game_surface", SURFACE), ("shade_full_terrain_surface", NONE),
-            ("shade_full_terms", NONE), ("shade_full_light", GLOW_LIGHT), ("shade_full_light_terms", GLOW_LIGHT),
+            ("shade_full_terms", NONE), ("shade_full_terms_ao", NONE), ("shade_half_ao", NONE), ("shade_full_light", GLOW_LIGHT), ("shade_full_light_terms", GLOW_LIGHT),
             ("shade", ALL), ("shade_simple", ALL), ("shade_compact", ALL), ("shade_compact_surface", ALL),
         ] {
             assert_eq!(t.get(entry), Some(&hooks), "{entry}");
@@ -1003,7 +1003,7 @@ mod game_free {
         assert!(g.text.is_some() && g.wants("classify") && g.wants("shade_compact_light") && !g.wants("shade") && !g.wants("shade_full_surface"));
         // A custom surface with the default glow and lighting: the full
         // split's light and terms kernels are shared.
-        assert!(["shade_full_terms", "shade_full_light", "shade_full_light_terms"].iter().all(|e| g.wants(e)));
+        assert!(["shade_full_terms", "shade_full_terms_ao", "shade_half_ao", "shade_full_light", "shade_full_light_terms"].iter().all(|e| g.wants(e)));
     }
 
     fn built_in_surface_with(albedo: &str) -> String {
@@ -1077,7 +1077,7 @@ mod game_free {
         assert!(features("shade").len() >= 16, "shade: {:?}", features("shade"));
         // The split kernels read only their own stage's features, a subset
         // of the unsplit kernel's.
-        for entry in ["shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
+        for entry in ["shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_terms_ao", "shade_half_ao", "shade_full_light", "shade_full_light_terms"] {
             assert!(features(entry).iter().all(|f| features("shade").contains(f)), "{entry}: {:?}", features(entry));
             assert!(features(entry).len() < features("shade").len(), "{entry}: {:?}", features(entry));
         }
@@ -1112,7 +1112,7 @@ mod game_free {
             let text = s.lighting(lighting.as_deref()).shade;
             let module = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}: {}", game.display(), e.emit_to_string(&text)));
             let own = crate::slowly::at_once(override_table(&module));
-            for entry in ["shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
+            for entry in ["shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_terms_ao", "shade_half_ao", "shade_full_light", "shade_full_light_terms"] {
                 assert_eq!(reads(&own, entry), reads(&base, entry), "{} {entry}", game.display());
             }
             texts += 1;
@@ -1166,7 +1166,7 @@ mod game_free {
             .validate(&module).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
         for entry in ["classify", "bake_sky_visibility", "fog_inject", "shade_probe_fog", "terrain_coarse", "rsm_gather", "rsm_filter1", "rsm_filter2", "rsm_filter4",
             "shade_compact_ambient", "shade_compact_light", "shade_compact_lamps", "shade_voxels",
-            "shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_light", "shade_full_light_terms"] {
+            "shade_full_surface", "shade_full_terrain_surface", "shade_full_terms", "shade_full_terms_ao", "shade_half_ao", "shade_full_light", "shade_full_light_terms"] {
             for light_tiles in [0.0, 1.0] {
                 let mut constants = naga::back::PipelineConstants::default();
                 constants.insert("LIGHT_TILES".into(), light_tiles);

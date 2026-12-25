@@ -203,6 +203,7 @@ struct TreeForm {
 fn tree_forms(scene: &mut Scene, root: &Path) -> Result<Vec<TreeForm>, String> {
     let tier = if crate::phone() { "-low" } else { "" };
     let mut forms = Vec::with_capacity(TREE_MODELS.len() * woodland::VARIANTS);
+    let first_material = scene.materials.len();
     for name in TREE_MODELS {
         let path = root.join(format!("trees/{name}{tier}.glb"));
         let trees = woodland::read(scene, &path)?;
@@ -234,6 +235,11 @@ fn tree_forms(scene: &mut Scene, root: &Path) -> Result<Vec<TreeForm>, String> {
                 bounds: Bounds { lo, hi },
             });
         }
+    }
+    // Bark plates are sized in metres for trees of some 25 m. These stand
+    // 80 to 650 m tall: scale their plates along, or a trunk is a blank wall.
+    for m in &mut scene.materials[first_material..] {
+        if m.layer == render::scene::BARK_LAYER { m.scale *= 28.; }
     }
     Ok(forms)
 }
@@ -344,8 +350,9 @@ fn mat(scene: &mut Scene, name: &str, cache: &mut HashMap<String, u32>) -> u32 {
             "wood" => material(scene, palette("994b25"), 0.86, 0.),
             "honey" => material(scene, palette("ffae42"), 0.7, 1800.),
             "firefly" => material(scene, palette("dcff58"), 0.7, 6800.),
-            "cascade" => material(scene, palette("63cce2"), 0.66, 0.),
-            "foam" => material(scene, palette("c2fbff"), 0.7, 0.),
+            // Falling water (surfaces.wgsl kind 30); scale is how white it is.
+            "cascade" => surface(scene, 30, [0.10, 0.23, 0.25], 0.4, 0.35),
+            "foam" => surface(scene, 30, [0.10, 0.23, 0.25], 0.4, 0.75),
             "dust" => material(scene, palette("d17e46"), 0.95, 0.),
             "ivory" => material(scene, palette("ffe2ac"), 0.85, 0.),
             "charge" => material(scene, palette("58fff4"), 0.6, 480.),
@@ -432,7 +439,8 @@ impl Stage {
             _ => surface(scene, 6, [0.04, 0.1, 0.09], 0.8, 1.),
         };
         pause().await;
-        stage_terrain::mesh(scene, &landscape, ground_mat).await;
+        let lake = if race.biome == "forest" { water } else { f32::NEG_INFINITY };
+        stage_terrain::mesh(scene, &landscape, ground_mat, lake).await;
         if race.biome == "forest" {
             // Metres of water over the lake bed, 0..64 m, for the lake
             // surface (surfaces.wgsl kind 3, engine warp_water). The albedo
@@ -460,7 +468,12 @@ impl Stage {
                 [[0.; 2]; 4],
             );
             let mesh = scene.add_mesh(&p.mesh());
+            let first = scene.instances.len();
             scene.add_instance(mesh, Affine3A::IDENTITY);
+            // The water casts nothing. As a caster its 12 km stretched the
+            // stage's sun map to 5 m texels, and shadow edges on the hills
+            // broke into whole triangles.
+            for i in &mut scene.instances[first..] { i.flags |= render::scene::NO_SHADOW; }
         }
         let trees = Arc::new(if race.biome == "forest" {
             tree_forms(scene, root)?
