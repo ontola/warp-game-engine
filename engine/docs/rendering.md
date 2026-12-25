@@ -35,7 +35,9 @@ and the measurements and dead ends are in the [development log](log/README.md).
   (`shaders/shade.wgsl`).
 - **Shader specialisation.** The shade pipeline compiles only the paths the
   scene's materials and resources can reach (`shade_features.rs`); images
-  are pixel-identical to compiling everything. A pipeline cache shortens
+  are pixel-identical to compiling everything. Give a new kind of material
+  in `object_material` its own `FEATURE_*` too: code no pixel reaches still
+  takes registers from every pixel. A pipeline cache shortens
   later starts. Each pipeline of the shade module gets only the override
   constants its entry point can read (naga's compaction to that entry,
   `shaders::GameFree::constants`), so kernels such as classify, the sky
@@ -171,6 +173,9 @@ geometry, voxel splats, proxies) casts into:
   voxel trees) and marks the 64 x 64 tiles whose casters changed. Only those
   tiles are cleared and redrawn.
 - Past it, a far map (below) or the coarse canopy transmittance.
+
+Both read their map through a tent four texels wide, in four compare samples
+(`shadow_filter`): round, and no wider than the square of nine it replaced.
 
 **One clipmap (default in GPU-forest worlds since 9 November, and in any scene with `Scene::sun_clipmap`; `KERN_SUN_CLIPMAP=0` restores the separate maps).** Eight
 levels per view (24 m to 3072 m from the ground) replace the shared map and

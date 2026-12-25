@@ -237,6 +237,11 @@ override FEATURE_FIELD_ROADS: bool = true;
 // SKIN and HAIR materials (scene.rs, skin_hair below). Off unless a scene
 // has one, so other scenes compile none of it.
 override FEATURE_SKIN_HAIR: bool = true;
+// Roads, procedural bark and textures projected along the world axes. Each
+// costs every pixel of a scene without them registers while it is compiled in.
+override FEATURE_ROAD: bool = true;
+override FEATURE_BARK: bool = true;
+override FEATURE_TRIPLANAR: bool = true;
 override SKIP_HIDDEN_MEADOW:bool=false;
 var<workgroup> hidden_meadow_count:atomic<u32>;
 // Sky tiles: `classify` writes the sky of 8x8 tiles without geometry and
@@ -2087,14 +2092,20 @@ fn shadow_filter(map: texture_depth_2d, projection: mat4x4<f32>, world_texel: f3
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || c.z < 0.0 || c.z > 1.0 {
         return 1.0;
     }
-    let texel = 1.0 / vec2<f32>(textureDimensions(map));
-    var lit = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            lit += textureSampleCompareLevel(map, shadow_samp, uv + vec2<f32>(f32(x), f32(y)) * texel, c.z);
-        }
-    }
-    return lit / 9.0;
+    // A tent four texels wide (Castano, "Shadow Mapping Summary"): as sharp as
+    // nine taps in a square, which drew leaf shadows in blocks.
+    let size = vec2<f32>(textureDimensions(map));
+    let at = uv * size + 0.5;
+    let s = fract(at);
+    let base = floor(at) - 0.5;
+    let w0 = 3.0 - 2.0 * s;
+    let w1 = 1.0 + 2.0 * s;
+    let t0 = (base + (2.0 - s) / w0 - 1.0) / size;
+    let t1 = (base + s / w1 + 1.0) / size;
+    return (w0.x * w0.y * textureSampleCompareLevel(map, shadow_samp, t0, c.z)
+        + w1.x * w0.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t1.x, t0.y), c.z)
+        + w0.x * w1.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t0.x, t1.y), c.z)
+        + w1.x * w1.y * textureSampleCompareLevel(map, shadow_samp, t1, c.z)) / 16.0;
 }
 
 // The same on a sun clipmap level (near_shadow_tex layer `layer`).
@@ -2166,14 +2177,19 @@ fn shadow_filter_layer(map: texture_depth_2d_array, layer: i32, projection: mat4
     if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || c.z < 0.0 || c.z > 1.0 {
         return 1.0;
     }
-    let texel = 1.0 / vec2<f32>(textureDimensions(map));
-    var lit = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            lit += textureSampleCompareLevel(map, shadow_samp, uv + vec2<f32>(f32(x), f32(y)) * texel, layer, c.z);
-        }
-    }
-    return lit / 9.0;
+    // The tent of shadow_filter.
+    let size = vec2<f32>(textureDimensions(map));
+    let at = uv * size + 0.5;
+    let s = fract(at);
+    let base = floor(at) - 0.5;
+    let w0 = 3.0 - 2.0 * s;
+    let w1 = 1.0 + 2.0 * s;
+    let t0 = (base + (2.0 - s) / w0 - 1.0) / size;
+    let t1 = (base + s / w1 + 1.0) / size;
+    return (w0.x * w0.y * textureSampleCompareLevel(map, shadow_samp, t0, layer, c.z)
+        + w1.x * w0.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t1.x, t0.y), layer, c.z)
+        + w0.x * w1.y * textureSampleCompareLevel(map, shadow_samp, vec2<f32>(t0.x, t1.y), layer, c.z)
+        + w1.x * w1.y * textureSampleCompareLevel(map, shadow_samp, t1, layer, c.z)) / 16.0;
 }
 
 fn sun_coverage_fade(projection: mat4x4<f32>, p: vec3<f32>, blend_start: f32) -> f32 {
@@ -4365,7 +4381,7 @@ fn object_material(g: FullPixel) -> FullSurface {
     // How much of its sheen a SKIN surface shows: its normal map's alpha
     // (0 where hair stands over it, the scalp of a head of grown hair).
     var gloss = 1.0;
-    if (mat_flags & 4u) != 0u {
+    if FEATURE_ROAD && (mat_flags & 4u) != 0u {
         // Road UVs are signed lane fraction across and metres along. All
         // aggregate stays at fixed world scales, even at eroded boundaries.
         let wuv = p.xz;
@@ -4493,7 +4509,7 @@ fn object_material(g: FullPixel) -> FullSurface {
         base = textureSampleGrad(albedo, plant_samp, uv, mat_layer, duv_x * k, duv_y * k).rgb * m.tint;
         base *= mix(0.8, 1.0, height) * 1.25 * (1.0 - light.fog.w * 0.25);
         nn = vec3<f32>(0.0, 1.0, 0.0);
-    } else if (mat_flags & 16u) != 0u && mat_layer >= 0 {
+    } else if FEATURE_TRIPLANAR && (mat_flags & 16u) != 0u && mat_layer >= 0 {
         var tw = pow(abs(n), vec3<f32>(4.0));
         tw /= tw.x + tw.y + tw.z;
         base = triplanar(mat_layer, p, tw, m.scale, mat2x2<f32>(1.0, 0.0, 0.0, 1.0), 0.0) * m.tint;
@@ -4557,7 +4573,7 @@ fn object_material(g: FullPixel) -> FullSurface {
     // Procedural bark (scene.rs BARK_LAYER): scale is the plate size in metres.
     // Not a game surface: their layer -2 - kind is -3 for kind 1.
     var bark_ao = 1.0;
-    if mat_layer == -3 && (mat_flags & (4608u | 32768u)) == 0u {
+    if FEATURE_BARK && mat_layer == -3 && (mat_flags & (4608u | 32768u)) == 0u {
         let rest = pos_of(vi[0]) * b0 + pos_of(vi[1]) * b1 + pos_of(vi[2]) * b2;
         let b = posed_bark(rest, authored_normal, inst, gust, n, m.scale, m.tint, m.metal);
         base = b.albedo;
