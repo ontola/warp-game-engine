@@ -111,6 +111,8 @@ def plan(paths):
         lines.append('python3 -m unittest discover -s engine/tools -p "test_*.py"')
     if any(p.startswith(".github/scripts/") for p in paths or ()):
         lines.append("python3 -m unittest discover -s .github/scripts")
+    if scope["web"]:
+        lines.append("python3 engine/tools/build-web.py --warp --check")
     if scope["page"]:
         lines.append("node --test --test-concurrency=1 engine/tools/test_*.cjs")
     return lines
