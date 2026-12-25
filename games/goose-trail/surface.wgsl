@@ -42,15 +42,19 @@ fn gt_uv(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
     if a.x > a.z { return p.zy; }
     return p.xy;
 }
-fn gt_stone_h(uv: vec2<f32>, fw: f32) -> f32 {
-    let pits = smoothstep(0.62, 0.80, warp_noise(uv * 46.0)) * warp_fade(0.022, fw);
-    return warp_fbm(uv * 9.0, fw * 9.0) * 0.010 - pits * 0.0035 + warp_noise(uv * 2.3) * 0.006;
+// Slope of dressed stone: chisel grain, pits and worn hollows.
+fn gt_stone_slope(uv: vec2<f32>, fw: f32) -> vec2<f32> {
+    var g = warp_fbmd(uv * 9.0, fw * 9.0).yz * 0.090 + warp_noised(uv * 2.3).yz * 0.0138;
+    let near = warp_fade(0.022, fw);
+    if near > 0.0 {
+        let pit = warp_noised(uv * 46.0);
+        let t = clamp((pit.x - 0.62) / 0.18, 0.0, 1.0);
+        g -= pit.yz * (6.0 * t * (1.0 - t) / 0.18 * 46.0 * 0.0035 * near);
+    }
+    return g;
 }
 fn gt_bump_n(n: vec3<f32>, uv: vec2<f32>, fw: f32, k: f32) -> vec3<f32> {
-    let e = max(fw, 0.0025);
-    let h = gt_stone_h(uv, fw);
-    let gx = (gt_stone_h(uv + vec2<f32>(e, 0.0), fw) - h) / e;
-    let gy = (gt_stone_h(uv + vec2<f32>(0.0, e), fw) - h) / e;
+    let g = gt_stone_slope(uv, fw);
     let a = abs(n);
     var t1 = vec3<f32>(1.0, 0.0, 0.0);
     var t2 = vec3<f32>(0.0, 0.0, 1.0);
@@ -58,7 +62,7 @@ fn gt_bump_n(n: vec3<f32>, uv: vec2<f32>, fw: f32, k: f32) -> vec3<f32> {
         t2 = vec3<f32>(0.0, 1.0, 0.0);
         if a.x > a.z { t1 = vec3<f32>(0.0, 0.0, 1.0); }
     }
-    return warp_tilt(n, t1, t2, gx, gy, k);
+    return warp_tilt(n, t1, t2, g.x, g.y, k);
 }
 
 fn gt_knit(s: SurfaceIn, fw: f32) -> SurfaceOut {
@@ -112,20 +116,23 @@ fn gt_ground(s: SurfaceIn, fw: f32, d: f32) -> SurfaceOut {
     let fine = warp_fbm(q * 13.0, fw * 13.0);
     var grass = mix(vec3<f32>(0.036, 0.066, 0.012), vec3<f32>(0.090, 0.128, 0.027), mid) * (0.58 + fine * 0.8);
     grass = mix(grass, vec3<f32>(0.150, 0.135, 0.045), smoothstep(0.55, 0.78, big) * 0.45);
-    // Gravel: rounded stones in sand, thinning out into the grass.
-    let c = warp_cells(q * 15.0);
-    let near = warp_fade(0.07, fw);
-    let peb = mix(0.55, smoothstep(0.02, 0.22, c.y), near);
-    let tone = mix(0.5, c.z, near);
-    var gravel = mix(vec3<f32>(0.150, 0.125, 0.090), mix(vec3<f32>(0.185, 0.165, 0.135), vec3<f32>(0.385, 0.345, 0.285), tone), peb) * (0.80 + 0.4 * mid);
     let edge = d + (mid - 0.5) * 0.55 + (fine - 0.5) * 0.18;
     let path = 1.0 - smoothstep(0.44, 0.62, edge);
     let trod = 1.0 - smoothstep(0.55, 1.05, edge);
+    let h = s.p.y + (mid - 0.5) * 0.10;
+    let beach = 1.0 - smoothstep(-0.13, -0.03, h);
+    // Gravel: rounded stones in sand, thinning out into the grass.
+    var gravel = vec3<f32>(0.0);
+    if path + beach > 0.0 {
+        let c = warp_cells(q * 15.0);
+        let near = warp_fade(0.07, fw);
+        let peb = mix(0.55, smoothstep(0.02, 0.22, c.y), near);
+        let tone = mix(0.5, c.z, near);
+        gravel = mix(vec3<f32>(0.150, 0.125, 0.090), mix(vec3<f32>(0.185, 0.165, 0.135), vec3<f32>(0.385, 0.345, 0.285), tone), peb) * (0.80 + 0.4 * mid);
+    }
     var col = mix(grass, vec3<f32>(0.120, 0.092, 0.055) * (0.7 + 0.6 * fine), trod * 0.55);
     col = mix(col, gravel, path);
     // Sand and shingle at the water, dark where it is wet.
-    let h = s.p.y + (mid - 0.5) * 0.10;
-    let beach = 1.0 - smoothstep(-0.13, -0.03, h);
     let sand = mix(vec3<f32>(0.225, 0.185, 0.125), gravel, smoothstep(0.42, 0.62, mid)) * (0.85 + 0.3 * fine);
     col = mix(col, sand, beach);
     let wet = 1.0 - smoothstep(-0.27, -0.20, h);
@@ -133,11 +140,8 @@ fn gt_ground(s: SurfaceIn, fw: f32, d: f32) -> SurfaceOut {
     // The far shore is forest floor.
     let far = smoothstep(46.0, 52.0, length(q));
     col = mix(col, vec3<f32>(0.075, 0.092, 0.030) * (0.6 + mid), far);
-    let e = max(fw, 0.010);
-    let h0 = warp_fbm(q * 6.0, fw * 6.0);
-    let gx = (warp_fbm((q + vec2<f32>(e, 0.0)) * 6.0, fw * 6.0) - h0) / e;
-    let gz = (warp_fbm((q + vec2<f32>(0.0, e)) * 6.0, fw * 6.0) - h0) / e;
-    let n = warp_tilt(normalize(s.n), vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), gx, gz, 0.045);
+    let g = warp_fbmd(q * 6.0, fw * 6.0).yz * 6.0;
+    let n = warp_tilt(normalize(s.n), vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), g.x, g.y, 0.045);
     return SurfaceOut(col, n, mix(0.92, 0.70, wet), 0.0, vec3<f32>(0.0));
 }
 
@@ -152,27 +156,36 @@ fn gt_lake(s: SurfaceIn, fw: f32, depth: f32) -> SurfaceOut {
     return SurfaceOut(w.albedo * (1.0 - 0.86 * w.foam), w.normal, mix(0.92, w.rough, smoothstep(0.02, 0.10, depth)), 0.0, vec3<f32>(0.0));
 }
 
-fn gt_crag(a: vec2<f32>, y: f32, fw: f32) -> f32 {
+// Crags: x the height, yzw its slope along a.x, a.y and up.
+fn gt_crag(a: vec2<f32>, y: f32, fw: f32) -> vec4<f32> {
     let p = vec2<f32>(a.x, a.y + y * 0.8) * 0.19;
-    let r = 1.0 - abs(warp_fbm(p, fw * 0.19) * 2.0 - 1.0);
-    let f = 1.0 - abs(mix(0.5, warp_noise(vec2<f32>(p.x - p.y, p.x * 0.7 + p.y) * 4.3 + y * 0.2), warp_fade(1.2, fw)) * 2.0 - 1.0);
-    return r * 0.7 + f * 0.3;
+    let r = warp_fbmd(p, fw * 0.19);
+    let ridge = -2.0 * sign(r.x - 0.5) * r.yz * 0.19;
+    var out = vec4<f32>(1.0 - abs(r.x * 2.0 - 1.0), ridge, ridge.y * 0.8) * 0.7;
+    let near = warp_fade(1.2, fw);
+    if near > 0.0 {
+        let f = warp_noised(vec2<f32>(p.x - p.y, p.x * 0.7 + p.y) * 4.3 + y * 0.2);
+        let v = mix(0.5, f.x, near);
+        let s = -2.0 * sign(v - 0.5) * near;
+        let g = vec2<f32>(f.y + 0.7 * f.z, f.z - f.y) * (4.3 * 0.19 * s);
+        out += vec4<f32>(1.0 - abs(v * 2.0 - 1.0), g, g.y * 0.8 + (f.y + f.z) * 0.2 * s) * 0.3;
+    } else {
+        out.x += 0.3;
+    }
+    return out;
 }
 
 fn gt_mountain(s: SurfaceIn, fw: f32) -> SurfaceOut {
     // Crags and gullies the mesh is too coarse for, down to a few metres.
     let q = s.p;
     let a = vec2<f32>(q.x + q.z * 0.35, q.z - q.x * 0.35);
-    let e = max(fw, 0.35);
-    let h0 = gt_crag(a, q.y, fw);
-    let gx = (gt_crag(a + vec2<f32>(e, -0.35 * e), q.y, fw) - h0) / e;
-    let gz = (gt_crag(a + vec2<f32>(0.35 * e, e), q.y, fw) - h0) / e;
-    let gy = (gt_crag(a, q.y + e, fw) - h0) / e;
+    let crag = gt_crag(a, q.y, fw);
+    let h0 = crag.x;
+    let g = vec3<f32>(crag.y - 0.35 * crag.z, crag.w, crag.z + 0.35 * crag.y);
     // The mesh is coarse: along a crest its smooth normal, and the crags on
     // it, may point away from the eye, which would draw a black rim.
     let d = normalize(s.dir);
     let flat_ = normalize(normalize(s.n) - d * max(dot(normalize(s.n), d) + 0.08, 0.0));
-    let g = vec3<f32>(gx, gy, gz);
     let t = normalize(flat_ - (g - flat_ * dot(g, flat_)) * 1.9);
     let n = normalize(t - d * max(dot(t, d) + 0.05, 0.0));
     let rough = warp_fbm(vec2<f32>(q.x + q.z, q.y * 2.2) * 0.22, fw * 0.3);
@@ -237,9 +250,10 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
             return SurfaceOut(c, gt_bump_n(n, q, fw, 0.5), 0.94, 0.0, none);
         }
         case 12u: {
-            // The hollow behind the leaves of kind 19: hardly any light comes
-            // back from between them, and no sheen (a dark metal has none).
-            return SurfaceOut(vec3<f32>(0.050, 0.085, 0.022), n, 1.0, 1.0, none);
+            // The hollow behind the leaves of kind 19: little light comes back
+            // from between them. Part metal, which tames the pale sheen that
+            // a rough surface has against a low sun.
+            return SurfaceOut(vec3<f32>(0.046, 0.084, 0.021), n, 1.0, 0.35, none);
         }
         case 19u: {
             // Box leaves (uv: a number per leaf, the way along it): the

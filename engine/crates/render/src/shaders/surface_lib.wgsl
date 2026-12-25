@@ -70,6 +70,21 @@ fn warp_noise(p: vec2<f32>) -> f32 {
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
+// warp_noise with its slope: x the value, yz its change per unit of p. A bump
+// from this costs one look-up where height differences cost three.
+fn warp_noised(p: vec2<f32>) -> vec3<f32> {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let du = 6.0 * f * (1.0 - f);
+    let a = warp_h21(i);
+    let b = warp_h21(i + vec2<f32>(1.0, 0.0));
+    let c = warp_h21(i + vec2<f32>(0.0, 1.0));
+    let d = warp_h21(i + vec2<f32>(1.0, 1.0));
+    return vec3<f32>(mix(mix(a, b, u.x), mix(c, d, u.x), u.y),
+        du.x * mix(b - a, d - c, u.y), du.y * mix(c - a, d - b, u.x));
+}
+
 fn warp_noise3(p: vec3<f32>) -> f32 {
     let i = floor(p);
     let f = fract(p);
@@ -97,9 +112,32 @@ fn warp_fbm(p: vec2<f32>, fw: f32) -> f32 {
     let octaves = select(4, 2, SURFACE_LOW_DETAIL);
     for (var i = 0; i < octaves; i++) {
         let k = 1.0 - smoothstep(0.3, 1.0, f);
-        sum += amp * mix(0.5, warp_noise(q), k);
+        // An octave finer than the pixel is its average: no look-up.
+        if k > 0.0 { sum += amp * mix(0.5, warp_noise(q), k); } else { sum += amp * 0.5; }
         q = q * 2.03 + vec2<f32>(17.1, 9.4);
         f *= 2.03;
+        amp *= 0.5;
+    }
+    return sum / select(0.9375, 0.75, SURFACE_LOW_DETAIL);
+}
+
+// warp_fbm with its slope: x the value, yz its change per unit of p.
+fn warp_fbmd(p: vec2<f32>, fw: f32) -> vec3<f32> {
+    var sum = vec3<f32>(0.0);
+    var amp = 0.5;
+    var scale = 1.0;
+    var q = p;
+    let octaves = select(4, 2, SURFACE_LOW_DETAIL);
+    for (var i = 0; i < octaves; i++) {
+        let k = 1.0 - smoothstep(0.3, 1.0, fw * scale);
+        if k > 0.0 {
+            let n = warp_noised(q);
+            sum += amp * vec3<f32>(mix(0.5, n.x, k), n.yz * k * scale);
+        } else {
+            sum.x += amp * 0.5;
+        }
+        q = q * 2.03 + vec2<f32>(17.1, 9.4);
+        scale *= 2.03;
         amp *= 0.5;
     }
     return sum / select(0.9375, 0.75, SURFACE_LOW_DETAIL);

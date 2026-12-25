@@ -175,6 +175,7 @@ Noise and patterns:
 - `warp_noise(vec2) -> f32`, `warp_noise3(vec3) -> f32`: smooth value noise, 0..1, one cell per unit.
 - `warp_fade(size, fw) -> f32`: 1 while detail of `size` metres is resolved, 0 once a pixel covers it; multiply fine detail by it.
 - `warp_fbm(p, fw) -> f32`: four octaves of noise (two on phones), 0..1, octaves dropped as they get finer than a pixel.
+- `warp_noised(vec2) -> vec3`, `warp_fbmd(p, fw) -> vec3`: the same two with their slope in `yz`, per unit of `p`. Use these for bumps: one look-up instead of three height differences.
 - `warp_cells(p) -> vec3`: cellular noise, x distance to the nearest centre, y gap to the second nearest (0 on an edge), z a number per cell.
 - `warp_cracks(uv, size, width, fw, amount) -> f32`: thin broken crack lines over cells of `size` metres, 0..1.
 

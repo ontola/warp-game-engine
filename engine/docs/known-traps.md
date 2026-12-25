@@ -79,4 +79,5 @@ session will hit too; remove it when the cause is fixed.
 | A red test looks green | A pipe hid the exit code. `set -o pipefail`. |
 | Wikimedia answers 429 | Wait about 30 s between searches, and use the standard thumbnail widths. |
 | Innerscene models arrive as a dummy file | It blocks bulk downloads after about 14. Ask a person to download more; do not work around it. |
+| A mountain or hill model has a black rim along its crests | Its material is two-sided, so the engine turns the smooth normal over where it points away from the eye. Export land single-sided (`use_backface_culling`), and in `surface.wgsl` keep the normal facing the eye (`ha_mountain`). |
 | A Blender bake leaves holes or black faces | Update normals before triangulating (`bm.normal_update()`), and keep source surfaces slightly proud of the low-poly face. |
