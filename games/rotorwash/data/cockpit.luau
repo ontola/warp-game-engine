@@ -27,8 +27,43 @@ local switches = {}
 
 local function at(eye, x: number, y: number, z: number) return { eye[1] + x, eye[2] + y, eye[3] + z } end
 
+-- What a switch is called written out, and how it works: shown beside it
+-- when a player points at it, the second a moment later.
+local TEXT: { [string]: { string } } = {
+	battery = { "Battery", "Feeds the lamps and turns the APU over. The first switch of every start: nothing works without it." },
+	gen1 = { "Generator 1", "Makes electricity from engine 1. Turn it on once the engine runs, before the APU goes off, or the displays go dark." },
+	gen2 = { "Generator 2", "Makes electricity from engine 2. With both on, the APU can go off." },
+	apu = { "Auxiliary power unit", "A small turbine that gives power and compressed air to start the engines. Lift the red guard, then switch it on. It needs the battery and the boost pump, and 11 seconds." },
+	boost_pump = { "Fuel boost pump", "Pushes fuel to the APU and the engines. Turn it on before the APU." },
+	anti_collision = { "Anti-collision light", "The red flashing beacons. On before anything turns, to warn people outside." },
+	nav_lights = { "Navigation lights", "The steady red, green and white position lights." },
+	sas = { "Stability system", "Holds attitude and heading for you. Without it the helicopter wanders and every correction is yours." },
+	eng1_start = { "Engine 1 starter", "Spins engine 1 with air from the APU. The power lever must be OFF. When you hear two notes, move the lever to IDLE." },
+	eng2_start = { "Engine 2 starter", "Spins engine 2 with air from the APU. The power lever must be OFF. When you hear two notes, move the lever to IDLE." },
+	lever1 = { "Engine 1 power lever", "OFF, IDLE, FLY. To IDLE lets the fuel in: wait until the starter has it above 20 %. FLY gives full power. Trigger or push: forward, B or pull: back." },
+	lever2 = { "Engine 2 power lever", "OFF, IDLE, FLY. To IDLE lets the fuel in: wait until the starter has it above 20 %. FLY gives full power. Trigger or push: forward, B or pull: back." },
+	rotor_brake = { "Rotor brake", "Holds the blades still. Let it go before you start the engines." },
+	park_brake = { "Parking brake", "Locks the main wheels. Let it go before you lift off." },
+	master_caution = { "Master caution", "Lights when something needs attention: the display beside it says what. Press to say you have seen it." },
+	vision = { "Vision", "Day, night vision or thermal. Thermal shows warm engines and is only on the gunner's camera." },
+	cyclic = { "Flight stick", "Press to take the controls or hand them over. Tilts the helicopter forward, back and sideways, and it stays tilted." },
+	sight = { "Gun sight", "Aim with your own eyes, or through the camera in the nose." },
+	tads_zoom = { "Camera zoom", "Four steps: wide, medium, narrow, and very close." },
+	tads_lock = { "Laser lock", "Holds the camera, laser and gun on the vehicle at the cross, or else on that spot on the ground. Again lets go." },
+	head_aim = { "Head aiming", "Lit: your head and your hand both move the aim. Off: only your hand does." },
+	ort = { "Sight grip", "Look through the camera in the nose. Hold the grip to work the gun." },
+	master_arm = { "Master arm", "Makes the weapons live. Lift the red guard, then switch it on." },
+	gun = { "30 mm gun", "Readies the gun under the nose. It turns to where you aim. Needs master arm." },
+	mfd = { "Display power", "Turns this display on. It needs the APU or a generator, and tests itself first." },
+	mfd_page = { "Next page", "Goes through what this display can show: engines, map, flight, checklist and the gunner's camera." },
+	mfd_zoom_in = { "Map closer", "Shows a smaller piece of the map, larger." },
+	mfd_zoom_out = { "Map wider", "Shows more of the map." },
+	mfd_waypoint = { "Next waypoint", "Leads you to the next point of the route." },
+}
+
 local function add(seat: string, eye, id: string, label: string, kind: string, x: number, y: number, z: number, help: string, face)
-	table.insert(switches, { id = id, label = label, seat = seat, kind = kind, at = at(eye, x, y, z), face = face or { 0, 1, 0 }, help = help })
+	local text = TEXT[id] or TEXT[(string.gsub(id, "^mfd_[lr]", "mfd"))] or { label, help }
+	table.insert(switches, { id = id, label = label, name = text[1], seat = seat, kind = kind, at = at(eye, x, y, z), face = face or { 0, 1, 0 }, help = text[2] })
 end
 
 local function panel(seat: string, eye, style: string, x: number, y: number, z: number, w: number, h: number, d: number, tilt: number, title: string?)
@@ -135,8 +170,8 @@ for i, k in {
 	{ "sight", "SIGHT", "Aim the gun with your helmet (HEAD) or the nose camera (TADS)" },
 	{ "vision", "VIDEO", "Picture: day, night vision (green), thermal white hot or black hot" },
 	{ "tads_zoom", "FOV", "TADS field of view: wide, medium, narrow, zoom" },
-	{ "tads_lock", "LOCK", "Lock on the vehicle nearest the crosshair, else on the ground there, or let go" },
-	{ "head_aim", "HEAD", "The sight follows your head (lit), or only your hand on the grip" },
+	{ "tads_lock", "LOCK", "Lock on the vehicle at the crosshair, else on the ground there, or let go" },
+	{ "head_aim", "HEAD", "The sight follows your head and your hand (lit), or only your hand" },
 } do
 	local x, y, z = sight((i - 3) * 0.046, -0.094, 0.006)
 	add("gunner", GUNNER, k[1], k[2], "key", x, y, z, k[3], outward)

@@ -17,7 +17,9 @@ Tab (in the headset: left stick press) swaps seats.
 The cockpit is modelled after photographs of the AH-64's, simplified to what
 you can use: the pilot behind two big displays with an up-front caution display
 and standby gauges, the gunner in front behind the sight display between its
-two handgrips. Every switch has its printed label. The start-up
+two handgrips. Every switch has its printed label; a hand that points at one gets
+a ring round it and a card with its full name and position, and after 0.7 s how
+it works (`TEXT` in `data/cockpit.luau`). The start-up
 checklist is a sheet of paper on a clipboard, and each finished step is struck
 through in pen, with the scratch of it and a tap in the hand. The machine answers
 each step besides the switch's click (`app/src/wake.rs`): lamps light for a lamp
@@ -90,7 +92,7 @@ targets (gunner practice).
 | Space, Ctrl / left stick up, down | climb, sink; centred it holds its height |
 | Q, E / left stick left, right | turn |
 | LT held while flying | the right stick looks around |
-| Right click / LT (gunner) | lock the sight on the vehicle in the crosshair, else on that spot on the ground; again lets go |
+| Right click / A (gunner) | lock the sight on the vehicle in the crosshair, else on that spot on the ground; again lets go |
 | Hold left click / RT | gunner: fire the gun (airborne; the first shot switches MASTER ARM and GUN on). Pilot with the controls: a Hellfire |
 | T / X | sight: helmet (head) or TADS (camera) |
 | N / LB | vision: day, night vision, thermal white hot, black hot (LB while someone else flies) |
@@ -107,13 +109,15 @@ closed the glove is on the stick and the wrist tilts and twists it, with the
 left grip closed the raised or lowered hand works the power; where the hand
 closed is the centre, and it never reaches the thumbstick's speed. Left stick
 press changes seats. Weapons answer only a hand that holds their controls; an
-open hand works switches. Gunner: hold the right grip, then the stick turns the
-sight fast, the wrist finely, and the trigger fires. A (or the left trigger)
-locks on a vehicle or on the ground, and the sight, laser and gun stay there; Y
-lets the head aim instead of the hand; X changes between eyes and camera; right
+open hand works switches. Gunner: the head aims, and the right stick moves the
+aim beside it, both at once; hold the right grip and the wrist aims finely and
+the trigger fires. A locks on the vehicle at the cross (within a twentieth of the
+picture, in plain sight) or else on the ground there, and the sight, laser and gun
+stay there; Y switches head aiming off and on; X changes between eyes and camera; right
 stick press zooms. B in the air (or the NVS MODE and VIDEO switches) changes the
-vision. Pilot: with the stick in the hand the trigger fires a Hellfire at the
-gunner's lock, or else at the vehicle nearest the nose.
+vision. Pilot: with the stick in the hand the trigger fires a Hellfire straight at
+the cross where the nose points, or at a vehicle within 3 degrees of it; a lock of
+the gunner's goes first. It climbs only over a ridge in between.
 
 A window on the PC shows what the left eye sees (`warp_xr`'s mirror); closing
 it, or "Quit the game" in the menu, ends the game. With the headset off the

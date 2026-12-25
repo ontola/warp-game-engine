@@ -30,6 +30,8 @@ pub struct Sounds {
     vel: Vec3,
     /// How hard the blades slap, eased.
     slap: f32,
+    /// Seconds to the next beep of the ground warning.
+    beep: f32,
     plays: u32,
     level: f32,
 }
@@ -43,7 +45,7 @@ impl Sounds {
         }
         // A small hard cabin round the crew.
         tx.room(0.35, 0.6, 0.35);
-        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, locked: false, vel: Vec3::ZERO, slap: 0.0, plays: 0, level: 1.0 })
+        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, locked: false, vel: Vec3::ZERO, slap: 0.0, beep: 0.0, plays: 0, level: 1.0 })
     }
 
     fn play(&mut self, name: &str, params: &[(&str, f32)], play: Play) -> Option<Handle> {
@@ -68,8 +70,15 @@ impl Sounds {
     /// After every tick of the simulation. `gaze` is where the listener's
     /// head points and `radio` whether a message came in.
     pub fn tick(&mut self, world: &World, wake: &Wake, seat: Seat, gaze: Vec3, outside: bool, radio: bool) {
-        // The end is silent, from one moment to the next.
-        if world.fatal.is_some() { self.restart(); self.level(0.0); return; }
+        // The end is one bang, cut off (`BANG`): everything else stops at once.
+        if world.fatal.is_some() {
+            if world.events.iter().any(|e| matches!(e, Event::Crash)) {
+                self.restart();
+                self.play("explosion", &[], Play::default().db(6.0));
+                self.play("crash", &[], Play::default().db(6.0));
+            }
+            return;
+        }
         let sys = &world.systems;
         let forward = gaze.normalize_or(Vec3::NEG_Z);
         let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
@@ -166,6 +175,14 @@ impl Sounds {
         self.locked = locked;
         if sys.master_caution && !self.caution && !world.crashed { self.play("caution", &[], Play::default().db(-5.0)); }
         self.caution = sys.master_caution;
+        // The nearer the ground, the faster it beeps.
+        self.beep -= 1.0 / TICK_HZ;
+        if let Some(t) = world.closing {
+            if self.beep <= 0.0 {
+                self.play("ground", &[], Play::default().db(-1.0));
+                self.beep = 0.11 + 0.10 * (t - 0.6).max(0.0);
+            }
+        }
         // The horn is for the air: on the ground a slow rotor is only starting.
         let low = !world.on_ground && !world.crashed && sys.cautions.contains(&Caution::LowRotor);
         if low && self.horn.is_none() { self.horn = self.play("horn", &[], Play::default().db(-7.0)); }
@@ -191,7 +208,7 @@ mod tests {
         let mut world = World::new(Cockpit::read(&read("cockpit.luau")).unwrap(), Plan::place(&Definition::read(&read("mission.luau")).unwrap(), base, 0.0, |_, _| 0.0));
         let (tx, mut mix) = synth::mixer(synth::Layout::stereo(), 96, 48_000.0);
         let mut sounds = Sounds::new(tx, &data.join("../sounds")).unwrap();
-        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "lock", "radio", "gun", "burst", "explosion", "flak", "hit", "crash",
+        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "ground", "lock", "radio", "gun", "burst", "explosion", "flak", "hit", "crash",
             "switch_dead", "pen", "pump", "brake_release", "generator", "servos", "park_release", "light_off", "display", "ready"] {
             assert!(sounds.patches.contains_key(name), "{name} is played but no patch has that name");
         }

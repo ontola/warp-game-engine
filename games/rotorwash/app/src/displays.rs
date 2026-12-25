@@ -12,9 +12,9 @@ use render::picture::Picture;
 use crate::art;
 use crate::wake::{Waiting, Wake};
 use rotorwash::mission::Phase;
-use rotorwash::cockpit::Seat;
+use rotorwash::cockpit::{Kind, Seat};
 use rotorwash::systems::{EngineState, Lever};
-use rotorwash::{Page, World};
+use rotorwash::{Page, Sight, World};
 use std::sync::Arc;
 
 const MAP: HudImage = HudImage(0x524f_544f_0001);
@@ -28,6 +28,7 @@ const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 const AMBER: [f32; 4] = [1.0, 0.72, 0.2, 1.0];
 const RED: [f32; 4] = [1.0, 0.25, 0.2, 1.0];
 const WHITE: [f32; 4] = [0.9, 0.95, 0.9, 1.0];
+const TIP: [f32; 4] = [0.012, 0.020, 0.016, 1.0];
 const CYAN: [f32; 4] = [0.4, 0.85, 1.0, 1.0];
 const MAGENTA: [f32; 4] = [1.0, 0.4, 0.9, 1.0];
 
@@ -182,11 +183,23 @@ fn camera_page(pen: &mut Pen, world: &World) {
     let armed = world.systems.master_arm && world.systems.gun;
     pen.text("GUNNER", [96.0, 30.0], 30.0, GREEN, TextAlign::Left);
     pen.text(if armed { format!("GUN {}", world.rounds_left) } else { "SAFE".into() }, [498.0, 30.0], 30.0, if armed { AMBER } else { DIM }, TextAlign::Right);
-    regard(pen, world, Vec2::new(256.0, 256.0), Vec2::new(210.0, 115.0), world.gunner_line(1.0));
+    regard(pen, world, Vec2::new(256.0, 256.0), Vec2::new(210.0, 115.0), world.gunner_line(1.0).0);
 }
 
+/// Half the height of the frame that stands for the gunner's picture, as a
+/// share of half the width of all they can reach: a clear step for each zoom.
+/// To scale the two closest would vanish.
+pub fn footprint(zoom: f32) -> f32 {
+    const SHARE: [f32; 4] = [0.235, 0.13, 0.076, 0.045];
+    let (i, t) = ((zoom.max(0.0) as usize).min(2), zoom.clamp(0.0, 3.0));
+    SHARE[i] + (SHARE[i + 1] - SHARE[i]) * (t - i as f32)
+}
+
+/// How much closer than the widest a zoom step looks.
+pub fn magnified(zoom: f32) -> f32 { let k = rotorwash::TADS_FOV; k[0] / k[(zoom.round().max(0.0) as usize).min(k.len() - 1)] }
+
 /// The nose sight's field of regard: the camera's footprint and the gun's cross.
-fn regard(pen: &mut Pen, world: &World, c: Vec2, r: Vec2, (line, fov): (Vec2, usize)) {
+fn regard(pen: &mut Pen, world: &World, c: Vec2, r: Vec2, line: Vec2) {
     let (rx, ry) = (r.x, r.y);
     pen.frame([c.x - rx, c.y - ry, rx * 2.0, ry * 2.0], 2.0, DIM);
     let (lo, hi) = rotorwash::ELEVATION_LIMITS;
@@ -195,7 +208,7 @@ fn regard(pen: &mut Pen, world: &World, c: Vec2, r: Vec2, (line, fov): (Vec2, us
     pen.line(Vec2::new(c.x - rx, zero.y), Vec2::new(c.x + rx, zero.y), 1.5, FAINT);
     pen.line(Vec2::new(c.x, c.y - ry), Vec2::new(c.x, c.y + ry), 1.5, FAINT);
     let eye = place(line);
-    let half = (rotorwash::TADS_FOV[fov] / rotorwash::AZIMUTH_LIMIT * rx * 0.5).max(7.0);
+    let half = footprint(world.zoom) * rx;
     pen.frame([eye.x - half * 1.33, eye.y - half, half * 2.66, half * 2.0], 3.0, GREEN);
     let g = place(world.turret);
     let gun = if world.systems.master_arm && world.systems.gun { AMBER } else { DIM };
@@ -370,6 +383,51 @@ fn checklist_page(pen: &mut Pen, world: &World) {
 /// What a clean sheet is painted with.
 pub const PAPER: [f32; 4] = [0.93, 0.91, 0.83, 1.0];
 
+/// How a switch stands, in a word; empty for one without a state.
+pub fn state(world: &World, seat: Seat, i: usize) -> String {
+    let (sw, look) = (&world.cockpit.switches[i], world.look(i));
+    match sw.kind {
+        Kind::Lever => ["OFF", "IDLE", "FLY"][look.position as usize].into(),
+        Kind::Guarded if !look.guard_open => "GUARD CLOSED".into(),
+        Kind::Toggle | Kind::Guarded => if look.position > 0.5 { "ON" } else { "OFF" }.into(),
+        Kind::Grip if sw.id == "cyclic" => if world.flying == Some(seat) { "YOU FLY" } else { "FREE" }.into(),
+        _ => match sw.id.as_str() {
+            "sight" => if world.sight == Sight::Tads { "CAMERA" } else { "EYES" }.into(),
+            "head_aim" => if world.head_aim { "ON" } else { "OFF" }.into(),
+            "tads_lock" => if world.locked().is_some() { "LOCKED" } else { "FREE" }.into(),
+            "vision" => world.vision[seat.index()].label().into(),
+            "tads_zoom" => ["WIDE", "MEDIUM", "NARROW", "CLOSE"][world.tads_fov].into(),
+            _ => String::new(),
+        },
+    }
+}
+
+/// `text` in lines of at most `most` letters.
+pub fn wrap(text: &str, most: usize) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split_whitespace() {
+        let line = lines.last_mut().unwrap();
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > most { lines.push(word.into()); }
+        else { if !line.is_empty() { line.push(' '); } line.push_str(word); }
+    }
+    lines
+}
+
+/// The card beside the switch a hand points at: its name and how it stands on
+/// the first [`TIP_ROWS`]`[0]` units, and below that how it works.
+pub const TIP_ROWS: [f32; 2] = [52.0, 176.0];
+pub fn tip(list: &mut HudDrawList, world: &World, i: usize, more: bool) {
+    let sw = &world.cockpit.switches[i];
+    let mut pen = Pen::new(list, 7);
+    pen.rect([0.0, 0.0, S, TIP_ROWS[1]], TIP);
+    pen.frame([0.0, 0.0, S, TIP_ROWS[usize::from(more)]], 3.0, DIM);
+    pen.text(sw.name.clone(), [18.0, 27.0], 31.0, WHITE, TextAlign::Left);
+    pen.text(state(world, sw.seat, i), [S - 18.0, 27.0], 26.0, GREEN, TextAlign::Right);
+    if !more { return; }
+    let lines = wrap(&sw.help, 46);
+    for (k, line) in lines.into_iter().enumerate() { pen.text(line, [18.0, 70.0 + k as f32 * 26.0], 23.0, WHITE, TextAlign::Left); }
+}
+
 /// The start-up checklist on paper: printed once, each finished step struck
 /// through in pen. 384 by 512 units of the layer.
 pub fn paper(list: &mut HudDrawList, world: &World, wake: &Wake) {
@@ -483,7 +541,7 @@ pub fn tedac(list: &mut HudDrawList, world: &World) {
     let sys = &world.systems;
     if !sys.ac() { return; }
     let (w, h) = (S, S * art::TEDAC_UV[3]);
-    regard(&mut pen, world, Vec2::new(w * 0.5, h * 0.46), Vec2::new(190.0, 104.0), (world.tads, world.tads_fov));
+    regard(&mut pen, world, Vec2::new(w * 0.5, h * 0.46), Vec2::new(190.0, 104.0), world.gunner_line(1.0).0);
     let armed = sys.master_arm && sys.gun;
     let gun = if armed { AMBER } else { DIM };
     let head = world.sight == rotorwash::Sight::Head;
