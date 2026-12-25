@@ -81,6 +81,17 @@ fn fog_column(distance_m: f32, height: f32, vertical: f32, height_scale: f32) ->
     return (b - a) / vertical;
 }
 
+// Inverse of fog_column: how far along the ray a column is reached.
+fn fog_distance(column: f32, height: f32, vertical: f32, height_scale: f32) -> f32 {
+    let thinning = exp(-max(height, 0.0) / height_scale);
+    let q = vertical * column / (height_scale * thinning);
+    // Level enough that the air's density hardly changes on the way.
+    if abs(q) < 0.001 { return column / thinning; }
+    let end = min(height, 0.0) + height_scale * (1.0 - thinning) + column * vertical;
+    if end <= 0.0 { return (end - height) / vertical; }
+    return (-height_scale * log(max(1.0 - end / height_scale, 1e-6)) - height) / vertical;
+}
+
 // Normalised Cornette-Shanks phase, matching the atmospheric aerosol model.
 // Direction points FROM camera TO surface, so forward scattering peaks
 // when looking toward the sun. No baked planet horizon participates here.
@@ -174,20 +185,23 @@ fn apply_distance_fog(radiance: vec3<f32>, distance: f32, direction: vec3<f32>) 
         if light.sun_dir.w <= 0.0 || view.fog_cull.z <= 0.0 || light.sun_color.w <= 0.0 || light.fog.y * column < 0.004 {
             return fog_segment(radiance, fog_scattering_source(direction), light.fog.y * column);
         }
-        // Stratified integration avoids coherent four-slice light curtains.
-        // Offset the strata per pixel; TAA/spatial filtering can resolve the
-        // fine sampling error instead of preserving large bright bands.
+        // Four strata, offset per pixel: TAA and the spatial filter resolve the
+        // fine sampling error, where fixed slices would leave light curtains.
         let clip = view.view_proj * vec4<f32>(view.cam.xyz + direction, 1.0);
         let pixel = floor((clip.xy / clip.w * 0.5 + 0.5) * view.size.xy);
         let temporal = light.fog_sampling.y > 0.5;
         let jitter = select(0.5, fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715)))
             + light.fog_sampling.x), temporal);
         // Paused/no-TAA captures cannot resolve stochastic error over time.
-        let samples = select(32u, 8u, temporal);
+        let samples = select(32u, 4u, temporal);
+        // Each sample stands for an equal share of the fog's own light: spaced
+        // by opacity, not by metres, so none is spent where the air already
+        // hides everything and all weigh the same.
+        let opacity = 1.0 - exp(-light.fog.y * column);
         var visible = 0.0;
-        var weight_sum = 0.0;
         for (var i = 0u; i < samples; i++) {
-            let t = distance * (f32(i) + jitter) / f32(samples);
+            let depth = -log(1.0 - opacity * (f32(i) + jitter) / f32(samples)) / light.fog.y;
+            let t = min(fog_distance(depth, view.cam.y, direction.y, light.fog.z), distance);
             let p = view.cam.xyz + direction * t;
             let q = light.shadow_view_proj * vec4<f32>(p,1.0);
             let uv = q.xy * vec2<f32>(0.5,-0.5) + 0.5;
@@ -195,14 +209,9 @@ fn apply_distance_fog(radiance: vec3<f32>, distance: f32, direction: vec3<f32>) 
             if all(uv>=vec2<f32>(0.0)) && all(uv<=vec2<f32>(1.0)) && q.z>=0.0 && q.z<=1.0 {
                 visibility = textureSampleCompareLevel(shadow_tex,shadow_samp,uv,q.z-0.0002);
             }
-            // Scattering near the camera contributes more than distant air:
-            // density times transmission along the camera-to-sample segment.
-            let weight = exp(-max(p.y, 0.0) / light.fog.z
-                - light.fog.y * fog_column(t, view.cam.y, direction.y, light.fog.z));
-            visible += visibility * weight;
-            weight_sum += weight;
+            visible += visibility;
         }
-        visible = mix(1.0, visible / max(weight_sum, 0.000001), light.sun_color.w);
+        visible = mix(1.0, visible / f32(samples), light.sun_color.w);
         let diffuse = light.fog_scattering.rgb * max(light.sh[0].rgb * 0.282095, vec3<f32>(0.0));
         let source = diffuse + (fog_scattering_source(direction) - diffuse) * visible;
         return fog_segment(radiance, source, light.fog.y * column);
