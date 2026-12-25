@@ -58,6 +58,10 @@ const BD_MEMBRANE: vec3<f32> = vec3<f32>(0.42, 0.3, 0.38);
 const BD_FAR: vec3<f32> = vec3<f32>(0.1, 0.06, 0.1);
 const BD_PLASMA: vec3<f32> = vec3<f32>(0.03, 0.006, 0.018);
 
+// The plane's top without music, and how far it sinks per second of extra drift.
+const BD_TOP: f32 = -11.45;
+const BD_DEPTH: f32 = 0.0003;
+
 fn bd_hash(p: vec2<f32>) -> vec2<f32> {
     let q = vec2<f32>(dot(p, vec2<f32>(127.1, 311.7)), dot(p, vec2<f32>(269.5, 183.3)));
     return fract(sin(q) * 43758.5453);
@@ -91,7 +95,9 @@ fn bd_cells(p: vec2<f32>, t: f32, k: f32) -> vec3<f32> {
 }
 
 fn backdrop(s: SurfaceIn) -> vec3<f32> {
-    let t = s.time;
+    // The music's beat (backdrop.luau) pushes the drift on; its extra seconds
+    // come in as the plane's depth. None without music.
+    let t = s.time + max(BD_TOP - s.p.y, 0.0) / BD_DEPTH;
     let xz = s.p.xz;
     // Near: thin bright membranes, a faint nucleus in some cells.
     let n = bd_cells(xz / BD_NEAR_CELL + BD_NEAR_DRIFT * t, t, 9.0);
@@ -102,9 +108,7 @@ fn backdrop(s: SurfaceIn) -> vec3<f32> {
     let far = smoothstep(0.5, 1.5, f.x) * (0.6 + 0.4 * f.z);
     // A slow pulse, as if a heart beats somewhere.
     let beat = 0.92 + 0.08 * sin(t * 1.3);
-    // The music's beat (backdrop.luau): the membranes light up a little.
-    let music = 1.0 + 0.4 * s.tint.x;
-    return music * (BD_PLASMA + BD_FAR * far + BD_MEMBRANE * (membrane + nucleus) * beat) * s.scale;
+    return (BD_PLASMA + BD_FAR * far + BD_MEMBRANE * (membrane + nucleus) * beat) * s.scale;
 }
 
 fn game_surface(s: SurfaceIn) -> SurfaceOut {
