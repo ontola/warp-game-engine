@@ -94,6 +94,12 @@ fn meadow_source_vertex(vertex:u32,owner:u32,lod:u32,capacity:u32)->MeadowVertex
     let pivot_world=meadow_yaw(anchor.xyz,yaw.xy);
     if !meadow_road_anchor_allowed(meadow_pool[offset+8u],bitcast<f32>(meadow_pool[offset+9u]),
         pivot_world.xz,root.xz+pivot_world.xz,meadow.grid.z) {return out;}
+    // A far blade whose share others have taken over stops here, before wind.
+    var widening=1.0;
+    if anchor.w>0.0 && lod>0u {
+        widening=meadow_blade_widening(vertex/3u,meadow_blade_share(root.xyz,root.w,view.cam));
+        if widening<=0.0 {return out;}
+    }
     let normal=meadow_recipe[address+1u];let color=meadow_recipe[address+2u];
     let branch=min(u32(max(point.w,0.0)),3u);
     var sc=vec4<f32>(0.0,1.0,0.0,1.0);
@@ -106,13 +112,13 @@ fn meadow_source_vertex(vertex:u32,owner:u32,lod:u32,capacity:u32)->MeadowVertex
         deformed=meadow_deform_vertex(point.xyz,normal,normal.xyz,anchor,root,yaw,sc,meadow);
     }
     out.world=deformed.world;out.previous_world=deformed.previous_world;out.normal=deformed.normal;
-    if anchor.w>0.0 && lod<2u && normal.w>0.0 && normal.w<1.0 {
+    if anchor.w>0.0 && lod==0u && normal.w>0.0 && normal.w<1.0 {
         let current=meadow_lod_factor(root.xyz,root.w,view.cam.xyz);
         let prior_camera=select(view.cam.xyz,meadow.previous_camera.xyz,meadow.previous_camera.w>0.5);
         let previous=meadow_lod_factor(root.xyz,root.w,prior_camera);
         if max(current,previous)>0.0 {
-            let stride=array<u32,3>(33u,15u,3u)[lod];
-            let coarse=bitcast<vec4<u32>>(meadow_recipe[variant*3u+2u]);
+            let stride=array<u32,3>(33u,3u,3u)[lod];
+            let coarse=bitcast<vec4<u32>>(meadow_recipe[variant*3u+1u]);
             let first=MEADOW_RECIPE_VERTICES+(coarse.x+(vertex/stride)*3u)*4u;
             if first+11u>=arrayLength(&meadow_recipe) {return out;}
             let left=meadow_windswept_source_pose(first,anchor,root,yaw,sc,wind);
@@ -122,6 +128,13 @@ fn meadow_source_vertex(vertex:u32,owner:u32,lod:u32,capacity:u32)->MeadowVertex
                 meadow_coarse_weights(vertex,stride,normal.w),vec2<f32>(current,previous));
             out.world=morphed.world;out.previous_world=morphed.previous_world;out.normal=morphed.normal;
         }
+    }
+    if widening!=1.0 && normal.w<=0.0 {
+        // Both base corners lie on the ground about the fixed root, where the
+        // wind angle is zero, so the width scales about it and the tip stays.
+        let base=root.xyz+meadow_ground_shear(pivot_world,yaw.zw);
+        out.world=base+(out.world-base)*widening;
+        out.previous_world=base+(out.previous_world-base)*widening;
     }
     if owner_info>3u {
         let pivot=root.xyz+meadow_ground_shear(pivot_world,yaw.zw);
@@ -139,9 +152,9 @@ fn meadow_source_vertex(vertex:u32,owner:u32,lod:u32,capacity:u32)->MeadowVertex
     out.color=vec4<f32>(color.rgb*pigment*blade_tint*meadow.edits.rgb,color.w);
     out.blade_color=vec4<f32>(0.0);out.pigment=0u;
     if anchor.w>0.0 && meadow_recipe[0].w<0.5 {
-        // The authored 6/3/1-segment cuts retain one contiguous triangle
-        // stream per blade (33/15/3 vertices), including its basal colour.
-        let stride=array<u32,3>(33u,15u,3u)[lod];
+        // The authored 6/1/1-segment cuts retain one contiguous triangle
+        // stream per blade (33/3/3 vertices), including its basal colour.
+        let stride=array<u32,3>(33u,3u,3u)[lod];
         let first=(vertex/stride)*stride;
         let root_color=meadow_recipe[MEADOW_RECIPE_VERTICES+(mesh.x+first)*4u+2u].rgb;
         let base=root_color*4.0;

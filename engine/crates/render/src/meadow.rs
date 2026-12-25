@@ -198,6 +198,8 @@ fn initial_draw_args(vertices: [u32; 3]) -> [u32; DRAW_WORDS * 3] {
     })
 }
 const MEADOW_SAMPLES: u32 = 4;
+/// Mean blade width in pixels under which a patch draws fewer, wider blades.
+const FAR_BLADE_PIXELS: f32 = 0.75;
 struct MultisamplePipelines {
     seed: half::DepthSeed,
     depth: wgpu::RenderPipeline,
@@ -438,16 +440,18 @@ fn shader(gpu: &Gpu, label: &str, source: String) -> wgpu::ShaderModule {
 }
 fn meadow_draw_source(lighting: Option<&str>, tail: &str) -> String {
     [crate::wind::shade_source_with(lighting).as_str(), include_str!("shaders/meadow_common.wgsl"),
-        include_str!("shaders/meadow_transition.wgsl"), include_str!("shaders/meadow_render.wgsl"), tail].join("\n")
+        include_str!("shaders/meadow_transition.wgsl"), include_str!("shaders/meadow_far_blades.wgsl"),
+        include_str!("shaders/meadow_render.wgsl"), tail].join("\n")
 }
 pub fn shader_source() -> String {
     meadow_draw_source(None, include_str!("shaders/meadow_aggregate.wgsl"))
 }
 pub fn generate_source() -> String {
     format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
         include_str!("shaders/meadow_field.wgsl"),
         include_str!("shaders/meadow_common.wgsl"),
+        include_str!("shaders/meadow_far_blades.wgsl"),
         include_str!("shaders/meadow_generate.wgsl")
     )
 }
@@ -739,8 +743,12 @@ impl MeadowRenderer {
             }),
             dispatch: [0, 0, dimension as i32, capacity as i32],
             distances: [
-                20.0,
-                50.0,
+                // Contact pages, aggregates and recipes whose last source LOD
+                // keeps every blade draw them all.
+                if windswept && !aggregate_enabled && !crate::switches::MEADOW_FAR_BLADES.off() {
+                    vertices[2] as f32 / vertices[1] as f32
+                } else { 0.0 },
+                FAR_BLADE_PIXELS,
                 1.0,
                 // A near bounded lawn already has a cheap frustum/range test
                 // and ordinary depth testing. A full-resolution Hi-Z chain per

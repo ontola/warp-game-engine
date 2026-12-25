@@ -541,9 +541,9 @@ fn windswept_gpu_material_is_lod_independent_and_season_correct() {
     for dry in [0.0, 0.4, 1.0] {
         let source = MeadowGeometry::cook_windswept(73, dry, MeadowBladeBudget::Blades120).unwrap();
         for variant in 0..3 {
-            for blade in [0u32, 7, 19, 39] {
+            for blade in [0u32, 3, 7, 9] {
                 for t in [0.0f32, 0.07, 0.3, 0.5, 0.8, 0.93, 1.0] {
-                    for (lod, stride) in [33u32, 15, 3].into_iter().enumerate() {
+                    for (lod, stride) in [33u32, 3, 3].into_iter().enumerate() {
                         let first = source.lod_ranges[variant][lod][0] + blade * stride;
                         let vertices = &source.vertices[first as usize..(first + stride) as usize];
                         let mut lower = 0.0f32;
@@ -617,7 +617,7 @@ fn windswept_gpu_material_is_lod_independent_and_season_correct() {
         );
         assert_eq!(result[i][3], -1.0);
     }
-    eprintln!("windswept fragment material: {} matched 6/3/1-cut samples, three seasons and two legacy/atlas cases", material_count);
+    eprintln!("windswept fragment material: {} matched 6/1/1-cut samples, three seasons and two legacy/atlas cases", material_count);
 }
 
 #[repr(C)]
@@ -740,7 +740,7 @@ fn windswept_gpu_morph_meets_coarse_surface_and_tracks_previous_camera() {
     let mut cases = Vec::new();
     for (variant, blade) in [(0, 0u32), (1, 11), (2, 31)] {
         let fine_first = source.lod_ranges[variant][0][0] + blade * 33;
-        let coarse_first = source.lod_ranges[variant][2][0] + blade * 3;
+        let coarse_first = source.lod_ranges[variant][1][0] + blade * 3;
         let coarse: [_; 3] = std::array::from_fn(|i| source.vertices[coarse_first as usize + i]);
         for (i, endpoint) in [0, 1, 32].into_iter().zip(coarse) {
             let fine = source.vertices[fine_first as usize + i];
@@ -968,4 +968,54 @@ fn run_compute<T: Pod, U: Pod>(cases: &[T], shader: String) -> Vec<U> {
         .get_mapped_range()
         .expect("wind oracle readback");
     bytemuck::cast_slice(&data).to_vec()
+}
+
+#[test]
+#[ignore = "serial GPU fixture; requires an idle adapter"]
+fn far_blades_keep_their_area_and_never_pop() {
+    use crate::{foliage_assembly::MeadowBladeBudget, meadow_data::MeadowGeometry};
+    let source = MeadowGeometry::cook_windswept(73, 0.0, MeadowBladeBudget::Blades120).unwrap();
+    let [all, kept] = [1, 2].map(|lod| source.lod_ranges[0][lod][1] / 3);
+    let mut settings = settings(2.0, 2.0, true);
+    settings.lods[1][1] = all * 3;
+    settings.lods[2][1] = kept * 3;
+    settings.distances[0] = kept as f32 / all as f32;
+    settings.distances[1] = 1.5;
+    // From 5 to 200 m in steps of half a percent, for a 1080 pixel high view.
+    let distances: Vec<f32> = (0..740).map(|i| 5.0 * 1.005f32.powi(i)).collect();
+    #[repr(C)]
+    #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+    struct Case { settings: Settings, input: [f32; 4] }
+    let cases: Vec<_> = distances.iter().flat_map(|&d| (0..all).map(move |blade| Case {
+        settings, input: [d, blade as f32, 2.0, 930.0] })).collect();
+    let shader = [include_str!("shaders/meadow_field.wgsl"), include_str!("shaders/meadow_common.wgsl"), include_str!("shaders/meadow_far_blades.wgsl"), r#"
+struct Case {settings:MeadowSettings,input:vec4<f32>};
+@group(0) @binding(0) var<storage,read> cases:array<Case>;
+@group(0) @binding(1) var<storage,read_write> results:array<vec4<f32>>;
+var<private> meadow:MeadowSettings;
+@compute @workgroup_size(64) fn verify(@builtin(global_invocation_id) id:vec3<u32>) {
+    if id.x>=arrayLength(&cases) {return;}
+    meadow=cases[id.x].settings;let c=cases[id.x].input;
+    let share=meadow_blade_share(vec3<f32>(0.0),c.z,vec4<f32>(c.x,0.0,0.0,c.w));
+    results[id.x]=vec4<f32>(meadow_blade_widening(u32(c.y),share),share,0.0,0.0);
+}
+"#].join("\n");
+    let result: Vec<[f32; 4]> = run_compute(&cases, shader);
+    let patches: Vec<_> = result.chunks_exact(all as usize).collect();
+    for (patch, d) in patches.iter().zip(&distances) {
+        let area: f32 = patch.iter().map(|b| b[0]).sum();
+        assert!((area - all as f32).abs() < 1e-3, "{d} m covers {area} of {all} blades");
+        // The last source LOD starts where every blade it lacks is gone.
+        if patch[0][1] <= settings.distances[0] {
+            assert!(patch[kept as usize..].iter().all(|b| b[0] == 0.0), "blade popped out at {d} m");
+        }
+    }
+    assert!(patches[0].iter().all(|b| b[0] == 1.0), "near blades keep their width");
+    let far = patches.last().unwrap()[0];
+    assert!((far[0] - all as f32 / kept as f32).abs() < 1e-5, "{far:?}");
+    for pair in patches.windows(2) {
+        for (a, b) in pair[0].iter().zip(pair[1]) {
+            assert!((a[0] - b[0]).abs() < 0.12, "a blade jumps from {} to {} of its width", a[0], b[0]);
+        }
+    }
 }

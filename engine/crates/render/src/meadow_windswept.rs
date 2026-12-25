@@ -3,15 +3,18 @@
 //! Technique/parameters: SimonDev Quick_Grass, commit
 //! 6b56164272f213e353a4045d1439d071d5a968cd (MIT; see repository attribution).
 //! The demo's dimensions are uniformly scaled by .4 for Sideways. The recipe
-//! has six/three/one segments and 40/60/120 blades, rather than widening a
-//! reduced blade set. Animation belongs to the shared GPU deformation path.
+//! has six segments near and one beyond, and 40/60/120 blades. Only where a
+//! blade is thinner than a pixel does a reduced, widened set stand in. Animation belongs to the shared GPU deformation path.
 
 use crate::{foliage_assembly::{self, Limits, MeadowBladeBudget, Parameters},
     meadow_data::{BRANCHES, GpuMeadowVertex, LODS, MeadowGeometry, VARIANTS}};
 use glam::{Quat, Vec3};
 
 pub const WIDTH: f32 = 0.04;
-pub const SEGMENTS: [usize; LODS] = [6, 3, 1];
+pub const SEGMENTS: [usize; LODS] = [6, 1, 1];
+/// The last cut keeps one blade in this many: far away the shader draws those
+/// wide enough to cover for the rest (`meadow_blade_widening`).
+pub const FAR_BLADES: usize = 4;
 pub const QUANTIZATION: f32 = 1024.0;
 
 /// Bounded, game-independent forms of the same windswept ribbon. Lean, blade
@@ -131,6 +134,19 @@ impl Blade {
     }
 }
 
+/// Order blades so that every leading part of them is spread over the patch:
+/// each next one is the farthest from all before it.
+fn spread(mut blades: Vec<Blade>) -> Vec<Blade> {
+    for next in 1..blades.len() {
+        let (done, rest) = blades.split_at(next);
+        let room = |b: &Blade| done.iter().map(|d| d.anchor.distance_squared(b.anchor)).fold(f32::INFINITY, f32::min);
+        let mut best = 0;
+        for i in 1..rest.len() { if room(&rest[i]) > room(&rest[best]) { best = i; } }
+        blades.swap(next, next + best);
+    }
+    blades
+}
+
 pub(crate) fn cook(seed: u64, dry: f32, budget: MeadowBladeBudget) -> Result<MeadowGeometry, String> {
     cook_recipes(seed, dry, budget, [WindsweptRecipe::default(); VARIANTS], 0.0)
 }
@@ -158,6 +174,7 @@ pub(crate) fn cook_recipes(seed: u64, dry: f32, budget: MeadowBladeBudget,
             Some(Blade::new(anchor, branch, dry).with_recipe(recipes[variant]))
         }).collect();
         if blades.len() != budget.blades() / 3 { return Err("windswept blade budget mismatch".into()); }
+        let blades = spread(blades);
         let mut anchors = std::collections::BTreeSet::new();
         for blade in &blades {
             if !anchors.insert(blade.anchor.to_array().map(f32::to_bits)) { return Err("windswept anchor quantization collision".into()); }
@@ -170,7 +187,8 @@ pub(crate) fn cook_recipes(seed: u64, dry: f32, budget: MeadowBladeBudget,
         for branch in 0..BRANCHES { result.branch_pivots[variant][branch] = [0.0, 0.0, 0.0, 1.25]; }
         for (lod, segments) in SEGMENTS.into_iter().enumerate() {
             let first = result.vertices.len() as u32;
-            for &blade in &blades {
+            let kept = if lod + 1 == LODS { blades.len() / FAR_BLADES } else { blades.len() };
+            for &blade in &blades[..kept] {
                 for segment in 0..segments {
                     let a = segment as f32 / segments as f32;
                     let b = (segment + 1) as f32 / segments as f32;
@@ -193,7 +211,7 @@ pub(crate) fn cook_recipes(seed: u64, dry: f32, budget: MeadowBladeBudget,
     let height = result.vertices.iter().map(|v| v.anchor[3]).fold(0.0f32, f32::max);
     let width = recipes.iter().map(|recipe| WIDTH * recipe.width_scale).fold(0.0f32, f32::max);
     for errors in &mut result.lod_errors { *errors = [0.0,
-        animated_cut_error(height, width, result.max_blade_radius, 3),
+        animated_cut_error(height, width, result.max_blade_radius, 1),
         animated_cut_error(height, width, result.max_blade_radius, 1)]; }
     result.validate()?;
     Ok(result)
@@ -264,7 +282,7 @@ mod tests {
                     let [first,count]=source.lod_ranges[variant][lod];
                     let stream=&source.vertices[first as usize..(first+count) as usize];
                     let stride=(SEGMENTS[lod]*2-1)*3;
-                    assert_eq!(stream.len()/stride,budget.blades()/3);
+                    assert_eq!(stream.len()/stride,budget.blades()/3/if lod==2 {FAR_BLADES} else {1});
                     let mut current=std::collections::BTreeSet::new();
                     for blade in stream.chunks_exact(stride) {
                         let root=blade[0];
@@ -290,7 +308,7 @@ mod tests {
                         let expected_height=(original.height*recipes[variant].height_scale*QUANTIZATION).round()/QUANTIZATION;
                         assert_eq!(root.anchor[3],expected_height);
                     }
-                    if lod==0 {roots=current;} else {assert_eq!(current,roots);}
+                    if lod==0 {roots=current;} else if lod==1 {assert_eq!(current,roots);} else {assert!(current.is_subset(&roots));}
                 }
             }
             source.validate().unwrap();
@@ -396,7 +414,8 @@ mod tests {
                 let mut reference = std::collections::BTreeSet::new();
                 for lod in 0..LODS {
                     let [first, count] = field.lod_ranges[variant][lod];
-                    assert_eq!(count as usize / 3, budget.blades() / 3 * (SEGMENTS[lod] * 2 - 1));
+                    let blades = budget.blades() / 3 / if lod == 2 { FAR_BLADES } else { 1 };
+                    assert_eq!(count as usize / 3, blades * (SEGMENTS[lod] * 2 - 1));
                     let mut anchors = std::collections::BTreeSet::new();
                     for triangle in field.vertices[first as usize..][..count as usize].chunks_exact(3) {
                         assert!(triangle.iter().all(|v| v.anchor == triangle[0].anchor));
@@ -412,8 +431,8 @@ mod tests {
                             }
                         }
                     }
-                    assert_eq!(anchors.len(), budget.blades() / 3);
-                    if lod == 0 { reference = anchors; } else { assert_eq!(anchors, reference); }
+                    assert_eq!(anchors.len(), blades);
+                    if lod == 0 { reference = anchors; } else { assert!(anchors.is_subset(&reference)); }
                 }
             }
             assert!(field.lod_errors.iter().all(|e| e[0] == 0.0 && e[1] > 0.0 && e[2] >= e[1]
