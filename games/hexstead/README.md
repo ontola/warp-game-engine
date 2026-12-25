@@ -40,16 +40,17 @@ cargo run --release -p warp -- run games/hexstead
 | `lib/bot` | Bot moves and answers to offers. |
 | `lib/terrain` | One height function per field kind (hills, flat farms, terraced clay pits, mountains, lake bowl) with beaches and sea floor. |
 | `lib/island` | Ground chunks, sea and lake as packed `world.mesh` parts, built in steps so the next island grows while the last one celebrates. |
-| `lib/decor` | What stands on each field: Warp Vegetation card trees (`assets/trees`, `tools/tree_forms.py`), sheep, windmills, farmsteads, kilns, mines, reeds, harbours with piers and boats. |
-| `lib/pieces` | Hamlets, towns and roads in player colours, rising out of the ground when built; the glowing hints of where a phone player may build. |
+| `lib/decor` | What stands on each field: Warp Vegetation card trees (`assets/trees`, `tools/tree_forms.py`), sheep, windmills with lattice sails, farmsteads with a barn, stooks and a paddock, bottle kilns, mines with rails and an ore cart, reeds, harbours with piers and boats. |
+| `lib/house` | One builder for every building: stone footing, plaster and timber frame, tiled roof with eaves and bargeboards, shuttered windows, door, chimney (about 150 triangles). `House.paint` turns a player's colour into one that holds up in full sun. |
+| `lib/pieces` | Hamlets (three houses round a well), walled towns with a hall and a spired tower, and cobbled roads between kerbs in the owner's colour, rising out of the ground when built; the glowing hints of where a phone player may build. |
 | `lib/flags` | What carries a player's colour: a banner at each village, the sail of their ship, and the standard on the beach that rises for whoever is on turn and stands over the winner. The round medallion shows the player's Splitscreen Club picture (`kit/face`, slot = seat, slot 7 for the standard; a robot for a bot), with an emblem per seat below it. Preview with portraits: `WARP_FACES=lobbies/game-room/assets/demo-faces.json`. |
 | `lib/pool` | Every generated mesh comes from here. A new mesh rebuilds the renderer and stops the picture, so init makes all a game and the next island can need, and later ones rewrite a spare. `debug.census().late` counts slips; the test wants 0. |
 | `lib/die` | A die as real geometry: round edges, a hollow bowl with a soft lip for every pip. |
 | `lib/life` | What moves between turns: villagers and ox carts on the players' roads, chimney smoke, a ship for every player, gulls and dolphins. For show only. |
-| `lib/show` | Giant dice tumbling onto a spit of sand, a 3D card rising from each field that produces and flying to the village that earns it, the storm cloud with rain and lightning, fireworks. |
+| `lib/show` | Giant dice tumbling onto a spit of sand, a 3D card rising from each field that produces and flying to the village that earns it, the storm cloud (one billowing mesh) with rain and lightning, fireworks. |
 | `lib/tv` | The camera director (sweep, close-ups, dice, aim, winner orbit) and a light overlay in the Godot game's paper look: number tokens, harbour tags, scores, market day, turn banner, offers. |
-| `lib/mk` | Small flat-shaded mesh builder with colour and finish packed in the vertex uv. |
-| `surface.wgsl` | Ground (5 materials blended by height weights, field verges and cart tracks), water, props (plaster, wood, roof tiles, windows) drifting cloud shadows, wind over the wheat, and the dice's ivory and lacquer. |
+| `lib/mk` | Small mesh builder: faces of four vertices, flat or lit round, with colour and finish packed in the vertex uv. A game holds about 472,000 of the 524,288 generated vertices Warp allows (`debug.census().vertices`), so a bigger village or flock has to be paid for elsewhere. |
+| `surface.wgsl` | Ground (5 materials blended by height weights, field verges and cart tracks), rock with its own relief, water, props (plaster, wood, roof tiles, stone, cobbles, cloth, fleece, windows, the thunderhead), drifting cloud shadows, wind over the wheat, and the dice's ivory and lacquer. |
 | `tools/make_cards.js`, `tools/cards_glb.py` | The cards: paintings made from renders of the island (`scripts/card-*.json`), emblems, faces for the phone (`phone/art`) and the 3D cards (`assets/cards`). |
 | `phone/` | The phone page (from the Godot game, plus trading with the table). |
 | `sounds/cues.luau` | Synthesised dice, pops, hammer knocks, thunder, fireworks, fanfare. |

@@ -11,24 +11,47 @@ local P = {}
 
 local AWAY = v(0, -500, 0) -- where unused meshes wait, hidden
 
-type Kind = { key: string, bytes: number, indices: { number }?, surface: number?, face: number?, roughness: number, radius: number?, sample: buffer? }
+type Kind = { key: string, bytes: number, indices: { number }?, quads: boolean?, surface: number?, face: number?, roughness: number, radius: number?, sample: buffer? }
 local kinds: { [string]: Kind } = {}
 local free: { [string]: { number } } = {}
 local used: { [number]: string } = {} -- entity id -> key
 P.late = 0 -- meshes that had to be made after init (each one is a stall)
 local started = false
 
--- Any triangles at all, three vertices each.
-local function filler(bytes: number): buffer
+-- Any triangles at all: `corners` (3 or 4) vertices to a face.
+local function filler(bytes: number, corners: number): buffer
 	local buf = buffer.create(bytes)
 	for k = 0, bytes // 32 - 1 do
-		buffer.writef32(buf, k * 32 + (if k % 3 == 1 then 0 else 8), if k % 3 == 0 then 0 else 1)
+		local c = k % corners
+		buffer.writef32(buf, k * 32 + (if c == 1 then 0 else 8), if c == 0 then 0 else 1)
+		if c == 3 then buffer.writef32(buf, k * 32 + 8, 2) end
 		buffer.writef32(buf, k * 32 + 16, 1)
 	end
 	return buf
 end
 
+-- Two triangles for every four vertices, shared by all kinds of `quads`.
+local quad_lists: { [number]: { number } } = {}
+local function quad_list(faces: number): { number }
+	if not quad_lists[faces] then
+		local out = table.create(faces * 6)
+		for f = 0, faces - 1 do
+			local a = f * 4 + 1
+			for _, k in { a, a + 1, a + 2, a, a + 2, a + 3 } do table.insert(out, k) end
+		end
+		quad_lists[faces] = out
+	end
+	return quad_lists[faces]
+end
+
 local made: { [string]: number } = {}
+
+-- Vertices held so far. Warp allows a game 524,288.
+function P.vertices(): number
+	local sum = 0
+	for key, n in made do sum += n * kinds[key].bytes // 32 end
+	return sum
+end
 
 local function make(k: Kind, data: buffer, opts): number
 	made[k.key] = (made[k.key] or 0) + 1
@@ -39,20 +62,23 @@ local function make(k: Kind, data: buffer, opts): number
 	opts.reshape = k.radius
 	-- world.mesh refuses triangles without area, world.reshape does not: a
 	-- mesh with some (spare room) starts as a stand-in.
-	local first = k.sample or filler(k.bytes)
-	local id, err = world.mesh({ { data = first, indices = k.indices, surface = k.surface, face = k.face, roughness = k.roughness } }, opts)
-	if not id then error(err) end
+	local first = k.sample or filler(k.bytes, if k.quads then 4 else 3)
+	local id, err = world.mesh({ { data = first, indices = if k.quads then quad_list(k.bytes // 128) else k.indices, surface = k.surface, face = k.face, roughness = k.roughness } }, opts)
+	if not id then
+		game.log(`pool: no room for {k.key} beside {P.vertices()} vertices`)
+		error(err)
+	end
 	if k.radius and data ~= first then world.reshape(id, 1, data) end
 	return id
 end
 
 -- A mesh of kind `key` showing the packed vertices `data`. `about` says what
 -- the kind is the first time: { surface or face (a picture slot), roughness, radius?, indices? (a
--- function) }. Without a radius the vertices are the same every time.
+-- function) or quads? (true: every four vertices are a face) }. Without a radius the vertices are the same every time.
 function P.mesh(key: string, data: buffer, about, opts): number
 	local k = kinds[key]
 	if not k then
-		k = { key = key, bytes = buffer.len(data), indices = about.indices and about.indices(), surface = about.surface, face = about.face, roughness = about.roughness, radius = about.radius, sample = about.indices and data }
+		k = { key = key, bytes = buffer.len(data), indices = about.indices and about.indices(), quads = about.quads, surface = about.surface, face = about.face, roughness = about.roughness, radius = about.radius, sample = about.indices and data }
 		kinds[key], free[key] = k, {}
 	end
 	local id = table.remove(free[key])
