@@ -23,6 +23,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Where a Luau tick goes, and debris bursts, 25 December](2026-12-25-luau-tick-and-debris.md)
 - [What every large game costs, and what came out of it, 24 December](2026-12-24-render-costs-all-games.md)
 - [Card forest: timing in motion, and shade between needles, 25 December](2026-12-25-card-forest-timing-and-needle-shade.md)
+- [Hexstead: more detail for less GPU time, 25 December](2026-12-25-hexstead-night-look.md)
 - [Voxel forest against baked card trees, 24 December](2026-12-24-forest-voxels-or-cards.md)
 - [Downhill Rush: ground that is sharp from the race camera, 24 December](2026-12-24-downhill-rush-crisp-ground.md)
 - [Downhill Rush on a phone: 45 to 60 fps, 24 December](2026-12-24-downhill-rush-phone.md)

@@ -500,10 +500,11 @@ local function census()
 	end
 	for _, e in state.g.edges do if e.owner ~= 0 then out.rules_roads += 1 end end
 	local m, at = Pieces.road(isl, 1, "#ff0000")
-	local id = m:spawn({ pos = at }, Pieces.ROAD_ROOM)
+	local id = m:spawn({ pos = at }, Pieces.ROAD_ROOM, false, "road")
 	out.try = "ok"
 	Pool.remove(id)
 	out.late = Pool.late
+	out.vertices = Pool.vertices()
 	return out
 end
 
