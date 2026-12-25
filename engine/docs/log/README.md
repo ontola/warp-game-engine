@@ -21,6 +21,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   in the same commit. The log is not a substitute for that.
 - [Close spectators: two smaller bodies and a tight view test, 25 December](2026-12-25-crowd-close-bodies.md)
 - [Sideways with four players at 4K: sun map in strips, upscaling, grass, 25 December](2026-12-25-sideways-four-players.md)
+- [Rock that turned green from afar, 25 December](2026-12-25-rock-colour-by-distance.md)
 - [Trees as light near as far, and terrain that slides, 25 December](2026-12-25-tree-brightness-and-terrain-slides.md)
 - [Card trees to 2400 m and a ragged rock edge, 25 December](2026-12-25-tree-radius.md)
 - [Teeth on far domes and a dark strip along cliffs, 25 December](2026-12-25-terrain-teeth.md)
