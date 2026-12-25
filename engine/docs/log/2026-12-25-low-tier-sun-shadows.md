@@ -73,3 +73,9 @@ GPU ms a frame, first pass start to last pass end, mean of the two runs:
 - The second main run in the forest and most of the two switch runs were
   disturbed: the shade passes slowed down in bursts and later ran 15% faster,
   with no other program on the card. Left out above.
+
+The rays for traced reflections (reflection mips 0.26 and resolve 0.16 ms in
+autumn, plus their part of the shade) show nothing in this game: without them
+pictures of the alpine, desert, snow and rain scenes differ by less than 0.01
+of 255 on average. `light.set{reflections = false}` turns them off for a
+Luau game, and Downhill Rush does. Not in the table above.
