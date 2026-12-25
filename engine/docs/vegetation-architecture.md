@@ -541,6 +541,7 @@ paints the forest from the same strip atlas (`tree_impostor::canopy`,
 dissolve on exactly the pixels the painted crowns take over.
 The crowns are painted per pixel (`forest_over`) on ground that comes from the
 2x2 coarse material, like the ground closer by.
+Their shadows on that ground come from the coarse pass too (`forest_shade`).
 
 The scene sets `Scene::sun_clipmap`, so every standing tree casts its own shadow
 from the cached sun levels, which reach 3 km. Only the levels to 24 m redraw each

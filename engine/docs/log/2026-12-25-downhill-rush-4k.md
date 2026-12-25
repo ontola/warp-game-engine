@@ -43,3 +43,23 @@ by themselves during it.
 (before half resolution); shadow raster 0.55; sun shadow lookup 0.55; tone
 mapping 0.38; motion vectors 0.35; fog 0.33. In a race the shadow raster is 0.9
 to 1.4.
+
+## The ground: count the noise look-ups
+
+Variants of `games/downhill-rush/surface.wgsl` on build aab8e804, surface pass
+in ms, mean of two runs (one for the flat ones):
+
+| Variant | autumn | alpine |
+| --- | ---: | ---: |
+| as it was | 2.88 | 2.73 |
+| rock and ice compiled once instead of three and two times | 2.90 | 2.75 |
+| the same with six noise octaves fewer in broad patches | 2.73 | 2.57 |
+| water drawn flat | 2.87 | 2.72 |
+| ground drawn flat | 1.08 | 1.06 |
+
+The ground's look costs 1.7 to 1.8 ms. Copies of a function cost nothing here,
+look-ups do: roughly 0.025 ms each. The game now has the shorter patches
+without the restructuring, and also fewer octaves in the soil, the edges
+between materials, rock grain, snow and litter. Pictures of four landscapes
+differ by 0.9 to 1.6 of 255 on average, and side by side I see no change. The
+final version was not timed.
