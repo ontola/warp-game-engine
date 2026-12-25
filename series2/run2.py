@@ -79,6 +79,8 @@ def mvx(v, x): # moving race with a given exe: OLD = a0b10dba, NEWS = the new he
 RL1 = {"KERN_SUN_REPEAT_LEVELS":"1"}
 OLD, NEWS = REL+r"\sideways-a0b10dba.exe", REL+r"\sideways.exe"
 S["12"] = [(f"mv3-sideways-{v}v-2160", {"old":(mvx(v,OLD),D),"repeat1":(mvx(v,NEWS),RL1),"default":(mvx(v,NEWS),D)}, 2) for v in (1,4)]
+AED = REL+r"\sideways-aed9ac24.exe"
+S["13"] = [(f"mv4-sideways-{v}v-2160", {"aed9":(mvx(v,AED),D),"new":(mvx(v,NEWS),D)}, 2) for v in (4,1)]
 def go(name, variants, reps):
     def run(v, tag):
         cmd, env = variants[v]; o = f"{O}\\{name}.{v}.{tag}"
