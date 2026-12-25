@@ -441,8 +441,9 @@ first-use shader compilation during combat. Frame diagnostics also include raw
 mouse delta totals/peaks, per-tick look input and rendered camera direction.
 
 Sunlit fog now integrates shadow visibility with density/transmission weighting:
-eight temporally stratified samples during TAA, 32 deterministic samples without
-TAA. This replaces four fixed samples that produced pale vertical bands beside
+four samples per frame during TAA, spaced by the fog's opacity instead of by
+metres and offset per pixel and frame, 16 deterministic samples without TAA.
+This replaces four fixed samples that produced pale vertical bands beside
 occluders. Verified against the saved F4 replay at frame 2320, alpha 0.5979115
 (afternoon mist); live temporal quality and mouse snapping remain under review.
 

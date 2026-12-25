@@ -50,7 +50,7 @@ fn expression(module: &naga::Module, f: &Function, h: Handle<Expression>, args: 
             let a=eval(arg).scalar();
             let b=||eval(arg1.unwrap()).scalar();
             Value::Scalar(match fun {
-                MathFunction::Exp=>a.exp(), MathFunction::Abs=>a.abs(), MathFunction::Max=>a.max(b()), MathFunction::Min=>a.min(b()),
+                MathFunction::Exp=>a.exp(), MathFunction::Log=>a.ln(), MathFunction::Abs=>a.abs(), MathFunction::Max=>a.max(b()), MathFunction::Min=>a.min(b()),
                 MathFunction::Pow=>a.powf(b()), MathFunction::Clamp=>a.clamp(b(),eval(arg2.unwrap()).scalar()),
                 _=>panic!("unexpected fog math {fun:?}"),
             })
@@ -123,6 +123,20 @@ fn finite_fog_column_matches_independent_quadrature_and_segment_composition() {
             let a=d*0.37;
             let pieces=column(a,y,v,h)+column(d-a,y+v*a,v,h);
             assert!((pieces-actual).abs()<0.002+actual*0.0003,"ray partition changed optical depth");
+        }}
+    }}
+}
+
+/// The sunlit fog places its shadow samples by opacity: the distance it looks
+/// up for a column must be where the ray has that column.
+#[test]
+fn fog_distance_inverts_the_column() {
+    let module=module();
+    for h in [40.0,220.0,1200.0] {for y in [-200.0,-10.0,0.0,1.5,20.0,60.0] {
+        for v in [-1.0,-0.3,-0.0001,0.0,0.0001,0.3,1.0] {for d in [0.1,5.0,50.0,190.0] {
+            let column=scalar_function(&module,"fog_column",&[d,y,v,h]);
+            let back=scalar_function(&module,"fog_distance",&[column,y,v,h]);
+            assert!((back-d).abs()<0.02+d*0.002,"h={h} y={y} v={v}: {d} m came back as {back}");
         }}
     }}
 }

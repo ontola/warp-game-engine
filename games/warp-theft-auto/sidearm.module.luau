@@ -293,7 +293,12 @@ function sidearm.intersect(origin,ray,feet,pos,range,height)
 	local bottom,top=r,height-r
 	local o=origin-pos
 	local inside=o-v(0,math.clamp(o.y,bottom,top),0)
-	if vector.dot(inside,inside)<=r*r then return 0,origin end
+	if vector.dot(inside,inside)<=r*r then
+		-- Someone pressed against the shooter is hit only when the shot goes
+		-- their way, not when they stand at the shooter's back.
+		if vector.dot(inside,ray)>0 then return nil end
+		return 0,origin
+	end
 	local axis=ray.x*ray.x+ray.z*ray.z
 	local first=math.huge
 	if axis>.00001 then
