@@ -2326,6 +2326,10 @@ fn near_level_texel(k: i32) -> f32 {
 // Virtual leaves and their voxel replacements share the same casters.
 const NEAR_SUN_VOXEL_M: f32 = 0.25;
 const SUN_VOXEL_BIAS: f32 = 0.75;
+// A leaf card's own tree shades it. The usual bias grows with the texel, and
+// on a level with half-metre texels it lifts the leaf clear out of its crown.
+const LEAF_SUN_BIAS_M: f32 = 0.15;
+var<private> sun_leaf_receiver: bool;
 fn near_level_visibility(k: i32, p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, voxel_receiver: bool) -> f32 {
     let texel = near_level_texel(k);
     var receiver = p;
@@ -2336,7 +2340,8 @@ fn near_level_visibility(k: i32, p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>,
         // would move the receiver past other leaves on coarse levels.
         receiver += light.sun_dir.xyz * (SUN_VOXEL_BIAS * min(cell, 0.5));
     }
-    let bias = select(texel, 0.0, voxel_receiver && light.near_shadow.w <= 0.5);
+    let lift = select(texel, min(texel, LEAF_SUN_BIAS_M), sun_leaf_receiver);
+    let bias = select(lift, 0.0, voxel_receiver && light.near_shadow.w <= 0.5);
     return shadow_filter_layer(near_shadow_tex, k, near_level_projection(k), bias, receiver, n, plane_n);
 }
 // How fully the sun clipmap's levels cover p (0 when near maps are off).
@@ -4992,6 +4997,7 @@ fn sun_shadows(g: FullPixel, s: FullSurface, q: LightPoint) -> vec2<f32> {
         far_shadow = mix(1.0, far_shadow, light.sun_color.w);
     }
     if sun > 0.0 || needles || (gi.vol_dims.w != 0u && (gi.vol_dims.w & 4u) == 0u) || coat > 0.0 || rough_m < 0.55 || skin + hair > 0.0 {
+        sun_leaf_receiver = needles && light.near_shadow.w <= 0.5;
         var s_map = shadow_at_caster(shadow_p, surface_n * sign(dot(surface_n, l) + 1e-4), geo_n, terrain_error, voxel_leaf);
         // Forest ground past the sharp sun maps: each drawn tree's own
         // shadow (far_tree_cast) instead of the coarse maps' stand blobs.
