@@ -89,9 +89,10 @@ close a game gets depends almost entirely on its content:
   5070 Ti, Vulkan, native 4K, no upscaling, four views: a full Growing Guns
   match with a packed crowd measured 8.39 to 8.63 ms median GPU time
   ([crowd density](log/2026-11-09-growing-guns-crowd-density.md), 9 November);
-  Space Racer 11.90 ms p50 / 14.04 ms p95 in the city and 12.93 / 14.05 in
+  Space Racer is over it with four players: 11.90 ms p50 / 14.04 ms p95 in the city and 12.93 / 14.05 in
   the forest, and 6.0 to 8.5 ms p50 with one player in its five worlds
-  ([numbers](log/2026-12-25-spaceracer-4k-after.md), 25 December). CPU submission tails are the open part there.
+  ([numbers](log/2026-12-25-spaceracer-4k-after.md), 25 December). CPU
+  submission tails are also open there.
 - **Dense procedural vegetation: far over.** The Sideways forest and meadow
   route measured about 38 to 44.5 ms of GPU time with DLSS Quality (r27,
   October), and `terrain_fly` is in the same class. That is the cost of the

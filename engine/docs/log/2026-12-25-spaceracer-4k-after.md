@@ -30,7 +30,8 @@ of `cull_cluster`), order A B B A, 360 frames a run, commit 15790013.
 | No alpha-tested casters | 12.73, 12.77 | 0.97, 0.99 |
 | `KERN_NEAR_SHADOW_LOD=4` | 12.92 | 1.18 |
 
-Not adopted: 0.2 ms, for tree shadows that visibly change near the ship. What
+Not adopted: it saves 0.2 ms and drops tree shadows near the ship (lavapipe
+captures differ by up to 1 of 255 on average; not judged by eye). What
 the other 1 ms is (fill of solid casters or a fixed cost per pass) is open; a
 run with an empty near map would separate them.
 
