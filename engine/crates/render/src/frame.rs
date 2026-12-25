@@ -2729,7 +2729,7 @@ impl Renderer {
         let (offset,grid)=self.irradiance_volume.ok_or("no reserved probe volume")?;
         let header=[grid.origin.x.to_bits(),grid.origin.y.to_bits(),grid.origin.z.to_bits(),grid.cell.to_bits(),grid.dims[0],grid.dims[1],grid.dims[2]];
         if words.len()!=crate::irradiance_volume::HEADER_WORDS+grid.count()*crate::irradiance_volume::PROBE_WORDS
-            || words[..7]!=header || words[7]>7 { return Err("packed irradiance grid mismatch".into()); }
+            || words[..7]!=header || (words[7]>7 && words[7]!=crate::irradiance_volume::UNIFORM) { return Err("packed irradiance grid mismatch".into()); }
         self.scene_tables.write_aux(gpu, offset, words)?;
         Ok(())
     }

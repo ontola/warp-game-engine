@@ -118,12 +118,17 @@ impl Probe {
     }
 }
 
+/// The header's last word for a plain grid whose probes are all the same (an
+/// authored ambient cube): the shade reads one probe instead of the four
+/// filtered lookups of eight probes that would all answer the same.
+pub const UNIFORM: u32 = 9;
+
 /// `aux` words for a grid header followed by its probes.
 pub fn pack(grid: &Grid, probes: &[Probe]) -> Result<Vec<u32>, String> {
     grid.validate()?;
     if probes.len() != grid.count() { return Err("probe count differs from the grid".into()); }
     if probes.iter().any(|p| !p.axes.iter().all(|a| a.is_finite() && a.min_element() >= 0.0)) { return Err("non-finite irradiance probe".into()); }
-    let mut words = vec![grid.origin.x.to_bits(), grid.origin.y.to_bits(), grid.origin.z.to_bits(), grid.cell.to_bits(), grid.dims[0], grid.dims[1], grid.dims[2], 0];
+    let mut words = vec![grid.origin.x.to_bits(), grid.origin.y.to_bits(), grid.origin.z.to_bits(), grid.cell.to_bits(), grid.dims[0], grid.dims[1], grid.dims[2], if probes.iter().all(|p| *p == probes[0]) { UNIFORM } else { 0 }];
     for p in probes { words.extend(p.words()); }
     Ok(words)
 }
@@ -472,6 +477,43 @@ mod tests {
             inner_cos: -0.9, outer_cos: -1.0, source_radius_m: 0.05, falloff: 2.0 });
         let lit = lamp_room.bake(&grid, 64, 1).unwrap();
         assert!(sample(&grid, &lit, Vec3::new(-2.0, 0.5, -1.0), Vec3::new(1.0, 0.0, 0.0)).x > 1.0, "wall reflection of the lamp reaches the far corner");
+    }
+
+    /// A grid whose probes are all the same is read as one probe (UNIFORM)
+    /// and gives the picture its eight corners and four taps gave, on
+    /// matte and glossy surfaces.
+    #[test]
+    fn gpu_reads_a_uniform_grid_as_one_probe() {
+        use crate::scene::Material;
+        use glam::Affine3A;
+        let gpu = crate::Gpu::new().unwrap();
+        let mut scene = crate::Scene::default();
+        for (i, roughness) in [0.9, 0.3].into_iter().enumerate() {
+            let m = scene.add_material(Material { tint: [0.7, 0.6, 0.5], layer: -1, roughness, flags: 0, scale: 1.0, metal: 0.0 });
+            let mesh = scene.add_mesh(&crate::primitives::sphere(m, 16, 24).mesh());
+            scene.add_instance(mesh, Affine3A::from_translation(Vec3::new(i as f32 * 1.4 - 0.7, 0.5, 0.0)));
+        }
+        let grid = Grid { origin: Vec3::splat(-8.0), cell: 8.0, dims: [3, 3, 3] };
+        scene.reserve_irradiance_volume(grid).unwrap();
+        let probe = Probe { axes: [Vec3::new(700.0, 650.0, 600.0), Vec3::splat(300.0), Vec3::splat(1000.0), Vec3::new(90.0, 120.0, 200.0), Vec3::splat(500.0), Vec3::splat(800.0)] };
+        let uniform = pack(&grid, &vec![probe; grid.count()]).unwrap();
+        assert_eq!(uniform[7], UNIFORM);
+        let mut plain = uniform.clone();
+        plain[7] = 0;
+        let light = crate::Lighting { sun_lux: 0.0, sky_lux: 0.0, ev100: 7.0, ..Default::default() };
+        let camera = crate::Camera { pos: Vec3::new(0.0, 1.0, 3.0), target: Vec3::new(0.0, 0.5, 0.0), fov_y: 0.9, near: 0.05 };
+        // A renderer each: the frames before (jitter, reflections) are the same.
+        let picture = |words: &[u32]| {
+            let renderer = crate::Renderer::new(&gpu, &scene, &light);
+            renderer.set_packed_irradiance_volume(&gpu, words).unwrap();
+            for _ in 0..2 { renderer.render(&gpu, &camera, &light, 96, 64); }
+            renderer.render(&gpu, &camera, &light, 96, 64).0
+        };
+        let dark = picture(&{ let mut w = plain.clone(); w[HEADER_WORDS..].fill(0); w });
+        let (one, eight) = (picture(&uniform), picture(&plain));
+        let off = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(off(&eight, &dark) > 40, "the probes light the spheres");
+        assert!(off(&one, &eight) <= 1, "{} of 255 apart", off(&one, &eight));
     }
 
     /// The same closed room rendered dark, then with its baked probes: the

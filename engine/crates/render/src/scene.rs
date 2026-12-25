@@ -1183,7 +1183,9 @@ impl Scene {
     /// `aux` data is in place; one volume per scene.
     pub fn reserve_irradiance_volume(&mut self, grid: crate::irradiance_volume::Grid) -> Result<(), String> {
         if self.irradiance_volume.is_some() || self.irradiance_atlas.is_some() { return Err("the scene already has an irradiance volume".into()); }
-        let words = crate::irradiance_volume::pack(&grid, &vec![Default::default(); grid.count()])?;
+        let mut words = crate::irradiance_volume::pack(&grid, &vec![Default::default(); grid.count()])?;
+        // Plain, not UNIFORM: a game may write its probes behind this header.
+        words[7] = 0;
         // Offset 0 means "no volume" to the shader.
         if self.aux.is_empty() { self.aux.push(0); }
         if self.aux.len() + words.len() >= 1 << 24 { return Err("aux too large for an irradiance volume offset".into()); }

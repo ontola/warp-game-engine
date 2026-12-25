@@ -1592,6 +1592,14 @@ fn unpack_emission(word: u32) -> vec3<f32> {
 // the extent of a body. Keep fixed room surfaces on their exact side.
 var<private> irradiance_receiver_radius: f32;
 var<private> irradiance_boundary_weight: f32;
+// How a grid's probes are stored (its header's last word): 0 plain ambient
+// cubes, 1 to 7 sky transport of growing detail. IRRADIANCE_UNIFORM is a plain
+// grid whose probes are all the same (irradiance_volume::pack).
+const IRRADIANCE_UNIFORM: u32 = 9u;
+fn irradiance_mode(o: u32) -> u32 {
+    let mode = aux_word(o + 7u);
+    return select(mode, 0u, mode == IRRADIANCE_UNIFORM);
+}
 fn irradiance_grid_at(p: vec3<f32>) -> u32 {
     irradiance_boundary_weight = 1.0;
     let root=u32(gi.params.w);
@@ -1716,9 +1724,9 @@ fn irradiance_sample_at(o: u32, p: vec3<f32>, surface: vec3<f32>, n: vec3<f32>) 
     let soft=select(0.15,0.02,any(p!=surface));
     let ddgi=gi.trace.w>0.5;
     if !FEATURE_IRRADIANCE || o == 0u { return IrradianceSample(vec4<f32>(0.0),vec3<f32>(0.0)); }
-    let transport = aux_word(o + 7u) >= 2u;
-    let sun_transport = aux_word(o + 7u) == 3u;
-    let visibility = aux_word(o + 7u) >= 1u;
+    let transport = irradiance_mode(o) >= 2u;
+    let sun_transport = irradiance_mode(o) == 3u;
+    let visibility = irradiance_mode(o) >= 1u;
     let origin = vec3<f32>(aux_f32(o), aux_f32(o + 1u), aux_f32(o + 2u));
     let cell = aux_f32(o + 3u);
     let dims = vec3<u32>(aux_word(o + 4u), aux_word(o + 5u), aux_word(o + 6u));
@@ -1732,6 +1740,10 @@ fn irradiance_sample_at(o: u32, p: vec3<f32>, surface: vec3<f32>, n: vec3<f32>) 
     let t = fc - cell0;
     let n2 = n * n;
     let axis = vec3<u32>(select(1u, 0u, n.x >= 0.0), select(3u, 2u, n.y >= 0.0), select(5u, 4u, n.z >= 0.0)) * 3u;
+    if aux_word(o + 7u) == IRRADIANCE_UNIFORM {
+        let e = probe_axis(o + 8u + axis.x, false) * n2.x + probe_axis(o + 8u + axis.y, false) * n2.y + probe_axis(o + 8u + axis.z, false) * n2.z;
+        return IrradianceSample(vec4<f32>(e / max(n2.x + n2.y + n2.z, 1e-12), weight), vec3<f32>(0.0));
+    }
     if visibility {
         // Trilinear over the cell's eight probes. A probe counts only if it
         // is on the shaded side: in front of the surface (backface weight,
@@ -1872,7 +1884,7 @@ fn jittered_irradiance(p: vec3<f32>, px: vec2<i32>, visibility_n: vec3<f32>, n: 
     let t1 = normalize(select(cross(visibility_n, vec3<f32>(0.0, 1.0, 0.0)), cross(visibility_n, vec3<f32>(1.0, 0.0, 0.0)), abs(visibility_n.y) > 0.9));
     let t2 = cross(visibility_n, t1);
     let radius = irradiance_filter_radius(o);
-    if radius <= 0.0 {
+    if radius <= 0.0 || aux_word(o + 7u) == IRRADIANCE_UNIFORM {
         irradiance_coverage = 1.0;
         return irradiance_sample_at(o, p, p, n);
     }
@@ -1910,7 +1922,7 @@ fn irradiance_tap(o: u32, p: vec3<f32>, moved_to: vec3<f32>, n: vec3<f32>) -> Ir
     // next cell holds the adjoining wall's probes and those beyond it, which
     // showed as a bright dotted line along every edge of a room; in open
     // space the move still blurs the cell steps.
-    if FEATURE_IRRADIANCE && aux_word(o + 7u) >= 4u && gi.trace.w <= 0.5 {
+    if FEATURE_IRRADIANCE && irradiance_mode(o) >= 4u && gi.trace.w <= 0.5 {
         let origin = vec3<f32>(aux_f32(o), aux_f32(o + 1u), aux_f32(o + 2u));
         let cell = aux_f32(o + 3u);
         let dims = vec3<u32>(aux_word(o + 4u), aux_word(o + 5u), aux_word(o + 6u));
@@ -5077,7 +5089,7 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
         if SHADE_PROBE != 11u { cached=jittered_irradiance(p+visibility_n*0.05,px,visibility_n,n); }
         let room=cached.value;
         if FEATURE_IRRADIANCE && room.w>0.0 {
-          if aux_word(u32(gi.params.w)+7u) >= 1u {
+          if irradiance_mode(u32(gi.params.w)) >= 1u {
             let access=clamp(room.x,0.0,1.0);
             // Attenuate only sky. Preserve the existing bounce term and add
             // the cached diffuse return from static surfaces under unit sky.
@@ -5569,7 +5581,7 @@ fn simple_ambient_radiance(p:vec3<f32>, n:vec3<f32>, base:vec3<f32>, sun_vis:f32
         let room=cached.value;
         if room.w>0.0 {
             var corrected=room.rgb;
-            if aux_word(u32(gi.params.w)+7u)>=1u {
+            if irradiance_mode(u32(gi.params.w))>=1u {
                 corrected=ambient*clamp(room.x,0.0,1.0) + sky_irradiance(vec3<f32>(0.0,1.0,0.0))*room.y
                     + light.sun_color.rgb*light.sun_dir.w*max(room.z,0.0) + cached.emission*light.anim.y;
             }
