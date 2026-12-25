@@ -239,7 +239,7 @@ keyboard mapping is in `app::input`.
 | `humans` | `spawn(pool, {pos, yaw})` → id or nil when the pool is full, `set(id, {pos, yaw, pose, t, tired, coil, visible})`, `hit(id, dir)`, `ragdoll(id, push)`, `obstacles(boxes)`, `recover(id)`, `remove(id)`, `head(id)` and `joint(id, name)` → vector, `room(pool)` → free, total |
 | `lights` | `set({{pos, color, intensity, range}, ...})` (at most 32), `spots({{pos, dir, color, intensity, range, angle, inner}, ...})` (at most 8, with shadows), `clear()` |
 | `sky` | `set(name)`, `get()`, `warm(name)` (bake a sky you will switch to later in the background, so the switch does not stall a frame) |
-| `light` | `set({sun, sun_lux, sky_lux, low_shadows, reflections, exposure, exposure_min, exposure_max, exposure_bias, adapt_speed, fog_start, fog_end, fog_density})`, `reset()` |
+| `light` | `set({sun, sun_lux, sky_lux, low_shadows, shadow_area, reflections, exposure, exposure_min, exposure_max, exposure_bias, adapt_speed, fog_start, fog_end, fog_density})`, `reset()` |
 | `random` | `float()`, `range(lo, hi)`, `int(lo, hi)`, `chance(p)`, `seed(n)` |
 | `game` | `tick()`, `time()`, `dt()`, `players()`, `title()`, `option(id)` (a choice from [the start menu](#the-start-menu)), `finish()`, `log(text)` |
 
@@ -399,6 +399,11 @@ keyboard mapping is in `app::input`.
   what glows, for neon lines),
   `contrast`, `saturation`, `vignette` (0 to 1), `grain` (film grain, 0 to
   1) and `aberration` (pixels of red and blue apart at the corners).
+  `light.set({shadow_area = {at = v(0, 0, 0), radius = 170}})` keeps the sun
+  shadows within `radius` metres of `at` the same wherever the cameras are,
+  for a board or island on a TV camera that zooms. Without it sun shadows
+  reach about 180 m round each camera and fade out past half of that. The
+  smaller the radius, the sharper. `false` turns it off, `light.reset()` too.
   `lights.set` replaces the coloured point lights (no shadows): `intensity`
   is roughly lux at 1 m, `range` in metres. Under the `night` sky a few
   hundred lights a dark floor well. `lights.spots` replaces up to eight
