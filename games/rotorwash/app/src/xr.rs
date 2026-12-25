@@ -187,6 +187,8 @@ impl VrGame {
         // a little coarser it fits the pool, and stays put.
         game.fly.terrain_settings.cell_pixels = 36.0;
         game.fly.terrain_settings.error_pixels = 2.25;
+        // To weigh the detail along the water: 0 is none beyond the land's own.
+        if let Some(v) = std::env::var("RW_SHORE").ok().and_then(|v| v.parse().ok()) { game.fly.terrain_settings.shore_error = v; }
         // Snap turn would turn you out of your seat: the right stick flies.
         let mut space = PlaySpace::new(0.0);
         space.snap_degrees = 0.0;
@@ -915,7 +917,7 @@ pub fn shot(game: Rotorwash, path: &str, eye: u32, frames: usize) -> Result<(), 
     let mut pixels = gpu.read_rgba8(&tex);
     if let Some((hud, quad)) = &quad { composite(&gpu, &mut pixels, [eye, eye], &eyes, hud, quad)?; }
     render::write_png(std::path::Path::new(path), tex.width(), tex.height(), &pixels)?;
-    eprintln!("vr shot {path}: {}x{}, seat {:?}, hover {:?}", tex.width(), tex.height(), vr.game.views[0].seat, vr.game.views[0].hover.map(|i| vr.game.world.cockpit.switches[i].id.clone()));
+    eprintln!("vr shot {path}: {}x{}, {} ground patches at x{:.2}, seat {:?}, hover {:?}", tex.width(), tex.height(), vr.game.fly.stats.patches, vr.game.fly.stats.lod_scale, vr.game.views[0].seat, vr.game.views[0].hover.map(|i| vr.game.world.cockpit.switches[i].id.clone()));
     Ok(())
 }
 

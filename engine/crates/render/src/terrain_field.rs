@@ -44,6 +44,9 @@ pub struct Sample {
     pub tors: f32,
     /// Horizontal current (x, z) in m/s. Zero on dry land and still water.
     pub current: Vec2,
+    /// Roughly how far the nearest edge of a lake or river is (metres), for
+    /// the detail along it; the GPU's sampler has no such field.
+    pub shore: f32,
     /// Blend of the river's rock bed. Streams and glacial pools have none.
     pub rapids: f32,
 }
@@ -640,6 +643,8 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
         cap = rapids * smooth(-0.15, 0.04, height);
         rock = rock.max(cap);
     }
+    // A lake's bank climbs about one in four.
+    let shore = (ch - ch_w).abs().min(if basin > 0.0 { 4.0 * (river_level - y).abs() } else { f32::MAX });
     let lake = if basin > 0.0 { (river_level - y).max(0.0) } else { 0.0 };
     let water_r = if ch < ch_w { (river_level - y).max(0.0) } else { 0.0 };
     let water_s = if stream_line < 1.2 && notch > 0.0 { (stream_level - y).max(0.0) * notch } else { 0.0 };
@@ -692,7 +697,7 @@ pub fn eval(x: f32, z: f32, cut: f32, seed: u32, st: &Style) -> Sample {
         flow = current(Vec2::new(-bank_normal.y, bank_normal.x), fall) * mix(0.55, 1.0, smooth(0.0, 0.42, water));
     }
     let rapids = if water_r >= water_s && lake == 0.0 { rapids } else { 0.0 };
-    Sample { pos, up, rock, scree: scree.clamp(0.0, 1.0), wet, water, film, moor, snow, amp, tors: tor_amp, current: flow, rapids }
+    Sample { pos, up, rock, scree: scree.clamp(0.0, 1.0), wet, water, film, moor, snow, amp, tors: tor_amp, current: flow, shore, rapids }
 }
 
 /// Ground height under world (x, z) at full detail, for physics. The strata

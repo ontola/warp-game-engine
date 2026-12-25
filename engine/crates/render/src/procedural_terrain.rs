@@ -700,6 +700,10 @@ pub struct Settings {
     pub cell_pixels: f32,
     /// Largest projected geometric error, in pixels.
     pub error_pixels: f32,
+    /// What a cell at the edge of a lake or river counts for, as a share of
+    /// its size, in geometric error. The sky lies bright along that one line:
+    /// cells too coarse for it draw bays as spikes and a river as loose spots.
+    pub shore_error: f32,
     /// Patches farther than this from every camera are not drawn (metres).
     pub view_distance: f32,
     /// Cell size of the finest patches (metres, a power of two).
@@ -739,7 +743,7 @@ pub struct Settings {
 impl Default for Settings {
     // offscreen_factor 8 swung a 5K view between 4k and 12k patches as it
     // turned (6.9k new in one 30 degree step): mouse turns hitched.
-    fn default() -> Self { Settings { cell_pixels: 24.0, error_pixels: 1.5, view_distance: 20000.0, finest: 1.0 / 16.0, root_level: 13,
+    fn default() -> Self { Settings { cell_pixels: 24.0, error_pixels: 1.5, shore_error: 0.25, view_distance: 20000.0, finest: 1.0 / 16.0, root_level: 13,
         offscreen_factor: 2.5, cone_margin_deg: 15.0, build_budget: 1024, reselect_m: 0.5, reselect_deg: 1.0, morph_s: 0.35, morph_max_cell: f32::INFINITY, morph_max_patches: 4096 } }
 }
 
@@ -956,7 +960,7 @@ struct Selector {
     /// Centre height and geometric error per node: the field never changes,
     /// and evaluating it was most of the per-frame selection time.
     /// Node samples: this generation, then the previous one (see sample).
-    samples: std::cell::RefCell<[HashMap<Node, (f32, f32)>; 2]>,
+    samples: std::cell::RefCell<[HashMap<Node, (f32, f32, bool)>; 2]>,
 }
 
 /// What a background selection needs that can change between frames.
@@ -1026,7 +1030,7 @@ impl ProceduralTerrain {
     fn size(&self, level: u32) -> f32 { self.cell(level) * CELLS as f32 }
 
     #[cfg(test)]
-    fn sample(&self, n: Node) -> (f32, f32) { self.sel.as_ref().unwrap().sample(n) }
+    fn sample(&self, n: Node) -> (f32, f32, bool) { self.sel.as_ref().unwrap().sample(n) }
     #[cfg(test)]
     fn wants_split(&self, n: Node, views: &[(TerrainView, (f32, f32))]) -> bool { self.sel.as_ref().unwrap().wants_split(n, views) }
     #[cfg(test)]
@@ -1049,8 +1053,9 @@ impl Selector {
     fn cell(&self, level: u32) -> f32 { self.settings.finest * (1u32 << level) as f32 }
     fn size(&self, level: u32) -> f32 { self.cell(level) * CELLS as f32 }
 
-    /// A node's centre height and geometric error.
-    fn sample(&self, n: Node) -> (f32, f32) {
+    /// A node's centre height and geometric error, and whether a lake or
+    /// river ends in it.
+    fn sample(&self, n: Node) -> (f32, f32, bool) {
         // Two generations, so a full cache never starts over cold: clearing
         // all 1M samples at once made the next selection sample every node
         // again (a 270 ms frame skimming a hillside, 9 November).
@@ -1066,7 +1071,7 @@ impl Selector {
         if let Some(w) = &self.spec.constraints {
             if w.clearance(x, z) < size { error = error.max(0.2 * cell); }
         }
-        let s = (e.pos.y, error);
+        let s = (e.pos.y, error, e.shore < 0.6 * size);
         cache[0].insert(n, s);
         s
     }
@@ -1076,7 +1081,8 @@ impl Selector {
         let size = self.size(n.level);
         let cell = self.cell(n.level);
         let (x0, z0) = (n.ix as f32 * size, n.iz as f32 * size);
-        let (centre_y, error) = self.sample(n);
+        let (centre_y, error, shore) = self.sample(n);
+        let error = if shore { error.max(self.settings.shore_error * cell) } else { error };
         let reach = size * 0.75 + 8.0;
         let centre = Vec3::new(x0 + size * 0.5, centre_y, z0 + size * 0.5);
         let radius = (size * size * 0.5 + reach * reach).sqrt();
@@ -1135,7 +1141,9 @@ impl Selector {
     fn select_within_budget(&mut self, views: &[TerrainView]) -> HashSet<Node> {
         let budget = (self.spec.capacity as f32 * BUDGET) as usize;
         let mut leaves = self.select(views);
-        for _ in 0..8 {
+        // Patches along a shore fall with the factor, not with its square, so
+        // the steps for ground alone fall short there: allow a few more.
+        for _ in 0..12 {
             if leaves.len() <= budget { break; }
             self.lod *= (leaves.len() as f32 / budget as f32).sqrt().max(1.05) * 1.05;
             leaves = self.select(views);
@@ -2050,6 +2058,30 @@ mod tests {
             let changed = with.difference(&all).filter(|n| behind(n)).count();
             assert!(changed < 40, "{changed} patches behind a sight of {fov} changed");
         }
+    }
+
+    #[test]
+    fn the_edge_of_a_far_lake_gets_finer_cells_than_the_land_round_it() {
+        // Along the glacial lake of water_moves_cached_patches_on_gpu.
+        let mut t = ProceduralTerrain::new(TerrainSpec { first_instance: 0, first_cluster: 0, first_vertex: 0, capacity: 16_000, seed: 115,
+            style: terrain_field::Style::swiss(), constraints: None }, Settings::default());
+        let view = TerrainView::all_round(Vec3::new(-801.0, 400.0, 1100.0), 650.0);
+        let finest = |t: &mut ProceduralTerrain| {
+            let leaves = t.select(&[view]);
+            let (mut shore, mut land) = (Vec::new(), Vec::new());
+            for n in &leaves {
+                let size = t.size(n.level);
+                let d = glam::Vec2::new((n.ix as f32 + 0.5) * size + 801.0, (n.iz as f32 + 0.5) * size - 1100.0).length();
+                if (800.0..1200.0).contains(&d) { if t.sample(*n).2 { shore.push(t.cell(n.level)) } else { land.push(t.cell(n.level)) } }
+            }
+            let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len().max(1) as f32;
+            (leaves.len(), mean(&shore), mean(&land))
+        };
+        let (with, shore, _) = finest(&mut t);
+        t.settings.shore_error = 0.0;
+        let (without, before, _) = finest(&mut t);
+        assert!(shore < 0.7 * before, "cells along the water {before} to {shore} m");
+        assert!(with < without * 3 / 2, "{without} to {with} patches");
     }
 
     #[test]
