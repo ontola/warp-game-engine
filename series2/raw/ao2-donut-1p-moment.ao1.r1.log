@@ -1,0 +1,24 @@
+samples.lock: 24 recorded sounds in 11 groups
+sounds/arcade_launcher.luau: loaded arcade_launcher
+sounds/arcade_pistol.luau: loaded arcade_pistol
+sounds/bank_alarm.luau: loaded bank_alarm
+sounds/dispatch.luau: loaded dispatch
+sounds/explosion_bang.luau: loaded explosion_bang
+sounds/explosion_rumble.luau: loaded explosion_rumble
+sounds/growing_guns_shot.luau: loaded growing_guns_shot
+sounds/motor.luau: loaded motor, motor_sport, motor_wagon, motor_hatch, motor_mv6, motor_van
+sounds/props.luau: loaded prop_metal, prop_wood, prop_plastic, prop_card, hydrant_burst
+sounds/radio_click.luau: loaded radio_click
+sounds/rotor.luau: loaded rotor
+sounds/stinger.luau: loaded stinger
+loaded main.luau
+pipeline cache: program=donut-patrol enabled=true supported=true active=true blob=loaded bytes=25918230 (driver hits not observable)
+{"step":0,"tick":600}
+GPU meadow: 16 m radius, 6241 candidates/view, 0 MiB pool/view, source triangles [660, 300, 60]; immutable terrain/recipes, GPU roots/LOD/branch wind
+GPU meadow: indexed=true, shared index allocation=12240 bytes (payload 12240), flat vertices [1980, 900, 180], common unique depth [780, 420, 180], color [780, 420, 180]; unique references are ideal budgets, not GPU invocation counts
+Tree occlusion: enabled=true, rejection_enabled=true, history_first=true, split=32m (legacy only), disabled_reason=None; current-frame real alpha depth, camera only
+02:45:45.076 warp renderer: scene built in 1147 ms
+surface.wgsl: compiled
+{"bench":{"frames":20,"game_ms":{"median":0.8614,"p95":1.2072999999999998},"gpu_wait_ms":{"median":10.3847,"p95":11.979099999999999},"hud_ms":{"median":0.0203,"p95":0.46440000000000003},"hud_text_runs":1,"hud_vertices":1296,"max_height":null,"present_ms":{"median":0.0613,"p95":0.0891},"render_ms":{"median":1.9238,"p95":4.6777},"wall_ms":{"median":13.210700000000001,"p95":19.3184}},"step":1,"tick":600}
+{"capture":"C:\\dev\\perf\\2026-12-25-render-refactor-2\\ao2-donut-1p-moment.ao1.r1\\donut.png","state":"C:\\dev\\perf\\2026-12-25-render-refactor-2\\ao2-donut-1p-moment.ao1.r1\\donut.json","step":2,"tick":600}
+{"done":true,"failed":0,"ticks":600}
