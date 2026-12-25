@@ -89,9 +89,10 @@ close a game gets depends almost entirely on its content:
   5070 Ti, Vulkan, native 4K, no upscaling, four views: a full Growing Guns
   match with a packed crowd measured 8.39 to 8.63 ms median GPU time
   ([crowd density](log/2026-11-09-growing-guns-crowd-density.md), 9 November);
-  Space Racer's city, its heaviest biome, 8.96 ms p50 / 9.73 ms p95
-  ([native 4K](log/spaceracer-native4k-2026-11-01.md), 1 November); its other
-  biomes are cheaper. CPU submission tails are the open part there.
+  Space Racer is over it with four players: 11.90 ms p50 / 14.04 ms p95 in the city and 12.93 / 14.05 in
+  the forest, and 6.0 to 8.5 ms p50 with one player in its five worlds
+  ([numbers](log/2026-12-25-spaceracer-4k-after.md), 25 December). CPU
+  submission tails are also open there.
 - **Dense procedural vegetation: far over.** The Sideways forest and meadow
   route measured about 38 to 44.5 ms of GPU time with DLSS Quality (r27,
   October), and `terrain_fly` is in the same class. That is the cost of the
@@ -420,7 +421,7 @@ Both games use [batched masonry](kit.md#kitmasonry) for architectural details.
   (`render::portable`).
 - Phones and tablets (Android host, Vulkan): three [graphics tiers](graphics-tiers.md).
   The Android host defaults to `KERN_FORWARD=auto`: the low tier (one forward
-  pass, no shadows) for the Game Room, Spellstorm, Dead Miles and Space Racer's
+  pass; sun shadows only in a game that asks for them) for the Game Room, Spellstorm, Dead Miles and Space Racer's
   city and desert; scenes with crowds, foliage or terrain (Donut Patrol,
   Space Racer's forest) stay on the medium tier. A low-tier renderer makes
   only the pipelines its forward frame draws with, for its one output format

@@ -431,8 +431,7 @@ fn layout(
         })
 }
 fn shader(gpu: &Gpu, label: &str, source: String) -> wgpu::ShaderModule {
-    gpu.device
-        .create_shader_module(wgpu::ShaderModuleDescriptor {
+    crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
             label: Some(label),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         })

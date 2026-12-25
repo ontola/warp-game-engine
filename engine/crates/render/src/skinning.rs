@@ -261,9 +261,7 @@ impl SkinningRenderer {
                 contents: bytemuck::cast_slice(&packed.lock().unwrap()),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             });
-        let module = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label: Some("weighted skinning"),
                 source: wgpu::ShaderSource::Wgsl(SHADER.into()),
             });

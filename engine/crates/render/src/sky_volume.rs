@@ -218,7 +218,7 @@ struct Passes {
 
 impl Passes {
     fn new(gpu: &Gpu) -> Self {
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("sky volume"), source: wgpu::ShaderSource::Wgsl(shader_source().into()) });
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("sky volume"), source: wgpu::ShaderSource::Wgsl(shader_source().into()) });
         let pipe = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: None, module: &module,
             entry_point: Some(entry), compilation_options: Default::default(), cache: gpu.pipeline_cache() });
         let sampler = |label, mode| gpu.device.create_sampler(&wgpu::SamplerDescriptor { label: Some(label),

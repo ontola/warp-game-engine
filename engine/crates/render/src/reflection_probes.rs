@@ -263,7 +263,7 @@ impl Probes {
         ] });
         let pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("reflection probes"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let pipelines = used.then(|| {
-            let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("reflection probes"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+            let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("reflection probes"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
             let pipe = |entry: &str| gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some(entry), layout: Some(&pl), module: &module,
                 entry_point: Some(entry), compilation_options: Default::default(), cache: gpu.pipeline_cache() });
             (pipe("down"), pipe("prefilter"))

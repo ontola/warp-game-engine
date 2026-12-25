@@ -138,9 +138,7 @@ pub(crate) struct SwarmRenderer {
 impl SwarmRenderer {
     pub fn new(gpu: &Gpu, spec: Spec, instances: &wgpu::Buffer) -> Self {
         let label = Some("swarm animation");
-        let module = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label,
                 source: wgpu::ShaderSource::Wgsl(SHADER.into()),
             });

@@ -92,7 +92,7 @@ impl Refiner {
         let fast_pl=gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("layout refine"),bind_group_layouts:&[Some(&layout)],immediate_size:0});
         let budgeted=gpu.device.limits().max_storage_buffers_per_shader_stage>=Self::BUDGET_STORAGE_BUFFERS;
         let budget_pl=budgeted.then(||gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {label:Some("layout refine budget"),bind_group_layouts:&[Some(&layout),Some(&budget_layout)],immediate_size:0}));
-        let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("foliage incremental admission"),source:wgpu::ShaderSource::Wgsl(refine_source().into())});
+        let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("foliage incremental admission"),source:wgpu::ShaderSource::Wgsl(refine_source().into())});
         let budget:Vec<bool>=Self::ENTRIES.iter().map(|entry|Self::BUDGET.contains(entry)).collect();
         let pipelines=Self::ENTRIES.iter().zip(&budget).map(|(&entry,&budget)|(if budget {budget_pl.as_ref()} else {Some(&fast_pl)}).map(|pl|
             gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some(entry),layout:Some(pl),module:&module,entry_point:Some(entry),compilation_options:Default::default(),cache:gpu.pipeline_cache()}))).collect();

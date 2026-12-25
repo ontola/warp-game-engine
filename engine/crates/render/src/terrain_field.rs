@@ -891,7 +891,7 @@ struct Params { seed: u32, cut: f32, pad0: u32, pad1: u32, style: TerrainStyle }
     out[2u * gid.x] = vec4<f32>(s.pos.y, s.water, s.wet, s.film);
     out[2u * gid.x + 1u] = vec4<f32>(s.current, s.rock, s.rapids);
 }"#);
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(shader.into()) });
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(shader.into()) });
         let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: None, layout: None, module: &module,
             entry_point: Some("main"), compilation_options: Default::default(), cache: None });
         let points: Vec<[f32; 2]> = (0..4096).map(|i| [(i % 64) as f32 * 13.7 - 400.0, (i / 64) as f32 * 11.3 - 300.0]).collect();

@@ -39,9 +39,7 @@ impl PyramidTarget {
 }
 impl DepthPyramid {
     pub fn new(gpu: &Gpu) -> Self {
-        let module = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label: Some("conservative depth pyramid"),
                 source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
             });

@@ -106,7 +106,7 @@ impl ReflectionMips {
                 ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: false }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false } },
         ]});
         let pipeline_layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("reflection mips"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("reflection mips"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("reflection mips"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("reflection mip"), layout: Some(&pipeline_layout),
             module: &module, entry_point: Some("down"), compilation_options: Default::default(), cache: gpu.pipeline_cache() });
         let plain = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor { label: Some("reflection mip (plain)"), layout: Some(&pipeline_layout),

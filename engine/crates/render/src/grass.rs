@@ -102,9 +102,7 @@ pub(crate) struct Reload {
 
 fn transition_pipelines(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str, prepass: bool)
     -> ([wgpu::RenderPipeline; 2], Option<wgpu::RenderPipeline>) {
-    let module = gpu
-        .device
-        .create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
         label: Some("grass transition"),
         source: wgpu::ShaderSource::Wgsl(source.into()),
         });
@@ -148,7 +146,7 @@ fn transition_pipelines(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str, 
 }
 
 fn selection_pipeline(gpu: &Gpu, layout: &wgpu::PipelineLayout, source: &str) -> wgpu::ComputePipeline {
-    let module = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+    let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
         label: Some("grass transition selection"), source: wgpu::ShaderSource::Wgsl(source.into()),
     });
     gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -289,9 +287,7 @@ impl GrassRenderer {
                         count: None,
                     }),
                 });
-        let module = gpu
-            .device
-            .create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {
                 label: Some("grass composite"),
                 source: wgpu::ShaderSource::Wgsl(composite_source().into()),
             });

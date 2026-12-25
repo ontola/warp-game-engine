@@ -1066,6 +1066,9 @@ impl Character {
                 groom.weights[0] = (face.strands.len() / warp_hair::POINTS) as f32;
                 groom.weights[1] = face.width;
                 groom.weights[2] = face.jaw as f32;
+                // From how many pixels a head draws them. Brows and lashes
+                // alone are painted on the face as well, for further off.
+                groom.weights[3] = if face.covered { 40. } else { 4. };
                 scene.hair_strands.extend_from_slice(&face.strands);
             }
             scene.hair_grooms.push((actor, face.head, groom));

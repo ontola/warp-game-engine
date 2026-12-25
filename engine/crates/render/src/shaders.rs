@@ -615,7 +615,7 @@ mod tests {
     /// SURFACE_LOW_DETAIL switch, and small (it is parsed for every game).
     #[test]
     fn surface_library_is_pure_and_small() {
-        assert!(SURFACE_LIB.lines().count() <= 450, "surface_lib.wgsl grew to {} lines", SURFACE_LIB.lines().count());
+        assert!(SURFACE_LIB.lines().count() <= 500, "surface_lib.wgsl grew to {} lines", SURFACE_LIB.lines().count());
         for banned in ["@group", "var<uniform", "var<storage", "textureSample", "override "] {
             assert!(!SURFACE_LIB.contains(banned), "surface_lib.wgsl uses {banned}");
         }

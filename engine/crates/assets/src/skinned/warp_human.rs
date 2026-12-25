@@ -43,6 +43,9 @@ pub struct Tailoring {
     pub makeup: bool,
     /// A named strand cut for close-up faces. Overrides the seeded groom.
     pub haircut: Option<Haircut>,
+    /// The game puts a helmet or a closed hat on this head: no strands grow
+    /// from the scalp. Brows, lashes and beard stay, up close.
+    pub helmet: bool,
     /// Gloves, sleeves and knee pads of a cyclist over the usual clothes.
     pub riding: Option<Riding>,
 }
@@ -104,6 +107,8 @@ pub(super) struct FaceRig {
     phase: f32,
     caricature: u8,
     pub(super) groom: render::humans::Groom,
+    /// Only brows, lashes and beard grow: under a helmet.
+    pub(super) covered: bool,
     pub(super) jaw: usize,
     /// How wide the grown strands are drawn, in strand widths.
     pub(super) width: f32,
@@ -685,8 +690,11 @@ impl Character {
                 info: [0,0,3,(person.face_phase()*16777216.) as u32],
             };
             // Hair grown from the seed out of this person's own scalp.
+            let covered = style.is_some_and(|s| s.helmet);
             let eyes_at = eye_midpoint(&body);
-            let (mut grown, mut cords): (Vec<[f32; 4]>, Vec<Vec3>) = render::precook::step(&format!("hair {} {}", body.len(), indices.len()), || warp_hair::strands(&body, &indices, eyes_at, skull, cut));
+            let (mut grown, mut cords): (Vec<[f32; 4]>, Vec<Vec3>) = if covered { Default::default() } else {
+                render::precook::step(&format!("hair {} {}", body.len(), indices.len()), || warp_hair::strands(&body, &indices, eyes_at, skull, cut))
+            };
             grown.extend(whiskers.strands(&body, &indices, eyes_at, skull, |[u, v]| {
                 warp_skin::lip(u, v)
             }));
@@ -708,7 +716,7 @@ impl Character {
             }
             let (grown, cords, rides) = (warp_hair::scattered(&grown), warp_hair::scattered(&cords), warp_hair::scattered(&rides));
             let strands = std::sync::Arc::new(render::precook::step_pod(&format!("packed hair {} {}", grown.len(), cords.len()), || warp_hair::packed(&grown, &cords, &rides, jaw_at, eyes_at, skull, &warp_hair::head_triangles(&body, &indices, eyes_at), &cut)));
-            FaceRig { strands, first, head, eyes, scale, phase: person.face_phase(), caricature, groom, width: cut.width(), jaw: first + 12 }
+            FaceRig { strands, first, head, eyes, scale, phase: person.face_phase(), caricature, groom, width: cut.width(), covered, jaw: first + 12 }
         });
         let street_face = (retargeted && !close_face).then(|| {
             let head = core[5].joint;

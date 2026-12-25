@@ -92,7 +92,7 @@ impl Resources {
         }).create_view(&Default::default());
         if requested { eprintln!("Tree occlusion: enabled={enabled}, rejection_enabled={rejection_enabled}, history_first={history_first}, split={SPLIT_METRES}m (legacy only), disabled_reason={disabled_reason:?}; current-frame real alpha depth, camera only"); }
         let history_pipeline=history_first.then(||{
-            let module=gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {label:Some("tree pixel visibility history"),source:wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/tree_history_key.wgsl"),"\n",include_str!("shaders/tree_history.wgsl")).into())});
+            let module=crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor {label:Some("tree pixel visibility history"),source:wgpu::ShaderSource::Wgsl(concat!(include_str!("shaders/tree_history_key.wgsl"),"\n",include_str!("shaders/tree_history.wgsl")).into())});
             gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {label:Some("tree pixel visibility history"),layout:None,module:&module,entry_point:Some("gather"),compilation_options:Default::default(),cache:gpu.pipeline_cache()})
         });
         let empty_history=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("disabled tree history"),size:65536,usage:wgpu::BufferUsages::UNIFORM,mapped_at_creation:false});

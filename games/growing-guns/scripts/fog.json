@@ -1,0 +1,9 @@
+{"size": [960, 540], "steps": [
+    {"cmd": ["bots pause", "health 0 50000", "sky morning", "modifier fog", "round"], "note": "A fog round by day, against a low sun and at night. Run: growing-guns script games/growing-guns/scripts/fog.json --out DIR"}, {"ticks": 240},
+    {"cmd": ["teleport 0 0 8 30", "aim 0 0 2 -10"]}, {"ticks": 1}, {"capture": "fog-morning.png", "state": "fog-morning.json"},
+    {"expect": "/modifier", "equals": "fog"},
+    {"cmd": ["teleport 0 0 1.5 14", "aim 0 0 2 -10"]}, {"ticks": 1}, {"capture": "fog-morning-ground.png"},
+    {"cmd": ["sky sunset"]}, {"ticks": 1}, {"capture": "fog-sunset-ground.png"},
+    {"cmd": ["sky night"]}, {"ticks": 1}, {"capture": "fog-night-ground.png"},
+    {"cmd": ["teleport 0 0 8 30", "aim 0 0 2 -10"]}, {"ticks": 1}, {"capture": "fog-night.png"},
+    {"cmd": ["sky godot"]}, {"ticks": 1}, {"capture": "fog-godot.png"}]}
