@@ -17,7 +17,7 @@ With shadows the dark parts came out far too dark: the 5th percentile of
 brightness was 5 to 22 of 255 against 36 to 53 on the full tier. That was not
 missing bounce light but missing haze: the low tier ignored the distance fog.
 With the height haze in, as on the other tiers but without shadows through
-the air, it is close: desert, snow and the rest within about 10 of 255 at the
+the air, it is close: desert, snow and the rest within 14 of 255 at the
 5th, 30th and 80th percentile. Every low tier game gets its fog now. A first
 version used the plain start and end distances for every sky and turned
 Hexstead's sea grey; the Luau skies use the height haze only.
