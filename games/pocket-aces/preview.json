@@ -1,0 +1,99 @@
+{
+  "render": "1280x720",
+  "cuts": [
+    {
+      "name": "deal",
+      "note": "The cards are dealt",
+      "frames": 30,
+      "script": "shots.json",
+      "at": "02-deal.png",
+      "lead": 50,
+      "players": 4,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "deal",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "turn",
+      "note": "The dealer and the table",
+      "frames": 30,
+      "script": "shots.json",
+      "at": "03-play.png",
+      "lead": 30,
+      "players": 4,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "turn",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "flop",
+      "note": "The flop",
+      "frames": 30,
+      "script": "shots.json",
+      "at": "05-play.png",
+      "lead": 40,
+      "players": 4,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "flop",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "river",
+      "note": "The river",
+      "frames": 30,
+      "script": "shots.json",
+      "at": "07-play.png",
+      "lead": 40,
+      "players": 4,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "river",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "showdown",
+      "note": "A full house takes the pot",
+      "frames": 30,
+      "script": "shots.json",
+      "at": "08-play.png",
+      "lead": 30,
+      "players": 4,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "showdown",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    }
+  ],
+  "poster": {
+    "cut": "river",
+    "frame": 20
+  }
+}
