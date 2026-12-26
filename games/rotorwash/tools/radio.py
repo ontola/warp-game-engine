@@ -1,6 +1,8 @@
 """Bake the offline voice bank. Run with the directory of dry ID.opus takes.
 Requires numpy and ffmpeg. radio.tsv keeps the selected ElevenLabs take IDs
 and scripts. The first two columns after the cue are 48 kHz sample bounds.
+With cue=TAKE_ID after the directory only those cues are baked again; the
+others are kept as they are in the bank.
 """
 from pathlib import Path
 import subprocess
@@ -101,22 +103,27 @@ def bake(name, x):
     return x
 
 
-def main(raw):
+def main(raw, only):
     manifest = SOUNDS / "radio.tsv"
     rows = manifest.read_text(encoding="utf-8").splitlines()
     out, audio, n = [rows[0]], [], 0
+    bank = read(SOUNDS / "radio.ogg") if only else None
     for row in rows[1:]:
-        cue, _, _, take, script = row.split("\t")
-        x = bake(cue, read(raw / (cue + ".opus")))
+        cue, a, b, take, script = row.split("\t")
+        if only and cue not in only:
+            x = bank[int(a)//3:int(b)//3]
+        else:
+            take = only.get(cue, take)
+            x = bake(cue, read(next(raw.glob(cue + ".*"))))
         end = n + 3*len(x)
         out.append(f"{cue}\t{n}\t{end}\t{take}\t{script}")
         audio.extend([x, np.zeros(480)])
         n = end + 1440
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(RATE),
-                    "-ac", "1", "-i", "-", "-c:a", "libvorbis", "-q:a", "5",
+                    "-ac", "1", "-i", "-", "-c:a", "libvorbis", "-q:a", "6",
                     SOUNDS / "radio.ogg"], input=np.concatenate(audio).astype("<f4").tobytes(), check=True)
     manifest.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), dict(a.split("=") for a in sys.argv[2:]))

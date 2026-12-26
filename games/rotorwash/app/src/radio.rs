@@ -212,6 +212,7 @@ impl Net {
                 }
                 if !self.tension && now >= s.opens - 19.0 && s.mood == Mood::Warned {
                     self.tension = true;
+                    if crew { self.offer(now, Crew, 8.0, &["g_tense", "p_tense"]); }
                 }
             }
         }

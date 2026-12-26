@@ -42,7 +42,8 @@ from this game directory with NumPy and FFmpeg installed. The script adds
 the CC0 crowd recordings above, generates the radio noise and rifle
 reports, filters the channels and writes the Ogg Vorbis bank and index.
 No whispering: every take is a firm radio voice. `g_tense` and `p_tense`
-are whispered and not played until they are recorded again.
+were recorded again for that (flow `LDF1t8ceDPWMmtvfEZBI`). To replace a
+few takes, add `cue=TAKE_ID` for each; the rest of the bank stays.
 The game needs neither credentials nor the original takes.
 
 Other sounds are synthesised (`*.luau`).
