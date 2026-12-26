@@ -31,7 +31,7 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | .name')
-          for game in sideways hello-warp dead-miles relay-keepers bombing-bugs neon-siege stack-together downhill-rush goose-trail hexstead hidden-armies pocket-aces hollowhearth warp-theft-auto volley-trouble bubble-buddies; do
+          for game in sideways hello-warp dead-miles relay-keepers bombing-bugs neon-siege stack-together downhill-rush goose-trail hexstead hidden-armies pocket-aces hollowhearth warp-theft-auto volley-trouble bubble-buddies neon-trails; do
             if ! grep -Fxq "$game-windows" <<< "$names"; then
               echo "No complete Windows build in run $RUN_ID. Skipping publication."
               echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -80,7 +80,7 @@ jobs:
       matrix:
         game: [dead-miles, relay-keepers, bombing-bugs, neon-siege, stack-together, downhill-rush,
                goose-trail, hexstead, hidden-armies, pocket-aces, hollowhearth, warp-theft-auto,
-               volley-trouble, bubble-buddies]
+               volley-trouble, bubble-buddies, neon-trails]
     concurrency:
       group: splitscreen-club-store-${{ matrix.game }}
       cancel-in-progress: false
