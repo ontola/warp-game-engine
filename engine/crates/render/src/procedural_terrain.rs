@@ -1417,7 +1417,9 @@ impl ProceduralTerrain {
         }
         let slides = self.slides.swap(&gone, fresh, sources, self.cut_all, now_s, span_s);
         (self.cut_waits, self.cut_all) = (false, false);
-        changed.sort_unstable_by_key(|c| c.0);
+        // Stable: a slot let go and taken again is in here twice, and the
+        // last one counts. The other way round its ground is missing.
+        changed.sort_by_key(|c| c.0);
         if stats.overflow == 0 { self.settled = Some(wanted); }
         Plan { stats, changed, jobs, slides }
     }
@@ -2258,6 +2260,23 @@ mod tests {
         let mut plan = t.plan_at(&[view], now + 0.01);
         while plan.stats.pending > 0 { plan = t.plan_at(&[view], now + 0.02); }
         assert!(plan.slides.jobs.is_empty());
+    }
+
+    /// A swap that lets go of a slot and takes it again uploads the new patch.
+    #[test]
+    fn every_patch_of_a_swap_is_there_after_it() {
+        let mut t = terrain();
+        let mut view = turn_view(&t, 40.0);
+        let mut uploaded: HashMap<u32, GpuInstance> = HashMap::default();
+        let mut twice = 0;
+        for step in 0..60 {
+            view.pos += Vec3::new(0.0, 0.0, -12.0);
+            let plan = t.plan_at(&[view], f64::from(step));
+            twice = twice.max(plan.changed.windows(2).filter(|w| w[0].0 == w[1].0).count());
+            uploaded.extend(plan.changed);
+            for (n, slot) in &t.slots { assert_eq!(uploaded[slot].cluster_count, 1, "step {step}: {n:?} is missing"); }
+        }
+        assert!(twice > 20, "{twice} slots used again in one swap");
     }
 
     /// Four levels of ground swap for one another on the GPU.
