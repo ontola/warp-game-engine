@@ -1742,7 +1742,8 @@ impl Rotorwash {
         let n = (HALF * 2.0 / CELL) as i32;
         for i in 0..n * n {
             let (x, z) = (at.x - HALF + ((i % n) as f32 + 0.5) * CELL, at.z - HALF + ((i / n) as f32 + 0.5) * CELL);
-            let y = self.fly.ground(x, z).clamp(at.y - 11.0, at.y + 9.0);
+            // The land's own formula, asked 256 times, costs several ms.
+            let y = self.land.borrow_mut().rough(&self.fly, x, z).clamp(at.y - 11.0, at.y + 9.0);
             floor.fill_box(Vec3::new(x, y - 0.75, z), Vec3::new(CELL * 0.5, 0.75, CELL * 0.5), 0.0, true);
         }
         l.debris.set_occupancy(floor);

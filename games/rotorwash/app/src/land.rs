@@ -49,6 +49,8 @@ impl Memory {
     pub fn felled(&mut self, foot: Vec3) { for w in self.woods.values_mut() { w.retain(|t| t.foot != foot); } }
     /// The bare land under something that falls.
     pub fn under(&mut self, fly: &Fly, x: f32, z: f32) -> f32 { self.fallen.height(x, z, |x, z| fly.ground(x, z)) }
+    /// About as high as the bare land: remembered eight metres apart.
+    pub fn rough(&mut self, fly: &Fly, x: f32, z: f32) -> f32 { self.coarse.height(x, z, |x, z| fly.ground(x, z)) }
     /// Houses stand on the land: whatever asks for its height gets their roofs.
     pub fn with(houses: &Houses) -> Self { Self { houses: houses.clone(), ..Default::default() } }
 }
