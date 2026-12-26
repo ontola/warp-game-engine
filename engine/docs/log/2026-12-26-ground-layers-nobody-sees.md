@@ -46,10 +46,20 @@ In `field_surface`, for every game with this terrain:
 Software renderer, before against after: the village through the gunner's
 camera from 120 m, and The Pass from the front seat (two eyes of 900 x 900),
 plus four cockpit views at 1280 x 720. The mean difference is 0.003 to 0.018
-of 255, and 99% of the values differ by at most 1. The camera zoomed in on
-the mountains was not compared.
+of 255, and 99% of the values differ by at most 1. 
+On the RTX, 3029c950 against f1f82a03, gunner's camera, headless, 1822 x 1962
+an eye, four runs of 1,800 frames each in turn, ms:
 
-The gain on the RTX has not been measured yet.
+| View | Frame p50 | Frame p95 | Shade, mean |
+| --- | --- | --- | --- |
+| The Pass, widest | 9.32 to 9.19 | 11.06 to 11.00 | 5.54 to 5.20 |
+| Road to the village | 9.27 to 8.65 | 10.46 to 10.01 | 5.28 to 4.76 |
+| The Pass, zoomed x2 | 6.54 to 6.53 | 7.38 to 7.42 | 3.75 to 3.75 |
+
+Shade gains well beyond the spread between equal runs (0.04). On The Pass the
+frame gains no more than that spread, and its slowest frames stay at the
+11.1 ms limit. In stills of those three views 99.9% of the values differ by at
+most 1 of 255, the largest by 8. Not yet looked at in motion.
 
 ## Version 24 cost the processor more than version 22
 
