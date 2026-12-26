@@ -1,6 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
-  "id": "neon-trails-warp",
+  "id": "neon-trails",
+  "hidden": true,
   "title": "Neon Trails",
   "tagline": "Leave a trail. Leave no escape.",
   "developer": "Joep Meindertsma",

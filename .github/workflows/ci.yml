@@ -200,7 +200,7 @@ jobs:
         run: |
           foreach ($game in 'dead-miles','relay-keepers','bombing-bugs','neon-siege','stack-together','downhill-rush',
                              'goose-trail','hexstead','hidden-armies','pocket-aces','hollowhearth','warp-theft-auto',
-                             'volley-trouble','bubble-buddies') {
+                             'volley-trouble','bubble-buddies','neon-trails') {
             ./engine/crates/warp/tools/package-windows.ps1 -Game games/$game -Executable target/release/warp.exe -OutDirectory build/$game
             & "./build/$game/warp.exe" check "build/$game/game" --ticks 600 | Out-Host
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -235,6 +235,11 @@ jobs:
         with:
           name: volley-trouble-windows
           path: build/volley-trouble-windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: neon-trails-windows
+          path: build/neon-trails-windows.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

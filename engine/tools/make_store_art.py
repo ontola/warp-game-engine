@@ -28,6 +28,12 @@ ART = {
         "icon": ("shots/a.png", (0.09, 0.45, 0.33, 0.95)),
         "shots": ["shots/a.png", "shots/d.png", "shots/f.png", "shots/b.png"],
     },
+    "neon-trails": {
+        "title": "NEON\nTRAILS", "font": None,
+        "cover": ("shots/c.png", (0.25, 0.0, 0.75, 1.0)),
+        "icon": ("shots/c.png", (0.05, 0.35, 0.32, 0.83)),
+        "shots": ["shots/c.png", "shots/d.png", "shots/b.png", "shots/e.png"],
+    },
     "goose-trail": {
         "title": "GOOSE\nTRAIL", "font": "fonts/Cinzel-Bold.ttf",
         "cover": ("shots/06-inn.png", (0.29, 0.22, 0.71, 1.0)),
