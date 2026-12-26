@@ -807,6 +807,8 @@ struct Shell {
     /// The player's last click or key press: a browser locks the pointer
     /// only shortly after one.
     gesture: Option<Instant>,
+    /// When a resting game ([`crate::Game::rests`]) was last drawn.
+    rest_drawn: Option<Instant>,
 }
 
 /// Say in the log when the browser refuses the pointer lock (it gives no reason).
@@ -1591,7 +1593,7 @@ pub fn run(cfg: crate::Config, game: Box<dyn Game>) {
     let mut devices = Devices::new(cfg.keyboard);
     devices.pointer_enabled = cfg.pointer;
     let shell = Shell { cfg, game, devices, window: None, live: Rc::new(RefCell::new(None)), acc: 0.0, last: Instant::now(), frames: 0, started: Instant::now(), failed: false, announced: false, hidden_editor:None, switched: Some((next_presentation(), Instant::now())), exited: false, back: Default::default(), named: 0, times: Vec::new(), profiling: false, gpu_passes: Vec::new(), gpu_total: 0.0,
-        render_height: query_param("render").and_then(|h| h.parse().ok()), native_cap: None, quality: None, mobile: mobile(), lock_seen: false, lock_asked: None, game_released: false, gesture: None,
+        render_height: query_param("render").and_then(|h| h.parse().ok()), native_cap: None, quality: None, mobile: mobile(), lock_seen: false, lock_asked: None, game_released: false, gesture: None, rest_drawn: None,
         bench: crate::bench::Bench::from_query(query_param("bench").as_deref()) };
     if shell.mobile { log("phone preset: lower resolution, no bloom or contact occlusion (?quality=full turns it off)"); }
     // Safari (and every iOS browser: WebKit) cannot compile the trees'
@@ -1791,9 +1793,12 @@ impl Shell {
         while self.acc >= step && steps < 6 {
             self.acc -= step;
             steps += 1;
-            self.game.pointer(self.devices.pointer(), size);
+            let pointer = self.devices.pointer();
+            if pointer.moved || pointer.pressed || pointer.right_pressed || pointer.wheel != 0.0 { splitscreen_club::idle::heard(); }
+            self.game.pointer(pointer, size);
             self.devices.layout = self.game.key_layout();
             let mut devices = self.devices.device_controls(step);
+            crate::input::heard(&devices);
             // Back is the host's: the game never sees it, nor RB/LB under it.
             // The room comes on Back's release, so Back + RB/LB go straight
             // on to another game ([`crate::back_chord`]).
@@ -1807,6 +1812,10 @@ impl Shell {
                     None => None,
                 };
                 let why = why.or_else(|| take_report_key().then_some(Exit::ReportBug));
+                let why = why.or_else(|| (self.bench.is_none() && !self.game.shown_by_page() && splitscreen_club::idle::gone()).then(|| {
+                    log(&format!("{}: nobody has played for {} minutes; back to the room", self.cfg.title, splitscreen_club::idle::quiet().as_secs() / 60));
+                    Exit::Back
+                }));
                 if let Some(why) = why && exit(why) {
                     self.exited = true;
                     self.game.web_parked(true);
@@ -1830,6 +1839,12 @@ impl Shell {
         // ticks but is not drawn (see `curtain`).
         if curtain_covers() || (first_cover() && SHOWN.with(std::cell::Cell::get)) { return Ok(()); }
         let tick_ms = ms(t_tick);
+        // Nobody plays: the last picture stays ([`crate::Game::rests`]).
+        if self.bench.is_none() && self.switched.is_none() && live.renderer.is_some() && self.game.rests(true, false) {
+            if let Some(q) = &mut self.quality { q.idle(); }
+            if self.rest_drawn.is_some_and(|t| t.elapsed() < crate::RESTING_DRAW_EVERY) { return Ok(()); }
+            self.rest_drawn = Some(Instant::now());
+        } else { self.rest_drawn = None; }
         let alpha = (self.acc / step).clamp(0.0, 1.0);
         let split = self.game.split();
         // The first scene upload blocks for seconds: show it first.

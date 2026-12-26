@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use sideways::race::Control;
 use std::time::Instant;
 
-pub use splitscreen_club::{button, Client, Command, Pad, Seat, State};
+pub use splitscreen_club::{idle, button, Client, Command, Pad, Seat, State};
 
 /// One seat's controller as Sideways reads it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

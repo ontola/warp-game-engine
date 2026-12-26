@@ -370,6 +370,8 @@ impl Live {
             let Ok(Request { job, reply }) = self.jobs.try_recv() else { return };
             // Timed out on the server side: the caller was told nothing changed.
             if reply.is_closed() { continue; }
+            // Whoever changes the game from outside is there too.
+            splitscreen_club::idle::heard();
             let answer = match job {
                 Job::State => Answer::Value(game.state()),
                 Job::Call { tool, args } => Answer::Done(game.call(&tool, &args)),

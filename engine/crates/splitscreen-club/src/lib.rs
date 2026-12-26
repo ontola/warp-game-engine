@@ -18,6 +18,7 @@ pub mod artwork;
 pub mod party;
 pub mod load;
 pub mod perf;
+pub mod idle;
 
 const STALE: Duration = Duration::from_millis(250);
 const BUTTON_MASK: u16 = 0x3fff;
@@ -306,6 +307,7 @@ impl State {
             "controller_frame" => {
                 self.frames.clear();
                 self.frame_at = Some(now);
+                idle::controllers(msg["controllers"].as_array().map_or(&[], Vec::as_slice));
                 for frame in msg["controllers"].as_array().into_iter().flatten() {
                     let token = text(frame, "controller");
                     if !token.is_empty() { self.frames.entry(token).or_insert_with(|| frame.clone()); }
@@ -314,6 +316,7 @@ impl State {
             }
             "prepare" => {
                 if text(&msg, "game") != self.game_id || session.is_empty() || session == self.session { return vec![]; }
+                idle::heard();
                 let mut commands = vec![];
                 if !self.session.is_empty() { commands.push(Command::Dispose { session: self.session.clone() }); }
                 self.session = session.clone();
@@ -325,9 +328,9 @@ impl State {
                 commands.push(Command::Prepare { session, seats: self.seats() });
                 commands
             }
-            "start" if self.phase == "ready" => { self.phase = "running".into(); self.hold_buttons(); vec![Command::Start { session }] }
+            "start" if self.phase == "ready" => { idle::heard(); self.phase = "running".into(); self.hold_buttons(); vec![Command::Start { session }] }
             "pause" if self.phase == "running" => { self.phase = "paused".into(); self.hold_buttons(); vec![Command::Pause { session }] }
-            "resume" if self.phase == "paused" => { self.phase = "running".into(); self.hold_buttons(); vec![Command::Resume { session }] }
+            "resume" if self.phase == "paused" => { idle::heard(); self.phase = "running".into(); self.hold_buttons(); vec![Command::Resume { session }] }
             "dispose" => { self.phase = "idle".into(); self.session.clear(); self.neutralize(); vec![Command::Dispose { session }] }
             "party_updated" => {
                 for key in ["seats", "players", "presence"] { self.party[key] = msg.get(key).cloned().unwrap_or_else(|| json!([])); }
@@ -343,14 +346,17 @@ impl State {
                 self.party["players"] = json!(players);
                 vec![Command::PlayersUpdated { seats: self.seats() }]
             }
-            "setting_changed" => vec![Command::Setting { key: text(&msg, "key"), value: msg.get("value").cloned().unwrap_or(Value::Null) }],
+            "setting_changed" => { idle::heard(); vec![Command::Setting { key: text(&msg, "key"), value: msg.get("value").cloned().unwrap_or(Value::Null) }] }
             "player_settings" => vec![Command::PlayerSettings { player_id: text(&msg, "player_id"), values: msg.get("values").cloned().unwrap_or_else(|| json!({})) }],
             "companion_message" => match msg.get("data") {
-                Some(data) if !text(&msg, "player_id").is_empty() => vec![Command::CompanionMessage { player_id: text(&msg, "player_id"), data: data.clone() }],
+                Some(data) if !text(&msg, "player_id").is_empty() => {
+                    idle::phone(&text(&msg, "player_id"), data);
+                    vec![Command::CompanionMessage { player_id: text(&msg, "player_id"), data: data.clone() }]
+                }
                 _ => vec![],
             },
             "companion_presence" if !text(&msg, "player_id").is_empty() => vec![Command::CompanionPresence { player_id: text(&msg, "player_id"), connected: msg["connected"].as_bool().unwrap_or(false) }],
-            "action_triggered" if !self.session.is_empty() => vec![Command::Action { key: text(&msg, "key"), player_id: text(&msg, "player_id") }],
+            "action_triggered" if !self.session.is_empty() => { idle::heard(); vec![Command::Action { key: text(&msg, "key"), player_id: text(&msg, "player_id") }] }
             "error" => vec![Command::Error(text(&msg, "message"))],
             _ => vec![],
         }
@@ -379,6 +385,8 @@ pub struct Client {
     held: std::collections::VecDeque<Incoming>,
     /// A `prepare` seen ahead by [`Client::loading`]: whose progress to report.
     loading_session: Option<String>,
+    /// When [`Client::back_when_gone`] last asked for the lobby.
+    gone_at: Option<Instant>,
 }
 
 impl Client {
@@ -393,7 +401,7 @@ impl Client {
         std::thread::Builder::new().name("splitscreen-club".into()).spawn(move || {
             if let Err(error) = transport(config, send_rx, &recv_tx) { let _ = recv_tx.send(Incoming::Disconnected(error)); }
         }).map_err(|e| format!("Cannot start Splitscreen Club connection thread: {e}"))?;
-        Ok(Self { state, launched_by_daemon, rumble_quiet: BTreeMap::new(), outgoing, incoming, held: Default::default(), loading_session: None })
+        Ok(Self { state, launched_by_daemon, rumble_quiet: BTreeMap::new(), outgoing, incoming, held: Default::default(), loading_session: None, gone_at: None })
     }
 
     pub fn poll(&mut self) -> Vec<Command> {
@@ -420,7 +428,21 @@ impl Client {
         let phase = match self.state.phase.as_str() { "running" => perf::Phase::Running, "paused" => perf::Phase::Paused, _ => perf::Phase::Other };
         perf::session(&self.state.session, phase);
         if self.state.connected && let Some(msg) = perf::due() { let _ = self.send_json(msg); }
+        self.back_when_gone(idle::gone(), Instant::now());
         commands
+    }
+
+    /// Nobody has touched anything for a while ([`idle`]): back to the
+    /// lobby, as the players' own Back does, so the match waits for them and
+    /// the graphics card rests. Asked again every minute the host leaves the
+    /// game running. Only for a game a host started: a playtest keeps its
+    /// window.
+    fn back_when_gone(&mut self, gone: bool, now: Instant) {
+        if !gone || !self.launched_by_daemon || !self.state.is_running() { self.gone_at = None; return; }
+        if self.gone_at.is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(60)) { return; }
+        self.gone_at = Some(now);
+        println!("[splitscreen-club] nobody has played for {} minutes: back to the lobby", idle::quiet().as_secs() / 60);
+        let _ = self.request_overlay();
     }
 
     /// Startup progress for the host's loading screen, before the game
@@ -754,6 +776,29 @@ mod tests {
         assert!(!report.contains(secret), "{report}");
     }
 
+    #[test]
+    fn a_game_nobody_plays_asks_for_the_lobby_once_a_minute() {
+        let (outgoing, sent) = mpsc::channel();
+        let (_keep, incoming) = mpsc::channel();
+        let mut client = Client { state: running(), launched_by_daemon: true, rumble_quiet: BTreeMap::new(), outgoing, incoming, held: Default::default(), loading_session: None, gone_at: None };
+        let asked = || sent.try_iter().filter(|m| m["type"] == "request_overlay").count();
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        client.back_when_gone(false, at(0));
+        assert_eq!(asked(), 0);
+        for s in 1..30 { client.back_when_gone(true, at(s)); }
+        assert_eq!(asked(), 1);
+        client.back_when_gone(true, at(62));
+        assert_eq!(asked(), 1, "again while the host leaves it running");
+        client.state.phase = "paused".into();
+        client.back_when_gone(true, at(200));
+        assert_eq!(asked(), 0, "paused: it is in the lobby");
+        client.state.phase = "running".into();
+        client.launched_by_daemon = false;
+        client.back_when_gone(true, at(300));
+        assert_eq!(asked(), 0, "a playtest keeps its window");
+    }
+
     fn prepare() -> Value { json!({"type":"prepare", "game":"sideways", "session":"s1",
         "seats":[{"index":3,"controller":"pad-b","occupant":{"kind":"local","player_id":"p2"}}, {"index":0,"controller":"pad-a","occupant":{"kind":"local","player_id":"p1"}}],
         "players":[{"id":"p1","name":"Joep","couch":0},{"id":"p2","name":"Two","couch":1}]}) }
@@ -862,7 +907,7 @@ mod tests {
     fn rumble_runs_only_in_a_running_session_and_sends_one_stop() {
         let (outgoing, sent) = mpsc::channel();
         let (_receive, incoming) = mpsc::channel();
-        let mut client = Client { state: State::new("sideways".into()), launched_by_daemon:true, rumble_quiet: BTreeMap::new(), outgoing, incoming, held: Default::default(), loading_session: None };
+        let mut client = Client { state: State::new("sideways".into()), launched_by_daemon:true, rumble_quiet: BTreeMap::new(), outgoing, incoming, held: Default::default(), loading_session: None, gone_at: None };
         client.rumble(0, 1.0, 0.5, 0.2).unwrap();
         assert!(sent.try_recv().is_err(), "not running: nothing sent");
         client.state = running();
@@ -880,7 +925,7 @@ mod tests {
     fn startup_progress_reports_against_a_prepare_read_ahead() {
         let (outgoing, sent) = mpsc::channel();
         let (receive, incoming) = mpsc::channel();
-        let mut client = Client { state: State::new("sideways".into()), launched_by_daemon:true, rumble_quiet: BTreeMap::new(), outgoing, incoming, held: Default::default(), loading_session: None };
+        let mut client = Client { state: State::new("sideways".into()), launched_by_daemon:true, rumble_quiet: BTreeMap::new(), outgoing, incoming, held: Default::default(), loading_session: None, gone_at: None };
         client.loading(20, "opening the window");
         assert!(sent.try_recv().is_err(), "no session yet: nothing to report against");
         receive.send(Incoming::Json(json!({"type":"welcome","protocol_version":1}), Instant::now())).unwrap();
@@ -899,7 +944,7 @@ mod tests {
     fn live_control_is_offered_with_its_token_file() {
         let (outgoing, sent) = mpsc::channel();
         let (_receive, incoming) = mpsc::channel();
-        let client = Client { state: State::new("neon-siege".into()), launched_by_daemon:true, rumble_quiet: BTreeMap::new(), outgoing, incoming, held: Default::default(), loading_session: None };
+        let client = Client { state: State::new("neon-siege".into()), launched_by_daemon:true, rumble_quiet: BTreeMap::new(), outgoing, incoming, held: Default::default(), loading_session: None, gone_at: None };
         client.declare_commands("Change it live", &[], Some(std::path::Path::new("/tmp/warp-live/neon-siege.json"))).unwrap();
         assert_eq!(sent.try_recv().unwrap(), json!({"type":"declare_commands","description":"Change it live","examples":[],"mcp":"/tmp/warp-live/neon-siege.json"}));
         client.declare_commands("Items", &["give me 1 bread"], None).unwrap();
@@ -910,7 +955,7 @@ mod tests {
     fn phone_screens_and_more_than_four_seats() {
         let (outgoing, sent) = mpsc::channel();
         let (_receive, incoming) = mpsc::channel();
-        let client = Client { state: State::new("pocket-aces".into()), launched_by_daemon:true, rumble_quiet: BTreeMap::new(), outgoing, incoming, held: Default::default(), loading_session: None };
+        let client = Client { state: State::new("pocket-aces".into()), launched_by_daemon:true, rumble_quiet: BTreeMap::new(), outgoing, incoming, held: Default::default(), loading_session: None, gone_at: None };
         client.declare_companion("/games/pocket-aces/phone", "index.html").unwrap();
         assert_eq!(sent.try_recv().unwrap(), json!({"type":"declare_companion","root":"/games/pocket-aces/phone","entry":"index.html"}));
         client.companion_message(Some("p1"), json!({"hand":[1,2]})).unwrap();
@@ -935,7 +980,7 @@ mod tests {
     fn queued_prepares_and_dispose_do_not_overtake_ready_handling() {
         let (outgoing, sent) = mpsc::channel();
         let (receive, incoming) = mpsc::channel();
-        let mut client = Client { state: State::new("sideways".into()), launched_by_daemon:true, rumble_quiet: BTreeMap::new(), outgoing, incoming, held: Default::default(), loading_session: None };
+        let mut client = Client { state: State::new("sideways".into()), launched_by_daemon:true, rumble_quiet: BTreeMap::new(), outgoing, incoming, held: Default::default(), loading_session: None, gone_at: None };
         let now=Instant::now();
         let mut second=prepare(); second["session"]=json!("s2");
         for msg in [json!({"type":"welcome","protocol_version":1,"party":{}}),prepare(),second,json!({"type":"dispose","session":"s2"})] {

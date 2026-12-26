@@ -811,3 +811,39 @@ fn a_player_on_a_phone_alone_sits_down_and_walks_with_their_page() {
     }
     assert!(ticks > 60 * 15, "not while they may still be looking at the room");
 }
+
+/// Nobody there: the room goes dark and is not drawn, but still hears the
+/// host. The press that wakes it does nothing else, and the next one counts.
+#[test]
+fn the_press_that_wakes_a_dark_room_only_wakes_it() {
+    let party = json!({
+        "players": [{"id": "p0", "name": "Joep", "color": "#e36c76", "skin_color": "#f5e9be", "couch": 0}],
+        "seats": [{"index": 0, "occupant": {"kind": "local", "player_id": "p0"}, "controller": "pad-a"}],
+        "library": [{"id": "spaceracer", "title": "Space Racer", "color": "#38d6ff"}],
+        "playlist": {"entries": [{"game": "spaceracer", "title": "Space Racer"}], "current": null},
+    });
+    let (url, to_lobby, from_lobby) = fake_host(party);
+    let config = splitscreen_club::lobby::Config { url, lobby_id: "game-room".into(), token: "secret".into(), links_base: String::new() };
+    let mut lobby = Lobby::connect_with(options(), config).unwrap();
+    run_until(&mut lobby, |l| l.accepts_input() && l.world.player("p0").is_some());
+    for _ in 0..60 { tick(&mut lobby); }
+    let press = |b: u32| json!({"type": "controller_frame", "controllers": [{"controller": "pad-a", "buttons": b, "axes": [0, 0, 0, 0, 0, 0]}]});
+    let start = |m: &Value| m["type"] == "next" || m["type"] == "play_next";
+    lobby.world.player_mut("p0").unwrap().x = 0.0;
+    to_lobby.send(press(0)).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    lobby.update(1.0 / 60.0);
+    lobby.go_dark();
+    // Y at the TV starts the next game, but this one lights the room.
+    to_lobby.send(press(8)).unwrap();
+    run_until(&mut lobby, |l| !l.is_dark());
+    for _ in 0..10 { tick(&mut lobby); lobby.update(1.0 / 60.0); }
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!from_lobby.try_iter().any(|m| start(&m)), "the wake press started a game");
+    to_lobby.send(press(0)).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    lobby.update(1.0 / 60.0);
+    to_lobby.send(press(8)).unwrap();
+    let mut started = false;
+    run_until(&mut lobby, |_| { started |= from_lobby.try_iter().any(|m| start(&m)); started });
+}

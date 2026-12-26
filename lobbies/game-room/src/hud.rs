@@ -224,6 +224,7 @@ pub fn draw(lobby: &Lobby, size: [u32; 2], _alpha: f32) -> HudDrawList {
         crate::paint::panel(&mut c, [w / 2.0 - bw / 2.0, 24.0, bw, fs + 28.0], scale);
         text(&mut c, msg, [w / 2.0 - bw / 2.0 + 24.0, 24.0 + fs + 6.0], fs, AMBER);
     }
+    dark(lobby, &mut c, size, scale);
     list
 }
 
@@ -281,6 +282,25 @@ fn item_hints(lobby: &Lobby, c: &mut Canvas, view_proj: Mat4, size: [u32; 2]) {
         badge(c, at, factor, "B", lobby.keyboard_half(&p.id), label, 0.0, size);
     }
     c.over();
+}
+
+/// The room going dark because nobody is there (rest.rs), over everything.
+/// Black, so an OLED is off, with one dim line that stands somewhere else
+/// each time it is drawn (every ten seconds), so it burns in nowhere.
+fn dark(lobby: &Lobby, c: &mut Canvas, size: [u32; 2], scale: f32) {
+    let k = lobby.rest.dark();
+    if k <= 0.0 { return; }
+    c.over();
+    let (w, h) = (size[0] as f32, size[1] as f32);
+    c.rect([0.0, 0.0, w, h], Color { r: 0.0, g: 0.0, b: 0.0, a: k });
+    if k < 1.0 { return; }
+    let fs = (26.0 * scale).floor();
+    let msg = "Splitscreen Club is resting  ·  Press any button";
+    let mw = width(msg, fs);
+    let step = (lobby.time / 10.0).floor();
+    let at = |k: f32| (step * k).fract();
+    c.over();
+    text(c, msg, [(w - mw).max(0.0) * (0.1 + 0.8 * at(0.618_034)), h * (0.2 + 0.6 * at(0.754_878))], fs, DIM.with_alpha(0.7));
 }
 
 /// A hint over something in the room (an item's "B Pick up", "B Throw"):

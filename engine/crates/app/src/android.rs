@@ -634,7 +634,7 @@ pub fn run(cfg: crate::Config, game: Box<dyn Game>) {
     devices.pointer_enabled = cfg.pointer;
     let mobile = mobile();
     if mobile { log("phone preset: lower resolution, no RSM, bloom or contact occlusion (quality=full turns it off)"); }
-    let shell = Shell { cfg, game, devices, acc: 0.0, last: Instant::now(), frames: 0, started: Instant::now(), announced: false, switched: None, exited: false, back: Default::default(), named: 0,
+    let shell = Shell { cfg, game, devices, acc: 0.0, last: Instant::now(), frames: 0, started: Instant::now(), announced: false, switched: None, exited: false, rest_drawn: None, back: Default::default(), named: 0,
         times: Vec::new(), render_height: query_param("render").and_then(|h| h.parse().ok()), quality: None, mobile, profiling: false, gpu_passes: Vec::new(), gpu_total: 0.0,
         upscale: query_param("upscale").and_then(|m| m.parse().map_err(|e: String| log(&e)).ok()).filter(|m| *m != render::upscale::UpscaleMode::Native),
         bench: crate::bench::Bench::from_query(query_param("bench").as_deref()) };
@@ -1247,6 +1247,8 @@ struct Shell {
     announced: bool,
     switched: Option<Instant>,
     exited: bool,
+    /// When a resting game ([`crate::Game::rests`]) was last drawn.
+    rest_drawn: Option<Instant>,
     /// Back and its chords in a game: the room comes on Back's release.
     back: crate::back_chord::BackChords,
     /// The [`set_players`] version the running game has.
@@ -1313,8 +1315,11 @@ impl Shell {
         while self.acc >= step && *steps < 6 {
             self.acc -= step;
             *steps += 1;
-            self.game.pointer(self.devices.pointer(), size);
+            let pointer = self.devices.pointer();
+            if pointer.moved || pointer.pressed || pointer.right_pressed || pointer.wheel != 0.0 { splitscreen_club::idle::heard(); }
+            self.game.pointer(pointer, size);
             let mut devices = self.devices.device_controls(step);
+            crate::input::heard(&devices);
             // Back is the host's: the game never sees it, nor RB/LB under it.
             // The room comes on Back's release, so Back + RB/LB go straight
             // on to another game ([`crate::back_chord`]).
@@ -1327,6 +1332,10 @@ impl Shell {
                     Some(crate::back_chord::BackAction::Voice) => None,
                     None => None,
                 };
+                let why = why.or_else(|| (self.bench.is_none() && !self.game.shown_by_page() && splitscreen_club::idle::gone()).then(|| {
+                    log(&format!("{}: nobody has played for {} minutes; back to the room", self.cfg.title, splitscreen_club::idle::quiet().as_secs() / 60));
+                    Exit::Back
+                }));
                 if let Some(why) = why && exit(why) { self.exited = true; }
             }
             self.game.devices(&devices);
@@ -1353,6 +1362,12 @@ impl Shell {
         if *steps == 6 { self.acc = 0.0; }
         TAKES.with(|t| t.set(self.game.takes_joins()));
         let tick_ms = ms(t_tick);
+        // Nobody plays: the last picture stays ([`crate::Game::rests`]).
+        if self.bench.is_none() && self.switched.is_none() && live.renderer.is_some() && self.game.rests(true, false) {
+            if let Some(q) = &mut self.quality { q.idle(); }
+            if self.rest_drawn.is_some_and(|t| t.elapsed() < crate::RESTING_DRAW_EVERY) { return Ok(()); }
+            self.rest_drawn = Some(Instant::now());
+        } else { self.rest_drawn = None; }
         let alpha = (self.acc / step).clamp(0.0, 1.0);
         let split = self.game.split();
         if live.renderer.is_none() && !self.announced {

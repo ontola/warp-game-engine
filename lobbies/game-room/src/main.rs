@@ -5,7 +5,7 @@
 //!   game-room play [--players 1] [--bots 3] [--fullscreen]
 //!   game-room bake-light --out room-light.bin
 //!   game-room loading-shot --out loading.png [--size 2400x1080] [--css 2.75] [--pads N] [--ready N] [--code K7MQ2X] [--fraction 0.4] [--no-poster] [--nod 0.5]
-//!   game-room live-shot --out room.png [--ticks 180] [--bots 3] [--items] [--fx [--fx-ticks 8]] [--mouse X,Y] [--mouse-menu] [--pending NAME] [--queue TITLE] [--loading TITLE] [--keys] [--catalog] [--back-menu] [--keyboard] [--shelf] [--crossfade] [--beat BPM [--at-beat N]] [--bug]
+//!   game-room live-shot --out room.png [--ticks 180] [--bots 3] [--items] [--fx [--fx-ticks 8]] [--mouse X,Y] [--mouse-menu] [--pending NAME] [--queue TITLE] [--loading TITLE] [--keys] [--catalog] [--back-menu] [--keyboard] [--shelf] [--crossfade] [--beat BPM [--at-beat N]] [--bug] [--resting]
 //!
 //! For now the room comes from the Godot lobby's export (tools/
 //! warp_export.gd in gamenight/lobbies/game-room), so both engines draw the
@@ -147,6 +147,8 @@ fn run() -> Result<(), String> {
         }
         // `--ui-dp N`: the overlay as on a screen N dp high (a phone: 400).
         if let Some(dp) = arg("--ui-dp").and_then(|v| v.parse::<f32>().ok()) { game_room::hud::set_ui_scale(game_room::hud::ui_for_dp(dp)); }
+        // `--resting`: dark, as after a while without input (rest.rs).
+        if flag("--resting") { splitscreen_club::idle::set_minutes(1e-4); lobby.go_dark(); }
         // `--no-pads`: no controller connected (a browser on a laptop).
         if flag("--no-pads") { lobby.join_with = game_room::live::JoinWith::Key("ENTER"); }
         // `--no-jukebox`: the room as the browser host shows it (the online

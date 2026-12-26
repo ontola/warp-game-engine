@@ -405,6 +405,9 @@ pub mod page {
                 h.dirty = true;
             }
         }
+        // Whoever plays on a phone alone touches no device here: never take
+        // their game back to the room for that.
+        if h.on_screen.is_some() && h.phone.contains(&true) { splitscreen_club::idle::heard(); }
         // A sign of life per seat for the cloud room (its `idle`): any button
         // held, stick moved or trigger pulled on the seat's own device.
         for i in 0..h.bound.len() {
@@ -1029,6 +1032,7 @@ pub mod page {
             }
         }
         fn pointer(&mut self, pointer: app::Pointer, size: [u32; 2]) { self.lobby.pointer(pointer, size); }
+        fn rests(&mut self, focused: bool, covered: bool) -> bool { self.lobby.rests(focused, covered) }
         // The visit field over the QR code types with the keyboard.
         fn text_input(&self) -> bool { self.lobby.text_input() }
         fn text(&mut self, event: app::TextEvent) { self.lobby.text(event); }
@@ -1895,6 +1899,8 @@ pub mod page {
                 }
             }
         });
+        // `?idle=MINUTES`: how long without input until the room rests (0: never).
+        if let Some(minutes) = app::web::query_param("idle").and_then(|v| v.parse().ok()) { splitscreen_club::idle::set_minutes(minutes); }
         app::web::on_exit(leave);
         app::web::on_devices(|d| with(|h| devices(h, d)));
         // Once the room is up, a game loading shows on the room's own card
