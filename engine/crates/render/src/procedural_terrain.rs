@@ -934,6 +934,8 @@ pub struct ProceduralTerrain {
     /// Since the last swap one view cut to another place, or all did.
     cut_waits: bool,
     cut_all: bool,
+    /// The patches of a cut that still slide.
+    landing: Option<HashSet<u32>>,
     /// What the last plan said, for a frame that makes none.
     stats: Stats,
     clock: web_time::Instant,
@@ -986,6 +988,8 @@ pub struct Plan {
     jobs: Vec<Job>,
     /// The patches on their way into their own shape (Settings::morph_s).
     slides: Slides,
+    /// The ground of a cut is in its place: what sun maps kept of it is not.
+    landed: bool,
 }
 
 /// Node samples per cache generation before the oldest is dropped.
@@ -1001,7 +1005,7 @@ impl ProceduralTerrain {
         let instances = (0..capacity).map(|slot| hidden_instance(&spec, slot)).collect();
         let sel = Some(Selector { spec: spec.clone(), settings, sun: None, lod: 1.0, samples: Default::default(), measured: Default::default() });
         ProceduralTerrain { sun: None, free: (0..spec.capacity).rev().collect(), instances, spec, settings, slots: HashMap::default(), sel, worker: None, stale: false,
-            hidden: HashMap::default(), selection: None, settled: None, shown: HashMap::default(), slides: slide::Slides::new(capacity), eyes: Vec::new(), cut_waits: false, cut_all: false, stats: Stats::default(), clock: web_time::Instant::now() }
+            hidden: HashMap::default(), selection: None, settled: None, shown: HashMap::default(), slides: slide::Slides::new(capacity), eyes: Vec::new(), cut_waits: false, cut_all: false, landing: None, stats: Stats::default(), clock: web_time::Instant::now() }
     }
 
     /// Choose the patches on a worker thread from now on. A frame then plans
@@ -1353,7 +1357,9 @@ impl ProceduralTerrain {
         let settled = self.settled.as_ref().is_some_and(|s| Arc::ptr_eq(s, &wanted));
         if settled || (!self.cut_waits && self.slides.holds(now_s, span_s)) {
             stats.pending = usize::from(!settled);
-            return Plan { stats, changed: Vec::new(), jobs: Vec::new(), slides: self.slides.go_on(now_s, span_s) };
+            let slides = self.slides.go_on(now_s, span_s);
+            let landed = self.landed(&slides, &[]);
+            return Plan { stats, changed: Vec::new(), jobs: Vec::new(), slides, landed };
         }
         let mut changed: Vec<(u32, GpuInstance)> = Vec::new();
         let mut jobs = Vec::new();
@@ -1376,7 +1382,9 @@ impl ProceduralTerrain {
                 stats.built += 1;
             }
             stats.pending = wanted.len() - self.slots.keys().filter(|k| wanted.contains(*k)).count() - self.hidden.len();
-            return Plan { stats, changed, jobs, slides: self.slides.go_on(now_s, span_s) };
+            let slides = self.slides.go_on(now_s, span_s);
+            let landed = self.landed(&slides, &[]);
+            return Plan { stats, changed, jobs, slides, landed };
         }
         // Swap: everything wanted is built by the end of this frame (or the
         // pool has no room to build ahead, which is the old behaviour).
@@ -1416,12 +1424,28 @@ impl ProceduralTerrain {
             stats.built += 1;
         }
         let slides = self.slides.swap(&gone, fresh, sources, self.cut_all, now_s, span_s);
-        (self.cut_waits, self.cut_all) = (false, false);
+        // A selection still on its way from the last place does not end a cut.
+        let here = self.eyes.iter().all(|e| selection.views.iter().any(|v| v.pos.distance(*e) < CUT_M));
+        if self.cut_waits && here {
+            self.landing = Some(slides.jobs.iter().map(|j| j.slot).collect());
+            (self.cut_waits, self.cut_all) = (false, false);
+        }
+        let landed = self.landed(&slides, &gone);
         // Stable: a slot let go and taken again is in here twice, and the
         // last one counts. The other way round its ground is missing.
         changed.sort_by_key(|c| c.0);
         if stats.overflow == 0 { self.settled = Some(wanted); }
-        Plan { stats, changed, jobs, slides }
+        Plan { stats, changed, jobs, slides, landed }
+    }
+
+    /// Whether the last patch of a cut comes to rest in this batch.
+    fn landed(&mut self, slides: &Slides, gone: &[u32]) -> bool {
+        let Some(landing) = &mut self.landing else { return false };
+        for slot in gone { landing.remove(slot); }
+        for j in slides.jobs.iter().filter(|j| j.state == slide::DONE) { landing.remove(&j.slot); }
+        let landed = landing.is_empty();
+        if landed { self.landing = None; }
+        landed
     }
 
     /// Choose this frame's patches, build the new ones on the GPU and hide
@@ -1434,7 +1458,7 @@ impl ProceduralTerrain {
         }
         // The last slides are not drawn yet: they read the ground on screen.
         if renderer.terrain_slides_wait() { return Ok(self.stats); }
-        let Plan { stats, changed, jobs, slides } = self.plan(views);
+        let Plan { stats, changed, jobs, slides, landed } = self.plan(views);
         self.stats = stats;
         // One upload from the first changed slot to the last: freed slots are
         // scattered, and every separate write costs more than the bytes between.
@@ -1443,6 +1467,7 @@ impl ProceduralTerrain {
             renderer.write_procedural_instances(gpu, (self.spec.first_instance + first) as usize, &self.instances[first as usize..=last as usize])?;
         }
         if !jobs.is_empty() || !slides.jobs.is_empty() { renderer.queue_procedural_terrain(jobs, slides)?; }
+        if landed { renderer.redraw_sun_maps(); }
         Ok(stats)
     }
 }
@@ -2277,6 +2302,38 @@ mod tests {
             for (n, slot) in &t.slots { assert_eq!(uploaded[slot].cluster_count, 1, "step {step}: {n:?} is missing"); }
         }
         assert!(twice > 20, "{twice} slots used again in one swap");
+    }
+
+    /// A cut has the sun maps redrawn once, when its own ground is at rest;
+    /// flying on never does.
+    #[test]
+    fn only_a_cut_lands_and_it_lands_once() {
+        let mut t = terrain();
+        let mut view = turn_view(&t, 40.0);
+        let still = TerrainView { pos: view.pos, ..view };
+        let mut now = 0.0;
+        for _ in 0..80 { now += 0.05; t.plan_at(&[view, still], now); }
+        for _ in 0..80 {
+            view.pos += Vec3::new(0.0, 0.0, -1.0);
+            now += 0.05;
+            assert!(!t.plan_at(&[view, still], now).landed);
+        }
+        // One view cuts: its ground slides, and lands when that is done.
+        for (both, waits) in [(false, true), (true, false)] {
+            view.pos.x += 3000.0;
+            let views = [view, if both { TerrainView { pos: view.pos, ..still } } else { still }];
+            let (mut landed, mut slid) = (0, false);
+            for _ in 0..80 {
+                now += 0.05;
+                let plan = t.plan_at(&views, now);
+                slid |= plan.slides.jobs.iter().any(|j| j.state == slide::GOES_ON);
+                if plan.landed {
+                    landed += 1;
+                    assert!(plan.slides.jobs.iter().all(|j| j.state == slide::DONE), "at rest");
+                }
+            }
+            assert_eq!((landed, slid), (1, waits), "all views cut: {both}");
+        }
     }
 
     /// Four levels of ground swap for one another on the GPU.
