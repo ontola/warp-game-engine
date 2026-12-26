@@ -1662,7 +1662,9 @@ impl Rotorwash {
         let time = self.world.tick as f32 / TICK_HZ;
         let blast = render::blast::Blast { dust_radius: radius * 1.5, cluster: radius > 8.0, smoke, light_range: Some(light), ..render::blast::Blast::new(pos, radius, Vec3::new(1.0, 0.62, 0.22)) };
         let fly = &self.fly;
-        let ground = |at: Vec3, reach: f32| { let h = fly.ground(at.x, at.z); (at.y >= h - 0.5 && at.y - h <= reach).then_some(h) };
+        // Two hundred heights for its dust: the remembered ones will do.
+        let land = &self.land;
+        let ground = |at: Vec3, reach: f32| { let h = land.borrow_mut().rough(fly, at.x, at.z); (at.y >= h - 0.5 && at.y - h <= reach).then_some(h) };
         render::blast::explode(&mut self.fx, Some(&mut self.sparks), time, &blast, &ground);
     }
     /// Earth thrown up, `size` metres wide at its foot and several times as high.

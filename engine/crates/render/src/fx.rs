@@ -362,7 +362,12 @@ impl Effects {
     /// Low ground dust, using the existing lit billow shader. Travel eases out
     /// on the GPU; overload skips new dust rather than erasing existing trails.
     pub fn ground_dust(&mut self,time:f32,pos:Vec3,travel:Vec3,radius:f32) {
-        if self.dust_capacity(time)==0 {return;}
+        if self.dust_capacity(time)>0 {self.dust_puff(time,pos,travel,radius);}
+    }
+
+    /// The same for a caller that has asked [`Self::dust_capacity`] itself:
+    /// that looks at every puff, too much to do again for each new one.
+    pub(crate) fn dust_puff(&mut self,time:f32,pos:Vec3,travel:Vec3,radius:f32) {
         let seed=self.f();let life=self.range(0.85,1.25);
         self.additive(Puff {
             center_kind:pos.extend(SMOKE).to_array(),
