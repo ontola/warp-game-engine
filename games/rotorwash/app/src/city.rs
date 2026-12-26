@@ -332,12 +332,15 @@ pub fn stage(m: &Look) -> Vec<Primitive> {
     o.push(block(m.cloth[2], at(v(0.0, h * 0.5 - 0.06, d - 0.03)), v(w * 2.0 - 0.04, h - 0.12, 0.03)));
     for s in [-1.0f32, 1.0] {
         o.push(block(m.cloth[2], at(v(s * (w - 0.03), h * 0.5 - 0.06, 0.0)), v(0.03, h - 0.12, d * 2.0 - 0.04)));
-        // Cloth behind it on poles, open in the middle.
+        // Cloth behind it on poles.
         o.push(block(m.cloth[1], at(v(s * 2.75, h + 1.35, -d + 0.10)), v(2.7, 2.3, 0.03)));
         for x in [1.4f32, 4.1] { o.push(rod(m.metal, v(s * x, h, -d + 0.06), v(s * x, h + 2.6, -d + 0.06), 0.035)); }
         for y in [h, h + 0.92] { o.push(block(m.metal, at(v(s * (w - 0.5), y + 0.45, d - 0.55)), v(0.62, 0.88, 0.55))); o.push(lathe(m.line, &[(0.0, 0.0), (0.10, 0.03), (0.20, 0.0)], 16, at(v(s * (w - 0.5), y + 0.45, d - 0.265)) * Affine3A::from_rotation_x(PI * 0.5))); }
     }
     o.push(rod(m.metal, v(-4.1, h + 2.6, -d + 0.06), v(4.1, h + 2.6, -d + 0.06), 0.035));
+    // A curtain in the opening, which the team leaves through: against the dark
+    // street nobody could see the VIP speak.
+    o.push(block(m.cloth[1], at(v(0.0, h + 1.35, -d - 0.02)), v(2.9, 2.3, 0.02)));
     // The microphone stands before the VIP.
     o.push(rod(m.metal, v(0.0, h, 1.36), v(0.0, h + 1.42, 1.36), 0.014));
     o.push(rod(m.metal, v(0.0, h + 1.42, 1.36), v(0.0, h + 1.50, 1.20), 0.022));

@@ -477,7 +477,9 @@ pub fn friend_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3
         diamond(list, p, [r * 0.8, r], 1.8 * k, blue, clip);
         if n > 0 { continue; }
         let id = 0x4652_0000 | (clip[0] as u64) << 32;
-        list.text.push(TextRun { id, text: "VIP".into(), position: [p[0] - 40.0 * k, p[1] - r - 20.0 * k], bounds: clip, font_size: 14.0 * k, color: blue.map(|v| (v * 255.0) as u8), font: FontFace::Body, align: TextAlign::Center, width: 80.0 * k });
+        // Clear of the face and a raised arm when a camera is close.
+        let top = project(at + Vec3::Y * 1.0).map_or(p[1], |q| q[1]).min(p[1] - r);
+        list.text.push(TextRun { id, text: "VIP".into(), position: [p[0] - 40.0 * k, top - 20.0 * k], bounds: clip, font_size: 14.0 * k, color: blue.map(|v| (v * 255.0) as u8), font: FontFace::Body, align: TextAlign::Center, width: 80.0 * k });
         list.outline(id, 2.0, [0, 0, 0, 190]);
     }
 }

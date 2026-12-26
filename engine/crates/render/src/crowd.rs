@@ -496,3 +496,7 @@ mod tests {
 #[cfg(test)]
 #[path="crowd_reactions_tests.rs"]
 mod reaction_tests;
+
+#[cfg(test)]
+#[path = "crowd_shadow_tests.rs"]
+mod shadow_tests;

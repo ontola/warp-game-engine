@@ -198,22 +198,48 @@ fn striding_leg(cycle:f32,stride:f32,run:f32,drop:f32)->vec2<u32> {
 // Somebody on guard has both hands on the weapon across their chest.
 fn guard_joints(own:vec4<u32>)->vec4<u32> {
     let sway=.25*unpack2x16float(own.x);
-    return vec4<u32>(pack2x16float(vec2f(-.50,-.62)+sway),pack2x16float(vec2f(-1.35,-1.15)+sway),own.z,own.w);
+    return vec4<u32>(pack2x16float(vec2f(-.22,-.42)+sway),pack2x16float(vec2f(-1.02,-.80)+sway),own.z,own.w);
 }
-// Whoever speaks keeps the left hand at the microphone. The right one beats
-// along with the words, opens to the crowd, and goes up as a fist where the
-// applause begins; the head goes over the crowd from side to side.
+// Whoever speaks beats along with the words with the right hand, opens both
+// arms to the crowd at the end of a sentence, and puts a fist up where the
+// applause begins. The left hand is at the microphone in between.
 fn speaker_joints(own:vec4<u32>,time:f32,calm:f32)->vec4<u32> {
     let t=time-ROUND*floor(time/ROUND);
     let fist=smoothstep(5.0,5.45,t)*(1.-smoothstep(7.3,8.1,t))*calm;
-    let phrase=smoothstep(.0,.6,sin(time*1.13))*(1.-fist);
+    let phrase=(.35+.65*smoothstep(-.1,.6,sin(time*1.13)))*(1.-fist);
+    let wide=smoothstep(.45,.85,sin(time*.71+1.))*(1.-fist);
     let word=sin(time*5.3+.8*sin(time*1.9));
     // A raised fist pumps with the crowd.
-    let pump=.16*sin(time*7.)*smoothstep(5.6,6.2,t);
-    let right=vec2f(mix(-.25-.85*phrase-.16*word*phrase,-2.55+pump,fist),mix(-.75-.45*phrase+.35*word*phrase,-.42-pump,fist));
-    let spine=unpack2x16float(own.z)+vec2f(.03*sin(time*.9),-.05*phrase+.06*fist);
-    let neck=vec2f(.62*sin(time*.55+.5*sin(time*.21)),.06*word*phrase-.10*fist);
-    return vec4<u32>(pack2x16float(vec2f(right.x,-.95)),pack2x16float(vec2f(right.y,-1.25)),pack2x16float(spine),pack2x16float(neck));
+    let pump=.28*sin(time*7.)*smoothstep(5.6,6.2,t);
+    let talk=vec2f(-.35-.95*phrase-.34*word*phrase,-.75-.45*phrase+.60*word*phrase);
+    let open=vec2f(-1.55+.16*word,-.28-.14*word);
+    let right=mix(mix(talk,open,wide),vec2f(-2.60+pump,-.38-pump),fist);
+    let left=mix(vec2f(-.95,-1.25),open,wide);
+    let spine=unpack2x16float(own.z)+vec2f(.05*sin(time*.9),-.09*phrase*(1.+.5*word)+.10*wide+.08*fist);
+    let neck=vec2f(.62*sin(time*.55+.5*sin(time*.21)),.10*word*phrase-.12*max(fist,wide));
+    return vec4<u32>(pack2x16float(vec2f(right.x,left.x)),pack2x16float(vec2f(right.y,left.y)),pack2x16float(spine),pack2x16float(neck));
+}
+// Who listens to a speech: during the applause one in three has both arms up,
+// one in three pumps a fist along with the speaker's and the others clap. In
+// between, now and then, somebody puts a fist up. `calm` is 0 once they flee.
+fn listener_joints(a:Actor,own:vec4<u32>,time:f32,joy:f32,calm:f32)->vec4<u32> {
+    let kind=fract(53.*a.identity.x);
+    let late=6.2832*fract(29.*a.identity.x);
+    let burst=smoothstep(.05+.25*fract(11.*a.identity.x),.40+.25*fract(11.*a.identity.x),joy);
+    let between=smoothstep(.80,.93,sin(time*(.35+.25*kind)+late))*(1.-burst)*calm;
+    let beat=sin(time*7.+.7*sin(late));
+    let clap=sin(time*(15.+4.*fract(7.*a.identity.x))+late);
+    var shoulder=vec2f(-1.05); var elbow=vec2f(-1.15+.30*clap);
+    if kind<.34 {
+        shoulder=vec2f(-2.55)+.22*sin(vec2f(time*4.6+late,time*4.9+late+1.1)); elbow=vec2f(-.40)-.22*sin(vec2f(time*5.1+late));
+    } else if kind<.67 {
+        let up=vec2f(-2.45+.30*beat,-.55-.38*beat);
+        shoulder=vec2f(up.x,-.20); elbow=vec2f(up.y,-.45);
+        if fract(83.*a.identity.x)<.4 {shoulder=shoulder.yx; elbow=elbow.yx;}
+    }
+    let s=mix(mix(unpack2x16float(own.x),shoulder,burst),vec2f(-2.40+.25*beat,-.12),between);
+    let e=mix(mix(unpack2x16float(own.y),elbow,burst),vec2f(-.55-.32*beat,-.25),between);
+    return vec4<u32>(pack2x16float(s),pack2x16float(e),own.z,own.w);
 }
 struct Stride { joints:vec4<u32>, legs:vec4<u32> }
 fn stride_pose(a:Actor,joints:vec4<u32>,walk:Walk)->Stride {
@@ -390,6 +416,9 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
             joints=pose.joints; legs=pose.legs;
         } else {
             var jump=CheerJump(0.,0.,0.,0.);
+            if stands && seat_now.shape.w>=LISTENS && crowd_now.mood.y>0. {
+                joints=listener_joints(a,joints,clock-fract(seat_now.shape.w),joy,crowd_now.mood.y);
+            }
             if joy>0. {
                 jump=cheer_jump(vec4f(seat_now.params.xyz,hops(seat_now)*smoothstep(.1,.5,joy)),clock,vec2f(joy,crowd_now.mood.z),0.,vec4f(0.));
                 joints.x=pack2x16float(max(vec2f(-2.85),unpack2x16float(joints.x)+jump.arm_swing));
@@ -400,9 +429,9 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
         let seen=SeatLight(reacting_seat(seat_id,mood),pack2x16float(energy.rg),pack2x16float(vec2<f32>(energy.b,0.)),
             pack4x8snorm(vec4<f32>(direction,sun)),joints,legs);
         store_seat(slot,seen,a);
-        // List 0 holds stands, which a match has none of: here it holds whose
-        // shadow is large enough to see.
-        if camera.walkers>0. && tall_px(a)>SHADOW_PX.x {
+        // List 0 holds stands, which a match has none of: here it holds
+        // whoever has a shadow.
+        if camera.walkers>0. && tall_px(a)>.1 {
             visible[atomicAdd(&draws[1],1u)]=seen;
         }
         return;
@@ -1111,10 +1140,19 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
 
 // How many pixels tall somebody is.
 fn tall_px(a:Actor)->f32 {return a.size_phase.y*camera.settings.y/max((camera.vp*vec4f(a.pos_yaw.xyz,1.)).w,1e-3);}
-// From this size on they have a shadow, whole at the second. A crowd is all as
-// far away: without the fade its thousands of shadows appear in one frame when
-// a camera zooms in.
-const SHADOW_PX=vec2f(.8,5.);
+// A shadow is at least this many pixels long and wide, and as much fainter as
+// that makes it larger. So a crowd is as dark from afar as from nearby. It is
+// all as far away: anything that comes with size comes for thousands at once
+// when a camera zooms in.
+const SHADOW_PX=2.;
+// The ground under a shadow may be drawn this many pixels too high: far away a
+// street is a coarser mesh. That hid the shadows of whole squares until a
+// camera zoomed in.
+const GROUND_PX=2.;
+// How much to stretch something this long, `w` metres ahead, to that size.
+fn to_pixels(span:vec3f,ray:vec3f,w:f32)->f32 {
+    return max(1.,SHADOW_PX*w/max(length(span-ray*dot(span,ray))*camera.settings.y,1e-6));
+}
 // A soft shadow on the ground away from the sun, and a dark spot under the
 // feet that stays in the shade: a crowd is too large for the sun's maps.
 struct G { @builtin(position) pos:vec4<f32>, @location(0) at:vec2f, @location(1) @interpolate(flat) shape:vec4f, @location(2) world:vec3f }
@@ -1134,12 +1172,21 @@ struct G { @builtin(position) pos:vec4<f32>, @location(0) at:vec2f, @location(1)
     let c=vec2f(f32(k&1u)*2.-1.,f32(k>>1u)*2.-1.);
     let along=mix(-1.6*wide,far+wide,c.x*.5+.5);
     let across=c.y*1.6*wide;
-    let q=a.pos_yaw.xz+way*along+vec2f(-way.y,way.x)*across;
+    let long=far+2.6*wide;
+    let middle=.5*long-1.6*wide;
+    let ray=normalize(a.pos_yaw.xyz-view.cam.xyz);
+    let w=max((camera.vp*vec4f(a.pos_yaw.xyz,1.)).w,1e-3);
+    let longer=to_pixels(vec3f(way.x,0.,way.y)*long,ray,w);
+    let wider=to_pixels(vec3f(-way.y,0.,way.x)*3.2*wide,ray,w);
+    let q=a.pos_yaw.xz+way*(middle+(along-middle)*longer)+vec2f(-way.y,way.x)*across*wider;
     var o:G;
     o.world=vec3f(q.x,a.pos_yaw.y-(1.-clamp(up.y,0.,1.))*.11*h+.035,q.y);
-    o.pos=camera.vp*vec4f(o.world,1.);
+    // Nearer along the line of sight: the same place on screen, over such ground.
+    let sight=o.world-view.cam.xyz;
+    let nearer=GROUND_PX*w/camera.settings.y/max(abs(sight.y),.1*length(sight));
+    o.pos=camera.vp*vec4f(o.world-sight*min(nearer,.2),1.);
     o.at=vec2f(along,across)/wide;
-    o.shape=vec4f(far/wide,unpack4x8snorm(seat.direction_sun).w,camera.game.w*max(sun.y,0.)/max(camera.game.w*max(sun.y,0.)+camera.game.z,1.),smoothstep(SHADOW_PX.x,SHADOW_PX.y,tall_px(a)));
+    o.shape=vec4f(far/wide,unpack4x8snorm(seat.direction_sun).w,camera.game.w*max(sun.y,0.)/max(camera.game.w*max(sun.y,0.)+camera.game.z,1.),1./(longer*wider));
     return o;
 }
 @fragment fn fs_shadow(v:G)->@location(0) vec4<f32> {

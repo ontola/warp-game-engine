@@ -108,7 +108,7 @@ impl Walk {
         let own = std::f32::consts::TAU * self.middle.x.rem_euclid(1.0);
         match self.part {
             Part::Guard => 0.55 * (0.37 * time + own).sin() + 0.30 * (0.83 * time + 2.3 * own).sin(),
-            Part::Speaker => 0.20 * (0.90 * time).sin(),
+            Part::Speaker => 0.45 * (0.62 * time).sin(),
             _ => 0.0,
         }
     }

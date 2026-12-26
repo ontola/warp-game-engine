@@ -20,11 +20,11 @@ fn applause(time:f32)->f32 {
 fn turned_by(s:Seat,time:f32)->f32 {
     let own=6.2831853*fract(s.pos_yaw.x);
     if s.shape.w==GUARDS {return .55*sin(.37*time+own)+.30*sin(.83*time+2.3*own);}
-    if s.shape.w==SPEAKS {return .20*sin(.90*time);}
+    if s.shape.w==SPEAKS {return .45*sin(.62*time);}
     return 0.;
 }
 // How high a listener jumps; three in ten do.
-fn hops(s:Seat)->f32 { return select(.04,.30+.35*fract(s.params.y*41.),fract(s.params.y*17.)<.3); }
+fn hops(s:Seat)->f32 { return select(.06,.35+.40*fract(s.params.y*41.),fract(s.params.y*17.)<.45); }
 // In the first cluster of a walker's instance, which draws none.
 const WALKER:u32=0x80000000u;
 const CORNER:f32=1.5;

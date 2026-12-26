@@ -22,6 +22,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Close spectators: two smaller bodies and a tight view test, 25 December](2026-12-25-crowd-close-bodies.md)
 - [Sideways hangs the card in Chromium, by day only, 26 December](2026-12-26-sideways-gpu-hang.md)
 - [Sideways with four players at 4K: sun map in strips, upscaling, grass, 25 December](2026-12-25-sideways-four-players.md)
+- [A crowd that turned dark when a camera zoomed in, 26 December](2026-12-26-crowd-shadows-on-zoom.md)
 - [Shadow patches on the hills after changing mission, 26 December](2026-12-26-stale-sun-maps-after-a-cut.md)
 - [CPU peaks when terrain changes detail, 26 December](2026-12-26-terrain-swap-peaks.md)
 - [Rock that turned green from afar, 25 December](2026-12-25-rock-colour-by-distance.md)
