@@ -199,7 +199,8 @@ jobs:
       - name: Package the Luau games for the store
         run: |
           foreach ($game in 'dead-miles','relay-keepers','bombing-bugs','neon-siege','stack-together','downhill-rush',
-                             'goose-trail','hexstead','hidden-armies','pocket-aces','hollowhearth','warp-theft-auto') {
+                             'goose-trail','hexstead','hidden-armies','pocket-aces','hollowhearth','warp-theft-auto',
+                             'volley-trouble','bubble-buddies') {
             ./engine/crates/warp/tools/package-windows.ps1 -Game games/$game -Executable target/release/warp.exe -OutDirectory build/$game
             & "./build/$game/warp.exe" check "build/$game/game" --ticks 600 | Out-Host
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -229,6 +230,16 @@ jobs:
         with:
           name: stack-together-windows
           path: build/stack-together-windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: volley-trouble-windows
+          path: build/volley-trouble-windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bubble-buddies-windows
+          path: build/bubble-buddies-windows.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

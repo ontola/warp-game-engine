@@ -78,7 +78,8 @@ def plan(paths, crates):
                                       'games/downhill-rush', 'games/goose-trail',
                                       'games/hexstead', 'games/hidden-armies',
                                       'games/pocket-aces', 'games/hollowhearth',
-                                      'games/warp-theft-auto')
+                                      'games/warp-theft-auto', 'games/volley-trouble',
+                                      'games/bubble-buddies')
                 if folder == 'games/warp-theft-auto':
                     tests.update(('warp', 'assets'))
                 elif folder == 'games/motion-lab':

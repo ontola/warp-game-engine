@@ -1,0 +1,16 @@
+# Bubble Buddies, ported from the LÖVE party pack (gamenight-games
+# love-party/games/coop/bubbles.lua) to a Luau game on the warp runtime.
+title = "Bubble Buddies"
+# The same id as the LÖVE version: this one replaces it.
+id = "bubble-buddies"
+tick_rate = 60
+# One shared screen.
+split = false
+# Co-op for two to four: on your own, a bot joins in.
+players = 1
+bots = 1
+min_players = 2
+seed = 7
+sky = "night:clear"
+max_entities = 2000
+steps = 2000000

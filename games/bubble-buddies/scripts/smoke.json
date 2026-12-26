@@ -1,0 +1,17 @@
+{
+  "size": [1280, 720],
+  "steps": [
+    { "ticks": 2 },
+    { "expect": "/errors", "equals": [] },
+    { "expect": "/state/g/phase", "equals": "ready" },
+    { "ticks": 200 },
+    { "expect": "/state/g/phase", "equals": "play" },
+    { "capture": "bubbles.png", "state": "bubbles.json" },
+    { "ticks": 1500 },
+    { "expect": "/errors", "equals": [] },
+    { "cmd": "reload" },
+    { "ticks": 200 },
+    { "expect": "/errors", "equals": [] },
+    { "capture": "bubbles2.png" }
+  ]
+}

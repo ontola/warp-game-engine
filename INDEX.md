@@ -299,6 +299,14 @@ Everything in `main.luau` (enemies, waves, 5 bosses, black hole, power-ups, revi
 
 `main.luau`: tetrominoes, 7-bag, rotation kicks, shared hold slot, planner bot that tries every column and rotation [reusable for falling-block games].
 
+### Volley Trouble (`games/volley-trouble`): couch volleyball, 2-4
+
+`sim.module.luau` (rules with thirteen round variants, platforms, teammates that stand on each other, a bot that forecasts the ball [reusable for ball games]) and `main.luau` (a 2D court drawn in 3D). Ported from the LÖVE party pack.
+
+### Bubble Buddies (`games/bubble-buddies`): co-op bubble popping, 2-4
+
+`sim.module.luau` (waves, ropes, power-ups, bot) and `main.luau`, whose `draw` lays HUD icons exactly over a flat 3D scene seen head on [reusable]. Ported from the LÖVE party pack.
+
 ### Hello Warp (`games/hello-warp`): the minimal game
 
 Capsules collect orbs, split screen, bot chases nearest orb. Same files as the `warp new` starter.
