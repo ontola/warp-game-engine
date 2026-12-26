@@ -110,7 +110,7 @@ pub fn ground_dust(fx: &mut Effects, time: f32, pos: Vec3, radius: f32, site: &d
         if (y - end_y).abs() > 0.5 { continue; }
         let at = Vec3::new(start.x, y + 0.55, start.z);
         if site.blocked(at, travel) { continue; }
-        fx.ground_dust(time, at, travel, (reach * 0.3).clamp(0.8, 2.8) * (0.65 + random() * 0.5));
+        fx.dust_puff(time, at, travel, (reach * 0.3).clamp(0.8, 2.8) * (0.65 + random() * 0.5));
     }
 }
 
