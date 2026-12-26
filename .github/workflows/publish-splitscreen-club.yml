@@ -134,7 +134,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        game: [neon-siege, stack-together]
+        game: [neon-siege, stack-together, volley-trouble, bubble-buddies, neon-trails]
     concurrency:
       group: splitscreen-club-store-mac-${{ matrix.game }}
       cancel-in-progress: false
@@ -144,7 +144,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ontola/splitscreen-club
-          ref: d602fe04e78f3eceef07d57323008867b3a5f505
+          ref: 9c7102eb941d029764a16b6d0e046ad7ac5785ce
           path: .publish
           sparse-checkout: scripts/gamenight-publish.py
           sparse-checkout-cone-mode: false
@@ -155,4 +155,4 @@ jobs:
           path: package
       - name: The build to stable
         run: |
-          python3 .publish/scripts/gamenight-publish.py push --game ${{ matrix.game }} --file "package/${{ matrix.game }}.zip" --platform mac --entrypoint "$(cat "package/${{ matrix.game }}.entrypoint")" --version "ci-${{ github.event.workflow_run.head_sha }}-${{ github.event.workflow_run.run_attempt }}" --channel stable
+          python3 .publish/scripts/gamenight-publish.py push --game ${{ matrix.game }} --file "package/${{ matrix.game }}.zip" --platform mac --entrypoint "$(cat "package/${{ matrix.game }}.entrypoint")" --version "ci-${{ github.event.workflow_run.head_sha }}-${{ github.event.workflow_run.run_attempt }}" --channel stable --no-review

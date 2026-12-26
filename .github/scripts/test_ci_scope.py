@@ -44,6 +44,9 @@ class CiScope(unittest.TestCase):
         awaited = set(re.search(r'for game in (.*?);', store)[1].split())
         self.assertEqual(published, packaged)
         self.assertEqual(published | {'sideways', 'hello-warp'}, awaited)
+        mac = Path('.github/workflows/mac-packages.yml').read_text()
+        self.assertEqual(re.search(r'for game in (.*?);', mac)[1].split(),
+                         re.search(r'mac-store:.*?game: \[(.*?)\]', store, re.S)[1].split(', '))
         for game in published:
             self.assertIn(f'path: build/{game}-windows.zip', ci)
             self.assertTrue(self.scope(f'games/{game}/main.luau')['windows'], game)
