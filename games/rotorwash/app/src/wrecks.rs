@@ -64,6 +64,24 @@ pub struct Wrecks {
     pub bodies: Bodies,
     /// Where shells and missiles hit the ground.
     pub craters: crate::craters::Craters,
+    /// Trees on their way down.
+    pub falling: Vec<Falling>,
+}
+
+/// A felled tree: when it hits the ground, its foot, which way it goes and its height.
+pub struct Falling { pub lands: f32, pub foot: Vec3, pub away: Vec3, pub height: f32 }
+
+impl Falling {
+    /// Cut down at `time`. The same fall as terrain_fly's `felling.rs` draws, onto level ground.
+    pub fn new(time: f32, foot: Vec3, away: Vec3, height: f32) -> Self {
+        let (mut angle, mut speed, mut lands) = (0.0f32, 0.35f32, time);
+        while angle < 1.51 {
+            speed += 14.7 / height.max(1.0) * angle.sin() / 60.0;
+            angle += speed / 60.0;
+            lands += 1.0 / 60.0;
+        }
+        Self { lands, foot, away, height }
+    }
 }
 
 fn stand(t: &Target) -> Affine3A { between(t, 1.0) }
@@ -77,7 +95,7 @@ pub fn between(t: &Target, alpha: f32) -> Affine3A {
 impl Wrecks {
     /// Whole vehicles; `parts` gives the parts of each kind.
     pub fn new(targets: &[Target], parts: impl Fn(TargetKind) -> Vec<Shell>) -> Self {
-        Self { vehicles: targets.iter().map(|t| { let parts = parts(t.kind); Vehicle { loose: vec![None; parts.len()], scorched: vec![false; parts.len()], phys: None, parts } }).collect(), seed: 0x9e37_79b9, bodies: Bodies::new(targets.len()), craters: Default::default() }
+        Self { vehicles: targets.iter().map(|t| { let parts = parts(t.kind); Vehicle { loose: vec![None; parts.len()], scorched: vec![false; parts.len()], phys: None, parts } }).collect(), seed: 0x9e37_79b9, bodies: Bodies::new(targets.len()), craters: Default::default(), falling: Vec::new() }
     }
 
     /// -1 to 1.

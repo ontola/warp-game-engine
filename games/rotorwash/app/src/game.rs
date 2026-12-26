@@ -1471,6 +1471,7 @@ impl Rotorwash {
         if let Some(l) = &mut self.layout { l.debris.advance(dt); }
         let time = self.world.tick as f32 / TICK_HZ;
         let mut clock = crate::timing::Clock::start();
+        self.landed_trees(time);
         for e in self.world.events.clone() {
             match e {
                 Event::Impact { pos, hit } => self.shell(time, pos, hit),
@@ -1500,7 +1501,10 @@ impl Rotorwash {
                 // The tree falls, and is out of everybody's way.
                 Event::Timber { foot, away, height } => {
                     self.fly.seconds = Some(self.clock(1.0));
-                    if self.fly.fell(foot, away) { self.land.borrow_mut().felled(foot); }
+                    if self.fly.fell(foot, away) {
+                        self.land.borrow_mut().felled(foot);
+                        self.wrecks.falling.push(crate::wrecks::Falling::new(time, foot, away, height));
+                    }
                     let wood = Vec3::new(0.24, 0.15, 0.08);
                     self.sparks.emit(time, &Emitter { position: foot + Vec3::Y * 1.2, radius: 0.5, spread: 1.4, count: 420, speed: [3.0, 14.0], life: [0.6, 1.8], size: [0.12, 0.06], color: [wood.extend(1.0), wood.extend(0.0)], drag: 1.0, gravity: 9.0, ..Emitter::dust() });
                     let green = Vec3::new(0.05, 0.09, 0.03);
@@ -1679,6 +1683,23 @@ impl Rotorwash {
         let paved = town.map(|t| t.at.y + rotorwash::city::STREET);
         let fly = &self.fly;
         self.wrecks.craters.dig(pos, size, paved.is_some(), &|x, z| paved.unwrap_or_else(|| fly.ground(x, z)));
+    }
+    /// Dust and needles along the trees that hit the ground this tick.
+    fn landed_trees(&mut self, time: f32) {
+        let (down, falling) = std::mem::take(&mut self.wrecks.falling).into_iter().partition::<Vec<_>, _>(|t| t.lands <= time);
+        self.wrecks.falling = falling;
+        for t in down {
+            let green = Vec3::new(0.05, 0.09, 0.03);
+            for k in 1..=5 {
+                let reach = k as f32 / 5.0;
+                let p = t.foot + t.away * t.height * reach * 0.95;
+                let at = Vec3::new(p.x, self.land.borrow_mut().rough(&self.fly, p.x, p.z) + 0.5, p.z);
+                // The top comes down fastest.
+                self.sparks.emit(time, &Emitter { position: at, radius: 1.6, spread: 1.5, count: (30.0 + 70.0 * reach) as u32, speed: [1.0, 2.0 + 7.0 * reach], life: [0.8, 2.4], size: [0.07, 0.05], color: [green.extend(1.0), green.extend(0.0)], drag: 2.0, gravity: 4.0, ..Emitter::dust() });
+                let earth = Vec3::new(0.27, 0.23, 0.15);
+                self.sparks.emit(time, &Emitter { position: at, radius: 1.8, spread: 1.55, count: (14.0 + 26.0 * reach) as u32, speed: [0.4, 1.0 + 1.6 * reach], life: [0.9, 2.2], size: [0.9, 2.8], color: [earth.extend(0.32), earth.extend(0.0)], drag: 2.2, gravity: 0.1, ..Emitter::dust() });
+            }
+        }
     }
     /// The man on a pick-up that is hit goes the way of those on foot.
     fn off_the_bed(&mut self, time: f32, k: usize, force: f32) {
