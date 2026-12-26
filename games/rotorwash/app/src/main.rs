@@ -30,6 +30,7 @@ mod land;
 mod menu;
 mod posture;
 mod models;
+mod radio;
 mod rig;
 mod soldiers;
 mod sound;

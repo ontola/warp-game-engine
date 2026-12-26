@@ -1,0 +1,122 @@
+"""Bake the offline voice bank. Run with the directory of dry ID.opus takes.
+Requires numpy and ffmpeg. radio.tsv keeps the selected ElevenLabs take IDs
+and scripts. The first two columns after the cue are 48 kHz sample bounds.
+"""
+from pathlib import Path
+import subprocess
+import sys
+import numpy as np
+
+SOUNDS = Path(__file__).resolve().parents[1] / "sounds"
+RATE = 16000
+RNG = np.random.default_rng(814)
+
+
+def read(path):
+    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", path, "-ac", "1",
+                                   "-ar", str(RATE), "-f", "f32le", "-"])
+    return np.frombuffer(raw, "<f4").astype(float)
+
+
+def band(x, lo, hi):
+    # Second order slopes at both ends, presence lift for speech under rotors.
+    f = np.fft.rfftfreq(len(x), 1 / RATE)
+    h = (1 + (lo / (f + 1))**4)**-.5 * (1 + (f / hi)**6)**-.5
+    h *= 1 + .35 * np.exp(-((f - 2150) / 800)**2)
+    return np.fft.irfft(np.fft.rfft(x) * h, len(x))
+
+
+def level(x, rms):
+    return x * (rms / max(.0001, np.mean(x*x)**.5))
+
+
+def street(name, t):
+    # Open handheld mic. A different part of the actual march for each call.
+    x = np.zeros(len(t))
+
+    def crowd(clip, vol, start=0, offset=None):
+        s = read(SOUNDS / (clip + ".ogg"))
+        n = int(RATE * start)
+        cut = RNG.integers(len(s)) if offset is None else int(offset * RATE)
+        y = np.resize(np.roll(s, -cut), len(x) - n)
+        x[n:] += level(y, vol)
+
+    def reports(*times):
+        for at in times:
+            for delay, gain in [(0, 1), (.063, .38), (.147, .16)]:
+                age = np.maximum(0, t - at - delay)
+                pop = RNG.normal(size=len(t)) * np.exp(-age * 88)
+                body = np.sin(2*np.pi*175*age) * np.exp(-age * 36)
+                x[:] += gain * (pop + .65*body) * (age > 0)
+
+    if name in ("t_here", "t_stage", "t_line"):
+        crowd("chant_2" if name == "t_stage" else "chant_1", .072, offset=.35 if name == "t_here" else None)
+        if name == "t_line":
+            crowd("boo", .060)
+        # A breath of open mic lets the crowd come through before the call.
+        x *= 1 + np.clip((.7 - t) * 5, 0, 1)
+    elif name == "t_warn":
+        crowd("boo", .075)
+        reports(.12, .42, 2.73)
+    elif name == "t_aim":
+        crowd("boo", .082)
+    elif name == "t_shots":
+        reports(.05, .18, .27, 1.18, 1.29, 1.44)
+        crowd("panic", .10, .14, offset=1.05)
+        crowd("scream_2", .105, .21, offset=.12)
+    elif name in ("t_cover", "t_move", "t_hurt", "t_dying"):
+        crowd("panic", .05)
+        reports(.15, .26, 1.43)
+    return x
+
+
+def bake(name, x):
+    if name == "t_shots":
+        # Cut at the breath before the third sentence. Leave Command the net.
+        x = x[:int(RATE * 1.85)]
+    # Retain soft consonants but remove long gaps between the two halves of
+    # a contact call. Clock bearings always follow a noun in the same voice.
+    on = np.flatnonzero(np.abs(x) > np.max(np.abs(x)) * .012)
+    x = x[max(0, on[0]-450):on[-1]+800]
+    x[-200:] *= np.linspace(1, 0, 200)
+    local = name[0] in "pg" and name not in {
+        "p_air", "p_brief", "p_here", "g_stage", "p_line", "p_wait",
+        "g_copy", "p_cover", "g_move", "p_half", "p_roll", "g_column"}
+    start = {"t_warn": .52, "t_shots": .32, "t_stage": .76, "t_here": 1.24,
+             "t_line": .71}.get(name, .13 if name.startswith("t_") else .045)
+    x = np.pad(x, (int(start * RATE), 800 if local else 1500))
+    t = np.arange(len(x)) / RATE
+    # Headsets have more bandwidth than the shared ground / command net.
+    lo, hi = (145, 4900) if local else (315, 3150)
+    x = level(band(x, lo, hi), .24)
+    if name.startswith("t_"):
+        x += street(name, t)
+    hiss = RNG.normal(size=len(x))
+    if not local:
+        # PTT squelch only while the channel is keyed.
+        x += hiss * (.009 + .105*np.exp(-t*110) + .065*np.exp(-abs(t-t[-1]+.042)*90))
+    x = band(np.tanh(x*1.9), lo, hi)
+    x = .86 * np.tanh(level(x, .25) / .86)
+    x *= np.minimum(1, np.minimum(t, t[-1]-t) * 220)
+    return x
+
+
+def main(raw):
+    manifest = SOUNDS / "radio.tsv"
+    rows = manifest.read_text(encoding="utf-8").splitlines()
+    out, audio, n = [rows[0]], [], 0
+    for row in rows[1:]:
+        cue, _, _, take, script = row.split("\t")
+        x = bake(cue, read(raw / (cue + ".opus")))
+        end = n + 3*len(x)
+        out.append(f"{cue}\t{n}\t{end}\t{take}\t{script}")
+        audio.extend([x, np.zeros(480)])
+        n = end + 1440
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", str(RATE),
+                    "-ac", "1", "-i", "-", "-c:a", "libvorbis", "-q:a", "5",
+                    SOUNDS / "radio.ogg"], input=np.concatenate(audio).astype("<f4").tobytes(), check=True)
+    manifest.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))

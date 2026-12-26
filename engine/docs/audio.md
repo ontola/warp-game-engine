@@ -368,6 +368,9 @@ builds voices and sends them; the audio thread only mixes, and hands
 finished voices back so they are dropped elsewhere.
 `SoundSender::play` accepts `Arc<CompiledPatch>` and the original
 `Arc<Patch>` API; the latter prepares a snapshot on each call.
+For a sequence of sounds, `play_tracked` also returns a `Completion`.
+Its `finished()` follows the mixer's last block, even when the game catches
+up several ticks at once. Stopped, culled and stolen voices also finish.
 
 ```rust
 let (tx, mut mix) = synth::mixer(Layout::surround71(), 256, 48_000.0);

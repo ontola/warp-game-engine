@@ -58,9 +58,11 @@ there is only looking: soldiers, squads in the side streets, men on roofs and
 two pick-ups count as found once somebody has
 had a good look at them, a squad at a time. Who shoots now has lost. The
 soldiers fire in the air, take aim and, a minute or so after the helicopter
-came, shoot into the crowd, which drops its signs and runs. From then on they
-may be stopped, the anti-aircraft guns outside the town open up, and the
-computer gunner joins in. The VIP drops behind the stage; once no more than
+came, shoot into the crowd, which drops its signs and runs. Shield calls in
+the shots. The helicopter's triggers are inhibited for the 4.1 seconds it
+takes to hear Command clear Duo to engage, even without audio. The ground
+team and the guns outside town react immediately. The VIP drops behind
+the stage; once no more than
 three soldiers have them in sight, or after 40 seconds, the team runs them 260 m
 through the streets to the car (`sim/src/exfil.rs`). Every enemy who sees them
 costs the VIP health; hitting two of our own loses it too. More than 60 people dead by them or 10 by us
@@ -92,6 +94,30 @@ it aims at, and the computer pilot circles over the roofs.
 
 The driver calls out on the radio what comes from where. A bar shows how the car
 is doing and how much road is left; it is lost at zero.
+
+**Radio and intercom.** In solo play the two crew talk to each other and
+answer Command, Shield (the team with the VIP) and the driver. Two human
+players or `--ai off` leave the cockpit conversation to you. The other
+stations still call. The open microphone on the square carries the crowd,
+warning shots and panic. The cockpit intercom has a wider bandwidth.
+
+The pilot and gunner call out a new sighting by type and clock direction
+relative to the nose. The caption includes range. There is one shared
+channel, with at most one contact report every 11 seconds and a 32-second
+quiet period within 70 m of the last reports. If a target is hidden, dead,
+older than 2.8 seconds or the observer has changed seats before the channel
+is clear, the report is dropped. An urgent message displaces queued chatter
+and waits for the current speaker to finish. A restart clears the channel.
+
+The game plays the recordings locally. `app/src/radio.rs` chooses the lines
+from mission events and sightings. `sounds/radio.tsv` indexes the mono
+recording, with the original take IDs and caption text. See
+[`sounds/CREDITS.md`](sounds/CREDITS.md) to rebuild it. To record a sortie
+including the actual sound mix, run from the repository root
+
+```sh
+cargo run --release -p rotorwash-app -- --protest --at-objective --do "autocrew; wait 115; state" --wav build/hold-fire.wav
+```
 
 Nobody is marked before somebody has seen them (`sim/src/spotting.rs`). Command
 knows some positions exactly and others only as an area: a circle with a question

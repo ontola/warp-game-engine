@@ -391,7 +391,7 @@ pub struct World {
     /// for how long only the unknown are left.
     pub intel: Vec<spotting::Intel>,
     /// The seats the computer has, by their last input.
-    computers: [bool; 2],
+    pub computers: [bool; 2],
     #[serde(skip)]
     looking: usize,
     #[serde(skip)]
@@ -807,9 +807,13 @@ impl World {
         // Out of the fire for a while, the damage wears off.
         self.since_hit += dt;
         if self.since_hit > MEND_AFTER { self.damage = (self.damage - MEND * dt).max(0.0); }
-        self.gun(input[1], ground, dt);
-        self.hellfires(input[0].fire && self.weapon == hydra::Weapon::Hellfire, ground, dt);
-        self.hydras(input[0].weapon, input[0].fire, ground, dt);
+        // The ground report and Command's reply take a fixed time even with
+        // audio disabled. Keep rounds in flight moving while we wait.
+        let mut weapons = input;
+        if self.awaiting_clearance() { for seat in &mut weapons { seat.fire = false; } }
+        self.gun(weapons[1], ground, dt);
+        self.hellfires(weapons[0].fire && self.weapon == hydra::Weapon::Hellfire, ground, dt);
+        self.hydras(weapons[0].weapon, weapons[0].fire, ground, dt);
         for (k, t) in self.plan.targets.iter_mut().enumerate().filter(|(_, t)| t.present && !t.standing()) {
             t.dead += dt;
             t.still();
@@ -1312,6 +1316,13 @@ impl World {
     }
     /// Nobody may shoot at the soldiers yet.
     pub fn hold_fire(&self) -> bool { self.plan.city.as_ref().is_some_and(|c| c.hold_fire()) }
+
+    /// The attack has started, but the helicopter has not yet been cleared.
+    /// Separate from hold_fire: the soldiers and the ground team act immediately.
+    pub fn awaiting_clearance(&self) -> bool {
+        self.plan.city.as_ref().and_then(|c| c.standoff.as_ref())
+            .is_some_and(|s| s.mood == city::Mood::Shooting && self.clock() < s.opens + 4.1)
+    }
 
     /// The town's cars drive on while somebody can see them.
     fn traffic(&mut self, dt: f32) {

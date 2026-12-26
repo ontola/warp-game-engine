@@ -4,6 +4,26 @@ use std::sync::Arc;
 
 const SR: f32 = 48_000.0;
 
+#[test]
+fn tracked_voices_wait_for_audio_even_when_the_game_runs_ahead() {
+    let (tx, mut mix) = mixer(Layout::stereo(), 1, SR);
+    let _trash = mix.take_trash().unwrap();
+    let sound = Arc::new(bell());
+    let (_, first) = tx.play_tracked(&sound, &[], Play::default());
+    assert!(!first.finished());
+    mix.render_seconds(0.01);
+    assert!(!first.finished());
+    let (h, second) = tx.play_tracked(&sound, &[], Play::default());
+    mix.render_seconds(0.02);
+    assert!(first.finished() && !second.finished());
+    tx.stop(&h);
+    mix.render_seconds(0.02);
+    assert!(second.finished());
+    let (_, last) = tx.play_tracked(&sound, &[], Play::default());
+    mix.render_seconds(2.0);
+    assert!(last.finished());
+}
+
 fn node(unit: Unit, inputs: Vec<In>) -> Node { Node { unit, inputs } }
 
 #[test]

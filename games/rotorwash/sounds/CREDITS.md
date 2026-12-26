@@ -20,4 +20,27 @@ with thanks. The torn plate and the low thump are made by the script.
 `chant_2` (`cheer_loop`) and `boo` (`chant_3`) are copies from
 `games/growing-guns/assets/crowd/`, CC0; its CREDITS.md names the recordings.
 
-Everything else is synthesised (`*.luau`).
+## Radio
+
+`radio.ogg` contains original dialogue generated with ElevenLabs v4,
+flow `M8lRFMR4joFDEBiGdcAI`. `radio.tsv` maps each cue to a selected
+generation, its transcript and its start and exclusive end at the engine's
+48 kHz sample rate. The two repeated calls of "Shots fired!" are cut
+before the last sentence of that take.
+
+| Cue prefix | Role | Voice | ElevenLabs voice ID |
+|---|---|---|---|
+| p | Pilot | Roger | CwhRBWXzGAHq8TQ4Fs17 |
+| g | Gunner | Sarah | EXAVITQu4vr4xnSDxMaL |
+| t | Shield | Harry | SOYHLrjzK2X1ezoPC6cr |
+| c | Command | Adam | pNInz6obpgDQGcFmaJgB |
+| d | Driver | Chris | iP95p4xoKVk53GoZ742B |
+
+To rebuild, export the selected takes as mono 16 kHz Opus with the cue
+names (`p_check.opus`, etc.). Run `python tools/radio.py PATH_TO_TAKES`
+from this game directory with NumPy and FFmpeg installed. The script adds
+the CC0 crowd recordings above, generates the radio noise and rifle
+reports, filters the channels and writes the Ogg Vorbis bank and index.
+The game needs neither credentials nor the original takes.
+
+Other sounds are synthesised (`*.luau`).
