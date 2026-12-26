@@ -299,7 +299,7 @@ impl World {
             let beat = (time + u.target as f32 * 1.83) % cycle;
             if beat > burst { self.enemy_cooldown[u.target] = cycle - beat; continue; }
             let off = turned((self.body.pos.x - from.x).atan2(-(self.body.pos.z - from.z)) - t.heading - u.aim[1]);
-            if cannon && off.abs() > 0.12 || !self.sees(from, self.body.pos, ground) { self.enemy_cooldown[u.target] = 0.4; continue; }
+            if cannon && off.abs() > 0.12 || !self.seen_by(u.target) || !self.sees(from, self.body.pos, ground) { self.enemy_cooldown[u.target] = 0.4; continue; }
             self.enemy_cooldown[u.target] = if cannon { 0.22 } else { 0.12 };
             let speed = if cannon { 900.0 } else { 700.0 };
             let to = self.body.pos + self.body.vel * (range / speed) - from;
@@ -316,7 +316,7 @@ impl World {
             if self.enemy_cooldown[k] > 0.0 { continue; }
             let beat = (time + k as f32 * 1.37) % 4.3;
             if beat > 0.9 { self.enemy_cooldown[k] = 4.3 - beat; continue; }
-            if !self.sees(from, self.body.pos, ground) { self.enemy_cooldown[k] = 0.5; continue; }
+            if !self.seen_by(k) || !self.sees(from, self.body.pos, ground) { self.enemy_cooldown[k] = 0.5; continue; }
             self.enemy_cooldown[k] = 0.12;
             let to = self.body.pos + self.body.vel * (from.distance(self.body.pos) / 700.0) - from;
             let dir = (to.normalize_or(Vec3::Y) + Vec3::new(self.random() - 0.5, self.random() - 0.5, self.random() - 0.5) * 0.07).normalize();

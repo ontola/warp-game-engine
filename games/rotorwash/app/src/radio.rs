@@ -256,6 +256,16 @@ impl Net {
                     self.missile_after = now + 9.0;
                     self.offer(now, Urgent, 1.5, &[if w.computers[1] { "g_missile" } else { "p_missile" }]);
                 }
+                // The gunner says what was tagged, the pilot that it is on its way.
+                Event::Pointed { target, seat: 1 } if crew => {
+                    self.spot_after = self.spot_after.max(now + 4.0);
+                    self.launch_after = now;
+                    self.offer(now, Report, 1.2, &[match w.plan.targets[target].kind {
+                        TargetKind::Aa => "g_aa", TargetKind::Rocket => "g_rocket", TargetKind::Truck => "g_truck",
+                        TargetKind::Armour => "g_armor", TargetKind::Pickup => "g_pickup", _ => "g_man",
+                    }]);
+                }
+                Event::SpotTagged { .. } if crew => self.launch_after = now,
                 Event::Launch { .. } if crew && now >= self.launch_after => {
                     self.launch_after = now + 15.0;
                     self.offer(now, Crew, 0.7, &["p_launch"]);
@@ -280,6 +290,8 @@ impl Net {
             Hurt => self.offer(now, Urgent, 4.0, &["d_hurt"]),
             Dying => self.offer(now, Urgent, 4.0, &["d_dying"]),
             Rockets => self.offer(now, Urgent, 3.0, &["d_rocket"]),
+            // No line for it yet: the message on the screen says it.
+            Block => {}
             Area | Exact => self.offer(now, Crew, 3.0, &[if call == Area { "c_area" } else { "c_exact" }]),
             Village | Resort => self.offer(now, Report, 5.0, &[if call == Village { "d_village" } else { "d_resort" }]),
             _ if now < self.driver_after => {}
@@ -342,7 +354,7 @@ impl Net {
         if !w.computers[seat] || !t.alive() || !w.intel[k].clear || now - spotted > 2.8 { return None; }
         let what = match t.kind {
             TargetKind::Aa => "aa", TargetKind::Rocket => "rocket", TargetKind::Truck => "truck",
-            TargetKind::Armour => "armor", TargetKind::Pickup => "pickup", TargetKind::Car => return None,
+            TargetKind::Armour => "armor", TargetKind::Pickup => "pickup", TargetKind::Car | TargetKind::Guard => return None,
             TargetKind::Man => {
                 if w.plan.houses.roof(t.pos.x, t.pos.z).is_some_and(|y| (t.pos.y - y).abs() < 0.6) { "roof" }
                 else if w.plan.targets.iter().enumerate().any(|(j, other)| j != k && other.kind == t.kind

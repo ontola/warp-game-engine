@@ -33,9 +33,10 @@ const FRAMED: f32 = 0.45;
 const GLASS_UP: f32 = 0.10;
 const GLASS_FAR: f32 = 60.0;
 const GLASS_AHEAD: Vec3 = Vec3::new(0.0, GLASS_UP, -1.0);
-/// Looking this far (cosine) from the middle of the flight data's quad brings
-/// it along: it covers only part of the view, and the waypoints lie all round.
-const GLASS_REACH: f32 = 0.955;
+/// Looking further aside than this (cosine: 58 degrees) nothing of the flight
+/// data is in view, and the quad brings the messages along instead; back
+/// within the second (54) it hangs in the windscreen again.
+const GLASS_LEFT: [f32; 2] = [0.53, 0.59];
 /// This close to a switch (metres) the right trigger works it.
 const NEAR: f32 = 0.015;
 /// A finger this near to a display points at it; nearer than the first of these
@@ -155,7 +156,7 @@ pub struct VrGame {
     /// Where the menu (or the loading screen) hangs in the room.
     panel: Option<Quad>,
     /// Where the flight data hangs in the aircraft: which way its quad faces.
-    glass_at: Vec3,
+    aside: bool,
     /// The nose camera's picture is being drawn for a display.
     feeding: bool,
     /// The gunner's eyes are on the camera's display.
@@ -259,7 +260,7 @@ impl VrGame {
         // Snap turn would turn you out of your seat: the right stick flies.
         let mut space = PlaySpace::new(0.0);
         space.snap_degrees = 0.0;
-        Self { game, renderer: None, scene: None, output: None, sight: None, marks: None, panel: None, glass_at: GLASS_AHEAD, sorties: 0, feeding: false, on_screen: false, warming: 0, seating: Seating::default(), palms: [None; 2], holds: [None; 2], grips: [None; 2], tips: [None; 2], aims: [None; 2], fingers: Default::default(), curl: Default::default(), looks: Default::default(), keys: Default::default(), grabs: [None; 2], acts: Default::default(), buzz: [0.0; 2], followed: [Vec2::ZERO; 2], lean: Vec2::ZERO, beyond: Vec2::ZERO, pointed: (None, 0.0), leaned: (Seat::Pilot, Sight::Head, true, false), gunning: false, firing: false, poked: [false; 2], space, accumulator: 0.0, pending: 0, gaze: Vec3::NEG_Z, loading: std::time::Instant::now(), passes: None }
+        Self { game, renderer: None, scene: None, output: None, sight: None, marks: None, panel: None, aside: false, sorties: 0, feeding: false, on_screen: false, warming: 0, seating: Seating::default(), palms: [None; 2], holds: [None; 2], grips: [None; 2], tips: [None; 2], aims: [None; 2], fingers: Default::default(), curl: Default::default(), looks: Default::default(), keys: Default::default(), grabs: [None; 2], acts: Default::default(), buzz: [0.0; 2], followed: [Vec2::ZERO; 2], lean: Vec2::ZERO, beyond: Vec2::ZERO, pointed: (None, 0.0), leaned: (Seat::Pilot, Sight::Head, true, false), gunning: false, firing: false, poked: [false; 2], space, accumulator: 0.0, pending: 0, gaze: Vec3::NEG_Z, loading: std::time::Instant::now(), passes: None }
     }
 
     /// The seat the room is carried by: the crew eye on the aircraft.
@@ -292,7 +293,7 @@ impl VrGame {
         if std::mem::replace(&mut self.leaned, was) != was { self.lean = Vec2::ZERO; }
         // A new sortie starts with nothing left of the last one.
         let n = self.game.sorties;
-        if std::mem::replace(&mut self.sorties, n) != n { (self.lean, self.beyond, self.firing, self.glass_at) = (Vec2::ZERO, Vec2::ZERO, false, GLASS_AHEAD); }
+        if std::mem::replace(&mut self.sorties, n) != n { (self.lean, self.beyond, self.firing, self.aside) = (Vec2::ZERO, Vec2::ZERO, false, false); }
         let g = &mut self.game;
         if c.pressed.has(Buttons::LEFT_STICK) { g.swap_seat(0); }
         let seat = g.views[0].seat;
@@ -365,7 +366,7 @@ impl VrGame {
             let find = |id: &str| g.world.cockpit.find(seat, id);
             if c.pressed.has(Buttons::WEST) && seat == Seat::Pilot { g.views[0].through ^= g.world.systems.ac(); }
             else if right_a && flying && seat == Seat::Pilot { input.weapon = true; }
-            else if c.pressed.has(warp_xr::LEFT_UPPER) && flying && seat == Seat::Pilot { input.point = true; }
+            else if c.pressed.has(warp_xr::LEFT_UPPER) && (flying || seat == Seat::Gunner) { input.point = true; }
             else if c.pressed.has(Buttons::WEST) { input.press = find("sight"); }
             else if c.pressed.has(Buttons::EAST) && hover.is_none() && (full || flying || self.gunning) { input.press = find("vision"); }
             else if c.pressed.has(Buttons::NORTH) { input.press = find("head_aim"); }
@@ -450,7 +451,7 @@ impl VrGame {
         super::friend_marks(list, world, &project, head.position, alpha, k / SPAN, clip);
         super::enemy_marks(list, world, &project, head.position, alpha, k / SPAN, clip);
         super::pointed_mark(list, world, &project, k / SPAN, clip);
-        if self.game.views[0].seat == Seat::Pilot { super::gunner_cross(list, world, &project, alpha, k, clip); }
+        super::gun_mark(list, world, &project, alpha, k / SPAN, clip);
         if world.flying == Some(Seat::Pilot) && self.game.views[0].seat == Seat::Pilot { super::hellfire_mark(list, world, &project, None, k, clip); }
     }
 
@@ -486,7 +487,7 @@ impl VrGame {
             // Locked on it: a box round it.
             if world.locked().is_some() { for (a, b) in [([-1.0f32, -1.0f32], [1.0f32, -1.0f32]), ([1.0, -1.0], [1.0, 1.0]), ([1.0, 1.0], [-1.0, 1.0]), ([-1.0, 1.0], [-1.0, -1.0])] { list.line([p[0] + a[0] * 32.0 * k, p[1] + a[1] * 32.0 * k], [p[0] + b[0] * 32.0 * k, p[1] + b[1] * 32.0 * k], 2.0 * k, green, clip); } }
         }
-        if let Some(p) = project(world.gun_point()) { list.ring(p, 14.0 * k, 2.5 * k, [1.0, 0.85, 0.3, 0.95], clip); list.circle(p, 2.5 * k, [1.0, 0.85, 0.3, 0.95], clip); }
+        super::gun_mark(list, world, &project, alpha, k, clip);
         if !world.systems.avionics_up() { return; }
         super::friend_marks(list, world, &project, head.position, alpha, k, clip);
         super::enemy_marks(list, world, &project, head.position, alpha, k, clip);
@@ -968,19 +969,23 @@ impl warp_xr::Game for VrGame {
             for (i, (list, e)) in marks.iter_mut().zip(&eyes).enumerate() { self.gunner_marks(list, e, i, head, size, alpha); }
             Some(Quad::seen_from(t.head, Vec3::NEG_Z, SIGHT_FAR))
         } else {
-            // It hangs still ahead until they look away from it, then comes
-            // along in one step: what it shows stays where it was in the world.
-            if self.gaze.dot(GLASS_AHEAD.normalize()) > GLASS_REACH { self.glass_at = GLASS_AHEAD; }
-            else if self.gaze.dot(self.glass_at.normalize()) < GLASS_REACH { self.glass_at = self.gaze; }
-            let [azimuth, elevation] = rotorwash::angles(self.glass_at).to_array();
-            let (facing, towards) = if self.glass_at == GLASS_AHEAD { (Quat::IDENTITY, GLASS_AHEAD) } else { (Quat::from_euler(glam::EulerRot::YXZ, -azimuth, elevation, 0.0), Vec3::NEG_Z) };
-            let (_, rotation, _) = seat.to_scale_rotation_translation();
-            let quad = wide(Quad::seen_from(Pose { position: seat.translation.into(), orientation: rotation * facing }, towards, GLASS_FAR));
-            self.glass(&mut hud, &quad, head.position);
             for (i, (list, e)) in marks.iter_mut().zip(&eyes).enumerate() { self.glass_marks(list, e, i, head, size, alpha); }
-            let mut room = wide(Quad::seen_from(Pose { orientation: facing, ..Pose::default() }, towards, GLASS_FAR));
-            room.pose = self.space.in_room(room.pose);
-            Some(room)
+            // The flight data is fixed in the windscreen, wherever they look.
+            let off = self.gaze.dot(GLASS_AHEAD.normalize());
+            self.aside = off < GLASS_LEFT[self.aside as usize];
+            if self.aside {
+                let (middle, clip) = ([HUD_SIZE[0] as f32 * 0.5, HUD_SIZE[1] as f32 * 0.5], [0.0, 0.0, HUD_SIZE[0] as f32, HUD_SIZE[1] as f32]);
+                super::pull_up(&mut hud, &g.world, [middle[0], middle[1] - 175.0], 34.0, clip);
+                g.banner(&mut hud, [middle[0], middle[1] * if g.verdict().is_some() { 0.75 } else { 0.62 }], 1.0, clip);
+                Some(wide(Quad::seen_from(t.head, Vec3::NEG_Z, GLASS_FAR)))
+            } else {
+                let (_, rotation, _) = seat.to_scale_rotation_translation();
+                let quad = wide(Quad::seen_from(Pose { position: seat.translation.into(), orientation: rotation }, GLASS_AHEAD, GLASS_FAR));
+                self.glass(&mut hud, &quad, head.position);
+                let mut room = wide(Quad::seen_from(Pose::default(), GLASS_AHEAD, GLASS_FAR));
+                room.pose = self.space.in_room(room.pose);
+                Some(room)
+            }
         };
         // On the controllers over everything, as deep as they are.
         let craft = rig::aircraft(&g.world, alpha);

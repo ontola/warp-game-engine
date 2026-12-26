@@ -378,6 +378,44 @@ pub fn armour(m: &Livery) -> Vec<Vec<Primitive>> {
     out.all
 }
 
+/// The soldiers' car that drives along with it: high and square, wheels on
+/// y = 0, with a gun behind a shield on the roof and the same panel for friends
+/// above. Its parts are those of the estate: the body, roof, bonnet, tailgate
+/// and four wheels.
+pub fn jeep(m: &Livery) -> Vec<Vec<Primitive>> {
+    let mut out = Parts::new(8);
+    let at = super::kit::at;
+    axles(m, &mut out, 4, 0.94, -1.55, 1.50, 0.50);
+    out.part(0).push(rbox(m.body, at(v(0.0, 1.05, 0.10)), v(1.90, 0.62, 4.50), 0.05, 2));
+    out.push(rbox(m.metal, at(v(0.0, 0.66, 0.0)), v(1.60, 0.24, 4.2), 0.04, 1));
+    for z in [-2.36f32, 2.42] { out.push(rbox(m.metal, at(v(0.0, 0.78, z)), v(1.94, 0.20, 0.14), 0.03, 1)); }
+    // Bars before the lamps, a winch, steps, and the spare wheel behind.
+    for s in [-1.0f32, 1.0] {
+        out.push(lathe(m.glass, &[(0.12, 0.0), (0.12, 0.05), (0.0, 0.08)], 16, turned(Quat::from_rotation_arc(Vec3::Y, Vec3::NEG_Z), v(s * 0.72, 1.12, -2.17))));
+        out.push(rod(m.metal, v(s * 0.55, 0.80, -2.46), v(s * 0.55, 1.42, -2.46), 0.035));
+        out.push(rbox(m.body, at(v(s * 0.98, 1.30, 0.02)), v(0.20, 0.10, 4.30), 0.03, 1));
+        out.push(rbox(m.metal, at(v(s * 0.98, 0.62, 0.05)), v(0.16, 0.06, 1.9), 0.01, 1));
+        out.push(rbox(m.engine, at(v(s * 1.10, 1.62, -0.72)), v(0.16, 0.26, 0.06), 0.03, 1));
+    }
+    for y in [1.02f32, 1.40] { out.push(rod(m.metal, v(-0.62, y, -2.46), v(0.62, y, -2.46), 0.035)); }
+    // Upright sides with thick glass in them.
+    out.part(1).push(rbox(m.body, at(v(0.0, 1.52, 0.85)), v(1.78, 0.36, 2.96), 0.05, 2));
+    for (x, z) in [(-0.84f32, -0.60f32), (0.84, -0.60), (-0.86, 0.42), (0.86, 0.42), (-0.86, 1.34), (0.86, 1.34), (-0.84, 2.28), (0.84, 2.28)] { out.push(rbox(m.body, at(v(x, 1.86, z)), v(0.12, 0.46, 0.14), 0.03, 1)); }
+    out.push(rbox(m.glass, at(v(0.0, 1.86, 0.84)), v(1.68, 0.40, 2.84), 0.03, 1));
+    out.push(rbox(m.body, at(v(0.0, 2.10, 0.84)), v(1.80, 0.10, 3.06), 0.04, 2));
+    out.push(rbox(m.canvas, at(v(0.0, 2.165, 1.70)), v(1.20, 0.03, 1.10), 0.01, 1));
+    // The gun in its ring, a shield before whoever stands at it.
+    out.push(lathe(m.metal, &[(0.44, 0.0), (0.50, 0.0), (0.50, 0.08), (0.44, 0.08)], 24, at(v(0.0, 2.15, 0.45))));
+    for s in [-1.0f32, 1.0] { out.push(rbox(m.body, turned(Quat::from_rotation_y(s * -0.30), v(s * 0.30, 2.46, -0.05)), v(0.46, 0.52, 0.04), 0.01, 1)); }
+    out.push(rod(m.metal, v(0.0, 2.44, 0.35), v(0.0, 2.48, -1.05), 0.030));
+    out.push(rbox(m.engine, at(v(0.0, 2.44, 0.20)), v(0.14, 0.18, 0.60), 0.03, 1));
+    out.push(rod(m.metal, v(-0.80, 2.1, 2.2), v(-0.84, 4.1, 2.5), 0.012));
+    out.part(2).push(rbox(m.body, turned(Quat::from_rotation_x(-0.04), v(0.0, 1.41, -1.42)), v(1.64, 0.14, 1.52), 0.04, 2));
+    out.part(3).push(rbox(m.body, at(v(0.0, 1.30, 2.38)), v(1.60, 0.80, 0.08), 0.03, 1));
+    out.push(lathe(m.tyre, &[(0.0, 0.0), (0.44, 0.0), (0.48, 0.06), (0.48, 0.20), (0.44, 0.26), (0.0, 0.26)], 24, turned(Quat::from_rotation_arc(Vec3::Y, Vec3::Z), v(0.0, 1.36, 2.42))));
+    out.all
+}
+
 /// The car to protect: a heavy white estate, wheels on y = 0, driving towards
 /// -Z, with an orange panel on the roof so that friends know it from above:
 /// the body, roof, bonnet, tailgate and four wheels.

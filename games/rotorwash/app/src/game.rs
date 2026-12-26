@@ -443,7 +443,7 @@ pub fn danger(kind: TargetKind) -> (u8, [f32; 4]) {
     match kind {
         TargetKind::Aa | TargetKind::Armour => (2, [1.0, 0.20, 0.13, 1.0]),
         TargetKind::Pickup | TargetKind::Rocket => (1, [1.0, 0.43, 0.12, 1.0]),
-        TargetKind::Man | TargetKind::Truck | TargetKind::Car => (0, [1.0, 0.66, 0.26, 1.0]),
+        TargetKind::Man | TargetKind::Truck | TargetKind::Car | TargetKind::Guard => (0, [1.0, 0.66, 0.26, 1.0]),
     }
 }
 
@@ -453,13 +453,8 @@ fn diamond(list: &mut HudDrawList, p: [f32; 2], half: [f32; 2], thick: f32, colo
     let tips = [tip(0.0, -1.0), tip(1.0, 0.0), tip(0.0, 1.0), tip(-1.0, 0.0)];
     for i in 0..4 { list.line(tips[i], tips[(i + 1) % 4], thick, colour, clip); }
 }
-/// The same with only its tips drawn: somebody was there.
-fn broken_diamond(list: &mut HudDrawList, p: [f32; 2], half: [f32; 2], thick: f32, colour: [f32; 4], clip: [f32; 4]) {
-    let tips = [[0.0, -1.0f32], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0f32]].map(|t| Vec2::from(p) + Vec2::from(t) * Vec2::from(half));
-    for i in 0..4 { for j in [1, 3] { list.line(tips[i].into(), tips[i].lerp(tips[(i + j) % 4], 0.32).into(), thick, colour, clip); } }
-}
-/// Half as high as that diamond is for bare eyes, `far` metres away.
-fn diamond_size(far: f32, k: f32) -> f32 { 6.0 * k * (300.0 / far.max(1.0)).sqrt().clamp(0.8, 2.0) }
+/// Half as high as the diamond on a man is: the same near and far, seen now or not.
+const DIAMOND: f32 = 10.0;
 /// Over somebody's feet, the middle of the body.
 const CHEST: Vec3 = Vec3::new(0.0, 0.95, 0.0);
 
@@ -474,7 +469,7 @@ pub fn friend_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3
         let Some(p) = project(at) else { continue };
         // From afar they stand on one spot: the VIP's mark will do.
         if n > 0 && at.distance(eye) > 700.0 { continue; }
-        let r = diamond_size(at.distance(eye), k) * if n > 0 { 1.0 } else { 1.4 };
+        let r = DIAMOND * k * if n > 0 { 0.8 } else { 1.1 };
         diamond(list, p, [r * 0.8, r], 1.8 * k, blue, clip);
         if n > 0 { continue; }
         let id = 0x4652_0000 | (clip[0] as u64) << 32;
@@ -495,8 +490,7 @@ pub fn enemy_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3)
         if at.distance(eye) > 1600.0 { return; }
         let Some(p) = project(at) else { return };
         if kind == TargetKind::Man {
-            let r = diamond_size(at.distance(eye), k);
-            return if much < 0.9 { broken_diamond } else { diamond }(list, p, [r * 0.8, r], 1.8 * k, colour, clip);
+            return diamond(list, p, [DIAMOND * 0.8 * k, DIAMOND * k], 1.8 * k, colour, clip);
         }
         // Larger over who is near.
         let r = [4.5, 6.0, 7.5][danger as usize] * k * (300.0 / at.distance(eye).max(1.0)).sqrt().clamp(0.75, 2.0);
@@ -511,12 +505,12 @@ pub fn enemy_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3)
     }
 }
 
-/// Whom the pilot pointed out: corners round it, for both of them, whole on it
+/// What one of them tagged: corners round it, for both of them, whole on it
 /// and thin where it was last seen.
 pub fn pointed_mark(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, k: f32, clip: [f32; 4]) {
-    let Some((t, at)) = world.pointed_at() else { return };
+    let Some((t, at)) = world.tag() else { return };
     let Some(p) = project(at) else { return };
-    let (r, wide, colour) = (17.0 * k, 2.6 * k, [1.0, 1.0, 1.0, if world.in_sight(t) { 0.98 } else { 0.55 }]);
+    let (r, wide, colour) = (17.0 * k, 2.6 * k, [1.0, 1.0, 1.0, if t.is_none_or(|t| world.in_sight(t)) { 0.98 } else { 0.55 }]);
     for (x, y) in [(1.0f32, 1.0f32), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
         let c = [p[0] + x * r, p[1] + y * r];
         list.line(c, [c[0] - x * r * 0.6, c[1]], wide, colour, clip);
@@ -563,18 +557,26 @@ fn in_picture(world: &World, push: Vec2) -> Vec2 {
 /// view: 0.45 at the widest, up to 1.6 magnified.
 fn shaken(fov: f32) -> f32 { (0.45 * (rotorwash::field_of_view(0.0) / fov).sqrt()).min(1.6) }
 
-/// Where the gunner looks and shoots, for the pilot: an orange ring with a dot in
-/// it, so that both can turn to the same thing.
-pub fn gunner_cross(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, alpha: f32, k: f32, clip: [f32; 4]) {
+/// The gunner's full-screen symbols in a headset, smaller than on a screen.
+const SIGHT_SCALE: f32 = 0.85;
+
+/// Where the gun's rounds go: an orange ring with a dot in it, the same for both.
+/// Light on glass, so nothing dark round it. In the headset `k` makes it as large
+/// to the eye in every view.
+pub fn gun_ring(list: &mut HudDrawList, p: [f32; 2], k: f32, clip: [f32; 4]) {
+    let colour = [1.0, 0.60, 0.12, 1.0];
+    list.ring(p, 10.0 * k, 2.2 * k, colour, clip);
+    list.circle(p, 2.2 * k, colour, clip);
+}
+
+/// The gun's mark, for both seats, in every view and on the small display: on
+/// the same place out there, from the moment they fly, armed or not.
+pub fn gun_mark(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, alpha: f32, k: f32, clip: [f32; 4]) {
     if !world.systems.avionics_up() || world.on_ground { return; }
-    let colour = [1.0, 0.55, 0.08, 1.0];
-    let Some(p) = project(world.gunner_spot(alpha)) else { return };
-    // Dark round it: it has to show over snow and over a sunlit street.
-    list.ring(p, 20.0 * k, 5.0 * k, [0.0, 0.0, 0.0, 0.45], clip);
-    list.ring(p, 20.0 * k, 2.6 * k, colour, clip);
-    list.circle(p, 3.0 * k, colour, clip);
+    let Some(p) = project(world.aim_mark(alpha)) else { return };
+    gun_ring(list, p, k, clip);
     // On somebody: a second ring.
-    if world.locked().is_some() { list.ring(p, 27.0 * k, 1.8 * k, colour, clip); }
+    if world.locked().is_some() { list.ring(p, 14.5 * k, 1.6 * k, [1.0, 0.60, 0.12, 1.0], clip); }
 }
 
 /// The pilot's Hellfires: how many are left, a cross where the nose points,
@@ -611,7 +613,7 @@ pub fn hellfire_mark(list: &mut HudDrawList, world: &World, project: impl Fn(Vec
 }
 
 /// A flat, dry spot near `from`: low slope over `span` metres each way, no water.
-const KINDS: [TargetKind; 7] = [TargetKind::Armour, TargetKind::Rocket, TargetKind::Truck, TargetKind::Aa, TargetKind::Pickup, TargetKind::Man, TargetKind::Car];
+const KINDS: [TargetKind; 8] = [TargetKind::Guard, TargetKind::Armour, TargetKind::Rocket, TargetKind::Truck, TargetKind::Aa, TargetKind::Pickup, TargetKind::Man, TargetKind::Car];
 
 /// Half the width of the valley road, and metres of driving on it.
 /// Seconds between the last truck of the camp, or the loss of the car, and
@@ -700,23 +702,44 @@ fn in_the_air(world: &mut World) {
     world.systems.gun = true;
 }
 
+/// How much the land differs `span` metres round `p`; no end to it where nothing
+/// can stand.
+fn flatness(fly: &Fly, p: Vec2, span: f32) -> f32 {
+    let s = fly.sample(p.x, p.y);
+    if s.water > 0.0 || s.wet > 0.5 || s.snow > 0.2 { return f32::INFINITY; }
+    // Nor may the levelled plot dam a river that passes beside its middle.
+    let wet = |r: f32| (0..8).any(|k| { let d = Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * r; fly.sample(p.x + d.x, p.y + d.y).water > 0.0 });
+    if wet(span) || wet(span * 1.6) { return f32::INFINITY; }
+    let h = |d: Vec2| fly.ground(p.x + d.x, p.y + d.y);
+    let c = h(Vec2::ZERO);
+    [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y].map(|d| d * span).iter().map(|d| (h(*d) - c).abs()).sum::<f32>()
+}
+
+/// How far from the town the base lies, metres.
+const AWAY: f32 = 3300.0;
+
+/// A flat place for the base that far from the `town`, about as high as its
+/// `level`, in the open, and neither on top of the `camp` nor out of its reach.
+fn far_site(fly: &Fly, town: Vec2, camp: Vec2, level: f32) -> Vec2 {
+    let mut best = (f32::INFINITY, town + Vec2::Y * AWAY);
+    for ring in -3..=3 { for k in 0..72 {
+        let far = AWAY + ring as f32 * 120.0;
+        let p = town + Vec2::from_angle((k as f32 + ring as f32 * 0.3) * std::f32::consts::TAU / 72.0) * far;
+        let other = p.distance(camp);
+        let price = flatness(fly, p, 20.0) + (far - AWAY).abs() * 0.004 + ((fly.ground(p.x, p.y) - level).abs() - 40.0).max(0.0) * 0.08
+            + ((1500.0 - other).max(0.0) + (other - 3500.0).max(0.0)) * 0.02;
+        if price < best.0 { best = (price, p); }
+    } }
+    best.1
+}
+
 fn flat_site(fly: &Fly, from: Vec2, span: f32) -> Vec2 {
-    let flatness = |p: Vec2| {
-        let s = fly.sample(p.x, p.y);
-        if s.water > 0.0 || s.wet > 0.5 || s.snow > 0.2 { return f32::INFINITY; }
-        // Nor may the levelled plot dam a river that passes beside its middle.
-        let wet = |r: f32| (0..8).any(|k| { let d = Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_4) * r; fly.sample(p.x + d.x, p.y + d.y).water > 0.0 });
-        if wet(span) || wet(span * 1.6) { return f32::INFINITY; }
-        let h = |d: Vec2| fly.ground(p.x + d.x, p.y + d.y);
-        let c = h(Vec2::ZERO);
-        [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y].map(|d| d * span).iter().map(|d| (h(*d) - c).abs()).sum::<f32>()
-    };
     let mut best = (f32::INFINITY, from);
     for k in 0..400 {
         let a = k as f32 * 2.399;
         let r = 60.0 * (k as f32).sqrt();
         let p = from + Vec2::new(a.cos(), a.sin()) * r;
-        let f = flatness(p) + r * 0.002;
+        let f = flatness(fly, p, span) + r * 0.002;
         if f < best.0 { best = (f, p); }
         if best.0 < 1.0 { break; }
     }
@@ -739,14 +762,29 @@ impl Rotorwash {
         let banks = rotorwash::mission::Banks::new(courses.iter().map(|c| &c.points[..]));
         fly.bake_track();
         let land = fly.current_track().cloned().ok_or("no land")?;
-        let site = flat_site(&fly, Vec2::ZERO, 20.0);
+        let middle = flat_site(&fly, Vec2::ZERO, 20.0);
         // The objective is a camp on a levelled gravel yard, so its vehicles
         // stand in the open: the flattest spot near where the mission puts it.
         let (x, z) = Definition::offset(def.objective.bearing, def.objective.distance);
-        let camp = flat_site(&fly, site + Vec2::new(x, z), 60.0);
+        let camp = flat_site(&fly, middle + Vec2::new(x, z), 60.0);
+        // The town, wherever the land is flat enough for its streets.
+        def.populate(opts.people);
+        let town = def.city.as_ref().and_then(|_| {
+            let (seed, style) = (fly.seed, fly.style());
+            crate::city::site(middle, &[(middle, 60.0 + rotorwash::city::FEATHER), (camp, 60.0 + rotorwash::city::FEATHER)], fly.towards_sun(), |p| { let s = land.eval(p.x, p.y, 20.0, seed, &style); (s.water <= 0.0 && s.wet < 0.8).then_some(s.pos.y) })
+        });
+        if let Some((t, rough)) = &town { eprintln!("town: at {:.0}, {:.0}, on land that differs {rough:.0} m", t.at.x, t.at.z); }
+        let town = town.map(|t| t.0);
+        // The base lies far enough from it to get the feel of the machine on
+        // the way there, and to hear what it is all about.
+        let site = town.map_or(middle, |t| {
+            let site = far_site(&fly, Vec2::new(t.at.x, t.at.z), camp, t.at.y);
+            eprintln!("base: at {:.0}, {:.0}, {:.1} km from the town and {:.1} km from the camp", site.x, site.y, site.distance(Vec2::new(t.at.x, t.at.z)) / 1000.0, site.distance(camp) / 1000.0);
+            site
+        });
         // The aircraft stands on its pad facing the first ring of the route.
         let on_ground = |p: Vec2| Vec3::new(p.x, fly.ground(p.x, p.y), p.y);
-        let first = rotorwash::mission::route(on_ground(site), on_ground(camp), |x, z| fly.ground(x, z))[0];
+        let first = rotorwash::mission::route(on_ground(site), town.map_or_else(|| on_ground(camp), |t| t.at), |x, z| fly.ground(x, z))[0];
         let heading = (first.x - site.x).atan2(site.y - first.z);
         let (mut lo, mut hi) = (Vec2::ZERO, Vec2::ZERO);
         for t in &def.targets { let q = Vec2::new(t.east, -t.north); lo = lo.min(q); hi = hi.max(q); }
@@ -761,14 +799,6 @@ impl Rotorwash {
                 (s.water <= 0.0 && s.wet < 0.7).then_some(s.pos.y)
             }));
         }
-        // The town, wherever the land is flat enough for its streets.
-        def.populate(opts.people);
-        let town = def.city.as_ref().and_then(|_| {
-            let (seed, style) = (fly.seed, fly.style());
-            crate::city::site(site, &[(site, 60.0 + rotorwash::city::FEATHER), (camp, 60.0 + rotorwash::city::FEATHER)], fly.towards_sun(), |p| { let s = land.eval(p.x, p.y, 20.0, seed, &style); (s.water <= 0.0 && s.wet < 0.8).then_some(s.pos.y) })
-        });
-        if let Some((t, rough)) = &town { eprintln!("town: at {:.0}, {:.0}, {:.1} km from the base, on land that differs {rough:.0} m", t.at.x, t.at.z, Vec2::new(t.at.x, t.at.z).distance(site) / 1000.0); }
-        let town = town.map(|t| t.0);
         // Its levelled ground and the slopes round it are the land that all the rest is laid on.
         let land = if let Some(t) = &town {
             fly.pads.push(render::world_constraints::Footprint::rect(Vec2::new(t.at.x, t.at.z), rotorwash::city::SIZE + Vec2::splat(12.0), t.heading, rotorwash::city::FEATHER, Some(t.at.y)));
@@ -1062,7 +1092,7 @@ impl Rotorwash {
         if self.over <= 0.0 || self.over > SAVOUR + 1.0 { return None; }
         let left = (ENJOY - self.over).max(0.0).ceil();
         let w = &self.world;
-        let down = w.plan.targets.iter().filter(|t| t.present && !t.standing() && t.kind != TargetKind::Car).count();
+        let down = w.plan.targets.iter().filter(|t| t.present && !t.standing() && !t.kind.ours()).count();
         if let Some(c) = &w.plan.city {
             use rotorwash::city::Loss;
             let team = w.plan.exfil.as_ref().filter(|e| e.lost());
@@ -1375,8 +1405,9 @@ impl Rotorwash {
             input.pedals = held(Buttons::RIGHT) - held(Buttons::LEFT);
             input.collective = held(Buttons::UP) - held(Buttons::DOWN);
         }
-        // Right mouse button, or A: the pilot points out whom they look at.
-        input.point = seat == Seat::Pilot && flying && c.pressed.has(if v.keyboard { Buttons::LEFT_TRIGGER } else { Buttons::SOUTH }) && input.press.is_none();
+        // Right mouse button, or A: the pilot tags whom they look at; the gunner
+        // with Q, or left on the cross.
+        input.point = seat == Seat::Gunner && !flying && c.pressed.has(Buttons::LEFT) || seat == Seat::Pilot && flying && c.pressed.has(if v.keyboard { Buttons::LEFT_TRIGGER } else { Buttons::SOUTH }) && input.press.is_none();
         // Right mouse button, or A: lock on.
         input.lock = tads && !flying && c.pressed.has(if v.keyboard { Buttons::LEFT_TRIGGER } else { Buttons::SOUTH });
         input.fire = if v.keyboard { c.held.has(Buttons::RIGHT_TRIGGER) && (tads || v.hover.is_none() && v.area.is_none()) } else { c.triggers[1] > 0.5 };
@@ -1437,7 +1468,9 @@ impl Rotorwash {
         let (flat, marks) = (!matches!(layer, Layer::Marks(..)), layer != Layer::Flat);
         let (x0, y0, w, h) = (rect.0 as f32, rect.1 as f32, rect.2 as f32, rect.3 as f32);
         let clip = [x0, y0, w, h];
-        let k = h / 720.0 * if layer == Layer::Screen { 1.2 } else if self.vr { 0.85 } else { 1.0 };
+        let k = h / 720.0 * if layer == Layer::Screen { 1.2 } else if self.vr { SIGHT_SCALE } else { 1.0 };
+        // What the eyes see marked outside is as large to them in here.
+        let eyes = k / if self.vr && layer != Layer::Screen { SIGHT_SCALE } else { 1.0 };
         // No letters too small for a headset's pixels.
         let least = if layer == Layer::Screen { 19.0 } else if self.vr { 13.0 } else { 0.0 };
         let world = &self.world;
@@ -1534,8 +1567,7 @@ impl Rotorwash {
             let Some(p) = project(at + Vec3::Y * 1.2) else { continue };
             let (r, g, b) = { let c = danger(world.plan.targets[i].kind).1; (c[0], c[1], c[2]) };
             let pale = [r, g, b, 0.7 * fresh];
-            // Broken lines: not there for certain.
-            if world.plan.targets[i].kind == TargetKind::Man { broken_diamond(list, p, [8.0 * k, 10.0 * k], 1.5 * k, pale, clip); } else { corners(list, p, [12.0 * k, 12.0 * k], 0.3, 1.5, pale); }
+            if world.plan.targets[i].kind == TargetKind::Man { diamond(list, p, [DIAMOND * 0.8 * eyes, DIAMOND * eyes], 1.8 * eyes, pale, clip); } else { corners(list, p, [12.0 * k, 12.0 * k], 0.3, 1.5, pale); }
         }
         for (i, t) in world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && world.in_sight(*k)) {
             let Some(p) = project(t.prev.0.lerp(t.pos, alpha) + (t.centre() - t.pos)) else { continue };
@@ -1554,7 +1586,7 @@ impl Rotorwash {
             let r = [0, 1].map(|a| ((hi[a] - lo[a]) * 0.5 + 3.0 * k).max(6.0 * k));
             let thick = if locked { 3.0 } else { 2.0 };
             // A man wears a diamond, a vehicle corners, and the most dangerous a whole frame.
-            if t.kind == TargetKind::Man { diamond(list, c, [(r[1] * 0.8).max(r[0] * 1.2), r[1] * 1.1], thick * k, colour, clip); }
+            if t.kind == TargetKind::Man { diamond(list, p, [DIAMOND * 0.8 * eyes, DIAMOND * eyes], thick * 0.9 * eyes, colour, clip); }
             else if danger < 2 { corners(list, c, r, if locked { 0.6 } else { 0.35 }, thick, colour); }
             else {
                 let tip = |x: f32, y: f32| [c[0] + x * r[0] * 1.1, c[1] + y * r[1] * 1.1];
@@ -1570,10 +1602,7 @@ impl Rotorwash {
             text(list, "LASER".into(), [p[0], p[1] + 30.0 * k], 18.0, green, TextAlign::Center);
         }
         // Where rounds fired now would land: on the crosshair once settled.
-        if armed { if let Some(p) = project(world.gun_point()) {
-            list.ring(p, 9.0 * k, 2.0 * k, amber, clip);
-            list.circle(p, 2.0 * k, amber, clip);
-        } }
+        gun_mark(list, world, project, alpha, eyes, clip);
         // A round that hit answers in the crosshair.
         if self.since_hit < 0.16 { for (dx, dy) in [(1.0f32, 1.0f32), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
             line(list, [aim[0] + dx * 10.0 * k, aim[1] + dy * 10.0 * k], [aim[0] + dx * 22.0 * k, aim[1] + dy * 22.0 * k], 3.5, amber);
@@ -1730,7 +1759,7 @@ impl Rotorwash {
                 Event::Spotted { target, seat } => {
                     if self.sounds.is_none() || !self.world.computers[seat] { self.spotted(target, seat); }
                 }
-                Event::Pointed { target } => if !self.views.iter().any(|v| v.seat == Seat::Gunner) { self.say(if self.crew[1].barred().is_some_and(|b| b.0 == target) { "GUNNER: SEE IT. NO SHOT FROM HERE." } else { "GUNNER: SEE IT." }); },
+                Event::Pointed { target, seat } => if seat == 0 && !self.views.iter().any(|v| v.seat == Seat::Gunner) { self.say(if self.crew[1].barred().is_some_and(|b| b.0 == target) { "GUNNER: SEE IT. NO SHOT FROM HERE." } else { "GUNNER: SEE IT." }); },
                 Event::Felled { target, from, force } => {
                     let fly = &self.fly;
                     let t = self.world.plan.targets[target].clone();
@@ -1812,6 +1841,7 @@ impl Rotorwash {
                         Call::Left => "DRIVER: GUN TRUCK ON THE SIDE ROAD, LEFT!",
                         Call::Right => "DRIVER: GUN TRUCK ON THE SIDE ROAD, RIGHT!",
                         Call::Rockets => "DRIVER: THAT ONE HAS ROCKETS! TAKE IT FIRST!",
+                        Call::Block => "DRIVER: ROADBLOCK AHEAD! WE'RE STOPPING. CLEAR THE WAY!",
                         Call::MenLeft => "DRIVER: MEN WAITING AHEAD, LEFT OF THE ROAD.",
                         Call::MenRight => "DRIVER: MEN WAITING AHEAD, RIGHT OF THE ROAD.",
                         Call::Village => "DRIVER: VILLAGE AHEAD. WATCH THE HOUSES.",
@@ -2137,7 +2167,7 @@ impl Rotorwash {
         self.land_debris(t.pos);
         if let Some(l) = &mut self.layout { l.debris.burst(&l.meshes, &BurstSpec { size: 0.34, speed: 15.0, life: 7.0, ..BurstSpec::rubble(pos, 2.2, 420, &l.shards) }); }
         self.sparks.emit(time, &Emitter { position: pos, count: (fate.blast * 33.0) as u32, speed: [8.0, 26.0], life: [2.0, 5.0], ..Emitter::burning() });
-        self.say(if t.kind == TargetKind::Car { "THE VIP IS LOST" } else { "TARGET DESTROYED" });
+        self.say(match t.kind { TargetKind::Car => "THE VIP IS LOST", TargetKind::Guard => "WE LOST ONE OF THE ESCORT CARS", _ => "TARGET DESTROYED" });
     }
     /// Bits come down on the ground round `at`. The camp is level and has its
     /// own floor; along the road the floor follows the slope.
@@ -2497,13 +2527,9 @@ impl Rotorwash {
             if v.seat == Seat::Pilot || world.systems.master_arm && world.systems.gun { regard_mark(list, world, [cx, y0 + h - 60.0 * k], 95.0 * k, k, clip); }
             pull_up(list, world, [cx, cy - 120.0 * k], 34.0 * k, clip);
             car_bar(list, world, [cx, cy - 175.0 * k], k, clip);
-            if v.seat == Seat::Pilot { gunner_cross(list, world, &project, alpha, k, clip); }
+            gun_mark(list, world, &project, alpha, k, clip);
             if world.flying == Some(v.seat) && v.seat == Seat::Pilot { hellfire_mark(list, world, &project, Some([left, y0 + h * 0.76]), k, clip); }
             if v.seat == Seat::Gunner && world.systems.master_arm && world.systems.gun {
-                if let Some(p) = project(world.gun_point()) {
-                    list.line([p[0] - 14.0 * k, p[1]], [p[0] + 14.0 * k, p[1]], 2.0 * k, [1.0, 0.9, 0.3, 0.95], clip);
-                    list.line([p[0], p[1] - 14.0 * k], [p[0], p[1] + 14.0 * k], 2.0 * k, [1.0, 0.9, 0.3, 0.95], clip);
-                }
                 text(list, format!("GUN {}", world.rounds_left), [right_x, y0 + h * 0.76], 18.0, [255, 230, 80, 240], TextAlign::Center);
             }
         }

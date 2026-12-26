@@ -23,6 +23,8 @@ pub struct Intel {
     pub ago: f32,
     /// Where it was then.
     pub last: Vec3,
+    /// How well it has the aircraft in sight: `NOTICES` and they shoot.
+    eyes: f32,
     /// Seconds since it last fired.
     fired: f32,
     /// The computer pilot has called it out: it goes by that itself, but the
@@ -47,6 +49,11 @@ const LOST: f32 = 60.0;
 pub const GHOST: f32 = 75.0;
 /// The computer crew goes by one that drives for this long after losing it.
 const FRESH: f32 = 6.0;
+/// How far from the middle of the gunner's sight somebody may be to be tagged,
+/// as a share of the height of the picture, and how near the last tagged spot
+/// tagging lets go of it, metres.
+const TAG_NEAR: f32 = 0.16;
+const SAME_SPOT: f32 = 8.0;
 /// How far beside the pilot's look somebody may be to be pointed out, radians.
 const POINT_NEAR: f32 = 0.05;
 /// How large something must look to be made out at all, and at once, radians.
@@ -65,32 +72,58 @@ pub(crate) const NARROW: f32 = 28.0;
 /// How close together a squad stands, metres.
 const SQUAD: f32 = 7.5;
 
+/// How far from either end the woods are looked at, and how many metres of
+/// leaves hide what is behind them: the edge of a crown does not, a tree does.
+const WOODS: f32 = 170.0;
+const HIDES: f32 = 2.2;
+/// Seconds somebody has to have the aircraft in clear sight before they shoot,
+/// and how long they go on where they lost it.
+const NOTICES: f32 = 0.9;
+const GUESSES: f32 = 1.8;
+
+/// How many metres of the line from `end` to `far` run through crowns, near `end`.
+fn leaves(ground: &dyn Ground, end: Vec3, far: Vec3) -> f32 {
+    const STEP: f32 = 9.0;
+    let long = end.distance(far);
+    let way = (far - end) / long.max(0.01);
+    let flat = Vec2::new(way.x, way.z);
+    let (mut through, mut met) = (0.0, Vec::<Vec3>::new());
+    for k in 0..=(long.min(WOODS) / STEP) as i32 {
+        let p = end + way * (k as f32 * STEP);
+        if p.y - ground.about(p.x, p.z) > 32.0 { break; }
+        for t in ground.trees(p.x, p.z, STEP * 0.5 + 5.0) {
+            if met.contains(&t.foot) { continue; }
+            met.push(t.foot);
+            // Along the part that passes this trunk, half a metre at a time.
+            let by = Vec2::new(t.foot.x - end.x, t.foot.z - end.z).dot(flat) / flat.length_squared().max(1e-4);
+            let reach = t.crown / flat.length().max(0.3);
+            let (a, b) = ((by - reach).max(0.0), (by + reach).min(long));
+            for n in 0..((b - a) * 2.0).max(0.0) as i32 {
+                let q = end + way * (a + n as f32 * 0.5);
+                let share = (q.y - t.foot.y) / t.height;
+                if (0.08..1.0).contains(&share) && Vec2::new(q.x - t.foot.x, q.z - t.foot.z).length() < t.crown * (1.0 - share) { through += 0.5; }
+            }
+            if through >= HIDES { return through; }
+        }
+    }
+    through
+}
+
 /// Whether `to` can be seen from `from`: past the land, the houses and the
-/// trees near its ends.
+/// trees round both ends. The same for both sides.
 pub fn clear_line(world: &World, ground: &dyn Ground, from: Vec3, to: Vec3) -> bool {
     let far = from.distance(to);
     if (1..24).any(|s| { let p = from.lerp(to, s as f32 / 24.0); p.y < ground.about(p.x, p.z) + 0.3 }) { return false; }
     if world.plan.houses.walls(&world.plan.bridges, from, to, 0.0).any(|b| b.enter(from, to).is_some()) { return false; }
-    // Woods: a branch or two hides nobody, a few metres of leaves do.
-    const STEP: f32 = 7.0;
-    let mut leaves = 0.0;
-    for k in 1..((far.min(170.0) / STEP) as i32) {
-        let p = to.lerp(from, k as f32 * STEP / far);
-        if p.y - ground.about(p.x, p.z) > 32.0 { break; }
-        for t in ground.trees(p.x, p.z, 4.5) {
-            let share = (p.y - t.foot.y) / t.height;
-            if (0.1..1.0).contains(&share) && Vec2::new(p.x - t.foot.x, p.z - t.foot.z).length() < t.crown * (1.0 - share) { leaves += STEP * 0.6; break; }
-        }
-        if leaves > 9.0 { return false; }
-    }
-    true
+    // The woods round either end: over the middle the line runs above them.
+    leaves(ground, to, from) + if far > WOODS { leaves(ground, from, to) } else { 0.0 } < HIDES
 }
 
 /// How wide it is to the eye, metres.
 fn size(t: &Target) -> f32 { if t.kind == TargetKind::Man { 1.8 } else { 4.6 } }
 
 impl Intel {
-    pub fn new(at: Vec3) -> Self { Self { seen: 0.0, known: false, since: 0.0, clear: false, ago: 99.0, last: at, fired: 99.0, called: false } }
+    pub fn new(at: Vec3) -> Self { Self { seen: 0.0, known: false, since: 0.0, clear: false, ago: 99.0, last: at, eyes: 0.0, fired: 99.0, called: false } }
 }
 
 /// What the crew knows when a sortie begins. At the camp: where the trucks are,
@@ -111,15 +144,46 @@ impl World {
     /// nobody, lets go.
     pub(crate) fn point_out(&mut self, look: Vec3) {
         let from = self.body.point(self.eye(Seat::Pilot));
-        let dir = self.body.rot * look;
-        let best = self.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && t.centre().distance(from) < 2600.0 && (self.intel[*k].clear || self.intel[*k].ago < BLINK))
-            .map(|(k, t)| { let to = t.centre() - from; (k, dir.angle_between(to) - size(t) / to.length().max(1.0)) }).filter(|(_, a)| *a < POINT_NEAR)
-            .min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k);
+        let best = self.near_the_look(from, self.body.rot * look, POINT_NEAR);
         self.pointed = best.filter(|k| self.pointed != Some(*k));
-        if let Some(k) = self.pointed { self.tell(k); self.events.push(Event::Pointed { target: k }); }
+        self.spot = None;
+        self.tagged(Seat::Pilot);
     }
 
-    /// Whom the pilot pointed out and where: there, or where they last saw it.
+    /// The gunner tags who is nearest the sight, or with nobody there the spot
+    /// it looks at. Again on the same lets go. Their own gun goes on as it was.
+    pub(crate) fn tag_from_the_sight(&mut self, look: Vec3, ground: &dyn Ground) {
+        let (from, dir) = self.sight_line(look);
+        let best = self.near_the_look(from, dir, TAG_NEAR * if self.steady() { self.camera_view() } else { crate::TADS_FOV[0] });
+        if best.is_some() {
+            (self.pointed, self.spot) = (best.filter(|k| self.pointed != Some(*k)), None);
+            return self.tagged(Seat::Gunner);
+        }
+        let was = self.spot.take();
+        self.pointed = None;
+        let Some(at) = self.surface(from, dir, ground).map(|d| from + dir * d) else { return };
+        if was.is_some_and(|w| w.distance(at) < SAME_SPOT) { return; }
+        self.spot = Some(at);
+        self.events.push(Event::SpotTagged { pos: at });
+    }
+
+    fn tagged(&mut self, by: Seat) {
+        if let Some(k) = self.pointed { self.tell(k); self.events.push(Event::Pointed { target: k, seat: by.index() }); }
+    }
+
+    /// The live enemy that can be made out within `near` radians of a look.
+    fn near_the_look(&self, from: Vec3, dir: Vec3, near: f32) -> Option<usize> {
+        self.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && t.centre().distance(from) < 2600.0 && (self.intel[*k].clear || self.intel[*k].ago < BLINK))
+            .map(|(k, t)| { let to = t.centre() - from; (k, dir.angle_between(to) - size(t) / to.length().max(1.0)) }).filter(|(_, a)| *a < near)
+            .min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
+    }
+
+    /// What is tagged: who, or only where.
+    pub fn tag(&self) -> Option<(Option<usize>, Vec3)> {
+        self.pointed_at().map(|(k, at)| (Some(k), at)).or(self.spot.map(|at| (None, at)))
+    }
+
+    /// Whom one of them tagged and where: there, or where they last saw it.
     pub fn pointed_at(&self) -> Option<(usize, Vec3)> {
         self.pointed.filter(|k| self.plan.targets[*k].alive()).map(|k| (k, if self.in_sight(k) { self.plan.targets[k].centre() } else { self.intel[k].last + Vec3::Y }))
     }
@@ -165,6 +229,13 @@ impl World {
         (i.last, i.ago) = (self.plan.targets[k].pos, 0.0);
     }
 
+    /// Enemy `k` sees the aircraft, or did a moment ago. Nobody sees through
+    /// what the crew cannot see through.
+    pub fn seen_by(&self, k: usize) -> bool { self.intel[k].eyes > NOTICES }
+
+    #[cfg(test)]
+    pub(crate) fn stared_at(&mut self) { self.intel = self.plan.targets.iter().map(|t| Intel { eyes: NOTICES + GUESSES, ..Intel::new(t.pos) }).collect(); }
+
     /// One tick of looking.
     pub(crate) fn spot_enemies(&mut self, ground: &dyn Ground, dt: f32) {
         let n = self.plan.targets.len();
@@ -207,6 +278,7 @@ impl World {
             let (at, moves) = (self.plan.targets[k].pos, self.plan.targets[k].velocity().length() > 1.0);
             let i = &mut self.intel[k];
             i.fired += dt;
+            i.eyes = if i.clear { (i.eyes + dt).min(NOTICES + GUESSES) } else { (i.eyes - dt).max(0.0) };
             if !alive { i.seen = 0.0; continue; }
             if i.clear && i.known { (i.ago, i.last) = (0.0, at); } else { i.ago += dt; }
             if i.known {
@@ -289,6 +361,51 @@ mod tests {
         input[0].look = at(&w);
         w.tick(input, &Flat(0.0));
         assert_eq!(w.pointed, None);
+    }
+
+    /// The gunner tags for the pilot's missiles, and their own gun and laser
+    /// have nothing to do with it.
+    #[test]
+    fn the_gunner_tags_an_enemy_or_a_spot() {
+        let g = Flat(0.0);
+        let (mut w, k) = before_a_truck(900.0);
+        let to = |w: &World| (w.body.rot.inverse() * (w.plan.targets[k].centre() - w.body.point(w.eye(Seat::Gunner)))).normalize();
+        let still = [SeatInput { look: Vec3::Z, ..Default::default() }; 2];
+        for _ in 0..240 { w.tick(still, &g); }
+        let mut input = still;
+        input[1] = SeatInput { look: to(&w), point: true, ..Default::default() };
+        w.tick(input, &g);
+        assert!(w.pointed == Some(k) && w.locked().is_none(), "{:?}", w.tag());
+        assert_eq!(w.missile_target().map(|t| t.0), Some(Some(k)));
+        // Beside it: the ground there.
+        input[1].look = (to(&w) + Vec3::new(0.4, -0.05, 0.0)).normalize();
+        w.tick(input, &g);
+        let spot = w.spot.expect("a spot");
+        assert!(w.pointed.is_none() && spot.y.abs() < 0.5);
+        assert_eq!(w.missile_target(), Some((None, spot)));
+        // Again lets go.
+        w.tick(input, &g);
+        assert!(w.tag().is_none());
+    }
+
+    /// A tree before somebody hides them, and the aircraft from them; a twig
+    /// does not, and neither does a tree beside the line.
+    #[test]
+    fn a_tree_hides_both_from_each_other() {
+        struct Wood(f32);
+        impl Ground for Wood {
+            fn height(&self, _: f32, _: f32) -> f32 { 0.0 }
+            fn trees(&self, x: f32, z: f32, reach: f32) -> Vec<crate::trees::Tree> {
+                [-560.0f32, -30.0].iter().map(|&at| crate::trees::Tree { foot: Vec3::new(self.0, 0.0, at), height: 24.0, crown: 3.5 })
+                    .filter(|t| Vec2::new(x - t.foot.x, z - t.foot.z).length() < reach).collect()
+            }
+        }
+        let w = World::on_flat(0.0);
+        let (man, high, low) = (Vec3::new(0.0, 1.2, -600.0), Vec3::new(0.0, 60.0, 0.0), Vec3::new(0.0, 8.0, 0.0));
+        for from in [high, low] {
+            assert!(!clear_line(&w, &Wood(0.0), from, man) && !clear_line(&w, &Wood(0.0), man, from), "behind a tree, from {from}");
+            assert!(clear_line(&w, &Wood(4.5), from, man) && clear_line(&w, &Wood(4.5), man, from), "beside it, from {from}");
+        }
     }
 
     #[test]

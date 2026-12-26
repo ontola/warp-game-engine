@@ -1,14 +1,14 @@
 -- The gun under the floor, what it hits, and what comes back.
 
--- One round of the 30 mm chain gun, felt through the airframe: a hard knock,
--- a short bark, the bolt. Ten a second overlap, so each is over in 0.2 s.
+-- One round of the 30 mm chain gun under your feet: metal and dry. The bolt
+-- slams, the shot cracks, the airframe knocks, and it is over before the next.
 sound("gun", function()
-    length(0.32)
-    local knock = sine(sweep(165 * rand(0.94, 1.06), 48, 70)) * expr("exp(-t * 21)")
-    local bark = lowpass(noise(), 1500 * rand(0.85, 1.15)) * expr("exp(-t * 46)")
-    local crack = highpass(noise(), 2400) * expr("exp(-t * 190)")
-    local bolt = after(0.045, modal(noise() * expr("exp(-t * 500)"), 830 * rand(0.96, 1.04), 1, { { 1, 0.04, 0.6 }, { 2.7, 0.025, 0.4 } }))
-    return expr("tanh(x * 1.7)", { x = knock * 1.1 + bark * 0.9 + crack * 0.25 + bolt * 0.22 })
+    length(0.2)
+    local knock = sine(sweep(210 * rand(0.96, 1.04), 92, 90)) * expr("exp(-t * 34)")
+    local bark = bandpass(noise(), 1300 * rand(0.9, 1.12), 0.8) * expr("exp(-t * 60)")
+    local crack = highpass(noise(), 2600) * expr("exp(-t * 130)")
+    local bolt = after(0.032, modal(noise() * expr("exp(-t * 500)"), 910 * rand(0.97, 1.03), 1, { { 1, 0.035, 0.7 }, { 2.7, 0.022, 0.5 }, { 5.1, 0.012, 0.3 } }))
+    return expr("tanh(x * 1.9)", { x = knock * 0.75 + bark * 1.1 + crack * 0.45 + bolt * 0.5 })
 end)
 
 -- A Hellfire off its rail: the kick of the motor, then a roar that tears away.
@@ -45,12 +45,21 @@ sound("hydra", function()
 end)
 
 -- A shell bursting on the ground or on armour.
+-- Nothing like the shot: a split crack, then a deep boom that opens up, and
+-- what it threw up coming down. No two the same. `on` 0 soil, 1 stone, 2 steel;
+-- from `far` (0 to 1) only the boom is left.
 sound("burst", function()
-    length(0.9)
-    local pop = lowpass(noise(), 900) * expr("exp(-t * 17)")
-    local thud = sine(sweep(120, 44, 30)) * expr("exp(-t * 11)")
-    local dirt = highpass(dust(420, 1), 900) * expr("smoothstep(0.03, 0.09, t) * exp(-t * 7)")
-    return expr("tanh(x * 1.6)", { x = pop + thud * 0.8 + dirt * 0.12 })
+    length(1.5)
+    local on, away = param("on", 0), param("far", 0.3)
+    local stone, steel = expr("max(1 - abs(o - 1), 0)", { o = on }), expr("max(o - 1, 0)", { o = on })
+    local size = rand(0.8, 1.25)
+    local crack = highpass(noise(), 1900) * expr("exp(-t * 210) * (1 - f)", { f = away })
+    local boom = sine(sweep(105 / size, 41, 11)) * expr("smoothstep(0, 0.012, t) * exp(-t * k)", { k = 5.2 / size })
+    local air = lowpass(highpass(noise("brown"), 95), expr("170 + 1500 * exp(-t * 16) * (1 - 0.8 * f)", { f = away })) * expr("smoothstep(0, 0.01, t) * exp(-t * 7)") * 2.6
+    local earth = bandpass(dust(260, 1), 620 * rand(0.8, 1.25), 0.7) * expr("smoothstep(0.08, 0.26, t) * exp(-max(t - 0.26, 0) * 4) * (1 - f) * (1 - s)", { f = away, s = steel })
+    local chips = highpass(dust(120, 1), 2100 * rand(0.85, 1.2)) * expr("smoothstep(0.05, 0.15, t) * exp(-t * 4.2) * (1 - f) * s", { f = away, s = stone })
+    local ring = modal(noise() * expr("exp(-t * 300)"), 540 * rand(0.8, 1.3), 1, { { 1, 0.22, 0.6 }, { 2.32, 0.15, 0.5 }, { 4.25, 0.08, 0.3 } }) * steel
+    return expr("tanh(x * 1.5)", { x = crack * 2.2 + boom * 0.3 + air + earth * 4.5 + chips * 5 + ring * 3 })
 end)
 
 -- A vehicle going up: the bang, a rolling body, metal coming down.

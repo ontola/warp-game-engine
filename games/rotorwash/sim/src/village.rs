@@ -462,7 +462,7 @@ mod tests {
     #[test]
     fn houses_line_the_road_and_block_the_way() {
         let road = Road::new((0..100).map(|k| { let x = k as f32 * 40.0; Vec3::new(x, 0.0, 200.0 * (x / 600.0).sin()) }).collect());
-        let men = Foe { kind: TargetKind::Man, at: 0.62, from: From::Right, village: false, count: 4, intel: Default::default(), parks: Vec::new() };
+        let men = Foe { kind: TargetKind::Man, at: 0.62, from: From::Right, village: false, block: false, count: 4, intel: Default::default(), parks: Vec::new() };
         let houses = along(&road, 0.62, &[men], |p| Some(1.0 + (p.x * 0.05).sin() + (p.y * 0.07).sin()));
         assert!((30..90).contains(&houses.len()), "{} houses", houses.len());
         assert!(houses.iter().filter(|h| h.kind.tall()).count() > 12);

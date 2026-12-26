@@ -122,9 +122,9 @@ impl World {
         if self.seekers.wait > 0.0 { return; }
         let k = all[(self.random() * all.len() as f32) as usize % all.len()];
         let pos = self.plan.targets[k].pos + Vec3::Y * 2.2;
-        if !self.sees(pos, me, ground) { self.seekers.wait = 0.5; return; }
+        if !self.seen_by(k) || !self.sees(pos, me, ground) { self.seekers.wait = 0.5; return; }
         let vel = ((me - pos).normalize_or(Vec3::Y) + Vec3::Y * 0.35).normalize() * SPEED[0];
-        self.seekers.up = Some(Seeker { body: Missile { pos, prev: pos, vel, age: 0.0, target: None, at: me, laser: false }, lost: false, blind: 0.0, least: f32::MAX });
+        self.seekers.up = Some(Seeker { body: Missile { pos, prev: pos, vel, age: 0.0, target: None, at: me, free: false }, lost: false, blind: 0.0, least: f32::MAX });
         self.events.push(Event::Incoming { pos });
     }
 }
@@ -147,6 +147,7 @@ mod tests {
         let mut w = World::on_flat(0.0).hot();
         w.plan.targets = vec![Target::new(TargetKind::Man, from, 0.0)];
         w.enemy_cooldown = vec![1e9];
+        w.stared_at();
         w.body.pos = Vec3::new(0.0, 80.0, 0.0);
         w.body.vel = vel;
         w.on_ground = false;
@@ -203,7 +204,7 @@ mod tests {
             for _ in 0..(3.0 * TICK_HZ) as usize { let mut input = [SeatInput::default(); 2]; input[0] = crew.input(&w, Seat::Pilot, &g, 1.0 / TICK_HZ); w.tick(input, &g); }
             let a = n as f32 * 0.7;
             let from = w.body.pos + Vec3::new(a.cos() * 800.0, -85.0, a.sin() * 800.0);
-            w.seekers.up = Some(Seeker { body: Missile { pos: from, prev: from, vel: (w.body.pos - from).normalize() * SPEED[0], age: 0.0, target: None, at: w.body.pos, laser: false }, lost: false, blind: 0.0, least: f32::MAX });
+            w.seekers.up = Some(Seeker { body: Missile { pos: from, prev: from, vel: (w.body.pos - from).normalize() * SPEED[0], age: 0.0, target: None, at: w.body.pos, free: false }, lost: false, blind: 0.0, least: f32::MAX });
             while w.seekers.up.is_some() { let mut input = [SeatInput::default(); 2]; input[0] = crew.input(&w, Seat::Pilot, &g, 1.0 / TICK_HZ); w.tick(input, &g); }
             assert!(!w.crashed, "{n}");
             if w.damage < 0.3 { dodged += 1; }

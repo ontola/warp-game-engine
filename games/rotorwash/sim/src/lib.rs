@@ -74,7 +74,8 @@ pub struct SeatInput {
     pub weapon: bool,
     /// A display of theirs, by side, and what they touch on it.
     pub touch: Option<(usize, glass::Touch)>,
-    /// The pilot points out whom they look at ([`World::pointed`]).
+    /// Tags whom they look at, and the gunner otherwise the spot there
+    /// ([`World::tag`]).
     pub point: bool,
     /// The computer sits there, not a person.
     pub computer: bool,
@@ -185,7 +186,9 @@ pub enum Event {
     /// The crew in `seat` has made out an enemy ([`spotting`]).
     Spotted { target: usize, seat: usize },
     /// The pilot points somebody out.
-    Pointed { target: usize },
+    Pointed { target: usize, seat: usize },
+    /// The gunner tagged a spot on the ground.
+    SpotTagged { pos: Vec3 },
     /// A man goes down (`Destroyed` follows) by a burst at `from`: from a knock
     /// at the edge of its reach (0) to a direct hit (1 and more).
     Felled { target: usize, from: Vec3, force: f32 },
@@ -258,9 +261,8 @@ pub struct Round { pub pos: Vec3, pub vel: Vec3, pub age: f32, pub enemy: bool,
 /// A Hellfire on its way to a vehicle or a spot on the ground.
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Missile { pub pos: Vec3, pub prev: Vec3, pub vel: Vec3, pub age: f32, pub target: Option<usize>, pub at: Vec3,
-    /// It rides the gunner's laser, also one that comes on after launch:
-    /// move the mark and it follows.
-    pub laser: bool }
+    /// It left without anything to fly to: the next tag calls it.
+    pub free: bool }
 
 pub const MISSILES: u32 = 16;
 /// Seconds between two launches, the speed it burns up to and how fast that
@@ -268,11 +270,13 @@ pub const MISSILES: u32 = 16;
 const LAUNCH_INTERVAL: f32 = 0.8;
 const MISSILE_SPEED: f32 = 300.0;
 const MISSILE_THRUST: f32 = 130.0;
-const MISSILE_TURN: f32 = 1.4;
+const MISSILE_TURN: f32 = 2.4;
+/// It goes off at the nearest it comes to what it flies to, within this.
+const MISSILE_FUSE: f32 = 6.0;
 /// Everything this near to where it bursts is gone.
 const MISSILE_KILLS: f32 = 9.0;
 /// Without a laser it takes the vehicle nearest the nose, within this angle.
-const SEEKER: f32 = 0.05;
+const SEEKER: f32 = 0.2;
 /// The launch rails under the stub wings, body frame, right side.
 const RAIL: Vec3 = Vec3::new(1.9 * flight::MODEL_SCALE, -0.25 * flight::MODEL_SCALE, 0.1 * flight::MODEL_SCALE);
 
@@ -332,6 +336,8 @@ pub struct World {
     pub tads: Vec2,
     #[serde(skip)]
     pub prev_tads: Vec2,
+    /// Where rounds fired now would land, a tick ago and now ([`World::aim_mark`]).
+    aim: [Vec3; 2],
     /// How far beside a lock the nose camera looks (azimuth, elevation), and a
     /// tick ago: the aim stays on the lock while the gunner looks round.
     pub pan: Vec2,
@@ -349,9 +355,11 @@ pub struct World {
     /// The vehicle (index into the plan's targets) the sight is locked on:
     /// it follows it until the gunner slews, it dies or a hill hides it.
     pub track: Option<usize>,
-    /// Whom the pilot pointed out: marked for both, the first for the computer
-    /// gunner and for a Hellfire without a laser.
+    /// Whom one of them tagged: marked for both, the first for the computer
+    /// gunner, and where a Hellfire goes.
     pub pointed: Option<usize>,
+    /// The spot the gunner tagged instead, with nobody near the sight.
+    pub spot: Option<Vec3>,
     /// The spot on the ground the laser marks: the sight stays on it.
     pub mark: Option<Vec3>,
     /// The stick is moving the mark.
@@ -443,7 +451,7 @@ impl World {
         let targets = plan.targets.len();
         let intel = spotting::brief(&plan);
         Self { intel, computers: [false; 2], looking: 0, searching: 0.0, frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
-            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, heads: [Vec2::ZERO; 2], prev_heads: [Vec2::ZERO; 2], held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_zoom: 0.0, prev_zoom: 0.0, zooming: 0.0, zoom_to: None, track: None, pointed: None, under: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
+            flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, aim: [Vec3::ZERO; 2], heads: [Vec2::ZERO; 2], prev_heads: [Vec2::ZERO; 2], held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_zoom: 0.0, prev_zoom: 0.0, zooming: 0.0, zoom_to: None, track: None, pointed: None, spot: None, under: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
             crashed: false, fallen: false, fatal: None, closing: None, mark: None, dragging: false, by_hand: false, on_screen: false, rested: Vec2::ZERO, head_aim: true, missiles: Vec::new(), rockets: Vec::new(), seekers: Default::default(), timber: Default::default(), missiles_left: MISSILES, launch_cooldown: 0.0, weapon: Default::default(), hydras: Vec::new(), hydras_left: hydra::HYDRAS, hydra_aim: None, ripple: 0.0, on_ground: true,
             // Parked with the blades on the diagonals, clear of the windscreen.
             loose: Vec::new(), rotor_azimuth: std::f32::consts::FRAC_PI_4, tail_azimuth: 0.0, prev_rotor: [std::f32::consts::FRAC_PI_4, 0.0], tick: 0, events: Vec::new(),
@@ -478,7 +486,7 @@ impl World {
     /// and mended, the aircraft where it is. What was shot up at the last
     /// objective stays there; both plans have the same targets in the same order.
     pub fn go_on(&mut self, mut plan: Plan) {
-        for (new, old) in plan.targets.iter_mut().zip(&self.plan.targets) { if old.present && !old.alive() && old.kind != TargetKind::Car { *new = old.clone(); } }
+        for (new, old) in plan.targets.iter_mut().zip(&self.plan.targets) { if old.present && !old.alive() && !old.kind.ours() { *new = old.clone(); } }
         self.progress = mission::Progress::new(&plan);
         for d in &mut self.progress.done { *d = true; }
         self.progress.phase = Phase::Transit;
@@ -490,7 +498,7 @@ impl World {
         // What was shot to pieces stays so.
         plan.houses = std::mem::take(&mut self.plan.houses);
         self.plan = plan;
-        (self.track, self.mark, self.under, self.pointed) = (None, None, None, None);
+        (self.track, self.mark, self.under, self.pointed, self.spot) = (None, None, None, None, None);
         self.rockets.clear();
         self.seekers = Default::default();
         for m in &mut self.missiles { m.target = None; }
@@ -698,6 +706,7 @@ impl World {
         let dt = 1.0 / TICK_HZ;
         self.tick += 1;
         self.events.clear();
+        if let Some(c) = self.plan.people_mut() { c.crowd.cries = (0, Vec3::ZERO); }
         self.loose.clear();
         self.prev = self.body;
         self.prev_turret = self.turret;
@@ -849,12 +858,16 @@ impl World {
         self.since_hit += dt;
         if self.since_hit > MEND_AFTER { self.damage = (self.damage - MEND * dt).max(0.0); }
         if input[0].point && self.systems.ac() { self.point_out(input[0].look); }
+        if input[1].point && self.systems.ac() { self.tag_from_the_sight(input[1].look, ground); }
         if self.pointed.is_some_and(|k| !self.plan.targets[k].alive()) { self.pointed = None; }
         // The ground report and Command's reply take a fixed time even with
         // audio disabled. Keep rounds in flight moving while we wait.
         let mut weapons = input;
         if self.awaiting_clearance() { for seat in &mut weapons { seat.fire = false; } }
         self.gun(weapons[1], ground, dt);
+        let land = self.lands(ground);
+        // The very first has nothing to come from.
+        self.aim = [if self.aim[1] == Vec3::ZERO { land } else { self.aim[1] }, land];
         self.hellfires(weapons[0].fire && self.weapon == hydra::Weapon::Hellfire, ground, dt);
         self.hydras(weapons[0].weapon, weapons[0].fire, ground, dt);
         for (k, t) in self.plan.targets.iter_mut().enumerate().filter(|(_, t)| t.present && !t.standing()) {
@@ -1105,6 +1118,29 @@ impl World {
         self.body.point(TURRET) + (self.gun_direction() * GUN_SPEED + self.body.vel) * time - Vec3::Y * (0.5 * flight::GRAVITY * time * time)
     }
 
+    /// The one point every view marks for the gun: where its rounds land.
+    pub fn aim_mark(&self, alpha: f32) -> Vec3 { self.aim[0].lerp(self.aim[1], alpha) }
+
+    /// Follows a round fired now to the ground, a wall or its longest reach.
+    fn lands(&self, ground: &dyn Ground) -> Vec3 {
+        const STEP: f32 = 0.05;
+        let (muzzle, leaves) = (self.body.point(TURRET), self.gun_direction() * GUN_SPEED + self.body.vel);
+        let at = |t: f32| muzzle + leaves * t - Vec3::Y * (0.5 * flight::GRAVITY * t * t);
+        let mut from = muzzle;
+        for k in 1..=(LASER_REACH / GUN_SPEED / STEP).ceil() as usize {
+            let to = at(k as f32 * STEP);
+            let wall = self.plan.houses.walls(&self.plan.bridges, from, to, 0.0).filter_map(|b| b.enter(from, to)).min_by(f32::total_cmp);
+            let soil = ground.holds(to).then(|| {
+                let (mut a, mut b) = (0.0, 1.0);
+                for _ in 0..10 { let m = (a + b) * 0.5; if ground.holds(from.lerp(to, m)) { b = m; } else { a = m; } }
+                b
+            });
+            if let Some(share) = wall.into_iter().chain(soil).min_by(f32::total_cmp) { return from.lerp(to, share); }
+            from = to;
+        }
+        from
+    }
+
     fn gun(&mut self, gunner: SeatInput, ground: &dyn Ground, dt: f32) {
         // The trigger is all it takes: in the air it arms the gun as well.
         if gunner.fire && self.systems.ac() && !self.on_ground && !self.crashed { self.systems.master_arm = true; self.systems.gun = true; }
@@ -1185,13 +1221,12 @@ impl World {
         }
     }
 
-    /// What a Hellfire launched now would fly to: the gunner's laser, else the
-    /// live vehicle nearest the nose.
+    /// What a Hellfire launched now would fly to: what is tagged, else whoever
+    /// is nearest the nose. The gunner's laser is for their own gun.
     pub fn missile_target(&self) -> Option<(Option<usize>, Vec3)> {
-        if let Some(at) = self.locked() { return Some((self.track, at)); }
         let (from, nose) = (self.body.pos, self.body.forward());
-        if let Some((k, at)) = self.pointed_at().filter(|(k, at)| self.in_plain_sight(*k) && nose.angle_between(*at - from) < 1.0) { return Some((Some(k), at)); }
-        self.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && self.in_plain_sight(*k) && t.centre().distance(from) < LASER_REACH)
+        if let Some(tag) = self.tag().filter(|(k, at)| k.is_none_or(|k| self.in_plain_sight(k)) && nose.angle_between(*at - from) < 1.0) { return Some(tag); }
+        self.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && self.in_plain_sight(*k) && t.centre().distance(from) < LASER_REACH && self.missiles.iter().all(|m| m.target != Some(*k)))
             .map(|(k, t)| (k, nose.angle_between(t.centre() - from))).filter(|(_, a)| *a < SEEKER)
             .min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| (Some(k), self.plan.targets[k].centre()))
     }
@@ -1206,23 +1241,24 @@ impl World {
             let side = if self.missiles_left % 2 == 0 { 1.0 } else { -1.0 };
             let pos = self.body.point(RAIL * Vec3::new(side, 1.0, 1.0));
             let nose = self.body.forward();
-            let (target, at) = self.missile_target().unwrap_or_else(|| (None, self.body.pos + nose * soil(self.body.pos, nose, ground).unwrap_or(LASER_REACH)));
-            self.missiles.push(Missile { pos, prev: pos, vel: self.body.vel + nose * 25.0, age: 0.0, target, at, laser: self.locked().is_some() });
+            let known = self.missile_target();
+            let (target, at) = known.unwrap_or_else(|| (None, self.body.pos + nose * soil(self.body.pos, nose, ground).unwrap_or(LASER_REACH)));
+            self.missiles.push(Missile { pos, prev: pos, vel: self.body.vel + nose * 25.0, age: 0.0, target, at, free: known.is_none() });
             self.events.push(Event::Launch { pos });
         }
-        let locked = self.locked();
+        let tag = self.tag();
         let mut i = 0;
         while i < self.missiles.len() {
             let m = &mut self.missiles[i];
-            if let Some(at) = locked { (m.at, m.target, m.laser) = (at, self.track, true); }
+            if let Some((k, at)) = tag.filter(|_| m.free) { (m.at, m.target, m.free) = (at, k, false); }
             // What it follows may drive on.
-            else if let Some(t) = m.target.map(|k| &self.plan.targets[k]).filter(|t| t.standing()) { m.at = t.centre(); }
+            if let Some(t) = m.target.map(|k| &self.plan.targets[k]).filter(|t| t.standing()) { m.at = t.centre(); }
             m.prev = m.pos;
             m.age += dt;
             let to = m.at - m.pos;
             let level = Vec2::new(to.x, to.z).length();
             // It climbs on the way there, to come down on the roof.
-            let aim = to + Vec3::Y * (level * 0.22).min(140.0);
+            let aim = to + Vec3::Y * ((level - 160.0).max(0.0) * 0.22).min(140.0);
             let (dir, want) = (m.vel.normalize_or(Vec3::NEG_Z), aim.normalize_or(Vec3::NEG_Y));
             let turn = if m.age < 0.25 { 0.0 } else { MISSILE_TURN * dt };
             let angle = dir.angle_between(want);
@@ -1232,9 +1268,14 @@ impl World {
             m.pos += m.vel * dt;
             let wall = self.plan.houses.walls(&self.plan.bridges, from, m.pos, 0.0).filter_map(|b| b.enter(from, m.pos)).reduce(f32::min);
             let h = ground.height(m.pos.x, m.pos.z);
-            if wall.is_none() && m.pos.y > h && m.at.distance(m.pos) > m.vel.length() * dt && m.age < 25.0 { i += 1; continue; }
-            // Against a wall, not on the roof over it.
-            let pos = wall.map_or(Vec3::new(m.pos.x, m.pos.y.max(h), m.pos.z), |t| from.lerp(m.pos, t));
+            let step = m.pos - from;
+            let nearest = from + step * ((m.at - from).dot(step) / step.length_squared().max(1e-4)).clamp(0.0, 1.0);
+            let ends = wall.is_some() || m.pos.y <= h;
+            // In flat, it may touch the ground just before the wheels.
+            let there = nearest.distance(m.at) < if ends { MISSILE_KILLS } else { MISSILE_FUSE } && (ends && wall.is_none() || (m.pos - m.at).dot(step) >= 0.0);
+            if !ends && !there && m.age < 25.0 { i += 1; continue; }
+            // On what it flew to; against a wall, not on the roof over it.
+            let pos = if there { m.at } else { wall.map_or(Vec3::new(m.pos.x, m.pos.y.max(h), m.pos.z), |t| from.lerp(m.pos, t)) };
             self.missiles.swap_remove(i);
             self.missile_bursts(pos);
         }
@@ -1464,7 +1505,7 @@ impl World {
             // A second of shots, then a while of nothing, each in their own time.
             let beat = (time + k as f32 * 1.37) % 4.3;
             if beat > 0.9 { self.enemy_cooldown[k] = 4.3 - beat; continue; }
-            if !self.sees(from, me, ground) { self.enemy_cooldown[k] = 0.5; continue; }
+            if !self.seen_by(k) || !self.sees(from, me, ground) { self.enemy_cooldown[k] = 0.5; continue; }
             self.enemy_cooldown[k] = 0.12;
             let to = me + self.body.vel * (range / 700.0) - from;
             let spread = Vec3::new(self.random() - 0.5, self.random() - 0.5, self.random() - 0.5) * 0.07;
@@ -1500,7 +1541,7 @@ impl World {
             let clear = (1..16).all(|s| { !ground.holds(from.lerp(me, s as f32 / 16.0)) });
             self.enemy_cooldown[k] -= dt;
             if !clear || self.enemy_cooldown[k] > 0.0 { continue; }
-            if self.plan.city.is_some() && !self.sees(from, me, ground) { self.enemy_cooldown[k] = 0.4; continue; }
+            if !self.seen_by(k) || self.plan.city.is_some() && !self.sees(from, me, ground) { self.enemy_cooldown[k] = 0.4; continue; }
             self.enemy_cooldown[k] = 0.09 + if self.tick % 240 < 120 { 0.0 } else { 2.0 };
             // Lead the target, with a spread that tightens as it closes.
             let flight_time = range / 900.0;
@@ -1519,15 +1560,17 @@ impl World {
     fn escort(&mut self, ground: &dyn Ground, dt: f32) {
         let Some(mut e) = self.plan.escort.take() else { return };
         let go = matches!(self.progress.phase, Phase::Transit | Phase::Engage);
-        let was = self.plan.targets[e.car].standing();
-        let shots = e.step(&mut self.plan.targets, self.body.pos, go, dt, |x, z| ground.land(x, z));
+        let own = [e.car, e.guards[0], e.guards[1]];
+        let was = own.map(|k| self.plan.targets[k].standing());
+        let sees: Vec<bool> = (0..self.plan.targets.len()).map(|k| self.seen_by(k)).collect();
+        let shots = e.step(&mut self.plan.targets, self.body.pos, &sees, go, dt, |x, z| ground.land(x, z));
         for shot in shots {
             let to = shot.at - shot.from;
             if shot.rocket {
                 // One in three goes wide.
                 let off = Vec3::new(self.random() - 0.5, (self.random() - 0.4) * 0.5, self.random() - 0.5) * if self.random() < 0.33 { 0.16 } else { 0.015 };
                 let vel = (to.normalize_or(Vec3::Y) + off).normalize() * escort::ROCKET_SPEED;
-                self.rockets.push(Missile { pos: shot.from, prev: shot.from, vel, age: 0.0, target: None, at: shot.at, laser: false });
+                self.rockets.push(Missile { pos: shot.from, prev: shot.from, vel, age: 0.0, target: None, at: shot.at, free: false });
                 self.events.push(Event::Rocket { pos: shot.from });
                 self.gunfire(shot.from);
                 continue;
@@ -1553,7 +1596,7 @@ impl World {
             self.events.push(Event::Call { call: escort::Call::Exact });
         }
         for call in e.radio(&self.plan.targets, village) { self.events.push(Event::Call { call }); }
-        if was && !self.plan.targets[e.car].standing() { self.events.push(Event::Destroyed { target: e.car }); }
+        for (k, was) in own.into_iter().zip(was) { if was && !self.plan.targets[k].standing() { self.events.push(Event::Destroyed { target: k }); } }
         self.plan.objective = self.plan.targets[e.car].pos;
         if let Some(w) = self.plan.waypoints.last_mut() { w.pos = self.plan.objective; }
         self.plan.escort = Some(e);
@@ -1569,14 +1612,16 @@ impl World {
             r.pos += r.vel * dt;
             r.age += dt;
             let (pos, age) = (r.pos, r.age);
-            let car = &mut self.plan.targets[e.car];
+            // Of the three cars the one it comes nearest to.
+            let k = [e.car, e.guards[0], e.guards[1]].into_iter().filter(|k| self.plan.targets[*k].standing()).min_by(|a, b| { let far = |k: &usize| self.plan.targets[*k].centre().distance(pos); far(a).total_cmp(&far(b)) }).unwrap_or(e.car);
+            let car = &mut self.plan.targets[k];
             let on_car = car.standing() && car.centre().distance(pos) < 2.4;
             let on_us = self.body.pos.distance(pos) < 4.0;
             if !on_car && !on_us && !ground.holds(pos) && age < 7.0 { i += 1; continue; }
             self.rockets.swap_remove(i);
             // Beside the car it still costs something.
             let near = (1.0 - (car.centre().distance(pos) - 2.4).max(0.0) / 6.0).max(0.0);
-            if near > 0.0 && car.standing() { car.health -= escort::ROCKET_HIT * near; e.since_hit = 0.0; }
+            if near > 0.0 && car.standing() { car.health -= escort::ROCKET_HIT * near; if k == e.car { e.since_hit = 0.0; } }
             if on_us {
                 self.damage += 0.4;
                 self.since_hit = 0.0;
@@ -1708,15 +1753,6 @@ impl World {
         (line, self.zoom(alpha))
     }
 
-    /// The place out there that line ends on, laser or not: without one, where it
-    /// would come to the height of what they fight over.
-    pub fn gunner_spot(&self, alpha: f32) -> Vec3 {
-        if let Some(at) = self.locked() { return at; }
-        let (from, dir) = (self.body.point(TADS), self.body.rot * turret_direction(self.gunner_line(alpha).0));
-        let far = if dir.y < -0.01 { ((from.y - self.plan.objective.y) / -dir.y).clamp(60.0, LASER_REACH) } else { LASER_REACH };
-        from + dir * self.laser.filter(|_| self.steady()).unwrap_or(far)
-    }
-
     pub fn tads_direction(&self) -> Vec3 { self.body.rot * turret_direction(self.tads) }
 }
 
@@ -1738,21 +1774,29 @@ mod tests {
     }
     fn wait(w: &mut World, seconds: f32, input: [SeatInput; 2], g: &dyn Ground) { for _ in 0..(seconds * TICK_HZ) as usize { w.tick(input, g); } }
 
-    /// The pilot switches between eyes and goggles; the thermal camera is the
-    /// gunner's and never colours what the eyes see.
+    /// Every view marks one place: where a round fired now really comes down,
+    /// before the first shot as after it, hovering, at speed and on a lock.
     #[test]
-    fn the_pilot_sees_where_the_gunner_looks_through_the_helmet_too() {
-        let mut w = World::on_flat(0.0).hot();
-        w.body.pos = w.plan.objective + Vec3::new(0.0, 100.0, 400.0);
-        (w.on_ground, w.laser) = (false, None);
-        w.turret = Vec2::new(0.6, -0.25);
-        w.prev_turret = w.turret;
-        assert!(!w.steady());
-        let way = (w.gunner_spot(1.0) - w.body.point(TADS)).normalize();
-        assert!(way.dot(w.body.rot * turret_direction(w.turret)) > 0.9999);
-        assert!((w.gunner_spot(1.0).y - w.plan.objective.y).abs() < 1.0);
+    fn the_guns_mark_is_where_the_rounds_land() {
+        let g = Flat(0.0);
+        for (vel, locked) in [(Vec3::ZERO, false), (Vec3::new(30.0, 0.0, -25.0), false), (Vec3::new(0.0, -3.0, -40.0), true)] {
+            let mut w = hovering(Vec3::new(0.0, 120.0, 0.0));
+            (w.systems.master_arm, w.systems.gun) = (false, false);
+            w.body.vel = vel;
+            w.turret = Vec2::new(0.3, -0.2);
+            if locked { w.mark = Some(Vec3::new(200.0, 0.0, -500.0)); w.turret = w.fire_solution(Vec3::NEG_Z); }
+            let mark = w.lands(&g);
+            assert!(mark.y.abs() < 0.2, "on the ground, not at {mark}");
+            if let Some(at) = w.mark { assert!(mark.distance(at) < 3.0, "{mark} and not {at}"); }
+            // The round itself, as `gun` fires it, in small steps.
+            let (mut p, mut v) = (w.body.point(TURRET), w.gun_direction() * GUN_SPEED + w.body.vel);
+            while p.y > 0.0 { v.y -= flight::GRAVITY * 0.001; p += v * 0.001; }
+            assert!(p.distance(mark) < 2.0, "it lands at {p}, marked is {mark}");
+        }
     }
 
+    /// The pilot switches between eyes and goggles; the thermal camera is the
+    /// gunner's and never colours what the eyes see.
     #[test]
     fn thermal_belongs_to_the_gunners_sight() {
         let g = Flat(100.0);
@@ -2205,19 +2249,20 @@ mod tests {
     /// The pilot's Hellfire takes the vehicle ahead of the nose, or whatever
     /// the gunner's laser marks, and that is the end of it.
     #[test]
-    fn a_hellfire_flies_to_the_target_or_the_laser() {
+    fn a_hellfire_flies_to_the_target_or_the_tag() {
         let g = Flat(0.0);
         let truck = World::on_flat(0.0).plan.targets.iter().position(|t| t.kind == TargetKind::Truck).unwrap();
-        for lasered in [false, true] {
+        for tagged in [false, true] {
             let mut w = hovering(Vec3::ZERO);
             let at = w.plan.targets[truck].centre();
-            w.body.pos = at + if lasered { Vec3::new(900.0, 80.0, 1400.0) } else { Vec3::new(30.0, 40.0, 1400.0) };
-            if lasered { w.mark = Some(at); }
+            w.body.pos = at + if tagged { Vec3::new(900.0, 80.0, 1400.0) } else { Vec3::new(30.0, 40.0, 1400.0) };
+            // What the gunner's laser is locked on is none of its business.
+            if tagged { (w.spot, w.mark) = (Some(at), Some(at + Vec3::X * 300.0)); }
             let mut input = [SeatInput::default(); 2];
             input[0].fire = true;
             w.tick(input, &g);
             assert_eq!((w.missiles.len(), w.missiles_left), (1, MISSILES - 1));
-            assert!(w.missiles[0].target.is_some() || lasered);
+            assert!(w.missiles[0].target.is_some() || tagged);
             input[0].fire = false;
             let mut burst = None;
             for _ in 0..(12.0 * TICK_HZ) as usize {
@@ -2226,19 +2271,47 @@ mod tests {
             }
             let burst = burst.expect("it bursts");
             assert!(w.plan.targets.iter().any(|t| !t.alive()), "{burst} for {at}");
-            if lasered { assert!(burst.distance(at) < 6.0 && !w.plan.targets[truck].alive()); }
+            if tagged { assert!(burst.distance(at) < 6.0 && !w.plan.targets[truck].alive()); }
         }
     }
 
-    /// Without a laser it comes down where the nose points, not on a vehicle
-    /// that stands well beside that; a laser that comes on later takes it over.
+    /// One missile, one vehicle: from near and far, off the nose, standing and driving.
     #[test]
-    fn a_hellfire_goes_where_the_nose_points_until_a_laser_calls_it() {
+    fn one_hellfire_stops_a_tank() {
         let g = Flat(0.0);
-        for lasered in [false, true] {
+        for range in [250.0f32, 400.0, 800.0, 1500.0, 2500.0] { for aside in [0.0f32, 0.35, 0.7] { for drives in [0.0f32, 15.0] { for up in [15.0f32, 40.0, 120.0] {
+            let mut w = hovering(Vec3::ZERO);
+            for t in w.plan.targets.iter_mut().skip(1) { t.health = 0.0; }
+            w.plan.targets[0].kind = TargetKind::Armour;
+            let at = w.plan.targets[0].pos;
+            w.body.pos = at + Vec3::new(0.0, up, range);
+            w.body.rot = glam::Quat::from_rotation_y(aside);
+            w.pointed = Some(0);
+            w.tell(0);
+            let mut input = [SeatInput::default(); 2];
+            input[0].fire = true;
+            w.tick(input, &g);
+            input[0].fire = false;
+            assert_eq!(w.missiles.first().map(|m| m.target), Some(Some(0)), "{range} {aside}");
+            for _ in 0..(20.0 * TICK_HZ) as usize {
+                let p = w.plan.targets[0].pos + Vec3::X * drives / TICK_HZ;
+                w.plan.targets[0].put(p, 0.0, 0.0);
+                w.tick(input, &g);
+                if w.missiles.is_empty() { break; }
+            }
+            assert!(!w.plan.targets[0].alive(), "from {range} m, {up} up, {aside} aside, at {drives} m/s: health {}", w.plan.targets[0].health);
+        } } } }
+    }
+
+    /// Without a tag it comes down where the nose points, not on a vehicle
+    /// that stands well beside that; a tag set later calls it.
+    #[test]
+    fn a_hellfire_goes_where_the_nose_points_until_a_tag_calls_it() {
+        let g = Flat(0.0);
+        for tagged in [false, true] {
             let mut w = hovering(Vec3::ZERO);
             let at = w.plan.targets[0].centre();
-            w.body.pos = at + Vec3::new(250.0, 60.0, 1400.0);
+            w.body.pos = at + Vec3::new(420.0, 60.0, 1400.0);
             w.body.rot = glam::Quat::from_rotation_x(-0.05);
             assert!(w.missile_target().is_none());
             let nose = soil(w.body.pos, w.body.forward(), &g).map(|d| w.body.pos + w.body.forward() * d).unwrap();
@@ -2248,11 +2321,11 @@ mod tests {
             assert_eq!(w.missiles[0].target, None);
             input[0].fire = false;
             wait(&mut w, 1.0, input, &g);
-            if lasered { w.mark = Some(at); }
+            if tagged { w.spot = Some(at); }
             let mut last = Vec3::ZERO;
             while let Some(m) = w.missiles.first() { last = m.pos; w.tick(input, &g); }
-            let want = if lasered { at } else { nose };
-            assert!(last.distance(want) < 12.0, "{last} for {want}, laser {lasered}");
+            let want = if tagged { at } else { nose };
+            assert!(last.distance(want) < 12.0, "{last} for {want}, tag {tagged}");
         }
     }
 
