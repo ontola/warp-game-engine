@@ -18,6 +18,7 @@ pub mod cockpit;
 pub mod flight;
 pub mod mission;
 pub mod systems;
+pub mod column;
 pub mod crew;
 
 use cockpit::{Cockpit, Kind, Seat};
@@ -162,6 +163,8 @@ pub fn angles(dir: Vec3) -> Vec2 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum Event {
+    /// Command about the column.
+    Column { call: column::Call },
     Click { seat: usize, switch: usize },
     Refused { seat: usize, switch: usize },
     Shot { pos: Vec3 },
@@ -816,6 +819,7 @@ impl World {
             }
         }
         self.escort(ground, dt);
+        self.column(ground, dt);
         self.enemies(ground, dt);
         self.seek(ground, dt);
         self.fell_trees(ground);
@@ -861,7 +865,7 @@ impl World {
     /// one cost a lot and throw the aircraft back, flying into one is the end.
     fn walls(&mut self, dt: f32) {
         if self.crashed || self.plan.houses.is_empty() { return; }
-        let near = village::blocks(&self.plan.houses, &self.plan.bridges, self.body.pos, 14.0);
+        let near = self.plan.houses.walls(&self.plan.bridges, self.body.pos, self.body.pos, 14.0);
         let Some(touch) = village::scrape(&self.frame, &self.body, near) else { return };
         let into = Vec2::new(self.body.vel.x, self.body.vel.z).dot(touch.way);
         if into > FATAL && self.fatal.is_none() { self.fatal = Some(self.body.vel.length()); self.break_up(); return; }
@@ -924,7 +928,7 @@ impl World {
     fn surface(&self, from: Vec3, dir: Vec3, ground: &dyn Ground) -> Option<f32> {
         let far = soil(from, dir, ground);
         let end = from + dir * far.unwrap_or(LASER_REACH);
-        village::blocks(&self.plan.houses, &self.plan.bridges, (from + end) * 0.5, from.distance(end) * 0.5)
+        self.plan.houses.walls(&self.plan.bridges, from, end, 0.0)
             .filter_map(|b| b.enter(from, end)).min_by(f32::total_cmp).map(|share| share * from.distance(end)).or(far)
     }
 
@@ -1074,7 +1078,7 @@ impl World {
             let h = ground.height(r.pos.x, r.pos.z);
             let enemy = r.enemy;
             // A wall on the way: it goes off there.
-            if let Some(t) = village::blocks(&self.plan.houses, &self.plan.bridges, before, 12.0).filter_map(|b| b.enter(before, r.pos)).reduce(f32::min) {
+            if let Some(t) = self.plan.houses.walls(&self.plan.bridges, before, r.pos, 0.0).filter_map(|b| b.enter(before, r.pos)).reduce(f32::min) {
                 let pos = before.lerp(r.pos, t);
                 self.rounds.swap_remove(i);
                 if !enemy { self.impact(pos); }
@@ -1353,7 +1357,7 @@ impl World {
 
     /// No house or bridge between the two.
     fn unwalled(&self, from: Vec3, to: Vec3) -> bool {
-        village::blocks(&self.plan.houses, &self.plan.bridges, (from + to) * 0.5, from.distance(to) * 0.5).all(|b| b.enter(from, to).is_none())
+        self.plan.houses.walls(&self.plan.bridges, from, to, 0.0).all(|b| b.enter(from, to).is_none())
     }
 
     /// Neither land nor walls between the two.
@@ -1493,6 +1497,13 @@ impl World {
             if p.phase == Phase::Transit { p.phase = Phase::Engage; }
             if !self.plan.targets[e.car].standing() { p.phase = Phase::Failed; }
             else if e.arrived() { p.phase = Phase::Complete; self.events.push(Event::Complete); }
+            return;
+        }
+        if let Some(c) = &self.plan.column {
+            if p.phase == Phase::Transit { p.phase = Phase::Engage; }
+            // Whoever got off is no threat to the house by themselves.
+            if c.gone(&self.plan.targets) { p.phase = Phase::Complete; self.events.push(Event::Complete); }
+            else if c.arrived(&self.plan.targets) { p.phase = Phase::Failed; }
             return;
         }
         let obj = Vec2::new(self.plan.objective.x, self.plan.objective.z);

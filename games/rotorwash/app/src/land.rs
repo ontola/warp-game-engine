@@ -6,8 +6,8 @@
 //! Where a round far away meets the ground the formula itself answers.
 use crate::fly::Fly;
 use glam::{Vec2, Vec3};
-use rotorwash::{flight::Ground, trees::Tree, village::{self, House}};
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use rotorwash::{flight::Ground, trees::Tree, village::Houses};
+use std::{cell::RefCell, collections::HashMap};
 
 /// Within this many metres of the aircraft the fine lattice answers.
 const NEAR: f32 = 40.0;
@@ -43,20 +43,20 @@ impl Lattice {
 /// What is remembered of the world on screen: a metre apart under the
 /// aircraft, finer than the land's own bumps, eight all round it, and half a
 /// metre where bodies and wreckage come down: many of them, on one spot.
-pub struct Memory { land: Option<(u32, usize)>, fine: Lattice, coarse: Lattice, fallen: Lattice, woods: HashMap<(i32, i32), Vec<Tree>>, houses: Rc<[House]> }
+pub struct Memory { land: Option<(u32, usize)>, fine: Lattice, coarse: Lattice, fallen: Lattice, woods: HashMap<(i32, i32), Vec<Tree>>, houses: Houses }
 impl Memory {
     /// The tree at `foot` is down.
     pub fn felled(&mut self, foot: Vec3) { for w in self.woods.values_mut() { w.retain(|t| t.foot != foot); } }
     /// The bare land under something that falls.
     pub fn under(&mut self, fly: &Fly, x: f32, z: f32) -> f32 { self.fallen.height(x, z, |x, z| fly.ground(x, z)) }
     /// Houses stand on the land: whatever asks for its height gets their roofs.
-    pub fn with(houses: &[House]) -> Self { Self { houses: houses.into(), ..Default::default() } }
+    pub fn with(houses: &Houses) -> Self { Self { houses: houses.clone(), ..Default::default() } }
 }
 impl Default for Memory {
-    fn default() -> Self { Self { land: None, fine: Lattice::new(1.0, 128), coarse: Lattice::new(8.0, 512), fallen: Lattice::new(0.5, 512), woods: HashMap::new(), houses: Rc::new([]) } }
+    fn default() -> Self { Self { land: None, fine: Lattice::new(1.0, 128), coarse: Lattice::new(8.0, 512), fallen: Lattice::new(0.5, 512), woods: HashMap::new(), houses: Houses::default() } }
 }
 
-pub struct Land<'a> { fly: &'a Fly, memory: &'a RefCell<Memory>, houses: Rc<[House]>, centre: Vec2 }
+pub struct Land<'a> { fly: &'a Fly, memory: &'a RefCell<Memory>, houses: Houses, centre: Vec2 }
 
 impl<'a> Land<'a> {
     /// `centre`: the aircraft.
@@ -74,7 +74,7 @@ impl Ground for Land<'_> {
     fn height(&self, x: f32, z: f32) -> f32 {
         let exact = |x, z| self.fly.ground(x, z);
         let land = if (Vec2::new(x, z) - self.centre).abs().max_element() > NEAR { exact(x, z) } else { self.memory.borrow_mut().fine.height(x, z, exact) };
-        village::roofs(&self.houses, x, z).map_or(land, |r| r.max(land))
+        self.houses.roof(x, z).map_or(land, |r| r.max(land))
     }
     fn trees(&self, x: f32, z: f32, reach: f32) -> Vec<Tree> {
         let mut m = self.memory.borrow_mut();
@@ -93,7 +93,7 @@ impl Ground for Land<'_> {
     }
     fn about(&self, x: f32, z: f32) -> f32 {
         let land = self.memory.borrow_mut().coarse.height(x, z, |x, z| self.fly.ground(x, z));
-        village::roofs(&self.houses, x, z).map_or(land, |r| r.max(land))
+        self.houses.roof(x, z).map_or(land, |r| r.max(land))
     }
 }
 

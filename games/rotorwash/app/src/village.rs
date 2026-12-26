@@ -5,8 +5,8 @@
 //! plinth goes down into the slope.
 use crate::kit::{at, bar, lathe, rod, turned};
 use glam::{Affine3A, Quat, Vec3};
-use render::cluster::Vertex;
-use render::primitives::Primitive;
+use render::cluster::{ClusterMesh, Vertex};
+use render::primitives::{joined, Primitive};
 use rotorwash::village::{DOME, HouseKind, BRIDGE, GROUND_FLOOR, PARAPET, STOREY, TOWER};
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 { Vec3::new(x, y, z) }
@@ -405,9 +405,61 @@ pub fn shape(kind: HouseKind, m: &Look) -> Vec<Primitive> {
     o
 }
 
+/// From how many metres to the pixel on the plain version stands in.
+pub const PLAIN: f32 = 0.07;
+
+/// What is left of `parts` from where a window's frame is under a pixel: walls and
+/// panes, no strips. Of a thin board the edges go too.
+pub fn plain(parts: &[Primitive]) -> Vec<Primitive> {
+    let mut out = Vec::new();
+    for part in parts {
+        let at = |i: u32| Vec3::from(part.vertices[i as usize].pos);
+        let mut left = Primitive { material: part.material, vertices: part.vertices.clone(), indices: vec![] };
+        // A block: six faces of two triangles, four corners each.
+        if part.vertices.len() == 24 && part.indices.len() == 36 {
+            for face in part.indices.chunks(6) {
+                let (a, b) = ((at(face[1]) - at(face[0])).length(), (at(face[2]) - at(face[1])).length());
+                let (narrow, long) = (a.min(b), a.max(b));
+                if narrow >= 0.3 || (narrow >= 0.15 && long >= 6.0) { left.indices.extend_from_slice(face); }
+            }
+        } else {
+            let (low, high) = part.vertices.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), q| (l.min(Vec3::from(q.pos)), h.max(Vec3::from(q.pos))));
+            let mut size = (high - low).to_array();
+            size.sort_by(f32::total_cmp);
+            if size[1] >= 0.3 { left.indices.clone_from(&part.indices); }
+        }
+        if !left.indices.is_empty() { out.push(left); }
+    }
+    out
+}
+
+/// A building's mesh: as it is, and plain from afar.
+pub fn mesh(parts: &[Primitive]) -> ClusterMesh {
+    let (near, far) = (joined(parts), joined(&plain(parts)));
+    let near: Vec<_> = near.iter().map(Primitive::part).collect();
+    let far: Vec<_> = far.iter().map(Primitive::part).collect();
+    ClusterMesh::build_near_and_far(&near, &far, PLAIN)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Clusters and triangles drawn where a surface may be `error` metres off.
+    fn cut(mesh: &ClusterMesh, error: f32) -> (usize, u32) {
+        let drawn = || mesh.clusters.iter().filter(|c| c.own_error <= error && error < c.parent_error);
+        (drawn().count(), drawn().map(|c| c.tri_count).sum())
+    }
+
+    #[test]
+    fn a_far_house_takes_few_clusters() {
+        let m = Look { plaster: 0, stone: 1, timber: 2, roof: 3, glass: 4, frame: 5, shutter: 6, flowers: 7, metal: 8 };
+        for kind in [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Hotel, HouseKind::Flats, HouseKind::Tower, HouseKind::Terrace, HouseKind::Office, HouseKind::Hall, HouseKind::Ministry] {
+            let mesh = mesh(&shape(kind, &m));
+            let (clusters, triangles) = cut(&mesh, 0.2);
+            assert!(clusters <= 50 && triangles < 5_000, "{kind:?}: {clusters} clusters, {triangles} triangles");
+        }
+    }
 
     /// What is drawn fits what the simulation holds for solid, and faces out.
     #[test]

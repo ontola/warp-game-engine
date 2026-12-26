@@ -429,6 +429,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         let (shape, coat) = match t.kind {
             TargetKind::Truck => (models::truck as Shape, painted),
             TargetKind::Aa => (models::gun as Shape, painted),
+            TargetKind::Armour => (models::armour as Shape, painted),
             TargetKind::Rocket => (models::rocketeer as Shape, pickups[1]),
             TargetKind::Pickup => (models::pickup as Shape, pickups[(k % 2) * 2]),
             TargetKind::Man => unreachable!(),
@@ -490,15 +491,15 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         }
     };
     let mut homes = std::collections::HashMap::new();
-    for h in &world.plan.houses {
+    for h in world.plan.houses.iter() {
         // Its other paints are the same shape in other materials.
-        let (first, was) = *homes.entry((h.kind, 0)).or_insert_with(|| { let look = urban(scene, h.kind, 0); (merged(scene, &village::shape(h.kind, &look)), look) });
+        let (first, was) = *homes.entry((h.kind, 0)).or_insert_with(|| { let look = urban(scene, h.kind, 0); (scene.add_mesh(&village::mesh(&village::shape(h.kind, &look))), look) });
         let (mesh, _) = *homes.entry((h.kind, h.paint)).or_insert_with(|| { let look = urban(scene, h.kind, h.paint); (scene.mesh_with_materials(first, &was.to(&look)), look) });
         pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-h.heading), h.at), ..piece(mesh, Pose::World) });
     }
     for (k, b) in world.plan.bridges.iter().enumerate() {
         let look = paint(scene, k as u8);
-        let mesh = merged(scene, &village::bridge(b.half, &look));
+        let mesh = scene.add_mesh(&village::mesh(&village::bridge(b.half, &look)));
         pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-b.heading), b.at), ..piece(mesh, Pose::World) });
     }
     if let Some((site, _)) = &town {
@@ -668,7 +669,7 @@ fn scorch(p: &mut Primitive) {
 /// The parts a kind of vehicle comes apart in.
 pub fn vehicle_parts(kind: TargetKind) -> Vec<crate::wrecks::Shell> {
     let bare = models::Livery { body: 0, canvas: 0, glass: 0, tyre: 0, metal: 0, engine: 0 };
-    match kind { TargetKind::Truck => models::truck(&bare), TargetKind::Aa => models::gun(&bare), TargetKind::Pickup => models::pickup(&bare), TargetKind::Rocket => models::rocketeer(&bare), TargetKind::Man => return Vec::new(), TargetKind::Car => models::estate(&bare) }.iter().map(|part| crate::wrecks::Shell::new(part.iter().flat_map(|p| &p.vertices).map(|v| v.pos.into()))).collect()
+    match kind { TargetKind::Truck => models::truck(&bare), TargetKind::Aa => models::gun(&bare), TargetKind::Armour => models::armour(&bare), TargetKind::Pickup => models::pickup(&bare), TargetKind::Rocket => models::rocketeer(&bare), TargetKind::Man => return Vec::new(), TargetKind::Car => models::estate(&bare) }.iter().map(|part| crate::wrecks::Shell::new(part.iter().flat_map(|p| &p.vertices).map(|v| v.pos.into()))).collect()
 }
 
 /// The world transform of the aircraft drawn between its last two ticks.
@@ -866,6 +867,11 @@ impl Layout {
                     if t.kind == TargetKind::Aa && (1..6).contains(&i) && !wrecks.off(k, i) {
                         at = at * Affine3A::from_rotation_y(-wrecks.bodies.swing(k, alpha));
                         if i == 2 || i == 3 { at = at * Affine3A::from_translation(models::TRUNNION) * Affine3A::from_rotation_x(wrecks.bodies.tilt(k, alpha)) * Affine3A::from_translation(-models::TRUNNION); }
+                    }
+                    // So does the turret of an armoured car.
+                    if t.kind == TargetKind::Armour && i == 1 && !wrecks.off(k, i) {
+                        let turn = world.plan.column.as_ref().map_or(0.0, |c| c.turret(k, alpha));
+                        at = at * Affine3A::from_translation(models::TURRET_RING) * Affine3A::from_rotation_y(-turn) * Affine3A::from_translation(-models::TURRET_RING);
                     }
                     // The man on the bed turns with his gun, or on his feet.
                     if (i == 7 || i == 6 && t.kind == TargetKind::Pickup) && matches!(t.kind, TargetKind::Pickup | TargetKind::Rocket) && !wrecks.off(k, i) {

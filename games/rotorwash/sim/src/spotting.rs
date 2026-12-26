@@ -5,7 +5,7 @@
 //! this, so that the computer never knows more than a person could.
 use crate::flight::Ground;
 use crate::mission::{Target, TargetKind};
-use crate::{turret_direction, village, Event, Seat, World, field_of_view, TADS, TADS_FOV};
+use crate::{turret_direction, Event, Seat, World, field_of_view, TADS, TADS_FOV};
 use glam::{Vec2, Vec3};
 use serde::Serialize;
 
@@ -66,8 +66,7 @@ const SQUAD: f32 = 7.5;
 pub fn clear_line(world: &World, ground: &dyn Ground, from: Vec3, to: Vec3) -> bool {
     let far = from.distance(to);
     if (1..24).any(|s| { let p = from.lerp(to, s as f32 / 24.0); p.y < ground.about(p.x, p.z) + 0.3 }) { return false; }
-    let middle = (from + to) * 0.5;
-    if village::blocks(&world.plan.houses, &world.plan.bridges, middle, far * 0.5 + 15.0).any(|b| b.enter(from, to).is_some()) { return false; }
+    if world.plan.houses.walls(&world.plan.bridges, from, to, 0.0).any(|b| b.enter(from, to).is_some()) { return false; }
     // Woods: a branch or two hides nobody, a few metres of leaves do.
     const STEP: f32 = 7.0;
     let mut leaves = 0.0;
@@ -93,7 +92,7 @@ impl Intel {
 /// What the crew knows when a sortie begins. At the camp: where the trucks are,
 /// and that somewhere among them there are guns.
 pub fn brief(plan: &crate::mission::Plan) -> Vec<Intel> {
-    plan.targets.iter().map(|t| { let i = Intel::new(t.pos); if plan.escort.is_none() && t.kind == TargetKind::Truck { Intel { known: true, seen: 1.0, ago: 0.0, ..i } } else { i } }).collect()
+    plan.targets.iter().map(|t| { let i = Intel::new(t.pos); if plan.escort.is_none() && plan.column.is_none() && t.kind == TargetKind::Truck { Intel { known: true, seen: 1.0, ago: 0.0, ..i } } else { i } }).collect()
 }
 
 impl World {

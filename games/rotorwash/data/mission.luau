@@ -82,6 +82,24 @@ return {
 				{ kind = "rocket", at = 0.88, from = "right", intel = "exact" },
 			},
 		},
+		-- The army comes up the same road, to the house where the VIP hides
+		-- (src/column.rs). The `line` drives `gap` metres apart from `at`, a share
+		-- of the road. A wreck holds up those behind it for a while; one at
+		-- either end shuts the rest of that group in. `apart` metres lie between two
+		-- groups, and a truck that has to stop lets its `men` out.
+		column = {
+			name = "The Pass",
+			briefing = "The army knows where the VIP is. A column is coming up the valley. Stop it before it reaches the safe house: hit the first one and the last one, and the rest can't get away. The armoured cars take a missile. Hide behind the ridges.",
+			speed = 8,
+			at = 0.24,
+			gap = 24,
+			line = {
+				{ "armour", "truck", "rocket", "truck", "pickup", "truck", "armour" },
+				{ "armour", "truck", "pickup", "armour", "truck", "rocket", "armour" },
+			},
+			apart = 330,
+			men = 2,
+		},
 		-- The first one: the guns that keep the air over the town closed. `at` is
 		-- metres right and back of the square before the ministry; outside the
 		-- town the game moves a gun to the flattest spot near there. `guards` are

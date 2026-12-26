@@ -3,7 +3,7 @@
 //! car once it goes wrong.
 use crate::city::{dice, Mood, Site, PICK_UP, SQUARES, STREET, KERB};
 use crate::mission::{Phase, TargetKind};
-use crate::{village, Event, Round, World};
+use crate::{Event, Round, World};
 use glam::{Vec2, Vec3};
 use kern::walk::Walk;
 use serde::Serialize;
@@ -220,6 +220,6 @@ impl World {
 
     /// Nothing built stands between.
     fn open(&self, a: Vec3, b: Vec3) -> bool {
-        village::blocks(&self.plan.houses, &self.plan.bridges, (a + b) * 0.5, a.distance(b) * 0.5).all(|h| h.enter(a, b).is_none())
+        self.plan.houses.walls(&self.plan.bridges, a, b, 0.0).all(|h| h.enter(a, b).is_none())
     }
 }

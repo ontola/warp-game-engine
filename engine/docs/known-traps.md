@@ -56,6 +56,7 @@ session will hit too; remove it when the cause is fixed.
 | Rock and slopes look smeared along one direction in a lavapipe picture | Software anisotropic filtering, not the material: the same view on a real GPU is sharp. Judge texture detail on a GPU. |
 | Fine in one view, wrong or a panic with several | Set one lighting focus per view (`set_lighting_focus`). |
 | A baked model smears or turns black at a distance | Cluster LOD collapsed its UV seams. Set the glTF material extra `warpPreserveShading`, and write `NAME.lods.json` for authored levels. |
+| A model built from hundreds of loose shapes stays dear from any distance ("remaining raster" high in views with many of them) | Every part keeps at least one cluster at every detail level. Join the shapes per material (`render::primitives::joined`); where flat shapes must not vanish (windows in a wall), give it an authored far version with `ClusterMesh::build_near_and_far`. |
 | Raised letters or trim vanish at a distance | Details of about 2 pixels are within the LOD error. Put them in a texture. |
 | Terrain differs between CPU and GPU | `render/src/terrain_field.rs` and `shaders/terrain_field.wgsl` must stay line for line identical, and so must `forest_field.rs` and `.wgsl` ([terrain](terrain.md)). Check one shot at a time; the full suite reports false mismatches. |
 | Forest edges differ per device | `x / 0` in the terrain fade is not portable WGSL. Sample the terrain at a cut above 0. |

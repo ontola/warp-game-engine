@@ -890,6 +890,26 @@ impl ClusterMesh {
         self.join_coarse(coarse, error, true)
     }
 
+    /// Two authored levels and nothing between them: `near` whole, and `far` as soon
+    /// as `error` metres project to at most the view's LOD threshold. For models of
+    /// flat shapes standing just off each other (a facade with its windows): edge
+    /// collapse finds those shapes free to lose and leaves a blank wall.
+    /// Clusters keep their own bounds, so the hidden side of a house is culled.
+    pub fn build_near_and_far(near: &[Part], far: &[Part], error: f32) -> ClusterMesh {
+        let whole = |parts: &[Part]| {
+            let mut mesh = Self::build(parts);
+            mesh.clusters.retain(|c| c.own_error == 0.0);
+            for c in &mut mesh.clusters { c.parent_error = f32::MAX; }
+            mesh.levels = 1;
+            mesh
+        };
+        let (near, far) = (whole(near), whole(far));
+        let bounds: Vec<_> = near.clusters.iter().chain(&far.clusters).map(|c| c.cull).collect();
+        let mut out = near.with_coarse(far, error);
+        for (c, own) in out.clusters.iter_mut().zip(bounds) { c.cull = own; }
+        out
+    }
+
     fn join_coarse(mut self, coarse: ClusterMesh, error: f32, keep_hierarchy: bool) -> ClusterMesh {
         if self.clusters.is_empty() || coarse.clusters.is_empty() || !error.is_finite() || error <= 0.0 {
             return self;

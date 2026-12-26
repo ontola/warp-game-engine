@@ -101,7 +101,7 @@ fn hands(man: &Man, kind: TargetKind) -> Hands {
         TargetKind::Rocket => on([Vec3::new(0.15, 1.47, -0.30), Vec3::new(0.10, 1.50, -0.56)], true),
         TargetKind::Pickup => on([Vec3::new(0.075, 1.22, -0.37), Vec3::new(-0.075, 1.22, -0.37)], false),
         TargetKind::Aa => on([Vec3::new(0.10, 1.21, -0.38), Vec3::new(-0.10, 1.21, -0.38)], false),
-        TargetKind::Man | TargetKind::Truck | TargetKind::Car => Hands::Rifle,
+        TargetKind::Man | TargetKind::Truck | TargetKind::Car | TargetKind::Armour => Hands::Rifle,
     }
 }
 

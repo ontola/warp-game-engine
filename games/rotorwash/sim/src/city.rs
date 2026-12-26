@@ -6,7 +6,7 @@
 use crate::escort::Tip;
 use crate::mission::{Plan, Target, TargetKind, Waypoint};
 use crate::spotting::Area;
-use crate::village::{self, House, HouseKind};
+use crate::village::{House, HouseKind};
 use glam::{IVec2, Vec2, Vec3};
 pub use kern::walk::Walk;
 use serde::{Deserialize, Serialize};
@@ -650,7 +650,7 @@ impl Plan {
                 let off = if k >= f.count { Vec2::from_angle((k - f.count) as f32 * 2.4 + 0.7) * 6.5 } else if let Some(r) = f.rank { Vec2::from(r) * (k as f32 - (f.count - 1) as f32 * 0.5) } else if f.count == 1 { Vec2::ZERO } else { Vec2::from_angle(k as f32 * 2.4) * 1.7 * (k as f32 + 0.4).sqrt() };
                 let p = square + Vec2::from(f.at) + off;
                 let at = site.place(p);
-                let on_roof = village::roofs(&self.houses, at.x, at.z);
+                let on_roof = self.houses.roof(at.x, at.z);
                 let y = if inside_town(p) { on_roof.map_or(site.at.y + if kind == TargetKind::Man { KERB } else { STREET }, |r| r + 0.02) } else { ground(at.x, at.z) };
                 let mut t = Target::new(kind, Vec3::new(at.x, y, at.z), site.heading + if kind == TargetKind::Man && f.rank.is_none() { dice(first + k, 11) * 6.0 } else { 0.0 });
                 t.present = on;
@@ -751,7 +751,7 @@ mod tests {
         assert_eq!(crowd.walks.len(), 3000);
         for w in &crowd.walks { for t in [0.0, 17.0, 230.0] {
             let p = w.at(t);
-            assert!(village::roofs(&houses, p.x, p.z).is_none(), "{p}");
+            assert!(crate::village::roofs(&houses, p.x, p.z).is_none(), "{p}");
             assert!((site.inside(p).abs() - SIZE * 0.5).max_element() < 0.0);
         } }
     }
@@ -795,7 +795,7 @@ mod tests {
                 let now = place(&crowd, t);
                 for (i, (a, b)) in last.iter().zip(&now).enumerate() {
                     assert!(a.distance(*b) < 0.15, "{i} jumps from {a} to {b} at {t}");
-                    if k % 30 == 0 { assert!(village::roofs(&houses, b.x, b.z).is_none(), "{i} in a house at {b}"); }
+                    if k % 30 == 0 { assert!(crate::village::roofs(&houses, b.x, b.z).is_none(), "{i} in a house at {b}"); }
                 }
                 last = now;
                 if k == 240 {
@@ -837,7 +837,7 @@ mod tests {
         let def = crate::mission::Definition::read(crate::MISSION_SOURCE).unwrap();
         let site = Site { at: Vec3::new(1500.0, 0.0, 0.0), heading: 0.0 };
         let mut plan = Plan::place(&def, w.plan.base, 0.0, |_, _| 0.0);
-        plan.houses = houses(&site);
+        plan.houses = houses(&site).into();
         let mut march = def.protest.clone().unwrap();
         (march.people, march.march.as_mut().unwrap().calm) = (4000, [6.0, 6.0]);
         let plan = plan.with_city(&march, site, true, &[], |_, _| 0.0);
@@ -905,7 +905,7 @@ mod tests {
                 let e = w.plan.exfil.as_ref().unwrap();
                 let now: Vec<Vec3> = e.people.iter().map(|f| f.pos).collect();
                 if let Some(was) = last { for (a, b) in was.iter().zip(&now) { assert!(Vec2::new(a.x - b.x, a.z - b.z).length() < 0.1, "{a} to {b}"); } }
-                for p in &now { assert!(village::roofs(&houses, p.x, p.z).is_none(), "in a house at {p}"); }
+                for p in &now { assert!(crate::village::roofs(&houses, p.x, p.z).is_none(), "in a house at {p}"); }
                 last = Some(now);
                 if w.progress.phase != crate::mission::Phase::Engage { println!("{covered}: {:?} after {} s, {:?}, health {:.2}, {said:?}", w.progress.phase, k / 120, e.step, e.health); break; }
             }
@@ -934,7 +934,7 @@ mod tests {
         let site = Site { at: Vec3::new(1500.0, 0.0, 0.0), heading: 0.4 };
         let w = crate::World::on_flat(0.0);
         let mut plan = Plan::place(&def, w.plan.base, 0.0, |_, _| 0.0);
-        plan.houses = houses(&site);
+        plan.houses = houses(&site).into();
         let guns = def.guns.as_mut().unwrap();
         guns.people = 2000;
         assert_eq!(guns.settle(&site, |p| p + Vec3::X * 5.0).len(), guns.foes.len());
