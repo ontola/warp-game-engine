@@ -52,3 +52,12 @@ rock. Measured square to the face the 90th percentile is 0.21 (1 m cells) to
 0.51 (6 cm). At 0.55 instead of 1.2 the pool overflows less (all ground at most
 1.64 times coarser instead of 2.27 near a cliff), but the rock in the
 foreground was visibly less crisp at 720p, also where the pool had room.
+
+## Correction, the same day
+
+`changed` was also sorted with `sort_unstable`, because it looked free. A slot
+that a swap lets go of and takes again is in that list twice, hidden first and
+shown second. The unstable sort sometimes turned the two round, and the patch
+stayed hidden: square holes in the ground that showed grey, found in Chopper
+Duo after a restart of Ridge Watch (a30eb4db). The sort is stable again, and
+`every_patch_of_a_swap_is_there_after_it` checks what is uploaded.
