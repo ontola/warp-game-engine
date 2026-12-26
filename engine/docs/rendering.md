@@ -205,7 +205,11 @@ every frame; outer levels keep collecting damage between their staggered
 redraws and redraw at once when they move. A skinned body that
 takes another pose damages the tiles under its bounds (`Damage::posed`), so
 characters keep the cache; only strand hair redraws every level whole. What
-carries `NO_SHADOW` damages nothing when it moves. In a scene without a GPU forest,
+carries `NO_SHADOW` damages nothing when it moves. With
+`Lighting::small_caster_texels` what spans fewer texels than that neither casts
+into nor damages levels of over 10 cm a texel (terrain and trees excepted):
+hundreds of cars driving through a town otherwise have its houses redrawn in
+every far level (Chopper Duo uses 10). In a scene without a GPU forest,
 whole-tree wind redraws those levels to 24 m that a swaying tree shades, half
 of them in turn each frame (`SwayingCasters`); wider ones keep the pose they
 were drawn in. Such a close level is only read within 3 half extents of the

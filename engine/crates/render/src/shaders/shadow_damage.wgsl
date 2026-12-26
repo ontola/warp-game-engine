@@ -9,7 +9,8 @@ struct Volume {inverse:array<vec4<f32>,3>,low:vec4<f32>,high:vec4<f32>,identity:
 struct Map {vp:mat4x4<f32>,control:vec4<u32>,live:vec4<u32>};
 const MAX_MAPS:u32=33u;
 // control.x: map count, control.y: any map forced, control.z: skinned bodies
-// took another pose since the last frame.
+// took another pose since the last frame, control.w: f32 texels a caster must
+// span in a level of over 10 cm a texel (cull.wgsl small_caster).
 struct State {counts:vec4<u32>,control:vec4<u32>,maps:array<Map,33>};
 struct Snapshot {words:array<vec4<u32>,8>};
 @group(0) @binding(0) var<uniform> state:State;
@@ -89,8 +90,14 @@ fn mark(m:u32,low:vec3<f32>,high:vec3<f32>) {
   atomicOr(&damage[m*128u+y*2u+w],bits);
  }}
 }
-fn mark_bounds(low:vec3<f32>,high:vec3<f32>) {
+// `across`: the diameter of what small_caster may leave out, else 0.
+fn mark_bounds(low:vec3<f32>,high:vec3<f32>,across:f32) {
  for(var m=0u;m<min(state.control.x,MAX_MAPS);m++) {
+  if across>0. {
+   let vp=state.maps[m].vp;
+   let texels=.5*f32(state.maps[m].control.y)*length(vec3<f32>(vp[0].x,vp[1].x,vp[2].x));
+   if texels<10. && across*texels<bitcast<f32>(state.control.w) {continue;}
+  }
   if state.maps[m].live.x!=0u && state.maps[m].control.x==0u {mark(m,low,high);}
  }
 }
@@ -112,14 +119,17 @@ fn mark_snapshot(s:Snapshot,voxel:bool,slot:bool) {
   let lo=bitcast<vec4<f32>>(s.words[3]);let hi=bitcast<vec4<f32>>(s.words[4]);
   // The fractional terrain fade changes caster coverage, not its role.
   let mode=floor(lo.w);
-  if (mode==0. || mode==2.) && s.words[5].z!=0u {mark_bounds(lo.xyz,hi.xyz);}
+  if (mode==0. || mode==2.) && s.words[5].z!=0u {mark_bounds(lo.xyz,hi.xyz,0.);}
  }else {
   // NO_SHADOW: it casts nothing, so its moves uncover nothing.
   if (s.words[4].w&4u)!=0u {return;}
   let bound=bitcast<vec4<f32>>(s.words[3]);
   // A virtual owner has its encoded member count in first_cluster. No source
   // payload (first_cluster=0) is also the GPU forest voxel replacement marker.
-  if bound.w>=0. && (s.words[4].x!=0u || s.words[4].y!=0u) {mark_bounds(bound.xyz-vec3<f32>(bound.w),bound.xyz+vec3<f32>(bound.w));}
+  if bound.w>=0. && (s.words[4].x!=0u || s.words[4].y!=0u) {
+   let kind=(s.words[4].w>>24u)&7u;
+   mark_bounds(bound.xyz-vec3<f32>(bound.w),bound.xyz+vec3<f32>(bound.w),select(2.*bound.w,0.,kind==1u || kind==2u));
+  }
  }
 }
 // Procedural terrain patches are re-tessellated around the camera: their

@@ -30,10 +30,20 @@ const BRAKE: f32 = 3.2;
 const SHELL: f32 = 2.6;
 const SHELLS: u32 = 3;
 const MISSILE: f32 = 7.5;
-/// Who hears it bang this near stops, for so many seconds.
+/// Who hears it bang this near brakes hard for so many seconds, and then gets
+/// away from it, as everybody does who hears it from further off.
 const FRIGHT: f32 = 55.0;
-const COWER: f32 = 7.0;
+const COWER: f32 = 1.6;
+const HEARD: f32 = 230.0;
+/// For so long, s, and so much faster than they like to go.
+const FLEES: f32 = 45.0;
+const HURRY: f32 = 1.55;
 pub const PAINTS: usize = 5;
+/// Cars set alight all over the town once the army shoots, one every so many
+/// seconds, none this near the middle.
+pub const FIRES: usize = 9;
+const SPREADS: f32 = 13.0;
+const QUIET: f32 = 190.0;
 
 /// How a car leaves the crossing at the end of its street.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +60,9 @@ pub struct Car {
     turn: Turn,
     hits: u32,
     cowers: f32,
+    /// Seconds it still hurries away, and from where.
+    flees: f32,
+    from: Vec2,
     pub paint: usize,
     /// Seconds since it was shot to a wreck.
     pub wreck: Option<f32>,
@@ -59,7 +72,7 @@ pub struct Car {
 }
 
 #[derive(Clone, Debug)]
-pub struct Traffic { pub site: Site, pub cars: Vec<Car>, open: Vec<bool>, dice: usize }
+pub struct Traffic { pub site: Site, pub cars: Vec<Car>, open: Vec<bool>, dice: usize, fires: usize }
 
 fn node(edge: usize) -> Vec2 { let n = edge / 4; (Vec2::new((n % NODES.0) as f32, (n / NODES.0) as f32) - Vec2::new(NODES.0 as f32 - 1.0, NODES.1 as f32 - 1.0) * 0.5) * PITCH }
 /// The corner a street leads to, if there is one that way.
@@ -130,28 +143,43 @@ impl Traffic {
             if shut.is_empty() { break; }
             for e in shut { open[e] = false; }
         }
-        let mut out = Self { site, cars: Vec::new(), open, dice: 0 };
+        let mut out = Self { site, cars: Vec::new(), open, dice: 0, fires: 0 };
         let mut places: Vec<(usize, f32)> = (0..edges).filter(|e| out.open[*e]).flat_map(|e| [12.0, 24.0, 36.0, 48.0].map(|s| (e, s))).collect();
         places.sort_by(|a, b| dice(a.0 * 64 + a.1 as usize, 60).total_cmp(&dice(b.0 * 64 + b.1 as usize, 60)));
         places.truncate(count);
         for (i, (edge, s)) in places.into_iter().enumerate() {
-            let turn = out.choose(edge);
+            let turn = out.choose(edge, None);
             let at = pose(edge, s, turn);
             let cruise = CRUISE[0] + (CRUISE[1] - CRUISE[0]) * dice(i, 61);
-            out.cars.push(Car { edge, s, speed: cruise * 0.6, cruise, turn, hits: 0, cowers: 0.0, paint: (dice(i, 62) * PAINTS as f32) as usize, wreck: None, at, prev: at });
+            out.cars.push(Car { edge, s, speed: cruise * 0.6, cruise, turn, hits: 0, cowers: 0.0, flees: 0.0, from: Vec2::ZERO, paint: (dice(i, 62) * PAINTS as f32) as usize, wreck: None, at, prev: at });
         }
         out
     }
 
-    /// Where a car goes at the end of `edge`: to the left only where it must.
-    fn choose(&mut self, edge: usize) -> Turn {
+    /// The next sortie begins while somebody looks: the same cars drive on and
+    /// the wrecks stay, but for those in a street it needs.
+    pub fn go_on(&mut self, before: Self) {
+        self.cars = before.cars;
+        (self.dice, self.fires) = (before.dice, before.fires);
+        let open = &self.open;
+        self.cars.retain(|c| c.wreck.is_none() || open[c.edge]);
+    }
+
+    /// Where a car goes at the end of `edge`: to the left only where it must,
+    /// and away from `danger`.
+    fn choose(&mut self, edge: usize, danger: Option<Vec2>) -> Turn {
         self.dice += 1;
         let ways = |t: Turn| after(edge, t).is_some_and(|n| self.open[n]);
+        if let Some(p) = danger && ways(Turn::Straight) && ways(Turn::Right) {
+            let far = |t: Turn| after(edge, t).and_then(end).map_or(0.0, |n| node(n * 4).distance(p));
+            return if far(Turn::Straight) >= far(Turn::Right) { Turn::Straight } else { Turn::Right };
+        }
         match (ways(Turn::Straight), ways(Turn::Right)) {
             (true, true) => if dice(self.dice, 63) < 0.68 { Turn::Straight } else { Turn::Right },
             (true, false) => Turn::Straight,
             (false, true) => Turn::Right,
-            _ => Turn::Left,
+            // Shut in: out by whatever way there is.
+            _ => [Turn::Left, Turn::Right].into_iter().find(|t| after(edge, *t).is_some_and(|n| end(n).is_some())).unwrap_or(Turn::Straight),
         }
     }
 
@@ -174,7 +202,7 @@ impl Traffic {
             let c = was[i];
             self.cars[i].prev = c.at;
             if let Some(w) = c.wreck { self.cars[i].wreck = Some(w + dt); continue; }
-            if c.cowers > 0.0 { self.cars[i].cowers = c.cowers - dt; }
+            if c.cowers > 0.0 { self.cars[i].cowers = c.cowers - dt; } else if c.flees > 0.0 { self.cars[i].flees = c.flees - dt; }
             let (starts, long, out) = bend(c.edge, c.turn);
             let next = after(c.edge, c.turn).unwrap_or(c.edge);
             // How much road there is to the tail of whoever is ahead, here or
@@ -206,7 +234,7 @@ impl Traffic {
                     }));
                 if busy || !Self::green(c.edge, time) || room < LONG + GAP + 2.0 { free = free.min(line - c.s); }
             }
-            let mut most = if c.cowers > 0.0 { 0.0 } else { c.cruise.min((2.0 * BRAKE * free.max(0.0)).sqrt()) };
+            let mut most = if c.cowers > 0.0 { 0.0 } else { (c.cruise * if c.flees > 0.0 { HURRY } else { 1.0 }).min((2.0 * BRAKE * free.max(0.0)).sqrt()) };
             if c.turn != Turn::Straight { most = most.min((BEND_SPEED * BEND_SPEED + 2.0 * BRAKE * (starts - c.s).max(0.0)).sqrt()); }
             let me = &mut self.cars[i];
             me.speed = if most > c.speed { (c.speed + PULL * dt).min(most) } else { (c.speed - 9.0 * dt).max(most) };
@@ -215,7 +243,7 @@ impl Traffic {
             me.s += me.speed * dt;
             if me.s >= starts + long {
                 (me.s, me.edge) = (me.s - starts - long + out, next);
-                let turn = self.choose(next);
+                let turn = self.choose(next, (c.flees > 0.0).then_some(c.from));
                 self.cars[i].turn = turn;
             }
             let me = &mut self.cars[i];
@@ -231,15 +259,47 @@ impl Traffic {
         (self.site.place(c.prev.0.lerp(c.at.0, alpha)) + Vec3::Y * STREET, self.site.heading + d.x.atan2(-d.y))
     }
 
+    /// The town rises `since` seconds after the first shot: the next car is set
+    /// alight when it is time. Its driver has left it.
+    pub fn rise(&mut self, since: f32) -> Option<Vec3> {
+        if self.fires >= FIRES || since < SPREADS * (self.fires as f32 + 0.6) { return None; }
+        self.fires += 1;
+        self.torch(self.fires, 0.0)
+    }
+    /// They have burnt for a while when a sortie begins with them.
+    pub fn risen(&mut self) { while self.fires < FIRES { self.fires += 1; self.torch(self.fires, 25.0 + 9.0 * self.fires as f32); } }
+    fn torch(&mut self, n: usize, age: f32) -> Option<Vec3> {
+        // Spread round the town: the car nearest to a place in each part of it.
+        let turn = (n as f32 + dice(n, 67) * 0.7) * std::f32::consts::TAU * 0.382;
+        let half = node((NODES.0 * NODES.1 - 1) * 4);
+        let spot = Vec2::from_angle(turn) * (0.45 + 0.45 * dice(n, 68)) * half;
+        let middle = |c: &Car| c.s > 16.0 && c.s < length(c.edge) - LINE;
+        let i = (0..self.cars.len()).filter(|&i| { let c = &self.cars[i]; c.wreck.is_none() && middle(c) && c.at.0.length() > QUIET })
+            .min_by(|&a, &b| self.cars[a].at.0.distance(spot).total_cmp(&self.cars[b].at.0.distance(spot)))?;
+        let c = &mut self.cars[i];
+        (c.wreck, c.speed, c.prev) = (Some(age), 0.0, c.at);
+        Some(self.place(i, 1.0).0)
+    }
+
     /// Something goes off at `at`: the cars wrecked by it.
     pub fn bang(&mut self, at: Vec3, missile: bool) -> Vec<usize> {
         let (p, up) = (self.site.inside(at), at.y - self.site.at.y);
         let mut out = Vec::new();
+        let mut again = Vec::new();
         for (i, c) in self.cars.iter_mut().enumerate().filter(|(_, c)| c.wreck.is_none()) {
             let far = c.at.0.distance(p).hypot((up - 1.0).max(0.0));
             if far < FRIGHT { c.cowers = COWER * (0.6 + 0.8 * dice(i, 65)); }
+            if far < HEARD {
+                (c.flees, c.from) = (FLEES * (0.6 + 0.8 * dice(i, 66)), p);
+                // Whoever has not begun to turn yet takes the better way.
+                if c.s < length(c.edge) - LINE - 4.0 { again.push(i); }
+            }
             if missile && far < MISSILE { c.hits = SHELLS; } else if !missile && far < SHELL { c.hits += 1; }
             if c.hits >= SHELLS { c.wreck = Some(0.0); c.speed = 0.0; c.prev = c.at; out.push(i); }
+        }
+        for i in again {
+            let edge = self.cars[i].edge;
+            self.cars[i].turn = self.choose(edge, Some(p));
         }
         out
     }
@@ -291,6 +351,27 @@ mod tests {
         for k in 0..60 * 30 { t.tick(&[], k as f32 / 30.0, 1.0 / 30.0); }
         assert!(t.place(3, 1.0).0.distance(at) < 0.01);
         assert!(apart(&t) > 1.6, "{}", apart(&t));
+    }
+
+    #[test]
+    fn they_get_away_from_a_fight_without_touching_and_drive_on_into_the_next_sortie() {
+        let mut t = Traffic::new(Site::default(), 520, &[]);
+        let run = |t: &mut Traffic, from: usize, secs: usize| { let mut least = f32::MAX; for k in from * 30..(from + secs) * 30 { t.tick(&[], k as f32 / 30.0, 1.0 / 30.0); if k % 5 == 0 { least = least.min(apart(t)); } } least };
+        run(&mut t, 0, 60);
+        let near = |t: &Traffic| t.cars.iter().filter(|c| c.wreck.is_none() && c.at.0.length() < 200.0).count();
+        let before = near(&t);
+        let mut least = f32::MAX;
+        for k in 0..4 { t.bang(Vec3::Y, k == 0); least = least.min(run(&mut t, 60 + k * 15, 15)); }
+        eprintln!("{before} cars near before, {} after, {least:.2} m apart", near(&t));
+        assert!(near(&t) * 3 < before * 2 && least > 1.6, "{before} {} {least}", near(&t));
+        let closed = Vec2::new(-84.0, 36.0);
+        let mut next = Traffic::new(Site::default(), 520, &[closed]);
+        let was: Vec<Vec2> = t.cars.iter().map(|c| c.at.0).collect();
+        next.go_on(t);
+        assert_eq!(next.cars.len(), was.len());
+        assert!(next.cars.iter().zip(&was).all(|(c, p)| c.at.0 == *p));
+        run(&mut next, 120, 40);
+        assert!(next.cars.iter().all(|c| c.wreck.is_some() || c.at.0.distance(closed) > 5.0));
     }
 
     #[test]

@@ -1125,6 +1125,11 @@ pub struct Lighting {
     /// darkening as you approach) and a coarser slope that shades the visible
     /// one in triangles. 0 is off; `KERN_SUN_CAMERA_LOD=F` overrides.
     pub sun_camera_lod: f32,
+    /// What spans fewer texels than this casts nothing into a sun clipmap
+    /// level of over 10 cm a texel, terrain and trees excepted: for scenes
+    /// with hundreds of cars or props in motion, which would keep far levels
+    /// from being reused. 0 is off.
+    pub small_caster_texels: f32,
     /// 1: sky visibility, canopy sun and bounce from the GI volume; 0: off.
     pub gi: f32,
     /// Low-cost diffuse room return in lux, attenuated by material/contact AO.
@@ -1341,6 +1346,7 @@ impl Default for Lighting {
             shadow_distance_lod: 0.0,
             low_tier_shadow_m: 0.0,
             sun_camera_lod: 0.0,
+            small_caster_texels: 0.0,
             gi: 1.0,
             indirect_fill_lux: 0.0,
             contact_occlusion: 1.0,
@@ -1850,7 +1856,7 @@ pub struct Renderer {
     /// KERN_SUN_CLIPMAP in a scene that supports it (sun_clipmap_requested).
     sun_clipmap:bool,
     /// Alpha cut and LOD the cached clipmap levels were drawn with.
-    clipmap_policy:std::sync::Mutex<Option<(u32,u32,u32)>>,
+    clipmap_policy:std::sync::Mutex<Option<(u32,u32,u32,u32)>>,
     /// Last frame's sun clipmap levels of view 0: requested, drawn and their
     /// projection (diagnostic; terrain_fly --dump-cut).
     clipmap_log:std::sync::Mutex<Vec<SunLevelLog>>,
@@ -6998,6 +7004,7 @@ impl Renderer {
             shadow_uniform.lod[2] = metres;
             shadow_uniform.lod[3] = views.len().min(4) as f32;
         }
+        if shadow_uniform.lod[2] == 0.0 { shadow_uniform.lod[3] = light.small_caster_texels; }
         shadow_uniform.fog_cull[3]=if self.sun_surface_source{1.0}else{0.0};
         // Positive extra.z is the camera material mip-gradient scale.
         // Reserve negative values for sun demand without changing alpha mips.
@@ -7376,11 +7383,12 @@ impl Renderer {
             let damage=shadow_damage.as_mut().expect("sun damage cache");
             // Skinned bodies damage the tiles under them; strands of hair are
             // drawn over a level unmasked, so a scene with them redraws whole.
+            damage.small_texels=light.small_caster_texels;
             damage.posed=self.skinning.as_ref().is_some_and(|s|s.take_posed());
             if damage_force {damage.invalidate_slot(0);}
             // The levels' own policy: the shared map's validity says nothing
             // about them while it is not drawn.
-            let policy=(light.alpha_cut.to_bits(),(light.lod_pixels*near_shadow_lod()).to_bits(),sun_camera_lod(light.sun_camera_lod).unwrap_or(0.0).to_bits());
+            let policy=(light.alpha_cut.to_bits(),(light.lod_pixels*near_shadow_lod()).to_bits(),sun_camera_lod(light.sun_camera_lod).unwrap_or(0.0).to_bits(),light.small_caster_texels.to_bits());
             let mut drawn_policy=self.clipmap_policy.lock().unwrap();
             if *drawn_policy!=Some(policy) || !self.reuse_sun_texture || self.receiver_demand.enabled() || self.hair.is_some() || self.swarm.is_some() {
                 for slot in 1..crate::shadow_damage::MAX_MAPS {damage.invalidate_slot(slot);}
@@ -7705,6 +7713,7 @@ impl Renderer {
                         }
                         near_uniform.lod=[readers as f32,-factor,0.0,0.0];
                     }
+                    near_uniform.lod[3]=light.small_caster_texels;
                     if self.receiver_demand.enabled() && k == 0 {near_uniform.extra[2]=-((vi+2)as f32);}
                     gpu.queue.write_buffer(&targets.uniform, 0, bytemuck::bytes_of(&near_uniform));
                     let texture_view = near.layers[k].clone();

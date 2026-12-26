@@ -42,7 +42,7 @@ session will hit too; remove it when the cause is fixed.
 | `humans.set` rejects a key | Options tables refuse unknown keys. The list is in `types.d.luau`. |
 | A human looks frozen in a pose in tests | `humans.tick` does not run in `LuaGame` tests. Check poses in a render with `humans.joint`. |
 | Distant instanced people go nearly black when they face away from the sun | A far body part has too few vertices for its own normals. `humans.wgsl` gives the far bin a rounded normal towards the camera; keep that in any new far shape. |
-| Thin painted stripes on a road vanish in patches at a distance | Raised boxes a few millimetres high are dropped or z-fight. Draw paint as flat quads about 2 cm up in their own mesh (`markings` in `games/rotorwash/app/src/city.rs`). |
+| Thin painted stripes on a road vanish in patches at a distance | Raised boxes a few millimetres high are dropped or z-fight. One sheet over a whole town hides what lies 2 cm above it at some zooms too: depth across a triangle of a kilometre is not that exact. Draw paint as flat quads in their own mesh, 2 cm over tiles no longer than a street, or better in the place of the asphalt (`streets` and `markings` in `games/rotorwash/app/src/city.rs`). |
 | `plants.grow` for hundreds of trees is too heavy | Place card trees (`games/sideways/assets/trees/cards`) as entities; Downhill Rush and `tools/tree_forms.py` show how. |
 | A phone never sees an error it was sent | A `phone_message` that sends an error must return before it publishes the normal page. |
 

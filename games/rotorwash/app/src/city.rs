@@ -84,9 +84,37 @@ const STRIPE: f32 = 1.1;
 /// How far paint lies above what it is on, metres: enough at the far end of town.
 const PAINT: f32 = 0.02;
 
+/// The streets as rectangles that touch and never overlap, from corner to
+/// corner; a crossing (with the way its stripes follow each other) is one of
+/// them. One sheet over all of the town with the crossings 2 cm above it hid
+/// them at some zooms: across a triangle of a kilometre depth is not that exact.
+fn streets() -> Vec<(Vec2, Vec2, Option<Vec2>)> {
+    let half = (BLOCKS - 1).as_vec2() * 0.5;
+    let wide = (PITCH - PAVED) * 0.5;
+    let mut out = Vec::new();
+    let mut rect = |c: Vec2, h: Vec2, along: Option<Vec2>| out.push((c - h, c + h, along));
+    // The stripes begin this far from the end of the pavement.
+    let (off, deep) = (0.9, 1.5);
+    for i in 0..=BLOCKS.x { for j in 0..=BLOCKS.y {
+        let c = Vec2::new((i as f32 - half.x - 0.5) * PITCH.x, (j as f32 - half.y - 0.5) * PITCH.y);
+        // The corner, and the bits of the other street up to its crossings.
+        rect(c, Vec2::new(wide.x, wide.y + off), None);
+        for s in [-1.0f32, 1.0] { rect(c + Vec2::X * s * (wide.x + off * 0.5), Vec2::new(off * 0.5, wide.y), None); }
+        for (on, middle, long, side, inner) in [(j < BLOCKS.y, c + Vec2::Y * PITCH.y * 0.5, Vec2::Y * PAVED.y * 0.5, Vec2::X * wide.x, (1..BLOCKS.x).contains(&i)), (i < BLOCKS.x, c + Vec2::X * PITCH.x * 0.5, Vec2::X * PAVED.x * 0.5, Vec2::Y * wide.y, (1..BLOCKS.y).contains(&j))] {
+            if !on { continue; }
+            let d = long.normalize();
+            for s in [-1.0f32, 1.0] { rect(middle + s * (long - d * (off + deep)), side + d * deep, inner.then(|| side.normalize())); }
+            rect(middle, side + long - d * (off + 2.0 * deep), None);
+        }
+    } }
+    out
+}
+
 /// The streets and pavements, in the town's directions round its middle.
 pub fn ground(m: &Look) -> Vec<Primitive> {
-    let mut o = vec![block(m.asphalt, at(v(0.0, STREET - 0.8, 0.0)), v(SIZE.x, 1.6, SIZE.y))];
+    // What the streets lie on; seen only at the town's edge.
+    let mut o = vec![block(m.asphalt, at(v(0.0, STREET - 1.0, 0.0)), v(SIZE.x, 1.6, SIZE.y))];
+    o.extend(streets().into_iter().filter(|s| s.2.is_none()).map(|(a, b, _)| flat(m.asphalt, &[v(a.x, STREET, a.y), v(a.x, STREET, b.y), v(b.x, STREET, b.y), v(b.x, STREET, a.y)])));
     for b in blocks() {
         let c = Site::block(b);
         o.push(block(m.kerb, at(v(c.x, KERB * 0.5 - 0.03, c.y)), v(PAVED.x + 0.3, KERB, PAVED.y + 0.3)));
@@ -104,7 +132,8 @@ pub fn ground(m: &Look) -> Vec<Primitive> {
 /// What is painted on the streets and laid into the squares: flat, and a mesh
 /// of its own. As thin blocks in the ground's mesh its coarser levels sank
 /// into the asphalt, and stripes came and went with the view. A crossing is one
-/// sheet with its stripes in the texture, for loose stripes went all at once.
+/// sheet with its stripes in the texture and takes the asphalt's place
+/// ([`streets`]).
 pub fn markings(m: &Look) -> Vec<Primitive> {
     let mut o = Vec::new();
     let mut lay = |material: u32, c: Vec2, y: f32, size: Vec2| {
@@ -112,24 +141,21 @@ pub fn markings(m: &Look) -> Vec<Primitive> {
         o.push(flat(material, &[v(c.x - h.x, y, c.y - h.y), v(c.x - h.x, y, c.y + h.y), v(c.x + h.x, y, c.y + h.y), v(c.x + h.x, y, c.y - h.y)]));
     };
     let mut line = |c: Vec2, size: Vec2| lay(m.line, c, STREET + PAINT, size);
-    // Thirteen stripes next to each other along `along`.
-    let mut crossings = Vec::new();
-    let mut zebra = |c: Vec2, along: Vec2| {
-        let (a, b) = (along * 6.5 * STRIPE, Vec2::new(-along.y, along.x) * 1.5);
-        let at = |s: f32, t: f32| { let p = c + a * s + b * t; Vertex { pos: [p.x, STREET + PAINT, p.y], normal: [0.0, 1.0, 0.0], uv: [(s + 1.0) * 6.5 / 8.0, (t + 1.0) * 1.5 / (8.0 * STRIPE)] } };
-        crossings.push(Primitive { material: m.stripes, vertices: vec![at(-1.0, -1.0), at(-1.0, 1.0), at(1.0, 1.0), at(1.0, -1.0)], indices: vec![0, 1, 2, 0, 2, 3], ..Default::default() });
-    };
+    // Thirteen stripes next to each other, in the street itself.
+    let crossings: Vec<Primitive> = streets().into_iter().filter_map(|(a, b, along)| {
+        let (along, c) = (along?, (a + b) * 0.5);
+        let corner = |p: Vec2| { let q = p - c; Vertex { pos: [p.x, STREET, p.y], normal: [0.0, 1.0, 0.0], uv: [(q.dot(along) / STRIPE + 6.5) / 8.0, (q.dot(along.perp()) + 1.5) / (8.0 * STRIPE)] } };
+        Some(Primitive { material: m.stripes, vertices: vec![corner(a), corner(Vec2::new(a.x, b.y)), corner(b), corner(Vec2::new(b.x, a.y))], indices: vec![0, 1, 2, 0, 2, 3], ..Default::default() })
+    }).collect();
     let half = (BLOCKS - 1).as_vec2() * 0.5;
     // A dashed line down every street, and a crossing at every corner.
     for i in 0..=BLOCKS.x { for j in 0..BLOCKS.y {
         let (x, y) = ((i as f32 - half.x - 0.5) * PITCH.x, (j as f32 - half.y) * PITCH.y);
         for k in -3..=3 { line(Vec2::new(x, y + k as f32 * 7.0), Vec2::new(0.14, 3.0)); }
-        if (1..BLOCKS.x).contains(&i) { for s in [-1.0f32, 1.0] { zebra(Vec2::new(x, y + s * (PAVED.y * 0.5 - 2.4)), Vec2::X); } }
     } }
     for j in 0..=BLOCKS.y { for i in 0..BLOCKS.x {
         let (x, y) = ((i as f32 - half.x) * PITCH.x, (j as f32 - half.y - 0.5) * PITCH.y);
         for k in -4..=4 { line(Vec2::new(x + k as f32 * 7.0, y), Vec2::new(3.0, 0.14)); }
-        if (1..BLOCKS.y).contains(&j) { for s in [-1.0f32, 1.0] { zebra(Vec2::new(x + s * (PAVED.x * 0.5 - 2.4), y), Vec2::Y); } }
     } }
     // Bands of lighter stone over the squares.
     for b in SQUARES {

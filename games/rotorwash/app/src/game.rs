@@ -529,7 +529,10 @@ fn with_city(mut plan: Plan, def: &Definition, town: Option<rotorwash::city::Sit
     for (sortie, city) in [(Sortie::Guns, &def.guns), (Sortie::City, &def.city), (Sortie::Protest, &def.protest)] {
         if let Some(c) = city { plan = plan.with_city(c, site, on == sortie, way, |x, z| fly.ground(x, z)); }
     }
-    plan.traffic = Some(rotorwash::traffic::Traffic::of(&plan, site, cars));
+    let mut traffic = rotorwash::traffic::Traffic::of(&plan, site, cars);
+    // The leader is got out of a town that is on fire.
+    if on == Sortie::Escort { traffic.risen(); }
+    plan.traffic = Some(traffic);
     plan
 }
 
@@ -1513,6 +1516,7 @@ impl Rotorwash {
                     self.say(if c.0 * 3 > c.1 * 2 { "COMMAND: CIVILIANS ARE DYING! ONCE MORE AND WE PULL YOU OUT!" } else { "COMMAND: YOU HIT A CIVILIAN! CAREFUL!" });
                 }
                 Event::CarHit { pos } => { self.blast(pos + Vec3::Y * 0.9, 5.5, 0.9, 60.0); self.sparks.emit(time, &Emitter { position: pos + Vec3::Y, count: 300, speed: [5.0, 22.0], ..Emitter::sparks() }); }
+                Event::Torched { pos } => self.blast(pos + Vec3::Y * 0.8, 3.0, 0.8, 40.0),
                 Event::Tension(mood) => {
                     use rotorwash::city::Mood;
                     self.say(match mood {
@@ -1572,6 +1576,7 @@ impl Rotorwash {
             self.kick = self.kick.max(match e { Event::Shot { .. } => 0.45, Event::Hydra { .. } => 0.7, Event::Launch { .. } => 1.0, _ => 0.0 });
         }
         self.burn();
+        self.burn_traffic();
         let fly = &self.fly;
         let shots = self.world.events.iter().filter_map(|e| match e { Event::EnemyShot { target } => Some(*target), _ => None });
         self.wrecks.bodies.watch(&self.world.plan.targets, |k| self.world.aims_at(k), self.world.body.pos, shots);
@@ -1761,6 +1766,27 @@ impl Rotorwash {
             }
         }
     }
+    /// The cars of the town that were set alight or shot: flames for a minute,
+    /// and black smoke over the roofs for as long as the sortie lasts.
+    fn burn_traffic(&mut self) {
+        let tick = self.world.tick;
+        let time = tick as f32 / TICK_HZ;
+        let Some(t) = &self.world.plan.traffic else { return };
+        for (i, car) in t.cars.iter().enumerate() {
+            let Some(age) = car.wreck else { continue };
+            let beat = tick + i as u64 * 11;
+            if beat % 10 != 0 { continue; }
+            let seat = t.place(i, 1.0).0 + Vec3::Y * 0.9;
+            let heat = rotorwash::flight::smooth(0.0, 4.0, age) * (1.0 - 0.75 * rotorwash::flight::smooth(50.0, 110.0, age));
+            let aside = Quat::from_rotation_y(beat as f32 * 2.4) * Vec3::X * 0.7;
+            if beat % 20 == 0 { let r = 0.5 + 0.9 * heat; self.fx.flame(time, seat + aside * heat, r, r * 2.4, 0.75); }
+            if beat % 30 == 0 {
+                let wide = 0.7 + 0.5 * heat;
+                self.sparks.emit(time, &Emitter { position: seat + Vec3::Y * 1.4, radius: 1.0, count: 2, spread: 0.16, speed: [5.0, 7.5], life: [9.0, 15.0], size: [3.0 * wide, 16.0 * wide],
+                    color: [Vec4::new(0.012, 0.011, 0.010, 0.55), Vec4::new(0.05, 0.05, 0.052, 0.0)], gravity: -0.35, drag: 0.10, turbulence: 0.8, bounce: 0.0, ..Emitter::dust() });
+            }
+        }
+    }
     /// Command says when it comes to the last of them.
     fn few_left(&mut self, target: usize) {
         let w = &self.world;
@@ -1797,7 +1823,10 @@ impl Rotorwash {
         self.fly.terrain_views = if self.vr { self.headset_terrain(frame.alpha, frame.size[1]) } else { Vec::new() };
         let mut clock = crate::timing::Clock::start();
         self.fly.seconds = Some(self.clock(alpha));
-        let draw = self.fly.draw(frame)?;
+        let mut draw = self.fly.draw(frame)?;
+        // A town full of cars that drive: their shadows end where they are a
+        // smudge, some 500 m away, so that those of the houses keep.
+        draw.light.small_caster_texels = 10.0;
         clock.lap("landscape");
         clock.part("landscape: terrain patches", self.fly.last_updates[0]);
         if let Some(extra) = self.fly.extra.take() {

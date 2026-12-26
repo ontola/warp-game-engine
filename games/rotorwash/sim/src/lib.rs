@@ -198,6 +198,8 @@ pub enum Event {
     Call { call: escort::Call },
     /// Somebody who had nothing to do with it was hit.
     Civilian { pos: Vec3, fell: u32 },
+    /// Somebody in the town set a car alight.
+    Torched { pos: Vec3 },
     /// A car of the town's traffic was shot to a wreck.
     CarHit { pos: Vec3 },
     /// The soldiers shot one of the people.
@@ -458,6 +460,7 @@ impl World {
         self.intel = spotting::brief(&plan);
         // The team has put the leader in the car already.
         if self.plan.exfil.as_ref().is_some_and(|e| e.step == exfil::Step::Aboard) && let Some(e) = &mut plan.escort { e.ready = escort::ABOARD; }
+        if let (Some(new), Some(old)) = (&mut plan.traffic, self.plan.traffic.take()) { new.go_on(old); }
         self.plan = plan;
         (self.track, self.mark, self.under) = (None, None, None);
         self.rockets.clear();
@@ -1309,7 +1312,9 @@ impl World {
     /// The town's cars drive on while somebody can see them.
     fn traffic(&mut self, dt: f32) {
         let (time, me) = (self.clock(), self.body.pos);
+        let shooting = self.plan.city.as_ref().and_then(|c| c.standoff.as_ref()).filter(|s| s.mood == city::Mood::Shooting).map(|s| time - s.opens);
         let Some(t) = &mut self.plan.traffic else { return };
+        if let Some(pos) = shooting.and_then(|since| t.rise(since)) { self.events.push(Event::Torched { pos }); }
         if me.distance(t.site.at) > TRAFFIC_SEEN { return; }
         let site = t.site;
         let others: Vec<Vec2> = self.plan.targets.iter().filter(|t| t.present && t.kind != TargetKind::Man && t.pos.distance(site.at) < 400.0).map(|t| site.inside(t.pos))
