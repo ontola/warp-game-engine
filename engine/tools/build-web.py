@@ -479,7 +479,10 @@ if not args.no_build:
     found = subprocess.run([bindgen, '--version'], capture_output=True, text=True).stdout.split()[-1] if bindgen else None
     if found != version:
         sys.exit(f'wasm-bindgen {version} is needed (found {found}): cargo install wasm-bindgen-cli --version {version} --locked')
-    env = dict(os.environ, RUSTFLAGS='--cfg getrandom_backend="wasm_js"')
+    # 4 MB of stack in place of wasm's 1 MB (a desktop's main thread has 8): a
+    # Renderer and a game are large values, and naga reads the shaders on top
+    # of the loading code that holds them.
+    env = dict(os.environ, RUSTFLAGS='--cfg getrandom_backend="wasm_js" -C link-arg=-zstack-size=4194304')
     target_dir = ROOT / env.get('CARGO_TARGET_DIR', 'target')
     if args.warp:
         luau_env(env)
