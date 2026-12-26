@@ -1,0 +1,35 @@
+[package]
+name = "rotorwash-quest"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+description = "Chopper Duo on the Quest itself, without a PC: the app's modules with a land the low tier can draw"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "rotorwash-quest"
+path = "src/main.rs"
+
+[dependencies]
+rotorwash = { path = "../sim" }
+app = { path = "../../../engine/crates/app" }
+render = { path = "../../../engine/crates/render" }
+assets = { path = "../../../engine/crates/assets" }
+body = { path = "../../../engine/crates/body" }
+physics = { path = "../../../engine/crates/physics" }
+audio = { path = "../../../engine/crates/audio", features = ["luau"] }
+glam = "0.31"
+serde_json.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+web-time = "1.1"
+ab_glyph = "0.2"
+warp-xr = { path = "../../../engine/crates/xr", features = ["desktop"] }
+wgpu = "30"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+android_logger = "0.15"
+log = "0.4"
+zip = { version = "4", default-features = false, features = ["deflate"] }

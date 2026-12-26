@@ -2376,7 +2376,8 @@ impl Rotorwash {
             }
             self.fx.flush(frame.gpu, renderer, time)?;
             self.sparks.flush(frame.gpu, renderer, time)?;
-            layout.debris.flush(frame.gpu, renderer)?;
+            // The low tier has no pool for it.
+            if !renderer.low_tier() { layout.debris.flush(frame.gpu, renderer)?; }
             renderer.set_local_lights(&rig::strobe_lights(&self.world))?;
             clock.lap("effects");
             // One display a frame: the next of the seven that has changed.

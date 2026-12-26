@@ -1,0 +1,7 @@
+{
+  "crate": "rotorwash-quest",
+  "library": "rotorwash_quest",
+  "name": "rotorwash",
+  "assets": ["data", "assets", "sounds"],
+  "audio": "audio"
+}

@@ -185,12 +185,41 @@ pub struct Layout {
     fingers: [[Vec<usize>; 2]; 2],
     /// The town's cars by paint, burnt out, and as the thermal sight sees them.
     traffic: Option<([usize; rotorwash::traffic::PAINTS], usize, usize)>,
+    /// What stands about in the town, by mesh.
+    things: std::collections::HashMap<city::Thing, usize>,
     /// The town's people.
     pub people: Option<render::crowd::Crowd>,
     crew_body: usize,
     outside_body: usize,
     /// The cockpits' own parts: only for views from a seat.
     inside: std::ops::Range<usize>,
+}
+
+impl Layout {
+    /// The meshes a plain block may stand for far off: buildings that stand
+    /// whole, and the town's cars. Each once, with how many wear it.
+    #[allow(dead_code)]
+    pub fn blocky(&self) -> std::collections::BTreeMap<usize, usize> {
+        let mut worn = std::collections::BTreeMap::new();
+        let parked: Vec<usize> = self.things.iter().filter(|t| matches!(t.0, city::Thing::Car(_))).map(|t| *t.1).collect();
+        for p in self.pieces.iter().filter(|p| matches!(p.pose, Pose::House(_)) || parked.contains(&p.mesh)) { *worn.entry(p.mesh).or_default() += 1; }
+        for &mesh in self.traffic.iter().flat_map(|t| &t.0) { *worn.entry(mesh).or_default() += 20; }
+        worn
+    }
+
+    /// The street lamps' mesh: a pole nobody can see from far off.
+    #[allow(dead_code)]
+    pub fn lamps(&self) -> Option<usize> { self.things.get(&city::Thing::Lamp).copied() }
+
+    /// Take the scene's meshes over again, after a build that changed them
+    /// (the Quest app gives buildings another level).
+    #[allow(dead_code)]
+    pub fn remesh(&mut self, scene: &Scene) {
+        self.meshes.meshes = scene.meshes.iter().map(copy).collect();
+        for p in &mut self.pieces {
+            if let Some(at) = &mut p.placed { (at.first_cluster, at.cluster_count) = (scene.meshes[p.mesh].first_cluster, scene.meshes[p.mesh].cluster_count); }
+        }
+    }
 }
 
 fn copy(m: &MeshRef) -> MeshRef { MeshRef { first_cluster: m.first_cluster, cluster_count: m.cluster_count, sphere: m.sphere } }
@@ -504,6 +533,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     let heap = merged(scene, &crate::breaches::heap(stuff));
     for n in 0..crate::breaches::HEAPS { pieces.push(Piece { shadow: true, ..piece(heap, Pose::Heap(n)) }); }
     let mut traffic = None;
+    let mut things = std::collections::HashMap::new();
     let look = {
         let mut add = |tint: [f32; 3], layer: i32, roughness: f32, flags: u32| scene.add_material(Material { tint, layer, roughness, flags, scale: 1.0, metal: 0.0 });
         camp::Look { canvas: add([0.30, 0.29, 0.17], cloth, 0.95, TWO_SIDED), net: add([0.17, 0.20, 0.09], cloth, 0.95, TWO_SIDED), sand: add([0.46, 0.39, 0.26], cloth, 0.95, 0),
@@ -601,11 +631,10 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         let worn = merged(scene, &city::gear(green, dark));
         for n in 1..rotorwash::exfil::PEOPLE { pieces.push(Piece { shadow: true, ..piece(worn, Pose::Mate(n)) }); }
         let first = scene.add_mesh(&city::many(&city::car(&paints[0])));
-        let mut made = std::collections::HashMap::new();
         for (thing, p, turn) in city::things() {
             // Stalls and tables differ in their cloth alone.
             let kind = match thing { city::Thing::Stall(k) => city::Thing::Stall(k % 4), city::Thing::Table(k) => city::Thing::Table(k % 4), t => t };
-            let mesh = *made.entry(kind).or_insert_with(|| match kind {
+            let mesh = *things.entry(kind).or_insert_with(|| match kind {
                 city::Thing::Lamp => merged(scene, &city::lamp(&look)),
                 city::Thing::Stall(k) => scene.add_mesh(&city::many(&city::stall(&look, k))),
                 city::Thing::Table(k) => scene.add_mesh(&city::many(&city::terrace(&look, k))),
@@ -653,7 +682,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         let flags = if p.shadow { 0 } else { render::scene::NO_SHADOW } | u32::from(p.hide) << render::scene::HIDE_IN_VIEW_SHIFT;
         p.placed = Some(Scene::instance(&meshes.meshes[p.mesh], p.local, flags));
     }
-    Ok(Layout { cells, fingers, breaches, hot_breaches, hot_craters, craters, traffic, people, men, soldiers, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
+    Ok(Layout { things, cells, fingers, breaches, hot_breaches, hot_craters, craters, traffic, people, men, soldiers, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
 }
 
 /// Rings of the route shown at once, the sides each is drawn with, and its

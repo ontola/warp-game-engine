@@ -153,7 +153,11 @@ pub struct VrGame {
     /// Both eyes with only the camera's picture; black round it.
     sight: Option<wgpu::Texture>,
     /// Draws what marks a place in the world into each eye's picture.
-    marks: Option<[render::hud::HudRenderer; 2]>,
+    marks: Option<(wgpu::TextureFormat, [render::hud::HudRenderer; 2])>,
+    /// This frame went straight into the eyes' images.
+    drawn: bool,
+    /// Triangles in both eyes together, of the last frame drawn that way.
+    triangles: u32,
     /// Where the menu (or the loading screen) hangs in the room.
     panel: Option<Quad>,
     /// Where the flight data hangs in the aircraft: which way its quad faces.
@@ -261,7 +265,7 @@ impl VrGame {
         // Snap turn would turn you out of your seat: the right stick flies.
         let mut space = PlaySpace::new(0.0);
         space.snap_degrees = 0.0;
-        Self { game, renderer: None, scene: None, output: None, sight: None, marks: None, panel: None, aside: false, sorties: 0, feeding: false, on_screen: false, warming: 0, seating: Seating::default(), palms: [None; 2], holds: [None; 2], grips: [None; 2], tips: [None; 2], aims: [None; 2], fingers: Default::default(), curl: Default::default(), looks: Default::default(), keys: Default::default(), grabs: [None; 2], acts: Default::default(), buzz: [0.0; 2], followed: [Vec2::ZERO; 2], lean: Vec2::ZERO, beyond: Vec2::ZERO, pointed: (None, 0.0), leaned: (Seat::Pilot, Sight::Head, true, false), gunning: false, firing: false, poked: [false; 2], space, accumulator: 0.0, pending: 0, gaze: Vec3::NEG_Z, loading: std::time::Instant::now(), passes: None }
+        Self { game, renderer: None, scene: None, output: None, sight: None, marks: None, drawn: false, triangles: 0, panel: None, aside: false, sorties: 0, feeding: false, on_screen: false, warming: 0, seating: Seating::default(), palms: [None; 2], holds: [None; 2], grips: [None; 2], tips: [None; 2], aims: [None; 2], fingers: Default::default(), curl: Default::default(), looks: Default::default(), keys: Default::default(), grabs: [None; 2], acts: Default::default(), buzz: [0.0; 2], followed: [Vec2::ZERO; 2], lean: Vec2::ZERO, beyond: Vec2::ZERO, pointed: (None, 0.0), leaned: (Seat::Pilot, Sight::Head, true, false), gunning: false, firing: false, poked: [false; 2], space, accumulator: 0.0, pending: 0, gaze: Vec3::NEG_Z, loading: std::time::Instant::now(), passes: cfg!(target_os = "android").then(PassTimes::default) }
     }
 
     /// The seat the room is carried by: the crew eye on the aircraft.
@@ -619,26 +623,29 @@ fn into_eye(eye: &Eye, side: usize, size: [u32; 2]) -> impl Fn(Vec3) -> Option<[
     move |p| { let d = back * (p - from); (d.z < -0.1).then(|| [centre[0] - d.x / d.z * px[0], centre[1] + d.y / d.z * px[1]]) }
 }
 
-/// Lay the two eyes' `marks` over their pictures, side by side in `target`.
-fn lay_marks(gpu: &render::Gpu, renderers: &mut Option<[render::hud::HudRenderer; 2]>, marks: &[HudDrawList; 2], target: &wgpu::Texture) -> Result<(), String> {
-    if renderers.is_none() { *renderers = Some([render::hud::HudRenderer::new(gpu, target.format())?, render::hud::HudRenderer::new(gpu, target.format())?]); }
-    let renderers = renderers.as_mut().unwrap();
-    for (r, list) in renderers.iter_mut().zip(marks) { r.prepare(gpu, list)?; }
+/// Lay the two eyes' `marks` over their pictures: side by side in one target,
+/// or an eye's own each.
+fn lay_marks(gpu: &render::Gpu, renderers: &mut Option<(wgpu::TextureFormat, [render::hud::HudRenderer; 2])>, marks: &[HudDrawList; 2], targets: &[&wgpu::Texture]) -> Result<(), String> {
+    let format = targets[0].format();
+    if renderers.as_ref().is_none_or(|r| r.0 != format) { *renderers = Some((format, [render::hud::HudRenderer::new(gpu, format)?, render::hud::HudRenderer::new(gpu, format)?])); }
+    let (_, renderers) = renderers.as_mut().unwrap();
     let mut enc = gpu.device.create_command_encoder(&Default::default());
-    {
+    for (i, (r, list)) in renderers.iter_mut().zip(marks).enumerate() {
+        // On a tile GPU a pass loads and stores the whole image again.
+        if list.text.is_empty() && list.vertices.is_empty() { continue; }
+        r.prepare(gpu, list)?;
+        let target = targets[i.min(targets.len() - 1)];
         let view = target.create_view(&Default::default());
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("marks in the world"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &view, resolve_target: None, depth_slice: None, ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store } })],
             ..Default::default()
         });
-        for (i, (r, list)) in renderers.iter().zip(marks).enumerate() {
-            let [w, h] = list.size;
-            // The whole of both: the shader cuts geometry off by where it lands in the target.
-            pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
-            pass.set_scissor_rect(i as u32 * w / 2, 0, w / 2, h);
-            r.render(&mut pass)?;
-        }
+        let ([w, h], beside) = (list.size, targets.len() < 2);
+        // The whole of both: the shader cuts geometry off by where it lands in the target.
+        pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+        if beside { pass.set_scissor_rect(i as u32 * w / 2, 0, w / 2, h); }
+        r.render(&mut pass)?;
     }
     gpu.submit([enc.finish()]);
     Ok(())
@@ -705,12 +712,41 @@ pub fn loading_screen(seconds: f32) -> HudDrawList {
 
 impl warp_xr::Game for VrGame {
     fn name(&self) -> &str { "Chopper Duo" }
-    fn refresh_rate(&self) -> Option<f32> { Some(90.0) }
+    /// The Quest on its own (without a PC) has less to spare.
+    fn refresh_rate(&self) -> Option<f32> { Some(if cfg!(target_os = "android") { 72.0 } else { 90.0 }) }
     fn quit(&self) -> bool { self.game.leaving }
     fn vibration(&mut self) -> [f32; 2] { std::mem::take(&mut self.buzz) }
     /// The headset was put on or off; without it no frame comes to keep the sound company.
     fn focus(&mut self, on: bool) { if !on { if let Some(s) = &mut self.game.sounds { s.level(0.0); } } }
-    fn frame(&mut self, gpu: &render::Gpu, t: &Tracking, size: [u32; 2], dt: f32, _targets: Option<&[&wgpu::Texture]>) -> Result<warp_xr::FrameOutput, String> {
+    /// Without a PC the eyes' own images are the `targets`: what is not drawn
+    /// straight into them is copied there.
+    fn frame(&mut self, gpu: &render::Gpu, t: &Tracking, size: [u32; 2], dt: f32, targets: Option<&[&wgpu::Texture]>) -> Result<warp_xr::FrameOutput, String> {
+        self.drawn = false;
+        let output = self.picture(gpu, t, size, dt, targets)?;
+        if let Some(targets) = targets.filter(|_| !self.drawn) { into_eyes(gpu, output.color.as_ref(), size, targets); }
+        Ok(output)
+    }
+}
+
+/// Both halves of a picture into the eyes' images, or black.
+fn into_eyes(gpu: &render::Gpu, picture: Option<&wgpu::Texture>, size: [u32; 2], targets: &[&wgpu::Texture]) {
+    let mut enc = gpu.device.create_command_encoder(&Default::default());
+    for (i, eye) in targets.iter().enumerate() {
+        if let Some(picture) = picture {
+            enc.copy_texture_to_texture(
+                wgpu::TexelCopyTextureInfo { texture: picture, mip_level: 0, origin: wgpu::Origin3d { x: i as u32 * size[0], y: 0, z: 0 }, aspect: wgpu::TextureAspect::All },
+                eye.as_image_copy(), wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 });
+        }
+        // The pass also gives OpenXR its image back as an attachment.
+        let load = if picture.is_some() { wgpu::LoadOp::Load } else { wgpu::LoadOp::Clear(wgpu::Color::BLACK) };
+        let _pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor { label: Some("eye image"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment { view: &eye.create_view(&Default::default()), resolve_target: None, depth_slice: None, ops: wgpu::Operations { load, store: wgpu::StoreOp::Store } })], ..Default::default() });
+    }
+    gpu.submit([enc.finish()]);
+}
+
+impl VrGame {
+    fn picture(&mut self, gpu: &render::Gpu, t: &Tracking, size: [u32; 2], dt: f32, targets: Option<&[&wgpu::Texture]>) -> Result<warp_xr::FrameOutput, String> {
         if let Some(parts) = crate::timing::held_up(16.0) { eprintln!("held up by the game: {parts} ms, tick {}", self.game.world.tick); }
         self.space.update(t);
         if self.seating.update(&mut self.space, t, self.renderer.is_some(), dt) { self.panel = Some(Quad::ahead(t.head)); }
@@ -825,8 +861,8 @@ impl warp_xr::Game for VrGame {
             if self.game.world.tick % (5 * TICK_HZ as u64) == 0 {
                 let (g, w) = (&self.game, &self.game.world);
                 eprintln!("{} (seed {}), {:?}, {} rounds {} rockets {} missiles left, {} people hit", w.plan.name, g.fly.seed, w.weapon, w.rounds_left, w.hydras_left, w.missiles_left, w.plan.city.as_ref().map_or(0, |c| c.crowd.hit));
-                eprintln!("{:?} seat, sight {:?} zoom {:.2}, {:?}, {:.0} m up, {:.0} m/s, flown by {:?}, damage {:.2}, camera feed {}, ground {} patches at x{:.2}", g.views[0].seat, w.sight, w.tads_zoom, w.progress.phase,
-                    w.body.pos.y - g.fly.ground(w.body.pos.x, w.body.pos.z), w.body.vel.length(), w.flying, w.damage, self.feeding, g.fly.stats.patches, g.fly.stats.lod_scale);
+                eprintln!("{:?} seat, sight {:?} zoom {:.2}, {:?}, {:.0} m up, {:.0} m/s, flown by {:?}, damage {:.2}, camera feed {}, ground {} patches at x{:.2}, {} triangles straight into the eyes", g.views[0].seat, w.sight, w.tads_zoom, w.progress.phase,
+                    w.body.pos.y - g.fly.ground(w.body.pos.x, w.body.pos.z), w.body.vel.length(), w.flying, w.damage, self.feeding, g.fly.stats.patches, g.fly.stats.lod_scale, self.triangles);
                 for line in [self.passes.as_mut().and_then(PassTimes::line), crate::timing::line()].into_iter().flatten() { eprintln!("{line}"); }
             }
         }
@@ -869,7 +905,8 @@ impl warp_xr::Game for VrGame {
         let warming = self.warming > 0 && self.renderer.is_some();
         if warming { self.warming -= 1; }
         let through = g.looks_through(view);
-        let feed = !full && !through && (warming || display.is_some_and(|at| self.gaze.dot((Vec3::from(at) - g.world.eye(view.seat)).normalize()) > near));
+        // Without a PC that view is too dear.
+        let feed = targets.is_none() && !full && !through && (warming || display.is_some_and(|at| self.gaze.dot((Vec3::from(at) - g.world.eye(view.seat)).normalize()) > near));
         self.feeding = feed;
         let g = &self.game;
         let view = &g.views[0];
@@ -952,7 +989,10 @@ impl warp_xr::Game for VrGame {
         let view = &g.views[0];
         let armed = view.seat == Seat::Gunner && g.world.flying != Some(Seat::Gunner) && g.world.systems.ac() && !g.world.crashed
             && (self.gunning || g.world.locked().is_some() || g.world.systems.master_arm && g.world.systems.gun);
-        let mut marks = [0; 2].map(|_| HudDrawList::new([size[0] * 2, size[1]]));
+        // Straight into the eyes' images, or side by side in one picture.
+        let direct = targets.filter(|_| !full);
+        let slot = |eye: usize| if direct.is_some() { 0 } else { eye };
+        let mut marks = [0; 2].map(|_| HudDrawList::new([size[0] * (1 + slot(1) as u32), size[1]]));
         let hud_at = if g.menu.is_open() {
             g.draw_menu(&mut hud);
             self.panel
@@ -982,10 +1022,10 @@ impl warp_xr::Game for VrGame {
             if self.gunning { super::regard_mark(&mut hud, &g.world, [c[0], c[1] * 1.72], 85.0, 1.0, clip); }
             super::car_bar(&mut hud, &g.world, [c[0], c[1] * 0.5], 1.0, clip);
             g.banner(&mut hud, [c[0], c[1] * if g.verdict().is_some() { 0.75 } else { 0.62 }], 1.0, clip);
-            for (i, (list, e)) in marks.iter_mut().zip(&eyes).enumerate() { self.gunner_marks(list, e, i, head, size, alpha); }
+            for (i, (list, e)) in marks.iter_mut().zip(&eyes).enumerate() { self.gunner_marks(list, e, slot(i), head, size, alpha); }
             Some(Quad::seen_from(t.head, Vec3::NEG_Z, SIGHT_FAR))
         } else {
-            for (i, (list, e)) in marks.iter_mut().zip(&eyes).enumerate() { self.glass_marks(list, e, i, head, size, alpha); }
+            for (i, (list, e)) in marks.iter_mut().zip(&eyes).enumerate() { self.glass_marks(list, e, slot(i), head, size, alpha); }
             // The flight data is fixed in the windscreen, wherever they look.
             let off = self.gaze.dot(GLASS_AHEAD.normalize());
             self.aside = off < GLASS_LEFT[self.aside as usize];
@@ -1008,8 +1048,8 @@ impl warp_xr::Game for VrGame {
         for i in (0..2).filter(|&i| self.looks[i].on && !full && !g.menu.is_open()) {
             let Some(grip) = self.grips[i] else { continue };
             for (n, (list, e)) in marks.iter_mut().zip(&eyes).enumerate() {
-                let clip = [(n as u32 * size[0]) as f32, 0.0, size[0] as f32, size[1] as f32];
-                buttons::labels(list, &g.world, view.seat, i, craft * grip, head.orientation, self.keys.0, self.keys.1[i], into_eye(e, n, size), clip);
+                let clip = [(slot(n) as u32 * size[0]) as f32, 0.0, size[0] as f32, size[1] as f32];
+                buttons::labels(list, &g.world, view.seat, i, craft * grip, head.orientation, self.keys.0, self.keys.1[i], into_eye(e, slot(n), size), clip);
             }
         }
         hud.optics.clear();
@@ -1032,6 +1072,12 @@ impl warp_xr::Game for VrGame {
         // drawn once and not for each eye.
         let p = seat.translation;
         renderer.set_lighting_focus(&vec![Vec3::new(p.x, self.game.fly.ground(p.x, p.z).min(p.y), p.z); rects.len()])?;
+        if let Some(targets) = direct {
+            self.triangles = renderer.try_render_eye_targets(gpu, &rects, &draw.light, targets)?.triangles;
+            lay_marks(gpu, &mut self.marks, &marks, targets)?;
+            self.drawn = true;
+            return Ok(warp_xr::FrameOutput { color: None, hud, hud_at });
+        }
         // The gunner's two ways of looking share one size: changing costs a frame.
         let beside = full || feed || display.is_some();
         let scene_w = size[0] * 2 + if beside { FEED[0] } else { 0 };
@@ -1043,7 +1089,7 @@ impl warp_xr::Game for VrGame {
         }
         let scene = self.scene.as_ref().unwrap();
         renderer.try_render_into(gpu, &rects, &draw.light, scene)?;
-        if !beside { lay_marks(gpu, &mut self.marks, &marks, scene)?; return Ok(warp_xr::FrameOutput { color: Some(scene.clone()), hud, hud_at }); }
+        if !beside { lay_marks(gpu, &mut self.marks, &marks, &[scene])?; return Ok(warp_xr::FrameOutput { color: Some(scene.clone()), hud, hud_at }); }
         // Both eyes next to each other: without the display's picture beside
         // them, or with the camera's picture laid into black.
         let window_only = full;
@@ -1076,7 +1122,7 @@ impl warp_xr::Game for VrGame {
             copy(&mut enc, [0, 0], [0, 0], [size[0] * 2, size[1]]);
         }
         gpu.submit([enc.finish()]);
-        lay_marks(gpu, &mut self.marks, &marks, output)?;
+        lay_marks(gpu, &mut self.marks, &marks, &[output])?;
         Ok(warp_xr::FrameOutput { color: Some(output.clone()), hud, hud_at })
     }
 }
@@ -1121,6 +1167,7 @@ fn lighter_trees() {
 /// `rotorwash --vr`: play in the PC's headset until its session ends.
 /// `RW_XR_SCALE` (default 0.73) scales the runtime's recommended eye size;
 /// `RW_XR_UPSCALE` draws fewer pixels and reconstructs them (`temporal-quality`).
+#[cfg(not(target_os = "android"))]
 pub fn run(mut game: Rotorwash) -> Result<(), String> {
     crate::timing::watch();
     let _awake = app::awake::keep_screen_on();
@@ -1171,7 +1218,12 @@ pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
     };
     // Build the scene and let the forest and shadows stream in.
     let started = std::time::Instant::now();
-    while vr.frame(&gpu, &tracking(0), runs[0].eye, 1.0 / 90.0, None)?.color.is_none() {
+    let mut images = eye_images(&gpu, runs[0].eye);
+    let mut frame = |vr: &mut VrGame, i: usize, size: [u32; 2]| {
+        if images.as_ref().is_some_and(|e| [e[0].width(), e[0].height()] != size) { images = eye_images(&gpu, size); }
+        vr.frame(&gpu, &tracking(i), size, 1.0 / 90.0, images.as_ref().map(|e| e.each_ref()).as_ref().map(|e| &e[..])).map(|_| vr.renderer.is_some())
+    };
+    while !frame(&mut vr, 0, runs[0].eye)? {
         if started.elapsed().as_secs() > 600 { return Err("the scene did not build in ten minutes".into()); }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
@@ -1187,7 +1239,7 @@ pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
                 if i == 0 { r.set_async_gpu_profiling(&gpu, true)?; }
             }
             let start = std::time::Instant::now();
-            vr.frame(&gpu, &tracking(i), run.eye, 1.0 / 90.0, None)?;
+            frame(&mut vr, i, run.eye)?;
             let encoded = start.elapsed().as_secs_f64() * 1000.0;
             gpu.wait();
             let done = start.elapsed().as_secs_f64() * 1000.0;
@@ -1221,6 +1273,13 @@ pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Eye images as a headset's runtime hands them out, for headless frames of
+/// the renderer that draws straight into them ([`render::frame::set_direct_eyes_srgb`]).
+fn eye_images(gpu: &render::Gpu, size: [u32; 2]) -> Option<[wgpu::Texture; 2]> {
+    render::frame::direct_eyes_srgb().then(|| [0; 2].map(|_| gpu.device.create_texture(&wgpu::TextureDescriptor { label: Some("eye"), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8UnormSrgb, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST, view_formats: &[] })))
+}
+
 /// Headless stereo check on the desktop GPU: two eyes from the pilot's or
 /// gunner's seat (`--do` has set the scene up), side by side. Not a headset test.
 /// `pose` turns the head once the world is there (yaw, pitch and roll, degrees),
@@ -1237,14 +1296,15 @@ pub fn shot(game: Rotorwash, path: &str, eye: u32, frames: usize, pose: [f32; 5]
     let aim = Pose { position: head.position + Vec3::new(0.18, -0.35, -0.25), orientation: Quat::from_rotation_x(-0.35) };
     let mut tracking = Tracking { eyes, head, aim: Some(aim), left_aim: None, hands: [None, Some(Pose { orientation: Quat::from_rotation_x(0.7), ..aim })], squeeze: [0.0; 2], controls: Default::default(), turn: 0.0, focused: true, recentered: false };
     let mut out = None;
+    let images = eye_images(&gpu, [eye, eye]);
     let mut quad = None;
     let mut shown = 0;
     // A software GPU takes minutes to build the scene.
     let started = std::time::Instant::now();
     while started.elapsed().as_secs() < 600 {
-        let output = vr.frame(&gpu, &tracking, [eye, eye], 1.0 / 90.0, None)?;
+        let output = vr.frame(&gpu, &tracking, [eye, eye], 1.0 / 90.0, images.as_ref().map(|e| e.each_ref()).as_ref().map(|e| &e[..]))?;
         quad = Some((output.hud, output.hud_at.unwrap_or(Quad::locked(head))));
-        out = output.color;
+        out = output.color.or_else(|| images.as_ref().filter(|_| vr.drawn).map(|e| e[0].clone()));
         tracking.recentered = false;
         if out.is_some() && shown == 0 {
             let [yaw, pitch, roll, stick, grip] = pose;
@@ -1259,10 +1319,17 @@ pub fn shot(game: Rotorwash, path: &str, eye: u32, frames: usize, pose: [f32; 5]
         if out.is_some() { shown += 1; if shown >= frames.max(1) { break; } } else { std::thread::sleep(std::time::Duration::from_millis(50)); }
     }
     let tex = out.ok_or("no picture")?;
-    let mut pixels = gpu.read_rgba8(&tex);
+    let mut pixels = match images.as_ref().filter(|_| vr.drawn) {
+        None => gpu.read_rgba8(&tex),
+        Some(eyes) => {
+            let eyes = eyes.each_ref().map(|e| gpu.read_rgba8(e));
+            let row = eye as usize * 4;
+            (0..eye as usize).flat_map(|y| eyes.iter().flat_map(move |e| e[y * row..(y + 1) * row].iter().copied())).collect()
+        }
+    };
     if let Some((hud, quad)) = &quad { composite(&gpu, &mut pixels, [eye, eye], &tracking.eyes, hud, quad)?; }
-    render::write_png(std::path::Path::new(path), tex.width(), tex.height(), &pixels)?;
-    eprintln!("vr shot {path}: {}x{}, {} ground patches at x{:.2}, seat {:?}, hover {:?}", tex.width(), tex.height(), vr.game.fly.stats.patches, vr.game.fly.stats.lod_scale, vr.game.views[0].seat, vr.game.views[0].hover.map(|i| vr.game.world.cockpit.switches[i].id.clone()));
+    render::write_png(std::path::Path::new(path), eye * 2, eye, &pixels)?;
+    eprintln!("vr shot {path}: {}x{}, {} ground patches at x{:.2}, {} triangles straight into the eyes, seat {:?}, hover {:?}", eye * 2, eye, vr.game.fly.stats.patches, vr.game.fly.stats.lod_scale, vr.triangles, vr.game.views[0].seat, vr.game.views[0].hover.map(|i| vr.game.world.cockpit.switches[i].id.clone()));
     Ok(())
 }
 

@@ -71,6 +71,12 @@ python3 engine/tools/build-quest-native.py --game spaceracer --install
 adb shell am start -a android.intent.action.MAIN -c com.oculus.intent.category.VR -n com.ontola.warp.spaceracer/android.app.NativeActivity
 ```
 
+Chopper Duo's native trial is `--game rotorwash`
+([what it leaves out](../../games/rotorwash/README.md#on-the-quest-itself)).
+A big scene on the low tier can set `Graphics::forward_error_m` (how rough
+the finest cut may be), `forward_error_px` (pixels a coarser cut may be off,
+which also adds cuts of 1 m and 3 m) and `minimal_min_angle`.
+
 Shared VR pieces live in `warp_xr`: `PlaySpace` (placement, recentre, snap
 turn, `place_on` a vehicle seat, `level_seat` for a level horizon) and
 `pointer` (HUD quad size, controller ray to HUD pixels, cursor dot).
