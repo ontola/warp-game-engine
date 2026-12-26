@@ -8,6 +8,10 @@ use std::collections::BTreeMap;
 const PUSH: f32 = 0.35;
 /// Branches keep a lying trunk this far off the ground (radians).
 const PROP: f32 = 0.06;
+/// Its branches give and throw it back with this much of its speed.
+const SPRING: f32 = 0.25;
+/// Slower than this it stays down (radians a second).
+const STILL: f32 = 0.05;
 const STEP: f64 = 1.0 / 120.0;
 
 pub(super) struct Felled {
@@ -30,18 +34,24 @@ pub(super) struct Felling {
     laid: std::collections::BTreeSet<u64>,
 }
 
-/// A trunk of `height` metres, `seconds` after it broke: its lean.
-fn lean(height: f32, rest: f32, seconds: f64) -> f32 {
+/// A trunk of `height` metres, `seconds` after it broke: its lean, and
+/// whether it still moves. It bounces on its branches before it lies still.
+fn lean(height: f32, rest: f32, seconds: f64) -> (f32, bool) {
     // A rod tipping over its foot: 3 g / 2 h.
     let pull = 1.5 * 9.81 / height.max(1.0);
     let (mut angle, mut speed, mut left) = (0.0f32, PUSH, seconds.clamp(0.0, 30.0));
-    while left > 0.0 && angle < rest {
+    while left > 0.0 {
         let dt = left.min(STEP) as f32;
         speed += pull * angle.sin() * dt;
         angle += speed * dt;
         left -= STEP;
+        if angle >= rest {
+            if speed * SPRING < STILL { return (rest, false); }
+            angle = rest;
+            speed *= -SPRING;
+        }
     }
-    angle.min(rest)
+    (angle, true)
 }
 
 impl Felled {
@@ -58,10 +68,10 @@ impl Felled {
 
     /// Its pose, and whether it still moves.
     fn pose(&self, now_s: f64) -> (Affine3A, bool) {
-        let angle = lean(self.height, self.rest, now_s - self.since_s);
+        let (angle, moves) = lean(self.height, self.rest, now_s - self.since_s);
         let turn = Quat::from_axis_angle(Vec3::Y.cross(self.away), angle);
         let over = Affine3A::from_translation(self.foot) * Affine3A::from_quat(turn) * Affine3A::from_translation(-self.foot);
-        (over * self.base, angle < self.rest)
+        (over * self.base, moves)
     }
 }
 
@@ -111,11 +121,15 @@ mod tests {
             let mut last = 0.0;
             for k in 0..600 {
                 let s = 1.0 + f64::from(k) / 60.0;
-                let lean = lean(20.0, f.rest, s - 1.0);
-                assert!(lean >= last && lean - last < 0.06, "a jump of {} at {s}", lean - last);
+                let (lean, _) = lean(20.0, f.rest, s - 1.0);
+                assert!((lean - last).abs() < 0.06 && lean <= f.rest, "a jump of {} at {s}", lean - last);
                 last = lean;
                 assert!(f.pose(s).0.transform_point3(Vec3::ZERO).distance(f.foot) < 1e-4, "the foot stays");
             }
+            // It hits, comes up a little and is down for good.
+            let hit = (0..).map(|k| f64::from(k) / 60.0).find(|&s| lean(20.0, f.rest, s).0 > f.rest - 0.02).unwrap();
+            let up = (0..120).map(|k| f.rest - lean(20.0, f.rest, hit + 0.1 + f64::from(k) / 60.0).0).fold(0.0, f32::max);
+            assert!((0.01..0.12).contains(&up), "slope {slope}: it bounces {up} radians");
             let (_, moves) = f.pose(11.0);
             let lies = top(&f, 11.0);
             assert!(!moves && lies.x > 15.0, "slope {slope}: {lies}");
