@@ -1,0 +1,35 @@
+name: Native Quest app
+# Builds Chopper Duo's sideloadable APK. It proves that the Android target
+# compiles and packs; how fast it runs is only known on a headset.
+on:
+  pull_request:
+    paths: ['games/rotorwash/quest/**', 'games/rotorwash/android/**', 'engine/tools/build-quest-native.py', 'engine/crates/xr/**', '.github/workflows/quest-native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: quest-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Android platform, build tools and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;36.0.0" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - run: rustup target add aarch64-linux-android
+      - run: cargo install cargo-ndk --locked
+      - run: python3 engine/tools/build-quest-native.py --game rotorwash
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chopper-duo-quest
+          path: |
+            build/quest-native/rotorwash/*.apk
+            build/quest-native/rotorwash/build.json

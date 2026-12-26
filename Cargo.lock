@@ -5200,6 +5200,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "rotorwash-quest"
+version = "0.1.0"
+dependencies = [
+ "ab_glyph",
+ "android-activity",
+ "android_logger",
+ "app",
+ "assets",
+ "audio",
+ "body",
+ "glam 0.31.1",
+ "image",
+ "log",
+ "physics",
+ "render",
+ "rotorwash",
+ "serde_json",
+ "warp-xr",
+ "web-time",
+ "wgpu",
+ "zip",
+]
+
+[[package]]
 name = "roxmltree"
 version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

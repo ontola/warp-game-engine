@@ -76,7 +76,7 @@ pub(crate) const DEFAULT_STYLE: usize = 6;
 
 /// The season and hour from --season (spring|summer|autumn|winter|0..1)
 /// and --hour (0..24); without --hour the sun stands as it always did.
-fn environment(style: usize) -> render::biome::Environment {
+pub(crate) fn environment(style: usize) -> render::biome::Environment {
     let args: Vec<String> = std::env::args().collect();
     let arg = |k: &str| args.windows(2).find(|w| w[0] == k).map(|w| w[1].clone());
     let mut env = render::biome::Environment::new(render::biome::Biome::named(STYLES[style]).unwrap());
@@ -86,7 +86,7 @@ fn environment(style: usize) -> render::biome::Environment {
 }
 
 /// The sun (elevation, azimuth degrees): from the environment with --hour.
-fn sun_degrees(env: &render::biome::Environment) -> (f32, f32) {
+pub(crate) fn sun_degrees(env: &render::biome::Environment) -> (f32, f32) {
     if std::env::args().any(|a| a == "--hour") { env.sun_degrees() } else { (28.0, 135.0) }
 }
 /// Move the grass field in small horizontal steps so its outer edge fades
@@ -267,7 +267,7 @@ pub(crate) struct Fly {
     /// The rivers of the game's area, made to run downhill.
     pub(crate) rivers: Option<render::rivers::Rivers>,
     /// Height and crown radius of each kind of plant ([`Fly::measure_trees`]).
-    tree_sizes: Arc<std::sync::OnceLock<Vec<[f32; 2]>>>,
+    pub(crate) tree_sizes: Arc<std::sync::OnceLock<Vec<[f32; 2]>>>,
     /// Roads a game lays between them.
     pub(crate) roads: Vec<Track>,
     /// Run on every scene before its renderer is built; the result arrives
@@ -348,7 +348,7 @@ impl Fly {
 
     /// The world's biomes as region kinds: the style's, then --regions'.
     /// Their tree densities follow the density knob (60 % by default).
-    fn lands(&self) -> render::biome::Lands {
+    pub(crate) fn lands(&self) -> render::biome::Lands {
         let biomes = std::iter::once(self.style).chain(self.regions).map(|k| {
             let b = environment(k).biome;
             render::biome::Biome { tree_density: self.world.tree_density / 0.6 * b.tree_density, ..b }

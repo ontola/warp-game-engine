@@ -314,10 +314,34 @@ desktop the page shows only where the gunner looks. It costs 1.3 ms of GPU time
 in flight (RTX 5070 Ti, 2100x2260 an eye, temporal-performance), 256 or 512
 pixels wide alike: a view more is fixed work.
 
+## On the Quest itself
+
+`quest/` (package `rotorwash-quest`) runs the game on a Quest 2 without a PC.
+It is a trial: it draws headless, but has not been timed on a headset yet.
+It compiles the app's own modules, so cockpit, controls, sound, HUD and
+simulation are the same, and replaces what the low tier cannot draw:
+
+- `land_mesh.rs`: the valley as 512 m chunks out to 10 km, with roads, water
+  and 120,000 simple trees, each with coarser levels for further off;
+- `far.rs`: from about 350 m a building or parked car is a plain block, and
+  street lamps are gone;
+- no crowd, no scattered debris, no second view for the gunner's camera on
+  the pilot's display, fewer cars, and trees do not fall.
+
+```
+cargo run --release -p rotorwash-quest -- --do "hot; wait 1" --shot build/eyes.png --eye 1832
+python3 engine/tools/build-quest-native.py --game rotorwash --install
+```
+
+The first draws both eyes on any machine and prints the triangles; the second
+builds the app ([requirements](../../engine/docs/quest-native.md#build-and-install)).
+The workflow `quest-native.yml` builds the same APK on GitHub.
+
 ## Layout
 
 | Path | What |
 | --- | --- |
+| `quest/`, `android/` | the app for the Quest itself, above |
 | `sim/` (package `rotorwash`) | everything that decides: flight model (`flight.rs`), aircraft systems and the start-up (`systems.rs`), cockpit switches and picking (`cockpit.rs`), mission (`mission.rs`), the world tick (`lib.rs`). No renderer; `cargo test -p rotorwash`. |
 | `data/cockpit.luau` | where every panel, switch plate, switch and display sits, per seat, and what is printed there. Switches are read at each new sortie (Enter); the modelled parts at the next start. |
 | `data/mission.luau` | checklist, objective, targets and what stands round them (`scenery`, shapes in `app/src/camp.rs`; a change there shows after a restart). |

@@ -188,7 +188,7 @@ Package id stays `warp-theft-auto`. The biggest asset library in the repo. Credi
 
 ### Chopper Duo (`games/rotorwash`): two-seat helicopter sim, pilot and gunner
 
-Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/apache/CREDITS.md`.
+Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`), `rotorwash-quest` (the same game on the Quest itself, `quest/`: procedural land as chunked meshes with levels, `land_mesh.rs` [reusable]; far blocks for buildings and cars, `far.rs` [reusable]). Credits `assets/apache/CREDITS.md`.
 
 - **Assets**
   - `assets/apache/`: copy of Collateral Damage's helicopter (CC BY 4.0).

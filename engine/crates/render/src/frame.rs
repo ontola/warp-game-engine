@@ -333,7 +333,7 @@ pub fn force_forward() -> bool { FORCE_FORWARD.load(std::sync::atomic::Ordering:
 /// the first frame into it (`forward::Forward::prepare`).
 static DIRECT_EYES_SRGB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn set_direct_eyes_srgb(on: bool) { DIRECT_EYES_SRGB.store(on, std::sync::atomic::Ordering::Relaxed); }
-pub(crate) fn direct_eyes_srgb() -> bool { DIRECT_EYES_SRGB.load(std::sync::atomic::Ordering::Relaxed) }
+pub fn direct_eyes_srgb() -> bool { DIRECT_EYES_SRGB.load(std::sync::atomic::Ordering::Relaxed) }
 pub fn set_force_compact_shade(on: bool) { FORCE_COMPACT_SHADE.store(on, std::sync::atomic::Ordering::Relaxed); }
 
 /// A pipeline (or GPU object) only the visibility-buffer path uses. `None`
@@ -3174,7 +3174,10 @@ impl Renderer {
         // (topology.rs): the foliage source cache's, or one built here.
         let topology = source.map(|s|s.topology.clone()).unwrap_or_else(||crate::topology::Topology::with(gpu, "topology",
             if scene.vertices.is_empty() {&[0u8;std::mem::size_of::<crate::cluster::Vertex>()]} else {bytemuck::cast_slice(&scene.vertices)},
-            bytemuck::cast_slice(&scene.cluster_verts), bytemuck::cast_slice(&scene.tris), wgpu::BufferUsages::COPY_SRC));
+            // The low tier draws from index buffers of its own (forward.rs), and
+            // a large land with these beside its vertices is over the 128 MB
+            // that a small device binds.
+            if low_tier {&[]} else {bytemuck::cast_slice(&scene.cluster_verts)}, if low_tier {&[]} else {bytemuck::cast_slice(&scene.tris)}, wgpu::BufferUsages::COPY_SRC));
         let clusters = source.map(|s|s.clusters.clone()).unwrap_or_else(||buffer(gpu, "clusters", if scene.clusters.is_empty() {&[0u8;std::mem::size_of::<crate::cluster::GpuCluster>()]} else {bytemuck::cast_slice(&scene.clusters)}, u | wgpu::BufferUsages::COPY_SRC));
         let instances = buffer(gpu, "instances", if scene.instances.is_empty() {&[0u8;std::mem::size_of::<crate::scene::GpuInstance>()]} else {bytemuck::cast_slice(&scene.instances)}, u | wgpu::BufferUsages::COPY_SRC);
         let materials = buffer(gpu, "materials", if scene.materials.is_empty() {&[0u8;std::mem::size_of::<crate::scene::Material>()]} else {bytemuck::cast_slice(&scene.materials)}, u | wgpu::BufferUsages::COPY_SRC);
@@ -6465,6 +6468,44 @@ impl Renderer {
         }).collect()
     }
 
+    /// What the forward renderer needs from this one before every frame,
+    /// whatever it draws into: posed characters, the sky's light, the lamps.
+    /// Returns the beams.
+    fn before_forward(&self, gpu: &Gpu, views: &[ViewRect], light: &Lighting, forward: &mut crate::forward::Forward) -> Vec<crate::volumetric::GpuLight> {
+        // Weighted characters: the same skinning pass, then their posed
+        // vertices into the forward renderer's copy of the scene's.
+        if let Some(skinning)=&self.skinning {
+            let mut enc=gpu.device.create_command_encoder(&Default::default());
+            skinning.encode(&mut enc,None);
+            let (topology,_,ranges)=&self.motion_geometry;
+            forward.copy_skinned(&mut enc,&topology.buffer,topology.regions[0].0,ranges);
+            gpu.submit([enc.finish()]);
+        }
+        if forward.lit() {
+            // The HDR bloom's strength, on the 8-bit image (tuned by eye on the Game Room), from
+            // the brightness on screen that the HDR threshold comes out at.
+            let options=self.debug_options();
+            forward.set_sky_sh(self.sky_sh);
+            forward.set_glow(if options.bloom_enabled {options.bloom_strength*4.0} else {0.0},crate::forward::glow_threshold(options.bloom_threshold.min(light.bloom_threshold)));
+            let spots=if options.headlights_enabled {self.headlight_state.lock().unwrap().clone()} else {Vec::new()};
+            let spot_falloff=self.spot_falloff.lock().unwrap().clone();
+            // The low tier has no light clusters: it takes the local lights
+            // and the clustered ones nearest the cameras, unshadowed, up to
+            // the headlights' 32 (the lamps of Spellstorm's levels).
+            let mut locals=self.local_light_state.lock().unwrap().clone();
+            let clustered=self.clustered.lights.lock().unwrap();
+            if locals.len()<crate::headlights::MAX_LOCAL_LIGHTS && !clustered.is_empty() {
+                let gap=|l:&crate::headlights::LocalLight|views.iter().map(|v|v.cam.pos.distance(l.position)-l.range_m).fold(f32::MAX,f32::min);
+                let mut near:Vec<_>=clustered.iter().map(|c|c.light).collect();
+                near.sort_by(|a,b|gap(a).total_cmp(&gap(b)));
+                locals.extend(near.into_iter().take(crate::headlights::MAX_LOCAL_LIGHTS-locals.len()));
+            }
+            drop(clustered);
+            self.headlights.upload(gpu,&spots,&locals,&spot_falloff,*self.spot_softness.lock().unwrap());
+        }
+        if forward.lit() {self.volumetric.scattering()} else {Vec::new()}
+    }
+
     /// Render a plain minimum-profile scene directly into one full-size colour
     /// attachment per view. External owners (e.g. OpenXR) retain the textures.
     pub fn try_render_eye_targets(&self,gpu:&Gpu,views:&[ViewRect],light:&Lighting,targets:&[&wgpu::Texture])->Result<FrameStats,String> {
@@ -6475,7 +6516,9 @@ impl Renderer {
             return Err("direct eyes require matching single-layer full-size RGBA8 colour attachments".into());
         }
         let matrices = self.view_matrices(views);
-        forward.lock().unwrap().render(gpu,views,&matrices,&self.sprites,&self.fx,light,&self.headlight_state.lock().unwrap(),&[],None,Some(targets))
+        let mut forward=forward.lock().unwrap();
+        let beams=self.before_forward(gpu,views,light,&mut forward);
+        forward.render(gpu,views,&matrices,&self.sprites,&self.fx,light,&self.headlight_state.lock().unwrap(),&beams,None,Some(targets))
     }
 
     pub fn foliage_page_stats(&self)->Option<crate::foliage_pages::cache::Stats>{self.voxel_forest.as_ref().and_then(|v|v.page_stats())}
@@ -6507,38 +6550,7 @@ impl Renderer {
             let output=target.cloned().unwrap_or_else(||Self::output_texture(gpu,out_w,out_h));
             let matrices = self.view_matrices(views);
             let mut forward=forward.lock().unwrap();
-            // Weighted characters: the same skinning pass, then their posed
-            // vertices into the forward renderer's copy of the scene's.
-            if let Some(skinning)=&self.skinning {
-                let mut enc=gpu.device.create_command_encoder(&Default::default());
-                skinning.encode(&mut enc,None);
-                let (topology,_,ranges)=&self.motion_geometry;
-                forward.copy_skinned(&mut enc,&topology.buffer,topology.regions[0].0,ranges);
-                gpu.submit([enc.finish()]);
-            }
-            if forward.lit() {
-                // The HDR bloom's strength, on the 8-bit image (tuned by eye on the Game Room), from
-                // the brightness on screen that the HDR threshold comes out at.
-                let options=self.debug_options();
-                forward.set_sky_sh(self.sky_sh);
-                forward.set_glow(if options.bloom_enabled {options.bloom_strength*4.0} else {0.0},crate::forward::glow_threshold(options.bloom_threshold.min(light.bloom_threshold)));
-                let spots=if options.headlights_enabled {self.headlight_state.lock().unwrap().clone()} else {Vec::new()};
-                let spot_falloff=self.spot_falloff.lock().unwrap().clone();
-                // The low tier has no light clusters: it takes the local lights
-                // and the clustered ones nearest the cameras, unshadowed, up to
-                // the headlights' 32 (the lamps of Spellstorm's levels).
-                let mut locals=self.local_light_state.lock().unwrap().clone();
-                let clustered=self.clustered.lights.lock().unwrap();
-                if locals.len()<crate::headlights::MAX_LOCAL_LIGHTS && !clustered.is_empty() {
-                    let gap=|l:&crate::headlights::LocalLight|views.iter().map(|v|v.cam.pos.distance(l.position)-l.range_m).fold(f32::MAX,f32::min);
-                    let mut near:Vec<_>=clustered.iter().map(|c|c.light).collect();
-                    near.sort_by(|a,b|gap(a).total_cmp(&gap(b)));
-                    locals.extend(near.into_iter().take(crate::headlights::MAX_LOCAL_LIGHTS-locals.len()));
-                }
-                drop(clustered);
-                self.headlights.upload(gpu,&spots,&locals,&spot_falloff,*self.spot_softness.lock().unwrap());
-            }
-            let beams=if forward.lit() {self.volumetric.scattering()} else {Vec::new()};
+            let beams=self.before_forward(gpu,views,light,&mut forward);
             let stats=forward.render(gpu,views,&matrices,&self.sprites,&self.fx,light,&self.headlight_state.lock().unwrap(),&beams,Some(&output),None)?;
             if let Some(submission)=submitted {(submission.show)(&output)?;}
             let pixels=if readback==Readback::ImageAndMetrics {gpu.read_rgba8(&output)}else{Vec::new()};

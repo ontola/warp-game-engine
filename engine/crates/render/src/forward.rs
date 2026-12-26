@@ -46,15 +46,17 @@ const PALETTE_ROWS:usize=16*64*3;
 struct Mesh {lods:Vec<(f32,Vec<Part>)>}
 /// Coarser cuts each mesh gets beside its finest one (metres of error).
 const LOD_ERRORS:[f32;4]=[0.01,0.03,0.1,0.3];
+/// The cuts after those, where a scene asks for them (`forward_error_px`).
+const FAR_ERRORS:[f32;2]=[1.0,3.0];
 
 /// A tree's final strip level has an authored handoff, which can fall
 /// between the ordinary samples or beyond the last one. Stop there. Keep
 /// a near cut even when the initial error already reaches the handoff.
 /// Only the lit pipeline can draw the strips with their alpha mask.
-fn lod_cuts(error: f32, terminal: Option<f32>, lit: bool) -> impl Iterator<Item = f32> {
+fn lod_cuts(error: f32, terminal: Option<f32>, lit: bool, far: bool) -> impl Iterator<Item = f32> {
     let first = if terminal.is_some_and(|end| end <= error) { 0.0 } else { error };
     std::iter::once(first)
-        .chain(LOD_ERRORS.into_iter().filter(move |&e| e > first))
+        .chain(LOD_ERRORS.into_iter().chain(FAR_ERRORS.into_iter().filter(move |_| far)).filter(move |&e| e > first))
         .take_while(move |&e| terminal.is_none_or(|end| e < end))
         .chain(terminal.filter(|_| lit))
 }
@@ -128,6 +130,8 @@ pub(crate) struct Forward {
     lava_view:wgpu::TextureView,lava_sampler:wgpu::Sampler,stone_view:wgpu::TextureView,stone_detail:bool,
     /// `Graphics::minimal_draw_distance` and `minimal_min_angle`.
     draw_distance:f32,min_angle:f32,
+    /// `Graphics::forward_error_px`.
+    error_px:f32,
     /// Index ranges of `Scene::rigid_models`, this frame's characters and
     /// their joints: three rows per joint, one draw per character.
     rigid_models:Vec<Range<u32>>,rigid_actors:Vec<RigidDraw>,palette:wgpu::Buffer,
@@ -146,7 +150,7 @@ pub(crate) fn glow_threshold(hdr:f32)->f32 {
 pub const COARSE_ERROR_M: f32 = 0.1;
 /// The error of the finest cut a scene is drawn with.
 fn base_error(scene:&Scene)->f32 {
-    if scene.graphics.forward_lit {0.0} else {crate::switches::FORWARD_ERROR_M.parse::<f32>().filter(|e|*e>=0.0).unwrap_or(COARSE_ERROR_M)}
+    if scene.graphics.forward_lit {scene.graphics.forward_error_m} else {crate::switches::FORWARD_ERROR_M.parse::<f32>().filter(|e|*e>=0.0).unwrap_or(COARSE_ERROR_M)}
 }
 fn mesh_clusters<'a>(scene:&'a Scene,mesh:&crate::scene::MeshRef)->&'a [crate::cluster::GpuCluster] {
     &scene.clusters[mesh.first_cluster as usize..(mesh.first_cluster+mesh.cluster_count)as usize]
@@ -177,7 +181,7 @@ fn cluster_cut(scene:&Scene,clusters:&[crate::cluster::GpuCluster],level:f32)->B
 pub(crate) fn fixed_mesh(scene:&Scene,mesh:&crate::scene::MeshRef,lit:bool)->Option<(BTreeMap<u32,Vec<u32>>,Vec<f32>)> {
     let clusters=mesh_clusters(scene,mesh);
     if !clusters.iter().all(|c|c.parent_error==f32::MAX) {return None;}
-    let mut levels=lod_cuts(base_error(scene),terminal_cut(scene,clusters),lit);
+    let mut levels=lod_cuts(base_error(scene),terminal_cut(scene,clusters),lit,scene.graphics.forward_error_px>0.0);
     let finest=cluster_cut(scene,clusters,levels.next()?);
     Some((finest,levels.collect()))
 }
@@ -211,7 +215,7 @@ impl Forward {
             let fixed=if one_level {None} else {fixed_mesh(scene,mesh,lit.is_some())};
             let fixed:Option<Vec<(u32,Vec<Vec<u32>>)>>=fixed.map(|(finest,errors)|finest.iter()
                 .map(|(&material,list)|(material,crate::fixed_cuts::List::new(&scene.vertices,list).cuts(&errors))).collect());
-            for (k,level) in lod_cuts(error, terminal, lit.is_some()).take(if one_level {1} else {usize::MAX}).enumerate() {
+            for (k,level) in lod_cuts(error, terminal, lit.is_some(), scene.graphics.forward_error_px>0.0).take(if one_level {1} else {usize::MAX}).enumerate() {
                 let by_material:BTreeMap<u32,Vec<u32>>=match &fixed {
                     Some(cuts) if k>0 => cuts.iter().map(|(material,cuts)|(*material,cuts[k-1].clone())).collect(),
                     _ => cluster_cut(scene,clusters,level),
@@ -268,7 +272,7 @@ impl Forward {
         let stone_view=crate::minimum_stone::texture(gpu);
         let supported=gpu.features.contains(wgpu::Features::TIMESTAMP_QUERY|wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
         let query=supported.then(||(gpu.device.create_query_set(&wgpu::QuerySetDescriptor{label:Some("minimum timestamps"),ty:wgpu::QueryType::Timestamp,count:48}),gpu.device.create_buffer(&wgpu::BufferDescriptor{label:Some("minimum timestamps resolve"),size:48*8,usage:wgpu::BufferUsages::QUERY_RESOLVE|wgpu::BufferUsages::COPY_SRC,mapped_at_creation:false})));
-        let mut forward=Self{lit,profiler:crate::gpu_profile::Profiler::new(supported,48),profiling:false,query,sequence:0,profile_frame_id:None,minimal,layout,lava_view,lava_sampler,stone_view,stone_detail:scene.graphics.stone_detail,draw_distance:scene.graphics.minimal_draw_distance,min_angle:scene.graphics.minimal_min_angle,rigid_models,rigid_actors:Vec::new(),palette,vertices,indices,materials:materials.clone(),meshes,ranges,owners:scene.instances.clone(),targets:Vec::new()};
+        let mut forward=Self{lit,profiler:crate::gpu_profile::Profiler::new(supported,48),profiling:false,query,sequence:0,profile_frame_id:None,minimal,layout,lava_view,lava_sampler,stone_view,stone_detail:scene.graphics.stone_detail,error_px:scene.graphics.forward_error_px.max(1.0),draw_distance:scene.graphics.minimal_draw_distance,min_angle:scene.graphics.minimal_min_angle,rigid_models,rigid_actors:Vec::new(),palette,vertices,indices,materials:materials.clone(),meshes,ranges,owners:scene.instances.clone(),targets:Vec::new()};
         // The format it will draw into: direct sRGB eyes after
         // `set_direct_eyes_srgb` (the OpenXR runner), else its own targets.
         forward.prepare(gpu,crate::frame::direct_eyes_srgb());
@@ -351,7 +355,7 @@ impl Forward {
             let planes=[rows[3]+rows[0],rows[3]-rows[0],rows[3]+rows[1],rows[3]-rows[1],rows[3]-rows[2]];
             let mut groups:Vec<Vec<(usize,usize)>>=vec![Vec::new();self.meshes.len()];
             // Pixels one metre spans at distance 1 m in this view.
-            let px_m=view.h as f32/(2.0*(view.cam.fov_y*0.5).tan()).max(1e-4);
+            let px_m=view.h as f32/(2.0*(view.cam.fov_y*0.5).tan()).max(1e-4)/self.error_px;
             for (owner,i) in self.owners.iter().enumerate(){
                 if i.cluster_count==0 || (i.flags>>(8+vi))&1!=0 {continue;}
                 let c=Vec3::from_slice(&i.sphere[..3]);let r=i.sphere[3];
@@ -749,7 +753,7 @@ impl Lit {
 
     #[test]
     fn tree_lod_cuts_include_the_exact_handoff_once() {
-        let cuts = |first, end| lod_cuts(first, end, true).collect::<Vec<_>>();
+        let cuts = |first, end| lod_cuts(first, end, true, false).collect::<Vec<_>>();
         assert_eq!(cuts(0.0, None), [0.0, 0.01, 0.03, 0.1, 0.3]);
         assert_eq!(cuts(0.1, None), [0.1, 0.3]);
         assert_eq!(cuts(0.1, Some(0.2)), [0.1, 0.2]);
@@ -760,7 +764,7 @@ impl Lit {
 
     #[test]
     fn untextured_minimum_stays_below_the_tree_handoff() {
-        let cuts = |end| lod_cuts(0.1, end, false).collect::<Vec<_>>();
+        let cuts = |end| lod_cuts(0.1, end, false, false).collect::<Vec<_>>();
         assert_eq!(cuts(None), [0.1, 0.3]);
         assert_eq!(cuts(Some(0.5)), [0.1, 0.3]);
         assert_eq!(cuts(Some(0.2)), [0.1]);
@@ -770,7 +774,7 @@ impl Lit {
 
     #[test]
     fn tree_terminal_cut_uses_one_projected_pixel_per_view() {
-        let mesh = Mesh { lods: lod_cuts(0.1, Some(0.5), true).map(|e| (e, vec![])).collect() };
+        let mesh = Mesh { lods: lod_cuts(0.1, Some(0.5), true, false).map(|e| (e, vec![])).collect() };
         assert_eq!(mesh.lod(1.0, 500.0, 249.0), 1);
         assert_eq!(mesh.lod(1.0, 500.0, 250.0), 2);
         assert_eq!(mesh.lod(2.0, 500.0, 250.0), 0);
@@ -863,10 +867,10 @@ impl Lit {
         assert!(offscreen.chunks_exact(4).any(|p|p[0]>p[2]+40),"the lit quad is missing");
         // The other order (an OpenXR renderer's offscreen diagnostic): eye
         // first, then the Rgba8Unorm pipelines at the first offscreen frame.
-        // (Not compared: the eye path does not upload the sky SH and lights
-        // the offscreen path does, so a first eye differs from a later one.)
         let renderer=crate::Renderer::new(&gpu,&scene,&light);
         renderer.try_render_eye_targets(&gpu,&views,&light,&[&eye]).unwrap();
+        // The sky's light reaches a first eye, too.
+        assert_eq!(gpu.read_rgba8(&eye),direct,"a first eye differs from a later one");
         assert_eq!(renderer.try_render_views(&gpu,&views,&light,64,64,&[]).unwrap().0,offscreen,"offscreen after an eye draws the same picture");
     }
     #[test] fn minimum_skips_owners_beyond_the_draw_distance_or_too_small_to_see() {

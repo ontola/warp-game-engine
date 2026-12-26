@@ -582,6 +582,13 @@ pub struct Graphics {
     /// knows its scene suits it asks for it where the full tier is too dear
     /// (Spellstorm on a Mac in the browser). `KERN_FORWARD=0` overrides.
     pub forward_lit: bool,
+    /// With `forward_lit`: how far (metres) the finest cut of every mesh may
+    /// stray from the mesh as made. 0: every triangle of it.
+    pub forward_error_m: f32,
+    /// In that renderer: how many pixels a mesh's coarser cuts may be off.
+    /// 0 is the usual one; a headset with its many pixels hides two. Above 0
+    /// meshes also get cuts of 1 m and 3 m.
+    pub forward_error_px: f32,
     /// In that renderer: one world-mapped stone detail read on ROCK materials.
     pub stone_detail: bool,
     /// Textured diffuse sun/sky lighting, without procedural relief, GI or shadows.
