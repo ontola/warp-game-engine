@@ -275,9 +275,8 @@ impl World {
     /// The column drives, and shoots at the aircraft.
     pub(crate) fn column(&mut self, ground: &dyn Ground, dt: f32) {
         let Some(mut c) = self.plan.column.take() else { return };
-        for t in &mut self.plan.targets { t.still(); }
         let go = matches!(self.progress.phase, crate::mission::Phase::Transit | crate::mission::Phase::Engage);
-        c.step(&mut self.plan.targets, go, dt, |x, z| ground.height(x, z));
+        c.step(&mut self.plan.targets, go, dt, |x, z| ground.land(x, z));
         for call in c.calls.drain(..) { self.events.push(Event::Column { call }); }
         if let Some((k, ..)) = c.head(&self.plan.targets) {
             self.plan.objective = self.plan.targets[k].pos;

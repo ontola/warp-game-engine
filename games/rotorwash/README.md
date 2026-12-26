@@ -58,9 +58,11 @@ there is only looking: soldiers, squads in the side streets, men on roofs and
 two pick-ups count as found once somebody has
 had a good look at them, a squad at a time. Who shoots now has lost. The
 soldiers fire in the air, take aim and, a minute or so after the helicopter
-came, shoot into the crowd, which drops its signs and runs. From then on they
-may be stopped, the anti-aircraft guns outside the town open up, and the
-computer gunner joins in. The VIP drops behind the stage; once no more than
+came, shoot into the crowd, which drops its signs and runs. Shield calls in
+the shots. The helicopter's triggers are inhibited for the 4.1 seconds it
+takes to hear Command clear Duo to engage, even without audio. The ground
+team and the guns outside town react immediately. The VIP drops behind
+the stage; once no more than
 three soldiers have them in sight, or after 40 seconds, the team runs them 260 m
 through the streets to the car (`sim/src/exfil.rs`). Every enemy who sees them
 costs the VIP health; hitting two of our own loses it too. More than 60 people dead by them or 10 by us
@@ -93,16 +95,44 @@ it aims at, and the computer pilot circles over the roofs.
 The driver calls out on the radio what comes from where. A bar shows how the car
 is doing and how much road is left; it is lost at zero.
 
+**Radio and intercom.** In solo play the two crew talk to each other and
+answer Command, Shield (the team with the VIP) and the driver. Two human
+players or `--ai off` leave the cockpit conversation to you. The other
+stations still call. The open microphone on the square carries the crowd,
+warning shots and panic. The cockpit intercom has a wider bandwidth.
+
+The pilot and gunner call out a new sighting by type and clock direction
+relative to the nose. The caption includes range. There is one shared
+channel, with at most one contact report every 11 seconds and a 32-second
+quiet period within 70 m of the last reports. If a target is hidden, dead,
+older than 2.8 seconds or the observer has changed seats before the channel
+is clear, the report is dropped. An urgent message displaces queued chatter
+and waits for the current speaker to finish. A restart clears the channel.
+
+The game plays the recordings locally. `app/src/radio.rs` chooses the lines
+from mission events and sightings. `sounds/radio.tsv` indexes the mono
+recording, with the original take IDs and caption text. See
+[`sounds/CREDITS.md`](sounds/CREDITS.md) to rebuild it. To record a sortie
+including the actual sound mix, run from the repository root
+
+```sh
+cargo run --release -p rotorwash-app -- --protest --at-objective --do "autocrew; wait 115; state" --wav build/hold-fire.wav
+```
+
 Nobody is marked before somebody has seen them (`sim/src/spotting.rs`). Command
 knows some positions exactly and others only as an area: a circle with a question
 mark to search. A look marks an enemy after about a second in plain sight, longer
 the smaller it looks in the picture, one at a time, so that zooming in helps and
-sweeping the camera does not. Out of sight for six seconds the mark goes and
-"last seen" stays for a while. The computer crew plays by the same marks: its
+sweeping the camera does not. Out of sight the mark stays at the last place for a
+minute and then fades. A pilot marks one too, by pointing the head at it (Y in the
+headset, right click or pad A while flying): `World::point_out`. That one keeps white corners until
+it is down, the AI gunner takes it first, and a Hellfire without a laser goes there.
+The crew itself forgets sooner (`World::fresh`, 6 s). The computer crew plays by the same marks: its
 gunner fires only at what is known, in reach and in arc, and its pilot weighs
 posts round the car by how well the gunner can shoot from them, and leaves when
-it is hit (`crew::Guard`).
-
+it is hit (`crew::Guard`). The gunner is a person: it swings over, hesitates, starts
+off target, corrects burst by burst and lingers on what it has hit; hurried
+when the aircraft is hit. 
 The men are Warp Humans (`app/src/soldiers.rs`, their blood `app/src/blood.rs`): a shell throws them, takes a limb
 or tears them apart, and blood and pieces are warm to the thermal sight until they
 cool. While he lives each has one skin
@@ -112,13 +142,17 @@ posture he had. Skins are shared between sorties (`soldiers::skins`), about 34 f
 and 24 at a time turn from walkers of the crowd into such bodies in the same clothes, the rest lie down. A vehicle that is shot often burns first and blows up later, or burns out. The computer crew can play either seat of both.
 
 In the headset the hands work the cockpit: a fingertip pushes keys and throws
-switches the way it pushes them, a grip held on a power lever moves it through
-its gates (forward is more), a grip held on the checklist takes the paper off
-its board to read it, and a grip held on a switch flips it. The controller
+switches the way it pushes them, a grip of either hand held on a power lever moves it through
+its gates both ways (forward is more; also in the air, where OFF needs a firm pull), a grip held on the checklist takes the paper off
+its board to read it, and a grip held on a switch flips it. The displays are touched the same way, or pointed at and pressed with the trigger
+(`sim/src/glass.rs` has their areas, for drawing and pressing alike): a dot
+shows the place, the area under it lights up, and the names along the bottom
+change the page. The controller
 ticks at a touch and at the click. Out of reach the right hand still points,
 and the trigger presses. In the air, with the controls in hand, the consoles'
-switches and levers answer the pointer only, so that a resting hand never stops
-an engine; the grips then hold the stick and the power, as before.
+switches answer the pointer only; the grips elsewhere hold the stick and the power.
+The hands (`app/src/fingers.rs`) are a Warp Human's: the forefinger points by itself, the
+grip closes the others and the trigger bends the forefinger. `--studio "hands GRIP TRIGGER PATH"` shows them.
 
 Start (the Quest's menu button, Enter) opens the menu: resume, restart, change
 seats, skip the start-up from now on, the ring round the next switch, the
@@ -157,11 +191,12 @@ the car: `--escort --hot --do "seat 0 gunner; autocrew; wait 75; beside 50 14"
 | Q, E / left stick left, right | turn |
 | LT held while flying | the right stick looks around |
 | Right click / A (gunner) | lock the sight on the vehicle in the crosshair, else on that spot on the ground; again lets go |
+| Right click / A (pilot, flying) | mark the enemy you look at |
 | Hold left click / RT | gunner: fire the gun (airborne; the first shot switches MASTER ARM and GUN on). Pilot with the controls: a Hellfire |
-| T / X | sight: helmet (head) or TADS (camera) |
+| T / X | gunner: helmet (head) or TADS (camera); pilot: look through the aircraft |
 | N / LB | vision: day, night vision, thermal white hot, black hot (LB while someone else flies) |
 | W, S / left stick up, down (gunner) | TADS zoom, smoothly in and out while someone else flies |
-| G / RB | TADS zoom one step |
+| G / RB | gunner: TADS zoom one step; pilot, flying: Hellfires or rockets |
 | Mouse or right stick in the TADS | slew the sight |
 | Tab | swap seat (one player) |
 | V | outside view |
@@ -184,11 +219,14 @@ beside it, both at once. The gun fires only while the right grip is held (ARM
 in view, a soft tone); then the trigger fires, else it works the switch the hand
 is at. The laser pips low on a spot of ground and twice, higher, on a target. A locks on the vehicle at the cross (within a twentieth of the
 picture, in plain sight) or else on the ground there, and the sight, laser and gun
-stay there; Y does the same; X changes between eyes and camera; the
+stay there; without a lock the aim is where the head looks; X looks
+through the helicopter's floor and walls; the
 left stick zooms the camera smoothly, forward is in. B in the air (or the NVS MODE and VIDEO switches) changes the
-vision. Pilot: X changes between Hellfires and Hydra rockets (`sim/src/hydra.rs`),
+vision. Pilot: A on the right hand changes between Hellfires and Hydra rockets (`sim/src/hydra.rs`),
 which fly straight, leave in a ripple while the trigger is held and come down
-where the round cross is, so the whole aircraft is the aim. With the stick in the hand the trigger fires them, or a Hellfire straight at
+where the round cross is, so the whole aircraft is the aim. One that bursts within five metres of a
+vehicle's outside destroys it; armour takes two on its plates, and next to nothing from the gun.
+The orange ring with a dot is where the gunner looks. With the stick in the hand the trigger fires them, or a Hellfire straight at
 the cross where the nose points, or at a vehicle within 3 degrees of it; a lock of
 the gunner's goes first. It climbs only over a ridge in between.
 
@@ -196,24 +234,36 @@ A window on the PC shows what the left eye sees (`warp_xr`'s mirror); closing
 it, or "Quit the game" in the menu, ends the game. With the headset off the
 game is silent.
 
-Dashed rings in the air lead to the objective, fading out as they come near. `mission::route`
-lays them: along the valleys, round the mountains instead of over them, 450 m
-apart, 60 m above the highest ground around each and never steeper than 16 %.
-Out of view an arrow at the edge points to the next.
+Nothing in view shows the route, only the goal: a small plate over it and a mark on
+the heading tape. The route itself is on the map and flown by the AI pilot. `mission::route`
+lays it: along the valleys, round the mountains instead of over them, 450 m
+apart, 60 m above the highest ground around each point and never steeper than 16 %.
 
 Trees are solid (`sim/src/trees.rs`): twigs in the rotor crackle and cost a
 little, a stem in the disc costs a third of the aircraft, and a trunk in the
 hull's way at speed is the end. `--do "graze SHARE"` holds the disc beside the
 nearest tree. Weapons bring them down (`sim/src/timber.rs`): a trunk stops three
 rounds and falls away from them, a rocket or Hellfire fells those round its burst.
-They stay down until the game starts again.
+
+Buildings take damage. A small hit leaves a hole with a broken edge and soot
+(`app/src/breaches.rs`). A larger one takes pieces out of the building
+(`sim/src/ruin.rs`, meshes in `app/src/ruins.rs`): floors and rooms show, rounds
+fly through, and what nothing holds up any more comes down. A crowd that is hit leaves one stain in and round the crater
+(`Craters::bleed`). `--do "strike gun|rocket|missile RIGHT UP"` hits where the camera looks.
 
 From time to time somebody near shoots a missile (`sim/src/seeker.rs`): INCOMING
 with an arrow and a warble that quickens. A hard turn across its way shakes it
 off; the computer pilot does that by itself. `--do "missile"` calls one.
 
-A hard crash ends the sortie at once: black, silent, and the menu two seconds
-later. The aircraft doesn't bounce.
+What breaks up in the air falls all the way to the ground first. A hard crash
+ends the sortie at once: black, silent, and two seconds later a
+large TRY AGAIN, which starts the same mission in the air, in the pilot's
+ordinary view. The aircraft doesn't bounce.
+
+A new try goes back in time: trees, buildings, traffic and craters are as they
+were when that mission began (`Before` in `app/src/game.rs`). Going on to the
+next mission keeps the damage. A trigger that was held at the start fires
+nothing until it is let go.
 
 Nothing to read is locked to the head: text there sits in the corner of the eye
 and cannot be read. Speed, height, heading, the way to go and messages stand in
@@ -236,12 +286,13 @@ for engine 2, generators, APU off, both levers to FLY, wait for NR 100 %, SAS
 on, parking brake off, take the controls and lift off. Doing things out of
 order gives cautions on the screens, never a stuck game.
 
-Then fly the route on the TSD map page (PAGE key cycles ENG, TSD, FLT, CHK, CAM; +/-
-change the map range) through the rings to OBJ HAWK, where the gunner
+Then fly the route on the TSD map page (MAP along the bottom of a display, or its PAGE key; +/-
+change the map range) to OBJ HAWK, where the gunner
 destroys four trucks and two AA guns. The AA guns shoot back.
 
-Once airborne the pilot's engine page makes way for CAM: what the gunner's
-camera sees (thermal, unless the gunner chose otherwise), live in the headset
+Once airborne the pilot's engine page makes way for WPN: Hellfire or rockets to
+choose by touch, what is left of both, the target and its range. CAM beside it
+shows what the gunner's camera sees (thermal, unless the gunner chose otherwise), live in the headset
 while the pilot looks that way, with a cross where the gunner aims. On a
 desktop the page shows only where the gunner looks. It costs 1.3 ms of GPU time
 in flight (RTX 5070 Ti, 2100x2260 an eye, temporal-performance), 256 or 512
@@ -254,7 +305,7 @@ pixels wide alike: a view more is fixed work.
 | `sim/` (package `rotorwash`) | everything that decides: flight model (`flight.rs`), aircraft systems and the start-up (`systems.rs`), cockpit switches and picking (`cockpit.rs`), mission (`mission.rs`), the world tick (`lib.rs`). No renderer; `cargo test -p rotorwash`. |
 | `data/cockpit.luau` | where every panel, switch plate, switch and display sits, per seat, and what is printed there. Switches are read at each new sortie (Enter); the modelled parts at the next start. |
 | `data/mission.luau` | checklist, objective, targets and what stands round them (`scenery`, shapes in `app/src/camp.rs`; a change there shows after a restart). |
-| `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), the camp (`camp.rs`), the worn ground and dirt roads of camp and base (`yard.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), how the machine answers the start-up (`wake.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
+| `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew and vehicles (`models.rs`), the camp (`camp.rs`), the worn ground and dirt roads of camp and base (`yard.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), how the machine answers the start-up (`wake.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
 | `sim/src/escort.rs` | Road Home: the car, the pick-ups and the men, all moved in metres along the road. Who comes when stands under `escort` in `data/mission.luau`. The road is found at the start (`mission::valley_road`: the flattest way from the pad through the valley) and laid into the ground as a `Track`. |
 | `sim/src/column.rs` | The Pass: the column on the same road, how wrecks stop it and how it gets round them, the men who get off, who shoots. |
 | `sim/src/village.rs`, `app/src/village.rs` | The village and the ski resort past it: where the houses stand along the road (each on a level plot, none in the way), tower blocks of 8 to 17 storeys with a street that narrows from 34 to 23 m between them, footbridges 20 m over the road; what of them stops a helicopter from above and from the side (`scrape`), a round or the laser (`Houses` finds them by place: the town has a thousand); and their shapes. `--studio "house 0 a.png"` shows one (4 to 6: the blocks), `--do "village 130 26"` hangs before the village, `village -70 11` in the street between the blocks. |

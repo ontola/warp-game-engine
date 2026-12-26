@@ -143,9 +143,9 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
         let valid=flags.contains(xr::ViewStateFlags::POSITION_VALID|xr::ViewStateFlags::ORIENTATION_VALID)
             && h.location_flags.contains(xr::SpaceLocationFlags::POSITION_VALID|xr::SpaceLocationFlags::ORIENTATION_VALID);
         if !valid||views.len()!=2 {let _turn=bridge.gpu.queue_turn();stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?;continue;}
-        let (controls,turn,[left_aim,aim],hands)=actions.sample(&session,&stage,state.predicted_display_time,focused)?;
+        let (controls,turn,[left_aim,aim],hands,squeeze)=actions.sample(&session,&stage,state.predicted_display_time,focused)?;
         let tracking=Tracking {eyes:std::array::from_fn(|i|Eye {pose:pose(views[i].pose),fov:[views[i].fov.angle_left,views[i].fov.angle_right,views[i].fov.angle_up,views[i].fov.angle_down]}),
-            head:pose(h.pose),aim,left_aim,hands,controls,turn,focused,recentered:std::mem::take(&mut recentered)};
+            head:pose(h.pose),aim,left_aim,hands,squeeze,controls,turn,focused,recentered:std::mem::take(&mut recentered)};
         if game.quit() { session.request_exit()?; let _turn=bridge.gpu.queue_turn(); stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?; continue; }
         if frames==0 {log::info!("Drawing first native Warp stereo frame");}
         let acquire_start=Instant::now();

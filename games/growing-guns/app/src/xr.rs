@@ -65,7 +65,7 @@ impl warp_xr::Game for NativeGame {
         self.diagnostic=true;
         let head=Pose {position:Vec3::new(0.0,1.65,0.0),orientation:Quat::IDENTITY};
         let eyes=[-0.032,0.032].map(|x|Eye {pose:Pose {position:head.position+Vec3::X*x,..head},fov:[-0.8,0.8,0.8,-0.8]});
-        let t=Tracking {eyes,head,aim:Some(Pose {position:Vec3::new(0.25,1.3,-0.35),..head}),left_aim:None,hands:[None;2],controls:Default::default(),turn:0.0,focused:false,recentered:false};
+        let t=Tracking {eyes,head,aim:Some(Pose {position:Vec3::new(0.25,1.3,-0.35),..head}),left_aim:None,hands:[None;2],squeeze:[0.0;2],controls:Default::default(),turn:0.0,focused:false,recentered:false};
         for (name, debug) in [("lit",0.0),("albedo",2.0),("normals",11.0)] {
             self.game.light_mut().debug=debug;
             let start=web_time::Instant::now();
@@ -186,7 +186,7 @@ pub fn shot(args:&crate::Args)->Result<(),String> {
     let aim=Pose {position:Vec3::new(0.25,1.3,-0.35),orientation:Quat::from_rotation_x(0.1)};
     let mut controls=app::Controls::default();
     if args.flag("--fire") {controls.held.0|=app::Buttons::RIGHT_TRIGGER;}
-    let tracking=Tracking {eyes,head,aim:Some(aim),left_aim:None,hands:[None;2],controls,turn:0.0,focused:true,recentered:false};
+    let tracking=Tracking {eyes,head,aim:Some(aim),left_aim:None,hands:[None;2],squeeze:[0.0;2],controls,turn:0.0,focused:true,recentered:false};
     // Real game logic and full card set, with the same rig used by Android.
     for _ in 0..90 {game.game.tick(&[Default::default()]);}
     let mut hud=render::hud::HudRenderer::new(&gpu,wgpu::TextureFormat::Rgba8UnormSrgb)?;

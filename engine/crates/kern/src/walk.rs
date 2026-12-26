@@ -8,6 +8,34 @@ use glam::{Vec2, Vec3};
 /// The radius people take a corner at, metres.
 const CORNER: f32 = 1.5;
 
+/// Seconds of a speech from one burst of applause to the next.
+pub const ROUND: f32 = 9.0;
+
+/// What somebody does who stands somewhere for a reason.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Part {
+    /// Watches, shifts their weight, looks about.
+    #[default]
+    Bystander,
+    /// Both hands on a weapon across the chest, turning to look all round.
+    Guard,
+    /// Speaks to a crowd: a hand at the microphone, the other one beating
+    /// along, and a raised fist at the end of each round.
+    Speaker,
+    /// Listens, and cheers when the speaker's fist goes up; so many seconds
+    /// after the front row, below one.
+    Listener(f32),
+}
+
+fn smooth(a: f32, b: f32, v: f32) -> f32 { let t = ((v - a) / (b - a)).clamp(0.0, 1.0); t * t * (3.0 - 2.0 * t) }
+
+/// How loudly a [`Part::Listener`] cheers at `time`, 0 to 1. Every round of
+/// the speech ends in one, some of them wilder than others.
+pub fn applause(time: f32) -> f32 {
+    let (round, t) = ((time / ROUND).floor(), time.rem_euclid(ROUND));
+    (0.55 + 0.45 * (round * 0.618_034).fract()) * smooth(5.6, 6.4, t) * (1.0 - smooth(7.4, 8.9, t))
+}
+
 /// How one person moves since the time `since`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Walk {
@@ -29,6 +57,8 @@ pub struct Walk {
     pub facing: f32,
     /// They fell at `since`.
     pub down: bool,
+    /// What they do while they stand.
+    pub part: Part,
 }
 
 /// The point `along` metres round a rounded rectangle, and the way there.
@@ -71,6 +101,17 @@ impl Walk {
     }
     /// The way round the block where they are (x, z), as it counts up.
     pub fn way(&self, time: f32) -> Vec2 { self.turned(round_block(self.half, self.reached(time)).1) }
+    /// How far a guard or a speaker has turned from where they look, radians;
+    /// what they wear goes along.
+    pub fn turned_by(&self, time: f32) -> f32 {
+        if self.down || self.reached(time) != self.reached(time - 0.02) { return 0.0; }
+        let own = std::f32::consts::TAU * self.middle.x.rem_euclid(1.0);
+        match self.part {
+            Part::Guard => 0.55 * (0.37 * time + own).sin() + 0.30 * (0.83 * time + 2.3 * own).sin(),
+            Part::Speaker => 0.45 * (0.62 * time).sin(),
+            _ => 0.0,
+        }
+    }
     pub fn running(&self, time: f32) -> bool { !self.down && time - self.since < self.runs }
 
     /// From `from` straight on along `dir` (x and z, one long) for `metres` at
@@ -79,7 +120,7 @@ impl Walk {
         // As the picture has it, in half floats.
         let speed = (speed * 64.0).round() / 64.0;
         let half = Vec2::new((metres * 0.5 + CORNER + 0.25).mul_add(4.0, 0.0).ceil() / 4.0, 2.0);
-        let mut out = Self { middle: from, yaw: (-dir.y).atan2(dir.x), half, along: 0.0, since: time, walk: 0.0, run: speed, runs: metres / speed.max(0.1), facing: 0.0, down: false };
+        let mut out = Self { middle: from, yaw: (-dir.y).atan2(dir.x), half, along: 0.0, since: time, walk: 0.0, run: speed, runs: metres / speed.max(0.1), facing: 0.0, down: false, part: Part::Bystander };
         out.middle -= out.at(time) - from;
         out
     }
@@ -90,7 +131,7 @@ impl Walk {
         if self.down { return; }
         let off = self.at(time) - from;
         let side = if self.way(time).dot(Vec2::new(off.x, off.z)) >= 0.0 { 1.0 } else { -1.0 };
-        *self = Self { along: self.reached(time), since: time, run: speed * side, runs: seconds, walk: self.walk.abs() * side, ..*self };
+        *self = Self { along: self.reached(time), since: time, run: speed * side, runs: seconds, walk: self.walk.abs() * side, part: Part::Bystander, ..*self };
     }
     /// Fall where they are.
     pub fn fall(&mut self, time: f32) {
@@ -102,7 +143,13 @@ impl Walk {
     pub fn record(&self) -> ([f32; 4], [u32; 4], f32, [f32; 2]) {
         let pair = |a: f32, b: f32| u32::from(half(a)) | u32::from(half(b)) << 16;
         (self.middle.extend(self.yaw).to_array(), [pair(self.half.x, self.half.y), self.along.to_bits(), self.since.to_bits(), pair(self.walk, self.run)],
-            self.facing, [self.runs, if self.down { 2.0 } else { 1.0 }])
+            self.facing, [self.runs, match self.part {
+                _ if self.down => 2.0,
+                Part::Bystander => 1.0,
+                Part::Guard => 3.0,
+                Part::Speaker => 4.0,
+                Part::Listener(late) => 5.0 + late.clamp(0.0, 0.99),
+            }])
     }
 }
 
@@ -121,7 +168,7 @@ fn half(v: f32) -> u16 {
 mod tests {
     use super::*;
 
-    fn walk() -> Walk { Walk { middle: Vec3::new(100.0, 5.0, -40.0), yaw: 0.7, half: Vec2::new(28.0, 22.0), along: 3.0, since: 10.0, walk: 1.4, run: 0.0, runs: 0.0, facing: 0.0, down: false } }
+    fn walk() -> Walk { Walk { middle: Vec3::new(100.0, 5.0, -40.0), yaw: 0.7, half: Vec2::new(28.0, 22.0), along: 3.0, since: 10.0, walk: 1.4, run: 0.0, runs: 0.0, facing: 0.0, down: false, part: Part::Bystander } }
 
     #[test]
     fn it_goes_round_without_a_jump() {

@@ -61,6 +61,16 @@ impl PlaySpace {
         self.origin = Some(head - Quat::from_rotation_y(-self.yaw) * old);
     }
 
+    /// Sit down again: the room's anchor moves to where the head is now, and the
+    /// way it faces becomes world yaw `heading`.
+    pub fn sit(&mut self, head: Pose, heading: f32) {
+        self.yaw = heading - room_heading(head);
+        self.origin = Some(head.position);
+    }
+
+    /// How far the head is from the anchor, metres.
+    pub fn away(&self, head: Pose) -> Vec3 { head.position - self.origin.unwrap_or(head.position) }
+
     /// World yaw the head looks along.
     pub fn heading(&self, head: Pose) -> f32 {
         let f = Quat::from_rotation_y(self.yaw) * head.orientation * Vec3::NEG_Z;
@@ -127,7 +137,7 @@ mod tests {
     use crate::Eye;
     fn tracking(head: Pose, turn: f32) -> Tracking {
         let eye = Eye { pose: head, fov: [-0.8, 0.8, 0.8, -0.8] };
-        Tracking { eyes: [eye; 2], head, aim: None, left_aim: None, hands: [None; 2], controls: Default::default(), turn, focused: true, recentered: false }
+        Tracking { eyes: [eye; 2], head, aim: None, left_aim: None, hands: [None; 2], squeeze: [0.0; 2], controls: Default::default(), turn, focused: true, recentered: false }
     }
 
     #[test]
@@ -139,6 +149,17 @@ mod tests {
         // The head itself sits at the anchor.
         let at = space.place(head, Vec3::new(5.0, 2.0, 3.0));
         assert!(at.position.distance(Vec3::new(5.0, 2.0, 3.0)) < 1e-5);
+    }
+
+    #[test]
+    fn sitting_down_again_forgets_a_headset_that_lay_on_the_table() {
+        let mut space = PlaySpace::new(0.0);
+        space.update(&tracking(Pose { position: Vec3::new(0.8, 0.5, 0.1), orientation: Quat::from_rotation_y(2.0) }, 0.0));
+        let worn = Pose { position: Vec3::new(0.0, 1.3, 0.0), orientation: Quat::from_rotation_y(-0.4) };
+        assert!((space.away(worn).y - 0.8).abs() < 1e-5);
+        space.sit(worn, 0.0);
+        assert!(space.heading(worn).abs() < 1e-5 && space.away(worn) == Vec3::ZERO);
+        assert!(space.place(worn, Vec3::ZERO).position.length() < 1e-5);
     }
 
     #[test]

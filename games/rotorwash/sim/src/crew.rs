@@ -55,9 +55,20 @@ pub struct Crew {
     blind: f32,
     /// Pilot: its place in the escort of the car.
     guard: Guard,
+    /// Pilot: where it hangs over the town for whoever aims the gun.
+    perch: Perch,
+    /// Pilot: how it turns for a gunner whose arc ends, -1 to 1 (to the right).
+    urge: f32,
     /// Gunner: whom they aim at, and whom they would but can't, for how long.
     aim: Option<usize>,
     barred: Option<(usize, f32)>,
+    /// Gunner: how far beside it they aim, metres right and up at the target,
+    /// how often they have thrown for that, and how long they look at one that is down.
+    miss: Vec2,
+    throws: u32,
+    lingers: f32,
+    /// Gunner: per enemy whether people stand round them, and until when that holds.
+    amid: Vec<(f32, bool)>,
     /// Where the head points (azimuth and elevation), and its glances round.
     head: Vec2,
     glance: Glance,
@@ -69,6 +80,19 @@ struct Glance { from: Vec2, to: Vec2, takes: f32, stays: f32, t: f32, count: u32
 
 /// How fast a head turns to an enemy, radians a second.
 const SNAP: f32 = 6.0;
+
+/// How fast the gunner's look swings to the next one, and settles on it.
+const SWINGS: f32 = 2.3;
+const SETTLES: f32 = 0.5;
+/// How far beside the next one the gunner's first burst may go, metres.
+const MISSES: f32 = 7.0;
+
+/// The `n`th throw, 0 to 1: the same every time.
+fn dice(n: u32) -> f32 {
+    let mut h = n;
+    for _ in 0..2 { h = (h ^ h >> 15).wrapping_mul(0x2c1b_3c6d); h = (h ^ h >> 12).wrapping_mul(0x297a_2d39); }
+    (h >> 8) as f32 / (1u32 << 24) as f32
+}
 
 impl Crew {
     pub fn new() -> Self { Self::default() }
@@ -95,7 +119,9 @@ impl Crew {
         if input.look == Vec3::NEG_Z { self.look_round(world, seat, dt); }
         else {
             let to = crate::angles(input.look) - self.head;
-            self.head += to.clamp_length_max(SNAP * dt);
+            // A gunner swings over, and slows down as the sight comes on.
+            let most = if seat == Seat::Gunner { SWINGS.min(SETTLES + to.length() * 5.0) } else { SNAP };
+            self.head += to.clamp_length_max(most * dt);
             self.glance = Glance { from: self.head, to: self.head, count: self.glance.count, ..Default::default() };
         }
         input.look = crate::turret_direction(self.head);
@@ -108,12 +134,8 @@ impl Crew {
         self.glance.t += dt;
         if self.glance.t >= self.glance.takes + self.glance.stays {
             let count = self.glance.count + 1;
-            // The same every time, and other for either seat.
-            let dice = |n: u32| {
-                let mut h = (count * 8 + n) ^ (seat.index() as u32 + 1) << 20;
-                for _ in 0..2 { h = (h ^ h >> 15).wrapping_mul(0x2c1b_3c6d); h = (h ^ h >> 12).wrapping_mul(0x297a_2d39); }
-                (h >> 8) as f32 / (1u32 << 24) as f32
-            };
+            // Other for either seat.
+            let dice = |n: u32| dice(count * 8 + n ^ (seat.index() as u32 + 1) << 20);
             let side = if dice(1) < 0.5 { -1.0 } else { 1.0 };
             let at = |p: Vec3| crate::angles(world.body.rot.inverse() * (p - world.body.point(world.eye(seat))));
             // What command warns of draws the eye, and so does something that is
@@ -189,8 +211,11 @@ impl Crew {
                     self.search = Some(HoldSearch::new(here, prey));
                 }
             }
-            if lead(world).is_some() && world.body.pos.y - ground.height(world.body.pos.x, world.body.pos.z) > 14.0 && self.guard.step(world, ground, dt) { self.guard.fly(world, ground, input); }
-            else { fly(world, ground, self.hold, input); }
+            self.urge += (urge(world) - self.urge) * (dt * 3.0).min(1.0);
+            let helm = Helm { person: !world.computers[Seat::Gunner.index()], urge: self.urge };
+            if lead(world).is_some() && world.body.pos.y - ground.height(world.body.pos.x, world.body.pos.z) > 14.0 && self.guard.step(world, ground, dt) { self.guard.fly(world, ground, helm, input); }
+            else if let Some((at, y, face)) = self.perch.step(world, ground, dt) { fly(world, ground, Some((at, y)), Some(face), helm, input); }
+            else { fly(world, ground, self.hold, None, helm, input); }
             // Armour before the nose: one missile at a time for each.
             input.fire = world.weapon == crate::hydra::Weapon::Hellfire && world.missile_target().is_some_and(|(k, at)| k.is_some_and(|k| world.plan.targets[k].kind == crate::mission::TargetKind::Armour && world.plan.targets[k].alive()
                 && !world.missiles.iter().any(|m| m.target == Some(k))) && (180.0..LAUNCHES).contains(&at.distance(world.body.pos)));
@@ -220,51 +245,106 @@ impl Crew {
             if !s.master_arm { self.press(world, me, "master_arm", input); }
             else if !s.gun { self.press(world, me, "gun", input); }
         }
+        // Is it down? They look a moment, and the rest of the burst still goes there.
+        if let Some(t) = self.aim.map(|k| &world.plan.targets[k]).filter(|t| t.present && !t.alive()) {
+            if self.lingers == 0.0 { self.lingers = 0.6 + 1.1 * self.throw(); self.burst = self.burst.min(0.45); }
+            self.lingers = (self.lingers - dt).max(0.0);
+            self.burst = (self.burst - dt).max(0.0);
+            input.look = world.body.rot.inverse() * (t.centre() - world.body.point(world.eye(me))).normalize();
+            input.fire = self.burst > 0.0;
+            if self.lingers == 0.0 { self.aim = None; }
+            return;
+        }
+        self.lingers = 0.0;
         // Whom they have made out, near enough to hit, and where the gun gets to.
         let muzzle = world.body.point(crate::TURRET);
         let first = urgent(world);
         let known = |k: usize| { let i = &world.intel[k]; i.known && i.since > REACTS && i.ago < 0.5 };
         let at = |t: &crate::mission::Target| crate::angles(world.body.rot.inverse() * (t.centre() - muzzle));
-        let (mut best, mut beyond) = (None, None);
+        let mut wanted = Vec::new();
         // Not a shot before the car is on its way: that would wake the valley.
         let holds = world.plan.escort.as_ref().is_some_and(|e| e.s == 0.0) || world.plan.city.as_ref().is_some_and(|c| c.hold_fire());
         for (k, t) in world.plan.targets.iter().enumerate().filter(|(k, t)| !holds && t.alive() && known(*k)) {
             let far = t.pos.distance(muzzle);
             if far > gun_reach(t.kind, world.plan.column.is_some()) { continue; }
-            // Not through people who have nothing to do with it.
-            if world.plan.city.as_ref().is_some_and(|c| c.crowd.crowded(&c.site, t.pos, 3.0, 0, world.clock())) { continue; }
-            let score = far * if first == Some(k) { 0.4 } else { 1.0 } * if self.aim == Some(k) { 0.7 } else { 1.0 }
+            let score = far * if first == Some(k) { 0.4 } else { 1.0 } * if self.aim == Some(k) { 0.35 } else { 1.0 }
+                // The one next to it, before one far aside; whom the pilot points out before all.
+                * (1.0 + 0.6 * (at(t) - self.head).length()) * if world.pointed == Some(k) { 0.1 } else { 1.0 }
                 // What can shoot us down goes first.
                 * if world.plan.city.is_some() && t.kind == crate::mission::TargetKind::Aa { 0.1 } else { 1.0 }
                 // Armour is for the missiles.
                 * if t.kind == crate::mission::TargetKind::Armour { 8.0 } else { 1.0 };
-            let place = if in_arc(at(t)) { &mut best } else { &mut beyond };
-            if place.is_none_or(|(s, _)| score < s) { *place = Some((score, k)); }
+            wanted.push((score, k, in_arc(at(t))));
         }
+        wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Not through people who have nothing to do with it. Asked for the best
+        // ones only, and not again at once: a frightened town is thousands.
+        let mut clear = |arc: bool| wanted.iter().filter(|w| w.2 == arc).find(|w| !self.amid(world, w.1)).map(|w| (w.0, w.1));
+        let best = clear(true);
+        let beyond = clear(false);
         self.barred = match (best, beyond) { (None, Some((_, k))) => Some((k, self.barred.map_or(0.0, |b| b.1) + dt)), _ => None };
         let Some((_, k)) = best else {
-            (self.burst, self.aim) = (0.0, None);
+            // Lost from view for a moment is not forgotten.
+            self.burst = 0.0;
             // Out of the gun's reach: keep an eye on it.
             if let Some((_, k)) = beyond { input.look = world.body.rot.inverse() * (world.plan.targets[k].centre() - world.body.point(world.eye(me))).normalize(); }
             return;
         };
-        if self.aim != Some(k) { (self.aim, self.burst, self.pause) = (Some(k), 0.0, 0.5); }
-        // Look at it: the fire control adds the drop and the lead.
         let t = &world.plan.targets[k];
-        input.look = world.body.rot.inverse() * (t.centre() - world.body.point(world.eye(me))).normalize();
-        // Bursts of a second, then a pause to see the hits. Never
-        // before eyes and barrel are on it.
+        let sight = t.centre() - world.body.point(world.eye(me));
+        // With people about they take more care.
+        let care = if world.plan.city.is_some() { 0.35 } else { 1.0 };
+        // Whoever is being shot to pieces does not take their time.
+        let haste = if world.damage > 0.15 || t.kind == crate::mission::TargetKind::Aa { 0.5 } else { 1.0 };
+        if self.aim != Some(k) {
+            // Over to the next: they have to find it, and they hesitate.
+            let turn = (crate::angles(world.body.rot.inverse() * sight) - self.head).length();
+            (self.aim, self.burst, self.pause) = (Some(k), 0.0, haste * (0.4 + 1.1 * self.throw()) + 0.4 * turn);
+            let side = if self.throw() < 0.5 { -1.0 } else { 1.0 };
+            let far = (sight.length() / 300.0).clamp(0.5, 1.6) * if t.velocity().length() > 2.0 { 1.3 } else { 1.0 };
+            self.miss = Vec2::new(side * (0.35 + 0.65 * self.throw()), (self.throw() - 0.5) * 0.5) * MISSES * far * care;
+        }
+        // Look at it: the fire control adds the drop and the lead. The hand is
+        // never still.
+        let time = world.clock();
+        let sway = Vec2::new((time * 1.9).sin() + (time * 3.1).sin() * 0.5, (time * 2.3).cos() * 0.5) * 0.5 * care;
+        let (off, right) = (self.miss + sway, sight.cross(Vec3::Y).normalize_or(Vec3::X));
+        input.look = world.body.rot.inverse() * (sight + right * off.x + Vec3::Y * off.y).normalize();
+        // Bursts, then a pause to see where they go. Never before eyes and
+        // barrel are on it.
         if self.pause > 0.0 { self.pause -= dt; return; }
-        if (crate::angles(input.look) - self.head).length() > 0.035 || (at(t) - world.turret).length() > 0.12 { return; }
-        if self.burst <= 0.0 { self.burst = 1.1; }
+        if (crate::angles(input.look) - self.head).length() > 0.035 || (at(t) - world.turret).length() > 0.14 { return; }
+        if self.burst <= 0.0 { self.burst = 0.7 + 0.8 * self.throw(); }
         self.burst -= dt;
         input.fire = true;
-        if self.burst <= 0.0 { self.pause = 1.5; }
+        if self.burst <= 0.0 {
+            self.pause = haste * (0.8 + 1.0 * self.throw());
+            // They saw where it went, and correct for most of it.
+            self.miss = self.miss * 0.35 + Vec2::new(self.throw() - 0.5, (self.throw() - 0.5) * 0.4) * 1.4 * care;
+        }
     }
+
+    /// Whether people who are no enemies stand close round enemy `k`.
+    fn amid(&mut self, world: &World, k: usize) -> bool {
+        let Some(c) = &world.plan.city else { return false };
+        let now = world.clock();
+        self.amid.resize(world.plan.targets.len(), (0.0, false));
+        let (until, was) = self.amid[k];
+        if now < until && until - now <= ASKS { return was; }
+        let is = c.crowd.crowded(&c.site, world.plan.targets[k].pos, 4.0, 0, now);
+        self.amid[k] = (now + ASKS, is);
+        is
+    }
+
+    /// The gunner's next throw of the dice, 0 to 1.
+    fn throw(&mut self) -> f32 { self.throws += 1; dice(self.throws ^ 5 << 20) }
 }
 
 /// How far off the pilot launches at armour.
 const LAUNCHES: f32 = 1300.0;
+
+/// Seconds the gunner trusts the last look at who stands round an enemy.
+const ASKS: f32 = 0.12;
 
 /// Seconds between making somebody out and the first shot.
 const REACTS: f32 = 1.2;
@@ -328,8 +408,9 @@ struct Post { ahead: f32, side: f32, up: f32 }
 const AHEAD: [f32; 7] = [-320.0, -260.0, -200.0, -150.0, -100.0, 180.0, 250.0];
 const SIDES: [f32; 5] = [0.0, 45.0, -45.0, 95.0, -95.0];
 const UPS: [f32; 4] = [42.0, 62.0, 88.0, 120.0];
-/// Behind and beside the car when all is quiet.
-const QUIET: Post = Post { ahead: -130.0, side: 40.0, up: 45.0 };
+/// Beside the car and a little ahead when all is quiet: the road it still has to
+/// go lies before the gunner, and the car is in sight below.
+const QUIET: Post = Post { ahead: 25.0, side: 60.0, up: 48.0 };
 /// Before the column, until they have made somebody out.
 const AFAR: Post = Post { ahead: 520.0, side: 60.0, up: 60.0 };
 /// How much faster or slower than its subject it goes to change its place, how
@@ -364,7 +445,7 @@ impl Guard {
         }
         self.since += dt;
         // Stay with one enemy, unless another has become far more urgent.
-        let score = |k: usize| { let t = &world.plan.targets[k]; (t.alive() && world.knows(k) && concern(world, t, car, 60.0)).then(|| danger(world, t, car)) };
+        let score = |k: usize| { let t = &world.plan.targets[k]; (t.alive() && world.fresh(k) && concern(world, t, car, 60.0)).then(|| danger(world, t, car)) };
         let first = urgent(world);
         let keep = self.prey.and_then(score).is_some_and(|now| first.and_then(score).is_none_or(|other| self.since < 4.0 || other * 1.8 > now));
         if !keep && self.prey != first { (self.prey, self.since, self.next, self.best.0) = (first, 0.0, 0, f32::MAX); }
@@ -431,7 +512,12 @@ impl Guard {
         if !crate::spotting::clear_line(world, ground, place, at) { cost += 6.0; }
         // Not beside anybody else with a gun.
         for (k, t) in world.plan.targets.iter().enumerate() {
-            if t.alive() && world.knows(k) && t.pos.distance(at) > 40.0 { cost += ((190.0 - t.pos.distance(place)) / 50.0).clamp(0.0, 2.5); }
+            if t.alive() && world.fresh(k) && t.pos.distance(at) > 40.0 { cost += ((190.0 - t.pos.distance(place)) / 50.0).clamp(0.0, 2.5); }
+        }
+        // The car stays in sight too, and it doesn't fall behind that: the way must be clear before it comes.
+        if world.plan.escort.is_some() {
+            if !crate::spotting::clear_line(world, ground, place, e.road.at(e.s + e.speed * SOON).0 + Vec3::Y * 1.5) { cost += 2.5; }
+            cost += ((e.s - 60.0 - (f.s + post.ahead)) / 60.0).clamp(0.0, 4.0);
         }
         // Near the car it guards, not far to go, and not over the enemy.
         let here = flat(world.body.pos);
@@ -442,7 +528,7 @@ impl Guard {
     }
 
     /// Hold that place: hover controls that move with it.
-    fn fly(&self, world: &World, ground: &dyn Ground, input: &mut SeatInput) {
+    fn fly(&self, world: &World, ground: &dyn Ground, helm: Helm, input: &mut SeatInput) {
         let Some(e) = lead(world) else { return };
         let b = &world.body;
         let (here, vel) = (Vec2::new(b.pos.x, b.pos.z), Vec2::new(b.vel.x, b.vel.z));
@@ -460,8 +546,128 @@ impl Guard {
         let err = desired - vel;
         let fwd = Vec2::new(b.forward().x, b.forward().z).normalize_or(Vec2::NEG_Y);
         let turn = wrap(self.nose.x.atan2(-self.nose.y) - b.heading());
-        input.pedals = (turn * 1.3).clamp(-0.7, 0.7);
+        input.pedals = helm.turn(turn * 1.3).clamp(-0.7, 0.7);
         steer(world, (-err.dot(fwd) * 0.022).clamp(-0.24, 0.24), (err.dot(fwd.perp()) * 0.04).clamp(-0.30, 0.30), want_alt, false, input);
+    }
+}
+
+/// How the nose is turned. A person at the gun aims from an aircraft that keeps
+/// still: small errors are left, and it swings slowly, but for a gunner who
+/// looks past the edge of their arc it turns that way.
+#[derive(Clone, Copy, Debug)]
+struct Helm { person: bool, urge: f32 }
+
+impl Helm {
+    fn turn(&self, wants: f32) -> f32 {
+        if !self.person { return wants; }
+        if self.urge.abs() > 0.06 { return self.urge * 0.65; }
+        (wants - wants.clamp(-0.55, 0.55)).clamp(-0.28, 0.28)
+    }
+}
+
+/// Which way a person at the gun would have it turn, -1 to 1: from this far
+/// aside, radians, more and more to the edge of their arc.
+fn urge(world: &World) -> f32 {
+    const FROM: f32 = 1.0;
+    if world.computers[Seat::Gunner.index()] || !world.systems.ac() { return 0.0; }
+    let a = world.gunner_line(1.0).0.x;
+    ((a.abs() - FROM) / (crate::AZIMUTH_LIMIT - 0.15 - FROM)).clamp(0.0, 1.0).copysign(a)
+}
+
+/// Where the pilot hangs over the town, for whoever aims the gun: a place from
+/// which one enemy is in plain sight over the roofs. It keeps to that one, and to
+/// that place while it is good.
+#[derive(Clone, Copy, Debug, Default)]
+struct Perch {
+    /// The enemy, and seconds since it was chosen.
+    prey: Option<usize>,
+    since: f32,
+    /// The place, its height, and seconds that it has been no good.
+    at: Option<(Vec2, f32)>,
+    poor: f32,
+    /// Where the computer's gunner had its chance and did not take it, because
+    /// of the people there or what stands before it: others first.
+    tried: Option<(Vec3, f32)>,
+    away: bool,
+    /// The next place to weigh and the best of this round.
+    next: usize,
+    best: Option<(f32, Vec2, f32)>,
+}
+
+impl Perch {
+    const RINGS: [f32; 3] = [190.0, 260.0, 340.0];
+    const UPS: [f32; 2] = [75.0, 110.0];
+    const ROUND: usize = 20;
+
+    /// The place, its height and what the nose is for; none away from the town.
+    fn step(&mut self, world: &World, ground: &dyn Ground, dt: f32) -> Option<(Vec2, f32, Vec2)> {
+        let city = world.plan.city.as_ref()?;
+        let flat = |v: Vec3| Vec2::new(v.x, v.z);
+        let here = flat(world.body.pos);
+        let middle = flat(world.plan.objective);
+        if lead(world).is_some() || here.distance(middle) > CIRCLE + 700.0 { *self = Self::default(); return None; }
+        self.since += dt;
+        // Whoever the gunner aims near, or else the nearest; not a new one every moment.
+        let person = !world.computers[Seat::Gunner.index()];
+        let line = world.body.rot * crate::turret_direction(world.gunner_line(1.0).0);
+        if !person && !city.hold_fire() && self.since > 22.0 && let Some(k) = self.prey { self.tried = Some((world.plan.targets[k].pos, world.clock())); }
+        let cost = |k: usize| {
+            let t = &world.plan.targets[k];
+            if !t.alive() || !world.fresh(k) || flat(t.pos).distance(middle) > CIRCLE + 650.0 { return None; }
+            let aside = if person { line.angle_between(t.centre() - world.body.point(crate::TADS)) } else { 0.0 };
+            let gun = if t.kind == crate::mission::TargetKind::Aa && !city.hold_fire() { 0.4 } else { 1.0 };
+            if self.tried.is_some_and(|(p, when)| p.distance(t.pos) < 40.0 && world.clock() - when < 30.0) { return None; }
+            Some((t.pos.distance(world.body.pos) + 80.0) * (1.0 + aside) * gun)
+        };
+        let first = (0..world.plan.targets.len()).filter_map(|k| Some((cost(k)?, k))).min_by(|a, b| a.0.total_cmp(&b.0));
+        let stays = self.prey.and_then(cost).is_some_and(|now| self.since < 7.0 || first.is_none_or(|f| f.0 * 1.7 > now));
+        if !stays && self.prey != first.map(|f| f.1) {
+            // The place may do for the next one as well: `poor` tells.
+            (self.prey, self.since, self.next, self.best, self.poor) = (first.map(|f| f.1), 0.0, 0, None, 0.0);
+        }
+        // Nobody to shoot at: slowly round it all, so that they see into every street in turn.
+        let Some(k) = self.prey.filter(|_| !city.hold_fire()) else {
+            let round = Vec2::from_angle(CIRCLE_STEP).rotate((here - middle).normalize_or(Vec2::Y));
+            self.at = None;
+            return Some((middle + round * CIRCLE, ground.about(middle.x, middle.y) + 115.0, middle));
+        };
+        let at = world.plan.targets[k].centre();
+        // Shot at badly: back, higher and from side to side until that has worn off.
+        self.away = world.damage > if self.away { 0.12 } else { 0.25 };
+        if self.away {
+            let out = (here - flat(at)).normalize_or(Vec2::Y);
+            let weave = (world.tick as f32 / crate::TICK_HZ * 0.9).sin() * 45.0;
+            return Some((flat(at) + out * 620.0 + out.perp() * weave, at.y + 150.0, flat(at)));
+        }
+        let good = |p: Vec2, y: f32| {
+            let far = p.distance(flat(at));
+            (120.0..480.0).contains(&far) && crate::spotting::clear_line(world, ground, Vec3::new(p.x, y, p.y), at)
+        };
+        if let Some((p, y)) = self.at { self.poor = if good(p, y) { 0.0 } else { self.poor + dt }; }
+        if self.at.is_none() || self.poor > 1.0 || self.next > 0 {
+            // A place a tick.
+            let k = self.next;
+            let (ring, up) = (Self::RINGS[k / Self::ROUND % Self::RINGS.len()], Self::UPS[k / Self::ROUND / Self::RINGS.len()]);
+            let p = flat(at) + Vec2::from_angle(k as f32 / Self::ROUND as f32 * std::f32::consts::TAU) * ring;
+            let roofs = [Vec2::ZERO, Vec2::X * 22.0, Vec2::X * -22.0, Vec2::Y * 22.0, Vec2::Y * -22.0].iter().map(|o| ground.about(p.x + o.x, p.y + o.y)).fold(f32::MIN, f32::max);
+            let y = (at.y + up).max(roofs + CLEARANCE + 12.0);
+            let look = flat(at) - p;
+            let swing = wrap(look.x.atan2(-look.y) - world.body.heading()).abs();
+            let mut cost = p.distance(here) / 80.0 + (ring - 230.0).abs() / 120.0 + swing * 0.8 + (y - at.y - 90.0).max(0.0) / 30.0 + if good(p, y) { 0.0 } else { 7.0 };
+            for (j, t) in world.plan.targets.iter().enumerate() {
+                if Some(j) != self.prey && t.alive() && world.fresh(j) { cost += ((150.0 - t.pos.distance(Vec3::new(p.x, y, p.y))) / 50.0).clamp(0.0, 2.0); }
+                // Nor before the guns of others.
+                if Some(j) != self.prey && t.alive() && world.fresh(j) && t.kind != crate::mission::TargetKind::Man && t.pos.distance(world.body.pos) < 700.0 && crate::spotting::clear_line(world, ground, Vec3::new(p.x, y, p.y), t.centre()) { cost += 0.7; }
+            }
+            if self.best.is_none_or(|b| cost < b.0) { self.best = Some((cost, p, y)); }
+            self.next += 1;
+            if self.next >= Self::ROUND * Self::RINGS.len() * Self::UPS.len() {
+                (self.at, self.next, self.poor) = (self.best.take().map(|(_, p, y)| (p, y)), 0, 0.0);
+            }
+        }
+        // Until it has found one it stays over where it is.
+        let (p, y) = self.at.unwrap_or((here, world.body.pos.y.max(at.y + 75.0)));
+        Some((p, y, flat(at)))
     }
 }
 
@@ -518,7 +724,7 @@ fn danger(world: &World, t: &crate::mission::Target, car: Vec3) -> f32 {
 /// waits for it down the road.
 fn urgent(world: &World) -> Option<usize> {
     let car = lead(world)?.at;
-    world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && world.knows(*k) && concern(world, t, car, 0.0)).map(|(k, t)| (k, danger(world, t, car))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
+    world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && world.fresh(*k) && concern(world, t, car, 0.0)).map(|(k, t)| (k, danger(world, t, car))).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k)
 }
 
 /// The middle of the vehicles still standing, or the objective.
@@ -558,7 +764,7 @@ fn destination_for(world: &World, waypoint: usize) -> (Vec2, f32, Option<Vec2>) 
     // Slowly round the town, over the roofs, so that the gunner sees into
     // every street in turn; closer round whoever was made out.
     if world.plan.city.is_some() && here.distance(obj) < CIRCLE + 900.0 {
-        let prey = world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && (world.intel[*k].known || world.intel[*k].called) && !world.hold_fire())
+        let prey = world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && (world.fresh(*k) || world.intel[*k].called) && !world.hold_fire())
             .map(|(_, t)| (Vec2::new(t.pos.x, t.pos.z), t.kind == crate::mission::TargetKind::Aa)).min_by(|a, b| b.1.cmp(&a.1).then(a.0.distance(here).total_cmp(&b.0.distance(here)))).map(|p| p.0);
         let middle = prey.unwrap_or(obj);
         let out = (here - middle).normalize_or(Vec2::Y);
@@ -678,10 +884,11 @@ fn lookout(world: &World, ground: &dyn Ground, from: Vec3, dir: Vec2, reach: f32
 }
 
 /// Fly towards the destination at cruise height, then stay round it (at
-/// `hold`, when found, instead of the default hold point). It takes over
+/// `hold`, when found, instead of the default hold point), the nose at what it
+/// is `about` if that is known. It takes over
 /// whatever attitude it is given, and never goes faster than it can climb
 /// over the ground ahead.
-fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, input: &mut SeatInput) {
+fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, about: Option<Vec2>, helm: Helm, input: &mut SeatInput) {
     let b = &world.body;
     let here = Vec2::new(b.pos.x, b.pos.z);
     let below = ground.height(b.pos.x, b.pos.z);
@@ -734,16 +941,22 @@ fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, input: &mu
     let (err_f, err_r) = (err.dot(fwd), err.dot(right));
     // Heading: along the track when far, at the targets when near them, so
     // that the gunner always has them ahead.
-    let prey = quarry(world) - here;
+    let prey = about.unwrap_or_else(|| quarry(world)) - here;
     let track = match face {
+        Some(_) if about.is_some() && dist < 450.0 => prey.x.atan2(-prey.y),
         Some(_) if dist < 250.0 || prey.length() < 1300.0 && prey.normalize_or(Vec2::NEG_Y).dot(way) > 0.5 => prey.x.atan2(-prey.y),
         Some(_) if lead(world).is_some() && prey.length() < 1300.0 && dist < 500.0 => prey.x.atan2(-prey.y),
         _ if dist > 60.0 => off.x.atan2(-off.y),
         _ => b.heading(),
     };
     let turn = wrap(track - b.heading());
+    // Near what it is about the nose is the gunner's.
+    let serves = about.is_some() && dist < 450.0;
     // Bank and pitch to fly at.
-    let bank = if v_f > 15.0 {
+    let bank = if serves {
+        input.pedals = helm.turn(turn * 1.3).clamp(-0.7, 0.7);
+        (err_r * 0.05).clamp(-0.26, 0.26)
+    } else if v_f > 15.0 {
         // Bank into the turn; the SAS coordinates it.
         input.pedals = 0.0;
         ((turn * 1.2).clamp(-0.5, 0.5) + (err_r * 0.02).clamp(-0.1, 0.1)).clamp(-0.55, 0.55)

@@ -6,6 +6,25 @@
 // running speed (two half floats, negative the other way round); in `shape`:
 // how many seconds the run lasts, and 1 on its feet or 2 down since `since`.
 fn walks(s:Seat)->bool { return s.shape.w>0.; }
+// What somebody does who stands (kern::walk::Part), in shape.w: 1 watches,
+// 2 lies where they fell, 3 guards, 4 speaks, from 5 listens, so late.
+const GUARDS:f32=3.;
+const SPEAKS:f32=4.;
+const LISTENS:f32=5.;
+// Seconds of a speech from one burst of applause to the next (ROUND).
+const ROUND:f32=9.;
+fn applause(time:f32)->f32 {
+    let t=time-ROUND*floor(time/ROUND);
+    return (.55+.45*fract(floor(time/ROUND)*.618034))*smoothstep(5.6,6.4,t)*(1.-smoothstep(7.4,8.9,t));
+}
+fn turned_by(s:Seat,time:f32)->f32 {
+    let own=6.2831853*fract(s.pos_yaw.x);
+    if s.shape.w==GUARDS {return .55*sin(.37*time+own)+.30*sin(.83*time+2.3*own);}
+    if s.shape.w==SPEAKS {return .45*sin(.62*time);}
+    return 0.;
+}
+// How high a listener jumps; three in ten do.
+fn hops(s:Seat)->f32 { return select(.06,.35+.40*fract(s.params.y*41.),fract(s.params.y*17.)<.45); }
 // In the first cluster of a walker's instance, which draws none.
 const WALKER:u32=0x80000000u;
 const CORNER:f32=1.5;
@@ -51,7 +70,7 @@ fn walk_at(s:Seat,time:f32)->Walk {
     let half=unpack2x16float(s.meshes.x);
     let speeds=unpack2x16float(s.meshes.w);
     let age=max(0.,time-bitcast<f32>(s.meshes.z));
-    let fell=s.shape.w>1.5;
+    let fell=s.shape.w==2.;
     let run=select(min(age,s.shape.z),0.,fell);
     let gone=vec2f(select(age-run,0.,fell),run)*speeds;
     let p=round_block(half,bitcast<f32>(s.meshes.y)+gone.x+gone.y);
@@ -62,6 +81,7 @@ fn walk_at(s:Seat,time:f32)->Walk {
     let now=select(select(speeds.x,speeds.y,running),0.,fell);
     // Who stands still faces where they like (params.w), walkers their way.
     w.yaw=s.pos_yaw.w+1.57079633-p.z+select(s.params.w,select(0.,3.14159265,now<0.),now!=0.);
+    if now==0. && !fell {w.yaw+=turned_by(s,time);}
     w.gone=abs(gone);
     w.speed=abs(now);
     let t=min(1.,age/FALL);

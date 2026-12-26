@@ -229,6 +229,9 @@ pub fn things() -> Vec<(Thing, Vec2, f32)> {
             let along = (k as f32 - if side < 2 { 3.0 } else { 2.0 }) * 6.6;
             // The VIP walks to their car there.
             if side == 0 && (c + Vec2::new(along, -h.y)).distance(rotorwash::city::FRONT_DOOR) < 7.0 { continue; }
+            // The march fills the streets along its square.
+            let kerb = c + match side { 0 | 1 => Vec2::new(along, 0.0), 2 => Vec2::new(-h.x - 1.4, along), _ => Vec2::new(h.x + 1.4, along) } - Site::block(SQUARES[2]);
+            if side > 1 && kerb.x.abs() < 52.0 && kerb.y.abs() < 32.0 { continue; }
             let flip = if dice(i, 22) < 0.12 { PI } else { 0.0 };
             o.push(match side { 0 => (Thing::Car(paint), c + Vec2::new(along, -h.y - 1.4), PI * 0.5 + flip), 1 => (Thing::Car(paint), c + Vec2::new(along, h.y + 1.4), -PI * 0.5 + flip),
                 2 => (Thing::Car(paint), c + Vec2::new(-h.x - 1.4, along), flip), _ => (Thing::Car(paint), c + Vec2::new(h.x + 1.4, along), PI + flip) });
@@ -286,7 +289,7 @@ pub fn held(city: &rotorwash::city::City, n: Option<usize>, k: usize, time: f32)
         None => (Vec2::new(BANNERS[k].1, 23.6), s.mood < rotorwash::city::Mood::Shooting),
     };
     let i = n.unwrap_or(k + 500);
-    let place = city.site.place(Site::block(SQUARES[2]) + p + Vec2::new(0.0, 0.3)) + Vec3::Y * (KERB + 0.01);
+    let place = city.site.place(Site::block(SQUARES[2]) + p + Vec2::new(0.0, 0.3)) + Vec3::Y * (rotorwash::city::footing(p) + 0.01);
     let turn = Quat::from_rotation_y(-city.site.heading + if n.is_some() { (dice(i, 43) - 0.5) * 0.8 } else { 0.0 });
     Some(if up {
         // Hands do not hold still.
@@ -329,12 +332,15 @@ pub fn stage(m: &Look) -> Vec<Primitive> {
     o.push(block(m.cloth[2], at(v(0.0, h * 0.5 - 0.06, d - 0.03)), v(w * 2.0 - 0.04, h - 0.12, 0.03)));
     for s in [-1.0f32, 1.0] {
         o.push(block(m.cloth[2], at(v(s * (w - 0.03), h * 0.5 - 0.06, 0.0)), v(0.03, h - 0.12, d * 2.0 - 0.04)));
-        // Cloth behind it on poles, open in the middle.
+        // Cloth behind it on poles.
         o.push(block(m.cloth[1], at(v(s * 2.75, h + 1.35, -d + 0.10)), v(2.7, 2.3, 0.03)));
         for x in [1.4f32, 4.1] { o.push(rod(m.metal, v(s * x, h, -d + 0.06), v(s * x, h + 2.6, -d + 0.06), 0.035)); }
         for y in [h, h + 0.92] { o.push(block(m.metal, at(v(s * (w - 0.5), y + 0.45, d - 0.55)), v(0.62, 0.88, 0.55))); o.push(lathe(m.line, &[(0.0, 0.0), (0.10, 0.03), (0.20, 0.0)], 16, at(v(s * (w - 0.5), y + 0.45, d - 0.265)) * Affine3A::from_rotation_x(PI * 0.5))); }
     }
     o.push(rod(m.metal, v(-4.1, h + 2.6, -d + 0.06), v(4.1, h + 2.6, -d + 0.06), 0.035));
+    // A curtain in the opening, which the team leaves through: against the dark
+    // street nobody could see the VIP speak.
+    o.push(block(m.cloth[1], at(v(0.0, h + 1.35, -d - 0.02)), v(2.9, 2.3, 0.02)));
     // The microphone stands before the VIP.
     o.push(rod(m.metal, v(0.0, h, 1.36), v(0.0, h + 1.42, 1.36), 0.014));
     o.push(rod(m.metal, v(0.0, h + 1.42, 1.36), v(0.0, h + 1.50, 1.20), 0.022));
@@ -366,7 +372,7 @@ pub fn gear(green: u32, dark: u32) -> Vec<Primitive> {
 pub fn mate(world: &rotorwash::World, n: usize, time: f32) -> Option<Affine3A> {
     let f = world.plan.exfil.as_ref()?.people.get(n).filter(|f| !f.down)?;
     let way = f.walk.way(time);
-    Some(Affine3A::from_rotation_translation(Quat::from_rotation_y(-way.x.atan2(-way.y)), f.walk.at(time)))
+    Some(Affine3A::from_rotation_translation(Quat::from_rotation_y(f.walk.turned_by(time) - way.x.atan2(-way.y)), f.walk.at(time)))
 }
 
 /// A thing's parts turned and put where it stands, on the ground of the town.

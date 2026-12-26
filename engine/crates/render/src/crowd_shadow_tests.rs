@@ -26,7 +26,7 @@ fn mean(gpu: &Gpu, people: usize, high: f32, size: u32) -> f32 {
         // Evenly over a square of 60 m, or far out of the picture.
         let at = Vec3::new((i as f32 * 0.754_877_7) % 1.0 - 0.5, 0.0, (i as f32 * 0.569_840_3) % 1.0 - 0.5) * 60.0;
         let away = if i < people { Vec3::ZERO } else { Vec3::X * 5000.0 };
-        crowd.set_walk(i, &Walk { middle: at + away, yaw: 0.0, half: Vec2::splat(0.25), along: 0.0, since: 0.0, walk: 0.0, run: 0.0, runs: 0.0, facing: i as f32, down: false });
+        crowd.set_walk(i, &Walk { middle: at + away, yaw: 0.0, half: Vec2::splat(0.25), along: 0.0, since: 0.0, walk: 0.0, run: 0.0, runs: 0.0, facing: i as f32, down: false, part: kern::walk::Part::Bystander });
     }
     crowd.flush(gpu, &renderer, 1.0).unwrap();
     let cam = Camera { pos: Vec3::new(0.0, 200.0, 346.0), target: Vec3::ZERO, fov_y: 0.05, near: 0.5 };

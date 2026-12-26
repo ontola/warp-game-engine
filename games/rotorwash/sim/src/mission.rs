@@ -29,7 +29,7 @@ impl Place {
 pub enum TargetKind {
     Truck,
     Aa,
-    /// An armoured car with a cannon in a turret: missiles stop it, the gun hardly.
+    /// An armoured car with a cannon in a turret: missiles and rockets stop it, the gun as good as never.
     Armour,
     /// A pick-up with a gun on the bed.
     Pickup,
@@ -126,9 +126,35 @@ impl Target {
     /// Blown apart.
     pub fn wrecked(&self) -> bool { self.present && self.health <= 0.0 && self.fuse <= 0.0 }
     /// Its armour: damage is divided by it.
-    pub fn armour(&self) -> f32 { match self.kind { TargetKind::Truck => 2.0, TargetKind::Aa => 2.6, TargetKind::Armour => 11.0, TargetKind::Pickup | TargetKind::Rocket => 1.2, TargetKind::Man => 0.12, TargetKind::Car => 4.0 } }
+    pub fn armour(&self) -> f32 { match self.kind { TargetKind::Truck => 2.0, TargetKind::Aa => 2.6, TargetKind::Armour => 80.0, TargetKind::Pickup | TargetKind::Rocket => 1.2, TargetKind::Man => 0.12, TargetKind::Car => 4.0 } }
     /// The middle of its body, what a sight aims at.
     pub fn centre(&self) -> Vec3 { self.pos + Vec3::Y * if self.kind == TargetKind::Man { 0.9 } else { 1.2 } }
+    /// Half as wide, high and long as it is, metres.
+    pub fn half(&self) -> Vec3 {
+        match self.kind {
+            TargetKind::Man => Vec3::new(0.35, 0.9, 0.35),
+            TargetKind::Truck => Vec3::new(1.3, 1.5, 3.6),
+            TargetKind::Armour => Vec3::new(1.5, 1.2, 3.3),
+            TargetKind::Aa => Vec3::new(1.2, 1.2, 1.6),
+            TargetKind::Pickup | TargetKind::Rocket | TargetKind::Car => Vec3::new(1.0, 1.0, 2.5),
+        }
+    }
+    /// `p` seen from it: its right, up and back, from the middle of its hull.
+    fn beside(&self, p: Vec3) -> Vec3 { glam::Quat::from_rotation_y(self.heading) * (p - self.pos) - Vec3::Y * self.half().y }
+    /// How far `p` is from its outside; nothing within.
+    pub fn clear(&self, p: Vec3) -> f32 { (self.beside(p).abs() - self.half()).max(Vec3::ZERO).length() }
+    /// How far along the way from `a` to `b`, 0 to 1, it is hit.
+    pub fn enter(&self, a: Vec3, b: Vec3) -> Option<f32> {
+        let (a, half) = (self.beside(a), self.half());
+        let way = self.beside(b) - a;
+        let (mut near, mut far) = (0.0f32, 1.0f32);
+        for i in 0..3 {
+            if way[i].abs() < 1e-6 { if a[i].abs() > half[i] { return None; } continue; }
+            let (p, q) = ((-half[i] - a[i]) / way[i], (half[i] - a[i]) / way[i]);
+            (near, far) = (near.max(p.min(q)), far.min(p.max(q)));
+        }
+        (near <= far).then_some(near)
+    }
     /// Move it there, this tick.
     pub fn put(&mut self, pos: Vec3, heading: f32, slope: f32) {
         self.prev = (self.pos, self.heading, self.slope);
@@ -162,6 +188,9 @@ pub struct Plan {
     pub column: Option<crate::column::Column>,
     /// The armed men in a crowded town, when that is the sortie ([`Plan::with_city`]).
     pub city: Option<crate::city::City>,
+    /// The town's people when the sortie is another one: they have no part in it,
+    /// but they are there.
+    pub bystanders: Option<crate::city::City>,
     /// The town's ordinary traffic, in every sortie.
     #[serde(skip)] pub traffic: Option<crate::traffic::Traffic>,
     /// Our team on the ground and whom they get out.
@@ -172,6 +201,8 @@ pub struct Plan {
     /// The village on the valley road, whatever the sortie.
     pub houses: crate::village::Houses,
     pub bridges: Vec<crate::village::Bridge>,
+    /// The road's own bridges over a river: the middle of each deck's top.
+    pub decks: Vec<Vec<Vec3>>,
     /// Where it lies on the road, 0 to 1.
     pub village: Option<f32>,
     /// The first target of each sortie after the camp's: those of one at a time are there.
@@ -256,31 +287,49 @@ pub fn route(base: Vec3, objective: Vec3, ground: impl Fn(f32, f32) -> f32) -> V
 /// driving away: gentle, out of the water (`land` gives a height and whether
 /// it is wet), and the best such place there is. `village` is the part of the
 /// way that should pass a meadow wide enough for houses. A point every 40 m.
-pub fn valley_road(from: Vec2, far: f32, village: [f32; 2], land: impl Fn(Vec2) -> (f32, bool)) -> Vec<Vec2> {
+pub fn valley_road(from: Vec2, far: f32, village: [f32; 2], rivers: &Banks, land: impl Fn(Vec2) -> (f32, bool)) -> Vec<Vec2> {
     const STEP: f32 = 40.0;
     let half = (far * 0.8 / STEP).ceil() as usize;
     let w = half * 2 + 1;
     let place = |i: usize| from + (Vec2::new((i % w) as f32, (i / w) as f32) - Vec2::splat(half as f32)) * STEP;
+    let t0 = std::time::Instant::now();
     let spots: Vec<(f32, bool)> = (0..w * w).map(|i| land(place(i))).collect();
+    // Beside a river, not in it.
+    let near: Vec<f32> = (0..w * w).map(|i| rivers.near(place(i)).map_or(f32::MAX, |n| n.0)).collect();
     let start = half * w + half;
-    let mut best = vec![(u64::MAX, 0.0f32); w * w];
-    let mut back = vec![start; w * w];
-    let mut open = std::collections::BinaryHeap::from([(std::cmp::Reverse(0u64), start)]);
-    best[start] = (0, 0.0);
-    while let Some((std::cmp::Reverse(cost), i)) = open.pop() {
-        if cost > best[i].0 { continue; }
-        for (dx, dy) in [(1i32, 0i32), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1), (2, 1), (1, 2), (-2, 1), (-1, 2), (2, -1), (1, -2), (-2, -1), (-1, -2)] {
+    // By where it is and which way it came: a bend costs, so that it climbs a
+    // steep slope in long legs with a few hairpins.
+    const WAYS: [(i32, i32); 16] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1), (2, 1), (1, 2), (-2, 1), (-1, 2), (2, -1), (1, -2), (-2, -1), (-1, -2)];
+    let dirs = WAYS.map(|(x, y)| Vec2::new(x as f32, y as f32).normalize());
+    let bends = dirs.map(|a| dirs.map(|b| { let turn = a.angle_to(b).abs() / std::f32::consts::PI; 260.0 * turn * turn }));
+    let mut cheap = vec![(u64::MAX, 0.0f32); w * w * 16];
+    let mut back = vec![usize::MAX; w * w * 16];
+    let mut open = std::collections::BinaryHeap::new();
+    for d in 0..16 { cheap[start * 16 + d] = (0, 0.0); open.push((std::cmp::Reverse(0u64), start * 16 + d)); }
+    while let Some((std::cmp::Reverse(cost), at)) = open.pop() {
+        if cost > cheap[at].0 { continue; }
+        let (i, came) = (at / 16, at % 16);
+        // Far enough: nobody looks further.
+        if cheap[at].1 > far * 1.3 { continue; }
+        for (d, (dx, dy)) in WAYS.into_iter().enumerate() {
             let (x, y) = ((i % w) as i32 + dx, (i / w) as i32 + dy);
             if x < 0 || y < 0 || x >= w as i32 || y >= w as i32 { continue; }
             let j = y as usize * w + x as usize;
             let run = Vec2::new(dx as f32, dy as f32).length() * STEP;
             let grade = (spots[j].0 - spots[i].0).abs() / run;
             // Up to 5 % is nothing, 10 % is worth twice the way round.
-            let toll = 1.0 + (grade / 0.06).powi(3) + if spots[j].1 { 25.0 } else { 0.0 };
-            let next = cost + (run * toll * 100.0) as u64;
-            if next < best[j].0 { best[j] = (next, best[i].1 + run); back[j] = i; open.push((std::cmp::Reverse(next), j)); }
+            let toll = 1.0 + (grade / 0.09).powi(4) + if spots[j].1 { 25.0 } else { 0.0 } + if near[j] < BANK { 4.0 } else { 0.0 };
+            // A bridge only where there is no other way.
+            let bridge = if near[i].min(near[j]) < STEP * 2.5 && rivers.between(place(i), place(j)) { CROSSING } else { 0.0 };
+            let next = cost + ((run * toll + bridge + if i == start { 0.0 } else { bends[came][d] }) * 100.0) as u64;
+            let to = j * 16 + d;
+            if next < cheap[to].0 { cheap[to] = (next, cheap[at].1 + run); back[to] = at; open.push((std::cmp::Reverse(next), to)); }
         }
     }
+    // The best of the ways into each spot.
+    let into: Vec<usize> = (0..w * w).map(|i| (0..16).map(|d| i * 16 + d).min_by_key(|s| cheap[*s].0).unwrap()).collect();
+    let best: Vec<(u64, f32)> = into.iter().map(|s| cheap[*s]).collect();
+    let trail = |end: usize| { let mut out = vec![end]; let mut s = into[end]; while back[s] != usize::MAX { s = back[s]; out.push(s / 16); } out };
     // How much of the land within 160 m is dry and about as high: 0 to 1.
     let meadow: Vec<f32> = (0..w * w).map(|i| {
         let (x, y) = (i % w, i / w);
@@ -289,20 +338,88 @@ pub fn valley_road(from: Vec2, far: f32, village: [f32; 2], land: impl Fn(Vec2) 
         (0..81).filter(|k| level(k % 9, k / 9)).count() as f32 / 81.0
     }).collect();
     let passes = |end: usize| {
-        let (mut i, mut most) = (end, 0.0f32);
-        while i != start { if (village[0]..village[1]).contains(&(best[i].1 / best[end].1)) { most = most.max(meadow[i]); } i = back[i]; }
-        most
+        trail(end).into_iter().filter(|i| (village[0]..village[1]).contains(&(best[*i].1 / best[end].1))).map(|i| meadow[i]).fold(0.0, f32::max)
     };
-    // The cheapest per metre of those far enough, and a way off as the crow flies.
-    let end = (0..w * w).filter(|&i| (far..far * 1.25).contains(&best[i].1) && !spots[i].1)
-        .min_by(|&a, &b| { let price = |i: usize| best[i].0 as f32 / best[i].1 / (0.4 + place(i).distance(from) / far) / (0.2 + passes(i)).powi(2); price(a).total_cmp(&price(b)) });
-    let Some(end) = end else { return vec![from, from + Vec2::X * STEP] };
-    let mut way = vec![place(end)];
-    let mut i = end;
-    while i != start { i = back[i]; way.push(place(i)); }
-    way.reverse();
-    for _ in 0..3 { for k in 1..way.len() - 1 { way[k] = (way[k - 1] + way[k] * 2.0 + way[k + 1]) * 0.25; } }
-    way
+    // The cheapest per metre of those far enough and a way off as the crow flies, one to each side ...
+    let price = |i: usize| best[i].0 as f32 / best[i].1 / (0.4 + place(i).distance(from) / far) / (0.2 + passes(i)).powi(2);
+    let mut sides = std::collections::BTreeMap::<i32, (f32, usize)>::new();
+    for i in (0..w * w).filter(|&i| (far..far * 1.25).contains(&best[i].1) && best[i].0 != u64::MAX && !spots[i].1) {
+        let d = place(i) - from;
+        let p = price(i);
+        let side = sides.entry((d.y.atan2(d.x) * 24.0 / std::f32::consts::TAU).floor() as i32).or_insert((p, i));
+        if p < side.0 { *side = (p, i); }
+    }
+    // Drawn smooth, each point staying on its own bank and clear of the water.
+    let drawn = |end: usize| {
+        let mut way: Vec<Vec2> = trail(end).into_iter().rev().map(place).collect();
+        let grade = |a: Vec2, b: Vec2| (land(a).0 - land(b).0).abs() / a.distance(b).max(1.0);
+        for _ in 0..24 { for k in 1..way.len() - 1 {
+            let mut p = (way[k - 1] + way[k] * 2.0 + way[k + 1]) * 0.25;
+            if let Some((d, at)) = rivers.near(p).filter(|n| n.0 < BANK) {
+                let over = rivers.between(way[k - 1], way[k]) || rivers.between(way[k], way[k + 1]);
+                if !over && d > 0.1 { p = at + (p - at) / d * BANK; }
+            }
+            // It keeps the bends that take it up a slope.
+            let steep = |p: Vec2| grade(way[k - 1], p).max(grade(p, way[k + 1]));
+            if !rivers.between(way[k], p) && steep(p) <= steep(way[k]).max(CLIMBS) { way[k] = p; }
+        } }
+        way
+    };
+    // ... and of those the one that needs no deep cuttings or high dams: how far
+    // the land lies from the best line a road can climb.
+    let cut = |way: &[Vec2]| {
+        let mut run = 0.0;
+        let line: Vec<(f32, f32)> = way.iter().enumerate().map(|(k, p)| { if k > 0 { run += p.distance(way[k - 1]); } (run, land(*p).0) }).collect();
+        line.iter().map(|(s, _)| {
+            let (under, over) = line.iter().fold((f32::MAX, f32::MIN), |(u, o), (t, h)| { let run = (s - t).abs() * CLIMBS; (u.min(h + run), o.max(h - run)) });
+            (over - under) * 0.5
+        }).fold(0.0, f32::max)
+    };
+    if std::env::var_os("RW_MAP").is_some() { eprintln!("way: searched in {:?}", t0.elapsed()); }
+    sides.into_values().map(|(p, i)| {
+        let way = drawn(i);
+        let c = cut(&way);
+        if std::env::var_os("RW_MAP").is_some() { eprintln!("way: price {p:.1}, cut {c:.0} m, village {:.2}, to {}", passes(i), place(i) - from); }
+        (p * (1.0 + (c / 6.0).powi(2)), way)
+    }).min_by(|a, b| a.0.total_cmp(&b.0)).map_or(vec![from, from + Vec2::X * STEP], |b| b.1)
+}
+
+/// Metres a road keeps from the middle of a river, and how long a way round it
+/// takes rather than cross one.
+const BANK: f32 = 30.0;
+/// The steepest a road climbs.
+const CLIMBS: f32 = 0.12;
+const CROSSING: f32 = 4000.0;
+
+/// Where the rivers run, to ask how near one is.
+#[derive(Clone, Debug, Default)]
+pub struct Banks { all: std::collections::HashMap<(i32, i32), Vec<[Vec2; 2]>> }
+
+impl Banks {
+    const TILE: f32 = 100.0;
+    pub fn new<'a>(courses: impl IntoIterator<Item = &'a [Vec2]>) -> Self {
+        let mut b = Self::default();
+        for c in courses { for w in c.windows(2) { b.all.entry(Self::tile(w[0])).or_default().push([w[0], w[1]]); } }
+        b
+    }
+    fn tile(p: Vec2) -> (i32, i32) { ((p.x / Self::TILE).floor() as i32, (p.y / Self::TILE).floor() as i32) }
+    fn round(&self, p: Vec2) -> impl Iterator<Item = &[Vec2; 2]> {
+        let (x, y) = Self::tile(p);
+        (-1..=1).flat_map(move |i| (-1..=1).map(move |j| (x + i, y + j))).filter_map(|t| self.all.get(&t)).flatten()
+    }
+    /// How far the nearest river within 90 m is, and where.
+    pub fn near(&self, p: Vec2) -> Option<(f32, Vec2)> {
+        self.round(p).map(|[a, b]| {
+            let d = *b - *a;
+            let q = *a + d * ((p - *a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
+            (p.distance(q), q)
+        }).filter(|n| n.0 < 90.0).min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+    /// Whether a river runs between two places up to 90 m apart.
+    pub fn between(&self, p: Vec2, q: Vec2) -> bool {
+        let side = |a: Vec2, b: Vec2, c: Vec2| (b - a).perp_dot(c - a) > 0.0;
+        self.round(p).any(|[a, b]| side(p, q, *a) != side(p, q, *b) && side(*a, *b, p) != side(*a, *b, q))
+    }
 }
 
 impl Plan {
@@ -325,7 +442,7 @@ impl Plan {
             (s.kind, Vec3::new(x, ground(x, z), z), s.heading.to_radians())
         }).collect();
         Plan { sorties: Vec::new(), name: def.name.clone(), briefing: def.briefing.clone(), checklist: def.checklist.clone(), base, base_heading,
-            waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None, column: None, city: None, traffic: None, exfil: None, areas: Vec::new(), tips: Vec::new(), houses: Default::default(), bridges: Vec::new(), village: None }
+            decks: Vec::new(), waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None, column: None, city: None, bystanders: None, traffic: None, exfil: None, areas: Vec::new(), tips: Vec::new(), houses: Default::default(), bridges: Vec::new(), village: None }
     }
 
     /// Add the escort's people on `road` to the targets, so that the picture
@@ -376,6 +493,20 @@ mod tests {
 
     /// Over a wall with a pass in it, the route takes the pass, keeps clear
     /// of the ground between the rings, and never climbs steeply.
+    #[test]
+    fn the_gun_stops_a_truck_and_as_good_as_never_armour() {
+        let mut w = crate::World::on_flat(0.0);
+        let shells = |w: &mut crate::World, kind: TargetKind| {
+            w.plan.targets[0].kind = kind;
+            w.plan.targets[0].health = 1.0;
+            let at = w.plan.targets[0].pos + glam::Vec3::Y * 0.5;
+            (1..2000).find(|_| { w.shell_at(at); !w.plan.targets[0].alive() }).unwrap()
+        };
+        assert!(shells(&mut w, TargetKind::Truck) < 8);
+        // Most of what the aircraft has with it.
+        assert!((150..400).contains(&shells(&mut w, TargetKind::Armour)));
+    }
+
     #[test]
     fn the_route_takes_the_pass() {
         let ground = |x: f32, z: f32| 400.0 * (-((x - 2000.0) / 350.0).powi(2)).exp() * (1.0 - (-((z - 700.0) / 300.0).powi(2)).exp());

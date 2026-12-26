@@ -8,6 +8,7 @@
 use crate::{art, kit, rig};
 use glam::{Affine3A, Vec3};
 use rotorwash::cockpit::{Kind, Seat};
+use rotorwash::systems::Lever;
 use rotorwash::World;
 
 /// A finger's or a hand's move on switch `.0`.
@@ -18,6 +19,11 @@ pub enum Act { Press(usize), Back(usize) }
 const THROW: f32 = 0.008;
 /// How far a hand moves a power lever for its next gate.
 const GATE: f32 = 0.030;
+/// In the air OFF, which stops that engine, takes a pull this much longer.
+const FIRM: f32 = 2.5;
+/// How near a power lever's grip a hand has to close to hold it: in the air it
+/// may be after the lever for flying, so there it has to be round the grip.
+const REACHES: [f32; 2] = [0.09, 0.055];
 /// How far outside a switch the finger must go before it can work it again.
 const CLEAR: f32 = 0.012;
 
@@ -39,7 +45,8 @@ fn target(world: &World, i: usize) -> Option<(Vec3, f32)> {
 fn lever(world: &World, i: usize) -> Vec3 { rig::thrown(world, i).translation.into() }
 
 /// With the controls in hand and in the air, the switches that stop engines
-/// and rotors answer the pointer only: a hand resting on a console must not.
+/// and rotors answer the pointer and a closed hand only: a finger that brushes
+/// a console must not.
 fn open(world: &World, seat: Seat, i: usize) -> bool {
     let s = &world.cockpit.switches[i];
     s.seat == seat && (world.on_ground || world.flying != Some(seat) || matches!(s.kind, Kind::Key | Kind::Button))
@@ -56,7 +63,9 @@ pub fn near(world: &World, seat: Seat, at: Vec3, reach: f32) -> Option<usize> {
 /// How far to lift a drawn fingertip at `at` so that it rests on the panel
 /// instead of going through it.
 pub fn rest(world: &World, seat: Seat, at: Vec3) -> Vec3 {
-    let Some(i) = near(world, seat, at, 0.03) else { return Vec3::ZERO };
+    let Some(i) = near(world, seat, at, 0.03) else {
+        return world.cockpit.glass_near(seat, at, 0.03).and_then(|(side, _, far)| world.cockpit.display(seat, side).map(|d| d.out() * (0.003 - far).max(0.0))).unwrap_or(Vec3::ZERO);
+    };
     let s = &world.cockpit.switches[i];
     if s.kind == Kind::Lever { return Vec3::ZERO; }
     let face = Vec3::from(s.face).normalize();
@@ -135,8 +144,8 @@ impl Grab {
     pub fn take(world: &World, seat: Seat, palm: Affine3A, tip: Option<Vec3>) -> Option<(Self, Option<Act>)> {
         let at = Vec3::from(palm.translation);
         let switches = &world.cockpit.switches;
-        let lever = (0..switches.len()).filter(|&i| switches[i].kind == Kind::Lever && open(world, seat, i))
-            .map(|i| (lever(world, i).distance(at), i)).filter(|(d, _)| *d < 0.09).min_by(|a, b| a.0.total_cmp(&b.0));
+        let lever = (0..switches.len()).filter(|&i| switches[i].kind == Kind::Lever && switches[i].seat == seat)
+            .map(|i| (lever(world, i).distance(at), i)).filter(|(d, _)| *d < REACHES[usize::from(!world.on_ground)]).min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, switch)) = lever { return Some((Grab::Lever { switch, from: at }, None)); }
         if let Some(i) = tip.and_then(|t| near(world, seat, t, 0.012)).filter(|&i| matches!(switches[i].kind, Kind::Toggle | Kind::Guarded)) {
             return Some((Grab::Spent, Some(Act::Press(i))));
@@ -148,12 +157,18 @@ impl Grab {
     }
 
     /// The hand is at `palm` now.
-    pub fn step(&mut self, palm: Vec3) -> Option<Act> {
+    pub fn step(&mut self, world: &World, palm: Vec3) -> Option<Act> {
         let Grab::Lever { switch, from } = self else { return None };
         // The quadrants lie on the consoles: forward is more.
         let moved = from.z - palm.z;
-        if moved.abs() < GATE { return None; }
-        from.z -= GATE * moved.signum();
+        let e = usize::from(world.cockpit.switches[*switch].id == "lever2");
+        let gate = if moved < 0.0 && !world.on_ground && world.systems.levers[e] == Lever::Idle { GATE * FIRM } else { GATE };
+        if moved.abs() < gate { return None; }
+        // At the end of its slot the lever stops and the hand goes on: back
+        // again it answers at once, not after all that way.
+        let stop = world.systems.levers[e] == if moved > 0.0 { Lever::Fly } else { Lever::Off };
+        if stop { from.z = palm.z; return None; }
+        from.z -= gate * moved.signum();
         Some(if moved > 0.0 { Act::Press(*switch) } else { Act::Back(*switch) })
     }
 }
@@ -237,22 +252,36 @@ mod tests {
         }
     }
 
+    fn up(l: Lever) -> Lever { if l == Lever::Off { Lever::Idle } else { Lever::Fly } }
+    fn down(l: Lever) -> Lever { if l == Lever::Fly { Lever::Idle } else { Lever::Off } }
+
     #[test]
-    fn a_closed_hand_moves_a_power_lever_through_its_gates_but_not_in_flight() {
+    fn a_closed_hand_moves_a_power_lever_both_ways_also_in_flight() {
+        for aloft in [false, true] {
+            let mut w = world();
+            let i = w.cockpit.find(Seat::Pilot, "lever1").unwrap();
+            if aloft { (w.on_ground, w.flying) = (false, Some(Seat::Pilot)); }
+            let palm = Affine3A::from_translation(lever(&w, i) + Vec3::new(-0.02, 0.01, 0.02));
+            let (mut grab, act) = Grab::take(&w, Seat::Pilot, palm, None).unwrap();
+            assert!(matches!(grab, Grab::Lever { switch, .. } if switch == i) && act.is_none());
+            let mut hand = Vec3::from(palm.translation);
+            let mut pull = |w: &mut World, z: f32| { hand.z += z; let act = grab.step(w, hand); match act { Some(Act::Press(_)) => w.systems.levers[0] = up(w.systems.levers[0]), Some(Act::Back(_)) => w.systems.levers[0] = down(w.systems.levers[0]), None => {} } act.is_some() };
+            assert!(!pull(&mut w, -0.01));
+            assert!(pull(&mut w, -0.025) && w.systems.levers[0] == Lever::Idle);
+            assert!(pull(&mut w, -0.030) && w.systems.levers[0] == Lever::Fly);
+            // It is at its end: the hand slides on, and back it answers at once.
+            assert!(!pull(&mut w, -0.08) && !pull(&mut w, -0.02));
+            assert!(pull(&mut w, 0.032 + 0.02) && w.systems.levers[0] == Lever::Idle);
+            // Off is a firm pull in the air.
+            assert_eq!(pull(&mut w, 0.032), !aloft);
+            assert!(!aloft || pull(&mut w, 0.05));
+            assert_eq!(w.systems.levers[0], Lever::Off);
+        }
+        // Not a hand beside it that closes for the lever for flying.
         let mut w = world();
+        (w.on_ground, w.flying) = (false, Some(Seat::Pilot));
         let i = w.cockpit.find(Seat::Pilot, "lever1").unwrap();
-        let palm = Affine3A::from_translation(lever(&w, i) + Vec3::new(-0.02, 0.01, 0.02));
-        let (mut grab, act) = Grab::take(&w, Seat::Pilot, palm, None).unwrap();
-        assert!(matches!(grab, Grab::Lever { switch, .. } if switch == i) && act.is_none());
-        let at = Vec3::from(palm.translation);
-        assert_eq!(grab.step(at - Vec3::Z * 0.01), None);
-        assert_eq!(grab.step(at - Vec3::Z * 0.035), Some(Act::Press(i)));
-        assert_eq!(grab.step(at - Vec3::Z * 0.035), None);
-        assert_eq!(grab.step(at - Vec3::Z * 0.065), Some(Act::Press(i)));
-        assert_eq!(grab.step(at - Vec3::Z * 0.025), Some(Act::Back(i)));
-        w.on_ground = false;
-        w.flying = Some(Seat::Pilot);
-        assert!(Grab::take(&w, Seat::Pilot, palm, None).is_none(), "the hand is after the power lever for flying");
+        assert!(Grab::take(&w, Seat::Pilot, Affine3A::from_translation(lever(&w, i) + Vec3::Y * 0.08), None).is_none());
         let bat = w.cockpit.find(Seat::Pilot, "battery").unwrap();
         assert_eq!(near(&w, Seat::Pilot, w.cockpit.switches[bat].at.into(), 0.05), None);
     }

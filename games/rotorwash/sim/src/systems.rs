@@ -34,7 +34,7 @@ pub struct Engine {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub enum Caution {
     ApuFuel, ApuNoPower, StartNoAir, StartLeverNotOff, RotorBrakeOn, HotStart1, HotStart2,
-    Gen1Off, Gen2Off, LowRotor, HighRotor, SasOff, ParkBrake, Eng1Out, Eng2Out,
+    EngineFailure, Gen1Off, Gen2Off, LowRotor, HighRotor, SasOff, ParkBrake, Eng1Out, Eng2Out,
 }
 
 impl Caution {
@@ -47,6 +47,7 @@ impl Caution {
             Caution::RotorBrakeOn => "ROTOR BRAKE ON",
             Caution::HotStart1 => "ENG 1 HOT START - LEVER OFF",
             Caution::HotStart2 => "ENG 2 HOT START - LEVER OFF",
+            Caution::EngineFailure => "ENGINE 1 FAILURE",
             Caution::Gen1Off => "GEN 1 OFF",
             Caution::Gen2Off => "GEN 2 OFF",
             Caution::LowRotor => "LOW ROTOR RPM",
@@ -58,7 +59,7 @@ impl Caution {
         }
     }
     /// Warnings (red) as opposed to cautions (amber).
-    pub fn warning(self) -> bool { matches!(self, Caution::HotStart1 | Caution::HotStart2 | Caution::LowRotor | Caution::Eng1Out | Caution::Eng2Out) }
+    pub fn warning(self) -> bool { matches!(self, Caution::EngineFailure | Caution::HotStart1 | Caution::HotStart2 | Caution::LowRotor | Caution::Eng1Out | Caution::Eng2Out) }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -84,6 +85,9 @@ pub struct Systems {
     pub avionics: f32,
     /// Rotor speed, 1 = 100 %.
     pub nr: f32,
+    /// Shot up so badly that engine 1 gives nothing. The other then gives all it
+    /// has, enough to fly on, until the damage has worn off.
+    pub shot_up: bool,
     /// Cautions active this tick, sorted.
     pub cautions: Vec<Caution>,
     /// Cautions from a refused action, shown for a few seconds.
@@ -99,7 +103,7 @@ impl Default for Systems {
     fn default() -> Self {
         Self { battery: false, boost_pump: false, apu_switch: false, apu: 0.0, rotor_brake: true, gens: [false; 2], levers: [Lever::Off; 2],
             engines: [Engine { tgt: 15.0, ..Default::default() }; 2], sas: false, anti_collision: false, nav_lights: false, park_brake: true, master_arm: false, gun: false,
-            mfd: [[false; 2]; 2], avionics: 0.0, nr: 0.0, cautions: Vec::new(), transient: Vec::new(), master_caution: false, acknowledged: Vec::new() }
+            mfd: [[false; 2]; 2], avionics: 0.0, nr: 0.0, shot_up: false, cautions: Vec::new(), transient: Vec::new(), master_caution: false, acknowledged: Vec::new() }
     }
 }
 
@@ -187,11 +191,12 @@ impl Systems {
                     if e.ng < 0.18 && assist == 0.0 { e.state = EngineState::Failed; }
                 }
                 EngineState::Running => {
-                    let target = match lever { Lever::Fly => 0.86 + 0.12 * e.torque, Lever::Idle => 0.69, Lever::Off => 0.0 };
-                    e.ng = approach(e.ng, target, 0.08, dt);
-                    let tgt = 520.0 + 300.0 * e.torque + if lever == Lever::Fly { 60.0 } else { 0.0 };
+                    let out = self.shot_up && i == 0;
+                    let target = if out { 0.3 } else { match lever { Lever::Fly => 0.86 + 0.12 * e.torque, Lever::Idle => 0.69, Lever::Off => 0.0 } };
+                    e.ng = approach(e.ng, target, if out { 0.3 } else { 0.08 }, dt);
+                    let tgt = if out { 910.0 } else { 520.0 + 300.0 * e.torque + if lever == Lever::Fly { 60.0 } else { 0.0 } };
                     e.tgt = approach(e.tgt, tgt, 60.0, dt);
-                    torque_max += match lever { Lever::Fly => 0.62, Lever::Idle => 0.12, Lever::Off => 0.0 };
+                    torque_max += match lever { _ if out => 0.0, Lever::Fly if self.shot_up => 1.24, Lever::Fly => 0.62, Lever::Idle => 0.12, Lever::Off => 0.0 };
                 }
                 EngineState::Off | EngineState::Failed => {
                     e.ng = approach(e.ng, 0.0, 0.05, dt);
@@ -206,7 +211,7 @@ impl Systems {
         // Rotor: the governor holds 100 % Nr in FLY (about 68 % at idle) within
         // the torque the engines have. The brake holds a stopped rotor.
         let load = crate::flight::rotor_load(collective, self.nr);
-        let running: Vec<usize> = (0..2).filter(|&i| self.engines[i].state == EngineState::Running && self.levers[i] != Lever::Off).collect();
+        let running: Vec<usize> = (0..2).filter(|&i| self.engines[i].state == EngineState::Running && self.levers[i] != Lever::Off && !(self.shot_up && i == 0)).collect();
         let fly = running.iter().any(|&i| self.levers[i] == Lever::Fly);
         let target = if fly { 1.0 } else if !running.is_empty() { 0.68 } else { 0.0 };
         let mut drive = 0.0;
@@ -215,7 +220,7 @@ impl Systems {
             drive = want.clamp(0.0, torque_max);
             let share = drive / running.len() as f32;
             for &i in &running {
-                let per = match self.levers[i] { Lever::Fly => 0.62, _ => 0.12 };
+                let per = match self.levers[i] { Lever::Fly if self.shot_up => 1.24, Lever::Fly => 0.62, _ => 0.12 };
                 self.engines[i].torque = (share / per).clamp(0.0, 1.0);
             }
         }
@@ -232,6 +237,7 @@ impl Systems {
         // Cautions.
         let mut c = Vec::new();
         if self.dc() {
+            if self.shot_up { c.push(Caution::EngineFailure); }
             if self.rotor_brake && !running.is_empty() { c.push(Caution::RotorBrakeOn); }
             for i in 0..2 {
                 if !self.generator(i) && self.engines[i].state == EngineState::Running { c.push(if i == 0 { Caution::Gen1Off } else { Caution::Gen2Off }); }

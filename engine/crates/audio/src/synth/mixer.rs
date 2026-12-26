@@ -6,9 +6,9 @@
 //! be dropped off the audio thread.
 use super::patch::{CompiledPatch, PatchSource, Voice};
 use super::reverb::Reverb;
-use super::spatial::{place_into, Ear, Falloff, Layout, Place, MAX_SPEAKERS};
+use super::spatial::{bearing, place_into, Shade, Ear, Falloff, Layout, Place, MAX_SPEAKERS};
 use super::BLOCK;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
@@ -61,6 +61,13 @@ impl Handle {
     pub fn id(&self) -> u32 { self.id }
 }
 
+/// Only allocated for voices whose caller needs to wait for the mixer.
+pub struct Completion(Arc<AtomicBool>);
+
+impl Completion {
+    pub fn finished(&self) -> bool { self.0.load(Ordering::Relaxed) }
+}
+
 /// A compressor on the master: above `threshold` (dB) the level rises
 /// 1/`ratio` as fast; gain reduction recovers with `release` (s). Attack is
 /// immediate (peak).
@@ -109,6 +116,7 @@ impl Default for Cull {
 
 struct Playing {
     id: u32,
+    done: Option<Arc<AtomicBool>>,
     voice: Voice,
     play: Play,
     /// Samples to wait before starting (sound travel).
@@ -121,6 +129,7 @@ struct Playing {
     lp_target: f32,
     shelf_lp: f32,
     shelf: f32,
+    shade: Shade,
     stopping: bool,
 }
 
@@ -207,13 +216,26 @@ pub fn mixer(layout: Layout, max_voices: usize, sr: f32) -> (SoundSender, Mixer)
 impl SoundSender {
     /// Start a patch. The voice is built here, on the calling thread.
     pub fn play(&self, patch: &Arc<impl PatchSource>, params: &[(&str, f32)], play: Play) -> Handle {
+        self.start(patch, params, play, None)
+    }
+
+    /// Like play, with a receipt that becomes ready after the last block,
+    /// including when stopped, stolen or culled. Independent of game time.
+    pub fn play_tracked(&self, patch: &Arc<impl PatchSource>, params: &[(&str, f32)], play: Play) -> (Handle, Completion) {
+        let done = Arc::new(AtomicBool::new(false));
+        (self.start(patch, params, play, Some(done.clone())), Completion(done))
+    }
+
+    fn start(&self, patch: &Arc<impl PatchSource>, params: &[(&str, f32)], play: Play, done: Option<Arc<AtomicBool>>) -> Handle {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         // Resampling by rate: the voice runs at sr / pitch and plays at sr.
         let voice = patch.voice(params, play.seed, self.sr / play.pitch.clamp(0.05, 20.0));
         let patch = voice.patch.clone();
-        let p = Box::new(Playing { id, voice, play, wait: 0, gains: [0.0; MAX_SPEAKERS], prev: [0.0; MAX_SPEAKERS], lp: 0.0, lp_hz: 20_000.0, lp_target: 20_000.0,
-            shelf_lp: 0.0, shelf: 1.0, stopping: false });
-        let _ = self.tx.send(Cmd::Play(p));
+        let p = Box::new(Playing { id, done, voice, play, wait: 0, gains: [0.0; MAX_SPEAKERS], prev: [0.0; MAX_SPEAKERS], lp: 0.0, lp_hz: 20_000.0, lp_target: 20_000.0,
+            shelf_lp: 0.0, shelf: 1.0, shade: Shade::new(), stopping: false });
+        if let Err(e) = self.tx.send(Cmd::Play(p)) {
+            if let Cmd::Play(p) = e.0 { p.finish(); }
+        }
         Handle { id, patch }
     }
     /// Glide a parameter to `value` over the next block.
@@ -244,6 +266,12 @@ impl SoundSender {
     pub fn sample_rate(&self) -> f32 { self.sr }
 }
 
+impl Playing {
+    fn finish(&self) {
+        if let Some(done) = &self.done { done.store(true, Ordering::Relaxed); }
+    }
+}
+
 impl Mixer {
     pub fn channels(&self) -> usize { self.layout.channels() }
     pub fn active(&self) -> usize { self.voices.len() }
@@ -252,7 +280,10 @@ impl Mixer {
     /// (taking it out; without it they are dropped here).
     pub fn take_trash(&mut self) -> Option<Receiver<Garbage>> { self.trash_rx.take() }
 
-    fn bin(&self, g: Trash) { if self.trash_rx.is_none() { let _ = self.trash.send(Garbage(g)); } }
+    fn bin(&self, g: Trash) {
+        if let Trash::Voice(v) = &g { v.finish(); }
+        if self.trash_rx.is_none() { let _ = self.trash.send(Garbage(g)); }
+    }
 
     fn drain(&mut self) {
         while let Ok(c) = self.rx.try_recv() {
@@ -272,6 +303,7 @@ impl Mixer {
                     }
                     place_voice(&self.layout, &self.ears, &mut p);
                     p.prev = p.gains;
+                    p.shade.jump();
                     p.lp_hz = p.lp_target;
                     if p.play.sound_delay { p.wait = (self.dist(&p) / 343.0 * self.sr) as usize; }
                     p.lp = 0.0;
@@ -339,6 +371,10 @@ impl Mixer {
         // Low-pass glide: Godot's raytraced muffle moves 1 - e^(-5 dt) in log2 Hz.
         let glide = 1.0 - (-5.0 * dt).exp();
         let shelf_a = 1.0 - (-std::f32::consts::TAU * 8000.0 / sr).exp();
+        let phones = self.layout.is_headphones();
+        let split = 1.0 - (-std::f32::consts::TAU * 1100.0 / sr).exp();
+        // A head turns smoothly: 10 ms to a new direction.
+        let turn = 1.0 - (-1.0 / (0.010 * sr)).exp();
         let mut k = 0;
         while k < self.voices.len() {
             let p = &mut self.voices[k];
@@ -358,9 +394,10 @@ impl Mixer {
                 if shelf < 0.999 { p.shelf_lp += shelf_a * (v - p.shelf_lp); v = p.shelf_lp + shelf * (v - p.shelf_lp); }
                 let v = v * g;
                 let t = s as f32 / BLOCK as f32;
+                let ears = if phones { p.shade.next(v, sr, split, turn) } else { [v; 2] };
                 for c in 0..ch.min(MAX_SPEAKERS) {
                     let gc = p.prev[c] + (p.gains[c] - p.prev[c]) * t;
-                    self.block[s * ch + c] += v * gc;
+                    self.block[s * ch + c] += if phones { ears[c] } else { v } * gc;
                 }
                 self.send[s] += v * rv * near;
                 self.hall_send[s] += pre * tail;
@@ -453,6 +490,7 @@ impl crate::Source for Mixer {
 fn place_voice(layout: &Layout, ears: &[Ear], p: &mut Playing) {
     let ch = layout.channels().min(MAX_SPEAKERS);
     let (lp, d) = place_into(layout, ears, p.play.place, &p.play.falloff, p.play.spread, p.play.lfe, p.play.occlusion, &mut p.gains[..ch]);
+    if layout.is_headphones() { p.shade.turn(bearing(ears, p.play.place, p.play.spread)); }
     p.lp_target = lp;
     p.shelf = 10f32.powf(p.play.falloff.shelf_db(d) / 20.0);
 }

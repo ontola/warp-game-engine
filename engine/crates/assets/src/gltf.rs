@@ -421,10 +421,15 @@ fn read_parts(scene: &mut Scene, bytes: &[u8], path: &Path, geometry: bool) -> R
             }
             flags |= scene.add_car_material(car_surface(car, [f[0], f[1], f[2]], pbr.roughness_factor(), pbr.metallic_factor())?);
         }
+        // A map that says nothing of it is metal says so for the whole
+        // material: shading without material maps (weak devices, the compact
+        // pass) has only the factor, and that is 1 when a file leaves it out.
+        let no_metal = usize::try_from(layer).ok().and_then(|l| scene.textures.get(l)?.orm.as_ref())
+            .is_some_and(|o| pbr.metallic_roughness_texture().is_some() && o.pixels().all(|p| p[2] < 32));
         let id = scene.add_material(Material { tint: [f[0], f[1], f[2]], layer, roughness: pbr.roughness_factor(), flags, scale,
             // On bark the word is its kind (Look::bark), furrowed here; on
             // thin foliage its breadth, needles here.
-            metal: if layer == BARK_LAYER || flags & THIN_FOLIAGE != 0 { 0.0 } else { pbr.metallic_factor() } });
+            metal: if layer == BARK_LAYER || flags & THIN_FOLIAGE != 0 || no_metal { 0.0 } else { pbr.metallic_factor() } });
         // Glass and other see-through surfaces: the sorted forward pass,
         // never a shadow caster or light blocker in the room bake.
         if m.alpha_mode() == ::gltf::material::AlphaMode::Blend { scene.set_material_blend(id, f[3], m.double_sided()); }

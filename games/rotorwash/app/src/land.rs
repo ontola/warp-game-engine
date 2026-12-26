@@ -47,10 +47,17 @@ pub struct Memory { land: Option<(u32, usize)>, fine: Lattice, coarse: Lattice, 
 impl Memory {
     /// The tree at `foot` is down.
     pub fn felled(&mut self, foot: Vec3) { for w in self.woods.values_mut() { w.retain(|t| t.foot != foot); } }
+    /// The trees at `feet` stand again.
+    pub fn raised(&mut self, feet: &[Vec3]) {
+        let tile = |v: f32| (v / WOOD).floor() as i32;
+        for f in feet { self.woods.remove(&(tile(f.x), tile(f.z))); }
+    }
     /// The bare land under something that falls.
     pub fn under(&mut self, fly: &Fly, x: f32, z: f32) -> f32 { self.fallen.height(x, z, |x, z| fly.ground(x, z)) }
     /// About as high as the bare land: remembered eight metres apart.
     pub fn rough(&mut self, fly: &Fly, x: f32, z: f32) -> f32 { self.coarse.height(x, z, |x, z| fly.ground(x, z)) }
+    /// Some of them broke.
+    pub fn rebuilt(&mut self, houses: &Houses) { self.houses = houses.clone(); }
     /// Houses stand on the land: whatever asks for its height gets their roofs.
     pub fn with(houses: &Houses) -> Self { Self { houses: houses.clone(), ..Default::default() } }
 }
@@ -74,9 +81,12 @@ impl<'a> Land<'a> {
 
 impl Ground for Land<'_> {
     fn height(&self, x: f32, z: f32) -> f32 {
-        let exact = |x, z| self.fly.ground(x, z);
-        let land = if (Vec2::new(x, z) - self.centre).abs().max_element() > NEAR { exact(x, z) } else { self.memory.borrow_mut().fine.height(x, z, exact) };
+        let land = self.land(x, z);
         self.houses.roof(x, z).map_or(land, |r| r.max(land))
+    }
+    fn land(&self, x: f32, z: f32) -> f32 {
+        let exact = |x, z| self.fly.ground(x, z);
+        if (Vec2::new(x, z) - self.centre).abs().max_element() > NEAR { exact(x, z) } else { self.memory.borrow_mut().fine.height(x, z, exact) }
     }
     /// The rough heights lie eight metres apart: a crag between two of them is lower than this.
     fn holds(&self, p: Vec3) -> bool { p.y <= self.about(p.x, p.z) + 24.0 && p.y <= self.height(p.x, p.z) }

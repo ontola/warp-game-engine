@@ -973,6 +973,28 @@ impl Scene {
         self.meshes.len() - 1
     }
 
+    /// Meshes cut out of `whole`, which is in the scene already: they use its
+    /// vertices wherever theirs are the same, and each other's.
+    pub fn add_meshes_out_of(&mut self, whole: usize, meshes: &[ClusterMesh]) -> Vec<usize> {
+        let key = |v: &Vertex| -> [u32; 8] { bytemuck::cast(*v) };
+        let mut known = HashMap::new();
+        let m = &self.meshes[whole];
+        for c in &self.clusters[m.first_cluster as usize..(m.first_cluster + m.cluster_count) as usize] {
+            let tris = &self.tris[c.first_tri as usize..(c.first_tri + c.tri_count) as usize];
+            let used = tris.iter().map(|t| (t & 255).max(t >> 8 & 255).max(t >> 16 & 255) + 1).max().unwrap_or(0);
+            for &v in &self.cluster_verts[c.first_vert as usize..(c.first_vert + used) as usize] { known.entry(key(&self.vertices[v as usize])).or_insert(v); }
+        }
+        meshes.iter().map(|m| {
+            let to: Vec<u32> = m.vertices.iter().map(|v| *known.entry(key(v)).or_insert_with(|| { self.vertices.push(*v); self.vertices.len() as u32 - 1 })).collect();
+            let own = ClusterMesh { vertices: Vec::new(), cluster_verts: Vec::new(), tris: m.tris.clone(), clusters: m.clusters.clone(), ..*m };
+            let first = self.cluster_verts.len();
+            let mesh = self.add_mesh(&own);
+            self.cluster_verts.extend(m.cluster_verts.iter().map(|v| to[*v as usize]));
+            debug_assert!(self.clusters.last().is_none_or(|c| c.first_vert as usize >= first));
+            mesh
+        }).collect()
+    }
+
     /// Reuse all vertices and triangle indices with a new material assignment.
     /// Only the cluster descriptors contain material IDs and need a second copy.
     pub fn mesh_with_materials(&mut self, mesh: usize, replacements: &[(u32, u32)]) -> usize {

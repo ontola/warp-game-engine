@@ -32,7 +32,7 @@ fn main() -> Result<(), String> {
         let half = Vec2::splat((ring(i) * 4.0).round() / 4.0);
         let still = i % 7 == 0;
         Walk { middle: Vec3::ZERO, yaw: 0.3, half, along: dice(i, 5) * half.x * 8.0, since: 0.0, walk: if still { 0.0 } else { (1.1 + 0.5 * dice(i, 6)) * if i % 2 == 0 { 1.0 } else { -1.0 } },
-            run: 0.0, runs: 0.0, facing: if still { dice(i, 7) * 6.0 } else { 0.0 }, down: false }
+            run: 0.0, runs: 0.0, facing: if still { dice(i, 7) * 6.0 } else { 0.0 }, down: false, part: Default::default() }
     }).collect();
     for (i, w) in walks.iter_mut().enumerate() {
         if i % 3 == 0 { w.flee(Vec3::new(4.0, 0.0, 4.0), 4.6, 5.0, now - 2.0); }

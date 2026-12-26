@@ -368,6 +368,9 @@ builds voices and sends them; the audio thread only mixes, and hands
 finished voices back so they are dropped elsewhere.
 `SoundSender::play` accepts `Arc<CompiledPatch>` and the original
 `Arc<Patch>` API; the latter prepares a snapshot on each call.
+For a sequence of sounds, `play_tracked` also returns a `Completion`.
+Its `finished()` follows the mixer's last block, even when the game catches
+up several ticks at once. Stopped, culled and stolen voices also finish.
 
 ```rust
 let (tx, mut mix) = synth::mixer(Layout::surround71(), 256, 48_000.0);
@@ -389,6 +392,12 @@ What it does with each voice:
 - **Layouts:** mono, stereo, quad, 5.1 (L R C LFE Ls Rs) and 7.1 (L R C
   LFE Lb Rb Ls Rs), or any ring of up to 16 speakers given by azimuth.
   `Layout::for_channels(n)` picks the usual one for a device.
+- **Headphones:** `Layout::headphones()` for a headset. Stereo is made for
+  speakers in a room, where both ears hear both; on headphones it leaves one
+  ear without a sound that comes from the side. Here both ears hear all of
+  it: the far one up to 0.65 ms later, 3 dB softer in the lows and about
+  15 dB in the highs, and what is behind a little duller. `spread` takes the
+  direction away.
 - **Panning:** pairwise constant-power amplitude panning between the two
   speakers around the source on the horizontal ring (VBAP), blended toward
   all speakers by `spread`. Stereo folds sounds behind onto the front. The

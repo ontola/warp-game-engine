@@ -104,11 +104,21 @@ pub struct Lift { pub up: f32, pub flow: f32, pub slope: Vec2 }
 impl Rivers {
     /// The rivers within `half` metres of `centre`, made to fall.
     pub fn trace(seed: u32, style: &Style, centre: Vec2, half: f32) -> Self {
+        Self::along(&courses(seed, style, centre, half), centre, half)
+    }
+
+    /// The same for [`courses`] found before.
+    pub fn along(courses: &[Course], centre: Vec2, half: f32) -> Self { Self::graded(courses, centre, half, |_| None, f32::MAX) }
+
+    /// And a river that passes where `held` gives it a height (a town, say) runs
+    /// there at that height, and falls no steeper than `grade` before and after:
+    /// the valley comes along.
+    pub fn graded(courses: &[Course], centre: Vec2, half: f32, held: impl Fn(Vec2) -> Option<f32>, grade: f32) -> Self {
         let n = (2.0 * half / CELL).ceil() as usize + 1;
         let origin = centre - Vec2::splat(half);
         // Per node: summed weight, lift and flow, and the nearest river.
         let mut sums = vec![([0.0f32; 3], f32::MAX); n * n];
-        let traced: Vec<_> = courses(seed, style, centre, half).into_iter().map(|c| { let (levels, flow) = falling(&c); (c, levels, flow) }).collect();
+        let traced: Vec<_> = courses.iter().map(|c| { let (mut levels, flow) = falling(c); ease(c, &mut levels, &held, grade); (c.clone(), levels, flow) }).collect();
         for (course, levels, flow) in &traced {
             for (i, p) in course.points.iter().enumerate() {
                 let at = (*p - origin) / CELL;
@@ -199,6 +209,42 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Bring `levels` to the heights that are `held`, and the rest within `grade` of them
+/// and of each other. Leaves a course alone that passes none.
+fn ease(course: &Course, levels: &mut [f32], held: &impl Fn(Vec2) -> Option<f32>, grade: f32) {
+    let fixed: Vec<Option<f32>> = course.points.iter().map(|p| held(*p)).collect();
+    if fixed.iter().all(|f| f.is_none()) { return; }
+    let n = levels.len();
+    let mut along = vec![0.0f32; n];
+    for i in 1..n { along[i] = along[i - 1] + course.points[i].distance(course.points[i - 1]); }
+    // The highest line under and the lowest over all of it that keep to the grade.
+    let sweep = |from: &[f32], low: bool| {
+        let mut y = from.to_vec();
+        let pick = |a: f32, b: f32| if low { a.min(b) } else { a.max(b) };
+        let step = |i: usize, j: usize| (along[i] - along[j]).abs() * if low { grade } else { -grade };
+        for i in 1..n { y[i] = pick(y[i], y[i - 1] + step(i, i - 1)); }
+        for i in (0..n - 1).rev() { y[i] = pick(y[i], y[i + 1] + step(i, i + 1)); }
+        y
+    };
+    let (under, over) = (sweep(levels, true), sweep(levels, false));
+    let middle: Vec<f32> = under.iter().zip(&over).map(|(a, b)| (a + b) * 0.5).collect();
+    let bound = |none: f32| fixed.iter().map(|f| f.unwrap_or(none)).collect::<Vec<f32>>();
+    let (top, bottom) = (sweep(&bound(f32::MAX), true), sweep(&bound(f32::MIN), false));
+    let mut y: Vec<f32> = (0..n).map(|i| fixed[i].unwrap_or(middle[i].max(bottom[i]).min(top[i]))).collect();
+    // A river that would dip before a place held above it fills up to there.
+    let mut from = 0;
+    while from + 1 < n {
+        let first = (from + 1..n).find(|&i| levels[i] != levels[from]).unwrap_or(n - 1);
+        let falls = levels[first] <= levels[from];
+        let to = (first..n - 1).find(|&i| if falls { levels[i + 1] > levels[i] } else { levels[i + 1] < levels[i] }).unwrap_or(n - 1);
+        if falls { for i in (from..to).rev() { y[i] = y[i].max(y[i + 1]); } }
+        else { for i in from + 1..=to { y[i] = y[i].max(y[i - 1]); } }
+        from = to;
+    }
+    // And one pass filled up does not stand as a step beside the next stretch.
+    for (level, (y, top)) in levels.iter_mut().zip(sweep(&y, false).into_iter().zip(&top)) { *level = y.min(*top); }
+}
+
 /// The profile nearest to a course's own that falls from every pass to every
 /// hollow, and the share of water along it.
 fn falling(course: &Course) -> (Vec<f32>, Vec<f32>) {
@@ -255,6 +301,22 @@ fn fall(v: &mut [f32]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_river_is_held_where_a_town_is_and_eases_to_the_rest() {
+        // Falls 40 m in its first 500, and again further on.
+        let points: Vec<Vec2> = (0..400).map(|k| Vec2::new(k as f32 * 10.0, 0.0)).collect();
+        let own: Vec<f32> = points.iter().map(|p| 300.0 - (p.x / 1500.0).floor() * 80.0).collect();
+        let c = Course { points: points.clone(), levels: own.clone(), closed: false };
+        let mut y = own.clone();
+        ease(&c, &mut y, &|p| (1800.0..2400.0).contains(&p.x).then_some(250.0), 0.09);
+        assert!(points.iter().zip(&y).filter(|(p, _)| (1800.0..2400.0).contains(&p.x)).all(|(_, y)| *y == 250.0));
+        assert!(y.windows(2).all(|w| w[0] >= w[1] - 1e-3 && w[0] - w[1] <= 0.9 + 1e-3), "{y:?}");
+        assert!((y[0] - 300.0).abs() < 1.0);
+        let mut same = own.clone();
+        ease(&c, &mut same, &|_| None, 0.09);
+        assert_eq!(same, own);
+    }
 
     /// Walking down any river its water never climbs, but for a hollow it
     /// ends in; and where it crosses a pass there is no water.

@@ -60,10 +60,39 @@ sound("ground", function()
     return (square(1480) * 0.35 + sine(1480) + sine(2220) * 0.5) * expr("smoothstep(0, 0.002, t) * (1 - smoothstep(0.075, 0.09, t))") * 0.4
 end)
 
--- A missile is coming: a falling, rasping chirp, nothing like the ground's beep.
+-- What makes an alarm bite: tones that clash (a semitone, a tritone), driven
+-- hard and chopped faster than an ear can follow at ease.
+local function clash(low, chop)
+    local tones = square(low) * 0.42 + square(low * 1.0595) * 0.38 + square(low * 1.4142) * 0.34 + sine(low * 2.12) * 0.3
+    return drive(tones, 2.2) * expr("0.35 + 0.65 * step(0.42, fract(t * c))", { c = chop })
+end
+
+-- A missile is coming: a shriek of clashing tones that leaps up and down,
+-- played end to end until it is gone.
 sound("incoming", function()
-    length(0.15)
-    return (square(expr("1050 - 3600 * t")) * 0.45 + square(expr("2110 - 7200 * t")) * 0.25 + sine(expr("1050 - 3600 * t"))) * expr("smoothstep(0, 0.002, t) * (1 - smoothstep(0.10, 0.13, t))") * 0.42
+    length(0.36)
+    local low = expr("690 + 290 * step(0.17, t) - 140 * smoothstep(0, 0.17, t) * (1 - step(0.17, t))")
+    return highpass(clash(low, 23), 420) * expr("smoothstep(0, 0.003, t) * (1 - smoothstep(0.32, 0.355, t))") * 0.5
+end)
+
+-- An engine is gone: two low clashing blasts and a rattling bell over them, on
+-- and on. urge: 0..1, how loud it still is after the crew has heard it.
+sound("engine_fail", function()
+    loop()
+    local urge = lowpass1(param("urge", 1), 1.5)
+    local turn = expr("step(0.5, fract(t * 1.7))")
+    local blast = lowpass(clash(expr("311 + 104 * x", { x = turn }), 11), 3000)
+    local bell = modal(highpass(noise(), 1500) * expr("exp(-fract(t * 13.6) * 28)"), 1870, 1, { { 1, 0.07, 0.6 }, { 1.504, 0.05, 0.45 }, { 2.77, 0.03, 0.25 } })
+    return (blast * 0.42 + bell * 0.3) * urge * adsr(0.01, 0.1, 1, 0.15) * 0.62
+end)
+
+-- Shot down: everything that can warn does, higher and higher to the ground.
+sound("going_down", function()
+    loop()
+    local rise = expr("1 + 0.16 * min(t, 6)")
+    local siren = clash(expr("430 * r * (1 + 0.42 * abs(2 * fract(t * 2.3) - 1))", { r = rise }), 17)
+    local low = lowpass(clash(expr("196 * r", { r = rise }), 7), 1500)
+    return highpass(siren * 0.42 + low * 0.4, 130) * adsr(0.01, 0.1, 1, 0.05) * 0.68
 end)
 
 -- The tracker has the target: two quick rising pips.

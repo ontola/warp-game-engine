@@ -207,6 +207,9 @@ pub(crate) struct Fly {
     /// The GPU, cloned from the first frame, for building renderers off the
     /// frame thread.
     pub(crate) gpu: Option<render::Gpu>,
+    /// How many patches of ground there is room for on a device that binds
+    /// 128 MB of a buffer, when a game brings much geometry of its own.
+    pub(crate) small_pool: Option<u32>,
     /// Draw without a scene while the first one builds, for a host with its
     /// own loading screen, instead of waiting for it inside the frame.
     pub(crate) patient: bool,
@@ -286,7 +289,7 @@ impl Fly {
     pub(crate) fn unbuilt(seed: u32, style: usize, world: World) -> Self {
         Fly { inspector: None, seed, style, pos: Vec3::ZERO, prev: Vec3::ZERO, yaw: 0.6, pitch: -0.15, turn: (0.0, 0.0), speed: 40.0, last_action: "Ready".into(), hug: None, wheel: 0.0,
             sites: None, cards: None, felling: Default::default(), felled_planted: 0, seconds: None, card_fade: None, sites_building: None,
-            building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, patient: false, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
+            building: None, building_for: (seed, style), building_started: web_time::Instant::now(), shown: (seed, style), lift_on_swap: false, gpu: None, small_pool: None, patient: false, stale: false, world, built_world: world, world_at: None, sun_building:None, forest_at:None, grass_cells:GrassCells::default(), forest_building:None, forest_material:None, terrain_settings: Settings::default(), terrain: None, light: Lighting::default(), stats: Stats::default(), last_updates: [0.0;2], jumps: 0, fps: 0.0, worst_ms: 0.0, ticks: 0, wind: std::env::args().collect::<Vec<_>>().windows(2).find(|w| w[0] == "--wind").and_then(|w| w[1].parse::<f32>().ok()).unwrap_or(0.4).clamp(0.0, 1.0),
             track: std::env::args().any(|a| a == "--track"), regions: None, town: std::env::args().any(|a| a == "--town"), constraints: None,
             upscale: Default::default(), pads: Vec::new(), zones: Vec::new(), rivers: None, tree_sizes: Default::default(), roads: Vec::new(), scene_extra: None, extra: None, warm: None, warmed: false, views: Vec::new(), terrain_views: Vec::new() }
     }
@@ -385,6 +388,19 @@ impl Fly {
         let felled = felling::Felled::new(base, height, away, |x, z| self.ground(x, z), since);
         self.felling.add(tree.id, felled);
         true
+    }
+
+    /// The trees that are down now, for [`Fly::raise`].
+    #[allow(dead_code)]
+    pub(crate) fn felled(&self) -> Vec<u64> { self.felling.ids() }
+
+    /// All felled trees but `felled` stand again at once, without building
+    /// the scene anew. Gives their feet.
+    #[allow(dead_code)]
+    pub(crate) fn raise(&mut self, felled: &[u64]) -> Vec<Vec3> {
+        let feet = self.felling.keep(felled);
+        if !feet.is_empty() { self.felled_planted = usize::MAX; }
+        feet
     }
 
     /// Every felled tree stands again (a new round).
@@ -502,10 +518,12 @@ impl Fly {
         self.forest_building=None;self.sun_building=None;
         let (tx, rx) = channel();
         let (gpu, settings, extra) = (self.gpu.clone(), self.terrain_settings, self.scene_extra.clone());
+        let small = render::gpu::largest_binding() < 256 << 20;
+        let patches = self.small_pool.filter(|_| small).unwrap_or(POOL);
         let (warm, terrain_views) = (self.warm.clone(), self.terrain_views.clone());
         background(move || {
             let started = web_time::Instant::now();
-            let ready = build_scene(seed, style, &lands, &env, &palette, sun_degrees(&env), pos, world, track).map(|(mut scene, light, pool, at)| {
+            let ready = build_scene(seed, style, &lands, &env, &palette, sun_degrees(&env), pos, world, track, patches).map(|(mut scene, light, pool, at)| {
                 let extra = extra.map(|add| add(&mut scene));
                 let scene_ms = started.elapsed().as_secs_f64() * 1000.0;
                 let renderer_started = web_time::Instant::now();
@@ -1039,7 +1057,7 @@ fn buildings(scene: &mut Scene, world: &Constraints, seed: u32, style: &Style) {
     }
 }
 
-fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &render::biome::Environment, palette: &VegetationStyle, sun: (f32, f32), centre: Vec3, world: World, track: Option<Arc<Constraints>>) -> Built {
+fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &render::biome::Environment, palette: &VegetationStyle, sun: (f32, f32), centre: Vec3, world: World, track: Option<Arc<Constraints>>, patches: u32) -> Built {
     let mut grass = GrassCells::default();
     // A forest of grown pines paints its far part with their measured crowns
     // (cover, height, colour) instead of the biome's generic canopy.
@@ -1106,7 +1124,7 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
         // Terrain writes a fixed vertex prefix after the model catalog. Keep
         // space for both that prefix and the paged copies of all 24 forms.
         let prefix = scene.vertices.len() as u32;
-        forest.source_budget.vertices = forest.source_budget.vertices.max(POOL * 81 + 2 * prefix);
+        forest.source_budget.vertices = forest.source_budget.vertices.max(patches * 81 + 2 * prefix);
         // All 24 models are selectable without notice. Load their cuts before
         // presenting the first frame if the device can fit the catalog.
         forest.preload_pages = true;
@@ -1116,7 +1134,7 @@ fn build_scene(seed: u32, style: Style, lands: &render::biome::Lands, env: &rend
         forest.page_budget.uploads = 256;
         forest.page_budget.upload_bytes = 24 << 20;
     }
-    let mut pool = layers.build(&mut scene, POOL, material, seed, style);
+    let mut pool = layers.build(&mut scene, patches, material, seed, style);
     if world.grass {
         let tint = std::env::var("KERN_GRASS_PROXY").ok().and_then(|v| {
             v.split(',').map(|x| x.trim().parse::<f32>()).collect::<Result<Vec<_>, _>>().ok()?.try_into().ok()

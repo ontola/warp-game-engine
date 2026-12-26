@@ -23,6 +23,9 @@ mod camp;
 mod craters;
 mod displays;
 mod fate;
+mod breaches;
+mod ruins;
+mod fingers;
 mod game;
 mod hands;
 mod kit;
@@ -30,6 +33,7 @@ mod land;
 mod menu;
 mod posture;
 mod models;
+mod radio;
 mod rig;
 mod soldiers;
 mod sound;
@@ -68,7 +72,7 @@ fn main() -> Result<(), String> {
         hot: has("--hot"),
         at_objective: has("--at-objective"),
         sortie: match (has("--city"), has("--escort")) { _ if has("--guns") => Some(menu::Sortie::Guns), _ if has("--pass") => Some(menu::Sortie::Pass), _ if has("--camp") => Some(menu::Sortie::Camp), _ if has("--protest") => Some(menu::Sortie::Protest), (true, _) => Some(menu::Sortie::City), (_, true) => Some(menu::Sortie::Escort), _ => None },
-        cars: arg("--cars").map_or(Ok(520), |s| s.parse().map_err(|_| "--cars N"))?,
+        cars: arg("--cars").map_or(Ok(1200), |s| s.parse().map_err(|_| "--cars N"))?,
         people: arg("--people").map(|s| s.parse().map_err(|_| "--people N")).transpose()?,
         remember: arg("--do").is_none() && arg("--frames").is_none(),
         ai: arg("--ai").is_none_or(|v| v != "off"),
@@ -77,6 +81,8 @@ fn main() -> Result<(), String> {
     };
     // The aircraft alone under a plain sky: seconds instead of a minute.
     if let Some(shots) = arg("--studio") { return studio::run(&opts, &shots, arg("--size").as_deref()); }
+    // First of all: how much ground is built depends on what the device can hold.
+    let gpu = arg("--do").map(|_| render::Gpu::new()).transpose()?;
     let mut game = game::Rotorwash::new(opts)?;
     // A headset on this PC (Virtual Desktop, Quest Link, SteamVR).
     if has("--vr") { game.open_sound(); return game::xr::run(game); }
@@ -85,13 +91,13 @@ fn main() -> Result<(), String> {
         let [w, h] = arg("--size").and_then(|s| s.split_once('x').and_then(|(w, h)| Some([w.parse().ok()?, h.parse().ok()?]))).unwrap_or([1280, 720]);
         if let Some(out) = arg("--vr-shot") {
             // Set the scene up with the steps, then two eyes from the seat.
-            headless(&mut game, &steps, [w, h])?;
+            headless(gpu.unwrap(), &mut game, &steps, [w, h])?;
             return game::xr::shot(game, &out, arg("--eye").and_then(|s| s.parse().ok()).unwrap_or(720), arg("--frames").and_then(|n| n.parse().ok()).unwrap_or(12),
                 arg("--vr-pose").map_or([0.0; 5], |s| { let mut n = s.split_whitespace().map(|v| v.parse().unwrap_or(0.0)); std::array::from_fn(|_| n.next().unwrap_or(0.0)) }));
         }
         // `--wav PATH`: what the player hears meanwhile.
         if has("--wav") { game.record_sound(); }
-        headless(&mut game, &steps, [w, h])?;
+        headless(gpu.unwrap(), &mut game, &steps, [w, h])?;
         if let (Some(path), Some((rate, pcm))) = (arg("--wav"), game.tape()) {
             audio::analysis::write_wav(std::path::Path::new(&path), rate, 2, &pcm).map_err(|e| format!("{path}: {e}"))?;
         }
@@ -112,9 +118,8 @@ fn main() -> Result<(), String> {
 /// S seconds, `frames N` renders N frames (letting streaming and temporal
 /// filters settle), `shot PATH` writes the last frame, anything else is a
 /// game command (`help` lists them).
-fn headless(game: &mut game::Rotorwash, steps: &str, size: [u32; 2]) -> Result<(), String> {
+fn headless(gpu: render::Gpu, game: &mut game::Rotorwash, steps: &str, size: [u32; 2]) -> Result<(), String> {
     use app::Game;
-    let gpu = render::Gpu::new()?;
     let mut out = app::Headless::new(&gpu, size, rotorwash::TICK_HZ)?;
     let mut last = Vec::new();
     for step in steps.split(';').map(str::trim).filter(|s| !s.is_empty()) {

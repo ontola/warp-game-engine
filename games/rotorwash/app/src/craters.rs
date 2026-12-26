@@ -9,30 +9,72 @@ use render::primitives::Primitive;
 /// How many lie there at once, large and small; the oldest of a kind goes first.
 pub const LARGE: usize = 40;
 pub const SMALL: usize = 220;
-/// Shapes, and grounds: soil and pavement.
+/// Shapes, and grounds: soil, pavement, and where people stood.
 pub const SHAPES: usize = 3;
-pub const GROUNDS: usize = 2;
+pub const GROUNDS: usize = 3;
+/// Splashes of blood where a crowd was hit, and how far from the
+/// crater's edge they reach at most, metres.
+pub const MESSES: usize = 64;
+const FLUNG: f32 = 4.5;
+/// What was hit stays hot for a while, in so many steps of what is left of
+/// it, up to so many seconds for a missile's; a small one cools far faster.
+pub const HEAT: usize = 5;
+pub const GLOW: [f32; HEAT] = [1.0, 0.62, 0.38, 0.22, 0.12];
+const COOLS: [f32; HEAT] = [5.0, 15.0, 32.0, 58.0, 95.0];
+pub fn cooled(age: f32, size: f32) -> usize { let k = (size / 3.0).clamp(0.15, 1.0); COOLS.iter().position(|s| age < s * k).unwrap_or(HEAT) }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Crater { at: Vec3, up: Vec3, size: f32, pub shape: usize, pub ground: usize }
+pub struct Crater { at: Vec3, up: Vec3, size: f32, pub shape: usize, pub ground: usize, since: f32 }
 
-#[derive(Default)]
-pub struct Craters { large: Vec<Crater>, small: Vec<Crater>, made: usize }
+#[derive(Clone, Default)]
+pub struct Craters { large: Vec<Crater>, small: Vec<Crater>, mess: Vec<(Affine3A, f32)>, made: usize }
 
 impl Craters {
     /// Something hit at `pos` and digs a hole of this radius, metres.
-    pub fn dig(&mut self, pos: Vec3, size: f32, paved: bool, ground: &impl Fn(f32, f32) -> f32) {
+    pub fn dig(&mut self, pos: Vec3, size: f32, paved: bool, time: f32, ground: &impl Fn(f32, f32) -> f32) {
         let (at, up) = lie(pos, ground);
         // On a roof or against a wall there is no ground to dig in, nor on a cliff.
         if pos.y > at.y + 1.0 || up.y < 0.6 { return; }
-        // In a hole that is there already it makes no new one.
-        if self.large.iter().chain(&self.small).any(|c| c.size >= size * 0.8 && c.at.distance(at) < c.size * 0.75) { return; }
+        // In a hole that is there already it makes no new one,
+        // but it is as hot again.
+        if let Some(c) = self.large.iter_mut().chain(&mut self.small).find(|c| c.size >= size * 0.8 && c.at.distance(at) < c.size * 0.75) { c.since = c.since.max(time - (c.size - size).max(0.0) * 6.0); return; }
         self.made += 1;
-        let c = Crater { at, up, size, shape: self.made % SHAPES, ground: usize::from(paved) };
+        let c = Crater { at, up, size, shape: self.made % SHAPES, ground: usize::from(paved), since: time };
         let (all, most) = if size > 1.5 { (&mut self.large, LARGE) } else { (&mut self.small, SMALL) };
         if all.len() >= most { all.remove(0); }
         all.push(c);
     }
+
+    /// How far the `n`th has cooled at `time`: [`HEAT`] when it is cold.
+    pub fn cooled(&self, n: usize, time: f32) -> usize {
+        if n < LARGE { self.large.get(n) } else { self.small.get(n - LARGE) }.map_or(HEAT, |c| cooled(time - c.since, c.size))
+    }
+
+    /// `victims` fell round `pos` at once: what is left lies in and round the
+    /// crater, thrown outward, in one great stain.
+    pub fn bleed(&mut self, pos: Vec3, victims: usize, time: f32, ground: &impl Fn(f32, f32) -> f32) {
+        for c in self.large.iter_mut().chain(&mut self.small).filter(|c| c.at.distance(pos) < 3.0) { c.ground = 2; }
+        let hole = self.large.iter().chain(&self.small).filter(|c| c.at.distance(pos) < 3.0).fold(0.0f32, |r, c| r.max(c.size));
+        let wide = (0.9 * (victims as f32).sqrt()).min(FLUNG);
+        let count = (3 + victims / 2).min(16);
+        for k in 0..count {
+            self.made += 1;
+            let h = |n: u32| hash(self.made as u32 * 37 + n);
+            let a = (k as f32 + 0.7 * h(0)) / count as f32 * std::f32::consts::TAU;
+            // The splash is drawn out along its +Z, away from the burst.
+            let way = Vec3::new(a.sin(), 0.0, a.cos());
+            let far = hole * 0.8 + wide * h(1).powi(2);
+            let (at, up) = lie(pos + way * far, ground);
+            let size = 0.8 + 0.28 * wide * (0.4 + h(2));
+            let turn = Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(a + (h(3) - 0.5) * 0.7);
+            // Each a little over the last, or they flicker through each other.
+            let lift = 0.022 + 0.0012 * (self.made % MESSES) as f32 * 0.25;
+            if self.mess.len() >= MESSES { self.mess.remove(0); }
+            self.mess.push((Affine3A::from_scale_rotation_translation(Vec3::new(size, 1.0, size * (1.0 + 0.5 * h(4))), turn, at + up * lift), time));
+        }
+    }
+    /// The `n`th such splash and how long it has been there at `time`.
+    pub fn mess(&self, n: usize, time: f32) -> Option<(Affine3A, f32)> { self.mess.get(n).map(|m| (m.0, time - m.1)) }
 
     /// The `n`th place for one, and where it is drawn for who looks from `eye`.
     pub fn get(&self, n: usize, eye: Vec3) -> Option<(Affine3A, Crater)> {
@@ -44,7 +86,7 @@ impl Craters {
     }
 }
 
-fn hash(n: u32) -> f32 {
+pub(crate) fn hash(n: u32) -> f32 {
     let mut h = n.wrapping_mul(0x9E37_79B1);
     h = (h ^ h >> 15).wrapping_mul(0x2C1B_3C6D);
     h = (h ^ h >> 12).wrapping_mul(0x297A_2D39);
@@ -113,12 +155,14 @@ mod tests {
     fn craters_lie_on_the_ground_and_the_oldest_go() {
         let ground = |x: f32, _: f32| x * 0.2;
         let mut c = Craters::default();
-        c.dig(Vec3::new(5.0, 1.0, 0.0), 3.0, false, &ground);
+        c.dig(Vec3::new(5.0, 1.0, 0.0), 3.0, false, 0.0, &ground);
         // In the same hole, and on a roof: nothing new.
-        c.dig(Vec3::new(5.5, 1.1, 0.0), 0.7, false, &ground);
-        c.dig(Vec3::new(50.0, 22.0, 0.0), 0.7, true, &ground);
+        c.dig(Vec3::new(5.5, 1.1, 0.0), 0.7, false, 0.0, &ground);
+        c.dig(Vec3::new(50.0, 22.0, 0.0), 0.7, true, 0.0, &ground);
         assert_eq!((c.large.len(), c.small.len()), (1, 0));
-        for k in 0..SMALL + 10 { c.dig(Vec3::new(20.0, 4.0, k as f32 * 3.0), 0.7, false, &ground); }
+        assert_eq!([1.0, 20.0, 200.0].map(|t| c.cooled(0, t)), [0, 2, HEAT]);
+        assert!(cooled(12.0, 0.75) > 2 && cooled(30.0, 0.75) == HEAT);
+        for k in 0..SMALL + 10 { c.dig(Vec3::new(20.0, 4.0, k as f32 * 3.0), 0.7, false, 0.0, &ground); }
         assert_eq!(c.small.len(), SMALL);
         assert_eq!(c.small[0].at.z, 30.0);
         let (at, _) = c.get(LARGE, Vec3::ZERO).unwrap();

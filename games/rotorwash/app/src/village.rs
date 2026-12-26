@@ -295,6 +295,30 @@ pub fn bridge(half: f32, m: &Look) -> Vec<Primitive> {
     o
 }
 
+/// A road bridge over a river along `way`, the middle of its top, from bank to
+/// bank: a concrete deck with parapets, on piers, its ends let into the banks.
+pub fn viaduct(way: &[Vec3], half: f32, road: u32, m: &Look) -> Vec<Primitive> {
+    let mut o = Vec::new();
+    let mut since = 0.0;
+    for w in way.windows(2) {
+        let (c, d) = ((w[0] + w[1]) * 0.5, w[1] - w[0]);
+        let long = d.length() + 0.25;
+        let turn = Affine3A::from_translation(c) * Affine3A::from_quat(glam::Quat::from_rotation_y((-d.x).atan2(-d.z)) * glam::Quat::from_rotation_x((d.y / d.length().max(0.01)).asin()));
+        let on = |x: f32, y: f32| turn * Affine3A::from_translation(v(x, y, 0.0));
+        o.push(block(road, on(0.0, -0.05), v(half * 2.0, 0.14, long)));
+        o.push(block(m.stone, on(0.0, -0.55), v(half * 2.0 + 1.0, 0.9, long)));
+        for s in [-1.0f32, 1.0] {
+            o.push(block(m.stone, on(s * (half + 0.35), 0.35), v(0.32, 0.95, long)));
+            o.push(block(m.metal, on(s * (half + 0.35), 1.02), v(0.10, 0.08, long)));
+            // Two beams carry it.
+            o.push(block(m.stone, on(s * half * 0.6, -1.35), v(0.7, 0.9, long)));
+        }
+        since += d.length();
+        if since > 11.0 { since = 0.0; o.push(block(m.stone, Affine3A::from_translation(c - Vec3::Y * 6.6) * Affine3A::from_quat(glam::Quat::from_rotation_y((-d.x).atan2(-d.z))), v(half * 1.7, 10.0, 1.1))); }
+    }
+    o
+}
+
 pub fn shape(kind: HouseKind, m: &Look) -> Vec<Primitive> {
     let (half, eaves, ridge) = kind.size();
     let (w, d) = (half.x, half.y);

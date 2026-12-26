@@ -9,6 +9,8 @@ static WATCHED: AtomicBool = AtomicBool::new(false);
 
 thread_local! { static SPENT: RefCell<BTreeMap<&'static str, f64>> = const { RefCell::new(BTreeMap::new()) }; }
 
+thread_local! { static SINCE: RefCell<(u32, BTreeMap<&'static str, f64>)> = const { RefCell::new((0, BTreeMap::new())) }; }
+
 /// Runs from its last lap; every lap goes to the system it names.
 pub struct Clock(Option<Instant>);
 
@@ -37,6 +39,17 @@ impl Clock {
 
 fn add(system: &'static str, ms: f64) { SPENT.with_borrow_mut(|s| *s.entry(system).or_default() += ms); }
 
+/// Mean milliseconds of every system from 0.1 ms since the last call, the
+/// largest first, of the frames [`held_up`] has seen.
+pub fn line() -> Option<String> {
+    let (frames, sum) = SINCE.take();
+    if frames == 0 { return None; }
+    let mut list: Vec<_> = sum.into_iter().map(|(name, ms)| (name, ms / frames as f64)).filter(|s| s.1 >= 0.1).collect();
+    list.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let total: f64 = list.iter().map(|s| s.1).sum();
+    Some(format!("game CPU ms: mean {total:.2} over {frames} frames: {}", list.iter().map(|(name, ms)| format!("{name} {ms:.2}")).collect::<Vec<_>>().join(", ")))
+}
+
 /// Time every frame from now on.
 pub fn watch() { WATCHED.store(true, Relaxed); }
 
@@ -44,6 +57,7 @@ pub fn watch() { WATCHED.store(true, Relaxed); }
 pub fn held_up(ms: f64) -> Option<String> {
     if !WATCHED.load(Relaxed) { return None; }
     let spent = take();
+    SINCE.with_borrow_mut(|(frames, sum)| { *frames += 1; for (name, ms) in &spent { *sum.entry(*name).or_default() += ms; } });
     (spent.values().sum::<f64>() > ms).then(|| spent.iter().filter(|s| *s.1 > 0.5).map(|(name, ms)| format!("{name} {ms:.1}")).collect::<Vec<_>>().join(", "))
 }
 

@@ -23,6 +23,7 @@ struct FxUniform {
     ambient: vec4<f32>,
     sunlight: vec4<f32>,
     fog: vec4<f32>,
+    // rgb, and in a thermal view the nits of bare skin (0 by day)
     horizon: vec4<f32>,
     sun_vp: mat4x4<f32>,
     fog_scattering: vec4<f32>,
@@ -463,6 +464,16 @@ fn fp16_safe(c: vec3<f32>) -> vec3<f32> {
     return c * min(1.0, 60000.0 / max(m, 1e-6));
 }
 
+// How a thermal view sees smoke: no soot and no sun, only how hot it still is.
+// It leaves the fire far hotter than skin and is as warm as the air some seconds
+// later, when little of it shows. `share` is less for dust thrown up by a
+// blast and nothing for cold smoke. Radiance, and the factor on its alpha.
+fn thermal_smoke(p: Puff, world: vec3<f32>, share: f32) -> vec4<f32> {
+    let heat = share * exp(-max(u.clock.x - p.timing.x, 0.0) / 2.6);
+    let air = dot(smoke_radiance(world, 0.6, vec3<f32>(0.25)), vec3<f32>(0.2126, 0.7152, 0.0722));
+    return vec4<f32>(vec3<f32>(air + u.horizon.w * 2.5 * heat), mix(0.35, 1.0, min(heat * 2.0, 1.0)));
+}
+
 // Convert the same gameplay recipes for a minimum-profile colour attachment.
 fn fx_output(world: vec3<f32>, source: vec4<f32>) -> vec4<f32> {
     let medium = fx_weather(world);
@@ -616,6 +627,10 @@ fn fx_billow(in: V) -> @location(0) vec4<f32> {
     }
     if alpha < 0.0005 { discard; }
     if u32(p.center_kind.w) == 0u {
+        if u.horizon.w > 0.0 {
+            let seen = thermal_smoke(p, in.world, select(1.0, 0.4, p.az.w >= 3.0));
+            return fx_output(in.world, vec4<f32>(seen.rgb, 1.0) * alpha * seen.a);
+        }
         var radiance = smoke_radiance(in.world,clamp(in.shade*0.5+0.5,0.0,1.0),color);
         // A blast's smoke still burns for its first moments: the core glows
         // with the fire (as the baked plume), so a dark room shows a fireball
@@ -855,6 +870,10 @@ fn fx_smoke(in: V) -> @location(0) vec4<f32> {
         if transmission < 0.015 { break; }
     }
     if transmission > 0.9995 { discard; }
+    if u.horizon.w > 0.0 {
+        let seen = thermal_smoke(p, world, 1.0 - p.extra.z);
+        return fx_output(world, vec4<f32>(seen.rgb, 1.0) * (1.0 - transmission) * seen.a);
+    }
     return fx_output(u.camera_near.xyz + ray * (weighted_dist / (1.0 - transmission)), vec4<f32>(fp16_safe(color), 1.0 - transmission));
 }
 
@@ -905,6 +924,10 @@ fn compact_billow(p:Puff)->vec4<f32> {
   }
   let fade=smoothstep(0.0,0.025,age)*(1.0-smoothstep(0.35,1.0,age));
   let alpha=(1.0-exp(-optical*4.0))*fade;
+  if u.horizon.w>0.0 {
+   let seen=thermal_smoke(p,ball.xyz,0.4);
+   return fx_output(ball.xyz,vec4<f32>(seen.rgb,1.0)*alpha*seen.a);
+  }
   let color=smoke_radiance(ball.xyz,0.55,p.body.rgb);
   return fx_output(u.camera_near.xyz + ray * ((entry + exit) * 0.5), vec4<f32>(fp16_safe(color)*alpha,alpha));
  }
@@ -916,6 +939,10 @@ fn compact_billow(p:Puff)->vec4<f32> {
  if p.center_kind.w>0.5 {
   color=mix(vec3<f32>(3.0,0.12,0.005),vec3<f32>(9.0,2.0,0.12),density*(1.0-age))*p.extra.x;
   return fx_output(u.camera_near.xyz + ray * ((entry + exit) * 0.5), vec4<f32>(color*u.clock.y*fade*density,0.0));
+ }
+ if u.horizon.w>0.0 {
+  let seen=thermal_smoke(p,ball.xyz,1.0);
+  return fx_output(ball.xyz,vec4<f32>(seen.rgb,1.0)*alpha*seen.a);
  }
  return fx_output(u.camera_near.xyz + ray * ((entry + exit) * 0.5), vec4<f32>(color*u.clock.y*alpha,alpha));
 }

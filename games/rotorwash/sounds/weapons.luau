@@ -21,6 +21,18 @@ sound("missile", function()
     return expr("tanh(x * 1.6)", { x = kick + roar * 0.9 + tear * 0.35 + body })
 end)
 
+-- A missile goes past the cabin: it swells within a third of a second to a torn
+-- low roar right beside the ear, drops in pitch as it passes and rumbles away.
+sound("flyby", function()
+    length(2.6)
+    local swell = expr("pow(min(t / 0.34, 1), 3) * exp(-max(t - 0.34, 0) * 2.7)")
+    local drop = expr("0.36 + 0.64 * exp(-max(t - 0.3, 0) * 9)")
+    local low = lowpass(noise("brown"), expr("760 * d", { d = drop })) * 5.5
+    local tear = bandpass(noise(), expr("1500 * d", { d = drop }), 0.7) * expr("0.7 + 0.5 * w", { w = wander(38) })
+    local body = sine(expr("88 * d", { d = drop }))
+    return expr("tanh((x * 1.5 + y * 0.8 + z * 0.7) * e * 3.2) * min(1, e * 2.2)", { x = low, y = tear, z = body, e = swell })
+end)
+
 -- A Hydra rocket out of its tube: a crack, then a hiss that is gone at once.
 -- Nine a second overlap.
 sound("hydra", function()
@@ -83,6 +95,17 @@ sound("timber", function()
     local thud = lowpass(noise(), 130) * expr("4 * smoothstep(2.09, 2.1, t) * exp((2.1 - t) * 7)")
     local snap = bandpass(dust(300, 1), 1900, 0.8) * expr("smoothstep(2.09, 2.1, t) * exp((2.1 - t) * 5)")
     return expr("tanh(p + q + r + s)", { p = tear, q = rush, r = thud, s = snap })
+end)
+
+-- A building comes down: it cracks, the storeys thunder onto each other and
+-- the last bricks trickle after.
+sound("collapse", function()
+    length(6.5)
+    local crack = bandpass(dust(70, 1), 520 * rand(0.8, 1.2), 1.1) * expr("exp(-t * 2.6) * 3")
+    local floors = lowpass(noise(), 105) * expr("(3.2 * smoothstep(0.35, 0.5, t) * exp((0.5 - t) * 3.2) + 4 * smoothstep(1.0, 1.05, t) * exp((1.05 - t) * 3) + 5 * smoothstep(1.7, 1.75, t) * exp((1.75 - t) * 1.6))")
+    local rubble = bandpass(dust(420, 1), 780, 0.6) * expr("1.8 * smoothstep(0.4, 1.8, t) * exp(-max(t - 2.0, 0) * 1.1)")
+    local trickle = highpass(dust(60, 1), 1600) * expr("0.5 * smoothstep(1.8, 2.8, t) * (1 - smoothstep(4.0, 6.4, t))")
+    return expr("tanh(p + q + r + s)", { p = crack, q = floors, r = rubble, s = trickle })
 end)
 
 -- Blade tips on concrete: a hard metal clatter with grit.

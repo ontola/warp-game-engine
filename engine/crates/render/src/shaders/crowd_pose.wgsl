@@ -25,7 +25,15 @@ fn row_direction(s:Seat)->vec2<f32> {
 }
 struct BodyPose { origin:vec3<f32>, up:f32, crouch:f32, shear:f32 }
 fn body_pose(s:Seat,r:Reaction,time:f32,mood:vec2<f32>)->BodyPose {
-    if walks(s) {return BodyPose(walk_at(s,time).at,0.,1.,0.);}
+    if walks(s) {
+        let walk=walk_at(s,time);
+        var up=0.;
+        if s.shape.w>=LISTENS && walk.speed==0. {
+            let joy=u.mood.y*applause(time-fract(s.shape.w));
+            up=cheer_jump(vec4f(s.params.xyz,hops(s)*smoothstep(.1,.5,joy)),time,vec2f(joy,mood.y),0.,vec4f(0.)).height*s.params.x;
+        }
+        return BodyPose(walk.at+vec3f(0.,up,0.),0.,1.,0.);
+    }
     let t=time*(1.4+s.params.z*2.2)+s.params.y*6.2832;
     let up=max(max(sin(t),0.),max(sin(t*1.93+1.7),0.)*mood.x);
     let hop=(s.params.w+mood.x*0.22)*(1.+mood.x*0.8)*(1.-mood.y);

@@ -6,6 +6,11 @@ use glam::{Mat4, Quat, Vec3, Vec4};
 pub mod rig;
 pub mod pointer;
 pub use rig::{PlaySpace, level_seat};
+
+/// Pressed together with A (`Buttons::SOUTH`) by the left hand's Y, for a game
+/// that wants to tell them apart.
+pub const LEFT_UPPER: u32 = 1 << 17;
+
 pub use pointer::{HUD_SIZE, HUD_DISTANCE, HUD_METRES, hud_point, Quad};
 
 #[cfg(target_os = "android")]
@@ -61,6 +66,8 @@ pub struct Tracking {
     /// The left and right hand themselves (OpenXR's grip pose), for a game in
     /// which they hold and turn things.
     pub hands: [Option<Pose>; 2],
+    /// How far the left and right grip are pressed, 0 to 1.
+    pub squeeze: [f32; 2],
     pub controls: app::Controls, pub turn: f32, pub focused: bool,
     /// Runtime recenter: reset the game-owned tracking origin on this frame.
     pub recentered: bool,
