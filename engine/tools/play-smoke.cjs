@@ -409,11 +409,12 @@ function colours(png) {
       await setPhase('resume-' + g.folder);
       const resumeFrom = log.length;
       await within(page.evaluate(name => window.warp.switch_game(name), g.folder), 30000).catch(e => problems.push('resume: ' + e.message));
-      // 20 s, but on the software GPU no shorter than the game's own first
-      // frame took (at most 15 minutes): SwiftShader is still drawing
-      // Sideways' last frames, a minute each, when the room asks it back
-      // (resumed after 44 s here, December 2026). A real GPU (gpu-checks.yml) keeps 20 s.
-      const resumeMs = hardware ? 20000 : Math.max(20000, Math.min(900000, r.ms || 0));
+      // 20 s, but on the software GPU no shorter than two of the game's first
+      // frames (at most 15 minutes): SwiftShader may still be drawing the
+      // frame from before the room, and then draws the one that shows the game
+      // (Collateral Damage at 45 s a frame on a slow CI machine, December
+      // 2026). A real GPU (gpu-checks.yml) keeps 20 s.
+      const resumeMs = hardware ? 20000 : Math.max(20000, Math.min(900000, 2 * (r.ms || 0)));
       let back = { error: `${r.title} did not come back within ${Math.round(resumeMs / 1000)} s (title "${roomTitle}" stayed)` };
       for (const end = Date.now() + resumeMs; Date.now() < end && !problems.length;) {
         const [title, playing] = await page.evaluate(() => [[...document.querySelectorAll("canvas[alt]")].map(c => c.getAttribute("alt")).join("|"), document.documentElement.getAttribute("data-playing")]).catch(() => ['', null]);
