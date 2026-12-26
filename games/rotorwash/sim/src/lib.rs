@@ -132,6 +132,8 @@ const TRAFFIC_SEEN: f32 = 3500.0;
 pub const LASER_REACH: f32 = 4000.0;
 /// A crash faster than this, metres a second, nobody walks away from.
 const FATAL: f32 = 10.0;
+/// From this height on, metres, a broken aircraft falls before it is over.
+const FALLS: f32 = 12.0;
 /// No tree reaches a rotor this high above the ground, metres.
 const TALLEST: f32 = 45.0;
 /// How many seconds ahead the cockpit warns of the ground.
@@ -388,6 +390,8 @@ pub struct World {
     #[serde(skip)]
     since_hit: f32,
     pub crashed: bool,
+    /// It is down: a wreck that broke in the air has come to the ground.
+    pub fallen: bool,
     /// Hit so hard that it is all over at once: the speed, metres a second.
     /// Nothing moves any more.
     pub fatal: Option<f32>,
@@ -440,7 +444,7 @@ impl World {
         let intel = spotting::brief(&plan);
         Self { intel, computers: [false; 2], looking: 0, searching: 0.0, frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
             flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, heads: [Vec2::ZERO; 2], prev_heads: [Vec2::ZERO; 2], held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_zoom: 0.0, prev_zoom: 0.0, zooming: 0.0, zoom_to: None, track: None, pointed: None, under: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
-            crashed: false, fatal: None, closing: None, mark: None, dragging: false, by_hand: false, on_screen: false, rested: Vec2::ZERO, head_aim: true, missiles: Vec::new(), rockets: Vec::new(), seekers: Default::default(), timber: Default::default(), missiles_left: MISSILES, launch_cooldown: 0.0, weapon: Default::default(), hydras: Vec::new(), hydras_left: hydra::HYDRAS, hydra_aim: None, ripple: 0.0, on_ground: true,
+            crashed: false, fallen: false, fatal: None, closing: None, mark: None, dragging: false, by_hand: false, on_screen: false, rested: Vec2::ZERO, head_aim: true, missiles: Vec::new(), rockets: Vec::new(), seekers: Default::default(), timber: Default::default(), missiles_left: MISSILES, launch_cooldown: 0.0, weapon: Default::default(), hydras: Vec::new(), hydras_left: hydra::HYDRAS, hydra_aim: None, ripple: 0.0, on_ground: true,
             // Parked with the blades on the diagonals, clear of the windscreen.
             loose: Vec::new(), rotor_azimuth: std::f32::consts::FRAC_PI_4, tail_azimuth: 0.0, prev_rotor: [std::f32::consts::FRAC_PI_4, 0.0], tick: 0, events: Vec::new(),
             enemy_cooldown: vec![3.0; targets], rng: 0x9e37_79b9_7f4a_7c15 }
@@ -771,7 +775,13 @@ impl World {
                 self.progress.phase = Phase::Failed;
             }
             if self.crashed && (contact.struck || contact.wheels_down > 0) {
-                if speed > FATAL { self.fatal = Some(speed); return; }
+                self.fallen = true;
+                if speed > FATAL {
+                    // Broken in the air, this is the blow.
+                    if self.fatal.is_none() && !self.events.iter().any(|e| matches!(e, Event::Crash)) { self.events.push(Event::Crash); }
+                    self.fatal = Some(speed);
+                    return;
+                }
                 // Broken, it stays where it came down.
                 self.body.vel.y = self.body.vel.y.min(0.0);
                 self.body.vel *= 0.97;
@@ -780,7 +790,7 @@ impl World {
         }
         self.on_ground = down > 0;
         self.foliage(ground, dt);
-        self.walls(dt);
+        self.walls(ground, dt);
         if self.fatal.is_some() { return; }
         let spin = std::f32::consts::TAU * self.frame.rotor_hz * self.systems.nr * dt;
         self.rotor_azimuth = (self.rotor_azimuth + spin) % std::f32::consts::TAU;
@@ -887,8 +897,8 @@ impl World {
         if let Some(way) = touch.trunk {
             let into = Vec2::new(self.body.vel.x, self.body.vel.z).dot(way);
             if into > FATAL && self.fatal.is_none() {
-                self.fatal = Some(self.body.vel.length());
                 if !self.crashed { self.break_up(); }
+                self.thrown_back(way, into, ground);
                 return;
             }
             // Slowly against a trunk, it just stops.
@@ -899,19 +909,33 @@ impl World {
 
     /// The rotor and the hull against the village's walls: blades that touch
     /// one cost a lot and throw the aircraft back, flying into one is the end.
-    fn walls(&mut self, dt: f32) {
-        if self.crashed || self.plan.houses.is_empty() { return; }
+    fn walls(&mut self, ground: &dyn Ground, dt: f32) {
+        if self.fallen || self.plan.houses.is_empty() { return; }
         let near = self.plan.houses.walls(&self.plan.bridges, self.body.pos, self.body.pos, 14.0);
         let Some(touch) = village::scrape(&self.frame, &self.body, near) else { return };
         let into = Vec2::new(self.body.vel.x, self.body.vel.z).dot(touch.way);
-        if into > FATAL && self.fatal.is_none() { self.fatal = Some(self.body.vel.length()); self.break_up(); return; }
+        if into > FATAL && self.fatal.is_none() {
+            if !self.crashed { self.break_up(); }
+            self.thrown_back(touch.way, into, ground);
+            return;
+        }
         self.damage += (if touch.hull { 0.5 } else { 0.7 }) * dt * self.systems.nr + 0.02 * into.max(0.0);
         self.since_hit = 0.0;
         // Out again, a little faster than it came.
         let back = (into + 2.5).max(0.0);
         self.body.vel -= Vec3::new(touch.way.x, 0.0, touch.way.y) * back;
         if self.tick % 6 == 0 { self.events.push(Event::Scrape { pos: touch.at, hull: touch.hull }); }
-        if self.damage >= 1.0 { self.break_up(); }
+        if self.damage >= 1.0 && !self.crashed { self.break_up(); }
+    }
+
+    /// Flown into something that stands: near the ground that is the end, from
+    /// higher up what is left of it comes down along it first.
+    fn thrown_back(&mut self, way: Vec2, into: f32, ground: &dyn Ground) {
+        let p = self.body.pos;
+        if p.y - ground.about(p.x, p.z) < FALLS { self.fatal = Some(self.body.vel.length()); self.fallen = true; return; }
+        let side = Vec3::new(way.x, 0.0, way.y);
+        self.body.vel -= side * (into + 4.0);
+        self.body.omega += Vec3::Y * 1.2 + side.cross(Vec3::Y) * 0.5;
     }
 
     fn break_up(&mut self) {
@@ -2268,6 +2292,28 @@ mod tests {
         assert!(warned(Vec3::new(0.0, 0.0, -50.0), 20.0, &Slope).is_some());
         assert_eq!(warned(Vec3::new(0.0, -2.0, -3.5), 4.0, &Flat(0.0)), None, "a landing");
         assert_eq!(warned(Vec3::new(0.0, -1.0, -60.0), 6.0, &Flat(0.0)), None, "flying low");
+    }
+
+    /// Broken in the air, it is not over before it is on the ground.
+    #[test]
+    fn whoever_breaks_up_falls_all_the_way() {
+        let g = Flat(0.0);
+        for height in [50.0, 150.0, 400.0] {
+            let mut w = hovering(Vec3::Y * height);
+            w.body.vel = Vec3::NEG_Z * 30.0;
+            w.break_up();
+            w.events.clear();
+            let mut blows = 0;
+            let mut fell = 0.0;
+            while !w.fallen && fell < 40.0 {
+                w.tick([SeatInput::default(); 2], &g);
+                blows += w.events.iter().filter(|e| matches!(e, Event::Crash)).count();
+                fell += 1.0 / TICK_HZ;
+                assert!(w.crashed && (w.fatal.is_none() || w.fallen));
+            }
+            println!("from {height} m: {fell:.1} s, {:?} m/s", w.fatal);
+            assert!(w.body.pos.y < 5.0 && w.fatal.is_some() && blows == 1, "{height} m: {fell} s, {blows}, {}", w.state_json());
+        }
     }
 
     /// Just past what the wheels take: broken, but no end to everything.

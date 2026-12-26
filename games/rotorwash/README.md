@@ -255,7 +255,8 @@ From time to time somebody near shoots a missile (`sim/src/seeker.rs`): INCOMING
 with an arrow and a warble that quickens. A hard turn across its way shakes it
 off; the computer pilot does that by itself. `--do "missile"` calls one.
 
-A hard crash ends the sortie at once: black, silent, and two seconds later a
+What breaks up in the air falls all the way to the ground first. A hard crash
+ends the sortie at once: black, silent, and two seconds later a
 large TRY AGAIN, which starts the same mission in the air, in the pilot's
 ordinary view. The aircraft doesn't bounce.
 

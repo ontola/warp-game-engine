@@ -41,6 +41,8 @@ names (`p_check.opus`, etc.). Run `python tools/radio.py PATH_TO_TAKES`
 from this game directory with NumPy and FFmpeg installed. The script adds
 the CC0 crowd recordings above, generates the radio noise and rifle
 reports, filters the channels and writes the Ogg Vorbis bank and index.
+No whispering: every take is a firm radio voice. `g_tense` and `p_tense`
+are whispered and not played until they are recorded again.
 The game needs neither credentials nor the original takes.
 
 Other sounds are synthesised (`*.luau`).

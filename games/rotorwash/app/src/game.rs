@@ -1901,7 +1901,8 @@ impl Rotorwash {
         // Hellfires draw a line of smoke through the sky.
         if self.world.tick % 2 == 0 { for r in self.world.hydras.iter().filter(|r| r.burning()) { self.fx.exhaust_smoke(time, r.pos - r.vel.normalize_or_zero(), 0.45); } }
         if self.world.tick % 2 == 0 { for m in self.world.missiles.iter().chain(&self.world.rockets).chain(self.world.seekers.up.as_ref().map(|s| &s.body)) { self.fx.exhaust_smoke(time, m.pos - m.vel.normalize_or_zero() * 1.4, 0.9); } }
-        if self.world.crashed { self.wrecked += dt; }
+        // Not while it still falls: the menu would hold it in the air.
+        if self.world.fallen { self.wrecked += dt; }
         if self.world.fatal.is_some() && !self.lingers { self.ended += dt; }
         let radio = self.message.as_ref().is_some_and(|m| said.as_ref() != Some(&m.0));
         if let (Some(s), Some(v)) = (&mut self.sounds, self.views.first()) {

@@ -1,6 +1,6 @@
 //! One net for both seats. The simulation owns the facts, the mixer owns
 //! the floor. A new priority can discard waiting lines, never a live voice.
-use audio::synth::{mixer::Completion, CompiledPatch, Node, Patch, Play, SoundSender, Unit};
+use audio::synth::{mixer::Completion, CompiledPatch, Handle, Node, Patch, Play, SoundSender, Unit};
 use glam::Vec3;
 use rotorwash::{city::Mood, column, escort, exfil, mission::{Phase, TargetKind}, Event, World};
 use std::{collections::HashMap, path::Path, sync::Arc};
@@ -18,7 +18,7 @@ fn patch(name: &str, samples: Arc<[f32]>) -> Result<Arc<CompiledPatch>, String> 
 pub struct Radio {
     lines: HashMap<String, Line>,
     net: Net,
-    live: Option<Completion>,
+    live: Option<(Completion, Handle)>,
     pause: f32,
     pub caption: Option<String>,
 }
@@ -63,14 +63,20 @@ impl Radio {
     pub fn tick(&mut self, w: &World, tx: &SoundSender) {
         let now = w.clock();
         self.net.listen(w);
-        if let Some(done) = &self.live {
+        // Nobody finishes a sentence while they fall out of the sky.
+        if w.crashed {
+            if let Some((_, voice)) = self.live.take() { tx.stop(&voice); }
+            self.caption = None;
+            return;
+        }
+        if let Some((done, _)) = &self.live {
             if !done.finished() { return; }
             self.live = None;
             self.caption = None;
             let urgent = self.net.pending.first().is_some_and(|q| q.priority >= Priority::Urgent);
             self.net.ready = now + if urgent { self.pause.min(0.18) } else { self.pause };
         }
-        if !w.systems.dc() || w.crashed { return; }
+        if !w.systems.dc() { return; }
         let Some(cue) = self.net.next(w) else { return };
         let (key, bearing, gap) = match cue {
             Cue::Line(id, gap) => (id.to_string(), None, gap),
@@ -92,8 +98,8 @@ impl Radio {
             Arc::from([&line.audio[..], &direction.audio[..]].concat())
         } else { line.audio.clone() };
         let Ok(sound) = patch(&key, samples) else { return };
-        let (_, receipt) = tx.play_tracked(&sound, &[], Play::default().db(2.5));
-        self.live = Some(receipt);
+        let (voice, receipt) = tx.play_tracked(&sound, &[], Play::default().db(2.5));
+        self.live = Some((receipt, voice));
         self.pause = gap;
         self.caption = Some(text.to_uppercase());
     }
@@ -206,7 +212,6 @@ impl Net {
                 }
                 if !self.tension && now >= s.opens - 19.0 && s.mood == Mood::Warned {
                     self.tension = true;
-                    if crew { self.offer(now, Crew, 8.0, &["g_tense", "p_tense"]); }
                 }
             }
         }
