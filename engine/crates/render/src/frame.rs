@@ -1606,6 +1606,8 @@ struct FoliageSeedDepth {
 
 #[derive(Clone)]
 struct ViewTargets {
+    /// Which of the frame's views this is, if it is one of them.
+    eye: Option<usize>,
     uniform: wgpu::Buffer,
     foliage_selection: wgpu::Buffer,
     visible: wgpu::Buffer,
@@ -1913,6 +1915,8 @@ pub struct Renderer {
     /// Coarse shading at the edge of a headset's view: its kernel, and the
     /// tangent of the angle it starts at ([`Self::set_edge_shading`]).
     shade_edge: Option<(wgpu::ComputePipeline, f32)>,
+    /// What a headset's lens hides of each view ([`Self::set_lens_mask`]).
+    lens_mask: Option<crate::lens_mask::LensMask>,
     /// The full split serves frames without local lights too
     /// (KERN_SPLIT_UNLIT, decided with the renderer).
     unlit_split: bool,
@@ -2736,6 +2740,13 @@ impl Renderer {
         let kernel = self.shade_edge.take().map(|(kernel, _)| kernel).unwrap_or_else(|| self.shade_kernel_for(gpu, "shade_compact_edge"));
         self.shade_edge = Some((kernel, degrees.clamp(1.0, 85.0).to_radians().tan()));
     }
+
+    /// The parts of the first views that nobody sees, as a headset's runtime
+    /// tells: triangles in clip space per view. Those pixels stay black and
+    /// cost almost nothing. Makes a pipeline: call it before play. Only shade
+    /// passes with a simple material (the compact one) leave them black, the
+    /// others draw sky there.
+    pub fn set_lens_mask(&mut self, gpu: &Gpu, hidden: &[Vec<[f32; 2]>]) { self.lens_mask = crate::lens_mask::LensMask::new(gpu, hidden); }
 
     /// The mipmapped sRGB albedo array. Renderable screen layers retain TEXTURE_SIZE. Live
     /// layers are redrawn through `screen::Screen`; do not resize it.
@@ -4305,7 +4316,7 @@ impl Renderer {
             sun_terrain_error: crate::switches::SUN_TERRAIN_ERROR.on(),
             sun_surface_source: crate::switches::SUN_SURFACE_SOURCE.on(),
             camera_sun_occlusion: !crate::switches::CAMERA_SUN_OCCLUSION.off(),
-            shade, shade_entry, shade_edge: None, unlit_split,
+            shade, shade_entry, shade_edge: None, lens_mask: None, unlit_split,
             shade_pl,
             fog_inject_pl, fog_out_layout,
             sky_tiles,
@@ -4410,7 +4421,7 @@ impl Renderer {
             let camera= !views.is_empty(); // slot0 shared sun; slots1..N colour views
             views.push(self.view_targets_capacity(gpu, label, MAX_VISIBLE,if camera {RasterPass::Color}else{RasterPass::Sun},!camera&&self.instance_groups.sun_enabled));
         }
-        views[index].clone()
+        ViewTargets { eye: index.checked_sub(1), ..views[index].clone() }
     }
 
     /// Explicit blocking diagnostic, never called by normal rendering. Returns
@@ -4616,7 +4627,7 @@ impl Renderer {
             (8,self.cull_tables.buffer.as_entire_binding()),(10,spatial_owners.as_entire_binding()),
             (14,self.receiver_demand.buffer().as_entire_binding()),(15,self.occlusion.empty_history.as_entire_binding())]));
         let raster_bind = bind(gpu, &self.view_raster_layout, &[(0, uniform.as_entire_binding()), (1, visible.as_entire_binding()), (2, counter.as_entire_binding()), (4, foliage_selection.as_entire_binding())]);
-        ViewTargets { uniform, foliage_selection, visible, counter, spatial_owners,instance_dispatch, cull_bind, raster_bind }
+        ViewTargets { eye: None, uniform, foliage_selection, visible, counter, spatial_owners,instance_dispatch, cull_bind, raster_bind }
     }
 
     fn cull_and_raster(&self, enc: &mut wgpu::CommandEncoder, gpu: &Gpu, v: &ViewTargets, color: Option<&wgpu::TextureView>, depth: &wgpu::TextureView, ts: &mut u32, names: &mut Vec<&'static str>, name: &'static str, kind: RasterPass) {
@@ -4805,6 +4816,7 @@ impl Renderer {
             RasterPass::FarSun | RasterPass::FoliagePage => p[3].as_ref(),
             RasterPass::Headlight => if color.is_some() {None} else {p[1].as_ref()},
         }}.unwrap_or(masked));
+        if let (Some(mask), Some(eye), RasterPass::Color, false) = (&self.lens_mask, v.eye, kind, append) { mask.draw(&mut pass, eye); }
         // A shadow tile: clear only its rectangle, then draw into it.
         if let Some(t)=tile {
             let [x,y,size]=t.rect;

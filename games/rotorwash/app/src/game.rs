@@ -1426,6 +1426,7 @@ impl Rotorwash {
         let mut clock = crate::timing::Clock::start();
         let dt = 1.0 / TICK_HZ;
         let ground = Land::new(&self.fly, &self.land, self.world.body.pos);
+        self.land.borrow_mut().look_ahead(&self.fly, self.world.body.pos);
         let mut inputs = [SeatInput::default(); 2];
         for seat in [Seat::Pilot, Seat::Gunner] {
             let k = seat.index();
@@ -1438,6 +1439,8 @@ impl Rotorwash {
         clock.lap("computer crew");
         self.world.tick(inputs, &ground);
         clock.lap("simulation");
+        // A burst comes where the sight is laid, and then everything flies.
+        if self.world.laser.is_some() { let p = self.world.sight_point(); self.land.borrow_mut().aimed_at(&self.fly, p.x, p.z); }
         // terrain_fly's clock (clouds, wind) runs at its own 60 Hz.
         if self.world.tick % 2 == 0 { self.fly.ticks += 1; }
         self.events();
@@ -2549,6 +2552,10 @@ impl Rotorwash {
         self.banner(list, [centre[0], y0 + h * if self.verdict().is_some() { 0.27 } else { 0.262 }], k * 1.1, clip);
         if let Some(e) = &self.error { text(list, e.clone(), [x0 + 14.0 * k, y0 + 60.0 * k], 14.0, [255, 120, 100, 255], TextAlign::Left); }
     }
+}
+
+impl Drop for Rotorwash {
+    fn drop(&mut self) { Settings::saved(); }
 }
 
 impl Game for Rotorwash {

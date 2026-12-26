@@ -88,6 +88,10 @@ pub trait Game {
     /// Optional explicit developer diagnostics before starting a session.
     fn diagnose(&mut self, _gpu: &render::Gpu) -> Result<(), String> { Ok(()) }
     fn quit(&self) -> bool { false }
+    /// What the lenses never show of each eye's picture: triangles in clip
+    /// space, told once before the first frame when the runtime knows
+    /// (`Renderer::set_lens_mask`).
+    fn lenses(&mut self, _hidden: [Vec<[f32; 2]>; 2]) {}
     /// The player put the headset on (or came back to the game), or took it
     /// off: `frame` may stop being called, so silence the game here.
     fn focus(&mut self, _on: bool) {}

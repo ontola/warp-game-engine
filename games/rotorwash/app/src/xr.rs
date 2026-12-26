@@ -146,6 +146,9 @@ impl PassTimes {
 pub struct VrGame {
     game: Rotorwash,
     renderer: Option<render::Renderer>,
+    /// What the lenses hide of each eye's picture, and whether the renderer knows it.
+    lenses: Option<[Vec<[f32; 2]>; 2]>,
+    masked: bool,
     /// What the renderer draws into: both eyes, then the TADS picture.
     scene: Option<wgpu::Texture>,
     /// Both eyes with the TADS window laid in, for the runtime to copy.
@@ -261,7 +264,7 @@ impl VrGame {
         // Snap turn would turn you out of your seat: the right stick flies.
         let mut space = PlaySpace::new(0.0);
         space.snap_degrees = 0.0;
-        Self { game, renderer: None, scene: None, output: None, sight: None, marks: None, panel: None, aside: false, sorties: 0, feeding: false, on_screen: false, warming: 0, seating: Seating::default(), palms: [None; 2], holds: [None; 2], grips: [None; 2], tips: [None; 2], aims: [None; 2], fingers: Default::default(), curl: Default::default(), looks: Default::default(), keys: Default::default(), grabs: [None; 2], acts: Default::default(), buzz: [0.0; 2], followed: [Vec2::ZERO; 2], lean: Vec2::ZERO, beyond: Vec2::ZERO, pointed: (None, 0.0), leaned: (Seat::Pilot, Sight::Head, true, false), gunning: false, firing: false, poked: [false; 2], space, accumulator: 0.0, pending: 0, gaze: Vec3::NEG_Z, loading: std::time::Instant::now(), passes: None }
+        Self { game, renderer: None, lenses: None, masked: false, scene: None, output: None, sight: None, marks: None, panel: None, aside: false, sorties: 0, feeding: false, on_screen: false, warming: 0, seating: Seating::default(), palms: [None; 2], holds: [None; 2], grips: [None; 2], tips: [None; 2], aims: [None; 2], fingers: Default::default(), curl: Default::default(), looks: Default::default(), keys: Default::default(), grabs: [None; 2], acts: Default::default(), buzz: [0.0; 2], followed: [Vec2::ZERO; 2], lean: Vec2::ZERO, beyond: Vec2::ZERO, pointed: (None, 0.0), leaned: (Seat::Pilot, Sight::Head, true, false), gunning: false, firing: false, poked: [false; 2], space, accumulator: 0.0, pending: 0, gaze: Vec3::NEG_Z, loading: std::time::Instant::now(), passes: None }
     }
 
     /// The seat the room is carried by: the crew eye on the aircraft.
@@ -708,6 +711,7 @@ impl warp_xr::Game for VrGame {
     fn refresh_rate(&self) -> Option<f32> { Some(90.0) }
     fn quit(&self) -> bool { self.game.leaving }
     fn vibration(&mut self) -> [f32; 2] { std::mem::take(&mut self.buzz) }
+    fn lenses(&mut self, hidden: [Vec<[f32; 2]>; 2]) { if std::env::var("RW_LENS").as_deref() != Ok("0") { self.lenses = Some(hidden); } }
     /// The headset was put on or off; without it no frame comes to keep the sound company.
     fn focus(&mut self, on: bool) { if !on { if let Some(s) = &mut self.game.sounds { s.level(0.0); } } }
     fn frame(&mut self, gpu: &render::Gpu, t: &Tracking, size: [u32; 2], dt: f32, _targets: Option<&[&wgpu::Texture]>) -> Result<warp_xr::FrameOutput, String> {
@@ -723,8 +727,10 @@ impl warp_xr::Game for VrGame {
             // One frame nobody sees, as large as the first they will: the
             // renderer makes its targets and last pipelines in it.
             let (effects, at) = (self.game.fly.warm.take(), self.game.world.body.pos + Vec3::Y * 2.0);
+            let lenses = self.lenses.clone();
             self.game.fly.warm = Some(std::sync::Arc::new(move |gpu, renderer, light| {
                 renderer.set_edge_shading(gpu, edge_degrees());
+                if let Some(hidden) = &lenses { renderer.set_lens_mask(gpu, hidden); }
                 if let Some(effects) = &effects { effects(gpu, renderer, light)?; }
                 let cam = Camera { pos: at, target: at + Vec3::NEG_Z, fov_y: 1.6, near: 0.05 };
                 let mut rects = eye_rects([cam; 2].into_iter(), size);
@@ -946,7 +952,11 @@ impl warp_xr::Game for VrGame {
 
         if self.renderer.is_none() { self.warming = 3; return Ok(warp_xr::FrameOutput { color: None, hud: loading_screen(self.loading.elapsed().as_secs_f32()), hud_at: self.panel }); }
         // Made while loading in the headset; pictures and benches build their world otherwise.
-        if let Some(renderer) = &mut self.renderer { renderer.set_edge_shading(gpu, edge_degrees()); }
+        if let (Some(renderer), false) = (&mut self.renderer, self.masked) {
+            renderer.set_edge_shading(gpu, edge_degrees());
+            if let Some(hidden) = &self.lenses { renderer.set_lens_mask(gpu, hidden); }
+            self.masked = true;
+        }
         let mut clock = crate::timing::Clock::start();
         // The HUD's quad: the menu in the room, the camera's symbols on its
         // picture, or flight data in the windscreen.
@@ -1163,6 +1173,7 @@ pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
     lighter_trees();
     let gpu = render::Gpu::new()?;
     let mut vr = VrGame::new(game);
+    vr.lenses(lens_corners());
     const WARMUP: usize = 120;
     let fov = [-0.85, 0.75, 0.80, -0.85];
     let tracking = |i: usize| {
@@ -1230,6 +1241,14 @@ fn edge_degrees() -> Option<f32> {
     Some(std::env::var("RW_EDGE").ok().and_then(|v| v.parse().ok()).unwrap_or(40.0)).filter(|d| *d > 0.0)
 }
 
+/// What a Quest 2's lenses hide through Virtual Desktop, for runs without one:
+/// 9.1% of each picture, taken here as four equal corners.
+fn lens_corners() -> [Vec<[f32; 2]>; 2] {
+    let cut = (2.0f32 * 0.091).sqrt();
+    std::array::from_fn(|_| [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]].into_iter()
+        .flat_map(|[x, y]: [f32; 2]| [[x, y], [x * (1.0 - cut), y], [x, y * (1.0 - cut)]]).collect())
+}
+
 /// Headless stereo check on the desktop GPU: two eyes from the pilot's or
 /// gunner's seat (`--do` has set the scene up), side by side. Not a headset test.
 /// `pose` turns the head once the world is there (yaw, pitch and roll, degrees),
@@ -1239,6 +1258,7 @@ pub fn shot(game: Rotorwash, path: &str, eye: u32, frames: usize, pose: [f32; 5]
     lighter_trees();
     let gpu = render::Gpu::new()?;
     let mut vr = VrGame::new(game);
+    vr.lenses(lens_corners());
     let head = Pose { position: Vec3::new(0.0, 1.2, 0.0), orientation: Quat::IDENTITY };
     let fov = [-0.85, 0.75, 0.80, -0.85];
     let eyes = [-0.032, 0.032].map(|x| Eye { pose: Pose { position: head.position + Vec3::X * x, ..head }, fov });

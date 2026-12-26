@@ -355,6 +355,15 @@ impl Fly {
         }).collect();
         render::biome::Lands { biomes }
     }
+    /// [`Fly::ground`] of the land on screen now, for another thread.
+    #[allow(dead_code)] // for games that embed this file
+    pub(crate) fn surveyor(&self) -> impl Fn(f32, f32) -> f32 + Send + 'static {
+        let (seed, style) = self.shown;
+        let style = environment(style).biome.terrain;
+        let track = self.current_track().filter(|_| self.shown == (self.seed, self.style)).cloned();
+        move |x, z| match &track { Some(w) => w.height(x, z, seed, &style), None => terrain_field::height(x, z, seed, &style) }
+    }
+
     pub(crate) fn ground(&self, x: f32, z: f32) -> f32 {
         // Until a requested world swaps in, the ground on screen is the old one.
         if self.shown != (self.seed, self.style) {

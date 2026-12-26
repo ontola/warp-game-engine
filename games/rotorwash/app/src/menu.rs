@@ -46,6 +46,8 @@ impl Default for Settings { fn default() -> Self { Self { skip_start_up: false, 
 /// Which version of the story the file is from.
 const STORY: u32 = 2;
 
+static WRITER: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+
 impl Settings {
     /// `$XDG_CONFIG_HOME`, `%APPDATA%` or `~/.config`, then `rotorwash/settings.json`.
     fn path() -> Option<PathBuf> {
@@ -67,7 +69,22 @@ impl Settings {
     pub fn load() -> Self {
         Self::path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).map_or_else(Self::default, |v| Self::from_json(&v))
     }
+    /// Written on another thread: a disk can take a fifth of a second.
     pub fn save(self) {
+        let mut writer = WRITER.lock().unwrap_or_else(|e| e.into_inner());
+        let before = writer.take();
+        *writer = Some(std::thread::spawn(move || {
+            // One after another, so the newest is the one that stays.
+            if let Some(b) = before { let _ = b.join(); }
+            self.write();
+        }));
+    }
+    /// Waits for what is being saved, before the game ends.
+    pub fn saved() {
+        let writer = WRITER.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(w) = writer { let _ = w.join(); }
+    }
+    fn write(self) {
         let Some(path) = Self::path() else { return };
         let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(&path, self.to_json().to_string()));
         if let Err(e) = written { eprintln!("settings not saved, {}: {e}", path.display()); }

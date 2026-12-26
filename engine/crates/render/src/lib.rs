@@ -74,6 +74,7 @@ mod hud_optics;
 pub mod picture;
 pub mod screen;
 pub mod screen_feed;
+mod lens_mask;
 pub mod sprites;
 pub mod irradiance_volume;
 pub mod room_bake;
