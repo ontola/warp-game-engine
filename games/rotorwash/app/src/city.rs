@@ -229,6 +229,9 @@ pub fn things() -> Vec<(Thing, Vec2, f32)> {
             let along = (k as f32 - if side < 2 { 3.0 } else { 2.0 }) * 6.6;
             // The VIP walks to their car there.
             if side == 0 && (c + Vec2::new(along, -h.y)).distance(rotorwash::city::FRONT_DOOR) < 7.0 { continue; }
+            // The march fills the streets along its square.
+            let kerb = c + match side { 0 | 1 => Vec2::new(along, 0.0), 2 => Vec2::new(-h.x - 1.4, along), _ => Vec2::new(h.x + 1.4, along) } - Site::block(SQUARES[2]);
+            if side > 1 && kerb.x.abs() < 52.0 && kerb.y.abs() < 32.0 { continue; }
             let flip = if dice(i, 22) < 0.12 { PI } else { 0.0 };
             o.push(match side { 0 => (Thing::Car(paint), c + Vec2::new(along, -h.y - 1.4), PI * 0.5 + flip), 1 => (Thing::Car(paint), c + Vec2::new(along, h.y + 1.4), -PI * 0.5 + flip),
                 2 => (Thing::Car(paint), c + Vec2::new(-h.x - 1.4, along), flip), _ => (Thing::Car(paint), c + Vec2::new(h.x + 1.4, along), PI + flip) });
@@ -286,7 +289,7 @@ pub fn held(city: &rotorwash::city::City, n: Option<usize>, k: usize, time: f32)
         None => (Vec2::new(BANNERS[k].1, 23.6), s.mood < rotorwash::city::Mood::Shooting),
     };
     let i = n.unwrap_or(k + 500);
-    let place = city.site.place(Site::block(SQUARES[2]) + p + Vec2::new(0.0, 0.3)) + Vec3::Y * (KERB + 0.01);
+    let place = city.site.place(Site::block(SQUARES[2]) + p + Vec2::new(0.0, 0.3)) + Vec3::Y * (rotorwash::city::footing(p) + 0.01);
     let turn = Quat::from_rotation_y(-city.site.heading + if n.is_some() { (dice(i, 43) - 0.5) * 0.8 } else { 0.0 });
     Some(if up {
         // Hands do not hold still.

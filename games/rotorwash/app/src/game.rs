@@ -45,6 +45,8 @@ struct View {
     hover: Option<usize>,
     keyboard: bool,
     outside: bool,
+    /// A pilot who looks through the aircraft, as with the camera on its nose.
+    through: bool,
 }
 
 use crate::menu::{Choice, Hands, Menu, Settings, Sortie};
@@ -191,22 +193,27 @@ pub fn sticks_fly(input: &mut SeatInput, left: [f32; 2], right: [f32; 2]) {
 /// with its name and distance, once it is next. The rings before it hang in
 /// the world themselves (rig.rs). Neither is ever lost: outside `reach` (pixels either side of `centre`) an arrow at
 /// the edge points the way to turn. `look` is the pixel the eyes are on: the
-/// name shows only near it (always, without one). `project` gives a place's pixel, if it is
+/// name shows only near it (always, without one). In a headset `sees` is how far
+/// round that pixel the eye sees: up to there the mark stays on its place, however
+/// the head turns. `project` gives a place's pixel, if it is
 /// ahead, and `aside` how far it lies right, up and ahead.
 #[allow(clippy::too_many_arguments)]
 pub fn waypoint_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, aside: impl Fn(Vec3) -> Vec3,
-    eye: Vec3, centre: [f32; 2], reach: [f32; 2], k: f32, look: Option<[f32; 2]>, clip: [f32; 4]) {
+    eye: Vec3, centre: [f32; 2], reach: [f32; 2], sees: Option<[f32; 2]>, k: f32, look: Option<[f32; 2]>, clip: [f32; 4]) {
     let Some(wp) = world.plan.waypoints.get(world.progress.waypoint) else { return };
     let ring = world.progress.waypoint + 1 < world.plan.waypoints.len();
     // At the camp the mark stands over the nearest that is left; when none is,
     // the place is done with.
     let camp = !ring && world.plan.escort.is_none() && wp.pos.distance(eye) < 2500.0;
+    // Once the team is on its way the place to be is where the VIP is.
+    // `friend_marks` marks them where they are seen, so only the way there is left.
+    let vip = world.plan.exfil.as_ref().filter(|e| camp && e.step != rotorwash::exfil::Step::Speech).and_then(|e| e.people.first()).map(|f| f.walk.at(world.clock()) + CHEST);
     let marked = world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && world.in_sight(*k)).map(|(_, t)| t);
-    let prey = marked.min_by(|a, b| a.pos.distance(eye).total_cmp(&b.pos.distance(eye))).filter(|_| camp);
-    if camp && !world.plan.targets.iter().any(|t| t.alive()) { return; }
+    let prey = marked.min_by(|a, b| a.pos.distance(eye).total_cmp(&b.pos.distance(eye))).filter(|_| camp && vip.is_none());
+    if camp && vip.is_none() && !world.plan.targets.iter().any(|t| t.alive()) { return; }
     let (place, name) = prey.map_or((wp.pos, if camp { "FIND THEM".into() } else { wp.name.clone() }), |t| (t.pos, String::new()));
     // The mark's point is on the place itself.
-    let at = if ring { wp.pos } else { place + Vec3::Y * if camp || world.plan.escort.is_some() { 2.4 } else { 30.0 } };
+    let at = if let Some(v) = vip { v } else if ring { wp.pos } else { place + Vec3::Y * if camp || world.plan.escort.is_some() { 2.4 } else { 30.0 } };
     let colour = way_colour(world);
     let label = |list: &mut HudDrawList, x: f32, y: f32| {
         let id = 0x5750_0000;
@@ -215,9 +222,11 @@ pub fn waypoint_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Ve
         list.outline(id, 2.0, [0, 0, 0, 190]);
     };
     let near = |p: [f32; 2]| look.is_none_or(|l| (p[0] - l[0]).hypot(p[1] - l[1]) < 130.0 * k);
-    let seen = project(at).filter(|p| ((p[0] - centre[0]) / reach[0]).hypot((p[1] - centre[1]) / reach[1]) < 1.0);
+    let (middle, far) = sees.map_or((centre, reach), |s| (look.unwrap_or(centre), s));
+    let seen = project(at).filter(|p| ((p[0] - middle[0]) / far[0]).hypot((p[1] - middle[1]) / far[1]) < 1.0);
     if let Some(p) = seen {
-        if ring { return; }
+        // Enemies in sight have their own marks.
+        if ring || vip.is_some() || prey.is_some() { return; }
         let r = 7.0 * k;
         let plate = [[-r, -r * 2.5], [r, -r * 2.5], [r, -r * 1.1], [0.0, 0.0], [-r, -r * 1.1]].map(|q| [p[0] + q[0], p[1] + q[1]]);
         for j in 0..5 { list.line(plate[j], plate[(j + 1) % 5], 1.6 * k, colour, clip); }
@@ -225,7 +234,8 @@ pub fn waypoint_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Ve
         if near(p) || world.plan.escort.is_some() { label(list, p[0], p[1] - r * 2.5 - 22.0 * k); }
     } else {
         let d = aside(at);
-        let d = Vec2::new(d.x.atan2(d.z), -d.y.atan2(d.x.hypot(d.z))).normalize_or(Vec2::X);
+        // As it lies across the view; what is behind counts as that far aside.
+        let d = Vec2::new(d.x.hypot(d.z.min(0.0)).copysign(d.x), -d.y).normalize_or(Vec2::X);
         // From the middle to the edge of the ellipse, that way.
         let edge = Vec2::from(centre) + d * (1.0 / (d.x / reach[0]).hypot(d.y / reach[1]));
         let across = d.perp() * 7.0 * k;
@@ -245,13 +255,14 @@ pub enum Layer {
     Flat,
     /// On the small display in the cockpit: larger letters.
     Screen,
-    /// For a camera that stands this far beside the middle of the head.
-    Marks(Vec3),
+    /// For a camera that stands this far beside the middle of the head, in a
+    /// picture whose pixels are so much closer together across than up.
+    Marks(Vec3, f32),
 }
 
 /// The colour of where to go: the route's pink, or the blue of the car they
 /// escort, which has that one colour and name everywhere.
-pub fn way_colour(world: &World) -> [f32; 4] { if world.plan.escort.is_some() { [0.4, 0.85, 1.0, 0.95] } else { [1.0, 0.45, 0.92, 0.9] } }
+pub fn way_colour(world: &World) -> [f32; 4] { if world.plan.escort.is_some() || world.plan.exfil.as_ref().is_some_and(|e| e.step != rotorwash::exfil::Step::Speech) { [0.4, 0.85, 1.0, 0.95] } else { [1.0, 0.45, 0.92, 0.9] } }
 
 /// How far the gunner can turn and where they look: the green box is all the
 /// sight and the gun reach from this aircraft, its upright line the nose, the
@@ -397,6 +408,11 @@ fn diamond(list: &mut HudDrawList, p: [f32; 2], half: [f32; 2], thick: f32, colo
     let tips = [tip(0.0, -1.0), tip(1.0, 0.0), tip(0.0, 1.0), tip(-1.0, 0.0)];
     for i in 0..4 { list.line(tips[i], tips[(i + 1) % 4], thick, colour, clip); }
 }
+/// The same with only its tips drawn: somebody was there.
+fn broken_diamond(list: &mut HudDrawList, p: [f32; 2], half: [f32; 2], thick: f32, colour: [f32; 4], clip: [f32; 4]) {
+    let tips = [[0.0, -1.0f32], [1.0, 0.0], [0.0, 1.0], [-1.0, 0.0f32]].map(|t| Vec2::from(p) + Vec2::from(t) * Vec2::from(half));
+    for i in 0..4 { for j in [1, 3] { list.line(tips[i].into(), tips[i].lerp(tips[(i + j) % 4], 0.32).into(), thick, colour, clip); } }
+}
 /// Half as high as that diamond is for bare eyes, `far` metres away.
 fn diamond_size(far: f32, k: f32) -> f32 { 6.0 * k * (300.0 / far.max(1.0)).sqrt().clamp(0.8, 2.0) }
 /// Over somebody's feet, the middle of the body.
@@ -433,7 +449,7 @@ pub fn enemy_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3)
         let Some(p) = project(at) else { return };
         if kind == TargetKind::Man {
             let r = diamond_size(at.distance(eye), k);
-            return diamond(list, p, [r * 0.8, r], 1.8 * k, colour, clip);
+            return if much < 0.9 { broken_diamond } else { diamond }(list, p, [r * 0.8, r], 1.8 * k, colour, clip);
         }
         // Larger over who is near.
         let r = [4.5, 6.0, 7.5][danger as usize] * k * (300.0 / at.distance(eye).max(1.0)).sqrt().clamp(0.75, 2.0);
@@ -448,6 +464,19 @@ pub fn enemy_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3)
     }
 }
 
+/// Whom the pilot pointed out: corners round it, for both of them, whole on it
+/// and thin where it was last seen.
+pub fn pointed_mark(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, k: f32, clip: [f32; 4]) {
+    let Some((t, at)) = world.pointed_at() else { return };
+    let Some(p) = project(at) else { return };
+    let (r, wide, colour) = (17.0 * k, 2.6 * k, [1.0, 1.0, 1.0, if world.in_sight(t) { 0.98 } else { 0.55 }]);
+    for (x, y) in [(1.0f32, 1.0f32), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+        let c = [p[0] + x * r, p[1] + y * r];
+        list.line(c, [c[0] - x * r * 0.6, c[1]], wide, colour, clip);
+        list.line(c, [c[0], c[1] - y * r * 0.6], wide, colour, clip);
+    }
+}
+
 /// The pilot's rockets: how many are left and a cross where they come down.
 fn hydra_mark(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, k: f32, clip: [f32; 4]) {
     let Some(p) = world.hydra_aim.filter(|_| world.hydras_left > 0).and_then(project) else { return };
@@ -457,6 +486,46 @@ fn hydra_mark(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> O
     for (x, y) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
         list.line([p[0] + x * 17.0 * k, p[1] + y * 17.0 * k], [p[0] + x * 27.0 * k, p[1] + y * 27.0 * k], 2.0 * k, green, clip);
     }
+}
+
+/// Up in the picture of a camera that looks along `dir`: gyroscopes keep its horizon
+/// level however the aircraft banks and dives. Straight down there is no horizon:
+/// there it is the aircraft's own `craft`.
+fn level(dir: Vec3, craft: Vec3) -> Vec3 {
+    let across = |v: Vec3| v - dir * dir.dot(v);
+    let much = across(Vec3::Y).length();
+    let t = ((much - 0.1) / 0.25).clamp(0.0, 1.0);
+    across(across(craft).normalize_or_zero().lerp(across(Vec3::Y).normalize_or_zero(), t * t * (3.0 - 2.0 * t))).normalize_or(craft)
+}
+
+/// A push across and up the camera's level picture, as the azimuth and
+/// elevation of a sight in an aircraft that banks and dives.
+fn in_picture(world: &World, push: Vec2) -> Vec2 {
+    let h = rig::aircraft(world, 1.0);
+    let dir = h.transform_vector3(rotorwash::turret_direction(world.tads + world.pan));
+    let craft = h.transform_vector3(Vec3::Y);
+    let (own, up) = ((craft - dir * dir.dot(craft)).normalize_or(Vec3::Y), level(dir, craft));
+    let moved = dir.cross(up) * push.x + up * push.y;
+    Vec2::new(moved.dot(dir.cross(own)), moved.dot(own))
+}
+
+/// How much of the guns' shake the camera's picture has at `fov`, the height of its
+/// view: 0.45 at the widest, up to 1.6 magnified.
+fn shaken(fov: f32) -> f32 { (0.45 * (rotorwash::field_of_view(0.0) / fov).sqrt()).min(1.6) }
+
+/// Where the gunner looks and shoots, for the pilot: a small slanted cross in the
+/// gun's colour, so that both can turn to the same thing.
+pub fn gunner_cross(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, k: f32, clip: [f32; 4]) {
+    if !world.systems.avionics_up() || world.on_ground { return; }
+    let colour = [1.0, 0.85, 0.3, 0.85];
+    let Some(p) = project(world.sight_point()) else { return };
+    for i in 0..4 {
+        let d = Vec2::from_angle(std::f32::consts::FRAC_PI_4 + i as f32 * std::f32::consts::FRAC_PI_2);
+        list.line([p[0] + d.x * 8.0 * k, p[1] + d.y * 8.0 * k], [p[0] + d.x * 17.0 * k, p[1] + d.y * 17.0 * k], 2.0 * k, colour, clip);
+    }
+    list.circle(p, 1.8 * k, colour, clip);
+    // On somebody: a ring round it.
+    if world.locked().is_some() { list.ring(p, 21.0 * k, 1.8 * k, colour, clip); }
 }
 
 /// The pilot's Hellfires: how many are left, a cross where the nose points,
@@ -792,7 +861,7 @@ impl Rotorwash {
         let homes = plan.houses.clone();
         let mut game = Self { plans: Default::default(), kick: 0.0, people_moved: None, team: Default::default(), riders: Default::default(), gone: [None; crate::soldiers::CIVILIANS], village, town, camp: Some(camp), mission, town_way, over: 0.0, called: None, world: World::new(cockpit.clone(), plan), road, fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 8],
             relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: KINDS.map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::new(land::Memory::with(&homes)), since_hit: 9.0, autocrew: false, wake: Wake::default(), fx: Default::default(), fx_ready: false, bodies: false, script: SeatInput::default(), pilot_fire: false, crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, ended: 0.0, lingers: false, vr: false, gaze: None, arm: false, sounds: None, speaker: None, tape: None, message: None, error: None, opts };
-        game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false }).collect();
+        game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, keyboard: i == 0, outside: false, through: false }).collect();
         if game.opts.remember { game.settings = Settings::load(); }
         if let Some(s) = game.opts.sortie { game.settings.sortie = s; }
         game.start_sortie();
@@ -1135,7 +1204,7 @@ impl Rotorwash {
             // Mouse or stick: the same feel as the head at the wide field,
             // finer as the sight zooms in.
             let fov = rotorwash::field_of_view(self.world.tads_zoom);
-            input.slew = Vec2::new(c.look[0], c.look[1]) * fov / TADS_FOV[0] / (fov * 0.9 / TICK_HZ);
+            input.slew = in_picture(&self.world, Vec2::new(c.look[0], c.look[1])) * fov / TADS_FOV[0] / (fov * 0.9 / TICK_HZ);
         }
         // The other stick (or W and S) zooms, for who has no aircraft to fly.
         if seat == Seat::Gunner && self.world.flying != Some(seat) { input.zoom = c.mv[1]; }
@@ -1144,11 +1213,13 @@ impl Rotorwash {
         if c.pressed.has(Buttons::EAST) { input.back = v.hover; }
         input.take_controls = c.pressed.has(Buttons::NORTH);
         // Shortcuts for the sight switches: T sight, N vision, G zoom (pad:
-        // X sight; LB vision and RB zoom while someone else flies).
+        // X sight; LB vision and RB zoom while someone else flies). The pilot's
+        // X looks through the aircraft, and G or RB changes weapons.
         let shortcut = |id: &str| self.world.cockpit.find(seat, id);
         if input.press.is_none() {
             let pad_free = !v.keyboard && !flying;
-            if c.pressed.has(Buttons::WEST) && flying && seat == Seat::Pilot { input.weapon = true; }
+            if c.pressed.has(Buttons::WEST) && seat == Seat::Pilot { v.through ^= self.world.systems.ac(); }
+            else if c.pressed.has(Buttons::RIGHT_SHOULDER) && flying && seat == Seat::Pilot { input.weapon = true; }
             else if c.pressed.has(Buttons::WEST) { input.press = shortcut("sight"); }
             else if c.pressed.has(Buttons::LEFT_SHOULDER) && (v.keyboard || pad_free) { input.press = shortcut("vision"); }
             else if c.pressed.has(Buttons::RIGHT_SHOULDER) && (v.keyboard || pad_free) { input.press = shortcut("tads_zoom"); }
@@ -1159,6 +1230,8 @@ impl Rotorwash {
             input.pedals = held(Buttons::RIGHT) - held(Buttons::LEFT);
             input.collective = held(Buttons::UP) - held(Buttons::DOWN);
         }
+        // Space, or A: the pilot points out whom they look at.
+        input.point = seat == Seat::Pilot && flying && c.pressed.has(Buttons::SOUTH) && input.press.is_none();
         // Right mouse button, or A: lock on.
         input.lock = tads && !flying && c.pressed.has(if v.keyboard { Buttons::LEFT_TRIGGER } else { Buttons::SOUTH });
         input.fire = if v.keyboard { c.held.has(Buttons::RIGHT_TRIGGER) && (tads || v.hover.is_none()) } else { c.triggers[1] > 0.5 };
@@ -1201,6 +1274,7 @@ impl Rotorwash {
     pub fn swap_seat(&mut self, view: usize) {
         let Some(v) = self.views.get_mut(view) else { return };
         v.seat = if v.seat == Seat::Pilot { Seat::Gunner } else { Seat::Pilot };
+        v.through = false;
         let (seat, other) = (v.seat, if v.seat == Seat::Pilot { "GUNNER" } else { "PILOT" });
         self.crew[seat.index()] = Crew::new();
         // A gunner begins with their own eyes; the camera is a button away.
@@ -1215,7 +1289,7 @@ impl Rotorwash {
     /// field of view, the vehicles and the tracker's gate, the laser range
     /// and where the gun's rounds will land.
     fn tads_hud(&self, list: &mut HudDrawList, rect: (u32, u32, u32, u32), fov_y: f32, alpha: f32, project: &dyn Fn(Vec3) -> Option<[f32; 2]>, layer: Layer) {
-        let (flat, marks) = (!matches!(layer, Layer::Marks(_)), layer != Layer::Flat);
+        let (flat, marks) = (!matches!(layer, Layer::Marks(..)), layer != Layer::Flat);
         let (x0, y0, w, h) = (rect.0 as f32, rect.1 as f32, rect.2 as f32, rect.3 as f32);
         let clip = [x0, y0, w, h];
         let k = h / 720.0 * if layer == Layer::Screen { 1.2 } else if self.vr { 0.85 } else { 1.0 };
@@ -1229,7 +1303,7 @@ impl Rotorwash {
         let ink = |c: [f32; 4]| [c[0], c[1], c[2], 1.0].map(|v| (v * 255.0) as u8);
         let mut c = [x0 + w * 0.5, y0 + h * 0.5];
         // An eye beside the middle sees what the sight is on beside its own.
-        if let Layer::Marks(aside) = layer {
+        if let Layer::Marks(aside, _) = layer {
             if let (Some(p), Some(q)) = (project(self.world.sight_point()), project(self.world.sight_point() + aside)) { c = [c[0] + p[0] - q[0], c[1] + p[1] - q[1]]; }
         }
         // Lines carry a dark edge: the thermal picture can be white.
@@ -1315,8 +1389,8 @@ impl Rotorwash {
             let Some(p) = project(at + Vec3::Y * 1.2) else { continue };
             let (r, g, b) = { let c = danger(world.plan.targets[i].kind).1; (c[0], c[1], c[2]) };
             let pale = [r, g, b, 0.7 * fresh];
-            corners(list, p, [12.0 * k, 12.0 * k], 0.3, 1.5, pale);
-            text(list, "LAST SEEN".into(), [p[0], p[1] + 16.0 * k], 13.0, pale, TextAlign::Center);
+            // Broken lines: not there for certain.
+            if world.plan.targets[i].kind == TargetKind::Man { broken_diamond(list, p, [8.0 * k, 10.0 * k], 1.5 * k, pale, clip); } else { corners(list, p, [12.0 * k, 12.0 * k], 0.3, 1.5, pale); }
         }
         for (i, t) in world.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && world.in_sight(*k)) {
             let Some(p) = project(t.prev.0.lerp(t.pos, alpha) + (t.centre() - t.pos)) else { continue };
@@ -1412,11 +1486,14 @@ impl Rotorwash {
         self.views.iter().enumerate().filter(|(_, v)| v.seat == Seat::Gunner && self.world.sight == Sight::Tads && !v.outside).fold(0, |m, (i, _)| m | 1 << i)
     }
 
+    /// Whether this view is a pilot's who looks through the aircraft: it needs power.
+    fn looks_through(&self, v: &View) -> bool { v.through && v.seat == Seat::Pilot && !v.outside && self.world.systems.ac() }
+
     /// What the split-screen views are, for posing the aircraft.
     fn watch(&self) -> rig::Watch {
         let mut w = rig::Watch { flir: self.flir_mask(), sight: self.sight_mask(), kick: self.kick, ..Default::default() };
         for (i, v) in self.views.iter().enumerate() {
-            if !v.outside { w.seats[v.seat.index()] |= 1 << i; }
+            if self.looks_through(v) { w.through |= 1 << i; } else if !v.outside { w.seats[v.seat.index()] |= 1 << i; }
             w.hover[i.min(1)] = v.hover;
         }
         w
@@ -1445,12 +1522,12 @@ impl Rotorwash {
     fn nose_camera(&self, alpha: f32, line: Vec2, zoom: f32) -> (Camera, Vec3) {
         let h = rig::aircraft(&self.world, alpha);
         let pos: Vec3 = h.transform_point3(TADS);
-        // The guns shake the picture as much at every zoom, and only that:
-        // where the rounds go doesn't change.
+        // The guns shake the picture, more the further it is zoomed in, and only
+        // that: where the rounds go doesn't change.
         let (t, fov) = (self.world.clock() + alpha / TICK_HZ, rotorwash::field_of_view(zoom));
-        let line = line + Vec2::new((t * 143.0).sin() + 0.6 * (t * 87.0).sin(), (t * 121.0 + 1.0).sin() + 0.7 * (t * 71.0).cos()) * self.kick * fov * 0.006;
+        let line = line + Vec2::new((t * 143.0).sin() + 0.6 * (t * 87.0).sin(), (t * 121.0 + 1.0).sin() + 0.7 * (t * 71.0).cos()) * self.kick * fov * 0.006 * shaken(fov);
         let dir = h.transform_vector3(rotorwash::turret_direction(line));
-        (Camera { pos, target: pos + dir * 1.0e4, fov_y: rotorwash::field_of_view(zoom), near: 0.5 }, h.transform_vector3(Vec3::Y))
+        (Camera { pos, target: pos + dir * 1.0e4, fov_y: rotorwash::field_of_view(zoom), near: 0.5 }, level(dir, h.transform_vector3(Vec3::Y)))
     }
 
     fn camera(&self, v: &View, alpha: f32) -> (Camera, Vec3) {
@@ -1497,6 +1574,7 @@ impl Rotorwash {
                     self.say("TARGET STOPPED");
                 }
                 Event::Spotted { target, seat } => self.spotted(target, seat),
+                Event::Pointed { target } => if !self.views.iter().any(|v| v.seat == Seat::Gunner) { self.say(if self.crew[1].barred().is_some_and(|b| b.0 == target) { "GUNNER: SEE IT. NO SHOT FROM HERE." } else { "GUNNER: SEE IT." }); },
                 Event::Felled { target, from, force } => {
                     let fly = &self.fly;
                     let t = self.world.plan.targets[target].clone();
@@ -1625,7 +1703,7 @@ impl Rotorwash {
                 Event::Shaken { .. } => self.say("MISSILE LOST YOU"),
                 Event::RocketBurst { pos } => { self.blast(pos + Vec3::Y * 0.6, 7.0, 0.6, 70.0); self.dirt(time, pos, 1.6); self.dig(pos, 1.9); }
                 Event::Burst { pos } => { for p in self.wrecks.bodies.stir(pos, 8.0) { self.blood(time, p, pos, 0.8); } self.blast(pos + Vec3::Y, 14.0, 1.2, 160.0); self.dirt(time, pos, 3.0); self.dig(pos, 3.8); }
-                Event::Crash if self.world.fatal.is_none() => self.say("CRASHED"),
+                Event::Crash if self.world.fatal.is_none() => self.say(if self.world.on_ground { "CRASHED" } else { "ENGINE FAILURE" }),
                 // The last thing they see: fire coming at the windscreen.
                 Event::Crash => {
                     let b = self.world.body;
@@ -2044,10 +2122,11 @@ impl Rotorwash {
         let right = fwd.cross(up).normalize();
         let cam_up = right.cross(fwd);
         let f = h * 0.5 / (cam.fov_y * 0.5).tan();
+        let across = f * if let Layer::Marks(_, wide) = layer { wide } else { 1.0 };
         let project = |p: Vec3| -> Option<[f32; 2]> {
             let d = p - cam.pos;
             let z = d.dot(fwd);
-            (z > 0.5).then(|| [centre[0] + d.dot(right) / z * f, centre[1] - d.dot(cam_up) / z * f])
+            (z > 0.5).then(|| [centre[0] + d.dot(right) / z * across, centre[1] - d.dot(cam_up) / z * f])
         };
         let world = &self.world;
         let tads = v.seat == Seat::Gunner && world.sight == Sight::Tads && !v.outside;
@@ -2066,9 +2145,10 @@ impl Rotorwash {
             let above = side.cross(fwd);
             friend_marks(list, world, &project, cam.pos, alpha, k, clip);
             if !tads { enemy_marks(list, world, &project, cam.pos, alpha, k, clip); }
-            waypoint_marks(list, world, &project, |p| { let d = p - cam.pos; Vec3::new(d.dot(side), d.dot(above), d.dot(fwd)) }, cam.pos, centre, [w * 0.40, h * 0.36], k, (self.vr && tads).then_some(centre), clip);
+            pointed_mark(list, world, &project, k, clip);
+            waypoint_marks(list, world, &project, |p| { let d = p - cam.pos; Vec3::new(d.dot(side), d.dot(above), d.dot(fwd)) }, cam.pos, centre, if self.vr && tads { [w * 0.47, h * 0.46] } else { [w * 0.40, h * 0.36] }, None, k, (self.vr && tads).then_some(centre), clip);
         }
-        if matches!(layer, Layer::Marks(_)) { return; }
+        if matches!(layer, Layer::Marks(..)) { return; }
         // Helmet symbology once the avionics are up.
         if world.systems.avionics_up() && !v.outside && !tads {
             // As in the real helmet: one colour, heading over the top, power
@@ -2138,6 +2218,7 @@ impl Rotorwash {
             if v.seat == Seat::Pilot || world.systems.master_arm && world.systems.gun { regard_mark(list, world, [cx, y0 + h - 60.0 * k], 95.0 * k, k, clip); }
             pull_up(list, world, [cx, cy - 120.0 * k], 34.0 * k, clip);
             car_bar(list, world, [cx, cy - 175.0 * k], k, clip);
+            if v.seat == Seat::Pilot { gunner_cross(list, world, &project, k, clip); }
             if world.flying == Some(v.seat) && v.seat == Seat::Pilot { hellfire_mark(list, world, &project, Some([left, y0 + h * 0.76]), k, clip); }
             if v.seat == Seat::Gunner && world.systems.master_arm && world.systems.gun {
                 if let Some(p) = project(world.gun_point()) {
@@ -2448,6 +2529,25 @@ mod tests {
     use super::*;
     use rotorwash::flight::{Body, Flat};
 
+    /// However the aircraft hangs, the horizon in the nose camera is level, and
+    /// it never flips on the way to straight down.
+    #[test]
+    fn the_nose_camera_keeps_its_horizon_level() {
+        for (pitch, bank) in [(-0.35f32, 0.0f32), (0.3, 0.5), (0.0, -0.7)] {
+            let craft = Quat::from_rotation_x(pitch) * Quat::from_rotation_z(bank) * Vec3::Y;
+            let mut last: Option<Vec3> = None;
+            for i in 0..=160 {
+                let down = i as f32 * 0.01;
+                let dir = Vec3::new(down.cos(), -down.sin(), 0.0);
+                let up = level(dir, craft);
+                assert!(up.dot(dir).abs() < 1e-4 && (up.length() - 1.0).abs() < 1e-4);
+                if down < 1.15 { assert!(dir.cross(up).y.abs() < 1e-3, "{pitch} {bank} {down}: {up}"); }
+                if let Some(l) = last { assert!(l.dot(up) > 0.99, "{pitch} {bank} {down}"); }
+                last = Some(up);
+            }
+        }
+    }
+
     /// Two seconds of these sticks from a hover facing north, high up.
     fn flown(left: [f32; 2], right: [f32; 2]) -> World {
         let g = Flat(0.0);
@@ -2471,7 +2571,7 @@ mod tests {
         // Behind the right shoulder and a little above.
         let eye = at + Vec3::new(-60.0, 20.0, -400.0);
         let mut list = HudDrawList::new([1280, 720]);
-        waypoint_marks(&mut list, &w, |_| None, |p| { let d = p - eye; Vec3::new(d.x, d.y, -d.z) }, eye, [640.0, 360.0], [400.0, 200.0], 1.0, None, [0.0, 0.0, 1280.0, 720.0]);
+        waypoint_marks(&mut list, &w, |_| None, |p| { let d = p - eye; Vec3::new(d.x, d.y, -d.z) }, eye, [640.0, 360.0], [400.0, 200.0], None, 1.0, None, [0.0, 0.0, 1280.0, 720.0]);
         let tip = list.vertices[0].position;
         assert!(tip[0] > 1000.0 && (tip[1] - 360.0).abs() < 40.0, "{tip:?}");
         assert!(list.text[0].text.contains("KM"));

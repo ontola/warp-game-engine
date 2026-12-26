@@ -43,8 +43,12 @@ impl Area {
 
 /// Seconds out of sight until one that drives is lost, and how long the mark
 /// of where it was last seen stays.
-const LOST: f32 = 6.0;
-pub const GHOST: f32 = 14.0;
+const LOST: f32 = 60.0;
+pub const GHOST: f32 = 75.0;
+/// The computer crew goes by one that drives for this long after losing it.
+const FRESH: f32 = 6.0;
+/// How far beside the pilot's look somebody may be to be pointed out, radians.
+const POINT_NEAR: f32 = 0.05;
 /// How large something must look to be made out at all, and at once, radians.
 const SMALL: f32 = 0.0046;
 const LARGE: f32 = 0.0125;
@@ -99,6 +103,27 @@ impl World {
     /// Somebody has made it out.
     pub fn knows(&self, k: usize) -> bool { self.intel[k].known }
 
+    /// Known, and about where they saw it: what drives is somewhere else after a while.
+    pub fn fresh(&self, k: usize) -> bool { self.intel[k].known && (self.intel[k].ago < FRESH || self.plan.targets[k].velocity().length() <= 1.0) }
+
+    /// The pilot points out whom they look at, also somebody not made out yet:
+    /// that one stays marked until it is down. Again on the same one, or on
+    /// nobody, lets go.
+    pub(crate) fn point_out(&mut self, look: Vec3) {
+        let from = self.body.point(self.eye(Seat::Pilot));
+        let dir = self.body.rot * look;
+        let best = self.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && t.centre().distance(from) < 2600.0 && (self.intel[*k].clear || self.intel[*k].ago < BLINK))
+            .map(|(k, t)| { let to = t.centre() - from; (k, dir.angle_between(to) - size(t) / to.length().max(1.0)) }).filter(|(_, a)| *a < POINT_NEAR)
+            .min_by(|a, b| a.1.total_cmp(&b.1)).map(|(k, _)| k);
+        self.pointed = best.filter(|k| self.pointed != Some(*k));
+        if let Some(k) = self.pointed { self.tell(k); self.events.push(Event::Pointed { target: k }); }
+    }
+
+    /// Whom the pilot pointed out and where: there, or where they last saw it.
+    pub fn pointed_at(&self) -> Option<(usize, Vec3)> {
+        self.pointed.filter(|k| self.plan.targets[*k].alive()).map(|k| (k, if self.in_sight(k) { self.plan.targets[k].centre() } else { self.intel[k].last + Vec3::Y }))
+    }
+
     /// It is known and in plain sight, so a mark may lie on it: no mark shows
     /// through a house or a hill. The one the sight is locked on always has one.
     pub fn in_sight(&self, k: usize) -> bool { self.in_plain_sight(k) || self.track == Some(k) }
@@ -108,20 +133,21 @@ impl World {
     /// Where one was last seen that is out of sight, and how fresh that is, 1 to 0.
     pub fn ghost(&self, k: usize) -> Option<(Vec3, f32)> {
         let i = &self.intel[k];
-        (!self.in_sight(k) && self.plan.targets[k].alive() && i.since > 0.0 && i.ago < GHOST).then(|| (i.last, 1.0 - i.ago / GHOST))
+        (!self.in_sight(k) && self.plan.targets[k].alive() && i.since > 0.0 && (i.ago < GHOST || self.pointed == Some(k))).then(|| (i.last, if self.pointed == Some(k) { 1.0 } else { 1.0 - i.ago / GHOST }))
     }
 
     /// The driver saw one about there: where to look, not a mark on it.
     pub(crate) fn hint(&mut self, k: usize) {
+        let fresh = self.fresh(k);
         let i = &mut self.intel[k];
-        if !i.known { (i.last, i.ago, i.since) = (self.plan.targets[k].pos, BLINK, i.since.max(0.01)); }
+        if !fresh { (i.last, i.ago, i.since) = (self.plan.targets[k].pos, BLINK, i.since.max(0.01)); }
     }
 
     /// Nobody finds anybody: command narrows down where the nearest is, a
     /// little more each time.
     pub(crate) fn narrow_down(&mut self) {
         let from = self.body.pos;
-        let hidden: Vec<usize> = (0..self.intel.len()).filter(|&k| self.plan.targets[k].alive() && !self.intel[k].known).collect();
+        let hidden: Vec<usize> = (0..self.intel.len()).filter(|&k| self.plan.targets[k].alive() && !self.fresh(k)).collect();
         let Some(&k) = hidden.iter().min_by(|a, b| self.plan.targets[**a].pos.distance(from).total_cmp(&self.plan.targets[**b].pos.distance(from))) else { return };
         let at = self.plan.targets[k].pos;
         if let Some(a) = self.plan.areas.iter_mut().find(|a| a.told && a.who.contains(&k)) {
@@ -175,6 +201,7 @@ impl World {
             }).max_by(|a, b| a.1.total_cmp(&b.1));
         }
         let mut found = None;
+        let pointed = self.pointed;
         for k in 0..n {
             let alive = self.plan.targets[k].alive();
             let (at, moves) = (self.plan.targets[k].pos, self.plan.targets[k].velocity().length() > 1.0);
@@ -184,7 +211,7 @@ impl World {
             if i.clear && i.known { (i.ago, i.last) = (0.0, at); } else { i.ago += dt; }
             if i.known {
                 i.since += dt;
-                if i.ago > LOST && moves { (i.known, i.seen) = (false, 0.0); }
+                if i.ago > LOST && moves && pointed != Some(k) { (i.known, i.seen) = (false, 0.0); }
                 continue;
             }
             let look = before.iter().flatten().filter(|b| b.0 == k).map(|b| b.1).fold(0.0, f32::max);
@@ -243,6 +270,25 @@ mod tests {
             spotted += w.events.iter().filter(|e| matches!(e, Event::Spotted { .. })).count();
         }
         spotted
+    }
+
+    #[test]
+    fn whom_the_pilot_points_out_stays_marked_behind_a_hill() {
+        let (mut w, k) = before_a_truck(900.0);
+        let at = |w: &World| (w.body.rot.inverse() * (w.plan.targets[k].centre() - w.body.point(w.eye(Seat::Pilot)))).normalize();
+        let still = [SeatInput { look: Vec3::Z, ..Default::default() }; 2];
+        for _ in 0..240 { w.tick(still, &Flat(0.0)); }
+        assert!(!w.knows(k));
+        let mut input = still;
+        input[0] = SeatInput { look: at(&w), point: true, ..Default::default() };
+        w.tick(input, &Flat(0.0));
+        assert!(w.knows(k) && w.pointed == Some(k) && w.missile_target().is_some_and(|t| t.0 == Some(k)));
+        w.intel[k].ago = 200.0;
+        assert!(w.ghost(k).is_some_and(|g| g.1 == 1.0), "for as long as it takes");
+        // Again on the same one lets go.
+        input[0].look = at(&w);
+        w.tick(input, &Flat(0.0));
+        assert_eq!(w.pointed, None);
     }
 
     #[test]

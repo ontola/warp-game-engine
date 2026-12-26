@@ -1,7 +1,7 @@
 use anyhow::Result;
 use app::{Buttons, Controls};
 use openxr as xr;
-use crate::Pose;
+use crate::{Pose, LEFT_UPPER};
 
 pub struct Actions {
     set: xr::ActionSet,
@@ -72,7 +72,7 @@ impl Actions {
         let mv=vec(&self.movement)?.map(|x| if x.abs()<0.18 {0.0}else{x});
         let mut held=0;
         for (down,b) in [(analog(&self.fire)?,Buttons::RIGHT_TRIGGER),(analog(&self.grenade)?,Buttons::LEFT_TRIGGER),
-            (analog(&self.dash)?,Buttons::RIGHT_SHOULDER),(analog(&self.grip)?,Buttons::LEFT_SHOULDER),(boolean(&self.jump)?,Buttons::SOUTH),(boolean(&self.reload)?,Buttons::WEST),(boolean(&self.accept)?,Buttons::SOUTH),
+            (analog(&self.dash)?,Buttons::RIGHT_SHOULDER),(analog(&self.grip)?,Buttons::LEFT_SHOULDER),(boolean(&self.jump)?,Buttons::SOUTH),(boolean(&self.reload)?,Buttons::WEST),(boolean(&self.accept)?,Buttons::SOUTH|LEFT_UPPER),
             (boolean(&self.back)?,Buttons::EAST),(boolean(&self.menu)?,Buttons::START),
             (boolean(&self.left_stick)?,Buttons::LEFT_STICK),(boolean(&self.right_stick)?,Buttons::RIGHT_STICK)] { if down {held|=b;} }
         // Menu navigation uses the same controls as the desktop game's menus.

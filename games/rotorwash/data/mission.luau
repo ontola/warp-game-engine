@@ -110,7 +110,7 @@ return {
 			people = 10000,
 			limit = 10,
 			square = 2,
-			gathered = 3500,
+			gathered = 5000,
 			outside = true,
 			foes = {
 				{ kind = "aa", at = { -330, -40 }, guards = 3, intel = "exact" },
@@ -146,10 +146,10 @@ return {
 		protest = {
 			name = "Hold Fire",
 			briefing = "The leader of the opposition speaks to the people. Our team stands by the stage. Watch over them: find everybody who is armed, on the roofs and in the side streets too, and the guns outside the town. Do not shoot first. If the army opens fire, cover the team while they bring the VIP to the car.",
-			people = 10000,
+			people = 12000,
 			limit = 10,
 			square = 2,
-			march = { people = 3500, spare = 60, calm = { 75, 100 } },
+			march = { people = 7000, spare = 60, calm = { 75, 100 } },
 			foes = {
 				{ kind = "man", at = { 0, 34.5 }, count = 10, rank = { 2.4, 0 } },
 				{ kind = "man", at = { 0, 38 }, count = 4, rank = { 3.2, 0 } },

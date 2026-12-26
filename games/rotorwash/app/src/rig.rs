@@ -103,6 +103,15 @@ enum Pose {
     Next,
 }
 
+impl Pose {
+    /// Part of the aircraft or of who is in it.
+    fn aboard(self) -> bool {
+        matches!(self, Pose::Body | Pose::Rotor | Pose::Tail | Pose::Turret | Pose::Barrel | Pose::Switch(_) | Pose::Guard(_) | Pose::Cyclic(_) | Pose::Collective(_) | Pose::Pedal(..)
+            | Pose::Strobe(_) | Pose::RotorBlur | Pose::TailBlur | Pose::Crew(_) | Pose::Head(_) | Pose::Tedac { .. } | Pose::Feed(_) | Pose::Hand(_) | Pose::Fist(_) | Pose::Controller(_)
+            | Pose::Tip { .. } | Pose::Paper(_) | Pose::Hover | Pose::Next | Pose::Holding(..))
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Piece {
     mesh: usize,
@@ -693,6 +702,8 @@ pub struct Watch {
     pub flir: u8,
     /// Views out of the nose sight, which the gun would block.
     pub sight: u8,
+    /// Views of a pilot who looks through the aircraft: nothing of it is there.
+    pub through: u8,
     /// The live sight picture is rendered (as view 2) for its display.
     /// Whose display it is on.
     pub live: Option<Seat>,
@@ -774,9 +785,10 @@ impl Layout {
             if let Some(at) = p.placed { out.push(at); continue; }
             let mut mesh = p.mesh;
             let mut hide = p.hide;
+            if p.pose.aboard() { hide |= watch.through; }
             if k == self.crew_body { hide = !crew_views; }
             // The nose sight looks out past the airframe, not through it.
-            if k == self.outside_body { hide = crew_views | sight_views; }
+            if k == self.outside_body { hide = crew_views | sight_views | watch.through; }
             // The model's own windows are closed panes: no cockpit behind them.
             if self.inside.contains(&k) { hide |= !crew_views; }
             if matches!(p.pose, Pose::Turret | Pose::Barrel) { hide |= sight_views; }

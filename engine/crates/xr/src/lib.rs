@@ -6,6 +6,11 @@ use glam::{Mat4, Quat, Vec3, Vec4};
 pub mod rig;
 pub mod pointer;
 pub use rig::{PlaySpace, level_seat};
+
+/// Pressed together with A (`Buttons::SOUTH`) by the left hand's Y, for a game
+/// that wants to tell them apart.
+pub const LEFT_UPPER: u32 = 1 << 17;
+
 pub use pointer::{HUD_SIZE, HUD_DISTANCE, HUD_METRES, hud_point, Quad};
 
 #[cfg(target_os = "android")]

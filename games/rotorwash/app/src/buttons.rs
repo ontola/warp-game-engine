@@ -70,15 +70,16 @@ pub fn does(world: &World, seat: Seat, side: usize) -> Vec<(Part, &'static str)>
         add(Part::Stick, if flying { Some("Power and turn") } else if gunning { Some("Zoom") } else { None });
         add(Part::Click, Some("Change seat"));
         add(Part::Grip, Some(if flying { "Hold the power lever" } else { "Take hold" }));
-        add(Part::Lower, if flying && seat == Seat::Pilot { Some(if world.weapon == Weapon::Hellfire { "Change to rockets" } else { "Change to Hellfires" }) }
+        add(Part::Lower, if seat == Seat::Pilot { Some("Look through the helicopter").filter(|_| world.systems.ac()) }
             else if has("sight") { Some("Camera full screen") } else { None });
-        add(Part::Upper, act);
+        // The laser is under the right thumb alone.
+        add(Part::Upper, if flying && seat == Seat::Pilot { Some(if world.pointed.is_some() { "Mark another target" } else { "Mark a target" }).filter(|_| world.systems.ac()) } else { act.filter(|_| !gunning) });
         add(Part::Menu, Some("Menu"));
     } else {
         add(Part::Stick, if flying { Some("Tilt the helicopter") } else if gunning { Some("Aim") } else { None });
         add(Part::Trigger, Some(if gunning { "Fire, with grip held" } else if flying && seat == Seat::Pilot { "Fire, with grip held" } else { "Work a switch" }));
         add(Part::Grip, Some(if gunning { "Arm the gun" } else if flying { "Hold the stick" } else { "Take hold" }));
-        add(Part::Lower, act);
+        add(Part::Lower, if flying && seat == Seat::Pilot { Some(if world.weapon == Weapon::Hellfire { "Change to rockets" } else { "Change to Hellfires" }) } else { act });
         add(Part::Upper, if (flying || gunning) && has("vision") { Some("Day or night view") } else { None });
     }
     out
@@ -106,40 +107,35 @@ impl Look {
 
 /// The labels of hand `side`'s controller, which is at `grip` in the world, as
 /// the eye behind `project` sees them: they hang as far away as it does,
-/// upright to a head turned as `head`. With both hands up (not `alone`) they
-/// all hang on the outside. What is pressed in `held` lights up.
+/// upright to a head turned as `head`, on the outside of the hand. What is pressed in `held` lights up.
 #[allow(clippy::too_many_arguments)]
-pub fn labels(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, grip: Affine3A, head: Quat, alone: bool, held: Buttons, stick: [f32; 2], project: impl Fn(Vec3) -> Option<[f32; 2]>, clip: [f32; 4]) {
+pub fn labels(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, grip: Affine3A, head: Quat, held: Buttons, stick: [f32; 2], project: impl Fn(Vec3) -> Option<[f32; 2]>, clip: [f32; 4]) {
     let (right, up) = (head * Vec3::X, head * Vec3::Y);
     let middle = grip.transform_point3(Vec3::new(0.0, -0.004, -0.025));
     let (Some(a), Some(b)) = (project(middle - up * 0.05), project(middle + up * 0.05)) else { return };
     // Pixels to a metre there.
     let k = Vec2::from(a).distance(b.into()) / 0.1;
-    // Two columns, each part on the side it is on.
+    // One column on the outside, each part always in the same row: a hand never
+    // stays still, and labels that swap places can't be read.
     let mut parts = does(world, seat, side);
-    let across = |p: Part| (grip.transform_point3(p.at(side)) - middle).dot(right);
-    parts.sort_by(|a, b| across(a.0).total_cmp(&across(b.0)));
-    let half = if alone { parts.len() / 2 } else if side == 0 { parts.len() } else { 0 };
-    for (column, parts) in [&mut parts].into_iter().flat_map(|p| { let (l, r) = p.split_at_mut(half); [l, r] }).enumerate() {
-        let away = column as f32 * 2.0 - 1.0;
-        let height = |p: Part| (grip.transform_point3(p.at(side)) - middle).dot(up) + if p == Part::Click { -0.001 } else { 0.0 };
-        parts.sort_by(|a, b| height(b.0).total_cmp(&height(a.0)));
-        for (i, (part, what)) in parts.iter().enumerate() {
-            let y = (parts.len() as f32 - 1.0) * 0.5 - i as f32;
-            let (Some(from), Some(to)) = (project(grip.transform_point3(part.at(side))), project(middle + right * away * 0.072 + up * y * 0.0225)) else { continue };
-            let on = part.button(side).is_some_and(|b| held.has(b)) || *part == Part::Stick && stick != [0.0; 2];
-            let colour = if on { [1.0, 0.80, 0.25, 1.0] } else { [0.90, 0.94, 0.92, 0.95] };
-            list.line(from, to, 0.0008 * k, [colour[0], colour[1], colour[2], 0.75], clip);
-            if on { list.ring(from, 0.0065 * k, 0.0014 * k, colour, clip); } else { list.circle(from, 0.0016 * k, colour, clip); }
-            let size = 0.0072 * k;
-            let wide = render::hud::measure(what, FontFace::Body, size)[0].max(render::hud::measure(part.name(side), FontFace::Body, size * 0.68)[0]) + 0.008 * k;
-            let (x, high) = (if column == 0 { to[0] - wide } else { to[0] }, 0.0195 * k);
-            list.rect([x, to[1] - high * 0.5, wide, high], if on { [0.20, 0.13, 0.02, 0.92] } else { [0.02, 0.03, 0.035, 0.86] }, clip);
-            list.rect([if column == 0 { to[0] - 0.001 * k } else { to[0] }, to[1] - high * 0.5, 0.001 * k, high], colour, clip);
-            let id = 0x4b45_5900 + (side * 16 + column * 8 + i) as u64 * 2;
-            for (n, (text, size, y, c)) in [(part.name(side), size * 0.68, -0.0086, [1.0, 0.80, 0.25, 1.0]), (*what, size, -0.0025, colour)].into_iter().enumerate() {
-                list.text.push(TextRun { id: id + n as u64, text: text.into(), position: [x + 0.004 * k, to[1] + y * k], bounds: clip, font_size: size, color: c.map(|v| (v * 255.0) as u8), font: FontFace::Body, align: TextAlign::Left, width: wide * 1.5 });
-            }
+    parts.sort_by_key(|p| [Part::Stick, Part::Click, Part::Upper, Part::Lower, Part::Menu, Part::Trigger, Part::Grip].iter().position(|q| *q == p.0));
+    let column = side;
+    let away = column as f32 * 2.0 - 1.0;
+    for (i, (part, what)) in parts.iter().enumerate() {
+        let y = (parts.len() as f32 - 1.0) * 0.5 - i as f32;
+        let (Some(from), Some(to)) = (project(grip.transform_point3(part.at(side))), project(middle + right * away * 0.072 + up * y * 0.0255)) else { continue };
+        let on = part.button(side).is_some_and(|b| held.has(b)) || *part == Part::Stick && stick != [0.0; 2];
+        let colour = if on { [1.0, 0.80, 0.25, 1.0] } else { [0.90, 0.94, 0.92, 0.95] };
+        list.line(from, to, 0.0008 * k, [colour[0], colour[1], colour[2], 0.75], clip);
+        if on { list.ring(from, 0.0065 * k, 0.0014 * k, colour, clip); } else { list.circle(from, 0.0016 * k, colour, clip); }
+        let size = 0.0072 * k;
+        let wide = render::hud::measure(what, FontFace::Body, size)[0].max(render::hud::measure(part.name(side), FontFace::Body, size * 0.92)[0]) + 0.008 * k;
+        let (x, high) = (if column == 0 { to[0] - wide } else { to[0] }, 0.0228 * k);
+        list.rect([x, to[1] - high * 0.5, wide, high], if on { [0.20, 0.13, 0.02, 0.92] } else { [0.02, 0.03, 0.035, 0.86] }, clip);
+        list.rect([if column == 0 { to[0] - 0.001 * k } else { to[0] }, to[1] - high * 0.5, 0.001 * k, high], colour, clip);
+        let id = 0x4b45_5900 + (side * 16 + i) as u64 * 2;
+        for (n, (text, size, y, c)) in [(part.name(side), size * 0.92, -0.0104, [1.0, 0.80, 0.25, 1.0]), (*what, size, -0.0018, colour)].into_iter().enumerate() {
+            list.text.push(TextRun { id: id + n as u64, text: text.into(), position: [x + 0.004 * k, to[1] + y * k], bounds: clip, font_size: size, color: c.map(|v| (v * 255.0) as u8), font: FontFace::Body, align: TextAlign::Left, width: wide * 1.5 });
         }
     }
 }

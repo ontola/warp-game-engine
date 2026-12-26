@@ -31,6 +31,9 @@ pub struct Sounds {
     patches: HashMap<String, Arc<CompiledPatch>>,
     machine: Option<Machine>,
     horn: Option<Handle>,
+    /// The alarm of a failed engine with the seconds it sounds, and that of a fall.
+    failed: Option<(Handle, f32)>,
+    down: Option<Handle>,
     /// What was true last tick, to hear it change.
     caution: bool,
     dc: bool,
@@ -73,7 +76,7 @@ impl Sounds {
         }
         // A small hard cabin round the crew.
         tx.room(0.35, 0.6, 0.35);
-        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, locked: false, tracked: false, arm: false, vel: Vec3::ZERO, slap: 0.0, threat: 0.0, beep: 0.0, plays: 0, level: 1.0, damage: 0.0, scares: 0, hush: [0.0; 2], chant: 0.0 })
+        Ok(Self { tx, patches, machine: None, horn: None, failed: None, down: None, caution: false, dc: false, locked: false, tracked: false, arm: false, vel: Vec3::ZERO, slap: 0.0, threat: 0.0, beep: 0.0, plays: 0, level: 1.0, damage: 0.0, scares: 0, hush: [0.0; 2], chant: 0.0 })
     }
 
     fn play(&mut self, name: &str, params: &[(&str, f32)], play: Play) -> Option<Handle> {
@@ -94,7 +97,7 @@ impl Sounds {
     /// A new sortie: silence, then the machine from cold (or running).
     pub fn restart(&mut self) {
         self.tx.stop_all();
-        (self.machine, self.horn, self.locked) = (None, None, false);
+        (self.machine, self.horn, self.failed, self.down, self.locked) = (None, None, None, None, false);
         self.caution = false;
     }
 
@@ -205,6 +208,7 @@ impl Sounds {
                 Event::Armed { .. } => { self.play("mark", &[], near(Vec3::new(0.0, 0.6, -1.0))); }
                 Event::Rocket { pos } => { self.play("missile", &[], far(pos, 70.0, 0.0)); }
                 Event::Incoming { pos } => { fright = fright.or(Some(pos)); self.threat = 0.0; self.play("missile", &[], far(pos, 110.0, 0.0)); }
+                Event::Pointed { .. } => { self.play("mark", &[], Play::default()); }
                 Event::Shaken { .. } => { self.play("lock", &[], Play::default().db(-6.0)); }
                 Event::RocketBurst { pos } => { self.play("explosion", &[], far(pos, 110.0, 0.0)); }
                 Event::Burst { pos } => { self.play("explosion", &[], far(pos, 190.0, 3.0)); }
@@ -264,20 +268,36 @@ impl Sounds {
                 self.beep = 0.11 + 0.10 * (t - 0.6).max(0.0);
             }
         }
-        // The nearer the missile, the faster it warbles.
+        // From end to end, and over itself when it is almost there.
         self.threat -= 1.0 / TICK_HZ;
         if let Some((_, left)) = world.incoming() {
             if self.threat <= 0.0 {
-                self.play("incoming", &[], Play::default().db(-2.0));
-                self.threat = 0.16 + 0.11 * (left - 0.8).clamp(0.0, 5.0);
+                self.play("incoming", &[], Play::default().db(-1.0));
+                self.threat = 0.36 + 0.10 * (left - 2.0).clamp(0.0, 3.0);
             }
         }
         // The horn is for the air: on the ground a slow rotor is only starting.
         let low = !world.on_ground && !world.crashed && sys.cautions.contains(&Caution::LowRotor);
         if low && self.horn.is_none() { self.horn = self.play("horn", &[], Play::default().db(-7.0)); }
         if !low { if let Some(h) = self.horn.take() { self.tx.release(&h); } }
+        // An engine shot out: loud at first, then it leaves room to talk.
+        let failed = sys.shot_up && !world.crashed && sys.dc();
+        if failed && self.failed.is_none() { self.failed = self.play("engine_fail", &[("urge", 1.0)], Play::default().db(-3.0)).map(|h| (h, 0.0)); }
+        if let Some((h, since)) = &mut self.failed {
+            let was = *since;
+            *since += 1.0 / TICK_HZ;
+            if was < ALARM && *since >= ALARM { self.tx.set(h, "urge", 0.3); }
+        }
+        if !failed { if let Some((h, _)) = self.failed.take() { self.tx.release(&h); } }
+        // Shot down, all the way to the ground.
+        let down = world.crashed && !world.on_ground && world.fatal.is_none();
+        if down && self.down.is_none() { self.down = self.play("going_down", &[], Play::default().db(-1.0)); }
+        if !down { if let Some(h) = self.down.take() { self.tx.release(&h); } }
     }
 }
+
+/// Seconds an engine's alarm is at its loudest.
+const ALARM: f32 = 6.0;
 
 #[cfg(test)]
 mod tests {
@@ -297,7 +317,7 @@ mod tests {
         let mut world = World::new(Cockpit::read(&read("cockpit.luau")).unwrap(), Plan::place(&Definition::read(&read("mission.luau")).unwrap(), base, 0.0, |_, _| 0.0));
         let (tx, mut mix) = synth::mixer(synth::Layout::stereo(), 96, 48_000.0);
         let mut sounds = Sounds::new(tx, &data.join("../sounds")).unwrap();
-        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "ground", "incoming", "lock", "mark", "arm", "radio", "gun", "burst", "explosion", "flak", "hit_1", "hit_2", "hit_3", "hit_4", "slam_1", "slam_2", "down", "crash", "branches",
+        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "ground", "incoming", "engine_fail", "going_down", "lock", "mark", "arm", "radio", "gun", "burst", "explosion", "flak", "hit_1", "hit_2", "hit_3", "hit_4", "slam_1", "slam_2", "down", "crash", "branches",
             "switch_dead", "pen", "pump", "brake_release", "generator", "servos", "park_release", "light_off", "display", "ready"] {
             assert!(sounds.patches.contains_key(name), "{name} is played but no patch has that name");
         }

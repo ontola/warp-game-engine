@@ -369,10 +369,13 @@ pub struct Fallen { pub who: u32, pub from: Vec3, pub force: f32 }
 
 impl Crowd {
     /// `count` people: a third on the squares, the rest on the pavements.
-    pub fn new(site: &Site, count: usize) -> Self {
+    pub fn new(site: &Site, count: usize) -> Self { Self::spread(site, count, 1.0 / 3.0) }
+
+    /// The same with a `share` of them on the squares.
+    fn spread(site: &Site, count: usize, share: f32) -> Self {
         let mut out = Self::default();
         let blocks: Vec<IVec2> = blocks().collect();
-        let on_squares = count / 3;
+        let on_squares = (count as f32 * share) as usize;
         let quarter = |v: Vec2| (v * 4.0).round() / 4.0;
         // The centre is far busier than what lies round it.
         let busy = |b: &IVec2| match district(*b) { District::Centre => 1.0f32, District::Rows | District::Towers => 0.10, District::Park => 0.08, _ => 0.04 };
@@ -422,7 +425,8 @@ impl Crowd {
     /// a `speech`, at the stage on the other side.
     pub fn marching(site: &Site, count: usize, marchers: usize, speech: bool) -> Self {
         let marchers = marchers.min(count);
-        let mut out = Self::new(site, count - marchers);
+        // Everybody is there and not at the market.
+        let mut out = Self::spread(site, count - marchers, 0.145);
         let (middle, first) = (Site::block(SQUARES[2]), out.walks.len());
         // The others leave the square to them.
         let ring = number(SQUARES[2]);
@@ -433,7 +437,7 @@ impl Crowd {
             if speech { w.facing += std::f32::consts::PI; }
             out.walks.push(w);
         }
-        out.rings.push(Ring { middle, half: PAVED * 0.5, who: first..first + marchers });
+        out.rings.push(Ring { middle, half: Vec2::new(SPILL.y, PAVED.y * 0.5), who: first..first + marchers });
         out.minds = vec![Mind::default(); out.walks.len()];
         out
     }
@@ -562,25 +566,37 @@ fn free_way(p: Vec2, dir: Vec2, want: f32) -> f32 {
     free
 }
 
-/// Where the `n`th marcher stands on the square, from its middle.
+/// How far to either side of the middle of the square they fill the streets along
+/// it: from the edge of the pavement to the houses across.
+const SPILL: Vec2 = Vec2::new(28.0, 49.0);
+
+/// Where the `n`th marcher stands, from the middle of the square: most on it, the
+/// rest in the streets on both sides, thinner to the far end.
 pub fn spot(n: usize) -> Vec2 {
+    if dice(n, 47) < 0.36 {
+        let side = if dice(n, 48) < 0.5 { 1.0 } else { -1.0 };
+        return Vec2::new(side * (SPILL.x + (SPILL.y - SPILL.x) * dice(n, 40).powf(1.25)), -24.0 + 48.0 * dice(n, 41).powf(0.85));
+    }
     let deep = dice(n, 41).powf(0.7);
-    Vec2::new((dice(n, 40) - 0.5) * 58.0 * (0.55 + 0.45 * deep), -21.0 + 44.0 * deep)
+    Vec2::new((dice(n, 40) - 0.5) * 66.0 * (0.86 + 0.14 * deep), -21.0 + 44.0 * deep)
 }
+
+/// The height of the ground at `q` from the middle of a square: its pavement or the street.
+pub fn footing(q: Vec2) -> f32 { if (q.abs() - PAVED * 0.5).max_element() < 0.0 { KERB } else { STREET } }
 
 /// Somebody who stands at `p` and looks at +y, give or take: on the edge of a
 /// block of their own size, to run round it.
 fn standing(site: &Site, p: Vec2, i: usize) -> Walk {
     let middle = Site::block(SQUARES[2]);
     let q = p - middle;
-    let half = Vec2::new(31.0, (q.y.abs() * 4.0).round().max(2.0) / 4.0);
+    let half = Vec2::new((q.x.abs() * 4.0 + 6.0).ceil().max(124.0) / 4.0, (q.y.abs() * 4.0).round().max(2.0) / 4.0);
     let r = 1.5f32.min(half.y);
     let side = 2.0 * (half - Vec2::splat(r));
     let turn = std::f32::consts::FRAC_PI_2;
     let lap = 2.0 * (side.x + side.y + 2.0 * turn * r);
     // Along -y the way leads to +x, along +y back again.
     let (along, facing) = if q.y < 0.0 { (q.x + 0.5 * side.x, -turn) } else { (0.5 * lap - q.x + 0.5 * side.x, turn) };
-    Walk { middle: site.place(middle) + Vec3::Y * KERB, yaw: -site.heading, half, along, since: 0.0, walk: 0.0, run: 0.0, runs: 0.0, facing: facing + (dice(i, 42) - 0.5) * 0.7, down: false }
+    Walk { middle: site.place(middle) + Vec3::Y * footing(q), yaw: -site.heading, half, along, since: 0.0, walk: 0.0, run: 0.0, runs: 0.0, facing: facing + (dice(i, 42) - 0.5) * 0.7, down: false }
 }
 
 /// The sortie in the town.

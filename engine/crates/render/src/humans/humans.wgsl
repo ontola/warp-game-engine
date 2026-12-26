@@ -1083,7 +1083,7 @@ fn tall_px(a:Actor)->f32 {return a.size_phase.y*camera.settings.y/max((camera.vp
 // From this size on they have a shadow, whole at the second. A crowd is all as
 // far away: without the fade its thousands of shadows appear in one frame when
 // a camera zooms in.
-const SHADOW_PX=vec2f(3.,14.);
+const SHADOW_PX=vec2f(.8,5.);
 // A soft shadow on the ground away from the sun, and a dark spot under the
 // feet that stays in the shade: a crowd is too large for the sun's maps.
 struct G { @builtin(position) pos:vec4<f32>, @location(0) at:vec2f, @location(1) @interpolate(flat) shape:vec4f, @location(2) world:vec3f }
