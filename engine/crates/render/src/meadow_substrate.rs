@@ -276,8 +276,8 @@ mod tests {
         // the light stage's read).
         assert_eq!(shade.matches("meadow_ground_sky").count(),10);
         assert!(shade.contains("let meadow_ground_sky = s.meadow_ground_sky;"));
-        assert!(shade.contains("sky_irradiance(n)*sky_vis*meadow_ground_sky*meadow_edge.x+bounce*(1.0-sky_vis)"));
-        assert!(shade.contains("sky_irradiance(n)*sky_vis*meadow_ground_sky*meadow_edge.x*access"));
+        assert!(shade.contains("open_sky*sky_vis*meadow_ground_sky*meadow_edge.x+bounce*(1.0-sky_vis)"));
+        assert!(shade.contains("open_sky*sky_vis*meadow_ground_sky*meadow_edge.x*access"));
         assert!(shade.contains("if FEATURE_MEADOW && meadow_substrate.control.x != 0u"));
     }
 

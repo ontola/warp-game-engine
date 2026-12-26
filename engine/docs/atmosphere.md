@@ -93,6 +93,11 @@ overcast sky does not dim the scene); terrain does not shadow the air;
 legacy grass and foliage cards in their separate passes get no cloud shadows;
 one layer of one cloud type.
 
+On terrain with a baked sun (`Scene::terrain_sun`) things that stand on the
+land get less of the SH9 skylight where the land is in the way: slopes hide
+the sky beside them, and ground in the shade sends up no sun (`land_shade` in
+`shade.wgsl`). Land, plants, people and glass still see the open sky.
+
 ## The CPU bake
 
 The default bake uses a 128×64 transmittance LUT and a 256×128 sky texture.

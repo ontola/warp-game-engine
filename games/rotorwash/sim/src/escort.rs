@@ -331,7 +331,7 @@ impl Escort {
         let mut escort = Self { name: def.name.clone(), briefing: def.briefing.clone(), road, car, guards, lead: [(GAP, 0.0), (0.0, ASIDE)].map(|(s, lane)| Follower { s, lane, speed: 0.0 }), s: 0.0, lane: 0.0, speed: 0.0, cruise: def.speed, ready: 0.0, movers, since_hit: 9.0, told: 0, calls: Vec::new(), blocks: Vec::new(), sighted: Vec::new(), called: Vec::new() };
         for m in 0..escort.movers.len() { escort.stand(m, targets, &ground); }
         escort.park(targets, &ground);
-        escort.convoy(targets, &ground);
+        escort.convoy(None, targets, &ground);
         for k in [car, guards[0], guards[1]].into_iter().chain(escort.movers.iter().map(|m| m.target)) { targets[k].still(); }
         escort
     }
@@ -390,10 +390,11 @@ impl Escort {
         targets[self.car].put(pos, heading, slope);
     }
 
-    /// Put the soldiers' cars where they are.
-    fn convoy(&self, targets: &mut [Target], ground: &impl Fn(f32, f32) -> f32) {
-        for (k, g) in self.guards.into_iter().zip(self.lead) {
+    /// Put the soldiers' cars where they are; `stood`: where they were a tick ago.
+    fn convoy(&self, stood: Option<[Follower; 2]>, targets: &mut [Target], ground: &impl Fn(f32, f32) -> f32) {
+        for (i, (k, g)) in self.guards.into_iter().zip(self.lead).enumerate() {
             if targets[k].present && !targets[k].standing() && g.speed == 0.0 { continue; }
+            if stood.is_some_and(|was| (g.s, g.lane) == (was[i].s, was[i].lane)) { targets[k].still(); continue; }
             // At the start the last of them stands beside the kerb until there is room.
             let (pos, heading, slope) = self.road.pose(g.s, g.lane, (1.0, 0.0), ground);
             targets[k].put(pos, heading, slope);
@@ -461,10 +462,12 @@ impl Escort {
             self.speed += (want - self.speed).clamp(-5.0 * dt, 2.5 * dt);
             self.s += self.speed * dt;
             let lane = round(self.s, 0.0).unwrap_or(0.0);
+            let was = self.lane;
             self.lane += (lane - self.lane).clamp(-2.5 * dt, 2.5 * dt);
-            self.park(targets, &ground);
+            if self.speed == 0.0 && self.lane == was { targets[self.car].still(); } else { self.park(targets, &ground); }
         } else { self.speed = 0.0; }
         let car = targets[self.car].clone();
+        let stood = self.lead;
         for (i, k) in self.guards.into_iter().enumerate() {
             let mut g = self.lead[i];
             if !targets[k].standing() {
@@ -484,7 +487,7 @@ impl Escort {
             g.lane += (lane - g.lane).clamp(-2.5 * dt, 2.5 * dt);
             self.lead[i] = g;
         }
-        self.convoy(targets, &ground);
+        self.convoy(Some(stood), targets, &ground);
         // The pick-ups queue up behind the last of them, the oldest in front.
         let mut queue = if targets[self.guards[1]].standing() { -22.0 - GAP } else { -22.0 };
         for i in 0..self.movers.len() {
@@ -520,7 +523,8 @@ impl Escort {
                 m.path = (u < m.straight() + TURN * std::f32::consts::FRAC_PI_2).then_some(u);
                 if m.path.is_none() { m.lane = m.slot; }
                 self.movers[i] = m;
-                self.stand(i, targets, &ground);
+                // Parked it stands where it stood: the land far off is dear to ask.
+                if m.speed == 0.0 { targets[m.target].still(); } else { self.stand(i, targets, &ground); }
             } else if !man && !m.block {
                 let gap = self.s + queue - m.s;
                 queue -= 11.0;
