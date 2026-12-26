@@ -32,7 +32,20 @@ without a GPU in the cloud, three runs, `plan` in ms:
 | 60 m above the ground, before | 4.3 to 5.7 | 9.9 to 23.9 |
 | 60 m above the ground, now | 4.0 to 4.1 | 8.0 to 9.9 |
 
-As many patches change per swap as before. Not measured on Mancave yet.
+As many patches change per swap as before.
+
+**Mancave again**, same flight, 87d284bc against 08405943 (which also holds
+other merges of main), p50 / p95 / p99 / largest in ms:
+
+| | CPU frame | terrain on the CPU |
+| --- | --- | --- |
+| 80 m/s, before | 2.2 / 6.1 / 9.2 / 12.7 | 0.1 / 4.0 / 7.0 / 10.1 |
+| 80 m/s, now | 2.2 / 5.4 / 7.7 / 10.0 | 0.1 / 3.0 / 5.4 / 6.8 |
+| 30 m/s, before | 2.0 / 3.4 / 6.1 / 7.4 | 0.1 / 1.1 / 4.0 / 4.8 |
+| 30 m/s, now | 2.1 / 3.5 / 6.0 / 7.5 | 0.1 / 0.9 / 3.6 / 4.4 |
+
+30 m/s here is about 75 m/s by the wall clock, close to play (one run each):
+there it makes no difference to the frame. GPU time is the same.
 
 **Rejected.** `Sample::error` counts 0.86 of a cell for the ledges of steep
 rock. Measured square to the face the 90th percentile is 0.21 (1 m cells) to
