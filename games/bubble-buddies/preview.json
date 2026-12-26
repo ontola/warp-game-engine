@@ -1,0 +1,60 @@
+{
+  "render": "1280x720",
+  "cuts": [
+    {
+      "name": "cut1",
+      "note": "Play, part 1",
+      "frames": 50,
+      "script": "shots.json",
+      "at": "a.png",
+      "lead": 0,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "cut1",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "cut2",
+      "note": "Play, part 2",
+      "frames": 50,
+      "script": "shots.json",
+      "at": "d.png",
+      "lead": 0,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "cut2",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "cut3",
+      "note": "Play, part 3",
+      "frames": 50,
+      "script": "shots.json",
+      "at": "f.png",
+      "lead": 0,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "cut3",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    }
+  ],
+  "poster": {
+    "cut": "cut1",
+    "frame": 20
+  }
+}

@@ -775,6 +775,24 @@ fn neon_trails_plays_rounds_with_bots() {
     assert_eq!(run()["state"], s["state"]);
 }
 
+/// The two LÖVE ports play on their own with four bots: no errors, the match
+/// moves, and the same seed replays.
+#[test]
+fn ported_party_games_play_with_bots_and_replay() {
+    for (game, progress) in [("volley-trouble", "/state/g/round"), ("bubble-buddies", "/state/g/popped")] {
+        let run = || {
+            let mut g = LuaGame::load(&repo().join("games").join(game), &Overrides { bots: Some(3), ..Default::default() }, None).unwrap();
+            g.echo = false;
+            for _ in 0..1800 { g.tick(&[Controls::default()]); }
+            state(&g)
+        };
+        let s = run();
+        assert_eq!(s["errors"], json!([]), "{game}: {s}");
+        assert!(s.pointer(progress).and_then(Value::as_u64).unwrap() > 1, "{game}: nothing happened: {s}");
+        assert_eq!(s["state"], run()["state"], "{game}: the same seed must replay");
+    }
+}
+
 /// Stack Together, ported from the LÖVE party pack: a person and a bot share
 /// one well (six columns each), the bot builds its own half, Y passes a
 /// piece through the shared slot, and the same seed replays.

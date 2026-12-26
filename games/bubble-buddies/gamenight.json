@@ -1,0 +1,29 @@
+{
+  "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
+  "id": "bubble-buddies",
+  "hidden": true,
+  "title": "Bubble Buddies",
+  "tagline": "Shoot ropes, split bubbles and clear twenty waves on shared hearts.",
+  "developer": "Joep Meindertsma",
+  "players": {
+    "min": 1,
+    "max": 4,
+    "best": 2,
+    "keyboard": true,
+    "shared_keyboard": 2
+  },
+  "match_minutes": 10,
+  "price": "free",
+  "tags": [
+    "co-op",
+    "arcade",
+    "bubble-popper",
+    "warp",
+    "luau"
+  ],
+  "integration": {
+    "level": "integrated",
+    "protocol": 1
+  },
+  "links": {}
+}
