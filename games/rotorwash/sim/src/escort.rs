@@ -216,8 +216,10 @@ pub struct Escort {
     pub calls: Vec<Call>,
     /// Those across the road the driver has seen.
     blocks: Vec<usize>,
-    /// Whom the driver sees coming: they are marked.
+    /// Whom somebody gives away: where to look.
     pub sighted: Vec<usize>,
+    /// Whom the driver calls out: they are marked.
+    pub called: Vec<usize>,
 }
 
 /// One of the soldiers' cars on the road.
@@ -326,7 +328,7 @@ impl Escort {
                 movers.push(Mover { target, s, lane, speed: 0.0, starts, park, path: (foe.kind != TargetKind::Man && !foe.block).then_some(0.0), slot, block: foe.block, next: if foe.kind == TargetKind::Rocket { TAKES_AIM } else { 0.5 + n as f32 * 0.37 }, hits: 0 });
             }
         }
-        let mut escort = Self { name: def.name.clone(), briefing: def.briefing.clone(), road, car, guards, lead: [(GAP, 0.0), (0.0, ASIDE)].map(|(s, lane)| Follower { s, lane, speed: 0.0 }), s: 0.0, lane: 0.0, speed: 0.0, cruise: def.speed, ready: 0.0, movers, since_hit: 9.0, told: 0, calls: Vec::new(), blocks: Vec::new(), sighted: Vec::new() };
+        let mut escort = Self { name: def.name.clone(), briefing: def.briefing.clone(), road, car, guards, lead: [(GAP, 0.0), (0.0, ASIDE)].map(|(s, lane)| Follower { s, lane, speed: 0.0 }), s: 0.0, lane: 0.0, speed: 0.0, cruise: def.speed, ready: 0.0, movers, since_hit: 9.0, told: 0, calls: Vec::new(), blocks: Vec::new(), sighted: Vec::new(), called: Vec::new() };
         for m in 0..escort.movers.len() { escort.stand(m, targets, &ground); }
         escort.park(targets, &ground);
         escort.convoy(targets, &ground);
@@ -422,12 +424,16 @@ impl Escort {
             if m.block && t.alive() && (0.0..330.0).contains(&(m.s - self.s)) && !self.blocks.contains(&m.target) {
                 if self.blocks.iter().all(|k| self.movers.iter().all(|o| o.target != *k || (o.s - m.s).abs() > 60.0)) { self.calls.push(Call::Block); }
                 self.blocks.push(m.target);
-                self.sighted.push(m.target);
+                self.called.push(m.target);
             }
             // Of men who wait together only the first is called.
             if t.kind == TargetKind::Man && t.alive() && m.s > self.s && m.s - self.s < 330.0 {
                 let first = self.movers[..i].iter().all(|o| targets[o.target].kind != TargetKind::Man || (o.s - m.s).abs() > 60.0 || o.lane * m.lane < 0.0);
-                if first && i < 27 { self.call(5 + i as u32, if m.lane < 0.0 { Call::MenLeft } else { Call::MenRight }); }
+                if first && i < 27 && self.told >> (5 + i as u32) & 1 == 0 {
+                    self.call(5 + i as u32, if m.lane < 0.0 { Call::MenLeft } else { Call::MenRight });
+                    let with = |o: &&Mover| targets[o.target].kind == TargetKind::Man && targets[o.target].alive() && (o.s - m.s).abs() <= 60.0 && o.lane * m.lane >= 0.0;
+                    self.called.extend(self.movers.iter().filter(with).map(|o| o.target));
+                }
             }
         }
     }
@@ -500,7 +506,7 @@ impl Escort {
                 // Parked until the car is there, then down its side path.
                 if self.s < m.starts || self.s == 0.0 || car.health <= 0.0 { m.speed = 0.0; } else {
                     if m.speed == 0.0 {
-                        self.sighted.push(m.target);
+                        self.called.push(m.target);
                         self.calls.push(if targets[m.target].kind == TargetKind::Rocket { Call::Rockets } else if self.s > m.park.0 { Call::Behind } else if m.lane < 0.0 { Call::Left } else { Call::Right });
                     }
                     m.speed = (m.speed + 3.5 * dt).min(PATH_SPEED);

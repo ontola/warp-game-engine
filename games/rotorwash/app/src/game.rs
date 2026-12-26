@@ -259,8 +259,9 @@ pub enum Layer {
     /// On the small display in the cockpit: larger letters.
     Screen,
     /// For a camera that stands this far beside the middle of the head, in a
-    /// picture whose pixels are so much closer together across than up.
-    Marks(Vec3, f32),
+    /// picture whose pixels are so much closer together across than up. They
+    /// show in all of this rectangle: as far as the eye sees.
+    Marks(Vec3, f32, [f32; 4]),
 }
 
 /// The colour of where to go: the route's pink, or the blue of the car they
@@ -801,7 +802,8 @@ impl Rotorwash {
         }
         // Its levelled ground and the slopes round it are the land that all the rest is laid on.
         let land = if let Some(t) = &town {
-            fly.pads.push(render::world_constraints::Footprint::rect(Vec2::new(t.at.x, t.at.z), rotorwash::city::SIZE + Vec2::splat(12.0), t.heading, rotorwash::city::FEATHER, Some(t.at.y)));
+            fly.pads.push(render::world_constraints::Footprint::rect(Vec2::new(t.at.x, t.at.z), rotorwash::city::SIZE + Vec2::splat(12.0), t.heading, rotorwash::city::FEATHER, Some(t.at.y)).bare(1.0));
+            // Bare: the bed of a river under it would show through the streets, wet and green.
             // Its river runs at the height of the town, and the valley climbs from there no
             // steeper than a road can.
             let within = |p: Vec2| (t.inside(Vec3::new(p.x, 0.0, p.y)).abs() - rotorwash::city::SIZE * 0.5).max_element() < 60.0;
@@ -1467,7 +1469,7 @@ impl Rotorwash {
     fn tads_hud(&self, list: &mut HudDrawList, rect: (u32, u32, u32, u32), fov_y: f32, alpha: f32, project: &dyn Fn(Vec3) -> Option<[f32; 2]>, layer: Layer) {
         let (flat, marks) = (!matches!(layer, Layer::Marks(..)), layer != Layer::Flat);
         let (x0, y0, w, h) = (rect.0 as f32, rect.1 as f32, rect.2 as f32, rect.3 as f32);
-        let clip = [x0, y0, w, h];
+        let clip = if let Layer::Marks(_, _, all) = layer { all } else { [x0, y0, w, h] };
         let k = h / 720.0 * if layer == Layer::Screen { 1.2 } else if self.vr { SIGHT_SCALE } else { 1.0 };
         // What the eyes see marked outside is as large to them in here.
         let eyes = k / if self.vr && layer != Layer::Screen { SIGHT_SCALE } else { 1.0 };
@@ -1481,7 +1483,7 @@ impl Rotorwash {
         let ink = |c: [f32; 4]| [c[0], c[1], c[2], 1.0].map(|v| (v * 255.0) as u8);
         let mut c = [x0 + w * 0.5, y0 + h * 0.5];
         // An eye beside the middle sees what the sight is on beside its own.
-        if let Layer::Marks(aside, _) = layer {
+        if let Layer::Marks(aside, ..) = layer {
             if let (Some(p), Some(q)) = (project(self.world.sight_point()), project(self.world.sight_point() + aside)) { c = [c[0] + p[0] - q[0], c[1] + p[1] - q[1]]; }
         }
         // Lines carry a dark edge: the thermal picture can be white.
@@ -1510,8 +1512,10 @@ impl Rotorwash {
         let bearing = |d: Vec3| d.x.atan2(-d.z).to_degrees();
         let look = bearing(los);
         let (ty, px) = (y0 + 66.0 * k, 5.0 * k);
+        // In the headset as wide as the numbers under it.
+        let reach = if self.vr && layer != Layer::Screen { (w * 0.40 / px).min(90.0) } else { 40.0 };
         if flat {
-        for tick in ((look - 40.0) / 5.0).ceil() as i32..=((look + 40.0) / 5.0).floor() as i32 {
+        for tick in ((look - reach) / 5.0).ceil() as i32..=((look + reach) / 5.0).floor() as i32 {
             let x = c[0] + (tick as f32 * 5.0 - look) * px;
             let long = tick.rem_euclid(6) == 0;
             line(list, [x, ty], [x, ty - if tick % 2 == 0 { 11.0 } else { 6.0 } * k], 2.0, green);
@@ -1520,10 +1524,10 @@ impl Rotorwash {
                 text(list, name, [x, ty - 34.0 * k], 17.0, green, TextAlign::Center);
             }
         }
-        line(list, [c[0] - 40.0 * px, ty], [c[0] + 40.0 * px, ty], 2.0, green);
+        line(list, [c[0] - reach * px, ty], [c[0] + reach * px, ty], 2.0, green);
         text(list, format!("{:03.0}", look.round().rem_euclid(360.0)), [c[0], ty - 42.0 * k], 26.0, green, TextAlign::Center);
         let nose = (world.body.heading().to_degrees() - look + 180.0).rem_euclid(360.0) - 180.0;
-        let nx = c[0] + nose.clamp(-40.0, 40.0) * px;
+        let nx = c[0] + nose.clamp(-reach, reach) * px;
         list.triangle([[nx, ty + 3.0 * k], [nx - 7.0 * k, ty + 15.0 * k], [nx + 7.0 * k, ty + 15.0 * k]], green, clip);
         }
         // The aim: the middle of the picture, or where it is locked while they
@@ -1869,6 +1873,7 @@ impl Rotorwash {
                     use rotorwash::exfil::Say;
                     self.say(match say {
                         Say::Ready => "TEAM: WE ARE WITH THE VIP AT THE STAGE. WATCH THE ROOFS FOR US.",
+                        Say::Rifles => "SHIELD: RIFLES ACROSS THE STREET. MARKED FOR YOU. HOLD FIRE.",
                         Say::Cover => "SHIELD: SHOTS FIRED! VIP BEHIND THE STAGE!",
                         Say::Moving => "TEAM: WE ARE MOVING THE VIP. KEEP THE STREETS CLEAR!",
                         Say::Halfway => "TEAM: HALFWAY TO THE CAR. LOOK AHEAD OF US.",
@@ -2413,7 +2418,7 @@ impl Rotorwash {
 
     fn hud(&self, list: &mut HudDrawList, rect: (u32, u32, u32, u32), v: &View, cam: &Camera, up: Vec3, alpha: f32, layer: Layer) {
         let (x0, y0, w, h) = (rect.0 as f32, rect.1 as f32, rect.2 as f32, rect.3 as f32);
-        let clip = [x0, y0, w, h];
+        let clip = if let Layer::Marks(_, _, all) = layer { all } else { [x0, y0, w, h] };
         let k = h / 720.0;
         let mut id = (rect.0 as u64) << 32 | (rect.1 as u64) << 16;
         let mut text = |list: &mut HudDrawList, s: String, at: [f32; 2], size: f32, colour: [u8; 4], align: TextAlign| {
@@ -2430,7 +2435,7 @@ impl Rotorwash {
         let right = fwd.cross(up).normalize();
         let cam_up = right.cross(fwd);
         let f = h * 0.5 / (cam.fov_y * 0.5).tan();
-        let across = f * if let Layer::Marks(_, wide) = layer { wide } else { 1.0 };
+        let across = f * if let Layer::Marks(_, wide, _) = layer { wide } else { 1.0 };
         let project = |p: Vec3| -> Option<[f32; 2]> {
             let d = p - cam.pos;
             let z = d.dot(fwd);
@@ -2454,7 +2459,7 @@ impl Rotorwash {
             friend_marks(list, world, &project, cam.pos, alpha, k, clip);
             if !tads { enemy_marks(list, world, &project, cam.pos, alpha, k, clip); }
             pointed_mark(list, world, &project, k, clip);
-            threat_mark(list, world, &project, |p| { let d = p - cam.pos; Vec3::new(d.dot(side), d.dot(above), d.dot(fwd)) }, centre, [w * 0.34, h * 0.36], alpha, k, clip);
+            threat_mark(list, world, &project, |p| { let d = p - cam.pos; Vec3::new(d.dot(side), d.dot(above), d.dot(fwd)) }, centre, [(w * 0.34).min(h * 0.46), h * 0.36], alpha, k, clip);
             goal_mark(list, world, &project, cam.pos, k, (self.vr && tads).then_some(centre), clip);
         }
         if matches!(layer, Layer::Marks(..)) { return; }

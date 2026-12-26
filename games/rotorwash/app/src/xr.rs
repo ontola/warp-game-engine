@@ -73,8 +73,9 @@ const PER_TANGENT: f32 = HUD_SIZE[1] as f32 * warp_xr::HUD_DISTANCE / (warp_xr::
 const SIGHT_FAR: f32 = 60.0;
 /// How much faster the stick turns the camera on the small display in the cockpit.
 const SCREEN_SLEW: f32 = 1.7;
-/// Room round the gunner's symbols on their quad, pixels.
-const SIGHT_RECT: (u32, u32, u32, u32) = (240, 40, HUD_SIZE[0] - 480, HUD_SIZE[1] - 80);
+/// Room round the gunner's numbers on their quad, pixels: they stand 35 degrees
+/// to each side, still sharp in the headset's lenses.
+const SIGHT_RECT: (u32, u32, u32, u32) = (140, 40, HUD_SIZE[0] - 280, HUD_SIZE[1] - 80);
 /// Metres between the gunner's two cameras high up. Eyes 64 mm apart see no
 /// depth at gun range; wider apart the valley has it. It looks as much
 /// smaller as they are further apart.
@@ -445,6 +446,7 @@ impl VrGame {
         let k = eye_axes(eye.fov, size).1[0] / PER_TANGENT;
         // Far off, so that both eyes have the middle and the edge in one place.
         let along = |d: Vec3| eye.pose.position + d * 1.0e5;
+        self.horizon(list, &project, eye.pose.position, k, clip);
         super::goal_mark(list, world, &project, head.position, 0.85 * k, project(along(head.orientation * Vec3::NEG_Z)).or(Some([-1e4; 2])), clip);
         self.threat(list, eye, &project, head, k, alpha, clip);
         // Whom they have found, the same marks as the gunner's.
@@ -453,6 +455,30 @@ impl VrGame {
         super::pointed_mark(list, world, &project, k / SPAN, clip);
         super::gun_mark(list, world, &project, alpha, k / SPAN, clip);
         if world.flying == Some(Seat::Pilot) && self.game.views[0].seat == Seat::Pilot { super::hellfire_mark(list, world, &project, None, k, clip); }
+    }
+
+    /// The horizon all round with a tick every ten degrees of heading, and the
+    /// way the aircraft really goes: to the edges of what the eye sees,
+    /// wherever it looks.
+    fn horizon(&self, list: &mut HudDrawList, project: &impl Fn(Vec3) -> Option<[f32; 2]>, eye: Vec3, k: f32, clip: [f32; 4]) {
+        let b = &self.game.world.body;
+        let green = [0.35, 1.0, 0.47];
+        let ink = |a: f32| [green[0], green[1], green[2], a];
+        let at = |d: Vec3| project(eye + d * 1.0e5);
+        let heading = b.heading().to_degrees();
+        let on = |deg: f32, up: f32| { let a = deg.to_radians(); at(Vec3::new(a.sin(), up, -a.cos())) };
+        for n in 0..72 {
+            let deg = n as f32 * 5.0;
+            // Open where the nose points, bright beside it and faint further on.
+            let off = |d: f32| ((d - heading + 180.0).rem_euclid(360.0) - 180.0).abs();
+            let alpha = if off(deg + 2.5) < 14.0 { 0.65 } else { 0.32 };
+            if off(deg + 2.5) > 4.5 { if let (Some(p), Some(q)) = (on(deg, 0.0), on(deg + 5.0, 0.0)) { list.line(p, q, 1.6 * k, ink(alpha), clip); } }
+            if n % 2 == 0 && off(deg) > 4.5 { if let (Some(p), Some(q)) = (on(deg, 0.0), on(deg, if n % 6 == 0 { 0.022 } else { 0.012 })) { list.line(p, q, 1.6 * k, ink(alpha), clip); } }
+        }
+        if b.vel.length() > 3.0 { if let Some(p) = at(b.vel.normalize()) {
+            list.ring(p, 6.0 * k, 1.8 * k, ink(0.92), clip);
+            for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, -1.0)] { list.line([p[0] + dx * 6.0 * k, p[1] + dy * 6.0 * k], [p[0] + dx * 14.0 * k, p[1] + dy * 14.0 * k], 1.8 * k, ink(0.92), clip); }
+        } }
     }
 
     /// The missile that comes for them, round the middle of where the head looks.
@@ -519,7 +545,7 @@ impl VrGame {
             g.banner(list, [clip[2] * 0.5, 230.0], 1.0, clip);
             return;
         };
-        let (top, side) = (cy - 190.0, 215.0);
+        let (top, side) = (cy - 200.0, 290.0);
         g.banner(list, [cx, top + if g.verdict().is_some() { 64.0 } else { 24.0 }], 1.0, clip);
         if let Some(e) = &g.error { text(list, e.clone(), [cx, top + 50.0], 14.0, [1.0, 0.45, 0.4, 1.0]); }
         if !world.systems.avionics_up() { return; }
@@ -550,18 +576,8 @@ impl VrGame {
         list.triangle([[vx - 3.0, y], [vx - 10.0, y - 5.0], [vx - 10.0, y + 5.0]], green, clip);
         let tq = world.systems.engines.iter().map(|e| e.torque).sum::<f32>() * 50.0;
         if tq > 95.0 { text(list, format!("TORQUE {tq:.0}%"), [cx - side, cy - 104.0], 15.0, if tq > 110.0 { [1.0, 0.27, 0.2, 1.0] } else { [1.0, 0.75, 0.24, 1.0] }); }
-        // The nose, the horizon ahead and the way it really goes.
+        // The nose; the horizon and the way it really goes are in the eyes' pictures.
         for s in [-1.0f32, 1.0] { list.line([cx + s * 8.0, cy], [cx + s * 23.0, cy], 1.8, green, clip); list.line([cx + s * 8.0, cy], [cx + s * 8.0, cy + 5.0], 1.8, green, clip); }
-        let nose = h.transform_vector3(Vec3::NEG_Z);
-        let ahead = Vec3::new(nose.x, 0.0, nose.z).normalize_or(Vec3::NEG_Z);
-        let across = ahead.cross(Vec3::Y);
-        for (from, to) in [(-0.22f32, -0.07f32), (0.07, 0.22)] {
-            if let (Some(p), Some(q)) = (far(ahead + across * from), far(ahead + across * to)) { list.line(p, q, 1.8, [green[0], green[1], green[2], 0.6], clip); }
-        }
-        if b.vel.length() > 3.0 { if let Some(p) = far(b.vel) {
-            list.ring(p, 6.0, 1.8, green, clip);
-            for (dx, dy) in [(1.0f32, 0.0f32), (-1.0, 0.0), (0.0, -1.0)] { list.line([p[0] + dx * 6.0, p[1] + dy * 6.0], [p[0] + dx * 14.0, p[1] + dy * 14.0], 1.8, green, clip); }
-        } }
         super::pull_up(list, world, [cx, cy - 175.0], 34.0, clip);
         super::car_bar(list, world, [cx, cy - 116.0], 1.0, clip);
         // What the controls do right now, whatever moves them: power up and
@@ -954,7 +970,7 @@ impl warp_xr::Game for VrGame {
                 let extent = [SIGHT_RECT.2, SIGHT_RECT.3].map(|v| (v as f32 / PER_TANGENT * px[1]) as u32);
                 let corner = [0, 1].map(|a| (to[a] + window[a] / 2).saturating_sub(from[a] + extent[a] / 2));
                 let cam = Camera { fov_y, ..cams[i].0 };
-                g.hud(&mut marks[i], (corner[0] + i as u32 * size[0], corner[1], extent[0], extent[1]), view, &cam, up, alpha, super::Layer::Marks(cam.pos - middle, px[0] / px[1]));
+                g.hud(&mut marks[i], (corner[0] + i as u32 * size[0], corner[1], extent[0], extent[1]), view, &cam, up, alpha, super::Layer::Marks(cam.pos - middle, px[0] / px[1], [(i as u32 * size[0]) as f32, 0.0, size[0] as f32, size[1] as f32]));
             }
             Some(wide(Quad::seen_from(t.head, Vec3::NEG_Z, SIGHT_FAR)))
         } else if armed {

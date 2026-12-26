@@ -1019,6 +1019,29 @@ mod tests {
         assert_eq!(w.progress.phase, crate::mission::Phase::Failed);
     }
 
+    /// What the team says it sees is marked, that and no more.
+    #[test]
+    fn the_team_marks_the_rifles_it_reports() {
+        let mut w = over_the_march();
+        w.plan.city.as_mut().unwrap().standoff.as_mut().unwrap().calm = [80.0, 80.0];
+        let mut told = None;
+        for k in 0..40 * 120 {
+            // Too high and far off for the crew to make anybody out.
+            (w.body.pos, w.body.vel, w.damage) = (w.plan.objective + Vec3::new(400.0, 500.0, 0.0), Vec3::ZERO, 0.0);
+            if told.is_none() { for i in w.intel.iter_mut() { (i.known, i.seen, i.ago) = (false, 0.0, 99.0); } }
+            w.tick([crate::SeatInput::default(); 2], &crate::flight::Flat(0.0));
+            if w.events.iter().any(|e| matches!(e, crate::Event::Team(crate::exfil::Say::Rifles))) { told = Some(k); break; }
+        }
+        assert!(told.is_some_and(|k| k > 20 * 120), "{told:?}");
+        let c = w.plan.city.as_ref().unwrap();
+        let known: Vec<usize> = (0..w.plan.targets.len()).filter(|&k| w.intel[k].known).collect();
+        let rank = w.plan.targets.iter().filter(|t| t.alive() && c.before_people(t)).count();
+        println!("{} of {rank} marked", known.len());
+        assert!(known.len() * 3 > rank * 2, "{} of {rank}", known.len());
+        assert!(known.iter().all(|&k| c.before_people(&w.plan.targets[k])));
+        assert!(w.hold_fire());
+    }
+
     /// With the soldiers gone the team brings the leader to the car; with all of
     /// them left it does not get there.
     #[test]

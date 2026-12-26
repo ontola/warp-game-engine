@@ -141,7 +141,6 @@ struct Net {
     airborne: bool,
     inbound: bool,
     arrived: bool,
-    line: bool,
     tension: bool,
     ended: bool,
     contact: Option<Contact>,
@@ -216,15 +215,11 @@ impl Net {
                 self.inbound = true;
                 if crew { self.offer(now, Crew, 9.0, &["g_inbound", "p_street"]); }
             }
-            if let Some(came) = s.came {
+            if s.came.is_some() {
                 if !self.arrived {
                     self.arrived = true;
                     self.pending.clear();
                     self.offer(now, Report, 11.0, &["p_here", "t_here"]);
-                }
-                if !self.line && now - came >= 24.0 && s.mood == Mood::Calm {
-                    self.line = true;
-                    self.offer(now, Report, 11.0, &["t_line", "p_line", "c_wait"]);
                 }
                 if !self.tension && now >= s.opens - 19.0 && s.mood == Mood::Warned {
                     self.tension = true;
@@ -250,6 +245,7 @@ impl Net {
                 }
                 Event::Team(say) => match say {
                     Say::Ready => self.offer(now, Report, 10.0, &["t_stage", "g_stage"]),
+                    Say::Rifles => self.offer(now, Report, 11.0, &["t_line", "p_line", "c_wait"]),
                     Say::Cover => self.offer(now, Report, 16.0, &["t_cover", "p_cover"]),
                     Say::Moving => self.offer(now, Urgent, 11.0, &["t_move", "g_move"]),
                     Say::Halfway => self.offer(now, Report, 9.0, &["t_half", "p_half"]),

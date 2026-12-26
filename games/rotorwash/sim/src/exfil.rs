@@ -32,7 +32,12 @@ pub enum Step { Speech, Cover, Moving, Aboard }
 
 /// What the team says over the radio.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub enum Say { Ready, Cover, Moving, Halfway, Hurt, Dying, Aboard, Ours, Close }
+pub enum Say {
+    Ready,
+    /// Riflemen before them: whoever they see is marked for the aircraft.
+    Rifles,
+    Cover, Moving, Halfway, Hurt, Dying, Aboard, Ours, Close,
+}
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Friend {
@@ -154,7 +159,13 @@ impl World {
         let mut tell = |e: &mut Exfil, s: Say| if e.told & 1 << s as u32 == 0 { e.told |= 1 << s as u32; said.push(Event::Team(s)); };
         e.since += dt;
         if e.step == Step::Speech {
-            if self.plan.city.as_ref().and_then(|c| c.standoff.as_ref()).is_some_and(|s| s.came.is_some_and(|t| time - t > 14.0)) { tell(e, Say::Ready); }
+            let came = self.plan.city.as_ref().and_then(|c| c.standoff.as_ref()).and_then(|s| s.came);
+            if came.is_some_and(|t| time - t > 14.0) { tell(e, Say::Ready); }
+            // Then what they have before them, once they have it in sight.
+            if mood == Mood::Calm && e.told & 1 << Say::Rifles as u32 == 0 && self.tick % 30 == 0 && came.is_some_and(|t| time - t > 24.0) {
+                let rank = self.team_sees(e, |c, t, _| c.before_people(t));
+                if !rank.is_empty() { for k in rank { self.tell(k); } tell(e, Say::Rifles); }
+            }
             if mood < Mood::Shooting { return; }
             (e.step, e.since) = (Step::Cover, 0.0);
             tell(e, Say::Cover);
@@ -163,10 +174,13 @@ impl World {
         // Who has the leader in sight.
         let head = e.people[0].pos + Vec3::Y * 1.2;
         if self.tick % 30 == 0 {
-            e.seen = self.plan.targets.iter().filter(|t| t.alive() && t.kind != TargetKind::Aa).filter(|t| {
+            let on_them: Vec<usize> = self.plan.targets.iter().enumerate().filter(|(_, t)| t.alive() && t.kind != TargetKind::Aa).filter(|(_, t)| {
                 let from = t.pos + Vec3::Y * if t.kind == TargetKind::Man { 1.5 } else { 2.2 };
                 from.distance(head) < REACH && self.open(from, head)
-            }).count();
+            }).map(|(k, _)| k).collect();
+            e.seen = on_them.len();
+            // Whoever shoots at them they report.
+            for k in on_them { self.tell(k); }
         }
         let moving = e.step == Step::Moving;
         e.health = (e.health - HARM[usize::from(moving)] * e.seen.min(SHOOTERS) as f32 * dt).max(0.0);
@@ -220,6 +234,14 @@ impl World {
     }
 
     /// Nothing built stands between.
+    fn team_sees(&self, e: &Exfil, which: impl Fn(&crate::city::City, &crate::mission::Target, usize) -> bool) -> Vec<usize> {
+        let Some(c) = &self.plan.city else { return Vec::new() };
+        self.plan.targets.iter().enumerate().filter(|(k, t)| t.alive() && which(c, t, *k)).filter(|(_, t)| {
+            let to = t.centre();
+            e.people.iter().skip(1).filter(|f| !f.down).any(|f| { let eye = f.pos + Vec3::Y * 1.6; eye.distance(to) < REACH && self.open(eye, to) })
+        }).map(|(k, _)| k).collect()
+    }
+
     fn open(&self, a: Vec3, b: Vec3) -> bool {
         self.plan.houses.walls(&self.plan.bridges, a, b, 0.0).all(|h| h.enter(a, b).is_none())
     }

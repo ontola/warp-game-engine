@@ -1584,6 +1584,7 @@ impl World {
         self.fly_rockets(&mut e, ground, dt);
         let village = self.plan.village;
         for k in std::mem::take(&mut e.sighted) { self.hint(k); }
+        for k in std::mem::take(&mut e.called) { self.tell(k); }
         // Command calls in what it knows of the road ahead.
         let car = self.plan.targets[e.car].pos;
         let near = |a: &spotting::Area| a.at.distance(car) < HEADS_UP && e.s > 0.0;

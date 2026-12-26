@@ -97,7 +97,8 @@ explosions make the people run and scream; hitting more than 20 ends it. The
 computer gunner holds its fire while anybody stands within three metres of what
 it aims at, and the computer pilot circles over the roofs.
 
-The driver calls out on the radio what comes from where. A bar shows how the car
+The driver calls out on the radio what comes from where. Whoever the
+driver or Shield calls out is marked for the crew. A bar shows how the car
 is doing and how much road is left; it is lost at zero.
 
 **Radio and intercom.** In solo play the two crew talk to each other and

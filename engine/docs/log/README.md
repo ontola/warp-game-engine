@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Chopper Duo: the gunner's camera is the dear view, 26 December](2026-12-26-chopper-duo-gunner-camera.md)
 - [Close spectators: two smaller bodies and a tight view test, 25 December](2026-12-25-crowd-close-bodies.md)
 - [Sideways hangs the card in Chromium, by day only, 26 December](2026-12-26-sideways-gpu-hang.md)
 - [Sideways with four players at 4K: sun map in strips, upscaling, grass, 25 December](2026-12-25-sideways-four-players.md)
