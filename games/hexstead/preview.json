@@ -1,0 +1,60 @@
+{
+  "render": "1280x720",
+  "cuts": [
+    {
+      "name": "dice",
+      "note": "The dice roll on the beach",
+      "frames": 60,
+      "script": "look.json",
+      "at": "dice.png",
+      "lead": 55,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "dice",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "low",
+      "note": "The settlements up close",
+      "frames": 45,
+      "script": "look.json",
+      "at": "low.png",
+      "lead": 0,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "low",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "roll",
+      "note": "The island while the bots build",
+      "frames": 45,
+      "script": "roll.json",
+      "at": "r2.png",
+      "lead": 40,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "roll",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    }
+  ],
+  "poster": {
+    "cut": "low",
+    "frame": 20
+  }
+}

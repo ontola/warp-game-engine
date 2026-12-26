@@ -198,7 +198,8 @@ jobs:
           key: warp-samples-${{ hashFiles('games/*/samples.lock') }}
       - name: Package the Luau games for the store
         run: |
-          foreach ($game in 'dead-miles','relay-keepers','bombing-bugs','neon-siege','stack-together','downhill-rush') {
+          foreach ($game in 'dead-miles','relay-keepers','bombing-bugs','neon-siege','stack-together','downhill-rush',
+                             'goose-trail','hexstead','hidden-armies','pocket-aces','hollowhearth','warp-theft-auto') {
             ./engine/crates/warp/tools/package-windows.ps1 -Game games/$game -Executable target/release/warp.exe -OutDirectory build/$game
             & "./build/$game/warp.exe" check "build/$game/game" --ticks 600 | Out-Host
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -233,6 +234,36 @@ jobs:
         with:
           name: downhill-rush-windows
           path: build/downhill-rush-windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: goose-trail-windows
+          path: build/goose-trail-windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hexstead-windows
+          path: build/hexstead-windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hidden-armies-windows
+          path: build/hidden-armies-windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocket-aces-windows
+          path: build/pocket-aces-windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hollowhearth-windows
+          path: build/hollowhearth-windows.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: warp-theft-auto-windows
+          path: build/warp-theft-auto-windows.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

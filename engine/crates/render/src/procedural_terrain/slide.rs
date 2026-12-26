@@ -25,8 +25,8 @@ const BY_POINT: u32 = 8;
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(super) struct Job { pub slot: u32, pub keep: u32, mask: u32, pub state: u32, pub first: u32, pub grid: u32, _pad: [u32; 2] }
 pub(super) const STARTS: u32 = 0;
-const GOES_ON: u32 = 1;
-const DONE: u32 = 2;
+pub(super) const GOES_ON: u32 = 1;
+pub(super) const DONE: u32 = 2;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]

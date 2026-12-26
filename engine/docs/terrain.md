@@ -102,6 +102,10 @@ a third of the pool. When ground gets coarser, detail between the new patch's
 points still disappears at the swap itself: that is the jump that is left, and
 it is mostly behind a camera that flies forward.
 
+New detail does not redraw cached sun maps: in flight its error is a few of
+their texels. After a cut it is tens of metres, so once the ground of a cut is
+at rest every map is drawn whole, once (`Renderer::redraw_sun_maps`).
+
 `select_in_background` runs the selection on a worker thread (Terrain Fly
 uses it): a frame plans from the last finished selection, so the patches
 trail a moving camera by a frame or two. On the web it stays inline.

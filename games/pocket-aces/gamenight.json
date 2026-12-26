@@ -1,6 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
   "id": "pocket-aces",
+  "hidden": true,
   "title": "Pocket Aces",
   "tagline": "A lounge poker table. Your phone holds the cards.",
   "developer": "Joep Meindertsma",

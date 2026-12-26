@@ -1,0 +1,94 @@
+{
+  "render": "1280x720",
+  "cuts": [
+    {
+      "name": "reveal",
+      "note": "A dragon is revealed",
+      "frames": 30,
+      "script": "battles.json",
+      "at": "dragon-reveal.png",
+      "lead": 30,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "reveal",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "fire",
+      "note": "Dragon fire on the knight",
+      "frames": 30,
+      "script": "battles.json",
+      "at": "dragon-fire.png",
+      "lead": 30,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "fire",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "shatter",
+      "note": "A soldier shatters",
+      "frames": 30,
+      "script": "battles.json",
+      "at": "melee-shatter.png",
+      "lead": 30,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "shatter",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "trap",
+      "note": "A powder trap goes off",
+      "frames": 30,
+      "script": "battles.json",
+      "at": "trap-boom.png",
+      "lead": 20,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "trap",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "wizard",
+      "note": "The wizard's bolt",
+      "frames": 30,
+      "script": "battles.json",
+      "at": "wizard-bolt.png",
+      "lead": 30,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "wizard",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    }
+  ],
+  "poster": {
+    "cut": "fire",
+    "frame": 20
+  }
+}

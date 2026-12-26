@@ -1,6 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
   "id": "warp-theft-auto",
+  "hidden": true,
   "title": "Collateral Damage",
   "tagline": "Officer Frank Glaze has a badge, a box of donuts and a very short list of people he trusts. Chase bank robbers, write tickets and explain yourself to the Commissioner.",
   "developer": "Joep Meindertsma",
