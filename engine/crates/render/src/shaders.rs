@@ -905,7 +905,7 @@ mod game_free {
             // (full_light) the glow and the styled light.
             ("shade_full_surface", SURFACE), ("shade_full_game_surface", SURFACE), ("shade_full_terrain_surface", NONE),
             ("shade_full_terms", NONE), ("shade_full_terms_ao", NONE), ("shade_half_ao", NONE), ("shade_full_light", GLOW_LIGHT), ("shade_full_light_terms", GLOW_LIGHT),
-            ("shade", ALL), ("shade_simple", ALL), ("shade_compact", ALL), ("shade_compact_surface", ALL),
+            ("shade", ALL), ("shade_simple", ALL), ("shade_compact", ALL), ("shade_compact_edge", ALL), ("shade_compact_surface", ALL),
         ] {
             assert_eq!(t.get(entry), Some(&hooks), "{entry}");
         }
@@ -1081,7 +1081,7 @@ mod game_free {
             assert!(features(entry).iter().all(|f| features("shade").contains(f)), "{entry}: {:?}", features(entry));
             assert!(features(entry).len() < features("shade").len(), "{entry}: {:?}", features(entry));
         }
-        for entry in ["shade_compact", "shade_compact_surface", "shade_simple"] {
+        for entry in ["shade_compact", "shade_compact_edge", "shade_compact_surface", "shade_simple"] {
             assert_eq!(features(entry), ["FEATURE_FIELD_REGIONS", "FEATURE_FIELD_ROADS", "FEATURE_FOLIAGE_PAGES", "FEATURE_IRRADIANCE"], "{entry}");
         }
     }

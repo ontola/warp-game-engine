@@ -760,6 +760,7 @@ impl VrGame {
             // renderer makes its targets and last pipelines in it.
             let (effects, at) = (self.game.fly.warm.take(), self.game.world.body.pos + Vec3::Y * 2.0);
             self.game.fly.warm = Some(std::sync::Arc::new(move |gpu, renderer, light| {
+                renderer.set_edge_shading(gpu, edge_degrees());
                 if let Some(effects) = &effects { effects(gpu, renderer, light)?; }
                 let cam = Camera { pos: at, target: at + Vec3::NEG_Z, fov_y: 1.6, near: 0.05 };
                 let mut rects = eye_rects([cam; 2].into_iter(), size);
@@ -981,6 +982,8 @@ impl VrGame {
         draw.light.view_looks = (0..cams.len()).map(|i| look(if i < 2 && !full { eye_vision } else { feed_vision })).collect();
 
         if self.renderer.is_none() { self.warming = 3; return Ok(warp_xr::FrameOutput { color: None, hud: loading_screen(self.loading.elapsed().as_secs_f32()), hud_at: self.panel }); }
+        // Made while loading in the headset; pictures and benches build their world otherwise.
+        if let Some(renderer) = &mut self.renderer { renderer.set_edge_shading(gpu, edge_degrees()); }
         let mut clock = crate::timing::Clock::start();
         // The HUD's quad: the menu in the room, the camera's symbols on its
         // picture, or flight data in the windscreen.
@@ -1278,6 +1281,12 @@ pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
 fn eye_images(gpu: &render::Gpu, size: [u32; 2]) -> Option<[wgpu::Texture; 2]> {
     render::frame::direct_eyes_srgb().then(|| [0; 2].map(|_| gpu.device.create_texture(&wgpu::TextureDescriptor { label: Some("eye"), size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
         mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8UnormSrgb, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST, view_formats: &[] })))
+}
+
+/// From this angle off the lens' axis the landscape is shaded a block of 2 x 2
+/// pixels at a time; `RW_EDGE` in degrees for a comparison, 0 for never.
+fn edge_degrees() -> Option<f32> {
+    Some(std::env::var("RW_EDGE").ok().and_then(|v| v.parse().ok()).unwrap_or(40.0)).filter(|d| *d > 0.0)
 }
 
 /// Headless stereo check on the desktop GPU: two eyes from the pilot's or

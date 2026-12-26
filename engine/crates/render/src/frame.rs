@@ -1910,6 +1910,9 @@ pub struct Renderer {
     /// (KERN_SPLIT_UNLIT); then on first use ([`Self::shade_pipeline`]).
     shade: std::sync::OnceLock<wgpu::ComputePipeline>,
     shade_entry: &'static str,
+    /// Coarse shading at the edge of a headset's view: its kernel, and the
+    /// tangent of the angle it starts at ([`Self::set_edge_shading`]).
+    shade_edge: Option<(wgpu::ComputePipeline, f32)>,
     /// The full split serves frames without local lights too
     /// (KERN_SPLIT_UNLIT, decided with the renderer).
     unlit_split: bool,
@@ -2720,6 +2723,18 @@ impl Renderer {
     /// XR callers update these together with the predicted eye poses. Empty restores perspective FOV.
     pub fn set_camera_projections(&self, projections: &[Mat4]) {
         *self.camera_projections.lock().unwrap() = projections.to_vec();
+    }
+
+    /// For headsets with the compact shade: further than `degrees` from each
+    /// view's axis one shade serves 2 x 2 pixels, outlines still pixel by
+    /// pixel. A flat picture has more pixels a degree there than in the
+    /// middle (1.7 times at 40 degrees, along the radius) and the lens blurs
+    /// them. `None` turns it off. Makes a pipeline: call it before play.
+    /// Without effect on the other shade passes.
+    pub fn set_edge_shading(&mut self, gpu: &Gpu, degrees: Option<f32>) {
+        let Some(degrees) = degrees.filter(|_| self.shade_entry == "shade_compact" && self.split_shade.is_none()) else { self.shade_edge = None; return };
+        let kernel = self.shade_edge.take().map(|(kernel, _)| kernel).unwrap_or_else(|| self.shade_kernel_for(gpu, "shade_compact_edge"));
+        self.shade_edge = Some((kernel, degrees.clamp(1.0, 85.0).to_radians().tan()));
     }
 
     /// The mipmapped sRGB albedo array. Renderable screen layers retain TEXTURE_SIZE. Live
@@ -4293,7 +4308,7 @@ impl Renderer {
             sun_terrain_error: crate::switches::SUN_TERRAIN_ERROR.on(),
             sun_surface_source: crate::switches::SUN_SURFACE_SOURCE.on(),
             camera_sun_occlusion: !crate::switches::CAMERA_SUN_OCCLUSION.off(),
-            shade, shade_entry, unlit_split,
+            shade, shade_entry, shade_edge: None, unlit_split,
             shade_pl,
             fog_inject_pl, fog_out_layout,
             sky_tiles,
@@ -5280,12 +5295,15 @@ impl Renderer {
     /// with KERN_SPLIT_UNLIT, where no frame path runs it) here on first
     /// use, from the renderer's module texts and constants.
     fn shade_pipeline(&self, gpu: &Gpu) -> &wgpu::ComputePipeline {
-        self.shade.get_or_init(|| {
-            let free = self.shade_game_free.text.as_deref().filter(|_| self.shade_game_free.wants(self.shade_entry));
-            let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some(if free.is_some() { "shade game-free" } else { "shade" }),
-                source: wgpu::ShaderSource::Wgsl(free.unwrap_or(&self.shade_text).into()) });
-            shade_kernel(&gpu.device, gpu.pipeline_cache(), &self.shade_pl, &module, &self.shade_game_free, "shade", self.shade_entry, &self.shade_constants)
-        })
+        self.shade.get_or_init(|| self.shade_kernel_for(gpu, self.shade_entry))
+    }
+
+    /// An entry point with the one-kernel shade's layout and constants.
+    fn shade_kernel_for(&self, gpu: &Gpu, entry: &'static str) -> wgpu::ComputePipeline {
+        let free = self.shade_game_free.text.as_deref().filter(|_| self.shade_game_free.wants(entry));
+        let module = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some(if free.is_some() { "shade game-free" } else { "shade" }),
+            source: wgpu::ShaderSource::Wgsl(free.unwrap_or(&self.shade_text).into()) });
+        shade_kernel(&gpu.device, gpu.pipeline_cache(), &self.shade_pl, &module, &self.shade_game_free, "shade", entry, &self.shade_constants)
     }
 
     /// Whether the one-kernel shade exists (tests: it is not made with the
@@ -7062,6 +7080,9 @@ impl Renderer {
         sh[0][3] = light.snow.clamp(0.0, 1.0);
         // Only opted-in skies use texture alpha to hide stars and the sun.
         sh[1][3] = if self.sky_backdrop { 1.0 } else { 0.0 };
+        // The ground colour in the sky's lower half (shade.wgsl land_shade).
+        let ground = self.sky_volume.ground_albedo();
+        for k in 0..3 { sh[2 + k][3] = ground[k]; }
         let sky_volume = light.sky_volume.and_then(|s| s.validated().ok());
         let aerial_on = sky_volume.is_some_and(|s| s.aerial);
         let cloud_uniforms = sky_volume.map_or(([0.0; 4], [0.0; 4]), |s| s.shade_uniforms(light.time));
@@ -7789,6 +7810,14 @@ impl Renderer {
                 view_light.near_levels[2] = clipmap_bases[vi] as f32;
                 near_shadows[sun_owner[vi]].layers[outer].clone()
             } else { shadow_v.clone() };
+            // Where shade.wgsl's edge_tile starts: (0, 0, -1) on the screen and
+            // the screen's scale over the tangent.
+            if let Some((_, tangent)) = &self.shade_edge {
+                let p = camera.projection;
+                for (k, v) in [-p.z_axis.x, -p.z_axis.y, p.x_axis.x, p.y_axis.y].into_iter().enumerate() {
+                    view_light.sh[5 + k][3] = if k < 2 { v } else { 1.0 / (v * tangent) };
+                }
+            }
             let light_buf = self.view_uniform(gpu, vi, 1, "view light", bytemuck::bytes_of(&view_light));
             // Per-view targets live across frames while the view keeps its size:
             // allocating three full-screen textures per view per frame cost
@@ -8278,6 +8307,10 @@ impl Renderer {
                         let g = crate::froxel_fog::GRID;
                         pass.dispatch_workgroups(g[0], g[1], 1);
                     } else { pass.dispatch_workgroups(dw.div_ceil(8), dh.div_ceil(8), 1); }
+                    if let Some((edge, _)) = self.shade_edge.as_ref().filter(|_| label == "shade" && diagnostic.is_none()) {
+                        pass.set_pipeline(edge);
+                        pass.dispatch_workgroups(w.div_ceil(16), h.div_ceil(16), 1);
+                    }
                     drop(pass);
                     if label == "fog inject" {
                         let t = self.query.as_ref().map(|(qs, _, _)| { names.push("fog integrate"); (qs, timestamp_pair(&mut ts)) });

@@ -401,7 +401,8 @@ Open:
   ([measurements](../../engine/docs/log/2026-12-25-chopper-duo-second-night-run.md)). The
   headset runs with `KERN_COMPACT_SHADE=1 KERN_FOOTPRINT_LOD=1 KERN_FOREST_CARDS=1
   KERN_COMPACT_MIRROR=1`, native, scale 0.73 and no clouds unless a variable says
-  otherwise. `RW_FULL_BLASTS=0` lowers the explosions for measuring. Card trees near the
+  otherwise. `RW_FULL_BLASTS=0` lowers the explosions for measuring. `RW_EDGE` is the angle
+  from the middle of the eye past which light is worked out per 2 x 2 pixels (40; 0 is off). Card trees near the
   pad show large flat leaves, and tree shadows are the largest pass there. No Quest
   standalone build: the Quest's minimum renderer cannot draw the procedural terrain.
 - Online co-op (each seat on its own machine); now one machine only.

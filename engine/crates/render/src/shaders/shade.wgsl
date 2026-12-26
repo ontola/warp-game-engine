@@ -2012,6 +2012,42 @@ fn canopy_bounce(ny: f32, broad: f32, sky: vec2<f32>) -> f32 {
     return 1.0 + 0.6 * ny * broad * (1.0 - clamp(max(sky.x, sky.y), 0.0, 1.0));
 }
 
+/// The part of `sky_irradiance(n)` that does not reach a thing standing on
+/// baked terrain at `p`. The baked sky knows no land: its lower half is
+/// ground in full sun and its horizon is open. In a valley in the shade of a
+/// mountain both are wrong, and walls, which see little else, shone. Looks
+/// at the terrain left and right of where the surface faces: near by for the
+/// ground it sees, farther out for the slopes that hide the sky, with the sun
+/// that is baked on them. The land itself and its plants keep the open sky.
+fn land_shade(p: vec3<f32>, n: vec3<f32>, flags: u32) -> vec3<f32> {
+    let albedo = vec3<f32>(light.sh[2].w, light.sh[3].w, light.sh[4].w);
+    let side = length(n.xz);
+    if world_visibility.params.w <= 0.5 || (flags & (1u | 2u | 4u | 8u | 64u | 512u)) != 0u || side < 0.05 || albedo.g <= 0.0 { return vec3<f32>(0.0); }
+    let sun = light.sun_color.rgb * light.sun_dir.w * max(light.sun_dir.y, 0.0);
+    let up = sky_irradiance(vec3<f32>(0.0, 1.0, 0.0));
+    let f = n.xz / side;
+    var ground_lit = world_terrain_baked_height_sun(p.xz).y;
+    var hidden = 0.0;
+    var slope_lit = 0.0;
+    for (var k = -1.0; k < 2.0; k += 2.0) {
+        let d = (f + k * vec2<f32>(-f.y, f.x)) * 0.7071;
+        let near = world_terrain_baked_height_sun(p.xz + d * 80.0);
+        let mid = world_terrain_baked_height_sun(p.xz + d * 300.0);
+        let far = world_terrain_baked_height_sun(p.xz + d * 1000.0);
+        ground_lit += near.y;
+        let t = max(max((mid.x - p.y) / 300.0, (far.x - p.y) / 1000.0), 0.0);
+        // Share of an even sky's light on a wall that comes from below the
+        // slope's edge.
+        let share = (atan(t) + t / (1.0 + t * t)) * 0.63662 * 0.5;
+        hidden += share;
+        slope_lit += share * 0.5 * (mid.y + far.y);
+    }
+    let below = (0.5 - 0.5 * n.y) * (1.0 - ground_lit / 3.0);
+    // The slope gives back what falls on it, like the ground.
+    let behind = max(up * hidden - albedo * (up * hidden + sun * slope_lit), vec3<f32>(0.0)) * 0.5 * side;
+    return albedo * sun * below + behind;
+}
+
 fn sky_irradiance(n: vec3<f32>) -> vec3<f32> {
     let c1 = 0.429043;
     let c2 = 0.511664;
@@ -2545,8 +2581,8 @@ var<private> fp: Footprint;
 fn set_pixel_footprint(ndc:vec2<f32>, p:vec3<f32>, geo_n:vec3<f32>, dist:f32) {
     // Ray differentials: where the neighbouring pixels' rays meet this
     // triangle's plane. Gives exact, anisotropic texture footprints.
-    let px_x = view.inv_view_proj * vec4<f32>(ndc + vec2<f32>(2.0 * view.size.z, 0.0), 1e-4, 1.0);
-    let px_y = view.inv_view_proj * vec4<f32>(ndc - vec2<f32>(0.0, 2.0 * view.size.w), 1e-4, 1.0);
+    let px_x = view.inv_view_proj * vec4<f32>(ndc + vec2<f32>(2.0 * view.size.z * block_step, 0.0), 1e-4, 1.0);
+    let px_y = view.inv_view_proj * vec4<f32>(ndc - vec2<f32>(0.0, 2.0 * view.size.w * block_step), 1e-4, 1.0);
     let dir_x = normalize(px_x.xyz / px_x.w - view.cam.xyz);
     let dir_y = normalize(px_y.xyz / px_y.w - view.cam.xyz);
     let plane_d = dot(p - view.cam.xyz, geo_n);
@@ -5217,7 +5253,8 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
         // Both local contact models attenuate diffuse skylight. The accepted
         // edge field separately affects incident sun; headlights, bounce,
         // environment reflection, emission and fog are unchanged.
-        var ambient=(sky_irradiance(n)*sky_vis*meadow_ground_sky*meadow_edge.x+bounce*(1.0-sky_vis))*ao*contact.x;
+        let open_sky=max(sky_irradiance(n)-land_shade(p,n,m.flags),vec3<f32>(0.0));
+        var ambient=(open_sky*sky_vis*meadow_ground_sky*meadow_edge.x+bounce*(1.0-sky_vis))*ao*contact.x;
         // The sun on the lids, the nose and the cheek lights the eye between
         // them, and the white passes some on from its lit side.
         if horizon_blur > 0.0 {
@@ -5237,7 +5274,7 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
             // the cached diffuse return from static surfaces under unit sky.
             let returned=sky_irradiance(vec3<f32>(0.0,1.0,0.0))*room.y
                 +light.sun_color.rgb*light.sun_dir.w*max(room.z,0.0);
-            let corrected=(sky_irradiance(n)*sky_vis*meadow_ground_sky*meadow_edge.x*access
+            let corrected=(open_sky*sky_vis*meadow_ground_sky*meadow_edge.x*access
                 +bounce*(1.0-sky_vis)+returned+cached.emission*light.anim.y)*ao*contact.x;
             // Reflections of the sky are as occluded as the diffuse sky:
             // scale the environment by how much of the open-air ambient
@@ -5578,7 +5615,9 @@ fn ordered_bits(f: f32) -> u32 { let b = bitcast<u32>(f); return select(b ^ 0x80
 fn unordered_bits(u: u32) -> f32 { return bitcast<f32>(select(~u, u ^ 0x80000000u, (u & 0x80000000u) != 0u)); }
 // Bit i: local light i can reach a pixel of this workgroup. Called by every
 // lane before any return (barriers).
-fn local_light_tile(gid: vec3<u32>, lane: u32) -> u32 {
+fn local_light_tile(gid: vec3<u32>, lane: u32) -> u32 { return local_light_block(gid.xy, lane, 1u); }
+// The same with `step` x `step` pixels a lane, from `first`.
+fn local_light_block(first: vec2<u32>, lane: u32, step: u32) -> u32 {
     if !LIGHT_TILES { return 0xffffffffu; }
     if lane == 0u {
         for (var k = 0u; k < 3u; k++) { atomicStore(&light_tile_lo[k], 0xffffffffu); atomicStore(&light_tile_hi[k], 0u); }
@@ -5586,13 +5625,16 @@ fn local_light_tile(gid: vec3<u32>, lane: u32) -> u32 {
     }
     workgroupBarrier();
     let size = vec2<u32>(view.size.xy);
-    let px = vec2<i32>(min(gid.xy, max(size, vec2<u32>(1u)) - 1u));
-    let depth = textureLoad(depth_tex, px, 0);
-    if all(gid.xy < size) && depth > 0.0 && textureLoad(vis_tex, px, 0).r != 0xffffffffu {
-        let ndc = (vec2<f32>(gid.xy) + 0.5) / view.size.xy * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
-        let h = view.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
-        let p = h.xyz / h.w;
-        for (var k = 0u; k < 3u; k++) { atomicMin(&light_tile_lo[k], ordered_bits(p[k])); atomicMax(&light_tile_hi[k], ordered_bits(p[k])); }
+    for (var i = 0u; i < step * step; i++) {
+        let at = first + vec2<u32>(i % step, i / step);
+        let px = vec2<i32>(min(at, max(size, vec2<u32>(1u)) - 1u));
+        let depth = textureLoad(depth_tex, px, 0);
+        if all(at < size) && depth > 0.0 && textureLoad(vis_tex, px, 0).r != 0xffffffffu {
+            let ndc = (vec2<f32>(at) + 0.5) / view.size.xy * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
+            let h = view.inv_view_proj * vec4<f32>(ndc, depth, 1.0);
+            let p = h.xyz / h.w;
+            for (var k = 0u; k < 3u; k++) { atomicMin(&light_tile_lo[k], ordered_bits(p[k])); atomicMax(&light_tile_hi[k], ordered_bits(p[k])); }
+        }
     }
     workgroupBarrier();
     let count = min(headlights.count.y, 32u);
@@ -5625,6 +5667,28 @@ fn simple_mirror(p: vec3<f32>, n: vec3<f32>, plane_n: vec3<f32>, dir: vec3<f32>,
         + light.sun_color.rgb * light.sun_dir.w * sun_vis * ggx(n, -dir, light.sun_dir.xyz, rough, f0);
 }
 
+// Coarse shading at the edge of a headset's view (Renderer::set_edge_shading).
+// There one lane shades a block of 2 x 2 pixels: `put_hdr` also writes the
+// pixels of the block that show the same thing.
+var<private> block_step: f32 = 1.0;
+var<private> block_px: vec2<i32>;
+var<private> block_copies: u32 = 0u;
+fn put_hdr(px: vec2<i32>, v: vec4<f32>) {
+    textureStore(out_hdr, px, v);
+    for (var bits = block_copies; bits != 0u; bits &= bits - 1u) {
+        let k = i32(firstTrailingBit(bits));
+        textureStore(out_hdr, block_px + vec2<i32>(k & 1, k >> 1u), v);
+    }
+}
+// Whether the tile of 16 x 16 pixels is past the angle from the lens' axis at
+// which coarse shading starts. sh[5..8].w: the axis on the screen, and the
+// screen's scale over that angle's tangent; zero, so never, without it.
+fn edge_tile(tile: vec2<u32>) -> bool {
+    let ndc = (vec2<f32>(tile) * 16.0 + 8.0) * view.size.zw * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0);
+    let t = (ndc - vec2<f32>(light.sh[5].w, light.sh[6].w)) * vec2<f32>(light.sh[7].w, light.sh[8].w);
+    return dot(t, t) > 1.0;
+}
+
 struct SimpleSurface { ok: bool, words: vec4<u32> };
 // The simple/compact pass for one pixel; with `split` it returns the
 // surface instead of lighting it (KERN_SPLIT_SHADE, the surface half).
@@ -5636,9 +5700,9 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
     let dir=normalize(far.xyz/far.w-view.cam.xyz);
     let id=textureLoad(vis_tex,px,0).r;
     if textureLoad(depth_tex,px,0)<=0.0 || id==0xffffffffu {
-        textureStore(out_hdr,px,vec4<f32>(visible_background_radiance(dir),1.0));return SimpleSurface();
+        put_hdr(px,vec4<f32>(visible_background_radiance(dir),1.0));return SimpleSurface();
     }
-    if SHADE_PROBE == 1u { textureStore(out_hdr,px,vec4<f32>(vec3<f32>(f32(id&255u)/255.0),1.0)); return SimpleSurface(); }
+    if SHADE_PROBE == 1u { put_hdr(px,vec4<f32>(vec3<f32>(f32(id&255u)/255.0),1.0)); return SimpleSurface(); }
     let vis=visible[id>>7u];let cl=clusters[vis.y];let owner=instance_at(vis.x);
     let inst = baked_branch(owner, cl.pad, id & 127u, wind_coefficients[member_slot(vis.x)].w);
     irradiance_receiver_radius = select(0.0, 0.5, (inst.flags & 64u) != 0u);
@@ -5667,7 +5731,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
     // matching the full and forward lighting passes.
     let crown = (m.flags & (1u | 512u | 8u)) == (1u | 512u);
     if !crown && dot(n,dir)>0.0 {n=-n;}
-    if SHADE_PROBE == 2u { textureStore(out_hdr,px,vec4<f32>(n*0.5+0.5,1.0)); return SimpleSurface(); }
+    if SHADE_PROBE == 2u { put_hdr(px,vec4<f32>(n*0.5+0.5,1.0)); return SimpleSurface(); }
     var base=m.tint;
     var surface_emit = vec3<f32>(0.0);
     var sun_vis = 1.0;
@@ -5694,7 +5758,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             base = bark.albedo;
             n = bark.normal;
         }
-        if SHADE_PROBE == 8u { textureStore(out_hdr,px,vec4<f32>(base+surface_emit,1.0)); return SimpleSurface(); }
+        if SHADE_PROBE == 8u { put_hdr(px,vec4<f32>(base*(0.6+0.4*n.y)+surface_emit,1.0)); return SimpleSurface(); }
         if sun_visibility_required() {
             // No map lookup where a hill or the slope itself is in the way.
             if world_visibility.params.w > 0.5 { sun_vis = world_terrain_baked_sun(p); }
@@ -5711,7 +5775,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             surface_emit += mirror * (1.0 - smoothstep(0.3, 0.5, gloss_rough)) / light.anim.y;
         }
     }
-    if SHADE_PROBE == 3u { textureStore(out_hdr,px,vec4<f32>(base*(0.2+sun_vis)+surface_emit,1.0)); return SimpleSurface(); }
+    if SHADE_PROBE == 3u { put_hdr(px,vec4<f32>(base*(0.2+sun_vis)+surface_emit,1.0)); return SimpleSurface(); }
     if m.layer>=0 && !(terrain_lighting && (m.flags&32770u)==32770u) {
         // A LIVE_SCREEN holds nothing above mip 2.
         let lod_floor = max(albedo_lod_floor(m.layer), select(0.0, 2.0, (m.flags & 16384u) != 0u));
@@ -5767,7 +5831,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
         surface_emit += transmission / PI * (deep * through + mix(base, deep, broad) * sky_irradiance(-n)) / light.anim.y;
         base *= 1.0 - transmission;
     }
-    if SHADE_PROBE == 9u { textureStore(out_hdr,px,vec4<f32>(base*(0.2+sun_vis)+surface_emit,1.0)); return SimpleSurface(); }
+    if SHADE_PROBE == 9u { put_hdr(px,vec4<f32>(base*(0.2+sun_vis)+surface_emit,1.0)); return SimpleSurface(); }
     if split { return SimpleSurface(true, pack_surface(base, sun_vis, n, surface_emit)); }
     light_simple_surface(px, p, n, dir, base, sun_vis, surface_emit, m, inst.flags, vis.x, cl.material, tile_lights);
     return SimpleSurface();
@@ -5777,12 +5841,12 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
 // (albedo, normal, sun visibility, emission) is known.
 fn light_simple_surface(px:vec2<i32>, p:vec3<f32>, n:vec3<f32>, dir:vec3<f32>, base:vec3<f32>, sun_vis:f32, surface_emit:vec3<f32>,
         m:Material, inst_flags:u32, instance:u32, material_index:u32, tile_lights:u32) {
-    light_simple_rest(px, p, n, dir, base, surface_emit, m, inst_flags, instance, material_index, tile_lights, simple_ambient_radiance(p, n, base, sun_vis));
+    light_simple_rest(px, p, n, dir, base, surface_emit, m, inst_flags, instance, material_index, tile_lights, simple_ambient_radiance(p, n, base, sun_vis, m.flags));
 }
 
 // Sky, GI and sun on the surface (the ambient half of KERN_SPLIT_SHADE=2).
-fn simple_ambient_radiance(p:vec3<f32>, n:vec3<f32>, base:vec3<f32>, sun_vis:f32) -> vec3<f32> {
-    var ambient=sky_irradiance(n);
+fn simple_ambient_radiance(p:vec3<f32>, n:vec3<f32>, base:vec3<f32>, sun_vis:f32, flags:u32) -> vec3<f32> {
+    var ambient=max(sky_irradiance(n)-land_shade(p,n,flags),vec3<f32>(0.0));
     if FEATURE_IRRADIANCE && gi.params.w > 0.0 {
         let cached=irradiance_sample(p+n*0.05,n);
         let room=cached.value;
@@ -5802,7 +5866,7 @@ fn simple_ambient_radiance(p:vec3<f32>, n:vec3<f32>, base:vec3<f32>, sun_vis:f32
 fn light_simple_rest(px:vec2<i32>, p:vec3<f32>, n:vec3<f32>, dir:vec3<f32>, base:vec3<f32>, surface_emit:vec3<f32>,
         m:Material, inst_flags:u32, instance:u32, material_index:u32, tile_lights:u32, ambient_rad:vec3<f32>) {
     var rad=ambient_rad;
-    if SHADE_PROBE == 4u { textureStore(out_hdr,px,vec4<f32>(min(rad,vec3<f32>(65504.0)),1.0)); return; }
+    if SHADE_PROBE == 4u { put_hdr(px,vec4<f32>(min(rad,vec3<f32>(65504.0)),1.0)); return; }
     // Shadowed lights first, then the local lights that reach this tile.
     let shadowed=min(headlights.count.x,8u);
     let lights=incident_light_count(p);
@@ -5817,28 +5881,66 @@ fn light_simple_rest(px:vec2<i32>, p:vec3<f32>, n:vec3<f32>, dir:vec3<f32>, base
         let sample=incident_light_sample(index,p,n);
         rad+=base*sample.irradiance*max(dot(n,sample.direction),0.0)/PI;
     }
-    if SHADE_PROBE == 5u { textureStore(out_hdr,px,vec4<f32>(min(rad,vec3<f32>(65504.0)),1.0)); return; }
+    if SHADE_PROBE == 5u { put_hdr(px,vec4<f32>(min(rad,vec3<f32>(65504.0)),1.0)); return; }
     rad += surface_emit * light.anim.y;
     if (m.flags&1024u)!=0u {rad+=base*abs(m.scale)*light.anim.y;}
     if (m.flags&4096u)!=0u {rad=base*m.scale*light.anim.y;}
     let style = styled_light(material_kind(m), m.flags, p, n, base, rad, 1.0);
     rad = style.radiance;
-    if SHADE_PROBE == 6u { textureStore(out_hdr,px,vec4<f32>(min(rad,vec3<f32>(65504.0)),1.0)); return; }
+    if SHADE_PROBE == 6u { put_hdr(px,vec4<f32>(min(rad,vec3<f32>(65504.0)),1.0)); return; }
     let flash=select(f32(instance_byte(inst_flags)) / 255.0, 0.0, lod_proxy(m.layer));
     rad=mix(rad,vec3<f32>(1.0,0.97,0.92)*light.anim.z*(0.8+0.2*max(dot(n,-dir),0.0)),flash*0.9);
     let glow=game_glow(p,instance,material_index);rad=rad*(1.0-glow.a)+glow.rgb;
     rad=apply_distance_fog(rad,distance(p,view.cam.xyz),dir);
     if light.sky.z==2.0 {rad=base*6000.0;}
     if light.sky.z==11.0 {rad=(n*0.5+0.5)*6000.0;}
-    textureStore(out_hdr,px,vec4<f32>(min(rad,vec3<f32>(65504.0)),style_alpha(style.tag)));
+    put_hdr(px,vec4<f32>(min(rad,vec3<f32>(65504.0)),style_alpha(style.tag)));
 }
 
 @compute @workgroup_size(8, 8)
 fn shade_simple(@builtin(global_invocation_id) gid:vec3<u32>) { _ = shade_simple_material(gid, false, 0xffffffffu, false); }
 
 @compute @workgroup_size(8, 8)
-fn shade_compact(@builtin(global_invocation_id) gid:vec3<u32>, @builtin(local_invocation_index) lane:u32) {
+fn shade_compact(@builtin(global_invocation_id) gid:vec3<u32>, @builtin(local_invocation_index) lane:u32, @builtin(workgroup_id) group:vec3<u32>) {
+    if edge_tile(group.xy / 2u) { return; }
     _ = shade_simple_material(gid, true, local_light_tile(gid, lane), false);
+}
+
+// The tiles `shade_compact` leaves at the edge of a headset's view: one lane
+// for 2 x 2 pixels. Pixels of a block that show different things are still
+// shaded one by one, so outlines stay sharp.
+@compute @workgroup_size(8, 8)
+fn shade_compact_edge(@builtin(global_invocation_id) gid:vec3<u32>, @builtin(local_invocation_index) lane:u32, @builtin(workgroup_id) group:vec3<u32>) {
+    if !edge_tile(group.xy) { return; }
+    let first = gid.xy * 2u;
+    let lights = local_light_block(first, lane, 2u);
+    let size = vec2<u32>(view.size.xy);
+    var kinds: array<vec2<u32>, 4>;
+    var depths: array<f32, 4>;
+    var left = 0u;
+    for (var k = 0u; k < 4u; k++) {
+        let at = first + vec2<u32>(k & 1u, k >> 1u);
+        if any(at >= size) { continue; }
+        left |= 1u << k;
+        let id = textureLoad(vis_tex, vec2<i32>(at), 0).r;
+        depths[k] = textureLoad(depth_tex, vec2<i32>(at), 0);
+        if depths[k] <= 0.0 || id == 0xffffffffu { kinds[k] = vec2<u32>(0xffffffffu); depths[k] = 0.0; continue; }
+        let seen = visible[id >> 7u];
+        let mat = clusters[seen.y].material;
+        // Terrain is one thing over all its patches.
+        kinds[k] = vec2<u32>(mat, select(seen.x, 0u, (material(mat).flags & 2u) != 0u));
+    }
+    block_step = 2.0;
+    block_px = vec2<i32>(first);
+    for (var turn = 0u; turn < 4u && left != 0u; turn++) {
+        let k = firstTrailingBit(left);
+        block_copies = 0u;
+        for (var j = k + 1u; j < 4u; j++) {
+            if (left & (1u << j)) != 0u && all(kinds[j] == kinds[k]) && abs(depths[j] - depths[k]) <= 0.03 * max(depths[j], depths[k]) { block_copies |= 1u << j; }
+        }
+        left &= ~(block_copies | (1u << k));
+        _ = shade_simple_material(vec3<u32>(first + vec2<u32>(k & 1u, k >> 1u), 0u), true, lights, false);
+    }
 }
 
 // The surface half of the split compact pass (KERN_SPLIT_SHADE).
@@ -5890,7 +5992,7 @@ fn shade_compact_light(@builtin(global_invocation_id) gid:vec3<u32>, @builtin(lo
 fn shade_compact_ambient(@builtin(global_invocation_id) gid:vec3<u32>) {
     let s = split_pixel(gid);
     if !s.ok {return;}
-    textureStore(ambient_out, s.px, vec4<f32>(min(simple_ambient_radiance(s.p, s.n, s.base, s.sun_vis), vec3<f32>(65504.0)), 1.0));
+    textureStore(ambient_out, s.px, vec4<f32>(min(simple_ambient_radiance(s.p, s.n, s.base, s.sun_vis, material(s.material_index).flags), vec3<f32>(65504.0)), 1.0));
 }
 @compute @workgroup_size(8, 8)
 fn shade_compact_lamps(@builtin(global_invocation_id) gid:vec3<u32>, @builtin(local_invocation_index) lane:u32) {
