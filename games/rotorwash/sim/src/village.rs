@@ -137,6 +137,40 @@ impl Block {
     }
 }
 
+/// The outside of a house near some point: the point on it, which way it
+/// faces, how far off the nearest edge of that wall or roof is, and how high
+/// the house's ground floor lies.
+#[derive(Clone, Copy, Debug)]
+pub struct Face { pub at: Vec3, pub out: Vec3, pub room: f32, pub foot: f32 }
+
+impl House {
+    /// Its wall or roof within a metre and a half of `p`.
+    pub fn face(&self, p: Vec3) -> Option<Face> {
+        const NEAR: f32 = 1.5;
+        let (half, eaves, ridge) = self.kind.size();
+        let (q, y) = (self.inside(p.x, p.z), p.y - self.at.y);
+        let past = q.abs() - half;
+        if past.max_element() > NEAR || y < -0.5 { return None; }
+        let right = Vec3::new(self.heading.cos(), 0.0, self.heading.sin());
+        let back = Vec3::new(-self.heading.sin(), 0.0, self.heading.cos());
+        let place = |q: Vec2, y: f32| Vec3::new(self.at.x, self.at.y + y, self.at.z) + right * q.x + back * q.y;
+        let top = ridge + (eaves - ridge) * (q.x.abs() / half.x).min(1.0);
+        // The roof, unless the point is nearer to a wall.
+        let depth = -past.max_element();
+        if y > eaves - 0.2 && (y - top).abs() < NEAR.max(depth) && depth > 0.3 {
+            let q = q.clamp(-half, half);
+            let out = (Vec3::Y * half.x + right * q.x.signum() * (ridge - eaves)).normalize();
+            return Some(Face { at: place(q, top), out, room: depth, foot: self.at.y });
+        }
+        if y > eaves || depth > NEAR { return None; }
+        let x = past.x > past.y;
+        let side = if x { q.x.signum() } else { q.y.signum() };
+        let on = if x { Vec2::new(half.x * side, q.y.clamp(-half.y, half.y)) } else { Vec2::new(q.x.clamp(-half.x, half.x), half.y * side) };
+        let along = if x { half.y - on.y.abs() } else { half.x - on.x.abs() };
+        Some(Face { at: place(on, y.max(0.0)), out: if x { right } else { back } * side, room: along.min(eaves - y).max(0.0), foot: self.at.y })
+    }
+}
+
 /// All houses of the land, found by place: a town has a thousand, and the
 /// ground, every round and every line of sight ask for those near them.
 #[derive(Clone, Debug, Default)]
@@ -198,6 +232,10 @@ impl Houses {
     }
 
     /// The highest roof over (x, z).
+    /// The wall or roof something hit at `p`, the nearest.
+    pub fn face(&self, p: Vec3) -> Option<Face> {
+        self.near(p, p, 1.5).filter_map(|h| h.face(p)).min_by(|a, b| a.at.distance(p).total_cmp(&b.at.distance(p)))
+    }
     pub fn roof(&self, x: f32, z: f32) -> Option<f32> {
         let here = self.0.over.get(&((x / CELL).floor() as i32, (z / CELL).floor() as i32))?;
         here.iter().filter_map(|k| self.0.all[*k as usize].roof(x, z)).reduce(f32::max)

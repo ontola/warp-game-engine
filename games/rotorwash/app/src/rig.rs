@@ -65,6 +65,11 @@ enum Pose {
     Scorch(usize),
     /// A crater, if there are that many.
     Crater(usize),
+    /// A splash of blood where a crowd was hit.
+    Mess { n: usize, hot: bool },
+    /// A hole in a building, and the rubble under one.
+    Breach(usize),
+    Heap(usize),
     /// A car of the town's traffic, if there are that many.
     Traffic { k: usize, hot: bool },
     Round(usize),
@@ -165,6 +170,8 @@ pub struct Layout {
     men: Vec<crate::soldiers::Meshes>,
     soldiers: Soldiers,
     blood: Vec<crate::soldiers::Stain>,
+    /// Holes in buildings by shape.
+    breaches: Vec<usize>,
     /// By ground and shape.
     craters: [[usize; crate::craters::SHAPES]; crate::craters::GROUNDS],
     /// Each hand without its forefinger, and that, by how far closed ([`crate::fingers::step`]).
@@ -455,11 +462,23 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     }
     let scorch = { let mut p = Primitive { material: burnt.canvas, ..Default::default() }; scorch(&mut p); scene.add_mesh(&p.mesh()) };
     for k in 0..world.plan.targets.len() { pieces.push(piece(scorch, Pose::Scorch(k))); }
-    let craters = [[[0.030, 0.022, 0.015], [0.105, 0.076, 0.048], [0.070, 0.050, 0.032]], [[0.022, 0.020, 0.018], [0.150, 0.140, 0.125], [0.085, 0.080, 0.072]]].map(|c| {
+    let craters = [[[0.030, 0.022, 0.015], [0.105, 0.076, 0.048], [0.070, 0.050, 0.032]], [[0.022, 0.020, 0.018], [0.150, 0.140, 0.125], [0.085, 0.080, 0.072]], [[0.020, 0.004, 0.003], [0.085, 0.024, 0.018], [0.045, 0.004, 0.002]]].map(|c| {
         let earth = c.map(|tint| scene.add_material(Material { tint, layer: -1, roughness: 0.97, flags: 0, scale: 1.0, metal: 0.0 }));
         std::array::from_fn(|k| merged(scene, &crate::craters::shape(k as u32 + 1, earth)))
     });
     for n in 0..crate::craters::LARGE + crate::craters::SMALL { pieces.push(piece(craters[0][0], Pose::Crater(n))); }
+    for n in 0..crate::craters::MESSES { for hot in [false, true] { pieces.push(piece(blood[n % blood.len()][usize::from(hot)], Pose::Mess { n, hot })); } }
+    let stuff = {
+        let mut add = |tint: [f32; 3], roughness: f32| scene.add_material(Material { tint, layer: -1, roughness, flags: 0, scale: 1.0, metal: 0.0 });
+        crate::breaches::Stuff { dark: add([0.006, 0.006, 0.007], 1.0), room: add([0.060, 0.055, 0.048], 0.95), brick: add([0.155, 0.085, 0.060], 0.95), plaster: add([0.23, 0.205, 0.175], 0.95), slab: add([0.27, 0.265, 0.25], 0.9), soot: add([0.055, 0.050, 0.046], 1.0), steel: add([0.045, 0.030, 0.022], 0.8) }
+    };
+    let breaches: Vec<usize> = {
+        use crate::breaches::*;
+        (0..SHAPES + POCKS).map(|k| merged(scene, &if k < SHAPES { hole(k as u32 + 1, stuff) } else { pock(k as u32 + 1, stuff) })).collect()
+    };
+    for n in 0..crate::breaches::LARGE + crate::breaches::SMALL { pieces.push(piece(breaches[0], Pose::Breach(n))); }
+    let heap = merged(scene, &crate::breaches::heap(stuff));
+    for n in 0..crate::breaches::HEAPS { pieces.push(Piece { shadow: true, ..piece(heap, Pose::Heap(n)) }); }
     let mut traffic = None;
     let look = {
         let mut add = |tint: [f32; 3], layer: i32, roughness: f32, flags: u32| scene.add_material(Material { tint, layer, roughness, flags, scale: 1.0, metal: 0.0 });
@@ -595,7 +614,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         let flags = if p.shadow { 0 } else { render::scene::NO_SHADOW } | u32::from(p.hide) << render::scene::HIDE_IN_VIEW_SHIFT;
         p.placed = Some(Scene::instance(&meshes.meshes[p.mesh], p.local, flags));
     }
-    Ok(Layout { fingers, craters, traffic, hints, people, men, soldiers, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
+    Ok(Layout { fingers, breaches, craters, traffic, hints, people, men, soldiers, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
 }
 
 /// Rings of the route shown at once, the sides each is drawn with, and its
@@ -964,6 +983,17 @@ impl Layout {
                     city::mate(world, n, now).map(|at| if light { at * Affine3A::from_scale_rotation_translation(Vec3::splat(wide), Quat::IDENTITY, Vec3::Y * 1.86) } else { at })
                 }
                 Pose::Crater(n) => wrecks.craters.get(n, world.body.pos).map(|(at, c)| { mesh = self.craters[c.ground][c.shape]; at }),
+                Pose::Mess { n, hot } => {
+                    let Some((at, age)) = wrecks.craters.mess(n, world.clock()) else { out.push(empty); continue };
+                    let cold = crate::soldiers::cooled(age);
+                    let warm = cold < crate::soldiers::HEAT;
+                    if hot && !warm { out.push(empty); continue; }
+                    if hot { mesh = self.blood[n % self.blood.len()][1 + cold]; }
+                    if warm { hide |= if hot { !flir_views } else { flir_views }; }
+                    Some(at)
+                }
+                Pose::Breach(n) => wrecks.breaches.get(n, world.body.pos).map(|(at, shape)| { mesh = self.breaches[shape]; at }),
+                Pose::Heap(n) => wrecks.breaches.heap(n),
                 Pose::Traffic { k, hot } => {
                     let (Some(t), Some((paints, burnt, warm))) = (&world.plan.traffic, &self.traffic) else { out.push(empty); continue };
                     let Some(c) = t.cars.get(k) else { out.push(empty); continue };

@@ -215,6 +215,11 @@ nearest tree. Weapons bring them down (`sim/src/timber.rs`): a trunk stops three
 rounds and falls away from them, a rocket or Hellfire fells those round its burst.
 They stay down until the game starts again.
 
+Buildings take damage (`app/src/breaches.rs`): a wall or roof that is hit (`Houses::face`) gets a hole
+with a broken edge, floor ends and soot, more hits widen it, and rubble gathers at its foot. It lies on the
+wall and does not open it. A crowd that is hit leaves one stain in and round the crater
+(`Craters::bleed`). `--do "strike gun|rocket|missile RIGHT UP"` hits where the camera looks.
+
 From time to time somebody near shoots a missile (`sim/src/seeker.rs`): INCOMING
 with an arrow and a warble that quickens. A hard turn across its way shakes it
 off; the computer pilot does that by itself. `--do "missile"` calls one.

@@ -1185,21 +1185,40 @@ impl World {
             let angle = dir.angle_between(want);
             let dir = if angle > 1e-4 { dir.lerp(want, (turn / angle).min(1.0)).normalize_or(dir) } else { dir };
             m.vel = dir * (m.vel.length() + MISSILE_THRUST * dt).min(MISSILE_SPEED);
+            let from = m.pos;
             m.pos += m.vel * dt;
+            let wall = self.plan.houses.walls(&self.plan.bridges, from, m.pos, 0.0).filter_map(|b| b.enter(from, m.pos)).reduce(f32::min);
             let h = ground.height(m.pos.x, m.pos.z);
-            if m.pos.y > h && m.at.distance(m.pos) > m.vel.length() * dt && m.age < 25.0 { i += 1; continue; }
-            let pos = Vec3::new(m.pos.x, m.pos.y.max(h), m.pos.z);
+            if wall.is_none() && m.pos.y > h && m.at.distance(m.pos) > m.vel.length() * dt && m.age < 25.0 { i += 1; continue; }
+            // Against a wall, not on the roof over it.
+            let pos = wall.map_or(Vec3::new(m.pos.x, m.pos.y.max(h), m.pos.z), |t| from.lerp(m.pos, t));
             self.missiles.swap_remove(i);
-            self.events.push(Event::Burst { pos });
-            self.blast_trees(pos, timber::HELLFIRE);
-            self.among_people(pos, true);
-            for (k, t) in self.plan.targets.iter_mut().enumerate().filter(|(_, t)| t.alive()) {
-                let d = t.centre().distance(pos);
-                t.health -= if d < MISSILE_KILLS { 2.0 } else { (1.0 - (d - MISSILE_KILLS) / 12.0).max(0.0) * 0.6 };
-                if !t.alive() && t.kind == TargetKind::Man { self.events.push(Event::Felled { target: k, from: pos, force: (1.35 - d / 12.0).max(0.1) }); }
-                if !t.alive() { self.events.push(Event::Destroyed { target: k }); }
-            }
+            self.missile_bursts(pos);
         }
+    }
+
+    fn missile_bursts(&mut self, pos: Vec3) {
+        self.events.push(Event::Burst { pos });
+        self.blast_trees(pos, timber::HELLFIRE);
+        self.among_people(pos, true);
+        for (k, t) in self.plan.targets.iter_mut().enumerate().filter(|(_, t)| t.alive()) {
+            let d = t.centre().distance(pos);
+            t.health -= if d < MISSILE_KILLS { 2.0 } else { (1.0 - (d - MISSILE_KILLS) / 12.0).max(0.0) * 0.6 };
+            if !t.alive() && t.kind == TargetKind::Man { self.events.push(Event::Felled { target: k, from: pos, force: (1.35 - d / 12.0).max(0.1) }); }
+            if !t.alive() { self.events.push(Event::Destroyed { target: k }); }
+        }
+    }
+
+    /// What a weapon does where the camera looks, `off` radians beside it
+    /// (tests and pictures): `None` a shell of the gun, else a rocket or a missile.
+    pub fn strike(&mut self, weapon: Option<hydra::Weapon>, off: Vec2, ground: &dyn Ground) -> Option<Vec3> {
+        let from = self.body.point(TADS);
+        let d = self.tads_direction();
+        let right = d.cross(Vec3::Y).normalize();
+        let dir = (d + right * off.x.tan() + right.cross(d) * off.y.tan()).normalize();
+        let pos = from + dir * self.surface(from, dir, ground)?;
+        match weapon { None => self.impact(pos), Some(hydra::Weapon::Hydra) => self.hydra_bursts(pos), Some(_) => self.missile_bursts(pos) }
+        Some(pos)
     }
 
     /// The gun barrel's direction in the world.

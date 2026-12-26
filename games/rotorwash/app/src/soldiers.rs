@@ -948,6 +948,9 @@ impl Bodies {
     }
 }
 
+/// How far blood spilt `age` seconds ago has cooled, [`HEAT`] when it is cold.
+pub fn cooled(age: f32) -> usize { step(age, &DRIES) }
+
 fn step(age: f32, steps: &[f32; HEAT]) -> usize { steps.iter().position(|s| age < *s).unwrap_or(HEAT) }
 
 impl Corpse {

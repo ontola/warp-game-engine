@@ -107,7 +107,7 @@ impl World {
         r.pos
     }
 
-    fn hydra_bursts(&mut self, pos: Vec3) {
+    pub(crate) fn hydra_bursts(&mut self, pos: Vec3) {
         self.events.push(Event::RocketBurst { pos });
         self.among_people(pos, true);
         self.blast_trees(pos, crate::timber::ROCKET);

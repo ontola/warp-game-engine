@@ -9,15 +9,19 @@ use render::primitives::Primitive;
 /// How many lie there at once, large and small; the oldest of a kind goes first.
 pub const LARGE: usize = 40;
 pub const SMALL: usize = 220;
-/// Shapes, and grounds: soil and pavement.
+/// Shapes, and grounds: soil, pavement, and where people stood.
 pub const SHAPES: usize = 3;
-pub const GROUNDS: usize = 2;
+pub const GROUNDS: usize = 3;
+/// Splashes of blood where a crowd was hit, and how far from the
+/// crater's edge they reach at most, metres.
+pub const MESSES: usize = 64;
+const FLUNG: f32 = 4.5;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Crater { at: Vec3, up: Vec3, size: f32, pub shape: usize, pub ground: usize }
 
 #[derive(Default)]
-pub struct Craters { large: Vec<Crater>, small: Vec<Crater>, made: usize }
+pub struct Craters { large: Vec<Crater>, small: Vec<Crater>, mess: Vec<(Affine3A, f32)>, made: usize }
 
 impl Craters {
     /// Something hit at `pos` and digs a hole of this radius, metres.
@@ -34,6 +38,32 @@ impl Craters {
         all.push(c);
     }
 
+    /// `victims` fell round `pos` at once: what is left lies in and round the
+    /// crater, thrown outward, in one great stain.
+    pub fn bleed(&mut self, pos: Vec3, victims: usize, time: f32, ground: &impl Fn(f32, f32) -> f32) {
+        for c in self.large.iter_mut().chain(&mut self.small).filter(|c| c.at.distance(pos) < 3.0) { c.ground = 2; }
+        let hole = self.large.iter().chain(&self.small).filter(|c| c.at.distance(pos) < 3.0).fold(0.0f32, |r, c| r.max(c.size));
+        let wide = (0.9 * (victims as f32).sqrt()).min(FLUNG);
+        let count = (3 + victims / 2).min(16);
+        for k in 0..count {
+            self.made += 1;
+            let h = |n: u32| hash(self.made as u32 * 37 + n);
+            let a = (k as f32 + 0.7 * h(0)) / count as f32 * std::f32::consts::TAU;
+            // The splash is drawn out along its +Z, away from the burst.
+            let way = Vec3::new(a.sin(), 0.0, a.cos());
+            let far = hole * 0.8 + wide * h(1).powi(2);
+            let (at, up) = lie(pos + way * far, ground);
+            let size = 0.8 + 0.28 * wide * (0.4 + h(2));
+            let turn = Quat::from_rotation_arc(Vec3::Y, up) * Quat::from_rotation_y(a + (h(3) - 0.5) * 0.7);
+            // Each a little over the last, or they flicker through each other.
+            let lift = 0.022 + 0.0012 * (self.made % MESSES) as f32 * 0.25;
+            if self.mess.len() >= MESSES { self.mess.remove(0); }
+            self.mess.push((Affine3A::from_scale_rotation_translation(Vec3::new(size, 1.0, size * (1.0 + 0.5 * h(4))), turn, at + up * lift), time));
+        }
+    }
+    /// The `n`th such splash and how long it has been there at `time`.
+    pub fn mess(&self, n: usize, time: f32) -> Option<(Affine3A, f32)> { self.mess.get(n).map(|m| (m.0, time - m.1)) }
+
     /// The `n`th place for one, and where it is drawn for who looks from `eye`.
     pub fn get(&self, n: usize, eye: Vec3) -> Option<(Affine3A, Crater)> {
         let c = *if n < LARGE { self.large.get(n) } else { self.small.get(n - LARGE) }?;
@@ -44,7 +74,7 @@ impl Craters {
     }
 }
 
-fn hash(n: u32) -> f32 {
+pub(crate) fn hash(n: u32) -> f32 {
     let mut h = n.wrapping_mul(0x9E37_79B1);
     h = (h ^ h >> 15).wrapping_mul(0x2C1B_3C6D);
     h = (h ^ h >> 12).wrapping_mul(0x297A_2D39);

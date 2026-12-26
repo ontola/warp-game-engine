@@ -1771,12 +1771,35 @@ impl Rotorwash {
             color: [Vec3::new(0.20, 0.155, 0.11).extend(0.85), Vec3::new(0.32, 0.28, 0.22).extend(0.0)], gravity: 9.8, drag: 1.1, turbulence: 1.0, ..Emitter::dust() });
         for k in 0..3 { self.fx.ground_dust(time, pos + Vec3::Y * 0.4 * size, Vec3::Y * (1.2 + k as f32 * 1.4) * size, (0.8 + 0.25 * k as f32) * size); }
     }
-    /// A crater of this radius where something hit, if there is ground.
+    /// A crater of this radius where something hit, if there is ground, or a
+    /// hole in the building that it hit.
     fn dig(&mut self, pos: Vec3, size: f32) {
+        if let Some(face) = self.world.plan.houses.face(pos).filter(|f| f.out.y > 0.5 || f.at.y > f.foot + 0.6) { return self.breach(&face, size); }
         let town = self.town.filter(|t| rotorwash::city::inside_town(t.inside(pos)));
         let paved = town.map(|t| t.at.y + rotorwash::city::STREET);
         let fly = &self.fly;
         self.wrecks.craters.dig(pos, size, paved.is_some(), &|x, z| paved.unwrap_or_else(|| fly.ground(x, z)));
+    }
+    /// A building hit: a hole, and what was there flies out and falls down
+    /// along it in dust.
+    fn breach(&mut self, face: &rotorwash::village::Face, size: f32) {
+        let time = self.world.tick as f32 / TICK_HZ;
+        // Walls are harder than soil.
+        let size = if size < 1.0 { 0.32 } else { size * 0.72 };
+        self.wrecks.breaches.hit(face, size);
+        let (from, brick) = (face.at + face.out * 0.6, Vec3::new(0.34, 0.27, 0.21));
+        let base = Emitter { position: from, radius: size * 0.6, direction: (face.out + Vec3::Y * 0.25).normalize(), spread: 0.9, turbulence: 1.0, ..Emitter::dust() };
+        self.sparks.emit(time, &Emitter { count: (90.0 * size * size) as u32 + 24, speed: [2.0, 9.0 + 3.0 * size], life: [0.8, 2.4], size: [0.05 + 0.03 * size, 0.04], color: [brick.extend(1.0), brick.extend(0.8)], gravity: 9.8, drag: 0.4, ..base });
+        self.sparks.emit(time, &Emitter { count: (26.0 * size) as u32 + 8, speed: [0.8, 2.5 + 1.8 * size], life: [1.6, 3.0 + size], size: [0.5 + 0.4 * size, 1.4 + 1.6 * size], color: [(brick * 1.25).extend(0.55), (brick * 1.4).extend(0.0)], gravity: 0.5, drag: 1.8, ..base });
+        if size > 0.8 {
+            // It runs down the wall and rolls out over the street.
+            if face.out.y < 0.5 { for k in 0..4 {
+                let down = from.lerp(Vec3::new(from.x, face.foot + 0.5, from.z), k as f32 / 3.0);
+                self.sparks.emit(time, &Emitter { position: down, count: (16.0 * size) as u32, speed: [0.5, 1.5 + k as f32], life: [2.0, 5.0], size: [0.9, 2.6 + size], color: [(brick * 1.2).extend(0.45), (brick * 1.4).extend(0.0)], gravity: 1.2, drag: 1.4, ..base });
+            } }
+            self.sparks.set_floor(face.foot);
+            if let Some(l) = &mut self.layout { l.debris.burst(&l.meshes, &BurstSpec { size: 0.22 + 0.10 * size, speed: 5.0 + 2.0 * size, life: 6.0, ..BurstSpec::rubble(from, size * 0.8, (70.0 * size) as u32, &l.shards) }); }
+        }
     }
     /// Dust and needles along the trees that hit the ground this tick.
     fn landed_trees(&mut self, time: f32) {
@@ -1811,6 +1834,12 @@ impl Rotorwash {
         let mut fallen = std::mem::take(&mut c.crowd.fallen);
         if fallen.is_empty() { return; }
         fallen.sort_by(|a, b| b.force.total_cmp(&a.force));
+        // Many at once: one great stain with the crater in it.
+        if fallen.len() >= 3 {
+            let (from, floor) = (fallen[0].from, self.world.plan.city.as_ref().unwrap().crowd.walks[fallen[0].who as usize].at(self.world.clock()).y);
+            let (fly, near) = (&self.fly, fallen.iter().filter(|f| f.from.distance(from) < 1.0).count());
+            self.wrecks.craters.bleed(from, near, self.world.clock(), &|x, z| fly.ground(x, z).max(floor));
+        }
         let clock = self.world.clock();
         for (n, f) in fallen.into_iter().enumerate() {
             let w = self.world.plan.city.as_ref().unwrap().crowd.walks[f.who as usize];
@@ -2479,6 +2508,16 @@ impl Game for Rotorwash {
                 self.world.events = trees.into_iter().map(|t| Event::Timber { foot: t.foot, away: Vec3::new(t.foot.x - p.x, 0.0, t.foot.z - p.y).normalize_or(Vec3::X), height: t.height }).collect();
                 self.events();
                 Ok(said)
+            }
+            // `strike gun|rocket|missile RIGHT UP`: hits where the camera looks, so many degrees beside it.
+            ["strike", what, x, y] => {
+                let f = |s: &str| s.parse::<f32>().map_err(|_| format!("strike: {s} is not a number"));
+                let weapon = match *what { "gun" => None, "rocket" => Some(Weapon::Hydra), "missile" => Some(Weapon::Hellfire), w => return Err(format!("strike: {w}?")) };
+                let off = Vec2::new(f(x)?, f(y)?) * std::f32::consts::PI / 180.0;
+                self.world.events.clear();
+                let at = self.world.strike(weapon, off, &Land::new(&self.fly, &self.land, self.world.body.pos)).ok_or("nothing there")?;
+                self.events();
+                Ok(format!("{at:.1}"))
             }
             ["missile"] => { self.world.seekers.now(); Ok("ok".into()) }
             ["fire", on] => { self.script.fire = *on == "on"; Ok("ok".into()) }

@@ -23,6 +23,7 @@ mod camp;
 mod craters;
 mod displays;
 mod fate;
+mod breaches;
 mod fingers;
 mod game;
 mod hands;
