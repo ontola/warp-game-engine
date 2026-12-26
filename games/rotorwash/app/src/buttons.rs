@@ -164,7 +164,8 @@ mod tests {
         assert_eq!(says(&w, Seat::Pilot, 0, Part::Stick), Some("Power and turn"));
         assert_eq!(says(&w, Seat::Gunner, 0, Part::Stick), Some("Zoom"));
         assert_eq!(says(&w, Seat::Gunner, 1, Part::Lower), Some("Lock the laser"));
-        assert_eq!(says(&w, Seat::Pilot, 1, Part::Lower), None);
+        assert_eq!(says(&w, Seat::Pilot, 1, Part::Lower), Some("Change to rockets"));
+        assert_eq!(says(&w, Seat::Pilot, 0, Part::Upper), Some("Mark a target"));
         w.flying = None;
         assert_eq!(says(&w, Seat::Pilot, 1, Part::Lower), Some("Take the controls"));
     }

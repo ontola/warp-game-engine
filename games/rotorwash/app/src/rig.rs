@@ -89,7 +89,6 @@ enum Pose {
     /// The headset player's left (0) or right (1) hand with its finger out,
     /// or closed.
     Hand(usize),
-    Fist(usize),
     /// The controller itself, looked at up close.
     Controller(usize),
     /// The card with a switch's name, and with how it works below it.
@@ -107,7 +106,7 @@ impl Pose {
     /// Part of the aircraft or of who is in it.
     fn aboard(self) -> bool {
         matches!(self, Pose::Body | Pose::Rotor | Pose::Tail | Pose::Turret | Pose::Barrel | Pose::Switch(_) | Pose::Guard(_) | Pose::Cyclic(_) | Pose::Collective(_) | Pose::Pedal(..)
-            | Pose::Strobe(_) | Pose::RotorBlur | Pose::TailBlur | Pose::Crew(_) | Pose::Head(_) | Pose::Tedac { .. } | Pose::Feed(_) | Pose::Hand(_) | Pose::Fist(_) | Pose::Controller(_)
+            | Pose::Strobe(_) | Pose::RotorBlur | Pose::TailBlur | Pose::Crew(_) | Pose::Head(_) | Pose::Tedac { .. } | Pose::Feed(_) | Pose::Hand(_) | Pose::Controller(_)
             | Pose::Tip { .. } | Pose::Paper(_) | Pose::Hover | Pose::Next | Pose::Holding(..))
     }
 }
@@ -167,6 +166,8 @@ pub struct Layout {
     blood: Vec<crate::soldiers::Stain>,
     /// By ground and shape.
     craters: [[usize; crate::craters::SHAPES]; crate::craters::GROUNDS],
+    /// Each hand by how far it is closed ([`crate::fingers::step`]).
+    fingers: [Vec<usize>; 2],
     /// The town's cars by paint, burnt out, and as the thermal sight sees them.
     traffic: Option<([usize; rotorwash::traffic::PAINTS], usize, usize)>,
     /// The town's people.
@@ -353,10 +354,8 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         pieces.push(Piece { shadow: true, ..piece(body, Pose::Crew(seat)) });
         pieces.push(Piece { shadow: true, ..piece(head, Pose::Head(seat)) });
     }
-    for side in [0, 1] {
-        let hand = merged(scene, &models::glove(&gear, side as f32 * 2.0 - 1.0));
-        pieces.push(piece(hand, Pose::Hand(side)));
-    }
+    let fingers = crate::fingers::hands(&gear)?.map(|h| h.iter().map(|p| merged(scene, p)).collect::<Vec<_>>());
+    for (side, h) in fingers.iter().enumerate() { pieces.push(piece(h[0], Pose::Hand(side))); }
     let (tip, card) = screen(scene, "switch-tip");
     for more in [false, true] {
         let part = crate::displays::TIP_ROWS[usize::from(more)] / 512.0;
@@ -365,12 +364,6 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         let quad = scene.add_mesh(&kit::plate(card, up, TIP_WIDE, TIP_WIDE * part, [0.0, 0.0, 1.0, part]).mesh());
         pieces.push(piece(quad, Pose::Tip { more }));
     }
-    let right = merged(scene, &models::fist(&gear, 1.0, [Vec3::new(0.034, -0.014, 0.062), Vec3::new(0.052, -0.050, 0.170), Vec3::new(0.078, -0.095, 0.300)]));
-    // Round the lever's grip, which lies forward: the arm comes along it from behind.
-    let left = merged(scene, &models::fist(&gear, -1.0, [Vec3::new(-0.034, -0.052, 0.034), Vec3::new(-0.050, -0.165, 0.062), Vec3::new(-0.065, -0.290, 0.105)]));
-    let upright = merged(scene, &models::fist(&gear, -1.0, [Vec3::new(-0.034, -0.014, 0.062), Vec3::new(-0.052, -0.050, 0.170), Vec3::new(-0.078, -0.095, 0.300)]));
-    pieces.push(piece(upright, Pose::Fist(0)));
-    pieces.push(piece(right, Pose::Fist(1)));
     for (side, name) in ["left", "right"].into_iter().enumerate() {
         // Whole: it is only ever seen from close by, and its small parts go first.
         let doc = assets::gltf::read(scene, &assets.join(format!("controllers/{name}.glb")))?;
@@ -380,9 +373,9 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     }
     for seat in [Seat::Pilot, Seat::Gunner] {
         let grip = Affine3A::from_rotation_translation(Quat::from_rotation_x(-0.12), Vec3::Y * cyclic_length(cockpit, seat));
-        pieces.push(Piece { local: grip, ..piece(right, Pose::Holding(seat, 1)) });
+        pieces.push(Piece { local: grip, ..piece(fingers[1][0], Pose::Holding(seat, 1)) });
         let grip = Affine3A::from_rotation_translation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), Vec3::new(0.0, 0.0, -0.345));
-        pieces.push(Piece { local: grip, ..piece(left, Pose::Holding(seat, 0)) });
+        pieces.push(Piece { local: grip, ..piece(fingers[0][0], Pose::Holding(seat, 0)) });
     }
 
     let inside = inside..pieces.len();
@@ -601,7 +594,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         let flags = if p.shadow { 0 } else { render::scene::NO_SHADOW } | u32::from(p.hide) << render::scene::HIDE_IN_VIEW_SHIFT;
         p.placed = Some(Scene::instance(&meshes.meshes[p.mesh], p.local, flags));
     }
-    Ok(Layout { craters, traffic, hints, people, men, soldiers, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
+    Ok(Layout { fingers, craters, traffic, hints, people, men, soldiers, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
 }
 
 /// Rings of the route shown at once, the sides each is drawn with, and its
@@ -718,6 +711,8 @@ pub struct Watch {
     pub tip: Option<(Seat, usize, bool)>,
     /// The same hands closed round something, upright in each frame.
     pub fists: [Option<Affine3A>; 2],
+    /// How far each hand is closed, and its forefinger bent, 0 to 1.
+    pub curl: [[f32; 2]; 2],
     /// The controllers instead of the hands, in the frame of their grips.
     pub controllers: [Option<Affine3A>; 2],
     /// Whose checklist is in a hand, and how far that moved it.
@@ -810,8 +805,14 @@ impl Layout {
                 }
                 Pose::Tedac { live } => (live == (watch.live == Some(Seat::Gunner))).then_some(h),
                 Pose::Feed(side) => (watch.live == Some(Seat::Pilot) && world.camera_on(side)).then_some(h),
-                Pose::Hand(side) => { hide |= sight_views; watch.hands[side].map(|at| h * at) }
-                Pose::Fist(side) => { hide |= sight_views; watch.fists[side].map(|at| h * at) }
+                Pose::Hand(side) => {
+                    hide |= sight_views;
+                    // Round something it is closed, whatever the buttons say.
+                    let [grip, trigger] = watch.curl[side];
+                    let round = watch.fists[side];
+                    mesh = self.fingers[side][if round.is_some() { crate::fingers::step(1.0, 0.55 + 0.45 * trigger) } else { crate::fingers::step(grip, trigger) }];
+                    round.map(|at| at * crate::fingers::pointing(side)).or(watch.hands[side]).map(|at| h * at)
+                }
                 Pose::Controller(side) => { hide |= sight_views; watch.controllers[side].map(|at| h * at) }
                 Pose::Paper(seat) => Some(match watch.paper { Some((whose, moved)) if whose == seat => h * moved, _ => h }),
                 Pose::Tip { more } => {
@@ -862,7 +863,10 @@ impl Layout {
                 Pose::Collective(seat) => Some(h * lever(seat) * p.local),
                 Pose::Holding(seat, side) => {
                     hide |= sight_views | !watch.seats[seat.index()];
-                    (watch.holds[side] && watch.seats[seat.index()] != 0).then(|| h * if side == 1 { stick(seat) } else { lever(seat) } * p.local)
+                    (watch.holds[side] && watch.seats[seat.index()] != 0).then(|| {
+                        mesh = self.fingers[side][crate::fingers::step(1.0, 0.55 + 0.45 * watch.curl[side][1])];
+                        h * if side == 1 { stick(seat) } else { lever(seat) } * p.local * crate::fingers::pointing(side)
+                    })
                 }
                 Pose::Pedal(seat, side) => {
                     let push = c.pedals * side * 0.04;

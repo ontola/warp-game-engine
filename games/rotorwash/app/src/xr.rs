@@ -61,16 +61,6 @@ const SPAN: f32 = 1.5;
 /// From a controller's grip to the hand round it: an OpenXR grip is a tube
 /// along Z, a fist's is upright.
 fn fist() -> Affine3A { Affine3A::from_rotation_x(-std::f32::consts::FRAC_PI_2) }
-/// From that fist to its stretched forefinger, tip and direction, for hand
-/// `side` (0 left): the hand keeps its place and its turn.
-fn pointing(side: usize) -> Affine3A {
-    let s = side as f32 * 2.0 - 1.0;
-    Affine3A::from_rotation_translation(Quat::from_rotation_z(-s * std::f32::consts::FRAC_PI_2), Vec3::new(s * 0.050, 0.023, -0.090))
-}
-/// The forefinger stretches this near to a switch, metres; else the hand is
-/// closed as it is round the controller.
-const REACH: f32 = 0.09;
-
 /// How far aside and up or down an eye sees a mark well, as tangents: up to there
 /// it stays on its place, beyond that an arrow points to it.
 const EYE_SEES: [f32; 2] = [0.85, 0.80];
@@ -180,6 +170,8 @@ pub struct VrGame {
     /// Where each controller points.
     aims: [Option<Affine3A>; 2],
     fingers: [Finger; 2],
+    /// How far each hand is closed and its forefinger bent, 0 to 1.
+    curl: [[f32; 2]; 2],
     /// Which hands are looked at up close, and what is pressed on them.
     looks: [Look; 2],
     keys: (Buttons, [[f32; 2]; 2]),
@@ -231,7 +223,7 @@ impl VrGame {
         // Snap turn would turn you out of your seat: the right stick flies.
         let mut space = PlaySpace::new(0.0);
         space.snap_degrees = 0.0;
-        Self { game, renderer: None, scene: None, output: None, sight: None, marks: None, panel: None, glass_at: GLASS_AHEAD, feeding: false, on_screen: false, warming: 0, palms: [None; 2], holds: [None; 2], grips: [None; 2], tips: [None; 2], aims: [None; 2], fingers: Default::default(), looks: Default::default(), keys: Default::default(), grabs: [None; 2], acts: Default::default(), buzz: [0.0; 2], followed: [Vec2::ZERO; 2], lean: Vec2::ZERO, beyond: Vec2::ZERO, pointed: (None, 0.0), leaned: (Seat::Pilot, Sight::Head, true, false), gunning: false, firing: false, space, accumulator: 0.0, pending: 0, gaze: Vec3::NEG_Z, loading: std::time::Instant::now(), passes: None }
+        Self { game, renderer: None, scene: None, output: None, sight: None, marks: None, panel: None, glass_at: GLASS_AHEAD, feeding: false, on_screen: false, warming: 0, palms: [None; 2], holds: [None; 2], grips: [None; 2], tips: [None; 2], aims: [None; 2], fingers: Default::default(), curl: Default::default(), looks: Default::default(), keys: Default::default(), grabs: [None; 2], acts: Default::default(), buzz: [0.0; 2], followed: [Vec2::ZERO; 2], lean: Vec2::ZERO, beyond: Vec2::ZERO, pointed: (None, 0.0), leaned: (Seat::Pilot, Sight::Head, true, false), gunning: false, firing: false, space, accumulator: 0.0, pending: 0, gaze: Vec3::NEG_Z, loading: std::time::Instant::now(), passes: None }
     }
 
     /// The seat the room is carried by: the crew eye on the aircraft.
@@ -682,7 +674,7 @@ impl warp_xr::Game for VrGame {
         };
         self.aims = [t.left_aim, t.aim].map(|p| p.map(on_board));
         self.grips = t.hands.map(|p| p.map(on_board));
-        self.tips = std::array::from_fn(|i| self.grips[i].map(|g| g * fist() * pointing(i)).or(self.aims[i]));
+        self.tips = std::array::from_fn(|i| self.grips[i].map(|g| g * fist() * crate::fingers::pointing(i)).or(self.aims[i]));
         let room = Quat::from_rotation_y(self.space.yaw);
         self.palms = t.hands.map(|h| h.map(|h| Pose { position: room * h.position, orientation: room * h.orientation }));
         // A hand held up before the eyes shows its controller and what the
@@ -693,6 +685,9 @@ impl warp_xr::Game for VrGame {
             let free = !busy && self.holds[i].is_none() && self.grabs[i].is_none() && self.fingers[i].on().is_none() && !(i == 1 && self.firing);
             self.looks[i].step(self.grips[i].filter(|_| free).map(|g| g.translation.into()), eye, self.gaze, dt);
         }
+        // Fingers move, they don't jump.
+        let curl = |i: usize| [t.squeeze[i].max(f32::from(t.controls.held.has([Buttons::LEFT_SHOULDER, Buttons::RIGHT_SHOULDER][i]))), t.controls.triggers[i]];
+        for i in 0..2 { for (now, to) in self.curl[i].iter_mut().zip(curl(i)) { *now += (to - *now).clamp(-dt * 12.0, dt * 12.0); } }
         self.keys = (t.controls.held, [t.controls.mv, t.controls.aim]);
         let quiet = self.looks[0].quiet(0) | self.looks[1].quiet(1);
         self.pending &= !quiet;
@@ -836,6 +831,7 @@ impl warp_xr::Game for VrGame {
         // A closed hand is on the control it holds, not in the air.
         let flying = g.world.flying == Some(view.seat);
         watch.holds = [self.holds[0].is_some() && flying, self.holds[1].is_some() && flying];
+        watch.curl = self.curl;
         for i in 0..2 {
             // The gunner's hand that fires or is closed is on the sight's grip.
             if let Some(grip) = cockpit.find(Seat::Gunner, "ort").filter(|_| i == 1 && self.gunning && self.grabs[1].is_none() && (self.firing || self.holds[1].is_some())) {
@@ -849,7 +845,6 @@ impl warp_xr::Game for VrGame {
             match (self.grabs[i], self.grips[i]) {
                 (Some(Grab::Lever { switch, .. }), _) => watch.fists[i] = Some(hands::round_lever(&g.world, switch)),
                 (Some(Grab::Paper { from }), Some(now)) => { watch.fists[i] = palm; watch.paper = Some((view.seat, now * from.inverse())); }
-                (_, Some(_)) if self.fingers[i].on().is_none() && hands::near(&g.world, view.seat, at, REACH).is_none() => watch.fists[i] = palm,
                 _ => {
                     // The finger rests on the panel, it does not go through.
                     watch.hands[i] = Some(Affine3A::from_translation(hands::rest(&g.world, view.seat, at)) * tip);
@@ -1086,7 +1081,7 @@ pub fn bench(game: Rotorwash, runs: &str, frames: usize) -> Result<(), String> {
         let orientation = Quat::from_rotation_y((t * 0.9).sin() * 0.6) * Quat::from_rotation_x((t * 0.6).sin() * 0.25 - 0.1);
         let head = Pose { position: Vec3::new((t * 1.3).sin() * 0.03, 1.2, 0.0), orientation };
         let eyes = [-0.032, 0.032].map(|x| Eye { pose: Pose { position: head.position + orientation * Vec3::X * x, ..head }, fov });
-        Tracking { eyes, head, aim: None, left_aim: None, hands: [None; 2], controls: Default::default(), turn: 0.0, focused: true, recentered: false }
+        Tracking { eyes, head, aim: None, left_aim: None, hands: [None; 2], squeeze: [0.0; 2], controls: Default::default(), turn: 0.0, focused: true, recentered: false }
     };
     // Build the scene and let the forest and shadows stream in.
     let started = std::time::Instant::now();
@@ -1154,7 +1149,7 @@ pub fn shot(game: Rotorwash, path: &str, eye: u32, frames: usize, pose: [f32; 5]
     let eyes = [-0.032, 0.032].map(|x| Eye { pose: Pose { position: head.position + Vec3::X * x, ..head }, fov });
     // The right hand forward and down, pointing at the panel.
     let aim = Pose { position: head.position + Vec3::new(0.18, -0.35, -0.25), orientation: Quat::from_rotation_x(-0.35) };
-    let mut tracking = Tracking { eyes, head, aim: Some(aim), left_aim: None, hands: [None, Some(Pose { orientation: Quat::from_rotation_x(0.7), ..aim })], controls: Default::default(), turn: 0.0, focused: true, recentered: false };
+    let mut tracking = Tracking { eyes, head, aim: Some(aim), left_aim: None, hands: [None, Some(Pose { orientation: Quat::from_rotation_x(0.7), ..aim })], squeeze: [0.0; 2], controls: Default::default(), turn: 0.0, focused: true, recentered: false };
     let mut out = None;
     let mut quad = None;
     let mut shown = 0;

@@ -267,7 +267,7 @@ impl Crew {
             if far > gun_reach(t.kind, world.plan.column.is_some()) { continue; }
             // Not through people who have nothing to do with it.
             if world.plan.city.as_ref().is_some_and(|c| c.crowd.crowded(&c.site, t.pos, 4.0, 0, world.clock())) { continue; }
-            let score = far * if first == Some(k) { 0.4 } else { 1.0 } * if self.aim == Some(k) { 0.6 } else { 1.0 }
+            let score = far * if first == Some(k) { 0.4 } else { 1.0 } * if self.aim == Some(k) { 0.35 } else { 1.0 }
                 // The one next to it, before one far aside; whom the pilot points out before all.
                 * (1.0 + 0.6 * (at(t) - self.head).length()) * if world.pointed == Some(k) { 0.1 } else { 1.0 }
                 // What can shoot us down goes first.
@@ -279,7 +279,8 @@ impl Crew {
         }
         self.barred = match (best, beyond) { (None, Some((_, k))) => Some((k, self.barred.map_or(0.0, |b| b.1) + dt)), _ => None };
         let Some((_, k)) = best else {
-            (self.burst, self.aim) = (0.0, None);
+            // Lost from view for a moment is not forgotten.
+            self.burst = 0.0;
             // Out of the gun's reach: keep an eye on it.
             if let Some((_, k)) = beyond { input.look = world.body.rot.inverse() * (world.plan.targets[k].centre() - world.body.point(world.eye(me))).normalize(); }
             return;
@@ -287,11 +288,13 @@ impl Crew {
         let t = &world.plan.targets[k];
         let sight = t.centre() - world.body.point(world.eye(me));
         // With people about they take more care.
-        let care = if world.plan.city.is_some() { 0.45 } else { 1.0 };
+        let care = if world.plan.city.is_some() { 0.35 } else { 1.0 };
+        // Whoever is being shot to pieces does not take their time.
+        let haste = if world.damage > 0.15 || t.kind == crate::mission::TargetKind::Aa { 0.5 } else { 1.0 };
         if self.aim != Some(k) {
             // Over to the next: they have to find it, and they hesitate.
             let turn = (crate::angles(world.body.rot.inverse() * sight) - self.head).length();
-            (self.aim, self.burst, self.pause) = (Some(k), 0.0, 0.4 + 1.1 * self.throw() + 0.4 * turn);
+            (self.aim, self.burst, self.pause) = (Some(k), 0.0, haste * (0.4 + 1.1 * self.throw()) + 0.4 * turn);
             let side = if self.throw() < 0.5 { -1.0 } else { 1.0 };
             let far = (sight.length() / 300.0).clamp(0.5, 1.6) * if t.velocity().length() > 2.0 { 1.3 } else { 1.0 };
             self.miss = Vec2::new(side * (0.35 + 0.65 * self.throw()), (self.throw() - 0.5) * 0.5) * MISSES * far * care;
@@ -310,7 +313,7 @@ impl Crew {
         self.burst -= dt;
         input.fire = true;
         if self.burst <= 0.0 {
-            self.pause = 0.9 + 1.2 * self.throw();
+            self.pause = haste * (0.8 + 1.0 * self.throw());
             // They saw where it went, and correct for most of it.
             self.miss = self.miss * 0.35 + Vec2::new(self.throw() - 0.5, (self.throw() - 0.5) * 0.4) * 1.4 * care;
         }

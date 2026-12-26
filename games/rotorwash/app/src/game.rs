@@ -494,8 +494,11 @@ fn hydra_mark(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> O
 fn level(dir: Vec3, craft: Vec3) -> Vec3 {
     let across = |v: Vec3| v - dir * dir.dot(v);
     let much = across(Vec3::Y).length();
-    let t = ((much - 0.1) / 0.25).clamp(0.0, 1.0);
-    across(across(craft).normalize_or_zero().lerp(across(Vec3::Y).normalize_or_zero(), t * t * (3.0 - 2.0 * t))).normalize_or(craft)
+    let t = ((much - 0.08) / 0.33).clamp(0.0, 1.0);
+    let (from, to) = (across(craft).normalize_or_zero(), across(Vec3::Y).normalize_or_zero());
+    // Turned about the line of sight, at an even pace from one to the other.
+    let turn = from.cross(to).dot(dir).atan2(from.dot(to));
+    (Quat::from_axis_angle(dir, turn * t * t * (3.0 - 2.0 * t)) * from).normalize_or(craft)
 }
 
 /// A push across and up the camera's level picture, as the azimuth and

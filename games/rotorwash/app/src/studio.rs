@@ -147,6 +147,19 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 let fov = number(4).unwrap_or(70.0);
                 (Camera { pos, target: pos + look * Vec3::NEG_Z * 100.0, fov_y: fov.to_radians(), near: 0.03 }, look * Vec3::Y)
             }
+            // `hands GRIP TRIGGER PATH [controllers]`: a headset player's hands
+            // before the pilot's eyes, closed and bent so far, 0 to 1.
+            "hands" => {
+                watch.seats[0] = 1;
+                watch.curl = [[number(1)?, number(2)?]; 2];
+                let eye = world.eye(Seat::Pilot);
+                for side in 0..2 {
+                    let s = side as f32 * 2.0 - 1.0;
+                    let at = glam::Affine3A::from_rotation_translation(glam::Quat::from_euler(glam::EulerRot::YXZ, s * 0.35, 0.35, s * -0.5), eye + Vec3::new(s * 0.075, -0.05, -0.40));
+                    if parts.get(4).is_some() { watch.controllers[side] = Some(at); } else { watch.hands[side] = Some(at); }
+                }
+                (Camera { pos: h_xf.transform_point3(eye), target: h_xf.transform_point3(eye + Vec3::new(0.0, -0.18, -1.0)), fov_y: 0.72, near: 0.03 }, h_xf.transform_vector3(Vec3::Y))
+            }
             "outside" => {
                 let far = number(3).unwrap_or(13.0);
                 let target = h_xf.transform_point3(Vec3::new(0.0, 0.5, -1.0));
@@ -180,7 +193,7 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
             other => return Err(format!("--studio: {other}?")),
         };
         watch.tip = tip;
-        let path = if matches!(parts[0], "pilot" | "gunner" | "man") { parts.get(3) } else { parts.get(2) }.ok_or(format!("{shot}: no path"))?;
+        let path = if matches!(parts[0], "pilot" | "gunner" | "man" | "hands") { parts.get(3) } else { parts.get(2) }.ok_or(format!("{shot}: no path"))?;
         tick += 0.35;
         renderer.update_instances(&gpu, layout.first(), &layout.pose(&world, 1.0, &watch, &wake, &wrecks, tick))?;
         layout.bend(&gpu, &renderer, &world, &wrecks, 1.0)?;

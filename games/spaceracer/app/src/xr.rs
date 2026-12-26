@@ -182,7 +182,7 @@ pub fn shot(args: &[String]) -> Result<(), String> {
     for _ in 0..arg("--ticks").and_then(|s| s.parse().ok()).unwrap_or(900u32) { game.game.tick(&[fly]); }
     let head = Pose { position: Vec3::new(0.0, 1.2, 0.0), orientation: Quat::IDENTITY };
     let eyes = [-0.032, 0.032].map(|x| Eye { pose: Pose { position: head.position + Vec3::X * x, ..head }, fov: [-0.8, 0.8, 0.8, -0.8] });
-    let tracking = Tracking { eyes, head, aim: None, left_aim: None, hands: [None; 2], controls: fly, turn: 0.0, focused: true, recentered: false };
+    let tracking = Tracking { eyes, head, aim: None, left_aim: None, hands: [None; 2], squeeze: [0.0; 2], controls: fly, turn: 0.0, focused: true, recentered: false };
     // The Quest path: draw straight into two eye images, as android.rs does.
     let eye_texture = || gpu.device.create_texture(&wgpu::TextureDescriptor { label: Some("fixture eye"), size: wgpu::Extent3d { width: eye, height: eye, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format: wgpu::TextureFormat::Rgba8UnormSrgb, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC, view_formats: &[] });
     let (left, right) = (eye_texture(), eye_texture());

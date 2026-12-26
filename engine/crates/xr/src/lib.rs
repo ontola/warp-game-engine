@@ -66,6 +66,8 @@ pub struct Tracking {
     /// The left and right hand themselves (OpenXR's grip pose), for a game in
     /// which they hold and turn things.
     pub hands: [Option<Pose>; 2],
+    /// How far the left and right grip are pressed, 0 to 1.
+    pub squeeze: [f32; 2],
     pub controls: app::Controls, pub turn: f32, pub focused: bool,
     /// Runtime recenter: reset the game-owned tracking origin on this frame.
     pub recentered: bool,

@@ -62,9 +62,9 @@ impl Actions {
         session.attach_action_sets(&[&set])?;
         Ok(Self {set,movement,turn,fire,grenade,dash,jump,grip,reload,accept,back,menu,left_stick,right_stick,aim,space,left_aim:(left_aim,left_aim_space),buzz,hands:[(left_hand,left_space),(right_hand,right_space)],previous:0})
     }
-    pub fn sample(&mut self, session: &xr::Session<xr::Vulkan>, base: &xr::Space, time: xr::Time, focused: bool) -> Result<(Controls,f32,[Option<Pose>;2],[Option<Pose>;2])> {
+    pub fn sample(&mut self, session: &xr::Session<xr::Vulkan>, base: &xr::Space, time: xr::Time, focused: bool) -> Result<(Controls,f32,[Option<Pose>;2],[Option<Pose>;2],[f32;2])> {
         session.sync_actions(&[(&self.set).into()])?;
-        if !focused { self.previous=0; return Ok((Controls::default(),0.0,[None;2],[None;2])); }
+        if !focused { self.previous=0; return Ok((Controls::default(),0.0,[None;2],[None;2],[0.0;2])); }
         let path=xr::Path::NULL;
         let vec=|a:&xr::Action<xr::Vector2f>| -> Result<[f32;2]> { let s=a.state(session,path)?; Ok(if s.is_active {[s.current_state.x,s.current_state.y]}else{[0.0;2]}) };
         let boolean=|a:&xr::Action<bool>| -> Result<bool> {let s=a.state(session,path)?;Ok(s.is_active&&s.current_state)};
@@ -80,6 +80,7 @@ impl Actions {
         // thresholded buttons above stay for everything else.
         let level=|a:&xr::Action<f32>| -> Result<f32> {let s=a.state(session,path)?;Ok(if s.is_active {s.current_state.clamp(0.0,1.0)} else {0.0})};
         let triggers=[level(&self.grenade)?,level(&self.fire)?];
+        let squeeze=[level(&self.grip)?,level(&self.dash)?];
         // The right stick as a pad's: games that fly or aim with it read `aim`;
         // snap turn reads the same x through the returned `turn`.
         let aim_stick=vec(&self.turn)?.map(|x| if x.abs()<0.18 {0.0}else{x});
@@ -90,7 +91,7 @@ impl Actions {
         let aims=[locate(&self.left_aim.0,&self.left_aim.1)?,locate(&self.aim,&self.space)?];
         let [left,right]=&self.hands;
         let hands=[locate(&left.0,&left.1)?,locate(&right.0,&right.1)?];
-        Ok((controls,vec(&self.turn)?[0],aims,hands))
+        Ok((controls,vec(&self.turn)?[0],aims,hands,squeeze))
     }
     /// Shake the left and right controller this hard (0 to 1) for a moment.
     pub fn vibrate(&self, session: &xr::Session<xr::Vulkan>, strength: [f32;2]) -> Result<()> {
