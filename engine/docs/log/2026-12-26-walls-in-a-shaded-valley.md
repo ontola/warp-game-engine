@@ -23,5 +23,7 @@ Slopes that hide the sky give back what falls on them.
   these points miss, and would turn nearly black again.
 - People, grass and glass have their own lighting and don't use it yet.
 
-The cost on the RTX is not measured yet. It is 28 texture reads for each pixel
-of a building or vehicle.
+On the RTX (Mancave, two eyes of 1822 x 1962, two runs of 1,800 frames) shade
+rises 0.10 ms on the road to the village and 0.11 above the city. Reading one
+texel instead of four for the six far points saves at most 0.03, so they stay
+smooth.

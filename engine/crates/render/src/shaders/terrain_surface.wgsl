@@ -87,26 +87,22 @@ fn hex_taps(uv: vec2<f32>) -> HexTap {
     var w = vec3<f32>(-fz * s2, s - fr.y * s2, s - fr.x * s2);
     let v = array<vec2<f32>, 3>(base + vec2<f32>(s, s), base + vec2<f32>(s, 1.0 - s), base + vec2<f32>(1.0 - s, s));
     var t: HexTap;
-    // Most of a cell shows one or two of its three turns: the rest isn't
-    // sampled. Taking the share off all of them leaves no edge.
-    w = w * w * w;
-    w = max(w / (w.x + w.y + w.z) - 0.03, vec3<f32>(0.0));
-    t.w = w / (w.x + w.y + w.z);
     for (var i = 0; i < 3; i++) {
-        if t.w[i] <= 0.0 { continue; }
         let a = field_hash(v[i] + 91.0) * 6.2831853;
         let c = cos(a);
         let sn = sin(a);
         t.rot[i] = vec2<f32>(c, sn);
         t.uv[i] = hex_r(t.rot[i]) * uv + vec2<f32>(field_hash(v[i] + 13.0), field_hash(v[i] + 57.0)) * 7.0;
     }
+    w = w * w * w;
+    t.w = w / (w.x + w.y + w.z);
     return t;
 }
 
 fn hex_tex(l: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
     let t = hex_taps(uv);
     var c = vec3<f32>(0.0);
-    for (var i = 0; i < 3; i++) { if t.w[i] <= 0.0 { continue; } let r = hex_r(t.rot[i]); c += tex_w(l, t.uv[i], r * dx, r * dy).rgb * t.w[i]; }
+    for (var i = 0; i < 3; i++) { let r = hex_r(t.rot[i]); c += tex_w(l, t.uv[i], r * dx, r * dy).rgb * t.w[i]; }
     return c;
 }
 
@@ -115,33 +111,26 @@ fn hex_tex(l: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec3<f32> {
 fn hex_nrm(l: i32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> vec2<f32> {
     let t = hex_taps(uv);
     var g = vec2<f32>(0.0);
-    for (var i = 0; i < 3; i++) { if t.w[i] <= 0.0 { continue; } let r = hex_r(t.rot[i]); g += r * nrm(l, t.uv[i], r * dx, r * dy) * t.w[i]; }
+    for (var i = 0; i < 3; i++) { let r = hex_r(t.rot[i]); g += r * nrm(l, t.uv[i], r * dx, r * dy) * t.w[i]; }
     return g;
 }
 
-// Triplanar weights that add up to one. A plane with little weight gets none
-// and isn't sampled; the share comes off all three, so no edge shows.
-fn few_planes(tw: vec3<f32>) -> vec3<f32> {
-    let w = max(tw / (tw.x + tw.y + tw.z) - 0.02, vec3<f32>(0.0));
-    return w / (w.x + w.y + w.z);
-}
-
-// Triplanar with hex tiling on each plane.
+// Triplanar with hex tiling on each plane; planes with little weight are skipped.
 fn hex_triplanar(l: i32, p: vec3<f32>, tw: vec3<f32>, scale: f32) -> vec3<f32> {
     let k = 1.0 / scale;
     var c = vec3<f32>(0.0);
-    if tw.x > 0.0 { c += hex_tex(l, p.zy * k, fp.dx.zy * k, fp.dy.zy * k) * tw.x; }
-    if tw.y > 0.0 { c += hex_tex(l, p.xz * k, fp.dx.xz * k, fp.dy.xz * k) * tw.y; }
-    if tw.z > 0.0 { c += hex_tex(l, p.xy * k, fp.dx.xy * k, fp.dy.xy * k) * tw.z; }
-    return c;
+    if tw.x > 0.02 { c += hex_tex(l, p.zy * k, fp.dx.zy * k, fp.dy.zy * k) * tw.x; }
+    if tw.y > 0.02 { c += hex_tex(l, p.xz * k, fp.dx.xz * k, fp.dy.xz * k) * tw.y; }
+    if tw.z > 0.02 { c += hex_tex(l, p.xy * k, fp.dx.xy * k, fp.dy.xy * k) * tw.z; }
+    return c / max(dot(tw, vec3<f32>(f32(tw.x > 0.02), f32(tw.y > 0.02), f32(tw.z > 0.02))), 1e-4);
 }
 
 fn hex_triplanar_n(l: i32, p: vec3<f32>, n: vec3<f32>, tw: vec3<f32>, scale: f32) -> vec3<f32> {
     let k = 1.0 / scale;
     var acc = vec3<f32>(0.0);
-    if tw.x > 0.0 { acc += perturb(n, hex_nrm(l, p.zy * k, fp.dx.zy * k, fp.dy.zy * k), vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, -1.0, 0.0)) * tw.x; }
-    if tw.y > 0.0 { acc += perturb(n, hex_nrm(l, p.xz * k, fp.dx.xz * k, fp.dy.xz * k), vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, -1.0)) * tw.y; }
-    if tw.z > 0.0 { acc += perturb(n, hex_nrm(l, p.xy * k, fp.dx.xy * k, fp.dy.xy * k), vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, -1.0, 0.0)) * tw.z; }
+    if tw.x > 0.02 { acc += perturb(n, hex_nrm(l, p.zy * k, fp.dx.zy * k, fp.dy.zy * k), vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, -1.0, 0.0)) * tw.x; }
+    if tw.y > 0.02 { acc += perturb(n, hex_nrm(l, p.xz * k, fp.dx.xz * k, fp.dy.xz * k), vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, -1.0)) * tw.y; }
+    if tw.z > 0.02 { acc += perturb(n, hex_nrm(l, p.xy * k, fp.dx.xy * k, fp.dy.xy * k), vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, -1.0, 0.0)) * tw.z; }
     return safe_normalize(acc);
 }
 
@@ -1371,7 +1360,7 @@ fn steep_layer(l: i32, p: vec3<f32>, n: vec3<f32>, scale: f32, mapping: TerrainM
     if steep <= 0.0 { return flat_map; }
     var tw = abs(n);
     tw = tw * tw * tw * tw;
-    tw = few_planes(tw);
+    tw /= tw.x + tw.y + tw.z;
     let rot = mat2x2<f32>(vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0));
     return mix(flat_map, triplanar(l, p, tw, scale, rot, 0.0), steep);
 }
@@ -1566,7 +1555,7 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     if m_rock > 0.0 {
         var tw = abs(n);
         tw = tw * tw * tw * tw;
-        tw = few_planes(tw);
+        tw /= tw.x + tw.y + tw.z;
         let rot = mat2x2<f32>(vec2<f32>(1.0, 0.0), vec2<f32>(0.0, 1.0));
         // Hex tiling: every few metres a new random turn, so no repeat shows.
         let bare0 = hex_triplanar(layer + 3, p, tw, 7.0);

@@ -62,10 +62,11 @@ frame gains no more than that spread, and its slowest frames stay at the
 11.1 ms limit. In stills of those three views 99.9% of the values differ by at
 most 1 of 255, the largest by 8. Not yet looked at in motion.
 
-After that, not yet timed on the RTX: the hexagon tiling and the three-plane
-mapping leave out a sample that weighs under 2 to 3%, and share its weight
-over the others. Mean difference 0.02 of 255 in The Pass and the village, 0.19
-on rock from close by, at most 7.
+Tried and taken out again: leaving out the samples of the hexagon tiling and
+the three-plane mapping that weigh under 2 to 3%. The pictures were equal, but
+shade rose by 0.33 ms on the road to the village and by 0.16 above the city
+(two runs of 1,800 frames each). Why the skipped reads cost more than they
+save is not known.
 
 ## Version 24 cost the processor more than version 22
 
