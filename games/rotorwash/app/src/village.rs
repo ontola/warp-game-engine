@@ -5,15 +5,20 @@
 //! plinth goes down into the slope.
 use crate::kit::{at, bar, lathe, rod, turned};
 use glam::{Affine3A, Quat, Vec3};
-use render::cluster::Vertex;
-use render::primitives::Primitive;
-use rotorwash::village::{HouseKind, BRIDGE, GROUND_FLOOR, PARAPET, STOREY, TOWER};
+use render::cluster::{ClusterMesh, Vertex};
+use render::primitives::{joined, Primitive};
+use rotorwash::village::{DOME, HouseKind, BRIDGE, GROUND_FLOOR, PARAPET, STOREY, TOWER};
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 { Vec3::new(x, y, z) }
 
 /// Material indices.
 #[derive(Clone, Copy)]
 pub struct Look { pub plaster: u32, pub stone: u32, pub timber: u32, pub roof: u32, pub glass: u32, pub frame: u32, pub shutter: u32, pub flowers: u32, pub metal: u32 }
+
+impl Look {
+    /// Each of its materials with the one `other` has for it.
+    pub fn to(&self, other: &Look) -> Vec<(u32, u32)> { vec![(self.plaster, other.plaster), (self.stone, other.stone), (self.timber, other.timber), (self.roof, other.roof), (self.glass, other.glass), (self.frame, other.frame), (self.shutter, other.shutter), (self.flowers, other.flowers), (self.metal, other.metal)] }
+}
 
 /// How deep the plinth goes.
 const DEEP: f32 = 4.5;
@@ -237,6 +242,42 @@ fn office(o: &mut Vec<Primitive>, m: &Look) {
     o.push(rod(m.metal, v(4.0, roof + 3.0, 2.0), v(4.0, roof + 12.0, 2.0), 0.09));
 }
 
+/// Columns on steps before a long front, a dome on a drum over the middle.
+fn ministry(o: &mut Vec<Primitive>, m: &Look) {
+    let (half, top, _) = HouseKind::Ministry.size();
+    let front = -half.y;
+    let face = front + 3.4;
+    let deep = half.y - face;
+    let c = (half.y + face) * 0.5;
+    o.push(block(m.stone, at(v(0.0, (1.2 - DEEP) * 0.5, c)), v(half.x * 2.0, 1.2 + DEEP, deep)));
+    for k in 0..4 { o.push(block(m.stone, at(v(0.0, 0.15 + k as f32 * 0.3, (front + k as f32 * 0.5 + face) * 0.5)), v(half.x * 2.0 - 8.0, 0.3, face - front - k as f32 * 0.5))); }
+    o.push(block(m.plaster, at(v(0.0, 1.2 + (top - 2.2) * 0.5, c)), v(half.x * 2.0 - 0.8, top - 2.2, deep - 0.8)));
+    // Cornices, the parapet and the roof over the columns.
+    for (y, h, out) in [(1.2f32, 0.4, 0.2f32), (12.4, 0.7, 0.4), (top - 0.5, 1.0, 0.1)] { o.push(block(m.stone, at(v(0.0, y, c)), v(half.x * 2.0 - 0.8 + out, h, deep - 0.8 + out))); }
+    let porch = 15.0;
+    o.push(block(m.stone, at(v(0.0, 11.9, (front + 0.5 + face) * 0.5)), v(porch * 2.0, 1.5, face - front + 0.4)));
+    o.push(flat(m.plaster, &[v(porch, 12.65, front + 0.4), v(-porch, 12.65, front + 0.4), v(0.0, 17.2, front + 0.4)]));
+    o.push(flat(m.roof, &[v(-porch - 0.4, 12.6, front + 0.2), v(-porch - 0.4, 12.6, face + 0.6), v(0.0, 17.4, face + 0.6), v(0.0, 17.4, front + 0.2)]));
+    o.push(flat(m.roof, &[v(porch + 0.4, 12.6, front + 0.2), v(0.0, 17.4, front + 0.2), v(0.0, 17.4, face + 0.6), v(porch + 0.4, 12.6, face + 0.6)]));
+    for k in 0..8 { let x = (k as f32 / 3.5 - 1.0) * (porch - 1.0); o.push(lathe(m.stone, &[(0.0, 0.0), (0.85, 0.0), (0.85, 0.4), (0.66, 0.6), (0.60, 9.0), (0.82, 9.6), (0.82, 9.95), (0.0, 9.95)], 14, at(v(x, 1.2, front + 1.3)))); }
+    // Two rows of high windows; the banner of the president between them.
+    for k in 0..11 { let x = (k as f32 - 5.0) * 4.6; for (y, h) in [(4.0f32, 3.2), (9.0, 2.6)] {
+        if k == 5 && y < 5.0 { door(o, m, v(0.0, 1.2, face + 0.4), 2.4, 4.0); } else { window(o, m, v(x, y, face + 0.38), Vec3::NEG_Z, 1.6, h, false, false); }
+        window(o, m, v(x, y, half.y - 0.38), Vec3::Z, 1.6, h, false, false);
+    } }
+    for s in [-1.0f32, 1.0] { for z in [-1.0f32, 0.0, 1.0] { for (y, h) in [(4.0f32, 3.2), (9.0, 2.6)] { window(o, m, v(s * (half.x - 0.38), y, c + z * 4.6), v(s, 0.0, 0.0), 1.6, h, false, false); } }
+        o.push(block(m.flowers, at(v(s * 18.4, 7.2, face + 0.2)), v(2.4, 8.4, 0.08))); }
+    let (r, high) = DOME;
+    let middle = at(v(0.0, top - 0.6, 0.0));
+    o.push(lathe(m.stone, &[(0.0, 0.0), (r, 0.0), (r, 0.9), (r - 0.7, 1.0), (r - 0.7, 5.2), (r - 0.2, 5.5), (r - 0.2, 6.0), (0.0, 6.0)], 28, middle));
+    for k in 0..14 { let a = k as f32 / 14.0 * std::f32::consts::TAU; let n = v(a.sin(), 0.0, a.cos()); o.push(rod(m.plaster, v(0.0, top + 0.4, 0.0) + n * (r - 0.45), v(0.0, top + 4.7, 0.0) + n * (r - 0.45), 0.22)); }
+    let shell: Vec<(f32, f32)> = (0..=10).map(|k| { let a = k as f32 / 10.0 * std::f32::consts::FRAC_PI_2; ((r - 0.5) * a.cos(), 6.0 + 6.6 * a.sin()) }).collect();
+    o.push(lathe(m.timber, &shell, 28, middle));
+    o.push(lathe(m.stone, &[(1.1, 12.2), (1.1, 14.2), (1.3, 14.3), (0.0, 15.4)], 12, middle));
+    o.push(rod(m.metal, v(0.0, high - 1.4, 0.0), v(0.0, high + 6.0, 0.0), 0.07));
+    o.push(block(m.flowers, at(v(1.3, high + 5.0, 0.0)), v(2.5, 1.5, 0.05)));
+}
+
 /// A glazed footbridge `half` metres to either side; its underside is y = 0,
 /// it runs along X.
 pub fn bridge(half: f32, m: &Look) -> Vec<Primitive> {
@@ -259,7 +300,7 @@ pub fn shape(kind: HouseKind, m: &Look) -> Vec<Primitive> {
     let (w, d) = (half.x, half.y);
     let front = -d;
     let mut o = Vec::new();
-    match kind { HouseKind::Terrace => { terrace(&mut o, m); return o; } HouseKind::Office => { office(&mut o, m); return o; } _ if kind.tall() => { flats(&mut o, m, kind); return o; } _ => {} }
+    match kind { HouseKind::Terrace => { terrace(&mut o, m); return o; } HouseKind::Office => { office(&mut o, m); return o; } HouseKind::Ministry => { ministry(&mut o, m); return o; } _ if kind.tall() => { flats(&mut o, m, kind); return o; } _ => {} }
     o.push(block(m.stone, at(v(0.0, (0.35 - DEEP) * 0.5, 0.0)), v(w * 2.0 + 0.3, 0.35 + DEEP, d * 2.0 + 0.3)));
     match kind {
         HouseKind::Chalet => {
@@ -315,7 +356,20 @@ pub fn shape(kind: HouseKind, m: &Look) -> Vec<Primitive> {
             }
             o.push(block(m.shutter, at(v(0.0, 5.2, front - 0.1)), v(1.4, 1.5, 0.1)));
         }
-        HouseKind::Hotel | HouseKind::Flats | HouseKind::Tower | HouseKind::Terrace | HouseKind::Office => {}
+        HouseKind::Hotel | HouseKind::Flats | HouseKind::Tower | HouseKind::Terrace | HouseKind::Office | HouseKind::Ministry => {}
+        HouseKind::Hall => {
+            walls(&mut o, m.plaster, w, d, 0.2, eaves, ridge);
+            roof(&mut o, m, w, d, eaves, ridge, 0.3);
+            // Ribs, a strip of windows under the eaves, and two gates.
+            for k in 0..=8 { let z = (k as f32 / 4.0 - 1.0) * (d - 0.1); for s in [-1.0f32, 1.0] { o.push(block(m.metal, at(v(s * (w + 0.04), eaves * 0.5, z)), v(0.12, eaves, 0.18))); } }
+            for s in [-1.0f32, 1.0] { o.push(block(m.glass, at(v(s * (w + 0.02), eaves - 1.1, 0.0)), v(0.06, 1.1, d * 1.9))); }
+            for x in [-6.0f32, 6.0] {
+                o.push(block(m.shutter, at(v(x, 2.3, front - 0.04)), v(4.6, 4.2, 0.1)));
+                for y in [0.9f32, 1.9, 2.9, 3.9] { o.push(block(m.metal, at(v(x, y, front - 0.10)), v(4.6, 0.08, 0.04))); }
+            }
+            for x in [-9.5f32, -2.0, 2.0, 9.5] { window(&mut o, m, v(x, 5.6, front - 0.02), Vec3::NEG_Z, 1.5, 0.9, false, false); }
+            door(&mut o, m, v(0.0, 0.3, front), 1.1, 2.1);
+        }
         HouseKind::Chapel => {
             walls(&mut o, m.plaster, w, d, 0.2, eaves, ridge);
             roof(&mut o, m, w, d, eaves, ridge, 0.35);
@@ -351,15 +405,67 @@ pub fn shape(kind: HouseKind, m: &Look) -> Vec<Primitive> {
     o
 }
 
+/// From how many metres to the pixel on the plain version stands in.
+pub const PLAIN: f32 = 0.14;
+
+/// What is left of `parts` from where a window's frame is under a pixel: walls and
+/// panes, no strips. Of a thin board the edges go too.
+pub fn plain(parts: &[Primitive]) -> Vec<Primitive> {
+    let mut out = Vec::new();
+    for part in parts {
+        let at = |i: u32| Vec3::from(part.vertices[i as usize].pos);
+        let mut left = Primitive { material: part.material, vertices: part.vertices.clone(), indices: vec![] };
+        // A block: six faces of two triangles, four corners each.
+        if part.vertices.len() == 24 && part.indices.len() == 36 {
+            for face in part.indices.chunks(6) {
+                let (a, b) = ((at(face[1]) - at(face[0])).length(), (at(face[2]) - at(face[1])).length());
+                let (narrow, long) = (a.min(b), a.max(b));
+                if narrow >= 0.3 || (narrow >= 0.15 && long >= 6.0) { left.indices.extend_from_slice(face); }
+            }
+        } else {
+            let (low, high) = part.vertices.iter().fold((Vec3::MAX, Vec3::MIN), |(l, h), q| (l.min(Vec3::from(q.pos)), h.max(Vec3::from(q.pos))));
+            let mut size = (high - low).to_array();
+            size.sort_by(f32::total_cmp);
+            if size[1] >= 0.3 { left.indices.clone_from(&part.indices); }
+        }
+        if !left.indices.is_empty() { out.push(left); }
+    }
+    out
+}
+
+/// A building's mesh: as it is, and plain from afar.
+pub fn mesh(parts: &[Primitive]) -> ClusterMesh {
+    let (near, far) = (joined(parts), joined(&plain(parts)));
+    let near: Vec<_> = near.iter().map(Primitive::part).collect();
+    let far: Vec<_> = far.iter().map(Primitive::part).collect();
+    ClusterMesh::build_near_and_far(&near, &far, PLAIN)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Clusters and triangles drawn where a surface may be `error` metres off.
+    fn cut(mesh: &ClusterMesh, error: f32) -> (usize, u32) {
+        let drawn = || mesh.clusters.iter().filter(|c| c.own_error <= error && error < c.parent_error);
+        (drawn().count(), drawn().map(|c| c.tri_count).sum())
+    }
+
+    #[test]
+    fn a_far_house_takes_few_clusters() {
+        let m = Look { plaster: 0, stone: 1, timber: 2, roof: 3, glass: 4, frame: 5, shutter: 6, flowers: 7, metal: 8 };
+        for kind in [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Hotel, HouseKind::Flats, HouseKind::Tower, HouseKind::Terrace, HouseKind::Office, HouseKind::Hall, HouseKind::Ministry] {
+            let mesh = mesh(&shape(kind, &m));
+            let (clusters, triangles) = cut(&mesh, PLAIN);
+            assert!(clusters <= 50 && triangles < 5_000, "{kind:?}: {clusters} clusters, {triangles} triangles");
+        }
+    }
 
     /// What is drawn fits what the simulation holds for solid, and faces out.
     #[test]
     fn houses_are_as_big_as_they_block() {
         let m = Look { plaster: 0, stone: 1, timber: 2, roof: 3, glass: 4, frame: 5, shutter: 6, flowers: 7, metal: 8 };
-        for kind in [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Hotel, HouseKind::Flats, HouseKind::Tower, HouseKind::Terrace, HouseKind::Office] {
+        for kind in [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Hotel, HouseKind::Flats, HouseKind::Tower, HouseKind::Terrace, HouseKind::Office, HouseKind::Hall, HouseKind::Ministry] {
             let parts = shape(kind, &m);
             let (half, _, ridge) = kind.size();
             let all = || parts.iter().flat_map(|p| p.vertices.iter());

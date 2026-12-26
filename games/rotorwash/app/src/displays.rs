@@ -279,10 +279,10 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
     // Route.
     let base = to_screen(Vec2::new(world.plan.base.x, world.plan.base.z));
     pen.ring(base, 11.0, 3.0, CYAN);
-    // The road the escort drives.
-    if let Some(e) = &world.plan.escort {
-        let steps = (e.road.length() / 120.0).ceil().max(1.0) as usize;
-        let on = |k: usize| { let p = e.road.at(e.road.length() * k as f32 / steps as f32).0; to_screen(Vec2::new(p.x, p.z)) };
+    // The road the car, or the column, drives.
+    if let Some(road) = world.plan.escort.as_ref().map(|e| &e.road).or(world.plan.column.as_ref().map(|c| &c.road)) {
+        let steps = (road.length() / 120.0).ceil().max(1.0) as usize;
+        let on = |k: usize| { let p = road.at(road.length() * k as f32 / steps as f32).0; to_screen(Vec2::new(p.x, p.z)) };
         for k in 0..steps { pen.line(on(k), on(k + 1), 3.0, WHITE); }
     }
     let mut last = base;

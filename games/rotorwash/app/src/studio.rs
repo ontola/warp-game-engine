@@ -29,7 +29,8 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
     if let Some(e) = &def.escort {
         let first = plan.targets.len();
         let road = rotorwash::escort::Road::new(vec![Vec3::new(-300.0, 0.0, 0.0), Vec3::new(-300.0, 0.0, -400.0)]);
-        plan = plan.with_escort(e, road, false, |_, _| 0.0);
+        plan = plan.with_escort(e, road.clone(), false, |_, _| 0.0);
+        if let Some(c) = &def.column { plan = plan.with_column(c, road, false, |_, _| 0.0); }
         for (k, t) in plan.targets.iter_mut().enumerate().skip(first) { t.present = true; t.put(Vec3::new(-300.0 + (k - first) as f32 * 4.0, 0.0, -60.0), 0.5, 0.0); t.still(); }
     }
     // Here all of them are there at once.
@@ -37,7 +38,7 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
     // One of every house.
     use rotorwash::village::{House, HouseKind};
     plan.houses = [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Hotel, HouseKind::Flats, HouseKind::Tower, HouseKind::Terrace, HouseKind::Office].into_iter().enumerate()
-        .map(|(k, kind)| House { kind, at: Vec3::new(400.0 + k as f32 * 45.0, 0.0, 0.0), heading: 0.0, paint: (k % 3) as u8 }).collect();
+        .map(|(k, kind)| House { kind, at: Vec3::new(400.0 + k as f32 * 45.0, 0.0, 0.0), heading: 0.0, paint: (k % 3) as u8 }).collect::<Vec<_>>().into();
     let mut world = World::new(cockpit.clone(), plan);
     let mut scene = Scene::default();
     let ground = scene.add_material(Material { tint: [0.16, 0.19, 0.10], layer: -1, roughness: 0.95, flags: 0, scale: 1.0, metal: 0.0 });

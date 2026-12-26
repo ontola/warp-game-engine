@@ -82,6 +82,24 @@ return {
 				{ kind = "rocket", at = 0.88, from = "right", intel = "exact" },
 			},
 		},
+		-- The army comes up the same road, to the house where the VIP hides
+		-- (src/column.rs). The `line` drives `gap` metres apart from `at`, a share
+		-- of the road. A wreck holds up those behind it for a while; one at
+		-- either end shuts the rest of that group in. `apart` metres lie between two
+		-- groups, and a truck that has to stop lets its `men` out.
+		column = {
+			name = "The Pass",
+			briefing = "The army knows where the VIP is. A column is coming up the valley. Stop it before it reaches the safe house: hit the first one and the last one, and the rest can't get away. The armoured cars take a missile. Hide behind the ridges.",
+			speed = 8,
+			at = 0.24,
+			gap = 24,
+			line = {
+				{ "armour", "truck", "rocket", "truck", "pickup", "truck", "armour" },
+				{ "armour", "truck", "pickup", "armour", "truck", "rocket", "armour" },
+			},
+			apart = 330,
+			men = 2,
+		},
 		-- The first one: the guns that keep the air over the town closed. `at` is
 		-- metres right and back of the square before the ministry; outside the
 		-- town the game moves a gun to the flattest spot near there. `guards` are
@@ -93,6 +111,7 @@ return {
 			limit = 10,
 			square = 2,
 			gathered = 3500,
+			outside = true,
 			foes = {
 				{ kind = "aa", at = { -330, -40 }, guards = 3, intel = "exact" },
 				{ kind = "aa", at = { 90, -360 }, guards = 2, intel = "exact" },
@@ -149,8 +168,8 @@ return {
 				{ kind = "man", at = { 74, -92 }, count = 2, intel = "area" },
 				{ kind = "pickup", at = { 126, -72 } },
 				-- The guns outside keep still until it goes wrong.
-				{ kind = "aa", at = { -330, -40 }, guards = 1, intel = "exact" },
-				{ kind = "aa", at = { 170, 330 }, guards = 1, intel = "area" },
+				{ kind = "aa", at = { -336, -72 }, guards = 1, intel = "exact" },
+				{ kind = "aa", at = { 168, 288 }, guards = 1, intel = "area" },
 			},
 		},
 	},

@@ -13,19 +13,20 @@ pub const SIZE: [f32; 2] = [1280.0, 720.0];
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sortie {
     /// The story: the VIP speaks to the march and our team gets them out on
-    /// foot, and their car on the valley road.
-    #[default] Protest, Escort,
+    /// foot, and their car on the valley road; then the army comes up that road.
+    #[default] Protest, Escort, Pass,
     /// By themselves: the guns round the town, the camp on the ridge, and the
     /// crowded town.
     Guns, Camp, City,
 }
 
 impl Sortie {
-    const ALL: [(Sortie, &'static str, &'static str); 5] = [(Sortie::Protest, "protest", "Story 1: Hold Fire"), (Sortie::Escort, "escort", "Story 2: Road Home"), (Sortie::Guns, "guns", "Extra: Open Sky"), (Sortie::Camp, "camp", "Extra: Ridge Watch"), (Sortie::City, "city", "Extra: Market Day")];
+    pub const COUNT: usize = 6;
+    const ALL: [(Sortie, &'static str, &'static str); Self::COUNT] = [(Sortie::Protest, "protest", "Story 1: Hold Fire"), (Sortie::Escort, "escort", "Story 2: Road Home"), (Sortie::Pass, "pass", "Story 3: The Pass"), (Sortie::Guns, "guns", "Extra: Open Sky"), (Sortie::Camp, "camp", "Extra: Ridge Watch"), (Sortie::City, "city", "Extra: Market Day")];
     pub fn all() -> impl Iterator<Item = Self> { Self::ALL.iter().map(|s| s.0) }
     pub fn index(self) -> usize { Self::ALL.iter().position(|s| s.0 == self).unwrap() }
     /// What follows it in the story, none after its end.
-    pub fn next(self) -> Option<Self> { match self { Sortie::Protest => Some(Sortie::Escort), _ => None } }
+    pub fn next(self) -> Option<Self> { match self { Sortie::Protest => Some(Sortie::Escort), Sortie::Escort => Some(Sortie::Pass), _ => None } }
     /// The one below it in the menu, round and round.
     fn below(self) -> Self { Self::ALL[(self.index() + 1) % Self::ALL.len()].0 }
     pub fn in_town(self) -> bool { matches!(self, Sortie::Guns | Sortie::Protest | Sortie::City) }

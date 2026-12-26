@@ -52,7 +52,7 @@ fire.
 The sorties are one story in one valley, and each goes on to the next in the air.
 **Hold Fire** (`--protest`, the first) is over the town's largest square: the
 leader of the opposition, the VIP, speaks to 3,500 people from a stage before
-the ministry. A team of ours guards them, in helmets with a blue flashing light
+the ministry, a hall of columns under a dome. A team of ours guards them, in helmets with a blue flashing light
 and with blue marks, and the regime's soldiers stand across the street. First
 there is only looking: soldiers, squads in the side streets, men on roofs and
 two pick-ups count as found once somebody has
@@ -74,10 +74,16 @@ the tower blocks of a ski resort, where the helicopter has to follow it: blades
 that touch a wall cost a lot, flying into one ends it. Pick-ups with a gun on the bed stand at the end of side
 paths and drive out of them at it, now and then one with a rocket launcher, and
 men with rifles wait along the way, to be taken out before the car gets there.
+**The Pass** (`--pass`) follows: the army comes up the same road for the VIP,
+fourteen vehicles in two groups. A wreck holds up everybody behind it for some 25
+seconds, and a group with a wreck before it and one behind it is shut in for good.
+Lorries that stand let their men out. Armoured cars shrug off the gun and
+take a Hellfire; the computer pilot launches one at each. It is lost when the
+first of them reaches the safe house (`column` in `data/mission.luau`).
 
 Three more stand on their own in the start menu: **Open Sky** (`--guns`), the four
 anti-aircraft guns round the town, each with a few riflemen, **Ridge Watch** (`--camp`), a camp to clear,
-and **Market Day** (`--city`), a town of 24 blocks with a market, offices and glass towers,
+and **Market Day** (`--city`), the market in the same town,
 and 10,000 people in its streets (`--people N`, to try 0 to 40,000). Eighteen
 armed men and two gun trucks hide among them and on the roofs. Shots and
 explosions make the people run and scream; hitting more than 20 ends it. The
@@ -122,7 +128,7 @@ explaining lives there; nothing on the screen repeats the keys.
 ![Pilot on the pad; gunner in flight; the TADS in day colour and thermal](docs/images/first-sortie.jpg)
 
 ```
-cargo run --release -p rotorwash-app -- [--players 1|2] [--seed N] [--hot] [--at-objective] [--escort] [--ai off]
+cargo run --release -p rotorwash-app -- [--players 1|2] [--seed N] [--hot] [--at-objective] [--escort] [--pass] [--ai off]
 powershell -ExecutionPolicy Bypass -File games\rotorwash\tools\vr.ps1 [-Hot] [-AtObjective] [-Scale 0.73]
 ```
 
@@ -250,8 +256,9 @@ pixels wide alike: a view more is fixed work.
 | `data/mission.luau` | checklist, objective, targets and what stands round them (`scenery`, shapes in `app/src/camp.rs`; a change there shows after a restart). |
 | `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), the camp (`camp.rs`), the worn ground and dirt roads of camp and base (`yard.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), how the machine answers the start-up (`wake.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
 | `sim/src/escort.rs` | Road Home: the car, the pick-ups and the men, all moved in metres along the road. Who comes when stands under `escort` in `data/mission.luau`. The road is found at the start (`mission::valley_road`: the flattest way from the pad through the valley) and laid into the ground as a `Track`. |
-| `sim/src/village.rs`, `app/src/village.rs` | The village and the ski resort past it: where the houses stand along the road (each on a level plot, none in the way), tower blocks of 8 to 17 storeys with a street that narrows from 34 to 23 m between them, footbridges 20 m over the road; what of them stops a helicopter from above and from the side (`scrape`), a round or the laser; and their shapes. `--studio "house 0 a.png"` shows one (4 to 6: the blocks), `--do "village 130 26"` hangs before the village, `village -70 11` in the street between the blocks. |
-| `sim/src/city.rs`, `app/src/city.rs` | Market Day: the town's plan (blocks of 68 by 56 m, two squares), houses, armed men and the people, who walk in lines round the blocks and over the squares as `kern::walk::Walk`, run every way from whatever goes off, whoever shot (`Crowd::startle`, `Crowd::tick`), and fall. The GPU moves them; the simulation computes where one is only when something goes off there. The town looks for level land in the sun, clear of camp, base and road, and is levelled into it. `--do "city X Z UP DEG DOWN"` hangs over it, in metres right and back of its middle. |
+| `sim/src/column.rs` | The Pass: the column on the same road, how wrecks stop it and how it gets round them, the men who get off, who shoots. |
+| `sim/src/village.rs`, `app/src/village.rs` | The village and the ski resort past it: where the houses stand along the road (each on a level plot, none in the way), tower blocks of 8 to 17 storeys with a street that narrows from 34 to 23 m between them, footbridges 20 m over the road; what of them stops a helicopter from above and from the side (`scrape`), a round or the laser (`Houses` finds them by place: the town has a thousand); and their shapes. `--studio "house 0 a.png"` shows one (4 to 6: the blocks), `--do "village 130 26"` hangs before the village, `village -70 11` in the street between the blocks. |
+| `sim/src/city.rs`, `app/src/city.rs` | Market Day: the town's plan: 18 by 12 blocks of 68 by 56 m (about 1,530 by 880 m) in districts (`District`: the old centre with its squares, market and ministry, terraced rows, glass towers, works, homes with gardens, parks). The missions play in the centre (`CORE`), which `blocks()` gives first; houses, armed men and the people, who walk in lines round the blocks and over the squares as `kern::walk::Walk`, run every way from whatever goes off, whoever shot (`Crowd::startle`, `Crowd::tick`), and fall. The GPU moves them; the simulation computes where one is only when something goes off there. The town looks for level land in the sun, clear of camp, base and road, and is levelled into it. `--do "city X Z UP DEG DOWN"` hangs over it, in metres right and back of its middle. |
 | `sim/src/crew.rs` | the computer crew: an AI pilot that works the checklist, lifts off and flies the route to a hold short of the objective; an AI gunner that finds and shoots targets. | |
 | `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Being hit and shot down are recordings (`*.ogg`, baked by `tools/hit-sounds.py`, credits beside them). Judge a change with `warp-audio render FILE --sound NAME`. The rotor and the engines are held to recordings of real helicopters, by octave and by pulse (noise bursts at 19 Hz, no clean tones); the recordings are on branch `claude/rotorwash-media`, `ref/`. |
 | `assets/apache/` | the airframe, copied from Collateral Damage (CC BY 4.0, see its CREDITS.md). |

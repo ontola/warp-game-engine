@@ -79,7 +79,7 @@ impl World {
     /// Where a rocket's last step ended: a wall, a vehicle, a man or the ground.
     fn meets(&self, r: &Hydra, ground: &dyn Ground) -> Option<Vec3> {
         let way = r.pos - r.prev;
-        let walls = crate::village::blocks(&self.plan.houses, &self.plan.bridges, r.prev, 14.0).filter_map(|b| b.enter(r.prev, r.pos));
+        let walls = self.plan.houses.walls(&self.plan.bridges, r.prev, r.pos, 0.0).filter_map(|b| b.enter(r.prev, r.pos));
         let bodies = self.plan.targets.iter().filter(|t| if t.kind == TargetKind::Man { t.standing() } else { t.present }).filter_map(|t| {
             let to = t.centre() - r.prev;
             let along = (to.dot(way) / way.length_squared().max(1e-6)).clamp(0.0, 1.0);
@@ -93,7 +93,7 @@ impl World {
     /// Where a rocket fired now comes down, midway between the pods.
     fn hydra_falls(&self, ground: &dyn Ground) -> Vec3 {
         let mut r = Hydra::leaving(self.body.point(POD * Vec3::new(0.0, 1.0, 1.0)), self.body.vel, self.body.forward());
-        let below = |p: Vec3| p.y <= ground.height(p.x, p.z);
+        let below = |p: Vec3| ground.holds(p);
         while r.age < FUSE {
             let from = r.pos;
             // The ground is only asked every so many steps: that is the cost.

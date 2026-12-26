@@ -103,6 +103,9 @@ pub trait Ground {
     /// About as high: cheaper, for the computer crew's look at the land,
     /// which keeps metres clear of it.
     fn about(&self, x: f32, z: f32) -> f32 { self.height(x, z) }
+    /// Whether `p` is in it. Sight lines and rounds ask, mostly from high over
+    /// it, where a rough height will do.
+    fn holds(&self, p: Vec3) -> bool { p.y <= self.height(p.x, p.z) }
     /// The trees that stand within `reach` metres of (x, z).
     fn trees(&self, _x: f32, _z: f32, _reach: f32) -> Vec<crate::trees::Tree> { Vec::new() }
     /// Water surface at (x, z), if any, above the ground.

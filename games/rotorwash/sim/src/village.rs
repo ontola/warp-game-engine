@@ -7,6 +7,8 @@ use crate::flight::{Airframe, Body};
 use crate::mission::TargetKind;
 use glam::{Vec2, Vec3};
 use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, Hash)]
 pub enum HouseKind {
@@ -15,6 +17,10 @@ pub enum HouseKind {
     Hotel, Flats, Tower,
     /// In the city: a row of old houses, six storeys, and a glass tower of 23.
     Terrace, Office,
+    /// A factory hall under a low roof.
+    Hall,
+    /// Where the regime sits: columns along the front, a dome over the middle.
+    Ministry,
 }
 
 /// A house with its front towards the road; the village's have a gable there.
@@ -32,6 +38,9 @@ pub struct House {
 /// stands and how high it is, spire left out.
 pub const TOWER: (f32, f32, f32) = (1.8, 6.2, 11.0);
 
+/// The ministry's dome: how far from its middle it reaches, and its top.
+pub const DOME: (f32, f32) = (7.6, 31.0);
+
 impl HouseKind {
     /// Half the width and half the depth, and the height of eaves and ridge.
     pub fn size(self) -> (Vec2, f32, f32) {
@@ -40,6 +49,8 @@ impl HouseKind {
             HouseKind::Stone => (Vec2::new(4.2, 5.0), 4.9, 7.7),
             HouseKind::Barn => (Vec2::new(5.4, 7.6), 4.0, 8.0),
             HouseKind::Chapel => (Vec2::new(3.8, 7.0), 5.4, 9.4),
+            HouseKind::Ministry => (Vec2::new(26.0, 11.0), 16.0, 16.0),
+            HouseKind::Hall => (Vec2::new(13.0, 10.0), 7.0, 9.4),
             HouseKind::Hotel | HouseKind::Flats | HouseKind::Tower | HouseKind::Terrace | HouseKind::Office => {
                 let top = GROUND_FLOOR + STOREY * self.storeys() as f32 + PARAPET;
                 (match self { HouseKind::Hotel => Vec2::new(13.0, 6.5), HouseKind::Flats => Vec2::new(9.0, 7.5), HouseKind::Terrace => Vec2::new(14.5, 6.5), HouseKind::Office => Vec2::new(13.0, 13.0), _ => Vec2::new(7.5, 7.5) }, top, top)
@@ -80,6 +91,7 @@ impl House {
         let (half, eaves, ridge) = self.kind.size();
         let q = self.inside(x, z);
         if self.kind == HouseKind::Chapel && q.x.abs() < TOWER.0 && (q.y + TOWER.1).abs() < TOWER.0 { return Some(self.at.y + TOWER.2); }
+        if self.kind == HouseKind::Ministry && q.length() < DOME.0 { return Some(self.at.y + DOME.1); }
         (q.x.abs() < half.x && q.y.abs() < half.y).then(|| self.at.y + ridge + (eaves - ridge) * q.x.abs() / half.x)
     }
 }
@@ -125,11 +137,71 @@ impl Block {
     }
 }
 
-/// What stands within `reach` metres of (x, z).
-pub fn blocks<'a>(houses: &'a [House], bridges: &'a [Bridge], at: Vec3, reach: f32) -> impl Iterator<Item = Block> + 'a {
-    let near = move |p: Vec3, half: f32| Vec2::new(p.x - at.x, p.z - at.z).length() < reach + half;
-    houses.iter().filter(move |h| near(h.at, h.kind.reach())).map(|h| { let (half, eaves, _) = h.kind.size(); Block::new(h.at, h.heading, half, h.at.y - 4.0, h.at.y + eaves) })
-        .chain(bridges.iter().filter(move |b| near(b.at, b.half)).map(|b| Block::new(b.at, b.heading, Vec2::new(b.half, BRIDGE.0), b.at.y, b.at.y + BRIDGE.1)))
+/// All houses of the land, found by place: a town has a thousand, and the
+/// ground, every round and every line of sight ask for those near them.
+#[derive(Clone, Debug, Default)]
+pub struct Houses(Arc<Index>);
+#[derive(Debug, Default)]
+struct Index {
+    all: Vec<House>,
+    /// By their middle.
+    cells: HashMap<(i32, i32), Vec<u32>>,
+    /// In every cell a house reaches.
+    over: HashMap<(i32, i32), Vec<u32>>,
+}
+
+/// The side of a cell of the index, metres.
+const CELL: f32 = 48.0;
+/// No house reaches further than this from its middle.
+const WIDEST: f32 = 29.0;
+
+impl std::convert::From<Vec<House>> for Houses {
+    fn from(all: Vec<House>) -> Self {
+        let mut cells: HashMap<_, Vec<u32>> = HashMap::new();
+        for (k, h) in all.iter().enumerate() { cells.entry(((h.at.x / CELL).floor() as i32, (h.at.z / CELL).floor() as i32)).or_default().push(k as u32); }
+        let mut over: HashMap<_, Vec<u32>> = HashMap::new();
+        let cell = |v: f32| (v / CELL).floor() as i32;
+        for (k, h) in all.iter().enumerate() {
+            let r = h.kind.reach();
+            for j in cell(h.at.z - r)..=cell(h.at.z + r) { for i in cell(h.at.x - r)..=cell(h.at.x + r) { over.entry((i, j)).or_default().push(k as u32); } }
+        }
+        Self(Arc::new(Index { all, cells, over }))
+    }
+}
+impl std::ops::Deref for Houses { type Target = [House]; fn deref(&self) -> &[House] { &self.0.all } }
+impl Serialize for Houses { fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { self.0.all.serialize(s) } }
+
+impl Houses {
+    /// Those that stand within `reach` metres of the line, seen from above.
+    pub fn near(&self, from: Vec3, to: Vec3, reach: f32) -> impl Iterator<Item = &House> {
+        let (a, d) = (Vec2::new(from.x, from.z), Vec2::new(to.x - from.x, to.z - from.z));
+        let off = move |p: Vec2| p.distance(a + d * ((p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0));
+        let wide = reach + WIDEST;
+        let cell = |v: f32| (v / CELL).floor() as i32;
+        let (lo, hi) = (a.min(a + d) - wide, a.max(a + d) + wide);
+        let (xs, zs) = (cell(lo.x)..=cell(hi.x), cell(lo.y)..=cell(hi.y));
+        zs.flat_map(move |z| xs.clone().map(move |x| (x, z)))
+            .filter(move |c| off((Vec2::new(c.0 as f32, c.1 as f32) + 0.5) * CELL) < wide + CELL * 0.71)
+            .filter_map(|c| self.0.cells.get(&c)).flatten().map(|k| &self.0.all[*k as usize])
+            .filter(move |h| off(Vec2::new(h.at.x, h.at.z)) < reach + h.kind.reach())
+    }
+
+    /// The walls that stand within `reach` metres of the line.
+    pub fn walls<'a>(&'a self, bridges: &'a [Bridge], from: Vec3, to: Vec3, reach: f32) -> impl Iterator<Item = Block> + 'a {
+        let (middle, half) = ((from + to) * 0.5, from.distance(to) * 0.5 + reach);
+        self.near(from, to, reach).flat_map(|h| {
+            let (half, eaves, _) = h.kind.size();
+            let dome = (h.kind == HouseKind::Ministry).then(|| Block::new(h.at, h.heading, Vec2::splat(DOME.0 * 0.85), h.at.y, h.at.y + DOME.1));
+            [Some(Block::new(h.at, h.heading, half, h.at.y - 4.0, h.at.y + eaves)), dome]
+        }).flatten().chain(bridges.iter().filter(move |b| Vec2::new(b.at.x - middle.x, b.at.z - middle.z).length() < half + b.half)
+            .map(|b| Block::new(b.at, b.heading, Vec2::new(b.half, BRIDGE.0), b.at.y, b.at.y + BRIDGE.1)))
+    }
+
+    /// The highest roof over (x, z).
+    pub fn roof(&self, x: f32, z: f32) -> Option<f32> {
+        let here = self.0.over.get(&((x / CELL).floor() as i32, (z / CELL).floor() as i32))?;
+        here.iter().filter_map(|k| self.0.all[*k as usize].roof(x, z)).reduce(f32::max)
+    }
 }
 
 /// An aircraft against a wall.
@@ -171,7 +243,7 @@ pub fn scrape(frame: &Airframe, body: &Body, blocks: impl Iterator<Item = Block>
 
 /// The highest roof over (x, z).
 pub fn roofs(houses: &[House], x: f32, z: f32) -> Option<f32> {
-    houses.iter().filter(|h| (h.at.x - x).abs() < 19.0 && (h.at.z - z).abs() < 19.0).filter_map(|h| h.roof(x, z)).reduce(f32::max)
+    houses.iter().filter(|h| (h.at.x - x).abs() < 29.0 && (h.at.z - z).abs() < 29.0).filter_map(|h| h.roof(x, z)).reduce(f32::max)
 }
 
 /// Metres of level ground round a house, and how steep a bank between two
@@ -338,9 +410,9 @@ mod tests {
     #[test]
     fn a_wall_stops_a_rotor_from_the_side() {
         let frame = Airframe::default();
-        let house = [House { kind: HouseKind::Tower, at: Vec3::ZERO, heading: 0.6, paint: 0 }];
+        let house = Houses::from(vec![House { kind: HouseKind::Tower, at: Vec3::ZERO, heading: 0.6, paint: 0 }]);
         let bridge = [Bridge { at: Vec3::new(100.0, 20.0, 0.0), heading: 0.0, half: 14.0 }];
-        let at = |x: f32, y: f32, z: f32| { let b = Body::parked(Vec3::new(x, y, z), 0.0); scrape(&frame, &b, blocks(&house, &bridge, b.pos, 14.0)) };
+        let at = |x: f32, y: f32, z: f32| { let b = Body::parked(Vec3::new(x, y, z), 0.0); scrape(&frame, &b, house.walls(&bridge, b.pos, b.pos, 14.0)) };
         assert!(at(20.0, 30.0, 0.0).is_none(), "beside it");
         assert!(at(0.0, 60.0, 0.0).is_none(), "over it");
         let touch = at(14.5, 30.0, 0.0).unwrap();
@@ -349,8 +421,24 @@ mod tests {
         assert!(at(100.0, 8.0, 0.0).is_none(), "under the bridge");
         assert!(at(100.0, 20.0, 0.0).is_some() && at(100.0, 26.5, 0.0).is_none());
         // A round goes off at the wall, not behind it.
-        let t = blocks(&house, &[], Vec3::new(20.0, 10.0, 0.0), 30.0).find_map(|b| b.enter(Vec3::new(20.0, 10.0, 0.0), Vec3::new(-20.0, 10.0, 0.0))).unwrap();
+        let t = house.walls(&[], Vec3::new(20.0, 10.0, 0.0), Vec3::new(-20.0, 10.0, 0.0), 0.0).find_map(|b| b.enter(Vec3::new(20.0, 10.0, 0.0), Vec3::new(-20.0, 10.0, 0.0))).unwrap();
         assert!((8.0..12.0).contains(&(20.0 - 40.0 * t)), "{t}");
-        assert!(blocks(&house, &[], Vec3::ZERO, 30.0).all(|b| b.enter(Vec3::new(20.0, 10.0, 20.0), Vec3::new(-20.0, 10.0, 20.0)).is_none()));
+        assert!(house.walls(&[], Vec3::ZERO, Vec3::ZERO, 30.0).all(|b| b.enter(Vec3::new(20.0, 10.0, 20.0), Vec3::new(-20.0, 10.0, 20.0)).is_none()));
+    }
+
+    /// The index gives what looking at every house gives.
+    #[test]
+    fn houses_are_found_by_place() {
+        let site = crate::city::Site { at: Vec3::new(300.0, 0.0, -200.0), heading: 0.7 };
+        let all = crate::city::houses(&site);
+        let found = Houses::from(all.clone());
+        for k in 0..400 {
+            let at = |n: f32| site.at + Vec3::new((k as f32 * n).sin() * 900.0, 12.0, (k as f32 * n * 1.7).cos() * 700.0);
+            let (a, b) = (at(0.37), at(0.91));
+            assert_eq!(found.roof(a.x, a.z), roofs(&all, a.x, a.z));
+            let first = |walls: &mut dyn Iterator<Item = Block>| walls.filter_map(|w| w.enter(a, b)).reduce(f32::min);
+            let slow = first(&mut all.iter().flat_map(|h| Houses::from(vec![*h]).walls(&[], h.at, h.at, 1.0).collect::<Vec<_>>()));
+            assert_eq!(first(&mut found.walls(&[], a, b, 0.0)), slow, "{a} {b}");
+        }
     }
 }

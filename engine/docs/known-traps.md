@@ -42,7 +42,7 @@ session will hit too; remove it when the cause is fixed.
 | `humans.set` rejects a key | Options tables refuse unknown keys. The list is in `types.d.luau`. |
 | A human looks frozen in a pose in tests | `humans.tick` does not run in `LuaGame` tests. Check poses in a render with `humans.joint`. |
 | Distant instanced people go nearly black when they face away from the sun | A far body part has too few vertices for its own normals. `humans.wgsl` gives the far bin a rounded normal towards the camera; keep that in any new far shape. |
-| Thin painted stripes on a road vanish in patches at a distance | Raised boxes a few millimetres high are dropped or z-fight. Draw paint as flat quads about 2 cm up in their own mesh (`markings` in `games/rotorwash/app/src/city.rs`). |
+| Thin painted stripes on a road vanish in patches at a distance | Raised boxes a few millimetres high are dropped or z-fight. One sheet over a whole town hides what lies 2 cm above it at some zooms too: depth across a triangle of a kilometre is not that exact. Draw paint as flat quads in their own mesh, 2 cm over tiles no longer than a street, or better in the place of the asphalt (`streets` and `markings` in `games/rotorwash/app/src/city.rs`). |
 | `plants.grow` for hundreds of trees is too heavy | Place card trees (`games/sideways/assets/trees/cards`) as entities; Downhill Rush and `tools/tree_forms.py` show how. |
 | A phone never sees an error it was sent | A `phone_message` that sends an error must return before it publishes the normal page. |
 
@@ -56,6 +56,7 @@ session will hit too; remove it when the cause is fixed.
 | Rock and slopes look smeared along one direction in a lavapipe picture | Software anisotropic filtering, not the material: the same view on a real GPU is sharp. Judge texture detail on a GPU. |
 | Fine in one view, wrong or a panic with several | Set one lighting focus per view (`set_lighting_focus`). |
 | A baked model smears or turns black at a distance | Cluster LOD collapsed its UV seams. Set the glTF material extra `warpPreserveShading`, and write `NAME.lods.json` for authored levels. |
+| A model built from hundreds of loose shapes stays dear from any distance ("remaining raster" high in views with many of them) | Every part keeps at least one cluster at every detail level. Join the shapes per material (`render::primitives::joined`); where flat shapes must not vanish (windows in a wall), give it an authored far version with `ClusterMesh::build_near_and_far`. |
 | Raised letters or trim vanish at a distance | Details of about 2 pixels are within the LOD error. Put them in a texture. |
 | Terrain differs between CPU and GPU | `render/src/terrain_field.rs` and `shaders/terrain_field.wgsl` must stay line for line identical, and so must `forest_field.rs` and `.wgsl` ([terrain](terrain.md)). Check one shot at a time; the full suite reports false mismatches. |
 | Forest edges differ per device | `x / 0` in the terrain fade is not portable WGSL. Sample the terrain at a cut above 0. |
@@ -76,6 +77,7 @@ session will hit too; remove it when the cause is fixed.
 | "divide by zero" when Luau runs in a worker | Call `script::web::init()` first in that worker. |
 | The room freezes while a game loads | A long CPU build on the page's only thread. See [heavy builds beside the room](browser.md#heavy-builds-beside-the-room). It reproduces natively, so profile there. |
 | `DXGI_ERROR_DEVICE_HUNG` in `browser:sideways` or "Sideways driving" of the GPU checks on Mancave | Not your commit as far as we know: the same bundle hangs by day and passes at night. Look at `card-games.csv` and `card-sideways.csv` in the job's artifact, and read [the search so far](log/2026-12-26-sideways-gpu-hang.md) before you compare versions. |
+| "memory access out of bounds" (Firefox: "index out of bounds") while a game loads, often inside naga | The stack is full: `build-web.py` gives the page 4 MB (`stack-size`), and a value moved through an `async fn` costs its size in every caller. `Error.stackTraceLimit = 300` shows the whole chain; look for the functions that hold a `Renderer` or a game by value and box it there. |
 | Minutes per frame in Chromium in the container | SwiftShader is that slow for Sideways. Check that game on a real GPU. |
 
 ## Tools and downloads
