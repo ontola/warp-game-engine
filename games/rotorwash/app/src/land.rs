@@ -7,7 +7,7 @@
 use crate::fly::Fly;
 use glam::{Vec2, Vec3};
 use rotorwash::{flight::Ground, trees::Tree, village::Houses};
-use std::{cell::RefCell, collections::HashMap};
+use std::{cell::RefCell, collections::HashMap, sync::mpsc::{channel, Receiver, Sender}};
 
 /// Within this many metres of the aircraft the fine lattice answers.
 const NEAR: f32 = 40.0;
@@ -23,27 +23,108 @@ impl Lattice {
     fn new(step: f32, side: i32) -> Self { Self { step, side, points: vec![None; (side * side) as usize] } }
 
     fn height(&mut self, x: f32, z: f32, exact: impl Fn(f32, f32) -> f32) -> f32 {
-        let (x, z) = (x / self.step, z / self.step);
-        let (gx, gz) = (x.floor(), z.floor());
-        let (u, v) = (x - gx, z - gz);
         let (step, side) = (self.step, self.side);
-        let mut at = |i: i32, j: i32| {
+        between(x / step, z / step, |i, j| {
             let slot = &mut self.points[((j & (side - 1)) * side + (i & (side - 1))) as usize];
             match slot {
                 Some((a, b, h)) if (*a, *b) == (i, j) => *h,
                 _ => { let h = exact(i as f32 * step, j as f32 * step); *slot = Some((i, j, h)); h }
             }
-        };
-        let (i, j) = (gx as i32, gz as i32);
-        let (a, b, c, d) = (at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1));
-        (a + (b - a) * u) * (1.0 - v) + (c + (d - c) * u) * v
+        })
     }
+}
+
+/// Heights eight metres apart, wrapped: more than the reach of the laser every way.
+const ROUGH: f32 = 8.0;
+const ROUGH_SIDE: i32 = 1024;
+/// They come in squares of this many points a side.
+const SHEET: i32 = 32;
+const SHEETS: i32 = ROUGH_SIDE / SHEET;
+/// Squares the other thread is asked for at a time.
+const ORDERED: usize = 4;
+
+/// The land eight metres apart round the aircraft. The gun's and the laser's
+/// line cross kilometres of it and swing over new land all the time: asked for
+/// then, that took hundreds of heights in one tick. So another thread fills it
+/// ahead of time, nearest first. A height that isn't there yet is worked out
+/// on the spot, and is the same one: when the other thread is done changes no answer.
+struct Survey { heights: Vec<f32>, sheets: Vec<Sheet>, crew: Option<(Sender<(i32, i32)>, Receiver<((i32, i32), Vec<f32>)>)>, ordered: usize, done_at: Option<(i32, i32)> }
+
+/// Which square of the land a part of the store holds, and whether all of it.
+#[derive(Clone, Copy, PartialEq)]
+struct Sheet { at: (i32, i32), whole: bool }
+
+impl Survey {
+    fn new() -> Self {
+        Self { heights: vec![f32::NAN; (ROUGH_SIDE * ROUGH_SIDE) as usize], sheets: vec![Sheet { at: (i32::MAX, i32::MAX), whole: false }; (SHEETS * SHEETS) as usize], crew: None, ordered: 0, done_at: None }
+    }
+    fn place((a, b): (i32, i32)) -> usize { (b.rem_euclid(SHEETS) * SHEETS + a.rem_euclid(SHEETS)) as usize }
+    fn first(place: usize) -> usize { place * (SHEET * SHEET) as usize }
+
+    fn point(&mut self, i: i32, j: i32, exact: &impl Fn(f32, f32) -> f32) -> f32 {
+        let at = (i.div_euclid(SHEET), j.div_euclid(SHEET));
+        let place = Self::place(at);
+        let work = || exact(i as f32 * ROUGH, j as f32 * ROUGH);
+        let sheet = self.sheets[place];
+        if sheet.at != at {
+            // Land from beyond the store does not push out a finished square.
+            if sheet.whole { return work(); }
+            self.sheets[place].at = at;
+            self.heights[Self::first(place)..][..(SHEET * SHEET) as usize].fill(f32::NAN);
+        }
+        let slot = &mut self.heights[Self::first(place) + (j.rem_euclid(SHEET) * SHEET + i.rem_euclid(SHEET)) as usize];
+        if slot.is_nan() { *slot = work(); }
+        *slot
+    }
+
+    fn height(&mut self, x: f32, z: f32, exact: impl Fn(f32, f32) -> f32) -> f32 {
+        between(x / ROUGH, z / ROUGH, |i, j| self.point(i, j, &exact))
+    }
+
+    /// Takes in what the other thread has ready and asks for the nearest
+    /// squares round (x, z) that are missing. `land` makes its own copy of the land.
+    fn look_ahead<F: Fn(f32, f32) -> f32 + Send + 'static>(&mut self, x: f32, z: f32, land: impl FnOnce() -> F) {
+        let (orders, ready) = self.crew.get_or_insert_with(|| {
+            let (orders, asked) = channel::<(i32, i32)>();
+            let (done, ready) = channel();
+            let land = land();
+            std::thread::spawn(move || for (a, b) in asked {
+                let sheet = (0..SHEET * SHEET).map(|k| land((a * SHEET + k % SHEET) as f32 * ROUGH, (b * SHEET + k / SHEET) as f32 * ROUGH)).collect();
+                if done.send(((a, b), sheet)).is_err() { break; }
+            });
+            (orders, ready)
+        });
+        while let Ok((at, sheet)) = ready.try_recv() {
+            let place = Self::place(at);
+            self.heights[Self::first(place)..][..sheet.len()].copy_from_slice(&sheet);
+            self.sheets[place] = Sheet { at, whole: true };
+            self.ordered -= 1;
+        }
+        let across = SHEET as f32 * ROUGH;
+        let middle = ((x / across).floor() as i32, (z / across).floor() as i32);
+        if self.ordered > 0 || self.done_at == Some(middle) { return; }
+        let half = SHEETS / 2;
+        let mut missing: Vec<_> = (-half..half).flat_map(|b| (-half..half).map(move |a| (middle.0 + a, middle.1 + b)))
+            .filter(|&at| self.sheets[Self::place(at)] != Sheet { at, whole: true }).collect();
+        if missing.is_empty() { self.done_at = Some(middle); return; }
+        missing.sort_unstable_by_key(|at| (at.0 - middle.0).pow(2) + (at.1 - middle.1).pow(2));
+        for at in missing.into_iter().take(ORDERED) { if orders.send(at).is_ok() { self.ordered += 1; } }
+    }
+}
+
+/// The height at (x, z) between the four points of a lattice one apart.
+fn between(x: f32, z: f32, mut at: impl FnMut(i32, i32) -> f32) -> f32 {
+    let (gx, gz) = (x.floor(), z.floor());
+    let (u, v) = (x - gx, z - gz);
+    let (i, j) = (gx as i32, gz as i32);
+    let (a, b, c, d) = (at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1));
+    (a + (b - a) * u) * (1.0 - v) + (c + (d - c) * u) * v
 }
 
 /// What is remembered of the world on screen: a metre apart under the
 /// aircraft, finer than the land's own bumps, eight all round it, and half a
 /// metre where bodies and wreckage come down: many of them, on one spot.
-pub struct Memory { land: Option<(u32, usize)>, fine: Lattice, coarse: Lattice, fallen: Lattice, woods: HashMap<(i32, i32), Vec<Tree>>, houses: Houses }
+pub struct Memory { land: Option<(u32, usize)>, fine: Lattice, coarse: Survey, fallen: Lattice, woods: HashMap<(i32, i32), Vec<Tree>>, houses: Houses }
 impl Memory {
     /// The tree at `foot` is down.
     pub fn felled(&mut self, foot: Vec3) { for w in self.woods.values_mut() { w.retain(|t| t.foot != foot); } }
@@ -56,13 +137,15 @@ impl Memory {
     pub fn under(&mut self, fly: &Fly, x: f32, z: f32) -> f32 { self.fallen.height(x, z, |x, z| fly.ground(x, z)) }
     /// About as high as the bare land: remembered eight metres apart.
     pub fn rough(&mut self, fly: &Fly, x: f32, z: f32) -> f32 { self.coarse.height(x, z, |x, z| fly.ground(x, z)) }
+    /// Once a tick: the land round the aircraft is looked up before anybody asks.
+    pub fn look_ahead(&mut self, fly: &Fly, centre: Vec3) { if self.land == Some(fly.shown) { self.coarse.look_ahead(centre.x, centre.z, || fly.surveyor()); } }
     /// Some of them broke.
     pub fn rebuilt(&mut self, houses: &Houses) { self.houses = houses.clone(); }
     /// Houses stand on the land: whatever asks for its height gets their roofs.
     pub fn with(houses: &Houses) -> Self { Self { houses: houses.clone(), ..Default::default() } }
 }
 impl Default for Memory {
-    fn default() -> Self { Self { land: None, fine: Lattice::new(1.0, 128), coarse: Lattice::new(8.0, 512), fallen: Lattice::new(0.5, 512), woods: HashMap::new(), houses: Houses::default() } }
+    fn default() -> Self { Self { land: None, fine: Lattice::new(1.0, 128), coarse: Survey::new(), fallen: Lattice::new(0.5, 512), woods: HashMap::new(), houses: Houses::default() } }
 }
 
 pub struct Land<'a> { fly: &'a Fly, memory: &'a RefCell<Memory>, houses: Houses, centre: Vec2 }
@@ -126,6 +209,31 @@ mod tests {
             let h = used.height(x, z, land);
             assert!((h - land(x, z)).abs() < 0.02, "{x} {z}: {h}");
             assert_eq!(h, fresh().height(x, z, land));
+        }
+    }
+
+    #[test]
+    fn another_thread_fills_the_land_ahead_and_changes_no_answer() {
+        let land = |x: f32, z: f32| (x * 0.011).sin() * 30.0 + (z * 0.007).cos() * 40.0;
+        let mut ahead = Survey::new();
+        for centre in [Vec2::ZERO, Vec2::new(900.0, -3000.0)] {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while ahead.done_at != Some(((centre.x / 256.0).floor() as i32, (centre.y / 256.0).floor() as i32)) {
+                assert!(std::time::Instant::now() < until, "never done");
+                ahead.look_ahead(centre.x, centre.y, || land);
+            }
+            for k in 0..4000 {
+                let angle = k as f32 * 0.7;
+                let p = centre + Vec2::new(angle.cos(), angle.sin()) * (k as f32 - 90.0);
+                let asked = std::cell::Cell::new(0);
+                let h = ahead.height(p.x, p.y, |x, z| { asked.set(asked.get() + 1); land(x, z) });
+                if k < 3800 { assert_eq!(asked.get(), 0, "{p} was not there"); }
+                assert_eq!(h, between(p.x / 8.0, p.y / 8.0, |i, j| land(i as f32 * 8.0, j as f32 * 8.0)));
+            }
+            // From far outside: right, and it pushes nothing out.
+            let far = centre + Vec2::splat(9000.0);
+            assert_eq!(ahead.height(far.x, far.y, land), between(far.x / 8.0, far.y / 8.0, |i, j| land(i as f32 * 8.0, j as f32 * 8.0)));
+            assert!(ahead.sheets.iter().all(|s| s.whole));
         }
     }
 }

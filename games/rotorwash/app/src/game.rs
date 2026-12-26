@@ -1426,6 +1426,7 @@ impl Rotorwash {
         let mut clock = crate::timing::Clock::start();
         let dt = 1.0 / TICK_HZ;
         let ground = Land::new(&self.fly, &self.land, self.world.body.pos);
+        self.land.borrow_mut().look_ahead(&self.fly, self.world.body.pos);
         let mut inputs = [SeatInput::default(); 2];
         for seat in [Seat::Pilot, Seat::Gunner] {
             let k = seat.index();
