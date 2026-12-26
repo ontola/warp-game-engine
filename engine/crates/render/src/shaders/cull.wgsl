@@ -310,6 +310,16 @@ fn far_skinned_caster(inst: Instance) -> bool {
     return true;
 }
 
+// Lighting::small_caster_texels (lod.w while lod.z is 0): what spans fewer
+// texels than that casts nothing into a clipmap level of over 10 cm a texel.
+// shadow_damage.wgsl leaves out the same ones: hundreds of cars far away
+// otherwise have the houses round them redrawn for a shadow nobody sees.
+fn small_caster(inst: Instance) -> bool {
+    let kind = (inst.flags >> 24u) & 7u;
+    return view.params.z > 0.5 && view.lod.z <= 0.0 && view.cam.w < 10.0 && kind != 1u && kind != 2u
+        && 2.0 * inst.sphere.w * view.cam.w < view.lod.w;
+}
+
 // The optional one-thread-per-owner broadphase uses exactly the same policy
 // as the legacy workgroup path: 0 rejected, 1 candidate, 2 early grass reject.
 fn instance_policy(id: u32, inst: Instance) -> u32 {
@@ -323,6 +333,7 @@ fn instance_policy(id: u32, inst: Instance) -> u32 {
     // the workgroup, so skip the frustum test/barrier without divergence.
     // A template draws only through its virtual branch owners.
     if inst.sphere.w < 0.0 { return 0u; }
+    if small_caster(inst) { return 0u; }
     if inst.cluster_count == 0u && !virtual_owner(inst) {
         return 0u;
     }

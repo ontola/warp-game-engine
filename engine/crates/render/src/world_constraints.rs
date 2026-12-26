@@ -194,7 +194,9 @@ pub struct Pad {
 
 /// A flat plot of any outline (a building's footing, a yard, a square):
 /// inside the outline the ground is level at `height`, outside it meets
-/// the land again like a pad's rim. A pad is the round case.
+/// the land again like a pad's rim. A pad is the round case. A feather
+/// longer than MAX_REACH is a slope as long as that, for a plot far above or
+/// below the land round it.
 #[derive(Clone, Debug)]
 pub struct Footprint {
     /// Corners in x-z, either winding; at least three, no repeats.
@@ -336,7 +338,12 @@ fn smooth(a: f32, b: f32, x: f32) -> f32 {
 /// steepness, and how much the point is on the road itself (gravel, no
 /// water, no trees).
 #[derive(Clone, Copy, Debug, Default)]
-struct Pull { y: f32, band: f32, slope: f32, core: f32, near: Near }
+struct Pull {
+    y: f32, band: f32, slope: f32, core: f32, near: Near,
+    /// A plot with a feather longer than MAX_REACH: how much of the land's
+    /// own height is left here, and how fast that grows a metre outwards.
+    share: f32, tilt: f32,
+}
 
 impl Constraints {
     pub fn is_empty(&self) -> bool {
@@ -544,7 +551,14 @@ impl World {
                 let near = Near { distance: d, side: 0.0, along: 0.0, track: u32::MAX, half: 0.0, height: s.a[1] };
                 // A bare footprint is gravel inside, fading out over the verge.
                 let core = if s.w[3] > 1.5 { s.w[0] * smooth(VERGE, 0.0, d) } else { 0.0 };
-                arm_pull(s.a[1], d, core, near)
+                let feather = if s.w[3] > 1.5 { s.b[2] } else { s.b[1] };
+                let mut pull = arm_pull(s.a[1], d, core, near);
+                if feather > MAX_REACH {
+                    let t = (d / feather).clamp(0.0, 1.0);
+                    pull.share = smooth(0.0, 1.0, t);
+                    pull.tilt = 6.0 * t * (1.0 - t) / feather;
+                }
+                pull
             } else {
                 let near = segment_near(s, p);
                 arm_pull(near.height, near.distance - near.half - VERGE, smooth(near.half + VERGE, near.half, near.distance), near)
@@ -588,10 +602,18 @@ impl World {
     /// opens fully by MAX_REACH; the land is clamped into all of them, with
     /// a rounded edge where the clamp starts.
     pub fn apply(&self, x: f32, z: f32, mut s: Sample) -> Sample {
-        let land = s.pos.y - s.water;
+        let natural = s.pos.y - s.water;
+        // A long feather mixes the plot's height into the land first: a hill
+        // of any height meets it on a slope, not on the bank's OPEN wall.
+        let (mut land, mut own, mut tilt) = (natural, 1.0f32, 0.0f32);
         let (mut lo, mut hi) = (f32::MIN, f32::MAX);
         let (mut lo_slope, mut hi_slope, mut core, mut tight) = (0.0f32, 0.0f32, 0.0f32, f32::MAX);
         self.pulls(x, z, |p| {
+            if p.share < 1.0 {
+                land = p.y + (land - p.y) * p.share;
+                own *= p.share;
+                tilt = tilt.max((natural - p.y).abs() * p.tilt);
+            }
             if p.y - p.band > lo { lo = p.y - p.band; lo_slope = p.slope; }
             if p.y + p.band < hi { hi = p.y + p.band; hi_slope = p.slope; }
             core = core.max(p.core);
@@ -605,7 +627,7 @@ impl World {
         } else {
             smin(smax(land, lo, k), hi, k)
         };
-        let moved = (y - land).abs();
+        let moved = (y - natural).abs();
         let pull = smooth(0.0, 0.5, moved).max(core);
         if pull <= 0.0 { return s; }
         // Bent ground: the strata's sideways push fades out, and the road
@@ -620,9 +642,9 @@ impl World {
         s.film *= 1.0 - core;
         if s.water == 0.0 { s.current = Vec2::ZERO; }
         s.pos.y = y + s.water;
-        let slope = if y > land + 1e-3 { lo_slope } else if y < land - 1e-3 { hi_slope } else { 0.0 };
+        let slope = if y > land + 1e-3 { lo_slope } else if y < land - 1e-3 { hi_slope } else { tilt };
         let bank_up = 1.0 / (1.0 + slope * slope).sqrt();
-        s.up = (s.up + (bank_up - s.up) * smooth(0.0, 0.5, moved)).max(s.up * (1.0 - core) + core);
+        s.up = (s.up + (bank_up - s.up) * smooth(0.0, 0.5, (y - land).abs()).max(1.0 - own)).max(s.up * (1.0 - core) + core);
         s.wet *= 1.0 - core;
         s.snow *= 1.0 - 0.7 * core;
         s.moor *= 1.0 - core;
@@ -760,7 +782,7 @@ pub fn bank(u: f32) -> (f32, f32) {
 
 fn arm_pull(y: f32, u: f32, core: f32, near: Near) -> Pull {
     let (band, slope) = bank(u);
-    Pull { y, band, slope, core, near }
+    Pull { y, band, slope, core, near, share: 1.0, tilt: 0.0 }
 }
 
 /// Whether segment `s` can pull any point of the cell at `corner`.
@@ -1004,6 +1026,22 @@ mod tests {
     /// A footprint is level inside its outline, whatever its shape, meets
     /// the land beyond it, and keeps trees off; zones bend nothing.
     #[test]
+    fn a_long_feather_meets_the_land_without_a_wall() {
+        // High up on a mountainside, 300 m above the plot.
+        let style = Style::default();
+        let natural = terrain_field::height(0.0, 0.0, 7, &style);
+        let steepest = |feather: f32| {
+            let plot = Footprint::rect(Vec2::ZERO, Vec2::splat(200.0), 0.0, feather, Some(natural - 300.0));
+            let w = Constraints { footprints: vec![plot], ..Default::default() }.bake(7, &style);
+            let h = |x: f32| w.height(x, 0.0, 7, &style);
+            assert!((h(100.0 + feather + 60.0) - terrain_field::height(100.0 + feather + 60.0, 0.0, 7, &style)).abs() < 0.01);
+            (100..700).map(|x| (h(x as f32 + 1.0) - h(x as f32)).abs()).fold(0.0, f32::max)
+        };
+        let (short, long) = (steepest(100.0), steepest(500.0));
+        assert!(long < 2.0 && short > 5.0 * long, "{short} {long}");
+    }
+
+    #[test]
     fn a_footprint_is_level_inside_its_outline() {
         let style = Style::alpine();
         let l = vec![Vec2::new(0.0, 0.0), Vec2::new(60.0, 0.0), Vec2::new(60.0, 20.0), Vec2::new(20.0, 20.0), Vec2::new(20.0, 50.0), Vec2::new(0.0, 50.0)];
@@ -1070,7 +1108,7 @@ mod tests {
             let footprints = vec![
                 Footprint::rect(Vec2::new(-120.0, -200.0), Vec2::new(60.0, 30.0), 0.4, 10.0, None).bare(0.7),
                 Footprint { outline: vec![Vec2::new(250.0, 200.0), Vec2::new(330.0, 210.0), Vec2::new(320.0, 260.0), Vec2::new(290.0, 240.0), Vec2::new(260.0, 270.0)], feather: 8.0, height: Some(30.0), bare: 0.0 }];
-            Constraints { tracks: vec![track], pads: vec![Pad { centre: Vec2::new(150.0, -60.0), radius: 25.0, feather: 15.0, height: None }], regions: Some(r), footprints, zones, rivers: Some(Rivers::trace(seed, &style, Vec2::ZERO, 900.0)) }.bake(seed, &style)
+            Constraints { tracks: vec![track], pads: vec![Pad { centre: Vec2::new(150.0, -60.0), radius: 25.0, feather: 180.0, height: None }], regions: Some(r), footprints, zones, rivers: Some(Rivers::trace(seed, &style, Vec2::ZERO, 900.0)) }.bake(seed, &style)
         } else { world };
         let points: Vec<[f32; 2]> = (0..4096).map(|k| [(k as f32 * 37.31) % 1300.0 - 500.0, (k as f32 * 91.73) % 1300.0 - 710.0]).collect();
         let shader = format!("{}\n{}\n{}", terrain_field::WGSL, wgsl(0, 3), r#"

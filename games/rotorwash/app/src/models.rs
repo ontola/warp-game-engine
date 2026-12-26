@@ -360,6 +360,68 @@ fn bed(m: &Livery, rockets: bool) -> Vec<Vec<Primitive>> {
     out.all
 }
 
+/// What the turret of the armoured car turns on.
+pub const TURRET_RING: Vec3 = Vec3::new(0.0, 0.0, 0.35);
+
+/// An eight-wheeled armoured car, driving towards -Z, wheels on y = 0: the
+/// hull, the turret with its cannon ([`TURRET_RING`]), the bow plate, a box of
+/// kit on either side, the rear door, eight wheels.
+pub fn armour(m: &Livery) -> Vec<Vec<Primitive>> {
+    let mut out = Parts::new(14);
+    let r = 0.55;
+    for (k, z) in [-2.45f32, -1.12, 0.62, 1.95].into_iter().enumerate() {
+        for (j, s) in [-1.0f32, 1.0].into_iter().enumerate() { wheel(m, &mut out.all[6 + k * 2 + j], v(s * 1.12, r, z), r, 0.34); }
+        out.part(0).push(rod(m.metal, v(-1.0, r, z), v(1.0, r, z), 0.09));
+    }
+    // The hull: a boat below, sides that lean in above, a sloping bow and a
+    // flat stern. Rings run from bow to stern.
+    let along = turned(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2), v(0.0, 0.0, 0.0));
+    let hull = |z: f32, y: f32, w: f32, h: f32| ring(0.0, z, -y, w, h, 9.0);
+    out.push(loft(m.body, &[hull(-3.55, 1.12, 0.0, 0.0), hull(-3.55, 1.12, 0.92, 0.10), hull(-2.75, 1.16, 1.06, 0.50), hull(-1.9, 1.24, 1.10, 0.66), hull(3.05, 1.26, 1.10, 0.68), hull(3.45, 1.24, 1.02, 0.56), hull(3.45, 1.24, 0.0, 0.0)], 40, along));
+    // A shelf over the wheels, its rail, and the steps between them.
+    for s in [-1.0f32, 1.0] {
+        out.push(rbox(m.body, at(v(s * 1.20, 1.24, -0.2)), v(0.34, 0.07, 6.1), 0.02, 1));
+        out.push(rod(m.metal, v(s * 1.02, 1.98, -0.9), v(s * 1.02, 1.98, 2.9), 0.018));
+        for z in [-0.9f32, 0.4, 1.7, 2.9] { out.push(rod(m.metal, v(s * 1.02, 1.84, z), v(s * 1.02, 1.98, z), 0.016)); }
+        out.push(rbox(m.metal, at(v(s * 1.18, 0.86, -0.25)), v(0.16, 0.05, 0.42), 0.02, 1));
+        // Lamps behind a guard, a tow eye.
+        out.push(lathe(m.glass, &[(0.10, 0.0), (0.10, 0.05), (0.0, 0.07)], 16, turned(Quat::from_rotation_arc(Vec3::Y, Vec3::NEG_Z), v(s * 0.72, 1.46, -3.02))));
+        out.push(rbox(m.metal, at(v(s * 0.72, 1.46, -3.08)), v(0.28, 0.03, 0.10), 0.01, 1));
+        out.push(rod(m.metal, v(s * 0.55, 0.82, -3.50), v(s * 0.55, 0.82, -3.66), 0.045));
+        // Vision blocks along the edge of the roof, and the driver's hatch.
+        out.push(rbox(m.glass, turned(Quat::from_rotation_x(-0.45), v(s * 0.42, 1.80, -2.18)), v(0.30, 0.13, 0.06), 0.02, 1));
+        out.push(lathe(m.engine, &[(0.0, 0.0), (0.27, 0.0), (0.27, 0.05), (0.22, 0.08), (0.0, 0.08)], 20, at(v(s * 0.45, 1.90, -1.55))));
+        // Exhausts on the shelf behind.
+        out.push(rod(m.metal, v(s * 1.18, 1.52, 1.9), v(s * 1.18, 1.52, 3.1), 0.10));
+    }
+    // Louvres over the engine, and an aerial that whips back.
+    for k in 0..7 { out.push(rbox(m.metal, at(v(0.0, 1.94, 1.95 + k as f32 * 0.16)), v(1.30, 0.03, 0.09), 0.01, 1)); }
+    out.push(rod(m.metal, v(-0.85, 1.9, 2.8), v(-0.88, 3.9, 3.2), 0.012));
+    // The turret, a low cone with its cannon, sight and smoke pots.
+    out.part(1);
+    let c = TURRET_RING;
+    out.push(lathe(m.body, &[(0.0, 0.0), (0.92, 0.0), (0.94, 0.06), (0.62, 0.46), (0.50, 0.52), (0.0, 0.54)], 32, at(c + v(0.0, 1.90, 0.0))));
+    out.push(rbox(m.engine, at(c + v(0.0, 2.17, -0.78)), v(0.34, 0.26, 0.44), 0.06, 2));
+    out.push(rod(m.metal, c + v(0.0, 2.19, -0.9), c + v(0.0, 2.25, -3.05), 0.042));
+    out.push(rod(m.metal, c + v(0.0, 2.245, -2.80), c + v(0.0, 2.255, -3.12), 0.068));
+    out.push(rod(m.metal, c + v(0.17, 2.17, -0.9), c + v(0.17, 2.20, -1.65), 0.022));
+    out.push(rbox(m.engine, at(c + v(-0.36, 2.44, -0.18)), v(0.20, 0.20, 0.28), 0.04, 2));
+    out.push(rbox(m.glass, at(c + v(-0.36, 2.45, -0.33)), v(0.13, 0.11, 0.03), 0.01, 1));
+    out.push(lathe(m.engine, &[(0.0, 0.0), (0.25, 0.0), (0.25, 0.06), (0.19, 0.09), (0.0, 0.09)], 20, at(c + v(0.22, 2.42, 0.18))));
+    for s in [-1.0f32, 1.0] { for k in 0..3 { let p = c + v(s * 0.72, 2.12, 0.05 + k as f32 * 0.15); out.push(rod(m.metal, p, p + v(s * 0.16, 0.13, -0.10), 0.042)); } }
+    // The trim vane on the bow, kit in boxes and rolls, the rear doors.
+    out.part(2).push(rbox(m.body, turned(Quat::from_rotation_x(-0.62), v(0.0, 1.55, -2.92)), v(1.55, 0.05, 0.72), 0.02, 1));
+    for (j, s) in [-1.0f32, 1.0].into_iter().enumerate() {
+        out.part(3 + j);
+        out.push(rbox(m.canvas, at(v(s * 1.18, 1.46, -0.75)), v(0.30, 0.34, 0.95), 0.05, 2));
+        out.push(rod(m.canvas, v(s * 1.18, 1.42, 0.15), v(s * 1.18, 1.42, 1.35), 0.14));
+    }
+    out.part(5);
+    for s in [-1.0f32, 1.0] { out.push(rbox(m.body, at(v(s * 0.42, 1.28, 3.47)), v(0.74, 0.82, 0.07), 0.03, 1)); out.push(rod(m.metal, v(s * 0.12, 1.20, 3.53), v(s * 0.12, 1.42, 3.53), 0.02)); }
+    out.push(rbox(m.canvas, at(v(0.0, 1.98, 1.45)), v(1.1, 0.16, 0.5), 0.06, 2));
+    out.all
+}
+
 /// The car to protect: a heavy white estate, wheels on y = 0, driving towards
 /// -Z, with an orange panel on the roof so that friends know it from above:
 /// the body, roof, bonnet, tailgate and four wheels.

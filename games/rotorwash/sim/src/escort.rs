@@ -23,6 +23,8 @@ impl Road {
         Self { points, along, doors: None }
     }
     pub fn points(&self) -> &[Vec3] { &self.points }
+    /// Lay it on the finished `ground`, where another path or plot bent that a little.
+    pub fn settle(&mut self, ground: impl Fn(Vec3) -> f32) { for p in &mut self.points { p.y = ground(*p); } }
     pub fn length(&self) -> f32 { self.along.last().copied().unwrap_or(0.0) }
     /// The point `s` metres along and the way the road goes there (x, z).
     pub fn at(&self, s: f32) -> (Vec3, Vec2) {
@@ -30,6 +32,30 @@ impl Road {
         let (a, b) = (self.points[k - 1], self.points[k]);
         let t = ((s - self.along[k - 1]) / (self.along[k] - self.along[k - 1]).max(0.01)).clamp(0.0, 1.0);
         (a.lerp(b, t), flat(b - a).normalize_or(Vec2::NEG_Y))
+    }
+    /// How far along the road `p` lies, and how far beside its middle (right positive).
+    pub fn beside(&self, p: Vec2) -> (f32, f32) {
+        self.points.windows(2).zip(&self.along).map(|(w, s)| {
+            let (a, d) = (flat(w[0]), flat(w[1] - w[0]));
+            let t = ((p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
+            let off = p - (a + d * t);
+            (off.length(), s + d.length() * t, off.dot(d.normalize_or(Vec2::NEG_Y).perp()))
+        }).min_by(|a, b| a.0.total_cmp(&b.0)).map_or((0.0, 0.0), |(_, s, lane)| (s, lane))
+    }
+    /// Place, heading and slope there, for what goes `along` the road and `across` it.
+    pub(crate) fn pose(&self, s: f32, lane: f32, (along, across): (f32, f32), ground: &impl Fn(f32, f32) -> f32) -> (Vec3, f32, f32) {
+        let (p, way) = self.eased(s);
+        let side = Vec2::new(-way.y, way.x);
+        let q = Vec2::new(p.x, p.z) + side * lane;
+        if across != 0.0 {
+            let way = way * along + side * across;
+            let slope = (ground(q.x + way.x * 1.6, q.y + way.y * 1.6) - ground(q.x - way.x * 1.6, q.y - way.y * 1.6)) / 3.2;
+            return (Vec3::new(q.x, ground(q.x, q.y), q.y), way.x.atan2(-way.y), slope.atan());
+        }
+        // The road is flat across; off it the land counts.
+        let height = |s: f32, q: Vec2| if lane.abs() < 2.6 { self.at(s).0.y } else { ground(q.x, q.y) };
+        let slope = (height(s + 1.6, q + way * 1.6) - height(s - 1.6, q - way * 1.6)) / 3.2;
+        (Vec3::new(q.x, height(s, q), q.y), way.x.atan2(-way.y), slope.atan())
     }
     /// `at`, with the bends eased: the way over a car's length and more.
     fn eased(&self, s: f32) -> (Vec3, Vec2) {
@@ -116,7 +142,9 @@ impl Definition {
                         [-3.0, 3.0].iter().all(|o| land(q + way * *o).is_some_and(|side| { steep = steep.max((side - h).abs() / 4.0); true }))
                     });
                     let cost = steep * 8.0 + (step as f32).abs() * 0.08 + (deep - 70.0).abs() * 0.012;
-                    if open && steep < 0.42 && cost < best.0 { best = (cost, (s, side * deep)); }
+                    // Nor may it lead over another bend of the road.
+                    let clear = || (3..=(deep / 6.0) as i32 + 1).all(|k| road.beside(place(k as f32 * 6.0)).1.abs() > k as f32 * 4.0);
+                    if open && steep < 0.42 && cost < best.0 && clear() { best = (cost, (s, side * deep)); }
                 }
                 // Too steep or built up for a path: on the nearest open verge.
                 if best.0 == f32::MAX {
@@ -317,32 +345,16 @@ impl Escort {
     pub fn done(&self) -> f32 { (self.s / self.road.length().max(1.0)).min(1.0) }
     pub fn arrived(&self) -> bool { self.s >= self.road.length() - 1.0 }
 
-    /// Place, heading and slope there, for what goes `along` the road and `across` it.
-    fn pose(&self, s: f32, lane: f32, (along, across): (f32, f32), ground: &impl Fn(f32, f32) -> f32) -> (Vec3, f32, f32) {
-        let (p, way) = self.road.eased(s);
-        let side = Vec2::new(-way.y, way.x);
-        let q = Vec2::new(p.x, p.z) + side * lane;
-        if across != 0.0 {
-            let way = way * along + side * across;
-            let slope = (ground(q.x + way.x * 1.6, q.y + way.y * 1.6) - ground(q.x - way.x * 1.6, q.y - way.y * 1.6)) / 3.2;
-            return (Vec3::new(q.x, ground(q.x, q.y), q.y), way.x.atan2(-way.y), slope.atan());
-        }
-        // The road is flat across; off it the land counts.
-        let height = |s: f32, q: Vec2| if lane.abs() < 2.6 { self.road.at(s).0.y } else { ground(q.x, q.y) };
-        let slope = (height(s + 1.6, q + way * 1.6) - height(s - 1.6, q - way * 1.6)) / 3.2;
-        (Vec3::new(q.x, height(s, q), q.y), way.x.atan2(-way.y), slope.atan())
-    }
-
     fn stand(&mut self, m: usize, targets: &mut [Target], ground: &impl Fn(f32, f32) -> f32) {
         let m = self.movers[m];
-        let (pos, heading, slope) = self.pose(m.s, m.lane, m.path.map_or((1.0, 0.0), |u| m.down(u).2), ground);
+        let (pos, heading, slope) = self.road.pose(m.s, m.lane, m.path.map_or((1.0, 0.0), |u| m.down(u).2), ground);
         let t = &mut targets[m.target];
         // Men face the road, where the car will come from.
         if t.kind == TargetKind::Man { t.put(pos, heading + std::f32::consts::PI + 0.9 * m.lane.signum(), 0.0); } else { t.put(pos, heading, slope); }
     }
 
     fn park(&mut self, targets: &mut [Target], ground: &impl Fn(f32, f32) -> f32) {
-        let (pos, heading, slope) = self.pose(self.s, self.lane, (1.0, 0.0), ground);
+        let (pos, heading, slope) = self.road.pose(self.s, self.lane, (1.0, 0.0), ground);
         targets[self.car].put(pos, heading, slope);
     }
 

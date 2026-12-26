@@ -28,6 +28,9 @@ impl Clock {
         *from = now;
     }
 
+    /// The time since the last lap was counted elsewhere.
+    pub fn skip(&mut self) { if let Some(from) = &mut self.0 { *from = Instant::now(); } }
+
     /// Part of the running lap that was timed elsewhere, milliseconds.
     pub fn part(&self, system: &'static str, ms: f64) { if self.0.is_some() { add(system, ms); } }
 }

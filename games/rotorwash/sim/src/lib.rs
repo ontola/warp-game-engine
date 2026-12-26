@@ -18,6 +18,7 @@ pub mod cockpit;
 pub mod flight;
 pub mod mission;
 pub mod systems;
+pub mod column;
 pub mod crew;
 
 use cockpit::{Cockpit, Kind, Seat};
@@ -143,7 +144,7 @@ const MAN_REACH: f32 = 4.4;
 
 /// How far along a ray the ground lies, within the laser's reach.
 fn soil(from: Vec3, dir: Vec3, ground: &dyn Ground) -> Option<f32> {
-    let below = |d: f32| { let p = from + dir * d; p.y <= ground.height(p.x, p.z) };
+    let below = |d: f32| { ground.holds(from + dir * d) };
     let step = 25.0;
     (1..=(LASER_REACH / step) as usize).map(|i| i as f32 * step).find(|&d| below(d)).map(|far| {
         let (mut a, mut b) = (far - step, far);
@@ -162,6 +163,8 @@ pub fn angles(dir: Vec3) -> Vec2 {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum Event {
+    /// Command about the column.
+    Column { call: column::Call },
     Click { seat: usize, switch: usize },
     Refused { seat: usize, switch: usize },
     Shot { pos: Vec3 },
@@ -198,6 +201,8 @@ pub enum Event {
     Call { call: escort::Call },
     /// Somebody who had nothing to do with it was hit.
     Civilian { pos: Vec3, fell: u32 },
+    /// Somebody in the town set a car alight.
+    Torched { pos: Vec3 },
     /// A car of the town's traffic was shot to a wreck.
     CarHit { pos: Vec3 },
     /// The soldiers shot one of the people.
@@ -458,6 +463,7 @@ impl World {
         self.intel = spotting::brief(&plan);
         // The team has put the leader in the car already.
         if self.plan.exfil.as_ref().is_some_and(|e| e.step == exfil::Step::Aboard) && let Some(e) = &mut plan.escort { e.ready = escort::ABOARD; }
+        if let (Some(new), Some(old)) = (&mut plan.traffic, self.plan.traffic.take()) { new.go_on(old); }
         self.plan = plan;
         (self.track, self.mark, self.under) = (None, None, None);
         self.rockets.clear();
@@ -813,6 +819,7 @@ impl World {
             }
         }
         self.escort(ground, dt);
+        self.column(ground, dt);
         self.enemies(ground, dt);
         self.seek(ground, dt);
         self.fell_trees(ground);
@@ -858,7 +865,7 @@ impl World {
     /// one cost a lot and throw the aircraft back, flying into one is the end.
     fn walls(&mut self, dt: f32) {
         if self.crashed || self.plan.houses.is_empty() { return; }
-        let near = village::blocks(&self.plan.houses, &self.plan.bridges, self.body.pos, 14.0);
+        let near = self.plan.houses.walls(&self.plan.bridges, self.body.pos, self.body.pos, 14.0);
         let Some(touch) = village::scrape(&self.frame, &self.body, near) else { return };
         let into = Vec2::new(self.body.vel.x, self.body.vel.z).dot(touch.way);
         if into > FATAL && self.fatal.is_none() { self.fatal = Some(self.body.vel.length()); self.break_up(); return; }
@@ -921,7 +928,7 @@ impl World {
     fn surface(&self, from: Vec3, dir: Vec3, ground: &dyn Ground) -> Option<f32> {
         let far = soil(from, dir, ground);
         let end = from + dir * far.unwrap_or(LASER_REACH);
-        village::blocks(&self.plan.houses, &self.plan.bridges, (from + end) * 0.5, from.distance(end) * 0.5)
+        self.plan.houses.walls(&self.plan.bridges, from, end, 0.0)
             .filter_map(|b| b.enter(from, end)).min_by(f32::total_cmp).map(|share| share * from.distance(end)).or(far)
     }
 
@@ -1068,10 +1075,10 @@ impl World {
             r.vel.y -= flight::GRAVITY * dt;
             r.pos += r.vel * dt;
             r.age += dt;
-            let h = ground.height(r.pos.x, r.pos.z);
+            let h = if ground.holds(r.pos) { ground.height(r.pos.x, r.pos.z) } else { f32::MIN };
             let enemy = r.enemy;
             // A wall on the way: it goes off there.
-            if let Some(t) = village::blocks(&self.plan.houses, &self.plan.bridges, before, 12.0).filter_map(|b| b.enter(before, r.pos)).reduce(f32::min) {
+            if let Some(t) = self.plan.houses.walls(&self.plan.bridges, before, r.pos, 0.0).filter_map(|b| b.enter(before, r.pos)).reduce(f32::min) {
                 let pos = before.lerp(r.pos, t);
                 self.rounds.swap_remove(i);
                 if !enemy { self.impact(pos); }
@@ -1309,7 +1316,9 @@ impl World {
     /// The town's cars drive on while somebody can see them.
     fn traffic(&mut self, dt: f32) {
         let (time, me) = (self.clock(), self.body.pos);
+        let shooting = self.plan.city.as_ref().and_then(|c| c.standoff.as_ref()).filter(|s| s.mood == city::Mood::Shooting).map(|s| time - s.opens);
         let Some(t) = &mut self.plan.traffic else { return };
+        if let Some(pos) = shooting.and_then(|since| t.rise(since)) { self.events.push(Event::Torched { pos }); }
         if me.distance(t.site.at) > TRAFFIC_SEEN { return; }
         let site = t.site;
         let others: Vec<Vec2> = self.plan.targets.iter().filter(|t| t.present && t.kind != TargetKind::Man && t.pos.distance(site.at) < 400.0).map(|t| site.inside(t.pos))
@@ -1348,13 +1357,13 @@ impl World {
 
     /// No house or bridge between the two.
     fn unwalled(&self, from: Vec3, to: Vec3) -> bool {
-        village::blocks(&self.plan.houses, &self.plan.bridges, (from + to) * 0.5, from.distance(to) * 0.5).all(|b| b.enter(from, to).is_none())
+        self.plan.houses.walls(&self.plan.bridges, from, to, 0.0).all(|b| b.enter(from, to).is_none())
     }
 
     /// Neither land nor walls between the two.
     fn sees(&self, from: Vec3, to: Vec3, ground: &dyn Ground) -> bool {
         self.unwalled(from, to)
-            && (1..12).all(|s| { let p = from.lerp(to, s as f32 / 12.0); p.y > ground.height(p.x, p.z) })
+            && (1..12).all(|s| { !ground.holds(from.lerp(to, s as f32 / 12.0)) })
     }
 
     fn enemies(&mut self, ground: &dyn Ground, dt: f32) {
@@ -1369,7 +1378,7 @@ impl World {
             // Those round the town keep it closed, not the base.
             if range > if self.plan.city.is_some() { 1100.0 } else { 1600.0 } || self.on_ground { continue; }
             // Line of sight over the terrain.
-            let clear = (1..16).all(|s| { let p = from.lerp(me, s as f32 / 16.0); p.y > ground.height(p.x, p.z) });
+            let clear = (1..16).all(|s| { !ground.holds(from.lerp(me, s as f32 / 16.0)) });
             self.enemy_cooldown[k] -= dt;
             if !clear || self.enemy_cooldown[k] > 0.0 { continue; }
             if self.plan.city.is_some() && !self.sees(from, me, ground) { self.enemy_cooldown[k] = 0.4; continue; }
@@ -1443,7 +1452,7 @@ impl World {
             let car = &mut self.plan.targets[e.car];
             let on_car = car.standing() && car.centre().distance(pos) < 2.4;
             let on_us = self.body.pos.distance(pos) < 4.0;
-            if !on_car && !on_us && pos.y > ground.height(pos.x, pos.z) && age < 7.0 { i += 1; continue; }
+            if !on_car && !on_us && !ground.holds(pos) && age < 7.0 { i += 1; continue; }
             self.rockets.swap_remove(i);
             // Beside the car it still costs something.
             let near = (1.0 - (car.centre().distance(pos) - 2.4).max(0.0) / 6.0).max(0.0);
@@ -1488,6 +1497,13 @@ impl World {
             if p.phase == Phase::Transit { p.phase = Phase::Engage; }
             if !self.plan.targets[e.car].standing() { p.phase = Phase::Failed; }
             else if e.arrived() { p.phase = Phase::Complete; self.events.push(Event::Complete); }
+            return;
+        }
+        if let Some(c) = &self.plan.column {
+            if p.phase == Phase::Transit { p.phase = Phase::Engage; }
+            // Whoever got off is no threat to the house by themselves.
+            if c.gone(&self.plan.targets) { p.phase = Phase::Complete; self.events.push(Event::Complete); }
+            else if c.arrived(&self.plan.targets) { p.phase = Phase::Failed; }
             return;
         }
         let obj = Vec2::new(self.plan.objective.x, self.plan.objective.z);

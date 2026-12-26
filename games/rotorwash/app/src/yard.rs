@@ -72,9 +72,29 @@ pub fn road(centre: Vec2, size: Vec2, height: f32, land: impl Fn(Vec2) -> Option
     track
 }
 
+/// Metres a base's road keeps from another one.
+const APART: f32 = 60.0;
+
+/// End `road` before it comes near `other`, narrowing out as it does anyway.
+pub fn stop_short(road: &mut Track, other: &[Vec3]) {
+    let near = |p: &Vec3| other.iter().any(|o| Vec2::new(o.x - p.x, o.z - p.z).length() < APART);
+    let Some(end) = road.points.iter().position(near) else { return };
+    road.points.truncate(end);
+    road.half.truncate(end);
+    for (i, h) in road.half.iter_mut().enumerate() { *h = h.min(HALF * ((end - i) as f32 / FADE as f32).min(1.0)); }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_road_stops_short_of_another() {
+        let mut t = Track { points: (0..40).map(|k| Vec3::new(k as f32 * 10.0, 0.0, 0.0)).collect(), half: vec![HALF; 40], closed: false };
+        stop_short(&mut t, &[Vec3::new(300.0, 50.0, -20.0), Vec3::new(300.0, 50.0, 0.0)]);
+        assert_eq!((t.points.len(), t.half.len()), (25, 25));
+        assert!(t.half[24] < HALF && t.half[0] == HALF);
+    }
 
     #[test]
     fn a_road_leaves_its_plot_level_and_keeps_out_of_the_water() {

@@ -92,7 +92,7 @@ impl World {
         let along = ((me - before).dot(m.pos - before) / (m.pos - before).length_squared().max(1e-6)).clamp(0.0, 1.0);
         let near = me.distance(before.lerp(m.pos, along));
         let hit = !s.lost && near < HITS && !self.crashed;
-        let (pos, gone) = (m.pos, m.pos.y <= ground.height(m.pos.x, m.pos.z) || s.lost && near > s.least + 40.0 || m.age > 16.0);
+        let (pos, gone) = (m.pos, ground.holds(m.pos) || s.lost && near > s.least + 40.0 || m.age > 16.0);
         s.least = s.least.min(near);
         if hit {
             self.damage += HARM;
