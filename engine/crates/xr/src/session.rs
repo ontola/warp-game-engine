@@ -29,6 +29,27 @@ fn swapchain(session:&xr::Session<xr::Vulkan>,size:[u32;2],layers:u32)->Result<x
         format:ash::vk::Format::R8G8B8A8_SRGB.as_raw() as _,sample_count:1,width:size[0],height:size[1],face_count:1,array_size:layers,mip_count:1})?)
 }
 
+/// The share of a picture (seen with `fov`) that triangles in tangents cover.
+fn covered(fov:&xr::Fovf,vertices:&[[f32;2]],indices:&[u32])->f32 {
+    let at=|i:u32|vertices.get(i as usize).map_or(glam::Vec2::ZERO,|v|glam::Vec2::from(*v));
+    let picture=(fov.angle_right.tan()-fov.angle_left.tan())*(fov.angle_up.tan()-fov.angle_down.tan());
+    indices.chunks_exact(3).map(|t| {let a=at(t[0]);(at(t[1])-a).perp_dot(at(t[2])-a).abs()*0.5}).sum::<f32>()/picture.abs().max(1e-6)
+}
+
+/// Logs how much of each eye's picture the lens never shows, which says what
+/// leaving those pixels out could save. Nothing depends on it.
+fn report_hidden_area(session:&xr::Session<xr::Vulkan>,views:&[xr::View]) {
+    for (i,view) in views.iter().enumerate() {
+        match session.get_visibility_mask_khr(VIEW,i as u32,xr::VisibilityMaskTypeKHR::HIDDEN_TRIANGLE_MESH) {
+            Ok(mask)=>{
+                let vertices:Vec<_>=mask.vertices.iter().map(|v|[v.x,v.y]).collect();
+                log::info!("Eye {i}: the lens hides {:.1}% of the picture ({} triangles), fov {:?}",covered(&view.fov,&vertices,&mask.indices)*100.0,mask.indices.len()/3,view.fov);
+            }
+            Err(e)=>log::warn!("lens mask of eye {i}: {e}"),
+        }
+    }
+}
+
 /// The OpenXR session's frame loop until the runtime or `stop` ends it.
 pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut game:impl Game, stop:Arc<AtomicBool>, present:Present)->Result<()> {
     let available=entry.enumerate_extensions()?;
@@ -38,6 +59,7 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
     #[cfg(target_os = "android")] { extensions.khr_android_create_instance=true; }
     extensions.fb_display_refresh_rate=available.fb_display_refresh_rate;
     extensions.ext_performance_settings=available.ext_performance_settings;
+    extensions.khr_visibility_mask=available.khr_visibility_mask;
     let instance=entry.create_instance(&xr::ApplicationInfo {application_name:game.name(),application_version:1,
         engine_name:"Warp",engine_version:1,api_version:xr::Version::new(1,0,0)},&extensions,&[],platform)?;
     let system=instance.system(xr::FormFactor::HEAD_MOUNTED_DISPLAY)?;
@@ -147,7 +169,10 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
         let tracking=Tracking {eyes:std::array::from_fn(|i|Eye {pose:pose(views[i].pose),fov:[views[i].fov.angle_left,views[i].fov.angle_right,views[i].fov.angle_up,views[i].fov.angle_down]}),
             head:pose(h.pose),aim,left_aim,hands,squeeze,controls,turn,focused,recentered:std::mem::take(&mut recentered)};
         if game.quit() { session.request_exit()?; let _turn=bridge.gpu.queue_turn(); stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?; continue; }
-        if frames==0 {log::info!("Drawing first native Warp stereo frame");}
+        if frames==0 {
+            if extensions.khr_visibility_mask {report_hidden_area(&session,&views);} else {log::info!("Runtime reports no lens mask (XR_KHR_visibility_mask)");}
+            log::info!("Drawing first native Warp stereo frame");
+        }
         let acquire_start=Instant::now();
         // The runtime submits to the game's queue: nobody else may meanwhile.
         let (color_index,right_index,ui_index)={let _turn=bridge.gpu.queue_turn();
@@ -249,4 +274,20 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
     }
     bridge.gpu.wait();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_corner_triangle_hides_its_share_of_the_picture() {
+        let side=std::f32::consts::FRAC_PI_4;
+        let fov=xr::Fovf{angle_left:-side,angle_right:side,angle_up:side,angle_down:-side};
+        // Half of one quarter of the picture, in either winding.
+        let corner=[[1.0,1.0],[0.0,1.0],[1.0,0.0]];
+        assert!((covered(&fov,&corner,&[0,1,2])-0.125).abs()<1e-5);
+        assert!((covered(&fov,&corner,&[0,2,1])-0.125).abs()<1e-5);
+        assert_eq!(covered(&fov,&[],&[]),0.0);
+    }
 }
