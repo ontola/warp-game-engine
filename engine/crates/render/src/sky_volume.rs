@@ -318,6 +318,12 @@ impl SkyVolumeSlot {
         if let Some(passes) = state.passes.as_mut() { passes.targets.iter_mut().flatten().for_each(|t| t.prev_vp = None); }
     }
 
+    /// Ground colour the baked sky's lower half was lit with; zero without
+    /// a baked atmosphere.
+    pub fn ground_albedo(&self) -> Vec3 {
+        self.0.lock().unwrap().tables.as_ref().map_or(Vec3::ZERO, |t| t.model.ground_albedo.as_vec3())
+    }
+
     /// Vary the light on the clouds without replacing weather LUTs or resetting history.
     pub fn set_ambient(&self, upper: Vec3, ground: Vec3) {
         self.0.lock().unwrap().ambient = Some([upper, ground]);

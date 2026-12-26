@@ -7050,6 +7050,9 @@ impl Renderer {
         sh[0][3] = light.snow.clamp(0.0, 1.0);
         // Only opted-in skies use texture alpha to hide stars and the sun.
         sh[1][3] = if self.sky_backdrop { 1.0 } else { 0.0 };
+        // The ground colour in the sky's lower half (shade.wgsl land_shade).
+        let ground = self.sky_volume.ground_albedo();
+        for k in 0..3 { sh[2 + k][3] = ground[k]; }
         let sky_volume = light.sky_volume.and_then(|s| s.validated().ok());
         let aerial_on = sky_volume.is_some_and(|s| s.aerial);
         let cloud_uniforms = sky_volume.map_or(([0.0; 4], [0.0; 4]), |s| s.shade_uniforms(light.time));

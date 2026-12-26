@@ -21,19 +21,21 @@ fn world_terrain_sun_query(p:vec3<f32>,surface_n:vec3<f32>,representation_error:
     return terrain_trace_upward(heightfield,origin,light.sun_dir.xyz,0.01,u32(world_visibility.params.y));
 }
 
-// Baked sun visibility (green of the heightfield), bilinear; 1 outside it.
-fn world_terrain_baked_sun(p:vec3<f32>)->f32 {
-    let g=(p.xz-gi.hf.xy)/gi.hf.z;
+// Height (x) and baked sun visibility (y) of the heightfield, bilinear; far
+// below everything and in the sun outside it.
+fn world_terrain_baked_height_sun(xz:vec2<f32>)->vec2<f32> {
+    let g=(xz-gi.hf.xy)/gi.hf.z;
     let d=vec2<i32>(gi.hf_dims.xy);
     let i=vec2<i32>(floor(g));
-    if any(i<vec2<i32>(0)) || any(i>=d-1) {return 1.0;}
+    if any(i<vec2<i32>(0)) || any(i>=d-1) {return vec2<f32>(-1e6,1.0);}
     let f=g-vec2<f32>(i);
-    let a=textureLoad(heightfield,i,0).g;
-    let b=textureLoad(heightfield,i+vec2<i32>(1,0),0).g;
-    let c=textureLoad(heightfield,i+vec2<i32>(0,1),0).g;
-    let e=textureLoad(heightfield,i+vec2<i32>(1,1),0).g;
+    let a=textureLoad(heightfield,i,0).rg;
+    let b=textureLoad(heightfield,i+vec2<i32>(1,0),0).rg;
+    let c=textureLoad(heightfield,i+vec2<i32>(0,1),0).rg;
+    let e=textureLoad(heightfield,i+vec2<i32>(1,1),0).rg;
     return mix(mix(a,b,f.x),mix(c,e,f.x),f.y);
 }
+fn world_terrain_baked_sun(p:vec3<f32>)->f32 { return world_terrain_baked_height_sun(p.xz).y; }
 
 // The scene baked its terrain sun visibility (world_visibility.rs): the
 // trace and its 64-entry stack are compiled out of the pipeline, not just

@@ -2012,6 +2012,42 @@ fn canopy_bounce(ny: f32, broad: f32, sky: vec2<f32>) -> f32 {
     return 1.0 + 0.6 * ny * broad * (1.0 - clamp(max(sky.x, sky.y), 0.0, 1.0));
 }
 
+/// The part of `sky_irradiance(n)` that does not reach a thing standing on
+/// baked terrain at `p`. The baked sky knows no land: its lower half is
+/// ground in full sun and its horizon is open. In a valley in the shade of a
+/// mountain both are wrong, and walls, which see little else, shone. Looks
+/// at the terrain left and right of where the surface faces: near by for the
+/// ground it sees, farther out for the slopes that hide the sky, with the sun
+/// that is baked on them. The land itself and its plants keep the open sky.
+fn land_shade(p: vec3<f32>, n: vec3<f32>, flags: u32) -> vec3<f32> {
+    let albedo = vec3<f32>(light.sh[2].w, light.sh[3].w, light.sh[4].w);
+    let side = length(n.xz);
+    if world_visibility.params.w <= 0.5 || (flags & (1u | 2u | 4u | 8u | 64u | 512u)) != 0u || side < 0.05 || albedo.g <= 0.0 { return vec3<f32>(0.0); }
+    let sun = light.sun_color.rgb * light.sun_dir.w * max(light.sun_dir.y, 0.0);
+    let up = sky_irradiance(vec3<f32>(0.0, 1.0, 0.0));
+    let f = n.xz / side;
+    var ground_lit = world_terrain_baked_height_sun(p.xz).y;
+    var hidden = 0.0;
+    var slope_lit = 0.0;
+    for (var k = -1.0; k < 2.0; k += 2.0) {
+        let d = (f + k * vec2<f32>(-f.y, f.x)) * 0.7071;
+        let near = world_terrain_baked_height_sun(p.xz + d * 80.0);
+        let mid = world_terrain_baked_height_sun(p.xz + d * 300.0);
+        let far = world_terrain_baked_height_sun(p.xz + d * 1000.0);
+        ground_lit += near.y;
+        let t = max(max((mid.x - p.y) / 300.0, (far.x - p.y) / 1000.0), 0.0);
+        // Share of an even sky's light on a wall that comes from below the
+        // slope's edge.
+        let share = (atan(t) + t / (1.0 + t * t)) * 0.63662 * 0.5;
+        hidden += share;
+        slope_lit += share * 0.5 * (mid.y + far.y);
+    }
+    let below = (0.5 - 0.5 * n.y) * (1.0 - ground_lit / 3.0);
+    // The slope gives back what falls on it, like the ground.
+    let behind = max(up * hidden - albedo * (up * hidden + sun * slope_lit), vec3<f32>(0.0)) * 0.5 * side;
+    return albedo * sun * below + behind;
+}
+
 fn sky_irradiance(n: vec3<f32>) -> vec3<f32> {
     let c1 = 0.429043;
     let c2 = 0.511664;
@@ -2662,13 +2698,11 @@ fn perturb_xz(n: vec3<f32>, xy: vec2<f32>) -> vec3<f32> {
 // rot * uv turns back with rot (the v flip makes the inverse rot again).
 fn triplanar_n(l: i32, p: vec3<f32>, n: vec3<f32>, tw: vec3<f32>, scale: f32, rot: mat2x2<f32>, shift: f32) -> vec3<f32> {
     let k = 1.0 / scale;
-    let x = rot * nrm(l, rot * p.zy * k + shift, rot * fp.dx.zy * k, rot * fp.dy.zy * k);
-    let y = rot * nrm(l, rot * p.xz * k + shift, rot * fp.dx.xz * k, rot * fp.dy.xz * k);
-    let z = rot * nrm(l, rot * p.xy * k + shift, rot * fp.dx.xy * k, rot * fp.dy.xy * k);
-    let nx = perturb(n, x, vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, -1.0, 0.0));
-    let ny = perturb(n, y, vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, -1.0));
-    let nz = perturb(n, z, vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, -1.0, 0.0));
-    return safe_normalize(nx * tw.x + ny * tw.y + nz * tw.z);
+    var acc = vec3<f32>(0.0);
+    if tw.x > 0.0 { acc += perturb(n, rot * nrm(l, rot * p.zy * k + shift, rot * fp.dx.zy * k, rot * fp.dy.zy * k), vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, -1.0, 0.0)) * tw.x; }
+    if tw.y > 0.0 { acc += perturb(n, rot * nrm(l, rot * p.xz * k + shift, rot * fp.dx.xz * k, rot * fp.dy.xz * k), vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, -1.0)) * tw.y; }
+    if tw.z > 0.0 { acc += perturb(n, rot * nrm(l, rot * p.xy * k + shift, rot * fp.dx.xy * k, rot * fp.dy.xy * k), vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, -1.0, 0.0)) * tw.z; }
+    return safe_normalize(acc);
 }
 
 // World directions of the mesh uv on a triangle: (dP/du, -dP/dv).
@@ -2686,10 +2720,12 @@ fn uv_frame(e1: vec3<f32>, e2: vec3<f32>, vi: array<u32, 3>) -> array<vec3<f32>,
 // Triplanar: three planar projections of `scale` metres, blended by tw.
 fn triplanar(l: i32, p: vec3<f32>, tw: vec3<f32>, scale: f32, rot: mat2x2<f32>, shift: f32) -> vec3<f32> {
     let k = 1.0 / scale;
-    let x = tex_w(l, rot * p.zy * k + shift, rot * fp.dx.zy * k, rot * fp.dy.zy * k).rgb;
-    let y = tex_w(l, rot * p.xz * k + shift, rot * fp.dx.xz * k, rot * fp.dy.xz * k).rgb;
-    let z = tex_w(l, rot * p.xy * k + shift, rot * fp.dx.xy * k, rot * fp.dy.xy * k).rgb;
-    return x * tw.x + y * tw.y + z * tw.z;
+    // A plane without weight isn't sampled.
+    var c = vec3<f32>(0.0);
+    if tw.x > 0.0 { c += tex_w(l, rot * p.zy * k + shift, rot * fp.dx.zy * k, rot * fp.dy.zy * k).rgb * tw.x; }
+    if tw.y > 0.0 { c += tex_w(l, rot * p.xz * k + shift, rot * fp.dx.xz * k, rot * fp.dy.xz * k).rgb * tw.y; }
+    if tw.z > 0.0 { c += tex_w(l, rot * p.xy * k + shift, rot * fp.dx.xy * k, rot * fp.dy.xy * k).rgb * tw.z; }
+    return c;
 }
 
 // The change in the mesh uv for a step d on the triangle (p0, e1, e2).
@@ -5217,7 +5253,8 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
         // Both local contact models attenuate diffuse skylight. The accepted
         // edge field separately affects incident sun; headlights, bounce,
         // environment reflection, emission and fog are unchanged.
-        var ambient=(sky_irradiance(n)*sky_vis*meadow_ground_sky*meadow_edge.x+bounce*(1.0-sky_vis))*ao*contact.x;
+        let open_sky=max(sky_irradiance(n)-land_shade(p,n,m.flags),vec3<f32>(0.0));
+        var ambient=(open_sky*sky_vis*meadow_ground_sky*meadow_edge.x+bounce*(1.0-sky_vis))*ao*contact.x;
         // The sun on the lids, the nose and the cheek lights the eye between
         // them, and the white passes some on from its lit side.
         if horizon_blur > 0.0 {
@@ -5237,7 +5274,7 @@ fn full_light(g: FullPixel, s: FullSurface, q: LightPoint, sun_vis: vec2<f32>, c
             // the cached diffuse return from static surfaces under unit sky.
             let returned=sky_irradiance(vec3<f32>(0.0,1.0,0.0))*room.y
                 +light.sun_color.rgb*light.sun_dir.w*max(room.z,0.0);
-            let corrected=(sky_irradiance(n)*sky_vis*meadow_ground_sky*meadow_edge.x*access
+            let corrected=(open_sky*sky_vis*meadow_ground_sky*meadow_edge.x*access
                 +bounce*(1.0-sky_vis)+returned+cached.emission*light.anim.y)*ao*contact.x;
             // Reflections of the sky are as occluded as the diffuse sky:
             // scale the environment by how much of the open-air ambient
@@ -5777,12 +5814,12 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
 // (albedo, normal, sun visibility, emission) is known.
 fn light_simple_surface(px:vec2<i32>, p:vec3<f32>, n:vec3<f32>, dir:vec3<f32>, base:vec3<f32>, sun_vis:f32, surface_emit:vec3<f32>,
         m:Material, inst_flags:u32, instance:u32, material_index:u32, tile_lights:u32) {
-    light_simple_rest(px, p, n, dir, base, surface_emit, m, inst_flags, instance, material_index, tile_lights, simple_ambient_radiance(p, n, base, sun_vis));
+    light_simple_rest(px, p, n, dir, base, surface_emit, m, inst_flags, instance, material_index, tile_lights, simple_ambient_radiance(p, n, base, sun_vis, m.flags));
 }
 
 // Sky, GI and sun on the surface (the ambient half of KERN_SPLIT_SHADE=2).
-fn simple_ambient_radiance(p:vec3<f32>, n:vec3<f32>, base:vec3<f32>, sun_vis:f32) -> vec3<f32> {
-    var ambient=sky_irradiance(n);
+fn simple_ambient_radiance(p:vec3<f32>, n:vec3<f32>, base:vec3<f32>, sun_vis:f32, flags:u32) -> vec3<f32> {
+    var ambient=max(sky_irradiance(n)-land_shade(p,n,flags),vec3<f32>(0.0));
     if FEATURE_IRRADIANCE && gi.params.w > 0.0 {
         let cached=irradiance_sample(p+n*0.05,n);
         let room=cached.value;
@@ -5890,7 +5927,7 @@ fn shade_compact_light(@builtin(global_invocation_id) gid:vec3<u32>, @builtin(lo
 fn shade_compact_ambient(@builtin(global_invocation_id) gid:vec3<u32>) {
     let s = split_pixel(gid);
     if !s.ok {return;}
-    textureStore(ambient_out, s.px, vec4<f32>(min(simple_ambient_radiance(s.p, s.n, s.base, s.sun_vis), vec3<f32>(65504.0)), 1.0));
+    textureStore(ambient_out, s.px, vec4<f32>(min(simple_ambient_radiance(s.p, s.n, s.base, s.sun_vis, material(s.material_index).flags), vec3<f32>(65504.0)), 1.0));
 }
 @compute @workgroup_size(8, 8)
 fn shade_compact_lamps(@builtin(global_invocation_id) gid:vec3<u32>, @builtin(local_invocation_index) lane:u32) {
