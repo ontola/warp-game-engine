@@ -900,7 +900,17 @@ impl ClusterMesh {
         let bounds: Vec<_> = near.clusters.iter().chain(&far.clusters).map(|c| c.cull).collect();
         let mut out = near.with_coarse(far, error);
         for (c, own) in out.clusters.iter_mut().zip(bounds) { c.cull = own; }
-        out.compact()
+        out.compact().shared()
+    }
+
+    /// Each vertex once: the walls of the near version are those of the far one.
+    fn shared(mut self) -> ClusterMesh {
+        let mut seen = std::collections::HashMap::<[u8; std::mem::size_of::<Vertex>()], u32>::with_capacity(self.vertices.len());
+        let mut kept = Vec::with_capacity(self.vertices.len());
+        let to: Vec<u32> = self.vertices.iter().map(|v| *seen.entry(bytemuck::cast(*v)).or_insert_with(|| { kept.push(*v); kept.len() as u32 - 1 })).collect();
+        self.vertices = kept;
+        for v in &mut self.cluster_verts { *v = to[*v as usize]; }
+        self
     }
 
     /// Only the vertices and triangles its clusters use: a joined mesh carries those

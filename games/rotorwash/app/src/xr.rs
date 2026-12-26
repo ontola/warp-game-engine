@@ -389,12 +389,21 @@ impl VrGame {
             super::waypoint_marks(list, world, &project, |p| { let d = looking * (p - head.position); Vec3::new(d.x, d.y, -d.z) },
                 head.position, centre, [HUD_SIZE[0] as f32 * 0.46 * k, HUD_SIZE[1] as f32 * 0.44 * k], Some(EYE_SEES.map(|t| t * k * PER_TANGENT)), 0.85 * k, project(along(head.orientation * Vec3::NEG_Z)).or(Some([-1e4; 2])), clip);
         }
+        self.threat(list, eye, &project, head, k, alpha, clip);
         // Whom they have found, the same marks as the gunner's.
         super::friend_marks(list, world, &project, head.position, alpha, k / SPAN, clip);
         super::enemy_marks(list, world, &project, head.position, alpha, k / SPAN, clip);
         super::pointed_mark(list, world, &project, k / SPAN, clip);
         if self.game.views[0].seat == Seat::Pilot { super::gunner_cross(list, world, &project, k, clip); }
         if world.flying == Some(Seat::Pilot) && self.game.views[0].seat == Seat::Pilot { super::hellfire_mark(list, world, &project, None, k, clip); }
+    }
+
+    /// The missile that comes for them, round the middle of where the head looks.
+    fn threat(&self, list: &mut HudDrawList, eye: &Eye, project: &impl Fn(Vec3) -> Option<[f32; 2]>, head: Pose, k: f32, alpha: f32, clip: [f32; 4]) {
+        let Some(centre) = project(eye.pose.position + head.orientation * Vec3::NEG_Z * 1.0e5) else { return };
+        let looking = head.orientation.inverse();
+        super::threat_mark(list, &self.game.world, project, |p| { let d = looking * (p - head.position); Vec3::new(d.x, d.y, -d.z) },
+            centre, [0.46, 0.40].map(|t| t * k * PER_TANGENT), alpha, k, clip);
     }
 
     /// The same for a gunner who aims with their own eyes: also who is found,
@@ -426,6 +435,7 @@ impl VrGame {
         super::friend_marks(list, world, &project, head.position, alpha, k, clip);
         super::enemy_marks(list, world, &project, head.position, alpha, k, clip);
         super::pointed_mark(list, world, &project, k, clip);
+        self.threat(list, eye, &project, head, k * SPAN, alpha, clip);
         let looking = head.orientation.inverse();
         if let Some(centre) = project(eye.pose.position + head.orientation * Vec3::NEG_Z * 1.0e5) {
             super::waypoint_marks(list, world, &project, |p| { let d = looking * (p - head.position); Vec3::new(d.x, d.y, -d.z) },

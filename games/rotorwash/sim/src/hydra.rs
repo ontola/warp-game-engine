@@ -109,7 +109,8 @@ impl World {
 
     pub(crate) fn hydra_bursts(&mut self, pos: Vec3) {
         self.events.push(Event::RocketBurst { pos });
-        self.among_people(pos, true);
+        self.crumble(pos, crate::ruin::ROCKET);
+        self.among_people(pos, true, true);
         self.blast_trees(pos, crate::timber::ROCKET);
         for (k, t) in self.plan.targets.iter_mut().enumerate().filter(|(_, t)| t.alive()) {
             let d = t.centre().distance(pos);

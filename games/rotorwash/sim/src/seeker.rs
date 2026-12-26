@@ -103,6 +103,7 @@ impl World {
         if gone && !hit && !s.lost { self.events.push(Event::Shaken { pos }); }
         if hit || gone {
             self.events.push(Event::RocketBurst { pos });
+            self.among_people(pos, true, false);
             self.seekers.up = None;
             self.seekers.wait = PAUSE[0] + PAUSE[1] * self.random();
         } else { self.seekers.up = Some(s); }

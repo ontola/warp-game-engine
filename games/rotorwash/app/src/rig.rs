@@ -4,7 +4,7 @@
 //! of scene instances.
 use glam::{Affine3A, Quat, Vec2, Vec3};
 use crate::art::{self, Paints};
-use crate::{camp, city, village, kit, models};
+use crate::{camp, city, village, kit, models, ruins};
 use render::headlights::LocalLight;
 use render::cluster::{ClusterMesh, Part};
 use render::primitives::{self, Primitive};
@@ -69,6 +69,10 @@ enum Pose {
     Mess { n: usize, hot: bool },
     /// A hole in a building, and the rubble under one.
     Breach(usize),
+    /// Building `k`, for as long as it is whole.
+    House(usize),
+    /// The `n`th piece of those that are not.
+    Cell(usize),
     Heap(usize),
     /// A car of the town's traffic, if there are that many.
     Traffic { k: usize, hot: bool },
@@ -170,6 +174,8 @@ pub struct Layout {
     men: Vec<crate::soldiers::Meshes>,
     soldiers: Soldiers,
     blood: Vec<crate::soldiers::Stain>,
+    /// The pieces of each kind of building in each paint, and what always stays.
+    cells: std::collections::HashMap<(HouseKind, u8), (Vec<usize>, usize)>,
     /// Holes in buildings by shape.
     breaches: Vec<usize>,
     /// By ground and shape.
@@ -513,16 +519,41 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         }
     };
     let mut homes = std::collections::HashMap::new();
-    for h in world.plan.houses.iter() {
+    let mut cells = std::collections::HashMap::new();
+    let rooms = {
+        let mut add = |tint: [f32; 3]| scene.add_material(Material { tint, layer: cloth, roughness: 0.95, flags: 0, scale: 1.0, metal: 0.0 });
+        ruins::Inside { core: add([0.30, 0.17, 0.12]), slab: add([0.24, 0.19, 0.14]), papers: [add([0.36, 0.30, 0.20]), add([0.20, 0.23, 0.19]), add([0.34, 0.20, 0.13]), add([0.27, 0.24, 0.19])] }
+    };
+    for (n, h) in world.plan.houses.iter().enumerate() {
         // Its other paints are the same shape in other materials.
         let (first, was) = *homes.entry((h.kind, 0)).or_insert_with(|| { let look = urban(scene, h.kind, 0); (scene.add_mesh(&village::mesh(&village::shape(h.kind, &look))), look) });
         let (mesh, _) = *homes.entry((h.kind, h.paint)).or_insert_with(|| { let look = urban(scene, h.kind, h.paint); (scene.mesh_with_materials(first, &was.to(&look)), look) });
-        pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-h.heading), h.at), ..piece(mesh, Pose::World) });
+        if !cells.contains_key(&(h.kind, h.paint)) {
+            if !cells.contains_key(&(h.kind, 0)) {
+                let (made, base) = ruins::pieces(h.kind, &was, &rooms);
+                let base = if base.is_empty() { vec![village::flat(was.stone, &[Vec3::ZERO, Vec3::X * 0.02, Vec3::Z * 0.02])] } else { base };
+                if std::env::var_os("RW_COUNT").is_some() { eprintln!("{:?}: {} pieces, {} vertices, {} clusters", h.kind, made.len(), made.iter().map(|m| m.vertices.len()).sum::<usize>(), made.iter().map(|m| m.clusters.len()).sum::<usize>()); }
+                let made = scene.add_meshes_out_of(homes[&(h.kind, 0)].0, &made);
+                cells.insert((h.kind, 0), (made, scene.add_mesh(&village::mesh(&base))));
+            }
+            if h.paint != 0 {
+                let ((made, base), look) = (cells[&(h.kind, 0)].clone(), was.to(&homes[&(h.kind, h.paint)].1));
+                let made = made.iter().map(|m| scene.mesh_with_materials(*m, &look)).collect();
+                cells.insert((h.kind, h.paint), (made, scene.mesh_with_materials(base, &look)));
+            }
+        }
+        pieces.push(Piece { shadow: true, alt: Some(cells[&(h.kind, h.paint)].1), local: ruins::stands(h), ..piece(mesh, Pose::House(n)) });
     }
+    if !world.plan.houses.is_empty() { for n in 0..rotorwash::ruin::PIECES { pieces.push(Piece { shadow: true, ..piece(breaches[0], Pose::Cell(n)) }); } }
     for (k, b) in world.plan.bridges.iter().enumerate() {
         let look = paint(scene, k as u8);
         let mesh = scene.add_mesh(&village::mesh(&village::bridge(b.half, &look)));
         pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-b.heading), b.at), ..piece(mesh, Pose::World) });
+    }
+    for way in &world.plan.decks {
+        let (look, road) = (paint(scene, 2), scene.add_material(Material { tint: [0.17, 0.155, 0.135], layer: coat, roughness: 0.95, flags: 0, scale: 1.0, metal: 0.0 }));
+        let mesh = scene.add_mesh(&village::mesh(&village::viaduct(way, crate::game::ROAD_HALF, road, &look)));
+        pieces.push(Piece { shadow: true, ..piece(mesh, Pose::World) });
     }
     if let Some((site, _)) = &town {
         let look = city::Look::new(scene, coat, cloth, painted.metal);
@@ -610,11 +641,11 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     let people = town.map(|(_, count)| city::people(scene, count + city::EXTRA));
     let meshes = Scene { meshes: scene.meshes.iter().map(copy).collect(), ..Scene::default() };
     for p in &mut pieces {
-        if !matches!(p.pose, Pose::World) { continue; }
+        if !matches!(p.pose, Pose::World | Pose::House(_)) { continue; }
         let flags = if p.shadow { 0 } else { render::scene::NO_SHADOW } | u32::from(p.hide) << render::scene::HIDE_IN_VIEW_SHIFT;
         p.placed = Some(Scene::instance(&meshes.meshes[p.mesh], p.local, flags));
     }
-    Ok(Layout { fingers, breaches, craters, traffic, hints, people, men, soldiers, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
+    Ok(Layout { cells, fingers, breaches, craters, traffic, hints, people, men, soldiers, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
 }
 
 /// Rings of the route shown at once, the sides each is drawn with, and its
@@ -796,8 +827,25 @@ impl Layout {
         let lever = |seat: Seat| Affine3A::from_rotation_translation(tremble(2.0 + seat.index() as f32) * Quat::from_rotation_x(c.collective * 0.35), world.cockpit.eye(seat) + COLLECTIVE);
         let empty = GpuInstance { rows: [[0.0; 4]; 3], sphere: [0.0; 4], first_cluster: 0, cluster_count: 0, scale: 0.0, flags: 0 };
         let mut out = Vec::with_capacity(self.pieces.len());
+        // The buildings that are no longer whole, piece by piece.
+        let houses = &world.plan.houses;
+        let broken: Vec<(usize, usize)> = houses.broken().iter().flat_map(|h| (0..rotorwash::ruin::grid(houses[*h as usize].kind).seeds.len()).map(|c| (*h as usize, c))).collect();
         for (k, p) in self.pieces.iter().enumerate() {
-            if let Some(at) = p.placed { out.push(at); continue; }
+            if let Some(at) = p.placed {
+                let Pose::House(h) = p.pose else { out.push(at); continue };
+                if !houses.broken().contains(&(h as u32)) { out.push(at); continue; }
+                out.push(Scene::instance(&self.meshes.meshes[p.alt.unwrap()], p.local, 0));
+                continue;
+            }
+            if let Pose::Cell(n) = p.pose {
+                let shown = broken.get(n).and_then(|&(h, c)| {
+                    let house = &houses[h];
+                    let at = if houses.ruin(h)?.stands(c) { ruins::stands(house) } else { wrecks.ruins.place(h as u32, house, c, alpha)? };
+                    Some(Scene::instance(&self.meshes.meshes[self.cells[&(house.kind, house.paint)].0[c]], at, 0))
+                });
+                out.push(shown.unwrap_or(empty));
+                continue;
+            }
             let mut mesh = p.mesh;
             let mut hide = p.hide;
             if p.pose.aboard() { hide |= watch.through; }
@@ -811,7 +859,8 @@ impl Layout {
             if blurred && matches!(p.pose, Pose::Rotor | Pose::Tail) { hide = u8::MAX; }
             let xf = match p.pose {
                 Pose::Body => Some(h * p.local),
-                Pose::World => Some(p.local),
+                Pose::World | Pose::House(_) => Some(p.local),
+                Pose::Cell(_) => None,
                 Pose::RotorBlur => blurred.then(|| h * Affine3A::from_translation(world.frame.hub)),
                 Pose::TailBlur => blurred.then(|| h * Affine3A::from_rotation_translation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), Vec3::new(-0.22, 1.21, 4.25) * MODEL_SCALE)),
                 Pose::Crew(seat) => { hide |= watch.seats[seat.index()] | sight_views; Some(h * Affine3A::from_translation(world.cockpit.eye(seat))) }

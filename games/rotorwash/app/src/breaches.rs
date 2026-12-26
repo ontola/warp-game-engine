@@ -56,6 +56,11 @@ impl Breaches {
         }
     }
 
+    /// The wall is gone at these places, and the holes in it.
+    pub fn gone(&mut self, solid: impl Fn(Vec3) -> bool) {
+        for all in [&mut self.large, &mut self.small] { all.retain(|b| solid(b.at - b.out * 0.6)); }
+    }
+
     /// The `n`th place for a hole: where it is drawn for who looks from `eye`,
     /// and its shape.
     pub fn get(&self, n: usize, eye: Vec3) -> Option<(Affine3A, usize)> {

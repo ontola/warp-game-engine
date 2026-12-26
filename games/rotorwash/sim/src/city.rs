@@ -457,8 +457,10 @@ impl Crowd {
     /// everybody within `fright` runs from it, those close by first. How many fell.
     pub fn startle(&mut self, site: &Site, at: Vec3, reach: f32, fright: f32, time: f32) -> u32 {
         let mut fell = 0;
-        self.scares += 1;
         let place = site.inside(at);
+        // One burst of fire is one fright.
+        if reach == 0.0 && self.dangers.iter().any(|d| d.0.distance(place) < 8.0 && time - d.1 < 0.25) { return 0; }
+        self.scares += 1;
         // Shots from about the same place are one place to run from.
         match self.dangers.iter_mut().find(|d| d.0.distance(place) < 8.0) {
             Some(d) => *d = (place, time),
@@ -656,6 +658,15 @@ impl City {
 }
 
 impl Plan {
+    /// The town and who walk there, whatever the sortie.
+    pub fn people(&self) -> Option<&City> { self.city.as_ref().or(self.bystanders.as_ref()) }
+    pub fn people_mut(&mut self) -> Option<&mut City> { self.city.as_mut().or(self.bystanders.as_mut()) }
+    /// The town's people in a sortie elsewhere.
+    pub fn with_bystanders(mut self, def: &Definition, site: Site) -> Self {
+        if self.city.is_none() { self.bystanders = Some(City { site, foes: 0..0, limit: def.limit, standoff: None, hunt: false, crowd: Crowd::new(&site, def.people) }); }
+        self
+    }
+
     /// Add the armed men of the town to the targets, so that the picture of any
     /// sortie has them. It is the sortie when `on`; else none of them is there.
     /// `way`: from the base to the town ([`crate::mission::route`]); `ground`

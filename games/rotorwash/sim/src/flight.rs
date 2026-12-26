@@ -100,6 +100,8 @@ impl Body {
 /// What the ground under a point is.
 pub trait Ground {
     fn height(&self, x: f32, z: f32) -> f32;
+    /// The land itself, under any roof: what drives and walks goes by it.
+    fn land(&self, x: f32, z: f32) -> f32 { self.height(x, z) }
     /// About as high: cheaper, for the computer crew's look at the land,
     /// which keeps metres clear of it.
     fn about(&self, x: f32, z: f32) -> f32 { self.height(x, z) }

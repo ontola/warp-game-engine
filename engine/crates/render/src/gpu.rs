@@ -6,6 +6,10 @@ use web_time::Instant;
 
 /// The most storage buffers per shader stage a device asks for, below
 /// what the adapter offers ([`cap_storage_buffers`]).
+/// The largest piece of a buffer the last device made binds, bytes: for scenes
+/// that are built before anybody hands them the device.
+static BINDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+pub fn largest_binding() -> u64 { BINDS.load(std::sync::atomic::Ordering::Relaxed) }
 static MAX_STORAGE_BUFFERS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
 
 /// Ask devices made from now on for at most `n` storage buffers per shader
@@ -259,6 +263,7 @@ impl Gpu {
             Some(n) => wgpu::Limits { max_sampled_textures_per_shader_stage: limits.max_sampled_textures_per_shader_stage.min(n), ..limits },
             None => limits,
         };
+        BINDS.store(limits.max_storage_buffer_binding_size as u64, std::sync::atomic::Ordering::Relaxed);
         let descriptor = wgpu::DeviceDescriptor {
             label: Some("kern"),
             required_features: features,

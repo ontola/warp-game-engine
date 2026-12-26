@@ -4,6 +4,7 @@
 //! flight controls, and they fly a route to an objective where the gunner
 //! works the nose gun. Deterministic fixed ticks ([`TICK_HZ`]); the app feeds
 //! one [`SeatInput`] per seat and draws [`World`].
+pub mod ruin;
 pub mod city;
 pub mod seeker;
 pub mod timber;
@@ -394,6 +395,8 @@ pub struct World {
     pub tick: u64,
     #[serde(skip)]
     pub events: Vec<Event>,
+    /// Pieces of buildings that came loose in this tick.
+    pub loose: Vec<ruin::Loose>,
     #[serde(skip)]
     enemy_cooldown: Vec<f32>,
     /// What the crew knows of each target, whose turn it is to be looked for, and
@@ -432,7 +435,7 @@ impl World {
             flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, heads: [Vec2::ZERO; 2], prev_heads: [Vec2::ZERO; 2], held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_zoom: 0.0, prev_zoom: 0.0, zooming: 0.0, zoom_to: None, track: None, pointed: None, under: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
             crashed: false, fatal: None, closing: None, mark: None, dragging: false, by_hand: false, on_screen: false, rested: Vec2::ZERO, head_aim: true, missiles: Vec::new(), rockets: Vec::new(), seekers: Default::default(), timber: Default::default(), missiles_left: MISSILES, launch_cooldown: 0.0, weapon: Default::default(), hydras: Vec::new(), hydras_left: hydra::HYDRAS, hydra_aim: None, ripple: 0.0, on_ground: true,
             // Parked with the blades on the diagonals, clear of the windscreen.
-            rotor_azimuth: std::f32::consts::FRAC_PI_4, tail_azimuth: 0.0, prev_rotor: [std::f32::consts::FRAC_PI_4, 0.0], tick: 0, events: Vec::new(),
+            loose: Vec::new(), rotor_azimuth: std::f32::consts::FRAC_PI_4, tail_azimuth: 0.0, prev_rotor: [std::f32::consts::FRAC_PI_4, 0.0], tick: 0, events: Vec::new(),
             enemy_cooldown: vec![3.0; targets], rng: 0x9e37_79b9_7f4a_7c15 }
     }
 
@@ -682,6 +685,7 @@ impl World {
         let dt = 1.0 / TICK_HZ;
         self.tick += 1;
         self.events.clear();
+        self.loose.clear();
         self.prev = self.body;
         self.prev_turret = self.turret;
         self.prev_heads = self.heads;
@@ -843,7 +847,7 @@ impl World {
         self.standoff(dt);
         self.exfil(dt);
         let time = self.clock();
-        if let Some(c) = &mut self.plan.city { let site = c.site; c.crowd.tick(&site, time); }
+        if let Some(c) = self.plan.people_mut() { let site = c.site; c.crowd.tick(&site, time); }
         self.town(ground, dt);
         self.traffic(dt);
         self.spot_enemies(ground, dt);
@@ -1199,14 +1203,21 @@ impl World {
 
     fn missile_bursts(&mut self, pos: Vec3) {
         self.events.push(Event::Burst { pos });
+        self.crumble(pos, ruin::MISSILE);
         self.blast_trees(pos, timber::HELLFIRE);
-        self.among_people(pos, true);
+        self.among_people(pos, true, true);
         for (k, t) in self.plan.targets.iter_mut().enumerate().filter(|(_, t)| t.alive()) {
             let d = t.centre().distance(pos);
             t.health -= if d < MISSILE_KILLS { 2.0 } else { (1.0 - (d - MISSILE_KILLS) / 12.0).max(0.0) * 0.6 };
             if !t.alive() && t.kind == TargetKind::Man { self.events.push(Event::Felled { target: k, from: pos, force: (1.35 - d / 12.0).max(0.1) }); }
             if !t.alive() { self.events.push(Event::Destroyed { target: k }); }
         }
+    }
+
+    /// What stands there breaks; `loose` says which pieces, until the next tick.
+    pub(crate) fn crumble(&mut self, pos: Vec3, (power, reach): (f32, f32)) {
+        if self.plan.houses.is_empty() { return; }
+        self.loose.extend(self.plan.houses.hit(pos, power, reach));
     }
 
     /// What a weapon does where the camera looks, `off` radians beside it
@@ -1245,35 +1256,47 @@ impl World {
             }
         }
         self.events.push(Event::Impact { pos, hit });
-        self.among_people(pos, false);
+        self.crumble(pos, ruin::SHELL);
+        self.among_people(pos, false, true);
         self.blast_trees(pos, timber::SHELL);
     }
 
     /// Seconds on the clock the people in the streets walk by.
     pub fn clock(&self) -> f32 { self.tick as f32 / TICK_HZ }
 
-    /// What goes off in the town does something to the people there.
-    fn among_people(&mut self, pos: Vec3, missile: bool) {
+    /// Somebody shoots there: whoever walks near runs.
+    fn gunfire(&mut self, from: Vec3) { let time = self.clock(); if let Some(c) = self.plan.people_mut() { c.cannon(from, time); }
+        if let Some(t) = &mut self.plan.traffic { t.gunfire(from); }
+    }
+
+    /// What goes off in the town does something to the people there, whether it
+    /// was one of `ours` or not.
+    pub(crate) fn among_people(&mut self, pos: Vec3, missile: bool, ours: bool) {
         let time = self.clock();
         for k in self.plan.traffic.as_mut().map_or(Vec::new(), |t| t.bang(pos, missile)) {
             let at = self.plan.traffic.as_ref().unwrap().place(k, 1.0).0;
             self.events.push(Event::CarHit { pos: at });
             // Somebody was in it.
-            if let Some(c) = &mut self.plan.city { c.crowd.hit += 1; self.events.push(Event::Civilian { pos: at, fell: 1 }); }
+            if let Some(c) = self.plan.people_mut().filter(|_| ours) { c.crowd.hit += 1; self.events.push(Event::Civilian { pos: at, fell: 1 }); }
         }
-        if let Some(e) = &mut self.plan.exfil {
+        if let Some(e) = self.plan.exfil.as_mut().filter(|_| ours) {
             let reach = if missile { city::MISSILE } else { city::SHELL };
             if e.hit(pos, reach, time) > 0 { self.events.push(Event::Team(exfil::Say::Ours)); }
             else if e.step < exfil::Step::Aboard && e.people.iter().any(|f| !f.down && f.pos.distance(pos) < reach + 9.0) { self.events.push(Event::Team(exfil::Say::Close)); }
         }
-        let Some(c) = &mut self.plan.city else { return };
+        let Some(c) = self.plan.people_mut() else { return };
         let fell = if missile { c.missile(pos, time) } else { c.shell(pos, time) };
+        if !ours {
+            c.crowd.hit -= fell;
+            if fell > 0 { self.events.push(Event::Murder { pos }); }
+            return;
+        }
         if fell > 0 { self.events.push(Event::Civilian { pos, fell }); }
         if let Some(s) = c.standoff.as_mut().filter(|s| s.mood < city::Mood::Shooting) {
             // Our shell among them before they did anything.
             if fell > 0 { s.first = true; } else if s.square.distance(pos) < 160.0 { self.events.push(Event::HoldFire); }
         }
-        if c.loss().is_some() && self.progress.phase == Phase::Engage { self.progress.phase = Phase::Failed; }
+        if c.loss().is_some() && matches!(self.progress.phase, Phase::Transit | Phase::Engage) { self.progress.phase = Phase::Failed; }
     }
 
     /// The soldiers and the marchers: warning shots, then they take aim, then
@@ -1320,7 +1343,10 @@ impl World {
                 if let Some(at) = self.plan.city.as_mut().and_then(|c| c.volley(from, luck[0], time)) { self.events.push(Event::Murder { pos: at }); aim = at + Vec3::Y; }
             }
             // Who shoots at people is who they run from; the shots in the air only warn.
-            else if shooting && let Some(c) = &mut self.plan.city { c.rifle(from, time); }
+            else if shooting {
+                if let Some(c) = &mut self.plan.city { c.rifle(from, time); }
+                if let Some(t) = &mut self.plan.traffic { t.gunfire(from); }
+            }
             let way = (aim - from).normalize_or(Vec3::Y);
             self.rounds.push(Round { pos: from + way * 1.2, vel: way * 700.0, age: 0.0, enemy: true, heavy: false });
         }
@@ -1441,7 +1467,7 @@ impl World {
         let go = matches!(self.progress.phase, Phase::Transit | Phase::Engage);
         let was = self.plan.targets[e.car].standing();
         for t in &mut self.plan.targets { t.still(); }
-        let shots = e.step(&mut self.plan.targets, self.body.pos, go, dt, |x, z| ground.height(x, z));
+        let shots = e.step(&mut self.plan.targets, self.body.pos, go, dt, |x, z| ground.land(x, z));
         for shot in shots {
             let to = shot.at - shot.from;
             if shot.rocket {
@@ -1450,11 +1476,13 @@ impl World {
                 let vel = (to.normalize_or(Vec3::Y) + off).normalize() * escort::ROCKET_SPEED;
                 self.rockets.push(Missile { pos: shot.from, prev: shot.from, vel, age: 0.0, target: None, at: shot.at, laser: false });
                 self.events.push(Event::Rocket { pos: shot.from });
+                self.gunfire(shot.from);
                 continue;
             }
             let spread = Vec3::new(self.random() - 0.5, self.random() - 0.3, self.random() - 0.5) * 0.05;
             self.rounds.push(Round { pos: shot.from, vel: (to.normalize_or(Vec3::Y) + spread).normalize() * 700.0, age: 0.0, enemy: true, heavy: false });
             self.events.push(Event::EnemyShot { target: shot.target });
+            self.gunfire(shot.from);
         }
         self.fly_rockets(&mut e, ground, dt);
         let village = self.plan.village;
@@ -1503,6 +1531,7 @@ impl World {
                 if self.damage >= 1.0 && !self.crashed { self.break_up(); }
             }
             self.events.push(Event::RocketBurst { pos });
+            self.among_people(pos, true, false);
         }
     }
 

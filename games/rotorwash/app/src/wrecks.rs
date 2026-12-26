@@ -65,6 +65,10 @@ pub struct Wrecks {
     /// Where shells and missiles hit the ground.
     pub craters: crate::craters::Craters,
     pub breaches: crate::breaches::Breaches,
+    /// Pieces of buildings.
+    pub ruins: crate::ruins::Falling,
+    /// Holes in them that burn: where, and since when.
+    pub fires: Vec<(Vec3, f32)>,
     /// Trees on their way down.
     pub falling: Vec<Falling>,
 }
@@ -96,7 +100,7 @@ pub fn between(t: &Target, alpha: f32) -> Affine3A {
 impl Wrecks {
     /// Whole vehicles; `parts` gives the parts of each kind.
     pub fn new(targets: &[Target], parts: impl Fn(TargetKind) -> Vec<Shell>) -> Self {
-        Self { vehicles: targets.iter().map(|t| { let parts = parts(t.kind); Vehicle { loose: vec![None; parts.len()], scorched: vec![false; parts.len()], phys: None, parts } }).collect(), seed: 0x9e37_79b9, bodies: Bodies::new(targets.len()), craters: Default::default(), breaches: Default::default(), falling: Vec::new() }
+        Self { vehicles: targets.iter().map(|t| { let parts = parts(t.kind); Vehicle { loose: vec![None; parts.len()], scorched: vec![false; parts.len()], phys: None, parts } }).collect(), seed: 0x9e37_79b9, bodies: Bodies::new(targets.len()), craters: Default::default(), breaches: Default::default(), ruins: Default::default(), fires: Vec::new(), falling: Vec::new() }
     }
 
     /// -1 to 1.

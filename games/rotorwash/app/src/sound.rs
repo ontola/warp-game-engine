@@ -44,6 +44,8 @@ pub struct Sounds {
     vel: Vec3,
     /// How hard the blades slap, eased.
     slap: f32,
+    /// The missile or rocket that is flying past has been heard.
+    passed: Vec<Vec3>,
     /// Seconds to the next warble of the missile warning.
     threat: f32,
     /// Seconds to the next beep of the ground warning.
@@ -76,7 +78,7 @@ impl Sounds {
         }
         // A small hard cabin round the crew.
         tx.room(0.35, 0.6, 0.35);
-        Ok(Self { tx, patches, machine: None, horn: None, failed: None, down: None, caution: false, dc: false, locked: false, tracked: false, arm: false, vel: Vec3::ZERO, slap: 0.0, threat: 0.0, beep: 0.0, plays: 0, level: 1.0, damage: 0.0, scares: 0, hush: [0.0; 2], chant: 0.0 })
+        Ok(Self { tx, patches, machine: None, horn: None, failed: None, down: None, caution: false, dc: false, locked: false, tracked: false, arm: false, vel: Vec3::ZERO, slap: 0.0, passed: Vec::new(), threat: 0.0, beep: 0.0, plays: 0, level: 1.0, damage: 0.0, scares: 0, hush: [0.0; 2], chant: 0.0 })
     }
 
     fn play(&mut self, name: &str, params: &[(&str, f32)], play: Play) -> Option<Handle> {
@@ -230,7 +232,13 @@ impl Sounds {
                 _ => {}
             }
         }
-        let scares = world.plan.city.as_ref().map_or(0, |c| c.crowd.scares);
+        // A building comes down.
+        let falls = world.loose.iter().filter(|l| !l.blown).count();
+        if falls >= 8 {
+            let from = world.plan.houses[world.loose.iter().find(|l| !l.blown).unwrap().house as usize].at + Vec3::Y * 6.0;
+            self.play("collapse", &[], Play { place: Place::At((world.body.rot.inverse() * (from - world.body.pos)).to_array()), sound_delay: true, reverb: 0.05, lfe: 0.8, falloff: Falloff { reference: 90.0, max: 6000.0, ..Default::default() }, occlusion: if outside { 0.0 } else { 0.25 }, ..Default::default() }.db(-3.0 + 6.0 * (falls as f32 / 90.0).min(1.0)));
+        }
+        let scares = world.plan.people().map_or(0, |c| c.crowd.scares);
         for h in &mut self.hush { *h -= 1.0 / rotorwash::TICK_HZ; }
         if let Some(pos) = fright.filter(|_| scares > self.scares) {
             let there = |db: f32| Play { place: Place::At((world.body.rot.inverse() * (pos - world.body.pos)).to_array()), spread: 0.4, sound_delay: true, reverb: 0.1,
@@ -270,6 +278,23 @@ impl Sounds {
         }
         // From end to end, and over itself when it is almost there.
         self.threat -= 1.0 / TICK_HZ;
+        // What flies past swells up to the moment it is nearest: started that much ahead.
+        let me = world.body.pos;
+        let shots: Vec<_> = world.seekers.up.iter().map(|s| &s.body).chain(&world.rockets).collect();
+        // Known by where it was a tick ago.
+        let mut heard = Vec::new();
+        for m in shots {
+            if self.passed.contains(&m.prev) { heard.push(m.pos); continue; }
+            let (off, vel) = (m.pos - me, m.vel - world.body.vel);
+            let due = -off.dot(vel) / vel.length_squared().max(1.0);
+            let miss = (off + vel * due).length();
+            if !(0.0..0.34).contains(&due) || miss > 60.0 || vel.length() < 50.0 { continue; }
+            heard.push(m.pos);
+            // On the side it passes, a little behind already.
+            let at = world.body.rot.inverse() * (off + vel * (due + 0.02));
+            self.play("flyby", &[], Play { place: Place::At(at.to_array()), spread: 0.5, lfe: 0.9, reverb: 0.05, falloff: Falloff { reference: 14.0, max: 6000.0, ..Default::default() }, ..Default::default() }.db(5.0));
+        }
+        self.passed = heard;
         if let Some((_, left)) = world.incoming() {
             if self.threat <= 0.0 {
                 self.play("incoming", &[], Play::default().db(-1.0));
@@ -317,7 +342,7 @@ mod tests {
         let mut world = World::new(Cockpit::read(&read("cockpit.luau")).unwrap(), Plan::place(&Definition::read(&read("mission.luau")).unwrap(), base, 0.0, |_, _| 0.0));
         let (tx, mut mix) = synth::mixer(synth::Layout::stereo(), 96, 48_000.0);
         let mut sounds = Sounds::new(tx, &data.join("../sounds")).unwrap();
-        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "ground", "incoming", "engine_fail", "going_down", "lock", "mark", "arm", "radio", "gun", "burst", "explosion", "flak", "hit_1", "hit_2", "hit_3", "hit_4", "slam_1", "slam_2", "down", "crash", "branches",
+        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "ground", "incoming", "flyby", "engine_fail", "going_down", "lock", "mark", "arm", "radio", "gun", "burst", "explosion", "flak", "hit_1", "hit_2", "hit_3", "hit_4", "slam_1", "slam_2", "down", "crash", "branches", "collapse",
             "switch_dead", "pen", "pump", "brake_release", "generator", "servos", "park_release", "light_off", "display", "ready"] {
             assert!(sounds.patches.contains_key(name), "{name} is played but no patch has that name");
         }
