@@ -10,7 +10,7 @@ use render::cluster::Vertex;
 use render::primitives::Primitive;
 use render::crowd::{Crowd, Seat};
 use render::scene::{Material, Scene};
-use rotorwash::city::{blocks, dice, Site, BLOCKS, KERB, PAVED, PITCH, SIZE, SQUARES, STREET};
+use rotorwash::city::{blocks, dice, district, District, Site, BLOCKS, KERB, PAVED, PITCH, SIZE, SQUARES, STREET};
 use std::f32::consts::{PI, TAU};
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 { Vec3::new(x, y, z) }
@@ -34,7 +34,7 @@ pub fn site(from: Vec2, taken: &[(Vec2, f32)], sun: Vec3, land: impl Fn(Vec2) ->
             if heights.len() < 35 { continue; }
             let mean = heights.iter().sum::<f32>() / 35.0;
             let worst = heights.iter().map(|h| (h - mean).abs()).fold(0.0, f32::max);
-            let price = worst + p.distance(from) * 0.003;
+            let price = worst + p.distance(from) * 0.02;
             if best.as_ref().is_some_and(|b| price >= b.0) { continue; }
             // A mountain between it and the sun costs as much as a bad slope.
             let shaded = [Vec2::ZERO, SIZE * 0.4, SIZE * -0.4].iter().filter(|q| {
@@ -65,14 +65,14 @@ pub fn level(at: Vec3, land: impl Fn(Vec2) -> Option<f32>) -> Vec3 {
 
 /// Material indices.
 #[derive(Clone, Copy)]
-pub struct Look { pub asphalt: u32, pub paving: u32, pub kerb: u32, pub line: u32, pub stripes: u32, pub metal: u32, pub lamp: u32, pub wood: u32, pub water: u32, pub cloth: [u32; 4], pub fruit: [u32; 3] }
+pub struct Look { pub asphalt: u32, pub paving: u32, pub kerb: u32, pub line: u32, pub stripes: u32, pub grass: u32, pub metal: u32, pub lamp: u32, pub wood: u32, pub water: u32, pub cloth: [u32; 4], pub fruit: [u32; 3] }
 
 impl Look {
     pub fn new(scene: &mut Scene, coat: i32, cloth: i32, metal: u32) -> Self {
         let stripes = crate::bake::stripes(scene, 0.5 / STRIPE, 0.72, 0.075);
         let stripes = scene.add_material(Material { tint: [1.0; 3], layer: stripes, roughness: 1.0, flags: 0, scale: 1.0, metal: 0.0 });
         let mut add = |tint: [f32; 3], layer: i32, roughness: f32| scene.add_material(Material { tint, layer, roughness, flags: 0, scale: 1.0, metal: 0.0 });
-        Look { asphalt: add([0.075, 0.075, 0.08], coat, 0.92), paving: add([0.36, 0.34, 0.31], coat, 0.9), kerb: add([0.44, 0.43, 0.41], coat, 0.9), line: add([0.72, 0.72, 0.70], -1, 0.8), stripes, metal,
+        Look { asphalt: add([0.075, 0.075, 0.08], coat, 0.92), paving: add([0.36, 0.34, 0.31], coat, 0.9), kerb: add([0.44, 0.43, 0.41], coat, 0.9), line: add([0.72, 0.72, 0.70], -1, 0.8), grass: add([0.10, 0.17, 0.045], coat, 0.97), stripes, metal,
             lamp: add([0.75, 0.74, 0.68], -1, 0.4), wood: add([0.24, 0.15, 0.08], cloth, 0.85), water: add([0.03, 0.09, 0.11], -1, 0.05),
             cloth: [[0.62, 0.06, 0.04], [0.70, 0.66, 0.56], [0.05, 0.22, 0.32], [0.72, 0.42, 0.06]].map(|c| add(c, cloth, 0.9)),
             fruit: [[0.62, 0.20, 0.02], [0.45, 0.03, 0.03], [0.12, 0.30, 0.04]].map(|c| add(c, -1, 0.7)) }
@@ -91,6 +91,12 @@ pub fn ground(m: &Look) -> Vec<Primitive> {
         let c = Site::block(b);
         o.push(block(m.kerb, at(v(c.x, KERB * 0.5 - 0.03, c.y)), v(PAVED.x + 0.3, KERB, PAVED.y + 0.3)));
         o.push(block(m.paving, at(v(c.x, KERB * 0.5, c.y)), v(PAVED.x, KERB, PAVED.y)));
+        // Gardens and parks: grass within the pavement, with paths across a park.
+        match district(b) {
+            District::Homes => o.push(block(m.grass, at(v(c.x, KERB * 0.5 + 0.03, c.y)), v(PAVED.x - 9.0, KERB, PAVED.y - 9.0))),
+            District::Park => for l in LAWNS { o.push(block(m.grass, at(v(c.x + l.x, KERB * 0.5 + 0.03, c.y + l.y)), v(LAWN.x, KERB, LAWN.y))); },
+            _ => {}
+        }
     }
     o
 }
@@ -136,6 +142,10 @@ pub fn markings(m: &Look) -> Vec<Primitive> {
     o.extend(crossings);
     o
 }
+
+/// The lawns of a park, from its middle: where and how large.
+const LAWNS: [Vec2; 4] = [Vec2::new(-15.5, -12.5), Vec2::new(15.5, -12.5), Vec2::new(15.5, 12.5), Vec2::new(-15.5, 12.5)];
+const LAWN: Vec2 = Vec2::new(28.0, 22.0);
 
 /// A lamp whose arm reaches out to -Z.
 pub fn lamp(m: &Look) -> Vec<Primitive> {
@@ -350,7 +360,7 @@ mod tests {
     fn a_town_goes_where_it_is_flat() {
         let land = |p: Vec2| (p.x < 2500.0).then(|| 60.0 * (-(p - Vec2::new(-900.0, 1200.0)).length() / 900.0).exp().min(0.35) + (p.x * 0.01).sin() * (p.distance(Vec2::new(-900.0, 1200.0)) * 0.002));
         let (site, worst) = super::site(Vec2::ZERO, &[(Vec2::ZERO, 300.0)], Vec3::Y, land).unwrap();
-        assert!(worst < 6.0 && Vec2::new(site.at.x, site.at.z).length() > 600.0, "{site:?} {worst}");
+        assert!(worst < 8.0 && Vec2::new(site.at.x, site.at.z).length() > 600.0, "{site:?} {worst}");
     }
 
     #[test]

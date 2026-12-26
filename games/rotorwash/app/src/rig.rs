@@ -114,6 +114,8 @@ struct Piece {
     /// Hidden from camera views (bit i: view i), still casts shadows.
     hide: u8,
     shadow: bool,
+    /// What never moves is placed once.
+    placed: Option<GpuInstance>,
 }
 
 /// The skins of the living enemy, in the order of the scene's skinned actors.
@@ -178,7 +180,7 @@ fn merged(scene: &mut Scene, parts: &[Primitive]) -> usize {
     scene.add_mesh(&ClusterMesh::build(&parts))
 }
 
-fn piece(mesh: usize, pose: Pose) -> Piece { Piece { mesh, alt: None, pose, local: Affine3A::IDENTITY, hide: 0, shadow: false } }
+fn piece(mesh: usize, pose: Pose) -> Piece { Piece { mesh, alt: None, pose, local: Affine3A::IDENTITY, hide: 0, shadow: false, placed: None } }
 
 /// Rotor speed (of 100 %) above which the eye sees a disc, not blades.
 const BLUR: f32 = 0.45;
@@ -215,22 +217,22 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     let outside = merged(scene, &all);
     let crew = merged(scene, &cut);
     let crew_body = pieces.len();
-    pieces.push(Piece { mesh: crew, alt: None, pose: Pose::Body, local: s, hide: 0, shadow: false });
+    pieces.push(Piece { mesh: crew, alt: None, pose: Pose::Body, local: s, hide: 0, shadow: false, placed: None });
     let outside_body = pieces.len();
-    pieces.push(Piece { mesh: outside, alt: None, pose: Pose::Body, local: s, hide: 0, shadow: true });
+    pieces.push(Piece { mesh: outside, alt: None, pose: Pose::Body, local: s, hide: 0, shadow: true, placed: None });
     let rotor = assets::gltf::load(scene, &assets.join("apache/rotor.gltf"))?.mesh;
-    pieces.push(Piece { mesh: rotor, alt: None, pose: Pose::Rotor, local: s, hide: 0, shadow: true });
+    pieces.push(Piece { mesh: rotor, alt: None, pose: Pose::Rotor, local: s, hide: 0, shadow: true, placed: None });
     let tail = assets::gltf::load(scene, &assets.join("apache/tail-rotor.gltf"))?.mesh;
-    pieces.push(Piece { mesh: tail, alt: None, pose: Pose::Tail, local: s, hide: 0, shadow: true });
+    pieces.push(Piece { mesh: tail, alt: None, pose: Pose::Tail, local: s, hide: 0, shadow: true, placed: None });
     let sphere = scene.add_mesh(&primitives::sphere(m.panel, 14, 22).mesh());
-    pieces.push(Piece { mesh: sphere, alt: None, pose: Pose::Turret, local: Affine3A::from_scale(Vec3::new(0.40, 0.36, 0.44)), hide: 0, shadow: true });
+    pieces.push(Piece { mesh: sphere, alt: None, pose: Pose::Turret, local: Affine3A::from_scale(Vec3::new(0.40, 0.36, 0.44)), hide: 0, shadow: true, placed: None });
     // The chain gun's barrel: receiver, tube and a slotted muzzle.
     let barrel = scene.add_mesh(&kit::lathe(m.metal, &[(0.0, 0.0), (0.09, 0.0), (0.09, 0.55), (0.055, 0.62), (0.040, 0.70), (0.036, 1.60), (0.062, 1.62), (0.062, 1.80), (0.030, 1.80), (0.026, 1.60)], 18,
         kit::turned(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), Vec3::Z * -0.10)).mesh());
     pieces.push(Piece { shadow: true, ..piece(barrel, Pose::Barrel) });
     let dot = scene.add_mesh(&primitives::sphere(strobe, 6, 8).mesh());
     for at in STROBES {
-        pieces.push(Piece { mesh: dot, alt: None, pose: Pose::Strobe(at), local: Affine3A::from_scale(Vec3::splat(0.09)), hide: 0, shadow: false });
+        pieces.push(Piece { mesh: dot, alt: None, pose: Pose::Strobe(at), local: Affine3A::from_scale(Vec3::splat(0.09)), hide: 0, shadow: false, placed: None });
     }
 
     // The turning rotors as thin veils, darker where the blades are thick.
@@ -480,6 +482,8 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         let look = paint(scene, k as u8);
         let mut add = |tint: [f32; 3], layer: i32, roughness: f32| scene.add_material(Material { tint, layer, roughness, flags: 0, scale: 1.0, metal: 0.0 });
         match kind {
+            HouseKind::Ministry => village::Look { plaster: add([0.62, 0.57, 0.47], cloth, 0.95), stone: add([0.52, 0.49, 0.43], coat, 0.92), timber: add([0.12, 0.27, 0.22], -1, 0.55), flowers: add([0.42, 0.03, 0.03], cloth, 0.9), ..look },
+            HouseKind::Hall => village::Look { plaster: add([[0.42, 0.44, 0.45], [0.30, 0.36, 0.40], [0.52, 0.47, 0.38]][k], -1, 0.7), roof: add([[0.24, 0.25, 0.26], [0.30, 0.15, 0.11], [0.20, 0.22, 0.24]][k], -1, 0.7), shutter: add([[0.10, 0.16, 0.24], [0.45, 0.30, 0.06], [0.28, 0.06, 0.05]][k], -1, 0.6), ..look },
             HouseKind::Terrace => village::Look { plaster: add([[0.68, 0.46, 0.20], [0.62, 0.30, 0.22], [0.40, 0.52, 0.42]][k], cloth, 0.95), timber: add([[0.70, 0.64, 0.50], [0.34, 0.44, 0.56], [0.72, 0.58, 0.34]][k], cloth, 0.95), stone: add([0.40, 0.37, 0.33], coat, 0.92), ..look },
             HouseKind::Office => village::Look { plaster: add([[0.10, 0.12, 0.14], [0.42, 0.41, 0.39], [0.20, 0.13, 0.09]][k], -1, 0.5), glass: add([[0.03, 0.055, 0.075], [0.02, 0.03, 0.035], [0.05, 0.05, 0.045]][k], -1, 0.07), frame: add([[0.30, 0.32, 0.34], [0.55, 0.54, 0.52], [0.10, 0.09, 0.08]][k], -1, 0.45), ..look },
             _ => look,
@@ -487,7 +491,9 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     };
     let mut homes = std::collections::HashMap::new();
     for h in &world.plan.houses {
-        let mesh = *homes.entry((h.kind, h.paint)).or_insert_with(|| { let look = urban(scene, h.kind, h.paint); merged(scene, &village::shape(h.kind, &look)) });
+        // Its other paints are the same shape in other materials.
+        let (first, was) = *homes.entry((h.kind, 0)).or_insert_with(|| { let look = urban(scene, h.kind, 0); (merged(scene, &village::shape(h.kind, &look)), look) });
+        let (mesh, _) = *homes.entry((h.kind, h.paint)).or_insert_with(|| { let look = urban(scene, h.kind, h.paint); (scene.mesh_with_materials(first, &was.to(&look)), look) });
         pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-h.heading), h.at), ..piece(mesh, Pose::World) });
     }
     for (k, b) in world.plan.bridges.iter().enumerate() {
@@ -580,6 +586,11 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     debris.tuning.gravity = 11.0;
     let people = town.map(|(_, count)| city::people(scene, count + city::EXTRA));
     let meshes = Scene { meshes: scene.meshes.iter().map(copy).collect(), ..Scene::default() };
+    for p in &mut pieces {
+        if !matches!(p.pose, Pose::World) { continue; }
+        let flags = if p.shadow { 0 } else { render::scene::NO_SHADOW } | u32::from(p.hide) << render::scene::HIDE_IN_VIEW_SHIFT;
+        p.placed = Some(Scene::instance(&meshes.meshes[p.mesh], p.local, flags));
+    }
     Ok(Layout { craters, traffic, hints, people, men, soldiers, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
 }
 
@@ -759,6 +770,7 @@ impl Layout {
         let empty = GpuInstance { rows: [[0.0; 4]; 3], sphere: [0.0; 4], first_cluster: 0, cluster_count: 0, scale: 0.0, flags: 0 };
         let mut out = Vec::with_capacity(self.pieces.len());
         for (k, p) in self.pieces.iter().enumerate() {
+            if let Some(at) = p.placed { out.push(at); continue; }
             let mut mesh = p.mesh;
             let mut hide = p.hide;
             if k == self.crew_body { hide = !crew_views; }

@@ -7,7 +7,7 @@ use glam::{Affine3A, Quat, Vec3};
 use rotorwash::mission::{Target, TargetKind};
 use rotorwash::TICK_HZ;
 use physics::{Body, BodyDesc, Physics, Shape, Static};
-use crate::soldiers::Bodies;
+use crate::soldiers::{Bodies, Rest, looks};
 
 const GRAVITY: f32 = 9.81;
 
@@ -44,7 +44,7 @@ impl Shell {
 /// A part on its own: where its middle is, how it is turned, and what moves
 /// it until it lies still.
 #[derive(Clone, Copy, Debug)]
-struct Loose { pos: Vec3, prev: Vec3, rot: Quat, prev_rot: Quat, age: f32, moves: Option<(Body, Static)> }
+struct Loose { pos: Vec3, prev: Vec3, rot: Quat, prev_rot: Quat, age: f32, lay: Rest, moves: Option<(Body, Static)> }
 
 struct Vehicle {
     parts: Vec<Shell>,
@@ -110,7 +110,7 @@ impl Wrecks {
         let bit = 1u32 << (i % 31);
         let d = BodyDesc { rot, vel, spin, density: if i == 0 { 50.0 } else { 300.0 }, friction: 0.9, restitution: 0.25, damping: 0.35, ..BodyDesc::new(Shape::Sphere(0.1), pos) };
         let moves = phys.add_hull_for(&d, hull, bit).map(|b| (b, phys.add_slope_for(Vec3::Y * -1e4, Vec3::Y, bit)));
-        v.loose[i] = Some(Loose { pos, prev: pos, rot, prev_rot: rot, age: 0.0, moves });
+        v.loose[i] = Some(Loose { pos, prev: pos, rot, prev_rot: rot, age: 0.0, lay: Rest::default(), moves });
     }
 
     /// Whether part `i` of vehicle `k` came off.
@@ -174,7 +174,7 @@ impl Wrecks {
             for l in v.loose.iter_mut().flatten() {
                 let Some((body, floor)) = l.moves else { continue };
                 if let Some((pos, rot)) = phys.pose(body) { (l.pos, l.rot) = (pos, rot); }
-                if phys.sleeping(body) || l.age > SETTLES {
+                if looks(l.age, dt) && l.lay.still((l.pos, l.rot)) || l.age > SETTLES {
                     phys.remove(body);
                     phys.remove_static(floor);
                     l.moves = None;

@@ -68,7 +68,7 @@ fn main() -> Result<(), String> {
         hot: has("--hot"),
         at_objective: has("--at-objective"),
         sortie: match (has("--city"), has("--escort")) { _ if has("--guns") => Some(menu::Sortie::Guns), _ if has("--camp") => Some(menu::Sortie::Camp), _ if has("--protest") => Some(menu::Sortie::Protest), (true, _) => Some(menu::Sortie::City), (_, true) => Some(menu::Sortie::Escort), _ => None },
-        cars: arg("--cars").map_or(Ok(170), |s| s.parse().map_err(|_| "--cars N"))?,
+        cars: arg("--cars").map_or(Ok(520), |s| s.parse().map_err(|_| "--cars N"))?,
         people: arg("--people").map(|s| s.parse().map_err(|_| "--people N")).transpose()?,
         remember: arg("--do").is_none() && arg("--frames").is_none(),
         ai: arg("--ai").is_none_or(|v| v != "off"),

@@ -15,6 +15,10 @@ pub enum HouseKind {
     Hotel, Flats, Tower,
     /// In the city: a row of old houses, six storeys, and a glass tower of 23.
     Terrace, Office,
+    /// A factory hall under a low roof.
+    Hall,
+    /// Where the regime sits: columns along the front, a dome over the middle.
+    Ministry,
 }
 
 /// A house with its front towards the road; the village's have a gable there.
@@ -32,6 +36,9 @@ pub struct House {
 /// stands and how high it is, spire left out.
 pub const TOWER: (f32, f32, f32) = (1.8, 6.2, 11.0);
 
+/// The ministry's dome: how far from its middle it reaches, and its top.
+pub const DOME: (f32, f32) = (7.6, 31.0);
+
 impl HouseKind {
     /// Half the width and half the depth, and the height of eaves and ridge.
     pub fn size(self) -> (Vec2, f32, f32) {
@@ -40,6 +47,8 @@ impl HouseKind {
             HouseKind::Stone => (Vec2::new(4.2, 5.0), 4.9, 7.7),
             HouseKind::Barn => (Vec2::new(5.4, 7.6), 4.0, 8.0),
             HouseKind::Chapel => (Vec2::new(3.8, 7.0), 5.4, 9.4),
+            HouseKind::Ministry => (Vec2::new(26.0, 11.0), 16.0, 16.0),
+            HouseKind::Hall => (Vec2::new(13.0, 10.0), 7.0, 9.4),
             HouseKind::Hotel | HouseKind::Flats | HouseKind::Tower | HouseKind::Terrace | HouseKind::Office => {
                 let top = GROUND_FLOOR + STOREY * self.storeys() as f32 + PARAPET;
                 (match self { HouseKind::Hotel => Vec2::new(13.0, 6.5), HouseKind::Flats => Vec2::new(9.0, 7.5), HouseKind::Terrace => Vec2::new(14.5, 6.5), HouseKind::Office => Vec2::new(13.0, 13.0), _ => Vec2::new(7.5, 7.5) }, top, top)
@@ -80,6 +89,7 @@ impl House {
         let (half, eaves, ridge) = self.kind.size();
         let q = self.inside(x, z);
         if self.kind == HouseKind::Chapel && q.x.abs() < TOWER.0 && (q.y + TOWER.1).abs() < TOWER.0 { return Some(self.at.y + TOWER.2); }
+        if self.kind == HouseKind::Ministry && q.length() < DOME.0 { return Some(self.at.y + DOME.1); }
         (q.x.abs() < half.x && q.y.abs() < half.y).then(|| self.at.y + ridge + (eaves - ridge) * q.x.abs() / half.x)
     }
 }
@@ -129,6 +139,7 @@ impl Block {
 pub fn blocks<'a>(houses: &'a [House], bridges: &'a [Bridge], at: Vec3, reach: f32) -> impl Iterator<Item = Block> + 'a {
     let near = move |p: Vec3, half: f32| Vec2::new(p.x - at.x, p.z - at.z).length() < reach + half;
     houses.iter().filter(move |h| near(h.at, h.kind.reach())).map(|h| { let (half, eaves, _) = h.kind.size(); Block::new(h.at, h.heading, half, h.at.y - 4.0, h.at.y + eaves) })
+        .chain(houses.iter().filter(move |h| h.kind == HouseKind::Ministry && near(h.at, DOME.0)).map(|h| Block::new(h.at, h.heading, Vec2::splat(DOME.0 * 0.85), h.at.y, h.at.y + DOME.1)))
         .chain(bridges.iter().filter(move |b| near(b.at, b.half)).map(|b| Block::new(b.at, b.heading, Vec2::new(b.half, BRIDGE.0), b.at.y, b.at.y + BRIDGE.1)))
 }
 
@@ -171,7 +182,7 @@ pub fn scrape(frame: &Airframe, body: &Body, blocks: impl Iterator<Item = Block>
 
 /// The highest roof over (x, z).
 pub fn roofs(houses: &[House], x: f32, z: f32) -> Option<f32> {
-    houses.iter().filter(|h| (h.at.x - x).abs() < 19.0 && (h.at.z - z).abs() < 19.0).filter_map(|h| h.roof(x, z)).reduce(f32::max)
+    houses.iter().filter(|h| (h.at.x - x).abs() < 29.0 && (h.at.z - z).abs() < 29.0).filter_map(|h| h.roof(x, z)).reduce(f32::max)
 }
 
 /// Metres of level ground round a house, and how steep a bank between two

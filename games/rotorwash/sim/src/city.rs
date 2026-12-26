@@ -14,19 +14,60 @@ use std::ops::Range;
 
 /// How many blocks there are, what each takes with the street beside it, and
 /// what of that is pavement, metres.
-pub const BLOCKS: IVec2 = IVec2::new(6, 4);
+pub const BLOCKS: IVec2 = IVec2::new(18, 12);
+/// The old centre round the squares, where the sorties play: its first block, and how many.
+const CORE: (IVec2, IVec2) = (IVec2::new(6, 4), IVec2::new(6, 4));
 pub const PITCH: Vec2 = Vec2::new(84.0, 72.0);
 pub const PAVED: Vec2 = Vec2::new(68.0, 56.0);
 /// The houses of a block stand within this.
 const BUILT: Vec2 = Vec2::new(58.0, 46.0);
 /// Where nothing is built: the market, a smaller square, and the bare one
 /// before the ministry where people march.
-pub const SQUARES: [IVec2; 3] = [IVec2::new(2, 1), IVec2::new(4, 2), IVec2::new(1, 2)];
+pub const SQUARES: [IVec2; 3] = [IVec2::new(8, 5), IVec2::new(10, 6), IVec2::new(7, 6)];
 /// The streets' and the pavements' surface over the levelled ground.
 pub const STREET: f32 = 0.10;
 pub const KERB: f32 = 0.22;
 /// The town with its outer streets.
 pub const SIZE: Vec2 = Vec2::new(BLOCKS.x as f32 * PITCH.x + 16.0, BLOCKS.y as f32 * PITCH.y + 16.0);
+
+/// Metres outside its streets over which the levelled ground meets the land again.
+pub const FEATHER: f32 = 330.0;
+
+/// What a part of the town is like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum District {
+    /// Rows, offices and flats round the squares.
+    Centre,
+    /// Rows of old houses, six storeys.
+    Rows,
+    /// Glass towers and flats.
+    Towers,
+    /// Halls round a yard.
+    Works,
+    /// Small houses in gardens.
+    Homes,
+    /// Grass and paths, nothing built.
+    Park,
+}
+/// The ministry looks out over the square where people march.
+pub const MINISTRY: IVec2 = IVec2::new(7, 7);
+/// Parks at fixed places; more come by chance.
+const PARKS: [IVec2; 4] = [IVec2::new(3, 5), IVec2::new(9, 10), IVec2::new(12, 7), IVec2::new(8, 2)];
+
+/// A block of the centre is its number there, for all that is left to chance
+/// in it: it stays as it is however far the town grows.
+fn number(b: IVec2) -> usize {
+    let c = b - CORE.0;
+    (if c.cmpge(IVec2::ZERO).all() && c.cmplt(CORE.1).all() { c.y * CORE.1.x + c.x } else { 24 + b.y * BLOCKS.x + b.x }) as usize
+}
+pub fn district(b: IVec2) -> District {
+    let n = number(b);
+    if n < 24 { return District::Centre; }
+    if PARKS.contains(&b) || dice(n, 3) < 0.05 { return District::Park; }
+    // The edges between them are not ruled lines.
+    let p = b.as_vec2() + Vec2::new(dice(n, 4) - 0.5, dice(n, 5) - 0.5) * 1.4;
+    if p.y > 9.6 { District::Works } else if p.x < 2.7 || p.y < 1.6 || p.x > 16.0 { District::Homes } else if p.x > 11.6 && p.y < 6.6 { District::Towers } else { District::Rows }
+}
 
 /// Whom a round of the gun hits, who runs from it, and the same for what the
 /// Hellfires and the rifles do, metres.
@@ -64,6 +105,8 @@ pub struct Definition {
     /// As many already stand there, with nobody before them yet.
     #[serde(default)] pub gathered: usize,
     pub foes: Vec<Foe>,
+    /// Those past the centre stand outside the town.
+    #[serde(default)] pub outside: bool,
 }
 
 impl Definition {
@@ -74,8 +117,12 @@ impl Definition {
         let square = self.square();
         let mut out = Vec::new();
         for f in &mut self.foes {
-            let p = square + Vec2::from(f.at);
-            if inside_town(p) { continue; }
+            let mut p = square + Vec2::from(f.at);
+            // Given as if the centre were all there is: as far outside the town's streets.
+            let core = CORE.1.as_vec2() * PITCH * 0.5 + Vec2::splat(8.0);
+            let past = p - p.clamp(-core, core);
+            if past == Vec2::ZERO || !self.outside { continue; }
+            p += past.signum() * (SIZE * 0.5 - core) * Vec2::new((past.x != 0.0) as u8 as f32, (past.y != 0.0) as u8 as f32);
             let at = find(site.place(p));
             f.at = (site.inside(at) - square).to_array();
             out.push(at);
@@ -189,14 +236,23 @@ pub fn dice(i: usize, k: u32) -> f32 {
     ((v ^ v >> 16) >> 8) as f32 / (1u32 << 24) as f32
 }
 
-/// Every block of the town.
-pub fn blocks() -> impl Iterator<Item = IVec2> { (0..BLOCKS.x * BLOCKS.y).map(|k| IVec2::new(k % BLOCKS.x, k / BLOCKS.x)) }
+/// Every block of the town, those of the centre first.
+pub fn blocks() -> impl Iterator<Item = IVec2> {
+    let all = || (0..BLOCKS.x * BLOCKS.y).map(|k| IVec2::new(k % BLOCKS.x, k / BLOCKS.x));
+    all().filter(|b| number(*b) < 24).chain(all().filter(|b| number(*b) >= 24))
+}
+/// The blocks that come within `reach` metres of `p`.
+fn blocks_near(p: Vec2, reach: f32) -> impl Iterator<Item = IVec2> {
+    let at = |q: Vec2| (q / PITCH + (BLOCKS - 1).as_vec2() * 0.5).round().as_ivec2().clamp(IVec2::ZERO, BLOCKS - 1);
+    let (a, b) = (at(p - reach), at(p + reach));
+    (a.y..=b.y).flat_map(move |y| (a.x..=b.x).map(move |x| IVec2::new(x, y)))
+}
 
 /// Its houses: rows round the market, offices and flats further out.
 pub fn houses(site: &Site) -> Vec<House> {
     let mut out = Vec::new();
     for b in blocks().filter(|b| !SQUARES.contains(b)) {
-        let (middle, n) = (Site::block(b), (b.y * BLOCKS.x + b.x) as usize);
+        let (middle, n) = (Site::block(b), number(b));
         let mut put = |kind: HouseKind, x: f32, y: f32, turn: f32| {
             let paint = (dice(n * 8 + out.len(), 1) * 3.0) as u8;
             out.push(House { kind, at: site.place(middle + Vec2::new(x, y)) + Vec3::Y * KERB, heading: site.heading + turn, paint });
@@ -204,7 +260,28 @@ pub fn houses(site: &Site) -> Vec<House> {
         let back = std::f32::consts::PI;
         let (hx, hy) = (BUILT.x * 0.5, BUILT.y * 0.5);
         let round_market = (b - SQUARES[0]).abs().max_element() <= 1;
-        match if round_market { 0 } else { 1 + (dice(n, 2) * 4.0) as usize } {
+        let luck = dice(n, 2);
+        match if b == MINISTRY { 7 } else { match district(b) {
+            District::Centre if round_market => 0,
+            District::Centre => 1 + (luck * 4.0) as usize,
+            District::Rows => if luck < 0.75 { 1 } else { 3 },
+            District::Towers => 2 + (luck * 3.0) as usize,
+            District::Works => 5,
+            District::Homes => 6,
+            District::Park => continue,
+        } } {
+            7 => put(HouseKind::Ministry, 0.0, 14.0 - hy, 0.0),
+            // Halls with their gates to the street, some with a yard beside them.
+            5 => {
+                let d = HouseKind::Hall.size().0;
+                for (k, x) in [d.x - hx, hx - d.x].into_iter().enumerate() { for (j, y) in [d.y - hy, hy - d.y].into_iter().enumerate() {
+                    if dice(n * 4 + k * 2 + j, 6) < 0.8 { put(HouseKind::Hall, x, y, if j == 0 { 0.0 } else { back }); }
+                } }
+            }
+            6 => for k in 0..4 { for (j, turn) in [(-1.0f32, 0.0), (1.0, back)] {
+                let kind = if dice(n * 8 + k * 2 + (j > 0.0) as usize, 7) < 0.6 { HouseKind::Stone } else { HouseKind::Chalet };
+                put(kind, (k as f32 - 1.5) * 15.0, j * (hy - kind.size().0.y - 3.0 * dice(n * 8 + k, 8)), turn);
+            } },
             // Rows with their backs to a yard.
             0 | 1 => {
                 let d = HouseKind::Terrace.size().0;
@@ -288,10 +365,17 @@ impl Crowd {
         let blocks: Vec<IVec2> = blocks().collect();
         let on_squares = count / 3;
         let quarter = |v: Vec2| (v * 4.0).round() / 4.0;
-        for (n, b) in blocks.iter().enumerate() {
+        // The centre is far busier than what lies round it.
+        let busy = |b: &IVec2| match district(*b) { District::Centre => 1.0f32, District::Rows | District::Towers => 0.10, District::Park => 0.08, _ => 0.04 };
+        let all: f32 = blocks.iter().map(busy).sum();
+        let mut sum = 0.0;
+        for b in blocks.iter() {
             let square = SQUARES.iter().position(|s| s == b);
-            let share = |total: usize, n: usize, of: usize| total * (n + 1) / of - total * n / of;
-            let mut who = share(count - on_squares, n, blocks.len());
+            let upto = |sum: f32| ((count - on_squares) as f32 * (sum / all).min(1.0)).round() as usize;
+            let before = upto(sum);
+            sum += busy(b);
+            let n = number(*b);
+            let mut who = upto(sum) - before;
             // The market is three times as busy as the small one.
             if let Some(k) = square { who += [on_squares - on_squares / 4, on_squares / 4, 0][k]; }
             let middle = Site::block(*b);
@@ -332,7 +416,7 @@ impl Crowd {
         let mut out = Self::new(site, count - marchers);
         let (middle, first) = (Site::block(SQUARES[2]), out.walks.len());
         // The others leave the square to them.
-        let ring = SQUARES[2].y as usize * BLOCKS.x as usize + SQUARES[2].x as usize;
+        let ring = number(SQUARES[2]);
         for i in out.rings[ring].who.clone() { let w = &mut out.walks[i]; w.half = Vec2::new(32.5, 26.5); if w.walk == 0.0 { w.walk = 1.2; } }
         for i in first..first + marchers { 
             let p = spot(i - first);
@@ -456,7 +540,7 @@ fn free_way(p: Vec2, dir: Vec2, want: f32) -> f32 {
     let edge = SIZE * 0.5 - Vec2::ONE;
     let out = ((edge * per.signum() - p) * per).min_element();
     free = free.min(out.max(0.0));
-    for b in blocks() {
+    for b in blocks_near(p, want + PITCH.x * 0.5) {
         let mut half = match SQUARES.iter().position(|s| *s == b) { None => BUILT * 0.5 + Vec2::splat(0.4), Some(0) => Vec2::splat(4.5), _ => continue };
         let q = p - Site::block(b);
         if (q.abs() - half).max_element() > free { continue; }
@@ -595,7 +679,7 @@ impl Plan {
         self.briefing = def.briefing.clone();
         let goal = if def.march.is_some() { site.place(square) } else { site.at };
         self.objective = goal;
-        self.objective_radius = SIZE.length() * 0.5;
+        self.objective_radius = if hunt { SIZE } else { CORE.1.as_vec2() * PITCH }.length() * 0.5;
         self.waypoints = way.iter().enumerate().map(|(i, &pos)| Waypoint { name: format!("RING {}", i + 1), pos }).collect();
         self.waypoints.push(Waypoint { name: def.name.to_uppercase(), pos: goal });
         let marchers = def.march.map_or(0, |m| m.people.min(def.people));

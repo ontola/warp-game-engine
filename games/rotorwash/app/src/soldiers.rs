@@ -32,8 +32,11 @@ pub const HEAT: usize = 4;
 /// Seconds until a body or a piece of it is a step cooler, and the same for blood.
 const COOLS: [f32; HEAT] = [8.0, 30.0, 70.0, 130.0];
 const DRIES: [f32; HEAT] = [4.0, 12.0, 22.0, 36.0];
-/// Seconds a body is left to fall and roll before it lies for good.
+/// Seconds a body is left to fall and roll at most before it lies for good.
 const SETTLES: f32 = 9.0;
+/// What moves less than this (m, rad) in this long, s, lies for good. By
+/// place and not by speed: a hand on the ground trembles and goes nowhere.
+const STILL: (f32, f32, f32) = (0.015, 0.05, 0.5);
 /// This violent and nothing hangs together; and enough to lose a limb.
 const BURSTS: f32 = 0.72;
 const MAIMS: f32 = 0.45;
@@ -540,6 +543,20 @@ fn copy(m: &ClusterMesh) -> ClusterMesh {
 #[derive(Clone, Copy, Debug)]
 struct Loose { pos: Vec3, prev: Vec3, vel: Vec3, rot: Quat, prev_rot: Quat, axis: Vec3, spin: f32 }
 
+/// Where something lay.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Rest(Option<(Vec3, Quat)>);
+
+impl Rest {
+    /// Has it stayed there? From now on it is `now`.
+    pub fn still(&mut self, now: (Vec3, Quat)) -> bool {
+        self.0.replace(now).is_some_and(|was| was.0.distance(now.0) < STILL.0 && was.1.angle_between(now.1) < STILL.1)
+    }
+}
+
+/// Is this the tick to look whether something of this age lies still?
+pub(crate) fn looks(age: f32, dt: f32) -> bool { (age / STILL.2) as u32 != ((age - dt) / STILL.2) as u32 }
+
 struct Corpse {
     man: usize,
     /// Where he stood.
@@ -547,6 +564,8 @@ struct Corpse {
     /// How he held himself, from the pose he was cut in.
     stance: Stance,
     rig: Option<(Ragdoll, Static)>,
+    /// Where he lay when last looked at, every half second.
+    lay: [Rest; SEGMENTS],
     /// How far each segment moved since, last tick and this one.
     moved: [[Mat4; 2]; SEGMENTS],
     loose: [Option<Loose>; PIECES],
@@ -787,7 +806,7 @@ impl Bodies {
         let feet = Vec3::from(stood.translation);
         let away = ((feet + Vec3::Y - from) * Vec3::new(1.0, 0.0, 1.0)).normalize_or(stood.transform_vector3(Vec3::Z));
         let (at, up) = lie(feet + away * if force > MAIMS { 0.5 } else { 0.0 }, &ground);
-        self.corpses[k] = Some(Corpse { man, stood, stance, rig: None, moved: [[Mat4::IDENTITY; 2]; SEGMENTS], loose: [None; PIECES], age: 0.0,
+        self.corpses[k] = Some(Corpse { man, stood, stance, rig: None, lay: Default::default(), moved: [[Mat4::IDENTITY; 2]; SEGMENTS], loose: [None; PIECES], age: 0.0,
             stain: (at, up, if force >= BURSTS { 1.7 } else if force > MAIMS { 1.1 } else { 0.7 }), thrown: away.x.atan2(away.z) });
         if force >= BURSTS { self.tear(k, from, 5.5 + 3.5 * force.min(1.5), 0..PIECES); return 1.0; }
         let speed = 2.0 + 9.0 * force;
@@ -882,7 +901,8 @@ impl Bodies {
             if let (Some((rig, slope)), Some(phys)) = (&mut c.rig, &mut self.phys) {
                 rig.update(phys);
                 for (s, m) in c.moved.iter_mut().enumerate() { m[1] = rig.delta(s, 1.0); }
-                if c.age > SETTLES || c.loose[0].is_some() {
+                let still = looks(c.age, dt) && c.lay.iter_mut().enumerate().fold(true, |all, (i, r)| phys.pose(rig.body(i)).is_none_or(|p| r.still(p)) && all);
+                if still || c.age > SETTLES || c.loose[0].is_some() {
                     rig.remove(phys);
                     phys.remove_static(*slope);
                     c.rig = None;

@@ -608,10 +608,17 @@ impl Rotorwash {
         def.populate(opts.people);
         let town = def.city.as_ref().and_then(|_| {
             let (seed, style) = (fly.seed, fly.style());
-            crate::city::site(site, &[(site, 250.0), (camp, 350.0)], fly.towards_sun(), |p| { let s = land.eval(p.x, p.y, 20.0, seed, &style); (s.water <= 0.0 && s.wet < 0.8).then_some(s.pos.y) })
+            crate::city::site(site, &[(site, 60.0 + rotorwash::city::FEATHER), (camp, 60.0 + rotorwash::city::FEATHER)], fly.towards_sun(), |p| { let s = land.eval(p.x, p.y, 20.0, seed, &style); (s.water <= 0.0 && s.wet < 0.8).then_some(s.pos.y) })
         });
         if let Some((t, rough)) = &town { eprintln!("town: at {:.0}, {:.0}, {:.1} km from the base, on land that differs {rough:.0} m", t.at.x, t.at.z, Vec2::new(t.at.x, t.at.z).distance(site) / 1000.0); }
         let town = town.map(|t| t.0);
+        // Its levelled ground and the slopes round it are the land that all the rest is laid on.
+        let land = if let Some(t) = &town {
+            fly.pads.push(render::world_constraints::Footprint::rect(Vec2::new(t.at.x, t.at.z), rotorwash::city::SIZE + Vec2::splat(12.0), t.heading, rotorwash::city::FEATHER, Some(t.at.y)));
+            fly.clear_track();
+            fly.bake_track();
+            fly.current_track().cloned().ok_or("no land")?
+        } else { land };
         // The valley road, from the town (or else the base) to wherever the
         // land lets it go, and the way the car takes over it.
         let road = {
@@ -636,9 +643,8 @@ impl Rotorwash {
             let mut road = Track::spline(&way, ROAD_HALF, false);
             road.fit_heights(|x, z| {
                 let s = land.eval(x, z, 4.0, seed, &style);
-                // Over water on a dam, and near the town on its levelled ground.
-                let y = s.pos.y + if s.water > 0.0 { 1.2 } else { 0.0 };
-                town.map_or(y, |t| { let k = ((outside(Vec2::new(x, z)) - 12.0) / 70.0).clamp(0.0, 1.0); t.at.y + (y - t.at.y) * k * k * (3.0 - 2.0 * k) })
+                // Over water on a dam.
+                s.pos.y + if s.water > 0.0 { 1.2 } else { 0.0 }
             }, 0.09, 70.0);
             fly.roads.push(road.clone());
             // Its own points inside the town are the street's.
@@ -711,10 +717,7 @@ impl Rotorwash {
             }
         }
         if let Some(t) = &town {
-            let size = rotorwash::city::SIZE;
-            let centre = Vec2::new(t.at.x, t.at.z);
-            fly.pads.push(render::world_constraints::Footprint::rect(centre, size + Vec2::splat(12.0), t.heading, 70.0, Some(t.at.y)));
-            let corner = |x: f32, y: f32| { let p = t.place(Vec2::new(x, y) * (size * 0.5 + Vec2::splat(12.0))); Vec2::new(p.x, p.z) };
+            let corner = |x: f32, y: f32| { let p = t.place(Vec2::new(x, y) * (rotorwash::city::SIZE * 0.5 + Vec2::splat(12.0))); Vec2::new(p.x, p.z) };
             fly.zones.push(render::zones::Zone::new("town", vec![corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)], 10.0));
             houses.extend(rotorwash::city::houses(t));
             // The guns round it, each on the flattest spot near its place.
@@ -1124,7 +1127,7 @@ impl Rotorwash {
         // terrain_fly's clock (clouds, wind) runs at its own 60 Hz.
         if self.world.tick % 2 == 0 { self.fly.ticks += 1; }
         self.events();
-        clock.lap("events and sound");
+        clock.skip();
         self.pilot_calls();
         self.gunner_calls();
         self.next_sortie(dt);
@@ -1421,6 +1424,7 @@ impl Rotorwash {
         self.since_hit += dt;
         if let Some(l) = &mut self.layout { l.debris.advance(dt); }
         let time = self.world.tick as f32 / TICK_HZ;
+        let mut clock = crate::timing::Clock::start();
         for e in self.world.events.clone() {
             match e {
                 Event::Impact { pos, hit } => self.shell(time, pos, hit),
@@ -1561,6 +1565,7 @@ impl Rotorwash {
         }
         if let Some(c) = &mut self.world.plan.city { if let Some(m) = &mut self.people_moved { m.append(&mut c.crowd.changed); } }
         self.citizens(time);
+        clock.lap("effects");
         self.wake.tick(&self.world);
         self.kick *= (-dt / 0.09).exp();
         for e in &self.world.events {
@@ -1570,7 +1575,9 @@ impl Rotorwash {
         let fly = &self.fly;
         let shots = self.world.events.iter().filter_map(|e| match e { Event::EnemyShot { target } => Some(*target), _ => None });
         self.wrecks.bodies.watch(&self.world.plan.targets, |k| self.world.aims_at(k), self.world.body.pos, shots);
-        self.wrecks.tick(|x, z| fly.ground(x, z));
+        let land = &self.land;
+        self.wrecks.tick(|x, z| land.borrow_mut().under(fly, x, z));
+        clock.lap("bodies and wrecks");
         // Hellfires draw a line of smoke through the sky.
         if self.world.tick % 2 == 0 { for r in self.world.hydras.iter().filter(|r| r.burning()) { self.fx.exhaust_smoke(time, r.pos - r.vel.normalize_or_zero(), 0.45); } }
         if self.world.tick % 2 == 0 { for m in self.world.missiles.iter().chain(&self.world.rockets).chain(self.world.seekers.up.as_ref().map(|s| &s.body)) { self.fx.exhaust_smoke(time, m.pos - m.vel.normalize_or_zero() * 1.4, 0.9); } }
@@ -1581,6 +1588,7 @@ impl Rotorwash {
             let gaze = if v.outside { Vec3::NEG_Z } else { self.gaze.unwrap_or_else(|| rig::head_dir(v.yaw, v.pitch)) };
             s.tick(&self.world, &self.wake, v.seat, gaze, v.outside, radio, self.arm);
         }
+        clock.lap("sound");
         if let Some((mix, pcm)) = &mut self.tape {
             let from = pcm.len();
             pcm.resize(from + (audio::SAMPLE_RATE / TICK_HZ) as usize * 2, 0.0);

@@ -166,6 +166,10 @@ impl Traffic {
     /// One tick. `others`: middles of vehicles of the sortie, in the town's directions.
     pub fn tick(&mut self, others: &[Vec2], time: f32, dt: f32) {
         let was: Vec<Car> = self.cars.clone();
+        // Who is in which street: nobody else is in anybody's way.
+        let mut streets: Vec<Vec<u16>> = vec![Vec::new(); NODES.0 * NODES.1 * 4];
+        for (i, c) in was.iter().enumerate() { streets[c.edge].push(i as u16); }
+        let on = |edge: usize| streets[edge].iter().map(|&j| (j as usize, &was[j as usize]));
         for i in 0..self.cars.len() {
             let c = was[i];
             self.cars[i].prev = c.at;
@@ -178,7 +182,7 @@ impl Traffic {
             let mut free = f32::INFINITY;
             // And in the next street, past the crossing.
             let mut room = f32::INFINITY;
-            for (j, o) in was.iter().enumerate() {
+            for (j, o) in on(c.edge).chain(on(next).filter(|_| next != c.edge)) {
                 if j == i { continue; }
                 if o.edge == c.edge && o.s > c.s { free = free.min(o.s - c.s); }
                 else if o.edge == next && o.s >= out { free = free.min(starts + long - c.s + o.s - out); room = room.min(o.s - out + if o.speed > 3.0 { 6.0 } else { 0.0 }); }
@@ -192,9 +196,14 @@ impl Traffic {
             // Red, no room beyond, or somebody of the cross street still on the crossing.
             let line = length(c.edge) - LINE;
             if c.s <= line + 0.3 {
-                let on = end(c.edge);
+                let ahead = end(c.edge);
                 // A vehicle of the sortie goes first.
-                let busy = on.is_some_and(|on| others.iter().any(|p| p.distance(node(on * 4)) < 28.0)) || was.iter().any(|o| o.edge % 2 != c.edge % 2 && o.edge != next && (end(o.edge) == on && o.s > length(o.edge) - LINE + 0.4 || Some(o.edge / 4) == on && o.s < 9.0));
+                let busy = ahead.is_some_and(|n| others.iter().any(|p| p.distance(node(n * 4)) < 28.0))
+                    || ahead.is_some_and(|n| (0..4).filter(|d| d % 2 != c.edge % 2).any(|d| {
+                        let away = n * 4 + d;
+                        away != next && on(away).any(|(_, o)| o.s < 9.0)
+                            || end(away).is_some_and(|m| { let to = m * 4 + (d + 2) % 4; to != next && on(to).any(|(_, o)| o.s > length(to) - LINE + 0.4) })
+                    }));
                 if busy || !Self::green(c.edge, time) || room < LONG + GAP + 2.0 { free = free.min(line - c.s); }
             }
             let mut most = if c.cowers > 0.0 { 0.0 } else { c.cruise.min((2.0 * BRAKE * free.max(0.0)).sqrt()) };

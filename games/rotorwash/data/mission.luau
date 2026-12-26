@@ -93,6 +93,7 @@ return {
 			limit = 10,
 			square = 2,
 			gathered = 3500,
+			outside = true,
 			foes = {
 				{ kind = "aa", at = { -330, -40 }, guards = 3, intel = "exact" },
 				{ kind = "aa", at = { 90, -360 }, guards = 2, intel = "exact" },
@@ -149,8 +150,8 @@ return {
 				{ kind = "man", at = { 74, -92 }, count = 2, intel = "area" },
 				{ kind = "pickup", at = { 126, -72 } },
 				-- The guns outside keep still until it goes wrong.
-				{ kind = "aa", at = { -330, -40 }, guards = 1, intel = "exact" },
-				{ kind = "aa", at = { 170, 330 }, guards = 1, intel = "area" },
+				{ kind = "aa", at = { -336, -72 }, guards = 1, intel = "exact" },
+				{ kind = "aa", at = { 168, 288 }, guards = 1, intel = "area" },
 			},
 		},
 	},

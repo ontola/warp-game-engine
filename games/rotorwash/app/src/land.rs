@@ -41,16 +41,19 @@ impl Lattice {
 }
 
 /// What is remembered of the world on screen: a metre apart under the
-/// aircraft, finer than the land's own bumps, and eight all round it.
-pub struct Memory { land: Option<(u32, usize)>, fine: Lattice, coarse: Lattice, woods: HashMap<(i32, i32), Vec<Tree>>, houses: Rc<[House]> }
+/// aircraft, finer than the land's own bumps, eight all round it, and half a
+/// metre where bodies and wreckage come down: many of them, on one spot.
+pub struct Memory { land: Option<(u32, usize)>, fine: Lattice, coarse: Lattice, fallen: Lattice, woods: HashMap<(i32, i32), Vec<Tree>>, houses: Rc<[House]> }
 impl Memory {
     /// The tree at `foot` is down.
     pub fn felled(&mut self, foot: Vec3) { for w in self.woods.values_mut() { w.retain(|t| t.foot != foot); } }
+    /// The bare land under something that falls.
+    pub fn under(&mut self, fly: &Fly, x: f32, z: f32) -> f32 { self.fallen.height(x, z, |x, z| fly.ground(x, z)) }
     /// Houses stand on the land: whatever asks for its height gets their roofs.
     pub fn with(houses: &[House]) -> Self { Self { houses: houses.into(), ..Default::default() } }
 }
 impl Default for Memory {
-    fn default() -> Self { Self { land: None, fine: Lattice::new(1.0, 128), coarse: Lattice::new(8.0, 512), woods: HashMap::new(), houses: Rc::new([]) } }
+    fn default() -> Self { Self { land: None, fine: Lattice::new(1.0, 128), coarse: Lattice::new(8.0, 512), fallen: Lattice::new(0.5, 512), woods: HashMap::new(), houses: Rc::new([]) } }
 }
 
 pub struct Land<'a> { fly: &'a Fly, memory: &'a RefCell<Memory>, houses: Rc<[House]>, centre: Vec2 }
