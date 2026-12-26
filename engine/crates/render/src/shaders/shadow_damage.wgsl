@@ -8,7 +8,8 @@ struct Volume {inverse:array<vec4<f32>,3>,low:vec4<f32>,high:vec4<f32>,identity:
 // live.y: keep (0), reset (1), or move deferred damage with the depth (2).
 struct Map {vp:mat4x4<f32>,control:vec4<u32>,live:vec4<u32>};
 const MAX_MAPS:u32=33u;
-// control.x: map count, control.y: any map forced.
+// control.x: map count, control.y: any map forced, control.z: skinned bodies
+// took another pose since the last frame.
 struct State {counts:vec4<u32>,control:vec4<u32>,maps:array<Map,33>};
 struct Snapshot {words:array<vec4<u32>,8>};
 @group(0) @binding(0) var<uniform> state:State;
@@ -113,6 +114,8 @@ fn mark_snapshot(s:Snapshot,voxel:bool,slot:bool) {
   let mode=floor(lo.w);
   if (mode==0. || mode==2.) && s.words[5].z!=0u {mark_bounds(lo.xyz,hi.xyz);}
  }else {
+  // NO_SHADOW: it casts nothing, so its moves uncover nothing.
+  if (s.words[4].w&4u)!=0u {return;}
   let bound=bitcast<vec4<f32>>(s.words[3]);
   // A virtual owner has its encoded member count in first_cluster. No source
   // payload (first_cluster=0) is also the GPU forest voxel replacement marker.
@@ -152,6 +155,9 @@ fn terrain_patch(s:Snapshot)->bool {let flags=s.words[4].w;return (flags&128u)!=
   // the first differing snapshot row, after the masks.
   if REPORT_CHANGED_CASTERS {atomicAdd(&damage[MAX_MAPS*128u+select(0u,8u,voxel)+first],1u);}
  }
+ // A skinned body (flag 64) moves its limbs within its sphere while its
+ // instance stays the same.
+ else if !voxel && state.control.z!=0u && (now.words[4].w&64u)!=0u {mark_snapshot(now,false,slot);}
  // A forced map is wholly dirty; it still resynchronizes the history.
  if changed || state.control.y!=0u {history[i]=now;}
 }

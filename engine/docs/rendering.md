@@ -202,7 +202,10 @@ them) share one set: the first of them draws it, the others read it. Every level
 damaged tiles in every level (one pass for all maps, `shadow_damage::MAX_MAPS`
 slots), projections scroll, and only damaged tiles redraw. Level 0 redraws
 every frame; outer levels keep collecting damage between their staggered
-redraws and redraw at once when they move. In a scene without a GPU forest,
+redraws and redraw at once when they move. A skinned body that
+takes another pose damages the tiles under its bounds (`Damage::posed`), so
+characters keep the cache; only strand hair redraws every level whole. What
+carries `NO_SHADOW` damages nothing when it moves. In a scene without a GPU forest,
 whole-tree wind redraws those levels to 24 m that a swaying tree shades, half
 of them in turn each frame (`SwayingCasters`); wider ones keep the pose they
 were drawn in. Such a close level is only read within 3 half extents of the
