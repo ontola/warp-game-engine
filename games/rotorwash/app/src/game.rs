@@ -391,26 +391,39 @@ pub fn danger(kind: TargetKind) -> (u8, [f32; 4]) {
     }
 }
 
-/// For bare eyes: the areas to search, and a small sign over everybody who is
-/// marked and in sight.
-/// Our own on the ground, in blue: the VIP by name, the team by a dot each.
+/// A person's mark: an open diamond on the middle of the body.
+fn diamond(list: &mut HudDrawList, p: [f32; 2], half: [f32; 2], thick: f32, colour: [f32; 4], clip: [f32; 4]) {
+    let tip = |x: f32, y: f32| [p[0] + x * half[0], p[1] + y * half[1]];
+    let tips = [tip(0.0, -1.0), tip(1.0, 0.0), tip(0.0, 1.0), tip(-1.0, 0.0)];
+    for i in 0..4 { list.line(tips[i], tips[(i + 1) % 4], thick, colour, clip); }
+}
+/// Half as high as that diamond is for bare eyes, `far` metres away.
+fn diamond_size(far: f32, k: f32) -> f32 { 6.0 * k * (300.0 / far.max(1.0)).sqrt().clamp(0.8, 2.0) }
+/// Over somebody's feet, the middle of the body.
+const CHEST: Vec3 = Vec3::new(0.0, 0.95, 0.0);
+
+/// Our own on the ground, in blue: the VIP by name.
 pub fn friend_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, eye: Vec3, alpha: f32, k: f32, clip: [f32; 4]) {
     let Some(e) = &world.plan.exfil else { return };
     let time = world.clock() - (1.0 - alpha) / TICK_HZ;
     let blue = [0.30, 0.72, 1.0, 0.95];
     for (n, f) in e.people.iter().enumerate().filter(|(_, f)| !f.down) {
-        let at = f.walk.at(time) + Vec3::Y * 2.5;
+        let at = f.walk.at(time) + CHEST;
         if at.distance(eye) > 1600.0 || n == 0 && e.step == rotorwash::exfil::Step::Aboard { continue; }
         let Some(p) = project(at) else { continue };
-        let r = 4.0 * k * (300.0 / at.distance(eye).max(1.0)).sqrt().clamp(0.7, 1.6);
-        if n > 0 { list.circle(p, r * 0.7, blue, clip); continue; }
-        list.ring(p, r * 1.6, 2.0 * k, blue, clip);
+        // From afar they stand on one spot: the VIP's mark will do.
+        if n > 0 && at.distance(eye) > 700.0 { continue; }
+        let r = diamond_size(at.distance(eye), k) * if n > 0 { 1.0 } else { 1.4 };
+        diamond(list, p, [r * 0.8, r], 1.8 * k, blue, clip);
+        if n > 0 { continue; }
         let id = 0x4652_0000 | (clip[0] as u64) << 32;
-        list.text.push(TextRun { id, text: "VIP".into(), position: [p[0] - 40.0 * k, p[1] - 27.0 * k], bounds: clip, font_size: 14.0 * k, color: blue.map(|v| (v * 255.0) as u8), font: FontFace::Body, align: TextAlign::Center, width: 80.0 * k });
+        list.text.push(TextRun { id, text: "VIP".into(), position: [p[0] - 40.0 * k, p[1] - r - 20.0 * k], bounds: clip, font_size: 14.0 * k, color: blue.map(|v| (v * 255.0) as u8), font: FontFace::Body, align: TextAlign::Center, width: 80.0 * k });
         list.outline(id, 2.0, [0, 0, 0, 190]);
     }
 }
 
+/// For bare eyes: the areas to search, a diamond on every man who is marked
+/// and in sight, and a small sign over every vehicle.
 pub fn enemy_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -> Option<[f32; 2]>, eye: Vec3, alpha: f32, k: f32, clip: [f32; 4]) {
     area_marks(list, world, &project, k, clip);
     let arrow = |list: &mut HudDrawList, at: Vec3, kind: TargetKind, much: f32| {
@@ -418,13 +431,17 @@ pub fn enemy_marks(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3)
         colour[3] = much;
         if at.distance(eye) > 1600.0 { return; }
         let Some(p) = project(at) else { return };
+        if kind == TargetKind::Man {
+            let r = diamond_size(at.distance(eye), k);
+            return diamond(list, p, [r * 0.8, r], 1.8 * k, colour, clip);
+        }
         // Larger over who is near.
         let r = [4.5, 6.0, 7.5][danger as usize] * k * (300.0 / at.distance(eye).max(1.0)).sqrt().clamp(0.75, 2.0);
         if danger == 2 { list.triangle([[p[0], p[1] - r * 3.0], [p[0] - r, p[1] - r * 1.5], [p[0] + r, p[1] - r * 1.5]], colour, clip); }
         list.triangle([[p[0], p[1]], [p[0] - r, p[1] - r * 1.5], [p[0] + r, p[1] - r * 1.5]], colour, clip);
     };
     for (n, t) in world.plan.targets.iter().enumerate().filter(|(_, t)| t.alive()) {
-        let over = Vec3::Y * if t.kind == TargetKind::Man { 2.6 } else { 3.6 };
+        let over = if t.kind == TargetKind::Man { CHEST } else { Vec3::Y * 3.6 };
         if world.in_sight(n) { arrow(list, t.prev.0.lerp(t.pos, alpha) + over, t.kind, 0.95); }
         // Behind something, the arrow stays where they were seen and fades.
         else if let Some((at, fresh)) = world.ghost(n) { arrow(list, at + over, t.kind, 0.5 * fresh); }
@@ -1317,16 +1334,12 @@ impl Rotorwash {
             let c = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
             let r = [0, 1].map(|a| ((hi[a] - lo[a]) * 0.5 + 3.0 * k).max(6.0 * k));
             let thick = if locked { 3.0 } else { 2.0 };
-            let large = r[1] > 16.0 * k;
-            // The most dangerous wear a diamond, men with rifles from afar only a tick.
-            if danger < 2 && (danger > 0 || large || locked) { corners(list, c, r, if locked { 0.6 } else { 0.35 }, thick, colour); }
-            if danger == 2 {
-                let d = r[0].max(r[1]) * 1.15;
-                for (a, b) in [((0.0, -d), (d, 0.0)), ((d, 0.0), (0.0, d)), ((0.0, d), (-d, 0.0)), ((-d, 0.0), (0.0, -d))] { line(list, [c[0] + a.0, c[1] + a.1], [c[0] + b.0, c[1] + b.1], thick, colour); }
-            } else if danger == 0 && !large && !locked {
-                let y = c[1] - r[1] - 2.0 * k;
-                line(list, [c[0] - 4.0 * k, y - 4.0 * k], [c[0], y], 2.0, colour);
-                line(list, [c[0] + 4.0 * k, y - 4.0 * k], [c[0], y], 2.0, colour);
+            // A man wears a diamond, a vehicle corners, and the most dangerous a whole frame.
+            if t.kind == TargetKind::Man { diamond(list, c, [(r[1] * 0.8).max(r[0] * 1.2), r[1] * 1.1], thick * k, colour, clip); }
+            else if danger < 2 { corners(list, c, r, if locked { 0.6 } else { 0.35 }, thick, colour); }
+            else {
+                let tip = |x: f32, y: f32| [c[0] + x * r[0] * 1.1, c[1] + y * r[1] * 1.1];
+                for (a, b) in [(tip(-1.0, -1.0), tip(1.0, -1.0)), (tip(1.0, -1.0), tip(1.0, 1.0)), (tip(1.0, 1.0), tip(-1.0, 1.0)), (tip(-1.0, 1.0), tip(-1.0, -1.0))] { line(list, a, b, thick, colour); }
             }
             // How much is left of a vehicle they shoot at.
             if locked && t.kind != TargetKind::Man && t.health < 1.0 { text(list, format!("{:.0}%", t.health * 100.0), [c[0], c[1] + r[1] + 8.0 * k], 18.0, colour, TextAlign::Center); }

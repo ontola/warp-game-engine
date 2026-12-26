@@ -38,13 +38,13 @@ pub const FEATHER: f32 = 500.0;
 pub enum District {
     /// Rows, offices and flats round the squares.
     Centre,
-    /// Rows of old houses, six storeys.
+    /// Old houses of six storeys, wall to wall round a yard.
     Rows,
     /// Glass towers and flats.
     Towers,
     /// Halls round a yard.
     Works,
-    /// Small houses in gardens.
+    /// Small houses in gardens, on the edge of the town.
     Homes,
     /// Grass and paths, nothing built.
     Park,
@@ -64,9 +64,11 @@ pub fn district(b: IVec2) -> District {
     let n = number(b);
     if n < 24 { return District::Centre; }
     if PARKS.contains(&b) || dice(n, 3) < 0.05 { return District::Park; }
+    // A garden is for whoever lives on the very edge, and there only here and there.
+    if (b.x == 0 || b.y == 0 || b.x == BLOCKS.x - 1) && dice(n, 9) < 0.45 { return District::Homes; }
     // The edges between them are not ruled lines.
     let p = b.as_vec2() + Vec2::new(dice(n, 4) - 0.5, dice(n, 5) - 0.5) * 1.4;
-    if p.y > 9.6 { District::Works } else if p.x < 2.7 || p.y < 1.6 || p.x > 16.0 { District::Homes } else if p.x > 11.6 && p.y < 6.6 { District::Towers } else { District::Rows }
+    if p.y > 9.6 { District::Works } else if p.x > 11.6 && p.y < 6.6 { District::Towers } else { District::Rows }
 }
 
 /// Whom a round of the gun hits, who runs from it, and the same for what the
@@ -264,7 +266,7 @@ pub fn houses(site: &Site) -> Vec<House> {
         match if b == MINISTRY { 7 } else { match district(b) {
             District::Centre if round_market => 0,
             District::Centre => 1 + (luck * 4.0) as usize,
-            District::Rows => if luck < 0.75 { 1 } else { 3 },
+            District::Rows => if luck < 0.8 { 8 } else { 3 },
             District::Towers => 2 + (luck * 3.0) as usize,
             District::Works => 5,
             District::Homes => 6,
@@ -286,6 +288,13 @@ pub fn houses(site: &Site) -> Vec<House> {
             0 | 1 => {
                 let d = HouseKind::Terrace.size().0;
                 for x in [-d.x, d.x] { put(HouseKind::Terrace, x, d.y - hy, 0.0); put(HouseKind::Terrace, x, hy - d.y, back); }
+            }
+            // The same closed at the sides: flats on one end, on some on both.
+            8 => {
+                let (d, f) = (HouseKind::Terrace.size().0, HouseKind::Flats.size().0);
+                for x in [-d.x, d.x] { put(HouseKind::Terrace, x, d.y - hy, 0.0); put(HouseKind::Terrace, x, hy - d.y, back); }
+                put(HouseKind::Flats, hx - f.y, 0.0, back * 0.5);
+                if dice(n, 10) < 0.4 { put(HouseKind::Flats, f.y - hx, 0.0, -back * 0.5); }
             }
             // A glass tower beside flats.
             2 => {
