@@ -5,7 +5,7 @@ use crate::city::{dice, Mood, Site, PICK_UP, SQUARES, STREET, KERB};
 use crate::mission::{Phase, TargetKind};
 use crate::{Event, Round, World};
 use glam::{Vec2, Vec3};
-use kern::walk::Walk;
+use kern::walk::{Part, Walk};
 use serde::Serialize;
 
 /// The stage on the marchers' square, from its middle, half its size, and how high it is.
@@ -69,7 +69,7 @@ pub struct Exfil {
 }
 
 /// Somebody who stands at `at` and looks along `look` (x, z).
-fn standing(at: Vec3, look: Vec2) -> Walk { Walk { run: 0.0, runs: 0.0, ..Walk::straight(at, look.normalize_or(Vec2::X), 1.0, 1.0, 0.0) } }
+fn standing(at: Vec3, look: Vec2, part: Part) -> Walk { Walk { part, run: 0.0, runs: 0.0, ..Walk::straight(at, look.normalize_or(Vec2::X), 1.0, 1.0, 0.0) } }
 
 impl Exfil {
     pub fn new(site: &Site) -> Self {
@@ -89,7 +89,7 @@ impl Exfil {
                 1..BY_THE_STAGE => { let s = if n % 2 == 0 { 1.0 } else { -1.0 }; let p = stage + if n < 3 { Vec2::new(s * 5.4, 1.2) } else { Vec2::new(s * 2.8, -1.3) }; (ground(p, KERB + if n < 3 { 0.0 } else { STAGE_HIGH }), crowd) }
                 _ => { let k = (n - BY_THE_STAGE) as f32; let p = PICK_UP + [Vec2::new(-4.6, 2.8), Vec2::new(4.2, 2.6), Vec2::new(-3.6, -2.4), Vec2::new(3.4, -2.6)][k as usize % 4]; (ground(p, STREET), ground(p + (p - PICK_UP) * 8.0, STREET)) }
             };
-            Friend { pos: at, walk: standing(at, to(at, look)), goal: at, down: false, next: 0.4 * n as f32 }
+            Friend { pos: at, walk: standing(at, to(at, look), if n == 0 { Part::Speaker } else { Part::Guard }), goal: at, down: false, next: 0.4 * n as f32 }
         }).collect();
         Self { people, step: Step::Speech, health: 1.0, ours: 0, edge: ground(stage - Vec2::Y * (STAGE_HALF.y - 0.2), KERB + STAGE_HIGH), across: (ground(stage + Vec2::X, 0.0) - ground(stage, 0.0)).normalize(), way, leg: 0, since: 0.0, seen: 0, told: 0, changed: Vec::new() }
     }
@@ -113,6 +113,7 @@ impl Exfil {
         // Whoever has fallen behind runs faster.
         let far = d.length();
         f.walk = Walk::straight(from, d / far, far, PACE + 1.2 * dice(n, 71), time);
+        if n > 0 { f.walk.part = Part::Guard; }
         self.changed.push(n);
     }
 

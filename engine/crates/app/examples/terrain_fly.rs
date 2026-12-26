@@ -390,6 +390,19 @@ impl Fly {
         true
     }
 
+    /// The trees that are down now, for [`Fly::raise`].
+    #[allow(dead_code)]
+    pub(crate) fn felled(&self) -> Vec<u64> { self.felling.ids() }
+
+    /// All felled trees but `felled` stand again at once, without building
+    /// the scene anew. Gives their feet.
+    #[allow(dead_code)]
+    pub(crate) fn raise(&mut self, felled: &[u64]) -> Vec<Vec3> {
+        let feet = self.felling.keep(felled);
+        if !feet.is_empty() { self.felled_planted = usize::MAX; }
+        feet
+    }
+
     /// Every felled tree stands again (a new round).
     #[allow(dead_code)]
     pub(crate) fn unfell(&mut self) -> Result<(), String> {

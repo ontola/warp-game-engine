@@ -63,7 +63,9 @@ pub fn near(world: &World, seat: Seat, at: Vec3, reach: f32) -> Option<usize> {
 /// How far to lift a drawn fingertip at `at` so that it rests on the panel
 /// instead of going through it.
 pub fn rest(world: &World, seat: Seat, at: Vec3) -> Vec3 {
-    let Some(i) = near(world, seat, at, 0.03) else { return Vec3::ZERO };
+    let Some(i) = near(world, seat, at, 0.03) else {
+        return world.cockpit.glass_near(seat, at, 0.03).and_then(|(side, _, far)| world.cockpit.display(seat, side).map(|d| d.out() * (0.003 - far).max(0.0))).unwrap_or(Vec3::ZERO);
+    };
     let s = &world.cockpit.switches[i];
     if s.kind == Kind::Lever { return Vec3::ZERO; }
     let face = Vec3::from(s.face).normalize();

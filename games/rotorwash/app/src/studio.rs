@@ -96,7 +96,7 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 continue;
             }
             // `watch X Y Z`: an aircraft there, they have followed it for a while.
-            "watch" => { for _ in 0..600 { wrecks.bodies.watch(&world.plan.targets, |_| None, Vec3::new(number(1)?, number(2)?, number(3)?), std::iter::empty()); } continue; }
+            "watch" => { for _ in 0..600 { wrecks.bodies.watch(&world.plan.targets, |_| None, Vec3::new(number(1)?, number(2)?, number(3)?), false, std::iter::empty()); } continue; }
             // `fell K FORCE SECONDS`: a shell bursts beside man K, and he lies
             // there that long.
             "fell" => {
@@ -111,7 +111,7 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
             // `idle SECONDS [near]`: the men live on, the helicopter far off or near.
             "idle" => {
                 let eye = world.plan.targets.last().unwrap().pos + if parts.get(2) == Some(&"near") { Vec3::new(120.0, 60.0, -160.0) } else { Vec3::X * 5_000.0 };
-                for _ in 0..(number(1)? * rotorwash::TICK_HZ) as usize { wrecks.bodies.watch(&world.plan.targets, |_| None, eye, std::iter::empty()); }
+                for _ in 0..(number(1)? * rotorwash::TICK_HZ) as usize { wrecks.bodies.watch(&world.plan.targets, |_| None, eye, true, std::iter::empty()); }
                 continue;
             }
             "cold" => { wake = Wake::default(); world = World::new(cockpit.clone(), world.plan.clone()); wake.tick(&world); continue; }
@@ -206,7 +206,7 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 5 => { displays::tedac(&mut list, &world); (layout.tedac, [0.0, 0.012, 0.004, 1.0]) }
                 6 => { displays::paper(&mut list, &world, &wake); (layout.paper, displays::PAPER) }
                 7 => { if let Some((_, i, more)) = tip { displays::tip(&mut list, &world, i, more); } (layout.tip, [0.0, 0.0, 0.0, 1.0]) }
-                _ => { displays::draw(&mut list, &world, Seat::from_index(k / 2), k % 2, Some(&relief)); (layout.screens[k / 2][k % 2], [0.0, 0.012, 0.006, 1.0]) }
+                _ => { displays::draw(&mut list, &world, Seat::from_index(k / 2), k % 2, Some(&relief), None); (layout.screens[k / 2][k % 2], [0.0, 0.012, 0.006, 1.0]) }
             };
             screen.draw(&gpu, &renderer, layer, back, &list)?;
         }

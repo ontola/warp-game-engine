@@ -11,7 +11,9 @@ use render::hud::{FontFace, HudDrawList, HudImage, ImageFilter, TextAlign, TextR
 use render::picture::Picture;
 use crate::art;
 use crate::wake::{Waiting, Wake};
-use rotorwash::mission::Phase;
+use rotorwash::glass::{Touch, TABS};
+use rotorwash::hydra::Weapon;
+use rotorwash::mission::{Phase, TargetKind};
 use rotorwash::cockpit::{Kind, Seat};
 use rotorwash::systems::{EngineState, Lever};
 use rotorwash::{Page, Sight, World};
@@ -19,6 +21,7 @@ use std::sync::Arc;
 
 const MAP: HudImage = HudImage(0x524f_544f_0001);
 const S: f32 = 512.0;
+const SMALLER: f32 = TABS / S;
 const GREEN: [f32; 4] = [0.30, 1.0, 0.42, 1.0];
 const DIM: [f32; 4] = [0.16, 0.62, 0.26, 1.0];
 const FAINT: [f32; 4] = [0.05, 0.20, 0.09, 1.0];
@@ -28,6 +31,8 @@ const BLACK: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 const AMBER: [f32; 4] = [1.0, 0.72, 0.2, 1.0];
 const RED: [f32; 4] = [1.0, 0.25, 0.2, 1.0];
 const WHITE: [f32; 4] = [0.9, 0.95, 0.9, 1.0];
+/// Under a hand that points at it.
+const LIT: [f32; 4] = [0.07, 0.24, 0.11, 1.0];
 const TIP: [f32; 4] = [0.012, 0.020, 0.016, 1.0];
 const CYAN: [f32; 4] = [0.4, 0.85, 1.0, 1.0];
 const MAGENTA: [f32; 4] = [1.0, 0.4, 0.9, 1.0];
@@ -64,26 +69,30 @@ impl Relief {
     }
 }
 
-struct Pen<'a> { list: &'a mut HudDrawList, k: f32, clip: [f32; 4], id: u64 }
+struct Pen<'a> { list: &'a mut HudDrawList, k: f32, o: Vec2, clip: [f32; 4], id: u64 }
 impl<'a> Pen<'a> {
     /// `page`: which display this is. Its texts keep their own ids, so the
     /// screen they take turns on need not shape them again.
     fn new(list: &'a mut HudDrawList, page: u64) -> Self {
         let size = list.size[0] as f32;
-        Self { k: size / S, clip: [0.0, 0.0, size, size], id: page << 16, list }
+        Self { k: size / S, o: Vec2::ZERO, clip: [0.0, 0.0, size, size], id: page << 16, list }
     }
+    /// The whole page a little smaller, for a row of names to fit below it.
+    fn smaller(&mut self) { (self.k, self.o) = (self.k * SMALLER, Vec2::new(S * self.k * (1.0 - SMALLER) * 0.5, 0.0)); }
+    fn to(&self, p: Vec2) -> [f32; 2] { (p * self.k + self.o).to_array() }
+    fn boxes(&self, [x, y, w, h]: [f32; 4]) -> [f32; 4] { let [x, y] = self.to(Vec2::new(x, y)); [x, y, w * self.k, h * self.k] }
     /// Draw only inside `[x, y, w, h]` until the next call.
-    fn within(&mut self, r: [f32; 4]) { self.clip = r.map(|v| v * self.k); }
+    fn within(&mut self, r: [f32; 4]) { self.clip = self.boxes(r); }
     fn all(&mut self) { self.within([0.0, 0.0, S, S]); }
-    fn line(&mut self, a: Vec2, b: Vec2, w: f32, c: [f32; 4]) { self.list.line((a * self.k).to_array(), (b * self.k).to_array(), w * self.k, c, self.clip); }
-    fn rect(&mut self, r: [f32; 4], c: [f32; 4]) { self.list.rect(r.map(|v| v * self.k), c, self.clip); }
+    fn line(&mut self, a: Vec2, b: Vec2, w: f32, c: [f32; 4]) { self.list.line(self.to(a), self.to(b), w * self.k, c, self.clip); }
+    fn rect(&mut self, r: [f32; 4], c: [f32; 4]) { self.list.rect(self.boxes(r), c, self.clip); }
     fn frame(&mut self, r: [f32; 4], w: f32, c: [f32; 4]) {
         let [x, y, rw, h] = r;
         for q in [[x, y, rw, w], [x, y + h - w, rw, w], [x, y, w, h], [x + rw - w, y, w, h]] { self.rect(q, c); }
     }
-    fn fill(&mut self, p: &[Vec2], c: [f32; 4]) { let p: Vec<[f32; 2]> = p.iter().map(|q| (*q * self.k).to_array()).collect(); self.list.smooth_polygon(&p, c, self.clip); }
-    fn ring(&mut self, at: Vec2, r: f32, w: f32, c: [f32; 4]) { self.list.ring((at * self.k).to_array(), r * self.k, w * self.k, c, self.clip); }
-    fn arc(&mut self, at: Vec2, r: f32, from: f32, to: f32, w: f32, c: [f32; 4]) { self.list.arc((at * self.k).to_array(), r * self.k, from, to, w * self.k, c, self.clip); }
+    fn fill(&mut self, p: &[Vec2], c: [f32; 4]) { let p: Vec<[f32; 2]> = p.iter().map(|q| self.to(*q)).collect(); self.list.smooth_polygon(&p, c, self.clip); }
+    fn ring(&mut self, at: Vec2, r: f32, w: f32, c: [f32; 4]) { self.list.ring(self.to(at), r * self.k, w * self.k, c, self.clip); }
+    fn arc(&mut self, at: Vec2, r: f32, from: f32, to: f32, w: f32, c: [f32; 4]) { self.list.arc(self.to(at), r * self.k, from, to, w * self.k, c, self.clip); }
     /// Text with its capitals centred on `at`'s height. On whole pixels: the
     /// glyph atlas keeps a picture of a letter for every quarter of a pixel
     /// it is drawn at, and names that glide over the map would fill it.
@@ -92,7 +101,7 @@ impl<'a> Pen<'a> {
         let c = c.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
         let x = match align { TextAlign::Left => at[0], TextAlign::Center => at[0] - 300.0, TextAlign::Right => at[0] - 600.0 };
         let b = self.clip;
-        self.list.text.push(TextRun { id: self.id, text: s.into(), position: [(x * self.k).round(), ((at[1] - size * 0.62) * self.k).round()], bounds: [b[0], b[1], b[0] + b[2], b[1] + b[3]],
+        self.list.text.push(TextRun { id: self.id, text: s.into(), position: self.to(Vec2::new(x, at[1] - size * 0.62)).map(f32::round), bounds: [b[0], b[1], b[0] + b[2], b[1] + b[3]],
             font_size: size * self.k, color: c, font: FontFace::Body, align, width: 600.0 * self.k });
     }
     /// A framed value on black.
@@ -138,8 +147,8 @@ impl<'a> Pen<'a> {
 
 fn degrees(heading: f32) -> i32 { heading.to_degrees().rem_euclid(360.0).round() as i32 % 360 }
 
-/// Draw display `side` of `seat`'s cockpit.
-pub fn draw(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, relief: Option<&Relief>) {
+/// Draw display `side` of `seat`'s cockpit; `hot` is what somebody points at.
+pub fn draw(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, relief: Option<&Relief>, hot: Option<Touch>) {
     let mut pen = Pen::new(list, (seat.index() * 2 + side) as u64);
     let sys = &world.systems;
     let mfd = world.mfd[seat.index()][side];
@@ -157,23 +166,112 @@ pub fn draw(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, reli
         }
         return;
     }
+    if matches!(mfd.page, Page::Eng | Page::Flt | Page::Chk) { pen.smaller(); }
     match mfd.page {
         Page::Eng => engine_page(&mut pen, world),
         Page::Tsd => map_page(&mut pen, world, mfd.range, relief),
         Page::Flt => flight_page(&mut pen, world),
         Page::Chk => checklist_page(&mut pen, world),
         Page::Cam => camera_page(&mut pen, world),
+        Page::Wpn => weapons_page(&mut pen, world, seat, hot),
     }
     pen.all();
-    // The page's name beside its key, cautions along the bottom.
-    let name = match mfd.page { Page::Eng => "ENG", Page::Tsd => "TSD", Page::Flt => "FLT", Page::Chk => "CHK", Page::Cam => "CAM" };
+    let name = match mfd.page { Page::Eng => "ENG", Page::Tsd => "MAP", Page::Flt => "FLT", Page::Chk => "CHK", Page::Cam => "CAM", Page::Wpn => "WPN" };
     pen.boxed(name, [44.0, 30.0], 76.0, 30.0, WHITE);
-    let shown: Vec<_> = sys.cautions.iter().rev().take(if mfd.page == Page::Cam { 1 } else { 2 }).collect();
+    (pen.k, pen.o) = (pen.list.size[0] as f32 / S, Vec2::ZERO);
+    pen.all();
+    // Cautions above the row of pages; the camera's picture leaves room at the top only.
+    let camera = mfd.page == Page::Cam;
+    let shown: Vec<_> = sys.cautions.iter().rev().take(if camera { 1 } else { 2 }).collect();
     for (k, c) in shown.iter().enumerate() {
-        let y = 490.0 - k as f32 * 36.0;
+        let y = if camera { 30.0 } else { TABS - 20.0 - k as f32 * 36.0 };
         let colour = if c.warning() { RED } else { AMBER };
-        pen.rect([0.0, y - 18.0, S, 36.0], [0.0, 0.0, 0.0, 0.86]);
-        pen.text(c.text(), [256.0, y], 26.0, colour, TextAlign::Center);
+        let x = if camera { 90.0 } else { 0.0 };
+        pen.rect([x, y - 18.0, S - x, 36.0], [0.0, 0.0, 0.0, 0.86]);
+        pen.text(c.text(), [(x + S) * 0.5, y], 26.0, colour, TextAlign::Center);
+    }
+    // What can be touched, and what a hand points at.
+    pen.rect([0.0, TABS, S, S - TABS], [0.0, 0.0, 0.0, 0.9]);
+    for a in world.areas(seat, side) {
+        let [x, y, w, h] = a.at;
+        let (r, over) = ([x + 3.0, y + 3.0, w - 6.0, h - 6.0], hot == Some(a.does));
+        let middle = [x + w * 0.5, y + h * 0.5];
+        match a.does {
+            Touch::Show(page) => {
+                let on = page == mfd.page;
+                pen.rect(r, if on { [0.10, 0.42, 0.17, 1.0] } else if over { LIT } else { [0.03, 0.10, 0.05, 1.0] });
+                let name = rotorwash::glass::PAGES.iter().find(|p| p.0 == page).map_or("", |p| p.1);
+                pen.text(name, middle, 28.0, if on || over { WHITE } else { GREEN }, TextAlign::Center);
+            }
+            Touch::Range(by) => {
+                pen.rect(r, if over { LIT } else { [0.0, 0.0, 0.0, 0.7] });
+                pen.frame(r, 2.0, if over { WHITE } else { DIM });
+                pen.text(if by < 1.0 { "+" } else { "-" }, middle, 52.0, WHITE, TextAlign::Center);
+            }
+            Touch::Waypoint | Touch::Arm(_) => {}
+        }
+        if over { pen.frame(r, 4.0, WHITE); }
+    }
+}
+
+/// What the crew calls them.
+pub fn called(kind: TargetKind) -> &'static str {
+    match kind { TargetKind::Man => "RIFLEMEN", TargetKind::Rocket => "ROCKET TRUCK", TargetKind::Aa => "ANTI-AIRCRAFT GUN", TargetKind::Pickup => "GUN TRUCK", TargetKind::Armour => "ARMOURED CAR", _ => "TRUCK" }
+}
+
+/// What the aircraft carries: the two weapons the pilot chooses from, large
+/// enough to touch, and below them the aircraft with its load and what the
+/// chosen one would hit.
+fn weapons_page(pen: &mut Pen, world: &World, seat: Seat, hot: Option<Touch>) {
+    let flies = world.flying == Some(Seat::Pilot);
+    let ready = flies && world.systems.ac() && !world.on_ground;
+    pen.text(if ready { "READY TO FIRE" } else if world.on_ground { "SAFE ON THE GROUND" } else { "YOU DON'T FLY" }, [498.0, 30.0], 28.0, if ready { AMBER } else { DIM }, TextAlign::Right);
+    for (x, w, name, left, all) in [(12.0, Weapon::Hellfire, "HELLFIRE", world.missiles_left, rotorwash::MISSILES), (262.0, Weapon::Hydra, "ROCKETS", world.hydras_left, rotorwash::hydra::HYDRAS)] {
+        let (chosen, over) = (world.weapon == w, hot == Some(Touch::Arm(w)));
+        let c = if left == 0 { RED } else if chosen { WHITE } else { GREEN };
+        let r = [x, 58.0, 238.0, 164.0];
+        pen.rect(r, if chosen { [0.10, 0.42, 0.17, 1.0] } else if over { LIT } else { [0.02, 0.07, 0.035, 1.0] });
+        pen.frame(r, if chosen { 5.0 } else { 2.0 }, if chosen { WHITE } else { DIM });
+        pen.text(name, [x + 119.0, 86.0], 32.0, c, TextAlign::Center);
+        pen.text(left.to_string(), [x + 119.0, 138.0], 66.0, c, TextAlign::Center);
+        // How many of all of them.
+        pen.rect([x + 24.0, 172.0, 190.0, 10.0], FAINT);
+        pen.rect([x + 24.0, 172.0, 190.0 * left as f32 / all as f32, 10.0], c);
+        let note = if left == 0 { "EMPTY" } else if chosen { "SELECTED" } else if seat == Seat::Pilot { "TOUCH TO SELECT" } else { "" };
+        pen.text(note, [x + 119.0, 202.0], 22.0, if chosen { AMBER } else { DIM }, TextAlign::Center);
+    }
+    // The aircraft from above, nose up: rails outside, pods inside.
+    let c = Vec2::new(126.0, 336.0);
+    pen.fill(&[c + Vec2::new(-15.0, -46.0), c + Vec2::new(0.0, -80.0), c + Vec2::new(15.0, -46.0), c + Vec2::new(14.0, 22.0), c + Vec2::new(4.0, 92.0), c + Vec2::new(-4.0, 92.0), c + Vec2::new(-14.0, 22.0)], FAINT);
+    pen.rect([c.x - 96.0, c.y - 10.0, 192.0, 14.0], FAINT);
+    pen.rect([c.x - 26.0, c.y + 82.0, 52.0, 8.0], FAINT);
+    pen.line(c - Vec2::Y * 74.0, c - Vec2::Y * 98.0, 5.0, if world.rounds_left > 0 { GREEN } else { RED });
+    for k in 0..rotorwash::MISSILES {
+        // They leave from the last one back, right and left in turn.
+        let (side, n) = (if k % 2 == 0 { 1.0 } else { -1.0 }, k / 2);
+        let p = c + Vec2::new(side * (68.0 + (n % 4) as f32 * 10.0), -22.0 + (n / 4) as f32 * 40.0);
+        let there = k < world.missiles_left;
+        pen.line(p - Vec2::Y * 13.0, p + Vec2::Y * 13.0, if there { 6.0 } else { 1.5 }, if !there { DIM } else if world.weapon == Weapon::Hellfire { WHITE } else { GREEN });
+    }
+    for side in [-1.0f32, 1.0] {
+        let full = world.hydras_left as f32 / rotorwash::hydra::HYDRAS as f32;
+        let r = [c.x + side * 42.0 - 11.0, c.y - 34.0, 22.0, 64.0];
+        pen.rect([r[0], r[1] + r[3] * (1.0 - full), r[2], r[3] * full], if world.weapon == Weapon::Hydra { WHITE } else { GREEN });
+        pen.frame(r, 2.0, DIM);
+    }
+    // What it would hit now.
+    let aim = match world.weapon { Weapon::Hellfire => world.missile_target(), Weapon::Hydra => world.hydra_aim.map(|p| (None, p)) };
+    let what = match (aim.and_then(|a| a.0), world.weapon) {
+        (Some(k), _) => called(world.plan.targets[k].kind).into(),
+        (None, Weapon::Hellfire) if aim.is_some() => "MARKED SPOT".into(),
+        (None, Weapon::Hydra) if aim.is_some() => "WHERE THE NOSE IS".into(),
+        _ => "NO TARGET".into(),
+    };
+    let range = aim.map_or("--".into(), |a| format!("{:.0} M", a.1.distance(world.body.pos)));
+    let good = match world.weapon { Weapon::Hellfire => ["ARMOUR", "BUILDINGS"], Weapon::Hydra => ["CARS, GUNS", "MEN"] };
+    for (y, head, text, colour) in [(248.0, "TARGET", what, if aim.is_some() { AMBER } else { DIM }), (302.0, "RANGE", range, GREEN), (356.0, "GOOD AGAINST", good.join(", "), GREEN), (410.0, "GUNNER'S 30 MM", world.rounds_left.to_string(), if world.rounds_left > 0 { GREEN } else { RED })] {
+        pen.text(head, [262.0, y - 12.0], 21.0, [0.22, 0.80, 0.34, 1.0], TextAlign::Left);
+        pen.text(text, [262.0, y + 13.0], 27.0, colour, TextAlign::Left);
     }
 }
 
@@ -248,11 +346,12 @@ fn engine_page(pen: &mut Pen, world: &World) {
 }
 
 fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
+    pen.within([0.0, 0.0, S, TABS]);
     let b = &world.body;
     let heading = b.heading();
     let me = Vec2::new(b.pos.x, b.pos.z);
     // Heading up, ownship two thirds down the display.
-    let centre = Vec2::new(256.0, 330.0);
+    let centre = Vec2::new(256.0, 300.0);
     let px = 250.0 / range;
     let (s, c) = heading.sin_cos();
     let to_screen = |p: Vec2| -> Vec2 {
@@ -262,7 +361,7 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
     };
     if let Some(r) = relief {
         let corners = [Vec2::new(-r.half, -r.half), Vec2::new(r.half, -r.half), Vec2::new(r.half, r.half), Vec2::new(-r.half, r.half)]
-            .map(|c| (to_screen(r.centre + c) * pen.k).to_array());
+            .map(|c| pen.to(to_screen(r.centre + c)));
         pen.list.provide_image(MAP, &r.picture, ImageFilter::Linear);
         pen.list.image_quad(corners, MAP, [0.0, 0.0, 1.0, 1.0], [0.62, 0.68, 0.62, 1.0], pen.clip);
     }
@@ -324,7 +423,7 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
         pen.line(centre + Vec2::new(a.0, a.1), centre + Vec2::new(q.0, q.1), w, WHITE);
     }
     pen.boxed(format!("{:03}", degrees(heading)), [256.0, 30.0], 84.0, 36.0, WHITE);
-    pen.boxed(format!("{:.1}", range / 1000.0), [44.0, 256.0], 72.0, 28.0, WHITE);
+    pen.boxed(format!("{:.1}", range / 1000.0), [48.0, 250.0], 72.0, 28.0, WHITE);
     if let Some(w) = world.plan.waypoints.get(world.progress.waypoint) {
         let colour = if world.plan.escort.is_some() { CYAN } else { MAGENTA };
         let d = Vec2::new(w.pos.x, w.pos.z) - me;

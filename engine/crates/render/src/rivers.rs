@@ -230,7 +230,19 @@ fn ease(course: &Course, levels: &mut [f32], held: &impl Fn(Vec2) -> Option<f32>
     let middle: Vec<f32> = under.iter().zip(&over).map(|(a, b)| (a + b) * 0.5).collect();
     let bound = |none: f32| fixed.iter().map(|f| f.unwrap_or(none)).collect::<Vec<f32>>();
     let (top, bottom) = (sweep(&bound(f32::MAX), true), sweep(&bound(f32::MIN), false));
-    for i in 0..n { levels[i] = fixed[i].unwrap_or(middle[i].max(bottom[i]).min(top[i])); }
+    let mut y: Vec<f32> = (0..n).map(|i| fixed[i].unwrap_or(middle[i].max(bottom[i]).min(top[i]))).collect();
+    // A river that would dip before a place held above it fills up to there.
+    let mut from = 0;
+    while from + 1 < n {
+        let first = (from + 1..n).find(|&i| levels[i] != levels[from]).unwrap_or(n - 1);
+        let falls = levels[first] <= levels[from];
+        let to = (first..n - 1).find(|&i| if falls { levels[i + 1] > levels[i] } else { levels[i + 1] < levels[i] }).unwrap_or(n - 1);
+        if falls { for i in (from..to).rev() { y[i] = y[i].max(y[i + 1]); } }
+        else { for i in from + 1..=to { y[i] = y[i].max(y[i - 1]); } }
+        from = to;
+    }
+    // And one pass filled up does not stand as a step beside the next stretch.
+    for (level, (y, top)) in levels.iter_mut().zip(sweep(&y, false).into_iter().zip(&top)) { *level = y.min(*top); }
 }
 
 /// The profile nearest to a course's own that falls from every pass to every

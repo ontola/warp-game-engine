@@ -10,6 +10,7 @@ pub mod seeker;
 pub mod timber;
 pub mod escort;
 pub mod exfil;
+pub mod glass;
 pub mod hydra;
 pub mod spotting;
 pub mod traffic;
@@ -71,6 +72,8 @@ pub struct SeatInput {
     pub lock: bool,
     /// The pilot changes between Hellfires and rockets.
     pub weapon: bool,
+    /// A display of theirs, by side, and what they touch on it.
+    pub touch: Option<(usize, glass::Touch)>,
     /// The pilot points out whom they look at ([`World::pointed`]).
     pub point: bool,
     /// The computer sits there, not a person.
@@ -203,6 +206,8 @@ pub enum Event {
     /// One of our own rockets leaves its pod.
     Hydra { pos: Vec3 },
     /// The pilot chose this weapon.
+    /// A display was touched.
+    Touched { seat: usize, side: usize },
     Armed { weapon: hydra::Weapon },
     /// The driver of the car on the radio.
     Call { call: escort::Call },
@@ -231,10 +236,12 @@ pub enum Event {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 pub enum Page { #[default] Eng, Tsd, Flt, Chk,
     /// The gunner's camera, for the pilot to watch along.
-    Cam }
+    Cam,
+    /// What the aircraft carries, and which of it the pilot fires.
+    Wpn }
 impl Page {
-    pub fn next(self) -> Self { match self { Page::Eng => Page::Tsd, Page::Tsd => Page::Flt, Page::Flt => Page::Chk, Page::Chk => Page::Cam, Page::Cam => Page::Eng } }
-    pub fn named(s: &str) -> Self { match s { "tsd" => Page::Tsd, "flt" => Page::Flt, "chk" => Page::Chk, "cam" => Page::Cam, _ => Page::Eng } }
+    pub fn next(self) -> Self { match self { Page::Eng => Page::Tsd, Page::Tsd => Page::Flt, Page::Flt => Page::Chk, Page::Chk => Page::Cam, Page::Cam => Page::Wpn, Page::Wpn => Page::Eng } }
+    pub fn named(s: &str) -> Self { match s { "tsd" => Page::Tsd, "flt" => Page::Flt, "chk" => Page::Chk, "cam" => Page::Cam, "wpn" => Page::Wpn, _ => Page::Eng } }
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]
@@ -476,6 +483,8 @@ impl World {
         // The team has put the leader in the car already.
         if self.plan.exfil.as_ref().is_some_and(|e| e.step == exfil::Step::Aboard) && let Some(e) = &mut plan.escort { e.ready = escort::ABOARD; }
         if let (Some(new), Some(old)) = (&mut plan.traffic, self.plan.traffic.take()) { new.go_on(old); }
+        // What was shot to pieces stays so.
+        plan.houses = std::mem::take(&mut self.plan.houses);
         self.plan = plan;
         (self.track, self.mark, self.under, self.pointed) = (None, None, None, None);
         self.rockets.clear();
@@ -689,6 +698,8 @@ impl World {
         self.prev = self.body;
         self.prev_turret = self.turret;
         self.prev_heads = self.heads;
+        // Every sortie: what nobody moves this tick stands still.
+        for t in &mut self.plan.targets { t.still(); }
         for k in 0..2 { self.heads[k] = angles(input[k].look); }
         self.computers = input.map(|i| i.computer);
         (self.prev_tads, self.prev_zoom) = (self.tads, self.tads_zoom);
@@ -705,6 +716,7 @@ impl World {
                 if self.operate(seat, i, forward, ground) { self.events.push(Event::Click { seat: si, switch: i }); }
                 else { self.events.push(Event::Refused { seat: si, switch: i }); }
             }
+            if let Some((side, what)) = inp.touch { self.touch(seat, side, what); }
             if inp.take_controls { self.take_controls(seat); }
         }
 
@@ -833,7 +845,6 @@ impl World {
         self.hydras(input[0].weapon, input[0].fire, ground, dt);
         for (k, t) in self.plan.targets.iter_mut().enumerate().filter(|(_, t)| t.present && !t.standing()) {
             t.dead += dt;
-            t.still();
             if t.burning() {
                 t.fuse -= dt;
                 if !t.burning() { (t.fuse, t.dead) = (0.0, 0.0); self.events.push(Event::Destroyed { target: k }); }
@@ -1235,6 +1246,9 @@ impl World {
     /// The gun barrel's direction in the world.
     pub fn gun_direction(&self) -> Vec3 { self.body.rot * turret_direction(self.turret) }
 
+    #[cfg(test)]
+    pub(crate) fn shell_at(&mut self, pos: Vec3) { self.impact(pos); }
+
     fn impact(&mut self, pos: Vec3) {
         let mut hit = false;
         // Of what the gun stops one in four goes up at once; most burn for some
@@ -1306,16 +1320,17 @@ impl World {
         let Some(c) = &mut self.plan.city else { return };
         let Some(s) = &mut c.standoff else { return };
         if self.progress.phase != Phase::Engage { return; }
-        let Some(came) = s.came else {
+        if s.came.is_none() {
             if me.distance(s.square) < 700.0 { (s.came, s.opens) = (Some(time), time + s.calm[0] + (s.calm[1] - s.calm[0]) * dice); }
             return;
         };
         if s.mood < city::Mood::Shooting && self.plan.targets[c.foes.clone()].iter().any(|t| t.present && t.health < 1.0) { s.first = true; self.progress.phase = Phase::Failed; return; }
-        let mood = if time >= s.opens { city::Mood::Shooting } else if time > s.opens - 4.0 { city::Mood::Aiming } else if time > came + (s.opens - came) * 0.5 { city::Mood::Warned } else { city::Mood::Calm };
+        let mood = if time >= s.opens { city::Mood::Shooting } else if time > s.opens - 4.0 { city::Mood::Aiming } else if time > s.warns() { city::Mood::Warned } else { city::Mood::Calm };
         if mood > s.mood {
             s.mood = mood;
             self.events.push(Event::Tension(mood));
-            for k in c.foes.clone() { self.enemy_cooldown[k] = k as f32 * 0.37 % 2.6; }
+            // The warning goes off as one: weapons up, then a salvo together.
+            for k in c.foes.clone() { self.enemy_cooldown[k] = if mood == city::Mood::Warned { 0.9 + k as f32 * 0.37 % 0.3 } else { k as f32 * 0.37 % 2.6 }; }
             // Whoever shoots into the crowd from the rank before it, everybody sees.
             if mood == city::Mood::Shooting {
                 let Some(c) = &self.plan.city else { return };
@@ -1326,7 +1341,9 @@ impl World {
         }
         if !matches!(s.mood, city::Mood::Warned | city::Mood::Shooting) { return; }
         let shooting = s.mood == city::Mood::Shooting;
+        if !shooting && !s.warning(time) { return; }
         let square = s.square;
+        let mut salvo = None;
         for k in c.foes.clone() {
             let Some(c) = &self.plan.city else { return };
             let t = &self.plan.targets[k];
@@ -1335,14 +1352,14 @@ impl World {
             self.enemy_cooldown[k] -= dt;
             if self.enemy_cooldown[k] > 0.0 { continue; }
             let luck = [self.random(), self.random(), self.random()];
-            self.enemy_cooldown[k] = if shooting { 0.35 + 1.5 * luck[1] } else { 2.0 + 3.0 * luck[1] };
+            self.enemy_cooldown[k] = if shooting { 0.35 + 1.5 * luck[1] } else { salvo = Some(from); city::SALVO };
             self.events.push(Event::EnemyShot { target: k });
             let mut aim = if shooting { square + Vec3::new(luck[0] - 0.5, 0.03, luck[2] - 0.5) * 34.0 } else { from + Vec3::new(luck[0] - 0.5, 1.6, luck[2] - 0.5) * 60.0 };
             // Most shots miss: fear is what they are for.
             if shooting && luck[1] < 0.09 {
                 if let Some(at) = self.plan.city.as_mut().and_then(|c| c.volley(from, luck[0], time)) { self.events.push(Event::Murder { pos: at }); aim = at + Vec3::Y; }
             }
-            // Who shoots at people is who they run from; the shots in the air only warn.
+            // Who shoots at people is who they run from.
             else if shooting {
                 if let Some(c) = &mut self.plan.city { c.rifle(from, time); }
                 if let Some(t) = &mut self.plan.traffic { t.gunfire(from); }
@@ -1350,6 +1367,8 @@ impl World {
             let way = (aim - from).normalize_or(Vec3::Y);
             self.rounds.push(Round { pos: from + way * 1.2, vel: way * 700.0, age: 0.0, enemy: true, heavy: false });
         }
+        // Those in front give way to it.
+        if let (Some(from), Some(c)) = (salvo, &mut self.plan.city) { c.warn(from, time); }
         if self.plan.city.as_ref().is_some_and(|c| c.loss().is_some()) { self.progress.phase = Phase::Failed; }
     }
 
@@ -1361,7 +1380,7 @@ impl World {
         (s.mood < city::Mood::Shooting && c.before_people(t) || c.at_people(t, k)).then(|| {
             // Straight ahead, low until they mean it; up for the warning.
             let ahead = c.site.inside(self.plan.targets[k].pos) - city::Site::block(city::SQUARES[2]);
-            c.site.place(city::Site::block(city::SQUARES[2]) + Vec2::new(ahead.x * 0.7, 10.0)) + Vec3::Y * match s.mood { city::Mood::Calm => 0.0, city::Mood::Warned if k % 5 == 0 => 24.0, _ => 1.4 }
+            c.site.place(city::Site::block(city::SQUARES[2]) + Vec2::new(ahead.x * 0.7, 10.0)) + Vec3::Y * match s.mood { city::Mood::Calm => 0.0, city::Mood::Warned if k % 5 == 0 && s.warning(self.clock()) => 24.0, _ => 1.4 }
         })
     }
     /// What one of the enemy has his weapon on, other than the aircraft: the
@@ -1466,7 +1485,6 @@ impl World {
         let Some(mut e) = self.plan.escort.take() else { return };
         let go = matches!(self.progress.phase, Phase::Transit | Phase::Engage);
         let was = self.plan.targets[e.car].standing();
-        for t in &mut self.plan.targets { t.still(); }
         let shots = e.step(&mut self.plan.targets, self.body.pos, go, dt, |x, z| ground.land(x, z));
         for shot in shots {
             let to = shot.at - shot.from;
@@ -1546,7 +1564,7 @@ impl World {
         let p = &mut self.progress;
         if p.phase == Phase::StartUp && !self.on_ground && self.body.pos.y - self.plan.base.y > 3.0 {
             p.phase = Phase::Transit;
-            self.show_camera();
+            self.show_weapons();
         }
         let p = &mut self.progress;
         let here = Vec2::new(self.body.pos.x, self.body.pos.z);
@@ -1633,9 +1651,9 @@ impl World {
 impl World {
     /// The TADS line of sight in the world.
     /// In the air the engines run: the pilot's display with their page is free
-    /// for the gunner's camera.
-    pub fn show_camera(&mut self) {
-        for m in &mut self.mfd[Seat::Pilot.index()] { if m.page == Page::Eng { m.page = Page::Cam; } }
+    /// for the weapons.
+    pub fn show_weapons(&mut self) {
+        for m in &mut self.mfd[Seat::Pilot.index()] { if m.page == Page::Eng { m.page = Page::Wpn; } }
     }
 
     /// The pilot's display `side` shows the gunner's camera.
@@ -1653,6 +1671,15 @@ impl World {
     pub fn gunner_line(&self, alpha: f32) -> (Vec2, f32) {
         let line = if self.steady() { (self.prev_tads + self.prev_pan).lerp(self.tads + self.pan, alpha) } else { self.prev_turret.lerp(self.turret, alpha) };
         (line, self.zoom(alpha))
+    }
+
+    /// The place out there that line ends on, laser or not: without one, where it
+    /// would come to the height of what they fight over.
+    pub fn gunner_spot(&self, alpha: f32) -> Vec3 {
+        if let Some(at) = self.locked() { return at; }
+        let (from, dir) = (self.body.point(TADS), self.body.rot * turret_direction(self.gunner_line(alpha).0));
+        let far = if dir.y < -0.01 { ((from.y - self.plan.objective.y) / -dir.y).clamp(60.0, LASER_REACH) } else { LASER_REACH };
+        from + dir * self.laser.filter(|_| self.steady()).unwrap_or(far)
     }
 
     pub fn tads_direction(&self) -> Vec3 { self.body.rot * turret_direction(self.tads) }
@@ -1678,6 +1705,19 @@ mod tests {
 
     /// The pilot switches between eyes and goggles; the thermal camera is the
     /// gunner's and never colours what the eyes see.
+    #[test]
+    fn the_pilot_sees_where_the_gunner_looks_through_the_helmet_too() {
+        let mut w = World::on_flat(0.0).hot();
+        w.body.pos = w.plan.objective + Vec3::new(0.0, 100.0, 400.0);
+        (w.on_ground, w.laser) = (false, None);
+        w.turret = Vec2::new(0.6, -0.25);
+        w.prev_turret = w.turret;
+        assert!(!w.steady());
+        let way = (w.gunner_spot(1.0) - w.body.point(TADS)).normalize();
+        assert!(way.dot(w.body.rot * turret_direction(w.turret)) > 0.9999);
+        assert!((w.gunner_spot(1.0).y - w.plan.objective.y).abs() < 1.0);
+    }
+
     #[test]
     fn thermal_belongs_to_the_gunners_sight() {
         let g = Flat(100.0);
@@ -1722,7 +1762,7 @@ mod tests {
         assert!(!w.crashed);
         assert_eq!(w.progress.current_step(), None);
         assert_eq!(w.progress.phase, Phase::Transit);
-        assert_eq!(w.mfd[0].map(|m| m.page), [Page::Cam, Page::Tsd], "the gunner's camera comes up for the pilot");
+        assert_eq!(w.mfd[0].map(|m| m.page), [Page::Wpn, Page::Tsd], "the weapons come up for the pilot");
         assert_eq!(w.gunner_line(1.0), (w.turret, 0.0), "it follows the gun while the gunner aims by helmet");
     }
 

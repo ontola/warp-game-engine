@@ -1181,7 +1181,7 @@ impl FxRenderer {
             ambient: ambient.max(Vec3::splat(white * 0.025)).extend(0.0).to_array(),
             sunlight: (light.sun_color * light.sun_lux / std::f32::consts::PI).extend(if shadow.is_some() {light.shadow_strength} else {0.0}).to_array(),
             fog: [light.fog_start,light.fog_end,light.fog_density,light.fog_height_m],
-            horizon: horizon.extend(0.0).to_array(),
+            horizon: horizon.extend(if light.view_looks.get(index).is_some_and(|l| l.thermal) { crate::crowd::WARM_SKIN } else { 0.0 }).to_array(),
             sun_vp: shadow.map_or(Mat4::IDENTITY,|s|s.1).to_cols_array_2d(),
             fog_scattering: light.fog_scattering_albedo.extend(light.fog_phase_g).to_array(),
             sun_direction: light.sun_dir.extend(sun_visibility.clamp(0.0,1.0)).to_array(),

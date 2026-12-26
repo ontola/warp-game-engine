@@ -118,7 +118,10 @@ and 24 at a time turn from walkers of the crowd into such bodies in the same clo
 In the headset the hands work the cockpit: a fingertip pushes keys and throws
 switches the way it pushes them, a grip of either hand held on a power lever moves it through
 its gates both ways (forward is more; also in the air, where OFF needs a firm pull), a grip held on the checklist takes the paper off
-its board to read it, and a grip held on a switch flips it. The controller
+its board to read it, and a grip held on a switch flips it. The displays are touched the same way, or pointed at and pressed with the trigger
+(`sim/src/glass.rs` has their areas, for drawing and pressing alike): a dot
+shows the place, the area under it lights up, and the names along the bottom
+change the page. The controller
 ticks at a touch and at the click. Out of reach the right hand still points,
 and the trigger presses. In the air, with the controls in hand, the consoles'
 switches answer the pointer only; the grips elsewhere hold the stick and the power.
@@ -195,7 +198,9 @@ through the helicopter's floor and walls; the
 left stick zooms the camera smoothly, forward is in. B in the air (or the NVS MODE and VIDEO switches) changes the
 vision. Pilot: A on the right hand changes between Hellfires and Hydra rockets (`sim/src/hydra.rs`),
 which fly straight, leave in a ripple while the trigger is held and come down
-where the round cross is, so the whole aircraft is the aim. With the stick in the hand the trigger fires them, or a Hellfire straight at
+where the round cross is, so the whole aircraft is the aim. One that bursts within five metres of a
+vehicle's outside destroys it; armour takes two on its plates, and next to nothing from the gun.
+The orange ring with a dot is where the gunner looks. With the stick in the hand the trigger fires them, or a Hellfire straight at
 the cross where the nose points, or at a vehicle within 3 degrees of it; a lock of
 the gunner's goes first. It climbs only over a ridge in between.
 
@@ -203,29 +208,35 @@ A window on the PC shows what the left eye sees (`warp_xr`'s mirror); closing
 it, or "Quit the game" in the menu, ends the game. With the headset off the
 game is silent.
 
-Dashed rings in the air lead to the objective, fading out as they come near. `mission::route`
-lays them: along the valleys, round the mountains instead of over them, 450 m
-apart, 60 m above the highest ground around each and never steeper than 16 %.
-Out of view an arrow at the edge points to the next.
+Nothing in view shows the route, only the goal: a small plate over it and a mark on
+the heading tape. The route itself is on the map and flown by the AI pilot. `mission::route`
+lays it: along the valleys, round the mountains instead of over them, 450 m
+apart, 60 m above the highest ground around each point and never steeper than 16 %.
 
 Trees are solid (`sim/src/trees.rs`): twigs in the rotor crackle and cost a
 little, a stem in the disc costs a third of the aircraft, and a trunk in the
 hull's way at speed is the end. `--do "graze SHARE"` holds the disc beside the
 nearest tree. Weapons bring them down (`sim/src/timber.rs`): a trunk stops three
 rounds and falls away from them, a rocket or Hellfire fells those round its burst.
-They stay down until the game starts again.
 
-Buildings take damage (`app/src/breaches.rs`): a wall or roof that is hit (`Houses::face`) gets a hole
-with a broken edge, floor ends and soot, more hits widen it, and rubble gathers at its foot. It lies on the
-wall and does not open it. A crowd that is hit leaves one stain in and round the crater
+Buildings take damage. A small hit leaves a hole with a broken edge and soot
+(`app/src/breaches.rs`). A larger one takes pieces out of the building
+(`sim/src/ruin.rs`, meshes in `app/src/ruins.rs`): floors and rooms show, rounds
+fly through, and what nothing holds up any more comes down. A crowd that is hit leaves one stain in and round the crater
 (`Craters::bleed`). `--do "strike gun|rocket|missile RIGHT UP"` hits where the camera looks.
 
 From time to time somebody near shoots a missile (`sim/src/seeker.rs`): INCOMING
 with an arrow and a warble that quickens. A hard turn across its way shakes it
 off; the computer pilot does that by itself. `--do "missile"` calls one.
 
-A hard crash ends the sortie at once: black, silent, and the menu two seconds
-later. The aircraft doesn't bounce.
+A hard crash ends the sortie at once: black, silent, and two seconds later a
+large TRY AGAIN, which starts the same mission in the air, in the pilot's
+ordinary view. The aircraft doesn't bounce.
+
+A new try goes back in time: trees, buildings, traffic and craters are as they
+were when that mission began (`Before` in `app/src/game.rs`). Going on to the
+next mission keeps the damage. A trigger that was held at the start fires
+nothing until it is let go.
 
 Nothing to read is locked to the head: text there sits in the corner of the eye
 and cannot be read. Speed, height, heading, the way to go and messages stand in
@@ -248,12 +259,13 @@ for engine 2, generators, APU off, both levers to FLY, wait for NR 100 %, SAS
 on, parking brake off, take the controls and lift off. Doing things out of
 order gives cautions on the screens, never a stuck game.
 
-Then fly the route on the TSD map page (PAGE key cycles ENG, TSD, FLT, CHK, CAM; +/-
-change the map range) through the rings to OBJ HAWK, where the gunner
+Then fly the route on the TSD map page (MAP along the bottom of a display, or its PAGE key; +/-
+change the map range) to OBJ HAWK, where the gunner
 destroys four trucks and two AA guns. The AA guns shoot back.
 
-Once airborne the pilot's engine page makes way for CAM: what the gunner's
-camera sees (thermal, unless the gunner chose otherwise), live in the headset
+Once airborne the pilot's engine page makes way for WPN: Hellfire or rockets to
+choose by touch, what is left of both, the target and its range. CAM beside it
+shows what the gunner's camera sees (thermal, unless the gunner chose otherwise), live in the headset
 while the pilot looks that way, with a cross where the gunner aims. On a
 desktop the page shows only where the gunner looks. It costs 1.3 ms of GPU time
 in flight (RTX 5070 Ti, 2100x2260 an eye, temporal-performance), 256 or 512

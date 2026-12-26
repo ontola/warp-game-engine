@@ -47,6 +47,11 @@ pub struct Memory { land: Option<(u32, usize)>, fine: Lattice, coarse: Lattice, 
 impl Memory {
     /// The tree at `foot` is down.
     pub fn felled(&mut self, foot: Vec3) { for w in self.woods.values_mut() { w.retain(|t| t.foot != foot); } }
+    /// The trees at `feet` stand again.
+    pub fn raised(&mut self, feet: &[Vec3]) {
+        let tile = |v: f32| (v / WOOD).floor() as i32;
+        for f in feet { self.woods.remove(&(tile(f.x), tile(f.z))); }
+    }
     /// The bare land under something that falls.
     pub fn under(&mut self, fly: &Fly, x: f32, z: f32) -> f32 { self.fallen.height(x, z, |x, z| fly.ground(x, z)) }
     /// About as high as the bare land: remembered eight metres apart.

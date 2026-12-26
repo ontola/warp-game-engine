@@ -198,7 +198,7 @@ struct Chunk { from: Vec3, pos: Vec3, prev: Vec3, vel: Vec3, rot: Quat, prev_rot
 
 /// The pieces that are loose: in the air or on the ground. Those that are not
 /// in here and don't stand went up in dust.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Falling { all: BTreeMap<(u32, u16), Chunk> }
 
 /// Where a piece landed, how big a noise it makes, 0 to 1.

@@ -29,7 +29,7 @@ impl Place {
 pub enum TargetKind {
     Truck,
     Aa,
-    /// An armoured car with a cannon in a turret: missiles stop it, the gun hardly.
+    /// An armoured car with a cannon in a turret: missiles and rockets stop it, the gun as good as never.
     Armour,
     /// A pick-up with a gun on the bed.
     Pickup,
@@ -126,9 +126,35 @@ impl Target {
     /// Blown apart.
     pub fn wrecked(&self) -> bool { self.present && self.health <= 0.0 && self.fuse <= 0.0 }
     /// Its armour: damage is divided by it.
-    pub fn armour(&self) -> f32 { match self.kind { TargetKind::Truck => 2.0, TargetKind::Aa => 2.6, TargetKind::Armour => 11.0, TargetKind::Pickup | TargetKind::Rocket => 1.2, TargetKind::Man => 0.12, TargetKind::Car => 4.0 } }
+    pub fn armour(&self) -> f32 { match self.kind { TargetKind::Truck => 2.0, TargetKind::Aa => 2.6, TargetKind::Armour => 80.0, TargetKind::Pickup | TargetKind::Rocket => 1.2, TargetKind::Man => 0.12, TargetKind::Car => 4.0 } }
     /// The middle of its body, what a sight aims at.
     pub fn centre(&self) -> Vec3 { self.pos + Vec3::Y * if self.kind == TargetKind::Man { 0.9 } else { 1.2 } }
+    /// Half as wide, high and long as it is, metres.
+    pub fn half(&self) -> Vec3 {
+        match self.kind {
+            TargetKind::Man => Vec3::new(0.35, 0.9, 0.35),
+            TargetKind::Truck => Vec3::new(1.3, 1.5, 3.6),
+            TargetKind::Armour => Vec3::new(1.5, 1.2, 3.3),
+            TargetKind::Aa => Vec3::new(1.2, 1.2, 1.6),
+            TargetKind::Pickup | TargetKind::Rocket | TargetKind::Car => Vec3::new(1.0, 1.0, 2.5),
+        }
+    }
+    /// `p` seen from it: its right, up and back, from the middle of its hull.
+    fn beside(&self, p: Vec3) -> Vec3 { glam::Quat::from_rotation_y(self.heading) * (p - self.pos) - Vec3::Y * self.half().y }
+    /// How far `p` is from its outside; nothing within.
+    pub fn clear(&self, p: Vec3) -> f32 { (self.beside(p).abs() - self.half()).max(Vec3::ZERO).length() }
+    /// How far along the way from `a` to `b`, 0 to 1, it is hit.
+    pub fn enter(&self, a: Vec3, b: Vec3) -> Option<f32> {
+        let (a, half) = (self.beside(a), self.half());
+        let way = self.beside(b) - a;
+        let (mut near, mut far) = (0.0f32, 1.0f32);
+        for i in 0..3 {
+            if way[i].abs() < 1e-6 { if a[i].abs() > half[i] { return None; } continue; }
+            let (p, q) = ((-half[i] - a[i]) / way[i], (half[i] - a[i]) / way[i]);
+            (near, far) = (near.max(p.min(q)), far.min(p.max(q)));
+        }
+        (near <= far).then_some(near)
+    }
     /// Move it there, this tick.
     pub fn put(&mut self, pos: Vec3, heading: f32, slope: f32) {
         self.prev = (self.pos, self.heading, self.slope);
@@ -467,6 +493,20 @@ mod tests {
 
     /// Over a wall with a pass in it, the route takes the pass, keeps clear
     /// of the ground between the rings, and never climbs steeply.
+    #[test]
+    fn the_gun_stops_a_truck_and_as_good_as_never_armour() {
+        let mut w = crate::World::on_flat(0.0);
+        let shells = |w: &mut crate::World, kind: TargetKind| {
+            w.plan.targets[0].kind = kind;
+            w.plan.targets[0].health = 1.0;
+            let at = w.plan.targets[0].pos + glam::Vec3::Y * 0.5;
+            (1..2000).find(|_| { w.shell_at(at); !w.plan.targets[0].alive() }).unwrap()
+        };
+        assert!(shells(&mut w, TargetKind::Truck) < 8);
+        // Most of what the aircraft has with it.
+        assert!((150..400).contains(&shells(&mut w, TargetKind::Armour)));
+    }
+
     #[test]
     fn the_route_takes_the_pass() {
         let ground = |x: f32, z: f32| 400.0 * (-((x - 2000.0) / 350.0).powi(2)).exp() * (1.0 - (-((z - 700.0) / 300.0).powi(2)).exp());

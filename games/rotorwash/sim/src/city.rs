@@ -8,7 +8,7 @@ use crate::mission::{Plan, Target, TargetKind, Waypoint};
 use crate::spotting::Area;
 use crate::village::{House, HouseKind};
 use glam::{IVec2, Vec2, Vec3};
-pub use kern::walk::Walk;
+pub use kern::walk::{applause, Part, Walk};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 
@@ -412,7 +412,7 @@ impl Crowd {
                 let pace = (1.0 + 0.5 * dice(n * 64 + lane, 5)) * if dice(n * 64 + lane, 6) < 0.5 { 1.0 } else { -1.0 };
                 let share = if square.is_some() || still { dice(i, 7) } else { (((i - first) / LANES) as f32 + 0.6 * dice(i, 7)) / (who / LANES).max(1) as f32 };
                 out.walks.push(Walk { middle: site.place(middle) + Vec3::Y * KERB, yaw: -site.heading, half, along: share * 4.0 * (half.x + half.y), since: 0.0,
-                    walk: if still { 0.0 } else { pace }, run: 0.0, runs: 0.0, facing: if still { dice(i, 8) * std::f32::consts::TAU } else { 0.0 }, down: false });
+                    walk: if still { 0.0 } else { pace }, run: 0.0, runs: 0.0, facing: if still { dice(i, 8) * std::f32::consts::TAU } else { 0.0 }, down: false, part: Default::default() });
             }
             out.rings.push(Ring { middle, half: PAVED * 0.5, who: first..first + who });
         }
@@ -434,7 +434,11 @@ impl Crowd {
         for i in first..first + marchers { 
             let p = spot(i - first);
             let mut w = standing(site, middle + if speech { Vec2::new(p.x, 2.0 - p.y) } else { p }, i);
-            if speech { w.facing += std::f32::consts::PI; }
+            if speech {
+                w.facing += std::f32::consts::PI;
+                // The cheer runs through them from the front.
+                w.part = Part::Listener((Vec2::new(p.x, 2.0 - p.y).distance(crate::exfil::STAGE) / 55.0).min(0.99));
+            }
             out.walks.push(w);
         }
         out.rings.push(Ring { middle, half: Vec2::new(SPILL.y, PAVED.y * 0.5), who: first..first + marchers });
@@ -598,7 +602,7 @@ fn standing(site: &Site, p: Vec2, i: usize) -> Walk {
     let lap = 2.0 * (side.x + side.y + 2.0 * turn * r);
     // Along -y the way leads to +x, along +y back again.
     let (along, facing) = if q.y < 0.0 { (q.x + 0.5 * side.x, -turn) } else { (0.5 * lap - q.x + 0.5 * side.x, turn) };
-    Walk { middle: site.place(middle) + Vec3::Y * footing(q), yaw: -site.heading, half, along, since: 0.0, walk: 0.0, run: 0.0, runs: 0.0, facing: facing + (dice(i, 42) - 0.5) * 0.7, down: false }
+    Walk { middle: site.place(middle) + Vec3::Y * footing(q), yaw: -site.heading, half, along, since: 0.0, walk: 0.0, run: 0.0, runs: 0.0, facing: facing + (dice(i, 42) - 0.5) * 0.7, down: false, part: Default::default() }
 }
 
 /// The sortie in the town.
@@ -615,7 +619,22 @@ pub struct City {
     #[serde(skip)] pub crowd: Crowd,
 }
 
+/// Seconds between the salvos of the warning, and how long it lasts: three.
+pub const SALVO: f32 = 4.0;
+const WARNING: f32 = 2.0 * SALVO + 2.0;
+/// Who is this near to a warning salvo gives way.
+const WARN_FRIGHT: f32 = 34.0;
+
+impl Standoff {
+    /// When the warning shots begin: halfway.
+    pub fn warns(&self) -> f32 { self.came.map_or(f32::MAX, |came| came + (self.opens - came) * 0.5) }
+    /// Weapons are up for the warning, or it is being fired.
+    pub fn warning(&self, time: f32) -> bool { self.mood == Mood::Warned && time - self.warns() < WARNING }
+}
+
 impl City {
+    /// Shots in the air before the marchers: the first rows back off.
+    pub fn warn(&mut self, from: Vec3, time: f32) { self.crowd.startle(&self.site, from, 0.0, WARN_FRIGHT, time); }
     pub fn shell(&mut self, at: Vec3, time: f32) -> u32 { self.crowd.startle(&self.site, at, SHELL, FRIGHT, time) }
     pub fn missile(&mut self, at: Vec3, time: f32) -> u32 { self.crowd.startle(&self.site, at, MISSILE, FRIGHT * 1.5, time) }
     pub fn rifle(&mut self, at: Vec3, time: f32) { self.crowd.startle(&self.site, at, 0.0, RIFLE_FRIGHT, time); }
@@ -735,6 +754,15 @@ mod tests {
 
     /// The car gets out of every street end without driving through a house,
     /// over a pavement or round a corner in one step.
+    /// The car that waits in Hold Fire was drawn between where it stood and
+    /// where it was first put, in every frame.
+    #[test]
+    fn what_stands_still_is_not_drawn_in_between() {
+        let mut w = over_the_march();
+        wait(&mut w, 2.0 / crate::TICK_HZ);
+        for (k, t) in w.plan.targets.iter().enumerate().filter(|(_, t)| t.present) { assert!(t.velocity().length() < 9.0 && (t.prev.1 - t.heading).abs() < 0.1, "{k}: {:?} {:?}", t.kind, t.prev); }
+    }
+
     #[test]
     fn the_car_gets_out_by_every_street() {
         let site = Site::default();
@@ -890,6 +918,25 @@ mod tests {
             (w.body.pos, w.body.vel, w.damage) = (w.plan.objective + Vec3::Y * 120.0, Vec3::ZERO, 0.0);
             w.tick([crate::SeatInput::default(); 2], &crate::flight::Flat(0.0));
         }
+    }
+
+    #[test]
+    fn the_warning_is_three_salvos_and_the_first_rows_back_off() {
+        let mut w = over_the_march();
+        w.plan.city.as_mut().unwrap().standoff.as_mut().unwrap().calm = [40.0, 40.0];
+        let mut salvos: Vec<f32> = Vec::new();
+        let mut shots = 0;
+        for _ in 0..(35.0 * crate::TICK_HZ) as usize {
+            wait(&mut w, 1.0 / crate::TICK_HZ);
+            let n = w.events.iter().filter(|e| matches!(e, crate::Event::EnemyShot { .. })).count();
+            if n > 0 { shots += n; if salvos.last().is_none_or(|s| w.clock() - s > 1.0) { salvos.push(w.clock()); } }
+        }
+        assert_eq!(salvos.len(), 3, "{salvos:?}");
+        assert!(shots >= 6, "{shots}");
+        let c = w.plan.city.as_ref().unwrap();
+        let s = c.standoff.as_ref().unwrap();
+        let loose = c.crowd.minds[s.marchers.clone()].iter().filter(|m| m.loose).count();
+        assert!(s.lost == 0 && loose > 20 && loose < s.marchers.len() / 3, "{loose} of {}", s.marchers.len());
     }
 
     #[test]

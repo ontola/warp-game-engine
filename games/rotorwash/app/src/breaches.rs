@@ -19,16 +19,16 @@ pub const POCKS: usize = 3;
 const WIDEST: f32 = 4.2;
 
 #[derive(Clone, Copy, Debug)]
-struct Breach { at: Vec3, out: Vec3, size: f32, shape: usize }
+struct Breach { at: Vec3, out: Vec3, size: f32, shape: usize, since: f32 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Breaches { large: Vec<Breach>, small: Vec<Breach>, heaps: Vec<Breach>, made: usize }
 
 fn keep(all: &mut Vec<Breach>, b: Breach, most: usize) { if all.len() >= most { all.remove(0); } all.push(b); }
 
 impl Breaches {
     /// Something hit this wall or roof and makes a hole of `size` metres round.
-    pub fn hit(&mut self, face: &Face, size: f32) {
+    pub fn hit(&mut self, face: &Face, size: f32, time: f32) {
         self.made += 1;
         let made = self.made;
         let large = size > 0.8;
@@ -38,12 +38,13 @@ impl Breaches {
             // It moves towards the new hit, never off the wall.
             b.at = b.at.lerp(face.at, (size.powi(3) / grown.powi(3)).min(0.5));
             b.size = grown;
+            if large { b.since = time; }
         } else if large {
             // What reaches past the edge would hang in the air.
             let size = size.min((face.room * 0.95).max(size * 0.45));
-            keep(&mut self.large, Breach { at: face.at, out: face.out, size, shape: made % SHAPES }, LARGE);
+            keep(&mut self.large, Breach { at: face.at, out: face.out, size, shape: made % SHAPES, since: time }, LARGE);
         } else if !self.small.iter().any(|b| b.at.distance(face.at) < size * 0.8) {
-            keep(&mut self.small, Breach { at: face.at, out: face.out, size, shape: SHAPES + made % POCKS }, SMALL);
+            keep(&mut self.small, Breach { at: face.at, out: face.out, size, shape: SHAPES + made % POCKS, since: time }, SMALL);
         }
         // What came out of a wall lies under it, more with every hit.
         if large && face.out.y < 0.5 {
@@ -51,7 +52,7 @@ impl Breaches {
             let wide = size * 1.15;
             match self.heaps.iter_mut().find(|h| h.at.distance(foot) < h.size) {
                 Some(h) => h.size = (h.size.powi(3) + wide.powi(3) * 0.6).cbrt().min(5.0),
-                None => keep(&mut self.heaps, Breach { at: foot, out: face.out, size: wide, shape: 0 }, HEAPS),
+                None => keep(&mut self.heaps, Breach { at: foot, out: face.out, size: wide, shape: 0, since: time }, HEAPS),
             }
         }
     }
@@ -71,6 +72,11 @@ impl Breaches {
         let turn = if b.out.y > 0.5 { Quat::from_rotation_arc(Vec3::Y, b.out) * Quat::from_rotation_y(b.at.x * 1.7 + b.at.z) }
             else { Quat::from_mat3(&Mat3::from_cols(b.out.cross(Vec3::NEG_Y).normalize(), b.out, Vec3::NEG_Y)) };
         Some((Affine3A::from_scale_rotation_translation(Vec3::new(b.size, b.size.min(1.6), b.size), turn, b.at + b.out * lift), b.shape))
+    }
+
+    /// How far the `n`th has cooled at `time` ([`crate::craters::cooled`]).
+    pub fn cooled(&self, n: usize, time: f32) -> usize {
+        if n < LARGE { self.large.get(n) } else { self.small.get(n - LARGE) }.map_or(crate::craters::HEAT, |b| crate::craters::cooled(time - b.since, b.size * 1.4))
     }
 
     /// The `n`th heap of rubble.
@@ -208,15 +214,15 @@ mod tests {
     fn a_hole_faces_out_grows_and_leaves_rubble() {
         let mut b = Breaches::default();
         let wall = |x: f32, y: f32| Face { at: Vec3::new(x, y, 0.0), out: Vec3::NEG_Z, room: 6.0, foot: 1.0 };
-        b.hit(&wall(0.0, 9.0), 2.4);
+        b.hit(&wall(0.0, 9.0), 2.4, 0.0);
         let (at, _) = b.get(0, Vec3::ZERO).unwrap();
         // Out of the wall, foot down, and not mirrored.
         assert!(at.transform_vector3(Vec3::Y).normalize().dot(Vec3::NEG_Z) > 0.999 && at.transform_vector3(Vec3::Z).normalize().dot(Vec3::NEG_Y) > 0.999 && at.matrix3.determinant() > 0.0);
         assert!(b.heap(0).unwrap().translation.y == 1.0);
-        for _ in 0..30 { b.hit(&wall(1.0, 9.0), 2.4); }
+        for _ in 0..30 { b.hit(&wall(1.0, 9.0), 2.4, 0.0); }
         assert_eq!((b.large.len(), b.heaps.len()), (1, 1));
         assert!(b.large[0].size > 4.0 && b.large[0].size <= WIDEST);
-        for k in 0..SMALL + 9 { b.hit(&wall(20.0 + k as f32, 9.0), 0.3); }
+        for k in 0..SMALL + 9 { b.hit(&wall(20.0 + k as f32, 9.0), 0.3, 0.0); }
         assert_eq!(b.small.len(), SMALL);
     }
 }

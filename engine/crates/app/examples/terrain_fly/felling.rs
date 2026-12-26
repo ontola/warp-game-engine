@@ -32,6 +32,8 @@ pub(super) struct Felling {
     trees: BTreeMap<u64, Felled>,
     /// Lying, and drawn that way.
     laid: std::collections::BTreeSet<u64>,
+    /// To stand up again, and how each stood.
+    raised: Vec<(u64, Affine3A)>,
 }
 
 /// A trunk of `height` metres, `seconds` after it broke: its lean, and
@@ -80,21 +82,30 @@ impl Felling {
     /// In order.
     pub(super) fn ids(&self) -> Vec<u64> { self.trees.keys().copied().collect() }
     pub(super) fn has(&self, id: u64) -> bool { self.trees.contains_key(&id) }
-    pub(super) fn add(&mut self, id: u64, tree: Felled) { self.trees.entry(id).or_insert(tree); }
+    pub(super) fn add(&mut self, id: u64, tree: Felled) { self.raised.retain(|r| r.0 != id); self.trees.entry(id).or_insert(tree); }
+    /// Only `ids` stay down: the others stand again, as if never felled. Gives
+    /// their feet.
+    pub(super) fn keep(&mut self, ids: &[u64]) -> Vec<Vec3> {
+        let mut feet = Vec::new();
+        self.trees.retain(|id, t| ids.contains(id) || { self.raised.push((*id, t.base)); feet.push(t.foot); false });
+        self.laid.retain(|id| self.trees.contains_key(id));
+        feet
+    }
     pub(super) fn clear(&mut self) { *self = Self::default(); }
     /// Newly planted trees stand upright: put every felled one down again.
-    pub(super) fn replanted(&mut self) { self.laid.clear(); }
+    pub(super) fn replanted(&mut self) { self.laid.clear(); self.raised.clear(); }
 
     /// The trees to move this frame.
     pub(super) fn poses(&mut self, now_s: f64) -> Vec<(u64, Affine3A)> {
-        if self.laid.len() == self.trees.len() { return Vec::new(); }
+        let raised = std::mem::take(&mut self.raised);
+        if self.laid.len() == self.trees.len() { return raised; }
         let mut out = Vec::new();
         for (&id, tree) in self.trees.iter().filter(|(id, _)| !self.laid.contains(id)) {
             let (pose, moves) = tree.pose(now_s);
             out.push((id, pose, moves));
         }
         self.laid.extend(out.iter().filter(|t| !t.2).map(|t| t.0));
-        out.into_iter().map(|(id, pose, _)| (id, pose)).collect()
+        raised.into_iter().chain(out.into_iter().map(|(id, pose, _)| (id, pose))).collect()
     }
 }
 
@@ -148,5 +159,21 @@ mod tests {
         all.replanted();
         assert_eq!(all.poses(22.0).len(), 1);
         assert!(all.has(4) && !all.has(5) && all.len() == 1);
+    }
+
+    #[test]
+    fn trees_stand_again_as_they_stood() {
+        let mut all = Felling::default();
+        all.add(4, fell(0.0));
+        all.add(5, fell(0.0));
+        all.poses(20.0);
+        assert_eq!(all.keep(&[4]), [Vec3::new(5.0, 10.0, 7.0)]);
+        assert!(all.has(4) && !all.has(5));
+        assert_eq!(all.poses(21.0), [(5, Affine3A::from_translation(Vec3::new(5.0, 10.0, 7.0)))]);
+        assert!(all.poses(22.0).is_empty());
+        // Felled once more, before it was drawn upright.
+        all.keep(&[]);
+        all.add(4, fell(0.0));
+        assert_eq!(all.poses(1.5).len(), 1);
     }
 }

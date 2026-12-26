@@ -60,15 +60,15 @@ enum Pose {
     /// A sign or banner of the march.
     Sign { n: Option<usize>, k: usize },
     /// What one of our team wears, and the light on their helmet.
-    Mate { n: usize, light: bool },
+    Mate(usize),
     /// The burnt ground round it once it is gone.
     Scorch(usize),
     /// A crater, if there are that many.
-    Crater(usize),
+    Crater { n: usize, hot: bool },
     /// A splash of blood where a crowd was hit.
     Mess { n: usize, hot: bool },
     /// A hole in a building, and the rubble under one.
-    Breach(usize),
+    Breach { n: usize, hot: bool },
     /// Building `k`, for as long as it is whole.
     House(usize),
     /// The `n`th piece of those that are not.
@@ -77,8 +77,6 @@ enum Pose {
     /// A car of the town's traffic, if there are that many.
     Traffic { k: usize, hot: bool },
     Round(usize),
-    /// Side `.1` of the `.0`th ring ahead on the route.
-    Ring(usize, usize),
     /// A Hellfire in flight, and the flame behind it.
     Missile(usize),
     /// A rocket of the pods in flight, and its flame.
@@ -110,6 +108,8 @@ enum Pose {
     /// Rings round the switch pointed at and the next one on the checklist.
     Hover,
     Next,
+    /// Where a hand points on a display.
+    Dot,
 }
 
 impl Pose {
@@ -117,7 +117,7 @@ impl Pose {
     fn aboard(self) -> bool {
         matches!(self, Pose::Body | Pose::Rotor | Pose::Tail | Pose::Turret | Pose::Barrel | Pose::Switch(_) | Pose::Guard(_) | Pose::Cyclic(_) | Pose::Collective(_) | Pose::Pedal(..)
             | Pose::Strobe(_) | Pose::RotorBlur | Pose::TailBlur | Pose::Crew(_) | Pose::Head(_) | Pose::Tedac { .. } | Pose::Feed(_) | Pose::Hand(..) | Pose::Controller(_)
-            | Pose::Tip { .. } | Pose::Paper(_) | Pose::Hover | Pose::Next | Pose::Holding(..))
+            | Pose::Tip { .. } | Pose::Paper(_) | Pose::Hover | Pose::Next | Pose::Dot | Pose::Holding(..))
     }
 }
 
@@ -157,8 +157,6 @@ pub struct Layout {
     pub meshes: Scene,
     /// Shards of blown up vehicles, and the meshes to pick from.
     pub debris: Debris,
-    /// The route's rings, from faintest to clearest.
-    hints: [usize; FADES],
     pub shards: Vec<usize>,
     /// Screen texture layers of the four displays: [seat][side].
     pub screens: [[i32; 2]; 2],
@@ -178,6 +176,9 @@ pub struct Layout {
     cells: std::collections::HashMap<(HouseKind, u8), (Vec<usize>, usize)>,
     /// Holes in buildings by shape.
     breaches: Vec<usize>,
+    /// The same and the craters in a thermal view, by shape and how far cooled.
+    hot_breaches: Vec<Vec<usize>>,
+    hot_craters: Vec<Vec<usize>>,
     /// By ground and shape.
     craters: [[usize; crate::craters::SHAPES]; crate::craters::GROUNDS],
     /// Each hand without its forefinger, and that, by how far closed ([`crate::fingers::step`]).
@@ -350,6 +351,11 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         pieces.push(piece(mesh, pose));
     }
 
+    let mat = glow(scene, [1.0, 1.0, 1.0], SCREEN_NITS);
+    let dot: Vec<_> = (0..4).map(|k| kit::plate(mat, Affine3A::from_rotation_y(k as f32 * std::f32::consts::FRAC_PI_8), 1.5, 1.5, [0.0, 0.0, 1.0, 1.0])).collect();
+    let mesh = merged(scene, &dot);
+    pieces.push(piece(mesh, Pose::Dot));
+
     // The crew, and the hand of a player in a headset.
     let kit_of = |scene: &mut Scene, m: &Paints| {
         let cloth = scene.materials[m.strap as usize].layer;
@@ -468,11 +474,19 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     }
     let scorch = { let mut p = Primitive { material: burnt.canvas, ..Default::default() }; scorch(&mut p); scene.add_mesh(&p.mesh()) };
     for k in 0..world.plan.targets.len() { pieces.push(piece(scorch, Pose::Scorch(k))); }
+    let mut earths = Vec::new();
     let craters = [[[0.030, 0.022, 0.015], [0.105, 0.076, 0.048], [0.070, 0.050, 0.032]], [[0.022, 0.020, 0.018], [0.150, 0.140, 0.125], [0.085, 0.080, 0.072]], [[0.020, 0.004, 0.003], [0.085, 0.024, 0.018], [0.045, 0.004, 0.002]]].map(|c| {
         let earth = c.map(|tint| scene.add_material(Material { tint, layer: -1, roughness: 0.97, flags: 0, scale: 1.0, metal: 0.0 }));
+        earths.push(earth);
         std::array::from_fn(|k| merged(scene, &crate::craters::shape(k as u32 + 1, earth)))
     });
-    for n in 0..crate::craters::LARGE + crate::craters::SMALL { pieces.push(piece(craters[0][0], Pose::Crater(n))); }
+    // As the thermal sight sees them, hottest in the middle, by how far cooled.
+    let heated = |scene: &mut Scene, mesh: usize, parts: &[(u32, f32)]| -> Vec<usize> { crate::craters::GLOW.map(|left| {
+        let swap: Vec<_> = parts.iter().map(|(m, share)| (*m, scene.add_material(Material { tint: [0.08; 3], layer: -1, roughness: 0.95, flags: EMISSIVE, scale: 34_000.0 * share * left / 0.08, metal: 0.0 }))).collect();
+        scene.mesh_with_materials(mesh, &swap)
+    }).to_vec() };
+    let hot_craters: Vec<Vec<usize>> = craters[0].iter().map(|m| heated(scene, *m, &[(earths[0][0], 1.0), (earths[0][1], 0.5), (earths[0][2], 0.22)])).collect();
+    for n in 0..crate::craters::LARGE + crate::craters::SMALL { for hot in [false, true] { pieces.push(piece(craters[0][0], Pose::Crater { n, hot })); } }
     for n in 0..crate::craters::MESSES { for hot in [false, true] { pieces.push(piece(blood[n % blood.len()][usize::from(hot)], Pose::Mess { n, hot })); } }
     let stuff = {
         let mut add = |tint: [f32; 3], roughness: f32| scene.add_material(Material { tint, layer: -1, roughness, flags: 0, scale: 1.0, metal: 0.0 });
@@ -482,7 +496,8 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         use crate::breaches::*;
         (0..SHAPES + POCKS).map(|k| merged(scene, &if k < SHAPES { hole(k as u32 + 1, stuff) } else { pock(k as u32 + 1, stuff) })).collect()
     };
-    for n in 0..crate::breaches::LARGE + crate::breaches::SMALL { pieces.push(piece(breaches[0], Pose::Breach(n))); }
+    let hot_breaches: Vec<Vec<usize>> = breaches.iter().map(|m| heated(scene, *m, &[(stuff.dark, 1.0), (stuff.room, 0.8), (stuff.brick, 0.6), (stuff.plaster, 0.3), (stuff.slab, 0.7), (stuff.soot, 0.35), (stuff.steel, 0.9)])).collect();
+    for n in 0..crate::breaches::LARGE + crate::breaches::SMALL { for hot in [false, true] { pieces.push(piece(breaches[0], Pose::Breach { n, hot })); } }
     let heap = merged(scene, &crate::breaches::heap(stuff));
     for n in 0..crate::breaches::HEAPS { pieces.push(Piece { shadow: true, ..piece(heap, Pose::Heap(n)) }); }
     let mut traffic = None;
@@ -581,9 +596,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         pieces.push(Piece { shadow: true, local: Affine3A::from_rotation_translation(Quat::from_rotation_y(-site.heading), site.place(square) + Vec3::Y * rotorwash::city::KERB), ..piece(stage, Pose::World) });
         let [green, dark] = [[0.13, 0.16, 0.09], [0.03, 0.03, 0.03]].map(|c| scene.add_material(Material { tint: c, layer: -1, roughness: 0.85, flags: 0, scale: 1.0, metal: 0.0 }));
         let worn = merged(scene, &city::gear(green, dark));
-        let blue = glow(scene, [0.12, 0.42, 1.0], 60_000.0);
-        let light = scene.add_mesh(&primitives::cube(blue).mesh());
-        for n in 1..rotorwash::exfil::PEOPLE { pieces.push(Piece { shadow: true, ..piece(worn, Pose::Mate { n, light: false }) }); pieces.push(piece(light, Pose::Mate { n, light: true })); }
+        for n in 1..rotorwash::exfil::PEOPLE { pieces.push(Piece { shadow: true, ..piece(worn, Pose::Mate(n)) }); }
         let first = scene.add_mesh(&city::many(&city::car(&paints[0])));
         let mut made = std::collections::HashMap::new();
         for (thing, p, turn) in city::things() {
@@ -610,14 +623,6 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
     let tracer = merged(scene, &[streak(tracer)]);
     let enemy = merged(scene, &[streak(enemy_tracer)]);
     for k in 0..ROUNDS { pieces.push(Piece { alt: Some(enemy), ..piece(tracer, Pose::Round(k)) }); }
-    // The route is a hint: see-through, and a mesh for each step it fades by.
-    let mut hints = [0; FADES];
-    for (n, hint) in hints.iter_mut().enumerate() {
-        let ring = glow(scene, [1.0, 0.42, 0.86], 9_000.0);
-        scene.set_material_blend(ring, 0.42 * (n + 1) as f32 / FADES as f32, false);
-        *hint = scene.add_mesh(&primitives::cube(ring).mesh());
-    }
-    for n in 0..RINGS { for k in 0..RING_SIDES { pieces.push(piece(hints[0], Pose::Ring(n, k))); } }
     let hull = [kit::lathe(m.metal, &[(0.0, -0.95), (0.09, -0.95), (0.09, 0.62), (0.075, 0.78), (0.04, 0.88), (0.0, 0.90)], 16, Affine3A::from_quat(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2))),
         kit::rbox(m.metal, Affine3A::from_translation(Vec3::Z * 0.75), Vec3::new(0.62, 0.012, 0.22), 0.004, 1), kit::rbox(m.metal, Affine3A::from_translation(Vec3::Z * 0.75), Vec3::new(0.012, 0.62, 0.22), 0.004, 1)];
     let hull = merged(scene, &hull);
@@ -645,12 +650,11 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         let flags = if p.shadow { 0 } else { render::scene::NO_SHADOW } | u32::from(p.hide) << render::scene::HIDE_IN_VIEW_SHIFT;
         p.placed = Some(Scene::instance(&meshes.meshes[p.mesh], p.local, flags));
     }
-    Ok(Layout { cells, fingers, breaches, craters, traffic, hints, people, men, soldiers, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
+    Ok(Layout { cells, fingers, breaches, hot_breaches, hot_craters, craters, traffic, people, men, soldiers, blood, debris, shards, first, pieces, meshes, screens, aux, tedac, paper, tip, crew_body, outside_body, inside })
 }
 
 /// Rings of the route shown at once, the sides each is drawn with, and its
 /// radius in metres.
-const RINGS: usize = 3;
 const MISSILES_SHOWN: usize = 8;
 const HYDRAS_SHOWN: usize = 32;
 /// Shards of blown up vehicles at once, and how far round the objective
@@ -664,12 +668,6 @@ pub fn camp_floor(yard: Vec3) -> Occupancy {
     floor.fill_box(yard - Vec3::Y * 0.5, Vec3::new(YARD, 0.5, YARD), 0.0, true);
     floor
 }
-const RING_SIDES: usize = 28;
-const RING_RADIUS: f32 = 28.0;
-/// Steps a ring fades by, from nothing this near (metres) to all of it that far:
-/// it only hints at the way, nobody has to fly through it.
-const FADES: usize = 8;
-const FADED: [f32; 2] = [180.0, 650.0];
 /// Two to three pixels of a headset, in radians: nothing that shows the way
 /// or the fire is thinner than that.
 const THIN: f32 = 0.0028;
@@ -753,6 +751,8 @@ pub struct Watch {
     pub live: Option<Seat>,
     /// Switches under each player's pointer.
     pub hover: [Option<usize>; 2],
+    /// Where on whose display each points.
+    pub glass: [Option<(Seat, usize, Vec2)>; 2],
     /// The switch the checklist wants next, for the players' own seats.
     pub next: Option<usize>,
     /// A headset player's left and right hand in the body frame, a finger
@@ -899,6 +899,11 @@ impl Layout {
                         h * Affine3A::from_mat3_translation(glam::Mat3::from_cols(across, up, back) * ((eye - foot).length() / 0.55), foot)
                     })
                 }
+                Pose::Dot => {
+                    hide |= sight_views;
+                    watch.glass.iter().flatten().next().and_then(|&(seat, side, at)| world.cockpit.display(seat, side).map(|d| (d, at)))
+                        .map(|(d, at)| h * kit::face(d.place(at) + d.out() * 0.0022, d.out()) * Affine3A::from_scale(Vec3::splat(0.0022)))
+                }
                 Pose::Hover | Pose::Next => {
                     hide |= sight_views;
                     let i = if matches!(p.pose, Pose::Hover) { hovers.next().copied() } else { watch.next.filter(|n| !watch.hover.contains(&Some(*n))) };
@@ -1002,36 +1007,17 @@ impl Layout {
                         Affine3A::from_scale_rotation_translation(Vec3::new(wide, wide, len), Quat::from_rotation_arc(Vec3::Z, dir), at)
                     })
                 }
-                Pose::Ring(n, k) => {
-                    let (way, i) = (&world.plan.waypoints, world.progress.waypoint + n);
-                    // Through a magnified picture there is nothing to fly.
-                    if world.tads_zoom > 0.5 { hide |= watch.sight; }
-                    // The last waypoint is the objective, no ring.
-                    let away = way.get(i).map_or(0.0, |w| w.pos.distance(world.body.pos));
-                    let clear = ((away - FADED[0]) / (FADED[1] - FADED[0])).clamp(0.0, 1.0) * if n == 0 { 1.0 } else { 0.6 };
-                    let step = (clear * FADES as f32).ceil() as usize;
-                    if step > 0 { mesh = self.hints[step - 1]; }
-                    (step > 0 && i + 1 < way.len() && world.systems.avionics_up()).then(|| {
-                        let at = way[i].pos;
-                        let from = if i == 0 { world.plan.base } else { way[i - 1].pos };
-                        let along = ((way[i + 1].pos - from) * Vec3::new(1.0, 0.0, 1.0)).normalize_or(Vec3::NEG_Z);
-                        let across = along.cross(Vec3::Y);
-                        let (s, c) = (k as f32 / RING_SIDES as f32 * std::f32::consts::TAU).sin_cos();
-                        let wide = (away * THIN * 0.7).max(0.3);
-                        let side = RING_RADIUS * std::f32::consts::TAU / RING_SIDES as f32 * 0.55;
-                        Affine3A::from_scale_rotation_translation(Vec3::new(wide, wide, side), Quat::from_rotation_arc(Vec3::Z, Vec3::Y * c - across * s), at + (across * c + Vec3::Y * s) * RING_RADIUS)
-                    })
-                }
                 // Clear of the ground by more than its coarser patches are off.
                 Pose::Sign { n, k } => world.plan.city.as_ref().and_then(|c| city::held(c, n, k, world.clock() - (1.0 - alpha) / rotorwash::TICK_HZ)),
-                Pose::Mate { n, light } => {
-                    let now = world.clock() - (1.0 - alpha) / rotorwash::TICK_HZ;
-                    // One short flash after another, each in their own time.
-                    if light && (now * 0.9 + n as f32 * 0.37).fract() > 0.28 { out.push(empty); continue }
-                    let wide = (world.plan.objective.distance(world.body.pos) * THIN * 1.6).max(0.05);
-                    city::mate(world, n, now).map(|at| if light { at * Affine3A::from_scale_rotation_translation(Vec3::splat(wide), Quat::IDENTITY, Vec3::Y * 1.86) } else { at })
+                Pose::Mate(n) => city::mate(world, n, world.clock() - (1.0 - alpha) / rotorwash::TICK_HZ),
+                Pose::Crater { n, hot } => {
+                    let Some((at, c)) = wrecks.craters.get(n, world.body.pos) else { out.push(empty); continue };
+                    let cold = wrecks.craters.cooled(n, world.clock());
+                    let Some(m) = (if hot { self.hot_craters[c.shape].get(cold).copied() } else { Some(self.craters[c.ground][c.shape]) }) else { out.push(empty); continue };
+                    mesh = m;
+                    if cold < crate::craters::HEAT { hide |= if hot { !flir_views } else { flir_views }; }
+                    Some(at)
                 }
-                Pose::Crater(n) => wrecks.craters.get(n, world.body.pos).map(|(at, c)| { mesh = self.craters[c.ground][c.shape]; at }),
                 Pose::Mess { n, hot } => {
                     let Some((at, age)) = wrecks.craters.mess(n, world.clock()) else { out.push(empty); continue };
                     let cold = crate::soldiers::cooled(age);
@@ -1041,7 +1027,14 @@ impl Layout {
                     if warm { hide |= if hot { !flir_views } else { flir_views }; }
                     Some(at)
                 }
-                Pose::Breach(n) => wrecks.breaches.get(n, world.body.pos).map(|(at, shape)| { mesh = self.breaches[shape]; at }),
+                Pose::Breach { n, hot } => {
+                    let Some((at, shape)) = wrecks.breaches.get(n, world.body.pos) else { out.push(empty); continue };
+                    let cold = wrecks.breaches.cooled(n, world.clock());
+                    let Some(m) = (if hot { self.hot_breaches[shape].get(cold).copied() } else { Some(self.breaches[shape]) }) else { out.push(empty); continue };
+                    mesh = m;
+                    if cold < crate::craters::HEAT { hide |= if hot { !flir_views } else { flir_views }; }
+                    Some(at)
+                }
                 Pose::Heap(n) => wrecks.breaches.heap(n),
                 Pose::Traffic { k, hot } => {
                     let (Some(t), Some((paints, burnt, warm))) = (&world.plan.traffic, &self.traffic) else { out.push(empty); continue };

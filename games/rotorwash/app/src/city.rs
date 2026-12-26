@@ -369,7 +369,7 @@ pub fn gear(green: u32, dark: u32) -> Vec<Primitive> {
 pub fn mate(world: &rotorwash::World, n: usize, time: f32) -> Option<Affine3A> {
     let f = world.plan.exfil.as_ref()?.people.get(n).filter(|f| !f.down)?;
     let way = f.walk.way(time);
-    Some(Affine3A::from_rotation_translation(Quat::from_rotation_y(-way.x.atan2(-way.y)), f.walk.at(time)))
+    Some(Affine3A::from_rotation_translation(Quat::from_rotation_y(f.walk.turned_by(time) - way.x.atan2(-way.y)), f.walk.at(time)))
 }
 
 /// A thing's parts turned and put where it stands, on the ground of the town.

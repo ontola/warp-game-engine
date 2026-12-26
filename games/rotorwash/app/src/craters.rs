@@ -16,26 +16,38 @@ pub const GROUNDS: usize = 3;
 /// crater's edge they reach at most, metres.
 pub const MESSES: usize = 64;
 const FLUNG: f32 = 4.5;
+/// What was hit stays hot for a while, in so many steps of what is left of
+/// it, up to so many seconds for a missile's; a small one cools far faster.
+pub const HEAT: usize = 5;
+pub const GLOW: [f32; HEAT] = [1.0, 0.62, 0.38, 0.22, 0.12];
+const COOLS: [f32; HEAT] = [5.0, 15.0, 32.0, 58.0, 95.0];
+pub fn cooled(age: f32, size: f32) -> usize { let k = (size / 3.0).clamp(0.15, 1.0); COOLS.iter().position(|s| age < s * k).unwrap_or(HEAT) }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Crater { at: Vec3, up: Vec3, size: f32, pub shape: usize, pub ground: usize }
+pub struct Crater { at: Vec3, up: Vec3, size: f32, pub shape: usize, pub ground: usize, since: f32 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Craters { large: Vec<Crater>, small: Vec<Crater>, mess: Vec<(Affine3A, f32)>, made: usize }
 
 impl Craters {
     /// Something hit at `pos` and digs a hole of this radius, metres.
-    pub fn dig(&mut self, pos: Vec3, size: f32, paved: bool, ground: &impl Fn(f32, f32) -> f32) {
+    pub fn dig(&mut self, pos: Vec3, size: f32, paved: bool, time: f32, ground: &impl Fn(f32, f32) -> f32) {
         let (at, up) = lie(pos, ground);
         // On a roof or against a wall there is no ground to dig in, nor on a cliff.
         if pos.y > at.y + 1.0 || up.y < 0.6 { return; }
-        // In a hole that is there already it makes no new one.
-        if self.large.iter().chain(&self.small).any(|c| c.size >= size * 0.8 && c.at.distance(at) < c.size * 0.75) { return; }
+        // In a hole that is there already it makes no new one,
+        // but it is as hot again.
+        if let Some(c) = self.large.iter_mut().chain(&mut self.small).find(|c| c.size >= size * 0.8 && c.at.distance(at) < c.size * 0.75) { c.since = c.since.max(time - (c.size - size).max(0.0) * 6.0); return; }
         self.made += 1;
-        let c = Crater { at, up, size, shape: self.made % SHAPES, ground: usize::from(paved) };
+        let c = Crater { at, up, size, shape: self.made % SHAPES, ground: usize::from(paved), since: time };
         let (all, most) = if size > 1.5 { (&mut self.large, LARGE) } else { (&mut self.small, SMALL) };
         if all.len() >= most { all.remove(0); }
         all.push(c);
+    }
+
+    /// How far the `n`th has cooled at `time`: [`HEAT`] when it is cold.
+    pub fn cooled(&self, n: usize, time: f32) -> usize {
+        if n < LARGE { self.large.get(n) } else { self.small.get(n - LARGE) }.map_or(HEAT, |c| cooled(time - c.since, c.size))
     }
 
     /// `victims` fell round `pos` at once: what is left lies in and round the
@@ -143,12 +155,14 @@ mod tests {
     fn craters_lie_on_the_ground_and_the_oldest_go() {
         let ground = |x: f32, _: f32| x * 0.2;
         let mut c = Craters::default();
-        c.dig(Vec3::new(5.0, 1.0, 0.0), 3.0, false, &ground);
+        c.dig(Vec3::new(5.0, 1.0, 0.0), 3.0, false, 0.0, &ground);
         // In the same hole, and on a roof: nothing new.
-        c.dig(Vec3::new(5.5, 1.1, 0.0), 0.7, false, &ground);
-        c.dig(Vec3::new(50.0, 22.0, 0.0), 0.7, true, &ground);
+        c.dig(Vec3::new(5.5, 1.1, 0.0), 0.7, false, 0.0, &ground);
+        c.dig(Vec3::new(50.0, 22.0, 0.0), 0.7, true, 0.0, &ground);
         assert_eq!((c.large.len(), c.small.len()), (1, 0));
-        for k in 0..SMALL + 10 { c.dig(Vec3::new(20.0, 4.0, k as f32 * 3.0), 0.7, false, &ground); }
+        assert_eq!([1.0, 20.0, 200.0].map(|t| c.cooled(0, t)), [0, 2, HEAT]);
+        assert!(cooled(12.0, 0.75) > 2 && cooled(30.0, 0.75) == HEAT);
+        for k in 0..SMALL + 10 { c.dig(Vec3::new(20.0, 4.0, k as f32 * 3.0), 0.7, false, 0.0, &ground); }
         assert_eq!(c.small.len(), SMALL);
         assert_eq!(c.small[0].at.z, 30.0);
         let (at, _) = c.get(LARGE, Vec3::ZERO).unwrap();

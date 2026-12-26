@@ -23,18 +23,21 @@ pub struct Act {
     pub hand: Vec3,
     /// His weight over one leg (-1 to 1), and how high each foot is, metres.
     pub sway: f32,
+    /// How far his knees give, 0 to 1, and how far he leans forward, radians.
+    pub low: f32,
+    pub lean: f32,
     pub feet: [f32; 2],
 }
 
 impl Default for Act {
-    fn default() -> Self { Self { turn: 0.0, chest: 0.0, head: 0.0, up: 0.0, weapon: 0.0, ready: 1.0, talk: 0.0, hand: Vec3::ZERO, sway: 0.0, feet: [0.0; 2] } }
+    fn default() -> Self { Self { turn: 0.0, chest: 0.0, head: 0.0, up: 0.0, weapon: 0.0, ready: 1.0, talk: 0.0, hand: Vec3::ZERO, sway: 0.0, low: 0.0, lean: 0.0, feet: [0.0; 2] } }
 }
 
 impl Act {
     pub fn between(&self, b: &Self, t: f32) -> Self {
         let mix = |a: f32, b: f32| a + (b - a) * t;
         Self { turn: mix(self.turn, b.turn), chest: mix(self.chest, b.chest), head: mix(self.head, b.head), up: mix(self.up, b.up), weapon: mix(self.weapon, b.weapon), ready: mix(self.ready, b.ready),
-            talk: mix(self.talk, b.talk), hand: self.hand.lerp(b.hand, t), sway: mix(self.sway, b.sway), feet: [mix(self.feet[0], b.feet[0]), mix(self.feet[1], b.feet[1])] }
+            talk: mix(self.talk, b.talk), hand: self.hand.lerp(b.hand, t), sway: mix(self.sway, b.sway), low: mix(self.low, b.low), lean: mix(self.lean, b.lean), feet: [mix(self.feet[0], b.feet[0]), mix(self.feet[1], b.feet[1])] }
     }
 }
 
@@ -129,10 +132,10 @@ impl Frame {
     pub fn pose(&self, a: &Act, hands: Hands) -> Vec<Mat4> {
         let ready = if matches!(hands, Hands::Rifle) { ease(a.ready) } else { 0.6 };
         let mix = |low: f32, high: f32| low + (high - low) * ready;
-        let sway = a.sway * mix(0.032, 0.008);
-        let hips = Mat4::from_translation(Vec3::new(sway, mix(CROUCH - 0.012 - 0.006 * a.sway.abs(), 0.0), 0.0));
+        let sway = a.sway * mix(0.050, 0.022);
+        let hips = Mat4::from_translation(Vec3::new(sway, mix(CROUCH - 0.012 - 0.010 * a.sway.abs(), 0.0) - 0.16 * a.low, 0.0));
         // He leans back for some of the height, his neck and shoulders do the rest.
-        let lean = (a.up * 0.30).clamp(-0.10, 0.20);
+        let lean = (a.up * 0.30).clamp(-0.10, 0.20) - a.lean;
         let bend = Quat::from_rotation_y(-a.chest) * Quat::from_rotation_z(sway * mix(1.6, 0.0)) * Quat::from_rotation_x(-lean);
         let third = Quat::IDENTITY.slerp(bend, 1.0 / 3.0);
         let mut spine = [hips; 3];

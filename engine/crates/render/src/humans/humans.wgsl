@@ -195,6 +195,26 @@ fn striding_leg(cycle:f32,stride:f32,run:f32,drop:f32)->vec2<u32> {
     let lift=mix(.045,.17,run)*4.*swing*(1.-swing);
     return leg_to(0.,ahead,lift,drop);
 }
+// Somebody on guard has both hands on the weapon across their chest.
+fn guard_joints(own:vec4<u32>)->vec4<u32> {
+    let sway=.25*unpack2x16float(own.x);
+    return vec4<u32>(pack2x16float(vec2f(-.50,-.62)+sway),pack2x16float(vec2f(-1.35,-1.15)+sway),own.z,own.w);
+}
+// Whoever speaks keeps the left hand at the microphone. The right one beats
+// along with the words, opens to the crowd, and goes up as a fist where the
+// applause begins; the head goes over the crowd from side to side.
+fn speaker_joints(own:vec4<u32>,time:f32,calm:f32)->vec4<u32> {
+    let t=time-ROUND*floor(time/ROUND);
+    let fist=smoothstep(5.0,5.45,t)*(1.-smoothstep(7.3,8.1,t))*calm;
+    let phrase=smoothstep(.0,.6,sin(time*1.13))*(1.-fist);
+    let word=sin(time*5.3+.8*sin(time*1.9));
+    // A raised fist pumps with the crowd.
+    let pump=.16*sin(time*7.)*smoothstep(5.6,6.2,t);
+    let right=vec2f(mix(-.25-.85*phrase-.16*word*phrase,-2.55+pump,fist),mix(-.75-.45*phrase+.35*word*phrase,-.42-pump,fist));
+    let spine=unpack2x16float(own.z)+vec2f(.03*sin(time*.9),-.05*phrase+.06*fist);
+    let neck=vec2f(.62*sin(time*.55+.5*sin(time*.21)),.06*word*phrase-.10*fist);
+    return vec4<u32>(pack2x16float(vec2f(right.x,-.95)),pack2x16float(vec2f(right.y,-1.25)),pack2x16float(spine),pack2x16float(neck));
+}
 struct Stride { joints:vec4<u32>, legs:vec4<u32> }
 fn stride_pose(a:Actor,joints:vec4<u32>,walk:Walk)->Stride {
     let run=walk.running;
@@ -359,13 +379,24 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
     if walks(seat_now) {
         let walk=walk_at(seat_now,clock);
         let alarm=max(crowd_now.mood.z,.55*walk.running);
-        let mood=reaction(a,0.,alarm);
-        var joints=spectator_joints(a,clock,0.,select(0.,crowd_now.mood.z,walk.speed==0.),vec2f(0.));
+        let stands=walk.speed==0. && walk.down==0.;
+        // The town's excitement is what a speech makes of its listeners.
+        let joy=select(0.,crowd_now.mood.y*applause(clock-fract(seat_now.shape.w)),stands && seat_now.shape.w>=LISTENS);
+        let mood=reaction(a,joy,alarm);
+        var joints=spectator_joints(a,clock,joy,select(0.,crowd_now.mood.z,walk.speed==0.),select(vec2f(0.),mood,joy>0.));
         var legs:vec4<u32>;
         if walk.speed>0. || walk.down>0. {
             let pose=stride_pose(a,joints,walk);
             joints=pose.joints; legs=pose.legs;
-        } else {legs=spectator_legs(a,clock,joints,0.,0.,0.,0.);}
+        } else {
+            var jump=CheerJump(0.,0.,0.,0.);
+            if joy>0. {
+                jump=cheer_jump(vec4f(seat_now.params.xyz,hops(seat_now)*smoothstep(.1,.5,joy)),clock,vec2f(joy,crowd_now.mood.z),0.,vec4f(0.));
+                joints.x=pack2x16float(max(vec2f(-2.85),unpack2x16float(joints.x)+jump.arm_swing));
+            } else if seat_now.shape.w==GUARDS {joints=guard_joints(joints);}
+            else if seat_now.shape.w==SPEAKS {joints=speaker_joints(joints,clock,crowd_now.mood.y);}
+            legs=spectator_legs(a,clock,joints,0.,0.,jump.compression,jump.tuck);
+        }
         let seen=SeatLight(reacting_seat(seat_id,mood),pack2x16float(energy.rg),pack2x16float(vec2<f32>(energy.b,0.)),
             pack4x8snorm(vec4<f32>(direction,sun)),joints,legs);
         store_seat(slot,seen,a);

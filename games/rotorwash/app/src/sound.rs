@@ -192,6 +192,7 @@ impl Sounds {
             let far = |p: Vec3, reference: f32, db: f32| Play { place: Place::At(local(p).to_array()), sound_delay: true, reverb: 0.05,
                 falloff: Falloff { reference, max: 6000.0, ..Default::default() }, occlusion: if outside { 0.0 } else { 0.35 }, ..Default::default() }.db(db);
             match *e {
+                Event::Touched { seat, side } => if let Some(d) = world.cockpit.display(Seat::from_index(seat), side) { self.play("switch_key", &[], near(d.at.into()).db(-5.0)); },
                 Event::Click { switch, .. } | Event::Refused { switch, .. } => {
                     let Some(sw) = world.cockpit.switches.get(switch) else { continue };
                     let name = match sw.kind {
@@ -212,7 +213,7 @@ impl Sounds {
                 Event::Incoming { pos } => { fright = fright.or(Some(pos)); self.threat = 0.0; self.play("missile", &[], far(pos, 110.0, 0.0)); }
                 Event::Pointed { .. } => { self.play("mark", &[], Play::default()); }
                 Event::Shaken { .. } => { self.play("lock", &[], Play::default().db(-6.0)); }
-                Event::RocketBurst { pos } => { self.play("explosion", &[], far(pos, 110.0, 0.0)); }
+                Event::RocketBurst { pos } => { self.play("explosion", &[], far(pos, 150.0, 2.0)); }
                 Event::Burst { pos } => { self.play("explosion", &[], far(pos, 190.0, 3.0)); }
                 Event::Impact { pos, .. } => { fright = fright.or(Some(pos)); self.play("burst", &[], far(pos, 60.0, 0.0)); }
                 Event::Destroyed { target } => { let p = world.plan.targets[target].pos; self.play("explosion", &[], far(p, 160.0, 2.0)); }
@@ -249,7 +250,10 @@ impl Sounds {
         self.scares = scares;
         // The march is loud as long as it dares, and boos at the warning shots.
         if let Some(s) = world.plan.city.as_ref().and_then(|c| c.standoff.as_ref()).filter(|s| s.mood < rotorwash::city::Mood::Shooting) {
-            self.chant -= 1.0 / TICK_HZ;
+            // With the speaker's fist, or on their own when nobody speaks.
+            let speech = world.plan.exfil.is_some() && s.mood == rotorwash::city::Mood::Calm;
+            let now = world.clock();
+            if speech { self.chant = if rotorwash::city::applause(now) > 0.02 && rotorwash::city::applause(now - 1.0 / TICK_HZ) <= 0.02 { 0.0 } else { 1.0 }; } else { self.chant -= 1.0 / TICK_HZ; }
             let warned = world.events.iter().any(|e| matches!(e, Event::Tension(rotorwash::city::Mood::Warned)));
             if (self.chant <= 0.0 || warned) && s.square.distance(world.body.pos) < 900.0 {
                 self.chant = 11.0;

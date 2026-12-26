@@ -25,10 +25,13 @@ const DRAG: f32 = 0.22;
 /// Seconds until it bursts by itself.
 const FUSE: f32 = 6.0;
 /// How far off a rocket goes, radians either way.
-const SPREAD: f32 = 0.006;
-/// Everything this near to where it bursts is gone; past it the harm fades out
-/// over as many metres again and a half.
-const KILLS: f32 = 3.2;
+const SPREAD: f32 = 0.004;
+/// Whatever has its outside this near to where one bursts is gone; past it the
+/// harm fades out over so many metres more, and two near misses do it too.
+const KILLS: f32 = 5.0;
+const FADES: f32 = 6.0;
+/// Armour takes two of them on its plates, and feels little of one beside it.
+const ON_ARMOUR: f32 = 0.55;
 /// A pod's mouth, body frame, right side.
 const POD: Vec3 = Vec3::new(1.35 * flight::MODEL_SCALE, -0.30 * flight::MODEL_SCALE, -0.35 * flight::MODEL_SCALE);
 
@@ -78,13 +81,8 @@ impl World {
 
     /// Where a rocket's last step ended: a wall, a vehicle, a man or the ground.
     fn meets(&self, r: &Hydra, ground: &dyn Ground) -> Option<Vec3> {
-        let way = r.pos - r.prev;
         let walls = self.plan.houses.walls(&self.plan.bridges, r.prev, r.pos, 0.0).filter_map(|b| b.enter(r.prev, r.pos));
-        let bodies = self.plan.targets.iter().filter(|t| if t.kind == TargetKind::Man { t.standing() } else { t.present }).filter_map(|t| {
-            let to = t.centre() - r.prev;
-            let along = (to.dot(way) / way.length_squared().max(1e-6)).clamp(0.0, 1.0);
-            ((to - way * along).length() < if t.kind == TargetKind::Man { 0.8 } else { 1.7 }).then_some(along)
-        });
+        let bodies = self.plan.targets.iter().filter(|t| if t.kind == TargetKind::Man { t.standing() } else { t.present }).filter_map(|t| t.enter(r.prev, r.pos));
         let above = |p: Vec3| p.y - ground.height(p.x, p.z);
         let soil = (above(r.pos) <= 0.0).then(|| { let h = above(r.prev).max(0.0); h / (h - above(r.pos)).max(1e-3) });
         walls.chain(bodies).chain(soil).reduce(f32::min).map(|t| r.prev.lerp(r.pos, t))
@@ -113,11 +111,16 @@ impl World {
         self.among_people(pos, true, true);
         self.blast_trees(pos, crate::timber::ROCKET);
         for (k, t) in self.plan.targets.iter_mut().enumerate().filter(|(_, t)| t.alive()) {
-            let d = t.centre().distance(pos);
-            let harm = (1.0 - (d - KILLS) / (KILLS * 1.5)).clamp(0.0, 1.0);
+            let d = t.clear(pos);
+            let harm = (1.0 - (d - KILLS) / FADES).clamp(0.0, 1.0);
             if harm == 0.0 { continue; }
             // Steel takes a near miss, a man does not.
-            t.health -= if d < KILLS { 1.2 } else if t.kind == TargetKind::Man { harm * 1.6 } else { harm * 0.4 };
+            t.health -= match t.kind {
+                TargetKind::Armour => if d < 0.6 { ON_ARMOUR } else if d < 3.0 { 0.2 } else { 0.0 },
+                _ if d < KILLS => 1.2,
+                TargetKind::Man => harm * 1.6,
+                _ => harm * 0.8,
+            };
             if t.alive() { continue; }
             if t.kind == TargetKind::Man { self.events.push(Event::Felled { target: k, from: pos, force: (1.25 - d / 8.0).max(0.1) }); }
             self.events.push(Event::Destroyed { target: k });
@@ -172,7 +175,22 @@ mod tests {
         let at = w.plan.targets[truck].centre();
         w.hydra_bursts(at + Vec3::X * 30.0);
         assert!(w.plan.targets[truck].alive());
-        w.hydra_bursts(at + Vec3::X * 2.0);
-        assert!(!w.plan.targets[truck].alive());
+        // Beside it, however long it is.
+        for off in [Vec3::X * 5.0, Vec3::Z * 7.5] {
+            w.plan.targets[truck].health = 1.0;
+            w.hydra_bursts(w.plan.targets[truck].pos + glam::Quat::from_rotation_y(-w.plan.targets[truck].heading) * off);
+            assert!(!w.plan.targets[truck].alive(), "{off}");
+        }
+        // One that passes through its nose stops there.
+        let mut t = w.plan.targets[truck].clone();
+        t.health = 1.0;
+        let nose = t.pos + glam::Quat::from_rotation_y(-t.heading) * Vec3::new(0.0, 1.0, -3.2);
+        assert!(t.enter(nose + Vec3::Y * 4.0, nose - Vec3::Y * 0.5).is_some());
+        // Armour takes two on its plates.
+        t.kind = TargetKind::Armour;
+        w.plan.targets[truck] = t.clone();
+        let mut hits = 0;
+        while w.plan.targets[truck].alive() { w.hydra_bursts(t.pos + Vec3::Y * 2.4); w.hydra_bursts(t.pos + Vec3::Y * 9.0); hits += 1; }
+        assert_eq!(hits, 2);
     }
 }

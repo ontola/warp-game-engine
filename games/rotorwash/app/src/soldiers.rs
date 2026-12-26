@@ -620,9 +620,11 @@ struct Aim {
     /// How far through a step he is, and which foot goes first.
     step: f32,
     kick: f32,
+    /// Who stands near enough to talk to.
+    friend: Option<usize>,
 }
 
-impl Default for Aim { fn default() -> Self { let ease = Act { ready: 0.0, ..Act::default() }; Self { was: ease, now: ease, stepping: false, step: 0.0, kick: 0.0 } } }
+impl Default for Aim { fn default() -> Self { let ease = Act { ready: 0.0, ..Act::default() }; Self { was: ease, now: ease, stepping: false, step: 0.0, kick: 0.0, friend: None } } }
 
 /// The anti-aircraft guns turn to it from this far.
 const GUARDS: f32 = 1900.0;
@@ -658,15 +660,18 @@ impl Bodies {
 
     /// One tick of the living. `marks` says what somebody aims at other than
     /// the aircraft at `eye`; who knows of neither talks to whoever stands
-    /// near, or looks round. Whoever stands on a truck turns with his gun, a
+    /// near, looks round, or does one of the things people do who wait; the
+    /// aircraft gets a look now and then, more often once it is not `calm`. Whoever stands on a truck turns with his gun, a
     /// man on foot takes steps.
-    pub fn watch(&mut self, targets: &[Target], marks: impl Fn(usize) -> Option<Vec3>, eye: Vec3, shots: impl Iterator<Item = usize>) {
+    pub fn watch(&mut self, targets: &[Target], marks: impl Fn(usize) -> Option<Vec3>, eye: Vec3, calm: bool, shots: impl Iterator<Item = usize>) {
         let dt = 1.0 / TICK_HZ;
         self.clock += dt;
         let time = self.clock;
         for k in shots { if let Some(a) = self.aims.get_mut(k) { a.kick = 0.055; } }
         let marks: Vec<Option<Vec3>> = (0..targets.len()).map(marks).collect();
-        let idle = |k: usize| { let t = &targets[k]; t.kind == TargetKind::Man && t.standing() && marks[k].is_none() && t.pos.distance(eye) > WARY };
+        let idle = |k: usize| { let t = &targets[k]; t.kind == TargetKind::Man && t.standing() && marks[k].is_none() };
+        // Who stands near whom changes slowly: a few of them look each tick.
+        let count = (time * TICK_HZ) as usize;
         for (k, (a, t)) in self.aims.iter_mut().zip(targets).enumerate() {
             a.was = a.now;
             let foot = t.kind == TargetKind::Man;
@@ -675,20 +680,32 @@ impl Bodies {
             let slow = |rate: f32, shift: f32| (time * rate + seed * shift).sin();
             let bearing = |p: Vec3| { let to = p - t.pos - Vec3::Y * 1.5; (wrap(to.x.atan2(-to.z) - t.heading), to.y.atan2(to.with_y(0.0).length()).clamp(-0.6, 0.95)) };
             // The guns are there for the aircraft: they follow it from far off.
-            let mark = marks[k].or((t.pos.distance(eye) < if t.kind == TargetKind::Aa { GUARDS } else { WARY }).then_some(eye));
+            let slot = time / 3.1 + dice(k as u32, 21) * 9.0;
+            let looks = !foot || t.pos.distance(eye) < WARY && dice(k as u32, slot as u32 + 40) < if calm { 0.22 } else { 0.60 };
+            let mark = marks[k].or((looks && t.pos.distance(eye) < if t.kind == TargetKind::Aa { GUARDS } else { WARY }).then_some(eye));
             // Nobody stands like a statue.
-            let breath = 0.007 * slow(1.9, 1.0) + 0.005 * slow(0.7, 1.3);
-            let (mut talk, mut hand, mut nod) = (0.0, Vec3::ZERO, 0.0);
+            let breath = 0.011 * slow(1.9, 1.0) + 0.014 * slow(0.7, 1.3);
+            let (mut low, mut lean) = (0.02 + 0.02 * slow(0.6, 2.1), 0.015 * slow(0.45, 1.7));
+            let (mut talk, mut hand, mut nod) = (0.0f32, Vec3::ZERO, 0.0);
+            if (k + count) % 45 == 0 || count < 2 {
+                a.friend = if idle(k) { (0..targets.len()).filter(|&o| o != k && idle(o)).map(|o| (targets[o].pos.distance(t.pos), o)).filter(|f| f.0 < TALKS && (targets[f.1].pos.y - t.pos.y).abs() < 1.5).min_by(|a, b| a.0.total_cmp(&b.0)).map(|f| f.1) } else { None };
+            }
             let (yaw, up, ready) = if let Some(at) = mark {
                 let (yaw, up) = bearing(at);
+                // He keeps correcting, and drops behind his sights now and then.
+                let hot = marks[k].is_some();
+                if hot { low += 0.55 * f32::from(dice(k as u32, (time / 1.9 + seed) as u32 + 80) < 0.28); lean += 0.07 + 0.03 * slow(1.3, 1.1); }
+                // The first to see it points it out to the others.
+                else if foot && dice(k as u32, slot as u32 + 90) < 0.3 { talk = 1.0; hand = Vec3::new(0.02, 0.36 + 0.02 * slow(3.0, 1.0), 0.24); }
+                let yaw = yaw + 0.035 * slow(1.1, 1.9) + 0.02 * slow(2.7, 1.2) + if hot && foot { 0.14 * slow(0.31, 2.3) } else { 0.0 };
                 // What is still far he follows with his eyes, his rifle half up.
                 (yaw, up.max(-0.3), if marks[k].is_some() || at.distance(t.pos) < RANGE { 1.0 } else { 0.42 + 0.12 * slow(0.4, 2.0) })
             } else {
-                let friend = if idle(k) { (0..targets.len()).filter(|&o| o != k && idle(o)).map(|o| (targets[o].pos.distance(t.pos), o)).filter(|f| f.0 < TALKS && (targets[f.1].pos.y - t.pos.y).abs() < 1.5).min_by(|a, b| a.0.total_cmp(&b.0)) } else { None };
+                let friend = a.friend.filter(|&o| idle(k) && idle(o));
                 // They have something to say most of the time, in turns of a few seconds.
-                let pair = friend.map(|(_, o)| (k.min(o) * 97 + k.max(o)) as u32);
+                let pair = friend.map(|o| (k.min(o) * 97 + k.max(o)) as u32);
                 let chats = pair.filter(|p| dice(*p, (time / 19.0 + dice(*p, 3)) as u32) < 0.8);
-                if let (Some((_, o)), Some(pair)) = (friend, chats) {
+                if let (Some(o), Some(pair)) = (friend, chats) {
                     let turn = time / 4.2 + dice(pair, 5) * 7.0;
                     let mine = (dice(pair, turn as u32 + 11) < 0.5) == (k < o);
                     let whole = (turn.fract() * std::f32::consts::PI).sin();
@@ -705,7 +722,26 @@ impl Bodies {
                 } else {
                     // On his own he looks from one place to the next.
                     let look = (time / 3.3 + dice(k as u32, 1)) as u32;
-                    ((dice(k as u32, look) - 0.5) * 2.4 + 0.5 * slow(0.11, 1.0), 0.12 * (dice(look, k as u32) - 0.6), if dice(k as u32, look / 5) < 0.35 { 0.3 } else { 0.0 })
+                    // What he does meanwhile, from one while to the next.
+                    let span = time / 5.7 + dice(k as u32, 2) * 11.0;
+                    let whole = (span.fract() * std::f32::consts::PI).sin().max(0.0).powf(0.4);
+                    let mut rifle = if dice(k as u32, look / 5) < 0.35 { 0.3 } else { 0.0 };
+                    match (dice(k as u32, span as u32 + 60) * 8.0) as u32 {
+                        // His hand to the radio on his shoulder, his head towards it.
+                        0 => { (talk, hand, nod) = (whole, Vec3::new(-0.10, 0.17, -0.10), -0.10 * whole + 0.03 * slow(4.0, 1.0)); }
+                        // To his helmet.
+                        1 => { (talk, hand, nod) = (whole, Vec3::new(-0.13, 0.42 + 0.02 * slow(5.0, 1.0), -0.12), -0.12 * whole); }
+                        // Bends to look at the rifle, and works at it.
+                        2 => { (talk, hand, nod, lean) = (0.6 * whole, Vec3::new(-0.16, -0.10, 0.03 * slow(6.0, 1.0)), -0.38 * whole, 0.10 * whole); }
+                        // Stretches his back and rolls his shoulders.
+                        3 => { (lean, nod) = (-0.13 * whole, 0.16 * whole); low = 0.0; }
+                        // Over his sights for a moment.
+                        4 => { rifle = 0.30 + 0.55 * whole; lean = 0.05 * whole; }
+                        // Down on his haunches a little, and up again.
+                        5 => { low = 0.75 * whole; lean = 0.12 * whole; }
+                        _ => {}
+                    }
+                    ((dice(k as u32, look) - 0.5) * 3.4 + 0.5 * slow(0.11, 1.0), 0.12 * (dice(look, k as u32) - 0.6), rifle)
                 }
             };
             let ease = |v: &mut f32, to: f32, rate: f32, speed: f32| *v += ((to - *v) * rate * dt).clamp(-speed * dt, speed * dt);
@@ -729,11 +765,13 @@ impl Bodies {
             }
             a.kick *= 1.0 - 14.0 * dt;
             // He shifts his weight from one leg to the other now and then.
-            let leg = dice(k as u32, (time / 7.0 + seed) as u32) * 2.0 - 1.0;
+            let leg = dice(k as u32, (time / 4.3 + seed) as u32) * 2.0 - 1.0;
             ease(&mut n.sway, leg.signum() * (0.5 + 0.5 * leg.abs()) + 0.15 * slow(0.8, 1.0), 2.2, 1.4);
             ease(&mut n.up, up + breath + nod, 7.0, 2.0);
             ease(&mut n.weapon, up + breath, 7.0, 2.6);
             ease(&mut n.ready, ready, 5.0, 2.4);
+            ease(&mut n.low, low, 5.0, 1.8);
+            ease(&mut n.lean, lean, 5.0, 0.8);
             ease(&mut n.talk, talk, 4.0, 2.2);
             n.hand += (hand - n.hand) * (8.0 * dt);
         }
@@ -1022,7 +1060,7 @@ mod tests {
     fn he_falls_apart_where_he_stood() {
         let t = Target::new(TargetKind::Man, Vec3::ZERO, 0.0);
         let mut b = Bodies::new(1);
-        for _ in 0..400 { b.watch(std::slice::from_ref(&t), |_| Some(Vec3::new(0.0, 1.5, -80.0)), Vec3::X * 5e3, std::iter::empty()); }
+        for _ in 0..400 { b.watch(std::slice::from_ref(&t), |_| Some(Vec3::new(0.0, 1.5, -80.0)), Vec3::X * 5e3, false, std::iter::empty()); }
         for (i, s) in b.stance(0, t.kind).iter().enumerate().take(3) {
             assert!(s.translation.length() < 0.35 && s.matrix3.x_axis.x > 0.9, "segment {i}: {s:?}");
         }

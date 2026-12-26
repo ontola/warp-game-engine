@@ -75,15 +75,17 @@ impl Settings {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Page { Main, Controls, Basics }
+enum Page { Main, Controls, Basics, /// They died or crashed: once more, large.
+    Lost }
 
 /// What a row does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Row { Resume, Mission, Restart, Seat, SkipStartUp, Rings, Controls, Basics, Quit, Back }
+enum Row { Again, Base, Menu, Resume, Mission, Restart, Seat, SkipStartUp, Rings, Controls, Basics, Quit, Back }
 
 /// What the game has to do for the menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Choice { Restart, Mission, Seat, Settings, Quit }
+pub enum Choice { /// Once more, in the air where it happens.
+    Again, Restart, Mission, Seat, Settings, Quit }
 
 /// Which controls the pages explain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,15 +109,19 @@ impl Menu {
     pub fn new() -> Self { Self { open: false, page: Page::Main, row: 0, held: false, point: None } }
     pub fn is_open(&self) -> bool { self.open }
     pub fn open(&mut self) { *self = Self { open: true, held: true, ..Self::new() }; }
+    /// After a crash: a large button for another try.
+    pub fn open_lost(&mut self) { self.open(); self.page = Page::Lost; }
     pub fn close(&mut self) { self.open = false; }
 
     fn rows(&self) -> &'static [Row] {
         match self.page {
             Page::Main => &[Row::Resume, Row::Mission, Row::Restart, Row::Seat, Row::SkipStartUp, Row::Rings, Row::Controls, Row::Basics, Row::Quit],
+            Page::Lost => &[Row::Again, Row::Base, Row::Menu],
             _ => &[Row::Back],
         }
     }
     fn rect(&self, i: usize) -> [f32; 4] {
+        if self.page == Page::Lost { return [[290.0, 250.0, 700.0, 190.0], [290.0, 462.0, 342.0, 84.0], [648.0, 462.0, 342.0, 84.0]][i]; }
         let top = if self.page == Page::Main { 204.0 } else { 614.0 };
         [LEFT, top + i as f32 * (ROW + 5.0), WIDE, ROW]
     }
@@ -126,6 +132,8 @@ impl Menu {
         self.point = point;
         let rows = self.rows();
         let under = point.and_then(|p| (0..rows.len()).find(|i| { let [x, y, w, h] = self.rect(*i); p[0] >= x && p[0] <= x + w && p[1] >= y - 4.0 && p[1] < y + h + 4.0 }));
+        // Dead, any pull of the trigger that is not on something else is another try.
+        let under = if self.page == Page::Lost { under.or(Some(0)) } else { under };
         if let Some(i) = under { self.row = i; }
         let push = if c.held.has(Buttons::UP) { 1.0 } else if c.held.has(Buttons::DOWN) { -1.0 } else { c.mv[1] };
         if push.abs() < 0.35 { self.held = false; }
@@ -133,10 +141,14 @@ impl Menu {
             self.held = true;
             self.row = (self.row + if push > 0.0 { rows.len() - 1 } else { 1 }) % rows.len();
         }
+        if self.page == Page::Lost && (c.pressed.has(Buttons::START) || c.pressed.has(Buttons::EAST)) { self.turn_to(Page::Main); return None; }
         if c.pressed.has(Buttons::START) { self.close(); return None; }
         if c.pressed.has(Buttons::EAST) { if self.page == Page::Main { self.close(); } else { self.turn_to(Page::Main); } return None; }
         if !(c.pressed.has(Buttons::SOUTH) || c.pressed.has(Buttons::RIGHT_TRIGGER) && under.is_some()) { return None; }
         match rows[self.row] {
+            Row::Again => { self.close(); Some(Choice::Again) }
+            Row::Base => { self.close(); Some(Choice::Restart) }
+            Row::Menu => { self.turn_to(Page::Main); None }
             Row::Resume => { self.close(); None }
             Row::Mission => { settings.sortie = settings.sortie.below(); Some(Choice::Mission) }
             Row::Restart => { self.close(); Some(Choice::Restart) }
@@ -151,7 +163,7 @@ impl Menu {
     }
     fn turn_to(&mut self, page: Page) {
         // Back on the first page, the row it came from.
-        let from = match self.page { Page::Controls => 6, Page::Basics => 7, Page::Main => 0 };
+        let from = match self.page { Page::Controls => 6, Page::Basics => 7, Page::Main | Page::Lost => 0 };
         self.page = page;
         self.row = if page == Page::Main { from } else { 0 };
     }
@@ -164,6 +176,7 @@ impl Menu {
         let x0 = (w - SIZE[0] * k) * 0.5;
         let clip = [0.0, 0.0, w, h];
         list.begin_overlay();
+        if self.page == Page::Lost { list.rect(clip, [0.0, 0.0, 0.0, 1.0], clip); }
         let at = |r: [f32; 4]| [x0 + r[0] * k, r[1] * k, r[2] * k, r[3] * k];
         let (ink, dim, amber) = ([238u8, 242, 236, 255], [168u8, 180, 170, 255], [255u8, 180, 84, 255]);
         let text = |list: &mut HudDrawList, s: &str, p: [f32; 2], size: f32, color: [u8; 4], font: FontFace, align: TextAlign, wide: f32| {
@@ -171,13 +184,14 @@ impl Menu {
             let x = match align { TextAlign::Left => p[0], TextAlign::Center => p[0] - wide * 0.5, TextAlign::Right => p[0] - wide };
             list.text.push(TextRun { id, text: s.into(), position: [x0 + x * k, p[1] * k], bounds: clip, font_size: size * k, color, font, align, width: wide * k });
         };
-        let panel = if self.page == Page::Main { [330.0, 60.0, 620.0, 600.0] } else { [230.0, 60.0, 820.0, 620.0] };
+        let panel = if self.page == Page::Main { [330.0, 60.0, 620.0, 600.0] } else if self.page == Page::Lost { [250.0, 90.0, 780.0, 500.0] } else { [230.0, 60.0, 820.0, 620.0] };
         list.rect(at(panel), [0.012, 0.018, 0.014, 1.0], clip);
         list.rect(at([panel[0], panel[1], panel[2], 4.0]), [1.0, 0.46, 0.09, 1.0], clip);
         let left = panel[0] + 40.0;
-        let title = match self.page { Page::Main => "CHOPPER DUO", Page::Controls => "CONTROLS", Page::Basics => "FLYING IN SIX STEPS" };
-        text(list, title, [left, 88.0], 46.0, ink, FontFace::Title, TextAlign::Left, 700.0);
+        let title = match self.page { Page::Main => "CHOPPER DUO", Page::Lost => "YOU ARE DOWN", Page::Controls => "CONTROLS", Page::Basics => "FLYING IN SIX STEPS" };
+        text(list, title, [left, panel[1] + 28.0], 46.0, ink, FontFace::Title, TextAlign::Left, 700.0);
         match self.page {
+            Page::Lost => text(list, note, [left, 184.0], 28.0, amber, FontFace::Body, TextAlign::Left, 700.0),
             Page::Main => text(list, if note.is_empty() { "The sortie waits for you" } else { note }, [left, 150.0], 24.0, amber, FontFace::Body, TextAlign::Left, 540.0),
             Page::Controls => for (i, (button, what)) in controls(hands).iter().enumerate() {
                 let y = 156.0 + i as f32 * 34.0;
@@ -197,9 +211,15 @@ impl Menu {
             list.rect(at(r), if chosen { [0.16, 0.30, 0.18, 1.0] } else { [0.030, 0.042, 0.034, 1.0] }, clip);
             if chosen { list.rect(at([r[0], r[1], 5.0, r[3]]), [0.36, 0.90, 0.50, 1.0], clip); }
             let name = match row {
+                Row::Again => "TRY AGAIN", Row::Base => "From the base", Row::Menu => "Menu",
                 Row::Resume => "Resume", Row::Mission => Sortie::ALL[settings.sortie.index()].2, Row::Restart => "Restart the mission", Row::Seat => "Change seats", Row::SkipStartUp => "Skip the start-up",
                 Row::Rings => "Ring round the next switch", Row::Controls => "Controls", Row::Basics => "Flying in six steps", Row::Quit => "Quit the game", Row::Back => "Back",
             };
+            if self.page == Page::Lost {
+                let (size, font) = if *row == Row::Again { (92.0, FontFace::Title) } else { (34.0, FontFace::Body) };
+                text(list, name, [r[0] + r[2] * 0.5, r[1] + (r[3] - size * 1.2) * 0.5], size, if chosen { ink } else { dim }, font, TextAlign::Center, r[2]);
+                continue;
+            }
             text(list, name, [r[0] + 24.0, r[1] + 7.0], 28.0, if chosen { ink } else { dim }, FontFace::Body, TextAlign::Left, 460.0);
             let ticked = match row { Row::SkipStartUp => Some(settings.skip_start_up), Row::Rings => Some(settings.rings), _ => None };
             if let Some(on) = ticked {
@@ -304,6 +324,21 @@ mod tests {
         let p = row(&m, Row::Restart);
         assert_eq!(m.step(&press(Buttons::RIGHT_TRIGGER), Some(p), &mut s), Some(Choice::Restart));
         assert!(!m.is_open());
+    }
+
+    /// Down, the trigger is another try wherever it points, but for the rest there is.
+    #[test]
+    fn another_try_is_one_pull_away() {
+        let (mut m, mut s) = (Menu::new(), Settings::default());
+        m.open_lost();
+        assert_eq!(m.step(&press(Buttons::RIGHT_TRIGGER), None, &mut s), Some(Choice::Again));
+        m.open_lost();
+        let p = row(&m, Row::Base);
+        assert_eq!(m.step(&press(Buttons::RIGHT_TRIGGER), Some(p), &mut s), Some(Choice::Restart));
+        m.open_lost();
+        let p = row(&m, Row::Menu);
+        assert_eq!(m.step(&press(Buttons::RIGHT_TRIGGER), Some(p), &mut s), None);
+        assert_eq!((m.is_open(), m.page), (true, Page::Main));
     }
 
     #[test]

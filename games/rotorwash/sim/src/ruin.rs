@@ -211,6 +211,19 @@ mod tests {
     }
 
     #[test]
+    fn what_is_broken_stays_broken_in_the_next_mission_and_the_plan_stays_whole() {
+        let mut w = crate::World::on_flat(0.0);
+        w.plan.houses = one(HouseKind::Terrace);
+        let next = w.plan.clone();
+        let p = front(&w.plan.houses, 0.3, 2.5);
+        assert!(!w.plan.houses.hit(p, MISSILE.0, MISSILE.1).is_empty());
+        assert!(next.houses.broken().is_empty());
+        w.go_on(next.clone());
+        assert_eq!(w.plan.houses.broken(), [0]);
+        assert!(next.houses.broken().is_empty());
+    }
+
+    #[test]
     fn a_tower_comes_down_when_a_storey_is_shot_away_and_stands_before() {
         let mut h = one(HouseKind::Tower);
         let top = h.roof(100.0, -40.0).unwrap();
