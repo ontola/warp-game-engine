@@ -345,7 +345,7 @@ fn covers(s: winit::dpi::PhysicalSize<u32>, m: winit::dpi::PhysicalSize<u32>) ->
 
 #[cfg(test)]
 mod tests {
-    use super::{claim, covers, invisible, Claim, Shown};
+    use super::{claim, covers, invisible, over_all, Claim, Shown};
     use std::time::Duration;
     use winit::dpi::PhysicalSize as S;
 
@@ -387,6 +387,15 @@ mod tests {
     }
 
     #[test]
+    fn a_window_beside_or_smaller_leaves_part_of_the_room_in_view() {
+        let room = [0, 0, 3840, 2160];
+        assert!(over_all(room, room));
+        assert!(over_all([-8, -8, 3848, 2168], room), "maximised, with its borders past the screen");
+        assert!(!over_all([3840, 0, 5760, 1080], room), "on the other monitor");
+        assert!(!over_all([100, 100, 1700, 1000], room));
+    }
+
+    #[test]
     fn notched_fullscreen_covers_the_screen() {
         assert!(covers(S::new(2992, 1878), S::new(2992, 1934)));
         assert!(covers(S::new(3840, 2160), S::new(3840, 2160)));
@@ -418,6 +427,48 @@ fn nobody_in_front() -> bool {
     }
     #[cfg(not(windows))]
     { false }
+}
+
+/// Another program's window is in front and lies over all of `w` (Windows):
+/// a game, also one the host did not start. A see-through layer over the
+/// screen (a snipping tool, an overlay) does not count. Elsewhere the window
+/// server itself says a window is occluded.
+pub fn covered(w: &Window) -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetForegroundWindow() -> isize;
+            fn GetWindowThreadProcessId(window: isize, process: *mut u32) -> u32;
+            fn GetWindowRect(window: isize, rect: *mut [i32; 4]) -> i32;
+            fn GetWindowLongW(window: isize, index: i32) -> i32;
+            fn IsWindowVisible(window: isize) -> i32;
+            fn IsIconic(window: isize) -> i32;
+        }
+        const EXSTYLE: i32 = -20;
+        const TRANSPARENT: i32 = 0x20;
+        const LAYERED: i32 = 0x80000;
+        let mut pid = 0u32;
+        let mut over = [0i32; 4];
+        unsafe {
+            let front = GetForegroundWindow();
+            if front == 0 || IsWindowVisible(front) == 0 || IsIconic(front) != 0 { return false; }
+            GetWindowThreadProcessId(front, &mut pid);
+            if pid == std::process::id() || GetWindowLongW(front, EXSTYLE) & (TRANSPARENT | LAYERED) != 0 { return false; }
+            if GetWindowRect(front, &mut over) == 0 { return false; }
+        }
+        let Ok(at) = w.inner_position() else { return false };
+        let size = w.inner_size();
+        size.width > 0 && over_all(over, [at.x, at.y, at.x + size.width as i32, at.y + size.height as i32])
+    }
+    #[cfg(not(windows))]
+    { let _ = w; false }
+}
+
+/// `over` (left, top, right, bottom) lies over all of `under`.
+#[cfg(any(windows, test))]
+fn over_all(over: [i32; 4], under: [i32; 4]) -> bool {
+    over[0] <= under[0] && over[1] <= under[1] && over[2] >= under[2] && over[3] >= under[3]
 }
 
 /// The window in front and its process, for the log.

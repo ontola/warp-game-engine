@@ -170,6 +170,7 @@ impl Lobby {
         let issues = |p: &Value| -> Vec<(String, String)> { p["game_issues"].as_array().into_iter().flatten()
             .map(|i| (get(i, "game", ""), get(i, "kind", ""))).collect() };
         let (old_issues, old_failed) = (issues(&self.host.party), self.host.party["load_error"].clone());
+        self.party_heard(&snapshot);
         self.host.party = snapshot;
         // A game that would not start, said in the room on every host
         // (Joep, 10 December 2026: it was skipped without a word).
@@ -1019,6 +1020,9 @@ impl Lobby {
     }
 
     pub fn set_links(&mut self, links: Value) {
+        // Someone scanned the code and waits at a door.
+        let waiting = |l: &Value| l["room"]["pending"].as_array().map_or(0, Vec::len);
+        if waiting(&links) > waiting(&self.host.links) { splitscreen_club::idle::heard(); }
         self.host.links = links;
         self.show.room_code = {
             let room = &self.host.links["room"];

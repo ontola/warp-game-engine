@@ -3108,6 +3108,7 @@ dependencies = [
  "script",
  "serde",
  "serde_json",
+ "splitscreen-club",
  "tokio",
 ]
 

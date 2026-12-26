@@ -196,9 +196,9 @@ pub struct Lobby {
     pub(crate) pop_box: Option<(f32, f32)>,
     pub(crate) featured_visible: bool,
     pub(crate) bumpers_visible: bool,
-    display_active: Option<bool>,
+    pub(crate) display_active: Option<bool>,
     /// The room's window had the focus last frame.
-    had_focus: bool,
+    pub(crate) had_focus: bool,
     /// When Alt, the Windows key or a mouse button was last seen down.
     switch_keys_at: f32,
     /// When the host last handed the screen over or took it back.
@@ -244,6 +244,8 @@ pub struct Lobby {
     /// Without a daemon: the host in the same program (embed.rs), what it
     /// can do and what the lobby asked of it (the browser and Android hosts).
     pub embedded: Option<crate::embed::Embedded>,
+    /// Whether the room still draws (rest.rs).
+    pub(crate) rest: crate::rest::Rest,
 }
 
 /// Width of every prompt screen in the live lobby: the jukebox's four
@@ -351,7 +353,7 @@ impl Lobby {
             pending_leaves: HashMap::new(),
             bench: vec![], phones: vec![], on_phone: Default::default(), lost_since: HashMap::new(), toasts: vec![], unjoined: HashMap::new(), table: Default::default(), jukebox_gone: false, visit_shown: false, holds: HashMap::new(), crossfade: Default::default(), station_cooldown: HashMap::new(),
             pickup_cooldown: 0.0, item_presses: HashMap::new(), pressed_flash: HashMap::new(), claims: HashMap::new(), pop_box: None, featured_visible: false,
-            bumpers_visible: false, display_active: None, had_focus: false, switch_keys_at: -10.0, display_at: web_time::Instant::now(), beta_seen: HashMap::new(), beta_told: HashSet::new(), quit: false, web_tx, web_rx, links_due: 0.0, last_queue: vec![], featured, bumpers, key_dips: vec![0.0; keyboard.len()], keyboard, key_hop: 99.0, keyboard_shown: false, join_with: JoinWith::Pad, key_activity: 0.0, deeper, catalog: Default::default(), visit: Default::default(), card: Default::default(), notice: None, notice_pressed: vec![], hud_size: [1920, 1080], mouse: Default::default(), embedded: None,
+            bumpers_visible: false, display_active: None, had_focus: false, switch_keys_at: -10.0, display_at: web_time::Instant::now(), beta_seen: HashMap::new(), beta_told: HashSet::new(), quit: false, web_tx, web_rx, links_due: 0.0, last_queue: vec![], featured, bumpers, key_dips: vec![0.0; keyboard.len()], keyboard, key_hop: 99.0, keyboard_shown: false, join_with: JoinWith::Pad, key_activity: 0.0, deeper, catalog: Default::default(), visit: Default::default(), card: Default::default(), notice: None, notice_pressed: vec![], hud_size: [1920, 1080], mouse: Default::default(), embedded: None, rest: Default::default(),
         };
         lobby.prompts = lobby.build.prompts.iter().map(|p| (p.name.clone(), Prompt {
             items: p.items.iter().map(|(k, t)| (k.clone(), t.clone(), true)).collect(), enabled: true, ..Default::default() })).collect();
@@ -575,6 +577,7 @@ impl Lobby {
     /// Host messages, web replies and the links poll.
     fn poll(&mut self, delta: f32) {
         let events = self.client.as_mut().map(|c| c.poll()).unwrap_or_default();
+        self.wake_if_heard();
         for event in events {
             use splitscreen_club::lobby::Event;
             match event {
@@ -867,12 +870,13 @@ impl Game for Lobby {
         app::QualityPolicy {
             target_fps: cfg!(any(target_arch = "wasm32", target_os = "android")).then_some(60.0),
             // Ignore the game's last frames while the room takes the display back.
-            hold: self.display_active == Some(false) || self.display_at.elapsed().as_secs_f32() < 3.0,
+            hold: self.display_active == Some(false) || self.display_at.elapsed().as_secs_f32() < 3.0 || self.rest.just_woke(),
             ..Default::default()
         }
     }
 
     fn tick(&mut self, controls: &[Controls]) {
+        self.wake_if_heard();
         for (id, c) in self.local.clone().iter().zip(controls) {
             let (held, stick) = buttons(c);
             self.input(id, held, stick);
@@ -881,6 +885,12 @@ impl Game for Lobby {
         self.phone_inputs();
         for p in &self.world.players { if let Some(a) = self.actors.get_mut(&p.id) { a.prev = [p.x, p.y]; } }
         self.props.prev = self.world.items.iter().map(|i| (i.id, [i.x, i.y])).collect();
+        // Nothing is drawn: the host, the party and the clock go on here.
+        if self.rest.resting() {
+            self.time += world::DT as f32;
+            self.update(world::DT as f32);
+            return;
+        }
         // The world only runs while the room is on screen.
         if !self.accepts_input() { return; }
         self.world.step();
@@ -894,11 +904,6 @@ impl Game for Lobby {
     }
 
     fn draw(&mut self, frame: &mut Frame) -> Result<Draw, String> {
-        // Behind a game: a few frames a second, the GPU is the game's. Only
-        // once the game's window is really in front (this one lost focus):
-        // between "Play next" and the game showing, the room is still what
-        // everyone looks at and must not stutter.
-        if self.display_active == Some(false) && !frame.focused { std::thread::sleep(std::time::Duration::from_millis(100)); }
         // The focus came to the room while a game has the screen and the host
         // did not bring the room up: give it back to the game before the host
         // takes it for an Alt+Tab and pauses the game (Joep, 2026-12-05: F4
@@ -910,7 +915,9 @@ impl Game for Lobby {
         } else {
             self.had_focus = frame.focused;
         }
-        let delta = frame.dt;
+        // At rest the ticks keep the time and poll the host.
+        let resting = self.rest.resting();
+        let delta = if resting { 0.0 } else { frame.dt };
         self.time += delta;
         // A fresh renderer (the browser host switched to a game and back)
         // has none of the room: upload it again.
@@ -925,7 +932,7 @@ impl Game for Lobby {
             self.uploaded = true;
             self.since_paint = 1.0;
         }
-        self.update(delta);
+        if !resting { self.update(delta); }
         let shown = self.display_active != Some(false);
         self.music.hear(self.client.as_ref().filter(|_| shown).and_then(|c| c.music_beat()));
         self.music.frame(delta);
@@ -981,7 +988,13 @@ impl Game for Lobby {
         Ok(Draw { cameras: vec![crate::hud::fitted(&self.stage.room.camera, frame.size)], light: self.stage.light.clone(), hud })
     }
 
-    fn pointer(&mut self, pointer: app::Pointer, size: [u32; 2]) { self.mouse_input(pointer, size); }
+    fn pointer(&mut self, pointer: app::Pointer, size: [u32; 2]) {
+        // What wakes the room only wakes it.
+        if self.rest.dimmed() { self.wake_if_heard(); return; }
+        self.mouse_input(pointer, size);
+    }
+
+    fn rests(&mut self, focused: bool, covered: bool) -> bool { self.rest_now(focused, covered) }
 
     /// The visit field over the QR code takes the keyboard while it is open.
     fn text_input(&self) -> bool { self.visit_typing() }

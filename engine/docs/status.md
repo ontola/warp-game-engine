@@ -125,6 +125,11 @@ Games can opt into [artist lighting and per-view image effects](materials.md#art
   Same pixels as before on lavapipe (`gpu_opaque_and_masked_pipelines_draw_the_same_pixels`).
   **Open:** not timed on a real GPU yet; A/B with `KERN_RASTER_SPLIT=0` on the
   Mac and the RTX 5070 Ti.
+- **Nobody there** (26 December): the Game Room draws nothing behind a game,
+  and after ten minutes without input a hosted game goes back to the room,
+  which then goes dark and stops drawing
+  ([how](../../lobbies/game-room/README.md#when-nobody-is-there)).
+  **Open:** GPU load not measured on the RTX yet.
 - **F3 stats overlay** (6 November): every app-shell game shows frame,
   CPU and GPU cost, a nested GPU tree (group, pass, sub-scope), memory and
   game lines ([guide](stats-overlay.md)). The procedural terrain build pass

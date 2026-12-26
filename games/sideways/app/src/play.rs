@@ -1887,6 +1887,8 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self,event_loop:&ActiveEventLoop,_id:WindowId,event:WindowEvent) {
+        // This window's own keys and mouse, for the idle clock (pads come through the host).
+        if matches!(&event,WindowEvent::KeyboardInput{is_synthetic:false,..}|WindowEvent::MouseInput{..}|WindowEvent::MouseWheel{..}) {crate::splitscreen_club::idle::heard();}
         match &event {
             WindowEvent::CursorMoved{position,..}=>self.cursor=Some([position.x,position.y]),
             WindowEvent::CursorLeft{..}=>self.cursor=None,

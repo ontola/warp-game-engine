@@ -202,6 +202,9 @@ const HIDDEN_DRAW_EVERY: std::time::Duration = std::time::Duration::from_secs(1)
 /// on top, a closed lid) gets no frame and no vsync to wait on: without this
 /// cap the loop spun at ~1000 fps behind the game being played.
 const OCCLUDED_FRAME: std::time::Duration = std::time::Duration::from_micros(16_667);
+/// How often a game that rests ([`Game::rests`]) is drawn all the same: a
+/// resized window or a TV that went off and on needs its picture again.
+pub(crate) const RESTING_DRAW_EVERY: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Minimal game loop. Wrap in Simple to run it on the full shell.
 pub trait GameLoop {
@@ -416,6 +419,13 @@ pub trait Game {
     /// screen. True asks for the next frame anyway: a game that reports ready
     /// once a frame of its new match is drawn.
     fn hidden_frame_due(&self) -> bool { false }
+    /// Nobody needs a new picture: the shell keeps the last one on screen and
+    /// only ticks, about 20 times a second, so the graphics card is free. It
+    /// asks after every frame's ticks and draws again as soon as this is
+    /// false (and now and then in between, [`RESTING_DRAW_EVERY`]).
+    /// `focused`: the window has the focus. `covered`: another program's
+    /// window lies over all of it (known on Windows only).
+    fn rests(&mut self, focused: bool, covered: bool) -> bool { let _ = (focused, covered); false }
     /// Adaptive quality has been on its lowest rung and still missed the
     /// target for [`quality::TOO_HEAVY_AFTER`]: resolution and grass are spent,
     /// so a game with cheaper content (fewer effects, simpler scenery) can
@@ -1048,6 +1058,11 @@ struct Shell<'g> {
     last_frame_end: Instant,
     /// When a hidden window last drew a scene; see [`Game::hidden_frame_due`].
     hidden_drawn: Option<Instant>,
+    /// The game rests ([`Game::rests`]), and when it was last drawn so.
+    resting: bool,
+    rest_drawn: Option<Instant>,
+    /// Where the cursor was when it last counted as input.
+    cursor_heard: [f32; 2],
     mouse_events: u32,
     mouse_delta: [f64; 2],
     mouse_peak: f64,
@@ -1128,7 +1143,7 @@ pub fn run(cfg: Config, game: &mut dyn Game) -> Result<(), String> {
     println!("{}: {} local players, {} gamepads", cfg.title, game.local_players(), devices.pad_count());
     let stats=stats::Stats::from_env();
     let dev_mode=debug.open() || stats.open() || game.editor_windows_open();
-    let mut shell = Shell { stats, costs: None, dev_mode, dev_bar:Default::default(), bar_press:false, devices, cfg, game, live: None, window: None, screen: Screen::Normal, manners: manners::Manners::new(), focused: true, acc: 0.0, last: Instant::now(), last_frame_end: Instant::now(), hidden_drawn: None, mouse_events: 0, mouse_delta: [0.0; 2], mouse_peak: 0.0, cursor_events: 0, windows: Default::default(), cursor_position:None, pointer_owner:None, pressed_mouse_buttons:0, hidden_layout:None, started: Instant::now(), frames: 0, screenshot: false, crop_requested: false, crop: None, picker: None, feedback_writer: None, shift_down: false, toast: None, fps: 0.0, rate: FrameRate::new(), debug, quality, screen_refresh_hz: None, last_scene: Instant::now(), probe: None, probed: None, emulator: Default::default(), scene_frames: 0, loop_frames: 0, stats_at: Instant::now(), error: None, modifiers: ModifiersState::empty(), composing: false, ime: false, zero_size: false, rebuilt: None, occluded: false, ticked_ahead: false };
+    let mut shell = Shell { stats, costs: None, dev_mode, dev_bar:Default::default(), bar_press:false, devices, cfg, game, live: None, window: None, screen: Screen::Normal, manners: manners::Manners::new(), focused: true, acc: 0.0, last: Instant::now(), last_frame_end: Instant::now(), hidden_drawn: None, resting: false, rest_drawn: None, cursor_heard: [0.0; 2], mouse_events: 0, mouse_delta: [0.0; 2], mouse_peak: 0.0, cursor_events: 0, windows: Default::default(), cursor_position:None, pointer_owner:None, pressed_mouse_buttons:0, hidden_layout:None, started: Instant::now(), frames: 0, screenshot: false, crop_requested: false, crop: None, picker: None, feedback_writer: None, shift_down: false, toast: None, fps: 0.0, rate: FrameRate::new(), debug, quality, screen_refresh_hz: None, last_scene: Instant::now(), probe: None, probed: None, emulator: Default::default(), scene_frames: 0, loop_frames: 0, stats_at: Instant::now(), error: None, modifiers: ModifiersState::empty(), composing: false, ime: false, zero_size: false, rebuilt: None, occluded: false, ticked_ahead: false };
     let events = EventLoop::new().map_err(|e| e.to_string())?;
     events.run_app(&mut shell).map_err(|e| e.to_string())?;
     shell.error.map_or(Ok(()), Err)
@@ -1193,7 +1208,7 @@ impl Shell<'_> {
         self.screen = self.manners.screen;
         if let Some(w) = &self.window { self.manners.step(w, self.focused, self.cfg.fullscreen); self.manners.reclaim(w, self.focused); }
         // Hidden: keep ticking (messages, warm loading) at a few frames a second.
-        if self.screen == Screen::Hidden { std::thread::sleep(std::time::Duration::from_millis(50)); }
+        if self.screen == Screen::Hidden || self.resting { std::thread::sleep(std::time::Duration::from_millis(50)); }
         let now = Instant::now();
         let window_ms = (now - frame_started).as_secs_f64() * 1000.0;
         let frame_interval_ms=(now-self.last).as_secs_f64()*1000.0;
@@ -1217,7 +1232,7 @@ impl Shell<'_> {
             // A hidden or parked window (a warm game behind the lobby) idles
             // at a few frames a second: that says nothing about the GPU, and
             // must not cut its resolution or content before it is shown.
-            let measuring = self.focused && !self.zero_size && !self.manners.offscreen() && !policy.hold;
+            let measuring = self.focused && !self.zero_size && !self.manners.offscreen() && !policy.hold && !self.resting;
             if !measuring { q.idle(); }
             if measuring && q.frame(f64::from(dt) * 1000.0, now) {
                 let line = format!("adaptive quality: {}", q.label());
@@ -1286,6 +1301,21 @@ impl Shell<'_> {
             }
             self.hidden_drawn = Some(Instant::now());
         } else { self.hidden_drawn = None; }
+        // Nobody looks or plays (the room behind a game, or left alone).
+        let covered = !self.focused && self.window.as_ref().is_some_and(|w| manners::covered(w));
+        let rests = live.renderer.is_some() && !self.manners.offscreen() && !self.dev_mode && self.game.rests(self.focused, covered);
+        if rests != self.resting {
+            self.resting = rests;
+            self.rest_drawn = None;
+            println!("{} {}: {}", manners::stamp(), manners::process(), if rests { "resting, no new pictures" } else { "drawing again" });
+        }
+        if rests {
+            if !self.screenshot && !self.crop_requested && self.rest_drawn.is_some_and(|t| t.elapsed() < RESTING_DRAW_EVERY) {
+                self.last_frame_end = Instant::now();
+                return Ok(());
+            }
+            self.rest_drawn = Some(Instant::now());
+        }
         // HDR output: F2 first, then the game's settings, then WARP_HDR.
         let want_hdr = self.debug.hdr().or(self.game.hdr()).or_else(hdr_from_env).unwrap_or(false);
         if let Some(line) = live.sync_hdr(want_hdr)? { println!("{} {line}", manners::stamp()); }
@@ -1914,6 +1944,8 @@ impl ApplicationHandler for Shell<'_> {
             self.mouse_delta[1] += delta.1;
             self.mouse_peak = self.mouse_peak.max(delta.0.abs()).max(delta.1.abs());
             self.devices.mouse_motion(delta.0, delta.1);
+            // Not the jitter of a mouse that lies still.
+            if delta.0.abs() + delta.1.abs() >= 3.0 { splitscreen_club::idle::heard(); }
             // Win32 dispatches queued input before WM_PAINT. A continuous raw
             // mouse stream can therefore starve RedrawRequested for hundreds
             // of milliseconds, even with ControlFlow::Poll. Give rendering a
@@ -1943,6 +1975,14 @@ impl ApplicationHandler for Shell<'_> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        match &event {
+            WindowEvent::KeyboardInput { is_synthetic: false, .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::Touch(_) => splitscreen_club::idle::heard(),
+            WindowEvent::CursorMoved { position, .. } => {
+                let p = [position.x as f32, position.y as f32];
+                if (p[0] - self.cursor_heard[0]).abs() + (p[1] - self.cursor_heard[1]).abs() >= 4.0 { self.cursor_heard = p; splitscreen_club::idle::heard(); }
+            }
+            _ => {}
+        }
         if self.picker.is_some() {
             let size = self.size();
             match &event {

@@ -159,8 +159,12 @@ impl Lobby {
             "music_beat" => { self.music = crate::music::Heard::from(&message); vec![] }
             "party_state" => { self.party = message.get("party").cloned().unwrap_or_else(|| json!({})); vec![Event::Party] }
             "lobby_focus" => { self.active = message["active"].as_bool().unwrap_or(false); vec![Event::Focus(self.active)] }
-            "controller_frame" => vec![Event::Controllers(message["controllers"].as_array().cloned().unwrap_or_default())],
-            "companion_message" => message["player_id"].as_str().map(|p| Event::Phone(p.into(), message["data"].clone())).into_iter().collect(),
+            "controller_frame" => {
+                let frames = message["controllers"].as_array().cloned().unwrap_or_default();
+                crate::idle::controllers(&frames);
+                vec![Event::Controllers(frames)]
+            }
+            "companion_message" => message["player_id"].as_str().map(|p| { crate::idle::phone(p, &message["data"]); Event::Phone(p.into(), message["data"].clone()) }).into_iter().collect(),
             "companion_presence" => message["player_id"].as_str().map(|p| Event::PhonePresence(p.into(), message["connected"].as_bool().unwrap_or(false))).into_iter().collect(),
             "error" => vec![Event::Rejected(message["message"].as_str().unwrap_or("The request could not be completed.").into())],
             _ => vec![],

@@ -23,6 +23,7 @@ pub mod paint;
 pub mod phone;
 pub mod props;
 pub mod qr;
+pub mod rest;
 pub mod room;
 pub mod sound;
 pub mod stage;

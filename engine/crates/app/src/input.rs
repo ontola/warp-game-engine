@@ -644,6 +644,16 @@ pub fn merge_into(o: &mut Controls, d: &Controls) {
     o.pressed.0 |= d.pressed.0;
 }
 
+/// Tell the idle clock (`splitscreen_club::idle`) what the devices do this tick.
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+pub(crate) fn heard(devices: &[(Device, Controls)]) {
+    for (d, c) in devices {
+        // The mouse turns the view by its movement: any is a hand.
+        if c.pressed.0 != 0 || (d.is_keys() && c.look != [0.0; 2]) { splitscreen_club::idle::heard(); }
+        splitscreen_club::idle::pad(&d.to_string(), c.held.0, [c.mv[0], c.mv[1], c.aim[0], c.aim[1], c.triggers[0], c.triggers[1]]);
+    }
+}
+
 /// Bind connected pads to standalone couch seats. With fewer pads than people a keyboard
 /// supplies the first seat. Once playing, a connected pad keeps its seat across hotplug.
 pub fn assign_local_pads(seats: &mut Vec<Option<Device>>, devices: &[(Device, Controls)], players: usize) {

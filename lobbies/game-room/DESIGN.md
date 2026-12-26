@@ -218,6 +218,11 @@ room, top centre in the catalog view (so it doesn't cover the buttons),
 stacked 12 apart, newest nearest the edge. Panel, Body text, an optional
 coloured dot (8 px) for its colour: no left bar.
 
+### Resting (nobody there)
+
+Black over everything after a 1.5 s fade, with one line of Body text in the
+dim colour. It moves every ten seconds, so nothing burns into an OLED.
+
 ### Controller action (catalog, TV screens)
 
 An action a pad triggers is **the glyph and its label, nothing around
