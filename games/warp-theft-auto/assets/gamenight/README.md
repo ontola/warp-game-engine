@@ -11,5 +11,5 @@ The cover is Joep's art. The rest is the game itself, rendered without a GPU.
 | `screenshots/2-beat.png`, `4-drive.png` | On foot and driving | `street.png`, `drive.png` of the same |
 | `screenshots/3-booked.png` | The getaway crew gives up | `takedown-2-out.png` of `scripts/mission-shots.json`, middle 74% |
 
-The five-second clip is not in git. `../../preview.json` rebuilds it
+`preview.mp4` and `preview.jpg`: the publish run uploads them. `../../preview.json` rebuilds them
 (`scripts/capture_store_cut.py`); run `gamenight-publish.py clip` in the game folder.

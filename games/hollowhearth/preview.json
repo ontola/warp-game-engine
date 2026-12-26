@@ -1,0 +1,94 @@
+{
+  "render": "1280x720",
+  "cuts": [
+    {
+      "name": "orchard",
+      "note": "The Orchard Keeper",
+      "frames": 30,
+      "script": "biomes.json",
+      "at": "01-attack.png",
+      "lead": 40,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "orchard",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "coast",
+      "note": "Captain Breakwater",
+      "frames": 30,
+      "script": "biomes.json",
+      "at": "02-attack.png",
+      "lead": 40,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "coast",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "rail",
+      "note": "The Runaway Express",
+      "frames": 30,
+      "script": "biomes.json",
+      "at": "03-attack.png",
+      "lead": 40,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "rail",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "whale",
+      "note": "The Lantern Whale",
+      "frames": 30,
+      "script": "biomes.json",
+      "at": "06-attack.png",
+      "lead": 40,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "whale",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "dragon",
+      "note": "The Bellows Dragon",
+      "frames": 30,
+      "script": "biomes.json",
+      "at": "07-attack.png",
+      "lead": 40,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "dragon",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    }
+  ],
+  "poster": {
+    "cut": "dragon",
+    "frame": 20
+  }
+}

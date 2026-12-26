@@ -1,0 +1,94 @@
+{
+  "render": "1280x720",
+  "cuts": [
+    {
+      "name": "dice",
+      "note": "The dice land",
+      "frames": 30,
+      "script": "shots.json",
+      "at": "03-dice.png",
+      "lead": 60,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "dice",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "bridge",
+      "note": "A goose takes the bridge",
+      "frames": 30,
+      "script": "shots.json",
+      "at": "05-bridge.png",
+      "lead": 60,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "bridge",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "maze",
+      "note": "Lost in the maze",
+      "frames": 30,
+      "script": "shots.json",
+      "at": "07-maze.png",
+      "lead": 60,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "maze",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "skeleton",
+      "note": "The skeleton sends a goose back",
+      "frames": 30,
+      "script": "shots.json",
+      "at": "10-skeleton.png",
+      "lead": 60,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "skeleton",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    },
+    {
+      "name": "win",
+      "note": "A goose wins",
+      "frames": 30,
+      "script": "shots.json",
+      "at": "11-win.png",
+      "lead": 50,
+      "run": [
+        "python3",
+        "../../engine/tools/capture_store_cut.py",
+        "win",
+        "{dir}",
+        "{w}",
+        "{h}",
+        "{frames}"
+      ]
+    }
+  ],
+  "poster": {
+    "cut": "win",
+    "frame": 20
+  }
+}
