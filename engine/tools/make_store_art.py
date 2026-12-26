@@ -16,6 +16,18 @@ from PIL import Image, ImageDraw, ImageFont
 GAMES = pathlib.Path(__file__).resolve().parents[2] / "games"
 FALLBACK = GAMES / "goose-trail/fonts/Cinzel-Bold.ttf"
 ART = {
+    "volley-trouble": {
+        "title": "VOLLEY\nTROUBLE", "font": None,
+        "cover": ("shots/act.png", (0.60, 0.12, 0.98, 1.0)),
+        "icon": ("shots/act.png", (0.69, 0.33, 0.95, 0.80)),
+        "shots": ["shots/b.png", "shots/e.png", "shots/a.png", "shots/f.png"],
+    },
+    "bubble-buddies": {
+        "title": "BUBBLE\nBUDDIES", "font": None,
+        "cover": ("shots/a.png", (0.05, 0.08, 0.50, 1.0)),
+        "icon": ("shots/a.png", (0.09, 0.45, 0.33, 0.95)),
+        "shots": ["shots/a.png", "shots/d.png", "shots/f.png", "shots/b.png"],
+    },
     "goose-trail": {
         "title": "GOOSE\nTRAIL", "font": "fonts/Cinzel-Bold.ttf",
         "cover": ("shots/06-inn.png", (0.29, 0.22, 0.71, 1.0)),

@@ -1,0 +1,19 @@
+{
+  "size": [1280, 720],
+  "steps": [
+    { "ticks": 2 },
+    { "expect": "/errors", "equals": [] },
+    { "expect": "/state/g/phase", "equals": "serve" },
+    { "expect": "/state/g/players/0/team", "equals": 1 },
+    { "expect": "/state/g/players/1/team", "equals": 2 },
+    { "ticks": 200 },
+    { "expect": "/state/g/phase", "equals": "play" },
+    { "capture": "volley.png", "state": "volley.json" },
+    { "ticks": 600 },
+    { "expect": "/errors", "equals": [] },
+    { "cmd": "reload" },
+    { "ticks": 300 },
+    { "expect": "/errors", "equals": [] },
+    { "capture": "volley2.png" }
+  ]
+}

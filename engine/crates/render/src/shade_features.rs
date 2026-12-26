@@ -235,6 +235,8 @@ pub(crate) const REAL_SCENES: &[(&str, &[&str], &str)] = &[
     ("neon-siege", &[], "base"),
     ("neon-trails", &[], "base"),
     ("stack-together", &[], "base"),
+    ("volley-trouble", &[], "base"),
+    ("bubble-buddies", &[], "base"),
     ("downhill-rush", &[], "base"),
     ("relay-keepers", &[], "base"),
     ("dead-miles", &["foliage", "skin_hair"], "base"),

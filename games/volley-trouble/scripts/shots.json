@@ -1,0 +1,1 @@
+{"size":[1280,720],"steps":[{"ticks":2},{"cmd":"menu computer players 3"},{"ticks":240},{"capture":"a.png"},{"ticks":220},{"capture":"b.png"},{"ticks":300},{"capture":"c.png"},{"ticks":400},{"capture":"d.png"},{"ticks":500},{"capture":"e.png"},{"ticks":28},{"capture":"act.png"},{"ticks":572},{"capture":"f.png"},{"expect":"/errors","equals":[]}]}
