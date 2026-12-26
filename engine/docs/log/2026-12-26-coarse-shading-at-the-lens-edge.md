@@ -16,4 +16,19 @@ Software renderer, the village through the camera, 900 x 900 an eye: inside
 the circle no pixel changes; outside it rock and grass lose their finest
 relief, because textures are filtered for the block.
 
-The gain on the RTX and the look through the lenses are still open.
+RTX 5070 Ti (Mancave, 697d7663), headless, two eyes of 1822 x 1962 native, no
+scaling, 1,800 frames, mean of two runs, GPU ms, off | 40 degrees:
+
+| Scene | p50 | p95 | Shade, both dispatches |
+| --- | --- | --- | --- |
+| Gunner's camera, The Pass | 9.10 \| 8.39 | 10.83 \| 10.08 | 5.36 \| 4.37 |
+| Gunner's camera, road to the village | 9.13 \| 8.11 | 10.06 \| 9.12 | 5.65 \| 4.67 |
+| Gunner's camera, city | 6.92 \| 6.65 | 7.87 \| 7.50 | 2.53 \| 2.28 |
+| Pilot, The Pass (one run) | 6.84 \| 6.49 | 8.00 \| 7.75 | |
+
+On The Pass 32 to 53 of 1,800 frames took over 11.1 ms, now 4 to 6. At 30
+degrees The Pass falls to 7.79 / 9.41, shade 3.81.
+
+Enlarged, shadow edges and kerbs past the circle show steps of two pixels and
+a zebra crossing loses its stripes. Whether that shows through the lenses is
+still open.
