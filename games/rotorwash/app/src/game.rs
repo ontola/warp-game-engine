@@ -485,6 +485,9 @@ const ENJOY: f32 = 7.0;
 const SAVOUR: f32 = 12.0;
 const ROAD_HALF: f32 = 3.4;
 const ROAD: f32 = 5000.0;
+/// How steep it is laid, and the steepest where it climbs out of the town.
+const GRADE: f32 = 0.12;
+const CLIMB: f32 = 0.14;
 
 /// How many people one hit turns into bodies that fall and come apart.
 const CITIZENS_AT_ONCE: usize = 12;
@@ -656,7 +659,18 @@ impl Rotorwash {
                 let s = land.eval(x, z, 4.0, seed, &style);
                 // Over water on a dam.
                 s.pos.y + if s.water > 0.0 { 1.2 } else { 0.0 }
-            }, 0.09, 70.0);
+            }, GRADE, 70.0);
+            // It leaves the town level with its streets, climbing from there.
+            if let Some(t) = town {
+                let mut run = 0.0;
+                for k in 0..road.points.len() {
+                    if k > 0 { run += (road.points[k] - road.points[k - 1]).with_y(0.0).length(); }
+                    road.points[k].y = road.points[k].y.clamp(t.at.y - run * CLIMB, t.at.y + run * CLIMB);
+                }
+            }
+            // The bases' own tracks stop short of it: two roads at different heights would tear the land.
+            for r in &mut fly.roads { crate::yard::stop_short(r, &road.points); }
+            fly.roads.retain(|r| r.points.len() > 2);
             fly.roads.push(road.clone());
             // Its own points inside the town are the street's.
             let out = road.points.iter().position(|p| outside(Vec2::new(p.x, p.z)) > 1.0).unwrap_or(0);
@@ -681,6 +695,7 @@ impl Rotorwash {
             });
             road
         };
+        let mut road = road;
         // The village on it, each house on a level plot of its own.
         let (village, houses) = def.escort.as_ref().map_or((0.0, Vec::new()), |e| {
             let (seed, style) = (fly.seed, fly.style());
@@ -722,8 +737,13 @@ impl Rotorwash {
                 let at = |d: f32| { let p = Vec2::new(from.x, from.z) + across * d; Vec3::new(p.x, from.y, p.y) };
                 let mut path = Track::spline(&[at(ROAD_HALF * 0.7), at(lane.abs() * 0.5), at(lane.abs() + 4.0)], 1.9, false);
                 path.fit_heights(|x, z| if Vec2::new(x - from.x, z - from.z).length() < ROAD_HALF + 1.0 { from.y } else { height(Vec2::new(x, z)).unwrap_or(from.y) }, 0.42, 9.0);
+                // The two meet at one height, or the land would tear between them.
+                for q in &mut path.points {
+                    let rise = (Vec2::new(q.x - from.x, q.z - from.z).length() - ROAD_HALF - 1.0).max(0.0) * 0.42;
+                    q.y = q.y.clamp(from.y - rise, from.y + rise);
+                }
                 let end = *path.points.last().unwrap();
-                fly.pads.push(render::world_constraints::Footprint::rect(Vec2::new(end.x, end.z), Vec2::splat(9.0), 0.0, 4.0, None).bare(0.3));
+                fly.pads.push(render::world_constraints::Footprint::rect(Vec2::new(end.x, end.z), Vec2::splat(9.0), 0.0, 4.0, Some(end.y)).bare(0.3));
                 fly.roads.push(path);
             }
         }
@@ -742,6 +762,9 @@ impl Rotorwash {
         def.objective.at(camp.x, camp.y);
         fly.clear_track();
         fly.bake_track();
+        // In the town it runs on the streets, a little above the levelled ground.
+        let in_town = |p: Vec3| town.is_some_and(|t| t.inside(p).abs().cmplt(rotorwash::city::SIZE * 0.5 + Vec2::ONE).all());
+        road.settle(|p| if in_town(p) { p.y } else { fly.ground(p.x, p.z) });
         let frame = rotorwash::flight::Airframe::default();
         let base = Vec3::new(site.x, fly.ground(site.x, site.y) - frame.wheels[0].y + 0.02, site.y);
         let camp = Plan::place(&def, base, heading, |x, z| fly.ground(x, z));

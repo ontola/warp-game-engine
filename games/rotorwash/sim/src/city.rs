@@ -31,7 +31,7 @@ pub const KERB: f32 = 0.22;
 pub const SIZE: Vec2 = Vec2::new(BLOCKS.x as f32 * PITCH.x + 16.0, BLOCKS.y as f32 * PITCH.y + 16.0);
 
 /// Metres outside its streets over which the levelled ground meets the land again.
-pub const FEATHER: f32 = 330.0;
+pub const FEATHER: f32 = 500.0;
 
 /// What a part of the town is like.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

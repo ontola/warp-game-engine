@@ -23,6 +23,8 @@ impl Road {
         Self { points, along, doors: None }
     }
     pub fn points(&self) -> &[Vec3] { &self.points }
+    /// Lay it on the finished `ground`, where another path or plot bent that a little.
+    pub fn settle(&mut self, ground: impl Fn(Vec3) -> f32) { for p in &mut self.points { p.y = ground(*p); } }
     pub fn length(&self) -> f32 { self.along.last().copied().unwrap_or(0.0) }
     /// The point `s` metres along and the way the road goes there (x, z).
     pub fn at(&self, s: f32) -> (Vec3, Vec2) {
@@ -140,7 +142,9 @@ impl Definition {
                         [-3.0, 3.0].iter().all(|o| land(q + way * *o).is_some_and(|side| { steep = steep.max((side - h).abs() / 4.0); true }))
                     });
                     let cost = steep * 8.0 + (step as f32).abs() * 0.08 + (deep - 70.0).abs() * 0.012;
-                    if open && steep < 0.42 && cost < best.0 { best = (cost, (s, side * deep)); }
+                    // Nor may it lead over another bend of the road.
+                    let clear = || (3..=(deep / 6.0) as i32 + 1).all(|k| road.beside(place(k as f32 * 6.0)).1.abs() > k as f32 * 4.0);
+                    if open && steep < 0.42 && cost < best.0 && clear() { best = (cost, (s, side * deep)); }
                 }
                 // Too steep or built up for a path: on the nearest open verge.
                 if best.0 == f32::MAX {
