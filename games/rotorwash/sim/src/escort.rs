@@ -3,19 +3,28 @@
 //! road. Everything on wheels is moved in road coordinates: metres along the
 //! road and a lane beside its middle, so nothing has to steer.
 use crate::mission::{Target, TargetKind};
+use crate::spotting::Area;
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// The middle of a road, in order, and the distance along it at each point.
 #[derive(Clone, Debug, Default, Serialize)]
-pub struct Road { points: Vec<Vec3>, along: Vec<f32> }
+pub struct Road {
+    points: Vec<Vec3>,
+    along: Vec<f32>,
+    /// The front doors the riders come out of at the start, and go in at at the end.
+    pub doors: Option<[Vec3; 2]>,
+}
 
 impl Road {
     pub fn new(points: Vec<Vec3>) -> Self {
         let mut along = vec![0.0f32; points.len()];
         for i in 1..points.len() { along[i] = along[i - 1] + flat(points[i] - points[i - 1]).length(); }
-        Self { points, along }
+        Self { points, along, doors: None }
     }
+    pub fn points(&self) -> &[Vec3] { &self.points }
+    /// Lay it on the finished `ground`, where another path or plot bent that a little.
+    pub fn settle(&mut self, ground: impl Fn(Vec3) -> f32) { for p in &mut self.points { p.y = ground(*p); } }
     pub fn length(&self) -> f32 { self.along.last().copied().unwrap_or(0.0) }
     /// The point `s` metres along and the way the road goes there (x, z).
     pub fn at(&self, s: f32) -> (Vec3, Vec2) {
@@ -23,6 +32,30 @@ impl Road {
         let (a, b) = (self.points[k - 1], self.points[k]);
         let t = ((s - self.along[k - 1]) / (self.along[k] - self.along[k - 1]).max(0.01)).clamp(0.0, 1.0);
         (a.lerp(b, t), flat(b - a).normalize_or(Vec2::NEG_Y))
+    }
+    /// How far along the road `p` lies, and how far beside its middle (right positive).
+    pub fn beside(&self, p: Vec2) -> (f32, f32) {
+        self.points.windows(2).zip(&self.along).map(|(w, s)| {
+            let (a, d) = (flat(w[0]), flat(w[1] - w[0]));
+            let t = ((p - a).dot(d) / d.length_squared().max(1e-6)).clamp(0.0, 1.0);
+            let off = p - (a + d * t);
+            (off.length(), s + d.length() * t, off.dot(d.normalize_or(Vec2::NEG_Y).perp()))
+        }).min_by(|a, b| a.0.total_cmp(&b.0)).map_or((0.0, 0.0), |(_, s, lane)| (s, lane))
+    }
+    /// Place, heading and slope there, for what goes `along` the road and `across` it.
+    pub(crate) fn pose(&self, s: f32, lane: f32, (along, across): (f32, f32), ground: &impl Fn(f32, f32) -> f32) -> (Vec3, f32, f32) {
+        let (p, way) = self.eased(s);
+        let side = Vec2::new(-way.y, way.x);
+        let q = Vec2::new(p.x, p.z) + side * lane;
+        if across != 0.0 {
+            let way = way * along + side * across;
+            let slope = (ground(q.x + way.x * 1.6, q.y + way.y * 1.6) - ground(q.x - way.x * 1.6, q.y - way.y * 1.6)) / 3.2;
+            return (Vec3::new(q.x, ground(q.x, q.y), q.y), way.x.atan2(-way.y), slope.atan());
+        }
+        // The road is flat across; off it the land counts.
+        let height = |s: f32, q: Vec2| if lane.abs() < 2.6 { self.at(s).0.y } else { ground(q.x, q.y) };
+        let slope = (height(s + 1.6, q + way * 1.6) - height(s - 1.6, q - way * 1.6)) / 3.2;
+        (Vec3::new(q.x, height(s, q), q.y), way.x.atan2(-way.y), slope.atan())
     }
     /// `at`, with the bends eased: the way over a car's length and more.
     fn eased(&self, s: f32) -> (Vec3, Vec2) {
@@ -33,7 +66,8 @@ impl Road {
 
 fn flat(v: Vec3) -> Vec2 { Vec2::new(v.x, v.z) }
 
-/// Where a foe of the escort comes from.
+/// Where a foe of the escort waits, as the car comes along. Those `behind` let
+/// it pass first.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum From { Behind, Left, Right }
@@ -48,10 +82,20 @@ pub struct Foe {
     pub from: From,
     /// In the village, wherever that came to lie: `at` counts from there.
     #[serde(default)] pub village: bool,
+    /// What command knows of them when the car comes near.
+    #[serde(default)] pub intel: Tip,
+    /// Where the pick-ups are parked, metres along the road and beside it
+    /// ([`Definition::park`]).
+    #[serde(skip)] pub parks: Vec<(f32, f32)>,
     /// How many, a few metres or a few seconds apart.
     #[serde(default = "one")] pub count: usize,
 }
 fn one() -> usize { 1 }
+
+/// Command knows nothing, about where, or just where.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Tip { #[default] None, Area, Exact }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Definition {
@@ -69,6 +113,57 @@ impl Definition {
     pub fn settle(&mut self, village: f32) {
         for f in self.foes.iter_mut().filter(|f| f.village) { f.at = (f.at + village).clamp(0.0, 1.0); f.village = false; }
     }
+
+    /// Find each pick-up a place to wait: at the end of a side path of 50 to 100
+    /// metres that it can drive down. `land` gives the height, or none where
+    /// nothing can stand.
+    pub fn park(&mut self, road: &Road, land: impl Fn(Vec2) -> Option<f32>) {
+        let mut taken: Vec<Vec2> = Vec::new();
+        for f in self.foes.iter_mut().filter(|f| f.kind != TargetKind::Man) {
+            f.parks.clear();
+            for n in 0..f.count {
+                let at = f.at * road.length() + n as f32 * 24.0;
+                let sides: &[f32] = match f.from { From::Left => &[-1.0], From::Right => &[1.0], From::Behind => &[1.0, -1.0] };
+                let mut best = (f32::MAX, (at, sides[0] * 16.0));
+                for (&side, step, deep) in sides.iter().flat_map(|side| (-24i32..=24).flat_map(move |step| [52.0f32, 64.0, 78.0, 94.0].map(|deep| (side, step, deep)))) {
+                    let s = at + step as f32 * 14.0;
+                    let (p, way) = road.at(s);
+                    let place = |lane: f32| Vec2::new(p.x, p.z) + Vec2::new(-way.y, way.x) * side * lane;
+                    let end = place(deep);
+                    if taken.iter().any(|t| t.distance(end) < 16.0) { continue; }
+                    // Along the path and a car's width beside it.
+                    let mut steep = 0.0f32;
+                    let mut last = p.y;
+                    let open = (1..=(deep / 6.0) as i32 + 1).all(|k| {
+                        let q = place(k as f32 * 6.0);
+                        let Some(h) = land(q) else { return false };
+                        steep = steep.max((h - last).abs() / 6.0);
+                        last = h;
+                        [-3.0, 3.0].iter().all(|o| land(q + way * *o).is_some_and(|side| { steep = steep.max((side - h).abs() / 4.0); true }))
+                    });
+                    let cost = steep * 8.0 + (step as f32).abs() * 0.08 + (deep - 70.0).abs() * 0.012;
+                    // Nor may it lead over another bend of the road.
+                    let clear = || (3..=(deep / 6.0) as i32 + 1).all(|k| road.beside(place(k as f32 * 6.0)).1.abs() > k as f32 * 4.0);
+                    if open && steep < 0.42 && cost < best.0 && clear() { best = (cost, (s, side * deep)); }
+                }
+                // Too steep or built up for a path: on the nearest open verge.
+                if best.0 == f32::MAX {
+                    for (&side, step, lane) in sides.iter().flat_map(|side| (-24i32..=24).flat_map(move |step| [12.0f32, 16.0, 22.0].map(|lane| (side, step, lane)))) {
+                        let s = at + step as f32 * 14.0;
+                        let (p, way) = road.at(s);
+                        let end = Vec2::new(p.x, p.z) + Vec2::new(-way.y, way.x) * side * lane;
+                        if taken.iter().any(|t| t.distance(end) < 16.0) { continue; }
+                        let Some(h) = land(end) else { continue };
+                        let cost = (h - p.y).abs() / lane * 8.0 + (step as f32).abs() * 0.08;
+                        if cost < best.0 { best = (cost, (s, side * lane)); }
+                    }
+                }
+                let (p, way) = road.at(best.1.0);
+                taken.push(Vec2::new(p.x, p.z) + Vec2::new(-way.y, way.x) * best.1.1);
+                f.parks.push(best.1);
+            }
+        }
+    }
 }
 
 /// What moves a target of the escort.
@@ -81,10 +176,15 @@ struct Mover {
     speed: f32,
     /// A pick-up starts when the car has come this far.
     starts: f32,
+    /// Where it is parked, along and beside the road, and how far it has come
+    /// down its path; none once on the road.
+    park: (f32, f32),
+    path: Option<f32>,
     /// The lane it wants.
     slot: f32,
-    /// Seconds to its next shot.
+    /// Seconds to its next shot, and how many have hit the car.
     next: f32,
+    hits: u32,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -98,17 +198,21 @@ pub struct Escort {
     pub lane: f32,
     pub speed: f32,
     cruise: f32,
+    /// Seconds the helicopter has been with the parked car.
+    pub ready: f32,
     movers: Vec<Mover>,
     /// Seconds since the car was last hit.
     pub since_hit: f32,
     /// What the driver has called out already, a bit each, and what is new.
     told: u32,
     pub calls: Vec<Call>,
+    /// Whom the driver sees coming: they are marked.
+    pub sighted: Vec<usize>,
 }
 
 /// What the driver says over the radio.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub enum Call { Rolling, Behind, Left, Right, Rockets, MenLeft, MenRight, Village, Hurt, Dying }
+pub enum Call { Hello, Boarding, Ready, Rolling, Area, Exact, Behind, Left, Right, Rockets, MenLeft, MenRight, Village, Resort, Hurt, Dying }
 
 /// A shot at the car or at the aircraft: who, from where, to where.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -121,19 +225,51 @@ pub const ROCKET_SPEED: f32 = 85.0;
 /// How near the car its enemies shoot, and what a hit costs it.
 const REACH: f32 = 150.0;
 const MEN_REACH: f32 = 190.0;
-const HIT: f32 = 0.0016;
-const MAN_HIT: f32 = 0.0009;
+const HIT: f32 = 0.0012;
+const MAN_HIT: f32 = 0.0007;
+/// Rounds after which the driver has seen where they come from.
+const GIVES_AWAY: u32 = 14;
 /// What a rocket that lands on the car costs it, the seconds from one to the
 /// next, and to the first once in reach.
 pub const ROCKET_HIT: f32 = 0.17;
 const RELOAD: f32 = 6.5;
 const TAKES_AIM: f32 = 3.0;
 /// They shoot at an aircraft nearer than this when the car is out of reach.
-const ALOFT: f32 = 450.0;
-/// A pick-up's top speed, and how far behind the car it comes into the plan.
+const ALOFT: f32 = 330.0;
+/// A pick-up's top speed on the road, on its side path, and the turn from one
+/// to the other.
 const TOP: f32 = 27.0;
-const BEHIND: f32 = 330.0;
-const ASIDE: f32 = 170.0;
+const PATH_SPEED: f32 = 10.0;
+const TURN: f32 = 10.0;
+/// The car leaves once the helicopter has been this near for so long: time to
+/// look at each other, and at the road.
+const WAITS: f32 = 450.0;
+pub const READY: f32 = 30.0;
+/// The riders come out of the house then, and all sit in the car after that.
+const COME_OUT: f32 = 9.0;
+pub const ABOARD: f32 = 20.0;
+
+/// Where the car's riders are: the leader of the opposition and two who guard them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub enum Riders { #[default] Inside, Boarding, Aboard, Leaving }
+pub const RIDERS: usize = 3;
+/// The car's way before a side path when the pick-up there sets off, and past it
+/// for one that wants to be behind.
+const EARLY: f32 = 60.0;
+const PASSED: f32 = 12.0;
+
+impl Mover {
+    /// `u` metres down its side path: where that is, and which way it goes there,
+    /// along the road and across it. Straight at the road, then a bend into its lane.
+    fn down(&self, u: f32) -> (f32, f32, (f32, f32)) {
+        let side = self.park.1.signum();
+        let straight = self.straight();
+        if u < straight { return (self.park.0, self.park.1 - side * u, (0.0, -side)); }
+        let a = ((u - straight) / TURN).min(std::f32::consts::FRAC_PI_2);
+        (self.park.0 + TURN * (1.0 - a.cos()), self.slot + side * TURN * (1.0 - a.sin()), (a.sin(), if a < 1.55 { -side * a.cos() } else { 0.0 }))
+    }
+    fn straight(&self) -> f32 { ((self.park.1 - self.slot).abs() - TURN).max(0.0) }
+}
 
 impl Escort {
     /// Put the escort on `road`: its targets are added to `targets`, not
@@ -144,59 +280,81 @@ impl Escort {
         let car = add(TargetKind::Car);
         let mut movers = Vec::new();
         let mut rank = 0;
+        let mut def = def.clone();
+        if def.foes.iter().any(|f| f.kind != TargetKind::Man && f.parks.len() != f.count) { def.park(&road, |p| Some(ground(p.x, p.y))); }
         for foe in &def.foes {
             let side = match foe.from { From::Left => -1.0, From::Right => 1.0, From::Behind => 0.0 };
             for n in 0..foe.count {
-                let at = foe.at * far + n as f32 * if foe.kind == TargetKind::Man { 5.0 } else { 45.0 };
+                let at = foe.at * far + n as f32 * 5.0;
+                let park = foe.parks.get(n).copied().unwrap_or_default();
                 let target = add(foe.kind);
                 let slot = if rank % 2 == 0 { 1.7 } else { -1.7 };
                 let (s, lane) = match (foe.kind, foe.from) {
                     // Men lie in wait a little off the road, not in a row.
                     (TargetKind::Man, _) => (at, if side == 0.0 { 9.0 } else { side * (9.0 + (n * 7 % 5) as f32 * 1.6) }),
-                    (_, From::Behind) => (0.0, slot),
-                    _ => (0.0, side * ASIDE),
+                    _ => park,
                 };
+                let starts = park.0 + if foe.from == From::Behind { PASSED } else { -EARLY } + n as f32 * 26.0;
                 if foe.kind != TargetKind::Man { rank += 1; }
-                movers.push(Mover { target, s, lane, speed: 0.0, starts: at, slot, next: if foe.kind == TargetKind::Rocket { TAKES_AIM } else { 0.5 + n as f32 * 0.37 } });
+                movers.push(Mover { target, s, lane, speed: 0.0, starts, park, path: (foe.kind != TargetKind::Man).then_some(0.0), slot, next: if foe.kind == TargetKind::Rocket { TAKES_AIM } else { 0.5 + n as f32 * 0.37 }, hits: 0 });
             }
         }
-        let mut escort = Self { name: def.name.clone(), briefing: def.briefing.clone(), road, car, s: 0.0, lane: 0.0, speed: 0.0, cruise: def.speed, movers, since_hit: 9.0, told: 0, calls: Vec::new() };
+        let mut escort = Self { name: def.name.clone(), briefing: def.briefing.clone(), road, car, s: 0.0, lane: 0.0, speed: 0.0, cruise: def.speed, ready: 0.0, movers, since_hit: 9.0, told: 0, calls: Vec::new(), sighted: Vec::new() };
         for m in 0..escort.movers.len() { escort.stand(m, targets, &ground); }
         escort.park(targets, &ground);
         escort
     }
 
-    /// The sortie is the escort: the car and the men are there.
+    /// The sortie is the escort: everybody is there from the start.
     pub fn begin(&self, targets: &mut [Target]) {
         for t in targets.iter_mut() { t.present = false; }
         targets[self.car].present = true;
-        for m in &self.movers { if targets[m.target].kind == TargetKind::Man { targets[m.target].present = true; } }
+        for m in &self.movers { targets[m.target].present = true; }
+    }
+
+    /// What command can tell: where the groups of `def` are, or about where.
+    pub fn areas(&self, def: &Definition, targets: &[Target]) -> Vec<(Area, bool)> {
+        let mut first = 0;
+        def.foes.iter().filter_map(|f| {
+            let who: Vec<usize> = self.movers[first..first + f.count].iter().map(|m| m.target).collect();
+            first += f.count;
+            if f.intel == Tip::None { return None; }
+            let middle = who.iter().map(|&k| targets[k].pos).sum::<Vec3>() / who.len() as f32;
+            let radius = if f.kind == TargetKind::Man { 110.0 } else { 150.0 };
+            // They are in it, not in the middle of it.
+            let exact = f.intel == Tip::Exact;
+            let off = if exact { Vec2::ZERO } else { Vec2::from_angle(first as f32 * 2.4) * radius * 0.45 };
+            Some((Area { at: middle + Vec3::new(off.x, 0.0, off.y), radius, who, told: false }, exact))
+        }).collect()
+    }
+
+    /// Where a target of the escort is in road coordinates, if it moves by them.
+    pub fn whereabouts(&self, target: usize) -> Option<(f32, f32, f32)> { self.movers.iter().find(|m| m.target == target).map(|m| (m.s, m.lane, if m.path.is_some() { 0.0 } else { m.speed })) }
+
+    /// Seconds until the car leaves, while the helicopter is with it.
+    pub fn leaves_in(&self) -> Option<f32> { (self.s == 0.0 && self.ready > 0.0).then(|| (READY - self.ready).max(0.0)) }
+
+    /// Where its riders are.
+    pub fn riders(&self) -> Riders {
+        if self.arrived() { if self.speed < 1.2 { Riders::Leaving } else { Riders::Aboard } }
+        else if self.s > 0.0 || self.ready >= ABOARD { Riders::Aboard }
+        else if self.ready > COME_OUT { Riders::Boarding } else { Riders::Inside }
     }
 
     /// How far it is, 0 to 1.
     pub fn done(&self) -> f32 { (self.s / self.road.length().max(1.0)).min(1.0) }
     pub fn arrived(&self) -> bool { self.s >= self.road.length() - 1.0 }
 
-    fn pose(&self, s: f32, lane: f32, ground: &impl Fn(f32, f32) -> f32) -> (Vec3, f32, f32) {
-        let (p, way) = self.road.eased(s);
-        let side = Vec2::new(-way.y, way.x);
-        let q = Vec2::new(p.x, p.z) + side * lane;
-        // The road is flat across; off it the land counts.
-        let height = |s: f32, q: Vec2| if lane.abs() < 2.6 { self.road.at(s).0.y } else { ground(q.x, q.y) };
-        let slope = (height(s + 1.6, q + way * 1.6) - height(s - 1.6, q - way * 1.6)) / 3.2;
-        (Vec3::new(q.x, height(s, q), q.y), way.x.atan2(-way.y), slope.atan())
-    }
-
     fn stand(&mut self, m: usize, targets: &mut [Target], ground: &impl Fn(f32, f32) -> f32) {
         let m = self.movers[m];
-        let (pos, heading, slope) = self.pose(m.s, m.lane, ground);
+        let (pos, heading, slope) = self.road.pose(m.s, m.lane, m.path.map_or((1.0, 0.0), |u| m.down(u).2), ground);
         let t = &mut targets[m.target];
         // Men face the road, where the car will come from.
         if t.kind == TargetKind::Man { t.put(pos, heading + std::f32::consts::PI + 0.9 * m.lane.signum(), 0.0); } else { t.put(pos, heading, slope); }
     }
 
     fn park(&mut self, targets: &mut [Target], ground: &impl Fn(f32, f32) -> f32) {
-        let (pos, heading, slope) = self.pose(self.s, self.lane, ground);
+        let (pos, heading, slope) = self.road.pose(self.s, self.lane, (1.0, 0.0), ground);
         targets[self.car].put(pos, heading, slope);
     }
 
@@ -213,12 +371,13 @@ impl Escort {
         if car.health < 0.55 { self.call(1, Call::Hurt); }
         if car.health < 0.28 { self.call(2, Call::Dying); }
         if village.is_some_and(|v| (0.0..420.0).contains(&(v * self.road.length() - self.s))) { self.call(3, Call::Village); }
+        if village.is_some_and(|v| (0.0..160.0).contains(&(v * self.road.length() + crate::village::RESORT[0] - self.s))) { self.call(4, Call::Resort); }
         for i in 0..self.movers.len() {
             let (m, t) = (self.movers[i], &targets[self.movers[i].target]);
             // Of men who wait together only the first is called.
             if t.kind == TargetKind::Man && t.alive() && m.s > self.s && m.s - self.s < 330.0 {
                 let first = self.movers[..i].iter().all(|o| targets[o.target].kind != TargetKind::Man || (o.s - m.s).abs() > 60.0 || o.lane * m.lane < 0.0);
-                if first && i < 28 { self.call(4 + i as u32, if m.lane < 0.0 { Call::MenLeft } else { Call::MenRight }); }
+                if first && i < 27 { self.call(5 + i as u32, if m.lane < 0.0 { Call::MenLeft } else { Call::MenRight }); }
             }
         }
     }
@@ -226,9 +385,17 @@ impl Escort {
     /// One tick; `go` once the car may leave. Gives the shots fired.
     pub fn step(&mut self, targets: &mut [Target], aircraft: Vec3, go: bool, dt: f32, ground: impl Fn(f32, f32) -> f32) -> Vec<Shot> {
         self.since_hit += dt;
+        // The driver waits for the helicopter, and gives them a moment.
+        if go && self.s == 0.0 && targets[self.car].pos.distance(aircraft) < WAITS {
+            self.ready += dt;
+            self.call(30, Call::Hello);
+            if self.ready > COME_OUT { self.call(29, Call::Boarding); }
+            if self.ready > READY - 10.0 { self.call(31, Call::Ready); }
+        }
+        let go = go && (self.s > 0.0 || self.ready >= READY);
         let mut shots = Vec::new();
         // What stands on the road and has to be passed.
-        let wrecks: Vec<(f32, f32)> = self.movers.iter().filter(|m| { let t = &targets[m.target]; t.present && t.health <= 0.0 && t.kind != TargetKind::Man && m.lane.abs() < 6.0 }).map(|m| (m.s, m.lane)).collect();
+        let wrecks: Vec<(f32, f32)> = self.movers.iter().filter(|m| { let t = &targets[m.target]; t.present && t.health <= 0.0 && t.kind != TargetKind::Man && m.speed < 1.0 && m.lane.abs() < 6.0 }).map(|m| (m.s, m.lane)).collect();
         let round = |s: f32, lane: f32| wrecks.iter().filter(|w| w.0 > s - 5.0 && w.0 < s + 45.0 && (w.1 - lane).abs() < 3.0)
             .min_by(|a, b| a.0.total_cmp(&b.0)).map(|w| if w.1 > 0.0 { w.1 - 3.6 } else { w.1 + 3.6 });
         if targets[self.car].health > 0.0 {
@@ -247,29 +414,47 @@ impl Escort {
         for i in 0..self.movers.len() {
             let mut m = self.movers[i];
             let man = targets[m.target].kind == TargetKind::Man;
-            if !man && !targets[m.target].present && self.s >= m.starts && car.health > 0.0 {
-                // From behind along the road, or down from the side just ahead.
-                m.s = if m.lane.abs() > 10.0 { self.s + 40.0 } else { (self.s - BEHIND).max(0.0) };
-                m.speed = 20.0;
-                targets[m.target].present = true;
+            if !targets[m.target].alive() {
+                // Shot on the move it rolls out.
+                if !man && m.speed > 0.0 && targets[m.target].burning() {
+                    let step = m.speed * dt;
+                    m.speed = (m.speed - 6.0 * dt).max(0.0);
+                    if let Some(u) = m.path { m.path = Some(u + step); (m.s, m.lane, _) = m.down(u + step); } else { m.s += step; m.lane += m.slot.signum() * step * 0.12; }
+                    self.movers[i] = m;
+                    self.stand(i, targets, &ground);
+                }
+                self.movers[i] = m;
+                continue;
+            }
+            if let Some(u) = m.path {
+                // Parked until the car is there, then down its side path.
+                if self.s < m.starts || self.s == 0.0 || car.health <= 0.0 { m.speed = 0.0; } else {
+                    if m.speed == 0.0 {
+                        self.sighted.push(m.target);
+                        self.calls.push(if targets[m.target].kind == TargetKind::Rocket { Call::Rockets } else if self.s > m.park.0 { Call::Behind } else if m.lane < 0.0 { Call::Left } else { Call::Right });
+                    }
+                    m.speed = (m.speed + 3.5 * dt).min(PATH_SPEED);
+                }
+                let u = u + m.speed * dt;
+                (m.s, m.lane, _) = m.down(u);
+                m.path = (u < m.straight() + TURN * std::f32::consts::FRAC_PI_2).then_some(u);
+                if m.path.is_none() { m.lane = m.slot; }
                 self.movers[i] = m;
                 self.stand(i, targets, &ground);
-                targets[m.target].still();
-                self.calls.push(if targets[m.target].kind == TargetKind::Rocket { Call::Rockets } else if m.lane < -10.0 { Call::Left } else if m.lane > 10.0 { Call::Right } else { Call::Behind });
-            }
-            if !targets[m.target].alive() { self.movers[i] = m; continue; }
-            if !man {
+            } else if !man {
                 let gap = self.s + queue - m.s;
                 queue -= 11.0;
                 let want = if car.health > 0.0 { (self.speed + 0.35 * gap).clamp(0.0, TOP) } else { 0.0 };
                 m.speed += (want - m.speed).clamp(-7.0 * dt, 4.5 * dt);
                 m.s += m.speed * dt;
                 let lane = round(m.s, m.slot).unwrap_or(m.slot);
-                let across = if m.lane.abs() > 8.0 { 15.0 } else { 2.5 } * (m.speed / 12.0).min(1.0);
+                let across = 2.5 * (m.speed / 12.0).min(1.0);
                 m.lane += (lane - m.lane).clamp(-across * dt, across * dt);
                 self.movers[i] = m;
                 self.stand(i, targets, &ground);
             }
+            // Who waits in hiding holds their fire, unless they are found out.
+            if m.path.is_some() && m.speed == 0.0 && targets[m.target].health > 0.99 { continue; }
             // Bursts of a second, a breath in between.
             let from = targets[m.target].pos + Vec3::Y * if man { 1.4 } else { 2.1 };
             if targets[m.target].kind == TargetKind::Rocket {
@@ -301,6 +486,8 @@ impl Escort {
                     let wounded = &mut targets[self.car];
                     wounded.health -= if man { MAN_HIT } else { HIT };
                     self.since_hit = 0.0;
+                    m.hits += 1;
+                    if m.hits == GIVES_AWAY { self.sighted.push(m.target); }
                     shots.push(Shot { target: m.target, from, at: car.centre(), rocket: false });
                 } else if !near && !pause && up.distance(from) < if man { ALOFT * 0.6 } else { ALOFT } { shots.push(Shot { target: m.target, from, at: up, rocket: false }); }
             }

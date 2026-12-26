@@ -2349,8 +2349,22 @@ fn near_level_projection(k: i32) -> mat4x4<f32> {
 fn near_level_weight(k: i32, p: vec3<f32>) -> f32 {
     let c = near_level_projection(k) * vec4<f32>(p, 1.0);
     if c.z < 0.0 || c.z > 1.0 { return 0.0; }
-    return 1.0 - smoothstep(light.near_shadow.y, 0.95, length(c.xy));
+    var weight = 1.0 - smoothstep(light.near_shadow.y, 0.95, length(c.xy));
+    // A close level of the clipmap is for what is close. Its box runs through
+    // the whole scene along the sun, so without this the ground 400 m under an
+    // aircraft reads the 3 m level, which then has to follow every leaf there.
+    if light.near_levels.y > 0.5 {
+        let extent = near_level_extent(k);
+        if extent <= SUN_CLOSE_LEVEL_M {
+            let along = abs(dot(p - view.cam.xyz, light.sun_dir.xyz)) / extent;
+            weight *= 1.0 - smoothstep(SUN_CLOSE_DEPTH * 0.7, SUN_CLOSE_DEPTH, along);
+        }
+    }
+    return weight;
 }
+// As frame.rs: NEAR_SHADOW_EXTENT (with room for rounding) and SwayingCasters::DEPTH.
+const SUN_CLOSE_LEVEL_M: f32 = 24.5;
+const SUN_CLOSE_DEPTH: f32 = 3.0;
 // Half extent of sun clipmap level k in metres, from its projection: the
 // levels need not double (frame.rs CLOSE_LADDER).
 fn near_level_extent(k: i32) -> f32 {
@@ -5682,8 +5696,12 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
         }
         if SHADE_PROBE == 8u { textureStore(out_hdr,px,vec4<f32>(base+surface_emit,1.0)); return SimpleSurface(); }
         if sun_visibility_required() {
-            sun_vis = shadow_detail_receiver(p, n, plane_n, false);
-            if world_visibility.params.w > 0.5 { sun_vis = min(sun_vis, world_terrain_baked_sun(p)); }
+            // No map lookup where a hill or the slope itself is in the way.
+            if world_visibility.params.w > 0.5 { sun_vis = world_terrain_baked_sun(p); }
+            if (m.flags & 2u) != 0u && gloss_rough >= 0.5 && dot(n, light.sun_dir.xyz) <= 0.0 { sun_vis = 0.0; }
+            // As in the full pass (`sun_shadows`): a leaf stays inside its own crown.
+            sun_leaf_receiver = (m.flags & 512u) != 0u && light.near_shadow.w <= 0.5;
+            if sun_vis > 0.0 { sun_vis = min(sun_vis, shadow_detail_receiver(p, n, plane_n, false)); }
         }
         sun_vis *= cloud_sun_transmittance(p, light.sun_dir.xyz, light.clouds, light.cloud_motion);
         if COMPACT_MIRROR && gloss_rough < 0.5 && light.anim.y > 0.0 {
@@ -5736,6 +5754,18 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
         let brush_sky = 0.25 + 0.75 * sqrt(brush_sun);
         base *= brush_sky;
         sun_vis *= brush_sun / brush_sky;
+    }
+    if terrain_lighting && (m.flags & 512u) != 0u && light.anim.y > 0.0 {
+        // Light passes through a leaf (`thin_foliage_lighting`, without its
+        // highlight). Unlit from behind, a third of a near crown was black
+        // and the tree went dark where it took over from its strips.
+        let broad = select(0.0, clamp(m.metal, 0.0, 1.0), m.layer == -1);
+        let transmission = mix(0.25, 0.45, broad);
+        let deep = base * mix(base / max(max(base.r, max(base.g, base.b)), 1e-4), vec3<f32>(1.4, 1.0, 0.25), broad);
+        let forward = 1.0 + 3.0 * pow(max(dot(dir, light.sun_dir.xyz), 0.0), 6.0);
+        let through = light.sun_color.rgb * light.sun_dir.w * sun_vis * max(-dot(n, light.sun_dir.xyz), 0.0) * forward;
+        surface_emit += transmission / PI * (deep * through + mix(base, deep, broad) * sky_irradiance(-n)) / light.anim.y;
+        base *= 1.0 - transmission;
     }
     if SHADE_PROBE == 9u { textureStore(out_hdr,px,vec4<f32>(base*(0.2+sun_vis)+surface_emit,1.0)); return SimpleSurface(); }
     if split { return SimpleSurface(true, pack_surface(base, sun_vis, n, surface_emit)); }

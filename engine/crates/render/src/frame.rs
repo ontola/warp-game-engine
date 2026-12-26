@@ -558,6 +558,57 @@ impl CloseCasterChanges {
         })
     }
 }
+/// World spheres of the shadow casters that whole-tree wind moves. The sun
+/// clipmap compares instances, which the wind leaves alone, so it asks here
+/// which of its close levels a swaying tree can shade at all.
+struct SwayingCasters {
+    /// Per instance; a negative radius neither sways nor casts.
+    spheres: Vec<[f32; 4]>,
+    /// First clusters of the meshes tagged as trees, sorted.
+    trees: Vec<u32>,
+    /// Instances that sway whatever mesh they show.
+    always: Vec<bool>,
+}
+impl SwayingCasters {
+    /// How far a crown leans out of the sphere it has at rest.
+    const LEAN: f32 = 1.2;
+    /// How far along the sun, in half extents from the camera, shade.wgsl
+    /// near_level_weight reads a close level (its SUN_CLOSE_DEPTH).
+    const DEPTH: f32 = 3.0;
+    fn new(scene: &Scene) -> Self {
+        let mut trees: Vec<u32> = scene.tree_wind_meshes.iter().filter_map(|&m| scene.meshes.get(m)).map(|m| m.first_cluster).collect();
+        trees.sort_unstable();
+        let mut always = vec![false; scene.instances.len()];
+        for owner in scene.tree_wind_ranges.iter().cloned().flatten().chain(scene.tree_wind_batches.iter().flat_map(|b| b.owners.iter().copied())) {
+            if let Some(a) = always.get_mut(owner) { *a = true; }
+        }
+        let mut all = Self { spheres: vec![[0.0, 0.0, 0.0, -1.0]; scene.instances.len()], trees, always };
+        all.update(0, &scene.instances);
+        all
+    }
+    fn update(&mut self, first: usize, instances: &[crate::scene::GpuInstance]) {
+        use crate::scene::{FOLIAGE, LIVE_GRASS, NO_SHADOW, PART_WIND, WIND_GRASS};
+        for (k, i) in instances.iter().enumerate().map(|(k, i)| (first + k, i)) {
+            let sways = i.cluster_count > 0 && i.flags & (NO_SHADOW | PART_WIND) == 0
+                && (self.always[k] || i.flags & (FOLIAGE | LIVE_GRASS | WIND_GRASS) != 0 || self.trees.binary_search(&i.first_cluster).is_ok());
+            self.spheres[k] = if sways && i.sphere[3] >= 0.0 { [i.sphere[0], i.sphere[1], i.sphere[2], i.sphere[3] * Self::LEAN] } else { [0.0, 0.0, 0.0, -1.0] };
+        }
+    }
+    /// Which of these orthographic maps (projection, half extent) one of them
+    /// shades, where they are read: near `camera`. `sun` points at the sun.
+    fn touch(&self, maps: &[(Mat4, f32)], camera: Vec3, sun: Vec3) -> Vec<bool> {
+        let mut hit = vec![false; maps.len()];
+        for &[x, y, z, r] in self.spheres.iter().filter(|s| s[3] >= 0.0) {
+            for (hit, &(projection, extent)) in hit.iter_mut().zip(maps).filter(|(h, _)| !**h) {
+                let p = projection * Vec4::new(x, y, z, 1.0);
+                let past = (Vec3::new(x, y, z) - camera).dot(sun) + r < -Self::DEPTH * extent;
+                *hit = !past && p.x.abs().max(p.y.abs()) <= 1.0 + r / extent;
+            }
+            if hit.iter().all(|h| *h) { break; }
+        }
+        hit
+    }
+}
 /// How many of the separate near levels a view draws. The outermost ones stop
 /// where the shared map behind them is about as fine and reaches as far: at
 /// 180 m of reach it has 9.4 cm texels, so the levels of 96 and 192 m (9.4 and
@@ -1074,6 +1125,11 @@ pub struct Lighting {
     /// darkening as you approach) and a coarser slope that shades the visible
     /// one in triangles. 0 is off; `KERN_SUN_CAMERA_LOD=F` overrides.
     pub sun_camera_lod: f32,
+    /// What spans fewer texels than this casts nothing into a sun clipmap
+    /// level of over 10 cm a texel, terrain and trees excepted: for scenes
+    /// with hundreds of cars or props in motion, which would keep far levels
+    /// from being reused. 0 is off.
+    pub small_caster_texels: f32,
     /// 1: sky visibility, canopy sun and bounce from the GI volume; 0: off.
     pub gi: f32,
     /// Low-cost diffuse room return in lux, attenuated by material/contact AO.
@@ -1157,8 +1213,12 @@ pub struct ViewLook {
     pub tint: [f32; 3],
     /// Factor on the frame's contrast (a thermal sight's hard contrast).
     pub contrast: f32,
+    /// A thermal sight: warm particles ([`crate::gpu_particles::Emitter::warmth`])
+    /// show their heat. Warm meshes are the game's: a second, glowing copy
+    /// hidden in the other views ([`crate::scene::GpuInstance::hide_in_views`]).
+    pub thermal: bool,
 }
-impl Default for ViewLook { fn default() -> Self { Self { exposure: 1.0, saturation: 1.0, grain: 0.0, tint: [1.0; 3], contrast: 1.0 } } }
+impl Default for ViewLook { fn default() -> Self { Self { exposure: 1.0, saturation: 1.0, grain: 0.0, tint: [1.0; 3], contrast: 1.0, thermal: false } } }
 
 impl Lighting {
     fn terrain_shadow_sun(&self) -> Option<Vec3> {
@@ -1286,6 +1346,7 @@ impl Default for Lighting {
             shadow_distance_lod: 0.0,
             low_tier_shadow_m: 0.0,
             sun_camera_lod: 0.0,
+            small_caster_texels: 0.0,
             gi: 1.0,
             indirect_fill_lux: 0.0,
             contact_occlusion: 1.0,
@@ -1786,13 +1847,16 @@ pub struct Renderer {
     legacy_shadow_wind:bool,
     /// Whole-tree wind moved its casters since the clipmap last drew them.
     swayed:std::sync::atomic::AtomicBool,
+    /// The other half of the close clipmap levels still has last frame's sway to draw.
+    sway_owed:std::sync::atomic::AtomicBool,
     close_caster_changes: Option<std::sync::Mutex<CloseCasterChanges>>,
+    swaying_casters: Option<std::sync::Mutex<SwayingCasters>>,
     /// Graphics::shadows_follow_movers.
     shadows_follow_movers: bool,
     /// KERN_SUN_CLIPMAP in a scene that supports it (sun_clipmap_requested).
     sun_clipmap:bool,
     /// Alpha cut and LOD the cached clipmap levels were drawn with.
-    clipmap_policy:std::sync::Mutex<Option<(u32,u32,u32)>>,
+    clipmap_policy:std::sync::Mutex<Option<(u32,u32,u32,u32)>>,
     /// Last frame's sun clipmap levels of view 0: requested, drawn and their
     /// projection (diagnostic; terrain_fly --dump-cut).
     clipmap_log:std::sync::Mutex<Vec<SunLevelLog>>,
@@ -2418,10 +2482,14 @@ async fn texture_array_built(gpu: &Gpu, label: &'static str, images: &[Option<&i
     });
     let build_wall_ms=crate::startup_profile::elapsed(build_start);
     let upload_start=enabled.then(web_time::Instant::now);
+    let mut unsettled = 0;
     for (layer, (levels,_)) in chains.iter().enumerate() {
         let first = if tail.get(layer).copied().unwrap_or(false) { mips - crate::texture_stream::TAIL.min(size).ilog2() - 1 } else { 0 };
         crate::texture_stream::upload(gpu, &tex, layer as u32, first, levels, encoding);
+        unsettled += levels.iter().map(Vec::len).sum::<usize>();
+        if unsettled >= Gpu::PIECE { gpu.settle(); unsettled = 0; }
     }
+    if unsettled > 0 { gpu.settle(); }
     let upload_cpu_ms=crate::startup_profile::elapsed(upload_start);
     let layers=if enabled {chains.iter().map(|(_,p)|p.clone()).collect()}else{Vec::new()};
     let release_start=enabled.then(web_time::Instant::now);
@@ -4202,10 +4270,12 @@ impl Renderer {
             raster_opaque,
             raster_sun_depth,
             shadows_follow_movers: scene.graphics.shadows_follow_movers,
+            swaying_casters: (sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none() && scene.gpu_forest.is_none() && legacy_shadow_wind)
+                .then(||std::sync::Mutex::new(SwayingCasters::new(scene))),
             close_caster_changes: ((scene.graphics.shadows_follow_movers || shade_features.skin_hair && !crate::switches::SUN_CLOSE.off())
                 && !(sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none()))
                 .then(||std::sync::Mutex::new(CloseCasterChanges {previous:scene.instances.clone(),changed:Vec::new(),overflow:false})),
-            raster_cached_sun,sun_clipmap:sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none(),clipmap_policy:std::sync::Mutex::new(None),clipmap_log:Default::default(),clipmap_bases:std::sync::Mutex::new(Vec::new()),clipmap_extents:std::sync::Mutex::new(Vec::new()),shadow_damage:std::sync::Mutex::new(shadow_damage),legacy_shadow_wind,swayed:Default::default(),
+            raster_cached_sun,sun_clipmap:sun_clipmap_requested() && shadow_damage.is_some() && static_sun.is_none(),clipmap_policy:std::sync::Mutex::new(None),clipmap_log:Default::default(),clipmap_bases:std::sync::Mutex::new(Vec::new()),clipmap_extents:std::sync::Mutex::new(Vec::new()),shadow_damage:std::sync::Mutex::new(shadow_damage),legacy_shadow_wind,swayed:Default::default(),sway_owed:Default::default(),
             raster_far_sun_depth,
             raster_rsm,
             probes: crate::reflection_probes::Probes::new(gpu, vb), probe_view: std::sync::OnceLock::new(), probe_split: std::sync::OnceLock::new(), probe_fog: std::sync::OnceLock::new(), probe_fog_layout,
@@ -6084,6 +6154,13 @@ impl Renderer {
         Ok(())
     }
 
+    /// Symbols over the picture of the first live screen, from the next frame
+    /// on, `None` for none. Their size is that of the list, whose shape is the
+    /// display's; the picture itself holds 512 by 512.
+    pub fn set_live_screen_overlay(&self, list: Option<crate::hud::HudDrawList>) {
+        if let Some(screens) = &self.live_screens { screens.lock().unwrap().overlay = list; }
+    }
+
     pub fn set_screen_broadcast(&self, shot: Option<(u32, std::sync::Arc<crate::screen_feed::BroadcastShot>, u32)>) {
         if let Some(screens) = &self.live_screens { screens.lock().unwrap().cutaway.shot = shot; }
     }
@@ -6100,6 +6177,12 @@ impl Renderer {
         *humans = Some(crate::humans::ReviewRenderer::for_match(gpu, actors, &self.instance_buffer, first, physical)
             .map(|mut r| { r.ambient_lux = ambient_lux; r })?);
         Ok(())
+    }
+
+    /// Somebody in the crowd walks (`crowd::Crowd::set_walk`): their shadows
+    /// are drawn from now on.
+    pub(crate) fn crowd_walks(&self, gpu: &Gpu) {
+        if let Some(h) = self.humans.lock().unwrap().as_mut() { h.walkers(gpu, &self.instance_buffer); }
     }
 
     /// Preload the shared human mesh and atlas for a small crowd seen up
@@ -6280,10 +6363,12 @@ impl Renderer {
         if let Some(forward) = &self.minimal_forward { forward.lock().unwrap().set_rigid_actors(gpu, actors); }
     }
 
-    pub fn queue_procedural_terrain(&self, jobs: Vec<crate::procedural_terrain::Job>) -> Result<(), String> {
-        self.procedural_terrain.as_ref().ok_or("this scene reserved no procedural terrain")?.queue(jobs);
+    pub(crate) fn queue_procedural_terrain(&self, jobs: Vec<crate::procedural_terrain::Job>, slides: crate::procedural_terrain::Slides) -> Result<(), String> {
+        self.procedural_terrain.as_ref().ok_or("this scene reserved no procedural terrain")?.queue(jobs, slides);
         Ok(())
     }
+    /// Ground is queued that a frame must draw before it changes again.
+    pub(crate) fn terrain_slides_wait(&self) -> bool { self.procedural_terrain.as_ref().is_some_and(|t| t.slides_wait()) }
 
     fn write_instances(&self, gpu: &Gpu, first: usize, instances: &[crate::scene::GpuInstance]) -> Result<(), String> {
         self.write_instances_inner(gpu, first, instances, false)
@@ -6312,6 +6397,7 @@ impl Renderer {
         if let Some(hair)=&self.hair {hair.lock().unwrap().update(first,instances);}
         if let Some(cache) = &self.static_sun { cache.lock().unwrap().update_instances(gpu,first,instances)?; }
         if !instances.is_empty() {
+            if let Some(swaying) = &self.swaying_casters { swaying.lock().unwrap().update(first,instances); }
             let changed_caster = self.close_caster_changes.as_ref().map(|c| c.lock().unwrap().update(first,instances));
             // Canopy density only changes with foliage. Moving cars and the
             // streamed grass pool must not rebuild the static forest volumes.
@@ -6832,8 +6918,10 @@ impl Renderer {
         let reuse = sun_needed && !self.receiver_demand.enabled() && self.swarm.is_none()
             && cache.as_ref().is_some_and(|c| c.content.reusable(svp, light.alpha_cut, shadow_lod));
         let tile_cache_enabled=(self.gpu_forest.is_some() || self.sun_clipmap) && static_sun.is_none();
+        // A crowd's instances cast no shadow (`Crowd::reserve`): they keep the
+        // sun's maps, though the GPU moves them.
         let damage_force=cache.as_ref().is_none_or(|c|!c.content.valid || c.content.alpha_cut.to_bits()!=light.alpha_cut.to_bits() || c.content.lod_pixels.to_bits()!=shadow_lod.to_bits()) || !self.reuse_sun_texture
-            || self.receiver_demand.enabled() || self.skinning.is_some() || self.crowd.is_some() || self.swarm.is_some();
+            || self.receiver_demand.enabled() || self.hair.is_some() || self.swarm.is_some();
         let draw_main_sun = sun_needed && !clipmap_frame && held_sun.is_none() && (tile_cache_enabled || !reuse || static_plan.is_some_and(|p|p.redraw_static));
         let draw_static_sun = draw_main_sun && static_plan.is_some_and(|p|p.redraw_static);
         // Draw a strip of the next still map, or start it when a camera nears
@@ -6916,6 +7004,7 @@ impl Renderer {
             shadow_uniform.lod[2] = metres;
             shadow_uniform.lod[3] = views.len().min(4) as f32;
         }
+        if shadow_uniform.lod[2] == 0.0 { shadow_uniform.lod[3] = light.small_caster_texels; }
         shadow_uniform.fog_cull[3]=if self.sun_surface_source{1.0}else{0.0};
         // Positive extra.z is the camera material mip-gradient scale.
         // Reserve negative values for sun demand without changing alpha mips.
@@ -7292,12 +7381,16 @@ impl Renderer {
         let mut shadow_damage=self.shadow_damage.lock().unwrap();
         let damage_bind=if tile_cache_enabled && (draw_main_sun || near_cached) {
             let damage=shadow_damage.as_mut().expect("sun damage cache");
+            // Skinned bodies damage the tiles under them; strands of hair are
+            // drawn over a level unmasked, so a scene with them redraws whole.
+            damage.small_texels=light.small_caster_texels;
+            damage.posed=self.skinning.as_ref().is_some_and(|s|s.take_posed());
             if damage_force {damage.invalidate_slot(0);}
             // The levels' own policy: the shared map's validity says nothing
             // about them while it is not drawn.
-            let policy=(light.alpha_cut.to_bits(),(light.lod_pixels*near_shadow_lod()).to_bits(),sun_camera_lod(light.sun_camera_lod).unwrap_or(0.0).to_bits());
+            let policy=(light.alpha_cut.to_bits(),(light.lod_pixels*near_shadow_lod()).to_bits(),sun_camera_lod(light.sun_camera_lod).unwrap_or(0.0).to_bits(),light.small_caster_texels.to_bits());
             let mut drawn_policy=self.clipmap_policy.lock().unwrap();
-            if *drawn_policy!=Some(policy) || !self.reuse_sun_texture || self.receiver_demand.enabled() || self.skinning.is_some() || self.crowd.is_some() || self.swarm.is_some() {
+            if *drawn_policy!=Some(policy) || !self.reuse_sun_texture || self.receiver_demand.enabled() || self.hair.is_some() || self.swarm.is_some() {
                 for slot in 1..crate::shadow_damage::MAX_MAPS {damage.invalidate_slot(slot);}
             }
             *drawn_policy=near_cached.then_some(policy);
@@ -7307,11 +7400,16 @@ impl Renderer {
                 for k in 0..NEAR_LEVELS_MAX {damage.invalidate_slot(clipmap_slot(vi,k));}
             }
             // Damage compares instances, which whole-tree wind leaves alone.
-            // Levels to 24 m follow the sway; wider ones, the only ones from
-            // high up, keep the pose they were drawn in.
-            if near_cached && self.swayed.swap(false,std::sync::atomic::Ordering::Relaxed) && self.gpu_forest.is_none() {
+            // Levels to 24 m follow the sway of the trees that shade them;
+            // wider ones, the only ones from high up, keep the pose they were
+            // drawn in. They take turns: a leaf's shadow is a frame late at most.
+            let (now,relaxed)=(near_cached && self.swayed.swap(false,std::sync::atomic::Ordering::Relaxed),std::sync::atomic::Ordering::Relaxed);
+            if (self.sway_owed.swap(now,relaxed) || now) && near_cached && self.gpu_forest.is_none() {
                 for vi in (0..views.len()).filter(|&vi|sun_owner[vi]==vi) {
-                    for k in (0..NEAR_LEVELS_MAX).filter(|&k|clipmap_extent(k,clipmap_bases[vi],clipmap_close)<=NEAR_SHADOW_EXTENT) {damage.invalidate_slot(clipmap_slot(vi,k));}
+                    let close:Vec<usize>=(0..NEAR_LEVELS_MAX).filter(|&k|clipmap_extent(k,clipmap_bases[vi],clipmap_close)<=NEAR_SHADOW_EXTENT && (k as u64+render_sequence)%2==0).collect();
+                    let maps:Vec<(Mat4,f32)>=close.iter().map(|&k|(near_vps[vi][k],clipmap_extent(k,clipmap_bases[vi],clipmap_close))).collect();
+                    let shaded=self.swaying_casters.as_ref().map_or_else(||vec![true;maps.len()],|c|c.lock().unwrap().touch(&maps,views[vi].cam.pos,light.sun_dir));
+                    for (&k,_) in close.iter().zip(&shaded).filter(|(_,shaded)|**shaded) {damage.invalidate_slot(clipmap_slot(vi,k));}
                 }
             }
             for &vi in &new_near_views {for k in 0..NEAR_LEVELS_MAX {damage.invalidate_slot(clipmap_slot(vi,k));}}
@@ -7615,6 +7713,7 @@ impl Renderer {
                         }
                         near_uniform.lod=[readers as f32,-factor,0.0,0.0];
                     }
+                    near_uniform.lod[3]=light.small_caster_texels;
                     if self.receiver_demand.enabled() && k == 0 {near_uniform.extra[2]=-((vi+2)as f32);}
                     gpu.queue.write_buffer(&targets.uniform, 0, bytemuck::bytes_of(&near_uniform));
                     let texture_view = near.layers[k].clone();
@@ -8195,6 +8294,8 @@ impl Renderer {
                             .map(|(qs, _, _)| { names.push("warp humans"); (qs, timestamp_pair(&mut ts)) });
                         if let Some((qs, i)) = time { enc.write_timestamp(qs, i); }
                         let crowd = self.crowd.as_ref().expect("human crowd");
+                        // Bare skin as warm as `scene::EMISSIVE` bodies are drawn (nits).
+                        humans.warm = if light.view_looks.get(vi).is_some_and(|l| l.thermal) { crate::crowd::WARM_SKIN } else { 0.0 };
                         let lamps = &[
                             (5, wgpu::BindingResource::TextureView(&shadow_v)),
                             (6, wgpu::BindingResource::Sampler(&self.shadow_samp)),
@@ -9658,6 +9759,32 @@ mod layout_tests {
         let moved = |m: f32| level * Mat4::from_translation(Vec3::new(m, 0.0, 0.0));
         assert!(!level_jumped(level, moved(2.0)) && level_jumped(level, moved(20.0)));
     }
+    #[test]
+    fn only_levels_under_a_swaying_tree_follow_the_wind() {
+        use crate::Scene;
+        use glam::{Mat4,Vec3};
+        let mut scene=Scene::default();
+        let material=scene.add_material(crate::scene::Material {tint:[1.0;3],layer:-1,roughness:1.0,flags:0,scale:1.0,metal:0.0});
+        let mesh=scene.add_mesh(&crate::primitives::cube(material).mesh());
+        let tree=scene.add_mesh(&crate::primitives::cube(material).mesh());
+        scene.tree_wind_meshes.push(tree);
+        scene.add_instance(mesh,glam::Affine3A::IDENTITY);
+        scene.add_instance(tree,glam::Affine3A::from_translation(Vec3::new(20.0,0.0,0.0)));
+        let mut swaying=super::SwayingCasters::new(&scene);
+        // Straight from above, 3, 12 and 24 m to each side.
+        let maps=[3.0f32,12.0,24.0].map(|e|(Mat4::orthographic_rh(-e,e,-e,e,0.0,100.0)*Mat4::look_to_rh(Vec3::Y*50.0,Vec3::NEG_Y,Vec3::X),e));
+        let touch=|s:&super::SwayingCasters,camera|s.touch(&maps,camera,Vec3::Y);
+        assert_eq!(touch(&swaying,Vec3::ZERO),[false,false,true],"the house stands still, the tree is 20 m away");
+        // A streamed slot shows the tree right here.
+        let near=crate::scene::GpuInstance {sphere:[1.0,-40.0,0.0,0.9],..scene.instances[1]};
+        swaying.update(1,&[near]);
+        assert_eq!(touch(&swaying,Vec3::Y*-38.0),[true;3]);
+        assert_eq!(touch(&swaying,Vec3::ZERO),[false,false,true],"40 m under the camera only the widest level is read");
+        assert_eq!(touch(&swaying,Vec3::Y*-400.0),[true;3],"a tree towards the sun shades however far it stands");
+        swaying.update(1,&[crate::scene::GpuInstance {flags:near.flags|crate::scene::NO_SHADOW,..near}]);
+        assert_eq!(touch(&swaying,Vec3::Y*-38.0),[false;3]);
+    }
+
     #[test]
     fn close_caster_changes_cover_old_and_new_silhouettes_per_view() {
         use super::CloseCasterChanges;

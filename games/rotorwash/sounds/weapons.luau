@@ -21,6 +21,17 @@ sound("missile", function()
     return expr("tanh(x * 1.6)", { x = kick + roar * 0.9 + tear * 0.35 + body })
 end)
 
+-- A Hydra rocket out of its tube: a crack, then a hiss that is gone at once.
+-- Nine a second overlap.
+sound("hydra", function()
+    length(0.9)
+    local crack = highpass(noise(), 1800) * expr("exp(-t * 60)")
+    local kick = sine(sweep(140 * rand(0.92, 1.08), 46, 34)) * expr("exp(-t * 17)")
+    local hiss = bandpass(noise(), 2100 * rand(0.85, 1.2), 0.6) * expr("smoothstep(0, 0.03, t) * exp(-t * 6.5)")
+    local roar = lowpass(noise(), 700) * expr("smoothstep(0, 0.02, t) * exp(-t * 8)")
+    return expr("tanh(x * 1.5)", { x = crack * 0.6 + kick * 0.8 + hiss * 0.8 + roar })
+end)
+
 -- A shell bursting on the ground or on armour.
 sound("burst", function()
     length(0.9)
@@ -46,14 +57,6 @@ sound("flak", function()
     return expr("tanh(x * 1.5)", { x = lowpass(noise(), 800) * expr("exp(-t * 24)") + sine(sweep(140, 60, 40)) * expr("exp(-t * 15)") })
 end)
 
--- A round through the skin: a slap, then the panel ringing.
-sound("hit", function()
-    length(0.7)
-    local slap = lowpass(noise(), 3200) * expr("exp(-t * 60)")
-    local panel = modal(noise() * expr("exp(-t * 260)"), 310 * rand(0.85, 1.2), 1, { { 1, 0.16, 0.8 }, { 1.83, 0.12, 0.6 }, { 3.4, 0.08, 0.4 }, { 5.9, 0.05, 0.3 } })
-    return expr("tanh(x * 1.6)", { x = slap + panel * 0.9 })
-end)
-
 -- Blades through a tree: twigs crackle, and deeper in the wood cracks.
 sound("branches", function()
     length(0.6)
@@ -64,10 +67,28 @@ sound("branches", function()
     return expr("tanh(x * 1.6 + y * b * 3)", { x = twigs + leaves, y = wood, b = bite })
 end)
 
--- The end: everything at once, then nothing.
-sound("crash", function()
-    length(3)
-    local crunch = lowpass(noise(), 2600) * expr("exp(-t * 6)")
-    local tear = modal(dust(60, 1) * expr("exp(-t * 2.2)"), 240, 1, { { 1, 0.3, 0.7 }, { 2.4, 0.22, 0.5 }, { 4.9, 0.12, 0.4 } })
-    return expr("tanh(x * 2)", { x = crunch + tear * 0.7 + sine(sweep(110, 28, 12)) * expr("exp(-t * 4)") })
+-- A round into a trunk: a dry crack and chips.
+sound("splinter", function()
+    length(0.4)
+    local crack = modal(noise() * expr("exp(-t * 400)"), 330 * rand(0.8, 1.3), 1, { { 1, 0.03, 1 }, { 2.9, 0.02, 0.8 }, { 5.6, 0.012, 0.6 } })
+    local chips = bandpass(dust(260, 1), 3100 * rand(0.8, 1.2), 0.8) * expr("exp(-t * 12)")
+    return expr("tanh(x * 4 + y * 1.2)", { x = crack, y = chips })
+end)
+
+-- A tree goes: the stem tears, the crown rushes down, and it lands.
+sound("timber", function()
+    length(3.4)
+    local tear = bandpass(dust(90, 1), 900 * rand(0.8, 1.2), 1.2) * expr("exp(-t * 2.2) * 2.2")
+    local rush = bandpass(noise(), 1500, 0.5) * expr("0.35 * smoothstep(0.5, 2.0, t) * (1 - smoothstep(2.1, 3.1, t))")
+    local thud = lowpass(noise(), 130) * expr("4 * smoothstep(2.09, 2.1, t) * exp((2.1 - t) * 7)")
+    local snap = bandpass(dust(300, 1), 1900, 0.8) * expr("smoothstep(2.09, 2.1, t) * exp((2.1 - t) * 5)")
+    return expr("tanh(p + q + r + s)", { p = tear, q = rush, r = thud, s = snap })
+end)
+
+-- Blade tips on concrete: a hard metal clatter with grit.
+sound("scrape", function()
+    length(0.35)
+    local knock = modal(noise() * expr("exp(-t * 220)"), 620 * rand(0.85, 1.2), 1, { { 1, 0.09, 1 }, { 2.3, 0.07, 0.8 }, { 4.1, 0.05, 0.6 }, { 6.7, 0.03, 0.4 } })
+    local grit = highpass(dust(900, 1), 1800) * expr("exp(-t * 11)")
+    return expr("tanh(x * 3 + y)", { x = knock, y = grit })
 end)

@@ -20,7 +20,11 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
 - [Close spectators: two smaller bodies and a tight view test, 25 December](2026-12-25-crowd-close-bodies.md)
+- [Sideways hangs the card in Chromium, by day only, 26 December](2026-12-26-sideways-gpu-hang.md)
 - [Sideways with four players at 4K: sun map in strips, upscaling, grass, 25 December](2026-12-25-sideways-four-players.md)
+- [CPU peaks when terrain changes detail, 26 December](2026-12-26-terrain-swap-peaks.md)
+- [Rock that turned green from afar, 25 December](2026-12-25-rock-colour-by-distance.md)
+- [Trees as light near as far, and terrain that slides, 25 December](2026-12-25-tree-brightness-and-terrain-slides.md)
 - [Card trees to 2400 m and a ragged rock edge, 25 December](2026-12-25-tree-radius.md)
 - [Teeth on far domes and a dark strip along cliffs, 25 December](2026-12-25-terrain-teeth.md)
 - [Hidden Armies and Goose Trail at 4K, 25 December](2026-12-25-board-games-4k.md)
@@ -342,6 +346,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
 - [Warp Humans: brows, lashes and sharp skin, 22 December](2026-12-22-warp-humans-brows.md)
 - [Warp Humans: skin that is less smooth, 22 December](2026-12-22-warp-humans-skin.md)
 - [Warp Humans: a mouth with teeth, 22 December](2026-12-22-warp-humans-mouth.md)
+- [Chopper Duo: a town with up to 40,000 people, 25 December](2026-12-25-chopper-duo-town-crowd.md)
 - [Warp Humans: hair on the face, 22 December](2026-12-22-warp-humans-beards.md)
 - [Warp Humans hair that shades itself, 22 December](2026-12-22-warp-humans-hair-shading.md)
 - [GPU particles first pass, 8 November](2026-11-08-gpu-particles.md)

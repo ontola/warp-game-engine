@@ -202,9 +202,19 @@ them) share one set: the first of them draws it, the others read it. Every level
 damaged tiles in every level (one pass for all maps, `shadow_damage::MAX_MAPS`
 slots), projections scroll, and only damaged tiles redraw. Level 0 redraws
 every frame; outer levels keep collecting damage between their staggered
-redraws and redraw at once when they move. In a scene without a GPU forest,
-whole-tree wind redraws the levels to 24 m each frame; wider ones keep the pose
-they were drawn in. There each level also covers 0.75 of its half extent in
+redraws and redraw at once when they move. A skinned body that
+takes another pose damages the tiles under its bounds (`Damage::posed`), so
+characters keep the cache; only strand hair redraws every level whole. What
+carries `NO_SHADOW` damages nothing when it moves. With
+`Lighting::small_caster_texels` what spans fewer texels than that neither casts
+into nor damages levels of over 10 cm a texel (terrain and trees excepted):
+hundreds of cars driving through a town otherwise have its houses redrawn in
+every far level (Chopper Duo uses 10). In a scene without a GPU forest,
+whole-tree wind redraws those levels to 24 m that a swaying tree shades, half
+of them in turn each frame (`SwayingCasters`); wider ones keep the pose they
+were drawn in. Such a close level is only read within 3 half extents of the
+camera along the sun (`near_level_weight`), so trees deep below an aircraft
+cost it nothing. There each level also covers 0.75 of its half extent in
 full instead of 0.45, which keeps the trees' own shade crisper. A level that
 redraws whole there skips the damage mask, so opaque ground needs no fragment
 shader. Leaf cards take at most 0.15 m of receiver bias on any level: a full
@@ -391,7 +401,8 @@ next draw on the same grid.
 
 - **Primitives and models:** `render::primitives` (cube, sphere, capsule,
   hewn blocks, gradient sky), `ClusterMesh::build` for your own meshes,
-  glTF through the `assets` crate.
+  glTF through the `assets` crate. A mesh that is skinned keeps its vertices:
+  `build_fixed`, or `build_fixed_levels` with coarser triangles for further off.
 - **Dynamic objects:** `render::slots::Slots` reserves instances up front;
   add, move, re-mesh and remove at runtime without a renderer rebuild.
   New meshes or materials still need a new renderer.

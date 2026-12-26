@@ -9,7 +9,7 @@ struct View {
     right: vec4<f32>,
     // camera up, smallest size per metre of distance
     up: vec4<f32>,
-    // direction to the sun
+    // direction to the sun, 1 in a thermal view
     sun_dir: vec4<f32>,
     // sun radiance (colour * lux)
     sun: vec4<f32>,
@@ -109,6 +109,9 @@ fn particle_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) instance
         // Embers flicker as they cool.
         let flicker = select(1.0, 0.65 + 0.35 * sin(age * 37.0 + seed * 40.0), shape == 2u);
         rgb = c.rgb * glow * flicker;
+    } else if glow < 0.0 && view.sun_dir.w > 0.0 {
+        // Warm: a thermal sight sees its heat, whatever its colour.
+        rgb = vec3<f32>(-glow * (1.0 - 0.75 * t));
     } else {
         let wrap = 0.5 + 0.5 * max(view.sun_dir.y, 0.0);
         rgb = c.rgb * (view.ambient.rgb + view.sun.rgb * wrap * 0.5) / PI;

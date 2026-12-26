@@ -45,6 +45,21 @@ impl Primitive {
     }
 }
 
+/// The same triangles with one primitive per material, in the order the materials
+/// first appear. A mesh gets at least one cluster per part at every detail level, so a
+/// house of a thousand loose blocks costs a thousand clusters from any distance;
+/// joined, neighbours share a cluster and what is too small to see drops out.
+pub fn joined(parts: &[Primitive]) -> Vec<Primitive> {
+    let mut out: Vec<Primitive> = Vec::new();
+    for part in parts {
+        let k = out.iter().position(|o| o.material == part.material).unwrap_or_else(|| { out.push(Primitive { material: part.material, ..Default::default() }); out.len() - 1 });
+        let base = out[k].vertices.len() as u32;
+        out[k].vertices.extend_from_slice(&part.vertices);
+        out[k].indices.extend(part.indices.iter().map(|i| i + base));
+    }
+    out
+}
+
 /// Cylinder of height 1 along Y (centred), radius `bottom` at y = -0.5 and
 /// `top` at y = +0.5, `segments` around; smooth sides, flat caps.
 pub fn cylinder(material: u32, top: f32, bottom: f32, segments: u32) -> Primitive {

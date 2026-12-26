@@ -56,7 +56,7 @@ Climb, tower of coins). No template: `engine/crates/warp/starter/` (same as
 - `world`: spawn cube, pane, sphere, capsule, outline, wire, glTF path; parenting, raycast, `move` (character mover), `separate`, `mesh`/`reshape` (generated meshes), `heightfield`, `.lods.json` LODs.
 - `fx`: `explosion` (the one shared explosion, `render::blast`), `flame`, `exhaust_smoke`, `burst`, `ring`, `water`, `spray`, `dent`, `gib_mist`.
 - `vehicles`: the shared four-wheel car solver (`vehicles.rs`, `engine/docs/physics.md`). `props`: breakable street props on `physics::knockdown`.
-- `humans`: Warp Humans pools from `[humans.*]` in game.toml, poses, traversal (grab, climb, vault, board), hands, ragdolls, distant crowds, suits and a cyclist's kit (`tailoring`) (`engine/docs/warp-humans.md`; every profile field in `games/human-portraits/game.toml`). `motion.walker`: foot placement (`engine/docs/motion.md`).
+- `humans`: Warp Humans pools from `[humans.*]` in game.toml, poses, traversal (grab, climb, vault, board), hands, ragdolls, distant crowds (that can walk, run, flee and lie down along a line on the GPU: `kern::walk`, `Crowd::set_walk`, `render/examples/walkers.rs`), suits and a cyclist's kit (`tailoring`) (`engine/docs/warp-humans.md`; every profile field in `games/human-portraits/game.toml`). `motion.walker`: foot placement (`engine/docs/motion.md`).
 - `plants.grow` (grown GPU trees), `grass.set` (GPU meadow), `sky` presets, `set_time`, `clouds`, `light`/`post`/`lights`, `camera` (cuts, dynamic split, depth of field).
 - `sound`: the game's `sounds/*.luau` synth patches, 3D (`engine/docs/audio.md`). `hud`: text, shapes, prompts, Splitscreen Club faces.
 - `cells`: falling sand, water, lava with chunk meshes. `storage`: JSON saves. `phone`: phone companion. Stories (`apply_story`), mods (`engine/docs/mods.md`), online (`engine/docs/online.md`), live MCP (`engine/docs/live-control.md`).
@@ -73,6 +73,7 @@ Climb, tower of coins). No template: `engine/crates/warp/starter/` (same as
 | Car exhaust, headlights, rear lamps | `render::exhaust`, `headlights` | `engine/docs/exhaust-effects.md`, `car-headlights.md` |
 | Wheel dust and gravel, tyre marks | `render::wheel_particles`, `tracks`, `physics::vehicle::wheel_fx` | `engine/docs/wheel-particles.md`, `persistent-tyre-marks.md` |
 | Car physics (tyre file, surfaces, ESC) | `physics::vehicle` | `engine/docs/physics.md` |
+| Trees that can be cut down | `Fly::fell` in `engine/crates/app/examples/terrain_fly.rs`, `terrain_fly/felling.rs` | `engine/docs/vegetation-architecture.md` |
 | Breakable props, ragdolls | `physics::knockdown`, `physics::ragdoll` | `engine/docs/physics.md` |
 | Procedural terrain, regions, zones, rivers that run downhill, overrides | `render::procedural_terrain`, `terrain_field`, `regions`, `zones`, `rivers`, `overrides` | `engine/docs/terrain.md` |
 | Forests, grown plants, grass, far forest | `render::recipe_forest`, `plant_growth`, `meadow`, `far_trees` | `engine/docs/vegetation-architecture.md` |
@@ -191,12 +192,19 @@ Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/a
 
 - **Assets**
   - `assets/apache/`: copy of Collateral Damage's helicopter (CC BY 4.0).
+  - `assets/controllers/`: Quest 2 Touch controllers as glTF, in the frame of the OpenXR grip (MIT); labels at their buttons, `app/src/buttons.rs` [reusable].
   - Cockpit layout and mission as Luau data: `data/cockpit.luau`, `data/mission.luau`.
   - Army camp generated in code, `app/src/camp.rs`: ridge tent, crates under a camouflage net, sandbag ring, fuel drums, lattice mast [reusable, with `kit.rs`]; army lorry and twin gun in `models.rs`.
 - **Logic**
+  - Trees that weapons bring down: hits per trunk and blasts, `sim/src/timber.rs`; a guided missile to dodge, `sim/src/seeker.rs`; town traffic, `sim/src/traffic.rs`; a crowd that scatters from violence, `sim/src/city.rs` `Crowd`, on `kern::walk` [reusable].
   - Vehicles that come apart: parts blacken, are shot off, fly, bounce and lie burnt, `app/src/wrecks.rs`, with the parts of a truck and an anti-aircraft gun in `app/src/models.rs` [reusable].
-  - An escort: a car, pick-ups and men moved in metres along a road, `sim/src/escort.rs`; a road found through a valley, `sim/src/mission.rs` `valley_road` [reusable]. Pick-up with gun, estate car and rifleman in `app/src/models.rs`.
-  - Alpine village houses generated in code (chalet with balcony, plastered house, barn, chapel; 5,000 to 8,000 triangles) `app/src/village.rs`, placed along a road and solid to aircraft and rounds `sim/src/village.rs` [reusable].
+  - An escort: a car, pick-ups and men moved in metres along a road, `sim/src/escort.rs`; a road found through a valley, `sim/src/mission.rs` `valley_road` [reusable]. A column that stops behind its own wrecks, `sim/src/column.rs`. Pick-up with gun, estate car, eight-wheeled armoured car and rifleman in `app/src/models.rs`.
+  - Alpine village houses generated in code (chalet with balcony, plastered house, barn, chapel; 5,000 to 8,000 triangles) `app/src/village.rs`, and 1970s ski resort tower blocks with balconies (8, 12, 17 storeys) and glazed footbridges, placed along a road and solid to aircraft and rounds, from the side too, `sim/src/village.rs` [reusable].
+  - A town with up to 40,000 walking, fleeing Warp Humans, one instanced crowd: 216 blocks in districts (centre, terraces with shops, glass towers, works with halls, homes, parks), a ministry with a dome, market stalls, fountain, café tables, parked cars, `sim/src/city.rs` (plan and people) and `app/src/city.rs` (shapes, search for a level sunny site) [reusable]. A march in it: `Crowd::marching`, printed signs and banners (`city::sign`), a crowd that flees off its square.
+  - A team on foot that waits for cover and brings somebody through the streets of a town, `games/rotorwash/sim/src/exfil.rs`; a speaker's stage and low-cost gear worn over a crowd's people, `app/src/city.rs` (`stage`, `gear`).
+  - Soldiers of Warp Human in camouflage with helmet, plate carrier and rifle, one skin each (`games/rotorwash/app/src/posture.rs`), who talk in pairs, look round, aim at the aircraft or the car, on foot or on a pick-up's bed, and that a shell throws as ragdolls, maims or tears apart, warm and cooling in a thermal sight, `app/src/soldiers.rs` [reusable]; the cutting is `assets::skinned::cut` (`Character::cut`), shared with Growing Guns. Their spilt blood is made in code, in five thicknesses that also show in the thermal sight, `app/src/blood.rs` [reusable].
+  - Spotting: enemies known exactly, by area or not at all, marked by a steady look, `sim/src/spotting.rs` [reusable].
+  - Hits on your own machine and being shot down, recordings layered and overdriven (CC0), `sounds/{hit,slam,down}*.ogg`, `tools/hit-sounds.py` [reusable].
   - Trees that hit back: crowns touched by a rotor or hull `sim/src/trees.rs`, asked of the terrain in tiles `app/src/land.rs` [reusable].
   - A flying route along valleys (Dijkstra over the ground's height, rings in the air) `sim/src/mission.rs` `route` [reusable].
   - Helicopter flight model (thrust along the mast, ground effect, ETL, SAS, wheels, rotor strikes) `sim/src/flight.rs` [reusable].

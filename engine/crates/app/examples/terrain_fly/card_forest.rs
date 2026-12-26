@@ -99,7 +99,35 @@ fn colour<'a>(scene: &Scene, parts: impl Iterator<Item = Part<'a>>) -> Vec3 {
     sum / f32::max(area, 1e-9)
 }
 
-fn load(scene: &mut Scene, name: &str, height: f32, dir: &Path) -> Result<Model, String> {
+/// The light leaves of this colour send back, by area and from all sides, in a
+/// sun `sun` degrees up: `thin_foliage_lighting`, which reflects three quarters
+/// and passes the rest, deeper in colour.
+fn light_on<'a>(scene: &Scene, parts: impl Iterator<Item = Part<'a>>, colour: Vec3, sun: f32) -> f32 {
+    /// Irradiance from the whole sky as a share of the direct beam's.
+    const SKY: f32 = 0.2;
+    const ROUND: usize = 16;
+    let deep = colour.length_squared() / (colour.max_element() * colour.element_sum()).max(1e-9);
+    let (y, r) = sun.to_radians().sin_cos();
+    let (mut sum, mut area) = (0.0, 0.0);
+    for part in parts.filter(|p| scene.materials[p.material as usize].layer >= 0) {
+        for t in part.indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| &part.vertices[t[k] as usize]);
+            let [p, q, s] = [a, b, c].map(|v| Vec3::from_array(v.pos));
+            let share = (q - p).cross(s - p).length();
+            let n = [a, b, c].map(|v| Vec3::from_array(v.normal)).iter().sum::<Vec3>().normalize_or_zero();
+            let beam = (0..ROUND).map(|i| {
+                let (sin, cos) = (i as f32 / ROUND as f32 * std::f32::consts::TAU).sin_cos();
+                let d = n.dot(Vec3::new(r * cos, y, r * sin));
+                0.75 * d.max(0.0) + 0.25 * deep * (-d).max(0.0)
+            }).sum::<f32>() / ROUND as f32;
+            sum += share * (beam + SKY * (0.75 * (0.5 + 0.5 * n.y) + 0.25 * (0.5 - 0.5 * n.y)));
+            area += share;
+        }
+    }
+    sum / f32::max(area, 1e-9)
+}
+
+fn load(scene: &mut Scene, name: &str, height: f32, dir: &Path, sun: f32) -> Result<Model, String> {
     let far;
     let near = if shrub(name) {
         far = forms(scene, &shrub_dir().join(format!("{name}.glb")), height)?;
@@ -119,16 +147,21 @@ fn load(scene: &mut Scene, name: &str, height: f32, dir: &Path) -> Result<Model,
     let strips = woodland::terminal_lods(scene, &far, Some(Mode::Strips));
     // The strips shade a leaf by how far it hangs below the tip, in crown
     // widths: right for a round crown, but it leaves a slim conifer half as
-    // bright as the model it follows. Keep that gradient and the model's mean.
+    // bright as the model it follows. Keep that gradient and the model's mean
+    // colour.
     let strip = strips.iter().flatten().next().ok_or_else(|| format!("{name}: no strips"))?.clusters[0].material as usize;
     let drawn = strips.iter().flatten().flat_map(|m| m.clusters.iter().map(move |c| (m, c))).map(|(m, c)| {
         let indices: Vec<u32> = m.tris[c.first_tri as usize..(c.first_tri + c.tri_count) as usize].iter()
             .flat_map(|t| [0, 8, 16].map(|s| m.cluster_verts[(c.first_vert + ((t >> s) & 255)) as usize])).collect();
         (m, indices)
     }).collect::<Vec<_>>();
-    let after = colour(scene, drawn.iter().map(|(m, indices)| Part { vertices: &m.vertices, indices, material: strip as u32 }));
-    let before = colour(scene, far.iter().flat_map(|form| parts(form)));
-    let gain = before.element_sum() / after.element_sum().max(1e-6);
+    let strip_parts = || drawn.iter().map(|(m, indices)| Part { vertices: &m.vertices, indices, material: strip as u32 });
+    let model_parts = || far.iter().flat_map(|form| parts(form));
+    let (after, before) = (colour(scene, strip_parts()), colour(scene, model_parts()));
+    // A strip's normals all look up, a model's leaves every way: of the same
+    // colour in the same sun the strip is half as bright again.
+    let light = light_on(scene, model_parts(), before, sun) / light_on(scene, strip_parts(), before, sun).max(1e-6);
+    let gain = before.element_sum() / after.element_sum().max(1e-6) * light;
     scene.materials[strip].tint = [gain; 3];
     let mut canopy = None;
     let mut meshes = Vec::new();
@@ -157,7 +190,8 @@ fn load(scene: &mut Scene, name: &str, height: f32, dir: &Path) -> Result<Model,
 
 impl CardForest {
     /// Load the models of these biomes and plant `roots`, before the renderer.
-    pub(super) fn load(scene: &mut Scene, lands: &Lands, roots: &[WorldRoot], dir: &Path) -> Result<Self, String> {
+    /// `sun`: degrees above the horizon.
+    pub(super) fn load(scene: &mut Scene, lands: &Lands, roots: &[WorldRoot], dir: &Path, sun: f32) -> Result<Self, String> {
         let mut names = Vec::new();
         let mut models = Vec::new();
         let mut species = Vec::new();
@@ -168,7 +202,7 @@ impl CardForest {
                     Some(i) => i,
                     None => {
                         names.push((file, recipe.height));
-                        models.push(load(scene, file, recipe.height, dir)?);
+                        models.push(load(scene, file, recipe.height, dir, sun)?);
                         models.len() - 1
                     }
                 }),
@@ -233,6 +267,16 @@ impl CardForest {
     }
 }
 
+impl CardForest {
+    /// Move single trees (felling.rs). One write each: their slots lie apart.
+    pub(super) fn pose(&mut self, gpu: &Gpu, renderer: &Renderer, trees: &[(u64, Affine3A)]) -> Result<(), String> {
+        for &(id, xf) in trees {
+            if self.trees.pose(&mut self.scene, id, xf) { self.trees.pool.flush(gpu, renderer, &self.scene)?; }
+        }
+        Ok(())
+    }
+}
+
 /// The far edge follows the camera, whatever the worker is doing.
 pub(super) fn follow(fade: &mut StripFade, gpu: &Gpu, renderer: &Renderer, eye: Vec3) -> Result<(), String> {
     if let Some((i, material)) = fade.move_to([eye.x, eye.z]) { renderer.update_materials(gpu, i, &[material])?; }
@@ -252,7 +296,7 @@ mod tests {
         let root = |i: u64| WorldRoot { id: i, placement: RootPlacement {
             pos: Vec3::new(i as f32 * 9.0, 0.0, 0.0), scale: 1.0, yaw: 0.0, up: Vec3::Y, variant: if i == 3 { shrub } else { 0 } } };
         let mut scene = Scene::default();
-        let mut forest = CardForest::load(&mut scene, &lands, &(0..10).map(root).collect::<Vec<_>>(), &dir).unwrap();
+        let mut forest = CardForest::load(&mut scene, &lands, &(0..10).map(root).collect::<Vec<_>>(), &dir, 28.0).unwrap();
         assert!(!scene.halftone_layers.is_empty());
         assert_eq!(forest.trees.pool.len(), 10, "nine trees and a shrub");
         let at = |s: &Scene, x: f32| s.instances.iter().position(|i| i.cluster_count > 0 && i.rows[0][3] == x);
@@ -262,9 +306,15 @@ mod tests {
         assert_eq!(forest.trees.pool.len(), 10, "the shrub went with its cell");
         assert_eq!((5..10).map(|i| at(&forest.scene, i as f32 * 9.0).unwrap()).collect::<Vec<_>>(), before);
         assert_eq!(at(&forest.scene, 0.0), None);
-        // The strips are as light as the model they follow.
+        // The strips are as light as the model they follow: more tint, for the
+        // shade in their atlas, less than their colour alone would ask.
         let dimmed = scene.materials.iter().enumerate().filter(|(i, _)| tree_impostor::is_material(&scene, *i as u32));
-        assert!(dimmed.map(|(_, m)| m.tint[0]).all(|gain| (1.2..4.0).contains(&gain)));
+        assert!(dimmed.map(|(_, m)| m.tint[0]).all(|gain| (1.0..2.2).contains(&gain)));
+        // A felled tree keeps its lie when its neighbours are replanted.
+        let lie = Affine3A::from_translation(Vec3::new(1.0, 2.0, 3.0));
+        assert!(forest.trees.pose(&mut forest.scene, 7, lie) && !forest.trees.pose(&mut forest.scene, 99, lie));
+        forest.replant(&(5..15).map(root).collect::<Vec<_>>()).unwrap();
+        assert!(at(&forest.scene, 1.0).is_some() && at(&forest.scene, 63.0).is_none());
         // Crowns for the terrain, one per placed species.
         let canopy = forest.canopy(&[1.0]).unwrap()[0].0;
         assert!((canopy.height / lands.species()[0].1.height - 1.0).abs() < 0.1 && canopy.area > 2.0, "{} m, {} m2", canopy.height, canopy.area);

@@ -75,6 +75,9 @@ pub struct Emitter {
     pub color: [Vec4; 2],
     /// Radiance in nits for colour 1: a glowing particle. 0: lit by sun and sky.
     pub glow: f32,
+    /// Radiance in nits a view with [`crate::ViewLook::thermal`] sees at birth,
+    /// cooling over life (blood, hot dust); 0: as cold as it looks. Without `glow`.
+    pub warmth: f32,
     /// 1 adds its light, 0 covers what is behind it.
     pub additive: f32,
     /// Downwards m/s² (negative rises).
@@ -96,7 +99,7 @@ impl Emitter {
     pub fn sparks() -> Self {
         Emitter { position: Vec3::ZERO, radius: 0.2, direction: Vec3::Y, spread: 1.4, velocity: Vec3::ZERO,
             speed: [6.0, 22.0], count: 800, duration: 0.0, life: [0.5, 1.6], size: [0.035, 0.015],
-            color: [Vec4::new(1.0, 0.85, 0.55, 1.0), Vec4::new(1.0, 0.25, 0.04, 0.0)], glow: 40_000.0, additive: 1.0,
+            color: [Vec4::new(1.0, 0.85, 0.55, 1.0), Vec4::new(1.0, 0.25, 0.04, 0.0)], glow: 40_000.0, warmth: 0.0, additive: 1.0,
             gravity: 9.8, drag: 0.9, turbulence: 0.0, bounce: 0.35, stretch: 0.07, shape: Shape::Spark }
     }
     /// Slow glowing motes that ride the hot air up and swirl, and glow on
@@ -104,7 +107,7 @@ impl Emitter {
     pub fn embers() -> Self {
         Emitter { position: Vec3::ZERO, radius: 1.0, direction: Vec3::Y, spread: 1.0, velocity: Vec3::ZERO,
             speed: [0.5, 3.0], count: 400, duration: 0.6, life: [1.5, 3.5], size: [0.045, 0.02],
-            color: [Vec4::new(1.0, 0.55, 0.15, 1.0), Vec4::new(0.8, 0.12, 0.02, 0.0)], glow: 12_000.0, additive: 1.0,
+            color: [Vec4::new(1.0, 0.55, 0.15, 1.0), Vec4::new(0.8, 0.12, 0.02, 0.0)], glow: 12_000.0, warmth: 0.0, additive: 1.0,
             gravity: -1.0, drag: 1.2, turbulence: 3.0, bounce: 0.05, stretch: 0.0, shape: Shape::Ember }
     }
     /// Burning chunks thrown out of a blast: they arc, fall, bounce and roll,
@@ -112,14 +115,14 @@ impl Emitter {
     pub fn burning() -> Self {
         Emitter { position: Vec3::ZERO, radius: 0.4, direction: Vec3::Y, spread: 1.2, velocity: Vec3::ZERO,
             speed: [3.0, 14.0], count: 300, duration: 0.0, life: [2.0, 5.0], size: [0.07, 0.035],
-            color: [Vec4::new(1.0, 0.55, 0.12, 1.0), Vec4::new(0.6, 0.08, 0.01, 0.0)], glow: 30_000.0, additive: 1.0,
+            color: [Vec4::new(1.0, 0.55, 0.12, 1.0), Vec4::new(0.6, 0.08, 0.01, 0.0)], glow: 30_000.0, warmth: 0.0, additive: 1.0,
             gravity: 9.8, drag: 0.35, turbulence: 0.6, bounce: 0.35, stretch: 0.04, shape: Shape::Trail }
     }
     /// Lit grit and dust thrown out low that hangs and settles.
     pub fn dust() -> Self {
         Emitter { position: Vec3::ZERO, radius: 0.8, direction: Vec3::Y, spread: 1.3, velocity: Vec3::ZERO,
             speed: [1.0, 6.0], count: 600, duration: 0.0, life: [1.5, 3.0], size: [0.05, 0.12],
-            color: [Vec4::new(0.45, 0.4, 0.34, 0.5), Vec4::new(0.45, 0.42, 0.38, 0.0)], glow: 0.0, additive: 0.0,
+            color: [Vec4::new(0.45, 0.4, 0.34, 0.5), Vec4::new(0.45, 0.42, 0.38, 0.0)], glow: 0.0, warmth: 0.0, additive: 0.0,
             gravity: 2.0, drag: 2.5, turbulence: 2.0, bounce: 0.0, stretch: 0.0, shape: Shape::Soft }
     }
 }
@@ -307,7 +310,7 @@ impl GpuParticles {
             vel_duration: e.velocity.extend(e.duration.max(0.0)).to_array(),
             speed_life: [e.speed[0], e.speed[1], life[0], life[1]],
             color0: e.color[0].to_array(), color1: e.color[1].to_array(),
-            size_glow: [e.size[0].max(0.0), e.size[1].max(0.0), e.glow.max(0.0), e.additive.clamp(0.0, 1.0)],
+            size_glow: [e.size[0].max(0.0), e.size[1].max(0.0), if e.glow > 0.0 { e.glow } else { -e.warmth.max(0.0) }, e.additive.clamp(0.0, 1.0)],
             phys: [e.gravity, e.drag.max(0.0), e.bounce, e.turbulence.max(0.0)],
             // Age at the first step is filled in at flush, from the birth time.
             extra: [e.stretch.max(0.0), e.shape as u32 as f32, time, 0.0],
@@ -534,7 +537,7 @@ impl ParticleRenderer {
         let up = right.cross(forward);
         let per_metre = self.min_pixels * 2.0 * (camera.fov_y * 0.5).tan() / size.1.max(1) as f32;
         let u = ViewUniform { output_vp: output_vp.to_cols_array_2d(), depth_vp: depth_vp.to_cols_array_2d(), camera: camera.pos.extend(camera.near).to_array(),
-            right: right.extend(self.frac).to_array(), up: up.extend(per_metre).to_array(), sun_dir: light.sun_dir.extend(0.0).to_array(),
+            right: right.extend(self.frac).to_array(), up: up.extend(per_metre).to_array(), sun_dir: light.sun_dir.extend(f32::from(light.view_looks.get(index).is_some_and(|l| l.thermal))).to_array(),
             sun: (light.sun_color * light.sun_lux.max(0.0)).extend(0.0).to_array(), ambient: (Vec3::new(0.78, 0.86, 1.0) * light.sky_lux.max(0.0)).extend(0.0).to_array(),
             size: [size.0 as f32, size.1 as f32, 1.0 / size.0 as f32, 1.0 / size.1 as f32] };
         gpu.queue.write_buffer(&t.uniform, 0, bytemuck::bytes_of(&u));

@@ -330,6 +330,23 @@ impl Gpu {
         self.queue.submit(commands)
     }
 
+    /// How much a loading thread uploads before it calls [`Self::settle`].
+    pub const PIECE: usize = 32 << 20;
+
+    /// Hand over what was uploaded and wait until the GPU has it. Without
+    /// this the next frame's submit, on another thread, carries all of it:
+    /// that frame waits for the copies and frees their staging memory
+    /// (up to 260 ms for 720 MB of textures, 2026-12-25).
+    pub fn settle(&self) { self.wait_for(self.submit([])); }
+
+    /// `queue.write_buffer`, a large one in pieces ([`Self::settle`]).
+    pub fn write_pieces(&self, buffer: &wgpu::Buffer, offset: u64, data: &[u8]) {
+        for (i, piece) in data.chunks(Self::PIECE).enumerate() {
+            self.queue.write_buffer(buffer, offset + (i * Self::PIECE) as u64, piece);
+            if piece.len() == Self::PIECE { self.settle(); }
+        }
+    }
+
     /// Exclusive use of the queue, for calls into a runtime that submits to it.
     pub fn queue_turn(&self) -> std::sync::MutexGuard<'_, ()> { self.queue_turn.lock().unwrap_or_else(|e| e.into_inner()) }
 

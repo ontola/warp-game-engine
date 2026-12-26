@@ -14,6 +14,8 @@ struct Camera {
     shadow_vp:mat4x4<f32>,
     detail_px: f32, // projected body height above which the anatomical mesh is visible
     physical_poses: f32,
+    walkers: f32, // somebody walks: they get a shadow on the ground
+    warm: f32, // a thermal view: people glow, in nits of bare skin
 }
 // Four packed pairs of joint angles follow the light sample, shared by all
 // vertices of this spectator. Angles stay continuous when LOD changes.
@@ -179,10 +181,41 @@ fn actor(i:u32)->Actor {
         let pose=poses[u32(camera.game.y)+2u*i];
         a.pos_yaw=vec4<f32>(pose.x.w,pose.y.w,pose.z.w,a.pos_yaw.w);
         if pose.sphere.w<=0. {a.color.w=-1.;}
+        if (pose.mesh_info.x&WALKER)!=0u {a.pos_yaw.w=atan2(-pose.z.x,pose.x.x);}
     }
     return a;
 }
 
+// Walking and running: the feet pass under the hips along the way ahead.
+fn striding_leg(cycle:f32,stride:f32,run:f32,drop:f32)->vec2<u32> {
+    let phase=fract(cycle);
+    let planted=mix(.56,.36,run);
+    let swing=smoothstep(planted,.98,phase);
+    let ahead=(swing-phase+.5*planted)*stride*mix(1.,.72,run);
+    let lift=mix(.045,.17,run)*4.*swing*(1.-swing);
+    return leg_to(0.,ahead,lift,drop);
+}
+struct Stride { joints:vec4<u32>, legs:vec4<u32> }
+fn stride_pose(a:Actor,joints:vec4<u32>,walk:Walk)->Stride {
+    let run=walk.running;
+    let size=a.size_phase.x;
+    let long=mix(.80,1.25,run);
+    let cycle=walk.gone.x/(size*.80)+walk.gone.y/(size*1.25)+a.size_phase.z;
+    if walk.down>0. {
+        // Limp: one leg drawn up, the arms anywhere.
+        let bend=(.15+.5*a.size_phase.z)*walk.down;
+        let arms=-walk.down*vec2f(.4+1.9*a.size_phase.z,2.1-1.7*a.size_phase.w);
+        return Stride(vec4<u32>(pack2x16float(arms),pack2x16float(vec2f(-.5)),0u,pack2x16float(vec2f(.6*(a.size_phase.w-.5),0.))),
+            vec4<u32>(pack_leg(-bend,2.*bend,.10,0.),pack_leg(-.05,.12,-.12,0.)));
+    }
+    let drop=mix(.012,.040,run)+.010*sin(cycle*4.*PI);
+    let swing=sin(cycle*2.*PI)*mix(.42,.95,run)*(.75+.5*a.size_phase.w);
+    let own=unpack2x16float(joints.w);
+    let bend=mix(.28,1.45,run);
+    return Stride(vec4<u32>(pack2x16float(vec2f(-.06-.25*run)+vec2f(-swing,swing)),pack2x16float(vec2f(-bend)),
+        pack2x16float(vec2f(.02*sin(cycle*2.*PI),.10*sin(cycle*2.*PI))),pack2x16float(vec2f(own.x*(1.-.6*run),.05+.08*run))),
+        vec4<u32>(striding_leg(cycle,long,run,drop),striding_leg(cycle+.5,long,run,drop)));
+}
 fn reserve_slot(a:Actor)->u32 {
     if a.color.w<0. {return 0xffffffffu;} let h=a.size_phase.y;
     let p=camera.vp*vec4<f32>(a.pos_yaw.xyz+vec3<f32>(0,h*0.5,0),1);
@@ -198,9 +231,13 @@ fn reserve_slot(a:Actor)->u32 {
             || p.w+p.y < -h*length(ahead+sy) || p.w-p.y < -h*length(ahead-sy) { return 0xffffffffu; }
         let pixels=h*camera.settings.y/max(p.w,0.01);
         bin=1u;
-        if pixels>32. {bin=2u;}
+        // Not everybody at the same size: a crowd is all as far away, and seen
+        // through a camera that zooms it changed in one frame, like a shadow
+        // falling over it.
+        let own=fract(a.identity.x*7.31);
+        if pixels>26.+22.*own {bin=2u;}
         // The reduced bodies (REDUCED in geometry.rs) stay within a pixel.
-        if pixels>camera.detail_px {bin=select(select(4u,6u,pixels<=1000.),5u,pixels<=340.);}
+        if pixels>camera.detail_px*(1.+.5*own) {bin=select(select(4u,6u,pixels<=1000.),5u,pixels<=340.);}
     }
     let slot=atomicAdd(&draws[bin*5u+1u],1u);
     return bin*u32(camera.settings.w)+slot;
@@ -290,7 +327,11 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
     let p=a.pos_yaw.xyz+vec3<f32>(0.,(0.75-crouch)*a.size_phase.y,0.);
     var sun=1.;
     if camera.game.w>0. && camera.sun.w>0. {
-        let clip=camera.shadow_vp*vec4<f32>(p+camera.sun.xyz*0.025,1.);
+        // One tap for the whole person: past the ground's own texels in a
+        // coarse map, which would shade them wherever the land is uneven.
+        let m=camera.shadow_vp;
+        let texel=2./(length(vec3f(m[0].x,m[1].x,m[2].x))*f32(textureDimensions(sun_depth).x));
+        let clip=m*vec4<f32>(p+camera.sun.xyz*max(0.025,1.5*texel),1.);
         let ndc=clip.xyz/clip.w;
         if all(abs(ndc.xy)<=vec2<f32>(0.95)) && ndc.z>=0. && ndc.z<=1. {
             let uv=ndc.xy*vec2<f32>(0.5,-0.5)+0.5;
@@ -314,6 +355,27 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
     }
     let direction=moment/max(dot(energy,vec3<f32>(0.2126,0.7152,0.0722)),1e-5);
     energy=min(energy,vec3<f32>(65504.));
+    let seat_now=crowd_seats[seat_id];
+    if walks(seat_now) {
+        let walk=walk_at(seat_now,clock);
+        let alarm=max(crowd_now.mood.z,.55*walk.running);
+        let mood=reaction(a,0.,alarm);
+        var joints=spectator_joints(a,clock,0.,select(0.,crowd_now.mood.z,walk.speed==0.),vec2f(0.));
+        var legs:vec4<u32>;
+        if walk.speed>0. || walk.down>0. {
+            let pose=stride_pose(a,joints,walk);
+            joints=pose.joints; legs=pose.legs;
+        } else {legs=spectator_legs(a,clock,joints,0.,0.,0.,0.);}
+        let seen=SeatLight(reacting_seat(seat_id,mood),pack2x16float(energy.rg),pack2x16float(vec2<f32>(energy.b,0.)),
+            pack4x8snorm(vec4<f32>(direction,sun)),joints,legs);
+        store_seat(slot,seen,a);
+        // List 0 holds stands, which a match has none of: here it holds whose
+        // shadow is large enough to see.
+        if camera.walkers>0. && tall_px(a)>SHADOW_PX.x {
+            visible[atomicAdd(&draws[1],1u)]=seen;
+        }
+        return;
+    }
     let escape=escapes[seat_id];
     let offset=displacement(escape,crowd_now.mood.x);
     let speed=select(abs(displacement(escape,crowd_now.mood.x+1./120.)-offset)*120.,0.,fallen);
@@ -435,6 +497,13 @@ fn groom_offset(p:vec3f, style:u32, seed:f32, time:f32)->vec3f {
     let lift=select(.005,.009,style==2u)*crown;
     return vec3f(side*.004*crown,lift*(.74+.35*wave+.28*side),lift*.35);
 }
+// Whoever fell lies as their instance does.
+fn body_turn(i:u32,upright:mat3x3f)->mat3x3f {
+    if camera.walkers<=0. {return upright;}
+    let pose=poses[u32(camera.game.y)+2u*i];
+    if (pose.mesh_info.x&WALKER)==0u {return upright;}
+    return mat3x3f(vec3f(pose.x.x,pose.y.x,pose.z.x),vec3f(pose.x.y,pose.y.y,pose.z.y),vec3f(pose.x.z,pose.y.z,pose.z.z))*(1./length(vec3f(pose.x.y,pose.y.y,pose.z.y)));
+}
 fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<u32>,bones:vec4<f32>,
     face0:vec4<f32>,face1:vec4<f32>,face2:vec4<f32>,face3:vec4<f32>,hair_axis:vec3f,seat:SeatLight)->V {
     let rest=position.xyz*1.2; let normal=direction.xyz; let center=pivot.xyz;
@@ -442,7 +511,8 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     let a=actor(seat.index&0xffffffu);
     var axis_world=hair_axis;
     var p=rest; var n=normal; var anchor=center;
-    let anatomical=bin>=4u && center.z< -0.9;
+    // The simple figures of bins 1 and 2 have their parts' centres there.
+    let anatomical=center.z< -0.9;
     var o:V;
     let mat=tagged_mat & 31u;
     let mood=vec2f(vec2u((seat.index>>24u)&15u,seat.index>>28u))/15.;
@@ -727,7 +797,8 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
         }
     }
     let scale=select(a.size_phase.xyz,vec3<f32>(a.size_phase.x,a.size_phase.y,a.size_phase.x),bin!=0u);
-    let yaw=a.pos_yaw.w; let rot=mat3x3<f32>(vec3<f32>(cos(yaw),0,-sin(yaw)),vec3<f32>(0,1,0),vec3<f32>(sin(yaw),0,cos(yaw)));
+    let yaw=a.pos_yaw.w; let upright=mat3x3<f32>(vec3<f32>(cos(yaw),0,-sin(yaw)),vec3<f32>(0,1,0),vec3<f32>(sin(yaw),0,cos(yaw)));
+    let rot=body_turn(seat.index&0xffffffu,upright);
     var world=a.pos_yaw.xyz+rot*(scale*p); var disc=vec2<f32>(0.);
     var splat=vec3f(0.);
     if bin==1u && camera.settings.z==2. {
@@ -758,6 +829,15 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
         }
     }
     world+=splat;
+    if bin==1u && camera.settings.z==2. {
+        // Round, as the body it stands for. With the one normal of its part
+        // everybody who faced away from the sun went dark at this distance.
+        let edge=sign(rest.xy-center.xy);
+        // Upright, also seen from above: tilted to the camera a whole crowd was
+        // brighter than its bodies, and went dark at the zoom that draws those.
+        let front=cross(camera.right.xyz,camera.up.xyz);
+        world_n=normalize(vec3f(front.x,.12,front.z))+camera.right.xyz*edge.x*1.6+vec3f(0.,edge.y*.35,0.);
+    }
     o.lamps=vec3<f32>(unpack2x16float(seat.rg),unpack2x16float(seat.blue_turn).x);
     o.direction_sun=unpack4x8snorm(seat.direction_sun);
     o.world=world; o.uv=center.xy; o.pos=camera.vp*vec4<f32>(world,1); o.n=world_n; o.local=rest;
@@ -998,6 +1078,52 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
     return human_color(v,normalize(cross(camera.right.xyz,camera.up.xyz)));
 }
 
+// How many pixels tall somebody is.
+fn tall_px(a:Actor)->f32 {return a.size_phase.y*camera.settings.y/max((camera.vp*vec4f(a.pos_yaw.xyz,1.)).w,1e-3);}
+// From this size on they have a shadow, whole at the second. A crowd is all as
+// far away: without the fade its thousands of shadows appear in one frame when
+// a camera zooms in.
+const SHADOW_PX=vec2f(3.,14.);
+// A soft shadow on the ground away from the sun, and a dark spot under the
+// feet that stays in the shade: a crowd is too large for the sun's maps.
+struct G { @builtin(position) pos:vec4<f32>, @location(0) at:vec2f, @location(1) @interpolate(flat) shape:vec4f, @location(2) world:vec3f }
+@vertex fn ground_shadow(@builtin(vertex_index) k:u32,@builtin(instance_index) idx:u32)->G {
+    let seat=draw_ids[idx];
+    let a=actor(seat.index&0xffffffu);
+    let pose=poses[u32(camera.game.y)+2u*(seat.index&0xffffffu)];
+    let h=a.size_phase.y;
+    let up=vec3f(pose.x.y,pose.y.y,pose.z.y)/h;
+    // Where the head's shadow falls, seen from the feet.
+    let sun=camera.sun.xyz;
+    let top=h*up;
+    var to=top.xz-sun.xz*(top.y/max(sun.y,.22));
+    let far=max(length(to),.01);
+    let way=select(vec2f(1.,0.),to/far,far>.02);
+    let wide=.17*h;
+    let c=vec2f(f32(k&1u)*2.-1.,f32(k>>1u)*2.-1.);
+    let along=mix(-1.6*wide,far+wide,c.x*.5+.5);
+    let across=c.y*1.6*wide;
+    let q=a.pos_yaw.xz+way*along+vec2f(-way.y,way.x)*across;
+    var o:G;
+    o.world=vec3f(q.x,a.pos_yaw.y-(1.-clamp(up.y,0.,1.))*.11*h+.035,q.y);
+    o.pos=camera.vp*vec4f(o.world,1.);
+    o.at=vec2f(along,across)/wide;
+    o.shape=vec4f(far/wide,unpack4x8snorm(seat.direction_sun).w,camera.game.w*max(sun.y,0.)/max(camera.game.w*max(sun.y,0.)+camera.game.z,1.),smoothstep(SHADOW_PX.x,SHADOW_PX.y,tall_px(a)));
+    return o;
+}
+@fragment fn fs_shadow(v:G)->@location(0) vec4<f32> {
+    let along=v.at.x/max(v.shape.x,.01);
+    // Legs, shoulders, head.
+    let wide=.62+.38*smoothstep(.1,.55,along)-.45*smoothstep(.80,.9,along);
+    let d=length(vec2f(v.at.x-clamp(v.at.x,0.,v.shape.x-.4),v.at.y));
+    let sunless=(1.-smoothstep(wide-.38,wide+.22,d))*max(v.shape.y,0.)*v.shape.z;
+    let under=.42*(1.-smoothstep(.2,1.5,length(v.at)));
+    let ray=v.world-view.cam.xyz;
+    let range=length(ray);
+    let clear=apply_distance_fog(vec3f(1.),range,ray/max(range,1e-6))-apply_distance_fog(vec3f(0.),range,ray/max(range,1e-6));
+    return vec4f(0.,0.,0.,max(sunless,under)*v.shape.w*clamp(clear.g,0.,1.)*select(1.,0.,camera.warm>0.));
+}
+
 @fragment fn fs_match(v:V)->@location(0) vec4<f32> {
     if camera.game.x==2. {
         let radiance=human_color(v,normalize(cross(camera.right.xyz,camera.up.xyz))).rgb;
@@ -1005,6 +1131,13 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
         return vec4f(exposed/(1.+exposed),1.);
     }
     let ray = v.world - view.cam.xyz;
+    if camera.warm>0. {
+        // Bare skin is warmest, clothes less so, shoes and hair little.
+        let bare=v.mat==4u || v.mat==6u || v.mat==11u || v.mat==13u;
+        let cool=v.mat==3u || v.mat==7u || v.mat>=20u;
+        let facing=.72+.28*max(0.,dot(normalize(v.n),-normalize(ray)));
+        return vec4f(vec3f(camera.warm*select(select(.38,.26,cool),1.,bare)*facing),human_color(v,normalize(-ray)).a);
+    }
     let shaded = human_color(v,normalize(-ray));
     let d = length(ray);
     return vec4<f32>(apply_distance_fog(shaded.rgb, d, ray / max(d, 1e-6)), shaded.a);

@@ -8,6 +8,7 @@
 //! difference, not dumps.
 
 pub mod slowly;
+pub mod walk;
 pub mod collide;
 pub mod crush;
 pub mod parenting;

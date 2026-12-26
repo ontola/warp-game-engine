@@ -12,7 +12,10 @@ and footprints are the hard plots the land is levelled to. Both live in
 footing, a yard, a square. Inside the outline the ground is level at its
 height (by default the land's own height at its centre). Outside, it meets
 the land again over the same banks as a road or pad. A pad is the round
-case of a footprint.
+case of a footprint. Those banks are gone 100 m out, and a hill much more
+than 100 m above or below the plot then stands as a wall. Give such a plot
+(a town in the mountains) a `feather` over 100 m: the plot's height is mixed
+into the land over that distance.
 
 - `Footprint::rect(centre, size, yaw, feather, height)` for the common case;
   any outline (concave too, either winding) via the struct.

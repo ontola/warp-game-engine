@@ -103,6 +103,9 @@ pub trait Ground {
     /// About as high: cheaper, for the computer crew's look at the land,
     /// which keeps metres clear of it.
     fn about(&self, x: f32, z: f32) -> f32 { self.height(x, z) }
+    /// Whether `p` is in it. Sight lines and rounds ask, mostly from high over
+    /// it, where a rough height will do.
+    fn holds(&self, p: Vec3) -> bool { p.y <= self.height(p.x, p.z) }
     /// The trees that stand within `reach` metres of (x, z).
     fn trees(&self, _x: f32, _z: f32, _reach: f32) -> Vec<crate::trees::Tree> { Vec::new() }
     /// Water surface at (x, z), if any, above the ground.
@@ -118,6 +121,10 @@ pub trait Ground {
 /// Flat ground at a height, for tests.
 pub struct Flat(pub f32);
 impl Ground for Flat { fn height(&self, _: f32, _: f32) -> f32 { self.0 } }
+
+/// Deeper than this under the ground it is not a floor that something went
+/// through but a wall beside it, which has its own rules (`village::scrape`).
+const WALL: f32 = 6.0;
 
 /// One substep's outcome.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -233,7 +240,7 @@ pub fn step(frame: &Airframe, body: &mut Body, c: &Controls, drive: Drive, groun
         let p = body.point(*w);
         let h = ground.height(p.x, p.z);
         let depth = h - p.y;
-        if depth <= 0.0 { continue; }
+        if depth <= 0.0 || depth > WALL { continue; }
         let n = ground.normal(p.x, p.z);
         let v = body.point_velocity(*w);
         let vn = v.dot(n);
@@ -258,14 +265,15 @@ pub fn step(frame: &Airframe, body: &mut Body, c: &Controls, drive: Drive, groun
     for hp in frame.hard_points.iter().filter(|_| near) {
         let p = body.point(*hp);
         let floor = ground.height(p.x, p.z).max(ground.water(p.x, p.z).unwrap_or(f32::MIN));
-        if p.y < floor - 0.05 { contact.struck = true; }
+        if p.y < floor - 0.05 && p.y > floor - WALL { contact.struck = true; }
     }
     // Blade tips: the rotor disc must stay clear of the ground.
     if nr > 0.2 && near {
         for k in 0..8 {
             let a = k as f32 / 8.0 * std::f32::consts::TAU;
             let tip = body.point(frame.hub + Vec3::new(a.cos(), 0.0, a.sin()) * frame.rotor_radius);
-            if tip.y < ground.height(tip.x, tip.z) { contact.struck = true; }
+            let floor = ground.height(tip.x, tip.z);
+            if tip.y < floor && tip.y > floor - WALL { contact.struck = true; }
         }
     }
 

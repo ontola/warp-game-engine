@@ -29,6 +29,8 @@ impl Place {
 pub enum TargetKind {
     Truck,
     Aa,
+    /// An armoured car with a cannon in a turret: missiles stop it, the gun hardly.
+    Armour,
     /// A pick-up with a gun on the bed.
     Pickup,
     /// A pick-up with a man on the bed who shoots rockets.
@@ -60,12 +62,27 @@ pub struct Definition {
     #[serde(default)] pub scenery: Vec<SceneryDef>,
     /// The other sortie in this land.
     #[serde(default)] pub escort: Option<escort::Definition>,
+    /// The column on the same road.
+    #[serde(default)] pub column: Option<crate::column::Definition>,
+    /// And the one in the town.
+    #[serde(default)] pub city: Option<crate::city::Definition>,
+    /// First of all the guns round it.
+    #[serde(default)] pub guns: Option<crate::city::Definition>,
+    /// The protest there.
+    #[serde(default)] pub protest: Option<crate::city::Definition>,
 }
 
 pub const CHECKS: &[&str] = &["battery", "anti_collision", "boost_pump", "apu_running", "mfds", "rotor_brake_off", "eng1_idle", "eng2_idle",
     "gens", "apu_off", "levers_fly", "nr_100", "sas", "park_brake_off", "controls", "airborne"];
 
 impl Definition {
+    /// All sorties in the town share its people: `count` of them, or as many as the first has.
+    pub fn populate(&mut self, count: Option<usize>) {
+        let Some(c) = &mut self.city else { return };
+        if let Some(n) = count { c.people = n; }
+        for p in [&mut self.guns, &mut self.protest].into_iter().flatten() { p.people = c.people; }
+    }
+
     pub fn read(source: &str) -> Result<Self, String> {
         let d: Definition = script::data::read("mission.luau", source, "mission")?;
         for s in &d.checklist {
@@ -90,20 +107,26 @@ pub struct Target { pub kind: TargetKind, pub pos: Vec3, pub heading: f32, /// W
     pub health: f32,
     /// Seconds since it was destroyed.
     pub dead: f32,
-    /// Part of this sortie, and there by now.
+    /// Shot to a stop, it burns, and goes up when this runs out: seconds, or
+    /// never. 0 for what is whole or has gone up.
+    pub fuse: f32,
+    /// Part of this sortie.
     pub present: bool,
     /// Nose up, radians, and where it was a tick ago: place, heading, slope.
     pub slope: f32,
     #[serde(skip)] pub prev: (Vec3, f32, f32) }
 impl Target {
-    pub fn new(kind: TargetKind, pos: Vec3, heading: f32) -> Self { Self { kind, pos, heading, health: 1.0, dead: 0.0, present: true, slope: 0.0, prev: (pos, heading, 0.0) } }
+    pub fn new(kind: TargetKind, pos: Vec3, heading: f32) -> Self { Self { kind, pos, heading, health: 1.0, dead: 0.0, fuse: 0.0, present: true, slope: 0.0, prev: (pos, heading, 0.0) } }
     /// An enemy that can still do harm: to be shot at.
     pub fn alive(&self) -> bool { self.standing() && self.kind != TargetKind::Car }
     /// There and in one piece, whoever's it is.
     pub fn standing(&self) -> bool { self.present && self.health > 0.0 }
-    pub fn wrecked(&self) -> bool { self.present && self.health <= 0.0 }
+    /// Out of action and on fire, still in one piece.
+    pub fn burning(&self) -> bool { self.present && self.health <= 0.0 && self.fuse > 0.0 }
+    /// Blown apart.
+    pub fn wrecked(&self) -> bool { self.present && self.health <= 0.0 && self.fuse <= 0.0 }
     /// Its armour: damage is divided by it.
-    pub fn armour(&self) -> f32 { match self.kind { TargetKind::Truck => 2.0, TargetKind::Aa => 2.6, TargetKind::Pickup | TargetKind::Rocket => 1.2, TargetKind::Man => 0.12, TargetKind::Car => 4.0 } }
+    pub fn armour(&self) -> f32 { match self.kind { TargetKind::Truck => 2.0, TargetKind::Aa => 2.6, TargetKind::Armour => 11.0, TargetKind::Pickup | TargetKind::Rocket => 1.2, TargetKind::Man => 0.12, TargetKind::Car => 4.0 } }
     /// The middle of its body, what a sight aims at.
     pub fn centre(&self) -> Vec3 { self.pos + Vec3::Y * if self.kind == TargetKind::Man { 0.9 } else { 1.2 } }
     /// Move it there, this tick.
@@ -135,10 +158,24 @@ pub struct Plan {
     pub scenery: Vec<(SceneryKind, Vec3, f32)>,
     /// The car to bring home, when that is the sortie ([`Plan::with_escort`]).
     pub escort: Option<Escort>,
+    /// The army's column to stop, when that is the sortie ([`Plan::with_column`]).
+    pub column: Option<crate::column::Column>,
+    /// The armed men in a crowded town, when that is the sortie ([`Plan::with_city`]).
+    pub city: Option<crate::city::City>,
+    /// The town's ordinary traffic, in every sortie.
+    #[serde(skip)] pub traffic: Option<crate::traffic::Traffic>,
+    /// Our team on the ground and whom they get out.
+    pub exfil: Option<crate::exfil::Exfil>,
+    /// Where command says enemies are, and whether it knows exactly.
+    pub areas: Vec<crate::spotting::Area>,
+    #[serde(skip)] pub tips: Vec<crate::spotting::Area>,
     /// The village on the valley road, whatever the sortie.
-    pub houses: Vec<crate::village::House>,
+    pub houses: crate::village::Houses,
+    pub bridges: Vec<crate::village::Bridge>,
     /// Where it lies on the road, 0 to 1.
     pub village: Option<f32>,
+    /// The first target of each sortie after the camp's: those of one at a time are there.
+    #[serde(skip)] pub sorties: Vec<usize>,
 }
 
 /// Metres between two rings, from the pad to the first, and from the last to
@@ -287,22 +324,24 @@ impl Plan {
             let (x, z) = (objective.x + s.east, objective.z - s.north);
             (s.kind, Vec3::new(x, ground(x, z), z), s.heading.to_radians())
         }).collect();
-        Plan { name: def.name.clone(), briefing: def.briefing.clone(), checklist: def.checklist.clone(), base, base_heading,
-            waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None, houses: Vec::new(), village: None }
+        Plan { sorties: Vec::new(), name: def.name.clone(), briefing: def.briefing.clone(), checklist: def.checklist.clone(), base, base_heading,
+            waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None, column: None, city: None, traffic: None, exfil: None, areas: Vec::new(), tips: Vec::new(), houses: Default::default(), bridges: Vec::new(), village: None }
     }
 
     /// Add the escort's people on `road` to the targets, so that the picture
     /// of either sortie has them. It is the sortie when `on`; else nobody of
     /// it is there.
     pub fn with_escort(mut self, def: &escort::Definition, road: escort::Road, on: bool, ground: impl Fn(f32, f32) -> f32) -> Self {
+        self.sorties.push(self.targets.len());
         let escort = Escort::place(def, road, &mut self.targets, ground);
         if !on { return self; }
         escort.begin(&mut self.targets);
+        for (area, exact) in escort.areas(def, &self.targets) { if exact { self.tips.push(area); } else { self.areas.push(area); } }
         self.name = escort.name.clone();
         self.briefing = escort.briefing.clone();
         self.objective = self.targets[escort.car].pos;
         self.objective_radius = 60.0;
-        self.waypoints = vec![Waypoint { name: "THE CAR".into(), pos: self.objective }];
+        self.waypoints = vec![Waypoint { name: "VIP".into(), pos: self.objective }];
         self.escort = Some(escort);
         self
     }

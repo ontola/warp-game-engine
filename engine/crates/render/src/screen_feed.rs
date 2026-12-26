@@ -54,6 +54,9 @@ pub(crate) struct LiveScreens {
     last_update: Option<Instant>,
     last_layout: Vec<[u32; 4]>,
     last_cut: Option<(u32,u64)>,
+    /// Symbols laid over the first feed's picture, and what draws them.
+    pub(crate) overlay: Option<crate::hud::HudDrawList>,
+    overlay_hud: Option<crate::hud::HudRenderer>,
 }
 
 impl LiveScreens {
@@ -93,7 +96,7 @@ impl LiveScreens {
             let uniform = gpu.device.create_buffer(&wgpu::BufferDescriptor { label: Some("live screen crop"), size: 32, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
             Layer { feed, uniform, targets, mips }
         }).collect();
-        Self { cutaway: camera::Cutaway::new(), broadcast_uniform: mip_params, layers, pipeline, layout, sampler, source: None, last_update: None, last_layout: Vec::new(), last_cut: None }
+        Self { cutaway: camera::Cutaway::new(), broadcast_uniform: mip_params, layers, pipeline, layout, sampler, source: None, last_update: None, last_layout: Vec::new(), last_cut: None, overlay: None, overlay_hud: None }
     }
 
     pub(crate) fn begin_cutaway(&mut self, gpu: &Gpu, enc: &mut wgpu::CommandEncoder)
@@ -122,6 +125,12 @@ impl LiveScreens {
             let binds = self.layers.iter().map(|layer| bind(gpu, &self.layout, &self.sampler, &view, &layer.uniform)).collect();
             self.source = Some((source.clone(), binds));
         }
+        // The first feed's symbols go into its largest level, under the mips.
+        let mut symbols = None;
+        if let Some(list) = &self.overlay {
+            if self.overlay_hud.is_none() { self.overlay_hud = crate::hud::HudRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb).inspect_err(|e| eprintln!("live screen symbols: {e}")).ok(); }
+            symbols = self.overlay_hud.as_mut().and_then(|hud| hud.prepare(gpu, list).inspect_err(|e| eprintln!("live screen symbols: {e}")).ok().map(|_| &*hud));
+        }
         for (i, layer) in self.layers.iter().enumerate() {
             let view = views.get(layer.feed.source_view).filter(|v| v.w > 0 && v.h > 0);
             if let Some(view) = view {
@@ -138,6 +147,7 @@ impl LiveScreens {
                     pass.set_pipeline(&self.pipeline);
                     pass.set_bind_group(0, if mip == 0 { self.cutaway.binding(layer.feed.layer).unwrap_or(&self.source.as_ref().unwrap().1[i]) } else { &layer.mips[mip - 1] }, &[]);
                     pass.draw(0..3, 0..1);
+                    if let Some(hud) = symbols.filter(|_| i == 0 && mip == 0) { if let Err(e) = hud.render(&mut pass) { eprintln!("live screen symbols: {e}"); } }
                 }
             }
         }

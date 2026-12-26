@@ -185,6 +185,8 @@ pub(crate) struct SkinningRenderer {
     palette: wgpu::Buffer,
     actors: Vec<(u32, usize)>,
     packed: std::sync::Mutex<Vec<Matrix>>,
+    /// A palette changed since [`Self::take_posed`].
+    posed: std::sync::atomic::AtomicBool,
     count: u32,
 }
 impl SkinningRenderer {
@@ -300,8 +302,19 @@ impl SkinningRenderer {
             palette,
             actors,
             packed,
+            posed: true.into(),
             count: sources.len() as u32,
         })
+    }
+
+    /// Whether any body took another pose since the last call.
+    pub(crate) fn take_posed(&self) -> bool { self.posed.swap(false, std::sync::atomic::Ordering::Relaxed) }
+    fn pose(&self, to: &mut [Matrix], from: &[Mat4]) {
+        for (dst, m) in to.iter_mut().zip(from) {
+            let m = Matrix::new(*m);
+            if dst.rows != m.rows { self.posed.store(true, std::sync::atomic::Ordering::Relaxed); }
+            *dst = m;
+        }
     }
 
     pub(crate) fn palette_buffer(&self) -> &wgpu::Buffer { &self.palette }
@@ -313,7 +326,7 @@ impl SkinningRenderer {
         }
         let mut packed = self.packed.lock().unwrap();
         let slice = &mut packed[offset as usize..offset as usize + count];
-        for (dst, m) in slice.iter_mut().zip(matrices) { *dst = Matrix::new(*m); }
+        self.pose(slice, matrices);
         gpu.queue.write_buffer(
             &self.palette,
             offset as u64 * std::mem::size_of::<Matrix>() as u64,
@@ -336,9 +349,7 @@ impl SkinningRenderer {
         }
         let mut packed = self.packed.lock().unwrap();
         for (matrices, &(offset, count)) in palettes.zip(&self.actors) {
-            for (dst, m) in packed[offset as usize..offset as usize + count].iter_mut().zip(matrices) {
-                *dst = Matrix::new(*m);
-            }
+            self.pose(&mut packed[offset as usize..offset as usize + count], matrices);
         }
         if !packed.is_empty() { gpu.queue.write_buffer(&self.palette, 0, bytemuck::cast_slice(&packed)); }
         Ok(())

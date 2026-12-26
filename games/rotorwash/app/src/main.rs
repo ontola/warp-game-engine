@@ -17,7 +17,10 @@
 mod fly;
 mod art;
 mod bake;
+mod blood;
+mod buttons;
 mod camp;
+mod craters;
 mod displays;
 mod fate;
 mod game;
@@ -25,11 +28,14 @@ mod hands;
 mod kit;
 mod land;
 mod menu;
+mod posture;
 mod models;
 mod rig;
+mod soldiers;
 mod sound;
 mod studio;
 mod timing;
+mod city;
 mod village;
 mod wake;
 mod wrecks;
@@ -61,7 +67,9 @@ fn main() -> Result<(), String> {
         clouds: !vr,
         hot: has("--hot"),
         at_objective: has("--at-objective"),
-        escort: has("--escort"),
+        sortie: match (has("--city"), has("--escort")) { _ if has("--guns") => Some(menu::Sortie::Guns), _ if has("--pass") => Some(menu::Sortie::Pass), _ if has("--camp") => Some(menu::Sortie::Camp), _ if has("--protest") => Some(menu::Sortie::Protest), (true, _) => Some(menu::Sortie::City), (_, true) => Some(menu::Sortie::Escort), _ => None },
+        cars: arg("--cars").map_or(Ok(520), |s| s.parse().map_err(|_| "--cars N"))?,
+        people: arg("--people").map(|s| s.parse().map_err(|_| "--people N")).transpose()?,
         remember: arg("--do").is_none() && arg("--frames").is_none(),
         ai: arg("--ai").is_none_or(|v| v != "off"),
         data: root.join("data"),
@@ -78,7 +86,8 @@ fn main() -> Result<(), String> {
         if let Some(out) = arg("--vr-shot") {
             // Set the scene up with the steps, then two eyes from the seat.
             headless(&mut game, &steps, [w, h])?;
-            return game::xr::shot(game, &out, arg("--eye").and_then(|s| s.parse().ok()).unwrap_or(720), arg("--frames").and_then(|n| n.parse().ok()).unwrap_or(12));
+            return game::xr::shot(game, &out, arg("--eye").and_then(|s| s.parse().ok()).unwrap_or(720), arg("--frames").and_then(|n| n.parse().ok()).unwrap_or(12),
+                arg("--vr-pose").map_or([0.0; 5], |s| { let mut n = s.split_whitespace().map(|v| v.parse().unwrap_or(0.0)); std::array::from_fn(|_| n.next().unwrap_or(0.0)) }));
         }
         // `--wav PATH`: what the player hears meanwhile.
         if has("--wav") { game.record_sound(); }

@@ -41,6 +41,8 @@ session will hit too; remove it when the cause is fixed.
 | Many explosions become one grey cloud | Close ones merge. Use one per event, or `{merge = false, smoke = 0.3}` as fourth argument. |
 | `humans.set` rejects a key | Options tables refuse unknown keys. The list is in `types.d.luau`. |
 | A human looks frozen in a pose in tests | `humans.tick` does not run in `LuaGame` tests. Check poses in a render with `humans.joint`. |
+| Distant instanced people go nearly black when they face away from the sun | A far body part has too few vertices for its own normals. `humans.wgsl` gives the far bin a rounded normal towards the camera; keep that in any new far shape. |
+| Thin painted stripes on a road vanish in patches at a distance | Raised boxes a few millimetres high are dropped or z-fight. One sheet over a whole town hides what lies 2 cm above it at some zooms too: depth across a triangle of a kilometre is not that exact. Draw paint as flat quads in their own mesh, 2 cm over tiles no longer than a street, or better in the place of the asphalt (`streets` and `markings` in `games/rotorwash/app/src/city.rs`). |
 | `plants.grow` for hundreds of trees is too heavy | Place card trees (`games/sideways/assets/trees/cards`) as entities; Downhill Rush and `tools/tree_forms.py` show how. |
 | A phone never sees an error it was sent | A `phone_message` that sends an error must return before it publishes the normal page. |
 
@@ -50,9 +52,11 @@ session will hit too; remove it when the cause is fixed.
 | --- | --- |
 | A headless picture is blurred or shadows look stale | Only capture steps draw. Put `{"bench": 10}` before `capture`. |
 | Buffer binding error on lavapipe, a phone or in a browser | One storage binding is at most 128 MB there. Share geometry between paint variants (`World::shared_geometry`) and make models smaller. |
+| Segmentation fault in lavapipe's shader code when Chopper Duo's town is drawn for a second frame (`--do "… frames 2"`) | Only with voxel trees. Draw it with the headset's settings: `KERN_FOREST_CARDS=1 KERN_COMPACT_SHADE=1 KERN_FOOTPRINT_LOD=1`. |
 | Rock and slopes look smeared along one direction in a lavapipe picture | Software anisotropic filtering, not the material: the same view on a real GPU is sharp. Judge texture detail on a GPU. |
 | Fine in one view, wrong or a panic with several | Set one lighting focus per view (`set_lighting_focus`). |
 | A baked model smears or turns black at a distance | Cluster LOD collapsed its UV seams. Set the glTF material extra `warpPreserveShading`, and write `NAME.lods.json` for authored levels. |
+| A model built from hundreds of loose shapes stays dear from any distance ("remaining raster" high in views with many of them) | Every part keeps at least one cluster at every detail level. Join the shapes per material (`render::primitives::joined`); where flat shapes must not vanish (windows in a wall), give it an authored far version with `ClusterMesh::build_near_and_far`. |
 | Raised letters or trim vanish at a distance | Details of about 2 pixels are within the LOD error. Put them in a texture. |
 | Terrain differs between CPU and GPU | `render/src/terrain_field.rs` and `shaders/terrain_field.wgsl` must stay line for line identical, and so must `forest_field.rs` and `.wgsl` ([terrain](terrain.md)). Check one shot at a time; the full suite reports false mismatches. |
 | Forest edges differ per device | `x / 0` in the terrain fade is not portable WGSL. Sample the terrain at a cut above 0. |
@@ -72,6 +76,8 @@ session will hit too; remove it when the cause is fixed.
 | --- | --- |
 | "divide by zero" when Luau runs in a worker | Call `script::web::init()` first in that worker. |
 | The room freezes while a game loads | A long CPU build on the page's only thread. See [heavy builds beside the room](browser.md#heavy-builds-beside-the-room). It reproduces natively, so profile there. |
+| `DXGI_ERROR_DEVICE_HUNG` in `browser:sideways` or "Sideways driving" of the GPU checks on Mancave | Not your commit as far as we know: the same bundle hangs by day and passes at night. Look at `card-games.csv` and `card-sideways.csv` in the job's artifact, and read [the search so far](log/2026-12-26-sideways-gpu-hang.md) before you compare versions. |
+| "memory access out of bounds" (Firefox: "index out of bounds") while a game loads, often inside naga | The stack is full: `build-web.py` gives the page 4 MB (`stack-size`), and a value moved through an `async fn` costs its size in every caller. `Error.stackTraceLimit = 300` shows the whole chain; look for the functions that hold a `Renderer` or a game by value and box it there. |
 | Minutes per frame in Chromium in the container | SwiftShader is that slow for Sideways. Check that game on a real GPU. |
 
 ## Tools and downloads
@@ -79,8 +85,11 @@ session will hit too; remove it when the cause is fixed.
 | Symptom | Cause and fix |
 | --- | --- |
 | One frame of about 250 ms every five minutes on Mancave, one of 50 ms a second before it, in any game | The TV. Without input Windows turns the screen off after 300 s, the TV drops off its cable, and setting it up again blocks the queue. `app::awake::keep_screen_on` holds it on; `run_headless` and Chopper Duo's headset runs call it, a benchmark with its own loop should too. |
+| Single frames of 0.1 to 8 s on Mancave, in the middle of play or a benchmark, mostly inside `queue.submit` | Another session compiles: `rustc` takes all 24 threads and the game's thread does not get its turn. `app::awake::go_first` puts the game before ordinary programs (Chopper Duo's headset runs call it). Do not trust numbers measured during a build, and do not compile while somebody plays. |
+| A loading screen stutters (30 to 260 ms) while another thread builds the scene or renderer | wgpu keeps uploads until the next submit, whichever thread makes it: the loading screen's frame carries hundreds of MB. Upload in pieces with `Gpu::write_pieces` or call `Gpu::settle` every `Gpu::PIECE`. And the builders take every processor: `app::awake::go_first` on the frame thread. |
 | A red test looks green | A pipe hid the exit code. `set -o pipefail`. |
 | Wikimedia answers 429 | Wait about 30 s between searches, and use the standard thumbnail widths. |
 | Innerscene models arrive as a dummy file | It blocks bulk downloads after about 14. Ask a person to download more; do not work around it. |
 | A mountain or hill model has a black rim along its crests | Its material is two-sided, so the engine turns the smooth normal over where it points away from the eye. Export land single-sided (`use_backface_culling`), and in `surface.wgsl` keep the normal facing the eye (`ha_mountain`). |
 | A Blender bake leaves holes or black faces | Update normals before triangulating (`bm.normal_update()`), and keep source surfaces slightly proud of the low-poly face. |
+| A whole crowd of Warp Humans turns darker or lighter in one frame while the camera zooms in | Everybody changed to a finer body at the same size on screen, and the coarse one was lit differently. Light every body as an upright one, and give each person a threshold of their own (`own` in `humans.wgsl`). |

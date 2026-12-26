@@ -14,14 +14,18 @@ impl Page {
         Self::cook_reserved(scene,ids,0)
     }
     fn cook_reserved(scene:&Scene,ids:&[u32],reserved:usize)->Result<Self,String>{
-        let mut p=Self{vertices:scene.vertices.get(..reserved).ok_or("skinned source vertex range outside catalog")?.to_vec(),indices:Vec::new(),triangles:Vec::new(),clusters:Vec::new()};let mut remap=BTreeMap::new();let mut topology=BTreeMap::new();
+        let mut p=Self{vertices:scene.vertices.get(..reserved).ok_or("skinned source vertex range outside catalog")?.to_vec(),indices:Vec::new(),triangles:Vec::new(),clusters:Vec::new()};let mut remap=BTreeMap::new();let mut topology=BTreeMap::new();let mut lists=BTreeMap::new();
         for &id in ids {
             let mut c=*scene.clusters.get(id as usize).ok_or("source cluster outside catalog")?;
             let triangles=scene.tris.get(c.first_tri as usize..c.first_tri as usize+c.tri_count as usize).ok_or("source triangles outside catalog")?;
             let count=triangles.iter().flat_map(|t|[t&255,(t>>8)&255,(t>>16)&255]).max().map_or(0,|n|n+1);
             let indices=scene.cluster_verts.get(c.first_vert as usize..c.first_vert as usize+count as usize).ok_or("source cluster vertices outside catalog")?;
-            let key=(c.first_tri,c.tri_count);
-            c.first_tri=if let Some(&at)=topology.get(&key){at}else{let at=p.triangles.len()as u32;p.triangles.extend_from_slice(triangles);topology.insert(key,at);at};c.first_vert=p.indices.len()as u32;
+            // Terrain patches share triangles; meshes that differ only in
+            // material share their vertex lists too.
+            let source=c.first_vert;let key=(c.first_tri,c.tri_count);
+            c.first_tri=if let Some(&at)=topology.get(&key){at}else{let at=p.triangles.len()as u32;p.triangles.extend_from_slice(triangles);topology.insert(key,at);at};
+            if let Some(&at)=lists.get(&(source,count)){c.first_vert=at;p.clusters.push((id,c));continue;}
+            c.first_vert=p.indices.len()as u32;lists.insert((source,count),c.first_vert);
             for &v in indices {let at=if (v as usize)<reserved{v}else if let Some(&at)=remap.get(&v){at}else{
                 let vertex=*scene.vertices.get(v as usize).ok_or("source vertex outside catalog")?;
                 let at=p.vertices.len()as u32;p.vertices.push(vertex);remap.insert(v,at);at};p.indices.push(at);}
@@ -224,6 +228,13 @@ pub(crate) mod tests {
                 for shift in [0,8,16]{let a=p.vertices[p.indices[(c.first_vert+((tri>>shift)&255))as usize]as usize];let b=scene.vertices[scene.cluster_verts[(original.first_vert+((orig>>shift)&255))as usize]as usize];assert_eq!(bytemuck::bytes_of(&a),bytemuck::bytes_of(&b));}
             }
         }
+    }
+    #[test]
+    fn foliage_source_meshes_in_other_materials_share_their_geometry(){
+        let(mut scene,_)=scene();let mut other=scene.clusters[2];other.material=other.material.wrapping_add(1);let id=scene.clusters.len()as u32;scene.clusters.push(other);
+        let one=Page::cook(&scene,&[2]).unwrap();let both=Page::cook(&scene,&[2,id]).unwrap();
+        assert_eq!(both.cost(),one.cost(),"another material costs a cluster, no geometry");
+        assert_eq!(both.clusters[0].1.first_vert,both.clusters[1].1.first_vert);assert_ne!(both.clusters[0].1.material,both.clusters[1].1.material);
     }
     #[test]
     fn foliage_source_pins_compact_late_static_objects(){

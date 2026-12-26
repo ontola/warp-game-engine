@@ -5173,6 +5173,7 @@ name = "rotorwash"
 version = "0.1.0"
 dependencies = [
  "glam 0.31.1",
+ "kern",
  "script",
  "serde",
  "serde_json",
@@ -5186,8 +5187,10 @@ dependencies = [
  "app",
  "assets",
  "audio",
+ "body",
  "glam 0.31.1",
  "image",
+ "physics",
  "render",
  "rotorwash",
  "serde_json",

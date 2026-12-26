@@ -171,6 +171,8 @@ impl Instance {
     pub fn face_tile(&self) -> usize { (self.face_mix() * 3.) as usize }
     pub fn shirt_color(&self) -> [f32; 3] { unpack_color(self.color[0]) }
     /// The same person in another shirt (sRGB).
+    /// Somewhere else, the same person.
+    pub(crate) fn move_to(&mut self, at: Vec3, yaw: f32) { self.pos_yaw = at.extend(yaw).into(); }
     pub fn with_shirt(mut self, rgb: [f32; 3]) -> Self { self.color[0] = pack_color(rgb); self }
     pub fn trouser_color(&self) -> [f32; 3] { unpack_color(self.color[1]) }
     pub fn outfit(&self) -> usize { (self.color[3] as usize).saturating_sub(1) & 3 }
@@ -439,7 +441,8 @@ const DETAIL_WORD: usize = 56;
 const CAMERA_WORDS: usize = DETAIL_WORD + 4;
 const CAMERA_BYTES: u64 = CAMERA_WORDS as u64 * 4;
 /// The bin that each of `meshes` draws, smallest on screen first. Bin 3 lists
-/// heads for the hair strips; 4 is the full body, 5 and 6 its reductions.
+/// heads for the hair strips; 4 is the full body, 5, 6 and 2 its reductions (2
+/// and 1 are drawn with simple figures until it is loaded, 1 always).
 const BINS: [usize; 6] = [0, 1, 2, 5, 6, 4];
 /// One list of visible seats for each bin.
 const VISIBLE_LISTS: u64 = 7;
@@ -458,7 +461,7 @@ fn hair_commands(words: &mut [u32], enabled: bool) {
     }
 }
 const HUMAN_SHADER: &str = concat!(
-    include_str!("../shaders/crowd_jump.wgsl"), "\n", include_str!("../shaders/crowd_displacement.wgsl"), "\n",
+    include_str!("../shaders/crowd_jump.wgsl"), "\n", include_str!("../shaders/crowd_walk.wgsl"), "\n", include_str!("../shaders/crowd_displacement.wgsl"), "\n",
     include_str!("../shaders/surface_fog.wgsl"), "\n",
     include_str!("../shaders/incident_lights.wgsl"), "\n",
     include_str!("strands.wgsl"), "\n",
@@ -515,6 +518,10 @@ pub struct ReviewRenderer {
     fog_layout: Option<wgpu::BindGroupLayout>,
     light_layout: Option<wgpu::BindGroupLayout>,
     drawing: wgpu::BindGroup,
+    /// Shadows on the ground, once somebody walks ([`Self::walkers`]).
+    ground: Option<Ground>,
+    /// Nits of bare skin in a thermal view, 0 by day ([`Self::draw_match`]).
+    pub(crate) warm: f32,
     appearance: [wgpu::BindGroup; 2],
     strands: wgpu::RenderPipeline,
     strand_group: wgpu::BindGroup,
@@ -528,6 +535,7 @@ pub struct ReviewRenderer {
     timer: Option<(wgpu::QuerySet, wgpu::Buffer)>,
     meshes: Vec<Geometry>,
     identities: wgpu::Buffer,
+    visible: wgpu::Buffer,
     poses_active: bool,
     count: u32,
     far: Far,
@@ -535,7 +543,7 @@ pub struct ReviewRenderer {
     pub(crate) ambient_lux: Option<f32>,
     first_pose: Option<u32>,
     seat_bounds: Vec<(Vec3, Vec3)>,
-    pending: Option<std::sync::mpsc::Receiver<([geometry::Mesh; 3], image::RgbaImage)>>,
+    pending: Option<std::sync::mpsc::Receiver<([geometry::Mesh; 4], image::RgbaImage)>>,
     pub appearance_bytes: u64,
     /// Hold a relaxed standing pose when comparing body proportions.
     pub neutral_pose: bool,
@@ -545,6 +553,9 @@ pub struct ReviewRenderer {
     pub detail_ready: bool,
     pub resident_buffer_bytes: u64,
 }
+/// The pass that lays walkers' shadows on the ground (`ground_shadow` in
+/// humans.wgsl).
+struct Ground { pipeline: wgpu::RenderPipeline, sources: wgpu::BindGroup, fog_layout: wgpu::BindGroupLayout, fog_groups: crate::frame::resource_cache::BindGroups<8> }
 pub struct ViewSample {
     pub counts: [u32; 3],
     pub gpu_ms: Option<f64>,
@@ -608,7 +619,9 @@ impl ReviewRenderer {
         });
         let before = u64::from(self.count) * VISIBLE_LISTS * VISIBLE_SEAT_BYTES + self.identities.size();
         self.resident_buffer_bytes = old - before + ids.size() + identities.size();
+        self.visible = ids;
         self.identities = identities;
+        if let Some(g) = self.ground.take() { self.ground = Some(Ground { sources: self.shadow_sources(gpu, &g.pipeline, poses), ..g }); }
         self.poses_active = false;
         self.count = count;
         self.seat_bounds = seat_rows(actors);
@@ -797,6 +810,9 @@ impl ReviewRenderer {
             timer,
             meshes,
             identities: actors,
+            visible: ids,
+            ground: None,
+            warm: 0.0,
             poses_active: false,
             count,
             far,
@@ -813,7 +829,31 @@ impl ReviewRenderer {
         })
     }
 
-    fn decode_detail() -> ([geometry::Mesh; 3], image::RgbaImage) {
+    fn shadow_sources(&self, gpu: &Gpu, pipeline: &wgpu::RenderPipeline, poses: &wgpu::Buffer) -> wgpu::BindGroup {
+        let entries = [(0, &self.camera), (1, &self.identities), (4, &self.visible), (5, poses)].map(|(binding, b)| wgpu::BindGroupEntry { binding, resource: b.as_entire_binding() });
+        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("walkers' shadows"), layout: &pipeline.get_bind_group_layout(0), entries: &entries })
+    }
+
+    /// Somebody in this crowd walks: make what draws their shadows.
+    pub(crate) fn walkers(&mut self, gpu: &Gpu, poses: &wgpu::Buffer) {
+        if self.ground.is_some() { return; }
+        let shader = crate::gpu::shader_module(&gpu.device, wgpu::ShaderModuleDescriptor { label: Some("walkers' shadows"), source: wgpu::ShaderSource::Wgsl(HUMAN_SHADER.into()) });
+        let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("walkers' shadows"), layout: None,
+            vertex: wgpu::VertexState { module: &shader, entry_point: Some("ground_shadow"), compilation_options: Default::default(), buffers: &[] },
+            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::TriangleStrip, ..Default::default() },
+            depth_stencil: Some(wgpu::DepthStencilState { format: wgpu::TextureFormat::Depth32Float, depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Greater), stencil: Default::default(), bias: Default::default() }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_shadow"), compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba16Float, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })] }),
+            multiview_mask: None, cache: gpu.pipeline_cache(),
+        });
+        let sources = self.shadow_sources(gpu, &pipeline, poses);
+        self.ground = Some(Ground { fog_layout: pipeline.get_bind_group_layout(2), pipeline, sources, fog_groups: Default::default() });
+    }
+
+    fn decode_detail() -> ([geometry::Mesh; 4], image::RgbaImage) {
         let mesh = geometry::Mesh::anatomical_levels();
         let image = image::load_from_memory(APPEARANCE_ATLAS)
             .expect("cooked human atlas")
@@ -865,8 +905,8 @@ impl ReviewRenderer {
         self.install_detail(gpu, mesh, image);
     }
 
-    fn install_detail(&mut self, gpu: &Gpu, [full, middle, near]: [geometry::Mesh; 3], image: image::RgbaImage) {
-        for (slot, mesh) in [(3, middle), (4, near), (5, full)] {
+    fn install_detail(&mut self, gpu: &Gpu, [full, middle, near, far]: [geometry::Mesh; 4], image: image::RgbaImage) {
+        for (slot, mesh) in [(2, far), (3, middle), (4, near), (5, full)] {
             let mesh = Geometry::upload(gpu, mesh);
             self.resident_buffer_bytes = self.resident_buffer_bytes - self.meshes[slot].bytes() + mesh.bytes();
             self.meshes[slot] = mesh;
@@ -932,11 +972,15 @@ impl ReviewRenderer {
         u[40..DETAIL_WORD].copy_from_slice(bytemuck::cast_slice(shadow_vp));
         u[DETAIL_WORD] = self.detail_px;
         u[DETAIL_WORD+1] = f32::from(self.poses_active);
+        u[DETAIL_WORD+2] = f32::from(self.ground.is_some());
+        u[DETAIL_WORD+3] = self.warm;
         u[32..35].copy_from_slice(&light.sun_color.to_array());
         u[36..40].copy_from_slice(&[light.time, focal, self.far as u32 as f32, self.count as f32]);
         for (mesh, bin) in self.meshes.iter().zip(BINS) {
             words[CAMERA_WORDS + 5 * bin] = mesh.count;
         }
+        // List 0 is a strip of four corners for each shadow.
+        if self.ground.is_some() { words[CAMERA_WORDS] = 4; }
         hair_commands(&mut words[CAMERA_WORDS..], self.detail_ready && broadcast.is_none());
         let upload = gpu
             .device
@@ -950,7 +994,8 @@ impl ReviewRenderer {
         let lamps = self.light_groups.get(gpu, self.light_layout.as_ref().unwrap(), "human scene lights", lights);
         let fog = self.fog_groups.get(gpu, self.fog_layout.as_ref().unwrap(), "human scene fog", atmosphere);
         let hair_fog=self.strand_fog_groups.get(gpu,self.strand_fog_layout.as_ref().unwrap(),"crowd strand atmosphere",atmosphere);
-        self.encode_passes(enc, color, depth, seats.len() as u32, Some((&lamps, &fog, &hair_fog)));
+        let shadow_fog = self.ground.as_mut().map(|g| g.fog_groups.get(gpu, &g.fog_layout, "walkers' shadows fog", atmosphere));
+        self.encode_passes(enc, color, depth, seats.len() as u32, Some((&lamps, &fog, &hair_fog)), shadow_fog.as_ref());
     }
 
     fn encode_passes(
@@ -960,6 +1005,7 @@ impl ReviewRenderer {
         dv: &wgpu::TextureView,
         seat_count: u32,
         match_groups: Option<(&wgpu::BindGroup, &wgpu::BindGroup, &wgpu::BindGroup)>,
+        shadow_fog: Option<&wgpu::BindGroup>,
     ) {
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -1010,6 +1056,13 @@ impl ReviewRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            // The people draw over the shadows, their own included.
+            if let (Some(g), Some(fog)) = (&self.ground, shadow_fog) {
+                pass.set_pipeline(&g.pipeline);
+                pass.set_bind_group(0, &g.sources, &[]);
+                pass.set_bind_group(2, fog, &[]);
+                pass.draw_indirect(&self.args, 0);
+            }
             pass.set_pipeline(&self.render);
             pass.set_bind_group(0, &self.drawing, &[]);
             pass.set_bind_group(1, &self.appearance[0], &[]);
@@ -1019,6 +1072,7 @@ impl ReviewRenderer {
             // Largest on screen first: in a full stand the people in front
             // hide most of those behind them.
             for (mesh, bin) in self.meshes.iter().zip(BINS).rev() {
+                if bin == 0 && self.ground.is_some() { continue; }
                 pass.set_vertex_buffer(0, mesh.vertex.slice(..));
                 pass.set_index_buffer(mesh.index.slice(..), wgpu::IndexFormat::Uint16);
                 pass.draw_indexed_indirect(&self.args, bin as u64 * 20);
@@ -1078,6 +1132,7 @@ impl ReviewRenderer {
             &color.create_view(&Default::default()),
             &depth.create_view(&Default::default()),
             self.count,
+            None,
             None,
         );
         if let Some((q, b)) = &self.timer {

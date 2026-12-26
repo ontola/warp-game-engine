@@ -80,14 +80,27 @@ costs about 0.15 ms a patch, once, spread over threads when there are many. It
 is off in a browser, where the selection runs in the frame. With a full pool
 (a headset sees the whole circle) it is set to 3 instead of 2.
 
+A view that slowly fills the pool coarsens all ground in steps of 2 %, so that
+little of it changes at once; one that is far over goes in one large step.
+
 When a camera crosses the movement or rotation threshold, the CPU selects
 the patches required by the view and its sun shadows. It propagates neighbour
 splits from fine levels to coarse levels to balance the quadtree. The balanced
 leaves provide the edge and corner stitching masks directly. During small
 moves, the planner updates stitches on changed leaves and on their affected
-neighbours. A large change rebuilds the masks. Patch morphs use the geometry
-retired by that swap: position and surface (snow, rock, water) slide from
-the old patch's into the new one's over `morph_s`, at every distance.
+neighbours. A large change rebuilds the masks.
+
+A change of detail slides (`procedural_terrain/slide.rs`,
+`terrain_slide.wgsl`). Each new patch starts as the ground that was on
+screen, read back from the old patches' vertices whatever their level, and
+moves into its own shape over `Settings::morph_s` (1 s): position, normal and
+surface (rock, snow, wetness). All sliding patches share one clock, so shared
+edges stay shut. The next swap waits a quarter of that time and carries
+unfinished slides on from where they are. A cut (every view more than 100 m
+from the last ones) shows its ground at once, and so does a swap of more than
+a third of the pool. When ground gets coarser, detail between the new patch's
+points still disappears at the swap itself: that is the jump that is left, and
+it is mostly behind a camera that flies forward.
 
 `select_in_background` runs the selection on a worker thread (Terrain Fly
 uses it): a frame plans from the last finished selection, so the patches
@@ -145,12 +158,10 @@ valley walls even where the site slope still suggests pasture. Snow
 thins on near-vertical faces. The strata bend across oblique fractures
 and broader beds take over on high or steep walls as the fine pattern
 fades. The two sets filter out at footprints of 6 and 30 m respectively.
-They leave the patch vertices in place. On coarser ground, the final
-slope also guides lichen and gravel around outcrops. A 13 m pattern
-interrupts exposed stone and surrounding gravel across triangle edges.
-Grass and forest litter follow the same pockets of soil as the pattern
-fades with pixel width. The crown projection retains the planting site
-from before this surface treatment.
+They leave the patch vertices in place. How much rock a slope shows never
+depends on the size of a pixel: zooming in must not turn a green slope grey.
+Only noise a pixel cannot hold is filtered out. The crown projection retains
+the planting site from before this surface treatment.
 
 A cell knows its rock only at its corners. In the distance the edge of a cliff
 would follow the triangles in wedges, so between a bare corner and a green one

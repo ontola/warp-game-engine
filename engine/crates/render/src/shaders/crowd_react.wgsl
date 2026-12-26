@@ -76,6 +76,8 @@ fn react(@builtin(local_invocation_index) lane:u32){
             }
             if alive[i]==0u {continue;}
             let s=seats[i];
+            // Whoever walks is startled and hit by the game (Crowd::set_walk).
+            if walks(s) {continue;}
             // Most people lie nowhere near the event. Reject before animation.
             let near=closest_point(e.a.xyz,e.b.xyz,s.pos_yaw.xyz);
             if distance(near,s.pos_yaw.xyz)>e.mood.z+7. {continue;}
@@ -109,7 +111,8 @@ fn react(@builtin(local_invocation_index) lane:u32){
             let end=e.a.xyz+dir*min(len,distances[0]);
             for(var i=lane;i<u.counts.w;i+=LANES){
                 if alive[i]==0u || reactions[i].dead!=0u {continue;}
-                let s=seats[i];let near=closest_point(e.a.xyz,end,s.pos_yaw.xyz);
+                let s=seats[i];if walks(s) {continue;}
+                let near=closest_point(e.a.xyz,end,s.pos_yaw.xyz);
                 if distance(near,s.pos_yaw.xyz)>e.mood.z+7. {continue;}
                 let pose=body_pose(s,reactions[i],e.a.w,e.mood.xy);
                 let center=pose.origin+vec3<f32>(0.,pose.crouch*s.params.x*0.5,0.);

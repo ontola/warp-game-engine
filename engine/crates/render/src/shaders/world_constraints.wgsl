@@ -7,10 +7,10 @@
 struct WcHeader {
     origin: vec2<f32>,
     cell: f32,
-    arms: u32,
+    pad0: u32,
     size: vec2<u32>,
     segments: u32,
-    pad0: u32,
+    pad1: u32,
     // The regions (regions.rs): grid node (0, 0), spacing, where their
     // words start in wc_index (styles, then two words a node), nodes
     // across, styles in the palette (0: none).
@@ -54,7 +54,6 @@ const WC_MAX_REACH: f32 = 100.0;
 const WC_BANK: f32 = 1.8;
 const WC_OPEN: f32 = 9000.0;
 const WC_STEEPEN: f32 = 0.0047;
-const WC_MAX_ARMS: u32 = 8u;
 
 struct WcNear {
     distance: f32,
@@ -197,8 +196,19 @@ fn wc_apply(x: f32, z: f32, s_in: TerrainSample) -> TerrainSample {
     let p = vec2<f32>(x, z);
     let list = wc_list(x, z);
     if list.y <= list.x { return s; }
-    var pulls: array<WcPull, 8>;
-    var n = 0u;
+    let natural = s.pos.y - s.water;
+    var land = natural;
+    var own = 1.0;
+    var tilt = 0.0;
+    var lo = -3.4e38;
+    var hi = 3.4e38;
+    var lo_slope = 0.0;
+    var hi_slope = 0.0;
+    var core = 0.0;
+    var tight = 3.4e38;
+    // The arm at hand: consecutive segments of one track, at its nearest point.
+    var q: WcPull;
+    var open = false;
     var last = 0xffffffffu;
     var last_track = -2.0;
     for (var i = list.x; i < list.y; i++) {
@@ -208,9 +218,18 @@ fn wc_apply(x: f32, z: f32, s_in: TerrainSample) -> TerrainSample {
         if seg.w.w > 0.5 {
             let d = wc_rim(seg, p);
             // A bare footprint is gravel inside, fading out over the verge.
-            var core = 0.0;
-            if seg.w.w > 1.5 { core = seg.w.x * wc_smooth(WC_VERGE, 0.0, d); }
-            pull = wc_arm(seg.a.y, d, core, d);
+            var bare = 0.0;
+            if seg.w.w > 1.5 { bare = seg.w.x * wc_smooth(WC_VERGE, 0.0, d); }
+            pull = wc_arm(seg.a.y, d, bare, d);
+            // A feather longer than WC_MAX_REACH mixes the plot's height into the land.
+            let feather = select(seg.b.y, seg.b.z, seg.w.w > 1.5);
+            if feather > WC_MAX_REACH {
+                let t = clamp(d / feather, 0.0, 1.0);
+                let share = wc_smooth(0.0, 1.0, t);
+                land = seg.a.y + (land - seg.a.y) * share;
+                own *= share;
+                tilt = max(tilt, abs(natural - seg.a.y) * 6.0 * t * (1.0 - t) / feather);
+            }
         } else {
             let near = wc_segment_near(seg, p);
             pull = wc_arm(near.height, near.distance - near.half - WC_VERGE, wc_smooth(near.half + WC_VERGE, near.half, near.distance), near.distance);
@@ -218,33 +237,27 @@ fn wc_apply(x: f32, z: f32, s_in: TerrainSample) -> TerrainSample {
         let same = seg.w.w < 0.5 && last != 0xffffffffu && last + 1u == k && last_track == seg.w.z;
         last = k;
         last_track = select(seg.w.z, -1.0, seg.w.w > 0.5);
-        if same && n > 0u {
-            if pull.distance < pulls[n - 1u].distance { pulls[n - 1u] = pull; }
+        if same {
+            if pull.distance < q.distance { q = pull; }
             continue;
         }
-        if n == WC_MAX_ARMS { continue; }
-        pulls[n] = pull;
-        n++;
+        if open {
+            if q.y - q.band > lo { lo = q.y - q.band; lo_slope = q.slope; }
+            if q.y + q.band < hi { hi = q.y + q.band; hi_slope = q.slope; }
+            core = max(core, q.core);
+            tight = min(tight, q.band);
+        }
+        q = pull;
+        open = true;
     }
-    if n == 0u { return s; }
-    let land = s.pos.y - s.water;
-    var lo = -3.4e38;
-    var hi = 3.4e38;
-    var lo_slope = 0.0;
-    var hi_slope = 0.0;
-    var core = 0.0;
-    var tight = 3.4e38;
-    for (var i = 0u; i < n; i++) {
-        let q = pulls[i];
-        if q.y - q.band > lo { lo = q.y - q.band; lo_slope = q.slope; }
-        if q.y + q.band < hi { hi = q.y + q.band; hi_slope = q.slope; }
-        core = max(core, q.core);
-        tight = min(tight, q.band);
-    }
+    if q.y - q.band > lo { lo = q.y - q.band; lo_slope = q.slope; }
+    if q.y + q.band < hi { hi = q.y + q.band; hi_slope = q.slope; }
+    core = max(core, q.core);
+    tight = min(tight, q.band);
     let k = min(0.5 * tight, 2.0);
     var y = 0.0;
     if lo > hi { y = 0.5 * (lo + hi); } else { y = wc_smin(wc_smax(land, lo, k), hi, k); }
-    let moved = abs(y - land);
+    let moved = abs(y - natural);
     let pull = max(wc_smooth(0.0, 0.5, moved), core);
     if pull <= 0.0 { return s; }
     s.pos.x += (x - s.pos.x) * pull;
@@ -254,10 +267,10 @@ fn wc_apply(x: f32, z: f32, s_in: TerrainSample) -> TerrainSample {
     s.film *= 1.0 - core;
     if s.water == 0.0 { s.current = vec2<f32>(0.0); }
     s.pos.y = y + s.water;
-    var slope = 0.0;
+    var slope = tilt;
     if y > land + 1e-3 { slope = lo_slope; } else if y < land - 1e-3 { slope = hi_slope; }
     let bank_up = 1.0 / sqrt(1.0 + slope * slope);
-    s.up = max(s.up + (bank_up - s.up) * wc_smooth(0.0, 0.5, moved), s.up * (1.0 - core) + core);
+    s.up = max(s.up + (bank_up - s.up) * max(wc_smooth(0.0, 0.5, abs(y - land)), 1.0 - own), s.up * (1.0 - core) + core);
     s.wet *= 1.0 - core;
     s.snow *= 1.0 - 0.7 * core;
     s.moor *= 1.0 - core;

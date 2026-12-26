@@ -93,6 +93,11 @@ pub(crate) struct Damage {
     report:Option<(wgpu::Buffer,Vec<usize>)>,
     /// Last encode_maps: per request, whether it redrew in full and its scroll (diagnostic).
     pub last_force:Vec<(bool,[i32;2])>,
+    /// Skinned bodies took another pose since the last encode_maps: their
+    /// bounds are damaged once. Set before encode_maps, which clears it.
+    pub posed:bool,
+    /// `Lighting::small_caster_texels` of the levels being drawn.
+    pub small_texels:f32,
 }
 impl Damage {
     /// Counts: source instances, voxel instances, forest branch slots, first
@@ -153,7 +158,7 @@ impl Damage {
                 multisample:Default::default(),fragment:Some(wgpu::FragmentState {module:&scroll_module,entry_point:Some("fs"),compilation_options:Default::default(),targets:&[]}),multiview_mask:None,cache:gpu.pipeline_cache(),
             });
             let scroll_pending_tiles=!crate::switches::SUN_DITHER_TEXEL.on();
-            Self {scroll,scroll_pending_tiles,scroll_layout,scroll_scratch:Vec::new(),slot_scratch:None,scroll_uniform,clear,mask,uniform,bind,reset:pipeline("reset"),track:pipeline("track"),slots,counts,report_enabled,report:None,last_force:Vec::new()}
+            Self {scroll,scroll_pending_tiles,scroll_layout,scroll_scratch:Vec::new(),slot_scratch:None,scroll_uniform,clear,mask,uniform,bind,reset:pipeline("reset"),track:pipeline("track"),slots,counts,report_enabled,report:None,last_force:Vec::new(),posed:false,small_texels:0.}
         })
     }
     /// Run after source/voxel materialization. `epoch` covers asset/material,
@@ -224,7 +229,7 @@ impl Damage {
         }
         for (slot,done) in requested.iter().enumerate() {if !done {self.slots[slot].key=None;self.slots[slot].pending=false;}}
         let count=maps.iter().map(|m|m.slot+1).max().unwrap_or(0);
-        write(0,&self.counts);write(16,&[count as u32,u32::from(any_force),0,0]);
+        write(0,&self.counts);write(16,&[count as u32,u32::from(any_force),u32::from(std::mem::take(&mut self.posed)),self.small_texels.to_bits()]);
         gpu.queue.write_buffer(&self.uniform,0,&state);
         if self.report_enabled {enc.clear_buffer(&self.mask,MASK_BYTES*MAX_MAPS as u64,Some(COUNTER_BYTES));}
         let mut pass=enc.begin_compute_pass(&wgpu::ComputePassDescriptor {label:Some("shadow damage"),..Default::default()});
@@ -601,6 +606,68 @@ impl Damage {
         let (drawn,mask)=run(Mat4::from_translation(glam::Vec3::new(0.,0.,0.01)),true);
         assert!(!drawn,"a depth range change keeps a deferred level deferred");
         assert_eq!(mask,before,"and its pending damage");
+    }
+    #[test]
+    #[ignore="skinned shadow damage GPU fixture; lavapipe supported"]
+    fn a_new_pose_damages_only_its_own_bounds_and_a_non_caster_nothing() {
+        use wgpu::util::DeviceExt;
+        let gpu=Gpu::new().unwrap();
+        let upload=|data:&[u8]|gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {label:Some("damage fixture"),contents:data,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST});
+        let mut source=[crate::scene::GpuInstance::zeroed();2];
+        for (s,x) in source.iter_mut().zip([-0.5,0.5]) {s.sphere=[x,0.,0.5,0.04];s.cluster_count=1;}
+        source[0].flags=crate::scene::SKINNED;
+        let sources=upload(bytemuck::cast_slice(&source));let volumes=upload(&[0;96]);let choices=upload(&[0;8]);
+        let mut damage=Damage::new(&gpu,&sources,&volumes,&choices,[2,1,0,0]).unwrap();
+        let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("damage read"),size:MASK_BYTES,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
+        let mut run=|posed:bool| {
+            damage.posed=posed;
+            let mut enc=gpu.device.create_command_encoder(&Default::default());
+            damage.encode(&gpu,&mut enc,Mat4::IDENTITY,1,64).unwrap();
+            enc.copy_buffer_to_buffer(&damage.mask,0,&read,0,MASK_BYTES);gpu.submit([enc.finish()]);
+            let(tx,rx)=std::sync::mpsc::channel();read.slice(..).map_async(wgpu::MapMode::Read,move|r|{tx.send(r).unwrap();});gpu.wait();rx.recv().unwrap().unwrap();
+            let words=bytemuck::cast_slice::<u8,u32>(&read.slice(..).get_mapped_range().unwrap()).to_vec();read.unmap();words
+        };
+        let dirty=|mask:&[u32],x:u32|mask[((32*64+x)>>5)as usize]&(1<<((32*64+x)&31))!=0;
+        run(false);
+        assert!(run(false).iter().all(|&w|w==0),"the same pose keeps the map");
+        let mask=run(true);assert!(dirty(&mask,16)&&!dirty(&mask,48),"only the body");
+        assert!(run(false).iter().all(|&w|w==0));
+        // It stops casting: its tiles are redrawn once, and then nothing it does matters.
+        source[0].flags|=crate::scene::NO_SHADOW;gpu.queue.write_buffer(&sources,0,bytemuck::cast_slice(&source));
+        assert!(dirty(&run(true),16),"the shadow it had goes");
+        assert!(run(true).iter().all(|&w|w==0));
+        source[0].sphere[0]=0.;gpu.queue.write_buffer(&sources,0,bytemuck::cast_slice(&source));
+        assert!(run(true).iter().all(|&w|w==0),"it moves without a shadow");
+        source[0].flags=crate::scene::SKINNED;gpu.queue.write_buffer(&sources,0,bytemuck::cast_slice(&source));
+        let mask=run(false);assert!(dirty(&mask,32)&&!dirty(&mask,48),"it casts again");
+    }
+    #[test]
+    #[ignore="small caster damage GPU fixture; lavapipe supported"]
+    fn what_a_coarse_level_leaves_out_damages_it_no_more() {
+        use wgpu::util::DeviceExt;
+        let gpu=Gpu::new().unwrap();
+        let upload=|data:&[u8]|gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {label:Some("damage fixture"),contents:data,usage:wgpu::BufferUsages::STORAGE|wgpu::BufferUsages::COPY_DST});
+        // Two metres a map of 64 texels: 32 a metre is a fine level, a
+        // twentieth of that a coarse one.
+        let mut source=crate::scene::GpuInstance::zeroed();source.sphere=[0.,0.,0.5,0.1];source.cluster_count=1;
+        let sources=upload(bytemuck::bytes_of(&source));let volumes=upload(&[0;96]);let choices=upload(&[0;8]);
+        let mut damage=Damage::new(&gpu,&sources,&volumes,&choices,[1,1,0,0]).unwrap();
+        let read=gpu.device.create_buffer(&wgpu::BufferDescriptor {label:Some("damage read"),size:MASK_BYTES,usage:wgpu::BufferUsages::COPY_DST|wgpu::BufferUsages::MAP_READ,mapped_at_creation:false});
+        let mut moved=|damage:&mut Damage,vp:Mat4,x:f32,flags:u32| {
+            source.sphere[0]=x;source.flags=flags;gpu.queue.write_buffer(&sources,0,bytemuck::bytes_of(&source));
+            let mut enc=gpu.device.create_command_encoder(&Default::default());
+            damage.encode(&gpu,&mut enc,vp,1,64).unwrap();
+            enc.copy_buffer_to_buffer(&damage.mask,0,&read,0,MASK_BYTES);gpu.submit([enc.finish()]);
+            let(tx,rx)=std::sync::mpsc::channel();read.slice(..).map_async(wgpu::MapMode::Read,move|r|{tx.send(r).unwrap();});gpu.wait();rx.recv().unwrap().unwrap();
+            let marked=bytemuck::cast_slice::<u8,u32>(&read.slice(..).get_mapped_range().unwrap()).iter().any(|&w|w!=0);read.unmap();marked
+        };
+        let coarse=Mat4::from_scale(glam::Vec3::new(0.05,0.05,1.));
+        for (vp,texels,flags,marks) in [(coarse,0.,0,true),(coarse,10.,0,false),(coarse,10.,1<<24,true),(Mat4::IDENTITY,10.,0,true)] {
+            damage.small_texels=texels;
+            moved(&mut damage,vp,0.,flags);moved(&mut damage,vp,0.,flags);
+            assert!(!moved(&mut damage,vp,0.,flags));
+            assert_eq!(moved(&mut damage,vp,0.5,flags),marks,"{texels} texels, flags {flags}");
+        }
     }
     #[test]
     fn reuse_requires_exact_xy_and_the_same_light_axis() {

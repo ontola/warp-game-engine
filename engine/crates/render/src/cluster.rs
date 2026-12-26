@@ -130,6 +130,17 @@ fn protect_surface_orientation(part: &Part<'_>, groups: &mut [[f32; 5]], pending
 mod terrain_policy_tests {
     use super::*;
     #[test]
+    fn fixed_levels_get_coarser_over_the_same_vertices() {
+        let ball = crate::primitives::sphere(3, 32, 48);
+        let full = ClusterMesh::build_fixed(&[ball.part()], [0.0, 0.0, 0.0, 1.0]);
+        let mesh = ClusterMesh::build_fixed_levels(&[ball.part()], [0.0, 0.0, 0.0, 1.0], &[0.01, 0.03, 0.12]);
+        assert_eq!(mesh.vertices.len(), full.vertices.len());
+        let triangles = |error: f32| mesh.clusters.iter().filter(|c| c.own_error <= error && error < c.parent_error).map(|c| c.tri_count).sum::<u32>();
+        assert_eq!(triangles(0.0), full.clusters.iter().map(|c| c.tri_count).sum::<u32>());
+        for (near, far) in [(0.0, 0.01), (0.01, 0.03), (0.03, 0.12)] { assert!(triangles(far) * 4 < triangles(near) * 3 && triangles(far) >= 4, "{far}: {} of {}", triangles(far), triangles(near)); }
+    }
+
+    #[test]
     fn road_corridor_keeps_source_triangles_in_coarsest_terrain_cut() {
         let n=33usize;
         let vertices:Vec<_>=(0..n).flat_map(|z|(0..n).map(move|x|Vertex {
@@ -531,7 +542,14 @@ impl ClusterMesh {
     /// space. It is used for the mesh and every cluster's culling/LOD bounds.
     /// Indices must form complete triangles and refer to vertices in their part.
     pub fn build_fixed(parts: &[Part], sphere: [f32; 4]) -> ClusterMesh {
-        const MAX_VERTS: usize = 256;
+        Self::build_fixed_levels(parts, sphere, &[])
+    }
+
+    /// [`Self::build_fixed`] with coarser levels for further off, each part
+    /// whole at one level at a time. A level is the error it may have, in mesh
+    /// units and growing; it keeps the source's vertices, so skinning data
+    /// serves every level. What a level hardly saves is left out.
+    pub fn build_fixed_levels(parts: &[Part], sphere: [f32; 4], levels: &[f32]) -> ClusterMesh {
         assert!(sphere.iter().all(|v| v.is_finite()) && sphere[3] >= 0.0,
             "fixed mesh bounds must be a finite sphere with nonnegative radius");
         let mut out = ClusterMesh { sphere, ..Default::default() };
@@ -541,47 +559,68 @@ impl ClusterMesh {
                 "fixed mesh index is outside its part's vertices");
             let base = out.vertices.len() as u32;
             out.vertices.extend_from_slice(part.vertices);
-            let mut at = 0;
-            while at < part.indices.len() {
-                let first_vert = out.cluster_verts.len() as u32;
-                let first_tri = out.tris.len() as u32;
-                let mut local = std::collections::HashMap::<u32, u32>::with_capacity(MAX_VERTS);
-                while at < part.indices.len() && out.tris.len() - (first_tri as usize) < MAX_TRIS {
-                    let triangle = &part.indices[at..at + 3];
-                    let added = triangle.iter().enumerate().filter(|&(k, index)|
-                        !local.contains_key(index) && !triangle[..k].contains(index)).count();
-                    if local.len() + added > MAX_VERTS { break; }
-                    let mut packed = 0;
-                    for (k, &index) in triangle.iter().enumerate() {
-                        let next = local.len() as u32;
-                        let cluster_index = *local.entry(index).or_insert_with(|| {
-                            out.cluster_verts.push(base + index);
-                            next
-                        });
-                        packed |= cluster_index << (k * 8);
-                    }
-                    out.tris.push(packed);
-                    at += 3;
+            // Every level's own error, and its triangles.
+            let mut cuts = vec![(0.0f32, part.indices.to_vec())];
+            if !levels.is_empty() && !part.indices.is_empty() {
+                let adapter = meshopt::VertexDataAdapter::new(bytemuck::cast_slice(part.vertices), std::mem::size_of::<Vertex>(), 0).expect("vertex adapter");
+                for &error in levels {
+                    let (last, from) = cuts.last().unwrap();
+                    let simple = meshopt::simplify(part.indices, &adapter, 0, error, meshopt::SimplifyOptions::ErrorAbsolute, None);
+                    if error > *last && simple.len() * 4 < from.len() * 3 { cuts.push((error, simple)); }
                 }
-                out.clusters.push(GpuCluster {
-                    cull: sphere,
-                    parent: sphere,
-                    own: sphere,
-                    // A source leaf with no replacement is selected at every
-                    // LOD threshold, matching the renderer's terminal sentinel.
-                    parent_error: f32::MAX,
-                    own_error: 0.0,
-                    first_tri,
-                    tri_count: out.tris.len() as u32 - first_tri,
-                    first_vert,
-                    material: part.material,
-                    depth: 0,
-                    order: 0,
-                });
             }
+            for k in 0..cuts.len() {
+                // The coarsest is selected at every LOD threshold above its
+                // own, matching the renderer's terminal sentinel.
+                let parent = cuts.get(k + 1).map_or(f32::MAX, |c| c.0);
+                out.push_fixed(base, &cuts[k].1, part.material, sphere, cuts[k].0, parent, k as u32);
+            }
+            out.levels = out.levels.max(cuts.len() as u32);
         }
-        out.levels = u32::from(!out.clusters.is_empty());
+        if out.clusters.is_empty() { out.levels = 0; }
         out
+    }
+
+    /// Cut a part's triangles into clusters of one level.
+    #[allow(clippy::too_many_arguments)]
+    fn push_fixed(&mut self, base: u32, indices: &[u32], material: u32, sphere: [f32; 4], own_error: f32, parent_error: f32, depth: u32) {
+        const MAX_VERTS: usize = 256;
+        let mut at = 0;
+        while at < indices.len() {
+            let first_vert = self.cluster_verts.len() as u32;
+            let first_tri = self.tris.len() as u32;
+            let mut local = std::collections::HashMap::<u32, u32>::with_capacity(MAX_VERTS);
+            while at < indices.len() && self.tris.len() - (first_tri as usize) < MAX_TRIS {
+                let triangle = &indices[at..at + 3];
+                let added = triangle.iter().enumerate().filter(|&(k, index)|
+                    !local.contains_key(index) && !triangle[..k].contains(index)).count();
+                if local.len() + added > MAX_VERTS { break; }
+                let mut packed = 0;
+                for (k, &index) in triangle.iter().enumerate() {
+                    let next = local.len() as u32;
+                    let cluster_index = *local.entry(index).or_insert_with(|| {
+                        self.cluster_verts.push(base + index);
+                        next
+                    });
+                    packed |= cluster_index << (k * 8);
+                }
+                self.tris.push(packed);
+                at += 3;
+            }
+            self.clusters.push(GpuCluster {
+                cull: sphere,
+                parent: sphere,
+                own: sphere,
+                parent_error,
+                own_error,
+                first_tri,
+                tri_count: self.tris.len() as u32 - first_tri,
+                first_vert,
+                material,
+                depth,
+                order: 0,
+            });
+        }
     }
 
     pub fn build_with_policy(parts: &[Part], policy: impl Fn(&Part<'_>) -> SimplificationPolicy) -> ClusterMesh {
@@ -851,6 +890,47 @@ impl ClusterMesh {
         self.join_coarse(coarse, error, true)
     }
 
+    /// Two authored levels and nothing between them: `near` whole, and `far` as soon
+    /// as `error` metres project to at most the view's LOD threshold. For models of
+    /// flat shapes standing just off each other (a facade with its windows): edge
+    /// collapse finds those shapes free to lose and leaves a blank wall.
+    /// Clusters keep their own bounds, so the hidden side of a house is culled.
+    pub fn build_near_and_far(near: &[Part], far: &[Part], error: f32) -> ClusterMesh {
+        let (near, far) = (Self::build(near).leaves(), Self::build(far).leaves());
+        let bounds: Vec<_> = near.clusters.iter().chain(&far.clusters).map(|c| c.cull).collect();
+        let mut out = near.with_coarse(far, error);
+        for (c, own) in out.clusters.iter_mut().zip(bounds) { c.cull = own; }
+        out.compact()
+    }
+
+    /// Only the vertices and triangles its clusters use: a joined mesh carries those
+    /// of the levels it never draws, and all vertices of a scene share one buffer.
+    pub fn compact(mut self) -> ClusterMesh {
+        let (vertices, corners, tris) = (std::mem::take(&mut self.vertices), std::mem::take(&mut self.cluster_verts), std::mem::take(&mut self.tris));
+        let mut moved = vec![u32::MAX; vertices.len()];
+        for c in &mut self.clusters {
+            let own = &tris[c.first_tri as usize..(c.first_tri + c.tri_count) as usize];
+            let used = own.iter().map(|t| (t & 255).max(t >> 8 & 255).max(t >> 16 & 255)).max().map_or(0, |k| k + 1);
+            let first = c.first_vert as usize;
+            c.first_tri = self.tris.len() as u32;
+            self.tris.extend_from_slice(own);
+            c.first_vert = self.cluster_verts.len() as u32;
+            for &v in &corners[first..first + used as usize] {
+                if moved[v as usize] == u32::MAX { moved[v as usize] = self.vertices.len() as u32; self.vertices.push(vertices[v as usize]); }
+                self.cluster_verts.push(moved[v as usize]);
+            }
+        }
+        self
+    }
+
+    /// Full detail alone, for every distance until a coarse mesh is joined to it.
+    pub fn leaves(mut self) -> ClusterMesh {
+        self.clusters.retain(|c| c.own_error == 0.0);
+        for c in &mut self.clusters { c.parent_error = f32::MAX; }
+        self.levels = 1;
+        self
+    }
+
     fn join_coarse(mut self, coarse: ClusterMesh, error: f32, keep_hierarchy: bool) -> ClusterMesh {
         if self.clusters.is_empty() || coarse.clusters.is_empty() || !error.is_finite() || error <= 0.0 {
             return self;
@@ -925,6 +1005,19 @@ mod fixed_topology_tests {
                         mesh.cluster_verts[cluster.first_vert as usize + ((packed >> (k * 8)) & 255) as usize]))
                 })
         }).collect()
+    }
+
+    #[test]
+    fn a_compacted_mesh_draws_the_same_from_fewer_vertices() {
+        let (a, b) = (vertices(9, 0.0), vertices(6, 20.0));
+        let near = ClusterMesh::build_fixed(&[Part { vertices: &a, indices: &[0, 1, 2, 6, 7, 8], material: 1 }], [0.0; 4]);
+        let far = ClusterMesh::build_fixed(&[Part { vertices: &b, indices: &[3, 4, 5], material: 2 }], [0.0; 4]);
+        let joined = near.with_coarse(far, 0.1);
+        let shape = |m: &ClusterMesh| triangles(m).into_iter().map(|(k, t)| (k, t.map(|v| m.vertices[v as usize].pos))).collect::<Vec<_>>();
+        let (before, all) = (shape(&joined), joined.vertices.len());
+        let after = joined.compact();
+        assert_eq!((all, after.vertices.len()), (15, 9));
+        assert_eq!(shape(&after), before);
     }
 
     #[test]

@@ -195,8 +195,8 @@ pub fn footprint(zoom: f32) -> f32 {
     SHARE[i] + (SHARE[i + 1] - SHARE[i]) * (t - i as f32)
 }
 
-/// How much closer than the widest a zoom step looks.
-pub fn magnified(zoom: f32) -> f32 { let k = rotorwash::TADS_FOV; k[0] / k[(zoom.round().max(0.0) as usize).min(k.len() - 1)] }
+/// How much closer than the widest a zoom looks.
+pub fn magnified(zoom: f32) -> f32 { rotorwash::field_of_view(0.0) / rotorwash::field_of_view(zoom) }
 
 /// The nose sight's field of regard: the camera's footprint and the gun's cross.
 fn regard(pen: &mut Pen, world: &World, c: Vec2, r: Vec2, line: Vec2) {
@@ -279,17 +279,18 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
     // Route.
     let base = to_screen(Vec2::new(world.plan.base.x, world.plan.base.z));
     pen.ring(base, 11.0, 3.0, CYAN);
-    // The road the escort drives.
-    if let Some(e) = &world.plan.escort {
-        let steps = (e.road.length() / 120.0).ceil().max(1.0) as usize;
-        let on = |k: usize| { let p = e.road.at(e.road.length() * k as f32 / steps as f32).0; to_screen(Vec2::new(p.x, p.z)) };
+    // The road the car, or the column, drives.
+    if let Some(road) = world.plan.escort.as_ref().map(|e| &e.road).or(world.plan.column.as_ref().map(|c| &c.road)) {
+        let steps = (road.length() / 120.0).ceil().max(1.0) as usize;
+        let on = |k: usize| { let p = road.at(road.length() * k as f32 / steps as f32).0; to_screen(Vec2::new(p.x, p.z)) };
         for k in 0..steps { pen.line(on(k), on(k + 1), 3.0, WHITE); }
     }
     let mut last = base;
     for (i, w) in world.plan.waypoints.iter().enumerate() {
         let p = to_screen(Vec2::new(w.pos.x, w.pos.z));
         let active = i == world.progress.waypoint;
-        let colour = if active { MAGENTA } else { CYAN };
+        // The car they escort is a friend, not a place on the route.
+        let colour = if active && world.plan.escort.is_none() { MAGENTA } else { CYAN };
         pen.line(last, p, 3.5, colour);
         if i + 1 == world.plan.waypoints.len() { pen.ring(p, (world.plan.objective_radius * px).max(12.0), 3.0, colour); }
         else { for k in 0..4 { let q = |k: i32| p + [Vec2::Y, Vec2::X, -Vec2::Y, -Vec2::X][k as usize % 4] * 12.0; pen.line(q(k), q(k + 1), 3.0, colour); } }
@@ -302,7 +303,15 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
     // Known targets near the objective, once within 3 km.
     let obj = Vec2::new(world.plan.objective.x, world.plan.objective.z);
     if me.distance(obj) < 3000.0 {
-        for t in world.plan.targets.iter().filter(|t| t.present) {
+        // Somewhere in there, says command.
+        for a in world.plan.areas.iter().filter(|a| a.told) {
+            let p = to_screen(Vec2::new(a.at.x, a.at.z));
+            let r = p.distance(to_screen(Vec2::new(a.at.x + a.radius, a.at.z)));
+            for k in 0..14 { let q = |t: f32| p + Vec2::from_angle(t * std::f32::consts::TAU / 14.0) * r; pen.line(q(k as f32), q(k as f32 + 0.55), 3.0, RED); }
+            pen.text("?", [p.x, p.y - 2.0], 30.0, RED, TextAlign::Center);
+        }
+        for (k, t) in world.plan.targets.iter().enumerate().filter(|(_, t)| t.present) {
+            if t.alive() && !world.in_sight(k) { continue; }
             let p = to_screen(Vec2::new(t.pos.x, t.pos.z));
             let d = 7.0;
             if t.kind == rotorwash::mission::TargetKind::Car && t.standing() { pen.ring(p, 9.0, 4.0, CYAN); }
@@ -317,14 +326,15 @@ fn map_page(pen: &mut Pen, world: &World, range: f32, relief: Option<&Relief>) {
     pen.boxed(format!("{:03}", degrees(heading)), [256.0, 30.0], 84.0, 36.0, WHITE);
     pen.boxed(format!("{:.1}", range / 1000.0), [44.0, 256.0], 72.0, 28.0, WHITE);
     if let Some(w) = world.plan.waypoints.get(world.progress.waypoint) {
+        let colour = if world.plan.escort.is_some() { CYAN } else { MAGENTA };
         let d = Vec2::new(w.pos.x, w.pos.z) - me;
         let brg = degrees(d.x.atan2(-d.y));
         pen.rect([332.0, 6.0, 176.0, 92.0], [0.0, 0.0, 0.0, 0.8]);
-        pen.text(&w.name, [500.0, 24.0], 26.0, MAGENTA, TextAlign::Right);
-        pen.text(format!("{brg:03}  {:.1} KM", d.length() / 1000.0), [500.0, 53.0], 26.0, MAGENTA, TextAlign::Right);
+        pen.text(&w.name, [500.0, 24.0], 26.0, colour, TextAlign::Right);
+        pen.text(format!("{brg:03}  {:.1} KM", d.length() / 1000.0), [500.0, 53.0], 26.0, colour, TextAlign::Right);
         let speed = b.vel.length();
         let eta = if speed > 5.0 { let t = d.length() / speed; format!("{:.0}:{:02.0}", (t / 60.0).floor(), t % 60.0) } else { "--:--".into() };
-        pen.text(eta, [500.0, 82.0], 26.0, MAGENTA, TextAlign::Right);
+        pen.text(eta, [500.0, 82.0], 26.0, colour, TextAlign::Right);
     }
 }
 
@@ -403,7 +413,7 @@ pub fn state(world: &World, seat: Seat, i: usize) -> String {
             "head_aim" => if world.head_aim { "ON" } else { "OFF" }.into(),
             "tads_lock" => if world.locked().is_some() { "LOCKED" } else { "FREE" }.into(),
             "vision" => world.vision[seat.index()].label().into(),
-            "tads_zoom" => ["WIDE", "MEDIUM", "NARROW", "CLOSE"][world.tads_fov].into(),
+            "tads_zoom" => format!("x{:.0}", magnified(world.tads_zoom)),
             _ => String::new(),
         },
     }
@@ -554,6 +564,6 @@ pub fn tedac(list: &mut HudDrawList, world: &World) {
     let head = world.sight == rotorwash::Sight::Head;
     pen.text(if head { "SIGHT HEAD" } else { "SIGHT TADS" }, [14.0, 26.0], 32.0, GREEN, TextAlign::Left);
     pen.text(world.vision[Seat::Gunner.index()].label(), [498.0, 26.0], 32.0, GREEN, TextAlign::Right);
-    pen.text(["WIDE", "MEDIUM", "NARROW", "ZOOM"][world.tads_fov], [14.0, h - 24.0], 32.0, GREEN, TextAlign::Left);
+    pen.text(format!("x{:.0}", magnified(world.tads_zoom)), [14.0, h - 24.0], 32.0, GREEN, TextAlign::Left);
     pen.text(if armed { format!("GUN {}", world.rounds_left) } else { "SAFE".into() }, [498.0, h - 24.0], 32.0, gun, TextAlign::Right);
 }

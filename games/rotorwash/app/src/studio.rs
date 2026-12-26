@@ -29,19 +29,22 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
     if let Some(e) = &def.escort {
         let first = plan.targets.len();
         let road = rotorwash::escort::Road::new(vec![Vec3::new(-300.0, 0.0, 0.0), Vec3::new(-300.0, 0.0, -400.0)]);
-        plan = plan.with_escort(e, road, false, |_, _| 0.0);
+        plan = plan.with_escort(e, road.clone(), false, |_, _| 0.0);
+        if let Some(c) = &def.column { plan = plan.with_column(c, road, false, |_, _| 0.0); }
         for (k, t) in plan.targets.iter_mut().enumerate().skip(first) { t.present = true; t.put(Vec3::new(-300.0 + (k - first) as f32 * 4.0, 0.0, -60.0), 0.5, 0.0); t.still(); }
     }
+    // Here all of them are there at once.
+    plan.sorties.clear();
     // One of every house.
     use rotorwash::village::{House, HouseKind};
-    plan.houses = [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Chalet].into_iter().enumerate()
-        .map(|(k, kind)| House { kind, at: Vec3::new(400.0 + k as f32 * 18.0, 0.0, 0.0), heading: 0.0, paint: (k % 3) as u8 }).collect();
+    plan.houses = [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Hotel, HouseKind::Flats, HouseKind::Tower, HouseKind::Terrace, HouseKind::Office].into_iter().enumerate()
+        .map(|(k, kind)| House { kind, at: Vec3::new(400.0 + k as f32 * 45.0, 0.0, 0.0), heading: 0.0, paint: (k % 3) as u8 }).collect::<Vec<_>>().into();
     let mut world = World::new(cockpit.clone(), plan);
     let mut scene = Scene::default();
     let ground = scene.add_material(Material { tint: [0.16, 0.19, 0.10], layer: -1, roughness: 0.95, flags: 0, scale: 1.0, metal: 0.0 });
     let floor = scene.add_mesh(&render::primitives::quad(ground).mesh());
     scene.add_instance(floor, glam::Affine3A::from_scale_rotation_translation(Vec3::splat(9000.0), glam::Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), Vec3::ZERO));
-    let layout = rig::build(&mut scene, &cockpit, &world, &opts.assets)?;
+    let layout = rig::build(&mut scene, &cockpit, &world, None, &opts.assets)?;
     eprintln!("{} triangles with their coarser levels, {} vertices, {} texture layers", scene.tris.len(), scene.vertices.len(), scene.textures.len());
     scene.sky = Some(render::primitives::gradient_sky([3800.0, 5000.0, 7200.0], [10500.0, 10800.0, 11000.0], [1500.0, 1700.0, 1100.0]));
     let light = Lighting { sun_dir: Vec3::new(0.45, 0.62, -0.35).normalize(), sun_lux: 80_000.0, sky_lux: 14_000.0, ev100: 14.0, ..Default::default() };
@@ -92,6 +95,25 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 for _ in 0..1200 { wrecks.tick(|_, _| 0.0); }
                 continue;
             }
+            // `watch X Y Z`: an aircraft there, they have followed it for a while.
+            "watch" => { for _ in 0..600 { wrecks.bodies.watch(&world.plan.targets, |_| None, Vec3::new(number(1)?, number(2)?, number(3)?), std::iter::empty()); } continue; }
+            // `fell K FORCE SECONDS`: a shell bursts beside man K, and he lies
+            // there that long.
+            "fell" => {
+                let k = number(1)? as usize;
+                let t = world.plan.targets[k].clone();
+                let floor = t.pos.y;
+                world.plan.targets[k].health = 0.0;
+                wrecks.bodies.fell(k, &t, t.pos + Vec3::new(-0.9, 0.15, 0.7), number(2)?, |_, _| floor);
+                for _ in 0..(number(3)? * rotorwash::TICK_HZ) as usize { wrecks.bodies.tick(&|_, _| floor); }
+                continue;
+            }
+            // `idle SECONDS [near]`: the men live on, the helicopter far off or near.
+            "idle" => {
+                let eye = world.plan.targets.last().unwrap().pos + if parts.get(2) == Some(&"near") { Vec3::new(120.0, 60.0, -160.0) } else { Vec3::X * 5_000.0 };
+                for _ in 0..(number(1)? * rotorwash::TICK_HZ) as usize { wrecks.bodies.watch(&world.plan.targets, |_| None, eye, std::iter::empty()); }
+                continue;
+            }
             "cold" => { wake = Wake::default(); world = World::new(cockpit.clone(), world.plan.clone()); wake.tick(&world); continue; }
             "press" => {
                 let seat = if parts[1] == "gunner" { Seat::Gunner } else { Seat::Pilot };
@@ -135,10 +157,20 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
                 watch.flir = u8::from(parts.get(3) == Some(&"hot"));
                 (Camera { pos: t.pos + Vec3::new(7.0, 3.2, -8.0), target: t.pos + Vec3::Y * 1.3, fov_y: 0.8, near: 0.1 }, Vec3::Y)
             }
+            // `man K YAW PATH`: a man on foot from close by, YAW round him.
+            "man" => {
+                let t = &world.plan.targets[number(1)? as usize];
+                watch.flir = u8::from(parts.get(4) == Some(&"hot"));
+                let out = Vec3::from(glam::Affine3A::from_rotation_y(-t.heading + number(2)?.to_radians()).transform_vector3(Vec3::new(0.0, 0.16, -1.0)));
+                let far = number(5).unwrap_or(3.2);
+                (Camera { pos: t.pos + Vec3::Y * if far < 2.0 { 1.5 } else { 0.95 } + out * far, target: t.pos + Vec3::Y * if far < 2.0 { 1.5 } else { 0.95 }, fov_y: 0.62, near: 0.05 }, Vec3::Y)
+            }
             // `house K PATH`: one of the village's houses, from its front.
             "house" => {
-                let at = world.plan.houses.get(number(1)? as usize).ok_or(format!("{shot}: no such house"))?.at;
-                (Camera { pos: at + Vec3::new(12.0, 7.0, -21.0), target: at + Vec3::Y * 4.2, fov_y: 0.8, near: 0.1 }, Vec3::Y)
+                let house = world.plan.houses.get(number(1)? as usize).ok_or(format!("{shot}: no such house"))?;
+                // The tall ones from further off.
+                let (at, far) = (house.at, (house.kind.size().2 / 8.0).max(1.0).powf(0.75));
+                (Camera { pos: at + Vec3::new(12.0, 7.0, -21.0) * far, target: at + Vec3::Y * 4.2 * far * 1.15, fov_y: 0.8, near: 0.1 }, Vec3::Y)
             }
             // `camp K PATH`: one of the things standing round them.
             "camp" => {
@@ -148,9 +180,10 @@ pub fn run(opts: &Options, shots: &str, size: Option<&str>) -> Result<(), String
             other => return Err(format!("--studio: {other}?")),
         };
         watch.tip = tip;
-        let path = if parts[0] == "pilot" || parts[0] == "gunner" { parts.get(3) } else { parts.get(2) }.ok_or(format!("{shot}: no path"))?;
+        let path = if matches!(parts[0], "pilot" | "gunner" | "man") { parts.get(3) } else { parts.get(2) }.ok_or(format!("{shot}: no path"))?;
         tick += 0.35;
         renderer.update_instances(&gpu, layout.first(), &layout.pose(&world, 1.0, &watch, &wake, &wrecks, tick))?;
+        layout.bend(&gpu, &renderer, &world, &wrecks, 1.0)?;
         renderer.set_camera_up_axes(&[up]);
         renderer.set_local_lights(&rig::strobe_lights(&world))?;
         for k in 0..8 {
