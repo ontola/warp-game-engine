@@ -1,0 +1,113 @@
+cue	start_48k	end_48k	generation_id	transcript
+p_check	0	81018	6Ft35NA0sipeb0zHMMC0	Front seat, how do you read?
+g_check	82458	184161	hQY91sU2AkSSHZsC0nAQ	Loud and clear. How about me?
+p_copy	185601	279801	YU0tQi3NqwhB1v724gJ3	Like you're sitting in my lap.
+g_lift	281241	394458	jKUoFtdpaA1zckpKuhSy	Clear on my side. You're good to lift.
+p_air	395898	504615	Mv75SfZ3bFh5nnOzG1YD	Command, Duo. We're airborne.
+c_brief	506055	697707	obHwKdQtd83MNO4hAHvj	Duo, Command. Cover the team at the ministry. Weapons tight.
+p_brief	699147	835410	9eIGI126MzNNKNKCAKhJ	Copy. Eyes on the square, hold fire.
+g_inbound	836850	957147	Wit31m6iP6QcoSyKrvWi	I'll take the rooftops. Can you watch the street?
+p_street	958587	1029114	vCgetd1oQuLNH6ckLPth	Yeah, I've got the street.
+p_here	1030554	1205490	HSwhCeVNTsCyhR9DNESy	Shield, Duo. We're overhead. How's it look down there?
+t_here	1206930	1509474	07RmVIE1z07O9HwZy7Q9	Duo, Shield. It's loud. They're packed in all the way to the steps.
+t_stage	1510914	1725594	OMmBgcKmhAaYx5kmj51L	We've got the VIP on stage. Check those roofs for me.
+g_stage	1727034	1903587	jKLpUsRI6CuYBnmOAUfc	Shield, Duo. We're looking. Keep your blue lights on.
+t_line	1905027	2122680	Nmqwpb1Ym5fagnYDdtW1	They've got rifles right across the street. Nobody's backing off.
+p_line	2124120	2208867	cqPzfZwxbDwpZlaS1e7X	Command, you getting this?
+c_wait	2210307	2331417	1XmWY8zOnCiGahrMf4wA	Affirm. Duo, hold your fire.
+t_warn	2332857	2555688	rRmsFxa1xUFSv6uLQtLR	Gunfire! Wait, wait. Straight up. They're firing in the air.
+c_warn	2557128	2699853	g7V0CwHPpubn26MIUgGN	Warning shots only. Hold fire, Duo.
+p_wait	2701293	2754000	gnWbcD4SPTxX0tnOZjnG	Holding fire.
+g_tense	2755440	2862951	PZbUe37taDC3lvbO9Vyx	There's nowhere for those people to go.
+p_tense	2864391	2961702	wfQXFrn9lFh8u9ASv5s4	Stay on that line of soldiers.
+t_aim	2963142	3070566	tPH6eYvmuwiFsCRmqaoo	Rifles coming down! Get back!
+t_shots	3072006	3176931	BbEpWwjz0GRFlCyVJjd8	Shots fired! Shots fired!
+c_free	3178371	3328746	RZ19ZmHehDUKwTX4SyUx	Duo, you're free to engage! Watch the civilians.
+g_copy	3330186	3434658	iuOVpxyzj1LhqMUdmoDG	Copy. Engaging the shooters.
+t_cover	3436098	3607524	pGpv5vh4pGHr714AuuDp	We've got the VIP behind the stage. We need a way out!
+p_cover	3608964	3726438	lSRzxnovn7DzAoGNa9xo	Shield, we're with you. Call your move.
+t_move	3727878	3885279	lVwbtTDz6hc8ZyWI37zC	Duo, moving! We're on foot, heading for the car!
+g_move	3886719	4020840	og4ZlW0ObrcUp6richmN	Shield, copy. Checking the street ahead.
+t_half	4022280	4199580	qwanYYqslrYR9ZKeI3Zt	Halfway there. Can you see past that corner?
+p_half	4201020	4322946	dwb8FtrHew4hoLyLVOJb	Stand by, Shield. Looking now.
+t_hurt	4324386	4414767	hAFRhIU9Ym1cqDIjW3eV	We're taking fire down here!
+t_dying	4416207	4555986	bylsKFHUomzJC9nfIX5M	VIP's hit! We need help, now!
+t_car	4557426	4681953	Fm2R3sCcQeokHWWxGdHB	VIP's in! Go, go, go!
+t_ours	4683393	4795620	U4nJA5kkSWRJqb7CA1t9	Cease fire! That's my team!
+t_close	4797060	4919577	t12lopqdIq9oyc1onS3L	Too close, Duo! Watch your fire!
+c_civ	4921017	5071284	j8Ug2NDk6VszNyYc0S1X	Duo, you hit civilians! Check your fire!
+c_abort	5072724	5194812	C7FbG9TKwcT4hVwWmgOk	Duo, break off. Mission aborted.
+d_hello	5196252	5345055	gHbjEPv4DWj36ZvTN0Cv	Duo, driver here. Standing by for pickup.
+d_board	5346495	5444952	XDPpPpepp3gIku3qCO81	Here they come. Doors open.
+d_ready	5446392	5541210	rZKCNOMTWZ0ahBpR1YJu	Ten seconds. Be ready.
+d_roll	5542650	5645085	TbW12EkAm3uiJoV721Ef	We're rolling. Stay with us, Duo.
+p_roll	5646525	5783445	OdOANLAUX6Dm4clfa4Xp	Right behind you. Call out anything you see.
+d_back	5784885	5858121	chFz43dVerMZYIh7eBTR	Gun truck behind us!
+d_left	5859561	5930724	UYCAstv55NQ6zqoB0yc1	Truck coming out on the left!
+d_right	5932164	5998983	X8piys5Awc0Oj6olfFci	Gun truck on the right!
+d_rocket	6000423	6091212	WyUdlxYFRTf1zWo2uiI2	That truck's got rockets!
+d_menleft	6092652	6186834	yGMBkTcjtaPMTguBfh9P	Riflemen up ahead, left side!
+d_menright	6188274	6263079	WWi6waKxkqY2aZ6BMppa	Men with rifles on the right!
+d_village	6264519	6392142	ewL8WcqnV2g7sLF3OKHK	Village coming up. Watch those windows.
+d_resort	6393582	6514746	4X3vlDlpbC67i5pK6LGB	Cutting between the towers. Don't lose me.
+d_hurt	6516186	6618366	a0HdehzwydUy5E6bhrk2	We can't take another hit like that!
+d_dying	6619806	6701196	SX5NgroI0G5lyRMlJzDo	We're losing the VIP!
+c_area	6702636	6859506	bbZ6NwaSYHcv3gVZUONj	Duo, check the marked area. Possible contacts.
+c_exact	6860946	6991749	y6KpQe5PIsspPvCxkCbP	Updated position on your map. Take another look.
+d_safe	6993189	7150947	VkjPUeIMeep1wxnC0sgd	We're clear. VIP's safe. Thanks, Duo.
+c_column	7152387	7360236	5BgVEq8ZwQVDFIEpI59r	Duo, column on the valley road. Keep them away from the safe house.
+g_column	7361676	7499286	PoCDXkl6u5gutkF6tbz3	Copy, Command. Looking for the lead vehicle.
+c_halt	7500726	7630230	EhJMWrSjoOpt70S88lVQ	Lead vehicle's blocking the road. They're stopped.
+c_shut	7631670	7712355	ozzOHUw2O52LgXNMMH81	They're boxed in, Duo.
+c_round	7713795	7829469	el1jMJqhkShlgb7E868D	They're getting around the wreck. Moving again.
+c_half	7830909	7924170	reAjMJGQpxJjCG5NzFF4	Column's halfway to the safe house.
+c_second	7925610	8021928	HzIvQbA0GjbSfyg6eH7l	Second group coming up behind them.
+t_near	8023368	8144148	FnNupx9qZfyakW3erbz7	Duo, we can see them from the safe house!
+c_end	8145588	8310276	xzxAUQz8UNkBKvGMQ16G	Road's clear. Nice work, Duo. Bring it home.
+c_done	8311716	8443524	wjUowc1LwD0Fkwrkz6xk	Objective secure. You're clear to return.
+g_turnleft	8444964	8542125	HkdsRq2vxPS9CwMDjsTq	No shot. Bring it left.
+g_turnright	8543565	8620956	bpwkKyJlrpmNJXZ94W6o	I need you to turn right.
+g_blocked	8622396	8708292	IYJqVicnCQ08W4uYEikd	Can't get a shot from here.
+p_launch	8709732	8744319	BMVTSg1QP1qDqC4AVEtO	Rifle!
+g_missile	8745759	8821518	8YKBVcVzumZLw2S1U626	Missile inbound!
+p_missile	8822958	8882616	nu293OCVg3NcyZGDnhiT	Incoming missile!
+p_roof	8884056	8940747	EMIDbmiYt5VSUYzJcfMm	Gunman on the roof.
+p_man	8942187	8983932	U3gYmIsMhpvY9eeNjmcv	Rifleman.
+p_group	8985372	9044685	AOnYVqaCNuT3d60GL6ox	Group of riflemen.
+p_aa	9046125	9098763	Z0Ta5OVnp8n3hBzUAXYf	Anti-air gun.
+p_truck	9100203	9135270	3hjh256ialyDQL06ugB9	Truck.
+p_pickup	9136710	9177972	UrfsLq2R3m2giPAE5WYx	Gun truck.
+p_armor	9179412	9215340	mxkLjynxp96zrXpQEECp	Armor.
+p_rocket	9216780	9267120	3UbREs2IYnVUsxmLilVP	Rocket truck.
+p_1	9268560	9313584	Hl32yQlr600S9QOpGAL3	One o'clock.
+p_2	9315024	9355275	L3adrYElskcZE14kVlO3	Two o'clock.
+p_3	9356715	9404931	DnRlI8wgEwxaidEFSJ04	Three o'clock.
+p_4	9406371	9452802	ew1ycpMpJuZMrKRJHmW9	Four o'clock.
+p_5	9454242	9497460	dA1XxpSMJNz9lHYGjQb9	Five o'clock.
+p_6	9498900	9546684	QwexGx5sdzczuoQlKnoz	Six o'clock.
+p_7	9548124	9600912	LY2ATNXwR0m21e49BwtB	Seven o'clock.
+p_8	9602352	9644487	65XWmaECD9DgeQfmW8od	Eight o'clock.
+p_9	9645927	9694809	NdTZZiFvi6yADBvf9wsf	Nine o'clock.
+p_10	9696249	9738312	VRjedZkiqYMbudQOOsZQ	Ten o'clock.
+p_11	9739752	9788634	3cgAWgOWudCO8tdoOqNX	Eleven o'clock.
+p_12	9790074	9835632	iKSypfgHzGG9TD5pPRHN	Twelve o'clock.
+g_roof	9837072	9900564	KJ2OXIXeaCo4qtdEHbxX	Gunman on the roof.
+g_man	9902004	9961914	k7314aA92YjTME4JFVZk	Man with a rifle.
+g_group	9963354	10033848	ZGMqlkbQuXrMbtZpmSzd	Multiple contacts.
+g_aa	10035288	10096686	X5t7RwlxWUAZ1FQRyb16	Anti-air gun.
+g_truck	10098126	10137567	I8BY2MLqWpAsLWW2IZzF	Truck.
+g_pickup	10139007	10187403	aqfRlnIsffbaj21EsYOM	Gun truck.
+g_armor	10188843	10228842	Yl79cSCIrNkohbaiHEKX	Armor.
+g_rocket	10230282	10285419	OkIigrQNXDzAQiULiWOO	Rocket truck.
+g_1	10286859	10336713	2nFhQjpRC7HrRpJnrkTm	One o'clock.
+g_2	10338153	10384029	Q7tRihxMTQrzpQqI2Dg1	Two o'clock.
+g_3	10385469	10437342	UbbZqRFkAipTAS7X6C5K	Three o'clock.
+g_4	10438782	10489437	ue38AkvdYGTwcSjPVSLz	Four o'clock.
+g_5	10490877	10542882	1S9FbhD9kP1CQ7tSl0dq	Five o'clock.
+g_6	10544322	10596111	a8SIXtvKcJPxgZ0rktFt	Six o'clock.
+g_7	10597551	10652085	NCJ4dVnEUnT0zJsoQhcq	Seven o'clock.
+g_8	10653525	10700301	G4O1sPUcXyDFpj9jIdqU	Eight o'clock.
+g_9	10701741	10751052	LV0S2YZjtoFIzjifMsvP	Nine o'clock.
+g_10	10752492	10798737	RfEgXtjybFKjEaGVOsRL	Ten o'clock.
+g_11	10800177	10854408	p2tBBgMK1JS9EML4c7MR	Eleven o'clock.
+g_12	10855848	10907265	J7gcL9iiOxFyy5SspKym	Twelve o'clock.

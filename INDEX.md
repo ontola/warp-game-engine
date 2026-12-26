@@ -194,6 +194,7 @@ Packages `rotorwash` (sim), `rotorwash-app` (bin `rotorwash`). Credits `assets/a
   - `assets/apache/`: copy of Collateral Damage's helicopter (CC BY 4.0).
   - `assets/controllers/`: Quest 2 Touch controllers as glTF, in the frame of the OpenXR grip (MIT); labels at their buttons, `app/src/buttons.rs` [reusable].
   - Cockpit layout and mission as Luau data: `data/cockpit.luau`, `data/mission.luau`.
+  - Five voices on one radio net, with positional calls and a crowd behind the ground team: `sounds/radio.ogg`, `sounds/radio.tsv`, `tools/radio.py`, `app/src/radio.rs`. The mixer reports when a tracked voice finishes (`audio::synth::SoundSender::play_tracked`).
   - Army camp generated in code, `app/src/camp.rs`: ridge tent, crates under a camouflage net, sandbag ring, fuel drums, lattice mast [reusable, with `kit.rs`]; army lorry and twin gun in `models.rs`.
 - **Logic**
   - Trees that weapons bring down: hits per trunk and blasts, `sim/src/timber.rs`; a guided missile to dodge, `sim/src/seeker.rs`; town traffic, `sim/src/traffic.rs`; a crowd that scatters from violence, `sim/src/city.rs` `Crowd`, on `kern::walk` [reusable].

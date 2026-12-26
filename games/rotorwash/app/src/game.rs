@@ -379,12 +379,13 @@ pub fn pull_up(list: &mut HudDrawList, world: &World, at: [f32; 2], size: f32, c
 pub fn car_bar(list: &mut HudDrawList, world: &World, at: [f32; 2], k: f32, clip: [f32; 4]) {
     if let Some(c) = &world.plan.city {
         // An order, no counting: command says what matters, the numbers come at the end.
-        if !c.hold_fire() {
+        if !c.hold_fire() && !world.awaiting_clearance() {
             if let Some(e) = &world.plan.exfil { let hit = e.seen > 1; health_bar(list, e.health, hit, if hit { "VIP UNDER FIRE" } else { "VIP" }, at, k, clip); }
             return;
         }
         let id = 0x4341_0000 | (at[0] as u64) << 32;
-        let (text, colour) = (String::from("HOLD FIRE. FIND THE ARMED MEN"), [255, 200, 60, 245]);
+        let text = if world.awaiting_clearance() { "HOLD FIRE. AWAIT CLEARANCE" } else { "HOLD FIRE. FIND THE ARMED MEN" }.to_owned();
+        let colour = [255, 200, 60, 245];
         list.text.push(TextRun { id, text, position: [at[0] - 200.0 * k, at[1] - 22.0 * k], bounds: clip, font_size: 15.0 * k, color: colour, font: FontFace::Body, align: TextAlign::Center, width: 400.0 * k });
         list.outline(id, 2.0, [0, 0, 0, 190]);
         return;
@@ -1048,6 +1049,8 @@ impl Rotorwash {
             houses: Some(self.world.plan.houses.clone()), traffic: self.world.plan.traffic.clone(), felled: self.fly.felled(),
             ruins: self.wrecks.ruins.clone(), craters: self.wrecks.craters.clone(), breaches: self.wrecks.breaches.clone(),
         }));
+        if let Some(s) = &mut self.sounds { s.radio.next_sortie(); }
+        self.called = None;
         self.crew = [Crew::new(), Crew::new()];
         self.people_moved = None;
         self.say(match next { Sortie::Protest => "NEW ORDERS: WATCH OVER THE MARCH. DO NOT SHOOT FIRST", Sortie::Pass => "NEW ORDERS: A COLUMN IS COMING FOR THE VIP. STOP IT IN THE VALLEY", _ => "THE VIP IS LEAVING TOWN. STAY WITH THE CAR" });
@@ -1091,11 +1094,17 @@ impl Rotorwash {
         if let Some((head, next, good)) = self.verdict() {
             line(0, head, -36.0, 66.0, if good { [0.45, 1.0, 0.55, 1.0] } else { [1.0, 0.36, 0.28, 1.0] });
             line(1, next, 40.0, 26.0, [1.0, 0.95, 0.85, 1.0]);
-        } else if let Some((m, _)) = &self.message { line(2, m.clone(), 0.0, 20.0, [1.0, 0.86, 0.45, 1.0]); }
+        } else if let Some(m) = self.caption() { line(2, m.to_owned(), 0.0, 20.0, [1.0, 0.86, 0.45, 1.0]); }
+    }
+
+    fn caption(&self) -> Option<&str> {
+        self.sounds.as_ref().and_then(|s| s.radio.caption.as_deref())
+            .or_else(|| self.message.as_ref().map(|m| m.0.as_str()))
     }
 
     /// The computer pilot tells the gunner whom it brings them to.
     fn pilot_calls(&mut self) {
+        if self.sounds.is_some() { return; } // the radio already covers spotted targets
         let Some((k, since)) = self.crew[0].prey() else { return };
         let alone = self.views.iter().any(|v| v.seat == Seat::Gunner) && !self.views.iter().any(|v| v.seat == Seat::Pilot);
         if !alone || self.message.is_some() || since > 1.0 || self.called == Some(k) { return; }
@@ -1125,6 +1134,7 @@ impl Rotorwash {
         let alone = self.views.iter().any(|v| v.seat == Seat::Pilot) && !self.views.iter().any(|v| v.seat == Seat::Gunner);
         if !alone || self.message.is_some() || since < 2.0 || self.world.tick % 960 != 0 { return; }
         let a = rotorwash::angles(self.world.body.rot.inverse() * (self.world.plan.targets[k].centre() - self.world.body.pos));
+        if let Some(s) = &mut self.sounds { s.radio.no_shot(&self.world, a.x); return; }
         self.say(if a.x < -1.7 { "GUNNER: NO SHOT. TURN LEFT." } else if a.x > 1.7 { "GUNNER: NO SHOT. TURN RIGHT." } else { "GUNNER: NO SHOT FROM HERE." });
     }
 
@@ -1230,8 +1240,11 @@ impl Rotorwash {
     /// Play through the default output; a machine without one stays silent.
     pub fn open_sound(&mut self) {
         let mut sender = None;
+        // A headset has a speaker at each ear, not two in a room.
+        let vr = self.opts.vr;
         match app::sound::open(|rate, channels| {
-            let (tx, mix) = audio::synth::mixer(audio::synth::Layout::for_channels(channels), 96, rate);
+            let layout = if vr && channels == 2 { audio::synth::Layout::headphones() } else { audio::synth::Layout::for_channels(channels) };
+            let (tx, mix) = audio::synth::mixer(layout, 96, rate);
             sender = Some(tx);
             Box::new(mix)
         }) {
@@ -1714,7 +1727,9 @@ impl Rotorwash {
                     self.blast(t.pos + Vec3::Y * 1.3, 2.2, 0.4, 24.0);
                     self.say("TARGET STOPPED");
                 }
-                Event::Spotted { target, seat } => self.spotted(target, seat),
+                Event::Spotted { target, seat } => {
+                    if self.sounds.is_none() || !self.world.computers[seat] { self.spotted(target, seat); }
+                }
                 Event::Pointed { target } => if !self.views.iter().any(|v| v.seat == Seat::Gunner) { self.say(if self.crew[1].barred().is_some_and(|b| b.0 == target) { "GUNNER: SEE IT. NO SHOT FROM HERE." } else { "GUNNER: SEE IT." }); },
                 Event::Felled { target, from, force } => {
                     let fly = &self.fly;
@@ -1768,6 +1783,10 @@ impl Rotorwash {
                         duration: 0.08, speed: [8.0, 34.0], life: [0.08, 0.35], bounce: -1.0, ..Emitter::sparks() });
                 }
                 Event::Armed { weapon } => self.say(match weapon { Weapon::Hellfire => "HELLFIRE", Weapon::Hydra => "ROCKETS" }),
+                // With a mixer the radio owns these captions and their timing.
+                // Keep the text-only fallback when sound is unavailable.
+                Event::Column { .. } | Event::Call { .. } | Event::Team(_) | Event::Tension(_) | Event::HoldFire
+                    if self.sounds.is_some() => {}
                 Event::Column { call } => {
                     use rotorwash::column::Call;
                     self.say(match call {
@@ -1813,14 +1832,14 @@ impl Rotorwash {
                     self.say(match mood {
                         Mood::Warned => "COMMAND: WARNING SHOTS IN THE AIR. HOLD YOUR FIRE.",
                         Mood::Aiming => "COMMAND: THEY ARE TAKING AIM AT THE PEOPLE!",
-                        _ => "COMMAND: THEY ARE SHOOTING AT THE PEOPLE! STOP THEM!",
+                        _ => "SHIELD: SHOTS FIRED! SHOTS FIRED!",
                     });
                 }
                 Event::Team(say) => {
                     use rotorwash::exfil::Say;
                     self.say(match say {
                         Say::Ready => "TEAM: WE ARE WITH THE VIP AT THE STAGE. WATCH THE ROOFS FOR US.",
-                        Say::Cover => "TEAM: SHOTS FIRED! VIP IS DOWN BEHIND THE STAGE. CLEAR US A WAY OUT!",
+                        Say::Cover => "SHIELD: SHOTS FIRED! VIP BEHIND THE STAGE!",
                         Say::Moving => "TEAM: WE ARE MOVING THE VIP. KEEP THE STREETS CLEAR!",
                         Say::Halfway => "TEAM: HALFWAY TO THE CAR. LOOK AHEAD OF US.",
                         Say::Hurt => "TEAM: WE ARE TAKING FIRE! WHERE ARE YOU?",
@@ -2569,7 +2588,7 @@ impl Game for Rotorwash {
         s["gunner_sees"] = serde_json::json!(rotorwash::crew::seat_report(&self.world, &Land::new(&self.fly, &self.land, self.world.body.pos)));
         s["prey"] = serde_json::json!(self.crew[0].prey().map(|p| p.0));
         s["verdict"] = serde_json::json!(self.verdict());
-        s["message"] = serde_json::json!(self.message.as_ref().map(|m| &m.0));
+        s["message"] = serde_json::json!(self.caption());
         s["views"] = serde_json::json!(self.views.iter().map(|v| serde_json::json!({"seat": v.seat, "yaw": v.yaw, "pitch": v.pitch,
             "hover": v.hover.map(|i| self.world.cockpit.switches[i].id.clone()), "outside": v.outside})).collect::<Vec<_>>());
         Some(s.to_string())

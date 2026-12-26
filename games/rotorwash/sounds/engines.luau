@@ -74,19 +74,19 @@ sound("rotor", function()
     -- The clap: air pushed aside and let go, short enough to be a blow.
     local width = expr("0.040 - 0.012 * l - 0.010 * s", { l = load, s = slap })
     local clap = expr("-x * exp(-0.5 * x * x)", { x = expr("(u - 0.3) / w", { u = u, w = width }) })
-    local thump = clap * expr("h * pow(n, 3) * (0.5 + 0.7 * l + 1.0 * s)", { h = hit, n = n, l = load, s = slap })
+    local thump = clap * expr("h * pow(n, 3) * (0.5 + 0.7 * l + 0.7 * s)", { h = hit, n = n, l = load, s = slap })
     -- With it the tearing: a burst of noise, up at once, gone in a third of
     -- the way to the next blade, brighter as the blade comes over.
     local burst = expr("smoothstep(0.24, 0.30, u) * exp(-max(u - 0.30, 0) * 7) + 0.10", { u = u })
     local tear = (bandpass(noise(), expr("430 + 330 * b", { b = burst }), 0.7) * 1.9 + bandpass(noise(), expr("1100 + 1500 * b", { b = burst }), 0.6) * 0.55)
-        * expr("b * h * pow(n, 2.5) * (0.45 + 0.7 * l + 1.3 * s)", { b = burst, h = hit, n = n, l = load, s = slap })
+        * expr("b * h * pow(n, 2.5) * (0.45 + 0.7 * l + 0.8 * s)", { b = burst, h = hit, n = n, l = load, s = slap })
     -- Slow blades swish past one by one.
     local swish = bandpass(noise(), expr("260 + 700 * n", { n = n }), 0.9) * expr("exp(-pow((u - 0.35) / 0.16, 2)) * h * smoothstep(0.02, 0.15, n) * (1 - smoothstep(0.35, 0.8, n))", { u = u, h = hit, n = n })
     -- The air they throw down beats on the hull.
     local wash = lowpass(noise("pink"), expr("180 + 320 * l", { l = load })) * expr("pow(n, 2) * (0.4 + 0.6 * l) * (0.45 + 0.55 * b)", { n = n, l = load, b = burst })
     -- The tail rotor: a buzz behind, five times as fast.
     local tail = bandpass(noise(), expr("97 * n + 20", { n = n }), 9) * expr("pow(n, 3) * 0.9", { n = n }) + tri(expr("96.6 * n * (1 + 0.004 * w)", { n = n, w = wander(4) })) * expr("pow(n, 3) * 0.05", { n = n })
-    return cabin(drive(swish * 0.9 + thump * 1.5 + wash * 0.8 + tear * 3.0 + tail * 0.35, 1.2), open, 2400) * adsr(0.05, 0.1, 1, 0.4) * 0.52
+    return cabin(drive(swish * 0.9 + thump * 0.95 + wash * 0.8 + tear * 1.9 + tail * 0.35, 1.2), open, 2400) * adsr(0.05, 0.1, 1, 0.4) * 0.48
 end)
 
 -- Air past the canopy. speed in m/s.

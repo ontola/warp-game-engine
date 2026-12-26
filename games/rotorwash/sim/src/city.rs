@@ -349,7 +349,17 @@ pub struct Crowd {
     /// What everybody is up to, who left the way round their block, and the
     /// places it went off lately with the time of it.
     minds: Vec<Mind>, loose: Vec<u32>, dangers: Vec<(Vec2, f32)>,
+    /// The first `sorted` of the loose by the cell of the town they were in at
+    /// `sorted_at`: whoever asks who is near doesn't go through all of them.
+    cells: Vec<((i32, i32), u32)>, sorted: usize, sorted_at: f32,
 }
+
+/// Side of such a cell in metres, seconds until they are sorted again, and how
+/// far somebody runs in the meantime.
+const CELL: f32 = 8.0;
+const SORTS: f32 = 0.2;
+const DRIFT: f32 = 2.0;
+fn cell(p: Vec2) -> (i32, i32) { ((p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32) }
 
 /// What goes on in somebody who was frightened: until when they are, and when
 /// they choose a new way.
@@ -449,7 +459,23 @@ impl Crowd {
     /// Those who may be within `reach` metres of `at` (in the town's directions).
     fn near(&self, at: Vec2, reach: f32) -> impl Iterator<Item = usize> + '_ {
         self.rings.iter().filter(move |r| ((at - r.middle).abs() - r.half).max(Vec2::ZERO).length() < reach).flat_map(|r| r.who.clone()).filter(|&i| !self.minds[i].loose)
-            .chain(self.loose.iter().map(|&i| i as usize))
+            .chain(self.loose_near(at, reach))
+    }
+
+    /// The loose among them.
+    fn loose_near(&self, at: Vec2, reach: f32) -> impl Iterator<Item = usize> + '_ {
+        let (low, high) = (cell(at - reach - DRIFT), cell(at + reach + DRIFT));
+        (low.0..=high.0).flat_map(move |x| {
+            let from = self.cells.partition_point(|c| c.0 < (x, low.1));
+            self.cells[from..].iter().take_while(move |c| c.0 <= (x, high.1)).map(|c| c.1 as usize)
+        }).chain(self.loose[self.sorted..].iter().map(|&i| i as usize))
+    }
+
+    fn sort(&mut self, site: &Site, time: f32) {
+        (self.sorted, self.sorted_at) = (self.loose.len(), time);
+        self.cells.clear();
+        self.cells.extend(self.loose.iter().filter(|&&i| !self.walks[i as usize].down).map(|&i| (cell(site.inside(self.walks[i as usize].at(time))), i)));
+        self.cells.sort_unstable();
     }
 
     /// Whether more than `few` people stand within `reach` metres of `at`.
@@ -500,6 +526,7 @@ impl Crowd {
     /// Whoever comes to the end of their way, or just got a fright, chooses the next.
     pub fn tick(&mut self, site: &Site, time: f32) {
         self.dangers.retain(|d| time - d.1 < DREAD);
+        if !self.loose.is_empty() && !(0.0..SORTS).contains(&(time - self.sorted_at)) { self.sort(site, time); }
         let due: Vec<usize> = (0..self.minds.len()).filter(|&i| self.minds[i].due <= time).take(AT_ONCE).collect();
         for i in due {
             self.minds[i].due = f32::MAX;
@@ -1035,5 +1062,29 @@ mod tests {
         }
         for _ in 0..13 { w.tick([crate::SeatInput::default(); 2], &crate::flight::Flat(0.0)); }
         assert_eq!(w.progress.phase, crate::mission::Phase::Complete);
+    }
+
+    #[test]
+    fn who_is_near_is_found_without_asking_everybody_who_fled() {
+        let site = Site { at: Vec3::ZERO, heading: 0.3 };
+        let mut crowd = Crowd::marching(&site, 9000, 7000, true);
+        let square = site.place(Site::block(SQUARES[2]));
+        let mut time = 5.0;
+        for n in 0..1400 {
+            if n % 60 == 0 && n < 600 { crowd.startle(&site, square + Vec3::new((n % 7) as f32 * 4.0, 0.0, (n % 5) as f32 * 3.0), 0.0, 60.0, time); }
+            time += 1.0 / 120.0;
+            crowd.tick(&site, time);
+        }
+        assert!(crowd.loose.len() > 4000, "{}", crowd.loose.len());
+        // Late in a period between two sortings.
+        for n in 0..300 {
+            let who = crowd.loose[n * 13 % crowd.loose.len()] as usize;
+            let at = crowd.walks[who].at(time);
+            let all: std::collections::BTreeSet<usize> = (0..crowd.walks.len()).filter(|&i| crowd.minds[i].loose && !crowd.walks[i].down && crowd.walks[i].at(time).distance(at) < 4.0).collect();
+            let found: std::collections::BTreeSet<usize> = crowd.loose_near(site.inside(at), 4.0).filter(|&i| !crowd.walks[i].down && crowd.walks[i].at(time).distance(at) < 4.0).collect();
+            assert_eq!(all, found);
+        }
+        let asked: usize = (0..50).map(|n| crowd.loose_near(site.inside(crowd.walks[crowd.loose[n * 70] as usize].at(time)), 4.0).count()).sum();
+        assert!(asked / 50 < crowd.loose.len() / 8, "{asked} of {}", crowd.loose.len());
     }
 }

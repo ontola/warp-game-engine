@@ -1,7 +1,7 @@
 //! What the crew hears: the machine they wake up by hand, switch by switch,
 //! and the fight outside the canopy. The sounds are patches in
-//! `games/rotorwash/sounds/*.luau` for the engine's synth, except being hit
-//! and shot down: those are recordings (`*.ogg` there, `tools/hit-sounds.py`).
+//! `games/rotorwash/sounds/*.luau` for the engine's synth, plus recordings
+//! of impacts, crowds and the two-seat intercom and radio (`radio.rs`).
 //! This file only says when they play and lets them follow the simulation.
 //!
 //! Everything is placed in the aircraft's own frame, so the turbines stay
@@ -28,6 +28,7 @@ struct Machine { apu: Handle, turbines: [Handle; 2], rotor: Handle, wind: Handle
 
 pub struct Sounds {
     tx: SoundSender,
+    pub radio: crate::radio::Radio,
     patches: HashMap<String, Arc<CompiledPatch>>,
     machine: Option<Machine>,
     horn: Option<Handle>,
@@ -52,6 +53,8 @@ pub struct Sounds {
     beep: f32,
     plays: u32,
     level: f32,
+    /// Duck the machine gently under speech, leaving warning tones alone.
+    duck: f32,
     /// The damage last tick: how hard a hit was.
     damage: f32,
     /// How often the town's people were frightened, and the seconds to when they may scream again: all, and a few.
@@ -78,13 +81,18 @@ impl Sounds {
         }
         // A small hard cabin round the crew.
         tx.room(0.35, 0.6, 0.35);
-        Ok(Self { tx, patches, machine: None, horn: None, failed: None, down: None, caution: false, dc: false, locked: false, tracked: false, arm: false, vel: Vec3::ZERO, slap: 0.0, passed: Vec::new(), threat: 0.0, beep: 0.0, plays: 0, level: 1.0, damage: 0.0, scares: 0, hush: [0.0; 2], chant: 0.0 })
+        let radio = crate::radio::Radio::load(dir)?;
+        Ok(Self { tx, radio, patches, machine: None, horn: None, failed: None, down: None, caution: false, dc: false, locked: false, tracked: false, arm: false, vel: Vec3::ZERO, slap: 0.0, passed: Vec::new(), threat: 0.0, beep: 0.0, plays: 0, level: 1.0, duck: 0.0, damage: 0.0, scares: 0, hush: [0.0; 2], chant: 0.0 })
     }
 
     fn play(&mut self, name: &str, params: &[(&str, f32)], play: Play) -> Option<Handle> {
         self.plays += 1;
         let patch = self.patches.get(name)?;
-        Some(self.tx.play(patch, params, Play { seed: self.plays, ..play }))
+        let mut play = Play { seed: self.plays, ..play };
+        if matches!(name, "gun" | "flak" | "burst" | "explosion" | "missile" | "hydra") || name.starts_with("hit_") || name.starts_with("slam_") {
+            play.gain *= 1.0 - self.duck * 0.42;
+        }
+        Some(self.tx.play(patch, params, play))
     }
 
     /// One of the recordings of this name, never the same twice running and
@@ -100,6 +108,9 @@ impl Sounds {
     pub fn restart(&mut self) {
         self.tx.stop_all();
         (self.machine, self.horn, self.failed, self.down, self.locked) = (None, None, None, None, false);
+        self.radio.restart();
+        self.duck = 0.0;
+        (self.scares, self.hush, self.chant) = (0, [0.0; 2], 0.0);
         self.caution = false;
     }
 
@@ -121,6 +132,7 @@ impl Sounds {
             }
             return;
         }
+        self.radio.tick(world, &self.tx);
         let sys = &world.systems;
         let forward = gaze.normalize_or(Vec3::NEG_Z);
         let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
@@ -143,6 +155,14 @@ impl Sounds {
         let slap = if world.on_ground { 0.0 } else { ((pull - 1.35) / 0.9).clamp(0.0, 1.0).max(sink * 0.7) };
         self.slap += (slap - self.slap) * 3.0 / TICK_HZ;
         if let Some(m) = &self.machine {
+            let speaking = self.radio.caption.is_some();
+            let old = self.duck;
+            self.duck = if speaking { (old + 1.0 / (0.055 * TICK_HZ)).min(1.0) }
+                else { (old - 1.0 / (0.55 * TICK_HZ)).max(0.0) };
+            if old != self.duck {
+                let gain = 10f32.powf((-4.0 - 3.5 * self.duck) / 20.0);
+                for h in [&m.apu, &m.turbines[0], &m.turbines[1], &m.rotor, &m.wind] { self.tx.gain(h, gain); }
+            }
             let set = |h: &Handle, k: &str, v: f32| self.tx.set(h, k, v);
             let open = f32::from(outside);
             for h in [&m.apu, &m.turbines[0], &m.turbines[1], &m.rotor] { set(h, "open", open); }
@@ -262,7 +282,7 @@ impl Sounds {
                     falloff: Falloff { reference: 70.0, max: 2000.0, ..Default::default() }, occlusion: if outside { 0.0 } else { 0.35 }, ..Default::default() }.db(2.0));
             }
         }
-        if radio { self.play("radio", &[], Play::default().db(-6.0)); }
+        if radio && self.radio.caption.is_none() { self.play("radio", &[], Play::default().db(-9.0)); }
         // The laser on a spot of ground, and on somebody or something.
         let (locked, tracked) = (world.locked().is_some(), world.track.is_some());
         if tracked && !self.tracked { self.play("lock", &[], Play::default().db(-6.0)); }

@@ -24,6 +24,10 @@ const LFE: Speaker = Speaker { azimuth: 0.0, lfe: true };
 impl Layout {
     pub fn mono() -> Self { Layout { name: "mono".into(), speakers: vec![sp(0.0)] } }
     pub fn stereo() -> Self { Layout { name: "stereo".into(), speakers: vec![sp(-30.0), sp(30.0)] } }
+    /// Two ears instead of speakers in a room: both hear everything, the one
+    /// turned away softer, duller and later (`Shade`, in the mixer).
+    pub fn headphones() -> Self { Layout { name: "headphones".into(), speakers: vec![sp(-90.0), sp(90.0)] } }
+    pub fn is_headphones(&self) -> bool { self.name == "headphones" && self.speakers.len() == 2 }
     pub fn quad() -> Self { Layout { name: "quad".into(), speakers: vec![sp(-45.0), sp(45.0), sp(-135.0), sp(135.0)] } }
     /// L R C LFE Ls Rs (the WAVE / SMPTE order).
     pub fn surround51() -> Self { Layout { name: "5.1".into(), speakers: vec![sp(-30.0), sp(30.0), sp(0.0), LFE, sp(-110.0), sp(110.0)] } }
@@ -31,7 +35,7 @@ impl Layout {
     pub fn surround71() -> Self { Layout { name: "7.1".into(), speakers: vec![sp(-30.0), sp(30.0), sp(0.0), LFE, sp(-150.0), sp(150.0), sp(-90.0), sp(90.0)] } }
 
     pub fn named(n: &str) -> Option<Self> {
-        match n { "mono" => Some(Self::mono()), "stereo" => Some(Self::stereo()), "quad" => Some(Self::quad()), "5.1" => Some(Self::surround51()), "7.1" => Some(Self::surround71()), _ => None }
+        match n { "mono" => Some(Self::mono()), "stereo" => Some(Self::stereo()), "headphones" => Some(Self::headphones()), "quad" => Some(Self::quad()), "5.1" => Some(Self::surround51()), "7.1" => Some(Self::surround71()), _ => None }
     }
     /// The usual layout for a device with this many channels.
     pub fn for_channels(n: usize) -> Self {
@@ -44,6 +48,8 @@ impl Layout {
     /// over the full-range speakers.
     pub fn gains(&self, azimuth: f32, spread: f32, lfe: f32, out: &mut [f32]) {
         out.iter_mut().for_each(|g| *g = 0.0);
+        // The head does the rest.
+        if self.is_headphones() { out.iter_mut().for_each(|g| *g = std::f32::consts::FRAC_1_SQRT_2); return; }
         // Up to 16 full-range speakers, sorted by azimuth, without allocating
         // (this runs per voice per block on the audio thread).
         let mut ring = [(0usize, 0.0f32); MAX_SPEAKERS];
@@ -212,6 +218,46 @@ pub fn place_into(layout: &Layout, ears: &[Ear], at: Place, f: &Falloff, spread:
     let occluded = 2f32.powf(20_000f32.log2() + (250f32.log2() - 20_000f32.log2()) * occ);
     let lowpass = (20_000.0 * (1.0 - f.air * d / 100.0).clamp(0.05, 1.0)).min(occluded);
     (lowpass.max(250.0), d)
+}
+
+/// Where a voice is for a head: `side` -1 (left) to 1 (right), 0 for what
+/// has no direction or comes from all round, `back` 0 to 1 behind.
+pub(crate) fn bearing(ears: &[Ear], at: Place, spread: f32) -> (f32, f32) {
+    let Place::At(p) = at else { return (0.0, 0.0) };
+    let Some((d, e)) = ears.iter().map(|e| (dist(p, e.pos), e)).min_by(|a, b| a.0.total_cmp(&b.0)) else { return (0.0, 0.0) };
+    let r = [p[0] - e.pos[0], p[1] - e.pos[1], p[2] - e.pos[2]];
+    let point = (1.0 - spread.clamp(0.0, 1.0)) * (d / 0.3).min(1.0) / d.max(1e-3);
+    ((dot(r, e.right) * point).clamp(-1.0, 1.0), (-dot(r, e.forward) * point).clamp(0.0, 1.0))
+}
+
+/// What a head does to one voice on its way to the two ears. The lows bend
+/// round it, the highs don't, and the far ear is up to 0.65 ms later.
+pub(crate) struct Shade { side: f32, back: f32, to: (f32, f32), low: [f32; 2], past: [f32; 128], at: usize }
+
+impl Shade {
+    pub fn new() -> Self { Self { side: 0.0, back: 0.0, to: (0.0, 0.0), low: [0.0; 2], past: [0.0; 128], at: 0 } }
+    pub fn turn(&mut self, to: (f32, f32)) { self.to = to; }
+    pub fn jump(&mut self) { (self.side, self.back) = self.to; }
+    /// The next sample for the left and the right ear; `glide` is how much of
+    /// the way to the new direction it goes.
+    pub fn next(&mut self, x: f32, sr: f32, split: f32, glide: f32) -> [f32; 2] {
+        self.side += (self.to.0 - self.side) * glide;
+        self.back += (self.to.1 - self.back) * glide;
+        self.at = (self.at + 1) % 128;
+        self.past[self.at] = x;
+        let mut out = [0.0; 2];
+        for (k, o) in out.iter_mut().enumerate() {
+            let toward = if k == 0 { -self.side } else { self.side };
+            let late = ((-toward).max(0.0) * 0.00065 * sr).min(125.0);
+            let (whole, part) = (late as usize, late.fract());
+            let heard = |n: usize| self.past[(self.at + 128 - n) % 128];
+            let v = heard(whole) + (heard(whole + 1) - heard(whole)) * part;
+            self.low[k] += split * (v - self.low[k]);
+            let high = if toward > 0.0 { 1.0 + 0.30 * toward } else { 1.0 + 0.76 * toward } * (1.0 - 0.25 * self.back);
+            *o = self.low[k] * (1.0 + 0.16 * toward) + (v - self.low[k]) * high;
+        }
+        out
+    }
 }
 
 fn dist(a: [f32; 3], b: [f32; 3]) -> f32 { ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt() }

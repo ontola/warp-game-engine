@@ -4,6 +4,26 @@ use std::sync::Arc;
 
 const SR: f32 = 48_000.0;
 
+#[test]
+fn tracked_voices_wait_for_audio_even_when_the_game_runs_ahead() {
+    let (tx, mut mix) = mixer(Layout::stereo(), 1, SR);
+    let _trash = mix.take_trash().unwrap();
+    let sound = Arc::new(bell());
+    let (_, first) = tx.play_tracked(&sound, &[], Play::default());
+    assert!(!first.finished());
+    mix.render_seconds(0.01);
+    assert!(!first.finished());
+    let (h, second) = tx.play_tracked(&sound, &[], Play::default());
+    mix.render_seconds(0.02);
+    assert!(first.finished() && !second.finished());
+    tx.stop(&h);
+    mix.render_seconds(0.02);
+    assert!(second.finished());
+    let (_, last) = tx.play_tracked(&sound, &[], Play::default());
+    mix.render_seconds(2.0);
+    assert!(last.finished());
+}
+
 fn node(unit: Unit, inputs: Vec<In>) -> Node { Node { unit, inputs } }
 
 #[test]
@@ -296,4 +316,38 @@ fn engines_and_tyres_play_as_units() {
     let out = mix.render_seconds(0.5);
     let ch = |c: usize| rms(&out.iter().skip(c).step_by(8).copied().collect::<Vec<_>>());
     assert!(ch(4) > ch(1) * 3.0, "left back leads: {} vs {}", ch(4), ch(1));
+}
+
+/// Over headphones no direction leaves an ear without sound, the near one
+/// leads in time and loudness, and the lows are nearly the same in both.
+#[cfg(feature = "luau")]
+#[test]
+fn headphones_give_both_ears_something() {
+    let load = |src: &str| Arc::new(crate::synth::lua::load("x", src).unwrap().remove(0));
+    let (hiss, hum) = (load("return highpass(noise(), 3000) * 0.3"), load("return sine(120) * 0.3"));
+    let heard = |p: &Arc<crate::synth::Patch>, deg: f32| {
+        let (tx, mut mix) = mixer(Layout::headphones(), 8, SR);
+        tx.ears(vec![Ear { pos: [0.0; 3], forward: [0.0, 0.0, -1.0], right: [1.0, 0.0, 0.0] }]);
+        let a = deg.to_radians();
+        let falloff = crate::synth::Falloff { reference: 100.0, air: 0.0, ..Default::default() };
+        tx.play(p, &[], Play { falloff, reverb: 0.0, ..Play::at([20.0 * a.sin(), 0.0, -20.0 * a.cos()]) });
+        let out = mix.render_seconds(0.4);
+        let ear = |c: usize| out.iter().skip(c).step_by(2).copied().collect::<Vec<_>>();
+        (ear(0), ear(1))
+    };
+    let db = |a: f32, b: f32| 20.0 * (a / b).log10();
+    for deg in [0.0, 45.0, 90.0, 135.0, 180.0, -45.0, -90.0] {
+        for (p, most, least) in [(&hiss, 18.0, 8.0), (&hum, 4.0, 1.0)] {
+            let (l, r) = heard(p, deg);
+            let more = db(rms(&r), rms(&l));
+            assert!(more.abs() < most, "{deg}: {more}");
+            if f32::abs(deg) == 90.0 { assert!(more * deg.signum() > least, "{deg}: {more}"); }
+            if deg == 0.0 || deg == 180.0 { assert!(more.abs() < 0.3, "{deg}: {more}"); }
+        }
+    }
+    // From the right the left ear is about 31 samples behind.
+    let (l, r) = heard(&hiss, 90.0);
+    let same = |n: usize| (4000..12000).map(|i| l[i + n] * r[i]).sum::<f32>();
+    let best = (0..60).max_by(|&a, &b| same(a).total_cmp(&same(b))).unwrap();
+    assert!((28..=34).contains(&best), "{best}");
 }

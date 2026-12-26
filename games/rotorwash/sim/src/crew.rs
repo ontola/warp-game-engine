@@ -67,6 +67,8 @@ pub struct Crew {
     miss: Vec2,
     throws: u32,
     lingers: f32,
+    /// Gunner: per enemy whether people stand round them, and until when that holds.
+    amid: Vec<(f32, bool)>,
     /// Where the head points (azimuth and elevation), and its glances round.
     head: Vec2,
     glance: Glance,
@@ -259,14 +261,12 @@ impl Crew {
         let first = urgent(world);
         let known = |k: usize| { let i = &world.intel[k]; i.known && i.since > REACTS && i.ago < 0.5 };
         let at = |t: &crate::mission::Target| crate::angles(world.body.rot.inverse() * (t.centre() - muzzle));
-        let (mut best, mut beyond) = (None, None);
+        let mut wanted = Vec::new();
         // Not a shot before the car is on its way: that would wake the valley.
         let holds = world.plan.escort.as_ref().is_some_and(|e| e.s == 0.0) || world.plan.city.as_ref().is_some_and(|c| c.hold_fire());
         for (k, t) in world.plan.targets.iter().enumerate().filter(|(k, t)| !holds && t.alive() && known(*k)) {
             let far = t.pos.distance(muzzle);
             if far > gun_reach(t.kind, world.plan.column.is_some()) { continue; }
-            // Not through people who have nothing to do with it.
-            if world.plan.city.as_ref().is_some_and(|c| c.crowd.crowded(&c.site, t.pos, 4.0, 0, world.clock())) { continue; }
             let score = far * if first == Some(k) { 0.4 } else { 1.0 } * if self.aim == Some(k) { 0.35 } else { 1.0 }
                 // The one next to it, before one far aside; whom the pilot points out before all.
                 * (1.0 + 0.6 * (at(t) - self.head).length()) * if world.pointed == Some(k) { 0.1 } else { 1.0 }
@@ -274,9 +274,14 @@ impl Crew {
                 * if world.plan.city.is_some() && t.kind == crate::mission::TargetKind::Aa { 0.1 } else { 1.0 }
                 // Armour is for the missiles.
                 * if t.kind == crate::mission::TargetKind::Armour { 8.0 } else { 1.0 };
-            let place = if in_arc(at(t)) { &mut best } else { &mut beyond };
-            if place.is_none_or(|(s, _)| score < s) { *place = Some((score, k)); }
+            wanted.push((score, k, in_arc(at(t))));
         }
+        wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // Not through people who have nothing to do with it. Asked for the best
+        // ones only, and not again at once: a frightened town is thousands.
+        let mut clear = |arc: bool| wanted.iter().filter(|w| w.2 == arc).find(|w| !self.amid(world, w.1)).map(|w| (w.0, w.1));
+        let best = clear(true);
+        let beyond = clear(false);
         self.barred = match (best, beyond) { (None, Some((_, k))) => Some((k, self.barred.map_or(0.0, |b| b.1) + dt)), _ => None };
         let Some((_, k)) = best else {
             // Lost from view for a moment is not forgotten.
@@ -319,12 +324,27 @@ impl Crew {
         }
     }
 
+    /// Whether people who are no enemies stand close round enemy `k`.
+    fn amid(&mut self, world: &World, k: usize) -> bool {
+        let Some(c) = &world.plan.city else { return false };
+        let now = world.clock();
+        self.amid.resize(world.plan.targets.len(), (0.0, false));
+        let (until, was) = self.amid[k];
+        if now < until && until - now <= ASKS { return was; }
+        let is = c.crowd.crowded(&c.site, world.plan.targets[k].pos, 4.0, 0, now);
+        self.amid[k] = (now + ASKS, is);
+        is
+    }
+
     /// The gunner's next throw of the dice, 0 to 1.
     fn throw(&mut self) -> f32 { self.throws += 1; dice(self.throws ^ 5 << 20) }
 }
 
 /// How far off the pilot launches at armour.
 const LAUNCHES: f32 = 1300.0;
+
+/// Seconds the gunner trusts the last look at who stands round an enemy.
+const ASKS: f32 = 0.12;
 
 /// Seconds between making somebody out and the first shot.
 const REACTS: f32 = 1.2;
