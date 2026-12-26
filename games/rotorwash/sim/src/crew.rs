@@ -286,7 +286,7 @@ impl Crew {
         let holds = world.plan.escort.as_ref().is_some_and(|e| e.s == 0.0) || world.plan.city.as_ref().is_some_and(|c| c.hold_fire());
         for (k, t) in world.plan.targets.iter().enumerate().filter(|(k, t)| !holds && t.alive() && known(*k)) {
             let far = t.pos.distance(muzzle);
-            if far > gun_reach(t.kind, world.plan.column.is_some()) { continue; }
+            if far > gun_reach(t.kind, world.plan.column.is_some(), world.plan.city.is_some()) { continue; }
             let score = far * if first == Some(k) { 0.4 } else { 1.0 } * if self.aim == Some(k) { 0.35 } else { 1.0 }
                 // The one next to it, before one far aside; whom the pilot points out before all.
                 * (1.0 + 0.6 * (at(t) - self.head).length()) * if world.pointed == Some(k) { 0.1 } else { 1.0 }
@@ -370,9 +370,9 @@ const ASKS: f32 = 0.12;
 const REACTS: f32 = 1.2;
 
 /// How far off the gunner opens fire: where a person sees what is shot at.
-fn gun_reach(kind: crate::mission::TargetKind, column: bool) -> f32 {
+fn gun_reach(kind: crate::mission::TargetKind, column: bool, town: bool) -> f32 {
     use crate::mission::TargetKind::*;
-    match kind { Man => 350.0, Aa => 1500.0, Truck | Armour => 950.0, Pickup | Rocket if column => 950.0, _ => 520.0 }
+    match kind { Man => if town { 460.0 } else { 350.0 }, Aa => 1500.0, Truck | Armour => 950.0, Pickup | Rocket if column => 950.0, _ => 520.0 }
 }
 
 /// The gun gets there, with something to spare.
@@ -653,11 +653,12 @@ impl Perch {
         };
         let at = world.plan.targets[k].centre();
         // Shot at badly: back, higher and from side to side until that has worn off.
-        self.away = world.damage > if self.away { 0.10 } else { 0.20 };
+        // Not so far that nobody holds the soldiers off the square meanwhile.
+        self.away = world.damage > if self.away { 0.2 } else { 0.35 };
         if self.away {
             let out = (here - flat(at)).normalize_or(Vec2::Y);
             let weave = (world.tick as f32 / crate::TICK_HZ * 0.9).sin() * 45.0;
-            return Some((flat(at) + out * 620.0 + out.perp() * weave, at.y + 150.0, flat(at)));
+            return Some((flat(at) + out * 430.0 + out.perp() * weave, at.y + 150.0, flat(at)));
         }
         let good = |p: Vec2, y: f32| {
             let far = p.distance(flat(at));

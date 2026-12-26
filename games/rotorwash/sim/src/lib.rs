@@ -1546,7 +1546,8 @@ impl World {
             // Lead the target, with a spread that tightens as it closes.
             let flight_time = range / 900.0;
             let aim = me + self.body.vel * flight_time + Vec3::Y * 0.5 * flight::GRAVITY * flight_time * flight_time;
-            let spread = 0.012 + range / 1600.0 * 0.02;
+            // Many guns stand round the town, close by: each alone is less sure.
+            let spread = if self.plan.city.is_some() { 0.020 } else { 0.012 } + range / 1600.0 * 0.02;
             let jitter = Vec3::new(self.random() - 0.5, self.random() - 0.5, self.random() - 0.5) * 2.0 * spread;
             let dir = ((aim - from).normalize() + jitter).normalize();
             self.rounds.push(Round { pos: from, vel: dir * 900.0, age: 0.0, enemy: true, heavy: true });

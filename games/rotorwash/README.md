@@ -50,7 +50,8 @@ keeps its nose on them, so that the gunner always has something in reach
 fire.
 
 The sorties are one story in one valley, and each goes on to the next in the air.
-**Hold Fire** (`--protest`, the first) is over the town's largest square: the
+**Hold Fire** (`--protest`, the first) starts on a pad 3.5 km from the town: Command
+briefs on the ground and on the way there who is who. It is over the town's largest square: the
 leader of the opposition, the VIP, speaks to 3,500 people from a stage before
 the ministry, a hall of columns under a dome. A team of ours guards them, in helmets with a blue flashing light
 and with blue marks, and the regime's soldiers stand across the street. First
@@ -69,18 +70,22 @@ costs the VIP health; hitting two of our own loses it too. More than 60 people d
 ends it. All of it is in `protest` in `data/mission.luau`.
 **Road Home** (`--escort`) goes on with the VIP in that car. Flown by itself, the
 car waits in the street before a house beside the market; once the helicopter is with it
-they and two guards come out of the front door and get in, and it drives five
+they and two guards come out of the front door and get in. Two military cars go
+with it, one before and one behind, and shoot back at nobody. They drive five
 kilometres to a safe house in the mountains, where they walk inside: through a
 village and then down the narrow street between
 the tower blocks of a ski resort, where the helicopter has to follow it: blades
 that touch a wall cost a lot, flying into one ends it. Pick-ups with a gun on the bed stand at the end of side
 paths and drive out of them at it, now and then one with a rocket launcher, and
 men with rifles wait along the way, to be taken out before the car gets there.
+Between the town and the village pick-ups come after them, and twice two stand across
+the road (`block` in `data/mission.luau`): the car waits 120 m before those until they
+are gone.
 **The Pass** (`--pass`) follows: the army comes up the same road for the VIP,
 fourteen vehicles in two groups. A wreck holds up everybody behind it for some 25
 seconds, and a group with a wreck before it and one behind it is shut in for good.
 Lorries that stand let their men out. Armoured cars shrug off the gun and
-take a Hellfire; the computer pilot launches one at each. It is lost when the
+one Hellfire destroys them; the computer pilot launches one at each. It is lost when the
 first of them reaches the safe house (`column` in `data/mission.luau`).
 
 Three more stand on their own in the start menu: **Open Sky** (`--guns`), the four
@@ -125,8 +130,17 @@ mark to search. A look marks an enemy after about a second in plain sight, longe
 the smaller it looks in the picture, one at a time, so that zooming in helps and
 sweeping the camera does not. Out of sight the mark stays at the last place for a
 minute and then fades. A pilot marks one too, by pointing the head at it (Y in the
-headset, right click or pad A while flying): `World::point_out`. That one keeps white corners until
-it is down, the AI gunner takes it first, and a Hellfire without a laser goes there.
+headset, right click or pad A while flying): `World::point_out`. The gunner tags with Y too
+(Q, pad left): the enemy near the sight or else that spot on the ground, and again to let
+go (`World::tag_from_the_sight`). There is one tag. It keeps white corners until
+it is down, the AI gunner takes it first, and Hellfires go there; the gunner's lock is for the
+gun alone. The crew call out what was tagged, the computer pilot turns to it and launches one
+missile for each tag, or says why not (people near it, none left), and the
+gunner tells whether it hit (`Net::follow` in `app/src/radio.rs`).
+
+Trees hide, and both ways: a line of sight goes through 2.2 m of crown at most, near either end
+(`spotting::leaves`), so who stands in a wood is neither marked nor sees the
+aircraft. Enemies shoot at it only after they have had it in sight for about a second (`Intel::eyes`).
 The crew itself forgets sooner (`World::fresh`, 6 s). The computer crew plays by the same marks: its
 gunner fires only at what is known, in reach and in arc, and its pilot weighs
 posts round the car by how well the gunner can shoot from them, and leaves when
@@ -192,6 +206,7 @@ the car: `--escort --hot --do "seat 0 gunner; autocrew; wait 75; beside 50 14"
 | LT held while flying | the right stick looks around |
 | Right click / A (gunner) | lock the sight on the vehicle in the crosshair, else on that spot on the ground; again lets go |
 | Right click / A (pilot, flying) | mark the enemy you look at |
+| Q / D-pad left (gunner) | tag the enemy near the sight, or that spot, for the pilot's Hellfires |
 | Hold left click / RT | gunner: fire the gun (airborne; the first shot switches MASTER ARM and GUN on). Pilot with the controls: a Hellfire |
 | T / X | gunner: helmet (head) or TADS (camera); pilot: look through the aircraft |
 | N / LB | vision: day, night vision, thermal white hot, black hot (LB while someone else flies) |
@@ -226,9 +241,9 @@ vision. Pilot: A on the right hand changes between Hellfires and Hydra rockets (
 which fly straight, leave in a ripple while the trigger is held and come down
 where the round cross is, so the whole aircraft is the aim. One that bursts within five metres of a
 vehicle's outside destroys it; armour takes two on its plates, and next to nothing from the gun.
-The orange ring with a dot is where the gunner looks. With the stick in the hand the trigger fires them, or a Hellfire straight at
-the cross where the nose points, or at a vehicle within 3 degrees of it; a lock of
-the gunner's goes first. It climbs only over a ridge in between.
+The one orange mark, a small ring with a dot, is where the gunner aims, the same in every view and on the
+displays (`aim_mark`). With the stick in the hand the trigger fires them, or a Hellfire at
+the tag, else at a vehicle within 11 degrees of the nose, else straight ahead. It climbs only over a ridge in between.
 
 A window on the PC shows what the left eye sees (`warp_xr`'s mirror); closing
 it, or "Quit the game" in the menu, ends the game. With the headset off the
@@ -350,7 +365,7 @@ Also: PC VR through OpenXR with controller pointing, played on a Quest 2 through
 Virtual Desktop; the gunner's full camera view; a start menu; sound for the
 start-up, the flight and the gun; AI crew for the empty seat; TADS with day, night
 vision and thermal (white or black hot), a tracker that holds a vehicle in the
-crosshair, a laser range and a gun that works out drop and lead; explosions,
+crosshair, one tag for the pilot's missiles, a laser range and a gun that works out drop and lead; explosions,
 burning wrecks and smoke.
 
 Open:

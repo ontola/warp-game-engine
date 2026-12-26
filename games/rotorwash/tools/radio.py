@@ -2,7 +2,8 @@
 Requires numpy and ffmpeg. radio.tsv keeps the selected ElevenLabs take IDs
 and scripts. The first two columns after the cue are 48 kHz sample bounds.
 With cue=TAKE_ID after the directory only those cues are baked again; the
-others are kept as they are in the bank.
+others are kept as they are in the bank. A lines.tsv in the directory (cue, tab,
+script) gives them another script, and adds cues that are new.
 """
 from pathlib import Path
 import subprocess
@@ -58,24 +59,26 @@ def street(name, t):
         # A breath of open mic lets the crowd come through before the call.
         x *= 1 + np.clip((.7 - t) * 5, 0, 1)
     elif name == "t_warn":
-        crowd("boo", .075)
+        # The square hears it: first the shots, then everybody.
         reports(.12, .42, 2.73)
+        crowd("panic", .085, .30, offset=1.05)
+        crowd("scream_1", .115, .55, offset=.05)
+        crowd("scream_3", .10, 1.9, offset=.05)
     elif name == "t_aim":
         crowd("boo", .082)
     elif name == "t_shots":
         reports(.05, .18, .27, 1.18, 1.29, 1.44)
-        crowd("panic", .10, .14, offset=1.05)
-        crowd("scream_2", .105, .21, offset=.12)
+        crowd("panic", .115, .14, offset=1.05)
+        crowd("scream_2", .125, .21, offset=.12)
+        crowd("scream_4", .10, 1.1, offset=.05)
     elif name in ("t_cover", "t_move", "t_hurt", "t_dying"):
-        crowd("panic", .05)
+        crowd("panic", .062)
+        crowd({"t_cover": "scream_3", "t_move": "scream_1", "t_hurt": "scream_4", "t_dying": "scream_2"}[name], .05, .2)
         reports(.15, .26, 1.43)
     return x
 
 
 def bake(name, x):
-    if name == "t_shots":
-        # Cut at the breath before the third sentence. Leave Command the net.
-        x = x[:int(RATE * 1.85)]
     # Retain soft consonants but remove long gaps between the two halves of
     # a contact call. Clock bearings always follow a noun in the same voice.
     on = np.flatnonzero(np.abs(x) > np.max(np.abs(x)) * .012)
@@ -83,16 +86,19 @@ def bake(name, x):
     x[-200:] *= np.linspace(1, 0, 200)
     local = name[0] in "pg" and name not in {
         "p_air", "p_brief", "p_here", "g_stage", "p_line", "p_wait",
-        "g_copy", "p_cover", "g_move", "p_half", "p_roll", "g_column"}
+        "g_copy", "p_cover", "g_move", "p_half", "p_roll", "g_column", "p_ready", "g_army"}
     start = {"t_warn": .52, "t_shots": .32, "t_stage": .76, "t_here": 1.24,
              "t_line": .71}.get(name, .13 if name.startswith("t_") else .045)
-    x = np.pad(x, (int(start * RATE), 800 if local else 1500))
+    # The microphone stays open a moment on the shots and the screams.
+    x = np.pad(x, (int(start * RATE), {"t_warn": 14000, "t_shots": 2600}.get(name, 800 if local else 1500)))
+    voice = np.convolve(np.abs(x), np.ones(1600) / 1600, "same")
     t = np.arange(len(x)) / RATE
     # Headsets have more bandwidth than the shared ground / command net.
     lo, hi = (145, 4900) if local else (315, 3150)
     x = level(band(x, lo, hi), .24)
     if name.startswith("t_"):
-        x += street(name, t)
+        # Words stay on top of it.
+        x += street(name, t) * (1.45 - .7 * np.clip(voice / (.25 * voice.max()), 0, 1))
     hiss = RNG.normal(size=len(x))
     if not local:
         # PTT squelch only while the channel is keyed.
@@ -108,8 +114,13 @@ def main(raw, only):
     rows = manifest.read_text(encoding="utf-8").splitlines()
     out, audio, n = [rows[0]], [], 0
     bank = read(SOUNDS / "radio.ogg") if only else None
+    lines = raw / "lines.tsv"
+    scripts = dict(l.split("\t") for l in lines.read_text(encoding="utf-8").splitlines()) if lines.exists() else {}
+    known = {row.split("\t")[0] for row in rows}
+    rows += [f"{cue}\t0\t0\t\t" for cue in only if cue not in known]
     for row in rows[1:]:
         cue, a, b, take, script = row.split("\t")
+        script = scripts.get(cue, script)
         if only and cue not in only:
             x = bank[int(a)//3:int(b)//3]
         else:

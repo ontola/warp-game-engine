@@ -25,15 +25,16 @@ with thanks. The torn plate and the low thump are made by the script.
 `radio.ogg` contains original dialogue generated with ElevenLabs v4,
 flow `M8lRFMR4joFDEBiGdcAI`. `radio.tsv` maps each cue to a selected
 generation, its transcript and its start and exclusive end at the engine's
-48 kHz sample rate. The two repeated calls of "Shots fired!" are cut
-before the last sentence of that take.
+48 kHz sample rate. Several cues can share one take: Command, Shield and the
+lines about tags were recorded some eight to a take with `[long pause]` between
+them, and cut in the silence (flow `LDF1t8ceDPWMmtvfEZBI`).
 
 | Cue prefix | Role | Voice | ElevenLabs voice ID |
 |---|---|---|---|
 | p | Pilot | Roger | CwhRBWXzGAHq8TQ4Fs17 |
 | g | Gunner | Sarah | EXAVITQu4vr4xnSDxMaL |
-| t | Shield | Harry | SOYHLrjzK2X1ezoPC6cr |
-| c | Command | Adam | pNInz6obpgDQGcFmaJgB |
+| t | Shield | Jacob L. | qQ6yw8h6WDUGtFoZPHRq |
+| c | Command | Philip | exurTFaGNF2gnRcPNH8I |
 | d | Driver | Chris | iP95p4xoKVk53GoZ742B |
 
 To rebuild, export the selected takes as mono 16 kHz Opus with the cue
@@ -43,7 +44,8 @@ the CC0 crowd recordings above, generates the radio noise and rifle
 reports, filters the channels and writes the Ogg Vorbis bank and index.
 No whispering: every take is a firm radio voice. `g_tense` and `p_tense`
 were recorded again for that (flow `LDF1t8ceDPWMmtvfEZBI`). To replace a
-few takes, add `cue=TAKE_ID` for each; the rest of the bank stays.
+few takes, add `cue=TAKE_ID` for each; the rest of the bank stays. A `lines.tsv`
+beside the takes (cue, tab, text) changes the text and adds new cues.
 The game needs neither credentials nor the original takes.
 
 Other sounds are synthesised (`*.luau`).
