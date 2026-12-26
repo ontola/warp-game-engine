@@ -76,6 +76,7 @@ session will hit too; remove it when the cause is fixed.
 | "divide by zero" when Luau runs in a worker | Call `script::web::init()` first in that worker. |
 | The room freezes while a game loads | A long CPU build on the page's only thread. See [heavy builds beside the room](browser.md#heavy-builds-beside-the-room). It reproduces natively, so profile there. |
 | `DXGI_ERROR_DEVICE_HUNG` in `browser:sideways` or "Sideways driving" of the GPU checks on Mancave | Not your commit as far as we know: the same bundle hangs by day and passes at night. Look at `card-games.csv` and `card-sideways.csv` in the job's artifact, and read [the search so far](log/2026-12-26-sideways-gpu-hang.md) before you compare versions. |
+| "memory access out of bounds" (Firefox: "index out of bounds") while a game loads, often inside naga | The stack is full: `build-web.py` gives the page 4 MB (`stack-size`), and a value moved through an `async fn` costs its size in every caller. `Error.stackTraceLimit = 300` shows the whole chain; look for the functions that hold a `Renderer` or a game by value and box it there. |
 | Minutes per frame in Chromium in the container | SwiftShader is that slow for Sideways. Check that game on a real GPU. |
 
 ## Tools and downloads
