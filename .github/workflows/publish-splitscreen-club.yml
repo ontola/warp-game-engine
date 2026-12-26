@@ -31,7 +31,7 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | .name')
-          for game in sideways hello-warp dead-miles relay-keepers bombing-bugs neon-siege stack-together downhill-rush; do
+          for game in sideways hello-warp dead-miles relay-keepers bombing-bugs neon-siege stack-together downhill-rush goose-trail hexstead hidden-armies pocket-aces hollowhearth warp-theft-auto; do
             if ! grep -Fxq "$game-windows" <<< "$names"; then
               echo "No complete Windows build in run $RUN_ID. Skipping publication."
               echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -65,6 +65,8 @@ jobs:
   # approved once at https://splitscreen.club/developers/connect. To add a game,
   # package it in ci.yml and name it here and in `packages`. It registers itself,
   # and its builds wait as a preview until Splitscreen Club approved the game.
+  # Without a five-second clip a game only gets preview builds, no review.
+  # `"hidden": true` in gamenight.json keeps a game out of the store list.
   luau-store:
     needs: packages
     if: needs.packages.outputs.ready == 'true'
@@ -76,7 +78,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        game: [dead-miles, relay-keepers, bombing-bugs, neon-siege, stack-together, downhill-rush]
+        game: [dead-miles, relay-keepers, bombing-bugs, neon-siege, stack-together, downhill-rush,
+               goose-trail, hexstead, hidden-armies, pocket-aces, hollowhearth, warp-theft-auto]
     concurrency:
       group: splitscreen-club-store-${{ matrix.game }}
       cancel-in-progress: false
@@ -91,7 +94,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ontola/splitscreen-club
-          ref: 50e20abad683acaf96dfa74f468d7fb7836471f1
+          ref: d602fe04e78f3eceef07d57323008867b3a5f505
           path: .publish
           sparse-checkout: scripts/gamenight-publish.py
           sparse-checkout-cone-mode: false
@@ -102,8 +105,10 @@ jobs:
           path: package
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
-      - name: Store page, then the build to stable
+      - name: Store page, then the build
         working-directory: games/${{ matrix.game }}
+        shell: bash
         run: |
-          python3 "$GITHUB_WORKSPACE/.publish/scripts/gamenight-publish.py" store
-          python3 "$GITHUB_WORKSPACE/.publish/scripts/gamenight-publish.py" push --game ${{ matrix.game }} --file "$GITHUB_WORKSPACE/package/${{ matrix.game }}-windows.zip" --platform windows --entrypoint warp.exe --version "ci-${{ github.event.workflow_run.head_sha }}-${{ github.event.workflow_run.run_attempt }}" --channel stable
+          python3 "$GITHUB_WORKSPACE/.publish/scripts/gamenight-publish.py" store | tee "$RUNNER_TEMP/store.json"
+          channel=$(jq -r 'if .preview_ready then "stable" else "preview" end' "$RUNNER_TEMP/store.json")
+          python3 "$GITHUB_WORKSPACE/.publish/scripts/gamenight-publish.py" push --game ${{ matrix.game }} --file "$GITHUB_WORKSPACE/package/${{ matrix.game }}-windows.zip" --platform windows --entrypoint warp.exe --version "ci-${{ github.event.workflow_run.head_sha }}-${{ github.event.workflow_run.run_attempt }}" --channel "$channel"

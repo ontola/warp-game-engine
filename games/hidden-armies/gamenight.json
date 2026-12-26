@@ -1,6 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
   "id": "hidden-armies",
+  "hidden": true,
   "title": "Hidden Armies",
   "tagline": "Hidden ranks on your phone, clay battles on the TV.",
   "developer": "Joep Meindertsma",
