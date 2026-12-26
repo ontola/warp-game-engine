@@ -369,9 +369,9 @@ fn select_match(@builtin(global_invocation_id) gid:vec3<u32>) {
         let seen=SeatLight(reacting_seat(seat_id,mood),pack2x16float(energy.rg),pack2x16float(vec2<f32>(energy.b,0.)),
             pack4x8snorm(vec4<f32>(direction,sun)),joints,legs);
         store_seat(slot,seen,a);
-        // List 0 holds stands, which a match has none of: here it holds whose
-        // shadow is large enough to see.
-        if camera.walkers>0. && tall_px(a)>SHADOW_PX.x {
+        // List 0 holds stands, which a match has none of: here it holds
+        // whoever has a shadow.
+        if camera.walkers>0. && tall_px(a)>.1 {
             visible[atomicAdd(&draws[1],1u)]=seen;
         }
         return;
@@ -1080,10 +1080,19 @@ fn human_color(v:V, eye_dir:vec3<f32>)->vec4<f32>{
 
 // How many pixels tall somebody is.
 fn tall_px(a:Actor)->f32 {return a.size_phase.y*camera.settings.y/max((camera.vp*vec4f(a.pos_yaw.xyz,1.)).w,1e-3);}
-// From this size on they have a shadow, whole at the second. A crowd is all as
-// far away: without the fade its thousands of shadows appear in one frame when
-// a camera zooms in.
-const SHADOW_PX=vec2f(3.,14.);
+// A shadow is at least this many pixels long and wide, and as much fainter as
+// that makes it larger. So a crowd is as dark from afar as from nearby. It is
+// all as far away: anything that comes with size comes for thousands at once
+// when a camera zooms in.
+const SHADOW_PX=2.;
+// The ground under a shadow may be drawn this many pixels too high: far away a
+// street is a coarser mesh. That hid the shadows of whole squares until a
+// camera zoomed in.
+const GROUND_PX=2.;
+// How much to stretch something this long, `w` metres ahead, to that size.
+fn to_pixels(span:vec3f,ray:vec3f,w:f32)->f32 {
+    return max(1.,SHADOW_PX*w/max(length(span-ray*dot(span,ray))*camera.settings.y,1e-6));
+}
 // A soft shadow on the ground away from the sun, and a dark spot under the
 // feet that stays in the shade: a crowd is too large for the sun's maps.
 struct G { @builtin(position) pos:vec4<f32>, @location(0) at:vec2f, @location(1) @interpolate(flat) shape:vec4f, @location(2) world:vec3f }
@@ -1103,12 +1112,21 @@ struct G { @builtin(position) pos:vec4<f32>, @location(0) at:vec2f, @location(1)
     let c=vec2f(f32(k&1u)*2.-1.,f32(k>>1u)*2.-1.);
     let along=mix(-1.6*wide,far+wide,c.x*.5+.5);
     let across=c.y*1.6*wide;
-    let q=a.pos_yaw.xz+way*along+vec2f(-way.y,way.x)*across;
+    let long=far+2.6*wide;
+    let middle=.5*long-1.6*wide;
+    let ray=normalize(a.pos_yaw.xyz-view.cam.xyz);
+    let w=max((camera.vp*vec4f(a.pos_yaw.xyz,1.)).w,1e-3);
+    let longer=to_pixels(vec3f(way.x,0.,way.y)*long,ray,w);
+    let wider=to_pixels(vec3f(-way.y,0.,way.x)*3.2*wide,ray,w);
+    let q=a.pos_yaw.xz+way*(middle+(along-middle)*longer)+vec2f(-way.y,way.x)*across*wider;
     var o:G;
     o.world=vec3f(q.x,a.pos_yaw.y-(1.-clamp(up.y,0.,1.))*.11*h+.035,q.y);
-    o.pos=camera.vp*vec4f(o.world,1.);
+    // Nearer along the line of sight: the same place on screen, over such ground.
+    let sight=o.world-view.cam.xyz;
+    let nearer=GROUND_PX*w/camera.settings.y/max(abs(sight.y),.1*length(sight));
+    o.pos=camera.vp*vec4f(o.world-sight*min(nearer,.2),1.);
     o.at=vec2f(along,across)/wide;
-    o.shape=vec4f(far/wide,unpack4x8snorm(seat.direction_sun).w,camera.game.w*max(sun.y,0.)/max(camera.game.w*max(sun.y,0.)+camera.game.z,1.),smoothstep(SHADOW_PX.x,SHADOW_PX.y,tall_px(a)));
+    o.shape=vec4f(far/wide,unpack4x8snorm(seat.direction_sun).w,camera.game.w*max(sun.y,0.)/max(camera.game.w*max(sun.y,0.)+camera.game.z,1.),1./(longer*wider));
     return o;
 }
 @fragment fn fs_shadow(v:G)->@location(0) vec4<f32> {
