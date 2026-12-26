@@ -198,12 +198,6 @@ fn fs_noised(p: vec2<f32>, seed: u32) -> vec3<f32> {
 // Reuse terrain_field's warped coordinates, rotation and per-octave seed.
 fn field_detail_relief(pos: vec3<f32>, seed: u32, fw: f32, f: FieldAttr, road: f32, high: f32) -> vec3<f32> {
     if fw >= 32.0 { return vec3<f32>(0.0); }
-    let p = pos.xz / 2048.0;
-    let warp = vec2<f32>(fs_noised(p * 1.5 + vec2<f32>(5.2, 1.3), seed + 3u).x, fs_noised(p * 1.5 + vec2<f32>(1.7, 9.2), seed + 3u).x);
-    var q = p + warp * 0.12;
-    let r = mat2x2<f32>(vec2<f32>(1.6, 1.2), vec2<f32>(-1.2, 1.6));
-    var j = mat2x2<f32>(vec2<f32>(1.0 / 2048.0, 0.0), vec2<f32>(0.0, 1.0 / 2048.0));
-    for (var i = 0; i < 4; i++) { q = r * q; j = r * j; }
     // Estimate a typical cell between splits at the 24 px limit, with
     // the same 1440p ceiling as procedural_terrain. A grazing footprint
     // can span many cells and would add folds the mesh already carries.
@@ -212,6 +206,14 @@ fn field_detail_relief(pos: vec3<f32>, seed: u32, fw: f32, f: FieldAttr, road: f
     // stay in the normal even when the mesh has very small cells.
     let shelf = smoothstep(0.80, 0.96, f.up) * smoothstep(0.0, 0.35, f.rock);
     let cut = max(max(0.001, 17.0 * pixel), 0.5 * shelf);
+    // No band lies between what the mesh carries and what a pixel resolves.
+    if cut <= fw { return vec3<f32>(0.0); }
+    let p = pos.xz / 2048.0;
+    let warp = vec2<f32>(fs_noised(p * 1.5 + vec2<f32>(5.2, 1.3), seed + 3u).x, fs_noised(p * 1.5 + vec2<f32>(1.7, 9.2), seed + 3u).x);
+    var q = p + warp * 0.12;
+    let r = mat2x2<f32>(vec2<f32>(1.6, 1.2), vec2<f32>(-1.2, 1.6));
+    var j = mat2x2<f32>(vec2<f32>(1.0 / 2048.0, 0.0), vec2<f32>(0.0, 1.0 / 2048.0));
+    for (var i = 0; i < 4; i++) { q = r * q; j = r * j; }
     let steep = smoothstep(0.98, 0.76, f.up);
     let fold = mix(0.08, 0.23, steep) * (1.0 - road);
     let ridge = mix(1.7, 2.5, steep);
@@ -1337,11 +1339,24 @@ fn road_at(xz: vec2<f32>, scale: f32) -> RoadPixel {
     return r;
 }
 
+// How much of a bump map that repeats every `scale` metres a pixel of `fw`
+// metres still resolves. Its mip levels average to flat ground there anyway:
+// from a quarter of the repeat on the map isn't sampled.
+fn bump_share(fw: f32, scale: f32) -> f32 {
+    return 1.0 - smoothstep(0.12, 0.25, fw / scale);
+}
+fn ground_bump(l: i32, uv: vec2<f32>, scale: f32, mapping: TerrainMapping, fw: f32) -> vec2<f32> {
+    let share = bump_share(fw, scale);
+    if share <= 0.0 { return vec2<f32>(0.0); }
+    return terrain_layer_normal(l, uv, scale, mapping) * share;
+}
+
 // A ground layer mapped from above smears down a steep face, such as the cut
 // round a levelled plot: there it blends to triplanar. Gentle ground pays nothing.
 fn steep_layer(l: i32, p: vec3<f32>, n: vec3<f32>, scale: f32, mapping: TerrainMapping) -> vec3<f32> {
-    let flat_map = terrain_layer(l, p.xz, scale, mapping);
     let steep = smoothstep(0.7, 0.45, n.y);
+    var flat_map = vec3<f32>(0.0);
+    if steep < 1.0 { flat_map = terrain_layer(l, p.xz, scale, mapping); }
     if steep <= 0.0 { return flat_map; }
     var tw = abs(n);
     tw = tw * tw * tw * tw;
@@ -1469,11 +1484,6 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     let woods = forest_ground(s, f, footprint, g.reserved.z);
     let stands = woods.x;
     lush = mix(lush, smoothstep(-0.45, 0.15, stands), FOREST_GROUND_LUSH * woods.y);
-    // Darker than a lawn: seen from afar a meadow is mostly blade shadow,
-    // so the ground matches the grass where the blades fade out.
-    var grass = steep_layer(layer, p, n, 2.6, mapping) * mix(g.grass_dry.rgb, g.grass_lush.rgb, lush);
-    let litter = smoothstep(-0.10, 0.15, stands) * FOREST_FLOOR_DARK * woods.y;
-    grass = mix(grass, grass * vec3<f32>(0.32, 0.27, 0.3), litter);
     // Layers a pixel holds none of are not sampled (moor, soil, gravel):
     // their weights come first.
     // Inside a stand the moor layer is the forest's fallen leaves
@@ -1484,47 +1494,60 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
     let m_soil = clamp(smoothstep(0.9, 0.75, f.up) * 0.35 + smoothstep(0.7, 0.85, mottle) * 0.25, 0.0, 1.0);
     let road = road_at(p.xz, s.scale);
     let on_road = road.found && road.edge < 4.0;
-    // Moor: dark olive heather and bracken with grass between.
-    var moor = grass;
-    var nt = vec2<f32>(0.0);
-    if m_moor < 1.0 { nt = terrain_layer_normal(layer, wuv, 2.6, mapping); }
-    if m_moor > 0.0 {
-        moor = mix(terrain_layer(layer + 1, wuv, 3.2, mapping) * g.moor.rgb, grass * g.moor.w, g.grass_dry.w);
-        nt = mix(nt, terrain_layer_normal(layer + 1, wuv, 3.2, mapping), m_moor);
-    }
-    var soil = vec3<f32>(0.0);
-    if m_soil > 0.0 || on_road { soil = steep_layer(layer + 2, p, n, 3.0, mapping) * g.soil.rgb; }
-    var c = mix(grass, moor, m_moor);
-    c = mix(c, soil, m_soil);
-    if m_soil > 0.0 { nt = mix(nt, terrain_layer_normal(layer + 2, wuv, 3.0, mapping), m_soil); }
-    // The bump map is mapped from above too: it streaks a steep face the same way.
-    var nn = perturb_xz(n, nt * smoothstep(0.45, 0.7, n.y));
-    c *= 0.82 + 0.3 * broad;
-
-    // Past the meadow's blades the ground reads as a grass canopy.
-    let meadow_w = (1.0 - m_soil) * (1.0 - 0.5 * m_moor) * smoothstep(0.75, 0.9, f.up);
-    let canopy = meadow_canopy(c, nn, n, s.dir, wuv, footprint, s.time, u32(s.metal + 0.5), meadow_w);
-    let proxy = grass_proxy(canopy, s, f, meadow_w, footprint);
-    // Keep broad patches of darker and lighter pasture once the blade
-    // colours average out. Both noise fields filter to a mean of 0.5.
-    let patches = 0.60 * (broad - 0.5) + 0.36 * (mottle - 0.5);
-    c = proxy.albedo * (1.0 + proxy.cover * smoothstep(0.25, 1.5, fw) * patches);
-    nn = proxy.normal;
-
     // Loose stone fills the gap where the grass roots end at 0.3
     // exposure. Use the same chips to break up the edge of the face.
     let pasture = smoothstep(0.76, 0.97, f.up) * (1.0 - f.snow);
     let rim = pasture * smoothstep(0.12, 0.32, f.rock) * (1.0 - smoothstep(0.36, 0.60, f.rock));
     let m_scree = max(0.78 * rim, smoothstep(0.2, 0.7, f.scree + (mottle - 0.5) * 0.4));
+    // Under solid rock or a full layer of loose stone no grass, moor or soil
+    // shows. The chips move the rock's edge by at most 0.15 of the rim.
+    let solid = smoothstep(0.25, 0.75 - 0.23 * pasture, f.rock - 0.15 * rim + (mottle - 0.5) * 0.35) >= 1.0;
+    var c = vec3<f32>(0.0);
+    var nn = n;
+    var grass_cover = 0.0;
+    var soil = vec3<f32>(0.0);
+    if on_road || (m_soil > 0.0 && !solid && m_scree < 1.0) { soil = steep_layer(layer + 2, p, n, 3.0, mapping) * g.soil.rgb; }
+    if !solid && m_scree < 1.0 {
+        // Darker than a lawn: seen from afar a meadow is mostly blade shadow,
+        // so the ground matches the grass where the blades fade out.
+        var grass = steep_layer(layer, p, n, 2.6, mapping) * mix(g.grass_dry.rgb, g.grass_lush.rgb, lush);
+        let litter = smoothstep(-0.10, 0.15, stands) * FOREST_FLOOR_DARK * woods.y;
+        grass = mix(grass, grass * vec3<f32>(0.32, 0.27, 0.3), litter);
+        // Moor: dark olive heather and bracken with grass between.
+        var moor = grass;
+        var nt = vec2<f32>(0.0);
+        if m_moor < 1.0 { nt = ground_bump(layer, wuv, 2.6, mapping, fw); }
+        if m_moor > 0.0 {
+            moor = mix(terrain_layer(layer + 1, wuv, 3.2, mapping) * g.moor.rgb, grass * g.moor.w, g.grass_dry.w);
+            nt = mix(nt, ground_bump(layer + 1, wuv, 3.2, mapping, fw), m_moor);
+        }
+        c = mix(grass, moor, m_moor);
+        c = mix(c, soil, m_soil);
+        if m_soil > 0.0 { nt = mix(nt, ground_bump(layer + 2, wuv, 3.0, mapping, fw), m_soil); }
+        // The bump map is mapped from above too: it streaks a steep face the same way.
+        nn = perturb_xz(n, nt * smoothstep(0.45, 0.7, n.y));
+        c *= 0.82 + 0.3 * broad;
+
+        // Past the meadow's blades the ground reads as a grass canopy.
+        let meadow_w = (1.0 - m_soil) * (1.0 - 0.5 * m_moor) * smoothstep(0.75, 0.9, f.up);
+        let canopy = meadow_canopy(c, nn, n, s.dir, wuv, footprint, s.time, u32(s.metal + 0.5), meadow_w);
+        let proxy = grass_proxy(canopy, s, f, meadow_w, footprint);
+        // Keep broad patches of darker and lighter pasture once the blade
+        // colours average out. Both noise fields filter to a mean of 0.5.
+        let patches = 0.60 * (broad - 0.5) + 0.36 * (mottle - 0.5);
+        c = proxy.albedo * (1.0 + proxy.cover * smoothstep(0.25, 1.5, fw) * patches);
+        nn = proxy.normal;
+        grass_cover = proxy.cover;
+    }
     var chips = 0.0;
     // Mountain stone is grey limestone and gneiss: the textures are warm, so
     // most of their colour goes.
-    if m_scree > 0.0 {
+    if m_scree > 0.0 && !solid {
         let gravel0 = steep_layer(layer + 4, p, n, 1.8, mapping);
         let gravel = mix(vec3<f32>(dot(gravel0, vec3<f32>(0.3, 0.59, 0.11))), gravel0, g.gravel.w) * g.gravel.rgb;
         chips = rim * clamp(1.6 * (gravel0.g - 0.16), -0.15, 0.15);
         c = mix(c, gravel * (1.0 - 0.40 * rim), m_scree);
-        nn = normalize(mix(nn, perturb_xz(n, terrain_layer_normal(layer + 4, wuv, 1.8, mapping)), m_scree));
+        nn = normalize(mix(nn, perturb_xz(n, ground_bump(layer + 4, wuv, 1.8, mapping, fw)), m_scree));
     }
 
     // Bedrock: triplanar, mossy where it faces up.
@@ -1538,7 +1561,6 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
         let bare0 = hex_triplanar(layer + 3, p, tw, 7.0);
         let stone_luma = dot(bare0, vec3<f32>(0.3, 0.59, 0.11));
         let bare = mix(vec3<f32>(stone_luma), bare0, g.rock.w) * g.rock.rgb * (0.85 + 0.3 * broad);
-        let mossy = triplanar(layer + 5, p, tw, 3.5, rot, 0.37);
         // Broad blocks still catch the sun after the narrow seams and
         // normal map have filtered away. The same tilted fracture splits
         // the colour and the normal, with less light in its recesses.
@@ -1576,13 +1598,18 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
         var seam = vec4<f32>(0.0);
         if footprint < 0.16 { seam = stone_bedding(p, n, u32(s.metal + 0.5), footprint); }
         let stain = mix(vec3<f32>(1.0), vec3<f32>(0.74, 0.78, 0.63), patina * pasture);
-        let rc = mix(bare, mossy, m_moss) * stain * (1.0 - 0.24 * pasture - 0.30 * foot)
+        var stone = bare;
+        if m_moss > 0.0 { stone = mix(bare, triplanar(layer + 5, p, tw, 3.5, rot, 0.37), m_moss); }
+        let rc = stone * stain * (1.0 - 0.24 * pasture - 0.30 * foot)
             * (1.0 - 0.42 * (mineral - 0.5) - 0.32 * seam.w) * (1.0 - 0.36 * cleft);
         // The scan's grain is centimetres wide: gone from a pixel of 20 cm.
         let grain = 1.0 - smoothstep(0.10, 0.20, fw);
         var bare_n = n;
         if grain > 0.0 { bare_n = normalize(mix(n, hex_triplanar_n(layer + 3, p, n, tw, 7.0), grain)); }
-        let rn = normalize(mix(bare_n, triplanar_n(layer + 5, p, n, tw, 3.5, rot, 0.37), m_moss) - seam.xyz - relief);
+        let moss_bump = bump_share(fw, 3.5);
+        var moss_n = n;
+        if m_moss > 0.0 && moss_bump > 0.0 { moss_n = mix(n, triplanar_n(layer + 5, p, n, tw, 3.5, rot, 0.37), moss_bump); }
+        let rn = normalize(mix(bare_n, moss_n, m_moss) - seam.xyz - relief);
         c = mix(c, rc, m_rock);
         nn = normalize(mix(nn, rn, m_rock));
     }
@@ -1676,7 +1703,7 @@ fn field_surface(s: SurfaceIn, layer: i32) -> SurfaceOut {
         rough = mix(rough, 0.46, damp);
     }
     // Unresolved blade orientations broaden the specular lobe even on wet soil.
-    let grass_share = proxy.cover * (1.0 - m_rock) * (1.0 - m_scree);
+    let grass_share = grass_cover * (1.0 - m_rock) * (1.0 - m_scree);
     rough = mix(rough, 0.99, grass_share);
     rough = mix(rough, road_rough, road_cover);
 

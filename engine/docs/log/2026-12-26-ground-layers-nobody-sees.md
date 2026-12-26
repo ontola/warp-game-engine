@@ -1,0 +1,52 @@
+# Ground layers nobody sees, 26 December
+
+Corrects the split in
+[the gunner's camera](2026-12-26-chopper-duo-gunner-camera.md): the sun
+shadow does not cost as much as the ground.
+
+## The probe was wrong
+
+The step that stops the compact shade after the material (`SHADE_PROBE` 8)
+wrote the colour but not the normal. The compiler then dropped everything that
+only made the normal, and the next step, the sun shadow, was charged for it.
+The probe now uses the normal too.
+
+Measured again with a probe per layer: version 22 (0df6c20b), Mancave (RTX
+5070 Ti), headless, two eyes of 1822 x 1962 at native resolution, 6,000
+frames, two runs. Mean ms for both eyes, within 0.1 (The Pass) and 0.2
+(village):
+
+| Step | The Pass | Village |
+| --- | --- | --- |
+| Far forest and its sun | 0.84 | 0.93 |
+| Grass, moor, soil | 0.69 | 0.44 |
+| Bedrock | 0.69 | 0.41 |
+| Relief finer than the mesh | 0.52 | 0.19 |
+| Rock edge, stands | 0.36 | 0.20 |
+| Road | 0.31 | 0.32 |
+| Loose stone | 0.27 | 0.15 |
+| Everything else in the ground | 0.82 | 0.26 |
+| **Ground in all** | **4.5** | **2.9** |
+| Sun shadow | 0.85 | about 0.2 |
+| Whole shade pass | 5.85 | 4.2 |
+
+## What changed
+
+In `field_surface`, for every game with this terrain:
+
+- Grass, moor and soil are not made under solid rock or a full layer of loose
+  stone, nor loose stone under solid rock. The result is the same.
+- A bump map is not read once a pixel spans a quarter of its repeat; it fades
+  from an eighth. Its mip levels average to flat ground there.
+- Moss on rock is read only where there is moss.
+- The fine relief stops before its first noise when no band lies between the
+  mesh and the pixel. The result is the same.
+- A layer on a steep face no longer reads the flat mapping it replaces.
+
+Software renderer, before against after: the village through the gunner's
+camera from 120 m, and The Pass from the front seat (two eyes of 900 x 900),
+plus four cockpit views at 1280 x 720. The mean difference is 0.003 to 0.018
+of 255, and 99% of the values differ by at most 1. The camera zoomed in on
+the mountains was not compared.
+
+The gain on the RTX has not been measured yet.

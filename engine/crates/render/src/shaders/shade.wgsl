@@ -5694,7 +5694,7 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
             base = bark.albedo;
             n = bark.normal;
         }
-        if SHADE_PROBE == 8u { textureStore(out_hdr,px,vec4<f32>(base+surface_emit,1.0)); return SimpleSurface(); }
+        if SHADE_PROBE == 8u { textureStore(out_hdr,px,vec4<f32>(base*(0.6+0.4*n.y)+surface_emit,1.0)); return SimpleSurface(); }
         if sun_visibility_required() {
             // No map lookup where a hill or the slope itself is in the way.
             if world_visibility.params.w > 0.5 { sun_vis = world_terrain_baked_sun(p); }
