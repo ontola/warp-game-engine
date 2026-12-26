@@ -6367,6 +6367,15 @@ impl Renderer {
         self.procedural_terrain.as_ref().ok_or("this scene reserved no procedural terrain")?.queue(jobs, slides);
         Ok(())
     }
+    /// The next frame draws every cached sun map whole. After a cut to another
+    /// place the maps hold its ground as coarse as it was seen from the last
+    /// one, tens of metres off, and new detail alone marks no tiles
+    /// (`shadow_damage.wgsl`): the old ground shaded the new in patches.
+    pub(crate) fn redraw_sun_maps(&self) {
+        if let Some(damage) = self.shadow_damage.lock().unwrap().as_mut() {
+            for slot in 0..crate::shadow_damage::MAX_MAPS { damage.invalidate_slot(slot); }
+        }
+    }
     /// Ground is queued that a frame must draw before it changes again.
     pub(crate) fn terrain_slides_wait(&self) -> bool { self.procedural_terrain.as_ref().is_some_and(|t| t.slides_wait()) }
 

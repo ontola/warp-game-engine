@@ -137,7 +137,8 @@ fn mark_snapshot(s:Snapshot,voxel:bool,slot:bool) {
 // (within the LOD's own error). Counting that as a moved caster redrew most
 // sun clipmap tiles every frame in flight (~300 patches per frame, Mancave 12
 // November). Their history still follows, so a later real change compares
-// against the current patch. KERN_SUN_TERRAIN_LOD_DAMAGE=1: old behaviour.
+// against the current patch. After a cut the error is far larger: then
+// Renderer::redraw_sun_maps. KERN_SUN_TERRAIN_LOD_DAMAGE=1: old behaviour.
 override TERRAIN_LOD_DAMAGE:bool=false;
 override REPORT_CHANGED_CASTERS:bool=false;
 fn terrain_patch(s:Snapshot)->bool {let flags=s.words[4].w;return (flags&128u)!=0u && ((flags>>24u)&7u)==1u;}
