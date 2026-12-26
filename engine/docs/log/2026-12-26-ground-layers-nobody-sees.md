@@ -50,3 +50,16 @@ of 255, and 99% of the values differ by at most 1. The camera zoomed in on
 the mountains was not compared.
 
 The gain on the RTX has not been measured yet.
+
+## Version 24 cost the processor more than version 22
+
+On Mancave the game took 0.5 to 0.6 ms more CPU a frame in Hold Fire and Road
+Home (p50 5.6 to 6.1 and 6.3 to 6.9 ms, 700 frames, two runs). In Road Home
+the escort asked for the exact height of the land under every parked vehicle,
+every tick; 40 m from the aircraft and further no height is remembered. A
+vehicle that hasn't moved now stays where it was.
+
+Road Home without a picture, seed 1, 88 seconds of play in the cloud
+container, per tick: version 22 1.2 ms, version 24 2.4 ms, now 0.8 ms. The
+state after each of the first 60 seconds is the same as before. Why Hold Fire
+costs more is not explained yet.
