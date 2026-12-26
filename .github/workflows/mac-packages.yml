@@ -1,0 +1,61 @@
+# Universal macOS packages of the Luau games that the store offers on a Mac,
+# as one artifact with GAME.zip and GAME.entrypoint per game. Called by
+# publish-splitscreen-club.yml for every green main build; a pull request that
+# changes the packaging runs it as a test. Not part of ci.yml, so nobody waits
+# for a macOS runner to merge.
+name: macOS game packages
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        required: true
+  pull_request:
+    paths:
+      - .github/workflows/mac-packages.yml
+      - engine/crates/warp/tools/package-mac.sh
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mac-packages
+      - name: Build the warp runtime for both architectures
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '12.0'
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo +stable build --locked --release -p warp --bin warp --target $target
+          done
+          mkdir -p build/mac
+          lipo -create -output build/warp target/{aarch64,x86_64}-apple-darwin/release/warp
+      - name: Package and check the games
+        run: |
+          # The games the store offers on a Mac (publish-splitscreen-club.yml).
+          for game in neon-siege stack-together; do
+            engine/crates/warp/tools/package-mac.sh games/$game build/warp build/mac/$game.zip | tail -1 > build/mac/$game.entrypoint
+            unzip -q build/mac/$game.zip -d build/unpacked/$game
+            binary="build/unpacked/$game/$(cat build/mac/$game.entrypoint)"
+            "$binary" check "$(dirname "$binary")/../Resources/game" --ticks 600
+            "$binary" script "$(dirname "$binary")/../Resources/game" games/$game/scripts/smoke.json --out build/mac-smoke/$game
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-games
+          path: build/mac
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-smoke
+          path: build/mac-smoke
+          if-no-files-found: ignore
