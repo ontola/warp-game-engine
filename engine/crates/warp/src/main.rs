@@ -143,10 +143,11 @@ fn run(args: Vec<String>) -> Result<(), String> {
 fn is_game(p: &Path) -> bool { warp::config::is_game(p) }
 
 /// A packaged game: `game/main.luau` next to the executable
-/// (engine/crates/warp/tools/package-windows.ps1 makes such a folder).
+/// (engine/crates/warp/tools/package-windows.ps1 makes such a folder), or in
+/// a macOS app's Contents/Resources (package-mac.sh).
 fn bundled() -> Option<PathBuf> {
-    let game = std::env::current_exe().ok()?.parent()?.join("game");
-    is_game(&game).then_some(game)
+    let exe = std::env::current_exe().ok()?;
+    ["game", "../Resources/game"].iter().map(|game| exe.parent().unwrap_or(Path::new(".")).join(game)).find(|game| is_game(game))
 }
 
 fn load_game(dir: &Path, args: &[String], sound: Option<audio::synth::SoundSender>, interactive: bool) -> Result<LuaGame, String> {

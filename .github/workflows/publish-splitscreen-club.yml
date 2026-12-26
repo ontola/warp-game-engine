@@ -113,3 +113,46 @@ jobs:
           python3 "$GITHUB_WORKSPACE/.publish/scripts/gamenight-publish.py" store | tee "$RUNNER_TEMP/store.json"
           channel=$(jq -r 'if .preview_ready then "stable" else "preview" end' "$RUNNER_TEMP/store.json")
           python3 "$GITHUB_WORKSPACE/.publish/scripts/gamenight-publish.py" push --game ${{ matrix.game }} --file "$GITHUB_WORKSPACE/package/${{ matrix.game }}-windows.zip" --platform windows --entrypoint warp.exe --version "ci-${{ github.event.workflow_run.head_sha }}-${{ github.event.workflow_run.run_attempt }}" --channel "$channel"
+  # The same for the games the store also offers on a Mac. Building takes a
+  # while and macOS runners are scarce, so only the newest waiting build runs.
+  mac-packages:
+    needs: packages
+    if: needs.packages.outputs.ready == 'true'
+    concurrency:
+      group: splitscreen-club-mac
+      cancel-in-progress: false
+    uses: ./.github/workflows/mac-packages.yml
+    with:
+      ref: ${{ github.event.workflow_run.head_sha }}
+  mac-store:
+    needs: mac-packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        game: [neon-siege, stack-together]
+    concurrency:
+      group: splitscreen-club-store-mac-${{ matrix.game }}
+      cancel-in-progress: false
+    env:
+      GAMENIGHT_PUBLISHER: ontola
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ontola/splitscreen-club
+          ref: d602fe04e78f3eceef07d57323008867b3a5f505
+          path: .publish
+          sparse-checkout: scripts/gamenight-publish.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-games
+          path: package
+      - name: The build to stable
+        run: |
+          python3 .publish/scripts/gamenight-publish.py push --game ${{ matrix.game }} --file "package/${{ matrix.game }}.zip" --platform mac --entrypoint "$(cat "package/${{ matrix.game }}.entrypoint")" --version "ci-${{ github.event.workflow_run.head_sha }}-${{ github.event.workflow_run.run_attempt }}" --channel stable
