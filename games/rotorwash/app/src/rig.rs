@@ -728,6 +728,7 @@ pub fn vehicle_parts(kind: TargetKind) -> Vec<crate::wrecks::Shell> {
 
 /// The world transform of the aircraft drawn between its last two ticks.
 pub fn aircraft(world: &World, alpha: f32) -> Affine3A {
+    if let Some(b) = world.stands() { return Affine3A::from_rotation_translation(b.rot, b.pos); }
     let (a, b) = (&world.prev, &world.body);
     Affine3A::from_rotation_translation(a.rot.slerp(b.rot, alpha), a.pos.lerp(b.pos, alpha))
 }
@@ -858,8 +859,10 @@ impl Layout {
             // The model's own windows are closed panes: no cockpit behind them.
             if self.inside.contains(&k) { hide |= !crew_views; }
             if matches!(p.pose, Pose::Turret | Pose::Barrel) { hide |= sight_views; }
-            // Fast blades are a blur: only their shadows stay sharp-edged.
-            if blurred && matches!(p.pose, Pose::Rotor | Pose::Tail) { hide = u8::MAX; }
+            // Fast blades are a blur, and cover a fifteenth of their disc: no
+            // shadow. A sharp one flickered, and had every map near a parked
+            // aircraft drawn again in every frame.
+            if blurred && matches!(p.pose, Pose::Rotor | Pose::Tail) { out.push(empty); continue; }
             let xf = match p.pose {
                 Pose::Body => Some(h * p.local),
                 Pose::World | Pose::House(_) => Some(p.local),

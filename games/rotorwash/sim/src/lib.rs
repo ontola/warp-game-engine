@@ -304,6 +304,10 @@ pub struct World {
     pub body: Body,
     #[serde(skip)]
     pub prev: Body,
+    /// Where it stands on its wheels. The springs under it never lie quite
+    /// still, and what is drawn must ([`World::stands`]).
+    #[serde(skip)]
+    rest: Option<Body>,
     pub controls: Controls,
     pub systems: Systems,
     #[serde(skip)]
@@ -450,7 +454,7 @@ impl World {
         let progress = Progress::new(&plan);
         let targets = plan.targets.len();
         let intel = spotting::brief(&plan);
-        Self { intel, computers: [false; 2], looking: 0, searching: 0.0, frame, prev: body, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
+        Self { intel, computers: [false; 2], looking: 0, searching: 0.0, frame, prev: body, rest: None, body, controls: Controls::default(), systems: Systems::default(), cockpit, guards: vec![false; n], since_press: vec![10.0; n],
             flying: None, mfd, plan, progress, turret: Vec2::ZERO, prev_turret: Vec2::ZERO, aim: [Vec3::ZERO; 2], heads: [Vec2::ZERO; 2], prev_heads: [Vec2::ZERO; 2], held_height: None, centre: 0.0, gun_cooldown: 0.0, pan: Vec2::ZERO, prev_pan: Vec2::ZERO, zoom: 1.0, sight: Sight::Head, tads: Vec2::new(0.0, -0.05), prev_tads: Vec2::new(0.0, -0.05), tads_zoom: 0.0, prev_zoom: 0.0, zooming: 0.0, zoom_to: None, track: None, pointed: None, spot: None, under: None, laser: None, vision: [Vision::Day; 2], rounds_left: 1200, rounds: Vec::new(), damage: 0.0, since_hit: 0.0,
             crashed: false, fallen: false, fatal: None, closing: None, mark: None, dragging: false, by_hand: false, on_screen: false, rested: Vec2::ZERO, head_aim: true, missiles: Vec::new(), rockets: Vec::new(), seekers: Default::default(), timber: Default::default(), missiles_left: MISSILES, launch_cooldown: 0.0, weapon: Default::default(), hydras: Vec::new(), hydras_left: hydra::HYDRAS, hydra_aim: None, ripple: 0.0, on_ground: true,
             // Parked with the blades on the diagonals, clear of the windscreen.
@@ -513,6 +517,9 @@ impl World {
     }
 
     pub fn eye(&self, seat: Seat) -> Vec3 { self.cockpit.eye(seat) }
+
+    /// Where the parked aircraft is, the same in every tick.
+    pub fn stands(&self) -> Option<Body> { self.rest.filter(|r| r.same_place(&self.prev) && r.same_place(&self.body)) }
 
     /// How switch `i` should be drawn.
     pub fn look(&self, i: usize) -> SwitchLook {
@@ -709,6 +716,7 @@ impl World {
         if let Some(c) = self.plan.people_mut() { c.crowd.cries = (0, Vec3::ZERO); }
         self.loose.clear();
         self.prev = self.body;
+        if self.rest.is_none_or(|r| !r.same_place(&self.body)) { self.rest = self.on_ground.then_some(self.body); }
         self.prev_turret = self.turret;
         self.prev_heads = self.heads;
         // Every sortie: what nobody moves this tick stands still.
@@ -2234,6 +2242,20 @@ mod tests {
     }
 
     /// Flying fast across the line of sight, rounds still go where the cross is.
+    #[test]
+    fn a_parked_aircraft_is_drawn_in_one_place() {
+        let mut w = World::on_flat(0.0);
+        for _ in 0..(3.0 * TICK_HZ) as usize { w.tick([SeatInput::default(); 2], &Flat(0.0)); }
+        let at = w.stands().expect("it stands");
+        for _ in 0..(2.0 * TICK_HZ) as usize {
+            w.tick([SeatInput::default(); 2], &Flat(0.0));
+            let now = w.stands().expect("it still stands");
+            assert_eq!((now.pos, now.rot), (at.pos, at.rot));
+        }
+        w.body.pos.y += 0.01;
+        assert!(w.stands().is_none(), "it left its place");
+    }
+
     #[test]
     fn the_gun_points_at_the_cross_at_speed_too() {
         for (range, aside, fast) in [(600.0f32, 0.8f32, 43.0f32), (1200.0, -0.8, 43.0), (2000.0, 0.8, 60.0), (1200.0, 0.0, 0.0)] {

@@ -82,6 +82,8 @@ pub struct Body {
 
 impl Body {
     pub fn parked(pos: Vec3, yaw: f32) -> Self { Self { pos, vel: Vec3::ZERO, rot: Quat::from_rotation_y(yaw), omega: Vec3::ZERO } }
+    /// Within half a millimetre and a thousandth of a degree.
+    pub fn same_place(&self, other: &Body) -> bool { self.pos.distance(other.pos) < 5e-4 && (self.rot - other.rot).length() < 1e-5 }
     pub fn up(&self) -> Vec3 { self.rot * Vec3::Y }
     pub fn forward(&self) -> Vec3 { self.rot * Vec3::NEG_Z }
     pub fn right(&self) -> Vec3 { self.rot * Vec3::X }
