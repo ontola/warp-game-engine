@@ -19,6 +19,8 @@ with thanks. The torn plate and the low thump are made by the script.
 `scream_*.ogg`, `panic.ogg` (`panic_loop` there), `chant_1` (`chant_4`),
 `chant_2` (`cheer_loop`) and `boo` (`chant_3`) are copies from
 `games/growing-guns/assets/crowd/`, CC0; its CREDITS.md names the recordings.
+`rifle_*.ogg`, heard over the radio, are copies of `rifle_report_*` from
+`games/warp-theft-auto/assets/audio/`; its CREDITS.md names the recording.
 
 ## Radio
 
@@ -40,8 +42,7 @@ them, and cut in the silence (flow `LDF1t8ceDPWMmtvfEZBI`).
 To rebuild, export the selected takes as mono 16 kHz Opus with the cue
 names (`p_check.opus`, etc.). Run `python tools/radio.py PATH_TO_TAKES`
 from this game directory with NumPy and FFmpeg installed. The script adds
-the CC0 crowd recordings above, generates the radio noise and rifle
-reports, filters the channels and writes the Ogg Vorbis bank and index.
+the CC0 crowd and rifle recordings above, generates the radio noise, filters the channels and writes the Ogg Vorbis bank and index.
 No whispering: every take is a firm radio voice. `g_tense` and `p_tense`
 were recorded again for that (flow `LDF1t8ceDPWMmtvfEZBI`). To replace a
 few takes, add `cue=TAKE_ID` for each; the rest of the bank stays. A `lines.tsv`

@@ -249,13 +249,13 @@ pub const ROCKET_SPEED: f32 = 85.0;
 /// How near the car its enemies shoot, and what a hit costs it.
 const REACH: f32 = 150.0;
 const MEN_REACH: f32 = 190.0;
-const HIT: f32 = 0.0012;
-const MAN_HIT: f32 = 0.0007;
+const HIT: f32 = 0.0008;
+const MAN_HIT: f32 = 0.0005;
 /// Rounds after which the driver has seen where they come from.
 const GIVES_AWAY: u32 = 14;
 /// What a rocket that lands on the car costs it, the seconds from one to the
 /// next, and to the first once in reach.
-pub const ROCKET_HIT: f32 = 0.17;
+pub const ROCKET_HIT: f32 = 0.12;
 const RELOAD: f32 = 6.5;
 const TAKES_AIM: f32 = 3.0;
 /// They shoot at an aircraft nearer than this when the car is out of reach.

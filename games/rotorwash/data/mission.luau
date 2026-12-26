@@ -71,14 +71,14 @@ return {
 			foes = {
 				{ kind = "man", at = 0.16, from = "right", count = 3, intel = "exact" },
 				{ kind = "pickup", at = 0.24, from = "behind" },
-				{ kind = "pickup", at = 0.30, from = "behind", count = 2 },
-				{ kind = "rocket", at = 0.32, from = "behind" },
+				{ kind = "pickup", at = 0.29, from = "behind", count = 2 },
 				{ kind = "man", at = 0.35, from = "left", count = 4, intel = "area" },
-				{ kind = "pickup", at = 0.40, from = "right", intel = "exact" },
+				{ kind = "rocket", at = 0.395, from = "behind" },
 				-- A `block` stands across the road, and the car waits till it is gone.
 				{ kind = "pickup", at = 0.45, from = "right", block = true, count = 2 },
 				{ kind = "man", at = 0.452, from = "left", count = 3 },
-				{ kind = "pickup", at = 0.48, from = "behind", count = 2 },
+				{ kind = "pickup", at = 0.50, from = "behind", count = 2 },
+				{ kind = "pickup", at = 0.53, from = "right", intel = "exact" },
 				{ kind = "rocket", at = 0.55, from = "left", intel = "area" },
 				{ kind = "pickup", at = 0.63, from = "left", block = true, count = 2 },
 				{ kind = "rocket", at = 0.64, from = "right" },
