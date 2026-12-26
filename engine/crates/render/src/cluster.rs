@@ -896,18 +896,39 @@ impl ClusterMesh {
     /// collapse finds those shapes free to lose and leaves a blank wall.
     /// Clusters keep their own bounds, so the hidden side of a house is culled.
     pub fn build_near_and_far(near: &[Part], far: &[Part], error: f32) -> ClusterMesh {
-        let whole = |parts: &[Part]| {
-            let mut mesh = Self::build(parts);
-            mesh.clusters.retain(|c| c.own_error == 0.0);
-            for c in &mut mesh.clusters { c.parent_error = f32::MAX; }
-            mesh.levels = 1;
-            mesh
-        };
-        let (near, far) = (whole(near), whole(far));
+        let (near, far) = (Self::build(near).leaves(), Self::build(far).leaves());
         let bounds: Vec<_> = near.clusters.iter().chain(&far.clusters).map(|c| c.cull).collect();
         let mut out = near.with_coarse(far, error);
         for (c, own) in out.clusters.iter_mut().zip(bounds) { c.cull = own; }
-        out
+        out.compact()
+    }
+
+    /// Only the vertices and triangles its clusters use: a joined mesh carries those
+    /// of the levels it never draws, and all vertices of a scene share one buffer.
+    pub fn compact(mut self) -> ClusterMesh {
+        let (vertices, corners, tris) = (std::mem::take(&mut self.vertices), std::mem::take(&mut self.cluster_verts), std::mem::take(&mut self.tris));
+        let mut moved = vec![u32::MAX; vertices.len()];
+        for c in &mut self.clusters {
+            let own = &tris[c.first_tri as usize..(c.first_tri + c.tri_count) as usize];
+            let used = own.iter().map(|t| (t & 255).max(t >> 8 & 255).max(t >> 16 & 255)).max().map_or(0, |k| k + 1);
+            let first = c.first_vert as usize;
+            c.first_tri = self.tris.len() as u32;
+            self.tris.extend_from_slice(own);
+            c.first_vert = self.cluster_verts.len() as u32;
+            for &v in &corners[first..first + used as usize] {
+                if moved[v as usize] == u32::MAX { moved[v as usize] = self.vertices.len() as u32; self.vertices.push(vertices[v as usize]); }
+                self.cluster_verts.push(moved[v as usize]);
+            }
+        }
+        self
+    }
+
+    /// Full detail alone, for every distance until a coarse mesh is joined to it.
+    pub fn leaves(mut self) -> ClusterMesh {
+        self.clusters.retain(|c| c.own_error == 0.0);
+        for c in &mut self.clusters { c.parent_error = f32::MAX; }
+        self.levels = 1;
+        self
     }
 
     fn join_coarse(mut self, coarse: ClusterMesh, error: f32, keep_hierarchy: bool) -> ClusterMesh {
@@ -984,6 +1005,19 @@ mod fixed_topology_tests {
                         mesh.cluster_verts[cluster.first_vert as usize + ((packed >> (k * 8)) & 255) as usize]))
                 })
         }).collect()
+    }
+
+    #[test]
+    fn a_compacted_mesh_draws_the_same_from_fewer_vertices() {
+        let (a, b) = (vertices(9, 0.0), vertices(6, 20.0));
+        let near = ClusterMesh::build_fixed(&[Part { vertices: &a, indices: &[0, 1, 2, 6, 7, 8], material: 1 }], [0.0; 4]);
+        let far = ClusterMesh::build_fixed(&[Part { vertices: &b, indices: &[3, 4, 5], material: 2 }], [0.0; 4]);
+        let joined = near.with_coarse(far, 0.1);
+        let shape = |m: &ClusterMesh| triangles(m).into_iter().map(|(k, t)| (k, t.map(|v| m.vertices[v as usize].pos))).collect::<Vec<_>>();
+        let (before, all) = (shape(&joined), joined.vertices.len());
+        let after = joined.compact();
+        assert_eq!((all, after.vertices.len()), (15, 9));
+        assert_eq!(shape(&after), before);
     }
 
     #[test]

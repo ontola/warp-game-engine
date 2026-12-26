@@ -6,8 +6,8 @@ use crate::village::flat;
 use crate::kit::{at, lathe, place, rod, turned};
 use crate::village::block;
 use glam::{Affine3A, Quat, Vec2, Vec3};
-use render::cluster::Vertex;
 use render::primitives::Primitive;
+use render::cluster::{ClusterMesh, SimplificationPolicy, Vertex};
 use render::crowd::{Crowd, Seat};
 use render::scene::{Material, Scene};
 use rotorwash::city::{blocks, dice, district, District, Site, BLOCKS, KERB, PAVED, PITCH, SIZE, SQUARES, STREET};
@@ -378,9 +378,26 @@ pub fn stand(site: &Site, thing: Thing, p: Vec2, turn: f32) -> Affine3A {
 /// A car of one mesh, its wheels on y = 0.
 pub fn car(m: &crate::models::Livery) -> Vec<Primitive> { crate::models::estate(m).into_iter().flatten().map(|p| place(p, Affine3A::IDENTITY)).collect() }
 
+/// The mesh of what stands about in hundreds. Up close whole; from where 5 cm is
+/// a pixel its parts are joined, or a far one would take a cluster for each.
+pub fn many(parts: &[Primitive]) -> ClusterMesh {
+    let joined = render::primitives::joined(parts);
+    let [near, far] = [parts, &joined].map(|p| p.iter().map(Primitive::part).collect::<Vec<_>>());
+    ClusterMesh::build(&near).leaves().with_coarse_hierarchy(ClusterMesh::build_with_policy(&far, |_| SimplificationPolicy::ShadingNormals), 0.05).compact()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_far_car_takes_few_clusters() {
+        let m = crate::models::Livery { body: 0, engine: 1, canvas: 2, metal: 3, tyre: 4, glass: 5 };
+        let mesh = many(&car(&m));
+        let drawn = |error: f32| { let c = || mesh.clusters.iter().filter(|c| c.own_error <= error && error < c.parent_error); (c().count(), c().map(|c| c.tri_count).sum::<u32>()) };
+        println!("{:?}", [0.0, 0.05, 0.1, 0.2, 0.4, 1.0].map(drawn));
+        assert!(drawn(0.2).0 <= 30, "{:?}", drawn(0.2));
+    }
 
     #[test]
     fn a_town_goes_where_it_is_flat() {

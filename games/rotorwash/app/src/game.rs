@@ -766,6 +766,7 @@ impl Rotorwash {
             let rig = rig::build(scene, &cockpit, &snapshot, people, &assets);
             // The forest's geometry cache holds the whole scene's vertices:
             // make room for the aircraft beside the terrain and the trees.
+            if std::env::var_os("RW_COUNT").is_some() { eprintln!("scene: {} vertices, {} of them the game's own", scene.vertices.len(), scene.vertices.len() - before); }
             if let Some(forest) = &mut scene.gpu_forest { forest.source_budget.vertices += (scene.vertices.len() - before) as u32; }
             Box::new(rig)
         }));

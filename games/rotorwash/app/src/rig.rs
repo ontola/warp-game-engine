@@ -531,15 +531,15 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         let blue = glow(scene, [0.12, 0.42, 1.0], 60_000.0);
         let light = scene.add_mesh(&primitives::cube(blue).mesh());
         for n in 1..rotorwash::exfil::PEOPLE { pieces.push(Piece { shadow: true, ..piece(worn, Pose::Mate { n, light: false }) }); pieces.push(piece(light, Pose::Mate { n, light: true })); }
-        let first = merged(scene, &city::car(&paints[0]));
+        let first = scene.add_mesh(&city::many(&city::car(&paints[0])));
         let mut made = std::collections::HashMap::new();
         for (thing, p, turn) in city::things() {
             // Stalls and tables differ in their cloth alone.
             let kind = match thing { city::Thing::Stall(k) => city::Thing::Stall(k % 4), city::Thing::Table(k) => city::Thing::Table(k % 4), t => t };
             let mesh = *made.entry(kind).or_insert_with(|| match kind {
                 city::Thing::Lamp => merged(scene, &city::lamp(&look)),
-                city::Thing::Stall(k) => merged(scene, &city::stall(&look, k)),
-                city::Thing::Table(k) => merged(scene, &city::terrace(&look, k)),
+                city::Thing::Stall(k) => scene.add_mesh(&city::many(&city::stall(&look, k))),
+                city::Thing::Table(k) => scene.add_mesh(&city::many(&city::terrace(&look, k))),
                 city::Thing::Fountain => merged(scene, &city::fountain(&look)),
                 city::Thing::Car(k) => scene.mesh_with_materials(first, &[(paints[0].body, paints[k].body)]),
             });
