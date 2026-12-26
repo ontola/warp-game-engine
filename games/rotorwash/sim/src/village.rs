@@ -142,7 +142,13 @@ impl Block {
 #[derive(Clone, Debug, Default)]
 pub struct Houses(Arc<Index>);
 #[derive(Debug, Default)]
-struct Index { all: Vec<House>, cells: HashMap<(i32, i32), Vec<u32>> }
+struct Index {
+    all: Vec<House>,
+    /// By their middle.
+    cells: HashMap<(i32, i32), Vec<u32>>,
+    /// In every cell a house reaches.
+    over: HashMap<(i32, i32), Vec<u32>>,
+}
 
 /// The side of a cell of the index, metres.
 const CELL: f32 = 48.0;
@@ -153,7 +159,13 @@ impl std::convert::From<Vec<House>> for Houses {
     fn from(all: Vec<House>) -> Self {
         let mut cells: HashMap<_, Vec<u32>> = HashMap::new();
         for (k, h) in all.iter().enumerate() { cells.entry(((h.at.x / CELL).floor() as i32, (h.at.z / CELL).floor() as i32)).or_default().push(k as u32); }
-        Self(Arc::new(Index { all, cells }))
+        let mut over: HashMap<_, Vec<u32>> = HashMap::new();
+        let cell = |v: f32| (v / CELL).floor() as i32;
+        for (k, h) in all.iter().enumerate() {
+            let r = h.kind.reach();
+            for j in cell(h.at.z - r)..=cell(h.at.z + r) { for i in cell(h.at.x - r)..=cell(h.at.x + r) { over.entry((i, j)).or_default().push(k as u32); } }
+        }
+        Self(Arc::new(Index { all, cells, over }))
     }
 }
 impl std::ops::Deref for Houses { type Target = [House]; fn deref(&self) -> &[House] { &self.0.all } }
@@ -187,10 +199,8 @@ impl Houses {
 
     /// The highest roof over (x, z).
     pub fn roof(&self, x: f32, z: f32) -> Option<f32> {
-        if self.0.all.is_empty() { return None; }
-        let cell = |v: f32| (v / CELL).floor() as i32;
-        let cells = (cell(z - WIDEST)..=cell(z + WIDEST)).flat_map(|j| (cell(x - WIDEST)..=cell(x + WIDEST)).map(move |i| (i, j)));
-        cells.filter_map(|c| self.0.cells.get(&c)).flatten().filter_map(|k| self.0.all[*k as usize].roof(x, z)).reduce(f32::max)
+        let here = self.0.over.get(&((x / CELL).floor() as i32, (z / CELL).floor() as i32))?;
+        here.iter().filter_map(|k| self.0.all[*k as usize].roof(x, z)).reduce(f32::max)
     }
 }
 

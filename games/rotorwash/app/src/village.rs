@@ -406,7 +406,7 @@ pub fn shape(kind: HouseKind, m: &Look) -> Vec<Primitive> {
 }
 
 /// From how many metres to the pixel on the plain version stands in.
-pub const PLAIN: f32 = 0.07;
+pub const PLAIN: f32 = 0.14;
 
 /// What is left of `parts` from where a window's frame is under a pixel: walls and
 /// panes, no strips. Of a thin board the edges go too.
@@ -456,7 +456,7 @@ mod tests {
         let m = Look { plaster: 0, stone: 1, timber: 2, roof: 3, glass: 4, frame: 5, shutter: 6, flowers: 7, metal: 8 };
         for kind in [HouseKind::Chalet, HouseKind::Stone, HouseKind::Barn, HouseKind::Chapel, HouseKind::Hotel, HouseKind::Flats, HouseKind::Tower, HouseKind::Terrace, HouseKind::Office, HouseKind::Hall, HouseKind::Ministry] {
             let mesh = mesh(&shape(kind, &m));
-            let (clusters, triangles) = cut(&mesh, 0.2);
+            let (clusters, triangles) = cut(&mesh, PLAIN);
             assert!(clusters <= 50 && triangles < 5_000, "{kind:?}: {clusters} clusters, {triangles} triangles");
         }
     }

@@ -144,7 +144,7 @@ const MAN_REACH: f32 = 4.4;
 
 /// How far along a ray the ground lies, within the laser's reach.
 fn soil(from: Vec3, dir: Vec3, ground: &dyn Ground) -> Option<f32> {
-    let below = |d: f32| { let p = from + dir * d; p.y <= ground.height(p.x, p.z) };
+    let below = |d: f32| { ground.holds(from + dir * d) };
     let step = 25.0;
     (1..=(LASER_REACH / step) as usize).map(|i| i as f32 * step).find(|&d| below(d)).map(|far| {
         let (mut a, mut b) = (far - step, far);
@@ -1075,7 +1075,7 @@ impl World {
             r.vel.y -= flight::GRAVITY * dt;
             r.pos += r.vel * dt;
             r.age += dt;
-            let h = ground.height(r.pos.x, r.pos.z);
+            let h = if ground.holds(r.pos) { ground.height(r.pos.x, r.pos.z) } else { f32::MIN };
             let enemy = r.enemy;
             // A wall on the way: it goes off there.
             if let Some(t) = self.plan.houses.walls(&self.plan.bridges, before, r.pos, 0.0).filter_map(|b| b.enter(before, r.pos)).reduce(f32::min) {
@@ -1363,7 +1363,7 @@ impl World {
     /// Neither land nor walls between the two.
     fn sees(&self, from: Vec3, to: Vec3, ground: &dyn Ground) -> bool {
         self.unwalled(from, to)
-            && (1..12).all(|s| { let p = from.lerp(to, s as f32 / 12.0); p.y > ground.height(p.x, p.z) })
+            && (1..12).all(|s| { !ground.holds(from.lerp(to, s as f32 / 12.0)) })
     }
 
     fn enemies(&mut self, ground: &dyn Ground, dt: f32) {
@@ -1378,7 +1378,7 @@ impl World {
             // Those round the town keep it closed, not the base.
             if range > if self.plan.city.is_some() { 1100.0 } else { 1600.0 } || self.on_ground { continue; }
             // Line of sight over the terrain.
-            let clear = (1..16).all(|s| { let p = from.lerp(me, s as f32 / 16.0); p.y > ground.height(p.x, p.z) });
+            let clear = (1..16).all(|s| { !ground.holds(from.lerp(me, s as f32 / 16.0)) });
             self.enemy_cooldown[k] -= dt;
             if !clear || self.enemy_cooldown[k] > 0.0 { continue; }
             if self.plan.city.is_some() && !self.sees(from, me, ground) { self.enemy_cooldown[k] = 0.4; continue; }
@@ -1452,7 +1452,7 @@ impl World {
             let car = &mut self.plan.targets[e.car];
             let on_car = car.standing() && car.centre().distance(pos) < 2.4;
             let on_us = self.body.pos.distance(pos) < 4.0;
-            if !on_car && !on_us && pos.y > ground.height(pos.x, pos.z) && age < 7.0 { i += 1; continue; }
+            if !on_car && !on_us && !ground.holds(pos) && age < 7.0 { i += 1; continue; }
             self.rockets.swap_remove(i);
             // Beside the car it still costs something.
             let near = (1.0 - (car.centre().distance(pos) - 2.4).max(0.0) / 6.0).max(0.0);

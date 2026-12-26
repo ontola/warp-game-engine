@@ -23,14 +23,14 @@ pub struct Shell { pub middle: Vec3, pub hull: Vec<Vec3> }
 
 impl Shell {
     /// Round `points`: the outermost ones in directions all about, and more
-    /// round each axis, for a wheel has to roll.
+    /// round the axle, for a wheel has to roll.
     pub fn new(points: impl Iterator<Item=Vec3>) -> Self {
         let points: Vec<Vec3> = points.collect();
         let (lo, hi) = points.iter().fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(*p), hi.max(*p)));
         let middle = if points.is_empty() { Vec3::ZERO } else { (lo + hi) * 0.5 };
-        let ring = |n: usize| (0..n).map(move |k| (k as f32 + 0.5) * std::f32::consts::TAU / n as f32);
-        let round = ring(16).flat_map(|a| { let (s, c) = a.sin_cos(); [-0.2f32, 0.2].into_iter().flat_map(move |t| [Vec3::new(t, s, c), Vec3::new(s, t, c), Vec3::new(s, c, t)]) });
-        let about = (0..24).map(|k| { let y = 1.0 - (k as f32 + 0.5) / 12.0; let (s, c) = (k as f32 * 2.399_963).sin_cos(); let r = (1.0 - y * y).sqrt(); Vec3::new(s * r, y, c * r) });
+        // Every point costs the solver: a dozen round the axle and as few as will do elsewhere.
+        let round = (0..12).flat_map(|k| { let (s, c) = ((k as f32 + 0.5) * std::f32::consts::TAU / 12.0).sin_cos(); [-0.2f32, 0.2].map(|t| Vec3::new(t, s, c)) });
+        let about = (0..12).map(|k| { let y = 1.0 - (k as f32 + 0.5) / 6.0; let (s, c) = (k as f32 * 2.399_963).sin_cos(); let r = (1.0 - y * y).sqrt(); Vec3::new(s * r, y, c * r) });
         let mut hull: Vec<Vec3> = Vec::new();
         for way in round.chain(about) {
             let Some(p) = points.iter().max_by(|a, b| a.dot(way).total_cmp(&b.dot(way))) else { break };
@@ -146,7 +146,9 @@ impl Wrecks {
         // The chassis jumps, and comes down askew on what wheels it has left.
         let v = &self.vehicles[k];
         if v.loose[0].is_some() || v.parts[0].hull.is_empty() { return; }
-        let hull: Vec<Vec3> = v.parts.iter().zip(&v.loose).filter(|(_, l)| l.is_none()).flat_map(|(p, _)| p.hull.iter().map(|q| *q + p.middle - v.parts[0].middle)).collect();
+        let hull = v.parts.iter().zip(&v.loose).filter(|(_, l)| l.is_none()).flat_map(|(p, _)| p.hull.iter().map(|q| *q + p.middle - v.parts[0].middle));
+        let whole = Shell::new(hull);
+        let hull: Vec<Vec3> = whole.hull.iter().map(|q| *q + whole.middle).collect();
         let side = if k % 2 == 0 { 1.0 } else { -1.0 };
         let spin = stand(t).transform_vector3(Vec3::new(-0.25, 0.0, 0.9 * side));
         self.release(k, 0, t, &hull, Vec3::Y * 4.2, spin);

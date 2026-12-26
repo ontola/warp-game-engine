@@ -76,6 +76,8 @@ impl Ground for Land<'_> {
         let land = if (Vec2::new(x, z) - self.centre).abs().max_element() > NEAR { exact(x, z) } else { self.memory.borrow_mut().fine.height(x, z, exact) };
         self.houses.roof(x, z).map_or(land, |r| r.max(land))
     }
+    /// The rough heights lie eight metres apart: a crag between two of them is lower than this.
+    fn holds(&self, p: Vec3) -> bool { p.y <= self.about(p.x, p.z) + 24.0 && p.y <= self.height(p.x, p.z) }
     fn trees(&self, x: f32, z: f32, reach: f32) -> Vec<Tree> {
         let mut m = self.memory.borrow_mut();
         let tile = |v: f32| (v / WOOD).floor() as i32;

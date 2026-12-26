@@ -197,6 +197,9 @@ impl Traffic {
         // Who is in which street: nobody else is in anybody's way.
         let mut streets: Vec<Vec<u16>> = vec![Vec::new(); NODES.0 * NODES.1 * 4];
         for (i, c) in was.iter().enumerate() { streets[c.edge].push(i as u16); }
+        // The hindmost and the foremost in each street, and the corners a vehicle of the sortie is near.
+        let ends: Vec<(f32, f32)> = streets.iter().map(|l| l.iter().fold((f32::MAX, f32::MIN), |(a, b), &j| { let s = was[j as usize].s; (a.min(s), b.max(s)) })).collect();
+        let taken: Vec<bool> = (0..NODES.0 * NODES.1).map(|n| others.iter().any(|p| p.distance(node(n * 4)) < 28.0)).collect();
         let on = |edge: usize| streets[edge].iter().map(|&j| (j as usize, &was[j as usize]));
         for i in 0..self.cars.len() {
             let c = was[i];
@@ -226,11 +229,11 @@ impl Traffic {
             if c.s <= line + 0.3 {
                 let ahead = end(c.edge);
                 // A vehicle of the sortie goes first.
-                let busy = ahead.is_some_and(|n| others.iter().any(|p| p.distance(node(n * 4)) < 28.0))
+                let busy = ahead.is_some_and(|n| taken[n])
                     || ahead.is_some_and(|n| (0..4).filter(|d| d % 2 != c.edge % 2).any(|d| {
                         let away = n * 4 + d;
-                        away != next && on(away).any(|(_, o)| o.s < 9.0)
-                            || end(away).is_some_and(|m| { let to = m * 4 + (d + 2) % 4; to != next && on(to).any(|(_, o)| o.s > length(to) - LINE + 0.4) })
+                        away != next && ends[away].0 < 9.0
+                            || end(away).is_some_and(|m| { let to = m * 4 + (d + 2) % 4; to != next && ends[to].1 > length(to) - LINE + 0.4 })
                     }));
                 if busy || !Self::green(c.edge, time) || room < LONG + GAP + 2.0 { free = free.min(line - c.s); }
             }

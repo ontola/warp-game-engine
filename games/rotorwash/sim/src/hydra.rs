@@ -93,7 +93,7 @@ impl World {
     /// Where a rocket fired now comes down, midway between the pods.
     fn hydra_falls(&self, ground: &dyn Ground) -> Vec3 {
         let mut r = Hydra::leaving(self.body.point(POD * Vec3::new(0.0, 1.0, 1.0)), self.body.vel, self.body.forward());
-        let below = |p: Vec3| p.y <= ground.height(p.x, p.z);
+        let below = |p: Vec3| ground.holds(p);
         while r.age < FUSE {
             let from = r.pos;
             // The ground is only asked every so many steps: that is the cost.
