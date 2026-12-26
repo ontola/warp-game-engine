@@ -572,7 +572,7 @@ not the landscape's palette and the self-shade of voxel trees
 
 A game embedding Terrain Fly can fell a tree: `Fly::fell(foot, away)` takes the
 `foot` that `Fly::trees` gave. The tree topples over its foot, away from the hit,
-comes to lie on the ground and stays (`terrain_fly/felling.rs`). It is out of
+bounces a little on its branches and stays (`terrain_fly/felling.rs`). It is out of
 `Fly::trees` at once, so nothing hits it any more. It keeps its own slot in the
 card forest: model, distant strips and shadow are those of the standing tree. In
 the GPU forest it disappears at the next planting, without a fall. The painted

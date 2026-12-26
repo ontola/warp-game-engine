@@ -32,6 +32,10 @@ const DONE: u32 = 2;
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(super) struct Source { pub slot: u32, pub scale: f32, pub offset: [f32; 2] }
 
+/// The old ground under a new patch: a `Job::grid`, and where its sources start.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Under { grid: u32, first: u32 }
+
 impl Batch {
     /// No later batch makes up for this one if no frame draws it.
     pub fn must_draw(&self) -> bool { self.begins || self.jobs.iter().any(|j| j.state == DONE) }
@@ -75,9 +79,9 @@ impl Slides {
     }
 
     /// `gone`: slots no longer shown. `fresh`: what the swap shows, with the
-    /// old ground under it. More than there is room for, or a `cut` to
+    /// old ground under it (in `sources`). More than there is room for, or a `cut` to
     /// another place, puts everything where it belongs at once.
-    pub fn swap(&mut self, gone: &[u32], fresh: Vec<(u32, u32, u32, Vec<Source>)>, cut: bool, now_s: f64, span_s: f32) -> Batch {
+    pub fn swap(&mut self, gone: &[u32], fresh: Vec<(u32, u32, Under)>, sources: Vec<Source>, cut: bool, now_s: f64, span_s: f32) -> Batch {
         self.spare.append(&mut self.leaving);
         for slot in gone { if let Some(s) = self.moving.remove(slot) { self.spare.push(s.keep); } }
         let mut batch = Batch { before: self.shown, ..Default::default() };
@@ -89,10 +93,10 @@ impl Slides {
             !done
         });
         if !all {
-            for (slot, mask, grid, sources) in fresh {
+            batch.sources = sources;
+            for (slot, mask, Under { grid, first }) in fresh {
                 let keep = self.spare.pop().unwrap();
-                batch.jobs.push(Job { slot, keep, mask, state: STARTS, first: batch.sources.len() as u32, grid, _pad: [0; 2] });
-                batch.sources.extend(sources);
+                batch.jobs.push(Job { slot, keep, mask, state: STARTS, first, grid, _pad: [0; 2] });
                 self.moving.insert(slot, Sliding { keep, mask, born_s: now_s });
             }
         }
@@ -115,8 +119,9 @@ impl Slides {
 }
 
 /// The old patches under `n`: one entry for each square of a grid of
-/// `1 << grid` a side, or for each point. None where nothing was drawn.
-pub(super) fn sources(shown: &HashMap<Node, u32>, n: Node, root: u32) -> Option<(u32, Vec<Source>)> {
+/// `1 << grid` a side, or for each point, added to `out`. None where nothing was drawn.
+pub(super) fn sources(shown: &HashMap<Node, u32>, n: Node, root: u32, out: &mut Vec<Source>) -> Option<Under> {
+    let first = out.len();
     let cells = CELLS as f32;
     // Itself, or a coarser one.
     let mut a = n;
@@ -125,7 +130,8 @@ pub(super) fn sources(shown: &HashMap<Node, u32>, n: Node, root: u32) -> Option<
             let d = a.level - n.level;
             let scale = 1.0 / (1u32 << d) as f32;
             let offset = [(n.ix, a.ix), (n.iz, a.iz)].map(|(own, old)| (own - (old << d)) as f32 * cells * scale);
-            return Some((0, vec![Source { slot, scale, offset }]));
+            out.push(Source { slot, scale, offset });
+            return Some(Under { grid: 0, first: first as u32 });
         }
         if a.level >= root { break; }
         a = a.parent();
@@ -144,14 +150,22 @@ pub(super) fn sources(shown: &HashMap<Node, u32>, n: Node, root: u32) -> Option<
         }
         None
     };
+    // All of them, or none.
+    let mut add = |grid: u32, found: &mut dyn Iterator<Item = Option<Source>>| {
+        for source in found {
+            let Some(source) = source else { out.truncate(first); return None; };
+            out.push(source);
+        }
+        Some(Under { grid, first: first as u32 })
+    };
     let deepest = DEEPEST.min(n.level);
     for grid in 1..=deepest {
         let side = 1i32 << grid;
-        let found: Option<Vec<_>> = (0..side * side).map(|k| over(square(grid, k % side, k / side))).collect();
-        if let Some(found) = found { return Some((grid, found)); }
+        let found = add(grid, &mut (0..side * side).map(|k| over(square(grid, k % side, k / side))));
+        if found.is_some() { return found; }
     }
     if n.level <= DEEPEST { return None; }
-    (0..=CELLS).flat_map(|z| (0..=CELLS).map(move |x| (x, z))).map(|(x, z)| {
+    add(BY_POINT, &mut (0..=CELLS).flat_map(|z| (0..=CELLS).map(move |x| (x, z))).map(|(x, z)| {
         let last = CELLS - 1;
         let mut s = square(DEEPEST, x.min(last), z.min(last));
         over(s).or_else(|| {
@@ -162,7 +176,7 @@ pub(super) fn sources(shown: &HashMap<Node, u32>, n: Node, root: u32) -> Option<
             }
             None
         })
-    }).collect::<Option<Vec<_>>>().map(|found| (BY_POINT, found))
+    }))
 }
 
 /// The GPU half.

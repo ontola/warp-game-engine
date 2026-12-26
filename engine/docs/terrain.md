@@ -80,6 +80,9 @@ costs about 0.15 ms a patch, once, spread over threads when there are many. It
 is off in a browser, where the selection runs in the frame. With a full pool
 (a headset sees the whole circle) it is set to 3 instead of 2.
 
+A view that slowly fills the pool coarsens all ground in steps of 2 %, so that
+little of it changes at once; one that is far over goes in one large step.
+
 When a camera crosses the movement or rotation threshold, the CPU selects
 the patches required by the view and its sun shadows. It propagates neighbour
 splits from fine levels to coarse levels to balance the quadtree. The balanced

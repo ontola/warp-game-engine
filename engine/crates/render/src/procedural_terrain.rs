@@ -1239,7 +1239,10 @@ impl Selector {
         // the steps for ground alone fall short there: allow a few more.
         for _ in 0..12 {
             if leaves.len() <= budget { break; }
-            self.lod *= (leaves.len() as f32 / budget as f32).sqrt().max(1.05) * 1.05;
+            let excess = leaves.len() as f32 / budget as f32;
+            // A view that slowly fills the pool: a step of 10 % had half of
+            // all ground change at once, 9 ms of work and a visible move.
+            self.lod *= if excess < 1.05 { 1.02 } else { excess.sqrt().max(1.05) * 1.05 };
             leaves = self.select(views);
         }
         if leaves.len() < budget * 2 / 3 { self.lod = (self.lod * 0.98).max(1.0); }
@@ -1380,8 +1383,10 @@ impl ProceduralTerrain {
         // The old ground under each new patch, before its slots are let go.
         let slid = span_s > 0.0 && !self.shown.is_empty();
         let root = self.settings.root_level;
-        let under = |n: Node| slid.then(|| slide::sources(&self.shown, n, root)).flatten();
-        let mut from: HashMap<Node, _> = self.hidden.keys().chain(&new).filter_map(|&(n, _)| Some((n, under(n)?))).collect();
+        let mut sources = Vec::new();
+        let mut under = |n: Node| slid.then(|| slide::sources(&self.shown, n, root, &mut sources)).flatten();
+        let hidden: Vec<_> = self.hidden.drain().map(|(key, at)| (key, at, under(key.0))).collect();
+        let new: Vec<_> = new.into_iter().map(|key| (key, under(key.0))).collect();
         let mut gone = Vec::new();
         self.slots.retain(|key, slot| {
             if wanted.contains(key) { return true; }
@@ -1392,25 +1397,27 @@ impl ProceduralTerrain {
             stats.freed += 1;
             false
         });
-        let mut fresh = Vec::new();
-        for (key, (slot, inst)) in self.hidden.drain() {
+        let mut fresh = Vec::with_capacity(hidden.len() + new.len());
+        let mut show = |shown: &mut HashMap<Node, u32>, (n, mask): (Node, u32), slot, from: Option<slide::Under>| {
+            shown.insert(n, slot);
+            fresh.extend(from.map(|from| (slot, mask, from)));
+        };
+        for (key, (slot, inst), from) in hidden {
             changed.push((slot, inst));
             self.slots.insert(key, slot);
-            fresh.push((key, slot));
+            show(&mut self.shown, key, slot, from);
         }
-        for key in new {
+        for (key, from) in new {
             let Some(slot) = self.free.pop() else { stats.overflow += 1; continue; };
             jobs.push(self.job(key, slot));
             changed.push((slot, self.shown_instance(key.0, slot)));
             self.slots.insert(key, slot);
-            fresh.push((key, slot));
+            show(&mut self.shown, key, slot, from);
             stats.built += 1;
         }
-        self.shown.extend(fresh.iter().map(|&((n, _), slot)| (n, slot)));
-        let fresh = fresh.into_iter().filter_map(|((n, mask), slot)| from.remove(&n).map(|(grid, sources)| (slot, mask, grid, sources))).collect();
-        let slides = self.slides.swap(&gone, fresh, self.cut_all, now_s, span_s);
+        let slides = self.slides.swap(&gone, fresh, sources, self.cut_all, now_s, span_s);
         (self.cut_waits, self.cut_all) = (false, false);
-        changed.sort_by_key(|c| c.0);
+        changed.sort_unstable_by_key(|c| c.0);
         if stats.overflow == 0 { self.settled = Some(wanted); }
         Plan { stats, changed, jobs, slides }
     }
@@ -2336,15 +2343,15 @@ mod tests {
                 if !stays { gone.push(slot); free.push(slot); }
                 stays
             });
-            let (mut jobs, mut fresh) = (Vec::new(), Vec::new());
+            let (mut jobs, mut fresh, mut sources) = (Vec::new(), Vec::new(), Vec::new());
             for &n in leaves {
                 if shown.contains_key(&n) { continue; }
                 let (slot, m) = (free.pop().expect("room"), mask(leaves, n, 6));
                 jobs.push(t.job((n, m), slot));
-                if step > 0 { let (grid, from) = slide::sources(&by_node, n, 6).expect("ground below"); fresh.push((slot, m, grid, from)); }
+                if step > 0 { fresh.push((slot, m, slide::sources(&by_node, n, 6, &mut sources).expect("ground below"))); }
                 shown.insert(n, (slot, m));
             }
-            draw(jobs.clone(), slides.swap(&gone, fresh, false, now, 1.0));
+            draw(jobs.clone(), slides.swap(&gone, fresh, sources, false, now, 1.0));
             if step == 0 { whole(&points(&shown), "as built"); continue; }
             let start = points(&shown);
             whole(&start, &format!("at swap {step}"));
@@ -2370,6 +2377,22 @@ mod tests {
             draw(shown.iter().map(|(&n, &(slot, m))| t.job((n, m), slot)).collect(), Slides::default());
             for (n, p) in points(&shown) { for (a, b) in p.iter().zip(&end[&n]) { assert!(a.distance(*b) < 0.02, "{a} ends at {b}"); } }
         }
+    }
+
+    #[test]
+    fn a_pool_that_slowly_fills_coarsens_the_ground_in_small_steps() {
+        let spec = TerrainSpec { first_vertex: 0, first_cluster: 0, first_instance: 0, capacity: 0, seed: 1, style: terrain_field::Style::swiss(), constraints: None };
+        let mut s = Selector { spec, settings: Settings { measured_error: 0.0, ..Settings::default() }, sun: None, lod: 1.0, samples: Default::default(), measured: Default::default() };
+        let views = [TerrainView::all_round(Vec3::new(0.0, 900.0, 0.0), 700.0)];
+        let full = s.select(&views).len();
+        // One patch in a hundred too many.
+        s.spec.capacity = (full as f32 / BUDGET / 1.01) as u32;
+        let budget = (s.spec.capacity as f32 * BUDGET) as usize;
+        let fits = s.select_within_budget(&views).len();
+        assert!(fits <= budget && fits > budget * 9 / 10 && s.lod < 1.05, "{fits} of {budget} at {}", s.lod);
+        // Far too many still go at once.
+        s.spec.capacity /= 3;
+        assert!(s.select_within_budget(&views).len() <= budget / 3 + 1);
     }
 
     #[test]
