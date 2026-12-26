@@ -1,0 +1,16 @@
+{
+  "render": "1280x720",
+  "cuts": [
+    {"name": "getaway", "note": "The bank robbers jump into their car", "cwd": "scripts", "frames": 30,
+     "run": ["python3", "capture_store_cut.py", "getaway", "{dir}", "{w}", "{h}", "{frames}"]},
+    {"name": "chase", "note": "Frank drives down the avenue", "cwd": "scripts", "frames": 30,
+     "run": ["python3", "capture_store_cut.py", "chase", "{dir}", "{w}", "{h}", "{frames}"]},
+    {"name": "flight", "note": "The Apache over Port Meridian", "cwd": "scripts", "frames": 36,
+     "run": ["python3", "capture_store_cut.py", "flight", "{dir}", "{w}", "{h}", "{frames}"]},
+    {"name": "takedown", "note": "The getaway crew gives up", "cwd": "scripts", "frames": 30,
+     "run": ["python3", "capture_store_cut.py", "takedown", "{dir}", "{w}", "{h}", "{frames}"]},
+    {"name": "air", "note": "Air support lifts off", "cwd": "scripts", "frames": 24,
+     "run": ["python3", "capture_store_cut.py", "air", "{dir}", "{w}", "{h}", "{frames}"]}
+  ],
+  "poster": {"cut": "flight", "frame": 0}
+}
