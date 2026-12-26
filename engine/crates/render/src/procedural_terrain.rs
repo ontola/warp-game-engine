@@ -1417,7 +1417,7 @@ impl ProceduralTerrain {
         }
         let slides = self.slides.swap(&gone, fresh, sources, self.cut_all, now_s, span_s);
         (self.cut_waits, self.cut_all) = (false, false);
-        changed.sort_unstable_by_key(|c| c.0);
+        changed.sort_by_key(|c| c.0);
         if stats.overflow == 0 { self.settled = Some(wanted); }
         Plan { stats, changed, jobs, slides }
     }
