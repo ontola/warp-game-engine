@@ -39,7 +39,9 @@ jobs:
           mkdir -p build/mac
           lipo -create -output build/warp target/{aarch64,x86_64}-apple-darwin/release/warp
       - name: Package and check the games
+        shell: bash
         run: |
+          mkdir -p build/unpacked
           # The games the store offers on a Mac (publish-splitscreen-club.yml).
           for game in neon-siege stack-together; do
             engine/crates/warp/tools/package-mac.sh games/$game build/warp build/mac/$game.zip | tail -1 > build/mac/$game.entrypoint
