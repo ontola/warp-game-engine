@@ -12,18 +12,20 @@ pub const SIZE: [f32; 2] = [1280.0, 720.0];
 /// The sorties there are, in the menu's order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sortie {
-    /// The story: the guns round the town, the march in it and the soldiers
-    /// before that, and the car on the valley road.
-    #[default] Guns, Protest, Escort,
-    /// By themselves: the camp on the ridge, and the crowded town.
-    Camp, City,
+    /// The story: the VIP speaks to the march and our team gets them out on
+    /// foot, and their car on the valley road.
+    #[default] Protest, Escort,
+    /// By themselves: the guns round the town, the camp on the ridge, and the
+    /// crowded town.
+    Guns, Camp, City,
 }
 
 impl Sortie {
-    const ALL: [(Sortie, &'static str, &'static str); 5] = [(Sortie::Guns, "guns", "Story 1: Open Sky"), (Sortie::Protest, "protest", "Story 2: Hold Fire"), (Sortie::Escort, "escort", "Story 3: Road Home"), (Sortie::Camp, "camp", "Extra: Ridge Watch"), (Sortie::City, "city", "Extra: Market Day")];
-    fn index(self) -> usize { Self::ALL.iter().position(|s| s.0 == self).unwrap() }
+    const ALL: [(Sortie, &'static str, &'static str); 5] = [(Sortie::Protest, "protest", "Story 1: Hold Fire"), (Sortie::Escort, "escort", "Story 2: Road Home"), (Sortie::Guns, "guns", "Extra: Open Sky"), (Sortie::Camp, "camp", "Extra: Ridge Watch"), (Sortie::City, "city", "Extra: Market Day")];
+    pub fn all() -> impl Iterator<Item = Self> { Self::ALL.iter().map(|s| s.0) }
+    pub fn index(self) -> usize { Self::ALL.iter().position(|s| s.0 == self).unwrap() }
     /// What follows it in the story, none after its end.
-    pub fn next(self) -> Option<Self> { match self { Sortie::Guns => Some(Sortie::Protest), Sortie::Protest => Some(Sortie::Escort), _ => None } }
+    pub fn next(self) -> Option<Self> { match self { Sortie::Protest => Some(Sortie::Escort), _ => None } }
     /// The one below it in the menu, round and round.
     fn below(self) -> Self { Self::ALL[(self.index() + 1) % Self::ALL.len()].0 }
     pub fn in_town(self) -> bool { matches!(self, Sortie::Guns | Sortie::Protest | Sortie::City) }
@@ -40,6 +42,9 @@ pub struct Settings {
 }
 impl Default for Settings { fn default() -> Self { Self { skip_start_up: false, rings: true, sortie: Sortie::default() } } }
 
+/// Which version of the story the file is from.
+const STORY: u32 = 2;
+
 impl Settings {
     /// `$XDG_CONFIG_HOME`, `%APPDATA%` or `~/.config`, then `rotorwash/settings.json`.
     fn path() -> Option<PathBuf> {
@@ -54,9 +59,9 @@ impl Settings {
         Self { skip_start_up: flag("skip_start_up", d.skip_start_up), rings: flag("rings", d.rings), 
             // An older file says whether it was the escort, or is from before
             // there was a story: that one starts at its beginning.
-            sortie: v["sortie"].as_str().filter(|_| flag("story", false)).and_then(|s| Sortie::ALL.iter().find(|k| k.1 == s)).map_or(if flag("escort", false) { Sortie::Escort } else { d.sortie }, |k| k.0) }
+            sortie: v["sortie"].as_str().filter(|_| v["story"] == STORY).and_then(|s| Sortie::ALL.iter().find(|k| k.1 == s)).map_or(if flag("escort", false) { Sortie::Escort } else { d.sortie }, |k| k.0) }
     }
-    fn to_json(self) -> serde_json::Value { serde_json::json!({ "skip_start_up": self.skip_start_up, "rings": self.rings, "sortie": Sortie::ALL[self.sortie.index()].1, "story": true }) }
+    fn to_json(self) -> serde_json::Value { serde_json::json!({ "skip_start_up": self.skip_start_up, "rings": self.rings, "sortie": Sortie::ALL[self.sortie.index()].1, "story": STORY }) }
     /// The saved settings; the defaults if there are none.
     pub fn load() -> Self {
         Self::path().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str(&s).ok()).map_or_else(Self::default, |v| Self::from_json(&v))
@@ -322,8 +327,8 @@ mod tests {
     fn settings_survive_a_file_and_an_older_file() {
         let s = Settings { skip_start_up: true, rings: false, sortie: Sortie::City };
         assert_eq!(Settings::from_json(&s.to_json()), s);
-        assert_eq!(Settings::from_json(&serde_json::json!({ "skip_start_up": true })), Settings { skip_start_up: true, rings: true, sortie: Sortie::Guns });
+        assert_eq!(Settings::from_json(&serde_json::json!({ "skip_start_up": true })), Settings { skip_start_up: true, rings: true, sortie: Sortie::Protest });
         assert_eq!(Settings::from_json(&serde_json::json!({ "escort": true })).sortie, Sortie::Escort);
-        assert_eq!(Settings::from_json(&serde_json::json!({ "sortie": "city" })).sortie, Sortie::Guns);
+        assert_eq!(Settings::from_json(&serde_json::json!({ "sortie": "city" })).sortie, Sortie::Protest);
     }
 }

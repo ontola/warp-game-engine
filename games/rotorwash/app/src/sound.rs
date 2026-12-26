@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 /// The recordings, and how many of each there are to pick from.
-const RECORDED: [(&str, u32); 7] = [("hit", 4), ("slam", 2), ("down", 1), ("scream", 4), ("panic", 1), ("chant", 2), ("boo", 1)];
+const RECORDED: [(&str, u32); 8] = [("hit", 8), ("slam", 2), ("down", 1), ("crash", 1), ("scream", 4), ("panic", 1), ("chant", 2), ("boo", 1)];
 /// Seconds a crowd goes on screaming after a fright, and between two outcries.
 const PANIC: [f32; 2] = [7.5, 1.6];
 /// More damage than this in one blow slams instead of hits.
@@ -41,6 +41,8 @@ pub struct Sounds {
     vel: Vec3,
     /// How hard the blades slap, eased.
     slap: f32,
+    /// Seconds to the next warble of the missile warning.
+    threat: f32,
     /// Seconds to the next beep of the ground warning.
     beep: f32,
     plays: u32,
@@ -71,7 +73,7 @@ impl Sounds {
         }
         // A small hard cabin round the crew.
         tx.room(0.35, 0.6, 0.35);
-        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, locked: false, tracked: false, arm: false, vel: Vec3::ZERO, slap: 0.0, beep: 0.0, plays: 0, level: 1.0, damage: 0.0, scares: 0, hush: [0.0; 2], chant: 0.0 })
+        Ok(Self { tx, patches, machine: None, horn: None, caution: false, dc: false, locked: false, tracked: false, arm: false, vel: Vec3::ZERO, slap: 0.0, threat: 0.0, beep: 0.0, plays: 0, level: 1.0, damage: 0.0, scares: 0, hush: [0.0; 2], chant: 0.0 })
     }
 
     fn play(&mut self, name: &str, params: &[(&str, f32)], play: Play) -> Option<Handle> {
@@ -109,8 +111,8 @@ impl Sounds {
         if world.fatal.is_some() {
             if world.events.iter().any(|e| matches!(e, Event::Crash)) {
                 self.restart();
-                self.play("explosion", &[], Play::default().db(6.0));
-                self.recorded("slam", Play::default().db(6.0));
+                // Into the limiter: full scale from the first sample to the cut.
+                self.play("crash", &[], Play { lfe: 1.0, ..Default::default() }.db(9.0));
             }
             return;
         }
@@ -202,19 +204,24 @@ impl Sounds {
                 Event::Hydra { .. } => { self.play("hydra", &[], Play { place: Place::At([1.2, -0.6, -2.5]), spread: 0.5, lfe: 0.35, falloff: Falloff { reference: 6.0, ..Default::default() }, ..Default::default() }.db(-3.0)); }
                 Event::Armed { .. } => { self.play("mark", &[], near(Vec3::new(0.0, 0.6, -1.0))); }
                 Event::Rocket { pos } => { self.play("missile", &[], far(pos, 70.0, 0.0)); }
+                Event::Incoming { pos } => { fright = fright.or(Some(pos)); self.threat = 0.0; self.play("missile", &[], far(pos, 110.0, 0.0)); }
+                Event::Shaken { .. } => { self.play("lock", &[], Play::default().db(-6.0)); }
                 Event::RocketBurst { pos } => { self.play("explosion", &[], far(pos, 110.0, 0.0)); }
                 Event::Burst { pos } => { self.play("explosion", &[], far(pos, 190.0, 3.0)); }
                 Event::Impact { pos, .. } => { fright = fright.or(Some(pos)); self.play("burst", &[], far(pos, 60.0, 0.0)); }
                 Event::Destroyed { target } => { let p = world.plan.targets[target].pos; self.play("explosion", &[], far(p, 160.0, 2.0)); }
+                Event::TeamShot { pos } => { self.play("flak", &[], far(pos, 40.0, -6.0)); }
                 Event::EnemyShot { target } => { let p = world.plan.targets[target].pos; fright = fright.or(Some(p)); self.play("flak", &[], far(p, 50.0, 0.0)); }
                 // Close and all round: it is their own machine that breaks.
                 Event::Hit { pos } => {
-                    let (name, db) = if blow > SLAM { ("slam", 3.0) } else { ("hit", -2.0) };
+                    let (name, db) = if blow > SLAM { ("slam", 3.0) } else { ("hit", 2.0) };
                     self.recorded(name, Play { place: Place::At(local(pos).to_array()), spread: 0.6, lfe: 0.5, falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }.db(db));
                 }
                 Event::Scrape { pos, .. } => { self.play("scrape", &[], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }); }
                 Event::Branches { pos, bite } => { self.play("branches", &[("bite", bite)], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }.db(-6.0 + 9.0 * bite)); }
                 Event::Civilian { pos, .. } | Event::Murder { pos } => fright = Some(pos),
+                Event::Splinters { pos } => { self.play("splinter", &[], far(pos, 40.0, 0.0)); }
+                Event::Timber { foot, .. } => { self.play("timber", &[], far(foot, 70.0, 0.0)); }
                 Event::Crash => self.recorded("down", Play { lfe: 0.7, ..Default::default() }.db(4.0)),
                 _ => {}
             }
@@ -257,6 +264,14 @@ impl Sounds {
                 self.beep = 0.11 + 0.10 * (t - 0.6).max(0.0);
             }
         }
+        // The nearer the missile, the faster it warbles.
+        self.threat -= 1.0 / TICK_HZ;
+        if let Some((_, left)) = world.incoming() {
+            if self.threat <= 0.0 {
+                self.play("incoming", &[], Play::default().db(-2.0));
+                self.threat = 0.16 + 0.11 * (left - 0.8).clamp(0.0, 5.0);
+            }
+        }
         // The horn is for the air: on the ground a slow rotor is only starting.
         let low = !world.on_ground && !world.crashed && sys.cautions.contains(&Caution::LowRotor);
         if low && self.horn.is_none() { self.horn = self.play("horn", &[], Play::default().db(-7.0)); }
@@ -282,7 +297,7 @@ mod tests {
         let mut world = World::new(Cockpit::read(&read("cockpit.luau")).unwrap(), Plan::place(&Definition::read(&read("mission.luau")).unwrap(), base, 0.0, |_, _| 0.0));
         let (tx, mut mix) = synth::mixer(synth::Layout::stereo(), 96, 48_000.0);
         let mut sounds = Sounds::new(tx, &data.join("../sounds")).unwrap();
-        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "ground", "lock", "mark", "arm", "radio", "gun", "burst", "explosion", "flak", "hit_1", "hit_2", "hit_3", "hit_4", "slam_1", "slam_2", "down", "branches",
+        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "ground", "incoming", "lock", "mark", "arm", "radio", "gun", "burst", "explosion", "flak", "hit_1", "hit_2", "hit_3", "hit_4", "slam_1", "slam_2", "down", "crash", "branches",
             "switch_dead", "pen", "pump", "brake_release", "generator", "servos", "park_release", "light_off", "display", "ready"] {
             assert!(sounds.patches.contains_key(name), "{name} is played but no patch has that name");
         }

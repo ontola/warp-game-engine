@@ -560,7 +560,14 @@ views have rendered. Both cameras can then use the same resident mesh.
 The embedded CPU reference stays available for the lifetime of the executable.
 This experiment has one detail page and no eviction.
 
-Beyond 170 pixels three bodies share that page: 9,300 triangles up to 340
+Everybody keeps their build at every size: the far figure is as wide in the
+shoulders, waist and arms as the bodies after it, a reduced body of 2,939
+triangles takes over between 26 and 48 pixels and the near ones between 170 and
+255 (a size of each person's own, so a crowd does not change at once).
+`human_lod --shape` prints the widths of all bodies and draws them in
+`build/human-shape.png`.
+
+Beyond 170 pixels three more bodies share that page: 9,300 triangles up to 340
 projected pixels, 21,900 up to 1,000, and the full 58,918 above that. The two
 smaller ones are triangle lists over the vertices of the full body
 (`engine/assets/humans/person-reduced.bin`), at most 0.3% and 0.1% of the body

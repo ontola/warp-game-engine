@@ -202,7 +202,10 @@ them) share one set: the first of them draws it, the others read it. Every level
 damaged tiles in every level (one pass for all maps, `shadow_damage::MAX_MAPS`
 slots), projections scroll, and only damaged tiles redraw. Level 0 redraws
 every frame; outer levels keep collecting damage between their staggered
-redraws and redraw at once when they move. In a scene without a GPU forest,
+redraws and redraw at once when they move. A skinned body that
+takes another pose damages the tiles under its bounds (`Damage::posed`), so
+characters keep the cache; only strand hair redraws every level whole. What
+carries `NO_SHADOW` damages nothing when it moves. In a scene without a GPU forest,
 whole-tree wind redraws those levels to 24 m that a swaying tree shades, half
 of them in turn each frame (`SwayingCasters`); wider ones keep the pose they
 were drawn in. Such a close level is only read within 3 half extents of the
@@ -394,7 +397,8 @@ next draw on the same grid.
 
 - **Primitives and models:** `render::primitives` (cube, sphere, capsule,
   hewn blocks, gradient sky), `ClusterMesh::build` for your own meshes,
-  glTF through the `assets` crate.
+  glTF through the `assets` crate. A mesh that is skinned keeps its vertices:
+  `build_fixed`, or `build_fixed_levels` with coarser triangles for further off.
 - **Dynamic objects:** `render::slots::Slots` reserves instances up front;
   add, move, re-mesh and remove at runtime without a renderer rebuild.
   New meshes or materials still need a new renderer.

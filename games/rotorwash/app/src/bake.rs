@@ -78,6 +78,23 @@ fn add(scene: &mut Scene, source: TextureSource) -> i32 {
     (scene.textures.len() - 1) as i32
 }
 
+/// The stripes of a zebra crossing on asphalt, eight to a sheet along u and the
+/// same all along v: from afar its smaller copies are the grey they come to.
+pub fn stripes(scene: &mut Scene, share: f32, line: f32, road: f32) -> i32 {
+    let n = 1024;
+    let mut s = Sheet::new(n);
+    let srgb = |v: f32| v.powf(1.0 / 2.2);
+    for y in 0..n { for x in 0..n {
+        let off = ((x as f32 + 0.5) / 128.0).fract() - 0.5;
+        // One pixel is 9 mm: the edge is a little soft, the paint worn.
+        let paint = ((share * 0.5 - off.abs()) * 128.0 + 0.5).clamp(0.0, 1.0);
+        let worn = 1.0 - 0.10 * (((x / 5 * 7919 + y / 5 * 104_729) % 97) as f32 / 97.0);
+        s.colour[y * n + x] = Vec3::splat(srgb(road + (line * worn - road) * paint));
+        s.rough[y * n + x] = 0.92 - 0.12 * paint;
+    } }
+    add(scene, s.source("rotorwash-stripes", 9.0, true))
+}
+
 /// Powder-coated metal that hands and boots have worn: a fine orange peel,
 /// polished patches and thin scratches. Grey, to be tinted.
 pub fn paint(scene: &mut Scene) -> i32 {

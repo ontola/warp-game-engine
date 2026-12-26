@@ -156,6 +156,10 @@ pub struct Plan {
     pub escort: Option<Escort>,
     /// The armed men in a crowded town, when that is the sortie ([`Plan::with_city`]).
     pub city: Option<crate::city::City>,
+    /// The town's ordinary traffic, in every sortie.
+    #[serde(skip)] pub traffic: Option<crate::traffic::Traffic>,
+    /// Our team on the ground and whom they get out.
+    pub exfil: Option<crate::exfil::Exfil>,
     /// Where command says enemies are, and whether it knows exactly.
     pub areas: Vec<crate::spotting::Area>,
     #[serde(skip)] pub tips: Vec<crate::spotting::Area>,
@@ -164,6 +168,8 @@ pub struct Plan {
     pub bridges: Vec<crate::village::Bridge>,
     /// Where it lies on the road, 0 to 1.
     pub village: Option<f32>,
+    /// The first target of each sortie after the camp's: those of one at a time are there.
+    #[serde(skip)] pub sorties: Vec<usize>,
 }
 
 /// Metres between two rings, from the pad to the first, and from the last to
@@ -312,14 +318,15 @@ impl Plan {
             let (x, z) = (objective.x + s.east, objective.z - s.north);
             (s.kind, Vec3::new(x, ground(x, z), z), s.heading.to_radians())
         }).collect();
-        Plan { name: def.name.clone(), briefing: def.briefing.clone(), checklist: def.checklist.clone(), base, base_heading,
-            waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None, city: None, areas: Vec::new(), tips: Vec::new(), houses: Vec::new(), bridges: Vec::new(), village: None }
+        Plan { sorties: Vec::new(), name: def.name.clone(), briefing: def.briefing.clone(), checklist: def.checklist.clone(), base, base_heading,
+            waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None, city: None, traffic: None, exfil: None, areas: Vec::new(), tips: Vec::new(), houses: Vec::new(), bridges: Vec::new(), village: None }
     }
 
     /// Add the escort's people on `road` to the targets, so that the picture
     /// of either sortie has them. It is the sortie when `on`; else nobody of
     /// it is there.
     pub fn with_escort(mut self, def: &escort::Definition, road: escort::Road, on: bool, ground: impl Fn(f32, f32) -> f32) -> Self {
+        self.sorties.push(self.targets.len());
         let escort = Escort::place(def, road, &mut self.targets, ground);
         if !on { return self; }
         escort.begin(&mut self.targets);

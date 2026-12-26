@@ -50,19 +50,23 @@ keeps its nose on them, so that the gunner always has something in reach
 fire.
 
 The sorties are one story in one valley, and each goes on to the next in the air.
-**Open Sky** (`--guns`, the first) takes out the four anti-aircraft guns that the
-army of a corrupt president has put round the town, each with a few riflemen.
-**Hold Fire** (`--protest`) is over the same square: 3,500 people march before
-the ministry, and the regime's soldiers stand across the street. First
+**Hold Fire** (`--protest`, the first) is over the town's largest square: the
+leader of the opposition, the VIP, speaks to 3,500 people from a stage before
+the ministry. A team of ours guards them, in helmets with a blue flashing light
+and with blue marks, and the regime's soldiers stand across the street. First
 there is only looking: soldiers, squads in the side streets, men on roofs and
 two pick-ups count as found once somebody has
 had a good look at them, a squad at a time. Who shoots now has lost. The
 soldiers fire in the air, take aim and, a minute or so after the helicopter
 came, shoot into the crowd, which drops its signs and runs. From then on they
-may be stopped, and the computer gunner joins in. More than 60 people dead by them or 10 by us
+may be stopped, the anti-aircraft guns outside the town open up, and the
+computer gunner joins in. The VIP drops behind the stage; once no more than
+three soldiers have them in sight, or after 40 seconds, the team runs them 260 m
+through the streets to the car (`sim/src/exfil.rs`). Every enemy who sees them
+costs the VIP health; hitting two of our own loses it too. More than 60 people dead by them or 10 by us
 ends it. All of it is in `protest` in `data/mission.luau`.
-**Road Home** (`--escort`) gets the leader of the opposition out. Their car waits
-in the street before a house beside the market; once the helicopter is with it
+**Road Home** (`--escort`) goes on with the VIP in that car. Flown by itself, the
+car waits in the street before a house beside the market; once the helicopter is with it
 they and two guards come out of the front door and get in, and it drives five
 kilometres to a safe house in the mountains, where they walk inside: through a
 village and then down the narrow street between
@@ -71,7 +75,8 @@ that touch a wall cost a lot, flying into one ends it. Pick-ups with a gun on th
 paths and drive out of them at it, now and then one with a rocket launcher, and
 men with rifles wait along the way, to be taken out before the car gets there.
 
-Two more stand on their own in the start menu: **Ridge Watch** (`--camp`), a camp to clear,
+Three more stand on their own in the start menu: **Open Sky** (`--guns`), the four
+anti-aircraft guns round the town, each with a few riflemen, **Ridge Watch** (`--camp`), a camp to clear,
 and **Market Day** (`--city`), a town of 24 blocks with a market, offices and glass towers,
 and 10,000 people in its streets (`--people N`, to try 0 to 40,000). Eighteen
 armed men and two gun trucks hide among them and on the roofs. Shots and
@@ -94,7 +99,10 @@ it is hit (`crew::Guard`).
 
 The men are Warp Humans (`app/src/soldiers.rs`, their blood `app/src/blood.rs`): a shell throws them, takes a limb
 or tears them apart, and blood and pieces are warm to the thermal sight until they
-cool. The man on a pick-up falls like them, and so do the people of the town: up to 12 for one hit
+cool. While he lives each has one skin
+(`app/src/posture.rs`): far from the aircraft they talk in pairs, look round and shift their weight; from 650 m they follow
+it with their eyes and from 430 m with the rifle, or aim at the car once it is near (`World::aims_at`). He falls from the
+posture he had. Skins are shared between sorties (`soldiers::skins`), about 34 for all of them. The man on a pick-up falls like them, and so do the people of the town: up to 12 for one hit
 and 24 at a time turn from walkers of the crowd into such bodies in the same clothes, the rest lie down. A vehicle that is shot often burns first and blows up later, or burns out. The computer crew can play either seat of both.
 
 In the headset the hands work the cockpit: a fingertip pushes keys and throws
@@ -153,6 +161,12 @@ the car: `--escort --hot --do "seat 0 gunner; autocrew; wait 75; beside 50 14"
 | V | outside view |
 | Enter / Start | menu |
 
+A hand held up close before the eyes (within 36 cm, for a quarter second) turns
+into its controller, with a label at every button that does something now, for
+this seat (`app/src/buttons.rs`; `does` follows `VrGame::input`, change both).
+The buttons light up when pressed and do nothing else meanwhile, except the menu's.
+`--vr-pose "0 0 0 0 2"` holds both up for a picture.
+
 In the headset: point the right controller at a switch, trigger operates it,
 B moves it back, A takes the controls. Left stick: climb, sink and turn; right
 stick: tilt. For fine work hold a control in the hand: with the right grip
@@ -164,7 +178,7 @@ beside it, both at once. The gun fires only while the right grip is held (ARM
 in view, a soft tone); then the trigger fires, else it works the switch the hand
 is at. The laser pips low on a spot of ground and twice, higher, on a target. A locks on the vehicle at the cross (within a twentieth of the
 picture, in plain sight) or else on the ground there, and the sight, laser and gun
-stay there; Y switches head aiming off and on; X changes between eyes and camera; the
+stay there; Y does the same; X changes between eyes and camera; the
 left stick zooms the camera smoothly, forward is in. B in the air (or the NVS MODE and VIDEO switches) changes the
 vision. Pilot: X changes between Hellfires and Hydra rockets (`sim/src/hydra.rs`),
 which fly straight, leave in a ripple while the trigger is held and come down
@@ -184,7 +198,13 @@ Out of view an arrow at the edge points to the next.
 Trees are solid (`sim/src/trees.rs`): twigs in the rotor crackle and cost a
 little, a stem in the disc costs a third of the aircraft, and a trunk in the
 hull's way at speed is the end. `--do "graze SHARE"` holds the disc beside the
-nearest tree.
+nearest tree. Weapons bring them down (`sim/src/timber.rs`): a trunk stops three
+rounds and falls away from them, a rocket or Hellfire fells those round its burst.
+They stay down until the game starts again.
+
+From time to time somebody near shoots a missile (`sim/src/seeker.rs`): INCOMING
+with an arrow and a warble that quickens. A hard turn across its way shakes it
+off; the computer pilot does that by itself. `--do "missile"` calls one.
 
 A hard crash ends the sortie at once: black, silent, and the menu two seconds
 later. The aircraft doesn't bounce.
@@ -231,10 +251,11 @@ pixels wide alike: a view more is fixed work.
 | `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), the camp (`camp.rs`), the worn ground and dirt roads of camp and base (`yard.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), how the machine answers the start-up (`wake.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
 | `sim/src/escort.rs` | Road Home: the car, the pick-ups and the men, all moved in metres along the road. Who comes when stands under `escort` in `data/mission.luau`. The road is found at the start (`mission::valley_road`: the flattest way from the pad through the valley) and laid into the ground as a `Track`. |
 | `sim/src/village.rs`, `app/src/village.rs` | The village and the ski resort past it: where the houses stand along the road (each on a level plot, none in the way), tower blocks of 8 to 17 storeys with a street that narrows from 34 to 23 m between them, footbridges 20 m over the road; what of them stops a helicopter from above and from the side (`scrape`), a round or the laser; and their shapes. `--studio "house 0 a.png"` shows one (4 to 6: the blocks), `--do "village 130 26"` hangs before the village, `village -70 11` in the street between the blocks. |
-| `sim/src/city.rs`, `app/src/city.rs` | Market Day: the town's plan (blocks of 68 by 56 m, two squares), houses, armed men and the people, who walk in lines round the blocks and over the squares as `kern::walk::Walk`, flee and fall. The GPU moves them; the simulation computes where one is only when something goes off there. The town looks for level land in the sun, clear of camp, base and road, and is levelled into it. `--do "city X Z UP DEG DOWN"` hangs over it, in metres right and back of its middle. |
+| `sim/src/city.rs`, `app/src/city.rs` | Market Day: the town's plan (blocks of 68 by 56 m, two squares), houses, armed men and the people, who walk in lines round the blocks and over the squares as `kern::walk::Walk`, run every way from whatever goes off, whoever shot (`Crowd::startle`, `Crowd::tick`), and fall. The GPU moves them; the simulation computes where one is only when something goes off there. The town looks for level land in the sun, clear of camp, base and road, and is levelled into it. `--do "city X Z UP DEG DOWN"` hangs over it, in metres right and back of its middle. |
 | `sim/src/crew.rs` | the computer crew: an AI pilot that works the checklist, lifts off and flies the route to a hold short of the objective; an AI gunner that finds and shoots targets. | |
 | `sounds/` | synth patches in Luau: `cockpit.luau` (switches, contactor, caution, horn), `engines.luau` (APU, turbines, rotor and wind, each one long voice that follows the simulation), `weapons.luau`. Being hit and shot down are recordings (`*.ogg`, baked by `tools/hit-sounds.py`, credits beside them). Judge a change with `warp-audio render FILE --sound NAME`. The rotor and the engines are held to recordings of real helicopters, by octave and by pulse (noise bursts at 19 Hz, no clean tones); the recordings are on branch `claude/rotorwash-media`, `ref/`. |
 | `assets/apache/` | the airframe, copied from Collateral Damage (CC BY 4.0, see its CREDITS.md). |
+| `assets/controllers/` | the Quest 2 Touch controllers from `@webxr-input-profiles/assets` 1.0.20 (MIT, Amazon, see its LICENSE.md), unchanged. |
 
 The game reuses `engine/crates/app/examples/terrain_fly.rs` as a module: it sets
 `Fly::pads` (levelled bare ground), `Fly::scene_extra` (adds its own meshes to

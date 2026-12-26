@@ -1,8 +1,8 @@
 # Recordings
 
-`hit_*.ogg`, `slam_*.ogg` and `down.ogg` are baked by `tools/hit-sounds.py`
+`hit_*.ogg`, `slam_*.ogg`, `down.ogg` and `crash.ogg` are baked by `tools/hit-sounds.py`
 from recordings in this repository. All CC0 1.0: no credit required, listed
-with thanks. The low thump and the ringing ears are made by the script.
+with thanks. The torn plate and the low thump are made by the script.
 
 - "Metal Door Slam Heavy Reverb 1." and "3." by Sheyvan (freesound.org/s/570004, 570002)
 - "door metal big heavy close kinda slam thud echo offmic." by kyles (freesound.org/s/406197)

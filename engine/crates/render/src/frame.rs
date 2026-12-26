@@ -6148,6 +6148,13 @@ impl Renderer {
         Ok(())
     }
 
+    /// Symbols over the picture of the first live screen, from the next frame
+    /// on, `None` for none. Their size is that of the list, whose shape is the
+    /// display's; the picture itself holds 512 by 512.
+    pub fn set_live_screen_overlay(&self, list: Option<crate::hud::HudDrawList>) {
+        if let Some(screens) = &self.live_screens { screens.lock().unwrap().overlay = list; }
+    }
+
     pub fn set_screen_broadcast(&self, shot: Option<(u32, std::sync::Arc<crate::screen_feed::BroadcastShot>, u32)>) {
         if let Some(screens) = &self.live_screens { screens.lock().unwrap().cutaway.shot = shot; }
     }
@@ -6908,7 +6915,7 @@ impl Renderer {
         // A crowd's instances cast no shadow (`Crowd::reserve`): they keep the
         // sun's maps, though the GPU moves them.
         let damage_force=cache.as_ref().is_none_or(|c|!c.content.valid || c.content.alpha_cut.to_bits()!=light.alpha_cut.to_bits() || c.content.lod_pixels.to_bits()!=shadow_lod.to_bits()) || !self.reuse_sun_texture
-            || self.receiver_demand.enabled() || self.skinning.is_some() || self.swarm.is_some();
+            || self.receiver_demand.enabled() || self.hair.is_some() || self.swarm.is_some();
         let draw_main_sun = sun_needed && !clipmap_frame && held_sun.is_none() && (tile_cache_enabled || !reuse || static_plan.is_some_and(|p|p.redraw_static));
         let draw_static_sun = draw_main_sun && static_plan.is_some_and(|p|p.redraw_static);
         // Draw a strip of the next still map, or start it when a camera nears
@@ -7367,12 +7374,15 @@ impl Renderer {
         let mut shadow_damage=self.shadow_damage.lock().unwrap();
         let damage_bind=if tile_cache_enabled && (draw_main_sun || near_cached) {
             let damage=shadow_damage.as_mut().expect("sun damage cache");
+            // Skinned bodies damage the tiles under them; strands of hair are
+            // drawn over a level unmasked, so a scene with them redraws whole.
+            damage.posed=self.skinning.as_ref().is_some_and(|s|s.take_posed());
             if damage_force {damage.invalidate_slot(0);}
             // The levels' own policy: the shared map's validity says nothing
             // about them while it is not drawn.
             let policy=(light.alpha_cut.to_bits(),(light.lod_pixels*near_shadow_lod()).to_bits(),sun_camera_lod(light.sun_camera_lod).unwrap_or(0.0).to_bits());
             let mut drawn_policy=self.clipmap_policy.lock().unwrap();
-            if *drawn_policy!=Some(policy) || !self.reuse_sun_texture || self.receiver_demand.enabled() || self.skinning.is_some() || self.swarm.is_some() {
+            if *drawn_policy!=Some(policy) || !self.reuse_sun_texture || self.receiver_demand.enabled() || self.hair.is_some() || self.swarm.is_some() {
                 for slot in 1..crate::shadow_damage::MAX_MAPS {damage.invalidate_slot(slot);}
             }
             *drawn_policy=near_cached.then_some(policy);

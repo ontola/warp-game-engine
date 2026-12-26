@@ -102,6 +102,46 @@ fn main() -> Result<(), String> {
         }
         return Ok(());
     }
+    if std::env::args().any(|a| a == "--shape") {
+        // The same twelve people as each body draws them: they may not change
+        // shape from one to the next. Rows: the simple figure, the reduced
+        // body of the middle distance, the near one. Widths at four heights.
+        let mut sheet = image::RgbaImage::new(w, 3 * 240);
+        let mut widths = Vec::new();
+        for (row, above) in [None, Some(1000), Some(60)].into_iter().enumerate() {
+            let cast: Vec<_> = (0..12).map(|i| person(i * 7 + 3, 200., -440. + 80. * i as f32, 88.)).collect();
+            let mut r = ReviewRenderer::new(&gpu, &cast, Far::Impostor)?;
+            if let Some(px) = above { r.preload_detail(&gpu, px); }
+            r.neutral_pose = true;
+            r.draw(&gpu, &cam, 0., &col, &depth)?;
+            let picture = image::RgbaImage::from_raw(w, h, gpu.read_rgba8(&col)).unwrap();
+            let clear = *picture.get_pixel(0, 0);
+            widths.push((0..12u32).map(|i| [0.80f32, 0.68, 0.60, 0.50].map(|at| {
+                let y = (h / 2 + 100) - (200. * at) as u32;
+                (0..70).filter(|dx| *picture.get_pixel(w / 2 - 475 + 80 * i + dx, y) != clear).count()
+            })).collect::<Vec<_>>());
+            image::imageops::replace(&mut sheet, &image::imageops::crop_imm(&picture, 0, h / 2 - 120, w, 240).to_image(), 0, row as i64 * 240);
+        }
+        // The far one at its own size, 30 pixels, as a share of the height.
+        let tiny: Vec<_> = (0..12).map(|i| person(i * 7 + 3, 25., -440. + 80. * i as f32, 11.)).collect();
+        let mut r = renderer_for(&tiny)?;
+        r.neutral_pose = true;
+        r.draw(&gpu, &cam, 0., &col, &depth)?;
+        let picture = image::RgbaImage::from_raw(w, h, gpu.read_rgba8(&col)).unwrap();
+        let clear = *picture.get_pixel(0, 0);
+        let mut far = [0.0f32; 4];
+        for i in 0..12u32 { for (k, at) in [0.80f32, 0.68, 0.60, 0.50].into_iter().enumerate() {
+            let y = (h as f32 * 0.5 + 12.5 - 25. * at) as u32;
+            far[k] += (0..70).filter(|dx| *picture.get_pixel(w / 2 - 475 + 80 * i + dx, y) != clear).count() as f32 / 25. / 12.;
+        } }
+        let mean = |row: usize| [0, 1, 2, 3].map(|k| widths[row].iter().map(|v| v[k] as f32 / 200. / 12.).sum::<f32>());
+        println!("mean width as a share of the height: far {far:.3?} simple {:.3?} middle {:.3?} near {:.3?}", mean(0), mean(1), mean(2));
+        let zoomed = image::imageops::resize(&image::imageops::crop_imm(&picture, 0, h / 2 - 15, w, 30).to_image(), w * 2, 60, image::imageops::FilterType::Nearest);
+        zoomed.save("build/human-far.png").map_err(|e| e.to_string())?;
+        for i in 0..12 { println!("{i}: simple {:?} middle {:?} near {:?}", widths[0][i], widths[1][i], widths[2][i]); }
+        std::fs::create_dir_all("build").map_err(|e| e.to_string())?;
+        return sheet.save("build/human-shape.png").map_err(|e| e.to_string());
+    }
     // Same body and lens centre on both sides of the body LOD gates.
     // Nearest-neighbour enlargement keeps single-pixel gaps visible.
     let mut bodies = image::RgbaImage::new(720, 680);
@@ -117,7 +157,7 @@ fn main() -> Result<(), String> {
         );
         let mut model = renderer_for(&[actor])?;
         model.neutral_pose = true;
-        for (col_idx, px) in [30u32, 34, 150, 186].into_iter().enumerate() {
+        for (col_idx, px) in [25u32, 49, 168, 257].into_iter().enumerate() {
             let view = Camera {
                 fov_y: 2. * (0.5 * focal * 1.75 / (6. * px as f32)).atan(),
                 ..cam
@@ -151,18 +191,19 @@ fn main() -> Result<(), String> {
         .save("build/human-body-lod.png")
         .map_err(|e| e.to_string())?;
     // Vary focal length with one head centred in the view. Check both sides
-    // of every gate and the return to a lower tier after a close-up.
+    // of every gate and the return to a lower tier after a close-up. Everyone
+    // changes body at a size of their own: 26 to 48 px and 170 to 255 px.
     let single = renderer_for(&[person(53, 540., 0., 0.).with_hair(HairStyle::Afro)])?;
     for (body, counts, heads) in [
-        (31., [1, 0, 0], [0, 0]),
-        (33., [0, 1, 0], [0, 0]),
+        (25., [1, 0, 0], [0, 0]),
+        (49., [0, 1, 0], [0, 0]),
         (169., [0, 1, 0], [0, 0]),
-        (171., [0, 0, 1], [0, 0]),
+        (256., [0, 0, 1], [0, 0]),
         (41. * 1.75 / 0.22, [0, 0, 1], [0, 0]),
         (43. * 1.75 / 0.22, [0, 0, 1], [1, 0]),
         (115. * 1.75 / 0.22, [0, 0, 1], [1, 0]),
         (117. * 1.75 / 0.22, [0, 0, 1], [0, 1]),
-        (33., [0, 1, 0], [0, 0]),
+        (49., [0, 1, 0], [0, 0]),
     ] {
         let view = Camera {
             fov_y: 2. * (0.5 * focal / body).atan(),
@@ -182,11 +223,11 @@ fn main() -> Result<(), String> {
     close.preload_detail(&gpu, 56);
     assert!(close.detail_ready && close.appearance_bytes > 4);
     for (body, counts) in [
-        (75., [0, 0, 1]),
+        (85., [0, 0, 1]),
         (130., [0, 0, 1]),
         (55., [0, 1, 0]),
-        (57., [0, 0, 1]),
-        (31., [1, 0, 0]),
+        (86., [0, 0, 1]),
+        (25., [1, 0, 0]),
     ] {
         let view = Camera {
             fov_y: 2. * (0.5 * focal / body).atan(),

@@ -4,15 +4,17 @@
 //! bursts on someone tears them apart, and one close by takes a limb. A
 //! thermal sight sees everything warm at first, cooling to the ground's own.
 //! Looks only; the simulation knows who stands and nothing of this.
+use crate::posture::{leg, palm, Act, Frame, Hands, CROUCH};
 use crate::kit::{at, bar, curve, lathe, loft, rbox, ring, rod, tube, turned};
 use assets::skinned::{cut, Beard, Character, Riding, Tailoring};
-use body::reach::{LimbPart, Reach, TwoHandHold};
+use body::reach::TwoHandHold;
 use glam::{Affine3A, Mat4, Quat, Vec3};
 use physics::ragdoll::{human, Ragdoll, Segment};
 use physics::{Physics, Static};
 use render::cluster::{ClusterMesh, Part};
 use render::primitives::Primitive;
 use render::scene::{Material, EMISSIVE};
+use render::skinning::Influence;
 use render::Scene;
 use rotorwash::mission::{Target, TargetKind};
 use rotorwash::TICK_HZ;
@@ -54,14 +56,11 @@ pub const SHIRTS: [[f32; 3]; 8] = [[0.62, 0.13, 0.11], [0.15, 0.27, 0.47], [0.76
 /// his joints are, feet on the origin, his front towards -Z.
 struct Man {
     model: Character,
-    /// Him alive, in the parts that turn against each other ([`LIVING`]), and
-    /// thinned out for a thermal sight. The town's people walk as Warp Humans.
-    living: Option<[[ClusterMesh; 2]; LIVING]>,
-    /// What those turn about: his waist, neck and shoulders.
-    pivots: [Vec3; 3],
+    /// Him alive, for one of the enemy: the town's people walk as Warp Humans.
+    living: Option<Living>,
+    /// From the model's space to the game's: soles on the ground, front to -Z.
+    stand: Affine3A,
     pieces: Vec<(ClusterMesh, Vec3)>,
-    /// Him on the bed of a pick-up, his hands on what is there.
-    aboard: Vec<Primitive>,
     /// The same pieces for a thermal sight, which sees an even glow: far
     /// fewer vertices, because each step of cooling is a mesh of its own.
     warm: Vec<ClusterMesh>,
@@ -70,10 +69,44 @@ struct Man {
     bones: [Quat; SEGMENTS],
 }
 
-/// A living man's parts: hips and legs, chest, head, and his arms with the rifle.
-pub const LIVING: usize = 4;
-/// The part a segment moves with while he lives.
-const LIVES: [usize; SEGMENTS] = [0, 1, 2, 3, 3, 3, 3, 0, 0, 0, 0];
+/// A living man under one skin.
+struct Living {
+    frame: Frame,
+    /// His body and gear as modelled, and what moves each vertex.
+    parts: Vec<Primitive>,
+    influences: Vec<Influence>,
+    /// The joint of each segment, and the skin matrices of the pose his pieces were cut in.
+    joints: [usize; SEGMENTS],
+    cut: Vec<Mat4>,
+}
+
+/// How far each segment, and last his rifle, is from the pose he was cut in.
+type Stance = [Affine3A; SEGMENTS + 1];
+
+impl Living {
+    fn mesh(&self) -> (ClusterMesh, &[Influence]) {
+        let parts: Vec<Part> = self.parts.iter().map(Primitive::part).collect();
+        let mesh = ClusterMesh::build_fixed_levels(&parts, [0.0, 1.0, 0.1, 1.35], &[0.004, 0.011, 0.03, 0.08]);
+        (mesh, &self.influences)
+    }
+}
+
+/// What the man on target `kind` has in his hands.
+fn hands(man: &Man, kind: TargetKind) -> Hands {
+    let on = |p: [Vec3; 2], below| Hands::Fixed(p.map(|p| man.stand.inverse().transform_point3(p)), below);
+    match kind {
+        TargetKind::Rocket => on([Vec3::new(0.15, 1.47, -0.30), Vec3::new(0.10, 1.50, -0.56)], true),
+        TargetKind::Pickup => on([Vec3::new(0.075, 1.22, -0.37), Vec3::new(-0.075, 1.22, -0.37)], false),
+        TargetKind::Aa => on([Vec3::new(0.10, 1.21, -0.38), Vec3::new(-0.10, 1.21, -0.38)], false),
+        TargetKind::Man | TargetKind::Truck | TargetKind::Car => Hands::Rifle,
+    }
+}
+
+/// Somebody stands at a gun on it.
+pub fn manned(kind: TargetKind) -> bool { matches!(kind, TargetKind::Pickup | TargetKind::Rocket | TargetKind::Aa) }
+
+/// The joint each segment of the ragdoll moves with.
+const BONES: [&str; SEGMENTS] = ["Hips", "Spine2", "Head", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm", "LeftUpLeg", "LeftLeg", "RightUpLeg", "RightLeg"];
 
 /// Material numbers past his own surfaces: cuts, then his gear.
 const GEAR: u32 = 1000;
@@ -101,16 +134,15 @@ fn build(k: usize) -> Result<Man, String> {
     let kit = Riding { gloves: [0.17, 0.16, 0.13], sleeves: cloth, trousers: cloth, pads: [0.20, 0.19, 0.15], shoes: [[0.24, 0.17, 0.11], [0.36, 0.27, 0.17], [0.13, 0.12, 0.10]][k] };
     let style = if armed { Tailoring { riding: Some(kit), helmet: true, shades: (k == 1).then_some([0.03; 3]), beard: Some([Beard::Full, Beard::Stubble, Beard::Full][k]), ..Default::default() } } else { Tailoring::default() };
     let mut model = rig.warp_human_styled(&person, None, Some([27.0, 38.0, 31.0, 34.0, 25.0, 52.0][n]), true, false, Some(&style))?;
-    model.simplify(0.5, 0.0025);
+    model.simplify(0.25, 0.006);
 
     // He stands with one foot ahead and his knees bent, the rifle to his shoulder.
     let mut pose = vec![Mat4::IDENTITY; model.joint_count];
-    for (side, x, z) in [("Left", 0.03, [0.17, -0.13, 0.20][k]), ("Right", -0.04, [-0.15, 0.15, -0.09][k])] {
-        let leg = Reach::bind(model.joints(), |name| {
-            Some(match name.rsplit([':', '_']).next()?.strip_prefix(side)? { "UpLeg" => (LimbPart::Upper, true), "Leg" => (LimbPart::Lower, true), "Foot" => (LimbPart::End, true), "ToeBase" => (LimbPart::End, false), _ => return None })
-        }).ok_or("no legs")?;
+    let stance = [Vec3::new(0.03, 0.0, [0.17, -0.13, 0.20][k]), Vec3::new(-0.04, 0.0, [-0.15, 0.15, -0.09][k])];
+    for (side, off) in ["Left", "Right"].into_iter().zip(stance) {
+        let leg = leg(&model, side).ok_or("no legs")?;
         let foot = model.joint_position(&format!("{side}Foot"), &pose).ok_or("no foot")?;
-        leg.bend(&mut pose, foot + Vec3::new(x, 0.055, z), Vec3::Z);
+        leg.bend(&mut pose, foot + off + Vec3::Y * CROUCH, Vec3::Z);
     }
     let chest = model.joint_position("Neck", &pose).ok_or("no neck")?;
     let ahead = Vec3::new(0.05, -0.04, 1.0).normalize();
@@ -124,12 +156,8 @@ fn build(k: usize) -> Result<Man, String> {
         }
     };
     let along = Quat::from_rotation_arc(Vec3::Z, ahead);
-    let palm = |left: bool| {
-        let back = if left { Vec3::X } else { Vec3::NEG_X };
-        along * Quat::from_mat3(&glam::Mat3::from_cols(Vec3::Z, back, Vec3::Z.cross(back))) * render::humans::hand_frame(left).inverse()
-    };
-    if armed { hold.orient_primary(&mut pose, palm(false)); }
-    if armed { hold.orient_support(&mut pose, along * Quat::from_rotation_z(-1.35) * along.inverse() * palm(true)); }
+    if armed { hold.orient_primary(&mut pose, along * palm(false)); }
+    if armed { hold.orient_support(&mut pose, along * Quat::from_rotation_z(-1.35) * palm(true)); }
 
     // Turn him to the game's front, soles on the ground.
     let turned = Affine3A::from_rotation_y(std::f32::consts::PI);
@@ -153,7 +181,7 @@ fn build(k: usize) -> Result<Man, String> {
     }
     let turn = Quat::from_mat3a(&turned.matrix3);
     let mut bones = [Quat::IDENTITY; SEGMENTS];
-    for (bone, name) in bones.iter_mut().zip(["Hips", "Spine2", "Head", "LeftArm", "LeftForeArm", "RightArm", "RightForeArm", "LeftUpLeg", "LeftLeg", "RightUpLeg", "RightLeg"]) {
+    for (bone, name) in bones.iter_mut().zip(BONES) {
         let j = model.joints().position(|(n, _)| n.rsplit([':', '_']).next() == Some(name)).ok_or(format!("no {name}"))?;
         *bone = (turn * pose[j].to_scale_rotation_translation().1).normalize();
     }
@@ -172,50 +200,37 @@ fn build(k: usize) -> Result<Man, String> {
         }
         if pieces.len() == HELMET { Ok(pieces) } else { Err(format!("cut into {} pieces", pieces.len())) }
     };
-    let shoulders = (segments[3].start + segments[5].start) * 0.5;
-    let waist = Vec3::new(hips.x, hips.y + 0.10, hips.z);
-    // His shirt goes on under the vest and into his belt, whichever way he bends.
-    let (lo, hi) = extent(&part(0), waist.y - 0.05, waist.y + 0.05);
-    let (wide, deep) = ((hi.x - lo.x) * 0.5, (hi.z - lo.z) * 0.5);
-    let middle = (lo + hi) * 0.5;
-    let belly: Vec<_> = [(-0.085f32, 0.80f32), (-0.05, 0.93), (0.0, 0.985), (0.05, 0.97), (0.10, 0.92), (0.14, 0.85)].map(|(y, r)| ring(middle.x, waist.y + y, middle.z, wide * r, deep * r, 2.3)).to_vec();
-    let belly = loft(GEAR, &belly, 24, Affine3A::IDENTITY);
-    let alive = |model: &Character| -> [ClusterMesh; LIVING] {
-        let surfaces = model.posed_surfaces(&mut Scene::default(), &pose, stand);
-        std::array::from_fn(|part| {
-            let own: Vec<Primitive> = surfaces.iter().enumerate().map(|(number, (_, vertices, indices, joints))| {
-                let mut p = Primitive { material: number as u32, ..Default::default() };
-                let mut kept = std::collections::HashMap::new();
-                for tri in indices.chunks_exact(3) {
-                    // What spans two parts goes with the first, so that no gap opens.
-                    if tri.iter().map(|v| LIVES[of[joints[*v as usize]]]).min() != Some(part) { continue; }
-                    for v in tri { let next = p.vertices.len() as u32; p.indices.push(*kept.entry(*v).or_insert_with(|| { p.vertices.push(vertices[*v as usize]); next })); }
-                }
-                p
-            }).collect();
-            let more: &[Primitive] = match part { 1 => &gear[1], 2 => &gear[0], 3 => &gear[2], _ => &[] };
-            let parts: Vec<Part> = own.iter().chain(more).chain((part == 1).then_some(&belly)).filter(|p| !p.indices.is_empty()).map(Primitive::part).collect();
-            ClusterMesh::build(&parts)
-        })
+    let living = if !armed { None } else {
+        let frame = Frame::new(&model, stance, grip, ahead).ok_or("no frame")?;
+        let mut parts = Vec::new();
+        let mut influences = Vec::new();
+        for (number, (vertices, indices, skin)) in model.bound_surfaces().enumerate() {
+            parts.push(Primitive { material: number as u32, vertices: vertices.to_vec(), indices: indices.to_vec() });
+            influences.extend_from_slice(skin);
+        }
+        let find = |joint: &str| model.joints().position(|(n, _)| n.rsplit([':', '_']).next() == Some(joint)).ok_or(format!("no {joint}"));
+        for (n, joint) in [find("Head")?, find("Spine2")?, model.joint_count].into_iter().enumerate() {
+            // Back to where the joint has it before anything moves.
+            let bind = (Affine3A::from_mat4(pose.get(joint).copied().unwrap_or_default()).inverse()) * stand.inverse();
+            for p in &gear[n] {
+                let p = &plain(p);
+                let vertices: Vec<_> = p.vertices.iter().map(|v| render::cluster::Vertex { pos: bind.transform_point3(v.pos.into()).to_array(), normal: bind.transform_vector3(v.normal.into()).normalize_or(Vec3::Y).to_array(), uv: v.uv }).collect();
+                influences.extend(vertices.iter().map(|_| Influence { joints: [joint as u32; 8], weights: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }));
+                parts.push(Primitive { material: p.material, vertices, indices: p.indices.clone() });
+            }
+        }
+        let mut joints = [0; SEGMENTS];
+        for (j, name) in joints.iter_mut().zip(BONES) { *j = find(name)?; }
+        let mut cut = pose.clone();
+        cut.push(Mat4::IDENTITY);
+        Some(Living { frame, parts, influences, joints, cut })
     };
-    let day = armed.then(|| alive(&model));
     // In pieces he lies still, and further off; and the eye has all it needs
     // of him: thin him out further for the warm ones.
     model.simplify(0.6, 0.008);
     let mut pieces = cut_up(&model)?;
-    // On a truck he is drawn once for every state it can be in.
     model.simplify(0.5, 0.012);
-    let aboard = if !armed { Vec::new() } else {
-        let mut pose = pose.clone();
-        let [right, left] = if k == ROCKETS { [Vec3::new(0.15, 1.47, -0.30), Vec3::new(0.10, 1.50, -0.56)] } else { [Vec3::new(0.075, 1.22, -0.37), Vec3::new(-0.075, 1.22, -0.37)] }.map(|p| stand.inverse().transform_point3(p));
-        hold.apply(&mut pose, right, left);
-        hold.orient_primary(&mut pose, palm(false));
-        hold.orient_support(&mut pose, if k == ROCKETS { Quat::from_rotation_z(-1.35) * palm(true) } else { palm(true) });
-        let own = model.posed_surfaces(&mut Scene::default(), &pose, stand).into_iter().enumerate().map(|(number, (_, vertices, indices, _))| Primitive { material: number as u32, vertices, indices, ..Default::default() });
-        own.chain(gear[0].iter().chain(&gear[1]).map(|p| Primitive { material: p.material, vertices: p.vertices.clone(), indices: p.indices.clone(), ..Default::default() })).filter(|p| !p.indices.is_empty()).collect()
-    };
     model.simplify(0.4, 0.03);
-    let living = day.map(|day| { let mut night = alive(&model).into_iter(); day.map(|d| [d, night.next().unwrap()]) });
     let mut warm: Vec<ClusterMesh> = cut_up(&model)?.into_iter().zip(&pieces).map(|((mesh, middle), p)| moved(mesh, middle - p.1)).collect();
     for mut prims in gear.into_iter().filter(|g| !g.is_empty()) {
         let (lo, hi) = prims.iter().flat_map(|p| &p.vertices).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), v| (lo.min(v.pos.into()), hi.max(v.pos.into())));
@@ -225,7 +240,39 @@ fn build(k: usize) -> Result<Man, String> {
         warm.push(copy(&mesh));
         pieces.push((mesh, middle));
     }
-    Ok(Man { model, living, pivots: [waist, neck, shoulders], aboard, pieces, warm, segments, bones })
+    Ok(Man { model, living, stand, pieces, warm, segments, bones })
+}
+
+/// A small box with its edges chamfered finer than anyone gets to see, as a
+/// plain one: a quarter of the vertices. Anything else as it is.
+fn plain(p: &Primitive) -> Primitive {
+    let mut out = Primitive { material: p.material, ..Default::default() };
+    let (lo, hi) = extent(&p.vertices.iter().map(|v| v.pos.into()).collect::<Vec<_>>(), f32::MIN, f32::MAX);
+    if p.vertices.len() != 96 || (hi - lo).max_element() > 0.2 { return Primitive { vertices: p.vertices.clone(), indices: p.indices.clone(), ..out }; }
+    // Its six faces are the largest triangles that look the same way.
+    let corner = |i: u32| Vec3::from(p.vertices[i as usize].pos);
+    let mut faces: Vec<(Vec3, f32)> = Vec::new();
+    for t in p.indices.chunks_exact(3) {
+        let n = (corner(t[1]) - corner(t[0])).cross(corner(t[2]) - corner(t[0]));
+        let (area, n) = (n.length(), n.normalize_or(Vec3::Y));
+        match faces.iter_mut().find(|f| f.0.dot(n) > 0.999) { Some(f) => f.1 += area, None => faces.push((n, area)) }
+    }
+    faces.sort_by(|a, b| b.1.total_cmp(&a.1));
+    faces.truncate(6);
+    if faces.len() < 6 { return Primitive { vertices: p.vertices.clone(), indices: p.indices.clone(), ..out }; }
+    let reach = |n: Vec3| p.vertices.iter().map(|v| Vec3::from(v.pos).dot(n)).fold(f32::MIN, f32::max);
+    for &(n, _) in &faces {
+        // Two of the other faces are across this one.
+        let u = faces.iter().map(|f| f.0).find(|f| f.dot(n).abs() < 0.1).unwrap_or(n.any_orthonormal_vector());
+        let w = n.cross(u);
+        let first = out.vertices.len() as u32;
+        for (a, b) in [(1.0f32, 1.0f32), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)] {
+            let (a, b) = (if a > 0.0 { reach(u) } else { -reach(-u) }, if b > 0.0 { reach(w) } else { -reach(-w) });
+            out.vertices.push(render::cluster::Vertex { pos: (n * reach(n) + u * a + w * b).to_array(), normal: n.to_array(), uv: [a / crate::kit::TILE, b / crate::kit::TILE] });
+        }
+        out.indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
+    out
 }
 
 /// The colour each man's fatigues are dyed in, sRGB.
@@ -386,9 +433,8 @@ fn camouflage() -> image::RgbaImage {
 /// Scene meshes of one man, as an eye and as a thermal sight sees them.
 #[derive(Clone)]
 pub struct Meshes {
-    /// Him on the bed of a pick-up, his feet on the origin.
-    pub aboard: Option<[usize; 2]>,
-    pub living: Option<[[usize; 2]; LIVING]>,
+    /// The materials he wears by number, as an eye and as a thermal sight see them.
+    wears: Vec<(u32, [u32; 2])>,
     pub pieces: Vec<[usize; 1 + HEAT]>,
     /// The town's people: the same pieces for every shirt.
     pub shirts: Vec<Vec<[usize; 1 + HEAT]>>,
@@ -427,10 +473,8 @@ pub fn add(scene: &mut Scene, coat: i32, cloth: i32) -> (Vec<Meshes>, Vec<Stain>
         let shirt: Vec<u32> = own.iter().zip(man.model.surface_tags()).filter(|(_, tag)| matches!(tag, 12 | 14)).map(|(m, _)| *m).collect();
         let day = |m: u32| match m { cut::CAP => flesh, m if m >= GEAR => gear[(m - GEAR) as usize], m => own[m as usize] };
         let hot = |m: u32, step: usize| match m { cut::CAP => bare[step], m if m == GEAR + 2 || m == GEAR + 3 => steel, m if m == GEAR => kit[step], _ => dressed[step] };
+        let wears = man.living.iter().flat_map(|l| &l.parts).map(|p| (p.material, [day(p.material), hot(p.material, 0)])).collect();
         let mut add = |mesh: &ClusterMesh, f: &dyn Fn(u32) -> u32| scene.add_mesh(&copy(mesh).with_materials(f));
-        // The ones who ride on trucks.
-        let aboard = (armed && k != 1).then(|| { let mesh = ClusterMesh::build(&man.aboard.iter().map(Primitive::part).collect::<Vec<_>>()); [add(&mesh, &day), add(&mesh, &|m| hot(m, 0))] });
-        let living = man.living.as_ref().map(|l| std::array::from_fn(|i| [add(&l[i][0], &day), add(&l[i][1], &|m| hot(m, 0))]));
         let pieces: Vec<[usize; 2]> = man.pieces.iter().zip(&man.warm).map(|((mesh, _), warm)| [add(mesh, &day), add(warm, &|m| hot(m, 0))]).collect();
         // Colder is the same shape in another material.
         let pieces: Vec<[usize; 1 + HEAT]> = pieces.into_iter().map(|[day, warm]| std::array::from_fn(|n| match n {
@@ -443,7 +487,7 @@ pub fn add(scene: &mut Scene, coat: i32, cloth: i32) -> (Vec<Meshes>, Vec<Stain>
             let swap: Vec<(u32, u32)> = shirt.iter().map(|m| (*m, dye)).collect();
             pieces.iter().map(|p: &[usize; 1 + HEAT]| { let mut p = *p; p[0] = scene.mesh_with_materials(p[0], &swap); p }).collect()
         }).collect() };
-        Meshes { aboard, living, pieces, shirts }
+        Meshes { wears, pieces, shirts }
     }).collect();
     // A thin film is as cold as the grass almost at once, the pool stays warm.
     let glow: [[u32; crate::blood::SHADES]; HEAT] = steps.map(|s| [0.12, 0.19, 0.30, 0.50, 0.90].map(|thick| scene.add_material(Material { tint: [0.05; 3], layer: -1, roughness: 0.95, flags: EMISSIVE, scale: 24_000.0 * s * thick / 0.05, metal: 0.0 })));
@@ -452,6 +496,31 @@ pub fn add(scene: &mut Scene, coat: i32, cloth: i32) -> (Vec<Meshes>, Vec<Stain>
         std::array::from_fn(|n| if n == 0 { day } else { scene.mesh_with_materials(day, &std::array::from_fn::<_, { crate::blood::SHADES }, _>(|i| (blood[i], glow[n - 1][i]))) })
     }).collect();
     (all, stains)
+}
+
+impl Meshes {
+    /// Another of `who` alive: his meshes for an eye and for a
+    /// thermal sight, over the same vertices. `instance` is the first of the
+    /// two instances they are drawn by.
+    pub fn alive(&self, scene: &mut Scene, who: usize, instance: usize) -> Option<[usize; 2]> {
+        let man = &men()[who];
+        let living = man.living.as_ref()?;
+        let (mesh, influences) = living.mesh();
+        let as_seen = |m: u32, hot: usize| self.wears.iter().find(|w| w.0 == m).map_or(m, |w| w.1[hot]);
+        // Two numbers may share a material by day and not in the heat: each
+        // has a mesh made from the numbers.
+        let own = mesh.vertices.len() as u32;
+        let first_vertex = scene.vertices.len() as u32;
+        let day = scene.add_mesh(&copy(&mesh).with_materials(|m| as_seen(m, 0)));
+        let of = &scene.meshes[day];
+        let (from, count) = (of.first_cluster as usize, mesh.clusters.len());
+        let start = scene.clusters.len();
+        scene.clusters.extend_from_within(from..from + count);
+        for (c, m) in scene.clusters[start..].iter_mut().zip(&mesh.clusters) { c.material = as_seen(m.material, 1); }
+        scene.meshes.push(render::scene::MeshRef { first_cluster: start as u32, cluster_count: count as u32, sphere: mesh.sphere });
+        scene.skinning.actors.push(render::skinning::Actor { first_vertex, vertex_count: own, owner: instance as u32, palette: living.cut.clone(), influences: influences.to_vec() });
+        Some([day, scene.meshes.len() - 1])
+    }
 }
 
 /// The mesh shifted: a warm piece is drawn where the other one is.
@@ -475,6 +544,8 @@ struct Corpse {
     man: usize,
     /// Where he stood.
     stood: Affine3A,
+    /// How he held himself, from the pose he was cut in.
+    stance: Stance,
     rig: Option<(Ragdoll, Static)>,
     /// How far each segment moved since, last tick and this one.
     moved: [[Mat4; 2]; SEGMENTS],
@@ -490,33 +561,68 @@ struct Corpse {
 #[derive(Default)]
 pub struct Bodies { corpses: Vec<Option<Corpse>>, targets: usize, aims: Vec<Aim>, clock: f32, phys: Option<Physics>, seed: u32, next: u32 }
 
+/// Which skin the living man of each target wears, and which man each skin
+/// is. Those of different sorties wear the same ones, for only
+/// one sortie is flown at a time.
+pub fn skins(targets: &[Target], sorties: &[usize]) -> (Vec<Option<usize>>, Vec<usize>) {
+    let mut skins: Vec<usize> = Vec::new();
+    let mut taken = std::collections::HashSet::new();
+    let worn = targets.iter().enumerate().map(|(k, t)| {
+        if sorties.contains(&k) { taken.clear(); }
+        if t.kind != TargetKind::Man && !manned(t.kind) { return None; }
+        let man = who(k, t.kind);
+        let n = (0..skins.len()).find(|n| skins[*n] == man && !taken.contains(n)).unwrap_or_else(|| { skins.push(man); skins.len() - 1 });
+        taken.insert(n);
+        Some(n)
+    }).collect();
+    (worn, skins)
+}
+
 /// Which of the men target `k` is.
 pub fn who(k: usize, kind: TargetKind) -> usize { match kind { TargetKind::Pickup => GUNNER, TargetKind::Rocket => ROCKETS, _ => k % MEN } }
 
 /// Which of the men the body in the town's place `n` is, and in which shirt.
 pub fn citizen(n: usize) -> (usize, usize) { (MEN + n % FOLK, n % SHIRTS.len()) }
 
-/// Where the man on a pick-up at `stood` has his feet, `swing` round.
+/// Where the man on a pick-up or at a gun at `stood` has his feet, `swing` round.
 pub fn post(stood: Affine3A, kind: TargetKind, swing: f32) -> Affine3A {
+    if kind == TargetKind::Aa { return stood * Affine3A::from_rotation_y(-swing) * at(crate::models::GUN_POST); }
     let rockets = kind == TargetKind::Rocket;
     let about = if rockets { crate::models::on_bed(true) } else { Vec3::Z * 0.95 };
     stood * at(about) * Affine3A::from_rotation_y(-swing) * at(crate::models::on_bed(rockets) - about)
 }
 
-/// Where somebody looks and points his weapon: a tick ago and now.
-#[derive(Clone, Copy, Debug, Default)]
+/// How somebody holds himself: a tick ago and now.
+#[derive(Clone, Copy, Debug)]
 struct Aim {
-    /// How far he has turned on his feet from where the simulation has him,
-    /// his chest on his hips, and how far up his eyes and his weapon point.
-    turn: [f32; 2], chest: [f32; 2], head: [f32; 2], up: [f32; 2], weapon: [f32; 2],
+    was: Act,
+    now: Act,
     stepping: bool,
+    /// How far through a step he is, and which foot goes first.
+    step: f32,
     kick: f32,
+}
+
+impl Default for Aim { fn default() -> Self { let ease = Act { ready: 0.0, ..Act::default() }; Self { was: ease, now: ease, stepping: false, step: 0.0, kick: 0.0 } } }
+
+/// The anti-aircraft guns turn to it from this far.
+const GUARDS: f32 = 1900.0;
+/// From this near they aim at the aircraft; further off they only watch it.
+const RANGE: f32 = 430.0;
+/// Men this near to each other talk, metres.
+const TALKS: f32 = 6.5;
+
+/// A number from 0 to 1 out of two.
+fn dice(a: u32, b: u32) -> f32 {
+    let mut h = a.wrapping_mul(0x9e37_79b9) ^ b.wrapping_mul(0x85eb_ca6b);
+    h = (h ^ h >> 15).wrapping_mul(0x2c1b_3c6d);
+    ((h ^ h >> 13) & 0xffff) as f32 / 65535.0
 }
 
 fn wrap(a: f32) -> f32 { (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI }
 
 /// The ground's height under `p` and which way is up from it.
-fn lie(p: Vec3, ground: &impl Fn(f32, f32) -> f32) -> (Vec3, Vec3) {
+pub(crate) fn lie(p: Vec3, ground: &impl Fn(f32, f32) -> f32) -> (Vec3, Vec3) {
     let h = |x: f32, z: f32| ground(p.x + x, p.z + z);
     (Vec3::new(p.x, h(0.0, 0.0), p.z), Vec3::new(h(-0.6, 0.0) - h(0.6, 0.0), 1.2, h(0.0, -0.6) - h(0.0, 0.6)).normalize_or(Vec3::Y))
 }
@@ -531,74 +637,134 @@ impl Bodies {
         self.seed as f32 / u32::MAX as f32 * 2.0 - 1.0
     }
 
-    /// One tick of the living: those who know of the aircraft at `eye` follow it
-    /// with their weapon, or `marks` says what else they aim at; the others look round. Whoever stands on a truck
-    /// (`true` for those) turns on the spot, a man on foot takes steps.
+    /// One tick of the living. `marks` says what somebody aims at other than
+    /// the aircraft at `eye`; who knows of neither talks to whoever stands
+    /// near, or looks round. Whoever stands on a truck turns with his gun, a
+    /// man on foot takes steps.
     pub fn watch(&mut self, targets: &[Target], marks: impl Fn(usize) -> Option<Vec3>, eye: Vec3, shots: impl Iterator<Item = usize>) {
         let dt = 1.0 / TICK_HZ;
         self.clock += dt;
+        let time = self.clock;
         for k in shots { if let Some(a) = self.aims.get_mut(k) { a.kick = 0.055; } }
+        let marks: Vec<Option<Vec3>> = (0..targets.len()).map(marks).collect();
+        let idle = |k: usize| { let t = &targets[k]; t.kind == TargetKind::Man && t.standing() && marks[k].is_none() && t.pos.distance(eye) > WARY };
         for (k, (a, t)) in self.aims.iter_mut().zip(targets).enumerate() {
-            for v in [&mut a.turn, &mut a.chest, &mut a.head, &mut a.up, &mut a.weapon] { v[0] = v[1]; }
+            a.was = a.now;
             let foot = t.kind == TargetKind::Man;
-            if !(foot || matches!(t.kind, TargetKind::Pickup | TargetKind::Rocket)) || !t.standing() { continue; }
-            let mark = marks(k);
-            let to = mark.unwrap_or(eye) - t.pos - Vec3::Y * 1.5;
-            let flat = Vec3::new(to.x, 0.0, to.z).length();
-            let (seed, time) = (k as f32 * 1.7, self.clock);
-            let (yaw, up, ready) = if mark.is_some() || to.length() < WARY { (wrap(to.x.atan2(-to.z) - t.heading), to.y.atan2(flat).clamp(-0.3, 0.95), true) }
-                else { (0.75 * (time * 0.31 + seed).sin() + 0.45 * (time * 0.83 + seed * 2.3).sin(), 0.10 * (time * 0.47 + seed).sin(), false) };
-            let ease = |v: &mut [f32; 2], to: f32, speed: f32| { let gap = to - v[1]; v[1] += (gap * 7.0 * dt).clamp(-speed * dt, speed * dt); };
+            if !(foot || manned(t.kind)) || !t.standing() { continue; }
+            let seed = k as f32 * 1.7;
+            let slow = |rate: f32, shift: f32| (time * rate + seed * shift).sin();
+            let bearing = |p: Vec3| { let to = p - t.pos - Vec3::Y * 1.5; (wrap(to.x.atan2(-to.z) - t.heading), to.y.atan2(to.with_y(0.0).length()).clamp(-0.6, 0.95)) };
+            // The guns are there for the aircraft: they follow it from far off.
+            let mark = marks[k].or((t.pos.distance(eye) < if t.kind == TargetKind::Aa { GUARDS } else { WARY }).then_some(eye));
+            // Nobody stands like a statue.
+            let breath = 0.007 * slow(1.9, 1.0) + 0.005 * slow(0.7, 1.3);
+            let (mut talk, mut hand, mut nod) = (0.0, Vec3::ZERO, 0.0);
+            let (yaw, up, ready) = if let Some(at) = mark {
+                let (yaw, up) = bearing(at);
+                // What is still far he follows with his eyes, his rifle half up.
+                (yaw, up.max(-0.3), if marks[k].is_some() || at.distance(t.pos) < RANGE { 1.0 } else { 0.42 + 0.12 * slow(0.4, 2.0) })
+            } else {
+                let friend = if idle(k) { (0..targets.len()).filter(|&o| o != k && idle(o)).map(|o| (targets[o].pos.distance(t.pos), o)).filter(|f| f.0 < TALKS && (targets[f.1].pos.y - t.pos.y).abs() < 1.5).min_by(|a, b| a.0.total_cmp(&b.0)) } else { None };
+                // They have something to say most of the time, in turns of a few seconds.
+                let pair = friend.map(|(_, o)| (k.min(o) * 97 + k.max(o)) as u32);
+                let chats = pair.filter(|p| dice(*p, (time / 19.0 + dice(*p, 3)) as u32) < 0.8);
+                if let (Some((_, o)), Some(pair)) = (friend, chats) {
+                    let turn = time / 4.2 + dice(pair, 5) * 7.0;
+                    let mine = (dice(pair, turn as u32 + 11) < 0.5) == (k < o);
+                    let whole = (turn.fract() * std::f32::consts::PI).sin();
+                    if mine {
+                        talk = 1.0;
+                        // The hand beats along with the words.
+                        hand = Vec3::new(0.05 * slow(2.3, 1.0), 0.045 * slow(5.1, 2.0) * whole + 0.05 * whole, 0.05 * slow(3.1, 3.0));
+                        nod = 0.05 * slow(4.3, 1.0) * whole;
+                    } else { nod = -0.10 * (time * 6.5).sin().max(0.0) * f32::from(dice(k as u32, (time / 1.6) as u32) < 0.3); }
+                    let (yaw, up) = bearing(targets[o].pos + Vec3::Y * 1.55);
+                    // Now and then a look aside.
+                    let aside = f32::from(dice(k as u32, (time / 2.4) as u32) < 0.17) * if dice(k as u32, 9) < 0.5 { 0.6 } else { -0.6 };
+                    (yaw + aside + 0.05 * slow(0.9, 1.0), up, 0.0)
+                } else {
+                    // On his own he looks from one place to the next.
+                    let look = (time / 3.3 + dice(k as u32, 1)) as u32;
+                    ((dice(k as u32, look) - 0.5) * 2.4 + 0.5 * slow(0.11, 1.0), 0.12 * (dice(look, k as u32) - 0.6), if dice(k as u32, look / 5) < 0.35 { 0.3 } else { 0.0 })
+                }
+            };
+            let ease = |v: &mut f32, to: f32, rate: f32, speed: f32| *v += ((to - *v) * rate * dt).clamp(-speed * dt, speed * dt);
+            let n = &mut a.now;
             if foot {
                 // He steps round once his waist won't take him there.
-                let off = wrap(yaw - a.turn[1]);
+                let off = wrap(yaw - n.turn);
                 a.stepping = if a.stepping { off.abs() > 0.08 } else { off.abs() > 0.65 };
-                if a.stepping { a.turn[1] += (off * 5.0).clamp(-2.4, 2.4) * dt; }
-                let off = wrap(yaw - a.turn[1]);
-                ease(&mut a.chest, off.clamp(-0.6, 0.6) * if ready { 1.0 } else { 0.4 }, 2.2);
-                let rest = off - a.chest[1];
-                ease(&mut a.head, rest.clamp(-0.7, 0.7), 4.0);
+                if a.stepping { n.turn += (off * 5.0).clamp(-2.4, 2.4) * (0.5 + 0.5 * ready) * dt; a.step += dt * (1.6 + 0.6 * ready); }
+                else if a.step.fract() > 0.02 { a.step = (a.step + dt * 2.0).min(a.step.ceil()); }
+                let lift = (a.step.fract() * std::f32::consts::PI).sin() * 0.075;
+                n.feet = if a.step as u32 % 2 == 0 { [lift, 0.0] } else { [0.0, lift] };
+                let off = wrap(yaw - n.turn);
+                ease(&mut n.chest, off.clamp(-0.6, 0.6) * (0.35 + 0.65 * ready), 7.0, 2.2);
+                let rest = off - n.chest;
+                ease(&mut n.head, rest.clamp(-0.8, 0.8), 7.0, 4.0);
             } else {
                 // The gun on a truck reaches all but over the driver's head.
-                let from = a.turn[1];
-                a.turn[1] += ((yaw.clamp(-2.2, 2.2) - from) * 4.0).clamp(-1.8, 1.8) * dt;
+                if t.kind == TargetKind::Aa { n.turn += (wrap(yaw - n.turn) * 4.0).clamp(-1.1, 1.1) * dt; }
+                else { n.turn += ((yaw.clamp(-2.2, 2.2) - n.turn) * 4.0).clamp(-1.8, 1.8) * dt; }
             }
             a.kick *= 1.0 - 14.0 * dt;
-            // Nobody stands like a statue.
-            let breath = 0.007 * (time * 1.9 + seed).sin() + 0.005 * (time * 0.7 + seed * 1.3).sin();
-            ease(&mut a.up, up + breath, 2.0);
-            ease(&mut a.weapon, if ready { up + breath } else { -0.62 + breath }, 2.6);
+            // He shifts his weight from one leg to the other now and then.
+            let leg = dice(k as u32, (time / 7.0 + seed) as u32) * 2.0 - 1.0;
+            ease(&mut n.sway, leg.signum() * (0.5 + 0.5 * leg.abs()) + 0.15 * slow(0.8, 1.0), 2.2, 1.4);
+            ease(&mut n.up, up + breath + nod, 7.0, 2.0);
+            ease(&mut n.weapon, up + breath, 7.0, 2.6);
+            ease(&mut n.ready, ready, 5.0, 2.4);
+            ease(&mut n.talk, talk, 4.0, 2.2);
+            n.hand += (hand - n.hand) * (8.0 * dt);
         }
     }
 
-    /// Part `i` ([`LIVING`]) of the living target `k`, in where he stands.
-    pub fn living(&self, k: usize, i: usize, alpha: f32) -> Affine3A {
-        let Some(a) = self.aims.get(k) else { return Affine3A::IDENTITY };
-        let mix = |v: [f32; 2]| v[0] + (v[1] - v[0]) * alpha;
-        let [waist, neck, shoulders] = men()[k % MEN].pivots;
-        let about = |p: Vec3, q: Quat| at(p) * Affine3A::from_quat(q) * at(-p);
-        let hips = Affine3A::from_rotation_y(-mix(a.turn));
-        if i == 0 { return hips; }
-        // He leans back for some of it, his neck and shoulders do the rest.
-        let (up, weapon) = (mix(a.up), mix(a.weapon) + a.kick);
-        let lean = (up * 0.30).clamp(-0.10, 0.20);
-        let chest = hips * about(waist, Quat::from_rotation_y(-mix(a.chest)) * Quat::from_rotation_x(lean));
-        match i {
-            1 => chest,
-            2 => chest * about(neck, Quat::from_rotation_y(-mix(a.head)) * Quat::from_rotation_x((up - lean).clamp(-0.4, 0.6))),
-            _ => chest * about(shoulders, Quat::from_rotation_x(weapon - lean)),
-        }
+    fn act(&self, k: usize, alpha: f32) -> Act {
+        let Some(a) = self.aims.get(k) else { return Act::default() };
+        let mut act = a.was.between(&a.now, alpha);
+        act.weapon += a.kick;
+        act
+    }
+
+    /// The skin matrices of the living target `k`.
+    pub fn palette(&self, k: usize, kind: TargetKind, alpha: f32) -> Vec<Mat4> {
+        let man = &men()[who(k, kind)];
+        man.living.as_ref().map(|l| l.frame.pose(&self.act(k, alpha), hands(man, kind))).unwrap_or_default()
+    }
+
+    /// Where the skin of the living target `k` stands.
+    pub fn stands(&self, k: usize, t: &Target, alpha: f32) -> Affine3A {
+        let at = crate::wrecks::between(t, alpha);
+        let feet = if t.kind == TargetKind::Man { at * Affine3A::from_rotation_y(-self.swing(k, alpha)) } else { post(at, t.kind, self.swing(k, alpha)) };
+        feet * men()[who(k, t.kind)].stand
+    }
+
+    /// The skin matrices of `who` when nobody wears his skin.
+    pub fn unworn(who: usize) -> Vec<Mat4> { men()[who].living.as_ref().map(|l| l.cut.clone()).unwrap_or_default() }
+
+    /// How far target `k` is from the pose he was cut in.
+    fn stance(&self, k: usize, kind: TargetKind) -> Stance {
+        let man = &men()[who(k, kind)];
+        let Some(l) = &man.living else { return [Affine3A::IDENTITY; SEGMENTS + 1] };
+        let now = self.palette(k, kind, 1.0);
+        std::array::from_fn(|i| { let j = l.joints.get(i).copied().unwrap_or(now.len() - 1); man.stand * Affine3A::from_mat4(now[j] * l.cut[j].inverse()) * man.stand.inverse() })
     }
 
     /// How far the man on truck `k`, and his gun, have turned.
-    pub fn swing(&self, k: usize, alpha: f32) -> f32 { self.aims.get(k).map_or(0.0, |a| a.turn[0] + (a.turn[1] - a.turn[0]) * alpha) }
+    pub fn swing(&self, k: usize, alpha: f32) -> f32 { self.aims.get(k).map_or(0.0, |a| a.was.turn + (a.now.turn - a.was.turn) * alpha) }
+
+    /// How far up the gun of target `k` points.
+    pub fn tilt(&self, k: usize, alpha: f32) -> f32 { self.act(k, alpha).weapon.max(-0.12) }
 
     /// Target `k`, who stood there until now, is hit by a burst at `from`,
     /// `force` 0 (its edge) to 1 (on him) and more. Gives how much blood flies.
     pub fn fell(&mut self, k: usize, t: &Target, from: Vec3, force: f32, ground: impl Fn(f32, f32) -> f32) -> f32 {
-        let stood = if t.kind == TargetKind::Man { Affine3A::from_rotation_translation(Quat::from_rotation_y(-t.heading - self.aims[k].turn[1] - self.aims[k].chest[1]), t.pos) }
-            else { post(crate::wrecks::between(t, 1.0), t.kind, self.aims[k].turn[1]) };
-        self.drop(k, who(k, t.kind), stood, from, force, ground)
+        if t.kind != TargetKind::Man && men()[who(k, t.kind)].living.is_none() { return 0.0; }
+        let man = who(k, t.kind);
+        let stood = self.stands(k, t, 1.0) * men()[man].stand.inverse();
+        let stance = self.stance(k, t.kind);
+        self.drop(k, man, (stood, stance), from, force, ground)
     }
 
     /// Somebody of the town at `stood`, in shirt `shirt`, goes down like that.
@@ -612,16 +778,16 @@ impl Bodies {
         if age(self, n) < SETTLES + 1.0 { return None; }
         let k = self.targets + n;
         self.corpses[k] = None;
-        let much = self.drop(k, citizen(n).0, stood, from, force, ground);
+        let much = self.drop(k, citizen(n).0, (stood, [Affine3A::IDENTITY; SEGMENTS + 1]), from, force, ground);
         Some((n, much))
     }
 
-    fn drop(&mut self, k: usize, man: usize, stood: Affine3A, from: Vec3, force: f32, ground: impl Fn(f32, f32) -> f32) -> f32 {
+    fn drop(&mut self, k: usize, man: usize, (stood, stance): (Affine3A, Stance), from: Vec3, force: f32, ground: impl Fn(f32, f32) -> f32) -> f32 {
         if self.corpses.get(k).is_none_or(Option::is_some) { return 0.0; }
         let feet = Vec3::from(stood.translation);
         let away = ((feet + Vec3::Y - from) * Vec3::new(1.0, 0.0, 1.0)).normalize_or(stood.transform_vector3(Vec3::Z));
         let (at, up) = lie(feet + away * if force > MAIMS { 0.5 } else { 0.0 }, &ground);
-        self.corpses[k] = Some(Corpse { man, stood, rig: None, moved: [[Mat4::IDENTITY; 2]; SEGMENTS], loose: [None; PIECES], age: 0.0,
+        self.corpses[k] = Some(Corpse { man, stood, stance, rig: None, moved: [[Mat4::IDENTITY; 2]; SEGMENTS], loose: [None; PIECES], age: 0.0,
             stain: (at, up, if force >= BURSTS { 1.7 } else if force > MAIMS { 1.1 } else { 0.7 }), thrown: away.x.atan2(away.z) });
         if force >= BURSTS { self.tear(k, from, 5.5 + 3.5 * force.min(1.5), 0..PIECES); return 1.0; }
         let speed = 2.0 + 9.0 * force;
@@ -652,10 +818,9 @@ impl Bodies {
         let bit = 1u32 << (self.next % 31);
         self.next += 1;
         let turn = Quat::from_mat3a(&c.stood.matrix3);
-        let to = |p: Vec3| c.stood.transform_point3(p);
-        let segments: Vec<Segment> = man.segments.iter().map(|s| Segment { start: to(s.start), end: to(s.end), anchor: to(s.anchor), ..*s }).collect();
+        let segments: Vec<Segment> = man.segments.iter().zip(&c.stance).map(|(s, held)| { let to = |p: Vec3| (c.stood * *held).transform_point3(p); Segment { start: to(s.start), end: to(s.end), anchor: to(s.anchor), ..*s } }).collect();
         let Ok(rig) = Ragdoll::spawn(phys, &segments, push, spin, bit) else { return };
-        let frames: Vec<Quat> = (0..SEGMENTS).map(|i| (phys.pose(rig.body(i)).map_or(Quat::IDENTITY, |p| p.1).inverse() * turn * man.bones[i]).normalize()).collect();
+        let frames: Vec<Quat> = (0..SEGMENTS).map(|i| (phys.pose(rig.body(i)).map_or(Quat::IDENTITY, |p| p.1).inverse() * turn * Quat::from_mat3a(&c.stance[i].matrix3) * man.bones[i]).normalize()).collect();
         for i in 1..SEGMENTS {
             // Limits only make him look right: without one he still falls.
             let _ = rig.set_angular_profile_with_brace(phys, i, frames[segments[i].parent.unwrap_or(0)], frames[i], human::profile(i), Some(human::fall(i)));
@@ -768,7 +933,7 @@ fn step(age: f32, steps: &[f32; HEAT]) -> usize { steps.iter().position(|s| age 
 impl Corpse {
     fn piece(&self, i: usize, alpha: f32) -> Affine3A {
         if let Some(l) = &self.loose[i] { return Affine3A::from_rotation_translation(l.prev_rot.slerp(l.rot, alpha), l.prev.lerp(l.pos, alpha)); }
-        let [a, b] = self.moved[segment_of(i)].map(|m| Affine3A::from_mat4(m) * self.stood * Affine3A::from_translation(men()[self.man].pieces[i].1));
+        let [a, b] = self.moved[segment_of(i)].map(|m| Affine3A::from_mat4(m) * self.stood * self.stance[if i == RIFLE { SEGMENTS } else { segment_of(i) }] * Affine3A::from_translation(men()[self.man].pieces[i].1));
         let ((_, qa, pa), (_, qb, pb)) = (a.to_scale_rotation_translation(), b.to_scale_rotation_translation());
         Affine3A::from_rotation_translation(qa.slerp(qb, alpha), pa.lerp(pb, alpha))
     }
@@ -804,6 +969,43 @@ mod tests {
         }
     }
 
+    /// Many of them stand far away: there they cost next to nothing.
+    #[test]
+    fn far_off_a_living_man_is_drawn_with_few_triangles() {
+        for m in &men()[..MEN] {
+            let (mesh, influences) = m.living.as_ref().unwrap().mesh();
+            assert_eq!(mesh.vertices.len(), influences.len());
+            let at = |error: f32| mesh.clusters.iter().filter(|c| c.own_error <= error && error < c.parent_error).map(|c| c.tri_count).sum::<u32>();
+            println!("{} vertices, triangles {:?}", influences.len(), [0.0, 0.004, 0.011, 0.03, 0.08].map(at));
+            assert!(influences.len() < 20_000 && at(0.03) < 5_000 && at(0.08) < 2_500, "{} vertices, {} and {} triangles", influences.len(), at(0.03), at(0.08));
+        }
+    }
+
+    #[test]
+    fn sorties_share_the_skins() {
+        let man = || Target::new(TargetKind::Man, Vec3::ZERO, 0.0);
+        let all: Vec<Target> = (0..15).map(|_| man()).collect();
+        let (worn, skins) = skins(&all, &[6, 9]);
+        assert_eq!(skins.len(), 6);
+        for group in [0..6, 6..9, 9..15] {
+            let mut own: Vec<_> = group.map(|k| { assert_eq!(skins[worn[k].unwrap()], who(k, TargetKind::Man)); worn[k] }).collect();
+            own.sort(); own.dedup();
+            assert!(own.len() == 6 || own.len() == 3);
+        }
+    }
+
+    /// Aimed level he stands about as his pieces were cut.
+    #[test]
+    fn he_falls_apart_where_he_stood() {
+        let t = Target::new(TargetKind::Man, Vec3::ZERO, 0.0);
+        let mut b = Bodies::new(1);
+        for _ in 0..400 { b.watch(std::slice::from_ref(&t), |_| Some(Vec3::new(0.0, 1.5, -80.0)), Vec3::X * 5e3, std::iter::empty()); }
+        for (i, s) in b.stance(0, t.kind).iter().enumerate().take(3) {
+            assert!(s.translation.length() < 0.35 && s.matrix3.x_axis.x > 0.9, "segment {i}: {s:?}");
+        }
+        assert!(b.act(0, 1.0).ready > 0.95);
+    }
+
     #[test]
     fn his_knees_bend_forward() {
         for (n, m) in men().iter().enumerate() {
@@ -821,7 +1023,7 @@ mod tests {
         let (b, t) = hit(0.4);
         let c = b.corpses[0].as_ref().unwrap();
         for (i, (_, middle)) in men()[0].pieces.iter().enumerate() {
-            assert!(Vec3::from(c.piece(i, 1.0).translation).distance(c.stood.transform_point3(*middle)) < 1e-3, "piece {i} jumps");
+            assert!(Vec3::from(c.piece(i, 1.0).translation).distance((c.stood * c.stance[if i == RIFLE { SEGMENTS } else { segment_of(i) }]).transform_point3(*middle)) < 1e-3, "piece {i} jumps");
         }
         let (mut b, _) = hit(0.4);
         for _ in 0..240 { b.tick(&|_, _| 5.0); }

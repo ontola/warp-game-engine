@@ -511,7 +511,8 @@ fn pose_vertex(position:vec4<f32>,direction:vec4<f32>,pivot:vec4<f32>,tags:vec4<
     let a=actor(seat.index&0xffffffu);
     var axis_world=hair_axis;
     var p=rest; var n=normal; var anchor=center;
-    let anatomical=bin>=4u && center.z< -0.9;
+    // The simple figures of bins 1 and 2 have their parts' centres there.
+    let anatomical=center.z< -0.9;
     var o:V;
     let mat=tagged_mat & 31u;
     let mood=vec2f(vec2u((seat.index>>24u)&15u,seat.index>>28u))/15.;

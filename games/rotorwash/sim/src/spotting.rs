@@ -102,7 +102,9 @@ impl World {
 
     /// It is known and in plain sight, so a mark may lie on it: no mark shows
     /// through a house or a hill. The one the sight is locked on always has one.
-    pub fn in_sight(&self, k: usize) -> bool { self.intel[k].known && self.intel[k].ago < BLINK || self.track == Some(k) }
+    pub fn in_sight(&self, k: usize) -> bool { self.in_plain_sight(k) || self.track == Some(k) }
+    /// The same, whatever the sight is locked on.
+    pub fn in_plain_sight(&self, k: usize) -> bool { self.intel[k].known && self.intel[k].ago < BLINK }
 
     /// Where one was last seen that is out of sight, and how fresh that is, 1 to 0.
     pub fn ghost(&self, k: usize) -> Option<(Vec3, f32)> {

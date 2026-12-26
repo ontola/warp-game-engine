@@ -12,6 +12,8 @@ use glam::{Quat, Vec2, Vec3};
 
 /// Seconds between two switch actions, like a person's hand.
 const PACE: f32 = 0.7;
+/// Seconds before a missile arrives that the pilot turns away.
+const DODGE: f32 = 3.2;
 /// Cruise height above the ground and speed of the AI pilot.
 const CRUISE_AGL: f32 = 70.0;
 const CRUISE_SPEED: f32 = 45.0;
@@ -40,6 +42,8 @@ const CLIMB: f32 = 11.0;
 pub struct Crew {
     /// Seconds until the next switch action.
     wait: f32,
+    /// Pilot: to which side it turns away from a missile, 0 for none.
+    dodge: f32,
     /// Gunner: seconds left in this burst, then of the pause after it.
     burst: f32,
     pause: f32,
@@ -187,6 +191,15 @@ impl Crew {
             }
             if world.plan.escort.is_some() && world.body.pos.y - ground.height(world.body.pos.x, world.body.pos.z) > 14.0 && self.guard.step(world, ground, dt) { self.guard.fly(world, ground, input); }
             else { fly(world, ground, self.hold, input); }
+            // A missile is near: a hard turn, the way the aircraft leans already.
+            if let Some((_, _)) = world.incoming().filter(|(_, t)| *t < DODGE) {
+                let right = world.body.rot * Vec3::X;
+                if self.dodge == 0.0 { self.dodge = if right.y > 0.05 { -1.0 } else { 1.0 }; }
+                let bank = right.y.clamp(-1.0, 1.0).asin();
+                input.cyclic.x = ((-self.dodge * 1.0 - bank) * -2.5).clamp(-1.0, 1.0);
+                input.cyclic.y = input.cyclic.y.clamp(-0.3, 0.3);
+                input.collective = input.collective.max(0.5);
+            } else { self.dodge = 0.0; }
         }
     }
 
@@ -484,6 +497,9 @@ pub fn quarry(world: &World) -> Vec2 {
 const CIRCLE: f32 = 240.0;
 const CIRCLE_STEP: f32 = 0.35;
 
+/// How badly the aircraft is shot at over the town, 0 to 1.
+fn hurt_in_town(world: &World) -> f32 { if world.plan.city.is_none() || world.hold_fire() { 0.0 } else { ((world.damage - 0.2) / 0.2).clamp(0.0, 1.0) } }
+
 fn destination_for(world: &World, waypoint: usize) -> (Vec2, f32, Option<Vec2>) {
     let here = Vec2::new(world.body.pos.x, world.body.pos.z);
     if let Some(e) = &world.plan.escort {
@@ -505,7 +521,9 @@ fn destination_for(world: &World, waypoint: usize) -> (Vec2, f32, Option<Vec2>) 
             .map(|(_, t)| (Vec2::new(t.pos.x, t.pos.z), t.kind == crate::mission::TargetKind::Aa)).min_by(|a, b| b.1.cmp(&a.1).then(a.0.distance(here).total_cmp(&b.0.distance(here)))).map(|p| p.0);
         let middle = prey.unwrap_or(obj);
         let out = (here - middle).normalize_or(Vec2::Y);
-        return (middle + Vec2::from_angle(CIRCLE_STEP).rotate(out) * if prey.is_some() { CIRCLE * 0.75 } else { CIRCLE }, 105.0, Some(middle));
+        // Shot at badly it goes out of reach of the rifles until that has worn off.
+        let hurt = hurt_in_town(world);
+        return (middle + Vec2::from_angle(CIRCLE_STEP).rotate(out) * (if prey.is_some() { CIRCLE * 0.75 } else { CIRCLE } + 330.0 * hurt), 105.0 + 30.0 * hurt, Some(middle));
     }
     let last = world.plan.waypoints.len().saturating_sub(1);
     let wp = waypoint.min(last);
@@ -667,7 +685,7 @@ fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, input: &mu
     // Speed: slow down to arrive, for ground in the way and for a turn.
     let astray = wrap(off.x.atan2(-off.y) - b.heading()).abs();
     let turning = if dist > 200.0 && astray > 0.9 { 18.0 } else { CRUISE_SPEED };
-    let speed = if climbing_out { 0.0 } else { if face.is_some() { dist * 0.06 } else { CRUISE_SPEED }.min(turning).min(limit) };
+    let speed = if climbing_out { 0.0 } else { if face.is_some() { (dist * 0.06).max(30.0 * hurt_in_town(world) * (dist / 80.0).min(1.0)) } else { CRUISE_SPEED }.min(turning).min(limit) };
     // With the car it keeps the car's pace.
     let pace = world.plan.escort.as_ref().filter(|_| !climbing_out).map_or(Vec2::ZERO, |e| e.road.at(e.s).1 * e.speed);
     let desired = (way * speed + pace).clamp_length_max(limit.min(CRUISE_SPEED));

@@ -60,6 +60,12 @@ sound("ground", function()
     return (square(1480) * 0.35 + sine(1480) + sine(2220) * 0.5) * expr("smoothstep(0, 0.002, t) * (1 - smoothstep(0.075, 0.09, t))") * 0.4
 end)
 
+-- A missile is coming: a falling, rasping chirp, nothing like the ground's beep.
+sound("incoming", function()
+    length(0.15)
+    return (square(expr("1050 - 3600 * t")) * 0.45 + square(expr("2110 - 7200 * t")) * 0.25 + sine(expr("1050 - 3600 * t"))) * expr("smoothstep(0, 0.002, t) * (1 - smoothstep(0.10, 0.13, t))") * 0.42
+end)
+
 -- The tracker has the target: two quick rising pips.
 sound("lock", function()
     length(0.24)

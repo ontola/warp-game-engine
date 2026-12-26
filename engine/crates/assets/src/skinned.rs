@@ -977,6 +977,12 @@ impl Character {
         self.surfaces.iter().map(|s| s.material.name.strip_prefix("warp-human-").and_then(|t| t.parse().ok()).unwrap_or(0)).collect()
     }
 
+    /// Every surface as bound, in the order of [`Self::surface_materials`]:
+    /// vertices, indices and skin weights, for a mesh of the caller's own.
+    pub fn bound_surfaces(&self) -> impl Iterator<Item = (&[Vertex], &[u32], &[Influence])> {
+        self.surfaces.iter().map(|s| (&s.vertices[..], &s.indices[..], &s.influences[..]))
+    }
+
     /// Extract posed surfaces in `transform` space along with each vertex's
     /// dominant joint index `(material_id, vertices, indices, dominant_joints)`.
     pub fn posed_surfaces(

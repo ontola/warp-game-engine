@@ -44,6 +44,8 @@ impl Lattice {
 /// aircraft, finer than the land's own bumps, and eight all round it.
 pub struct Memory { land: Option<(u32, usize)>, fine: Lattice, coarse: Lattice, woods: HashMap<(i32, i32), Vec<Tree>>, houses: Rc<[House]> }
 impl Memory {
+    /// The tree at `foot` is down.
+    pub fn felled(&mut self, foot: Vec3) { for w in self.woods.values_mut() { w.retain(|t| t.foot != foot); } }
     /// Houses stand on the land: whatever asks for its height gets their roofs.
     pub fn with(houses: &[House]) -> Self { Self { houses: houses.into(), ..Default::default() } }
 }
