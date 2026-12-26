@@ -30,7 +30,7 @@ On the PC a window shows what the left eye sees, HUD included (`mirror.rs`):
 the picture already drawn, copied every other frame, never waiting for the
 screen. Closing it ends the game; `WARP_OPENXR_MIRROR=0` leaves it out.
 `Tracking::hands` are both hands themselves (grip poses), for controls a hand
-holds. `Game::focus` says the headset came off: `frame` may stop, so silence
+holds; `Tracking::squeeze` is how far each grip is closed. `Game::focus` says the headset came off: `frame` may stop, so silence
 the game there. The loop prepares one frame while the GPU draws the last.
 Do not start the game again and again while the headset is away: that seems to
 keep Virtual Desktop from connecting.

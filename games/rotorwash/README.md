@@ -97,12 +97,16 @@ Nobody is marked before somebody has seen them (`sim/src/spotting.rs`). Command
 knows some positions exactly and others only as an area: a circle with a question
 mark to search. A look marks an enemy after about a second in plain sight, longer
 the smaller it looks in the picture, one at a time, so that zooming in helps and
-sweeping the camera does not. Out of sight for six seconds the mark goes and
-"last seen" stays for a while. The computer crew plays by the same marks: its
+sweeping the camera does not. Out of sight the mark stays at the last place for a
+minute and then fades. A pilot marks one too, by pointing the head at it (Y in the
+headset, right click or pad A while flying): `World::point_out`. That one keeps white corners until
+it is down, the AI gunner takes it first, and a Hellfire without a laser goes there.
+The crew itself forgets sooner (`World::fresh`, 6 s). The computer crew plays by the same marks: its
 gunner fires only at what is known, in reach and in arc, and its pilot weighs
 posts round the car by how well the gunner can shoot from them, and leaves when
-it is hit (`crew::Guard`).
-
+it is hit (`crew::Guard`). The gunner is a person: it swings over, hesitates, starts
+off target, corrects burst by burst and lingers on what it has hit; hurried
+when the aircraft is hit. 
 The men are Warp Humans (`app/src/soldiers.rs`, their blood `app/src/blood.rs`): a shell throws them, takes a limb
 or tears them apart, and blood and pieces are warm to the thermal sight until they
 cool. While he lives each has one skin
@@ -112,13 +116,14 @@ posture he had. Skins are shared between sorties (`soldiers::skins`), about 34 f
 and 24 at a time turn from walkers of the crowd into such bodies in the same clothes, the rest lie down. A vehicle that is shot often burns first and blows up later, or burns out. The computer crew can play either seat of both.
 
 In the headset the hands work the cockpit: a fingertip pushes keys and throws
-switches the way it pushes them, a grip held on a power lever moves it through
-its gates (forward is more), a grip held on the checklist takes the paper off
+switches the way it pushes them, a grip of either hand held on a power lever moves it through
+its gates both ways (forward is more; also in the air, where OFF needs a firm pull), a grip held on the checklist takes the paper off
 its board to read it, and a grip held on a switch flips it. The controller
 ticks at a touch and at the click. Out of reach the right hand still points,
 and the trigger presses. In the air, with the controls in hand, the consoles'
-switches and levers answer the pointer only, so that a resting hand never stops
-an engine; the grips then hold the stick and the power, as before.
+switches answer the pointer only; the grips elsewhere hold the stick and the power.
+The hands (`app/src/fingers.rs`) are a Warp Human's: the forefinger points by itself, the
+grip closes the others and the trigger bends the forefinger. `--studio "hands GRIP TRIGGER PATH"` shows them.
 
 Start (the Quest's menu button, Enter) opens the menu: resume, restart, change
 seats, skip the start-up from now on, the ring round the next switch, the
@@ -157,11 +162,12 @@ the car: `--escort --hot --do "seat 0 gunner; autocrew; wait 75; beside 50 14"
 | Q, E / left stick left, right | turn |
 | LT held while flying | the right stick looks around |
 | Right click / A (gunner) | lock the sight on the vehicle in the crosshair, else on that spot on the ground; again lets go |
+| Right click / A (pilot, flying) | mark the enemy you look at |
 | Hold left click / RT | gunner: fire the gun (airborne; the first shot switches MASTER ARM and GUN on). Pilot with the controls: a Hellfire |
-| T / X | sight: helmet (head) or TADS (camera) |
+| T / X | gunner: helmet (head) or TADS (camera); pilot: look through the aircraft |
 | N / LB | vision: day, night vision, thermal white hot, black hot (LB while someone else flies) |
 | W, S / left stick up, down (gunner) | TADS zoom, smoothly in and out while someone else flies |
-| G / RB | TADS zoom one step |
+| G / RB | gunner: TADS zoom one step; pilot, flying: Hellfires or rockets |
 | Mouse or right stick in the TADS | slew the sight |
 | Tab | swap seat (one player) |
 | V | outside view |
@@ -184,9 +190,10 @@ beside it, both at once. The gun fires only while the right grip is held (ARM
 in view, a soft tone); then the trigger fires, else it works the switch the hand
 is at. The laser pips low on a spot of ground and twice, higher, on a target. A locks on the vehicle at the cross (within a twentieth of the
 picture, in plain sight) or else on the ground there, and the sight, laser and gun
-stay there; Y does the same; X changes between eyes and camera; the
+stay there; without a lock the aim is where the head looks; X looks
+through the helicopter's floor and walls; the
 left stick zooms the camera smoothly, forward is in. B in the air (or the NVS MODE and VIDEO switches) changes the
-vision. Pilot: X changes between Hellfires and Hydra rockets (`sim/src/hydra.rs`),
+vision. Pilot: A on the right hand changes between Hellfires and Hydra rockets (`sim/src/hydra.rs`),
 which fly straight, leave in a ripple while the trigger is held and come down
 where the round cross is, so the whole aircraft is the aim. With the stick in the hand the trigger fires them, or a Hellfire straight at
 the cross where the nose points, or at a vehicle within 3 degrees of it; a lock of
@@ -254,7 +261,7 @@ pixels wide alike: a view more is fixed work.
 | `sim/` (package `rotorwash`) | everything that decides: flight model (`flight.rs`), aircraft systems and the start-up (`systems.rs`), cockpit switches and picking (`cockpit.rs`), mission (`mission.rs`), the world tick (`lib.rs`). No renderer; `cargo test -p rotorwash`. |
 | `data/cockpit.luau` | where every panel, switch plate, switch and display sits, per seat, and what is printed there. Switches are read at each new sortie (Enter); the modelled parts at the next start. |
 | `data/mission.luau` | checklist, objective, targets and what stands round them (`scenery`, shapes in `app/src/camp.rs`; a change there shows after a restart). |
-| `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew, glove and vehicles (`models.rs`), the camp (`camp.rs`), the worn ground and dirt roads of camp and base (`yard.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), how the machine answers the start-up (`wake.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
+| `app/` (package `rotorwash-app`, bin `rotorwash`) | `terrain_fly` embedded as a module (`game.rs`), posing everything that moves (`rig.rs`), the cockpits (`art.rs`), crew and vehicles (`models.rs`), the camp (`camp.rs`), the worn ground and dirt roads of camp and base (`yard.rs`), remembered ground heights for the simulation (`land.rs`), all generated with the modelling kit (`kit.rs`: rounded boxes, lathes, tubes, lofts) and painted at start-up (`bake.rs`: worn paint, webbing, and the printed panels with their labels), display pages (`displays.rs`), the start menu and its saved settings (`menu.rs`), when each sound plays (`sound.rs`), how the machine answers the start-up (`wake.rs`), what shot vehicles lose (`wrecks.rs`: parts blacken, fall off and lie burnt), the headset (`xr.rs`), quick pictures (`studio.rs`). |
 | `sim/src/escort.rs` | Road Home: the car, the pick-ups and the men, all moved in metres along the road. Who comes when stands under `escort` in `data/mission.luau`. The road is found at the start (`mission::valley_road`: the flattest way from the pad through the valley) and laid into the ground as a `Track`. |
 | `sim/src/column.rs` | The Pass: the column on the same road, how wrecks stop it and how it gets round them, the men who get off, who shoots. |
 | `sim/src/village.rs`, `app/src/village.rs` | The village and the ski resort past it: where the houses stand along the road (each on a level plot, none in the way), tower blocks of 8 to 17 storeys with a street that narrows from 34 to 23 m between them, footbridges 20 m over the road; what of them stops a helicopter from above and from the side (`scrape`), a round or the laser (`Houses` finds them by place: the town has a thousand); and their shapes. `--studio "house 0 a.png"` shows one (4 to 6: the blocks), `--do "village 130 26"` hangs before the village, `village -70 11` in the street between the blocks. |

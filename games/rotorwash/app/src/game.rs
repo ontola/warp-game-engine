@@ -1233,8 +1233,8 @@ impl Rotorwash {
             input.pedals = held(Buttons::RIGHT) - held(Buttons::LEFT);
             input.collective = held(Buttons::UP) - held(Buttons::DOWN);
         }
-        // Space, or A: the pilot points out whom they look at.
-        input.point = seat == Seat::Pilot && flying && c.pressed.has(Buttons::SOUTH) && input.press.is_none();
+        // Right mouse button, or A: the pilot points out whom they look at.
+        input.point = seat == Seat::Pilot && flying && c.pressed.has(if v.keyboard { Buttons::LEFT_TRIGGER } else { Buttons::SOUTH }) && input.press.is_none();
         // Right mouse button, or A: lock on.
         input.lock = tads && !flying && c.pressed.has(if v.keyboard { Buttons::LEFT_TRIGGER } else { Buttons::SOUTH });
         input.fire = if v.keyboard { c.held.has(Buttons::RIGHT_TRIGGER) && (tads || v.hover.is_none()) } else { c.triggers[1] > 0.5 };
