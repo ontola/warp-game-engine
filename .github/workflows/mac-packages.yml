@@ -43,7 +43,7 @@ jobs:
         run: |
           mkdir -p build/unpacked
           # The games the store offers on a Mac (publish-splitscreen-club.yml).
-          for game in neon-siege stack-together; do
+          for game in neon-siege stack-together volley-trouble bubble-buddies neon-trails; do
             engine/crates/warp/tools/package-mac.sh games/$game build/warp build/mac/$game.zip | tail -1 > build/mac/$game.entrypoint
             unzip -q build/mac/$game.zip -d build/unpacked/$game
             binary="build/unpacked/$game/$(cat build/mac/$game.entrypoint)"
