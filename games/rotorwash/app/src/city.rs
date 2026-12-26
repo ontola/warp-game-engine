@@ -277,26 +277,32 @@ pub fn sign(m: &Look, print: &crate::bake::Printed, w: f32, h: f32, long: bool) 
 }
 
 /// Where the sign of marcher `n` (`None`: banner `k`) is: over the head of who stands
-/// there, or on the ground where they dropped it.
+/// there; it tips over as they run off and stays on the ground.
 pub fn held(city: &rotorwash::city::City, n: Option<usize>, k: usize, time: f32) -> Option<Affine3A> {
     let s = city.standoff.as_ref()?;
-    let (p, up) = match n {
+    let i = n.unwrap_or(k + 500);
+    let p = n.map_or(Vec2::new(BANNERS[k].1, 23.6), rotorwash::city::listener);
+    let place = city.site.place(Site::block(SQUARES[2]) + p + Vec2::new(0.0, 0.3)) + Vec3::Y * (rotorwash::city::footing(p) + 0.01);
+    // How far it has gone over.
+    let over = match n {
         Some(n) => {
             if n >= s.marchers.len() { return None; }
             let w = &city.crowd.walks[s.marchers.start + n];
-            (rotorwash::city::spot(n), w.walk == 0.0 && !w.down)
+            if w.down { 1.0 } else { let q = w.at(time) - place; (Vec2::new(q.x, q.z).length() - 0.8) / 1.6 }
         }
-        None => (Vec2::new(BANNERS[k].1, 23.6), s.mood < rotorwash::city::Mood::Shooting),
-    };
-    let i = n.unwrap_or(k + 500);
-    let place = city.site.place(Site::block(SQUARES[2]) + p + Vec2::new(0.0, 0.3)) + Vec3::Y * (rotorwash::city::footing(p) + 0.01);
+        // The first salvo in the air is enough for those who hold a banner.
+        None => (time - s.warns() - 2.4) / 0.9,
+    }.clamp(0.0, 1.0);
     let turn = Quat::from_rotation_y(-city.site.heading + if n.is_some() { (dice(i, 43) - 0.5) * 0.8 } else { 0.0 });
-    Some(if up {
+    Some(if over == 0.0 {
         // Hands do not hold still.
         let t = time * (1.6 + dice(i, 44)) + dice(i, 45) * TAU;
         let sway = if n.is_some() { 1.0 } else { 0.25 };
         Affine3A::from_rotation_translation(turn * Quat::from_rotation_z(0.10 * sway * t.sin()), place + Vec3::Y * 0.07 * sway * (t * 1.7).sin().abs())
-    } else { Affine3A::from_rotation_translation(turn * Quat::from_rotation_y(dice(i, 46) * 5.0) * Quat::from_rotation_x(-PI * 0.5), place + Vec3::Y * 0.06) })
+    } else {
+        // Slowly at first, then down flat.
+        Affine3A::from_rotation_translation(turn * Quat::from_rotation_y(over * dice(i, 46) * 5.0) * Quat::from_rotation_x(-PI * 0.5 * over * over), place + Vec3::Y * 0.06 * over)
+    })
 }
 
 /// Which of the shirts person `i` wears.

@@ -39,6 +39,12 @@ pub enum TargetKind {
     Man,
     /// The car to protect.
     Car,
+    /// A soldiers' car of our own that drives along with it.
+    Guard,
+}
+impl TargetKind {
+    /// Whoever shoots at these shoots at friends.
+    pub fn ours(self) -> bool { matches!(self, Self::Car | Self::Guard) }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -118,7 +124,7 @@ pub struct Target { pub kind: TargetKind, pub pos: Vec3, pub heading: f32, /// W
 impl Target {
     pub fn new(kind: TargetKind, pos: Vec3, heading: f32) -> Self { Self { kind, pos, heading, health: 1.0, dead: 0.0, fuse: 0.0, present: true, slope: 0.0, prev: (pos, heading, 0.0) } }
     /// An enemy that can still do harm: to be shot at.
-    pub fn alive(&self) -> bool { self.standing() && self.kind != TargetKind::Car }
+    pub fn alive(&self) -> bool { self.standing() && !self.kind.ours() }
     /// There and in one piece, whoever's it is.
     pub fn standing(&self) -> bool { self.present && self.health > 0.0 }
     /// Out of action and on fire, still in one piece.
@@ -126,7 +132,7 @@ impl Target {
     /// Blown apart.
     pub fn wrecked(&self) -> bool { self.present && self.health <= 0.0 && self.fuse <= 0.0 }
     /// Its armour: damage is divided by it.
-    pub fn armour(&self) -> f32 { match self.kind { TargetKind::Truck => 2.0, TargetKind::Aa => 2.6, TargetKind::Armour => 80.0, TargetKind::Pickup | TargetKind::Rocket => 1.2, TargetKind::Man => 0.12, TargetKind::Car => 4.0 } }
+    pub fn armour(&self) -> f32 { match self.kind { TargetKind::Truck => 2.0, TargetKind::Aa => 2.6, TargetKind::Armour => 80.0, TargetKind::Pickup | TargetKind::Rocket => 1.2, TargetKind::Man => 0.12, TargetKind::Car | TargetKind::Guard => 4.0 } }
     /// The middle of its body, what a sight aims at.
     pub fn centre(&self) -> Vec3 { self.pos + Vec3::Y * if self.kind == TargetKind::Man { 0.9 } else { 1.2 } }
     /// Half as wide, high and long as it is, metres.
@@ -136,7 +142,7 @@ impl Target {
             TargetKind::Truck => Vec3::new(1.3, 1.5, 3.6),
             TargetKind::Armour => Vec3::new(1.5, 1.2, 3.3),
             TargetKind::Aa => Vec3::new(1.2, 1.2, 1.6),
-            TargetKind::Pickup | TargetKind::Rocket | TargetKind::Car => Vec3::new(1.0, 1.0, 2.5),
+            TargetKind::Pickup | TargetKind::Rocket | TargetKind::Car | TargetKind::Guard => Vec3::new(1.0, 1.0, 2.5),
         }
     }
     /// `p` seen from it: its right, up and back, from the middle of its hull.

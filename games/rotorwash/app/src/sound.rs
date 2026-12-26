@@ -57,9 +57,10 @@ pub struct Sounds {
     duck: f32,
     /// The damage last tick: how hard a hit was.
     damage: f32,
-    /// How often the town's people were frightened, and the seconds to when they may scream again: all, and a few.
-    scares: u32,
+    /// The seconds to when the town's people may scream again: all, and a few.
     hush: [f32; 2],
+    /// How much of the bursting shells is heard now, see `Impact`.
+    bursts: f32,
     /// Seconds to the marchers' next chant.
     chant: f32,
 }
@@ -82,7 +83,7 @@ impl Sounds {
         // A small hard cabin round the crew.
         tx.room(0.35, 0.6, 0.35);
         let radio = crate::radio::Radio::load(dir)?;
-        Ok(Self { tx, radio, patches, machine: None, horn: None, failed: None, down: None, caution: false, dc: false, locked: false, tracked: false, arm: false, vel: Vec3::ZERO, slap: 0.0, passed: Vec::new(), threat: 0.0, beep: 0.0, plays: 0, level: 1.0, duck: 0.0, damage: 0.0, scares: 0, hush: [0.0; 2], chant: 0.0 })
+        Ok(Self { tx, radio, patches, machine: None, horn: None, failed: None, down: None, caution: false, dc: false, locked: false, tracked: false, arm: false, vel: Vec3::ZERO, slap: 0.0, passed: Vec::new(), threat: 0.0, beep: 0.0, plays: 0, level: 1.0, duck: 0.0, damage: 0.0, bursts: 0.0, hush: [0.0; 2], chant: 0.0 })
     }
 
     fn play(&mut self, name: &str, params: &[(&str, f32)], play: Play) -> Option<Handle> {
@@ -110,7 +111,7 @@ impl Sounds {
         (self.machine, self.horn, self.failed, self.down, self.locked) = (None, None, None, None, false);
         self.radio.restart();
         self.duck = 0.0;
-        (self.scares, self.hush, self.chant) = (0, [0.0; 2], 0.0);
+        (self.hush, self.chant) = ([0.0; 2], 0.0);
         self.caution = false;
     }
 
@@ -206,7 +207,6 @@ impl Sounds {
         // One blow, one sound, however much it breaks; and as hard as it was.
         let blow = world.damage - self.damage;
         self.damage = world.damage;
-        let mut fright = None;
         for e in &world.events {
             let local = |p: Vec3| world.body.rot.inverse() * (p - world.body.pos);
             let far = |p: Vec3, reference: f32, db: f32| Play { place: Place::At(local(p).to_array()), sound_delay: true, reverb: 0.05,
@@ -230,15 +230,23 @@ impl Sounds {
                 Event::Hydra { .. } => { self.play("hydra", &[], Play { place: Place::At([1.2, -0.6, -2.5]), spread: 0.5, lfe: 0.35, falloff: Falloff { reference: 6.0, ..Default::default() }, ..Default::default() }.db(-3.0)); }
                 Event::Armed { .. } => { self.play("mark", &[], near(Vec3::new(0.0, 0.6, -1.0))); }
                 Event::Rocket { pos } => { self.play("missile", &[], far(pos, 70.0, 0.0)); }
-                Event::Incoming { pos } => { fright = fright.or(Some(pos)); self.threat = 0.0; self.play("missile", &[], far(pos, 110.0, 0.0)); }
-                Event::Pointed { .. } => { self.play("mark", &[], Play::default()); }
+                Event::Incoming { pos } => { self.threat = 0.0; self.play("missile", &[], far(pos, 110.0, 0.0)); }
+                Event::Pointed { .. } | Event::SpotTagged { .. } => { self.play("mark", &[], Play::default()); }
                 Event::Shaken { .. } => { self.play("lock", &[], Play::default().db(-6.0)); }
                 Event::RocketBurst { pos } => { self.play("explosion", &[], far(pos, 150.0, 2.0)); }
                 Event::Burst { pos } => { self.play("explosion", &[], far(pos, 190.0, 3.0)); }
-                Event::Impact { pos, .. } => { fright = fright.or(Some(pos)); self.play("burst", &[], far(pos, 60.0, 0.0)); }
+                Event::Impact { pos, hit } => {
+                    // Of a burst that comes down together not every round is heard.
+                    if self.bursts < 0.4 {
+                        self.bursts += 0.1;
+                        let away = pos.distance(world.body.pos);
+                        let on = if hit { 2.0 } else if world.plan.houses.near(pos, pos, 9.0).next().is_some() { 1.0 } else { 0.0 };
+                        self.play("burst", &[("on", on), ("far", (away / 1400.0).min(1.0))], far(pos, 75.0, 2.0));
+                    }
+                }
                 Event::Destroyed { target } => { let p = world.plan.targets[target].pos; self.play("explosion", &[], far(p, 160.0, 2.0)); }
                 Event::TeamShot { pos } => { self.play("flak", &[], far(pos, 40.0, -6.0)); }
-                Event::EnemyShot { target } => { let p = world.plan.targets[target].pos; fright = fright.or(Some(p)); self.play("flak", &[], far(p, 50.0, 0.0)); }
+                Event::EnemyShot { target } => { let p = world.plan.targets[target].pos; self.play("flak", &[], far(p, 50.0, 0.0)); }
                 // Close and all round: it is their own machine that breaks.
                 Event::Hit { pos } => {
                     let (name, db) = if blow > SLAM { ("slam", 3.0) } else { ("hit", 2.0) };
@@ -246,7 +254,6 @@ impl Sounds {
                 }
                 Event::Scrape { pos, .. } => { self.play("scrape", &[], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }); }
                 Event::Branches { pos, bite } => { self.play("branches", &[("bite", bite)], Play { place: Place::At(local(pos).to_array()), falloff: Falloff { reference: 8.0, ..Default::default() }, ..Default::default() }.db(-6.0 + 9.0 * bite)); }
-                Event::Civilian { pos, .. } | Event::Murder { pos } => fright = Some(pos),
                 Event::Splinters { pos } => { self.play("splinter", &[], far(pos, 40.0, 0.0)); }
                 Event::Timber { foot, .. } => { self.play("timber", &[], far(foot, 70.0, 0.0)); }
                 Event::Crash => self.recorded("down", Play { lfe: 0.7, ..Default::default() }.db(4.0)),
@@ -259,15 +266,19 @@ impl Sounds {
             let from = world.plan.houses[world.loose.iter().find(|l| !l.blown).unwrap().house as usize].at + Vec3::Y * 6.0;
             self.play("collapse", &[], Play { place: Place::At((world.body.rot.inverse() * (from - world.body.pos)).to_array()), sound_delay: true, reverb: 0.05, lfe: 0.8, falloff: Falloff { reference: 90.0, max: 6000.0, ..Default::default() }, occlusion: if outside { 0.0 } else { 0.25 }, ..Default::default() }.db(-3.0 + 6.0 * (falls as f32 / 90.0).min(1.0)));
         }
-        let scares = world.plan.people().map_or(0, |c| c.crowd.scares);
+        self.bursts = (self.bursts - 1.0 / TICK_HZ).max(0.0);
+        // Only who is there screams, from where they are: a few people one cry,
+        // a crowd all of it.
+        let (cries, places) = world.plan.people().map_or((0, Vec3::ZERO), |c| c.crowd.cries);
         for h in &mut self.hush { *h -= 1.0 / rotorwash::TICK_HZ; }
-        if let Some(pos) = fright.filter(|_| scares > self.scares) {
+        if cries > 0 {
+            let pos = places / cries as f32;
+            let crowd = (cries as f32 / 60.0).min(1.0);
             let there = |db: f32| Play { place: Place::At((world.body.rot.inverse() * (pos - world.body.pos)).to_array()), spread: 0.4, sound_delay: true, reverb: 0.1,
                 falloff: Falloff { reference: 45.0, max: 1500.0, ..Default::default() }, occlusion: if outside { 0.0 } else { 0.35 }, ..Default::default() }.db(db);
-            if self.hush[0] <= 0.0 { self.hush[0] = PANIC[0]; self.recorded("panic", there(0.0)); }
-            if self.hush[1] <= 0.0 { self.hush[1] = PANIC[1]; self.recorded("scream", there(3.0)); }
+            if cries >= 15 && self.hush[0] <= 0.0 { self.hush[0] = PANIC[0]; self.recorded("panic", there(-7.0 + 7.0 * crowd)); }
+            if self.hush[1] <= 0.0 { self.hush[1] = PANIC[1]; self.recorded("scream", there(-2.0 + 5.0 * crowd)); }
         }
-        self.scares = scares;
         // The march is loud as long as it dares, and boos at the warning shots.
         if let Some(s) = world.plan.city.as_ref().and_then(|c| c.standoff.as_ref()).filter(|s| s.mood < rotorwash::city::Mood::Shooting) {
             // With the speaker's fist, or on their own when nobody speaks.
@@ -326,7 +337,9 @@ impl Sounds {
             }
         }
         // The horn is for the air: on the ground a slow rotor is only starting.
-        let low = !world.on_ground && !world.crashed && sys.cautions.contains(&Caution::LowRotor);
+        // Shot down it goes on for as long as it has power, at its own steady pitch.
+        let down = world.crashed && !world.on_ground && world.fatal.is_none();
+        let low = !world.on_ground && (down && sys.dc() || !world.crashed && sys.cautions.contains(&Caution::LowRotor));
         if low && self.horn.is_none() { self.horn = self.play("horn", &[], Play::default().db(-7.0)); }
         if !low { if let Some(h) = self.horn.take() { self.tx.release(&h); } }
         // An engine shot out: loud at first, then it leaves room to talk.
@@ -339,8 +352,8 @@ impl Sounds {
         }
         if !failed { if let Some((h, _)) = self.failed.take() { self.tx.release(&h); } }
         // Shot down, all the way to the ground.
-        let down = world.crashed && !world.on_ground && world.fatal.is_none();
-        if down && self.down.is_none() { self.down = self.play("going_down", &[], Play::default().db(-1.0)); }
+        if down && self.down.is_none() { self.down = self.play("falling", &[("speed", world.body.vel.length())], Play::default().db(1.0)); }
+        if let Some(h) = self.down.as_ref().filter(|_| down) { self.tx.set(h, "speed", world.body.vel.length()); }
         if !down { if let Some(h) = self.down.take() { self.tx.release(&h); } }
     }
 }
@@ -366,7 +379,7 @@ mod tests {
         let mut world = World::new(Cockpit::read(&read("cockpit.luau")).unwrap(), Plan::place(&Definition::read(&read("mission.luau")).unwrap(), base, 0.0, |_, _| 0.0));
         let (tx, mut mix) = synth::mixer(synth::Layout::stereo(), 96, 48_000.0);
         let mut sounds = Sounds::new(tx, &data.join("../sounds")).unwrap();
-        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "ground", "incoming", "flyby", "engine_fail", "going_down", "lock", "mark", "arm", "radio", "gun", "burst", "explosion", "flak", "hit_1", "hit_2", "hit_3", "hit_4", "slam_1", "slam_2", "down", "crash", "branches", "collapse",
+        for name in ["apu", "turbine", "rotor", "wind", "avionics", "switch_toggle", "switch_key", "switch_lever", "switch_guard", "contactor", "caution", "horn", "ground", "incoming", "flyby", "engine_fail", "falling", "lock", "mark", "arm", "radio", "gun", "burst", "explosion", "flak", "hit_1", "hit_2", "hit_3", "hit_4", "slam_1", "slam_2", "down", "crash", "branches", "collapse",
             "switch_dead", "pen", "pump", "brake_release", "generator", "servos", "park_release", "light_off", "display", "ready"] {
             assert!(sounds.patches.contains_key(name), "{name} is played but no patch has that name");
         }
@@ -391,5 +404,35 @@ mod tests {
         let peak = run(&mut world, battery, 0.5);
         assert!((0.05..=1.0).contains(&peak), "the switch and the contactor: {peak}");
         assert!(run(&mut world, None, 1.0) > 0.001, "and then the fans");
+    }
+
+    /// The burst of a shell is another sound than the shot: lower, and much
+    /// longer, on every ground. `RW_WAVS` keeps them to listen to.
+    #[test]
+    fn a_shell_bursts_unlike_the_gun() {
+        let render = |name: &str, params: &[(&str, f32)]| {
+            let (tx, mut mix) = synth::mixer(synth::Layout::stereo(), 96, 48_000.0);
+            let mut sounds = Sounds::new(tx, &Path::new(env!("CARGO_MANIFEST_DIR")).join("../sounds")).unwrap();
+            sounds.play(name, params, Play::default());
+            let mut pcm = vec![0f32; 48_000 * 3];
+            mix.render(&mut pcm, 2);
+            let x: Vec<f32> = pcm.chunks(2).map(|c| c[0]).collect();
+            if let Ok(dir) = std::env::var("RW_WAVS") {
+                let on = params.first().map_or(0.0, |p| p.1);
+                std::fs::write(format!("{dir}/{name}-{on}.f32"), x.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+            }
+            // The seconds in which nine tenths of the energy comes, and how low it is:
+            // crossings of zero a second.
+            let all: f32 = x.iter().map(|v| v * v).sum();
+            let mut sum = 0.0;
+            let long = x.iter().position(|v| { sum += v * v; sum > all * 0.9 }).unwrap() as f32 / 48_000.0;
+            let part = &x[..(long * 48_000.0) as usize];
+            (long, part.windows(2).filter(|w| w[0] * w[1] < 0.0).count() as f32 / long)
+        };
+        let gun = render("gun", &[]);
+        for on in [0.0, 1.0, 2.0] {
+            let burst = render("burst", &[("on", on), ("far", 0.3)]);
+            assert!(burst.0 > gun.0 * 2.0 && burst.1 < gun.1 * 0.7, "on {on}: burst {burst:?}, gun {gun:?}");
+        }
     }
 }

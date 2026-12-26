@@ -73,7 +73,7 @@ pub fn does(world: &World, seat: Seat, side: usize) -> Vec<(Part, &'static str)>
         add(Part::Lower, if seat == Seat::Pilot { Some("See through the hull").filter(|_| world.systems.ac()) }
             else if has("sight") { Some("Camera full screen") } else { None });
         // The laser is under the right thumb alone.
-        add(Part::Upper, if flying && seat == Seat::Pilot { Some(if world.pointed.is_some() { "Mark another target" } else { "Mark a target" }).filter(|_| world.systems.ac()) } else { act.filter(|_| !gunning) });
+        add(Part::Upper, if gunning || flying && seat == Seat::Pilot { Some("Tag for Hellfires").filter(|_| world.systems.ac()) } else { act });
         add(Part::Menu, Some("Menu"));
     } else {
         add(Part::Stick, if flying { Some("Tilt the helicopter") } else if gunning { Some("Aim") } else { None });
@@ -182,7 +182,7 @@ mod tests {
         assert_eq!(says(&w, Seat::Gunner, 0, Part::Stick), Some("Zoom"));
         assert_eq!(says(&w, Seat::Gunner, 1, Part::Lower), Some("Lock the laser"));
         assert_eq!(says(&w, Seat::Pilot, 1, Part::Lower), Some("Change to rockets"));
-        assert_eq!(says(&w, Seat::Pilot, 0, Part::Upper), Some("Mark a target"));
+        assert_eq!(says(&w, Seat::Pilot, 0, Part::Upper), Some("Tag for Hellfires"));
         w.flying = None;
         assert_eq!(says(&w, Seat::Pilot, 1, Part::Lower), Some("Take the controls"));
     }

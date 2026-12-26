@@ -346,6 +346,8 @@ struct Ring { middle: Vec2, half: Vec2, who: Range<usize> }
 #[derive(Clone, Debug, Default)]
 pub struct Crowd {
     pub walks: Vec<Walk>, rings: Vec<Ring>, pub changed: Vec<u32>, pub fallen: Vec<Fallen>, pub hit: u32, pub scares: u32,
+    /// Those who cry out this tick: how many got a fright, and their places added up.
+    pub cries: (u32, Vec3),
     /// What everybody is up to, who left the way round their block, and the
     /// places it went off lately with the time of it.
     minds: Vec<Mind>, loose: Vec<u32>, dangers: Vec<(Vec2, f32)>,
@@ -371,6 +373,9 @@ impl Default for Mind { fn default() -> Self { Self { calm: 0.0, due: f32::MAX, 
 /// the rest follow in the next, a moment later.
 const DREAD: f32 = 14.0;
 const AT_ONCE: usize = 220;
+
+/// How near it has to be for the boldest and for the most timid, in frights.
+const BOLD: (f32, f32) = (0.55, 1.45);
 
 /// Somebody the crowd's next picture has to show going down: who, what hit them
 /// from where, and how hard, 0 at the edge of it to 1 and over in the middle.
@@ -442,12 +447,12 @@ impl Crowd {
         let ring = number(SQUARES[2]);
         for i in out.rings[ring].who.clone() { let w = &mut out.walks[i]; w.half = Vec2::new(32.5, 26.5); if w.walk == 0.0 { w.walk = 1.2; } }
         for i in first..first + marchers { 
-            let p = spot(i - first);
-            let mut w = standing(site, middle + if speech { Vec2::new(p.x, 2.0 - p.y) } else { p }, i);
+            let p = if speech { listener(i - first) } else { spot(i - first) };
+            let mut w = standing(site, middle + p, i);
             if speech {
                 w.facing += std::f32::consts::PI;
                 // The cheer runs through them from the front.
-                w.part = Part::Listener((Vec2::new(p.x, 2.0 - p.y).distance(crate::exfil::STAGE) / 55.0).min(0.99));
+                w.part = Part::Listener((p.distance(crate::exfil::STAGE) / 55.0).min(0.99));
             }
             out.walks.push(w);
         }
@@ -496,7 +501,7 @@ impl Crowd {
             Some(d) => *d = (place, time),
             None => { if self.dangers.len() >= 8 { self.dangers.remove(0); } self.dangers.push((place, time)); }
         }
-        for i in self.near(place, reach.max(fright)).collect::<Vec<_>>() {
+        for i in self.near(place, reach.max(fright * BOLD.1)).collect::<Vec<_>>() {
             let w = &mut self.walks[i];
             if w.down { continue; }
             let p = w.at(time);
@@ -506,9 +511,12 @@ impl Crowd {
                 fell += 1;
                 self.fallen.push(Fallen { who: i as u32, from: at, force: 1.15 - far / reach });
                 self.changed.push(i as u32);
+                self.cries = (self.cries.0 + 1, self.cries.1 + p);
                 continue;
             }
-            if far >= fright { continue; }
+            // One runs from what leaves the next standing: no edge to be seen.
+            if far >= fright * (BOLD.0 + (BOLD.1 - BOLD.0) * dice(i, 14)) { continue; }
+            self.cries = (self.cries.0 + 1, self.cries.1 + p);
             let (luck, scared) = (dice(i ^ self.scares as usize, 10), time < self.minds[i].calm);
             let to = Vec2::new(at.x - p.x, at.z - p.z);
             let m = &mut self.minds[i];
@@ -613,6 +621,9 @@ pub fn spot(n: usize) -> Vec2 {
     let deep = dice(n, 41).powf(0.7);
     Vec2::new((dice(n, 40) - 0.5) * 66.0 * (0.86 + 0.14 * deep), -21.0 + 44.0 * deep)
 }
+
+/// The same at a speech: they turn their backs on the soldiers, densest at the stage.
+pub fn listener(n: usize) -> Vec2 { let p = spot(n); Vec2::new(p.x, 2.0 - p.y) }
 
 /// The height of the ground at `q` from the middle of a square: its pavement or the street.
 pub fn footing(q: Vec2) -> f32 { if (q.abs() - PAVED * 0.5).max_element() < 0.0 { KERB } else { STREET } }
@@ -783,6 +794,18 @@ mod tests {
     /// over a pavement or round a corner in one step.
     /// The car that waits in Hold Fire was drawn between where it stood and
     /// where it was first put, in every frame.
+    /// A shell in an empty field makes nobody cry out, one in the square many.
+    #[test]
+    fn only_who_is_there_cries_out() {
+        let site = site();
+        let mut crowd = Crowd::marching(&site, 3000, 1000, false);
+        crowd.startle(&site, site.at + Vec3::X * 9000.0, 0.0, 60.0, 1.0);
+        assert_eq!(crowd.cries.0, 0);
+        let there = crowd.walks[0].at(3.0);
+        crowd.startle(&site, there, 0.0, 60.0, 3.0);
+        assert!(crowd.cries.0 > 0 && (crowd.cries.1 / crowd.cries.0 as f32).distance(there) < 90.0);
+    }
+
     #[test]
     fn what_stands_still_is_not_drawn_in_between() {
         let mut w = over_the_march();
@@ -994,6 +1017,29 @@ mod tests {
         wait(&mut w, 0.1);
         assert_eq!(w.plan.city.as_ref().unwrap().loss(), Some(Loss::First));
         assert_eq!(w.progress.phase, crate::mission::Phase::Failed);
+    }
+
+    /// What the team says it sees is marked, that and no more.
+    #[test]
+    fn the_team_marks_the_rifles_it_reports() {
+        let mut w = over_the_march();
+        w.plan.city.as_mut().unwrap().standoff.as_mut().unwrap().calm = [80.0, 80.0];
+        let mut told = None;
+        for k in 0..40 * 120 {
+            // Too high and far off for the crew to make anybody out.
+            (w.body.pos, w.body.vel, w.damage) = (w.plan.objective + Vec3::new(400.0, 500.0, 0.0), Vec3::ZERO, 0.0);
+            if told.is_none() { for i in w.intel.iter_mut() { (i.known, i.seen, i.ago) = (false, 0.0, 99.0); } }
+            w.tick([crate::SeatInput::default(); 2], &crate::flight::Flat(0.0));
+            if w.events.iter().any(|e| matches!(e, crate::Event::Team(crate::exfil::Say::Rifles))) { told = Some(k); break; }
+        }
+        assert!(told.is_some_and(|k| k > 20 * 120), "{told:?}");
+        let c = w.plan.city.as_ref().unwrap();
+        let known: Vec<usize> = (0..w.plan.targets.len()).filter(|&k| w.intel[k].known).collect();
+        let rank = w.plan.targets.iter().filter(|t| t.alive() && c.before_people(t)).count();
+        println!("{} of {rank} marked", known.len());
+        assert!(known.len() * 3 > rank * 2, "{} of {rank}", known.len());
+        assert!(known.iter().all(|&k| c.before_people(&w.plan.targets[k])));
+        assert!(w.hold_fire());
     }
 
     /// With the soldiers gone the team brings the leader to the car; with all of

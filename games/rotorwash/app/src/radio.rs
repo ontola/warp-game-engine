@@ -41,7 +41,8 @@ impl Radio {
     }
 
     pub fn restart(&mut self) {
-        self.net = Net::default();
+        // Once more: they know what it is about.
+        self.net = Net { again: self.net.again || self.net.airborne, ..Net::default() };
         self.live = None;
         self.caption = None;
         self.pause = 0.0;
@@ -49,7 +50,7 @@ impl Radio {
 
     pub fn next_sortie(&mut self) {
         // A seamless transition in the air. Let the last report finish.
-        self.net = Net { airborne: true, checked: true, ..Net::default() };
+        self.net = Net { airborne: true, checked: true, again: self.net.again, ..Net::default() };
     }
 
     pub fn no_shot(&mut self, w: &World, angle: f32) {
@@ -123,8 +124,16 @@ enum Cue {
 #[derive(Clone, Copy)]
 struct Contact { target: usize, seat: usize, spotted: f32 }
 
+/// What the gunner tagged, and what has been said about it.
+#[derive(Clone, Copy)]
+struct Tag { target: Option<usize>, pos: Vec3, since: f32, launched: Option<f32>, told: bool }
+
 #[derive(Default)]
 struct Net {
+    /// The briefing has been given already.
+    again: bool,
+    tag: Option<Tag>,
+    tags: u32,
     pending: Vec<Exchange>,
     ready: f32,
     checked: bool,
@@ -132,7 +141,6 @@ struct Net {
     airborne: bool,
     inbound: bool,
     arrived: bool,
-    line: bool,
     tension: bool,
     ended: bool,
     contact: Option<Contact>,
@@ -179,9 +187,12 @@ impl Net {
         }
         // The pad starts a few centimetres below the wheels. An AI pilot
         // can switch the battery on before the first ground contact.
-        if !self.checked && crew && w.systems.dc() && w.on_ground && w.progress.phase == Phase::StartUp {
+        if !self.checked && (crew || march.is_some()) && w.systems.dc() && w.on_ground && w.progress.phase == Phase::StartUp {
             self.checked = true;
-            if w.systems.nr < 0.9 { self.offer(now, Crew, 10.0, &["p_check", "g_check", "p_copy"]); }
+            if w.systems.nr < 0.9 {
+                if march.is_some() && !self.again { self.offer(now, Report, 30.0, &["c_ready", "p_ready", "p_check", "g_check", "p_copy"]); }
+                else { self.offer(now, Crew, 10.0, &["p_check", "g_check", "p_copy"]); }
+            }
         }
         if !self.lift && w.on_ground && w.systems.nr > 0.94 {
             self.lift = true;
@@ -191,7 +202,11 @@ impl Net {
             self.airborne = true;
             self.pending.retain(|q| q.priority > Crew);
             if w.progress.phase == Phase::Transit {
-                if march.is_some() { self.offer(now, Report, 14.0, &["p_air", "c_brief", "p_brief"]); }
+                if march.is_some() && !self.again {
+                    // The way there is for who is who, and what they are up against.
+                    self.offer(now, Report, 75.0, &["p_air", "c_unrest", "c_varga", "g_army", "c_army", "c_shield", "c_rules", "p_brief"]);
+                }
+                else if march.is_some() { self.offer(now, Report, 14.0, &["p_air", "c_brief", "p_brief"]); }
                 else if crew { self.offer(now, Crew, 4.0, &["p_air"]); }
             }
         }
@@ -200,15 +215,11 @@ impl Net {
                 self.inbound = true;
                 if crew { self.offer(now, Crew, 9.0, &["g_inbound", "p_street"]); }
             }
-            if let Some(came) = s.came {
+            if s.came.is_some() {
                 if !self.arrived {
                     self.arrived = true;
                     self.pending.clear();
                     self.offer(now, Report, 11.0, &["p_here", "t_here"]);
-                }
-                if !self.line && now - came >= 24.0 && s.mood == Mood::Calm {
-                    self.line = true;
-                    self.offer(now, Report, 11.0, &["t_line", "p_line", "c_wait"]);
                 }
                 if !self.tension && now >= s.opens - 19.0 && s.mood == Mood::Warned {
                     self.tension = true;
@@ -234,6 +245,7 @@ impl Net {
                 }
                 Event::Team(say) => match say {
                     Say::Ready => self.offer(now, Report, 10.0, &["t_stage", "g_stage"]),
+                    Say::Rifles => self.offer(now, Report, 11.0, &["t_line", "p_line", "c_wait"]),
                     Say::Cover => self.offer(now, Report, 16.0, &["t_cover", "p_cover"]),
                     Say::Moving => self.offer(now, Urgent, 11.0, &["t_move", "g_move"]),
                     Say::Halfway => self.offer(now, Report, 9.0, &["t_half", "p_half"]),
@@ -256,12 +268,56 @@ impl Net {
                     self.missile_after = now + 9.0;
                     self.offer(now, Urgent, 1.5, &[if w.computers[1] { "g_missile" } else { "p_missile" }]);
                 }
+                // The gunner says what was tagged, the pilot answers.
+                Event::Pointed { target, seat: 1 } if crew => {
+                    self.spot_after = self.spot_after.max(now + 4.0);
+                    self.tagged(now, Some(target), w.plan.targets[target].pos, match w.plan.targets[target].kind {
+                        TargetKind::Armour => "g_tagarmor", TargetKind::Man => "g_tagman", _ => "g_tagcar",
+                    });
+                }
+                Event::SpotTagged { pos } if crew => self.tagged(now, None, pos, "g_tagspot"),
+                Event::Launch { .. } if w.computers[0] && self.tag.is_some_and(|t| t.launched.is_none()) => {
+                    self.launch_after = now + 15.0;
+                    if let Some(t) = &mut self.tag { t.launched = Some(now); }
+                    self.pending.retain(|q| q.lines.first() != Some(&"p_turning"));
+                    self.offer(now, Report, 1.6, &[if self.tags % 2 == 1 { "p_tag" } else { "p_tag2" }]);
+                }
                 Event::Launch { .. } if crew && now >= self.launch_after => {
                     self.launch_after = now + 15.0;
                     self.offer(now, Crew, 0.7, &["p_launch"]);
                 }
                 _ => {}
             }
+        }
+        self.follow(w);
+    }
+
+    fn tagged(&mut self, now: f32, target: Option<usize>, pos: Vec3, line: &'static str) {
+        self.tags += 1;
+        self.tag = Some(Tag { target, pos, since: now, launched: None, told: false });
+        self.pending.retain(|q| !q.lines.iter().any(|l| l.starts_with("g_tag") || *l == "p_turning"));
+        self.offer(now, Priority::Report, 1.2, &[line]);
+    }
+
+    /// What becomes of the tag: why no missile comes, or whether it hit.
+    fn follow(&mut self, w: &World) {
+        let now = w.clock();
+        let Some(t) = self.tag else { return };
+        let down = t.target.is_some_and(|k| !w.plan.targets[k].alive());
+        if let Some(at) = t.launched {
+            if !w.missiles.is_empty() || now - at < 0.5 { return; }
+            self.tag = None;
+            if w.computers.contains(&true) {
+                if down { self.offer(now, Priority::Report, 2.5, &["g_taghit"]); }
+                else if t.target.is_some() { self.offer(now, Priority::Report, 2.5, &["g_tagmiss"]); }
+            }
+        } else if down || now - t.since > 25.0 { self.tag = None; }
+        // The pilot is the computer and has had the time to answer.
+        else if !t.told && w.computers[0] && now - t.since > 1.4 {
+            if let Some(t) = &mut self.tag { t.told = true; }
+            let people = w.plan.people().is_some_and(|c| c.crowd.crowded(&c.site, t.pos, 14.0, 1, now));
+            let line = if w.missiles_left == 0 { "p_empty" } else if people { "p_nocivil" } else if w.hold_fire() { return } else { "p_turning" };
+            self.offer(now, Priority::Report, 2.5, &[line]);
         }
     }
 
@@ -280,6 +336,7 @@ impl Net {
             Hurt => self.offer(now, Urgent, 4.0, &["d_hurt"]),
             Dying => self.offer(now, Urgent, 4.0, &["d_dying"]),
             Rockets => self.offer(now, Urgent, 3.0, &["d_rocket"]),
+            Block => self.offer(now, Urgent, 4.0, &["d_block"]),
             Area | Exact => self.offer(now, Crew, 3.0, &[if call == Area { "c_area" } else { "c_exact" }]),
             Village | Resort => self.offer(now, Report, 5.0, &[if call == Village { "d_village" } else { "d_resort" }]),
             _ if now < self.driver_after => {}
@@ -342,7 +399,7 @@ impl Net {
         if !w.computers[seat] || !t.alive() || !w.intel[k].clear || now - spotted > 2.8 { return None; }
         let what = match t.kind {
             TargetKind::Aa => "aa", TargetKind::Rocket => "rocket", TargetKind::Truck => "truck",
-            TargetKind::Armour => "armor", TargetKind::Pickup => "pickup", TargetKind::Car => return None,
+            TargetKind::Armour => "armor", TargetKind::Pickup => "pickup", TargetKind::Car | TargetKind::Guard => return None,
             TargetKind::Man => {
                 if w.plan.houses.roof(t.pos.x, t.pos.z).is_some_and(|y| (t.pos.y - y).abs() < 0.6) { "roof" }
                 else if w.plan.targets.iter().enumerate().any(|(j, other)| j != k && other.kind == t.kind
@@ -429,6 +486,69 @@ mod tests {
         }
         net.listen(&w);
         assert!(net.next(&w).is_none());
+    }
+
+    /// Command briefs before the crew talks among itself, and on the way there;
+    /// after TRY AGAIN in one sentence.
+    #[test]
+    fn command_briefs_first_and_only_once() {
+        let mut w = city_world();
+        let mut radio = radio();
+        let say = |net: &mut Net, w: &mut World| {
+            let mut said = Vec::new();
+            for _ in 0..12 {
+                net.listen(w);
+                net.ready = 0.0;
+                if let Some(Cue::Line(id, _)) = net.next(w) { said.push(id); }
+                w.tick += 60;
+            }
+            said
+        };
+        let pad = |w: &mut World| {
+            w.progress.phase = Phase::StartUp;
+            w.on_ground = true;
+            w.systems.nr = 0.0;
+            w.body.pos = w.plan.base;
+        };
+        let up = |w: &mut World| {
+            w.progress.phase = Phase::Transit;
+            w.on_ground = false;
+            w.body.pos = w.plan.base + Vec3::Y * 20.0;
+        };
+        pad(&mut w);
+        assert_eq!(say(&mut radio.net, &mut w), ["c_ready", "p_ready", "p_check", "g_check", "p_copy"]);
+        up(&mut w);
+        assert_eq!(say(&mut radio.net, &mut w)[..7], ["p_air", "c_unrest", "c_varga", "g_army", "c_army", "c_shield", "c_rules"]);
+        radio.restart();
+        pad(&mut w);
+        assert_eq!(say(&mut radio.net, &mut w), ["p_check", "g_check", "p_copy"]);
+        up(&mut w);
+        assert_eq!(say(&mut radio.net, &mut w)[..2], ["p_air", "c_brief"]);
+        for id in radio.lines.keys() { assert!(!id.is_empty()); }
+    }
+
+    /// A tag is called out, answered, and it is told how that went.
+    #[test]
+    fn a_tag_is_answered() {
+        let mut w = city_world();
+        let mut net = Net::default();
+        let k = w.plan.city.as_ref().unwrap().foes.start;
+        let mut step = |w: &mut World, events: Vec<Event>, seconds: f32| {
+            w.events = events;
+            net.listen(w);
+            w.events.clear();
+            net.ready = 0.0;
+            let line = net.next(w);
+            w.tick += (seconds * TICK_HZ) as u64;
+            line
+        };
+        assert!(matches!(step(&mut w, vec![Event::Pointed { target: k, seat: 1 }], 1.0), Some(Cue::Line("g_tagman" | "g_tagcar" | "g_tagarmor", _))));
+        assert!(matches!(step(&mut w, vec![Event::Launch { pos: Vec3::ZERO }], 1.0), Some(Cue::Line("p_tag", _))));
+        w.plan.targets[k].health = 0.0;
+        assert!(matches!(step(&mut w, vec![], 1.0), Some(Cue::Line("g_taghit", _))));
+        w.missiles_left = 0;
+        assert!(matches!(step(&mut w, vec![Event::SpotTagged { pos: Vec3::ZERO }], 1.6), Some(Cue::Line("g_tagspot", _))));
+        assert!(matches!(step(&mut w, vec![], 1.0), Some(Cue::Line("p_empty", _))));
     }
 
     #[test]
@@ -547,7 +667,7 @@ mod tests {
         radio.tick(&w, &tx);
         w.tick += 60;
         radio.tick(&w, &tx);
-        assert!(radio.caption.as_ref().unwrap().contains("SHOTS FIRED"));
+        assert!(radio.caption.as_ref().unwrap().contains("CONTACT FRONT"));
         radio.restart();
         assert!(radio.caption.is_none() && radio.net.pending.is_empty());
     }
@@ -586,7 +706,7 @@ mod tests {
         assert!(fired, "{heard:?}");
         let delta = cleared.unwrap() - opened.unwrap();
         assert!((1.8..2.9).contains(&delta), "{delta}, {heard:?}");
-        assert!(heard.windows(3).any(|s| s[0].contains("RIFLES COMING DOWN") &&
-            s[1].contains("SHOTS FIRED") && s[2].contains("FREE TO ENGAGE")), "{heard:?}");
+        assert!(heard.windows(3).any(|s| s[0].contains("WEAPONS COMING DOWN") &&
+            s[1].contains("CONTACT FRONT") && s[2].contains("FREE TO ENGAGE")), "{heard:?}");
     }
 }

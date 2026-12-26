@@ -86,13 +86,32 @@ sound("engine_fail", function()
     return (blast * 0.42 + bell * 0.3) * urge * adsr(0.01, 0.1, 1, 0.15) * 0.62
 end)
 
--- Shot down: everything that can warn does, higher and higher to the ground.
-sound("going_down", function()
+-- Shot down, all the way to the ground: what a broken machine does. Nothing in
+-- it climbs but the wind. speed: metres a second.
+sound("falling", function()
     loop()
-    local rise = expr("1 + 0.16 * min(t, 6)")
-    local siren = clash(expr("430 * r * (1 + 0.42 * abs(2 * fract(t * 2.3) - 1))", { r = rise }), 17)
-    local low = lowpass(clash(expr("196 * r", { r = rise }), 7), 1500)
-    return highpass(siren * 0.42 + low * 0.4, 130) * adsr(0.01, 0.1, 1, 0.05) * 0.68
+    -- It tumbles: the open side comes into the wind and out of it again.
+    local tumble = expr("0.62 + 0.38 * sin(t * 4.3 + 1.1 * sin(t * 1.7))")
+    local v = lowpass1(param("speed", 30), 3)
+    local gale = bandpass(noise("pink"), expr("190 + 8 * v + 240 * r", { v = v, r = tumble }), 0.55) * expr("pow(clamp(v / 60, 0.15, 1.6), 1.4) * r", { v = v, r = tumble }) * 3.0
+    local torn = bandpass(noise(), expr("900 + 14 * v", { v = v }), 1.4) * expr("clamp(v / 70, 0, 1.2) * r * r * (0.6 + 0.4 * w)", { v = v, r = tumble, w = wander(9) }) * 0.8
+    -- What is left of the blades beats the hull, slower and slower: one is
+    -- gone, and no two blows are alike.
+    local turn = expr("4.2 * t + 26 * (1 - exp(-t / 2.6))")
+    local u = expr("fract(p + 0.10 * sin(floor(p) * 2.7))", { p = turn })
+    local luck = hold(expr("clamp(0.8 + x, 0.1, 1.6)", { x = lowpass1(noise(), 60) * 6 }), expr("u < 0.5", { u = u }))
+    local blow = expr("l * (1 - 0.85 * step(2.5, mod(floor(p), 4)))", { l = luck, p = turn })
+    local thump = sine(expr("46 + 60 * exp(-u * 24)", { u = u })) * expr("exp(-u * 9) * smoothstep(0, 0.02, u) * b", { u = u, b = blow })
+    local crack = noise() * expr("exp(-u * 55) * b", { u = u, b = blow })
+    -- The frame rings with every blow and groans in between.
+    local frame = modal(crack, 173, 1, { { 1, 0.16, 0.7 }, { 2.63, 0.10, 0.5 }, { 5.17, 0.06, 0.4 }, { 9.3, 0.03, 0.3 } })
+    local loose = modal(highpass(noise(), 1200) * expr("step(0.86, x) * 0.7", { x = expr("fract(sin(floor(t * 31) * 12.9898) * 43758.5)") }), 1240, 1, { { 1, 0.03, 0.4 }, { 1.71, 0.02, 0.35 }, { 2.9, 0.015, 0.3 } })
+    -- Engines without a load run down, one with its teeth gone; and fire.
+    local down = expr("exp(-t / 3.2)")
+    local spool = bandpass(noise(), expr("500 + 2600 * d", { d = down }), 7) * expr("0.2 + 1.4 * d", { d = down })
+    local grind = lowpass(saw(expr("38 + 95 * d + 5 * w", { d = down, w = wander(14) })), 900) * expr("(0.25 + 0.75 * abs(r)) * (0.25 + 0.6 * d)", { r = lowpass1(noise(), 60) * 6, d = down })
+    local fire = lowpass(noise("brown"), 240) * expr("0.7 + 0.5 * w", { w = wander(6) })
+    return drive(gale + torn + thump * 1.5 + lowpass(crack, 3200) * 0.7 + frame * 0.8 + loose * 0.35 + spool * 0.5 + grind * 0.4 + fire * 0.8, 1.2) * adsr(0.03, 0.1, 1, 0.05) * 0.5
 end)
 
 -- The tracker has the target: two quick rising pips.

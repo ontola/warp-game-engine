@@ -42,6 +42,8 @@ const CLIMB: f32 = 11.0;
 pub struct Crew {
     /// Seconds until the next switch action.
     wait: f32,
+    /// Pilot: the tagged spot it sent a missile to.
+    answered: Option<Vec3>,
     /// Pilot: to which side it turns away from a missile, 0 for none.
     dodge: f32,
     /// Gunner: seconds left in this burst, then of the pause after it.
@@ -216,8 +218,26 @@ impl Crew {
             if lead(world).is_some() && world.body.pos.y - ground.height(world.body.pos.x, world.body.pos.z) > 14.0 && self.guard.step(world, ground, dt) { self.guard.fly(world, ground, helm, input); }
             else if let Some((at, y, face)) = self.perch.step(world, ground, dt) { fly(world, ground, Some((at, y)), Some(face), helm, input); }
             else { fly(world, ground, self.hold, None, helm, input); }
-            // Armour before the nose: one missile at a time for each.
-            input.fire = world.weapon == crate::hydra::Weapon::Hellfire && world.missile_target().is_some_and(|(k, at)| k.is_some_and(|k| world.plan.targets[k].kind == crate::mission::TargetKind::Armour && world.plan.targets[k].alive()
+            // The gunner's tag first, once for each; else armour before the nose,
+            // one missile at a time for each.
+            let holds = world.plan.city.as_ref().is_some_and(|c| c.hold_fire());
+            let tag = world.tag().filter(|_| !holds && world.missiles_left > 0);
+            if tag.is_none() { self.answered = None; }
+            let asked = tag.filter(|(k, at)| match k {
+                Some(k) => !world.missiles.iter().any(|m| m.target == Some(*k)),
+                None => self.answered.is_none_or(|a| a.distance(*at) > 1.0),
+            }).filter(|(_, at)| !world.plan.people().is_some_and(|c| c.crowd.crowded(&c.site, *at, 14.0, 1, world.clock())));
+            // Round to it, if it is too far aside for the missile.
+            if let Some((_, at)) = asked && world.missile_target() != asked {
+                let to = at - world.body.pos;
+                let turn = wrap(to.x.atan2(-to.z) - world.body.heading());
+                if turn.abs() > 0.6 { input.pedals = helm.turn(turn * 1.3).clamp(-0.7, 0.7); }
+            }
+            if asked.is_some() && world.weapon != crate::hydra::Weapon::Hellfire { input.weapon = true; }
+            let tagged = world.weapon == crate::hydra::Weapon::Hellfire && asked.is_some() && world.missile_target() == asked
+                && asked.is_some_and(|t| (180.0..LAUNCHES).contains(&t.1.distance(world.body.pos)));
+            if tagged { self.answered = asked.map(|t| t.1); }
+            input.fire = tagged || world.weapon == crate::hydra::Weapon::Hellfire && world.missile_target().is_some_and(|(k, at)| k.is_some_and(|k| world.plan.targets[k].kind == crate::mission::TargetKind::Armour && world.plan.targets[k].alive()
                 && !world.missiles.iter().any(|m| m.target == Some(k))) && (180.0..LAUNCHES).contains(&at.distance(world.body.pos)));
             // A missile is near: a hard turn, the way the aircraft leans already.
             if let Some((_, _)) = world.incoming().filter(|(_, t)| *t < DODGE) {
@@ -266,7 +286,7 @@ impl Crew {
         let holds = world.plan.escort.as_ref().is_some_and(|e| e.s == 0.0) || world.plan.city.as_ref().is_some_and(|c| c.hold_fire());
         for (k, t) in world.plan.targets.iter().enumerate().filter(|(k, t)| !holds && t.alive() && known(*k)) {
             let far = t.pos.distance(muzzle);
-            if far > gun_reach(t.kind, world.plan.column.is_some()) { continue; }
+            if far > gun_reach(t.kind, world.plan.column.is_some(), world.plan.city.is_some()) { continue; }
             let score = far * if first == Some(k) { 0.4 } else { 1.0 } * if self.aim == Some(k) { 0.35 } else { 1.0 }
                 // The one next to it, before one far aside; whom the pilot points out before all.
                 * (1.0 + 0.6 * (at(t) - self.head).length()) * if world.pointed == Some(k) { 0.1 } else { 1.0 }
@@ -350,9 +370,9 @@ const ASKS: f32 = 0.12;
 const REACTS: f32 = 1.2;
 
 /// How far off the gunner opens fire: where a person sees what is shot at.
-fn gun_reach(kind: crate::mission::TargetKind, column: bool) -> f32 {
+fn gun_reach(kind: crate::mission::TargetKind, column: bool, town: bool) -> f32 {
     use crate::mission::TargetKind::*;
-    match kind { Man => 350.0, Aa => 1500.0, Truck | Armour => 950.0, Pickup | Rocket if column => 950.0, _ => 520.0 }
+    match kind { Man => if town { 460.0 } else { 350.0 }, Aa => 1500.0, Truck | Armour => 950.0, Pickup | Rocket if column => 950.0, _ => 520.0 }
 }
 
 /// The gun gets there, with something to spare.
@@ -633,11 +653,12 @@ impl Perch {
         };
         let at = world.plan.targets[k].centre();
         // Shot at badly: back, higher and from side to side until that has worn off.
-        self.away = world.damage > if self.away { 0.12 } else { 0.25 };
+        // Not so far that nobody holds the soldiers off the square meanwhile.
+        self.away = world.damage > if self.away { 0.2 } else { 0.35 };
         if self.away {
             let out = (here - flat(at)).normalize_or(Vec2::Y);
             let weave = (world.tick as f32 / crate::TICK_HZ * 0.9).sin() * 45.0;
-            return Some((flat(at) + out * 620.0 + out.perp() * weave, at.y + 150.0, flat(at)));
+            return Some((flat(at) + out * 430.0 + out.perp() * weave, at.y + 150.0, flat(at)));
         }
         let good = |p: Vec2, y: f32| {
             let far = p.distance(flat(at));

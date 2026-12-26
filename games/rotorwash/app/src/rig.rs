@@ -418,6 +418,8 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
         models::Livery { body: add(c[0], if roughness < 0.5 { -1 } else { coat }, roughness), engine: add(c[1], if roughness < 0.5 { -1 } else { coat }, roughness), canvas: add(c[2], cloth, 0.95), ..painted }
     };
     let pickups = [[0.42, 0.40, 0.36], [0.30, 0.055, 0.035], [0.06, 0.13, 0.20]].map(|c| coated([c, [0.34, 0.20, 0.13], [0.20, 0.17, 0.11]], 0.55));
+    // Olive with a blue panel: ours, from above too.
+    let ours = coated([[0.17, 0.19, 0.11], [0.17, 0.19, 0.11], [0.05, 0.22, 0.75]], 0.75);
     let white = coated([[0.80, 0.80, 0.78], [0.45, 0.02, 0.01], [0.95, 0.24, 0.02]], 0.35);
     let (men, blood) = crate::soldiers::add(scene, coat, cloth);
     let remains = |pieces: &mut Vec<Piece>, parts: &[[usize; 1 + crate::soldiers::HEAT]], k: usize, hot: bool| {
@@ -456,6 +458,7 @@ pub fn build(scene: &mut Scene, cockpit: &Cockpit, world: &World, town: Option<(
             TargetKind::Pickup => (models::pickup as Shape, pickups[(k % 2) * 2]),
             TargetKind::Man => unreachable!(),
             TargetKind::Car => (models::estate as Shape, white),
+            TargetKind::Guard => (models::jeep as Shape, ours),
         };
         // One shape for each kind; the rest are other materials on it.
         let (first, shapes) = built.entry(t.kind).or_insert_with(|| {
@@ -720,7 +723,7 @@ fn scorch(p: &mut Primitive) {
 /// The parts a kind of vehicle comes apart in.
 pub fn vehicle_parts(kind: TargetKind) -> Vec<crate::wrecks::Shell> {
     let bare = models::Livery { body: 0, canvas: 0, glass: 0, tyre: 0, metal: 0, engine: 0 };
-    match kind { TargetKind::Truck => models::truck(&bare), TargetKind::Aa => models::gun(&bare), TargetKind::Armour => models::armour(&bare), TargetKind::Pickup => models::pickup(&bare), TargetKind::Rocket => models::rocketeer(&bare), TargetKind::Man => return Vec::new(), TargetKind::Car => models::estate(&bare) }.iter().map(|part| crate::wrecks::Shell::new(part.iter().flat_map(|p| &p.vertices).map(|v| v.pos.into()))).collect()
+    match kind { TargetKind::Truck => models::truck(&bare), TargetKind::Aa => models::gun(&bare), TargetKind::Armour => models::armour(&bare), TargetKind::Pickup => models::pickup(&bare), TargetKind::Rocket => models::rocketeer(&bare), TargetKind::Man => return Vec::new(), TargetKind::Car => models::estate(&bare), TargetKind::Guard => models::jeep(&bare) }.iter().map(|part| crate::wrecks::Shell::new(part.iter().flat_map(|p| &p.vertices).map(|v| v.pos.into()))).collect()
 }
 
 /// The world transform of the aircraft drawn between its last two ticks.
