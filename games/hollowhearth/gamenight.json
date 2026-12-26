@@ -1,6 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
   "id": "hollowhearth",
+  "hidden": true,
   "beta": true,
   "title": "Hollowhearth",
   "tagline": "Dig deep, build together, keep the Hearth burning through the night.",

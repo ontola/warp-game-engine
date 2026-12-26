@@ -35,6 +35,19 @@ class CiScope(unittest.TestCase):
     def scope(self, *paths):
         return plan(paths, self.crates)
 
+    def test_every_store_game_is_packaged_awaited_and_published(self):
+        ci = Path('.github/workflows/ci.yml').read_text()
+        store = Path('.github/workflows/publish-splitscreen-club.yml').read_text()
+        published = set(re.findall(r'[\w-]+', re.search(r'game: \[(.*?)\]', store, re.S)[1]))
+        packaged = set(re.findall(r"'([\w-]+)'", re.search(
+            r"Package the Luau games.*?foreach \(\$game in (.*?)\)", ci, re.S)[1]))
+        awaited = set(re.search(r'for game in (.*?);', store)[1].split())
+        self.assertEqual(published, packaged)
+        self.assertEqual(published | {'sideways', 'hello-warp'}, awaited)
+        for game in published:
+            self.assertIn(f'path: build/{game}-windows.zip', ci)
+            self.assertTrue(self.scope(f'games/{game}/main.luau')['windows'], game)
+
     def test_shelf_matches_real_build_and_native_release_tests(self):
         release = runpy.run_path('engine/tools/play-release.py')
         luau, rust = release['default_shelf']()
@@ -87,7 +100,7 @@ class CiScope(unittest.TestCase):
         scope = self.scope('games/warp-theft-auto/main.luau')
         self.assertIn('warp', scope['packages'])
         self.assertIn('assets', scope['packages'])
-        self.assertFalse(scope['windows'])
+        self.assertTrue(scope['windows'])  # packaged for the store
 
     def test_rust_game_and_shared_determinism(self):
         scope = self.scope('games/spaceracer/app/src/lib.rs')

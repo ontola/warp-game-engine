@@ -31,7 +31,7 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | .name')
-          for game in sideways hello-warp dead-miles relay-keepers bombing-bugs neon-siege stack-together downhill-rush; do
+          for game in sideways hello-warp dead-miles relay-keepers bombing-bugs neon-siege stack-together downhill-rush goose-trail hexstead hidden-armies pocket-aces hollowhearth warp-theft-auto; do
             if ! grep -Fxq "$game-windows" <<< "$names"; then
               echo "No complete Windows build in run $RUN_ID. Skipping publication."
               echo "ready=false" >> "$GITHUB_OUTPUT"
@@ -58,69 +58,57 @@ jobs:
     with:
       game: hello-warp
       entrypoint: warp.exe
-  # Dead Miles, Relay Keepers, Bombing Bugs, Neon Siege, Stack Together and
-  # Downhill Rush (Luau games: warp.exe with the game folder) go straight to stable, so they are in the store: every
-  # green main build first refreshes the store page from
-  # games/GAME/gamenight.json and games/GAME/assets/gamenight, then uploads
-  # the package. Each needs its own publish key, in
-  # GAMENIGHT_API_TOKEN_DEAD_MILES, GAMENIGHT_API_TOKEN_RELAY_KEEPERS and
-  # GAMENIGHT_API_TOKEN_BOMBING_BUGS (the store's bombing-bugs, which the
-  # Warp port replaces), GAMENIGHT_API_TOKEN_NEON_SIEGE and
-  # GAMENIGHT_API_TOKEN_STACK_TOGETHER (the store entries of the retired LÖVE
-  # versions), and GAMENIGHT_API_TOKEN_DOWNHILL_RUSH (add it once the game has
-  # its store images in games/downhill-rush/assets/gamenight); a game without its key is skipped with a warning.
+  # Luau games (warp.exe with the game folder) go straight to stable, so every
+  # green main build is in the store: first the store page from
+  # games/GAME/gamenight.json and games/GAME/assets/gamenight, then the package.
+  # There are no keys: GitHub signs which repository this is, and `ontola` is
+  # approved once at https://splitscreen.club/developers/connect. To add a game,
+  # package it in ci.yml and name it here and in `packages`. It registers itself,
+  # and its builds wait as a preview until Splitscreen Club approved the game.
+  # Without a five-second clip a game only gets preview builds, no review.
+  # `"hidden": true` in gamenight.json keeps a game out of the store list.
   luau-store:
     needs: packages
     if: needs.packages.outputs.ready == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { game: dead-miles, key: GAMENIGHT_API_TOKEN_DEAD_MILES }
-          - { game: relay-keepers, key: GAMENIGHT_API_TOKEN_RELAY_KEEPERS }
-          - { game: bombing-bugs, key: GAMENIGHT_API_TOKEN_BOMBING_BUGS }
-          - { game: neon-siege, key: GAMENIGHT_API_TOKEN_NEON_SIEGE }
-          - { game: stack-together, key: GAMENIGHT_API_TOKEN_STACK_TOGETHER }
-          - { game: downhill-rush, key: GAMENIGHT_API_TOKEN_DOWNHILL_RUSH }
+        game: [dead-miles, relay-keepers, bombing-bugs, neon-siege, stack-together, downhill-rush,
+               goose-trail, hexstead, hidden-armies, pocket-aces, hollowhearth, warp-theft-auto]
     concurrency:
       group: splitscreen-club-store-${{ matrix.game }}
       cancel-in-progress: false
     env:
-      GAMENIGHT_API_TOKEN: ${{ secrets[matrix.key] }}
+      GAMENIGHT_PUBLISHER: ontola
     steps:
-      - name: Skip without a publish key
-        id: key
-        run: |
-          if [ -n "$GAMENIGHT_API_TOKEN" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning title=${{ matrix.game }} not published::Secret ${{ matrix.key }} is missing, so this build did not reach the store."
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.key.outputs.present == 'true'
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
           sparse-checkout: games/${{ matrix.game }}
-      - if: steps.key.outputs.present == 'true'
-        uses: actions/checkout@v4
+          persist-credentials: false
+      - uses: actions/checkout@v4
         with:
           repository: ontola/splitscreen-club
-          ref: 2fef97475351eba79f740cb436d105cbc3739769
+          ref: d602fe04e78f3eceef07d57323008867b3a5f505
           path: .publish
           sparse-checkout: scripts/gamenight-publish.py
           sparse-checkout-cone-mode: false
-      - if: steps.key.outputs.present == 'true'
-        uses: actions/download-artifact@v4
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
         with:
           name: ${{ matrix.game }}-windows
           path: package
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
-      - if: steps.key.outputs.present == 'true'
-        name: Store page, then the build to stable
+      - name: Store page, then the build
         working-directory: games/${{ matrix.game }}
+        shell: bash
         run: |
-          python3 "$GITHUB_WORKSPACE/.publish/scripts/gamenight-publish.py" store
-          python3 "$GITHUB_WORKSPACE/.publish/scripts/gamenight-publish.py" push --game ${{ matrix.game }} --file "$GITHUB_WORKSPACE/package/${{ matrix.game }}-windows.zip" --platform windows --entrypoint warp.exe --version "ci-${{ github.event.workflow_run.head_sha }}-${{ github.event.workflow_run.run_attempt }}" --channel stable
+          python3 "$GITHUB_WORKSPACE/.publish/scripts/gamenight-publish.py" store | tee "$RUNNER_TEMP/store.json"
+          channel=$(jq -r 'if .preview_ready then "stable" else "preview" end' "$RUNNER_TEMP/store.json")
+          python3 "$GITHUB_WORKSPACE/.publish/scripts/gamenight-publish.py" push --game ${{ matrix.game }} --file "$GITHUB_WORKSPACE/package/${{ matrix.game }}-windows.zip" --platform windows --entrypoint warp.exe --version "ci-${{ github.event.workflow_run.head_sha }}-${{ github.event.workflow_run.run_attempt }}" --channel "$channel"

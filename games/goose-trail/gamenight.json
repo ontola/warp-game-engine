@@ -1,6 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
   "id": "goose-trail",
+  "hidden": true,
   "title": "Goose Trail",
   "tagline": "The old goose game on an island. Throw from your phone.",
   "developer": "Joep Meindertsma",

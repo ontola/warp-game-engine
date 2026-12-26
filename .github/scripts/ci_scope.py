@@ -75,7 +75,10 @@ def plan(paths, crates):
                 windows |= folder in ('games/hello-warp', 'games/bombing-bugs',
                                       'games/dead-miles', 'games/relay-keepers',
                                       'games/neon-siege', 'games/stack-together',
-                                      'games/downhill-rush')
+                                      'games/downhill-rush', 'games/goose-trail',
+                                      'games/hexstead', 'games/hidden-armies',
+                                      'games/pocket-aces', 'games/hollowhearth',
+                                      'games/warp-theft-auto')
                 if folder == 'games/warp-theft-auto':
                     tests.update(('warp', 'assets'))
                 elif folder == 'games/motion-lab':

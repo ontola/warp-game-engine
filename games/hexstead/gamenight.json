@@ -1,6 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/ontola/gamepad-party/main/catalog/schema.json",
   "id": "hexstead",
+  "hidden": true,
   "title": "Hexstead",
   "tagline": "Settle a new hex island every game. The island lives on the TV in 3D, your cards on your phone.",
   "developer": "Joep Meindertsma",
