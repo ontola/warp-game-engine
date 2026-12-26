@@ -36,18 +36,26 @@ fn covered(fov:&xr::Fovf,vertices:&[[f32;2]],indices:&[u32])->f32 {
     indices.chunks_exact(3).map(|t| {let a=at(t[0]);(at(t[1])-a).perp_dot(at(t[2])-a).abs()*0.5}).sum::<f32>()/picture.abs().max(1e-6)
 }
 
-/// Logs how much of each eye's picture the lens never shows, which says what
-/// leaving those pixels out could save. Nothing depends on it.
-fn report_hidden_area(session:&xr::Session<xr::Vulkan>,views:&[xr::View]) {
-    for (i,view) in views.iter().enumerate() {
+/// What the lens never shows of each eye's picture: triangles in clip space.
+fn hidden_area(session:&xr::Session<xr::Vulkan>,views:&[xr::View])->[Vec<[f32;2]>;2] {
+    std::array::from_fn(|i| {
+        let fov=&views[i].fov;
         match session.get_visibility_mask_khr(VIEW,i as u32,xr::VisibilityMaskTypeKHR::HIDDEN_TRIANGLE_MESH) {
             Ok(mask)=>{
                 let vertices:Vec<_>=mask.vertices.iter().map(|v|[v.x,v.y]).collect();
-                log::info!("Eye {i}: the lens hides {:.1}% of the picture ({} triangles), fov {:?}",covered(&view.fov,&vertices,&mask.indices)*100.0,mask.indices.len()/3,view.fov);
+                log::info!("Eye {i}: the lens hides {:.1}% of the picture ({} triangles), fov {fov:?}",covered(fov,&vertices,&mask.indices)*100.0,mask.indices.len()/3);
+                in_clip(fov,&vertices,&mask.indices)
             }
-            Err(e)=>log::warn!("lens mask of eye {i}: {e}"),
+            Err(e)=>{log::warn!("lens mask of eye {i}: {e}");Vec::new()}
         }
-    }
+    })
+}
+
+/// Triangles in tangents, as clip space corners of the picture `fov` shows.
+fn in_clip(fov:&xr::Fovf,vertices:&[[f32;2]],indices:&[u32])->Vec<[f32;2]> {
+    let (l,r,u,d)=(fov.angle_left.tan(),fov.angle_right.tan(),fov.angle_up.tan(),fov.angle_down.tan());
+    indices.chunks_exact(3).filter(|t|t.iter().all(|&k|(k as usize)<vertices.len())).flatten()
+        .map(|&k| {let [x,y]=vertices[k as usize];[(x-l)/(r-l)*2.0-1.0,(y-d)/(u-d)*2.0-1.0]}).collect()
 }
 
 /// The OpenXR session's frame loop until the runtime or `stop` ends it.
@@ -170,7 +178,7 @@ pub(crate) fn run<P:xr::PlatformInfo+?Sized>(entry:xr::Entry, platform:&P, mut g
             head:pose(h.pose),aim,left_aim,hands,squeeze,controls,turn,focused,recentered:std::mem::take(&mut recentered)};
         if game.quit() { session.request_exit()?; let _turn=bridge.gpu.queue_turn(); stream.end(state.predicted_display_time,xr::EnvironmentBlendMode::OPAQUE,&[])?; continue; }
         if frames==0 {
-            if extensions.khr_visibility_mask {report_hidden_area(&session,&views);} else {log::info!("Runtime reports no lens mask (XR_KHR_visibility_mask)");}
+            if extensions.khr_visibility_mask {game.lenses(hidden_area(&session,&views));} else {log::info!("Runtime reports no lens mask (XR_KHR_visibility_mask)");}
             log::info!("Drawing first native Warp stereo frame");
         }
         let acquire_start=Instant::now();
@@ -289,5 +297,8 @@ mod tests {
         assert!((covered(&fov,&corner,&[0,1,2])-0.125).abs()<1e-5);
         assert!((covered(&fov,&corner,&[0,2,1])-0.125).abs()<1e-5);
         assert_eq!(covered(&fov,&[],&[]),0.0);
+        let clip=in_clip(&fov,&corner,&[0,1,2,0,1,9]);
+        assert_eq!(clip.len(),3,"an index past the end takes its triangle out");
+        assert!(clip.iter().zip(corner).all(|(a,b)|(a[0]-b[0]).abs()<1e-5&&(a[1]-b[1]).abs()<1e-5),"{clip:?}");
     }
 }

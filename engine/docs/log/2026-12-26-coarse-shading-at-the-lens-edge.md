@@ -32,3 +32,7 @@ degrees The Pass falls to 7.79 / 9.41, shade 3.81.
 Enlarged, shadow edges and kerbs past the circle show steps of two pixels and
 a zebra crossing loses its stripes. Whether that shows through the lenses is
 still open.
+
+The Quest 2's lenses hide 9.1% of each picture (52 triangles an eye, Virtual
+Desktop's runtime, first read on 26 December). `Renderer::set_lens_mask`
+leaves those pixels out of every pass; its gain is not measured yet.

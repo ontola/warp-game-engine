@@ -32,8 +32,10 @@ screen. Closing it ends the game; `WARP_OPENXR_MIRROR=0` leaves it out.
 `Tracking::hands` are both hands themselves (grip poses), for controls a hand
 holds; `Tracking::squeeze` is how far each grip is closed. `Game::focus` says the headset came off: `frame` may stop, so silence
 the game there. The loop prepares one frame while the GPU draws the last.
-The log's first lines say which share of each eye's picture the lens never shows
-(`XR_KHR_visibility_mask`), when the runtime tells. `Renderer::set_edge_shading` works
+When the runtime tells what the lens never shows (`XR_KHR_visibility_mask`; 9.1% of
+each picture on a Quest 2 through Virtual Desktop, logged at the start), the loop hands
+those triangles to `Game::lenses`. `Renderer::set_lens_mask` draws them first, right at
+the eye, so every pass skips those pixels and the window on the PC shows black corners. `Renderer::set_edge_shading` works
 out light per 2 x 2 pixels past an angle from the middle of each eye.
 Do not start the game again and again while the headset is away: that seems to
 keep Virtual Desktop from connecting.

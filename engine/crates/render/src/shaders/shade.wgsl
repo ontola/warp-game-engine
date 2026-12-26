@@ -5699,7 +5699,10 @@ fn shade_simple_material(gid:vec3<u32>, terrain_lighting:bool, tile_lights:u32, 
     let far=view.inv_view_proj*vec4<f32>(ndc,1e-4,1.0);
     let dir=normalize(far.xyz/far.w-view.cam.xyz);
     let id=textureLoad(vis_tex,px,0).r;
-    if textureLoad(depth_tex,px,0)<=0.0 || id==0xffffffffu {
+    let depth=textureLoad(depth_tex,px,0);
+    // No object right at the eye: a headset's lens hides this pixel (lens_mask.rs).
+    if id==0xffffffffu && depth>=1.0 { put_hdr(px,vec4<f32>(0.0,0.0,0.0,1.0)); return SimpleSurface(); }
+    if depth<=0.0 || id==0xffffffffu {
         put_hdr(px,vec4<f32>(visible_background_radiance(dir),1.0));return SimpleSurface();
     }
     if SHADE_PROBE == 1u { put_hdr(px,vec4<f32>(vec3<f32>(f32(id&255u)/255.0),1.0)); return SimpleSurface(); }
