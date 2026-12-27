@@ -9,6 +9,7 @@ pub mod city;
 pub mod seeker;
 pub mod timber;
 pub mod escort;
+pub mod lesson;
 pub mod exfil;
 pub mod glass;
 pub mod hydra;
@@ -235,6 +236,10 @@ pub enum Event {
     Waypoint { index: usize },
     Crash,
     Complete,
+    /// A step of the lesson has worked.
+    Learnt,
+    /// The new machine took over before it hit the ground.
+    Caught,
 }
 
 /// A display page.
@@ -723,6 +728,7 @@ impl World {
         for t in &mut self.plan.targets { t.still(); }
         for k in 0..2 { self.heads[k] = angles(input[k].look); }
         self.computers = input.map(|i| i.computer);
+        let input = self.guided(input, ground, dt);
         (self.prev_tads, self.prev_zoom) = (self.tads, self.tads_zoom);
         self.prev_pan = self.pan;
         self.prev_rotor = [self.rotor_azimuth, self.tail_azimuth];
@@ -897,6 +903,7 @@ impl World {
         self.town(ground, dt);
         self.traffic(dt);
         self.spot_enemies(ground, dt);
+        self.lesson(ground, dt);
         self.mission(dt);
     }
 
@@ -1656,6 +1663,8 @@ impl World {
             p.phase = Phase::Transit;
             self.show_weapons();
         }
+        // The lesson keeps its own order (lesson.rs).
+        if self.plan.lesson.is_some() { return; }
         let p = &mut self.progress;
         let here = Vec2::new(self.body.pos.x, self.body.pos.z);
         // A ring counts when flown through, near enough, or past: nobody has
@@ -1733,7 +1742,7 @@ impl World {
             "cautions": self.systems.cautions.iter().map(|c| c.text()).collect::<Vec<_>>(),
             "step": self.progress.current_step().map(|k| self.plan.checklist[k].text.clone()),
             "waypoint": self.progress.waypoint, "targets_left": self.plan.targets.iter().filter(|t| t.alive()).count(),
-            "houses": self.plan.houses.len(), "car": self.plan.escort.as_ref().map(|e| (e.done(), self.plan.targets[e.car].health)), "damage": self.damage, "closing": self.closing, "rounds": self.rounds_left, "sight": self.sight, "tads": self.tads.to_array(), "tads_zoom": self.tads_zoom, "track": self.track, "mark": self.mark.map(|m| m.to_array()), "fatal": self.fatal, "head_aim": self.head_aim, "missiles_left": self.missiles_left, "missiles": self.missiles.len(), "weapon": self.weapon, "hydras_left": self.hydras_left, "laser": self.laser, "vision": self.vision,
+            "houses": self.plan.houses.len(), "lesson": self.plan.lesson.as_ref().map(|l| serde_json::json!({ "at": l.at, "task": l.task(), "took": l.took, "catches": l.catches, "car": l.car, "shield": l.shield, "flies": l.flies })), "car": self.plan.escort.as_ref().map(|e| (e.done(), self.plan.targets[e.car].health)), "damage": self.damage, "closing": self.closing, "rounds": self.rounds_left, "sight": self.sight, "tads": self.tads.to_array(), "tads_zoom": self.tads_zoom, "track": self.track, "mark": self.mark.map(|m| m.to_array()), "fatal": self.fatal, "head_aim": self.head_aim, "missiles_left": self.missiles_left, "missiles": self.missiles.len(), "weapon": self.weapon, "hydras_left": self.hydras_left, "laser": self.laser, "vision": self.vision,
         })
     }
 }

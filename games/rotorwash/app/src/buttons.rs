@@ -111,7 +111,7 @@ impl Look {
 /// controller and have their labels there, the rest on the outside of the hand, so
 /// that no line crosses another button. What is pressed in `held` lights up.
 #[allow(clippy::too_many_arguments)]
-pub fn labels(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, grip: Affine3A, head: Quat, held: Buttons, stick: [f32; 2], project: impl Fn(Vec3) -> Option<[f32; 2]>, clip: [f32; 4]) {
+pub fn labels(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, grip: Affine3A, head: Quat, held: Buttons, stick: [f32; 2], only: Option<&[Part]>, project: impl Fn(Vec3) -> Option<[f32; 2]>, clip: [f32; 4]) {
     let (right, up) = (head * Vec3::X, head * Vec3::Y);
     let middle = grip.transform_point3(Vec3::new(0.0, -0.004, -0.025));
     let (Some(a), Some(b)) = (project(middle - up * 0.05), project(middle + up * 0.05)) else { return };
@@ -120,6 +120,7 @@ pub fn labels(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, gr
     // Each part always in the same row of its column: a hand never stays still,
     // and labels that swap places can't be read.
     let mut parts = does(world, seat, side);
+    if let Some(only) = only { parts.retain(|p| only.contains(&p.0)); }
     parts.sort_by_key(|p| [Part::Stick, Part::Click, Part::Upper, Part::Lower, Part::Menu, Part::Trigger, Part::Grip].iter().position(|q| *q == p.0));
     let inside = |p: Part| matches!(p, Part::Upper | Part::Lower);
     let rows = [false, true].map(|inner| parts.iter().filter(|p| inside(p.0) == inner).count());
@@ -132,7 +133,7 @@ pub fn labels(list: &mut HudDrawList, world: &World, seat: Seat, side: usize, gr
         row[inner as usize] += 1;
         let y = (rows[inner as usize] as f32 - 1.0) * 0.5 - n as f32 + if inner { 0.6 } else { 0.0 };
         let (Some(from), Some(to)) = (project(grip.transform_point3(part.at(side))), project(middle + right * away * if inner { 0.045 } else { 0.072 } + up * y * 0.0255)) else { continue };
-        let on = part.button(side).is_some_and(|b| held.has(b)) || *part == Part::Stick && stick != [0.0; 2];
+        let on = only.is_some() || part.button(side).is_some_and(|b| held.has(b)) || *part == Part::Stick && stick != [0.0; 2];
         let colour = if on { [1.0, 0.80, 0.25, 1.0] } else { [0.90, 0.94, 0.92, 0.95] };
         // A ring round the button itself, the line up to its edge, and the
         // letter that is on it.

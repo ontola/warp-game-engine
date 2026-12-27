@@ -927,7 +927,7 @@ impl warp_xr::Game for VrGame {
                 watch.fists[1] = Some(Affine3A::from_rotation_translation(Quat::from_rotation_x(-0.12), Vec3::from(cockpit.switches[grip].at)));
                 continue;
             }
-            if self.looks[i].on { watch.controllers[i] = self.grips[i]; continue; }
+            if self.looks[i].on || !crate::lesson::wanted(&g.world, view.seat, i).is_empty() && self.grabs[i].is_none() && !watch.holds[i] { watch.controllers[i] = self.grips[i]; continue; }
             let (Some(tip), false) = (self.tips[i], watch.holds[i]) else { continue };
             let at = Vec3::from(tip.translation);
             let palm = self.grips[i].map(|p| p * fist());
@@ -994,7 +994,9 @@ impl warp_xr::Game for VrGame {
             // How the gun stands, only for who holds its grip: the display has it too.
             if self.gunning { super::regard_mark(&mut hud, &g.world, [c[0], c[1] * 1.72], 85.0, 1.0, clip); }
             super::car_bar(&mut hud, &g.world, [c[0], c[1] * 0.5], 1.0, clip);
-            g.banner(&mut hud, [c[0], c[1] * if g.verdict().is_some() { 0.75 } else { 0.62 }], 1.0, clip);
+            // This sheet is smaller to the eye than the windscreen's: a lesson has to be read at a glance.
+            let k = if g.world.plan.lesson.is_some() { 1.6 } else { 1.0 };
+            g.banner(&mut hud, [c[0], c[1] * if g.verdict().is_some() { 0.75 } else { 0.62 / k }], k, clip);
             for (i, (list, e)) in marks.iter_mut().zip(&eyes).enumerate() { self.gunner_marks(list, e, i, head, size, alpha); }
             Some(Quad::seen_from(t.head, Vec3::NEG_Z, SIGHT_FAR))
         } else {
@@ -1018,11 +1020,15 @@ impl warp_xr::Game for VrGame {
         };
         // On the controllers over everything, as deep as they are.
         let craft = rig::aircraft(&g.world, alpha);
-        for i in (0..2).filter(|&i| self.looks[i].on && !full && !g.menu.is_open()) {
+        for i in (0..2).filter(|_| !g.menu.is_open()) {
+            // What the first flight asks for lights up by itself.
+            let wanted = crate::lesson::wanted(&g.world, view.seat, i);
+            let looked = self.looks[i].on && !full;
+            if !looked && wanted.is_empty() { continue; }
             let Some(grip) = self.grips[i] else { continue };
             for (n, (list, e)) in marks.iter_mut().zip(&eyes).enumerate() {
                 let clip = [(n as u32 * size[0]) as f32, 0.0, size[0] as f32, size[1] as f32];
-                buttons::labels(list, &g.world, view.seat, i, craft * grip, head.orientation, self.keys.0, self.keys.1[i], into_eye(e, n, size), clip);
+                buttons::labels(list, &g.world, view.seat, i, craft * grip, head.orientation, self.keys.0, self.keys.1[i], (!looked).then_some(wanted), into_eye(e, n, size), clip);
             }
         }
         hud.optics.clear();

@@ -50,7 +50,16 @@ keeps its nose on them, so that the gunner always has something in reach
 fire.
 
 The sorties are one story in one valley, and each goes on to the next in the air.
-**Hold Fire** (`--protest`, the first) starts on a pad 3.5 km from the town: Command
+**The New Machine** (`--learn`, the first, where a new player starts) teaches both seats
+the helicopter: the crew gets the prototype first, and its engineer explains on the radio
+what they think they know already. Eleven steps, from lifting off beside a test car to a real raid by
+bandits, each waiting until it has worked (`sim/src/lesson.rs`, `app/src/lesson.rs`, the steps and
+lines in `data/mission.luau`). What to do now stands over the caption in the words of the
+player's own controls, and the button for it lights up on the controller. Before its turn a
+weapon stays silent, and before a crash the machine pulls itself up. After a crash the
+steps they know are skipped; the mission row of the menu skips all of it.
+Its lines are captions only, no voices yet.
+**Hold Fire** (`--protest`) starts on a pad 3.5 km from the town: Command
 briefs on the ground and on the way there who is who. It is over the town's largest square: the
 leader of the opposition, the VIP, speaks to 3,500 people from a stage before
 the ministry, a hall of columns under a dome. A team of ours guards them, in helmets with a blue flashing light
@@ -172,7 +181,7 @@ grip closes the others and the trigger bends the forefinger. `--studio "hands GR
 Start (the Quest's menu button, Enter) opens the menu: resume, restart, change
 seats, skip the start-up from now on, the ring round the next switch, the
 controls and six steps to fly. The sortie stands still behind it. All the
-explaining lives there; nothing on the screen repeats the keys.
+explaining lives there; only the first flight repeats keys on the screen.
 
 ![Pilot on the pad; gunner in flight; the TADS in day colour and thermal](docs/images/first-sortie.jpg)
 

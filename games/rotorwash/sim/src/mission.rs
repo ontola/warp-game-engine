@@ -70,6 +70,8 @@ pub struct Definition {
     #[serde(default)] pub escort: Option<escort::Definition>,
     /// The column on the same road.
     #[serde(default)] pub column: Option<crate::column::Definition>,
+    /// The first flight in the new machine.
+    #[serde(default)] pub lesson: Option<crate::lesson::Definition>,
     /// And the one in the town.
     #[serde(default)] pub city: Option<crate::city::Definition>,
     /// First of all the guns round it.
@@ -192,6 +194,8 @@ pub struct Plan {
     pub escort: Option<Escort>,
     /// The army's column to stop, when that is the sortie ([`Plan::with_column`]).
     pub column: Option<crate::column::Column>,
+    /// The first flight, when that is the sortie ([`Plan::with_lesson`]).
+    pub lesson: Option<crate::lesson::Lesson>,
     /// The armed men in a crowded town, when that is the sortie ([`Plan::with_city`]).
     pub city: Option<crate::city::City>,
     /// The town's people when the sortie is another one: they have no part in it,
@@ -448,7 +452,7 @@ impl Plan {
             (s.kind, Vec3::new(x, ground(x, z), z), s.heading.to_radians())
         }).collect();
         Plan { sorties: Vec::new(), name: def.name.clone(), briefing: def.briefing.clone(), checklist: def.checklist.clone(), base, base_heading,
-            decks: Vec::new(), waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None, column: None, city: None, bystanders: None, traffic: None, exfil: None, areas: Vec::new(), tips: Vec::new(), houses: Default::default(), bridges: Vec::new(), village: None }
+            decks: Vec::new(), waypoints, objective, objective_radius: def.objective.radius, targets, scenery, escort: None, column: None, lesson: None, city: None, bystanders: None, traffic: None, exfil: None, areas: Vec::new(), tips: Vec::new(), houses: Default::default(), bridges: Vec::new(), village: None }
     }
 
     /// Add the escort's people on `road` to the targets, so that the picture
