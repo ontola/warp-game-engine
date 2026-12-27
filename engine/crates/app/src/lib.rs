@@ -1040,6 +1040,31 @@ fn under_host() -> bool {
     std::env::var("GAMENIGHT").as_deref() == Ok("1") || std::env::var("GAMENIGHT_ADDR").is_ok_and(|a| !a.is_empty())
 }
 
+/// Where the cursor was when it last counted as input. Its position is the
+/// window's, so it also changes when the window moves or resizes under a mouse
+/// that lies still: a TV whose HDMI drops out for a moment does that, on
+/// Mancave every five minutes (27 December 2026), and nobody is there.
+#[derive(Default)]
+struct CursorHeard {
+    at: Option<[f32; 2]>,
+    /// When the window last moved or changed size.
+    window: Option<Instant>,
+}
+
+impl CursorHeard {
+    /// The window has settled this long after its last change.
+    const SETTLES: std::time::Duration = std::time::Duration::from_secs(2);
+
+    /// Whether a cursor now at `p` is a hand on the mouse.
+    fn moved(&mut self, p: [f32; 2], now: Instant) -> bool {
+        let settling = self.window.is_some_and(|t| now.saturating_duration_since(t) < Self::SETTLES);
+        let Some(at) = self.at else { self.at = Some(p); return false; };
+        if !settling && (p[0] - at[0]).abs() + (p[1] - at[1]).abs() < 4.0 { return false; }
+        self.at = Some(p);
+        !settling
+    }
+}
+
 struct Shell<'g> {
     cfg: Config,
     /// The F3 stats overlay.
@@ -1061,8 +1086,7 @@ struct Shell<'g> {
     /// The game rests ([`Game::rests`]), and when it was last drawn so.
     resting: bool,
     rest_drawn: Option<Instant>,
-    /// Where the cursor was when it last counted as input.
-    cursor_heard: [f32; 2],
+    cursor_heard: CursorHeard,
     mouse_events: u32,
     mouse_delta: [f64; 2],
     mouse_peak: f64,
@@ -1143,7 +1167,7 @@ pub fn run(cfg: Config, game: &mut dyn Game) -> Result<(), String> {
     println!("{}: {} local players, {} gamepads", cfg.title, game.local_players(), devices.pad_count());
     let stats=stats::Stats::from_env();
     let dev_mode=debug.open() || stats.open() || game.editor_windows_open();
-    let mut shell = Shell { stats, costs: None, dev_mode, dev_bar:Default::default(), bar_press:false, devices, cfg, game, live: None, window: None, screen: Screen::Normal, manners: manners::Manners::new(), focused: true, acc: 0.0, last: Instant::now(), last_frame_end: Instant::now(), hidden_drawn: None, resting: false, rest_drawn: None, cursor_heard: [0.0; 2], mouse_events: 0, mouse_delta: [0.0; 2], mouse_peak: 0.0, cursor_events: 0, windows: Default::default(), cursor_position:None, pointer_owner:None, pressed_mouse_buttons:0, hidden_layout:None, started: Instant::now(), frames: 0, screenshot: false, crop_requested: false, crop: None, picker: None, feedback_writer: None, shift_down: false, toast: None, fps: 0.0, rate: FrameRate::new(), debug, quality, screen_refresh_hz: None, last_scene: Instant::now(), probe: None, probed: None, emulator: Default::default(), scene_frames: 0, loop_frames: 0, stats_at: Instant::now(), error: None, modifiers: ModifiersState::empty(), composing: false, ime: false, zero_size: false, rebuilt: None, occluded: false, ticked_ahead: false };
+    let mut shell = Shell { stats, costs: None, dev_mode, dev_bar:Default::default(), bar_press:false, devices, cfg, game, live: None, window: None, screen: Screen::Normal, manners: manners::Manners::new(), focused: true, acc: 0.0, last: Instant::now(), last_frame_end: Instant::now(), hidden_drawn: None, resting: false, rest_drawn: None, cursor_heard: CursorHeard::default(), mouse_events: 0, mouse_delta: [0.0; 2], mouse_peak: 0.0, cursor_events: 0, windows: Default::default(), cursor_position:None, pointer_owner:None, pressed_mouse_buttons:0, hidden_layout:None, started: Instant::now(), frames: 0, screenshot: false, crop_requested: false, crop: None, picker: None, feedback_writer: None, shift_down: false, toast: None, fps: 0.0, rate: FrameRate::new(), debug, quality, screen_refresh_hz: None, last_scene: Instant::now(), probe: None, probed: None, emulator: Default::default(), scene_frames: 0, loop_frames: 0, stats_at: Instant::now(), error: None, modifiers: ModifiersState::empty(), composing: false, ime: false, zero_size: false, rebuilt: None, occluded: false, ticked_ahead: false };
     let events = EventLoop::new().map_err(|e| e.to_string())?;
     events.run_app(&mut shell).map_err(|e| e.to_string())?;
     shell.error.map_or(Ok(()), Err)
@@ -1978,9 +2002,9 @@ impl ApplicationHandler for Shell<'_> {
         match &event {
             WindowEvent::KeyboardInput { is_synthetic: false, .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::Touch(_) => splitscreen_club::idle::heard(),
             WindowEvent::CursorMoved { position, .. } => {
-                let p = [position.x as f32, position.y as f32];
-                if (p[0] - self.cursor_heard[0]).abs() + (p[1] - self.cursor_heard[1]).abs() >= 4.0 { self.cursor_heard = p; splitscreen_club::idle::heard(); }
+                if self.cursor_heard.moved([position.x as f32, position.y as f32], Instant::now()) { splitscreen_club::idle::heard(); }
             }
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => self.cursor_heard.window = Some(Instant::now()),
             _ => {}
         }
         if self.picker.is_some() {
@@ -2250,6 +2274,27 @@ mod beside_tests {
             }
             assert!((599..=601).contains(&ticks), "{ticks} ticks in 10 s at {hz} fps");
         }
+    }
+}
+
+#[cfg(test)]
+mod cursor_heard_tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn a_window_that_moves_under_a_still_mouse_is_nobody() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut c = CursorHeard::default();
+        assert!(!c.moved([500.0, 400.0], at(0)), "where it already was");
+        assert!(!c.moved([502.0, 400.0], at(10)), "jitter");
+        c.window = Some(at(1000));
+        assert!(!c.moved([90.0, 60.0], at(1001)), "the TV went");
+        c.window = Some(at(2500));
+        assert!(!c.moved([500.0, 400.0], at(2501)), "and came back");
+        assert!(!c.moved([501.0, 400.0], at(9000)));
+        assert!(c.moved([510.0, 400.0], at(9001)), "a hand");
     }
 }
 
