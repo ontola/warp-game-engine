@@ -2219,7 +2219,8 @@ pub fn register(lua: &Lua, api: &Table, core: Shared) -> mlua::Result<()> {
                     "ride" => {
                         let Value::Table(t) = &v else { return Err(rt("humans.set ride: expected a table".to_string())) };
                         let mut r = p.ride;
-                        for (key, value) in options(t, &["pelvis", "chest", "hand_l", "hand_r", "foot_l", "foot_r"], "humans.set ride")? {
+                        for (key, value) in options(t, &["pelvis", "chest", "hand_l", "hand_r", "foot_l", "foot_r", "loose"], "humans.set ride")? {
+                            if key == "loose" { r.loose = boolean(&value, "humans.set ride loose")?; continue; }
                             let at = vec3(&value, "humans.set ride")?;
                             match key.as_str() {
                                 "pelvis" => r.pelvis = at, "chest" => r.chest = at,

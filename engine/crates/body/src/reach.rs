@@ -234,6 +234,13 @@ impl TwoHandHold {
         self.left.apply(pose, target, Vec3::X, 1.0);
     }
 
+    /// Reach with one arm, the elbow always towards `pole`. The other two keep
+    /// the elbow plane of the pose, which jumps from side to side when the
+    /// posed upper arm points almost at the target.
+    pub fn reach_bent(&self, pose: &mut [Mat4], left: bool, target: Vec3, pole: Vec3) {
+        if left { self.left.bend(pose, target, pole) } else { self.right.bend(pose, target, pole) }
+    }
+
     /// Primary and secondary are wrist sockets in model space. Place the prop
     /// at the returned primary wrist, preserving its requested orientation.
     pub fn apply(&self, pose: &mut [Mat4], primary: Vec3, secondary: Vec3) -> Vec3 {
