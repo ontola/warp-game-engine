@@ -452,11 +452,19 @@ It leaves out the device id, room code, address query and cookies (ids,
 codes and queries are scrubbed from the text too), and asks Sentry not to
 keep the IP address (`sdk.settings.infer_ip: never`; checked: `user.ip` stays empty).
 
+Automated tests send nothing, neither errors nor freezes nor load times: the
+script stays quiet when `navigator.webdriver` is true, on localhost and on the
+live site. A local page a person opens still reports, as `local`.
+
+A browser without `WebAssembly.Tag` (Chrome before 95, Firefox before 100,
+Safari before 15.2) cannot import the engine. The page checks this first, says
+the browser is too old and offers the HTML games; that is not an error report.
+
 ## Browser freezes
 
 The browser host reports freezes separately from manual bug reports.
 `cloud=off` disables the cloud room. On localhost telemetry still goes
-directly to Sentry when enabled. An empty DSN and file pages disable
+directly to Sentry when enabled, except from automated tests. An empty DSN and file pages disable
 delivery. A request or local event ID cannot confirm server acceptance.
 
 - `freeze-watch.js` records each visible frame gap of at least two seconds.
