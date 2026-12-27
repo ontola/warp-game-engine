@@ -9,6 +9,9 @@
 // canvas and window size and the game on screen. Nothing personal: no
 // device id, room code, address query or cookies, and Sentry is asked not
 // to keep the sender's IP address.
+//
+// Automated tests report nothing: a browser driven by Playwright says so in
+// navigator.webdriver (two weeks of CI were 21,000 events, players 21).
 (() => {
   // The project's DSN. Empty: nothing is sent.
   const DSN = 'https://d2f7ad1543dc8d42a8100168640f3f0e@o1378995.ingest.us.sentry.io/4512486860718080';
@@ -16,7 +19,7 @@
   // Reports a player asked for have their own budget.
   const ASKED = 3;
   let sent = 0, asked = 0;
-  const dsn = /^https:\/\/([0-9a-f]+)@([^/]+)\/(\d+)$/.exec(DSN);
+  const dsn = !navigator.webdriver && /^https:\/\/([0-9a-f]+)@([^/]+)\/(\d+)$/.exec(DSN);
   const hex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, '0')).join('');
   // Only an engine game id. Never forward a free-form URL or curtain title.
   const gameId = () => {
@@ -190,7 +193,8 @@
   let step = '', since = performance.now();
   setInterval(() => {
     const card = document.getElementById('warp-progress'), text = document.getElementById('warp-step')?.textContent || '';
-    if (!card || card.hidden || card.classList.contains('direct-games')) { step = ''; since = performance.now(); return; }
+    // No progress bar: the card holds a final message (no WebGPU, too old).
+    if (!card || card.hidden || card.classList.contains('direct-games') || document.getElementById('warp-track')?.hidden) { step = ''; since = performance.now(); return; }
     if (text !== step) { step = text; since = performance.now(); return; }
     const waited = (performance.now() - since) / 1000;
     // Waiting for a player is not stuck.

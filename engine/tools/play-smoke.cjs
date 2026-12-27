@@ -169,6 +169,8 @@ function colours(png) {
   console.log(`${browserName} ${browser.version()}`);
   const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
   if (offline) await page.context().route(r => !/^https?:\/\/127\.0\.0\.1[:/]/.test(r.href) && /^https?:/.test(r.href), r => r.fulfill({ status: 204, body: '' }));
+  // Not every browser says it is automated: no error reports to Sentry (error-report.js).
+  await page.addInitScript(() => Object.defineProperty(navigator, 'webdriver', { get: () => true }));
   await page.addInitScript(CAPTURE);
   // --pipeline-log: the engine's pipeline log on as soon as the page's
   // engine asks for its GPU device (before its first shader module).

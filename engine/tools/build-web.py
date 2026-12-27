@@ -502,6 +502,7 @@ if not args.no_build:
     if args.warp:
         page = page.replace('<title>Terrain fly</title>', '<title>Warp</title>')
         page = page.replace(f"import init from './pkg/{args.example}.js';", f"import init, * as warp from './pkg/{args.example}.js';\nwindow.warp = warp;")
+        # The Game Room's page imports the engine itself, once it knows the browser can.
         if not args.bare:
             page = page.replace('<title>Warp</title>', '<title>Splitscreen Club</title>')
         page = page.replace('</body>', WARP_PICKER.replace('ROOM', 'false' if args.bare else 'true') + '</body>').replace('</head>', AUDIO_UNLOCK + '</head>')

@@ -274,7 +274,6 @@ html:not([data-qr]) #curtain-join{display:none}
 <script src="voice.js" defer></script>
 <script src="strangers.js" defer></script>
 <script type="module">
-import init from './pkg/terrain_fly.js';
 import {connectStories} from './stories/editor.js';
 // ?debug shows the engine log and the game buttons.
 if (new URLSearchParams(location.search).has('debug')) document.body.classList.add('debug');
@@ -428,7 +427,7 @@ async function wasm() {
   return new Blob(parts).arrayBuffer();
 }
 // A browser can run an HTML game even when it cannot render the 3D lobby.
-async function showDirectGames(reason) {
+async function showDirectGames(reason, instead = 'The 3D lobby could not start.') {
   bar.parentElement.hidden = true;
   step.textContent = reason;
   try {
@@ -446,7 +445,7 @@ async function showDirectGames(reason) {
     }
     if (links.childElementCount) {
       box.classList.add('direct-games');
-      step.textContent = 'The 3D lobby could not start. Choose a game to play directly.';
+      step.textContent = instead + ' Choose a game to play directly.';
       links.hidden = false;
     }
   } catch { /* Keep the original graphics or loading error on screen. */ }
@@ -547,7 +546,17 @@ window.splitscreenEarlyKeyboard = 0;
 const android = /Android/i.test(navigator.userAgent);
 
 show('Checking browser graphics support');
-if (!navigator.gpu) showDirectGames(android
+// The engine's glue makes a WebAssembly.Tag while it is imported, so an older
+// browser (Chrome before 95, Firefox before 100, Safari before 15.2) stops
+// there. Import it only after this check: a static import would end this whole
+// script and leave the loading card up for good.
+const tooOld = typeof WebAssembly !== 'object' || typeof WebAssembly.Tag !== 'function';
+const engine = tooOld || !navigator.gpu ? null : import('./pkg/terrain_fly.js');
+engine?.catch(() => {}); // Reported below, once the wasm is there.
+if (tooOld) {
+  const old = 'This browser is too old for Splitscreen Club.';
+  showDirectGames(old + (android ? ' Update Chrome, or host from the Splitscreen Club app.' : ' Update it, or open this page in the latest Chrome or Edge.'), old + ' Update it for the full lobby.');
+} else if (!navigator.gpu) showDirectGames(android
   ? 'This browser has no WebGPU. Open this page in Chrome, or host from the Splitscreen Club app.'
   : 'Splitscreen Club needs WebGPU: open this page in Chrome or Edge on a computer.');
 // WebGPU there, but no adapter for this device's GPU (blocklisted or too old).
@@ -555,7 +564,8 @@ else navigator.gpu.requestAdapter().catch(() => null).then(a => a ? wasm() : Pro
     show('Compiling the game engine');
     const module = await WebAssembly.compile(bytes);
     show('Starting the game engine');
-    await init({module_or_path: module});
+    window.warp = await engine;
+    await window.warp.default({module_or_path: module});
     connectStories(window.warp, module);
     window.warpWasmModule = module;
   })

@@ -37,6 +37,30 @@ function page() {
   return html.slice(0, a) + STAND_IN + html.slice(b);
 }
 
+// The source folder as a site. Everything on this origin from there; other hosts refused.
+async function serve(ctx, index, more = {}) {
+  await ctx.route('**/*', async r => {
+    const url = new URL(r.request().url());
+    if (url.origin !== ORIGIN) return r.fulfill({ status: 503, body: '' });
+    const path = url.pathname.replace(/^\/+/, '') || 'index.html';
+    if (path === 'index.html') return r.fulfill({ status: 200, contentType: 'text/html', body: index });
+    if (path in more) return r.fulfill({ status: 200, contentType: TYPES[extname(path)], body: more[path] });
+    const file = join(DIR, path);
+    if (!file.startsWith(DIR) || !existsSync(file)) return r.fulfill({ status: 404, body: '' });
+    return r.fulfill({ status: 200, contentType: TYPES[extname(file)] || 'application/octet-stream', body: readFileSync(file) });
+  });
+}
+// Sentry: the envelopes, answered here (nothing leaves the machine).
+async function collect(ctx, envelopes) {
+  await ctx.route(/sentry\.io|\/v1\/telemetry\//, async r => {
+    const lines = (r.request().postData() || '').split('\n');
+    envelopes.push({ type: JSON.parse(lines[1]).type, item: JSON.parse(lines[2]) });
+    await r.fulfill({ status: 200, body: '{}' });
+  });
+}
+// As in a player's browser: an automated one reports nothing.
+const asPlayer = ctx => ctx.addInitScript(() => Object.defineProperty(navigator, 'webdriver', { get: () => false }));
+
 test('browser page scripts: no errors, freezes report silently', { timeout: 120000 }, async t => {
   let chromium;
   try { ({ chromium } = require('playwright')); } catch (e) { return t.skip('playwright not installed'); }
@@ -44,22 +68,10 @@ test('browser page scripts: no errors, freezes report silently', { timeout: 1200
   const problems = [], envelopes = [];
   try {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
-    // Routes registered later are tried first. Everything on this origin from the source folder; other hosts refused.
-    await ctx.route('**/*', async r => {
-      const url = new URL(r.request().url());
-      if (url.origin !== ORIGIN) return r.fulfill({ status: 503, body: '' });
-      const path = url.pathname.replace(/^\/+/, '') || 'index.html';
-      if (path === 'index.html') return r.fulfill({ status: 200, contentType: 'text/html', body: page() });
-      const file = join(DIR, path);
-      if (!file.startsWith(DIR) || !existsSync(file)) return r.fulfill({ status: 404, body: '' });
-      return r.fulfill({ status: 200, contentType: TYPES[extname(file)] || 'application/octet-stream', body: readFileSync(file) });
-    });
-    // Sentry: the envelopes, answered here (nothing leaves the machine).
-    await ctx.route(/sentry\.io|\/v1\/telemetry\//, async r => {
-      const lines = (r.request().postData() || '').split('\n');
-      envelopes.push({ type: JSON.parse(lines[1]).type, item: JSON.parse(lines[2]) });
-      await r.fulfill({ status: 200, body: '{}' });
-    });
+    // Routes registered later are tried first.
+    await serve(ctx, page());
+    await collect(ctx, envelopes);
+    await asPlayer(ctx);
     const p = await ctx.newPage();
     p.on('pageerror', e => problems.push('page error: ' + e.message));
     // A missing asset (fonts, icons, the catalog) is not this test's business.
@@ -108,4 +120,54 @@ test('browser page scripts: no errors, freezes report silently', { timeout: 1200
     await browser.close();
   }
   assert.deepEqual(problems, [], 'the page and its workers raise no errors');
+});
+
+test('an automated browser sends no reports', { timeout: 60000 }, async t => {
+  let chromium;
+  try { ({ chromium } = require('playwright')); } catch (e) { return t.skip('playwright not installed'); }
+  const browser = await chromium.launch(), envelopes = [];
+  try {
+    const ctx = await browser.newContext();
+    await serve(ctx, page());
+    await collect(ctx, envelopes);
+    const p = await ctx.newPage();
+    await p.goto(ORIGIN + '/index.html?cloud=off');
+    await p.waitForTimeout(1500);
+    assert.equal(await p.evaluate(() => window.splitscreenReport('start-failed', 'a test')), null);
+    assert.equal(await p.evaluate(() => window.splitscreenReportTemplate().dsn || null), null);
+    await p.evaluate(() => freezeFor(2500));
+    await p.waitForTimeout(500);
+    assert.deepEqual(envelopes, []);
+  } finally { await browser.close(); }
+});
+
+test('a browser too old for the engine says so', { timeout: 60000 }, async t => {
+  let chromium;
+  try { ({ chromium } = require('playwright')); } catch (e) { return t.skip('playwright not installed'); }
+  const browser = await chromium.launch();
+  const index = readFileSync(join(DIR, 'index.html'), 'utf8');
+  // The glue's first line, as wasm-bindgen writes it.
+  const glue = { 'pkg/terrain_fly.js': "new WebAssembly.Tag({ parameters: ['externref'] }); export default () => {};" };
+  const game = [{ id: 'html-game', folder: 'html-game', title: 'HTML game', web_entry: 'html-game/index.html' }];
+  try {
+    for (const games of [[], game]) {
+      const envelopes = [], problems = [];
+      const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+      await serve(ctx, index, { ...glue, 'games/library.json': JSON.stringify(games) });
+      await collect(ctx, envelopes);
+      await asPlayer(ctx);
+      await ctx.addInitScript(() => { delete WebAssembly.Tag; });
+      const p = await ctx.newPage();
+      p.on('pageerror', e => problems.push(e.message));
+      await p.goto(ORIGIN + '/index.html?cloud=off');
+      await p.waitForFunction(() => /too old/.test(document.getElementById('warp-step').textContent));
+      if (games.length) await p.locator('#web-game-links a', { hasText: 'HTML game' }).waitFor();
+      assert.match(await p.locator('#warp-step').textContent(), /too old.*Update it/);
+      assert.equal(await p.locator('#warp-track').isVisible(), false);
+      if (process.env.SHOT) await p.screenshot({ path: `${process.env.SHOT}-${games.length}.png` });
+      assert.deepEqual(problems, []);
+      assert.deepEqual(envelopes, []);
+      await ctx.close();
+    }
+  } finally { await browser.close(); }
 });
