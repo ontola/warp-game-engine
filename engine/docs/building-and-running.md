@@ -44,7 +44,7 @@ shared build configuration requests the complete suite.
 | Docs, `INDEX.md`, a Luau game's `main.luau` | The tool tests: links lead somewhere, every guide and game is listed. |
 | Tooling | Python tooling and deployment tests, plus the browser suite for browser tools. |
 | Windows packages | On main: build when the Sideways executable, Warp runtime or a packaged game's files can change. On a pull request only when the change can break Windows alone (PowerShell scripts, manifests, source files with Windows code; `windows_specific` in the selector). Publication requires every game's artifact from that successful main push. |
-| macOS packages | Not part of a pull request's checks. Every green main build that has its Windows packages also builds universal apps of the games the store offers on a Mac (`mac-packages.yml`, packaged by `engine/crates/warp/tools/package-mac.sh`) and publishes them. A pull request that changes the packaging runs that workflow too. |
+| macOS packages | Not part of a pull request's checks. Every green main build that has its Windows packages also builds universal apps of the same Luau games (`mac-packages.yml`, packaged by `engine/crates/warp/tools/package-mac.sh`) and publishes them. A pull request that changes the packaging runs that workflow too. |
 
 `CI passed` sums up the jobs; the branch rule on `main` requires it, so
 changes reach `main` only through a green pull request.
