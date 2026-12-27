@@ -40,6 +40,8 @@ Then pick it under **Switch lobby** in the Start menu, with
   nothing else.
 - Input is a controller that changes (not a drifting stick), a phone page, a
   key, the mouse, a player or game added to the party, or live control.
+  A window that moves or resizes under a still mouse is not input: a TV whose
+  HDMI drops out for a moment does that.
 - `SPLITSCREEN_IDLE_MINUTES=N` changes the ten minutes, `0` turns it off; in a
   browser `?idle=N`. An HTML game in the browser page is never sent back: the
   page does not see its keyboard and mouse.
