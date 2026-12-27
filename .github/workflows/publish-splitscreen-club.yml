@@ -63,7 +63,8 @@ jobs:
   # games/GAME/gamenight.json and games/GAME/assets/gamenight, then the package.
   # There are no keys: GitHub signs which repository this is, and `ontola` is
   # approved once at https://splitscreen.club/developers/connect. To add a game,
-  # package it in ci.yml and name it here and in `packages`. It registers itself,
+  # package it in ci.yml and mac-packages.yml, and name it here, in `packages` and
+  # in `mac-store`. It registers itself,
   # and its builds wait as a preview until Splitscreen Club approved the game.
   # Without a five-second clip a game only gets preview builds, no review.
   # `"hidden": true` in gamenight.json keeps a game out of the store list.
@@ -113,7 +114,7 @@ jobs:
           python3 "$GITHUB_WORKSPACE/.publish/scripts/gamenight-publish.py" store | tee "$RUNNER_TEMP/store.json"
           channel=$(jq -r 'if .preview_ready then "stable" else "preview" end' "$RUNNER_TEMP/store.json")
           python3 "$GITHUB_WORKSPACE/.publish/scripts/gamenight-publish.py" push --game ${{ matrix.game }} --file "$GITHUB_WORKSPACE/package/${{ matrix.game }}-windows.zip" --platform windows --entrypoint warp.exe --version "ci-${{ github.event.workflow_run.head_sha }}-${{ github.event.workflow_run.run_attempt }}" --channel "$channel"
-  # The same for the games the store also offers on a Mac. Building takes a
+  # The same for the Mac. Building takes a
   # while and macOS runners are scarce, so only the newest waiting build runs.
   mac-packages:
     needs: packages
@@ -134,7 +135,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        game: [neon-siege, stack-together, volley-trouble, bubble-buddies, neon-trails]
+        game: [dead-miles, relay-keepers, bombing-bugs, neon-siege, stack-together, downhill-rush,
+               goose-trail, hexstead, hidden-armies, pocket-aces, hollowhearth, warp-theft-auto,
+               volley-trouble, bubble-buddies, neon-trails]
     concurrency:
       group: splitscreen-club-store-mac-${{ matrix.game }}
       cancel-in-progress: false
