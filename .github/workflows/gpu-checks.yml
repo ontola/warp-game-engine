@@ -84,3 +84,10 @@ jobs:
           name: gpu-checks
           path: build/gpu
           if-no-files-found: ignore
+      # The checkout stays on the PC between runs, and actions/checkout turns
+      # git's own cleanup off there (gc.auto 0). Every run left a pack of up to
+      # 300 MB behind: 61 GB by 27 December 2026. Keep only this run's commit.
+      - name: Drop older commits from this PC's checkout
+        if: always()
+        continue-on-error: true
+        run: git reflog expire --expire=now --all; git gc --prune=now --quiet
