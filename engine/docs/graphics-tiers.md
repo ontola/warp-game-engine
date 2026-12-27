@@ -78,6 +78,9 @@ and read main memory, and one large shading kernel runs fewer threads at
 once on Adreno (measured on the Tab S9+, 25 November 2026: texture, GI and
 lights were each cheap, together in one kernel slow).
 
+Meshes are drawn from a coarser cut: nothing moves more than 0.1 m, or 1.5%
+of the mesh's radius if that is less, so a bike keeps its handlebar.
+
 The low tier draws every visible mesh once, in one pass, with a small
 fragment shader:
 

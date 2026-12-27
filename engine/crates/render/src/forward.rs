@@ -144,6 +144,11 @@ pub(crate) fn glow_threshold(hdr:f32)->f32 {
 }
 /// The low tier's default LOD error, metres (`KERN_FORWARD_ERROR_M`).
 pub const COARSE_ERROR_M: f32 = 0.1;
+/// The most that error may be, as a part of a mesh's radius. 0.1 m is nothing
+/// on a rock and a whole handlebar on a bike.
+const COARSE_ERROR_PART: f32 = 0.015;
+/// The error of the finest cut of `mesh`.
+fn mesh_error(scene:&Scene,mesh:&crate::scene::MeshRef)->f32 { base_error(scene).min(mesh.sphere[3]*COARSE_ERROR_PART) }
 /// The error of the finest cut a scene is drawn with.
 fn base_error(scene:&Scene)->f32 {
     if scene.graphics.forward_lit {0.0} else {crate::switches::FORWARD_ERROR_M.parse::<f32>().filter(|e|*e>=0.0).unwrap_or(COARSE_ERROR_M)}
@@ -177,7 +182,7 @@ fn cluster_cut(scene:&Scene,clusters:&[crate::cluster::GpuCluster],level:f32)->B
 pub(crate) fn fixed_mesh(scene:&Scene,mesh:&crate::scene::MeshRef,lit:bool)->Option<(BTreeMap<u32,Vec<u32>>,Vec<f32>)> {
     let clusters=mesh_clusters(scene,mesh);
     if !clusters.iter().all(|c|c.parent_error==f32::MAX) {return None;}
-    let mut levels=lod_cuts(base_error(scene),terminal_cut(scene,clusters),lit);
+    let mut levels=lod_cuts(mesh_error(scene,mesh),terminal_cut(scene,clusters),lit);
     let finest=cluster_cut(scene,clusters,levels.next()?);
     Some((finest,levels.collect()))
 }
@@ -185,8 +190,8 @@ impl Forward {
     /// With pauses ([`crate::slowly`]).
     pub async fn slowly(gpu:&Gpu,scene:&Scene,materials:&wgpu::Buffer,lit:Option<LitInputs<'_>>)->Self {
         let mut indices=Vec::new();let mut meshes=Vec::new();let mut ranges=HashMap::new();
-        // One LOD cut for the whole scene: the coarsest clusters whose error
-        // stays within `error` metres (the minimum renderer, phones), or the
+        // The coarsest clusters whose error stays within `error` metres, or a
+        // small part of a small mesh (the minimum renderer, phones), or the
         // finest where a game asked for the low tier at full detail. Not the
         // DAG's roots: those drop thin detail (Spellstorm's fence bars) and
         // tore holes in Space Racer's road (Tab S9+, 10 December 2026).
@@ -211,7 +216,7 @@ impl Forward {
             let fixed=if one_level {None} else {fixed_mesh(scene,mesh,lit.is_some())};
             let fixed:Option<Vec<(u32,Vec<Vec<u32>>)>>=fixed.map(|(finest,errors)|finest.iter()
                 .map(|(&material,list)|(material,crate::fixed_cuts::List::new(&scene.vertices,list).cuts(&errors))).collect());
-            for (k,level) in lod_cuts(error, terminal, lit.is_some()).take(if one_level {1} else {usize::MAX}).enumerate() {
+            for (k,level) in lod_cuts(mesh_error(scene, mesh), terminal, lit.is_some()).take(if one_level {1} else {usize::MAX}).enumerate() {
                 let by_material:BTreeMap<u32,Vec<u32>>=match &fixed {
                     Some(cuts) if k>0 => cuts.iter().map(|(material,cuts)|(*material,cuts[k-1].clone())).collect(),
                     _ => cluster_cut(scene,clusters,level),
@@ -232,7 +237,7 @@ impl Forward {
         }
         #[cfg(not(target_arch="wasm32"))]
         crate::fixed_cuts::forget();
-        eprintln!("low tier: {triangles} mesh triangles at a {error} m LOD cut");
+        eprintln!("low tier: {triangles} mesh triangles at a {error} m LOD cut, finer for small meshes");
         if crate::switches::FORWARD_ERROR_M.get().is_some() {per_mesh.sort();per_mesh.reverse();eprintln!("  largest meshes (triangles, mesh): {:?}",&per_mesh[..per_mesh.len().min(8)]);}
         // Characters go after the scene's vertices, outside the cluster data.
         let mut all_vertices=scene.vertices.clone();let mut rigid_models=Vec::new();
@@ -746,6 +751,15 @@ impl Lit {
 
 #[cfg(test)] mod tests {
     use super::*;
+
+    #[test]
+    fn a_small_mesh_keeps_its_thin_parts() {
+        let scene=crate::Scene::default();
+        let mesh=|radius|crate::scene::MeshRef{first_cluster:0,cluster_count:0,sphere:[0.,0.,0.,radius]};
+        // A bike's handlebar is 24 mm thick; a boulder keeps the coarse cut.
+        assert!(super::mesh_error(&scene,&mesh(0.5))<0.012);
+        assert_eq!(super::mesh_error(&scene,&mesh(20.)),super::base_error(&scene));
+    }
 
     #[test]
     fn tree_lod_cuts_include_the_exact_handoff_once() {

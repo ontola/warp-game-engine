@@ -523,18 +523,20 @@ local function new(index: number)
 		ro = CRANK_AT + vec(0.0, squat, shift) - rot(rx, ry, rz, CRANK_AT)
 		-- Bars out of reach (bike pitched far forward): lean a little further
 		-- over them, easing in and out. Never so far the belly meets the bars.
-		local worst = 0.0
+		local worst = -huge
 		for side = -1, 1, 2 do
 			local sh, el, ha = POSE[if side > 0 then SHOULDER_L else SHOULDER_R], POSE[if side > 0 then ELBOW_L else ELBOW_R], POSE[if side > 0 then HAND_L else HAND_R]
 			local arm = (magnitude(el - sh) + magnitude(ha - el)) * 0.94
 			worst = max(worst, magnitude(grip_at(side, sx, sy, sz) - sh) - arm)
 		end
-		reach = move_toward(reach, if worst > 0.0 then 0.35 else 0.0, 1.0 * dt)
+		-- In proportion, so it settles instead of rocking back and forth.
+		reach = clamp(reach + clamp(worst * 10.0, -1.0, 1.0) * dt, 0.0, 0.35)
 		local belly = rot(rx, ry, rz, BELLY) + ro
 		local crowding = belly.z - (HEAD.z + GRIP.z - 0.12)
 		if crowding > 0.0 then
-			reach = max(0.0, reach - crowding * 3.0)
-			shift -= crowding
+			reach = max(0.0, reach - min(crowding * 3.0, 2.0 * dt))
+			shift -= min(crowding, 3.0 * dt)
+			shift_v = min(shift_v, 0.0)
 		end
 	end
 
@@ -577,6 +579,7 @@ local function new(index: number)
 			return vec(d.x * cy - d.z * sy, d.y, d.x * sy + d.z * cy)
 		end
 		RIDE.pelvis, RIDE.chest, RIDE.hand_l, RIDE.hand_r, RIDE.foot_l, RIDE.foot_r = lo(pelvis), lo(chest), lo(hl), lo(hr), lo(fl), lo(fr)
+		RIDE.loose = thrown
 		HUMAN_SET.pos, HUMAN_SET.yaw = root, yaw
 		humans.set(human, HUMAN_SET)
 		-- The helmet sits on the head as it is posed now: level with the

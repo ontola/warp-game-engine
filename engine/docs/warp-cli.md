@@ -454,8 +454,11 @@ keyboard mapping is in `app::input`.
   ride={pelvis=..., chest=..., hand_l=..., hand_r=..., foot_l=..., foot_r=...}})`
   puts those six points in the person's own space (+X left, +Y up, +Z ahead,
   metres from `pos`), set every tick from the bike's saddle, grips and
-  pedals; the trunk leans to the chest, arms and legs reach by two-bone IK
-  and the head looks ahead (Downhill Rush's riders).
+  pedals; the trunk leans to the chest, the shoulders turn half with the bars,
+  the body comes closer until the elbows are bent, arms and legs reach by two-bone IK with
+  the elbows out, and the head looks ahead (Downhill Rush's riders). Add
+  `loose=true` to `ride` for someone thrown off: the trunk then stays where
+  you put it.
   `humans.spawn(pool, {scale=k})` draws that person `k` times their own
   height (0.25 to 4), for games built larger than life.
   `humans.set(id, {pose="pat", grip=vector.create(0, 0.07, 0.44), pitch=-0.08, t=1})`
