@@ -129,7 +129,7 @@ impl Intel {
 /// What the crew knows when a sortie begins. At the camp: where the trucks are,
 /// and that somewhere among them there are guns.
 pub fn brief(plan: &crate::mission::Plan) -> Vec<Intel> {
-    plan.targets.iter().map(|t| { let i = Intel::new(t.pos); if plan.escort.is_none() && plan.column.is_none() && t.kind == TargetKind::Truck { Intel { known: true, seen: 1.0, ago: 0.0, ..i } } else { i } }).collect()
+    plan.targets.iter().map(|t| { let i = Intel::new(t.pos); if plan.escort.is_none() && plan.column.is_none() && plan.lesson.is_none() && t.kind == TargetKind::Truck { Intel { known: true, seen: 1.0, ago: 0.0, ..i } } else { i } }).collect()
 }
 
 impl World {

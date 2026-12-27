@@ -62,6 +62,8 @@ impl Radio {
     }
 
     pub fn tick(&mut self, w: &World, tx: &SoundSender) {
+        // On the first flight others do the talking (`Lesson::said`).
+        if w.plan.lesson.is_some() { return; }
         let now = w.clock();
         self.net.listen(w);
         // Nobody finishes a sentence while they fall out of the sky.

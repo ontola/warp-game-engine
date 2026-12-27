@@ -117,6 +117,8 @@ pub struct Rotorwash {
     camp: Option<Plan>,
     mission: String,
     town_way: Vec<Vec3>,
+    /// Where the first flight goes.
+    range: Option<rotorwash::lesson::Range>,
     /// How hard the last shot still shakes the picture and the cockpit, 0 to 1.
     kick: f32,
     /// Who of the town's people changed their walk since the last picture;
@@ -230,7 +232,10 @@ pub fn goal_mark(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -
     if camp && world.plan.exfil.as_ref().is_some_and(|e| e.step != rotorwash::exfil::Step::Speech) { return; }
     if camp && (0..world.plan.targets.len()).any(|k| world.plan.targets[k].alive() && world.in_sight(k)) { return; }
     if camp && !world.plan.targets.iter().any(|t| t.alive()) { return; }
-    let (place, name) = (wp.pos, if camp { "FIND THEM".into() } else { wp.name.clone() });
+    // On the first flight it is the car, as long as they are on the way to it.
+    let lesson = world.plan.lesson.as_ref().map(|l| l.task());
+    if lesson.is_some_and(|t| !matches!(t, rotorwash::lesson::Task::Fly | rotorwash::lesson::Task::Stop)) { return; }
+    let (place, name) = (wp.pos, if camp && lesson.is_none() { "FIND THEM".into() } else { wp.name.clone() });
     // The mark's point is on the place itself.
     let at = place + Vec3::Y * if camp || world.plan.escort.is_some() { 2.4 } else { 30.0 };
     let colour = way_colour(world);
@@ -246,7 +251,7 @@ pub fn goal_mark(list: &mut HudDrawList, world: &World, project: impl Fn(Vec3) -
     let plate = [[-r, -r * 2.5], [r, -r * 2.5], [r, -r * 1.1], [0.0, 0.0], [-r, -r * 1.1]].map(|q| [p[0] + q[0], p[1] + q[1]]);
     for j in 0..5 { list.line(plate[j], plate[(j + 1) % 5], 1.6 * k, colour, clip); }
     // Whose car it is they always see, so that nobody shoots it.
-    if near(p) || world.plan.escort.is_some() { label(list, p[0], p[1] - r * 2.5 - 22.0 * k); }
+    if near(p) || world.plan.escort.is_some() || lesson.is_some() { label(list, p[0], p[1] - r * 2.5 - 22.0 * k); }
 }
 
 /// Which part of a view's symbols to draw: in the headset the numbers hang flat
@@ -676,6 +681,12 @@ fn with_column(plan: Plan, def: &Definition, road: &rotorwash::escort::Road, on:
     plan.with_column(column, road.clone(), on, |x, z| fly.ground(x, z))
 }
 
+/// The test range of the first flight, in use or not.
+fn with_lesson(plan: Plan, def: &Definition, range: Option<&rotorwash::lesson::Range>, on: bool, fly: &Fly) -> Plan {
+    let (Some(lesson), Some(range)) = (&def.lesson, range) else { return plan };
+    plan.with_lesson(lesson, range.clone(), on, |x, z| fly.ground(x, z))
+}
+
 /// The armed men in the town, on duty or not.
 fn with_city(mut plan: Plan, def: &Definition, town: Option<rotorwash::city::Site>, on: Sortie, way: &[Vec3], fly: &Fly, cars: usize) -> Plan {
     let Some(site) = town else { return plan };
@@ -960,6 +971,23 @@ impl Rotorwash {
                 fly.pads.push(render::world_constraints::Footprint::rect(Vec2::new(at.x, at.z), Vec2::splat(20.0), t.heading, 8.0, Some(at.y)).bare(0.4));
             }
         }
+        // The test range of the first flight: a meadow with a track to it.
+        let spot = def.lesson.as_ref().and_then(|_| {
+            let (seed, style) = (fly.seed, fly.style());
+            let height = |p: Vec2| {
+                let s = land.eval(p.x, p.y, 4.0, seed, &style);
+                let clear = town.is_none_or(|t| (t.inside(Vec3::new(p.x, 0.0, p.y)).abs() - rotorwash::city::SIZE * 0.5).max_element() > 40.0) && p.distance(camp) > 250.0 && road.points().iter().all(|r| Vec2::new(r.x, r.z).distance(p) > 40.0);
+                (clear && s.water <= 0.0 && s.wet < 0.7).then_some(s.pos.y)
+            };
+            let s = crate::lesson::find(site, height)?;
+            let mut track = Track::spline(&s.track.iter().map(|p| Vec3::new(p.x, 0.0, p.y)).collect::<Vec<_>>(), 2.1, false);
+            track.fit_heights(|x, z| land.eval(x, z, 4.0, seed, &style).pos.y, 0.25, 20.0);
+            for (at, r) in [(s.at, crate::lesson::CLEAR), (s.hide, 13.0)] {
+                fly.zones.push(render::zones::Zone::new("town", (0..16).map(|k| at + Vec2::from_angle(k as f32 * std::f32::consts::FRAC_PI_8) * r * [1.0, 0.86, 1.08, 0.93][k % 4]).collect(), 12.0));
+            }
+            fly.roads.push(track.clone());
+            Some((s, track))
+        });
         let camp = camp - site;
         def.objective.at(camp.x, camp.y);
         fly.clear_track();
@@ -988,11 +1016,17 @@ impl Rotorwash {
         let base = Vec3::new(site.x, fly.ground(site.x, site.y) - frame.wheels[0].y + 0.02, site.y);
         let camp = Plan::place(&def, base, heading, |x, z| fly.ground(x, z));
         let town_way = town.map_or(Vec::new(), |t| rotorwash::mission::route(camp.base, t.at, |x, z| fly.ground(x, z)));
+        // Along the track lies the finished ground.
+        let range = spot.map(|(s, track)| {
+            let on = |p: Vec2| Vec3::new(p.x, fly.ground(p.x, p.y), p.y);
+            rotorwash::lesson::Range { at: on(s.at), hide: on(s.hide), track: rotorwash::escort::Road::new(track.points.iter().map(|p| on(Vec2::new(p.x, p.z))).collect()) }
+        });
         let plan = with_column(with_escort(camp.clone(), &def, &road, false, &fly), &def, &road, false, &fly);
+        let plan = with_lesson(plan, &def, range.as_ref(), false, &fly);
         let bridges = rotorwash::village::bridges(&road, village, &houses);
         let plan = with_city(Plan { houses: houses.into(), bridges, decks, ..plan }, &def, town, Sortie::Camp, &town_way, &fly, opts.cars);
         let homes = plan.houses.clone();
-        let mut game = Self { before: None, plans: Default::default(), kick: 0.0, people_moved: None, team: Default::default(), riders: Default::default(), gone: [None; crate::soldiers::CIVILIANS], village, town, camp: Some(camp), mission, town_way, over: 0.0, called: None, world: World::new(cockpit.clone(), plan), road, fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 8],
+        let mut game = Self { before: None, plans: Default::default(), kick: 0.0, people_moved: None, team: Default::default(), riders: Default::default(), gone: [None; crate::soldiers::CIVILIANS], village, town, camp: Some(camp), mission, town_way, range, over: 0.0, called: None, world: World::new(cockpit.clone(), plan), road, fly, def, cockpit, views: Vec::new(), layout: None, screen: None, screen_turn: 0, screens_shown: [None; 8],
             relief: None, relief_building: None, leaving: false, wrecks: Wrecks::default(), parts: KINDS.map(rig::vehicle_parts), sparks: GpuParticles::forced(SPARKS, true), land: RefCell::new(land::Memory::with(&homes)), since_hit: 9.0, autocrew: false, wake: Wake::default(), fx: Default::default(), fx_ready: false, bodies: false, script: SeatInput::default(), pilot_fire: false, crew: [Crew::new(), Crew::new()], menu: Menu::new(), settings: Settings::default(), wrecked: 0.0, ended: 0.0, lingers: false, vr: false, gaze: None, arm: false, sounds: None, speaker: None, tape: None, message: None, bounced: (0, -1e3), spent: [false; 2], sorties: 0, cheer: 1.0, error: None, opts };
         game.views = (0..game.opts.players.clamp(1, 2)).map(|i| View { seat: Seat::from_index(i), yaw: 0.0, pitch: -0.12, prev: (0.0, -0.12), hover: None, glass: None, area: None, keyboard: i == 0, outside: false, through: false }).collect();
         if game.opts.remember { game.settings = Settings::load(); }
@@ -1053,6 +1087,7 @@ impl Rotorwash {
         let plan = self.camp.clone().unwrap_or_else(|| Plan::place(&self.def, self.world.plan.base, self.world.plan.base_heading, |x, z| self.fly.ground(x, z)));
         let plan = with_escort(plan, &self.def, &self.road, sortie == Sortie::Escort, &self.fly);
         let plan = with_column(plan, &self.def, &self.road, sortie == Sortie::Pass, &self.fly);
+        let plan = with_lesson(plan, &self.def, self.range.as_ref(), sortie == Sortie::Lesson, &self.fly);
         let plan = Plan { houses: self.world.plan.houses.clone(), bridges: self.world.plan.bridges.clone(), decks: self.world.plan.decks.clone(), village: Some(self.village).filter(|_| !self.world.plan.houses.is_empty()), ..plan };
         with_city(plan, &self.def, self.town, sortie, &self.town_way, &self.fly, self.opts.cars)
     }
@@ -1064,7 +1099,7 @@ impl Rotorwash {
         let phase = self.world.progress.phase;
         if !matches!(phase, Phase::Complete | Phase::Failed) || self.world.crashed { self.over = 0.0; return; }
         self.over += dt;
-        let next = self.settings.sortie.next().filter(|s| if s.in_town() { self.town.is_some() && self.def.protest.is_some() } else if *s == Sortie::Pass { self.def.column.is_some() } else { self.def.escort.is_some() });
+        let next = self.settings.sortie.next().filter(|s| *s != Sortie::Lesson).filter(|s| if s.in_town() { self.town.is_some() && self.def.protest.is_some() } else if *s == Sortie::Pass { self.def.column.is_some() } else { self.def.escort.is_some() });
         if self.over < if next.is_none() && phase == Phase::Complete { SAVOUR } else { ENJOY } { return; }
         if phase == Phase::Failed { self.begin(true); return; }
         let Some(next) = next else {
@@ -1094,6 +1129,9 @@ impl Rotorwash {
         if self.over <= 0.0 || self.over > SAVOUR + 1.0 { return None; }
         let left = (ENJOY - self.over).max(0.0).ceil();
         let w = &self.world;
+        if w.plan.lesson.is_some() {
+            return Some(if w.progress.phase == Phase::Failed { ("THAT WAS OUR OWN CAR".into(), format!("ONCE MORE IN {left:.0}"), false) } else { ("SHE IS APPROVED".into(), format!("NEXT: HOLD FIRE IN {left:.0}"), true) });
+        }
         let down = w.plan.targets.iter().filter(|t| t.present && !t.standing() && !t.kind.ours()).count();
         if let Some(c) = &w.plan.city {
             use rotorwash::city::Loss;
@@ -1126,10 +1164,21 @@ impl Rotorwash {
         if let Some((head, next, good)) = self.verdict() {
             line(0, head, -36.0, 66.0, if good { [0.45, 1.0, 0.55, 1.0] } else { [1.0, 0.36, 0.28, 1.0] });
             line(1, next, 40.0, 26.0, [1.0, 0.95, 0.85, 1.0]);
-        } else if let Some(m) = self.caption() { line(2, m.to_owned(), 0.0, 20.0, [1.0, 0.86, 0.45, 1.0]); }
+            return;
+        }
+        // On the first flight what to do now stands over what is said, all the time.
+        let hint = self.world.plan.lesson.as_ref().and_then(|l| {
+            let hands = if self.vr { Hands::Headset } else if self.views[0].keyboard { Hands::Keyboard } else { Hands::Pad };
+            let who = l.task().seat();
+            if self.views.len() == 1 { return crate::lesson::hint(&self.world, self.views[0].seat, hands); }
+            crate::lesson::hint(&self.world, who, hands).map(|h| format!("{}: {h}", if who == Seat::Pilot { "PILOT" } else { "GUNNER" }))
+        });
+        let low = if let Some(h) = hint { line(3, h, 0.0, 23.0, [0.55, 1.0, 0.65, 1.0]); 32.0 } else { 0.0 };
+        if let Some(m) = self.caption() { line(2, m.to_uppercase(), low, 20.0, [1.0, 0.86, 0.45, 1.0]); }
     }
 
     fn caption(&self) -> Option<&str> {
+        if let Some(l) = self.world.plan.lesson.as_ref().filter(|_| !self.world.crashed) { return l.said(self.world.computers); }
         self.sounds.as_ref().and_then(|s| s.radio.caption.as_deref())
             .or_else(|| self.message.as_ref().map(|m| m.0.as_str()))
     }
@@ -1204,9 +1253,23 @@ impl Rotorwash {
         if let (Some(new), Some(old)) = (&mut plan.traffic, before.traffic) { new.go_on(old); }
         let feet = self.fly.raise(&before.felled);
         { let mut land = self.land.borrow_mut(); land.raised(&feet); land.rebuilt(&plan.houses); }
+        let learnt = self.world.plan.lesson.as_ref().map_or(0, |l| l.at);
         let mut world = World::new(self.cockpit.clone(), plan);
-        if self.opts.hot || aloft || self.settings.skip_start_up { world = world.hot(); world.systems.park_brake = false; world.flying = Some(Seat::Pilot); }
-        if let Some(e) = world.plan.escort.as_ref().filter(|_| aloft) {
+        // What has been learnt stays learnt after a crash.
+        let mut aloft = aloft;
+        if aloft && let Some(l) = &mut world.plan.lesson {
+            l.go_to(if self.opts.at_objective { learnt.max(3) } else { learnt }, &mut world.plan.targets);
+            aloft = l.at >= 2;
+        }
+        if self.opts.hot || aloft || world.plan.lesson.is_some() || self.settings.skip_start_up { world = world.hot(); world.systems.park_brake = false; world.flying = Some(Seat::Pilot); }
+        if world.plan.lesson.is_some() && aloft {
+            // Between the pad and the test car.
+            let (car, base) = (world.plan.objective, world.plan.base);
+            let d = Vec2::new(car.x - base.x, car.z - base.z).normalize_or(Vec2::NEG_Y);
+            let at = Vec2::new(car.x, car.z) - d * 330.0;
+            world.body = rotorwash::flight::Body::parked(Vec3::new(at.x, self.fly.ground(at.x, at.y).max(car.y) + 60.0, at.y), -d.x.atan2(-d.y));
+            in_the_air(&mut world);
+        } else if let Some(e) = world.plan.escort.as_ref().filter(|_| aloft) {
             // Behind the car, over the road.
             let (at, way) = e.road.at(0.0);
             let at = Vec2::new(at.x, at.z) - way * 260.0 + way.perp() * 60.0;
@@ -2677,13 +2740,13 @@ impl Game for Rotorwash {
                 self.world.prev_tads = self.world.tads;
                 Ok(format!("{:?}", self.world.tads))
             }
-            // Hang BACK metres behind the car they escort, or the first of the column, and UP above it,
+            // Hang BACK metres behind the car they escort or test, or the first of the column, and UP above it,
             // the sight on it; before it and facing it when BACK is negative. Or by target K.
             ["beside", back, up, which @ ..] => {
                 let f = |s: &str| s.parse::<f32>().map_err(|_| format!("beside: {s} is not a number"));
                 let car = match which {
                     [k] => k.parse::<usize>().ok().and_then(|k| self.world.plan.targets.get(k)).ok_or("no such target")?,
-                    _ => { let w = &self.world.plan; let k = w.escort.as_ref().map(|e| e.car).or_else(|| Some(w.column.as_ref()?.head(&w.targets)?.0)).ok_or("nobody on the road")?; &w.targets[k] }
+                    _ => { let w = &self.world.plan; let k = w.escort.as_ref().map(|e| e.car).or(w.lesson.as_ref().map(|l| l.car)).or_else(|| Some(w.column.as_ref()?.head(&w.targets)?.0)).ok_or("nobody on the road")?; &w.targets[k] }
                 };
                 let (at, ahead) = (car.pos, Quat::from_rotation_y(-car.heading) * Vec3::NEG_Z);
                 let to = at - ahead * f(back)?;

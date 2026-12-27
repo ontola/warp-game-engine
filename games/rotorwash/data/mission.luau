@@ -89,6 +89,96 @@ return {
 				{ kind = "rocket", at = 0.88, from = "right", intel = "exact" },
 			},
 		},
+		-- The first flight: the new machine's engineer talks along while the crew
+		-- finds out what it does (src/lesson.rs). Each step waits until it has
+		-- worked; `other`, if given, is said instead of `lines` when the computer sits in the
+		-- seat whose task it is. `range`: metres `ahead` of the test car, as seen
+		-- from the pad, and to its `right`.
+		lesson = {
+			name = "The New Machine",
+			briefing = "The workshop has a new helicopter, and the best crew gets it first. Take it out to the test range. No scratches.",
+			steps = {
+				{ task = "lift", lines = {
+					"ENGINEER: Good morning, Duo. Everything you know about helicopters? Forget it.",
+					"GUNNER: We have four thousand hours.",
+					"ENGINEER: Not in mine. Lift her off. Gently. And no scratches.",
+				}, other = {
+					"ENGINEER: Good morning, Duo. Everything you know about helicopters? Forget it.",
+					"PILOT: We have four thousand hours.",
+					"ENGINEER: Not in mine. And no scratches.",
+				} },
+				{ task = "hold", lines = {
+					"ENGINEER: Now let go of the sticks.",
+					"GUNNER: Let go? Of a helicopter?",
+				} },
+				{ task = "fly", lines = {
+					"ENGINEER: See? She stays where you leave her.",
+					"ENGINEER: My driver is waiting out on the test range. Go and say hello.",
+				}, other = {
+					"PILOT: Hands off. She just hangs there. I don't like it.",
+					"ENGINEER: You will. My driver is waiting out on the test range.",
+				} },
+				{ task = "stop", lines = {
+					"DRIVER: I can hear you! Stop next to me, please. Next to me. Not on me.",
+				} },
+				{ task = "find", lines = {
+					"SHIELD: Duo, Shield. Our car is hidden somewhere round that range. Find us, and the beer is on us.",
+					"ENGINEER: Use the camera. It cost more than my house.",
+				}, other = {
+					"SHIELD: Duo, Shield. Our car is hidden somewhere round that range. Find us, and the beer is on us.",
+					"GUNNER: Keep her still. I'm looking.",
+				} },
+				{ task = "gun", lines = {
+					"SHIELD: All right, all right. First round is ours.",
+					"ENGINEER: There are two old trucks behind my driver. Those you may shoot. Only those.",
+				}, other = {
+					"GUNNER: Got them. Behind the trees. Cheers, Shield.",
+					"ENGINEER: Now the gun. Two old trucks. Only those, please.",
+				} },
+				{ task = "tag", lines = {
+					"ENGINEER: Forty euros a shot. I counted.",
+					"ENGINEER: Now the old tank. Bullets do nothing to it. Tag it for the missile.",
+				}, other = {
+					"ENGINEER: Forty euros a shot. I counted.",
+					"GUNNER: I'll tag the old tank for you.",
+				} },
+				{ task = "hellfire", lines = {
+					"ENGINEER: Now point her nose at it and fire. The missile does the rest.",
+				}, other = {
+					"PILOT: I see your tag. Turning in.",
+				} },
+				{ task = "rockets", lines = {
+					"GUNNER: Worth every cent.",
+					"ENGINEER: That was ninety thousand. The rockets are cheaper. Try those on the last two trucks.",
+				}, other = {
+					"ENGINEER: That was ninety thousand. In four seconds.",
+				} },
+				{ task = "raid", lines = {
+					"DRIVER: Er, Duo? Three pick-ups are coming down the track. Are those yours?",
+					"COMMAND: Negative. Bandits, and they want that car. Stop them!",
+					"ENGINEER: But she hasn't been approved yet!",
+					"COMMAND: She has now.",
+				} },
+				{ task = "done", lines = {
+					"DRIVER: Thank you, Duo. I would like to go home now.",
+					"ENGINEER: Eleven scratches. Eleven!",
+					"COMMAND: Test flight over. We need you above the town. This one is real.",
+				} },
+			},
+			caught = {
+				"ENGINEER: See that? She does that by herself. You're welcome.",
+				"ENGINEER: That was the ground. She knows where it is.",
+				"ENGINEER: She saved you again. I'm not counting. I am counting.",
+			},
+			range = {
+				{ task = "gun", kind = "truck", ahead = 96, right = -12, heading = 70 },
+				{ task = "gun", kind = "truck", ahead = 110, right = 16, heading = 100 },
+				{ task = "hellfire", kind = "armour", ahead = 118, right = 52, heading = 200 },
+				{ task = "rockets", kind = "truck", ahead = 104, right = -62, heading = 20 },
+				{ task = "rockets", kind = "truck", ahead = 92, right = -76, heading = 60 },
+			},
+			raiders = 3, speed = 13,
+		},
 		-- The army comes up the same road, to the house where the VIP hides
 		-- (src/column.rs). The `line` drives `gap` metres apart from `at`, a share
 		-- of the road. A wreck holds up those behind it for a while; one at

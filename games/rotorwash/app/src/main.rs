@@ -30,6 +30,7 @@ mod game;
 mod hands;
 mod kit;
 mod land;
+mod lesson;
 mod menu;
 mod posture;
 mod models;
@@ -71,7 +72,7 @@ fn main() -> Result<(), String> {
         clouds: !vr,
         hot: has("--hot"),
         at_objective: has("--at-objective"),
-        sortie: match (has("--city"), has("--escort")) { _ if has("--guns") => Some(menu::Sortie::Guns), _ if has("--pass") => Some(menu::Sortie::Pass), _ if has("--camp") => Some(menu::Sortie::Camp), _ if has("--protest") => Some(menu::Sortie::Protest), (true, _) => Some(menu::Sortie::City), (_, true) => Some(menu::Sortie::Escort), _ => None },
+        sortie: match (has("--city"), has("--escort")) { _ if has("--learn") => Some(menu::Sortie::Lesson), _ if has("--guns") => Some(menu::Sortie::Guns), _ if has("--pass") => Some(menu::Sortie::Pass), _ if has("--camp") => Some(menu::Sortie::Camp), _ if has("--protest") => Some(menu::Sortie::Protest), (true, _) => Some(menu::Sortie::City), (_, true) => Some(menu::Sortie::Escort), _ => None },
         cars: arg("--cars").map_or(Ok(1200), |s| s.parse().map_err(|_| "--cars N"))?,
         people: arg("--people").map(|s| s.parse().map_err(|_| "--people N")).transpose()?,
         remember: arg("--do").is_none() && arg("--frames").is_none(),

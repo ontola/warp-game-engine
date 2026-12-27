@@ -232,6 +232,8 @@ impl Sounds {
                 Event::Rocket { pos } => { self.play("missile", &[], far(pos, 70.0, 0.0)); }
                 Event::Incoming { pos } => { self.threat = 0.0; self.play("missile", &[], far(pos, 110.0, 0.0)); }
                 Event::Pointed { .. } | Event::SpotTagged { .. } => { self.play("mark", &[], Play::default()); }
+                Event::Learnt => { self.play("lock", &[], Play::default().db(-2.0)); }
+                Event::Caught => { self.play("mark", &[], Play::default().db(3.0)); }
                 Event::Shaken { .. } => { self.play("lock", &[], Play::default().db(-6.0)); }
                 Event::RocketBurst { pos } => { self.play("explosion", &[], far(pos, 150.0, 2.0)); }
                 Event::Burst { pos } => { self.play("explosion", &[], far(pos, 190.0, 3.0)); }

@@ -194,7 +194,7 @@ impl Crew {
             input.take_controls = true;
         }
         if world.flying == Some(me) && s.nr > 0.9 && !s.rotor_brake {
-            if lead(world).is_none() && world.plan.city.is_none() && destination(world).2.is_some() && self.hold.is_none() && self.search.is_none() {
+            if lead(world).is_none() && world.plan.city.is_none() && world.plan.lesson.is_none() && destination(world).2.is_some() && self.hold.is_none() && self.search.is_none() {
                 self.search = Some(HoldSearch::new(Vec2::new(world.body.pos.x, world.body.pos.z), quarry(world)));
             }
             // A spot a tick: the whole search at once is a frame of 50 ms.
@@ -258,6 +258,24 @@ impl Crew {
             if !s.mfd[1][0] { self.press(world, me, "mfd_l", input); } else if !s.mfd[1][1] { self.press(world, me, "mfd_r", input); }
         }
         if world.sight == Sight::Tads { self.press(world, me, "sight", input); }
+        // In the lesson it does what is asked, after a moment.
+        if let Some(l) = &world.plan.lesson {
+            use crate::lesson::Task;
+            let to = l.subject(&world.plan.targets) + Vec3::Y * 1.2 - world.body.point(world.eye(me));
+            match l.task() {
+                Task::Find | Task::Tag => {
+                    self.pause += dt;
+                    // It looks about for a while first.
+                    let way = world.body.rot.inverse() * to.normalize();
+                    let off = if self.pause < 5.0 { Vec2::new(0.6 - 0.12 * self.pause, 0.0) } else { Vec2::ZERO };
+                    input.look = crate::turret_direction(crate::angles(way) + off);
+                    if l.task() == Task::Tag && self.pause > 6.0 && world.pointed.is_none() { input.point = true; self.pause = 5.0; }
+                    return;
+                }
+                Task::Gun | Task::Raid => {}
+                _ => { self.pause = 0.0; return; }
+            }
+        }
         // What a person left locked it lets go: it aims with its helmet.
         if world.locked().is_some() { input.lock = true; return; }
         // Weapons live once airborne and on the way.
@@ -710,6 +728,14 @@ pub fn in_the_gunners_arc(world: &World, ground: &dyn Ground) -> bool {
 
 fn wrap(a: f32) -> f32 { (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI }
 
+/// How the machine flies itself out of trouble: upright, slower and up.
+pub(crate) fn recover(world: &World, ground: &dyn Ground) -> SeatInput {
+    let mut input = SeatInput::default();
+    let here = Vec2::new(world.body.pos.x, world.body.pos.z);
+    fly(world, ground, Some((here, ground.height(here.x, here.y) + 40.0)), None, Helm { person: false, urge: 0.0 }, &mut input);
+    input
+}
+
 /// Where the AI pilot is going and how high: the next waypoint, or the hold
 /// point short of the objective (facing it) once past the route.
 fn destination(world: &World) -> (Vec2, f32, Option<Vec2>) { destination_for(world, world.progress.waypoint) }
@@ -775,6 +801,13 @@ fn destination_for(world: &World, waypoint: usize) -> (Vec2, f32, Option<Vec2>) 
         // Shot at badly it backs off, higher, until that has worn off.
         let hurt = ((world.damage - 0.15) / 0.3).clamp(0.0, 1.0);
         return (prey - way * (back + 260.0 * hurt) + way.perp() * 110.0, 45.0 + 40.0 * hurt, Some(prey));
+    }
+    if let Some(l) = &world.plan.lesson {
+        // Beside the test car, with what it is about before the nose.
+        let at = l.subject(&world.plan.targets);
+        let (at, car) = (Vec2::new(at.x, at.z), Vec2::new(world.plan.objective.x, world.plan.objective.z));
+        let out = (here - car).normalize_or(Vec2::Y);
+        return (car + out * 170.0, 45.0, Some(at));
     }
     if let Some(c) = lead(world) {
         // On the road before them, facing them.
@@ -922,7 +955,7 @@ fn fly(world: &World, ground: &dyn Ground, hold: Option<(Vec2, f32)>, about: Opt
     // Both the slide and the height kept there come in gradually: a switch
     // at some distance would send it to and fro across it.
     let there = 1.0 - crate::flight::smooth(WEAVE, WEAVE * 3.0, here.distance(to));
-    if let Some(f) = face.filter(|_| lead(world).is_none() && world.plan.city.is_none()) {
+    if let Some(f) = face.filter(|_| lead(world).is_none() && world.plan.city.is_none() && world.plan.lesson.is_none()) {
         let phase = world.tick as f32 / crate::TICK_HZ / WEAVE_SECONDS * std::f32::consts::TAU;
         to += (f - to).normalize_or(Vec2::NEG_Y).perp() * WEAVE * there * phase.sin();
     }
