@@ -123,6 +123,8 @@ impl Sounds {
                 merged.insert(k.clone(), v.clone());
             }
         }
-        toml::Value::Table(merged).try_into().map_err(|e| format!("engine sound '{id}': {e}"))
+        let sound: EngineSound = toml::Value::Table(merged).try_into().map_err(|e| format!("engine sound '{id}': {e}"))?;
+        if let Some(e) = &sound.engine { e.validate().map_err(|e| format!("engine sound '{id}': {e}"))?; }
+        Ok(sound)
     }
 }

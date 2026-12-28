@@ -60,6 +60,8 @@ Sideways cars can knock over roadside markers and [spectators](roadside-crowds.m
 
 Sideways draws a new route and season on desktop and web. The season sets tree colours, ground cover, snow on the ground and the snow line on distant mountains. Both HDR and procedural skies include the mountain ranges. The nearer wooded hills remain geometry. Woodland ferns and seasonal plants bend under passing cars. The timing gates have flags, marked towers and folding boards that cars can knock over.
 
+[Engine sound](audio.md#gas-engines) in Sideways and Collateral Damage computes the whole engine as moving gas, for every driven car. Distant traffic and browser rivals keep the cheaper pulse model.
+
 [Tyre sound](audio.md#tyre-sound) in Sideways and Collateral Damage uses the shared contact and slip telemetry. The pitch changes with speed and traction. Loose surfaces add a low gravel rumble and wet surfaces damp the rubber squeal.
 
 Distant and medium stadium spectators have a narrower chest and continuous trouser legs that bend around a shared knee. The `human_lod` example captures both body transitions from the front and side.

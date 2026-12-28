@@ -82,7 +82,7 @@ Climb, tower of coins). No template: `engine/crates/warp/starter/` (same as
 | Sky, daylight, clouds | `render::sky`, `daylight`, `atmosphere` | `engine/docs/atmosphere.md` |
 | GPU spider swarm, sprites, rigid-part animation | `render::swarm`, `sprites`, `baked_animation` | `engine/docs/motion.md` |
 | Body motion, CC0 mocap clips | `body` crate | `engine/docs/animation.md` |
-| Synth, engine voice, tyre sound, samples | `audio` crate | `engine/docs/audio.md` |
+| Synth, engine voice (29 engines, four to twelve cylinders), tyre sound, samples | `audio` crate | `engine/docs/audio.md` |
 | Music beat | `beat` crate | `engine/docs/beat.md` |
 | Buildings from glTF/IFC, room light | `architecture` crate | `engine/docs/architecture.md` |
 | Round results, roster changes, menus | `app::round_flow`, `session::RoundRoster`, `app::ui` | `engine/docs/game-api.md` |

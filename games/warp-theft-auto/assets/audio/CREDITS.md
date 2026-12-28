@@ -61,3 +61,31 @@ Edited from the public high-quality previews linked by the creators' Freesound p
 | panic_cry.10 | high, two-part shriek | [Short Burst Screams (Girl) by ericnorcross81](https://freesound.org/people/ericnorcross81/sounds/575675/) | 0.016–0.732 s |
 | panic_cry.11 | quick unvoiced gasp | [frightened inhale breathing by serbanel73](https://freesound.org/people/serbanel73/sounds/835484/) | 3.317–3.741 s |
 | panic_cry.12 | short rounded voiced gasp | [surprise_gasps.wav by esperar](https://freesound.org/people/esperar/sounds/171942/) | 1.464–1.948 s |
+
+## Engine sound: Glasspack
+
+The car engines are computed by [Glasspack](https://github.com/bandits-sf/glasspack), used under the MIT licence:
+
+```text
+MIT License
+
+Copyright (c) 2026 Nathan Spady
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

@@ -1,0 +1,12 @@
+[package]
+name = "glasspack"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Glasspack's engine sound core (C++, by Nathan Spady) with a safe Rust interface"
+
+[dependencies]
+serde_json.workspace = true
+
+[build-dependencies]
+cc = "1"

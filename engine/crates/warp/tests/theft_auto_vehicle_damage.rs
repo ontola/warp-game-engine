@@ -256,7 +256,7 @@ fn losing_the_driver_keeps_one_motor_until_the_next_deliberate_exit() {
     tick(&mut game, Controls::default(), 5);
     game.luau(r#"
         local c=state.fleet.vehicles[2]
-        assert(c.owner==1 and not c.passenger and c.voice)
+        assert(c.owner==1 and not c.passenger and c.voice and c.voiceFull)
         state.originalVoice=c.voice
         c.speed,c.rpm=6,4200
         player_left(players.get(1))

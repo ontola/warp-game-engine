@@ -1,6 +1,7 @@
 //! Kern audio. Engine sound is synthesised from the running engine rather
 //! than played back, after Ange Yaghi's engine-sim: `engine` is a cheap
-//! pulse-and-waveguide voice for every car, `fluid` (ES3D-style) solves the
+//! pulse-and-waveguide voice for every car, `gas` (Glasspack) computes the
+//! whole engine for the cars people drive, and the older `fluid` (ES3D-style) solves the
 //! gas dynamics in the headers and pipe for the cars closest to a listener.
 //! Everything is deterministic and runs offline too. Applications provide
 //! their voice presets and can render WAVs and spectrograms for testing.
@@ -14,6 +15,7 @@ pub mod dsp;
 pub mod engine;
 pub mod es;
 pub mod fluid;
+pub mod gas;
 pub mod mix;
 pub mod muffler;
 pub mod sfx;
@@ -35,6 +37,7 @@ pub fn set_muted(muted: bool) { MUTED.store(muted, std::sync::atomic::Ordering::
 pub fn muted() -> bool { MUTED.load(std::sync::atomic::Ordering::Relaxed) }
 
 pub use engine::{Controls, EngineSound, EngineVoice, Model};
+pub use gas::GasEngine;
 pub use mix::{Mixer, Placement};
 pub use muffler::MufflerGeometry;
 pub use sounds::Sounds;

@@ -1,4 +1,7 @@
--- Each rally engine fires into its own headers and a lined expansion chamber.
+-- `engine` picks the engine that is computed as moving gas (audio.md, "Engine
+-- sound"). The other keys describe the
+-- cheaper pulse model, for the rivals in the browser and `--sound pulse`: each
+-- rally engine fires into its own headers and a lined expansion chamber.
 -- The EJ3 reference below uses engine-sim's recorded impulse response instead.
 --
 -- When an edit applies: at the next stage (the game's sound starts again
@@ -77,6 +80,7 @@ return {
 			-- Lancia-like: the classic 2.0 l turbo four, a hard edge at full throttle.
 			asti = {
 				name = "Asti Stradale inline 4 turbo",
+				engine = { gas = "inline-4-rally", redline = 7600.0, gain = 1.4 },
 				headers = {0.55, 0.58, 0.58, 0.55},
 				pipe = 3.3,
 				exhaust = 0.54,
@@ -92,6 +96,7 @@ return {
 			-- half orders (2.5 per revolution).
 			mv6 = {
 				name = "MV6 inline 5 turbo",
+				engine = { gas = "inline-5-rally", redline = 7600.0, gain = 1.65 },
 				cylinders = 5,
 				firing_order = {1, 2, 4, 5, 3},
 				headers = {0.52, 0.56, 0.60, 0.56, 0.52},
@@ -111,6 +116,7 @@ return {
 			-- so the pulses reach the collector unevenly: the boxer burble.
 			toyama = {
 				name = "Toyama XR flat 4 turbo",
+				engine = { gas = "boxer-4", redline = 7600.0, gain = 2.2 },
 				firing_order = {1, 3, 2, 4},
 				headers = {0.48, 0.48, 0.98, 0.98},
 				pipe = 3.1,

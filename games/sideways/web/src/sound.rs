@@ -1,4 +1,4 @@
-//! The race's pulse exhaust and tyres through Warp's portable speaker. The
+//! The race's engines and tyres through Warp's portable speaker. The
 //! single audio callback also works in a Game Room worker without native threads.
 use audio::stream::CarInput;
 use audio::{Mixer, Placement, Source};
@@ -72,7 +72,9 @@ impl Sound {
         let voices = race
             .players
             .iter()
-            .map(|p| presets.for_car(p.car_id))
+            // One worker renders the picture's game code and this sound: the
+            // full engine model for the players' cars, the cheap one for rivals.
+            .map(|p| presets.for_car(p.car_id).map(|s| { let model = if p.rival { audio::Model::Pulse } else { s.model() }; (s, model) }))
             .collect::<Result<Vec<_>, _>>()?;
         let feed = Arc::new(Mutex::new(Feed {
             paused: true,
@@ -81,8 +83,8 @@ impl Sound {
         let source_feed = Arc::clone(&feed);
         let speaker = app::sound::open(move |sample_rate, _| {
             let mut mixer = Mixer::new(sample_rate);
-            for (i, voice) in voices.into_iter().enumerate() {
-                mixer.add_car(voice, i as u32 + 1);
+            for (i, (voice, model)) in voices.into_iter().enumerate() {
+                mixer.add_car_model(voice, i as u32 + 1, model);
             }
             Box::new(RacingSource {
                 mixer,

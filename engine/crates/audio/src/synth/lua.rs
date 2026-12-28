@@ -196,19 +196,21 @@ fn api(lua: &Lua, g: &Table) -> mlua::Result<()> {
 
     g.raw_set("engine", lua.create_function(|lua, args: Variadic<Value>| {
         use mlua::{FromLua, LuaSerdeExt};
-        let (car, muffler) = match args.first() {
+        let (car, muffler, gas) = match args.first() {
+            // engine({gas = "inline-4", redline = 6800}, ...): vendor/glasspack's model.
+            Some(value @ Value::Table(t)) if t.contains_key("gas")? => (String::new(), None, Some(lua.from_value(value.clone())?)),
             Some(value @ Value::Table(_)) => {
                 let settings: ExhaustSettings = lua.from_value(value.clone())?;
-                (settings.model, Some(settings.muffler))
+                (settings.model, Some(settings.muffler), None)
             }
-            Some(value) if !value.is_nil() => (String::from_lua(value.clone(), lua)?, None),
-            _ => (String::new(), None),
+            Some(value) if !value.is_nil() => (String::from_lua(value.clone(), lua)?, None, None),
+            _ => (String::new(), None, None),
         };
-        let unit = Unit::Engine { car, fluid: false, muffler, spec: Default::default() };
+        let unit = Unit::Engine { car, fluid: false, muffler, gas, spec: Default::default() };
         let ins = inputs(&unit, args.get(1..).unwrap_or(&[]))?;
         Ok(push(lua, unit, ins))
     })?)?;
-    add_set::<String>(lua, g, "engine_fluid", |c| Ok(Unit::Engine { car: c.unwrap_or_default(), fluid: true, muffler: None, spec: Default::default() }))?;
+    add_set::<String>(lua, g, "engine_fluid", |c| Ok(Unit::Engine { car: c.unwrap_or_default(), fluid: true, muffler: None, gas: None, spec: Default::default() }))?;
     add_fixed(lua, g, "tyres", Unit::Tyres)?;
     // The patch itself.
     g.raw_set("param", lua.create_function(|lua, (name, default): (String, Option<f32>)| {

@@ -56,7 +56,10 @@ impl Patch {
         for (k, n) in self.nodes.iter().enumerate() {
             let names = n.unit.inputs();
             if n.inputs.len() > names.len() { return Err(format!("{}: node {k} ({}) takes {} inputs ({}), got {}", self.name, n.unit.name(), names.len(), names.join(", "), n.inputs.len())); }
-            if let Unit::Engine { car, fluid, muffler: Some(geometry), spec } = &n.unit {
+            if let Unit::Engine { gas: Some(gas), .. } = &n.unit {
+                gas.validate().map_err(|e| format!("{}: node {k} (engine): {e}", self.name))?;
+            }
+            if let Unit::Engine { car, fluid, muffler: Some(geometry), gas: None, spec } = &n.unit {
                 if *fluid { return Err(format!("{}: node {k}: muffler geometry requires the pulse engine", self.name)); }
                 if spec.0.is_none() && super::units::engine_spec(car).is_none() {
                     return Err(format!("{}: node {k}: unknown engine preset '{car}'", self.name));
