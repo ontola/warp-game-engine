@@ -8,6 +8,7 @@ description = "Kern's audio: physically inspired engine sound synthesis (after e
 [dependencies]
 lewton = "0.10"
 claxon = "0.4"
+glasspack = { path = "../../vendor/glasspack" }
 serde.workspace = true
 toml.workspace = true
 vfs = { path = "../vfs" }
@@ -23,10 +24,17 @@ js-sys = { version = "0.3", optional = true }
 wasm-bindgen = { version = "0.2", optional = true }
 web-sys = { version = "0.3", optional = true, features = ["DedicatedWorkerGlobalScope", "WorkerGlobalScope"] }
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [features]
 device = ["dep:cpal", "dep:js-sys", "dep:wasm-bindgen", "dep:web-sys"]
 # Patches written in Luau, and the warp-audio render tool.
 luau = ["dep:mlua"]
+
+[[example]]
+name = "engine_drive"
+required-features = ["luau"]
 
 [[bin]]
 name = "warp-audio"

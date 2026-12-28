@@ -19,6 +19,7 @@
 use crate::dsp::{Biquad, Delay, Kind, Noise, approach, smoothstep};
 use crate::es::{Synth, SynthParams};
 use crate::fluid::{FluidEngine, Geometry};
+use crate::gas::{GasEngine, GasVoice};
 use crate::muffler::{Muffler, MufflerGeometry};
 use serde::Deserialize;
 
@@ -50,6 +51,11 @@ pub struct EngineSound {
     /// sections replace the common pipe delay and impulse-response synth.
     #[serde(default)]
     pub muffler: Option<MufflerGeometry>,
+    /// The engine for [`Model::Gas`], the model such a voice runs by default.
+    /// It has its own dimensions and level: the rest of this table is for
+    /// the other models.
+    #[serde(default)]
+    pub engine: Option<GasEngine>,
     /// Cycle-to-cycle combustion variation at idle and at the limiter.
     pub roughness: [f32; 2],
     /// Flow noise riding on each blowdown pulse, as a share of the pulse.
@@ -105,6 +111,14 @@ pub enum Model {
     Pulse,
     /// Gas dynamics in the cylinders, headers and pipe (`fluid`): costly.
     Fluid,
+    /// The whole engine as moving gas (`gas`): `EngineSound::engine`. About
+    /// a tenth of a processor core. Without an engine there, the pulse model.
+    Gas,
+}
+
+impl EngineSound {
+    /// The model this sound is made for.
+    pub fn model(&self) -> Model { if self.engine.is_some() { Model::Gas } else { Model::Pulse } }
 }
 
 /// What the game tells the voice, at any rate (it is smoothed per sample).
@@ -165,11 +179,13 @@ pub struct EngineVoice {
     prev_throttle: f32,
     crack: f32,
     fluid: Option<FluidEngine>,
+    gas: Option<Box<GasVoice>>,
 }
 
 impl EngineVoice {
     pub fn new(spec: EngineSound, sr: f32, seed: u32) -> EngineVoice {
-        EngineVoice::with_model(spec, sr, seed, Model::Pulse)
+        let model = spec.model();
+        EngineVoice::with_model(spec, sr, seed, model)
     }
 
     pub fn with_model(spec: EngineSound, sr: f32, seed: u32, model: Model) -> EngineVoice {
@@ -205,6 +221,7 @@ impl EngineVoice {
             Some(m) => ExhaustVoice::Muffler(m),
             None => ExhaustVoice::Synth(Synth::new(spec.synth.clone(), sr, seed)),
         };
+        let gas = spec.engine.as_ref().filter(|_| model == Model::Gas).and_then(|e| GasVoice::new(e, sr, seed)).map(Box::new);
         EngineVoice {
             sr,
             dt: 1.0 / sr,
@@ -230,6 +247,7 @@ impl EngineVoice {
             prev_throttle: 0.0,
             crack: 0.0,
             fluid,
+            gas,
             spec,
         }
     }
@@ -239,7 +257,7 @@ impl EngineVoice {
     }
 
     pub fn model(&self) -> Model {
-        if self.fluid.is_some() { Model::Fluid } else { Model::Pulse }
+        if self.gas.is_some() { Model::Gas } else if self.fluid.is_some() { Model::Fluid } else { Model::Pulse }
     }
 
     /// Pipe cell updates so far (fluid model), for cost reports.
@@ -254,6 +272,10 @@ impl EngineVoice {
 
     /// Add this voice into `out` (mono), `gain` times.
     pub fn render_add(&mut self, out: &mut [f32], gain: f32) {
+        if let Some(gas) = &mut self.gas {
+            gas.render_add(out, gain, self.target);
+            return;
+        }
         let sr = self.sr;
         let dt = self.dt;
         // Per block: filters that follow slow state.

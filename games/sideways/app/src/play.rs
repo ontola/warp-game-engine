@@ -276,7 +276,7 @@ fn args(args: &[String]) -> Result<Args, String> {
         debug_ui:args.iter().any(|a|a=="--debug-ui"),debug_ui_script:value("--debug-ui-script"),
         start_paused:args.iter().any(|a|a=="--start-paused"),
         // Hidden smoke runs stay silent unless asked.
-        sound: crate::audio_out::Mode::parse(&opt("--sound", if smoke_frames > 0 { "off" } else { "pulse" }))? })
+        sound: crate::audio_out::Mode::parse(&opt("--sound", if smoke_frames > 0 { "off" } else { "gas" }))? })
 }
 
 /// What a first-round scene depends on besides the fixed seed: the race

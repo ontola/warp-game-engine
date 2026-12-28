@@ -11,9 +11,11 @@ const RAW: &str = r#"
 "#;
 
 fn exhaust_bands(source: &str, rpm: f32, throttle: f32, load: f32) -> (f32, f32) {
-    let patch = synth::lua::load("motor", source)
-        .unwrap()
-        .remove(0)
+    // The pulse model of the game's file, or the only patch of another.
+    let mut patches = synth::lua::load("motor", source).unwrap();
+    let k = patches.iter().position(|p| p.name == "motor_far").unwrap_or(0);
+    let patch = patches
+        .swap_remove(k)
         .compile()
         .unwrap();
     let (tx, mut mix) = synth::mixer(synth::Layout::mono(), 1, RATE as f32);
@@ -43,7 +45,7 @@ fn exhaust_bands(source: &str, rpm: f32, throttle: f32, load: f32) -> (f32, f32)
 
 #[test]
 fn authored_muffler_geometry_survives_patch_serialization_and_edits() {
-    let load = |source: &str| synth::lua::load("motor", source).unwrap().remove(0);
+    let load = |source: &str| synth::lua::load("motor", source).unwrap().into_iter().find(|p| p.name == "motor_far").unwrap();
     let production = load(MOTOR);
     let encoded = serde_json::to_string(&production).unwrap();
     let restored: synth::Patch = serde_json::from_str(&encoded).unwrap();
@@ -68,6 +70,8 @@ fn authored_muffler_geometry_survives_patch_serialization_and_edits() {
         MOTOR.replace("chamber_length = 0.49", "chamber_length = -1"),
         MOTOR.replace("packing = 0.72", "packing = 0/0"),
         MOTOR.replace("chamber_diameter", "chamber_radius"),
+        MOTOR.replace("gas = \"boxer-4\"", "gas = \"boxer-5\""),
+        MOTOR.replace("redline = 7100", "redline = 0"),
         MOTOR.replace("inline_four", "nonexistent_car"),
     ] {
         assert!(synth::lua::load("motor", &invalid).is_err());
@@ -134,7 +138,8 @@ fn street_muffler_preserves_engine_body_and_attenuates_hiss() {
         let (body, hiss) = exhaust_bands(MOTOR, rpm, throttle, load);
         assert!(raw_body > 0.0 && raw_hiss > 0.0);
         if load >= 0.0 {
-            assert!(body > raw_body * 0.25, "lost low engine notes at {rpm} RPM");
+            // The patch is trimmed by 7 dB, a fifth of the power, on top.
+            assert!(body > raw_body * 0.25 * 0.2, "lost low engine notes at {rpm} RPM");
         } else {
             // At fixed RPM, lifting off leaves audible pumping pulses while
             // the combustion component falls with the available torque.
@@ -209,4 +214,24 @@ fn packaged_street_recordings_play_spatially_and_the_pistol_keeps_its_synth_fall
     let (left, near) = near_or_far(2.);
     let (_, far) = near_or_far(40.);
     assert!(near > 0.004 && near > left * 1.2 && near > far * 2., "{left}, {near}, {far}");
+}
+
+#[test]
+fn gas_engines_answer_the_throttle_and_sit_level_with_their_far_pulse_model() {
+    let family = synth::lua::load("motor", MOTOR).unwrap();
+    let level = |name: &str, rpm: f32, throttle: f32| {
+        let patch = family.iter().find(|p| p.name == name).unwrap_or_else(|| panic!("no patch {name}"));
+        let samples = patch.voice(&[("rpm", rpm), ("throttle", throttle), ("load", throttle * 0.8)], 41, RATE as f32).render_all(1.2);
+        assert!(samples.iter().all(|s| s.is_finite()), "{name}");
+        20.0 * analysis::rms(&samples[RATE / 2..]).log10()
+    };
+    for (name, idle, limit) in [("motor", 950., 7100.), ("motor_sport", 850., 7400.), ("motor_wagon", 800., 5500.),
+                                ("motor_hatch", 900., 6800.), ("motor_mv6", 1000., 8400.), ("motor_van", 750., 5000.)] {
+        // Averaged over the rev range: an exhaust resonates at some speeds.
+        let pull = |name: &str| [0.45, 0.6, 0.75, 0.9].iter().map(|x| level(name, limit * x, 1.0)).sum::<f32>() / 4.0;
+        let (near, far) = (pull(name), pull(&format!("{name}_far")));
+        // A car that comes close changes from one model to the other.
+        assert!((near - far).abs() < 6.0, "{name}: {near:.1} dB beside {far:.1} dB far away");
+        assert!(level(name, idle, 0.0) < near - 6.0, "{name} idles too loud");
+    }
 }

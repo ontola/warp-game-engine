@@ -88,6 +88,8 @@ pub enum Unit {
         car: String,
         #[serde(default)] fluid: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")] muffler: Option<crate::MufflerGeometry>,
+        /// The engine computed as moving gas; `car` and `muffler` do not apply.
+        #[serde(default, skip_serializing_if = "Option::is_none")] gas: Option<crate::GasEngine>,
         #[serde(skip)] spec: EngineSpec,
     },
     /// Tyres on the stage: roll, slide, gravel, grass, splash. Inputs:
@@ -151,7 +153,7 @@ pub const UNITS: &[(&str, &[&str], &str)] = &[
     ("pluck", &["x", "freq", "decay", "brightness"], "Karplus-Strong string."),
     ("hold", &["x", "trig"], "Sample and hold on a rising trigger."),
     ("rand", &["lo", "hi"], "A random value per voice (per-shot variation)."),
-    ("engine", &["rpm", "throttle", "load", "cut", "gear", "speed"], "A car engine by preset ID or by preset and muffler geometry."),
+    ("engine", &["rpm", "throttle", "load", "cut", "gear", "speed"], "A car engine by preset ID, by preset and muffler geometry, or by gas engine."),
     ("tyres", &["speed", "slip", "contact", "loose", "soft", "wet"], "Tyres: rolling, sliding, gravel, grass and splash."),
     ("expr", &["a", "b", "c", "d", "e", "f"], "Per-sample formula of t, sr and its named inputs."),
 ];
@@ -262,7 +264,11 @@ impl State {
                 State::Expr { slots: e.slots(), e, t: 0.0 }
             }
             Unit::Rand => { let mut r = Noise::new(seed); r.unit(); State::Rand { u: r.unit() } }
-            Unit::Engine { car, fluid, muffler, spec } => {
+            Unit::Engine { gas: Some(gas), .. } => State::Engine(engine_spec("inline_four").map(|base| {
+                let sound = crate::EngineSound { engine: Some(gas.clone()), gain: 1.0, ..(*base).clone() };
+                Box::new(crate::engine::EngineVoice::new(sound, sr, seed))
+            })),
+            Unit::Engine { car, fluid, muffler, gas: None, spec } => {
                 let spec = spec.0.clone().or_else(|| engine_spec(car));
                 let model = if *fluid { crate::Model::Fluid } else { crate::Model::Pulse };
                 State::Engine(spec.map(|base| {

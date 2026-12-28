@@ -34,6 +34,7 @@ mod tests {
             let sound = sounds.for_car(id).unwrap();
             assert_eq!(sound.name, sounds.get(id).unwrap().name);
             assert_eq!(sound.cylinders, cylinders);
+            assert_eq!(sound.model(), audio::Model::Gas);
             let muffler = sound.muffler.unwrap();
             assert!(muffler.validate().is_ok() && muffler.packing > 0.0);
             assert!(!mufflers.contains(&muffler));
@@ -55,6 +56,7 @@ mod tests {
             let mut controls = Controls {
                 rpm: 6800.0, throttle: 1.0, load: 0.95, gear: 3, speed: 30.0, cut: false,
             };
+            assert_eq!(voice.model(), audio::Model::Gas);
             voice.set(controls);
             let mut pull = vec![0.0; 24_000];
             voice.render_add(&mut pull, 1.0);
@@ -67,13 +69,15 @@ mod tests {
             let mut shift = vec![0.0; 9_600]; // 200 ms including the throttle lift
             voice.render_add(&mut shift, 1.0);
             // Hann-window band RMS above 3 kHz in overlapping 21 ms windows;
-            // average whole-shift power misses the short anti-lag noise burst.
-            for window in shift.windows(N).step_by(N / 4) {
+            // average whole-shift power misses a short noise burst. The pull
+            // has treble of its own, the shift may not stand out above it.
+            let treble = |samples: &[f32]| samples.windows(N).step_by(N / 4).map(|window| {
                 let spectrum = audio::analysis::spectrum(window, N);
                 let power: f32 = spectrum[64..].iter().map(|v| v * v).sum();
-                let treble_rms = (2.0 * power / (0.375 * (N * N) as f32)).sqrt();
-                assert!(treble_rms < 0.07, "{id}: shift treble {treble_rms:.4}");
-            }
+                (2.0 * power / (0.375 * (N * N) as f32)).sqrt()
+            }).fold(0.0f32, f32::max);
+            let (pulling, shifting) = (treble(&pull[12_000..]), treble(&shift));
+            assert!(shifting < 1.2 * pulling, "{id}: shift treble {shifting:.4}, pull {pulling:.4}");
         }
     }
 
@@ -135,7 +139,14 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     let mut stereo = Vec::new();
     let mut watch_rpm = Vec::new(); // per block, for the spectrogram overlay
     let t0 = std::time::Instant::now();
-    let model = if opt(args, "--model", "pulse") == "fluid" { audio::Model::Fluid } else { audio::Model::Pulse };
+    // By default the engine each preset names.
+    let model = match opt(args, "--model", "").as_str() {
+        "" => None,
+        "gas" => Some(audio::Model::Gas),
+        "pulse" => Some(audio::Model::Pulse),
+        "fluid" => Some(audio::Model::Fluid),
+        other => return Err(format!("--model must be gas, pulse or fluid, not {other}")),
+    };
     let firing: f32;
     if args.iter().any(|a| a == "--race") {
         use kern::Sim;
@@ -151,9 +162,10 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         let listen: usize = opt(args, "--player", "0").parse().unwrap();
         let _ = listen;
         for p in &race.players {
-            // The listener's own car gets `--model`; the others the pulse model.
-            let m = if mixer.cars.len() == listen { model } else { audio::Model::Pulse };
-            mixer.add_car_model(sounds.for_car(p.car_id)?, mixer.cars.len() as u32 + 1, m);
+            // The listener's own car gets `--model`; the others their preset's.
+            let sound = sounds.for_car(p.car_id)?;
+            let m = model.filter(|_| mixer.cars.len() == listen).unwrap_or(sound.model());
+            mixer.add_car_model(sound, mixer.cars.len() as u32 + 1, m);
         }
         firing = mixer.cars[listen].engine.firing_hz(1.0);
         let mut buf = vec![0.0; block * 2];
@@ -192,7 +204,9 @@ fn run_inner(args: &[String]) -> Result<(), String> {
         }
     } else {
         let id = opt(args, "--car", "base");
-        mixer.add_car_model(sounds.get(&id)?, 1, model);
+        let sound = sounds.get(&id)?;
+        let m = model.unwrap_or(sound.model());
+        mixer.add_car_model(sound, 1, m);
         firing = mixer.cars[0].engine.firing_hz(1.0);
         let sweep: Vec<f32> = opt(args, "--sweep", "1000:7400").split(':').map(|x| x.parse().unwrap()).collect();
         let mut seconds: f32 = opt(args, "--seconds", "6").parse().unwrap();

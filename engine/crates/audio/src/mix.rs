@@ -60,7 +60,8 @@ impl Mixer {
     }
 
     pub fn add_car(&mut self, sound: EngineSound, seed: u32) -> usize {
-        self.add_car_model(sound, seed, Model::Pulse)
+        let model = sound.model();
+        self.add_car_model(sound, seed, model)
     }
 
     pub fn add_car_model(&mut self, sound: EngineSound, seed: u32, model: Model) -> usize {

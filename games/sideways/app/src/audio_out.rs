@@ -2,8 +2,9 @@
 //! `audio::stream::LiveMix`; each frame the game places every car for the
 //! listeners (the chase cameras) and hands over what its engine does.
 //!
-//! Every car gets the pulse model by default. `--sound fluid` gives the
-//! players' own cars the gas-dynamics exhaust, which is still experimental:
+//! Every car gets the engine its preset names, by default the gas model: a
+//! worker each, about a tenth of a core. `--sound pulse` is the cheap model
+//! for all. `--sound fluid` gives the players' own cars the gas-dynamics exhaust, which is still experimental:
 //! on the overrun its reverse flow is too loud and tonal. Without an audio
 //! device the game runs silently.
 
@@ -17,6 +18,7 @@ use sideways::race::Race;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Off,
+    Gas,
     Pulse,
     Fluid,
 }
@@ -25,9 +27,10 @@ impl Mode {
     pub fn parse(s: &str) -> Result<Mode, String> {
         match s {
             "off" => Ok(Mode::Off),
+            "gas" => Ok(Mode::Gas),
             "pulse" => Ok(Mode::Pulse),
             "fluid" => Ok(Mode::Fluid),
-            _ => Err(format!("--sound must be off, pulse or fluid, not {s}")),
+            _ => Err(format!("--sound must be off, gas, pulse or fluid, not {s}")),
         }
     }
 }
@@ -55,8 +58,14 @@ impl Sound {
             .iter()
             .enumerate()
             .map(|(i, p)| {
-                let model = if mode == Mode::Fluid && i < listeners { Model::Fluid } else { Model::Pulse };
-                sounds.for_car(p.car_id).map(|s| (s, model))
+                sounds.for_car(p.car_id).map(|s| {
+                    let model = match mode {
+                        Mode::Fluid if i < listeners => Model::Fluid,
+                        Mode::Gas => s.model(),
+                        _ => Model::Pulse,
+                    };
+                    (s, model)
+                })
             })
             .collect::<Result<Vec<_>, _>>()?;
         let (mut mix, feeder) = LiveMix::start(cars, sr);
@@ -83,7 +92,7 @@ impl Sound {
         }
         .map_err(|e| format!("audio stream: {e}"))?;
         stream.play().map_err(|e| format!("audio play: {e}"))?;
-        eprintln!("audio: {} car(s) at {sr} Hz, {channels} channels, fluid exhaust for {}", race.players.len(), if mode == Mode::Fluid { listeners.min(race.players.len()) } else { 0 });
+        eprintln!("audio: {} car(s) at {sr} Hz, {channels} channels, {mode:?} engines", race.players.len());
         Ok(Sound { _stream: stream, feeder, cars: race.players.len(), ears: Vec::new() })
     }
 

@@ -19,6 +19,7 @@ current defaults, in [renderer switches](../renderer-switches.md).
   the guide or [status](../status.md) instead.
 - When a change alters how something works, update the guide for that part
   in the same commit. The log is not a substitute for that.
+- [Glasspack engines in Sideways and Collateral Damage, 28 December](2026-12-28-glasspack-engines.md)
 - [Coarse shading at the edge of a headset's view, 26 December](2026-12-26-coarse-shading-at-the-lens-edge.md)
 - [Walls in a shaded valley were too bright, 26 December](2026-12-26-walls-in-a-shaded-valley.md)
 - [Ground layers nobody sees, and a wrong probe, 26 December](2026-12-26-ground-layers-nobody-sees.md)

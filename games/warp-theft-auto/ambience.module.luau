@@ -12,15 +12,67 @@ end
 
 local idleRpm = {motor_sport=850, motor_wagon=800, motor_hatch=900, motor_mv6=1000, motor_van=750}
 
+-- The full engine model costs about a tenth of a processor core per car. The
+-- cars people drive have it, and with fewer than two of those also the traffic
+-- closest by. The other cars run the cheap `_far` patches.
+local FULL_VOICES = 2
+local FULL_RANGE = 24
+
+local function fullVoices(fleet)
+	local full, traffic, count = {}, {}, 0
+	for _, car in fleet.vehicles do
+		if car.kind ~= "car" or car.wrecked then continue end
+		local owner = car.owner and fleet.players[car.owner]
+		if owner and not owner.bot then
+			full[car] = true
+			count += 1
+		elseif car.owner or car.auto then
+			local nearest = math.huge
+			for _, seat in fleet.players do
+				if not seat.bot then nearest = math.min(nearest, vector.magnitude(seat.pos - car.pos)) end
+			end
+			-- A car that has it keeps it a little longer: no swapping back and forth.
+			if car.voice and car.voiceFull then nearest -= 6 end
+			if nearest < FULL_RANGE then table.insert(traffic, {car = car, distance = nearest}) end
+		end
+	end
+	table.sort(traffic, function(a, b) return a.distance < b.distance end)
+	for i = 1, math.min(FULL_VOICES - count, #traffic) do full[traffic[i].car] = true end
+	return full
+end
+
+local function feedEngine(car)
+	sound.set_param(car.voice, "rpm", car.rpm or 900)
+	sound.set_param(car.voice, "throttle", car.throttle or 0)
+	sound.set_param(car.voice, "load", car.load)
+	sound.set_param(car.voice, "gear", car.gear or 1)
+	sound.set_param(car.voice, "cut", if car.cut then 1 else 0)
+end
+
+-- Every tick: the full engines hear each gear change (a sixth of a second at
+-- most) and rev without steps between the calls of `ambience.tick`.
+function ambience.engines(fleet)
+	for _, car in fleet.vehicles do
+		if car.voice and car.voiceFull and not car.runOn then feedEngine(car) end
+	end
+end
+
 -- Car voices stay attached to their emitters across every listener's view.
 function ambience.tick(fleet)
+	local full = fullVoices(fleet)
 	for _, car in fleet.vehicles do
 		if car.owner or car.auto or car.storyDriver then car.runOn=nil end
 		local audible = not car.wrecked and (car.owner or car.auto or car.runOn) and inEarshot(car.pos, fleet.players, if car.voice then 58 else 50)
 		if audible then
 			local engine = car.kind == "car"
+			local isFull = full[car] or false
+			if engine and car.voice and car.voiceFull ~= isFull and not car.runOn then
+				sound.stop(car.voice)
+				car.voice = nil
+			end
 			if not car.voice then
-				local patch = if engine then car.motorSound or "motor" else "rotor"
+				local patch = if engine then (car.motorSound or "motor") .. (if isFull then "" else "_far") else "rotor"
+				car.voiceFull = isFull
 				car.voice = sound.play(patch, { at = car.pos, db = if engine then -1 else -4 })
 			end
 			sound.move_to(car.voice, car.pos)
@@ -31,12 +83,13 @@ function ambience.tick(fleet)
 					local idle, now = idleRpm[car.motorSound] or 900, game.time()
 					run.rpm = idle + math.max(0,run.rpm-idle)*math.exp(-3.2*(now-run.at))
 					run.at = now
+					sound.set_param(car.voice, "rpm", run.rpm)
+					sound.set_param(car.voice, "throttle", 0)
+					sound.set_param(car.voice, "load", 0)
+					sound.set_param(car.voice, "cut", 0)
+				else
+					feedEngine(car)
 				end
-				sound.set_param(car.voice, "rpm", if run then run.rpm else car.rpm or 900)
-				sound.set_param(car.voice, "throttle", if run then 0 else car.throttle or 0)
-				sound.set_param(car.voice, "load", if run then 0 else car.load)
-				sound.set_param(car.voice, "gear", car.gear or 1)
-				sound.set_param(car.voice, "cut", if not run and car.cut then 1 else 0)
 				sound.set_param(car.voice, "slip", car.slip)
 				sound.set_param(car.voice, "contact", car.contact)
 				sound.set_param(car.voice, "loose", car.loose)

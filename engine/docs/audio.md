@@ -21,6 +21,57 @@ sample mixer and its dedicated stem music player at the device's rate.
 
 ## Engine sound
 
+There are two models to choose from. The **gas engine** computes the whole
+engine and sounds best; it costs 7 to 11 % of a processor core per car. The
+**pulse model** below it costs 1 to 2 %, for traffic, rivals and weak
+machines.
+
+### Gas engines
+
+`audio::gas` runs [Glasspack](https://github.com/bandits-sf/glasspack) (MIT, a
+C++ core in [vendor/glasspack](../vendor/glasspack/WARP.md)). It integrates the
+gas in every cylinder, valve and pipe at 96 kHz; the sound is what leaves the
+exhaust, the intake and the block. Name an engine and where the car's limiter
+cuts:
+
+```luau
+local exhaust = engine({ gas = "inline-6", redline = 7400, gain = 2.4 }, rpm, throttle, load, cut, gear, speed)
+```
+
+| Key | |
+|---|---|
+| `gas` | One of Glasspack's 27 engines (file names in `engine/vendor/glasspack/cars`: `inline-4`, `boxer-4`, `v6-sport`, `v8`, `v12-race` and so on) or Warp's own `inline-5` and `inline-5-rally` (`engine/crates/audio/src/engines`). |
+| `redline` | Engine speed where the car's limiter cuts. The engine's own redline when left out. |
+| `gain` | Level beside the game's other sounds, 1 when left out. Peaks bend towards full scale. |
+| `idle_gain` | Level standing still against full throttle, 0.5 when left out. |
+
+In a Rust game's presets the same table is the `engine` key of an
+`EngineSound` ([Sideways](../../games/sideways/data/sounds.luau)), and
+`EngineSound::model()` says which model a preset is made for.
+
+- Send the real pedal and the solver's rpm every tick. The model reacts to
+  lifting off, gear changes (`cut`) and the limiter by itself, so do not add
+  pitch shifts, pops or a limiter sound.
+- It has no tyre noise: use `tyres` beside it.
+- Give it to the cars people listen to. Collateral Damage gives it to every
+  driven car, and to the nearest traffic while fewer than two cars have it
+  (`ambience.module.luau`); the other traffic plays `motor_x_far`, the pulse
+  model at the same level. Sideways gives it to every car, and in the browser,
+  where the sound shares a worker with the game, not to the rivals.
+- A new engine is a JSON file in the format of `cars/`, in `src/engines` and in
+  `OWN` in `gas.rs`. Its `levels` are measured, not chosen:
+  `cargo test -p audio --lib measure_own_engines -- --ignored --nocapture`
+  prints them.
+
+To hear and measure voices on one short drive (idle, blips, a pull through the
+gears, the limiter, lifting off):
+
+```sh
+cargo run --release -p audio --features luau --example engine_drive -- games/warp-theft-auto/sounds/motor.luau out.wav motor_sport:7400:850 motor_sport_far:7400:850
+```
+
+### The pulse model
+
 On Windows, `cargo run --profile quest -p warp-engine-generator` opens a
 standalone listening bench. Start the engine, set RPM and load, and switch
 between configurations A and B to compare engine layouts and mufflers.
@@ -28,9 +79,9 @@ between configurations A and B to compare engine layouts and mufflers.
 single-file Windows MSVC demo with its C runtime included, use
 `cargo rustc --locked --profile quest -p warp-engine-generator --bin warp-engine-generator -- -C target-feature=+crt-static`.
 
-Luau sound patches can use the shared pulse exhaust model with `engine("inline_four", rpm, throttle, load, cut, gear, speed)` and add `tyres(speed, slip, contact, loose, soft, wet)`. Built-in engine presets include `inline_four`, `inline_five`, `inline_six`, `boxer_four` and `v6`. A caller can register additional presets or override a built-in ID. Collateral Damage builds its sedan, sport, wagon, hatch and MV6 patches from one graph. Each recipe selects a firing layout and exhaust dimensions. The solver supplies each car's RPM, load and gear changes. All local listeners share the vehicle's single spatial voice. Use `sound.move_to(handle, worldPosition)` to keep a running spatial voice attached to its vehicle as it passes the listeners. [Collateral Damage's motor patch](../../games/warp-theft-auto/sounds/motor.luau)
+Luau sound patches can use the shared pulse exhaust model with `engine("inline_four", rpm, throttle, load, cut, gear, speed)` and add `tyres(speed, slip, contact, loose, soft, wet)`. Built-in engine presets include `inline_four`, `inline_five`, `inline_six`, `boxer_four` and `v6`. A caller can register additional presets or override a built-in ID. Collateral Damage builds its `_far` patches from one graph. Each recipe selects a firing layout and exhaust dimensions. The solver supplies each car's RPM, load and gear changes. All local listeners share the vehicle's single spatial voice. Use `sound.move_to(handle, worldPosition)` to keep a running spatial voice attached to its vehicle as it passes the listeners. [Collateral Damage's motor patch](../../games/warp-theft-auto/sounds/motor.luau)
 
-Sideways uses this same expansion-chamber model in its native game and browser. The Asti has an inline four, the MV6 an inline five, and the Toyama a flat four with unequal header lengths. Each has a different lined chamber and tailpipe. The race selects the voice from the car specification key, so swapping the body mesh preserves the engine sound. The EJ3 impulse-response reference is available for direct comparison with `sideways sound reference.wav --car ej3`. [Sideways sound presets](../../games/sideways/data/sounds.luau)
+Sideways uses this same expansion-chamber model for rivals in the browser and with `--sound pulse`. The Asti has an inline four, the MV6 an inline five, and the Toyama a flat four with unequal header lengths. Each has a different lined chamber and tailpipe. The race selects the voice from the car specification key, so swapping the body mesh preserves the engine sound. The EJ3 impulse-response reference is available for direct comparison with `sideways sound reference.wav --car ej3`. [Sideways sound presets](../../games/sideways/data/sounds.luau)
 
 Each cylinder generates a blowdown pulse at its exhaust valve timing. Firing
 order, RPM, load and ignition cuts shape the source. The shared engine can
@@ -64,7 +115,7 @@ takes its geometry when it starts. The model assumes linear plane waves at
 solver supplies engine speed and torque independently of exhaust backpressure.
 [Digital waveguide theory](https://www.dsprelated.com/freebooks/pasp/Digital_Waveguide_Theory.html)
 
-- `EngineVoice` has two exhaust models: `Model::Pulse` (delay-line
+- Beside the gas engine, `EngineVoice` has two exhaust models: `Model::Pulse` (delay-line
   headers with optional waveguide muffler) and `Model::Fluid` (`fluid`:
   0D cylinders over a slider-crank, compressible valve flow, and the 1D
   Euler equations in each header and the pipe; costly).
@@ -289,7 +340,7 @@ Missing inputs take the unit's default.
 | `hold` | x, trig | Sample and hold on a rising trigger. |
 | `expr` | up to six named | Per-sample formula of `t`, `sr` and its inputs. |
 | `rand` | lo, hi | One random value per voice, from its seed (per-play variation). |
-| `engine` | rpm, throttle, load, cut, gear, speed | A car engine (the engine-sim model, Sideways' cars) by car id. |
+| `engine` | rpm, throttle, load, cut, gear, speed | A car engine: a [gas engine](#gas-engines), or the pulse model by preset id. |
 | `tyres` | speed, slip, contact, loose, soft, wet | Tyres on a stage: roll, slide, gravel, grass, splash. |
 
 `expr` formulas such as `f1 + (f0 - f1) * exp(-t * k)` compile when a patch

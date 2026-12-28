@@ -348,10 +348,12 @@ version = "0.1.0"
 dependencies = [
  "claxon",
  "cpal",
+ "glasspack",
  "js-sys",
  "lewton",
  "mlua",
  "serde",
+ "serde_json",
  "toml",
  "vfs",
  "wasm-bindgen",
@@ -1945,6 +1947,14 @@ dependencies = [
  "nalgebra",
  "num-traits",
  "simba",
+]
+
+[[package]]
+name = "glasspack"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "serde_json",
 ]
 
 [[package]]

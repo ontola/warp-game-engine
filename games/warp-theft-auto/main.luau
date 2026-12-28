@@ -147,6 +147,7 @@ local function tick(dt, input)
 		city.set_clock(state.city, state.clock.hour)
 	end
 	local film,relight=director.lights(state)
+	ambience.engines(state.fleet)
 	if relight or game.tick() % 4 == 0 then
 		ambience.tick(state.fleet)
 		ambience.lamps(state.city,state.fleet.players,state.clock,state.job.custody and state.fleet.internalAffairs,film)
