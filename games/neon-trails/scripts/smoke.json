@@ -2,7 +2,7 @@
   "steps": [
     { "ticks": 2 },
     { "expect": "/errors", "equals": [] },
-    { "expect": "/state/riders/0/dx", "equals": 1, "note": "player 1 starts riding right" },
+    { "cmd": "lua local r = state.riders[1]; assert((23.5 - r.x) * r.dx > 0)", "note": "the random start faces into the arena" },
     { "ticks": 12, "mv": [0, -1], "note": "stick down: turn towards the camera" },
     { "expect": "/state/riders/0/dy", "equals": 1 },
     { "expect": "/state/riders/0/alive", "equals": true },
