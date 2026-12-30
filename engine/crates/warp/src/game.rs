@@ -2279,6 +2279,37 @@ pub(crate) fn has_picture(size: [u32; 2]) -> bool { size[0] > 1 && size[1] > 1 }
 mod tests {
     use super::*;
 
+    #[test]
+    fn neon_trails_survives_a_break_rejoin_and_restart() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../games/neon-trails");
+        let seats: Vec<_> = (0..3).map(|seat| SeatInfo {
+            seat, name: format!("P{seat}"), color: None, bot: false, couch: Some(seat as i64),
+            skin: String::new(), avatar: String::new(), profile: format!("p{seat}"),
+        }).collect();
+        let opts = Overrides { seats: Some(seats.clone()), bots: Some(0), ..Default::default() };
+        let mut game = LuaGame::load(&path, &opts, None).unwrap();
+        let check = |game: &mut LuaGame, count: usize| {
+            game.tick(&[Controls::default(); 3][..count]);
+            let s = game.state_json();
+            assert_eq!(s["errors"], json!([]), "{s}");
+            assert_eq!(s["cameras"][0]["fov"].as_f64(), Some(50.0));
+        };
+        check(&mut game, 3);
+        // Take a break removes the seat before calling player_left.
+        game.reseat(&seats[1..]);
+        check(&mut game, 2);
+        assert_eq!(game.state_json()["state"]["riders"][0]["alive"], false);
+        game.reseat(&seats);
+        check(&mut game, 3);
+        // The returning player has a fresh id. Nobody owns camera 1.
+        game.restart();
+        check(&mut game, 3);
+        let state = game.state_json();
+        let riders = state["state"]["riders"].as_array().unwrap();
+        assert_eq!(riders.len(), 3);
+        assert_eq!(riders[0]["id"], 4);
+    }
+
     /// The last lens to close once left its blur pass running for good
     /// (25 December 2026: 1.2 ms a frame at 4K after every battle film).
     #[test]

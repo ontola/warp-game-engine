@@ -189,9 +189,19 @@ fn sp_space(q: vec2<f32>, fw: f32, t: f32) -> vec3<f32> {
 }
 
 fn game_surface(s: SurfaceIn) -> SurfaceOut {
+    // Warp prepends two lights per explosion, up to four riders at once.
+    // Keep the glass and sky on the same beat throughout the blast.
+    var music_time = s.time;
+    for (var i = 0u; i < min(headlights.count.y, 9u); i++) {
+        let clock = headlights.local[i].position_range;
+        if clock.w == 0.5 && clock.y == -100.0 {
+            music_time += clock.x;
+            break;
+        }
+    }
     if s.kind == 0u {
         let fw = max(length(s.dx), length(s.dy));
-        return SurfaceOut(vec3<f32>(0.0), s.n, 1.0, 0.0, sp_space(s.p.xz, fw, s.time) * s.scale);
+        return SurfaceOut(vec3<f32>(0.0), s.n, 1.0, 0.0, sp_space(s.p.xz, fw, music_time) * s.scale);
     }
     if s.kind == 1u && s.n.y > 0.5 {
         // On through the glass to the space plane.
@@ -199,7 +209,7 @@ fn game_surface(s: SurfaceIn) -> SurfaceOut {
         let q = s.p + s.dir * far;
         let eye = 32.0 - s.p.y;
         let fw = max(length(s.dx), length(s.dy)) * (32.0 - SP_Y) / eye;
-        return SurfaceOut(s.tint, s.n, s.rough, s.metal, sp_space(q.xz, fw, s.time) * s.scale * SP_GLASS);
+        return SurfaceOut(s.tint, s.n, s.rough, s.metal, sp_space(q.xz, fw, music_time) * s.scale * SP_GLASS);
     }
     return SurfaceOut(s.tint, s.n, s.rough, s.metal, vec3<f32>(0.0));
 }
