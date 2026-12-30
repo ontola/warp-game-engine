@@ -556,6 +556,12 @@ bar and dots, moved by transform and opacity only): once it has faded in
 (`behind_curtain`), and a renderer made behind it presents its first frame
 only after a buffer mapped behind its pipelines comes back. It goes with
 the game's first frame on screen (`on_screen`) or when the load stops.
+Until then the game's clock stands still, in every browser
+(`first_picture.rs`, `Hold`): no ticks and no input reach it, while Back and
+the page's seats keep working. Growing Guns' match ran eight seconds behind
+"Preparing graphics" in Zen, and the bots had shot its player before the
+first picture (Joep, 30 December 2026). A game that draws nothing without
+ticks gets them.
 `?curtain=on|off` overrides (`curtain_wanted`: default Firefox). An HTML
 game not opened ahead loads behind it in every browser (its engine starts
 on the page's thread), and is shown only once it said ready and drew two

@@ -14,15 +14,18 @@ fn profiles(folder: &str, mobile: bool) -> Profiles {
     use Level::{High, Medium};
     match folder {
         // Growing Guns maps Medium to LOW. Its MINIMUM profile is for headsets.
+        // It measures its full scene behind the loading screen.
         "growing-guns" | "spellstorm" => Profiles {
             cost: Cost::Standard,
             floor: Medium,
             ceiling: High,
+            trial: folder == "growing-guns",
         },
         "sideways" | "spaceracer" => Profiles {
             cost: Cost::Demanding,
             floor: Medium,
             ceiling: High,
+            trial: false,
         },
         // Luau uses game.phone() for content, independently of device_level().
         // Keep that choice fixed when learning from frame times.
@@ -37,6 +40,7 @@ fn profiles(folder: &str, mobile: bool) -> Profiles {
                 cost,
                 floor: level,
                 ceiling: level,
+                trial: false,
             }
         }
     }
