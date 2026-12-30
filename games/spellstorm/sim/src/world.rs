@@ -321,41 +321,100 @@ impl World {
     }
 
     /// A player left the party mid-run: the AI takes their wizard over, the
-    /// run goes on (nothing restarts, enemy scaling stays as it was).
+    /// run goes on (nothing restarts, enemy scaling stays as it was). The
+    /// wizard keeps its name and player id, so its player gets it back.
     pub fn hand_to_bot(&mut self, i: usize) {
         let Some(&id) = self.wizards.get(i) else { return };
         let recipe = self.settings.recipe;
         let mut w = self.wiz_mut(id);
         if w.bot.is_none() {
             w.bot = Some(crate::bot::Bot::new(recipe));
-            w.player_id.clear();
+            w.stand_in = true;
         }
     }
 
-    /// A player joins the run in progress (Joep): a wizard beside a living
-    /// one, with as many tomes as the most any human here carries, picked at
-    /// random among those their elements can use. Returns its index.
+    /// The wizard waiting for this player: the one they left behind (same
+    /// player, else the same name), else any other a player left behind,
+    /// else, with a full table, a bot's. None: they need a new one. The
+    /// first number is how sure it is theirs, 0 the surest.
+    pub fn waiting_for(&self, seat: &Seat) -> Option<(usize, usize)> {
+        let full = self.wizards.len() >= 4;
+        self.wizards
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &id)| {
+                let w = self.wiz(id);
+                let rank = match w.stand_in {
+                    _ if w.bot.is_none() => return None,
+                    true if !seat.player_id.is_empty() && w.player_id == seat.player_id => 0,
+                    true if w.name == seat.name => 1,
+                    true => 2,
+                    false if full => 3,
+                    false => return None,
+                };
+                Some((rank, i))
+            })
+            .min()
+    }
+
+    /// A player takes wizard `i` over from the AI, where it stands. Someone
+    /// other than its last player gives it their own name and colour.
+    fn take_over(&mut self, i: usize, seat: &Seat) {
+        let id = self.wizards[i];
+        let used: Vec<C> = self.wizards.iter().filter(|&&w| w != id).map(|&w| self.wiz(w).robe).collect();
+        {
+            let mut w = self.wiz_mut(id);
+            w.bot = None;
+            w.stand_in = false;
+            w.pad = Default::default();
+            let theirs = w.name == seat.name || (!seat.player_id.is_empty() && w.player_id == seat.player_id);
+            w.name = seat.name.clone();
+            w.player_id = seat.player_id.clone();
+            if !theirs && !used.contains(&seat.robe) {
+                w.robe = seat.robe;
+            }
+        }
+        self.catch_up(i);
+    }
+
+    /// A player joins the run in progress (Joep): they get the wizard they
+    /// left ([`World::waiting_for`]), so leaving and coming back never adds
+    /// copies; else a new one beside a living one. Either way it knows what
+    /// the others learned and has as many tomes. Returns its index.
     pub fn join(&mut self, seat: &Seat) -> usize {
+        if let Some((_, i)) = self.waiting_for(seat) {
+            self.take_over(i, seat);
+            return i;
+        }
         let i = self.wizards.len();
         let used: Vec<C> = self.wizards.iter().map(|&w| self.wiz(w).robe).collect();
         let robe = if used.contains(&seat.robe) { COLORS.iter().copied().find(|c| !used.contains(c)).unwrap_or(COLORS[i % COLORS.len()]) } else { seat.robe };
-        let n = self.wizards.iter().filter(|&&w| self.wiz(w).bot.is_none()).map(|&w| self.wiz(w).relics.len()).max().unwrap_or(0);
         let near = self.wizards.iter().copied().find(|&w| self.alive(w)).map(|w| self.pos(w));
-        // What the others learned, they know too.
-        let unlocks = self.wizards.iter().filter(|&&w| self.wiz(w).bot.is_none()).map(|&w| self.wiz(w).unlocks).max();
-        let (actor, mut wiz) = Wizard::make(i, seat, robe, &self.settings);
-        if let Some(u) = unlocks {
-            wiz.unlocks = wiz.unlocks.max(u);
-        }
+        let (actor, wiz) = Wizard::make(i, seat, robe, &self.settings);
         let id = self.spawn((actor, wiz));
         self.wizards.push(id);
-        self.unlocks_changed();
         if let Some(p) = near {
             let at = p + Vec3::new(1.2, 0.0, 0.8);
             let mut a = self.am(id);
             a.pos = at;
             a.vel = Vec3::ZERO;
         }
+        self.catch_up(i);
+        i
+    }
+
+    /// What the other players learned this one knows too, with as many
+    /// tomes as the most any of them carries, picked at random among those
+    /// their elements can use.
+    fn catch_up(&mut self, i: usize) {
+        let id = self.wizards[i];
+        let others: Vec<Id> = self.wizards.iter().copied().filter(|&w| w != id && self.wiz(w).bot.is_none()).collect();
+        let n = others.iter().map(|&w| self.wiz(w).relics.len()).max().unwrap_or(0);
+        if let Some(u) = others.iter().map(|&w| self.wiz(w).unlocks).max() {
+            let mut w = self.wiz_mut(id);
+            w.unlocks = w.unlocks.max(u);
+        }
+        self.unlocks_changed();
         let (els, forms) = {
             let wz = self.wiz(id);
             (wz.open_elements(), crate::grammar::FORMS.iter().copied().filter(|&f| wz.form_open(f)).collect::<Vec<_>>())
@@ -367,7 +426,8 @@ impl World {
         };
         let mut rng = Pcg::new(self.seed ^ (i as u64 + 1).wrapping_mul(0x9e37_79b9));
         // Stacking tomes may come twice; a one-off only once.
-        let mut picks: Vec<usize> = Vec::new();
+        let had = self.wiz(id).relics.clone();
+        let mut picks = had.clone();
         while picks.len() < n {
             let avoid: Vec<usize> = picks.iter().copied().filter(|&r| !crate::relics::stacks(r)).collect();
             let more = crate::relics::pick(n - picks.len(), &mut rng, &avoid, &has);
@@ -376,10 +436,9 @@ impl World {
             }
             picks.extend(more);
         }
-        for r in picks {
+        for r in picks.split_off(had.len()) {
             self.give_relic(id, r);
         }
-        i
     }
 
     /// A fresh run (main.gd new_run): the next seed, the first biome.

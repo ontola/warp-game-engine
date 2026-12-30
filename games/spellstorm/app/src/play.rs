@@ -28,6 +28,9 @@ pub struct Spellstorm {
     /// Under a party: its seat for each entry of `drive`.
     pub party: Option<Party>,
     party_seats: Vec<usize>,
+    /// The person on each of `party_seats`: seat numbers move when someone
+    /// leaves or trades controllers, people keep their wizard.
+    party_ids: Vec<String>,
     /// Under a party: the host seats its keyboard plays.
     keyboard_seats: Vec<usize>,
     quit: bool,
@@ -187,7 +190,7 @@ impl Spellstorm {
         // Straight into the first level, no title screen (Joep); Start
         // opens the menu.
         let _ = humans;
-        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], keyboard_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, uploaded: false, #[cfg(not(target_arch = "wasm32"))] ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None,
+        Spellstorm { world, view: View::new(kits), hud, menu, humans, drive: (0..humans).collect(), party, party_seats: vec![], party_ids: vec![], keyboard_seats: vec![], quit: false, built: false, prebuilt: false, renderer_ahead: None, uploaded: false, #[cfg(not(target_arch = "wasm32"))] ahead: None, ready_after_build: false, interp: Default::default(), tuning, shader, live: None, scan_t: 0, online: None, sound: None,
             #[cfg(target_arch = "wasm32")] pending_sound: None,
             loading: Loading::Idle, mouse: Default::default(), beat: Default::default(), heavy: 0 }
     }
@@ -198,6 +201,7 @@ impl Spellstorm {
         let mut seats = vec![];
         self.drive.clear();
         self.party_seats.clear();
+        self.party_ids.clear();
         self.keyboard_seats = list.iter().filter(|s| s.keyboard).map(|s| s.seat).collect();
         for s in &list {
             let i = seats.len();
@@ -212,6 +216,7 @@ impl Spellstorm {
             seat.player_id = s.player_id.clone();
             self.drive.push(i);
             self.party_seats.push(s.seat);
+            self.party_ids.push(s.player_id.clone());
             seats.push(seat);
         }
         if seats.is_empty() {
@@ -265,10 +270,41 @@ impl Spellstorm {
         let i = self.drive.remove(k);
         if k < self.party_seats.len() {
             self.party_seats.remove(k);
+            self.party_ids.remove(k);
         }
         self.world.hand_to_bot(i);
         self.humans = self.drive.len();
         true
+    }
+
+    /// The party's seats changed mid-run: whoever left (kicked, phone gone)
+    /// hands their wizard to the AI, whoever came back gets theirs again,
+    /// and people whose seat number moved keep the wizard they had.
+    fn seats_changed(&mut self, list: Vec<crate::party::Seated>) {
+        self.keyboard_seats = list.iter().filter(|s| s.keyboard).map(|s| s.seat).collect();
+        let mut new: Vec<_> = list.into_iter().filter(|s| !s.bot).collect();
+        for k in (0..self.party_seats.len()).rev() {
+            let (id, seat) = (&self.party_ids[k], self.party_seats[k]);
+            let here = new.iter().position(|s| if id.is_empty() { s.seat == seat } else { s.player_id == *id });
+            match here {
+                Some(n) => self.party_seats[k] = new.remove(n).seat,
+                None => {
+                    self.leave(k);
+                }
+            }
+        }
+        // Those surest of a wizard first, so nobody takes another's.
+        new.sort_by_key(|s| {
+            let mut seat = Seat::player(0, &s.name);
+            seat.player_id = s.player_id.clone();
+            self.world.waiting_for(&seat).map_or(usize::MAX, |(rank, _)| rank)
+        });
+        for s in new {
+            if self.add_wizard(Some(&s.name), s.color, &s.player_id).is_some() {
+                self.party_seats.push(s.seat);
+                self.party_ids.push(s.player_id);
+            }
+        }
     }
 
     /// The party's news, then its controllers for this tick.
@@ -290,24 +326,7 @@ impl Spellstorm {
                 }
                 // Someone picked up a spare controller and pressed A (a
                 // desktop host): their wizard joins the run in progress.
-                PartyEv::Seats(list) => {
-                    // Someone left (kicked, phone gone): the AI takes their
-                    // wizard, the run goes on.
-                    let gone: Vec<usize> = (0..self.party_seats.len()).rev()
-                        .filter(|&k| !list.iter().any(|s| !s.bot && s.seat == self.party_seats[k])).collect();
-                    for k in gone {
-                        self.leave(k);
-                    }
-                    self.keyboard_seats = list.iter().filter(|s| s.keyboard).map(|s| s.seat).collect();
-                    for s in list.iter().filter(|s| !s.bot) {
-                        if self.party_seats.contains(&s.seat) {
-                            continue;
-                        }
-                        if self.add_wizard(Some(&s.name), s.color, &s.player_id).is_some() {
-                            self.party_seats.push(s.seat);
-                        }
-                    }
-                }
+                PartyEv::Seats(list) => self.seats_changed(list),
                 PartyEv::Setting(k, v) => if !self.beat.set(&k, &v) { self.world.set_option(&k, &v) },
                 PartyEv::NewRun => self.world.new_run(),
                 PartyEv::Dispose => self.menu.open = false,
@@ -889,5 +908,52 @@ mod slices {
         let (a, b) = (plain.view.scene.contents(), sliced.view.scene.contents());
         assert_eq!(a.len(), b.len());
         for (a, b) in a.iter().zip(&b) { assert!(a == b, "{} differs", a.0); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::party::Seated;
+
+    fn person(seat: usize, id: &str) -> Seated {
+        Seated { seat, name: id.to_uppercase(), color: None, player_id: id.into(), bot: false, keyboard: false }
+    }
+
+    /// The wizard each person drives.
+    fn driven(g: &Spellstorm) -> Vec<(String, usize)> {
+        let mut v: Vec<_> = g.party_ids.iter().cloned().zip(g.drive.iter().copied()).collect();
+        v.sort();
+        v
+    }
+
+    /// Joep (29 Dec): people who left and came back stood there two and
+    /// three times. Everyone gets their own wizard back, also when the
+    /// seat numbers moved up meanwhile.
+    #[test]
+    fn leaving_and_coming_back_makes_no_copies() {
+        let mut g = Spellstorm::new(crate::kits::Kits::load(None).unwrap(), 0, 1, 7);
+        g.seat(vec![person(0, "a"), person(1, "b"), person(2, "c")]);
+        let start = driven(&g);
+        for _ in 0..3 {
+            // A leaves: B and C move up a seat and keep their wizards.
+            g.seats_changed(vec![person(0, "b"), person(1, "c")]);
+            assert_eq!(driven(&g), start[1..]);
+            assert_eq!(g.party_seats.len(), 2);
+            g.seats_changed(vec![person(0, "b"), person(1, "c"), person(2, "a")]);
+            assert_eq!(driven(&g), start);
+            assert_eq!(g.world.wizards.len(), 3);
+        }
+        // Two leave, one comes back together with someone new: the new one
+        // gets the wizard nobody is coming back for.
+        g.seats_changed(vec![person(0, "b")]);
+        g.seats_changed(vec![person(0, "b"), person(1, "d"), person(2, "a")]);
+        assert_eq!(driven(&g), [("a".into(), start[0].1), ("b".into(), start[1].1), ("d".into(), start[2].1)]);
+        assert_eq!(g.world.wizards.len(), 3);
+        let names: Vec<String> = g.world.wizards.iter().map(|&id| g.world.wiz(id).name.clone()).collect();
+        assert_eq!(names, ["A", "B", "D"]);
+        // A fourth person who never played here is a new wizard.
+        g.seats_changed(vec![person(0, "b"), person(1, "d"), person(2, "a"), person(3, "e")]);
+        assert_eq!(g.world.wizards.len(), 4);
     }
 }
