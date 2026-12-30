@@ -1117,12 +1117,19 @@ impl app::Game for Gg {
     /// AUTO measures the start menu's live stadium once per profile, screen
     /// and build (cached), after the menu settles and the bakes finish.
     fn probe_scene(&self) -> Option<u64> {
+        // The page asks before the player sees the match (Plan::trial).
+        #[cfg(target_arch = "wasm32")]
+        return (!crate::graphics::fixed() && self.ui.graphics == "auto" && self.probe_tries.is_empty()
+            && crate::graphics::get() == crate::graphics::Graphics::FULL).then_some(1);
+        #[allow(unreachable_code)]
+        {
         if crate::graphics::fixed() || self.replay.is_some() || self.settings_file.is_none() || self.ui.graphics != "auto" { return None; }
         if self.ui.screen != hud::menus::Screen::Start || self.ui.age < 1.0 || self.vis.stadium.baking() || self.replay_size[0] == 0 { return None; }
         if crate::graphics::cached_probe(Some(self.replay_size)).is_some() && self.probe_tries.is_empty() { return None; }
         let g = crate::graphics::get();
         if self.probe_tries.contains(&g.name()) { return None; }
         Some(match g.name() { "full" => 1, "low" => 2, _ => 3 } << 32 | u64::from(self.replay_size[0]) << 16 | u64::from(self.replay_size[1]))
+        }
     }
 
     /// AUTO's profile from the probe (see [`probe_decision`]); a profile to
@@ -1130,12 +1137,23 @@ impl app::Game for Gg {
     fn probed(&mut self, r: app::ProbeResult) {
         let g = crate::graphics::get();
         self.probe_tries.push(g.name());
+        // Behind a page's loading screen there is one try: LOW needs none.
+        #[cfg(target_arch = "wasm32")]
+        self.probe_tries.push("low");
         let (floor_ms, next) = probe_decision(g, r.gpu_ms_median, &self.probe_tries);
         let line = format!("probe: {} at {:.2} ms GPU ({}x{}); about {:.1} ms at the lowest resolution with effects; {}",
             g.name(), r.gpu_ms_median, r.render_size[0], r.render_size[1], floor_ms,
             match next { ProbeNext::Keep(d) => format!("AUTO = {}", d.name()), ProbeNext::Try(t) => format!("trying {} next", t.name()) });
-        println!("graphics: {line}");
+        crate::say(&format!("graphics: {line}"));
         crate::graphics::log(&line);
+        // The page remembers the answer itself (graphics::auto follows it).
+        #[cfg(target_arch = "wasm32")]
+        {
+            let ProbeNext::Keep(d) = next else { return };
+            if d != g { app::web::trial_too_heavy(); self.use_graphics(d); }
+            return;
+        }
+        #[allow(unreachable_code)]
         match next {
             ProbeNext::Try(t) => self.use_graphics(t),
             ProbeNext::Keep(d) => {

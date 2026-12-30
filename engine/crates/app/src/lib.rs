@@ -48,6 +48,8 @@ pub mod costs;
 #[cfg(any(target_arch = "wasm32", test))]
 mod room_lighting;
 #[cfg(any(target_arch = "wasm32", test))]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+mod first_picture;
 mod room_readiness;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
@@ -435,6 +437,9 @@ pub trait Game {
     /// the game wants to know what it costs here: Some(key) asks the shell to
     /// measure it once per key ([`ProbeResult`] to [`Game::probed`]). The HUD
     /// keeps its frame rate meanwhile; the scene renders every other frame.
+    /// In a browser the shell asks behind the loading screen, for a plan
+    /// that tries the full scene (`graphics::automatic::Plan::trial`), and
+    /// `gpu_ms_median` is then the time between frames, so never less.
     fn probe_scene(&self) -> Option<u64> { None }
     fn probed(&mut self, _result: ProbeResult) {}
     /// A line about adaptive quality or a probe, for the game's own log.

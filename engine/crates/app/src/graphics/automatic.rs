@@ -40,6 +40,10 @@ pub struct Profiles {
     pub cost: Cost,
     pub floor: Level,
     pub ceiling: Level,
+    /// The game can say behind its loading screen whether the ceiling fits
+    /// (`Game::probe_scene`), so an unnamed GPU tries it instead of
+    /// starting at the floor.
+    pub trial: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -50,6 +54,8 @@ pub struct Plan {
     pub level: Level,
     pub reason: &'static str,
     pub start_rung: usize,
+    /// High is a guess, to be measured before the player sees the game.
+    pub trial: bool,
     manual: bool,
 }
 
@@ -222,9 +228,12 @@ impl Session {
             (High, "comparable game kept up")
         } else if profiles.cost == Cost::Standard && self.room == Some(true) && self.room_full {
             (High, "full room kept up")
+        } else if profiles.trial && adapter == Adapter::Unknown {
+            (High, "trying the full scene")
         } else {
             (Medium, "no comparable measurement")
         };
+        let trial = reason == "trying the full scene" && level <= profiles.ceiling;
         // Explicit choices can include diagnostic tiers excluded from Auto.
         let level = if chosen.is_some() {
             level
@@ -241,8 +250,31 @@ impl Session {
             level,
             reason,
             start_rung,
+            trial,
             manual: chosen.is_some(),
         }
+    }
+
+    /// The active plan's trial ([`Plan::trial`]) was measured: `fits`, or
+    /// the game went to its cheaper scene. Remembered for its next start.
+    pub fn trial_done(&mut self, fits: bool) {
+        let Some(plan) = self.active.as_mut().filter(|p| p.trial) else { return };
+        plan.trial = false;
+        let mut evidence = Evidence {
+            cost: plan.profiles.cost,
+            players: plan.players,
+            level: plan.level,
+            result: Result::Neutral,
+            rung: 0,
+            failed_high: false,
+        };
+        if !fits {
+            evidence.result = Result::Struggling;
+            evidence.failed_high = true;
+            self.last = Some(evidence);
+            plan.level = plan.profiles.floor;
+        }
+        self.games.insert((plan.game.clone(), plan.players), evidence);
     }
 
     pub fn observe(&mut self, frame: Frame, full_room: bool) {

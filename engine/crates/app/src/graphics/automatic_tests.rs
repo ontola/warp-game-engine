@@ -6,6 +6,7 @@ const STANDARD: Profiles = Profiles {
     cost: Cost::Standard,
     floor: Medium,
     ceiling: High,
+    trial: false,
 };
 const HEAVY: Profiles = Profiles {
     cost: Cost::Demanding,
@@ -175,6 +176,7 @@ fn only_comparable_measurements_can_promote_a_different_game() {
         cost: Cost::Light,
         floor: High,
         ceiling: High,
+        trial: false,
     };
     s.switch(Some(s.choose("neon-trails", 1, light, Unknown, None)));
     feed(&mut s, 400, FAST, false);
@@ -221,4 +223,53 @@ fn manual_play_cannot_train_auto_and_refresh_changes_reset_the_window() {
         true,
     );
     assert_eq!(s.room_headroom(), None);
+}
+
+#[test]
+fn an_unnamed_gpu_tries_the_full_scene_and_remembers_the_answer() {
+    let tries = Profiles {
+        trial: true,
+        ..STANDARD
+    };
+    let plan = |s: &Session, adapter, chosen| s.choose("growing-guns", 1, tries, adapter, chosen);
+    let mut s = Session::default();
+    let first = plan(&s, Unknown, None);
+    assert_eq!((first.level, first.trial), (High, true));
+    for (adapter, chosen, level) in [
+        (Discrete, None, High),
+        (Constrained, None, Medium),
+        (Unknown, Some(Medium), Medium),
+        (Unknown, Some(High), High),
+    ] {
+        let p = plan(&s, adapter, chosen);
+        assert_eq!((p.level, p.trial), (level, false));
+    }
+    s.switch(Some(first.clone()));
+    s.trial_done(true);
+    let again = plan(&s, Unknown, None);
+    assert_eq!((again.level, again.trial), (High, false));
+
+    let mut slow = Session::default();
+    slow.switch(Some(first));
+    slow.trial_done(false);
+    assert_eq!(slow.active().unwrap().level, Medium);
+    let again = plan(&slow, Unknown, None);
+    assert_eq!((again.level, again.trial), (Medium, false));
+}
+
+#[test]
+fn a_slow_room_is_not_asked_to_try_the_full_scene() {
+    let mut s = Session::default();
+    feed(&mut s, SETTLE + 2 * WINDOW, SLOW, false);
+    let p = s.choose(
+        "growing-guns",
+        1,
+        Profiles {
+            trial: true,
+            ..STANDARD
+        },
+        Unknown,
+        None,
+    );
+    assert_eq!((p.level, p.trial), (Medium, false));
 }

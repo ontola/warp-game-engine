@@ -5,6 +5,7 @@
 //! frame and HUD. No debug menu, screenshots, HDR or adaptive quality yet.
 
 use crate::room_lighting::RoomLighting;
+use crate::first_picture::{Hold, Trial};
 use crate::room_readiness::RoomReadiness;
 use crate::graphics::{Level, automatic::{self, Adapter, Plan, Profiles}};
 use crate::{Draw, Frame, Game, Output, Screen, input::Devices};
@@ -809,6 +810,12 @@ struct Shell {
     gesture: Option<Instant>,
     /// When a resting game ([`crate::Game::rests`]) was last drawn.
     rest_drawn: Option<Instant>,
+    /// A game's clock stands still until its first picture is on screen.
+    hold: Hold,
+    /// The full scene being measured behind the loading screen
+    /// ([`automatic::Plan::trial`]): its presentation, when it was switched
+    /// to, its frame times.
+    trial: Option<(u64, Instant, Trial)>,
 }
 
 /// Say in the log when the browser refuses the pointer lock (it gives no reason).
@@ -859,6 +866,15 @@ fn adapter() -> Adapter {
 pub fn plan_game(folder: &str, players: usize, profiles: Profiles) -> Plan {
     QUALITY.with_borrow(|s| s.choose(folder, players, profiles, adapter(), crate::graphics::chosen()))
 }
+
+thread_local! {
+    /// The game's first picture is drawn; its full scene is to be measured.
+    static TRIAL_READY: std::cell::Cell<Option<(u64, Instant)>> = const { std::cell::Cell::new(None) };
+}
+
+/// From [`crate::Game::probed`]: the full scene does not fit here and the
+/// game goes to its cheaper one ([`Level::Medium`]).
+pub fn trial_too_heavy() { QUALITY.with_borrow_mut(|s| s.trial_done(false)); }
 
 /// A pending future must not change the quality seen by the current game.
 /// Install the load's level only while polling it on the browser thread.
@@ -1593,7 +1609,7 @@ pub fn run(cfg: crate::Config, game: Box<dyn Game>) {
     let mut devices = Devices::new(cfg.keyboard);
     devices.pointer_enabled = cfg.pointer;
     let shell = Shell { cfg, game, devices, window: None, live: Rc::new(RefCell::new(None)), acc: 0.0, last: Instant::now(), frames: 0, started: Instant::now(), failed: false, announced: false, hidden_editor:None, switched: Some((next_presentation(), Instant::now())), exited: false, back: Default::default(), named: 0, times: Vec::new(), profiling: false, gpu_passes: Vec::new(), gpu_total: 0.0,
-        render_height: query_param("render").and_then(|h| h.parse().ok()), native_cap: None, quality: None, mobile: mobile(), lock_seen: false, lock_asked: None, game_released: false, gesture: None, rest_drawn: None,
+        render_height: query_param("render").and_then(|h| h.parse().ok()), native_cap: None, quality: None, mobile: mobile(), lock_seen: false, lock_asked: None, game_released: false, gesture: None, rest_drawn: None, hold: Hold::default(), trial: None,
         bench: crate::bench::Bench::from_query(query_param("bench").as_deref()) };
     if shell.mobile { log("phone preset: lower resolution, no bloom or contact occlusion (?quality=full turns it off)"); }
     // Safari (and every iOS browser: WebKit) cannot compile the trees'
@@ -1710,6 +1726,8 @@ impl Shell {
             self.named = 0;
             self.acc = 0.0;
             self.switched = Some((generation, Instant::now()));
+            self.hold.restart();
+            self.trial = None;
             self.times.clear();
             if let Some(b) = &mut self.bench { b.restart(); }
             if let Some(q) = &mut self.quality {
@@ -1790,12 +1808,15 @@ impl Shell {
         }
         self.devices.poll();
         let t_tick = Instant::now();
+        // Behind the loading screen the match waits for its player. Back and
+        // the page's own seats still work.
+        let held = self.hold.holds(in_game(), GAME_SHOWN_AT.get().is_some(), self.game.shown_by_page());
         while self.acc >= step && steps < 6 {
             self.acc -= step;
             steps += 1;
             let pointer = self.devices.pointer();
             if pointer.moved || pointer.pressed || pointer.right_pressed || pointer.wheel != 0.0 { splitscreen_club::idle::heard(); }
-            self.game.pointer(pointer, size);
+            if !held { self.game.pointer(pointer, size); }
             self.devices.layout = self.game.key_layout();
             let mut devices = self.devices.device_controls(step);
             crate::input::heard(&devices);
@@ -1822,9 +1843,10 @@ impl Shell {
                     break;
                 }
             }
-            self.game.devices(&devices);
+            if !held { self.game.devices(&devices); }
             let page = SEATS.with(|s| s.borrow_mut().as_mut().and_then(|f| f(&devices)));
             sync_party(&mut *self.game, &mut self.named, &self.cfg.title);
+            if held { continue; }
             let seats = self.game.seats().or(page);
             let controls = crate::input::route(&devices, seats.as_deref(), self.game.local_players());
             self.game.tick(&controls);
@@ -1840,7 +1862,7 @@ impl Shell {
         if curtain_covers() || (first_cover() && SHOWN.with(std::cell::Cell::get)) { return Ok(()); }
         let tick_ms = ms(t_tick);
         // Nobody plays: the last picture stays ([`crate::Game::rests`]).
-        if self.bench.is_none() && self.switched.is_none() && live.renderer.is_some() && self.game.rests(true, false) {
+        if self.bench.is_none() && !held && self.switched.is_none() && live.renderer.is_some() && self.game.rests(true, false) {
             if let Some(q) = &mut self.quality { q.idle(); }
             if self.rest_drawn.is_some_and(|t| t.elapsed() < crate::RESTING_DRAW_EVERY) { return Ok(()); }
             self.rest_drawn = Some(Instant::now());
@@ -1980,6 +2002,7 @@ impl Shell {
         // Only the room's own renderer: a game's made ahead between frames
         // (warp::web::load_graphics) gets the full shade.
         render::frame::set_force_compact_shade(false);
+        if drawn.is_err() || live.renderer.is_none() { self.hold.drew_nothing(); }
         let mut draw: Draw = drawn?;
         // As natively, the adaptive rung also drops contact occlusion and
         // bloom; a phone drops them (and GI) from the start.
@@ -2157,13 +2180,33 @@ impl Shell {
                     if s >= 1 { update_progress(Some(0.95), &format!("Drawing first frame · {s}s")); }
                 }
             });
+            let trial = in_game() && QUALITY.with_borrow(|s| s.active().is_some_and(|p| p.trial)) && self.game.probe_scene().is_some();
             live.gpu.queue.on_submitted_work_done(move || {
                 done.store(true, std::sync::atomic::Ordering::Relaxed);
                 if PRESENTATION.with(|p| p.get()) == generation {
+                    if trial { TRIAL_READY.set(Some((generation, at))); return; }
                     on_screen();
                     log(&format!("{title}: first frame completed in {:.0} ms ({:.0} ms of it the GPU, compiling and drawing, after the submit)", at.elapsed().as_secs_f32() * 1000.0, submitted.elapsed().as_secs_f32() * 1000.0));
                 }
             });
+        }
+        if let Some((generation, at)) = TRIAL_READY.take() && PRESENTATION.with(|p| p.get()) == generation {
+            update_progress(Some(0.97), "Choosing the graphics for this device");
+            self.trial = Some((generation, at, Trial::default()));
+        } else if let Some((generation, at, trial)) = &mut self.trial && let Some(ms) = trial.frame(f64::from(dt) * 1000.0) {
+            let (generation, at, frames) = (*generation, *at, trial.frames());
+            self.trial = None;
+            let h = height.unwrap_or(size[1]);
+            let result = crate::ProbeResult { key: 1, frames, gpu_ms_median: ms, gpu_ms_p90: ms,
+                render_size: [(size[0] as u64 * h as u64 / size[1].max(1) as u64) as u32, h], output_size: size,
+                target_fps: 60.0, adapter: live.gpu.info.name.clone() };
+            log(&format!("{}: the full scene takes {ms:.1} ms a frame here ({} lines, {frames} frames)", self.cfg.title, h));
+            self.game.probed(result);
+            // Nothing when the game already said it does not fit.
+            QUALITY.with_borrow_mut(|s| s.trial_done(true));
+            // The next frame, with a new scene or the same one, is the
+            // picture the player gets.
+            self.switched = Some((generation, at));
         }
         if self.frames <= 4 || self.frames.is_power_of_two() && self.frames >= 64 {
             log(&format!("frame {} after {:.1} s, wasm memory {} MB", self.frames, self.started.elapsed().as_secs_f32(), memory_mb()));
