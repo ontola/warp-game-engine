@@ -771,7 +771,7 @@ fn neon_trails_plays_rounds_with_bots() {
     assert_eq!(s["cameras"].as_array().unwrap().len(), 1, "one shared view");
     assert!(s["state"]["round"].as_u64().unwrap() >= 2, "rounds end and start again: {}", s["state"]);
     let points: u64 = s["state"]["scores"].as_object().unwrap().values().map(|v| v.as_u64().unwrap()).sum();
-    assert!(points >= 3 && points % 3 == 0, "the last rider scores 3: {}", s["state"]["scores"]);
+    assert!(points > 0 && points <= s["state"]["round"].as_u64().unwrap(), "at most one point per round: {}", s["state"]["scores"]);
     assert_eq!(run()["state"], s["state"]);
 }
 
