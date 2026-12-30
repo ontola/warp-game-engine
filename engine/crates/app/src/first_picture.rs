@@ -27,7 +27,7 @@ impl Hold {
 
 /// Frame times of the held scene, behind the loading screen.
 #[derive(Debug, Default)]
-pub(crate) struct Trial { ms: Vec<f64>, seen: u32, total: f64 }
+pub(crate) struct Trial { ms: Vec<f64>, seen: u32, total: f64, last: f64 }
 
 impl Trial {
     /// The first intervals hold the wait for the first frame and what the
@@ -39,10 +39,18 @@ impl Trial {
     const LIMIT_MS: f64 = 1500.0;
     /// Enough that one hitch does not decide.
     const FEWEST: usize = 3;
+    /// Two of these in a row are no hitch: a software renderer takes a
+    /// minute for a full frame.
+    const HOPELESS_MS: f64 = 1000.0;
 
     /// The median once enough frames were seen.
     pub(crate) fn frame(&mut self, ms: f64) -> Option<f64> {
         self.seen += 1;
+        let before = std::mem::replace(&mut self.last, ms);
+        if ms.min(before) >= Self::HOPELESS_MS {
+            self.ms.push(ms);
+            return Some(ms);
+        }
         if self.seen <= Self::SETTLE || !ms.is_finite() { return None; }
         self.ms.push(ms);
         self.total += ms;
@@ -74,7 +82,7 @@ mod tests {
     #[test]
     fn a_trial_ignores_the_first_frames_and_single_spikes() {
         let mut t = Trial::default();
-        for _ in 0..Trial::SETTLE { assert_eq!(t.frame(900.0), None); }
+        for _ in 0..Trial::SETTLE { assert_eq!(t.frame(400.0), None); }
         for i in 1..Trial::FRAMES { assert_eq!(t.frame(if i % 10 == 0 { 100.0 } else { 8.3 }), None); }
         assert_eq!(t.frame(8.3), Some(8.3));
         let mut hitch = Trial::default();
@@ -84,7 +92,7 @@ mod tests {
 
     #[test]
     fn a_slow_device_answers_within_seconds() {
-        for (ms, most) in [(100.0, 18), (600.0, 6), (9000.0, 6)] {
+        for (ms, most) in [(100.0, 18), (600.0, 6), (9000.0, 2)] {
             let mut t = Trial::default();
             let frames = (1..).find(|_| t.frame(ms).is_some_and(|m| m == ms)).unwrap();
             assert!(frames <= most, "{ms} ms: {frames}");

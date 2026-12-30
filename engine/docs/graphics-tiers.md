@@ -55,7 +55,8 @@ is conservative. Phones and software rendering keep the lighter preset.
 Growing Guns Auto starts at LOW or FULL. On a desktop GPU the browser does
 not name (every one in Firefox and Zen, Apple's too) and without earlier
 evidence it tries FULL (`Profiles::trial`): behind the loading screen, with
-the match standing still, the shell times about 40 frames and asks the game
+the match standing still, the shell times about 40 frames (fewer on a slow
+device) and asks the game
 (`Game::probe_scene`, `Game::probed`). A game that finds FULL too slow
 builds LOW before the player sees anything. The log says "the full scene
 takes ... ms a frame here". Another game joins in by answering those two
