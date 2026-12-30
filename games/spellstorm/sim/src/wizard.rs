@@ -189,6 +189,9 @@ pub struct Wizard {
     pub name: String,
     pub robe: C,
     pub player_id: String,
+    /// Their player left mid-run and the AI plays on for them
+    /// ([`World::hand_to_bot`]), until someone takes the wizard over.
+    pub stand_in: bool,
     /// Unlocks earned (-1: not even the practice strip), and which element
     /// order is theirs.
     pub unlocks: i32,

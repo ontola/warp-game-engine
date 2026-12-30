@@ -371,6 +371,20 @@ fn a_player_who_leaves_hands_their_wizard_to_the_ai() {
         w.step();
     }
     assert!(w.pos(bob).distance(at) > 0.5, "the AI walks Bob's wizard on");
+    // Bob comes back, on a phone without a player id: his own wizard again,
+    // with as many tomes as Ann found meanwhile.
+    let ann = w.wizards[0];
+    for r in [0, 1] {
+        w.give_relic(ann, r);
+    }
+    assert_eq!(w.join(&Seat::player(5, "Bob")), 1);
+    assert_eq!(w.wizards.len(), 2, "no second Bob");
+    assert!(w.wiz(bob).bot.is_none());
+    assert!(w.wiz(bob).relics.len() >= w.wiz(ann).relics.len());
+    // A stranger takes a wizard someone left, under their own name.
+    w.hand_to_bot(1);
+    assert_eq!(w.join(&Seat::player(2, "Cas")), 1);
+    assert_eq!(w.wiz(bob).name, "Cas");
 }
 
 #[test]
