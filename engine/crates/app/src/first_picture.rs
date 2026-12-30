@@ -30,11 +30,15 @@ impl Hold {
 pub(crate) struct Trial { ms: Vec<f64>, seen: u32, total: f64 }
 
 impl Trial {
-    const SETTLE: u32 = 6;
+    /// The first intervals hold the wait for the first frame and what the
+    /// next ones still make.
+    const SETTLE: u32 = 3;
     const FRAMES: usize = 40;
-    /// A slow device answers with fewer frames.
+    /// A slow device answers with fewer frames: nobody waits longer behind
+    /// the loading screen for a scene that will not fit anyway.
     const LIMIT_MS: f64 = 1500.0;
-    const FEWEST: usize = 5;
+    /// Enough that one hitch does not decide.
+    const FEWEST: usize = 3;
 
     /// The median once enough frames were seen.
     pub(crate) fn frame(&mut self, ms: f64) -> Option<f64> {
@@ -73,12 +77,17 @@ mod tests {
         for _ in 0..Trial::SETTLE { assert_eq!(t.frame(900.0), None); }
         for i in 1..Trial::FRAMES { assert_eq!(t.frame(if i % 10 == 0 { 100.0 } else { 8.3 }), None); }
         assert_eq!(t.frame(8.3), Some(8.3));
+        let mut hitch = Trial::default();
+        for _ in 0..Trial::SETTLE { hitch.frame(8.3); }
+        assert_eq!([2000.0, 8.3, 8.3].map(|ms| hitch.frame(ms)), [None, None, Some(8.3)]);
     }
 
     #[test]
     fn a_slow_device_answers_within_seconds() {
-        let mut t = Trial::default();
-        let frames = (1..).find(|_| t.frame(100.0).is_some()).unwrap();
-        assert!(frames <= 21, "{frames}");
+        for (ms, most) in [(100.0, 18), (600.0, 6), (9000.0, 6)] {
+            let mut t = Trial::default();
+            let frames = (1..).find(|_| t.frame(ms).is_some_and(|m| m == ms)).unwrap();
+            assert!(frames <= most, "{ms} ms: {frames}");
+        }
     }
 }

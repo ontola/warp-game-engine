@@ -1685,6 +1685,7 @@ impl Shell {
 
     fn frame(&mut self) -> Result<(), String> {
         let now = Instant::now();
+        let interval_ms = (now - self.last).as_secs_f64() * 1000.0;
         let dt = (now - self.last).as_secs_f32().min(0.1);
         self.last = now;
         self.game.tuning(&mut self.devices.tuning);
@@ -2192,8 +2193,9 @@ impl Shell {
         }
         if let Some((generation, at)) = TRIAL_READY.take() && PRESENTATION.with(|p| p.get()) == generation {
             update_progress(Some(0.97), "Choosing the graphics for this device");
+            log(&format!("{}: drawn after {:.0} ms, timing the full scene", self.cfg.title, at.elapsed().as_secs_f32() * 1000.0));
             self.trial = Some((generation, at, Trial::default()));
-        } else if let Some((generation, at, trial)) = &mut self.trial && let Some(ms) = trial.frame(f64::from(dt) * 1000.0) {
+        } else if let Some((generation, at, trial)) = &mut self.trial && let Some(ms) = trial.frame(interval_ms) {
             let (generation, at, frames) = (*generation, *at, trial.frames());
             self.trial = None;
             let h = height.unwrap_or(size[1]);
