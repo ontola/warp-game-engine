@@ -1,4 +1,5 @@
-// Errors of the browser host go to Sentry: an engine panic (warpCrash), a
+// Errors of the browser host go to Ontola's own GlitchTip, which speaks the
+// Sentry protocol: an engine panic (warpCrash), a
 // partial GPU failure (warpGpuProblem), a failed start and uncaught page
 // errors. No Sentry SDK (the wasm is big enough): one envelope POST per
 // error, at most five per page load, each message once. Freezes have
@@ -7,14 +8,14 @@
 // What a report holds: the error, the build (data-version), the browser's
 // user agent, the GPU and limits lines the engine pinned in #warp-log, the
 // canvas and window size and the game on screen. Nothing personal: no
-// device id, room code, address query or cookies, and Sentry is asked not
-// to keep the sender's IP address.
+// device id, room code, address query or cookies. GlitchTip keeps at most a
+// shortened IP address of a direct send.
 //
 // Automated tests report nothing: a browser driven by Playwright says so in
 // navigator.webdriver (two weeks of CI were 21,000 events, players 21).
 (() => {
   // The project's DSN. Empty: nothing is sent.
-  const DSN = 'https://d2f7ad1543dc8d42a8100168640f3f0e@o1378995.ingest.us.sentry.io/4512486860718080';
+  const DSN = 'https://c1416ef852324fe58e58573650214654@monitor.ontola.io/13';
   const MAX = 5, seen = new Set();
   // Reports a player asked for have their own budget.
   const ASKED = 3;
@@ -78,7 +79,6 @@
         cloud: new URLSearchParams(location.search).get('cloud') === 'off' ? 'off' : 'on',
         ...(more.tags || {}),
       },
-      // Relay keeps no sender IP address for this SDK.
       sdk: { name: 'splitscreen.browser', version: '1', settings: { infer_ip: 'never' } },
       request: { url: location.origin + location.pathname, headers: { 'User-Agent': navigator.userAgent } },
       contexts: {
@@ -98,16 +98,20 @@
     return id;
   };
   let lastEvent = null, feedbacks = 0;
-  // A player's feedback on an event (a separate envelope). At most three a page.
+  // A player's feedback, about an earlier event if there is one. An ordinary
+  // info event: GlitchTip stores Sentry's separate feedback items but shows
+  // them nowhere. Its own fingerprint: one issue each. At most three a page.
   window.splitscreenFeedback = (message, eventId, source = 'browser-host') => {
     if (!dsn || location.protocol === 'file:' || feedbacks >= ASKED) return null;
     feedbacks++;
-    const fid = hex(16), e = lastEvent || {};
-    envelope(fid, 'feedback', {
-      event_id: fid, timestamp: Date.now() / 1000, platform: 'javascript', level: 'info',
+    const fid = hex(16), e = lastEvent || {}, text = scrub(message).slice(0, 2000);
+    envelope(fid, 'event', {
+      event_id: fid, timestamp: Date.now() / 1000, platform: 'javascript', level: 'info', logger: 'feedback',
+      message: 'Feedback: ' + text.split('\n')[0].slice(0, 200), fingerprint: [fid],
       release: e.release, dist: e.dist, environment: e.environment || (/(^|\.)splitscreen\.club$/.test(location.hostname) ? 'production' : 'local'),
-      tags: e.tags, sdk: { name: 'splitscreen.browser', version: '1', settings: { infer_ip: 'never' } },
-      contexts: { feedback: { message: scrub(message).slice(0, 2000), url: location.origin + location.pathname, source, ...(eventId ? { associated_event_id: eventId } : {}) } },
+      tags: { ...(e.tags || {}), soort: 'feedback', source }, sdk: { name: 'splitscreen.browser', version: '1', settings: { infer_ip: 'never' } },
+      request: { url: location.origin + location.pathname },
+      extra: { feedback: text, ...(eventId ? { associated_event_id: eventId } : {}) },
     });
     return fid;
   };
@@ -139,7 +143,7 @@
     const post = url => fetch(url, { method: 'POST', body, keepalive: body.length < 60000, headers: { 'content-type': 'text/plain;charset=UTF-8' }, credentials: 'omit' });
     const direct = () => post(`https://${dsn[2]}/api/${dsn[3]}/envelope/?sentry_key=${dsn[1]}&sentry_version=7&sentry_client=splitscreen-browser/1`).catch(() => {});
     // Through splitscreen.club first: Zen (Firefox) and blockers drop
-    // requests to sentry.io (gamenight-cloud browser_errors.rs).
+    // requests to other telemetry hosts (gamenight-cloud browser_errors.rs).
     if (/(^|\.)splitscreen\.club$/.test(location.hostname)) post('/v1/telemetry/browser-errors').then(r => { if (!r.ok) direct(); }, direct);
     else direct();
   }

@@ -721,7 +721,7 @@ pub fn memory_mb() -> u32 {
 }
 
 /// Hand an error to the page's error reporting (`window.splitscreenReport`,
-/// the browser host's Sentry reporter), when the page has one.
+/// the browser host's error reporter), when the page has one.
 pub fn report(kind: &str, text: &str) {
     if let Some(window) = web_sys::window()
         && let Ok(f) = js_sys::Reflect::get(&window, &"splitscreenReport".into())

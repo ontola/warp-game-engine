@@ -25,7 +25,7 @@
 //! out as `lobby_progress` ([`lobby_step`]) and move the launcher's bar.
 //!
 //! What is measured also goes to a report sink ([`set_report`]): the app
-//! shell sends it to Sentry as a transaction with one span per step, so load
+//! shell sends it to GlitchTip as a transaction with one span per step, so load
 //! times per game, step, device and cold/warm can be compared.
 use serde_json::{json, Value};
 use std::sync::mpsc::Sender;
@@ -129,7 +129,7 @@ pub fn learn_loads() { LEARNING.store(true, std::sync::atomic::Ordering::Relaxed
 /// Measured progress is on unless WARP_LOAD_CLOCK=off.
 pub fn enabled() -> bool { std::env::var("WARP_LOAD_CLOCK").map_or(true, |v| v != "off" && v != "0") }
 
-/// Where each finished load goes (the app shell: a log line, Sentry).
+/// Where each finished load goes (the app shell: a log line, GlitchTip).
 pub fn set_report(f: impl Fn(Report) + Send + Sync + 'static) { *sink().lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f)); }
 
 /// A step starts (or goes on, when it is the step running now). `session`:

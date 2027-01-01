@@ -50,9 +50,9 @@ async function serve(ctx, index, more = {}) {
     return r.fulfill({ status: 200, contentType: TYPES[extname(file)] || 'application/octet-stream', body: readFileSync(file) });
   });
 }
-// Sentry: the envelopes, answered here (nothing leaves the machine).
+// GlitchTip: the envelopes, answered here (nothing leaves the machine).
 async function collect(ctx, envelopes) {
-  await ctx.route(/sentry\.io|\/v1\/telemetry\//, async r => {
+  await ctx.route(/monitor\.ontola\.io|\/v1\/telemetry\//, async r => {
     const lines = (r.request().postData() || '').split('\n');
     envelopes.push({ type: JSON.parse(lines[1]).type, item: JSON.parse(lines[2]) });
     await r.fulfill({ status: 200, body: '{}' });
@@ -101,8 +101,10 @@ test('browser page scripts: no errors, freezes report silently', { timeout: 1200
     // Back + Y attaches feedback only to the most recent event.
     await p.evaluate(() => window.splitscreenReport('bug-report', 'room'));
     await p.waitForTimeout(500);
-    assert.deepEqual(envelopes.map(e => e.type), ['event', 'event', 'feedback']);
-    assert.equal(envelopes[2].item.contexts.feedback.associated_event_id, envelopes[1].item.event_id);
+    assert.deepEqual(envelopes.map(e => e.type), ['event', 'event', 'event']);
+    assert.equal(envelopes[2].item.extra.associated_event_id, envelopes[1].item.event_id);
+    assert.equal(envelopes[2].item.tags.soort, 'feedback');
+    assert.match(envelopes[2].item.message, /^Feedback: /);
 
     // Loading a game also reports silently.
     await p.evaluate(() => { document.getElementById('warp-progress').hidden = false; });

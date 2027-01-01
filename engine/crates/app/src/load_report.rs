@@ -1,24 +1,25 @@
 //! Load times leave the machine: each finished load (splitscreen_club::load)
-//! goes to Sentry as a transaction named `load <game>`, one span per step,
+//! goes to Ontola's own GlitchTip (it speaks the Sentry protocol) as a transaction named `load <game>`, one span per step,
 //! tagged with the game, cold/warm/again, the GPU, the backend and the OS.
-//! Sentry's Explore > Traces then shows where loading time goes per game,
-//! step and device (Joep, 10 December 2026: "analytics over laadtijden").
+//! GlitchTip's Performance page shows count, average, p50 and p95 per game
+//! and the spans per step. It does not keep a transaction's tags, so not per
+//! device or cold/warm (Joep, 10 December 2026: "analytics over laadtijden").
 //!
 //! Native: only for a game a Splitscreen Club host launched (GAMENIGHT=1),
 //! unless WARP_LOAD_REPORTS=on; WARP_LOAD_REPORTS=off sends nothing. The
 //! browser and Android hosts time their own loads ([`begin`], [`finish`]):
 //! the page sends through error-report.js (`splitscreenLoadReport`, via
 //! splitscreen.club's relay), the Android app directly. Nothing
-//! personal: no device id, room, player or path, and Sentry is asked not to
-//! keep the sender's IP address. Every load is also one `load:` line in the
+//! personal: no device id, room, player or path, and GlitchTip
+//! keeps no sender's address with a transaction. Every load is also one `load:` line in the
 //! game's log (stderr), sent or not.
 use splitscreen_club::load::Report;
 use std::sync::OnceLock;
 
-/// The project the browser host reports to (ontola/splitscreen-browser-host):
+/// The project the browser host reports to (ontola/splitscreen-club-browser-host):
 /// one place for all host telemetry.
 #[cfg(not(target_arch = "wasm32"))]
-const DSN: &str = "https://d2f7ad1543dc8d42a8100168640f3f0e@o1378995.ingest.us.sentry.io/4512486860718080";
+const DSN: &str = "https://c1416ef852324fe58e58573650214654@monitor.ontola.io/13";
 
 static DEVICE: OnceLock<(String, String)> = OnceLock::new();
 
@@ -26,7 +27,7 @@ static DEVICE: OnceLock<(String, String)> = OnceLock::new();
 pub fn set_device(gpu: &str, backend: &str) { let _ = DEVICE.set((gpu.to_string(), backend.to_string())); }
 
 /// Wire the renderer's sections to the load clock and the clock's reports
-/// to Sentry. Once per process (app::run, [`begin`]).
+/// to GlitchTip. Once per process (app::run, [`begin`]).
 pub fn install() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
@@ -91,7 +92,7 @@ fn send(report: Report) {
 }
 
 /// The page: error-report.js adds the page's build and sends it through
-/// splitscreen.club (blockers drop sentry.io).
+/// splitscreen.club (blockers drop other telemetry hosts).
 #[cfg(target_arch = "wasm32")]
 fn post(report: Report) {
     use wasm_bindgen::JsCast;
@@ -112,7 +113,7 @@ fn post(report: Report) {
         let agent: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(std::time::Duration::from_secs(10))).build().into();
         match agent.post(&url).header("Content-Type", "application/x-sentry-envelope").header("X-Sentry-Auth", &auth).send(body.as_bytes()) {
             Ok(r) if r.status().is_success() => {}
-            Ok(r) => eprintln!("load report: Sentry answered {}", r.status()),
+            Ok(r) => eprintln!("load report: GlitchTip answered {}", r.status()),
             Err(e) => eprintln!("load report not sent: {e}"),
         }
     });
@@ -150,7 +151,7 @@ pub fn envelope(r: &Report, key: &str) -> String {
     format!("{header}\n{}\n{event}\n", serde_json::json!({"type": "transaction"}))
 }
 
-/// The load as a Sentry transaction event; `host`: native, android, browser.
+/// The load as a transaction event (Sentry protocol); `host`: native, android, browser.
 pub fn transaction(r: &Report, host: &str) -> serde_json::Value {
     let (gpu, backend) = DEVICE.get().cloned().unwrap_or_else(|| ("unknown".into(), "unknown".into()));
     let trace = hex(32);
