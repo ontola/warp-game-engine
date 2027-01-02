@@ -455,10 +455,11 @@ sender's IP address before it stores it; through splitscreen.club's relay it
 only sees our own server.
 
 Feedback is an ordinary `info` event tagged `soort=feedback` with its own
-fingerprint: GlitchTip stores Sentry's separate feedback items but shows them
-nowhere. Copies built before the move (January 2027) still know the old Sentry
-address; on splitscreen.club their reports go through the relay, so to
-GlitchTip.
+fingerprint. Its title is `Feedback (<source>)`, without the player's words,
+because titles go out in alert mail; the text is in `extra`. GlitchTip stores
+Sentry's separate feedback items but shows them nowhere. Copies built before
+the move (January 2027) still know the old Sentry address; on splitscreen.club
+their reports go through the relay, so to GlitchTip.
 
 Automated tests send nothing, neither errors nor freezes nor load times: the
 script stays quiet when `navigator.webdriver` is true, on localhost and on the

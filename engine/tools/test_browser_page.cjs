@@ -104,7 +104,8 @@ test('browser page scripts: no errors, freezes report silently', { timeout: 1200
     assert.deepEqual(envelopes.map(e => e.type), ['event', 'event', 'event']);
     assert.equal(envelopes[2].item.extra.associated_event_id, envelopes[1].item.event_id);
     assert.equal(envelopes[2].item.tags.soort, 'feedback');
-    assert.match(envelopes[2].item.message, /^Feedback: /);
+    assert.match(envelopes[2].item.message, /^Feedback \(browser-host\)$/);
+    assert.ok(envelopes[2].item.extra.feedback);
 
     // Loading a game also reports silently.
     await p.evaluate(() => { document.getElementById('warp-progress').hidden = false; });
