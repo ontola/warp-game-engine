@@ -107,7 +107,8 @@
     const fid = hex(16), e = lastEvent || {}, text = scrub(message).slice(0, 2000);
     envelope(fid, 'event', {
       event_id: fid, timestamp: Date.now() / 1000, platform: 'javascript', level: 'info', logger: 'feedback',
-      message: 'Feedback: ' + text.split('\n')[0].slice(0, 200), fingerprint: [fid],
+      // The title goes out in alert mail: no words of the player in it.
+      message: `Feedback (${source})`, fingerprint: [fid],
       release: e.release, dist: e.dist, environment: e.environment || (/(^|\.)splitscreen\.club$/.test(location.hostname) ? 'production' : 'local'),
       tags: { ...(e.tags || {}), soort: 'feedback', source }, sdk: { name: 'splitscreen.browser', version: '1', settings: { infer_ip: 'never' } },
       request: { url: location.origin + location.pathname },
