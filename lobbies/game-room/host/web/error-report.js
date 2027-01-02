@@ -8,8 +8,8 @@
 // What a report holds: the error, the build (data-version), the browser's
 // user agent, the GPU and limits lines the engine pinned in #warp-log, the
 // canvas and window size and the game on screen. Nothing personal: no
-// device id, room code, address query or cookies. GlitchTip keeps at most a
-// shortened IP address of a direct send.
+// device id, room code, address query or cookies. Our GlitchTip does not
+// store the sender's IP address.
 //
 // Automated tests report nothing: a browser driven by Playwright says so in
 // navigator.webdriver (two weeks of CI were 21,000 events, players 21).

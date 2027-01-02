@@ -450,9 +450,9 @@ and `unhandled-rejection`. Each report carries the build
 and limits lines of `#warp-log` with its last lines, canvas and window
 size, the game on screen (`data-playing`) and `production` or `local`.
 It leaves out the device id, room code, address query and cookies (ids,
-codes and queries are scrubbed from the text too). GlitchTip shortens the
-sender's IP address before it stores it; through splitscreen.club's relay it
-only sees our own server.
+codes and queries are scrubbed from the text too). Our GlitchTip does
+not store the sender's IP address; through splitscreen.club's relay it only
+sees our own server.
 
 Feedback is an ordinary `info` event tagged `soort=feedback` with its own
 fingerprint. Its title is `Feedback (<source>)`, without the player's words,
