@@ -24,7 +24,7 @@ serde_json.workspace = true
 splitscreen-club = { path = "../splitscreen-club" }
 # Text copy and paste, and F12 screenshots onto the clipboard.
 [target.'cfg(not(any(target_os = "android", target_arch = "wasm32")))'.dependencies]
-# Load reports to Sentry (load_report.rs); Android has it below.
+# Load reports to GlitchTip (load_report.rs); Android has it below.
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 arboard = { version = "3.6", default-features = false, features = ["image-data"] }
 

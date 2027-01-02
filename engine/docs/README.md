@@ -40,7 +40,7 @@ and session notes are in the [development log](log/README.md).
 | [Releasing splitscreen.club/play/](play-release.md) | The only way /play/ changes: release candidates from main, the release checks (two-seat Apache), promote-play.py on the host, previews under /playtests/. |
 | [Store preview clips](store-previews.md) | A game's five-second store clip from a recipe in its folder, rendered on the GPU and published through the API with a publishing key. |
 | [Parenting and attachment points](parenting.md) | Luau entities, native model sockets and posed instance groups. |
-| [Loading progress and load times](loading-progress.md) | How a game's loading bar is measured per step (renderer sections included, cold and warm apart) and how load times reach Sentry. |
+| [Loading progress and load times](loading-progress.md) | How a game's loading bar is measured per step (renderer sections included, cold and warm apart) and how load times reach GlitchTip. |
 | [Play time and fps per hardware](play-stats.md) | What every Splitscreen Club session reports about itself (play and pause time, frames, slow frames, the machine) and where it is read. |
 | [Making a game](making-a-game.md) | The `app::Game` trait, the loop, building a scene, costs and gotchas. Starts from the `hello` example. |
 | [Game integration](game-api.md) | Joining and leaving players, rosters per round, and results for games on the `app` shell. |

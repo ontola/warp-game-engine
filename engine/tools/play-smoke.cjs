@@ -56,7 +56,7 @@ const opt = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args
 const browserName = opt('--browser', 'chromium');
 const report = opt('--report'), shots = opt('--shots'), only = opt('--games'), shaderDir = opt('--shaders'), pipeFile = opt('--pipelines'), query = opt('--query');
 const engineLog = opt('--pipeline-log');
-// --offline: requests to other hosts (the error reports to Sentry, fonts)
+// --offline: requests to other hosts (the error reports to GlitchTip, fonts)
 // get an empty answer from here instead of going out: for a machine whose
 // network refuses them, where each refusal would count as a failure.
 const offline = args.includes('--offline') && !!args.splice(args.indexOf('--offline'), 1);
@@ -169,7 +169,7 @@ function colours(png) {
   console.log(`${browserName} ${browser.version()}`);
   const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
   if (offline) await page.context().route(r => !/^https?:\/\/127\.0\.0\.1[:/]/.test(r.href) && /^https?:/.test(r.href), r => r.fulfill({ status: 204, body: '' }));
-  // Not every browser says it is automated: no error reports to Sentry (error-report.js).
+  // Not every browser says it is automated: no error reports to GlitchTip (error-report.js).
   await page.addInitScript(() => Object.defineProperty(navigator, 'webdriver', { get: () => true }));
   await page.addInitScript(CAPTURE);
   // --pipeline-log: the engine's pipeline log on as soon as the page's

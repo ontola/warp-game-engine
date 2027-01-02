@@ -1153,7 +1153,7 @@ pub mod page {
         #[cfg(target_arch = "wasm32")]
         NEXT_LOAD.with_borrow_mut(super::up_next::Queue::play);
         // Timed step by step (app::load_report): the bar follows what this
-        // device took before, and the load goes to Sentry once its first
+        // device took before, and the load goes to GlitchTip once its first
         // frame is on screen (app::web's on_screen, Android's first frame
         // after the switch).
         app::load_report::begin(&game);

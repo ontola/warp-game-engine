@@ -6,7 +6,7 @@
 // 1. The compositor fades in a neutral loading indicator if frames stop
 //    for 5 s. The first frame back resets it immediately.
 // 2. A worker that keeps time on its own thread: no frame for 20 s while
-//    the page is shown, and it sends a `hang` report to Sentry while the
+//    the page is shown, and it sends a `hang` report to GlitchTip while the
 //    page is still stuck (a page that never comes back has no other way).
 // 3. When frames resume, report the gap silently unless the worker already
 //    reported that same stall. Each subsequent freeze is a new incident.

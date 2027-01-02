@@ -59,11 +59,11 @@ over 128 MB is dropped, with a line in the log, and starts over.
 
 `WARP_LOAD_CLOCK=off` goes back to the fixed percentages games pass in.
 
-## Load times in Sentry
+## Load times in GlitchTip
 
 Each finished load is one `load:` line in the game's log and, for a game a
-host launched (`GAMENIGHT=1`), one Sentry transaction in the
-`splitscreen-browser-host` project (`app/src/load_report.rs`):
+host launched (`GAMENIGHT=1`), one transaction in the
+`splitscreen-club-browser-host` project of Ontola's own GlitchTip (`app/src/load_report.rs`):
 
 - transaction `load <game>`, op `game.load`, measurements `load_ms` and
   `expected_ms`,
@@ -73,13 +73,14 @@ host launched (`GAMENIGHT=1`), one Sentry transaction in the
 - tags `game`, `load` (cold, warm, again), `gpu`, `backend`, `os`, `host`
   (native).
 
-Nothing personal is sent: no device id, room, player or path, and Sentry
-keeps no IP address (`infer_ip: never`). `WARP_LOAD_REPORTS=off` sends
+Nothing personal is sent: no device id, room, player or path, and GlitchTip
+keeps no IP address with a transaction. `WARP_LOAD_REPORTS=off` sends
 nothing; `=on` also sends from a game started by hand.
 
-Useful queries (Explore, Traces): `transaction:"load spaceracer"` grouped by
-`load` and `gpu`; spans with `span.op:load.renderer` sorted by duration for
-the slowest renderer sections.
+GlitchTip's Performance page shows per `load <game>` the count, average, p50
+and p95, and the slowest spans (`load.renderer` for renderer sections). It
+drops a transaction's tags and measurements, so cold and warm loads, GPUs and
+the `local` environment cannot be told apart there; the log line has them.
 
 ## Browser and Android hosts
 

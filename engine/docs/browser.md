@@ -433,14 +433,15 @@ a borrow or a switch across a pause. Used for:
 Check such a build with `slowly::in_slices`, which stops at every pause, and
 `Scene::contents`: the scene must be byte for byte the one made at once.
 
-## Error reports (Sentry)
+## Error reports (GlitchTip)
 
 `lobbies/game-room/host/web/error-report.js` sends the browser
-host's errors to Sentry, without the Sentry SDK: one envelope POST
+host's errors to Ontola's own GlitchTip (monitor.ontola.io, which speaks the
+Sentry protocol), without the Sentry SDK: one envelope POST
 (`text/plain`, no CORS preflight) per error, each message once, at most
 five per page load for ordinary errors. Freeze events have their own
-per-interruption rule below. The `DSN` constant identifies the Sentry project
-`ontola/splitscreen-browser-host` (ontola.sentry.io); empty sends nothing. Kinds (the `kind` tag): `crash` (an engine panic, via
+per-interruption rule below. The `DSN` constant identifies the GlitchTip project
+`ontola/splitscreen-club-browser-host`; empty sends nothing. Kinds (the `kind` tag): `crash` (an engine panic, via
 `window.warpCrash`), `gpu-problem` (a GPU internal error, via
 `window.warpGpuProblem`), `gpu-error` (the first other GPU error) and
 `device-lost` (both from `app::web::report`), `start-failed`, `page-error`
@@ -449,8 +450,15 @@ and `unhandled-rejection`. Each report carries the build
 and limits lines of `#warp-log` with its last lines, canvas and window
 size, the game on screen (`data-playing`) and `production` or `local`.
 It leaves out the device id, room code, address query and cookies (ids,
-codes and queries are scrubbed from the text too), and asks Sentry not to
-keep the IP address (`sdk.settings.infer_ip: never`; checked: `user.ip` stays empty).
+codes and queries are scrubbed from the text too). GlitchTip shortens the
+sender's IP address before it stores it; through splitscreen.club's relay it
+only sees our own server.
+
+Feedback is an ordinary `info` event tagged `soort=feedback` with its own
+fingerprint: GlitchTip stores Sentry's separate feedback items but shows them
+nowhere. Copies built before the move (January 2027) still know the old Sentry
+address; on splitscreen.club their reports go through the relay, so to
+GlitchTip.
 
 Automated tests send nothing, neither errors nor freezes nor load times: the
 script stays quiet when `navigator.webdriver` is true, on localhost and on the
@@ -464,7 +472,7 @@ the browser is too old and offers the HTML games; that is not an error report.
 
 The browser host reports freezes separately from manual bug reports.
 `cloud=off` disables the cloud room. On localhost telemetry still goes
-directly to Sentry when enabled, except from automated tests. An empty DSN and file pages disable
+directly to GlitchTip when enabled, except from automated tests. An empty DSN and file pages disable
 delivery. A request or local event ID cannot confirm server acceptance.
 
 - `freeze-watch.js` records each visible frame gap of at least two seconds.
